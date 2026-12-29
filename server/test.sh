@@ -228,5 +228,18 @@ WRAP
   ln -s real "$tmp/bring/other"
   is "what stands in a folder" "$(runs one bash -c 'find . -path ./.git -prune -o ! -type d -print | LC_ALL=C sort' | tr '\n' ' ')" \
     "./.gitignore ./built ./other ./real/file "
+  rm "$tmp/bring/other"
+  mkdir "$tmp/bring/other"
+  echo here > "$tmp/bring/other/file"
+  is "a run whose folder was a link" "$(runs one cat other/file)" here
+  # What a killed git left locked is free again.
+  touch "$tmp/work/ada/loom/one/.git/"{index,HEAD,refs/heads/main}.lock
+  echo more > "$tmp/bring/other/file"
+  is "a run after a killed git" "$(runs one cat other/file)" more
+  # Its files did not come: the folder may be broken, so none begins with it before a run began there again.
+  { echo 3; printf '%s\0' ada/loom one true; } | bash "$tmp/run.sh" > /dev/null 2>&1 && fails "a run without its files passed"
+  is "what one begins with after a broken run" "$(adds five)" "main one one three three "
+  is "what the broken one finds again" "$(adds one)" "main one one "
+  is "what one begins with after that" "$(adds six)" "main one one one "
 fi
 echo "the files, the words, the ends of a run and the folder it begins with"

@@ -6,7 +6,7 @@
 #
 # /home/dev/work/<owner>/<name>/<line> is a git checkout that stays with all that was built in it. Beside it stand <line>.lock,
 # since one run at a time works there; <line>.names, the files of the run, each ended by a zero byte; and <line>.made, for
-# repositories.sh.
+# repositories.sh, where the file `begun` has the time of the last run and is missing while its files may be half there.
 #
 # It says `waits 1` each minute while another run has the folder and `folder <path>` once that is its own. The caller then brings the files
 # and the names there by rsync, writes a line `go`, and keeps this one's input open: when that ends, the command and all that it
@@ -35,14 +35,15 @@ touch "$folder.lock"
 flock -n 9 || { echo "waits 1"; until flock -w 60 9; do echo "waits 1"; done; }
 
 if [ ! -e "$folder/.git" ]; then
-  # A new line of work begins with what the last run of its repository built, in the newest folder that no run has now.
+  # A new line of work begins with what the last run of its repository built, in the newest whole folder that no run has now.
   rm -rf "$folder" "$folder.made" "$folder.new"
   # The names hold no space and no sign of the shell.
   # shellcheck disable=SC2045
-  for lock in $(ls -t "$all"/*.lock); do
-    last=${lock%.lock}
-    [ -e "$last/.git" ] && [ -e "$last.made" ] && exec 7< "$lock" || continue
-    if flock -s -n 7; then
+  for begun in $(ls -t "$all"/*.made/begun 2> /dev/null); do
+    last=${begun%.made/begun}
+    [ -e "$last/.git" ] && exec 7< "$last.lock" || continue
+    # A run may have taken it since the list was made.
+    if flock -s -n 7 && [ -e "$begun" ]; then
       cp -a "$last.made" "$folder.made"
       # Under its own name only once it is whole.
       cp -a --reflink=auto "$last" "$folder.new"
@@ -54,13 +55,17 @@ if [ ! -e "$folder/.git" ]; then
   [ -e "$folder/.git" ] || git init -q -b main "$folder"
 fi
 mkdir -p "$folder.made"
+rm -f "$folder.made/begun"
+# A git that was killed leaves these, and no other works in this folder now.
+rm -f "$folder/.git/"{index,HEAD,refs/heads/main}.lock
 echo "folder $folder"
 read -r word && [ "$word" = go ] || { echo "the files did not come" >&2; exit 2; }
 
 cd "$folder"
 # What the last run's files had and these lack goes; what was built stays.
-behind_a_link() { # whether a folder on the way to this file is a link now: the file there is another one
+replaced() { # whether a folder stands at this path now, or a link on the way to it: what is there is no file of the last run
   local at=$1
+  [ ! -d "$at" ] || [ -L "$at" ] || return 0
   while [[ $at == */* ]]; do
     at=${at%/*}
     [ ! -L "$at" ] || return 0
@@ -68,7 +73,7 @@ behind_a_link() { # whether a folder on the way to this file is a link now: the 
   return 1
 }
 git ls-files -z | sort -z | comm -z -23 - <(sort -z "$folder.names") |
-  while IFS= read -r -d '' gone; do behind_a_link "$gone" || printf '%s\0' "$gone"; done | xargs -0r rm -f --
+  while IFS= read -r -d '' gone; do replaced "$gone" || printf '%s\0' "$gone"; done | xargs -0r rm -f --
 git add -u
 git --literal-pathspecs add -f --pathspec-from-file="$folder.names" --pathspec-file-nul
 git diff --cached --quiet HEAD 2> /dev/null || git commit -q --allow-empty --no-verify -m "The files of a run"
@@ -85,6 +90,7 @@ killed() { # how many processes of this connection the kernel ended for want of 
   sed -n 's/^oom_kill //p' "/sys/fs/cgroup$group/memory.events" 2> /dev/null || true
 }
 before=$(killed)
+touch "$folder.made/begun"
 echo begins
 SECONDS=0
 bwrap --dev-bind / / --bind "$folder" /home/dev/checkout --tmpfs /tmp --proc /proc --unshare-pid --die-with-parent \

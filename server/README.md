@@ -24,7 +24,7 @@ It prints `waits 1` each minute while another run has the folder, `started 1 <wo
 
 - **The files** are those of the tree and of its submodules, byte for byte. Ignored files are in no tree. No setting of the clone counts, so a filter named there starts nothing. The caller searches the files for keys first.
 - **The folder** is `/home/dev/work/<owner>/<name>/<branch>`, a git checkout. rsync compares by content, so a file that is equal keeps its time and is not built again. What the tree no longer has goes, and so does what a run wrote and the repository does not ignore; what was built stays.
-- **A new branch** begins with a copy of the folder that its repository used last, of those in which nothing runs. Every folder is built at the path `/home/dev/checkout`, so what one has built counts in its copy.
+- **A new branch** begins with a copy of the folder that its repository used last, of those in which nothing runs and whose last run got as far as its command. Every folder is built at the path `/home/dev/checkout`, so what one has built counts in its copy.
 - **One run at a time** in a folder; a second one waits. Other branches go beside it.
 - **Old folders** stay until something of yours removes them. `<branch>.lock` has the time of the last run; take that lock first, then remove `<branch>`, `<branch>.made` and `<branch>.names`.
 - **Limits:** 30 minutes, and the memory that the user `dev` may take. `/tmp` is the run's own, in memory.
