@@ -321,48 +321,6 @@ fn a_push_names_the_command_that_makes_the_safe_rewrites() {
     assert!(none.contains("offers no rewrite"), "{none}");
 }
 
-/// Breaks: leave the command out of the words of a push that did not go; let another member change the owner's files, or
-/// commit for the owner; or take a run without a patch for one.
-#[test]
-fn a_push_names_the_command_that_makes_the_safe_rewrites() {
-    let pushes = Pushes::new();
-    let clone = pushes.clone();
-    pushes.checks("case \"$*\" in *clippy*) exit 101;; esac");
-    let patch = "diff --git a/lamp b/lamp\n--- a/lamp\n+++ b/lamp\n@@ -1 +1 @@\n-lamp\n\\ No newline at end of file\n+bulb\n";
-    let head = clone.head();
-    let kept = pushes.runs().log(2).with_extension("patch");
-    fs::create_dir_all(kept.parent().expect("a folder")).expect("the queue's folder");
-    fs::write(&kept, patch).expect("a patch");
-    pushes.waits(&["push", "origin", "lights"]);
-
-    let tells = pushes.tells(1);
-    assert!(
-        tells.contains("  - `co run mend 2` makes the rewrites that the compiler calls safe for what this run compiled, in lamp;"),
-        "{tells}"
-    );
-    let others = pushes.case.refused("grace", &["mend", "2"]);
-    assert!(others.contains("run 2 is ada's"), "{others}");
-    let holds = || fs::read_to_string(clone.join("lamp")).expect("a file");
-    assert_eq!(holds(), "lamp");
-    let said = pushes.case.passes("ada", &["mend", "2"]);
-    assert!(
-        said.starts_with("rewritten, not committed: lamp;"),
-        "{said}"
-    );
-    assert_eq!(holds(), "bulb\n");
-    assert_eq!(clone.head(), head);
-    let again = pushes.case.passes("ada", &["mend", "2"]);
-    assert_eq!(again, "nothing to do, they hold it already: lamp\n");
-    fs::write(clone.join("lamp"), "candle").expect("a file");
-    let changed = pushes.case.passes("ada", &["mend", "2"]);
-    assert_eq!(
-        changed,
-        "not rewritten where they changed since: lamp; run Clippy again for what is left\n"
-    );
-    let none = pushes.case.refused("ada", &["mend", "3"]);
-    assert!(none.contains("offers no rewrite"), "{none}");
-}
-
 /// Breaks: check the older commit to its end; leave one of its checks in the queue; or check the same commit twice.
 #[test]
 fn a_newer_commit_takes_the_place_of_the_one_under_way() {
