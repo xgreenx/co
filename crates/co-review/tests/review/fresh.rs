@@ -636,6 +636,7 @@ const REST: FreshRest = FreshRest {
 fn a_long_conversation_at_rest_ends_once_its_cache_does() -> Outcome {
     let work = tempfile::tempdir()?;
     let desk = desk(ForWhom::Every(Every::All))?;
+    desk.hire(TEAM_LEAD, TEAM_LEAD, "claude")?;
     desk.plan(&[("A", "free (developer)", "any", "open")])?;
     for key in ["dev-row", TEAM_LEAD] {
         desk.begins(key, "c-1", HEARD, false)?;
@@ -697,6 +698,7 @@ fn a_long_conversation_at_rest_ends_once_its_cache_does() -> Outcome {
 #[test]
 fn a_team_leads_long_conversation_ends_without_a_note() -> Outcome {
     let desk = desk(ForWhom::Every(Every::All))?;
+    desk.hire(TEAM_LEAD, TEAM_LEAD, "claude")?;
     let (roster, now) = (Roster::of(desk.store())?, desk.store().now());
     let due = |key: &str, tokens: u64| -> Outcome<Option<Due>> {
         let member = roster.by_session(&format!("local_{key}")).ok_or(key)?;
