@@ -170,11 +170,9 @@ fn a_large_row_names_who_designs_it() {
     for large in [large, ["--set", "Points=13"]] {
         let why = desk.row("team-lead", "Page", &large).expect("a refusal");
         assert!(why.contains("--role architect"), "{why}");
-        assert!(why.contains("`--role <role>`, once for each, of "), "{why}");
-        assert!(
-            !why.contains("developer,") && !why.contains("manager"),
-            "{why}"
-        );
+        let listed = "`--role <role>`, once for each, of code-owner, on-call, performance-engineer, release-operator, \
+                      security-auditor, team-lead, or";
+        assert!(why.contains(listed), "{why}");
         assert_eq!(desk.0.plan(), before);
     }
     let small = ["--set", "points=8"];
