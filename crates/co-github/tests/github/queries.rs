@@ -914,6 +914,12 @@ fn the_requests_of_a_merged_commit_read_as_github_gives_them() {
     let script = ScriptedGh::new(&[Answer::ok(given)]);
     let told = script.gh().carriers(&repo("acme/tools"), &asked);
     assert_eq!(told.expect("an answer"), expected);
+    let query = script.query(0);
+    assert!(
+        query.contains("associatedPullRequests(")
+            && query.contains("{ url isCrossRepository author { login __typename } }"),
+        "{query}"
+    );
 }
 
 /// Breaks: ask about more commits in one query than it takes, drop what an earlier query told, or pass over a commit that a
