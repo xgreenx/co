@@ -130,6 +130,14 @@ impl Patches<'_> {
                 "the trials together can affect more tests than a run is told of: share them out among two folders",
             ));
         };
+        // The change's own tests are the first to notice what it loses.
+        let picked = match Choice::tests_since_main(files, company) {
+            Ok(tests) => picked.first(tests),
+            Err(error) => {
+                tracing::warn!(%error, "the trials run without an order: the tests of the change are not known");
+                picked
+            }
+        };
         if let Some(why) = &unlisted
             && named.whole_crates()
         {

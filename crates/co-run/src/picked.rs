@@ -39,6 +39,10 @@ pub struct PickedTests {
     /// The trials of the change that these tests run for, one after the other; none where they run for the files alone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) trials: Vec<Trial>,
+    /// Those that a trial starts ahead of the others, by their names without the modules around them. No test runs for them
+    /// that would not run without.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) likely: BTreeSet<String>,
     /// Whether they passed on the change without a trial already.
     #[serde(default, skip_serializing_if = "ops::Not::not")]
     pub(crate) stands: bool,
@@ -51,6 +55,7 @@ impl PickedTests {
             names,
             all,
             trials: Vec::new(),
+            likely: BTreeSet::new(),
             stands: false,
         })
     }
@@ -60,6 +65,16 @@ impl PickedTests {
         let names = trials.iter().flat_map(|trial| trial.tests.iter().flatten());
         let picked = PickedTests::of(names.cloned().collect(), all)?;
         Some(PickedTests { trials, ..picked })
+    }
+
+    /// The same, where each trial starts those of `likely` ahead of the others.
+    pub fn first(self, likely: BTreeSet<String>) -> PickedTests {
+        PickedTests { likely, ..self }
+    }
+
+    /// Those that a trial starts ahead of the others.
+    pub fn likely(&self) -> &BTreeSet<String> {
+        &self.likely
     }
 
     /// The names of the tests.
