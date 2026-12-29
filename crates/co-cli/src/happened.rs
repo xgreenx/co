@@ -150,6 +150,14 @@ impl Happened {
             .collect())
     }
 
+    /// What the daemon that began last wrote down in `state`, from its start on; none where none has begun there since
+    /// `from`, as one of a version that writes no such file.
+    pub fn of_last(state: &Path, from: Timestamp) -> io::Result<Option<Vec<Happened>>> {
+        let mut all = Happened::all(state)?;
+        let begins = |one: &Happened| one.what == What::Begins && one.at >= from;
+        Ok(all.iter().rposition(begins).map(|last| all.split_off(last)))
+    }
+
     /// What a daemon that wrote no such file says in its `log`: each warning, each error, each panic and each state that did not
     /// read. The words between a line's module and its fields are for people alone.
     pub fn of_log(log: &str) -> Vec<Happened> {
@@ -226,6 +234,20 @@ impl Happened {
 }
 
 impl What {
+    /// Whose turn it was, at the start of a line for people.
+    pub(crate) fn turn(duty: Option<&str>) -> String {
+        duty.map_or_else(String::new, |duty| format!("in the turn of {duty}: "))
+    }
+
+    /// The line for people of a state that did not read; none of anything else.
+    pub(crate) fn unread(&self) -> Option<String> {
+        let What::Unread { path, duty } = self else {
+            return None;
+        };
+        let turn = What::turn(duty.as_deref());
+        Some(format!("{turn}the state {} did not read", path.display()))
+    }
+
     /// Adds it to this process's file, where it has one. A line that can't be written goes to standard error: a warning of
     /// it would come back here.
     fn write(self) {

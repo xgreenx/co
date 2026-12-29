@@ -355,19 +355,29 @@ fn the_duties_run_over_the_copy_and_start_no_gh() {
     assert_eq!(fs::read_to_string(&called).unwrap_or_default(), "");
 }
 
-/// Breaks: make the state's folder one that other users can read; or begin to write only once the settings are read.
+/// Breaks: make the state's folder one that other users can read; begin to write only once the settings are read; or lay
+/// anything there for a rehearsal that is refused.
 #[test]
 fn a_first_daemon_makes_a_state_folder_of_its_user_s_alone_and_writes_before_its_settings()
  {
     let lab = Lab::open();
     let program = lab.program();
+    let id = StoreId::of(lab.copy.root()).expect("the copy's id");
+    let refused = |home: &Path| {
+        let refused = lab.rehearses(&program, home).output().expect("a start");
+        assert!(!refused.status.success());
+        String::from_utf8_lossy(&refused.stderr).into_owned()
+    };
     // The home of the company's checkout, which a rehearsal is refused.
     let home = lab.company.path();
-    let refused = lab.rehearses(&program, home).output().expect("a start");
-    let refused = String::from_utf8_lossy(&refused.stderr);
-    assert!(refused.contains("the home that"), "{refused}");
-    let id = StoreId::of(lab.copy.root()).expect("the copy's id");
-    let state = Home::at(home).state_dir(&id);
+    let why = refused(home);
+    assert!(why.contains("the home that"), "{why}");
+    assert!(!Home::at(home).state_dir(&id).exists());
+
+    let limits = lab.build().path().join("limits.toml");
+    fs::write(limits, "no settings").expect("settings that do not read");
+    refused(lab.home.path());
+    let state = Home::at(lab.home.path()).state_dir(&id);
     let mode = fs::metadata(&state)
         .expect("its state")
         .permissions()
