@@ -1397,8 +1397,12 @@ fn a_command_that_marks_messages_read_says_so_itself() {
         };
         member.run(msg).expect("the command answers");
         let lines = Lines::of(&member.home);
-        let noted = lines.take_read(&conversation);
-        assert_eq!(lines.take_read(&conversation), Vec::new(), "told once");
+        let noted = lines.take_read(&conversation, |_| true);
+        assert_eq!(
+            lines.take_read(&conversation, |_| true),
+            Vec::new(),
+            "told once"
+        );
         noted
     };
     let inbox = |all: bool| Msg::Inbox(Inbox { all });

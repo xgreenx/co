@@ -78,7 +78,8 @@ const ASKED: &str = "asked.note";
 const BATTERY: &str = "battery.told";
 /// The mark of a conversation that holds the whole of what precedes company messages.
 const HEADED: &str = "messages.headed";
-/// The messages that `co msg` marked read in the conversation's calls since its last hook, a line each.
+/// The folder of the messages that `co msg` marked read in the conversation's calls, an empty file each until the hook of a
+/// call takes it.
 const READ_MAIL: &str = "messages.read";
 /// The folder in the home's cache where the lines added to each conversation are marked: a folder per conversation.
 const TOLD: &str = "co/lines";
@@ -443,28 +444,57 @@ impl Lines {
         conversation: &Conversation,
         ids: &[MessageId],
     ) -> Result<(), LinesError> {
-        let folder = self.folder(conversation);
+        let folder = self.folder(conversation).join(READ_MAIL);
         folder.make_own().map_err(LinesError::at(&folder))?;
-        let path = folder.join(READ_MAIL);
-        let lines: String = ids.iter().map(|id| format!("{id}\n")).collect();
-        OpenOptions::new()
-            .append(true)
-            .create(true)
-            .mode(0o600)
-            .open(&path)
-            .and_then(|mut file| file.write_all(lines.as_bytes()))
-            .map_err(LinesError::at(&path))
+        for id in ids {
+            let path = folder.join(id.to_string());
+            OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&path)
+                .map_err(LinesError::at(&path))?;
+        }
+        Ok(())
     }
 
-    /// The messages that the calls of `conversation` marked read since this was last asked, each told once. A note that does
-    /// not read names none, logged.
-    pub fn take_read(&self, conversation: &Conversation) -> Vec<MessageId> {
-        let noted = self.taken(conversation, READ_MAIL).unwrap_or_else(|error| {
-            tracing::warn!(%error, "co hook: which messages the call read is not known");
-            None
-        });
-        let noted = noted.unwrap_or_default();
-        noted.lines().filter_map(|id| id.parse().ok()).collect()
+    /// The messages that the calls of `conversation` marked read and that `is_own` tells to be the asking call's, each told
+    /// once. The others stay for the calls beside it, and go with what else was said when the conversation is compacted. A note
+    /// that does not read names none, logged.
+    pub fn take_read(
+        &self,
+        conversation: &Conversation,
+        is_own: impl Fn(&MessageId) -> bool,
+    ) -> Vec<MessageId> {
+        let folder = self.folder(conversation).join(READ_MAIL);
+        self.noted(conversation)
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "co hook: which messages the call read is not known");
+                Vec::new()
+            })
+            .into_iter()
+            .filter(|id| is_own(id))
+            // Of two hooks that ask at once, the one that removes the file has the message.
+            .filter(|id| fs::remove_file(folder.join(id.to_string())).is_ok())
+            .collect()
+    }
+
+    /// The messages that calls of `conversation` marked read and no hook took yet, in the order of their ids.
+    fn noted(&self, conversation: &Conversation) -> Result<Vec<MessageId>, LinesError> {
+        let folder = self.folder(conversation).join(READ_MAIL);
+        let Some(files) = fs::read_dir(&folder)
+            .if_there()
+            .map_err(LinesError::at(&folder))?
+        else {
+            return Ok(Vec::new());
+        };
+        let mut names = files
+            .map(|file| Ok(file?.file_name().to_string_lossy().into_owned()))
+            .collect::<io::Result<Vec<_>>>()
+            .map_err(LinesError::at(&folder))?;
+        names.sort();
+        Ok(names.iter().filter_map(|name| name.parse().ok()).collect())
     }
 
     /// What `conversation`'s turn was last held on; nothing where it was never judged.

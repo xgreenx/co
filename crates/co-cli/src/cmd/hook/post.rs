@@ -6,6 +6,7 @@
 //! with the main checkout's too, and asks where they differ.
 
 use std::{
+    cell::LazyCell,
     fs,
     io::{
         self,
@@ -495,7 +496,13 @@ impl PostHook {
             Ok(Some((conversation, input, home))) => {
                 let lines = Lines::of(&home);
                 if let Some(call) = &call {
-                    added.extend(call.messages_in_file(&lines.take_read(&conversation)));
+                    // A file that does not read is named with all.
+                    let printed = LazyCell::new(|| call.printed());
+                    let read = lines.take_read(&conversation, |id| {
+                        let id = id.to_string();
+                        printed.as_ref().is_none_or(|text| text.contains(&id))
+                    });
+                    added.extend(call.messages_in_file(&read));
                 }
                 let Gained { refused, ended } = lines.gained(&conversation, text);
                 let runs = LongRuns::of(&home, &conversation);

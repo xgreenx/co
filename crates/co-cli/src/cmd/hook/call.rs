@@ -168,9 +168,28 @@ impl ToolCall {
             .collect()
     }
 
-    /// The line that names each of `read`, the messages that `co msg` marked read in this call, which the file of the call's
-    /// output holds: nothing brings them again, and the conversation holds the file's first lines alone. Where two calls ran
-    /// at once each names its own; a file that does not read is named with all.
+    /// What it printed, from the file where the output went to one, or what the conversation reads of its failure; none
+    /// where that file does not read.
+    pub fn printed(&self) -> Option<String> {
+        let answer = self.tool_response.as_ref();
+        if let Some(file) =
+            answer.and_then(|answer| answer.persisted_output_path.as_deref())
+        {
+            let output = fs::read(file).inspect_err(|error| {
+                tracing::warn!(%file, %error, "co hook: a long output's file did not read");
+            });
+            return Some(String::from_utf8_lossy(&output.ok()?).into_owned());
+        }
+        let parts = [
+            answer.and_then(|answer| answer.stdout.as_deref()),
+            answer.and_then(|answer| answer.stderr.as_deref()),
+            self.error.as_deref(),
+        ];
+        Some(parts.into_iter().flatten().collect::<Vec<_>>().join("\n"))
+    }
+
+    /// The line that names each of `read`, the messages that `co msg` marked read in this call, where its output went to a
+    /// file: nothing brings them again, and the conversation holds the file's first lines alone.
     pub fn messages_in_file(&self, read: &[MessageId]) -> Option<String> {
         let file = self
             .tool_response
@@ -180,19 +199,7 @@ impl ToolCall {
         if read.is_empty() {
             return None;
         }
-        let output = fs::read(file).inspect_err(|error| {
-            tracing::warn!(%file, %error, "co hook post: a long output's file did not read");
-        });
-        let output = output.ok();
-        let output = output.as_deref().map(String::from_utf8_lossy);
-        let ids: Vec<String> = read
-            .iter()
-            .map(MessageId::to_string)
-            .filter(|id| output.as_ref().is_none_or(|output| output.contains(id)))
-            .collect();
-        if ids.is_empty() {
-            return None;
-        }
+        let ids: Vec<String> = read.iter().map(MessageId::to_string).collect();
         let ids = ids.join(", ");
         Some(format!(
             "The file {file} holds messages {ids}, which count as read now, so nothing brings them again. Read them there before \
