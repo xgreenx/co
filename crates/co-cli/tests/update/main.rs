@@ -6078,14 +6078,18 @@ fn the_whole_suite_runs_once_at_the_newest_numbered_version() {
     assert_eq!(whole(), None);
     assert_eq!(versions.here.taken(), [""; 0]);
 
-    program.run(&["tag", "0.9.0", &versions.commits[0]]);
-    program.run(&["tag", "0.10.0", &versions.commits[1]]);
+    // The higher number is on the commit that sorts first.
+    let mut numbered = [&versions.commits[0], &versions.commits[1]];
+    numbered.sort();
+    let [highest, lower] = numbered;
+    program.run(&["tag", "0.9.0", lower]);
+    program.run(&["tag", "0.10.0", highest]);
     let end = whole();
     let Some(fencetests::End::Ran { commit, .. }) = end else {
         panic!("{end:?}")
     };
-    assert_eq!(commit.as_str(), versions.commits[1]);
-    assert_eq!(versions.here.taken(), [versions.commits[1].clone()]);
+    assert_eq!(commit.as_str(), highest);
+    assert_eq!(versions.here.taken(), [highest.clone()]);
     whole();
     assert_eq!(
         versions.here.taken(),
