@@ -343,14 +343,14 @@ impl Company<'_, Store> {
         }
     }
 
-    /// Leaves of `asked` what this session has not answered at `at`.
+    /// Leaves of `asked` what no answer of this session stands for at `at`.
     fn keep_open(
         &self,
         at: AskedAt<'_>,
         asked: &mut Vec<Picked<'_>>,
     ) -> Result<(), CompanyError> {
         let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
-        let answered = log.own(&self.session.id);
+        let answered = log.own(&self.session.id, at.sha, asked);
         asked.retain(|asked| !answered.contains_key(asked.question.name));
         Ok(())
     }
@@ -460,7 +460,7 @@ impl Company<'_, Store> {
         let asked_here = self.put(at, questions, asker)?;
         let mut rows: Vec<AnswerRow> = Vec::new();
         let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
-        let before = log.own(&self.session.id);
+        let before = log.own(&self.session.id, at.sha, &asked_here);
         let findings = asked.typed.map_or(0, |typed| typed.tags().len());
         let mut said = String::new();
         let mut answers: IndexMap<&QuestionName, OwnAnswered> = IndexMap::new();

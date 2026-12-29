@@ -313,7 +313,8 @@ pub struct Entry {
     pub ended: Option<At>,
     /// How it ended.
     pub end: Option<End>,
-    /// What another machine told of its tests; none for a run on this one, whose output alone tells of them.
+    /// What is known of its tests, once it ended: as another machine told it, else as its output does. None where its command
+    /// runs none, and for a run whose process did not write it down.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tested: Option<Tested>,
     /// What its owner reads of its end, where the run says that itself.

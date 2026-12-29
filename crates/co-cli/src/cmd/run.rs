@@ -1546,8 +1546,8 @@ struct Listed<'s> {
 }
 
 impl Listed<'_> {
-    /// What its file tells of its tests, once it ran; nothing where it started no test program. The output of each run on
-    /// this machine is not read for its number: a list may hold every run there was.
+    /// What its file tells of its tests, once it ran; nothing where it started no test program. Where the file lacks it, the
+    /// output is not read for the number: a list may hold every run there was.
     fn tests(&self) -> Option<String> {
         let State::Ended(End::Passed | End::Failed(_) | End::Over(_) | End::Silent(_)) =
             self.seen.state
@@ -1839,7 +1839,8 @@ impl TurnArgs {
         let folders = ShellToml::folders(queue.company.build());
         let mut turn = Turn::take(queue.runs.clone(), entry, io::stdin())?
             .heeding(quiet)
-            .ended_after(silence);
+            .ended_after(silence)
+            .counted_by(Runners::readable(queue.company.build()));
         while turn.wait(places, &stop, &Changes, &SystemClock)? {
             let lanes = (!what.command.is_empty())
                 .then(|| Lanes::of(queue.company.build()))

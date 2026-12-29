@@ -89,6 +89,8 @@ use crate::{
     programs::NAMED,
     push::Cleared,
     quiet::Quiet,
+    report::Tested,
+    runners::Runners,
     runs::{
         GRACE,
         Over,
@@ -239,6 +241,8 @@ pub struct Turn {
     quiet: Quiet,
     /// How long its command may say nothing.
     silence: Option<SignedDuration>,
+    /// Tell how many tests ran, by its output.
+    runners: Runners,
     /// The runs that its job does too.
     carried: Vec<Carried>,
 }
@@ -273,6 +277,7 @@ impl Turn {
             build: None,
             quiet: Quiet::default(),
             silence: None,
+            runners: Runners::default(),
             carried: Vec::new(),
         };
         turn.runs.write(&turn.entry)?;
@@ -305,6 +310,11 @@ impl Turn {
     /// The same, ended once its command says nothing for `silence`. A quiet run is not: it works slowly.
     pub fn ended_after(self, silence: Option<SignedDuration>) -> Turn {
         Turn { silence, ..self }
+    }
+
+    /// The same, whose tests `runners` count too, beside cargo, nextest and Playwright.
+    pub fn counted_by(self, runners: Runners) -> Turn {
+        Turn { runners, ..self }
     }
 
     /// The lane it takes its turn in.
@@ -443,6 +453,7 @@ impl Turn {
             return Ok(None);
         }
         let forced = matches!(end, End::Over(_) | End::Silent(_)) && !self.cut();
+        self.entry.tested = self.entry.tested.or_else(|| self.counted(&end));
         self.end(end, clock)?;
         if forced {
             // It ends this process too, so nothing comes after it.
@@ -450,6 +461,17 @@ impl Turn {
                 .map_err(|error| TurnError::Left(error.into()))?;
         }
         Ok(None)
+    }
+
+    /// What its output tells of its tests, once its command came to `end`.
+    fn counted(&self, end: &End) -> Option<Tested> {
+        let (End::Passed | End::Failed(_) | End::Over(_) | End::Silent(_)) = end else {
+            return None;
+        };
+        let output = self.runs.output(self.entry.id).inspect_err(|error| {
+            tracing::warn!(%error, "co run: how many tests ran is not read from the output");
+        });
+        self.runners.tested(&self.entry.what.command, &output.ok()?)
     }
 
     fn back(mut self) -> Result<Turn, TurnError> {

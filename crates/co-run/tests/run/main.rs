@@ -108,6 +108,7 @@ use co_run::{
     Starts,
     State,
     Stop,
+    Tested,
     Turn,
     What,
 };
@@ -543,6 +544,26 @@ impl Drop for Machine {
                 let _ = self.runs.take_out(run.entry.id, &out, GRACE);
             }
         }
+    }
+}
+
+/// Breaks: leave the number to who reads the output; take a run whose output tells nothing for one that ran no test; or ask
+/// for a number where no test was to run.
+#[test]
+fn a_run_here_writes_down_what_its_output_tells_of_its_tests() {
+    let machine = Machine::new();
+    let passes = "printf '\\033[1mtest result: ok. 3 passed; 0 failed;\\033[0m\\n'";
+    let fails = "echo 'test result: FAILED. 1 passed; 1 failed;'; exit 1";
+    for (command, tested) in [
+        (&["sh", "-c", passes][..], Some(Tested::Ran(3))),
+        (&["sh", "-c", fails], Some(Tested::Ran(2))),
+        (&["sh", "-c", "true", "test"], Some(Tested::Unknown)),
+        (&["true"], None),
+    ] {
+        let id = machine.add(machine.what(command));
+        machine.ended(id);
+        let entry = machine.runs.one(id).expect("the run").entry;
+        assert_eq!(entry.tested, tested, "{command:?}");
     }
 }
 
