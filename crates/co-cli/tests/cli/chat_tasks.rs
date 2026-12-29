@@ -631,6 +631,7 @@ fn a_month_later_only_what_waits_is_kept_and_no_number_comes_again() -> Outcome 
     office.tasks.hand(&words(ADA, 2, 2, "Opens"))?;
     office.opens(&message(2))?;
     office.tasks.hand(&words(BEN, 3, 3, "No"))?;
+    office.tasks.hand(&words(ADA, 4, 1, "Wait for my word"))?;
     office.clock.on(SignedDuration::from_hours(31 * 24));
     office.tasks.deliver()?;
     let numbers = || -> Outcome<Vec<u32>> {
@@ -641,14 +642,14 @@ fn a_month_later_only_what_waits_is_kept_and_no_number_comes_again() -> Outcome 
             .map(|given| given.id.number())
             .collect())
     };
-    assert_eq!(numbers()?, [1]);
+    assert_eq!(numbers()?, [1, 4], "a task waits with what was added to it");
     assert_eq!(
         office.tasks.hand(&words(ADA, 2, 2, "Opens"))?,
         Handover::Taken
     );
-    assert_eq!(numbers()?, [1], "the store knows the task");
-    office.tasks.hand(&words(ADA, 4, 4, "New"))?;
-    assert_eq!(numbers()?, [1, 4]);
+    assert_eq!(numbers()?, [1, 4], "the store knows the task");
+    office.tasks.hand(&words(ADA, 5, 5, "New"))?;
+    assert_eq!(numbers()?, [1, 4, 5]);
     Ok(())
 }
 

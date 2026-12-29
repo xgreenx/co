@@ -609,8 +609,8 @@ impl Handed {
         later
     }
 
-    /// Lets go what is older than [`KEPT`] and `is_done`: a task that is not open yet stays until it is, or until it
-    /// is cancelled, and a question until the team ends it.
+    /// Lets go what is older than [`KEPT`] and `is_done`: a task that is not open yet stays with what was added to it
+    /// until it is, or until it is cancelled, and a question until the team ends it.
     pub fn expire(
         &mut self,
         opened: &[Opened],
@@ -618,11 +618,18 @@ impl Handed {
         is_done: impl Fn(ChatTaskId) -> bool,
     ) {
         let old = |at: At| Timestamp::from(at) + KEPT < Timestamp::from(now);
-        let mut all = mem::take(&mut self.given);
-        all.retain(|given| {
-            !old(given.at) || !is_done(given.id) || self.waits(given, opened)
+        let waiting: Vec<ChatMessage> = self
+            .given
+            .iter()
+            .filter(|given| self.waits(given, opened))
+            .map(|given| given.thread.clone())
+            .collect();
+        self.given.retain(|given| {
+            let is_told_again =
+                matches!(given.answer, Handover::Taken | Handover::Added { .. })
+                    && waiting.contains(&given.thread);
+            !old(given.at) || !is_done(given.id) || is_told_again
         });
-        self.given = all;
         self.asked
             .retain(|question| !old(question.at) || question.waits());
         // A wish outlives its task, so that no entry without it reads as a task that waits.
