@@ -1012,7 +1012,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         };
         kept = kept.and(self.build_ours((&mut turns, &mut tried), first, &named, &time));
         kept = kept.and(self.build_pointed((&mut turns, &mut tried), &named, &time));
-        let mut followed: Vec<_> = repos.iter().cloned().collect();
+        // After a start the open requests are known only now, and with them the repositories in work.
+        let mut followed: Vec<_> = self.in_work(&turns, &named).into_iter().collect();
         if !followed.is_empty() {
             turns.lines.cut_mains.keep_only(&followed);
         }
@@ -1031,10 +1032,11 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
                     continue;
                 }
             }
-            kept = kept.and(self.keep(repo, &mut turns, now));
+            // One that came meanwhile waits for no main branch.
             kept =
                 kept.and(self.build_ours((&mut turns, &mut tried), first, &named, &time));
             kept = kept.and(self.build_pointed((&mut turns, &mut tried), &named, &time));
+            kept = kept.and(self.keep(repo, &mut turns, now));
         }
         let all = Round::All;
         kept = kept.and(self.build_ours((&mut turns, &mut tried), all, &named, &time));
