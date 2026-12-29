@@ -42,7 +42,13 @@ use co_watch::{
         Reviewed,
         UnderReview,
     },
-    duty::Duty as _,
+    duty::{
+        Duty as _,
+        news::{
+            Bell,
+            BellNews,
+        },
+    },
     openchanges::Here,
     pointed::Pointed,
     pushed::{
@@ -72,6 +78,8 @@ struct Clone {
     served: Arc<ClippyServed>,
     opened: Arc<Opened>,
     heard: IndexHeard,
+    /// Rings where a draft in line is to be looked at.
+    drafts: BellNews,
 }
 
 /// The open requests, which a test adds to.
@@ -100,7 +108,8 @@ impl Clone {
         let (path, base) = desk.main_of("o/r");
         let head = Desk::head(&path, 2);
         let opened = Arc::<Opened>::default();
-        let (builds, heard) = Clone::starts(&desk, &opened);
+        let (bell, drafts) = Bell::hung();
+        let (builds, heard) = Clone::starts(&desk, &opened, bell);
         let settings = desk.state.path().join("settings");
         fs::create_dir(&settings).expect("a folder");
         let here = "programs = [\"cargo\"]\n[repo.\"o/r\"]\nclippy = \"here\"\n";
@@ -124,13 +133,18 @@ impl Clone {
             opened,
             path,
             heard,
+            drafts,
             desk,
         }
     }
 
     /// The builds of a daemon that starts at `desk`, and what hears of them.
-    fn starts(desk: &Desk, opened: &Arc<Opened>) -> (PushBuilds, IndexHeard) {
-        let (news, heard) = desk.hears();
+    fn starts(
+        desk: &Desk,
+        opened: &Arc<Opened>,
+        drafts: Bell,
+    ) -> (PushBuilds, IndexHeard) {
+        let (news, heard) = desk.hears_beside(drafts);
         let state = desk.state.path().to_owned();
         let members = state.join("members");
         let compiler = Arc::new(desk.compiler.clone());
@@ -146,6 +160,21 @@ impl Clone {
             Arc::new(news),
         );
         (builds, heard)
+    }
+
+    /// Opens a request at `head`, a commit of its folder, whose merge waits for the index of that alone.
+    fn waits_to_merge(&self, head: &Sha) {
+        self.path.run(&["branch", "merges", head.as_str()]);
+        let request = self.desk.request(head);
+        self.opened.0.lock().expect("them").push(request.clone());
+        let served = TurnServed {
+            state: self.desk.state.path().to_owned(),
+            reviewed: Arc::clone(&self.opened) as Arc<dyn Reviewed>,
+            here: Here { places: Vec::new() },
+            writes: Mutex::default(),
+        };
+        let wait = MergeTurnServed(Arc::new(served)).serve(Head::of(&request));
+        assert!(wait.expect("an answer").is_some());
     }
 
     /// Where the files of its commit lie once it handed them over.
@@ -218,7 +247,7 @@ fn a_daemon_that_starts_leaves_the_copies_of_the_pushes_before() {
     let desk = Desk::new();
     let copy = desk.state.path().join("pushed/1-a.git");
     fs::create_dir_all(&copy).expect("a folder");
-    drop(Clone::starts(&desk, &Arc::default()));
+    drop(Clone::starts(&desk, &Arc::default(), Bell::hung().0));
     assert!(copy.exists());
 }
 
@@ -363,7 +392,7 @@ fn a_start_takes_away_what_no_push_waits_for() {
         let made = File::open(made).expect("it opens");
         made.set_modified(long_ago).expect("its time");
     }
-    let (_builds, _heard) = Clone::starts(&clone.desk, &clone.opened);
+    let (_builds, _heard) = Clone::starts(&clone.desk, &clone.opened, Bell::hung().0);
     assert!(!old.exists() && !laid.exists());
     assert!(matches!(clone.asks(&above), Looked::Said(_)));
 }
@@ -522,17 +551,7 @@ fn a_head_whose_merge_waits_is_read_before_the_push() {
     let clone = Clone::new();
     clone.desk.compiler.remarks(NOTHING);
     let merges = Desk::head(&clone.path, 3);
-    clone.path.run(&["branch", "merges", merges.as_str()]);
-    let request = clone.desk.request(&merges);
-    clone.opened.0.lock().expect("them").push(request.clone());
-    let served = TurnServed {
-        state: clone.desk.state.path().to_owned(),
-        reviewed: Arc::clone(&clone.opened) as Arc<dyn Reviewed>,
-        here: Here { places: Vec::new() },
-        writes: Mutex::default(),
-    };
-    let wait = MergeTurnServed(Arc::new(served)).serve(Head::of(&request));
-    assert!(wait.expect("an answer").is_some());
+    clone.waits_to_merge(&merges);
     let next = clone.at(&Desk::head(&clone.path, 4));
     for pushed in [&clone.pushed, &next] {
         assert!(matches!(clone.pushes(pushed), Looked::Said(_)));
@@ -542,4 +561,26 @@ fn a_head_whose_merge_waits_is_read_before_the_push() {
     let built: Vec<String> = built.map(|(_, commit)| commit).collect();
     let due = [base, &merges, head, &next.change.head];
     assert_eq!(built, due.map(Sha::to_string));
+}
+
+/// Breaks: ring for the push's own commit alone, and a draft in line that waits for the base, or for the head that merges,
+/// waits on.
+#[test]
+fn what_is_read_before_a_push_rings_though_the_push_gets_no_answer() {
+    for is_base_read in [false, true] {
+        let clone = Clone::new();
+        let Pointed { base, head, .. } = &clone.pushed.change;
+        if is_base_read {
+            let index = Desk::index_with_tests(base);
+            clone.shelf().keep(&index, None).expect("kept");
+            clone.waits_to_merge(&Desk::head(&clone.path, 3));
+        }
+        clone.desk.compiler.lacks_at(head, "no room");
+        let looked = clone.pushes(&clone.pushed);
+        assert!(matches!(looked, Looked::NotHere(_)), "{looked:?}");
+        let mut news = clone.drafts.taken().expect("what waits on it");
+        // Without its daemon a bell that never rang fails the wait.
+        drop(clone);
+        news.wait().expect("it rings");
+    }
 }

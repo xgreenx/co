@@ -325,6 +325,12 @@ impl Noted {
             (given.refuses, given.may_pass) = (Some(why.to_owned()), true);
         });
     }
+
+    /// Has `commit` alone get no index for now, and say `why`.
+    pub(crate) fn lacks_at(&self, commit: &Sha, why: &str) {
+        self.lacks(why);
+        self.set(|given| given.refused = Some(commit.clone()));
+    }
 }
 
 impl Compiles for Noted {
@@ -547,9 +553,14 @@ impl Desk {
 
     /// What hears a push, and what the duty takes from it.
     pub(crate) fn hears(&self) -> (IndexNews, IndexHeard) {
+        self.hears_beside(Bell::hung().0)
+    }
+
+    /// The same, which rings `drafts` once a build gave its answer.
+    pub(crate) fn hears_beside(&self, drafts: Bell) -> (IndexNews, IndexHeard) {
         // A daemon that starts anew has a room of its own.
         let folder = tempfile::tempdir_in(&self.state).expect("a folder");
-        IndexNews::of(room(&folder.keep()), Bell::hung().0)
+        IndexNews::of(room(&folder.keep()), drafts)
     }
 
     /// The repository `this.computer/shop`, whose checkout `shop` has one commit on its main branch.

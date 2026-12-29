@@ -383,6 +383,7 @@ impl PushBuilds {
         }
         if let Some(nothing) = Readers::nothing_at(copy, base, &System::default()) {
             shelf.keep_none(base, None, NoIndex::Never(nothing))?;
+            self.news.kept();
             return Ok(());
         }
         let made = self
@@ -394,6 +395,7 @@ impl PushBuilds {
         }
         let built = Built { shelf: &shelf, now };
         built.keep(made, (base, None))?;
+        self.news.kept();
         Ok(())
     }
 
@@ -433,6 +435,7 @@ impl PushBuilds {
         };
         if let Some(why) = commits.spared(head, base.as_ref())? {
             request.keep_spared(&shelf, base.as_ref(), why)?;
+            self.news.kept();
             return Ok(());
         }
         let git_dir = copy.git_dir().to_owned();
@@ -445,6 +448,7 @@ impl PushBuilds {
             let made = self.compiler.index(repo, at, &git_dir, head);
             let built = Built { shelf: &shelf, now };
             built.keep(made, (head, base.as_ref()))?;
+            self.news.kept();
         }
         Ok(())
     }
