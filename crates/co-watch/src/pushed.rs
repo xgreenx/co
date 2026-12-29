@@ -307,7 +307,8 @@ impl PushBuilds {
     }
 
     /// Builds `pushed`, which is `job` of `branch`, once no other push of the repository is built, and lets go what was handed
-    /// over of it. Whoever pushed has the answer before the bases of other requests are read, and the next push after one of them.
+    /// over of it. Whoever pushed has the answer before the bases of other requests are read, and the next push after one of
+    /// these.
     fn build(&self, (branch, job): (&Branch, &Arc<Job>), pushed: &Pushed) {
         let repo = &pushed.change.repo;
         // Until its index is kept, so that the duty does not build the commit too.
@@ -363,7 +364,8 @@ impl PushBuilds {
         self.jobs.lock().whole().keys().any(|(of, _)| of == repo)
     }
 
-    /// Those of [`PushBuilds::unread_bases`] that no push tried yet. Of those tried, the ones that were read since are forgotten.
+    /// Those of [`PushBuilds::unread_bases`] that no push tried yet. Of those tried, the ones that were read since are
+    /// forgotten.
     fn untried_bases(&self, repo: &Repo) -> Result<BTreeSet<Sha>, ShelfError> {
         let mut bases = self.unread_bases(repo)?;
         let mut tried = self.tried.lock().whole();
@@ -394,7 +396,8 @@ impl PushBuilds {
     }
 
     /// Reads `base`, a commit of main in `repo` that the repository at `copy` holds, in the folder of `place`, where it is to
-    /// be read, and tells whether it needed no build. What may pass is not kept: the next push tries it again.
+    /// be read, and tells whether it needed no build. What may pass is not kept: the next push that begins at it tries it
+    /// again.
     fn read_base(
         &self,
         repo: &Repo,
