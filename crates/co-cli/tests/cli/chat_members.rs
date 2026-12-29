@@ -10,6 +10,7 @@ use std::{
 use co_cli::cmd::slack::{
     members::{
         ChatTaskName,
+        DoneRoute,
         DropRoute,
         ForgetRoute,
         Members,
@@ -107,6 +108,12 @@ impl Desk {
     fn drops(&self, session: &str, task: &str) -> Outcome<Option<String>> {
         let answer =
             Answer::<DropRoute>::answer(&self.members, &member(session)?, task.parse()?);
+        Ok(answer.err().map(|refused| refused.to_string()))
+    }
+
+    fn ends_as_done(&self, session: &str, task: &str) -> Outcome<Option<String>> {
+        let answer =
+            Answer::<DoneRoute>::answer(&self.members, &member(session)?, task.parse()?);
         Ok(answer.err().map(|refused| refused.to_string()))
     }
 
@@ -264,7 +271,7 @@ fn a_task_the_manager_drops_ends_and_its_thread_hears_it() -> Outcome {
         ),
         "{kinds:?}"
     );
-    let dropped = "S-0001 was dropped.";
+    let dropped = "S-0001 has ended: the team closed it.";
     assert_eq!(desk.drops(MANAGER, "S-0001")?.as_deref(), Some(dropped));
     let refused = desk.office.opens(&message(1)).err().ok_or("it opened")?;
     assert_eq!(refused.to_string(), dropped);
@@ -277,6 +284,44 @@ fn a_task_the_manager_drops_ends_and_its_thread_hears_it() -> Outcome {
         open.drops(MANAGER, "S-0001")?,
         Some(format!(
             "S-0001 is {id}: close that with a note that begins with `stopped:`."
+        ))
+    );
+    Ok(())
+}
+
+/// Breaks: let anybody but the manager end it; tell the thread that it was not done; leave its ask on the list; or end one
+/// that is open, or over.
+#[test]
+fn a_task_that_the_manager_did_at_once_ends_as_done() -> Outcome {
+    let desk = Desk::open()?;
+    let owed = || desk.tasks().now.room.read(Mailroom::chats_owed);
+    assert_eq!(owed(), BTreeSet::from(["S-0001".parse()?]));
+    let only = Some("only the manager ends what came from the chat.".to_owned());
+    assert_eq!(desk.ends_as_done(LEAD, "S-0001")?, only);
+    assert_eq!(desk.hears()?, []);
+    assert_eq!(desk.ends_as_done(MANAGER, "S-0001")?, None);
+    let kinds = desk.hears()?;
+    assert!(
+        matches!(
+            kinds.as_slice(),
+            [NewsKind::Task(TaskNews {
+                kind: TaskNewsKind::Done,
+                ..
+            })]
+        ),
+        "{kinds:?}"
+    );
+    assert_eq!(owed(), BTreeSet::new());
+    let over = Some("S-0001 has ended: the team closed it.".to_owned());
+    assert_eq!(desk.ends_as_done(MANAGER, "S-0001")?, over);
+    assert_eq!(desk.drops(MANAGER, "S-0001")?, over);
+
+    let open = Desk::open()?;
+    let id = open.office.opens(&message(1))?;
+    assert_eq!(
+        open.ends_as_done(MANAGER, "S-0001")?,
+        Some(format!(
+            "S-0001 is {id}: its thread reads that it is done once that is."
         ))
     );
     Ok(())
