@@ -546,6 +546,24 @@ fn the_next_piece_begins_in_an_empty_conversation() -> Outcome {
     Ok(())
 }
 
+/// A next piece that its member lets go again is none to begin with, and another may be taken in its place. Breaks: keep
+/// the piece once it was taken.
+#[test]
+fn a_next_piece_let_go_ends_no_conversation() -> Outcome {
+    let desk = desk(ForWhom::Every(Every::All))?;
+    let free = "free (developer)";
+    desk.plan(&[("A", free, "any", "open"), ("B", free, "any", "open")])?;
+    desk.begins("dev-row", "c-1", HEARD, false)?;
+    let desk = desk.later();
+    desk.write_as("dev-row", takes("A"))?;
+    desk.write_as("dev-row", takes("B"))?;
+    let task = &desk.task;
+    assert_eq!(desk.over(None)?, [format!("took row `B` of {task}")]);
+    desk.write_as("dev-row", leaves("B", None))?;
+    assert_eq!(desk.over(None)?, [""; 0]);
+    Ok(())
+}
+
 /// The conversation is cleared once each row worked on has a summary of what was done last, and the next one reads what is
 /// open. Breaks: take a summary of the last conversation; leave a row out; or ask for one of the row just taken.
 #[test]

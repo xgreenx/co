@@ -570,7 +570,8 @@ impl Run<'_, '_> {
     }
 
     /// Serves the prompts of main's head for the standing member whose session asks, and prints the path of its card
-    /// there, or the card itself where `text` asks for that. Refused for a session of nobody on the staff, and where the head has no such card.
+    /// there, or the card itself where `text` asks for that. Refused for a session of nobody on the staff, and where the
+    /// head has no such card.
     fn card(&self, text: bool, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
         let roster = Roster::of(&**self.company.reader()?).map_err(Run::refuse)?;
         let member = roster

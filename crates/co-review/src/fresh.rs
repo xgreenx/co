@@ -144,7 +144,7 @@ impl fmt::Display for TookRow {
 pub(crate) struct WorkedOn {
     /// Each row that it wrote something for, with when it last did; none that it let go, whose account went with it.
     pub(crate) rows: BTreeMap<Subtask, At>,
-    /// The last piece that it took after it had worked on another.
+    /// The last piece that it took after it had worked on another; none once it let that go.
     pub(crate) next: Option<TookRow>,
 }
 
@@ -173,7 +173,9 @@ impl WorkedOn {
                     vec![taken.row.clone()]
                 }
                 Body::Left(left) => {
-                    worked.rows.remove(&named(&left.row));
+                    let row = named(&left.row);
+                    worked.next.take_if(|next| next.row == row);
+                    worked.rows.remove(&row);
                     continue;
                 }
                 Body::Finished(finished) => vec![finished.row.clone()],

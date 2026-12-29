@@ -83,10 +83,10 @@ impl Profile {
         own.then_some(folder)
     }
 
-    /// The flags `claude` starts with: the unused tools refused, the role's effort, a system prompt
-    /// that names no folder, the user's MCP servers only for a role that asks for them, `servers` for every role, and the work folder as an added directory when it exists. Each
-    /// list is one `=` token: these options take several values, and a prompt after a spaced list would be read as one
-    /// more.
+    /// The flags `claude` starts with: the unused tools refused, the role's effort, a system prompt that names no folder,
+    /// the user's MCP servers only for a role that asks for them, `servers` for every role, and the work folder as an
+    /// added directory when it exists. Each list is one `=` token: these options take several values, and a prompt after
+    /// a spaced list would be read as one more.
     pub fn argv(&self, home: &Home, servers: &WakeServers) -> Vec<OsString> {
         let mut flags = vec![OsString::from(format!(
             "--disallowedTools={}",
