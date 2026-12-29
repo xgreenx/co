@@ -920,10 +920,11 @@ const askers = (calls, meant) => {
  * unless such a read stands above it. */
 const atOnce = (calls) => {
   const inTurn = new Set()
-  for (const look of calls) {
-    if (!look.by?.is || look.sends) continue
-    const send = calls.find((one) => one.sends && one.node.end > look.node.end && one.given.some((of) => look.given.includes(of)))
-    if (send) inTurn.add(look).add(send)
+  const next = new Map()
+  for (const one of calls.toSorted((one, other) => other.node.end - one.node.end)) {
+    const [send] = one.given.flatMap((of) => next.get(of) ?? []).sort((one, other) => one.node.end - other.node.end)
+    if (send && one.by?.is && !one.sends) inTurn.add(one).add(send)
+    if (one.sends) for (const of of one.given) next.set(of, one)
   }
   return calls.filter((one) => one.by && !inTurn.has(one))
 }
