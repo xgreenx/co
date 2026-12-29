@@ -1593,6 +1593,43 @@ kept = ["~/tools", "~/files", "~/closed", "~/above", "~/later", "~/deep", "~/led
     Ok(())
 }
 
+/// Breaks: tell what a build went without beside a cause that may pass, such as a compiler that is not installed; or join it
+/// to the commit's own fault without a full stop.
+#[test]
+fn a_cause_that_may_pass_is_told_alone() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let path = world.path().canonicalize()?;
+    let compiler = compiler(&path, &[])?;
+    fs::create_dir_all(compiler.home.path().join("files"))?;
+    let program = path.join("co");
+    let compiler = OwnCompiler {
+        program: program.clone(),
+        ..compiler
+    };
+    let commit = station(&path)?;
+    let made = |came: &str| -> Result<Unmade, Box<dyn Error>> {
+        fs::write(&program, script(&format!("printf '{came}' > \"$came\"")))?;
+        fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+        let at = (Place::Stranger(8), Pace::AtLeisure);
+        let copy = path.join("station");
+        let made = compiler.index(&"acme/station".parse()?, at, &copy, &commit);
+        Ok(made.expect_err("no index"))
+    };
+    let table = compiler.build.path().join("compiles.toml");
+    // A folder that others do not get, and one that is not there.
+    for folder in ["~/files", "~/gone"] {
+        fs::write(&table, format!("[reads]\nTOLD_FILES = \"{folder}\"\n"))?;
+        let not_installed = made(r#"{"not-now":"no solc"}"#)?;
+        assert_eq!(not_installed, Unmade::ForNow("no solc".to_owned()));
+        let by_commit = made(r#"{"never":"it broke"}"#)?.to_string();
+        assert!(
+            by_commit.starts_with("it broke.\nIt was built without "),
+            "{folder}: {by_commit}"
+        );
+    }
+    Ok(())
+}
+
 /// Breaks: begin the build of a stranger's head at what a build with a folder of files wrote, or do so once the table names
 /// the folder no more, though main's build wrote there before.
 #[test]

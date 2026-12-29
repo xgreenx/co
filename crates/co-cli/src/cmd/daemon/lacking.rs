@@ -23,16 +23,17 @@ impl Lacking {
         self.missing.push(why.to_owned());
     }
 
-    /// Why a build gave no index, with what it lacked.
+    /// Why a build gave no index, with what it lacked where the commit gave none: a cause that may pass is told alone, since it
+    /// names what stood in the way, such as a compiler that is not installed.
     pub(crate) fn told(&self, why: Unmade) -> Unmade {
         let lacked = |why: String| match self.missing.is_empty() {
             true => why,
-            false => format!("{why}\nIt was built without {}", self.missing.join("; ")),
+            false => format!("{why}.\nIt was built without {}", self.missing.join("; ")),
         };
         match why {
-            Unmade::Stopped => Unmade::Stopped,
-            Unmade::ByCommit(why) if !self.may_come => Unmade::ByCommit(lacked(why)),
-            Unmade::ByCommit(why) | Unmade::ForNow(why) => Unmade::ForNow(lacked(why)),
+            Unmade::ByCommit(why) if self.may_come => Unmade::ForNow(lacked(why)),
+            Unmade::ByCommit(why) => Unmade::ByCommit(lacked(why)),
+            why @ (Unmade::ForNow(_) | Unmade::Stopped) => why,
         }
     }
 }
