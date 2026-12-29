@@ -5,6 +5,7 @@ use std::{
     path::Path,
 };
 
+use co_core::Home;
 use co_run::{
     Files,
     What,
@@ -28,7 +29,7 @@ impl Machine {
 
     /// A run in `folder` of the clone, over the files as they are.
     fn over(&self, folder: &str) -> What {
-        let files = Files::of(&self.clone()).expect("the files");
+        let files = Files::of(&self.clone(), &Home::at("/nowhere")).expect("the files");
         What {
             folder: folder.into(),
             tree: Some(files.tree),

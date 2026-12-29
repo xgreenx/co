@@ -257,6 +257,7 @@ impl Lint {
             starts: LintMode::Told,
             reads: &[],
             compiled: RUST,
+            needs_types: true,
             finds: Finds::InChange,
         },
         Lint {
