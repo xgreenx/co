@@ -322,6 +322,9 @@ pub struct Entry {
     /// How many tries in a row the other machine began and gave no end of.
     #[serde(default)]
     pub losses: u8,
+    /// How many tries in a row the program that signs in to GitHub failed at.
+    #[serde(default)]
+    pub unsigned: u8,
     /// What lets its commit go to the remote, once a push knows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleared: Option<Cleared>,

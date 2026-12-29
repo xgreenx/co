@@ -791,9 +791,16 @@ impl Turn {
         ) {
             tracing::warn!(%error, "co run: a line of the log is not written");
         }
+        match &why {
+            Stays::Unsigned(_) => self.entry.unsigned += 1,
+            _ => self.entry.unsigned = 0,
+        }
         match why {
+            Stays::Unsigned(_) if self.entry.unsigned >= LOSSES => {
+                End::Unstarted(format!("{why}, {LOSSES} times in a row"))
+            }
             // What was lost before may have been that machine's own fault.
-            Stays::Shut(_) => {
+            Stays::Shut(_) | Stays::Unsigned(_) => {
                 self.entry.losses = 0;
                 End::Refused
             }

@@ -45,6 +45,7 @@ use super::{
     SAYS,
     TAKES,
     THERE,
+    UNSIGNED,
     away::{
         Bench,
         EVERY,
@@ -439,6 +440,41 @@ fn a_run_that_the_other_machine_loses_again_and_again_ends() -> Outcome {
     for what in [single, together] {
         bench.lost_again_and_again(what)?;
     }
+    Ok(())
+}
+
+/// Breaks: try a run for the other machine alone without end where the program that signs in has no access for good; or end it at
+/// its first failure, which may pass.
+#[test]
+fn a_run_whose_sign_in_fails_again_and_again_ends() -> Outcome {
+    let queue = Queue::new();
+    let bench = Bench::with(&format!("{SETTINGS}here = []\n"))?;
+    let what = What {
+        server: Some("a push".to_owned()),
+        ..bench.run(&TEST)?
+    };
+    for pipe in ["news.up", "news.go"] {
+        queue.pipe(pipe);
+    }
+    let fails = [(HIDDEN, bench.folder()), (UNSIGNED, bench.folder())];
+    let id = queue.sent_with(&bench, what, "exit 9", &fails)?;
+    for tries in [1, 2] {
+        queue.started("news");
+        assert_eq!(
+            queue.runs.one(id)?.entry.unsigned,
+            tries,
+            "{}",
+            queue.output(id)
+        );
+        // Any run that is added has the first tried once more.
+        queue.add(queue.what(&["true"]));
+        queue.go("news");
+    }
+    let why = "git's sign-in to GitHub failed: helper: 422, the repository is not accessible, 3 times in a row";
+    assert_eq!(
+        queue.ended(id),
+        State::Ended(End::Unstarted(why.to_owned()))
+    );
     Ok(())
 }
 

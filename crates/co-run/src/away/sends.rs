@@ -156,7 +156,7 @@ impl Sends<'_> {
         for run in runs.iter_mut() {
             let job = match self.job(run.what, since, look.clone()) {
                 Ok((_, job)) => job,
-                Err(why @ Stays::Shut(_)) => return Err(why),
+                Err(why @ (Stays::Shut(_) | Stays::Unsigned(_))) => return Err(why),
                 Err(why) => {
                     ends.push(Some(Err(why)));
                     continue;
