@@ -294,13 +294,17 @@ fn a_page_of_our_own_site_stays_also_when_shown() {
     }
 }
 
-/// Break: take the end of another host for our own, or the mark that ends a sentence for a query.
+/// Break: take the end of another host or a repository's name for our own site, a number for a part of a page, or the mark
+/// that ends a sentence for a query.
 #[test]
 fn a_shown_page_of_a_site_that_is_not_listed_leaves() {
     for text in [
         "It is beta.shop.test/x/somebody.",
         "It is myshop.test/x/somebody.",
         "It is shop.test.example/x/somebody.",
+        "It is in owner/shop.test/src/app.rs.",
+        "See owner/shop.test#12.",
+        "In shop.test #12 it is mended.",
         "Is it on **shop.test?**",
         "Is it on shop.test / beta.shop.test?",
     ] {

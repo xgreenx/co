@@ -28,9 +28,9 @@ static SITE: LazyLock<Regex> = pattern!(
 
 /// What stands behind a host where a page, a query or a port is named, after the full stop that may end a host and the marks
 /// of Markdown. White space before it hides nothing: a program may join the two. A `?` with no letter or digit after it ends
-/// a sentence, and a `/` between spaces parts two words.
+/// a sentence, a `/` between spaces parts two words, and a `#` with no letter behind a space counts something.
 static PAGE: LazyLock<Regex> = pattern!(
-    r"^[.*_~]*(?::\d|[/\\\x{2044}\x{2215}\x{29F8}]|\s*[/\\\x{2044}\x{2215}\x{29F8}?#]\S*[\p{L}\p{N}])"
+    r"^[.*_~]*(?::\d|[/\\\x{2044}\x{2215}\x{29F8}]|[?#]\S*[\p{L}\p{N}]|\s+(?:[/\\\x{2044}\x{2215}\x{29F8}?]\S*[\p{L}\p{N}]|#\S*\p{L}))"
 );
 
 /// The addresses of our own sites that a text may name. The listed addresses leave, no page of them.
@@ -79,7 +79,7 @@ impl OwnSites {
     }
 
     /// Whether `text`, a folded one, names a page of one of them, with `https://` or without. The end of another host, such
-    /// as `beta.` before one, makes it that host's page.
+    /// as `beta.` before one, makes it that host's page, and a word with a `/` before one a repository of that name.
     pub(crate) fn have_a_page_in(&self, text: &str) -> bool {
         let text = text.to_lowercase();
         self.0
@@ -87,7 +87,11 @@ impl OwnSites {
             .filter_map(|site| site.strip_prefix(HTTPS))
             .any(|host| {
                 text.match_indices(host).any(|(start, _)| {
-                    let ahead = text[..start].trim_end_matches(['.', '-', '_']);
+                    let ahead = &text[..start];
+                    let ahead = ahead
+                        .strip_suffix('/')
+                        .unwrap_or(ahead)
+                        .trim_end_matches(['.', '-', '_']);
                     let another = ahead.ends_with(char::is_alphanumeric);
                     !another && PAGE.is_match(&text[start + host.len()..])
                 })
