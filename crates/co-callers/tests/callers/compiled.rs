@@ -2677,6 +2677,46 @@ fn each_crate_that_is_missing_has_its_own_reason() -> Outcome {
     Ok(())
 }
 
+/// Breaks: end a crate at a lint that it denies or forbids, in its code or in its manifest; or pass what no compiler takes.
+#[test]
+fn a_crate_that_denies_what_clippy_finds_is_read() -> Outcome {
+    let warned = "pub fn ends() -> u32 {\n    return 1;\n}\n";
+    let crates = [
+        ("lint", "#![deny(clippy::all)]\n", "", warned),
+        ("warning", "#![deny(warnings)]\n", "", warned),
+        ("forbidden", "#![forbid(clippy::all)]\n", "", warned),
+        ("listed", "", "[lints.clippy]\nall = \"deny\"\n", warned),
+        (
+            "broken",
+            "#![deny(warnings)]\n",
+            "",
+            "fn broken() {\n    missing();\n}\n",
+        ),
+    ];
+    let members = crates.map(|(name, ..)| format!("\"{name}\"")).join(", ");
+    let top = format!("[workspace]\nmembers = [{members}]\nresolver = \"3\"\n");
+    let mut files = vec![("Cargo.toml".to_owned(), top)];
+    for (name, head, lints, code) in crates {
+        let manifest = format!("{}{lints}", member(name, &[]));
+        files.push((format!("{name}/Cargo.toml"), manifest));
+        files.push((format!("{name}/src/lib.rs"), format!("{head}{code}")));
+    }
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(file, text)| (file.as_str(), text.as_str()))
+        .collect();
+    let index = String::from_utf8(Program::of(&files)?.indexed()?.written()?)?;
+    for (name, ..) in crates {
+        let unread = index.contains(&format!("The code below `{name}` was not read"));
+        assert_eq!(unread, name == "broken", "{name}: {index}");
+    }
+    assert!(
+        index.contains("The code below `broken` was not read: error[E0425]"),
+        "{index}"
+    );
+    Ok(())
+}
+
 /// Break: tell of a program or a test whose features are on by themselves that cargo passes over it.
 #[test]
 fn what_needs_a_feature_that_is_on_is_missing_where_it_does_not_compile() -> Outcome {

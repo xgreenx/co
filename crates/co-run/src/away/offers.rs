@@ -16,6 +16,7 @@ use std::{
 
 use co_core::{
     AsSeen as _,
+    CommandRunner,
     Sha,
 };
 use rustfix::{
@@ -101,6 +102,47 @@ impl Offers {
         let goes_on = Offers::own(command).iter().any(|word| word == GOES_ON);
         let words = [Some(AS_DATA), (!goes_on).then_some(GOES_ON)];
         command.splice(2..2, words.into_iter().flatten().map(str::to_owned));
+    }
+
+    /// Those of `remarks`, each the compiler's as data.
+    fn told<'r>(remarks: impl IntoIterator<Item = &'r String>) -> Offers {
+        let mut offers = Offers::default();
+        for remark in remarks {
+            match serde_json::from_str(remark) {
+                Ok(remark) => _ = offers.collect(&remark),
+                Err(why) => tracing::warn!(%why, "co run: a rewrite did not read"),
+            }
+        }
+        offers
+    }
+
+    /// The patch that puts what `told` offers into the files of `what`'s commit: the compiler's remarks, by the folder of the
+    /// workspace from which they name files. None where it is lost, or where nothing was offered.
+    pub fn patch_of(
+        told: &BTreeMap<PathBuf, BTreeSet<String>>,
+        what: &What,
+        runner: &dyn CommandRunner,
+    ) -> Option<String> {
+        let commit = what.commit.as_ref().filter(|_| !told.is_empty())?;
+        let clone = &what.clone;
+        let git = Git { clone, runner };
+        let patches = git.plain_files(commit).and_then(|files| {
+            let patches = told.iter().map(|(top, remarks)| {
+                Offers::told(remarks).over(&git, &files, top, &BTreeSet::new())
+            });
+            patches.collect::<Result<Vec<_>, _>>()
+        });
+        let patches = Offers::kept(patches)?;
+        let patch: String = patches.into_iter().flatten().collect();
+        (!patch.is_empty()).then_some(patch)
+    }
+
+    /// What was made of them; none where it is lost, which costs the run nothing else.
+    fn kept<T>(made: Result<T, Stays>) -> Option<T> {
+        made.inspect_err(
+            |why| tracing::warn!(%why, "co run: what the compiler offers to rewrite is lost"),
+        )
+        .ok()
     }
 
     /// The lines that the log gets for `line` of the run's output.
@@ -197,15 +239,10 @@ impl Offers {
             .as_ref()
             .map_err(Stays::clone)
             .and_then(|differs| self.patch(git, (commit, differs), what));
-        patch.unwrap_or_else(|why| {
-            tracing::warn!(%why, "co run: what the compiler offers to rewrite is lost");
-            None
-        })
+        Offers::kept(patch).flatten()
     }
 
-    /// The patch that puts them into the files of `commit`, for which `what` ran; none where nothing was offered. One
-    /// that lies over another stays out, the same one told again too. So does one in a file that `differs` names: the
-    /// compiler read another text of it, where other bytes stand at its places and other code uses its names.
+    /// The patch that puts them into the files of `commit`, for which `what` ran; none where nothing was offered.
     fn patch(
         &self,
         git: &Git<'_>,
@@ -219,9 +256,22 @@ impl Offers {
         let Some(folder) = Offers::package(what) else {
             return Ok(None);
         };
-        let Some(top) = Offers::top(git, &files, &folder)? else {
-            return Ok(None);
-        };
+        match Offers::top(git, &files, &folder)? {
+            Some(top) => self.over(git, &files, top, differs),
+            None => Ok(None),
+        }
+    }
+
+    /// The patch that puts them into `files`, those of a commit, of the workspace at `top`; none where that changes nothing.
+    /// One that lies over another stays out, the same one told again too. So does one in a file that `differs` names: the
+    /// compiler read another text of it, where other bytes stand at its places and other code uses its names.
+    fn over(
+        &self,
+        git: &Git<'_>,
+        files: &BTreeMap<String, String>,
+        top: &Path,
+        differs: &BTreeSet<String>,
+    ) -> Result<Option<String>, Stays> {
         let mut offered: BTreeMap<&str, Vec<&Suggestion>> = BTreeMap::new();
         for one in &self.safe {
             let Some(name) = Offers::file(one) else {

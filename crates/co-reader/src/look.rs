@@ -402,6 +402,7 @@ impl World<'_> {
         args: &[&str],
         fine: &[i32],
     ) -> Result<String, LookError> {
+        let args = [&["-c", "core.quotePath=false"], args].concat();
         self.run(Command::git(args, DEADLINE).cwd(place.clone), fine)
     }
 
@@ -468,8 +469,8 @@ impl World<'_> {
         match known.trim() {
             "tree" => {
                 let entries =
-                    self.git(&place, &["ls-tree", "--name-only", &object], &[0])?;
-                Ok(Lines(entries.lines()).cut("entries", ANSWER))
+                    self.git(&place, &["ls-tree", "-z", "--name-only", &object], &[0])?;
+                Ok(Lines(entries.split_terminator('\0')).cut("entries", ANSWER))
             }
             "blob" => {
                 let text = self.git(&place, &["show", "--no-textconv", &object], &[0])?;

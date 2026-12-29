@@ -110,7 +110,7 @@ const TRACES: &str = ".json.gz";
 const ENDING: &str = ".gz";
 /// The ending of the file of a commit's tests. Its number is that of the file's form: a change of that raises it, and each
 /// version finds none of another's.
-const TESTS: &str = ".tests-5.gz";
+const TESTS: &str = ".tests-6.gz";
 /// The ending of the file of what the tests of a commit ran, by the number of [`RECORD`]: a record of another form is none.
 const RAN: &str = ".ran-1.gz";
 const _: () = assert!(RECORD == 1, "the ending of a record's file names its form");
@@ -118,7 +118,7 @@ const _: () = assert!(RECORD == 1, "the ending of a record's file names its form
 const MOST_OF_TESTS: u64 = 64 * 1024 * 1024;
 /// How the ending of the file begins of what clippy says of a commit; clippy's version follows. Its number is that of the
 /// file's form.
-const REMARKS: &str = ".clippy-1-";
+const REMARKS: &str = ".clippy-2-";
 /// How many bytes those of all commits may take together before one goes that none needs.
 const MOST_OF_REMARKS: u64 = 16 * 1024 * 1024;
 /// The file that names the newest commit of main.
@@ -228,6 +228,9 @@ pub enum Reading {
 pub struct Note {
     /// For the head of a request, the commit where its branch began, which it is compared with.
     pub base: Option<Sha>,
+    /// For the head of a request that touches no code, what the request went into as that was found: a branch, or the commit
+    /// that a change was opened from. An older version kept none.
+    pub into: Option<String>,
     /// What the commit gave.
     pub reading: Reading,
 }
@@ -258,6 +261,11 @@ impl Note {
     /// Whether it was not read, as the head of a request that touches no code.
     pub fn is_untouched(&self) -> bool {
         matches!(&self.reading, Reading::None(why) if why.is_untouched())
+    }
+
+    /// Whether that was found as its request went into something else than `into`.
+    pub fn is_untouched_elsewhere(&self, into: &str) -> bool {
+        self.is_untouched() && self.into.as_deref() != Some(into)
     }
 
     /// Whether that was found by another commit than `base`, which it is asked about now: it tells nothing then. A commit
@@ -640,7 +648,7 @@ impl Shelf {
             remarks: None,
             ..index.clone()
         };
-        self.write(index.commit(), base, reading, index.written())
+        self.write((index.commit(), base), None, reading, index.written())
     }
 
     /// Leaves the kept index of `commit` as it is, to be made again at `again`; false where none is kept.
@@ -664,13 +672,24 @@ impl Shelf {
         base: Option<&Sha>,
         why: NoIndex,
     ) -> Result<(), ShelfError> {
-        self.write(commit, base, Reading::None(why), Ok(Vec::new()))
+        self.write((commit, base), None, Reading::None(why), Ok(Vec::new()))
+    }
+
+    /// Keeps that `head`, compared with `base`, touches no code, as its request goes into `into`.
+    pub fn keep_untouched(
+        &self,
+        head: &Sha,
+        base: Option<&Sha>,
+        into: String,
+    ) -> Result<(), ShelfError> {
+        let reading = Reading::None(NoIndex::Never(Why::Untouched));
+        self.write((head, base), Some(into), reading, Ok(Vec::new()))
     }
 
     fn write(
         &self,
-        commit: &Sha,
-        base: Option<&Sha>,
+        (commit, base): (&Sha, Option<&Sha>),
+        into: Option<String>,
         reading: Reading,
         index: serde_json::Result<Vec<u8>>,
     ) -> Result<(), ShelfError> {
@@ -678,6 +697,7 @@ impl Shelf {
         let path = self.path(commit);
         let note = Written::V1(Note {
             base: base.cloned(),
+            into,
             reading,
         });
         let mut bytes = serde_json::to_vec(&note).map_err(garbled(&path))?;
@@ -1793,19 +1813,24 @@ impl Nearest {
             left_out.retain(|_, test| test.as_ref().is_none_or(|one| !run.contains(one)));
             known.extend(run);
         }
+        let mut untold = before.untold;
+        untold.extend(after.untold);
         let named_by_none: BTreeSet<String> =
             before.unread.into_iter().chain(after.unread).collect();
-        Ok(Affected {
+        let mut affected = Affected {
             picked,
             known,
             left_out,
+            untold,
             unread: straight
                 .unread
                 .into_iter()
                 .filter(|file| named_by_none.contains(file))
                 .collect(),
             ..straight
-        })
+        };
+        affected.settle_untold();
+        Ok(affected)
     }
 }
 
@@ -1839,6 +1864,8 @@ impl Since {
     ) -> Result<Affected, RunError> {
         let after = self.of_main.picked(&self.clone, (tree, None), runner)?;
         let of_main = self.before.picked.clone().or(after.picked);
+        let mut untold = self.before.untold.clone();
+        untold.extend(after.untold);
         let Some(tests) = &self.own else {
             let ids = |commit| {
                 let files = Files {
@@ -1853,19 +1880,29 @@ impl Since {
             let unread: BTreeSet<String> = unread
                 .filter(|file| was.get(file) != now.get(file))
                 .collect();
-            return Ok(Affected {
+            let mut affected = Affected {
                 picked: of_main,
                 unread: unread.into_iter().collect(),
+                untold,
                 ..after
-            });
+            };
+            affected.settle_untold();
+            return Ok(affected);
         };
-        let own = tests.picked(&self.clone, tree, (None, None), runner)?;
+        let mut own = tests.picked(&self.clone, tree, (None, None), runner)?;
         let mut known = self.before.known.clone();
         known.extend(after.known);
+        if let Picked::Some { tests, .. } = &of_main {
+            let can: BTreeSet<&Test> = tests.iter().chain(&untold).collect();
+            own.untold
+                .retain(|test| can.contains(test) || !known.contains(test));
+        }
         let mut picked = own.picked.and(of_main, &known);
         if let Picked::Unlisted(no_list) = &mut picked {
             no_list.lacks = tests.lacks.first().cloned();
         }
-        Ok(Affected { picked, ..own })
+        let mut affected = Affected { picked, ..own };
+        affected.settle_untold();
+        Ok(affected)
     }
 }

@@ -173,6 +173,7 @@ impl Tests {
             recorded: record.is_some(),
             left_out: left_out.iter().map(|one| (one.clone(), None)).collect(),
             unread: Vec::new(),
+            untold: BTreeSet::new(),
             workspaces: after
                 .map_or(links, |after| &after.links)
                 .packages
@@ -243,6 +244,14 @@ impl Tests {
                 }
             }
         }
+        // A record tells what the program that a test started ran.
+        let recorded =
+            |test: &Test| record.is_some_and(|record| record.tests.contains_key(test));
+        let pieces = after.map_or(links, |after| &after.links).pieces.iter();
+        let unnamed = pieces.filter(|piece| piece.starts_unnamed);
+        let unnamed = unnamed.filter_map(Piece::as_test);
+        affected.untold = unnamed.filter(|test| !recorded(test)).collect();
+        affected.settle_untold();
         Ok(affected)
     }
 }

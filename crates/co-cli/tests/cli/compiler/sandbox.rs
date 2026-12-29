@@ -226,7 +226,7 @@ fn an_index_is_compiled_by_the_compiler_of_its_own_folder() -> Outcome {
 /// The daemon's own way, with the real compiler and by a link, as `co update` leaves one. Breaks: have cargo call the link,
 /// which the sandbox starts no program behind; have it call another program than this one; read the folder's
 /// files in place of the commit's; compile outside of the sandbox; hand a build script the
-/// daemon's tokens; keep what a commit left that does not compile for an index; or tell more than its first error.
+/// daemon's tokens; leave out why a commit does not compile; or tell a stranger's own words.
 #[test]
 fn this_program_compiles_the_index_of_a_commit() -> Outcome {
     let world = tempfile::tempdir()?;
@@ -273,18 +273,21 @@ fn this_program_compiles_the_index_of_a_commit() -> Outcome {
     assert!(written.contains("depart"), "{written}");
     let left = compiler.folder.join("acme/station/main");
     assert!(left.exists(), "the next build goes on from this one");
-    let why = compiler
-        .index(&repo, (Place::Request(7), Pace::Awaited), &clone, &bad)
-        .expect_err("it calls nothing");
-    assert_eq!(
-        why,
-        Unmade::ByCommit("error[E0425]: cannot find function `arrive` in this scope, at src/main.rs:2:5".to_owned())
+    let lacks = |place: Place| -> Result<String, Box<dyn Error>> {
+        let index = compiler.index(&repo, (place, Pace::Awaited), &clone, &bad)?;
+        let index = String::from_utf8(index.written()?)?;
+        let why = index.split_once(r#""The code of the top folder was not read":""#);
+        let (_, why) = why.ok_or("it compiled")?;
+        Ok(why.split('"').next().unwrap_or_default().to_owned())
+    };
+    let own = lacks(Place::Request(7))?;
+    let error = "cannot find function `arrive` in this scope, at src/main.rs:2:5";
+    assert!(own.contains(error), "{own}");
+    let theirs = lacks(Place::Stranger(8))?;
+    assert!(
+        theirs.contains("does not compile here") && !theirs.contains("arrive"),
+        "a stranger's: {theirs}"
     );
-    let why = compiler
-        .index(&repo, (Place::Stranger(8), Pace::Awaited), &clone, &bad)
-        .expect_err("it calls nothing");
-    let ours = "error: the code does not compile here, without a network";
-    assert_eq!(why, Unmade::ByCommit(ours.to_owned()), "a stranger's");
     let own = compiler.folder.join("acme/station/7/target");
     assert!(own.exists(), "it began as a copy of main's");
     Ok(())

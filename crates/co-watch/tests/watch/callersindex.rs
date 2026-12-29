@@ -37,7 +37,6 @@ use co_callers::{
     Count,
     Index,
     MAKER,
-    NoIndex,
     Shelf,
     TraceShelf,
     Traces,
@@ -2296,6 +2295,45 @@ fn no_commit_of_another_branch_is_built_in_main_s_folder() {
     );
 }
 
+/// Break: leave a head alone that touched no code, once its request goes into an older branch and holds the code of main since;
+/// keep the branch that it was looked at for of no head, so that each pass looks again; or pass a stranger's over.
+#[test]
+fn a_head_of_texts_is_looked_at_again_once_its_request_goes_into_another_branch() {
+    for is_ours in [true, false] {
+        let desk = Desk::new();
+        let (origin, first) = desk.main_of("o/r");
+        desk.project(&["o/r"]);
+        origin.run(&["branch", "older", first.as_str()]);
+        let main = Desk::merged(&origin, 3);
+        origin.run(&["branch", "newer", main.as_str()]);
+        let head = Desk::texts(&origin, "wider");
+        let (request, shelf) = match is_ours {
+            true => (desk.request(&head), desk.shelf()),
+            false => (desk.stranger_s(&head), desk.shelf().stranger_s(7)),
+        };
+        let mut duty = desk.duty(FakeGitHub::new(), &[]);
+        let mut pass = |into: &str, minutes| {
+            duty.reviewed = Arc::new(Open(vec![UnderReview {
+                base: ReviewBase::Branch(into.to_owned()),
+                ..request.clone()
+            }]));
+            duty.pass(&mut KeepsNothing, Desk::at(minutes))
+                .expect("a pass");
+            Yard::ends(&duty);
+            let mut asked = desk.compiler.asked().into_iter();
+            asked.any(|(_, commit)| commit == head.to_string())
+        };
+        assert!(!pass("trunk", 0) && !pass("newer", 1), "it touches none");
+        fs::rename(&origin, origin.with_extension("away")).expect("moved");
+        assert!(!pass("newer", 2), "nothing is fetched again");
+        fs::rename(origin.with_extension("away"), &origin).expect("moved");
+        assert!(pass("older", 3), "ours: {is_ours}");
+        assert!(shelf.holds(&head).expect("a look"), "ours: {is_ours}");
+        let note = shelf.note(&head).expect("a look").expect("it is read");
+        assert_eq!(note.base, Some(first));
+    }
+}
+
 /// Break: compare a request that stands on another one with that one's branch. A text on top of code then has no index, also once
 /// the other is merged and the request goes into main.
 #[test]
@@ -2405,7 +2443,7 @@ impl Two {
         for UnderReview { name, head, .. } in [&draft, &ours] {
             Shelf::of(desk.state.path(), name.repo())
                 .stranger_s(name.number())
-                .keep_none(head, None, NoIndex::Never(Why::Untouched))
+                .keep_untouched(head, None, "trunk".to_owned())
                 .expect("kept");
         }
         Two {
