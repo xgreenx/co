@@ -2729,7 +2729,7 @@ fn an_open_request_that_no_task_links_is_told_as_not_known_to_be_ours() {
     desk.folder.clock().pass(Duration::from_secs(5 * 60));
     let [_, accounts] = asked(Some(MERGED), owned());
     assert_eq!(accounts, 1, "it did not answer before");
-    let found = [labs("indexer"), site.clone(), here.clone()];
+    let found = [labs("indexer"), site.clone(), here];
     assert_eq!(
         standings.repositories(),
         found.into(),
