@@ -630,17 +630,20 @@ impl Cli {
     pub fn timed() -> (Cli, Timed) {
         let began = Instant::now();
         let args = env::args_os().collect();
+        // Without settings that read there is no company whose table could name a program.
+        let build = Settings::check().is_ok().then(Build::compiled);
         let (cli, words) =
-            Cli::of(args, &Build::compiled()).unwrap_or_else(|error| error.exit());
+            Cli::of(args, build.as_ref()).unwrap_or_else(|error| error.exit());
         let name = (!cli.waits()).then(|| words.join(" "));
         (cli, Timed { name, began })
     }
 
     /// The command line `args`, this program's name first, and the words that name its command. `lanes.toml` of `build` is
-    /// read only where the command is neither co's own nor a program that co ships a row of.
+    /// read only where the command is neither co's own nor a program that co ships a row of; without `build` co knows those
+    /// two alone.
     pub fn of(
         args: Vec<OsString>,
-        build: &Build,
+        build: Option<&Build>,
     ) -> Result<(Cli, Vec<String>), ClapError> {
         let mut programs = Cli::shipped();
         let mut command = Cli::with(&programs);
@@ -648,7 +651,9 @@ impl Cli {
         let is_unknown = |word: &str| {
             !word.starts_with('-') && !Cli::has(word) && !programs.contains(word)
         };
-        if first.is_some_and(is_unknown) {
+        if let Some(build) = build
+            && first.is_some_and(is_unknown)
+        {
             programs = Cli::programs(build);
             command = Cli::with(&programs);
         }

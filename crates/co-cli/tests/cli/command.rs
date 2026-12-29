@@ -1526,7 +1526,7 @@ fn a_command_that_waits_is_not_timed() {
     let waits = |line: &str| {
         let words = ["co"].into_iter().chain(line.split(' '));
         let words = words.map(OsString::from).collect();
-        let (cli, _) = Cli::of(words, &Build::at("/nowhere")).expect("a command");
+        let (cli, _) = Cli::of(words, Some(&Build::at("/nowhere"))).expect("a command");
         cli.waits()
     };
     for line in [

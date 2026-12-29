@@ -1739,7 +1739,8 @@ fn the_tests_app_is_the_one_the_sample_names() {
 }
 
 /// One that anyone downloaded, under the name they gave it, and one `co update` installed. Break: refuse the sample to a
-/// program `co update` named alone, and one called `co` serves it.
+/// program `co update` named alone, and one called `co` serves it; or look for a mistyped command in the tables of a company
+/// that is not there.
 #[test]
 fn a_program_without_settings_says_what_is_missing_and_what_comes_next() -> Outcome {
     for name in ["co", "company-tool", &format!("co-{BUILD}")] {
@@ -1758,6 +1759,8 @@ fn a_program_without_settings_says_what_is_missing_and_what_comes_next() -> Outc
             let ran = Command::new(installed.program()?).arg(asked).output()?;
             assert!(ran.status.success() && !ran.stdout.is_empty(), "{asked}");
         }
+        let mistyped = Command::new(installed.program()?).arg("tsak").output()?;
+        assert_eq!(mistyped.status.code(), Some(2), "{mistyped:?}");
     }
     Ok(())
 }
