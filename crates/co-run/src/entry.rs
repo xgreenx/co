@@ -260,6 +260,9 @@ pub struct Entry {
     /// Its last try on another machine that ran nothing of it, while it waits for that machine to answer somebody.
     #[serde(default)]
     pub shut: Option<Shut>,
+    /// How many tries in a row the other machine began and gave no end of.
+    #[serde(default)]
+    pub losses: u8,
     /// What lets its commit go to the remote, once a push knows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleared: Option<Cleared>,

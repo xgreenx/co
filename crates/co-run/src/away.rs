@@ -223,6 +223,7 @@ impl Goes {
             Err(Stays::Amiss(why)) => Goes::Not(why.clone()),
             Err(Stays::Here(why)) if what.server.is_some() => Goes::Not(why.clone()),
             Err(Stays::Here(why) | Stays::Shut(why)) => Goes::Here(why.clone()),
+            Err(lost @ Stays::Lost(_)) => Goes::Here(lost.to_string()),
         }
     }
 }
@@ -239,6 +240,9 @@ pub enum Stays {
     /// Nobody can tell now; a later look may.
     #[error("{0}")]
     Shut(String),
+    /// The other machine began it and gave no end; these are the last lines that it said. A later try may end.
+    #[error("the other machine was lost before the end")]
+    Lost(Vec<String>),
 }
 
 impl Refuses for Stays {}

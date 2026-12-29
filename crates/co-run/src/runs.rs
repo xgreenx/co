@@ -580,6 +580,7 @@ impl Runs {
             quiet: false,
             slow_server: None,
             shut: None,
+            losses: 0,
             cleared: None,
             ended: None,
             end: None,

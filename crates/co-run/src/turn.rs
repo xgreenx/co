@@ -100,6 +100,10 @@ pub(crate) const NOT_NOW: i32 = 75;
 /// The exit code by which the script of another machine says that this run may never go there: sysexits' `EX_NOPERM`.
 pub(crate) const NEVER: i32 = 77;
 
+/// How many tries in a row may be lost on another machine before the run ends: that machine answers, so the next one ends as
+/// they did.
+const LOSSES: u8 = 3;
+
 /// How often a run's output is looked at in the time it may say nothing.
 const LOOKS: u32 = 10;
 
@@ -524,12 +528,13 @@ impl Turn {
     }
 
     /// Runs the command on another machine: once, or in as many jobs as its trials take.
-    fn there(&self, sends: &Sends<'_>) -> End {
-        let what = &self.entry.what;
+    fn there(&mut self, sends: &Sends<'_>) -> End {
+        let what = &self.entry.what.clone();
         let Some(trials) = what.picked.as_ref().filter(|picked| picked.tries()) else {
             return self.sent(sends, what);
         };
-        let log = || self.runs.output(self.entry.id).unwrap_or_default();
+        let (runs, id) = (self.runs.clone(), self.entry.id);
+        let log = || runs.output(id).unwrap_or_default();
         let mut left = trials.untold(&log());
         while let Some(picked) = left {
             let job = What {
@@ -559,7 +564,7 @@ impl Turn {
     }
 
     /// One job of `what` on another machine. The call is of this process's group: whoever ends the run ends it too.
-    fn sent(&self, sends: &Sends<'_>, what: &What) -> End {
+    fn sent(&mut self, sends: &Sends<'_>, what: &What) -> End {
         let began = Instant::now();
         let mut log = io::stdout();
         let why = match sends.run(
@@ -588,7 +593,24 @@ impl Turn {
             tracing::warn!(%error, "co run: a line of the log is not written");
         }
         match why {
-            Stays::Shut(_) => End::Refused,
+            // What was lost before may have been that machine's own fault.
+            Stays::Shut(_) => {
+                self.entry.losses = 0;
+                End::Refused
+            }
+            Stays::Lost(last) => {
+                self.entry.losses += 1;
+                if self.entry.losses < LOSSES {
+                    return End::Refused;
+                }
+                let last = match last.is_empty() {
+                    true => "it said nothing".to_owned(),
+                    false => format!("its last lines: {}", last.join(" / ")),
+                };
+                End::Unstarted(format!(
+                    "the other machine began it {LOSSES} times and gave no end; {last}"
+                ))
+            }
             Stays::Here(_) | Stays::Amiss(_) => End::Unstarted(
                 "the other machine does not take it, and its output says why".to_owned(),
             ),

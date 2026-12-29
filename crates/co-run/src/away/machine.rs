@@ -95,6 +95,10 @@ static RESULTS: [LazyLock<Regex>; 6] = [
 const LONGEST_LINE: u64 = 200_000;
 /// How many lines are read ahead of the log.
 const AHEAD: usize = 256;
+/// How many of the last lines tell why a job had no end.
+const TOLD: usize = 3;
+/// How many characters of each.
+const TOLD_LINE: usize = 200;
 
 /// The files of a job, as they go over.
 pub enum Parcel {
@@ -248,7 +252,7 @@ impl Machine {
             ..job.clone()
         };
         let code = self.once(&whole, &files, waits, (offers, log))?;
-        code.ok_or_else(Machine::lost)
+        code.ok_or_else(|| Stays::Lost(vec![UNAPPLIED.to_owned()]))
     }
 
     /// One call for `job`. None where its files went as a difference that the machine did not take.
@@ -285,6 +289,7 @@ impl Machine {
             },
             log: Log::of(log, self.kept),
             offers,
+            told: VecDeque::new(),
         };
         // A machine that is closed ends the call before it read all, and says so by its silence.
         let told = to.write_all(&sent);
@@ -329,10 +334,6 @@ impl Machine {
             )),
             None => Machine::closed(),
         }
-    }
-
-    fn lost() -> Stays {
-        Stays::Shut("the other machine was lost before the end".to_owned())
     }
 }
 
@@ -539,6 +540,8 @@ struct Heard<'a, W: Write> {
     said: Said,
     log: Log<'a, W>,
     offers: &'a mut Offers,
+    /// The last [`TOLD`] of the lines that a reader got.
+    told: VecDeque<String>,
 }
 
 impl<W: Write> Heard<'_, W> {
@@ -569,6 +572,10 @@ impl<W: Write> Heard<'_, W> {
     fn keeps(&mut self, line: &str, ran: &mut Ran) {
         for line in self.offers.read(line) {
             ran.read(&line, self.job);
+            if !line.trim().is_empty() {
+                self.told.truncate(TOLD - 1);
+                self.told.push_front(line.clone());
+            }
             self.log.add(line);
         }
     }
@@ -597,21 +604,34 @@ impl<W: Write> Heard<'_, W> {
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => break held,
-                Err(RecvTimeoutError::Timeout) => break None,
+                Err(RecvTimeoutError::Timeout) => {
+                    if let Some(line) = held.take() {
+                        self.keeps(&line, &mut ran);
+                    }
+                    break None;
+                }
             }
         };
-        self.log.end();
         let end = last.as_deref().and_then(|last| ENDED.captures(last));
         let code = end
             .filter(|end| end[1] == *word)
             .and_then(|end| end[2].parse::<u8>().ok())
             .map(i32::from);
         if code.is_none() && self.job.shown.is_some() && unapplied {
+            self.log.end();
             return Ok(None);
         }
         // The call ends with the job's code too.
         let ended = code.filter(|code| call.code() == Some(*code));
-        let code = ended.ok_or_else(Machine::lost)?;
+        if let Some(last) = last.filter(|_| ended.is_none()) {
+            self.keeps(&last, &mut ran);
+        }
+        self.log.end();
+        let Some(code) = ended else {
+            let told = self.told.iter().rev();
+            let told = told.map(|line| line.plain().chars().take(TOLD_LINE).collect());
+            return Err(Stays::Lost(told.collect()));
+        };
         let tests = ran.tests.unwrap_or(0);
         if tests == 0 {
             // A test may print the same words, once what it needs is there.

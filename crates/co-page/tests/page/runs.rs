@@ -183,6 +183,7 @@ fn run(
         cleared: None,
         tells: None,
         shut: None,
+        losses: 0,
         ended,
         end,
     };

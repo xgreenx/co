@@ -111,8 +111,9 @@ fn closed() -> Result<i32, Stays> {
     shut("the other machine is closed or silent")
 }
 
-fn lost() -> Result<i32, Stays> {
-    shut("the other machine was lost before the end")
+fn lost(told: &[&str]) -> Result<i32, Stays> {
+    let told = told.iter().map(|line| (*line).to_owned());
+    Err(Stays::Lost(told.collect()))
 }
 
 #[test]
@@ -160,7 +161,7 @@ fn the_end_is_the_last_line_with_the_word_of_the_first() -> Outcome {
     ] {
         assert_eq!(
             bench.says(&[STARTED, PASSED, forged], 0)?.0,
-            lost(),
+            lost(&[PASSED, forged]),
             "{forged}"
         );
     }
@@ -170,8 +171,14 @@ fn the_end_is_the_last_line_with_the_word_of_the_first() -> Outcome {
 #[test]
 fn an_end_that_the_call_does_not_confirm_is_none() -> Outcome {
     let bench = Bench::cargo()?;
-    assert_eq!(bench.says(&[STARTED, PASSED, &ended(0)], 255)?.0, lost());
-    assert_eq!(bench.says(&[STARTED, "Compiling"], 0)?.0, lost());
+    let end = ended(0);
+    assert_eq!(
+        bench.says(&[STARTED, PASSED, &end], 255)?.0,
+        lost(&[PASSED, &end])
+    );
+    let (none, log) = bench.says(&[STARTED, "one", "two", "", "three", "four"], 0)?;
+    assert_eq!(none, lost(&["two", "three", "four"]));
+    assert!(log.ends_with("three\nfour\n"), "{log}");
     Ok(())
 }
 
@@ -231,9 +238,11 @@ fn a_machine_that_is_closed_or_silent_ran_nothing() -> Outcome {
     assert!(began.elapsed() < Duration::from_secs(15));
     let stops = Machine {
         silent: Duration::from_millis(200),
-        ..bench.machine(&format!("echo '{STARTED}'\nexec sleep 30\n"))?
+        ..bench.machine(&format!(
+            "echo '{STARTED}'\necho Compiling\nexec sleep 30\n"
+        ))?
     };
-    assert_eq!(bench.run(&stops)?.0, lost());
+    assert_eq!(bench.run(&stops)?.0, lost(&["Compiling"]));
     Ok(())
 }
 

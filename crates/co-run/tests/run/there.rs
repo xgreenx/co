@@ -259,6 +259,53 @@ fn a_run_for_the_other_machine_alone_that_may_not_go_ends() -> Outcome {
     Ok(())
 }
 
+/// Breaks: begin a run anew as often as the other machine loses it; count a loss where that machine was closed since; or end
+/// the run without what the machine said.
+#[test]
+fn a_run_that_the_other_machine_loses_again_and_again_ends() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let closed = bench.folder().join("closed");
+    let call = format!(
+        "[ -e '{}' ] && exit 255\n{}\n{STARTED}\necho 'the image lacks its compiler'\nexit 75",
+        closed.display(),
+        bench.hears("none")
+    );
+    for pipe in ["news.up", "news.go"] {
+        queue.pipe(pipe);
+    }
+    let what = What {
+        server: Some("an outsider's code".to_owned()),
+        ..bench.run(&TEST)?
+    };
+    let id = queue.sent_by(&bench, what, &call)?;
+    let losses = || -> Outcome<u8> {
+        queue.started("news");
+        Ok(queue.runs.one(id)?.entry.losses)
+    };
+    // Any run that is added has the first tried once more.
+    let again = || {
+        queue.add(queue.what(&["true"]));
+        queue.go("news");
+    };
+    assert_eq!(losses()?, 1);
+    for (is_closed, lost) in [(false, 2), (true, 0), (false, 1), (false, 2)] {
+        match is_closed {
+            true => fs::write(&closed, "")?,
+            false if closed.exists() => fs::remove_file(&closed)?,
+            false => {}
+        }
+        again();
+        assert_eq!(losses()?, lost, "{}", queue.output(id));
+    }
+    again();
+    let why = "the other machine began it 3 times and gave no end; its last lines: the image lacks its compiler";
+    assert_eq!(
+        queue.ended(id),
+        State::Ended(End::Unstarted(why.to_owned()))
+    );
+    Ok(())
+}
+
 /// Breaks: start the call in a group of its own; or queue a run anew that somebody took out.
 #[test]
 fn whoever_takes_a_run_out_ends_its_call() -> Outcome {
