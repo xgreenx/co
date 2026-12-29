@@ -256,6 +256,11 @@ impl World {
 
     /// Keeps an index of `commit` with two tests: one of `main`, one of nothing.
     fn tested(&self, commit: &str) -> Outcome {
+        self.tested_as(commit, r#""reads":[]}]"#)
+    }
+
+    /// The same where `last` ends the test of nothing.
+    fn tested_as(&self, commit: &str, last: &str) -> Outcome {
         self.kept(&format!(
             r#"{{"commit":"{commit}","items":[],"tests":{{"commit":"{commit}","files":[],"left_out":[["src/mac.rs","it_wakes"]],
                 "lacks":[],"scripts":{{}},"links":{{"packages":{{"":{{"name":"station","workspace":"",
@@ -265,7 +270,7 @@ impl World {
                 {{"package":"station","name":"station it_runs().","file":"tests/main.rs","first":1,"last":4,
                   "test":"station::main","for_tests":true,"uses":[0],"by_trait":[],"means":0,"stands_for":null,"reads":[]}},
                 {{"package":"station","name":"station it_brakes().","file":"tests/main.rs","first":6,"last":9,
-                  "test":"station::main","for_tests":true,"uses":[],"by_trait":[],"means":0,"stands_for":null,"reads":[]}}]}}}}}}"#
+                  "test":"station::main","for_tests":true,"uses":[],"by_trait":[],"means":0,"stands_for":null,{last}}}}}}}"#
         ))
     }
 
@@ -306,6 +311,20 @@ fn the_tests_of_a_change_are_printed_by_program_and_name() -> Outcome {
         &head[..7]
     );
     assert_eq!(all.stdout, expected, "{all}");
+    Ok(())
+}
+
+/// Break: leave out of the list a test that starts its own program where nothing tells what that runs.
+#[test]
+fn a_test_that_starts_its_own_program_is_named_in_the_list() -> Outcome {
+    let world = World::new()?;
+    world.tested_as(&world.base, r#""reads":[],"starts_unnamed":true}]"#)?;
+    let clone = world.folder.path().join("station");
+    fs::write(clone.join("src/main.rs"), "fn main() {\n    1;\n}\n")?;
+    clone.commit_all("a number");
+    let some = world.co(&["tests"])?;
+    let line = "\nNot known, since it starts its own program and nothing tells what that runs: station::main it_brakes.\n";
+    assert!(some.stdout.contains(line), "{some}");
     Ok(())
 }
 

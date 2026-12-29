@@ -110,7 +110,7 @@ const TRACES: &str = ".json.gz";
 const ENDING: &str = ".gz";
 /// The ending of the file of a commit's tests. Its number is that of the file's form: a change of that raises it, and each
 /// version finds none of another's.
-const TESTS: &str = ".tests-5.gz";
+const TESTS: &str = ".tests-6.gz";
 /// The ending of the file of what the tests of a commit ran, by the number of [`RECORD`]: a record of another form is none.
 const RAN: &str = ".ran-1.gz";
 const _: () = assert!(RECORD == 1, "the ending of a record's file names its form");
@@ -1793,19 +1793,24 @@ impl Nearest {
             left_out.retain(|_, test| test.as_ref().is_none_or(|one| !run.contains(one)));
             known.extend(run);
         }
+        let mut untold = before.untold;
+        untold.extend(after.untold);
         let named_by_none: BTreeSet<String> =
             before.unread.into_iter().chain(after.unread).collect();
-        Ok(Affected {
+        let mut affected = Affected {
             picked,
             known,
             left_out,
+            untold,
             unread: straight
                 .unread
                 .into_iter()
                 .filter(|file| named_by_none.contains(file))
                 .collect(),
             ..straight
-        })
+        };
+        affected.settle_untold();
+        Ok(affected)
     }
 }
 
@@ -1839,6 +1844,8 @@ impl Since {
     ) -> Result<Affected, RunError> {
         let after = self.of_main.picked(&self.clone, (tree, None), runner)?;
         let of_main = self.before.picked.clone().or(after.picked);
+        let mut untold = self.before.untold.clone();
+        untold.extend(after.untold);
         let Some(tests) = &self.own else {
             let ids = |commit| {
                 let files = Files {
@@ -1853,19 +1860,29 @@ impl Since {
             let unread: BTreeSet<String> = unread
                 .filter(|file| was.get(file) != now.get(file))
                 .collect();
-            return Ok(Affected {
+            let mut affected = Affected {
                 picked: of_main,
                 unread: unread.into_iter().collect(),
+                untold,
                 ..after
-            });
+            };
+            affected.settle_untold();
+            return Ok(affected);
         };
-        let own = tests.picked(&self.clone, tree, (None, None), runner)?;
+        let mut own = tests.picked(&self.clone, tree, (None, None), runner)?;
         let mut known = self.before.known.clone();
         known.extend(after.known);
+        if let Picked::Some { tests, .. } = &of_main {
+            let can: BTreeSet<&Test> = tests.iter().chain(&untold).collect();
+            own.untold
+                .retain(|test| can.contains(test) || !known.contains(test));
+        }
         let mut picked = own.picked.and(of_main, &known);
         if let Picked::Unlisted(no_list) = &mut picked {
             no_list.lacks = tests.lacks.first().cloned();
         }
-        Ok(Affected { picked, ..own })
+        let mut affected = Affected { picked, ..own };
+        affected.settle_untold();
+        Ok(affected)
     }
 }
