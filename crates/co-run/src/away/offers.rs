@@ -29,10 +29,7 @@ use similar::TextDiff;
 
 use super::{
     Stays,
-    git::{
-        Git,
-        Objects,
-    },
+    git::Git,
 };
 use crate::{
     entry::What,
@@ -188,17 +185,18 @@ impl Offers {
         Ok(Some(root.map_or(*nearest, |((top, _), _)| *top)))
     }
 
-    /// The patch for `what`, which failed on the files of `ran`, over those of `commit`; none where it is lost, which costs the
-    /// run nothing else.
+    /// The patch for `what`, which failed, over the files of `commit`; `differs` names those that the run read otherwise. None
+    /// where it is lost, which costs the run nothing else.
     pub(crate) fn patch_if_kept(
         &self,
-        (git, objects): (&Git<'_>, &Objects<'_>),
-        (commit, ran): (&Sha, &Sha),
+        git: &Git<'_>,
+        (commit, differs): (&Sha, &Result<BTreeSet<String>, Stays>),
         what: &What,
     ) -> Option<String> {
-        let patch = objects
-            .differs(commit, ran)
-            .and_then(|differs| self.patch(git, (commit, &differs), what));
+        let patch = differs
+            .as_ref()
+            .map_err(Stays::clone)
+            .and_then(|differs| self.patch(git, (commit, differs), what));
         patch.unwrap_or_else(|why| {
             tracing::warn!(%why, "co run: what the compiler offers to rewrite is lost");
             None
