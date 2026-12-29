@@ -212,8 +212,17 @@ pub enum Starts<'a> {
 
 /// Says what Clippy finds in a commit without a run of it.
 pub trait SaysClippy {
-    /// Whether that of `what` is nothing, once each place that it finds is in `log`; else why it says nothing of it.
-    fn is_clean(&self, what: &What, log: &mut dyn Write) -> Result<bool, Refusal>;
+    /// What it finds in that of `what`, once each place is in `log`; else why it says nothing of it.
+    fn said(&self, what: &What, log: &mut dyn Write) -> Result<Said, Refusal>;
+}
+
+/// What Clippy finds in a commit.
+#[derive(Debug)]
+pub struct Said {
+    /// Whether that is nothing.
+    pub is_clean: bool,
+    /// The [rewrites](crate::Offers::patch_of) that the compiler offers; none where it offers none.
+    pub patch: Option<String>,
 }
 
 /// A run in its own process. Its file is written from here alone, so an edit of the file changes nothing it does.
@@ -487,9 +496,10 @@ impl Turn {
         Ok(self.runs.write(&self.entry)?)
     }
 
-    /// The same, whose owner reads `text` of its end.
-    pub fn telling(mut self, text: String) -> Turn {
+    /// The same, whose owner reads `text` of its end, and what its checks found.
+    pub fn telling(mut self, text: String, finds: Option<String>) -> Turn {
         self.entry.tells = Some(text);
+        self.entry.finds = finds;
         self
     }
 
@@ -611,9 +621,12 @@ impl Turn {
     /// Its end by what `says` tells of its commit.
     fn said(&self, says: &dyn SaysClippy) -> End {
         let mut log = io::stdout();
-        match says.is_clean(&self.entry.what, &mut log) {
-            Ok(true) => End::Passed,
-            Ok(false) => End::Failed(Some(1)),
+        match says.said(&self.entry.what, &mut log) {
+            Ok(Said { is_clean: true, .. }) => End::Passed,
+            Ok(Said { patch, .. }) => {
+                self.offers(patch, &mut log);
+                End::Failed(Some(1))
+            }
             Err(why) => {
                 if let Err(error) = writeln!(
                     log,

@@ -118,7 +118,7 @@ const _: () = assert!(RECORD == 1, "the ending of a record's file names its form
 const MOST_OF_TESTS: u64 = 64 * 1024 * 1024;
 /// How the ending of the file begins of what clippy says of a commit; clippy's version follows. Its number is that of the
 /// file's form.
-const REMARKS: &str = ".clippy-1-";
+const REMARKS: &str = ".clippy-2-";
 /// How many bytes those of all commits may take together before one goes that none needs.
 const MOST_OF_REMARKS: u64 = 16 * 1024 * 1024;
 /// The file that names the newest commit of main.

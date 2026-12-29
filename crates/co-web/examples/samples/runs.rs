@@ -149,6 +149,7 @@ impl Queue {
             slow_server: None,
             cleared: None,
             tells: None,
+            finds: None,
             shut: None,
             losses: 0,
             ended: ended.map(at).transpose()?,

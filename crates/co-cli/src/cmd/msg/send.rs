@@ -161,9 +161,9 @@ pub struct Send {
     pub file: Vec<PathBuf>,
     /// A merge line: the pull request to merge, sent as `merge <link> at <sha>`, `tested on <commit>`, `merges by
     /// <method>` and `checks: <how they stand>` above the body: the main commit the head last merged in, read from
-    /// GitHub, the method approvals.toml gives the repository or a merge commit with `--joint`, and the head's required
-    /// checks. A line more names each test run approvals.toml asks for the files the pull request changes and the body
-    /// does not name, and, sent from the branch's folder, each changed settings file of the company that does not read.
+    /// GitHub, the method that the merge asks for, and the head's required checks. A line more names each test run
+    /// approvals.toml asks for the files the pull request changes and the body does not name, and, sent from the
+    /// branch's folder, each changed settings file of the company that does not read.
     /// You alone read which reviews it still needs, your own approve left out: a joint request's are read at its own
     /// head, and what it joins needs none. Its merge answers it and tells you with a notice that rides, or prompts when
     /// another head was merged.
@@ -173,7 +173,8 @@ pub struct Send {
     #[arg(long, requires = "merge")]
     pub sha: Option<String>,
     /// With `--merge`: it is a joint request, which merges by a merge commit whatever the repository's method, so the
-    /// pull requests it joins count as merged.
+    /// pull requests it joins count as merged. One with rows of several members merges so without this word, where the
+    /// repository allows a merge commit.
     #[arg(long, requires = "merge")]
     pub joint: bool,
     /// With `--merge`: nothing else has to happen before the merge, but for each `--after`. The line says so above the
@@ -232,10 +233,7 @@ impl Send {
                 merge.unnamed = unnamed.asked().map(<[String]>::to_vec);
                 Some(Landing {
                     tested_on: merge.tested_on.clone(),
-                    method: match merge.joint {
-                        true => AskedMethod::Merge,
-                        false => table.method_of(&merge.pr.repo),
-                    },
+                    method: (mail.method)(&merge.pr, merge.joint)?,
                     by_itself: merge.by_itself.clone(),
                     checks,
                     unnamed,
@@ -513,7 +511,7 @@ impl fmt::Display for Unasked<'_> {
 struct Landing {
     /// The main commit the head's checks ran on.
     tested_on: String,
-    /// How it merges: by the repository's method in approvals.toml, a joint request by a merge commit.
+    /// The method its merge asks for.
     method: AskedMethod,
     /// Its author's word that nothing else has to happen first.
     by_itself: Option<ByItself>,

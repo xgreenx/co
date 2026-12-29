@@ -257,6 +257,21 @@ impl Runs {
         Ok(open)
     }
 
+    /// What is read of the end of a push whose run, over as `seen`, said nothing of it itself: the commit may have gone once
+    /// the run began to send it.
+    pub fn unsaid(&self, seen: &Seen) -> String {
+        let id = seen.entry.id;
+        let what = match seen.entry.cleared {
+            None => format!("**Nothing was pushed:** its run {id} {}", seen.state),
+            Some(_) => format!(
+                "**Your push may not have gone:** its run {id} {}, after the checks, while it pushed",
+                seen.state
+            ),
+        };
+        let log = self.log(id);
+        format!("{what}. `git push` again; its output: {}", log.display())
+    }
+
     /// The checks of the push that run `push` makes which are not over.
     pub fn checking(&self, push: u64) -> Result<Vec<Seen>, RunsError> {
         let mut open = self.only(push, |_| true)?;

@@ -5,6 +5,7 @@ use co_store::store::ReadStore;
 use std::{
     borrow::Borrow,
     cell::RefCell,
+    collections::BTreeSet,
     fmt,
     slice,
     sync::OnceLock,
@@ -1062,22 +1063,27 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             helps: helps.map(|help| help.body.help.clone()).collect(),
             tags: tags.collect(),
             covers: covers.flatten(),
-            is_of_several: self.is_of_several(task, pr)?,
+            is_of_several: self.is_of_several(&listing, pr)?,
         })
     }
 
-    /// Whether several members took open rows of `task` that `pr` is for.
-    fn is_of_several(
+    /// Whether several members took open rows that `pr` is for, whichever of the tasks they are of.
+    pub(crate) fn is_of_several(
         &self,
-        task: Option<&Task>,
+        listing: &Listing,
         pr: &PullRequestRef,
     ) -> Result<bool, CompanyError> {
-        let last = |task: &Task| task.request(pr).map_or(0, |one| one.last_rows().len());
-        let Some(task) = task.filter(|task| last(task) > 1) else {
+        let rows = |task: &&Task| task.request(pr).map_or(0, |one| one.last_rows().len());
+        let tasks: Vec<&Task> = listing.iter().filter(|task| rows(task) > 0).collect();
+        if tasks.iter().map(rows).sum::<usize>() < 2 {
             return Ok(false);
-        };
-        let plan = self.store.as_ref().plan(task.id.as_str())?;
-        Ok(task.takers(pr, &plan).len() > 1)
+        }
+        let mut takers = BTreeSet::new();
+        for task in tasks {
+            let plan = self.store.as_ref().plan(task.id.as_str())?;
+            takers.extend(task.takers(pr, &plan));
+        }
+        Ok(takers.len() > 1)
     }
 }
 

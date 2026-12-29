@@ -12,6 +12,8 @@ too.
 co keeps its state below the home that the user database names, so the user may have no company yet.
 """
 
+from __future__ import annotations
+
 import os
 import pwd
 import shlex

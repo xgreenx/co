@@ -311,6 +311,38 @@ fn a_push_tells_its_own_end_and_none_of_its_checks() {
     assert!(lost, "{told:?}");
 }
 
+/// Breaks: tell the end of a push that a command waits to print, or that it printed; or keep it once that command is gone
+/// without a word.
+#[test]
+fn a_push_whose_end_was_printed_is_told_by_no_message() {
+    let case = Case::new();
+    let push = || {
+        let target = Target {
+            remote: "https://github.com/ada/engine.git".to_owned(),
+            refs: ["refs/heads/lights".to_owned()].into(),
+        };
+        let what = What {
+            push: Some(OfPush::Sends(target)),
+            ..Case::what(ADA, &["git", "push"])
+        };
+        case.runs.add(what, now()).expect("a place")
+    };
+    let [read, cut] = [(); 2].map(|()| push());
+    let [reads, is_cut] = [&read, &cut]
+        .map(|place| case.runs.reader(place.id()).expect("a command that waits"));
+    assert_eq!(case.told(), []);
+    let id = cut.id();
+    case.end(read, End::Failed(None));
+    case.end(cut, End::Failed(None));
+    assert_eq!(case.told(), [], "both are to be printed");
+    reads.printed().expect("it is printed");
+    drop(is_cut);
+    let told = case.told();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].1.contains(&format!("**Run {id} ")), "{told:?}");
+    assert_eq!(case.told(), []);
+}
+
 /// Breaks: wake a member at each passed run while it waits for one in another clone; or let a failed one, the last one or
 /// one beside a hold of the queue ride too, and the member rests with its answer in.
 #[test]
