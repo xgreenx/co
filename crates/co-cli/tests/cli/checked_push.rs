@@ -1357,30 +1357,23 @@ fn a_push_that_ends_while_the_newer_one_is_made_holds_nothing_up() {
     drop(goes_on);
 }
 
-/// Breaks: leave a check out without a word; or say nothing where none is left.
+/// Breaks: leave a check out without a word; or ask the settings for the tests, which the queue starts without them.
 #[test]
 fn a_check_that_the_queue_does_not_start_is_named_at_the_push() {
     let pushes = Pushes::with("away = \"away\"");
     let lanes = pushes.company.at("build/lanes.toml");
-    let starts = |programs: &str| {
-        let settings = fs::read_to_string(&lanes).expect("the settings");
-        let (before, after) = settings.split_once("programs = [").expect("a list");
-        let (_, after) = after.split_once(']').expect("its end");
-        fs::write(&lanes, format!("{before}programs = [{programs}]{after}"))
-            .expect("the settings");
-    };
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let (before, after) = settings.split_once("programs = [").expect("a list");
+    let (_, after) = after.split_once(']').expect("its end");
+    let settings = format!("{before}programs = [\"cargo check\"]{after}");
+    fs::write(&lanes, settings).expect("the settings");
     let clippy = "`cargo clippy --workspace --all-targets` checks no push here";
     let tests = "`cargo test --workspace --no-fail-fast` checks no push here";
-    starts("\"cargo test\"");
     let said = pushes.waits(&["push", "origin", "lights"]);
     assert!(said.contains(clippy) && !said.contains(tests), "{said}");
     let left = "`cargo clippy --workspace --all-targets` did not run, since";
     let tells = pushes.tells(1);
     assert!(tells.contains(left), "{tells}");
-    pushes.commits("bulb");
-    starts("\"cargo check\"");
-    let said = pushes.goes(&["push", "origin", "lights"]);
-    assert!(said.contains(clippy) && said.contains(tests), "{said}");
 }
 
 /// Breaks: look for what cleared a commit among the runs since the commit was made, by another clock than this one's; or read
