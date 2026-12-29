@@ -10,12 +10,15 @@ use std::{
         PathBuf,
     },
     process::Command,
+    time::Duration,
 };
 
 use co_core::{
+    CommandRunner as _,
     Env,
     Refusal,
-    StartsAlone as _,
+    RunError,
+    System,
 };
 
 use crate::{
@@ -193,6 +196,10 @@ impl Given for Command {
 /// The variable that names the oldest macOS a program is to run on. A C build script asks Xcode where it is not set, which
 /// takes minutes on a busy machine.
 const OLDEST: &str = "MACOSX_DEPLOYMENT_TARGET";
+/// How long the rustc of a run may take to answer. It may be a program of the commit, and holds the lane meanwhile.
+const ANSWERS: Duration = Duration::from_secs(10);
+/// The most bytes that are read of its answer.
+const LONGEST_ANSWER: u64 = 64 * 1024;
 
 /// A command that may build for macOS.
 pub(crate) trait ForMacos {
@@ -203,28 +210,35 @@ pub(crate) trait ForMacos {
 
 impl ForMacos for Command {
     fn for_the_oldest_macos(&mut self) -> Option<String> {
-        let env = self.env_given();
+        let mut env = self.env_given();
         if !cfg!(target_os = "macos") || env.0.contains_key(OsStr::new(OLDEST)) {
             return None;
         }
-        let mut rustc = Command::new("rustc");
-        rustc.args(["--print", "deployment-target"]).env_clear();
-        rustc.envs(env.0);
-        rustc.current_dir(self.get_current_dir().unwrap_or(Path::new(".")));
+        // A toolchain that is not there is the run's own to fetch, whose log shows it.
+        env.0.insert("RUSTUP_AUTO_INSTALL".into(), "0".into());
+        let asks = ["rustc", "--print", "deployment-target"].map(str::to_owned);
+        let asks = co_core::Command::new(asks, ANSWERS)
+            .env(env)
+            .cwd(self.get_current_dir().unwrap_or(Path::new(".")))
+            .guest(LONGEST_ANSWER);
         let unnamed = |why: &str| Some(format!("{OLDEST} stays unset: {why}"));
-        let said = match rustc.output_alone() {
+        let said = match System::default().run(&asks) {
             Ok(said) => said,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
-            Err(error) => return unnamed(&format!("rustc did not start: {error}")),
+            Err(RunError::Spawn { source, .. })
+                if source.kind() == io::ErrorKind::NotFound =>
+            {
+                return None;
+            }
+            Err(error) => return unnamed(&error.to_string()),
         };
         // Its answer is the variable and its value.
         let answer = String::from_utf8_lossy(&said.stdout);
         match answer.trim().split_once('=') {
-            Some((_, oldest)) if said.status.success() => {
+            Some((_, oldest)) if said.succeeded() => {
                 self.env(OLDEST, oldest);
                 None
             }
-            _ => unnamed(String::from_utf8_lossy(&said.stderr).trim()),
+            _ => unnamed(&said.said()),
         }
     }
 }

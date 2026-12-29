@@ -114,16 +114,15 @@ fn a_run_of_a_commit_alone_finds_the_program_that_goes_with_it() -> Outcome {
     Ok(())
 }
 
-/// Breaks: let the C build scripts of a run of a commit ask Xcode for the oldest macOS; name another than its own rustc does; or
-/// name it to a run that takes its caller's environment.
+/// Breaks: let the C build scripts of a run of a commit ask Xcode for the oldest macOS; name another than its own rustc does; have
+/// that rustc fetch a toolchain before the run begins; or name it to a run that takes its caller's environment.
 #[test]
 fn a_run_of_a_commit_builds_for_the_macos_that_its_rustc_names() -> Outcome {
     let (queue, lanes) = Machine::copying()?;
     let programs = queue.path("programs");
     fs::create_dir(&programs)?;
     let rustc = programs.join("rustc");
-    let answers =
-        "[ \"$*\" = '--print deployment-target' ] && echo MACOSX_DEPLOYMENT_TARGET=12.3";
+    let answers = "[ \"$RUSTUP_AUTO_INSTALL $*\" = '0 --print deployment-target' ] && echo MACOSX_DEPLOYMENT_TARGET=12.3";
     fs::write(&rustc, format!("#!/bin/sh\n{answers}\n"))?;
     fs::set_permissions(&rustc, Permissions::from_mode(0o755))?;
     let commit: Sha = queue.clone().commit_all("a change").parse()?;
