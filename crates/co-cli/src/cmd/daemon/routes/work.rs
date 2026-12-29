@@ -42,7 +42,10 @@ use co_watch::{
         ThroughRoute,
     },
     duty::Records,
-    lints::LintsServed,
+    lints::{
+        BelowServed,
+        LintsServed,
+    },
     next::{
         NextRoute,
         Nexts,
@@ -218,6 +221,9 @@ impl Common<'_> {
                 reviewed: Arc::clone(&self.open_changes) as Arc<dyn Reviewed>,
                 looks: self.daemon.head_looks.clone(),
             }),
+            Arc::new(BelowServed(
+                Arc::clone(&self.open_changes) as Arc<dyn Reviewed>
+            )),
             Arc::new(self.daemon.head_looks.clone()),
             Arc::new(PointServed {
                 state: self.daemon.linter.state.clone(),
