@@ -509,8 +509,8 @@ pub enum LintsError {
     },
     /// No copy as short as that is known.
     #[error(
-        "{LINTS}: `words` of [lint.{COPIED}] is {0}, and the least is {}",
-        Block::WORDS
+        "{LINTS}: `words` of [lint.{COPIED}] is {0}, and the least is {least}",
+        least = Block::WORDS
     )]
     TooFewWords(usize),
 }
