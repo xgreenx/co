@@ -14,6 +14,7 @@ use clap::Args;
 use co_core::{
     Decision,
     MANAGER,
+    PrState,
     PullRequestRef,
     Refusal,
     Subject,
@@ -23,7 +24,6 @@ use co_core::{
 use co_github::{
     GitHub,
     GitHubError,
-    OpenPull,
     PullRequest,
 };
 use co_lints::Linted;
@@ -171,11 +171,11 @@ struct Opened {
 
 impl Opened {
     fn of(github: &impl GitHub, url: &PullRequestRef) -> Result<Opened, Refusal> {
-        let mut open = github.open_pulls(&url.repo)?.into_iter();
-        let Some(OpenPull { body, .. }) = open.find(|one| one.pr == *url) else {
-            return Err(Refusal::new(format!("{url} is not open")));
-        };
         let read = Opened::read(github, url)?;
+        if read.state != PrState::Open {
+            return Err(Refusal::new(format!("{url} is not open")));
+        }
+        let body = github.issue_text(url)?.body.unwrap_or_default();
         Ok(Opened { read, body })
     }
 

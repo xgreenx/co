@@ -1,6 +1,8 @@
 //! `co pr link`, `merge`, `tag` and `diff` as `co` takes them on its command line: what each prints and
 //! writes.
 
+mod handed;
+
 use std::{
     collections::{
         BTreeMap,
@@ -130,6 +132,7 @@ use co_messages::{
     },
     queue::{
         Item,
+        LastMergeLinesRoute,
         OpenRoute,
     },
 };
@@ -336,6 +339,9 @@ impl Case {
             }
             if asked.route == MovesRoute::NAME {
                 return Answer::of(&Moves::default());
+            }
+            if asked.route == LastMergeLinesRoute::NAME {
+                return Answer::of(&Vec::<MergeLine>::new());
             }
             if asked.route == TokenRoute::NAME && hands.load(Ordering::Relaxed) {
                 return Answer::of(&Handed::Token(Secret("a-token".to_owned())));
