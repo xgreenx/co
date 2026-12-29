@@ -1052,6 +1052,41 @@ fn a_push_before_the_verdict_calls_nobody_again() {
     assert_eq!([FIRST, LEAD].map(|member| seats.open(member)), [1, 0]);
 }
 
+/// Breaks: go by the commit that GitHub told last though its readers judged a newer one, and they are called for the older;
+/// or ask GitHub again at each pass after a verdict.
+#[test]
+fn a_verdict_at_a_newer_commit_calls_nobody_for_the_older_one() {
+    let mut seats = Seats::of(READY);
+    seats.called();
+    seats.take(FIRST, None).unwrap();
+    seats.called();
+    let judged = |seats: &Seats, sha: &str| {
+        let verdict = Verdict {
+            sha: Some(commit_id(sha)),
+            ..verdict_of("developer", Decision::Approve)
+        };
+        seats.desk.tasks.clock().set(seats.desk.duties.clock.now());
+        seats.write(FIRST, verdict);
+    };
+    seats.desk.at("2026-12-17T10:06:00Z");
+    // GitHub's event of the push comes later.
+    seats.reads(Arc::new(Told { sha: NEXT, ..READY }.into()));
+    judged(&seats, NEXT);
+    assert_eq!(seats.called(), [""; 0]);
+    assert_eq!(seats.open(FIRST), 0);
+
+    seats.desk.at("2026-12-17T10:07:00Z");
+    judged(&seats, HEAD);
+    let read = |seats: &mut Seats| {
+        seats.called();
+        let calls = seats.duty.github.take_calls();
+        calls.get("heads").map_or(0, |heads| heads.calls)
+    };
+    read(&mut seats);
+    seats.desk.at("2026-12-17T10:07:10Z");
+    assert_eq!([read(&mut seats), read(&mut seats)], [0, 0]);
+}
+
 /// Break: read with a carry of its own at each pass, and GitHub is asked for the base at every line of the task's log.
 #[test]
 fn a_verdict_alone_asks_github_for_no_base_again() {

@@ -517,6 +517,8 @@ pub(crate) struct Open {
     /// Whether its author may stand for the reviews every request needs.
     own: bool,
     events: usize,
+    /// When its last verdict was given, where its task changed since the last look.
+    judged: Option<At>,
     /// Its task, where that changed since the last look.
     changed: Option<Arc<Task>>,
 }
@@ -589,6 +591,7 @@ impl Open {
                     named,
                     own,
                     events,
+                    judged: (!same).then(|| Open::judged(task, name)).flatten(),
                     changed: (!same).then(|| Arc::clone(task)),
                 };
                 let lead = task.lead(gone);
@@ -627,6 +630,14 @@ impl Open {
     /// the member that linked it reviews it like any other.
     fn is_by(&self, session: &str) -> bool {
         self.outside.is_none() && self.author == session
+    }
+
+    /// When the last verdict on `change` of `task` was given.
+    fn judged(task: &Task, change: &ChangeName) -> Option<At> {
+        let thread = task.thread(&change.subject());
+        let mut entries = thread.iter().rev();
+        let last = entries.find(|entry| entry.verdict().is_some())?;
+        Some(last.event.at)
     }
 }
 
@@ -902,7 +913,8 @@ impl Round<'_> {
 }
 
 impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
-    /// Reads from GitHub each of `open` that is new, that an event named, or whose last read is old.
+    /// Reads from GitHub each of `open` that is new, that an event named, that was judged since its last read, or whose last
+    /// read is old.
     fn look(&mut self, open: &[Open], now: Timestamp) -> Result<(), GitHubError> {
         let named = self.news.take();
         let looked = &mut self.looked.live;
@@ -913,6 +925,11 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 && now.duration_since(live.read).unsigned_abs() < EVERY
         });
         for one in open {
+            // The event of a push may come after the verdict on it, or never.
+            let read = looked.get(&one.change).map(|live| At::from(live.read));
+            if one.judged.zip(read).is_some_and(|(at, read)| at >= read) {
+                looked.remove(&one.change);
+            }
             if let Some(opened) = &one.here {
                 looked.insert(one.change.clone(), Live::of(opened, now));
             }
