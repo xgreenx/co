@@ -45,6 +45,7 @@ use co_store::{
     settings::Settings,
     task::{
         Entry,
+        Of,
         Task,
         Turn,
         Turns,
@@ -270,9 +271,14 @@ impl Open {
         let thread = root
             .join(&self.task.id)
             .join(Task::thread_path(&self.change));
+        let id = &self.task.id;
+        let rows = self.task.rows_of(&self.change, Of::Any).iter();
+        let summed: String = rows
+            .filter(|row| self.task.summaries.contains_key(*row))
+            .map(|row| format!("\nHow far row {row} was: `co summary {id} {row}`"))
+            .collect();
         format!(
-            "{}: {} asked for changes on {} at {sha}. {next}\nFindings: {}",
-            self.task.id,
+            "{id}: {} asked for changes on {} at {sha}. {next}\nFindings: {}{summed}",
             by.join(", "),
             self.change,
             thread.display()

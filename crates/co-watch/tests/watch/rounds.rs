@@ -6,10 +6,12 @@ use co_core::{
     Body,
     Decision,
     Group,
+    PrRow,
     PrSettled,
     PrState,
     Sha,
     StaffLimits,
+    Summed,
     Verdict,
 };
 use co_fixtures::{
@@ -178,6 +180,28 @@ fn the_changes_of_a_round_come_in_one_message_once_every_seat_answered() {
     assert_eq!(reviews.told(SOON), [reviews.whole(AUTHOR, by)]);
     reviews.approve(&[ARCHITECT, AUDITOR]);
     assert_eq!(reviews.told(OVER), []);
+}
+
+/// Break: name no summary, and the author whose conversation holds the row no more looks for how far it was.
+#[test]
+fn the_changes_name_the_summary_of_the_row() {
+    let mut reviews = Reviews::new();
+    let row = PrRow {
+        url: pull(URL).into(),
+        row: "A".to_owned(),
+        beside: vec!["B".to_owned()],
+    };
+    reviews.write("developer", row);
+    let summed = Summed {
+        row: "A".to_owned(),
+        text: "The lock is built.".to_owned(),
+    };
+    reviews.write("developer", summed);
+    reviews.approve(&[DEVELOPER, AUDITOR, PEER]);
+    reviews.changes(LEAD);
+    let (to, asked) = reviews.whole(AUTHOR, "team-lead (dry-team-lead)");
+    let told = format!("{asked}\nHow far row A was: `co summary {TASK} A`");
+    assert_eq!(reviews.told(SOON), [(to, told)]);
 }
 
 /// Break: end a round on `changes` alone, and those given first reach nobody once the last seat approves.

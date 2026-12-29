@@ -155,7 +155,7 @@ pub struct Prompt {
 }
 
 impl Prompt {
-    /// What the member's empty conversation reads first, where nothing needs `conversation` any more and its note stands;
+    /// What the member's empty conversation reads first, where nothing needs `conversation` any more and its summaries stand;
     /// none while the owner's hold or a person's stop does.
     fn begins(
         conversation: String,

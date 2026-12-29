@@ -341,12 +341,23 @@ impl crate::Company<'_> {
                 None => self.pages(BTreeSet::new())?.page(task),
             };
         }
+        self.lets_read("co task show", task)?;
+        self.pages(BTreeSet::new())?.page(task)
+    }
+
+    /// Refuses `what`, a command that prints texts of `task`, where those stay with its members and the caller is none.
+    pub(crate) fn lets_read(&self, what: &str, task: &TaskId) -> Result<(), Refusal> {
+        let refused = |e: &dyn fmt::Display| Refusal::new(format!("{what}: {e}"));
+        let closed = self.build().closed_tasks().map_err(|e| refused(&e))?;
+        if closed.named(task.as_str()).is_none() {
+            return Ok(());
+        }
         let store = self.reader()?;
         let held = store.load(task.as_str()).map_err(|e| refused(&e))?;
         let roster = store.roster().map_err(|e| refused(&e))?;
         let staff = Directory::of(std::iter::empty(), &roster);
         match staff.shows(&held, self.session()?, &closed) {
-            true => self.pages(BTreeSet::new())?.page(task),
+            true => Ok(()),
             false => Err(refused(&format!("{task} stays with its members"))),
         }
     }

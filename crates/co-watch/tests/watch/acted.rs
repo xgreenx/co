@@ -33,6 +33,7 @@ use co_messages::{
         Answer,
         Asking,
     },
+    files::Files,
     messages::{
         record::{
             MessageId,
@@ -245,6 +246,7 @@ impl Asks {
                 state.join("projects"),
             )),
             clock: Arc::clone(&self.desk.duties.sends.clock),
+            files: Files::beside(state),
         }
     }
 

@@ -1,0 +1,325 @@
+//! Files beside messages: which are asked for, with whose token, and who gets them.
+
+use co_reader::{
+    Ask,
+    FileContent,
+    GivenFile,
+    LeftOut,
+};
+use co_slack::Heard;
+
+use crate::{
+    made_up::{
+        MadeUp,
+        Reply,
+    },
+    office::{
+        Did,
+        Office,
+        Post,
+        REPLIES,
+        UNREADABLE,
+        at,
+        heard,
+        slack,
+    },
+};
+
+/// The head of a PNG of 800 by 600 pixels.
+const PICTURE: &[u8] =
+    b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x03\x20\0\0\x02\x58\x08\x02\0\0\0";
+/// The same of 30,000 by 30,000 pixels.
+const HUGE: &[u8] =
+    b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x75\x30\0\0\x75\x30\x08\x02\0\0\0";
+const WARNING: &str = "Don't send keys or passwords, also not in a picture.";
+
+/// The first message of a thread, by `user`, with files as `files` lists them.
+fn thread(user: &str, files: &str) -> Reply {
+    let text = format!(
+        r#"{{"ok":true,"messages":[{{"type":"message","user":"{user}","text":"See","ts":"1760000000.000100","files":[{files}]}}]}}"#
+    );
+    Reply(200, "", text.leak())
+}
+
+/// A file as Slack lists it, at `address`.
+fn listed(address: &str, size: usize) -> String {
+    format!(
+        r#"{{"id":"F1","name":"<!channel> evil.example @/etc/hosts","mimetype":"image/png","mode":"hosted","is_external":false,"size":{size},"url_private":"{address}"}}"#
+    )
+}
+
+/// One at `path` where Slack keeps its files.
+fn kept(path: &str, bytes: &[u8]) -> String {
+    listed(&format!("https://files.slack.com/{path}"), bytes.len())
+}
+
+/// A message that says `words`, the first of its thread.
+fn first(words: &str) -> Heard {
+    heard("U0ADA", words, 0)
+}
+
+/// What came of a message.
+struct Came {
+    said: Vec<String>,
+    /// The paths that were asked for, each with the token it was asked with.
+    asked: Vec<(String, String)>,
+    office: Office,
+}
+
+impl Came {
+    /// Of `heard`, which Slack lists as `reply` says.
+    fn of(slack: MadeUp, office: Office, heard: &Heard) -> Came {
+        let attendant = slack.attendant(&office);
+        attendant.book().take(heard, at(10)).expect("taken");
+        attendant.settle(heard, at(10)).expect("settled");
+        drop(attendant);
+        let mut came = Came {
+            said: Vec::new(),
+            asked: Vec::new(),
+            office,
+        };
+        for call in slack.calls() {
+            if call.line == "POST /api/chat.postMessage" {
+                let post: Post = serde_json::from_str(&call.body).expect("a post");
+                came.said.push(post.text);
+            } else if let Some((_, path)) = call.line.split_once("/files/") {
+                came.asked.push((path.to_owned(), call.bearer));
+            }
+        }
+        came
+    }
+
+    /// What there is of the one file of the one question.
+    fn read(&self) -> FileContent {
+        let read = self.office.read();
+        let [files] = &read[..] else {
+            panic!("{read:?}")
+        };
+        let [file] = &files[..] else {
+            panic!("{files:?}")
+        };
+        file.content.clone()
+    }
+
+    /// The files that went to the team.
+    fn handed(&self) -> Vec<GivenFile> {
+        let did = self.office.did();
+        let files = did.iter().find_map(|did| match did {
+            Did::Handed(task) => Some(task.files.clone()),
+            Did::Asked(question) => Some(question.files.clone()),
+            Did::Sorted { .. } | Did::Replied | Did::Cancelled(..) => None,
+        });
+        files.expect("nothing went to the team")
+    }
+}
+
+/// Break: name the file as its sender did, and Slack makes a link and a call to everybody of it.
+#[test]
+fn a_picture_goes_to_the_model_and_is_told_by_its_number_alone() {
+    let slack = slack(&[(REPLIES, &[thread("U0ADA", &kept("T0-F1/a.png", PICTURE))])])
+        .holding("T0-F1/a.png", PICTURE);
+    let office = Office::that_reads(Ask::Question);
+    let came = Came::of(slack, office, &first("What is this?"));
+    assert_eq!(came.read(), FileContent::Read(PICTURE.to_vec().into()));
+    let asked = ("T0-F1/a.png".to_owned(), "Bearer xoxb-made-up".to_owned());
+    assert_eq!(came.asked, [asked]);
+    let [said] = &came.said[..] else {
+        panic!("{:?}", came.said)
+    };
+    let told = format!("I read file 1, a picture. {WARNING}");
+    assert!(
+        said.starts_with("At six.") && said.ends_with(&told),
+        "{said}"
+    );
+    assert!(
+        !said.contains("channel") && !said.contains("evil"),
+        "{said}"
+    );
+}
+
+/// Breaks: compare the start of the host; leave the user name or the port in; take any address that Slack names.
+#[test]
+fn the_token_goes_to_no_other_address() {
+    for address in [
+        "https://files.slack.com@evil.example/a.png",
+        "https://files.slack.com:8443/a.png",
+        "https://me@files.slack.com/a.png",
+        "https://evil-files.slack.com/a.png",
+        "https://evil.example/https://files.slack.com/a.png",
+        "https://files.slack.com.evil.example/a.png",
+        "http://files.slack.com/a.png",
+        "https://files.slack.com/a.png\\u0000",
+        "https://files.slack.com/{a,b}.png",
+        "https://files.slack.com/a.png#b",
+        "",
+    ] {
+        let listed = listed(address, PICTURE.len());
+        let slack = slack(&[(REPLIES, &[thread("U0ADA", &listed)])]);
+        let office = Office::that_reads(Ask::Question);
+        let came = Came::of(slack, office, &first("What is this?"));
+        assert_eq!(
+            came.read(),
+            FileContent::Left(LeftOut::Unloaded),
+            "{address}"
+        );
+        assert_eq!(came.asked, [], "{address}");
+    }
+}
+
+/// Break: follow where the answer points, and the token goes there.
+#[test]
+fn a_redirect_is_followed_nowhere() {
+    let other = MadeUp::with(&[]).holding("stolen", PICTURE);
+    let header = format!(
+        "Location: http://127.0.0.1:{}/files/stolen\r\n",
+        other.port()
+    );
+    let slack = slack(&[(REPLIES, &[thread("U0ADA", &kept("a.png", PICTURE))])])
+        .answering("a.png", (302, header), b"");
+    let office = Office::that_reads(Ask::Question);
+    let came = Came::of(slack, office, &first("What is this?"));
+    assert_eq!(came.read(), FileContent::Left(LeftOut::Unloaded));
+    assert_eq!(other.calls(), []);
+}
+
+/// Breaks: read a page that asks for a sign-in as a text; keep the first bytes of a file longer than Slack says.
+#[test]
+fn a_file_of_another_size_than_slack_says_is_not_read() {
+    for bytes in [&b"<html>Sign in</html>"[..], &PICTURE.repeat(9000)] {
+        let slack = slack(&[(REPLIES, &[thread("U0ADA", &kept("a.png", PICTURE))])])
+            .holding("a.png", bytes);
+        let office = Office::that_reads(Ask::Question);
+        let came = Came::of(slack, office, &first("What is this?"));
+        assert_eq!(came.read(), FileContent::Left(LeftOut::Unloaded));
+    }
+}
+
+/// Break: go by the name or by Slack's word for what a file is.
+#[test]
+fn what_no_session_may_read_is_left_out_with_its_reason() {
+    let secret = format!("token = ghp_{}", "a1".repeat(18));
+    for (bytes, why) in [
+        (HUGE, LeftOut::Large),
+        (b"PK\x03\x04 and more", LeftOut::Kind),
+        (b"%PDF-1.7 <</Encrypt 5 0 R>>", LeftOut::Locked),
+        (secret.as_bytes(), LeftOut::Credential),
+    ] {
+        let slack = slack(&[(REPLIES, &[thread("U0ADA", &kept("a.png", bytes))])])
+            .holding("a.png", bytes);
+        let office = Office::that_reads(Ask::Question);
+        let came = Came::of(slack, office, &first("What is this?"));
+        assert_eq!(came.read(), FileContent::Left(why));
+    }
+}
+
+/// Break: load each file that a message names, however many there are.
+#[test]
+fn four_files_are_read_and_each_other_is_named() {
+    let files: Vec<String> = (0..6).map(|_| kept("a.png", PICTURE)).collect();
+    let slack = slack(&[(REPLIES, &[thread("U0ADA", &files.join(","))])])
+        .holding("a.png", PICTURE);
+    let office = Office::that_reads(Ask::Question);
+    let came = Came::of(slack, office, &first("What is this?"));
+    assert_eq!(came.asked.len(), 4);
+    let left = "I left out file 5: four are read at most. I left out file 6: four are read at most.";
+    assert!(came.said[0].contains(left), "{:?}", came.said);
+}
+
+/// Break: answer that the message is empty.
+#[test]
+fn files_without_words_are_a_question() {
+    let slack = slack(&[(REPLIES, &[thread("U0ADA", &kept("a.png", PICTURE))])])
+        .holding("a.png", PICTURE);
+    let office = Office::that_reads(Ask::Task);
+    let came = Came::of(slack, office, &first(""));
+    assert_eq!(came.office.did(), [Did::Replied]);
+    assert!(came.said[0].starts_with("At six."), "{:?}", came.said);
+}
+
+/// Breaks: hand the picture over before anybody looked at it; or say that it went along.
+#[test]
+fn a_picture_with_a_credential_goes_to_no_task() {
+    let files = [kept("a.png", PICTURE), kept("b.png", PICTURE)].join(",");
+    let slack = slack(&[(REPLIES, &[thread("U0ADA", &files)])])
+        .holding("a.png", PICTURE)
+        .holding("b.png", PICTURE);
+    let mut office = Office::that_reads(Ask::Task);
+    office.credentials = vec![2];
+    let came = Came::of(slack, office, &first("Task: mend this"));
+    let contents: Vec<FileContent> =
+        came.handed().into_iter().map(|file| file.content).collect();
+    let read = FileContent::Read(PICTURE.to_vec().into());
+    assert_eq!(contents, [read, FileContent::Left(LeftOut::Credential)]);
+    let said = &came.said[0];
+    assert!(said.starts_with("Taken as a task."), "{said}");
+    assert!(said.contains("I read file 1, a picture."), "{said}");
+    assert!(
+        said.contains("File 2 seems to show a credential, so I left it out."),
+        "{said}"
+    );
+}
+
+/// Break: send every file of the thread to the team, and somebody without a right there writes to it.
+#[test]
+fn somebody_else_s_file_helps_an_answer_and_never_reaches_the_team() {
+    let theirs = thread("U0CAT", &kept("cat.png", PICTURE));
+    let slack = slack(&[(REPLIES, &[theirs])]).holding("cat.png", PICTURE);
+    let mut office = Office::that_reads(Ask::Question);
+    office.knows = false;
+    let question = Heard {
+        thread: first("").time,
+        ..heard("U0ADA", "What is this?", 9)
+    };
+    let came = Came::of(slack, office, &question);
+    assert_eq!(came.read(), FileContent::Read(PICTURE.to_vec().into()));
+    assert_eq!(came.handed(), []);
+}
+
+/// Break: lose the task with its files where the application may not read the place.
+#[test]
+fn a_task_goes_on_without_files_that_slack_does_not_show() {
+    let slack = slack(&[(REPLIES, &[UNREADABLE])]);
+    let task = Heard {
+        files: true,
+        ..first("Task: mend this")
+    };
+    let came = Came::of(slack, Office::that_reads(Ask::Task), &task);
+    assert_eq!(came.handed(), []);
+    let line = "Taken as a task, without its files: I can't read them here.";
+    assert_eq!(came.said, [line]);
+}
+
+/// Break: load the files and have them looked through at each new try, and a store without room costs a session each time.
+#[test]
+fn files_are_loaded_and_looked_through_once_for_all_tries() {
+    let file = FileContent::Read(PICTURE.to_vec().into());
+    for (ask, words) in [(Ask::Task, "Task: mend this"), (Ask::Question, "Why?")] {
+        let slack = slack(&[(REPLIES, &[thread("U0ADA", &kept("a.png", PICTURE))])])
+            .holding("a.png", PICTURE);
+        let mut office = Office::that_reads(ask);
+        office.knows = false;
+        office.credentials = vec![2];
+        *office.full.get_mut().expect("the count") = 3;
+        let heard = first(words);
+        let attendant = slack.attendant(&office);
+        attendant.book().take(&heard, at(10)).expect("taken");
+        for _ in 0..3 {
+            assert!(attendant.settle(&heard, at(10)).is_err());
+        }
+        // The files that were asked for since it was asked last.
+        let loads = || {
+            let calls = slack.calls().into_iter();
+            calls.filter(|call| call.line.contains("/files/")).count()
+        };
+        assert_eq!(loads(), 1);
+        attendant.settle(&heard, at(10)).expect("settled");
+        assert_eq!((office.looks(), loads()), (1, 0));
+        drop(attendant);
+        let handed = office.did().into_iter().find_map(|did| match did {
+            Did::Handed(task) => Some(task.files),
+            Did::Asked(question) => Some(question.files),
+            _ => None,
+        });
+        assert_eq!(handed.expect("handed")[0].content, file);
+    }
+}

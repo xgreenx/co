@@ -42,6 +42,38 @@ fn a_member_that_lets_a_row_go_hears_its_next_piece() {
     assert!(left.out.ends_with(&format!("\n{PIECE}\n")), "{}", left.out);
 }
 
+/// Break: name a part of which nothing is said, or leave out one that is.
+#[test]
+fn a_take_prints_what_is_known_of_a_row_let_go() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("dev-10", "developer");
+    case.plan("| task | owner | state |\n|---|---|---|\n| A. the docs | free (developer) | open |\n");
+    let left = Left {
+        name: "dev-9".to_owned(),
+        row: "A".to_owned(),
+        waits: Vec::new(),
+        branch: None,
+        done: "the first page".to_owned(),
+        left: String::new(),
+        tried: String::new(),
+        known: "the second one is long".to_owned(),
+        changes: String::new(),
+        because: Some("rested for a day".to_owned()),
+        back: None,
+        handed_on: BTreeMap::new().into(),
+    };
+    let task = &case.task;
+    let written = case
+        .folder
+        .append(task, &session("local_dev-9"), left.into(), None);
+    written.expect("the row given back");
+    let next = case.co("dev-10", &["take", task, "A"], "");
+    let told = "dev-9 had it and rested for a day. What `co` knows of the work:\n  Done: the first page\n  \
+                Known from the work: the second one is long\n";
+    assert!(next.out.contains(told), "{}{}", next.out, next.err);
+}
+
 /// Breaks: ask a row given back for a question or a summary; let one that waits go without them; take both at once; or keep
 /// from the next member that the open request is theirs.
 #[test]
