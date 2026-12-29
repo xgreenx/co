@@ -98,9 +98,6 @@ const SUBMODULE: &str = "160000";
 const TEXT: [&str; 2] = ["100644", "100755"];
 const NO_FILE: &str = "000000";
 
-/// The folder on the other machine that each new branch begins with a copy of, whatever its repository calls that branch.
-const MAIN: &str = "main";
-
 /// A key that an earlier version read and this one passes over.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Gone;
@@ -299,15 +296,10 @@ pub struct Job {
 }
 
 impl Job {
-    /// The branch whose folder there `what` builds in with the files of `commit`: that of `main` for GitHub's own `main`
-    /// alone, since each new branch begins with a copy of it.
-    fn line(what: &What, commit: &Sha, main: &Sha) -> String {
-        match &what.branch {
-            _ if commit == main => MAIN.to_owned(),
-            Some(branch) if branch != MAIN => branch.clone(),
-            Some(_) => "main-edited".to_owned(),
-            None => "no-branch".to_owned(),
-        }
+    /// The branch whose folder there `what` builds in.
+    fn line(what: &What) -> String {
+        let bare = || "no-branch".to_owned();
+        what.branch.clone().unwrap_or_else(bare)
     }
 
     /// Whether one call takes it along with `first`: both are on the same files.
@@ -495,7 +487,7 @@ impl Away<'_> {
                 // found by it.
                 commit: git.commit_now(&goes, &tree)?,
                 tree,
-                branch: Job::line(what, &goes, &files.shown.main),
+                branch: Job::line(what),
                 command,
                 hosted: what.github,
                 runners: self.runners.clone(),
@@ -522,7 +514,7 @@ impl Away<'_> {
         Ok(Job {
             repo: repo.clone(),
             tree: git.tree_of(&commit)?,
-            branch: Job::line(what, &commit, &files.shown.main),
+            branch: Job::line(what),
             commit,
             command,
             hosted: None,

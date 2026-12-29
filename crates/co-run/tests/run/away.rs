@@ -1691,22 +1691,17 @@ fn a_submodule_goes_where_github_shows_it_or_the_search_passes_it() -> Outcome {
     Ok(())
 }
 
-/// Breaks: give the files of a branch to the folder of `main`, from which each new one begins, or those that a clone of
-/// `main` changed; keep it empty of GitHub's own; or stop a clone that stands on no branch.
+/// Breaks: build each branch in one folder, or stop a clone that stands on no branch.
 #[test]
 fn a_run_goes_to_the_folder_of_its_branch() -> Outcome {
     let bench = Bench::open()?;
-    let branch = |what: &What| bench.job(what).map(|job| job.branch);
-    bench.git(&["checkout", "-q", "-b", "work/one"])?;
-    assert_eq!(branch(&bench.run(&TEST)?)?, "main", "the files are its own");
-    let edited = bench.of(bench.edited("kept.txt", "of work\n")?)?;
-    assert_eq!(branch(&edited)?, "work/one");
-    bench.commit(&[])?;
-    assert_eq!(branch(&bench.run(&TEST)?)?, "work/one");
-    bench.git(&["checkout", "-q", "-b", "main"])?;
-    assert_eq!(branch(&bench.run(&TEST)?)?, "main-edited");
+    let branch = || bench.job(&bench.run(&TEST)?).map(|job| job.branch);
+    for name in ["work/one", "main"] {
+        bench.git(&["checkout", "-q", "-b", name])?;
+        assert_eq!(branch()?, name);
+    }
     bench.git(&["checkout", "-q", "--detach"])?;
-    assert_eq!(branch(&bench.run(&TEST)?)?, "no-branch");
+    assert_eq!(branch()?, "no-branch");
     Ok(())
 }
 

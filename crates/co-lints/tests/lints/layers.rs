@@ -69,11 +69,7 @@ const NAMES_MAIN: [(&str, &[&str]); 6] = [
     ),
     (
         "a folder or a repository that `co` makes",
-        &[
-            "co-cli/src/cmd/daemon/compiler.rs",
-            "co-run/src/away.rs",
-            "co-run/src/copies.rs",
-        ],
+        &["co-cli/src/cmd/daemon/compiler.rs", "co-run/src/copies.rs"],
     ),
     (
         "the key of a settings row that holds the branch",
