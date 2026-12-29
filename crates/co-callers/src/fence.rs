@@ -561,23 +561,26 @@ impl Inside {
     }
 
     /// Kills all that runs inside, and answers how many those were. Each is stopped before any is killed: one that runs on
-    /// could start another meanwhile.
+    /// could start another meanwhile. Where a list does not read, what was stopped by then is killed all the same.
     fn kill(&self) -> io::Result<usize> {
         let mut stopped = BTreeSet::new();
-        loop {
-            let mut running = self.running()?;
+        let listed = loop {
+            let mut running = match self.running() {
+                Ok(running) => running,
+                Err(error) => break Err(error),
+            };
             running.retain(|process| stopped.insert(process.0));
             if running.is_empty() {
-                break;
+                break Ok(());
             }
             for process in running {
                 process.send(Signal::STOP);
             }
-        }
+        };
         for pid in &stopped {
             Process(*pid).send(Signal::KILL);
         }
-        Ok(stopped.len())
+        listed.map(|()| stopped.len())
     }
 }
 
