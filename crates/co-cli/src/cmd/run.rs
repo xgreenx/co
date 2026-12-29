@@ -1251,7 +1251,7 @@ impl AddArgs {
         let (picked, tests) = match choice? {
             Choice::Unasked => (None, String::new()),
             Choice::All(said) => (None, said),
-            Choice::Some(picked, said) => (Some(picked), said),
+            Choice::Some { picked, said, .. } => (Some(picked), said),
             Choice::Nothing(said) => return Ok((files.repo, Found::Nothing(said))),
             Choice::Unlisted(no_list) => {
                 return Ok((files.repo, Found::Untold(Untold(no_list))));
