@@ -683,7 +683,7 @@ impl Desk {
     /// The index of `commit`, whose code was compiled, with a list of its tests that holds none.
     fn index_with_tests(commit: &Sha) -> Index {
         let text = format!(
-            r#"{{"commit":"{commit}","items":[],"files":[],"tests":{{"commit":"{commit}","left_out":[],"lacks":[],
+            r#"{{"commit":"{commit}","items":[],"files":[],"tests":{{"commit":"{commit}","files":[],"left_out":[],"lacks":[],
                 "scripts":{{}},"links":{{"packages":{{}},"pieces":[]}}}}}}"#
         );
         Index::read(text.as_bytes()).expect("an index")
