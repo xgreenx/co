@@ -24,6 +24,7 @@ use crate::{
         solc::Version,
     },
     lints::Lints,
+    testcode::TestFiles,
     texts::{
         MOST_TEXT,
         Texts,
@@ -191,10 +192,11 @@ impl Switched {
                                `else`; a `require` of a bare `true` or `false`; a modifier that writes, acts after `_`, \
                                or is overridden; most modifiers of a library; a check in a function that returns a \
                                storage or calldata pointer";
-    /// Each project of `files` with a switch at each of its `guards`; none for one without a guard. `lints` read the files.
+    /// Each project of `files` with a switch at each of its `guards`; none for one without a guard. `lints` read the files, of which
+    /// `test_files` are tests.
     pub(crate) fn all(
         guards: Vec<Guard>,
-        lints: &Lints,
+        (lints, test_files): (&Lints, &TestFiles),
         files: &Files<'_>,
     ) -> Result<Vec<Switched>, RunError> {
         let edited = guards.iter().flat_map(Guard::edits);
@@ -232,7 +234,7 @@ impl Switched {
         };
         let among = |folder: &str, tests: bool, is: &dyn Fn(&str, &str) -> bool| {
             let within = whole.iter().filter(|(path, _)| {
-                path.starts_with(folder) && path.is_beside_deployed() == tests
+                path.starts_with(folder) && test_files.hold(path) == tests
             });
             let those = within.filter(|(path, text)| is(path, text));
             those.map(|(path, _)| path.clone()).collect::<Vec<_>>()

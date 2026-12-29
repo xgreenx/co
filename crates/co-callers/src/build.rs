@@ -144,6 +144,21 @@ impl Rules {
         Rules::among(&texts.ok_or(BuildError::TooMuch)?)
     }
 
+    /// Those of the commit of `files`. Where `others` wrote it and they do not read, the usual ones, and that they do not.
+    pub(crate) fn or_usual(
+        files: &Files<'_>,
+        others: bool,
+    ) -> Result<(Rules, Option<String>), BuildError> {
+        match Rules::at(files) {
+            // The error quotes the file.
+            Err(BuildError::Rules(_)) if others => Ok((
+                Rules::default(),
+                Some(format!("Its {RULES} does not read.")),
+            )),
+            rules => Ok((rules?, None)),
+        }
+    }
+
     /// Those that `texts` of a commit hold, each by its path; the usual ones where they hold none.
     fn among(texts: &Texts) -> Result<Rules, BuildError> {
         let rules = texts.get(RULES).map(|rules| toml::from_str(rules));
@@ -193,6 +208,7 @@ impl Index {
         let code = Code::of(documents, None, &texts, &test_files);
         let items = Items::of(&code).with_entries(&rules);
         let mut index = Index::new(commit, items.items);
+        index.test_files = test_files;
         let gaps = [
             (
                 scripts,
@@ -224,15 +240,7 @@ impl Index {
             commit: &at,
             runner,
         };
-        let mut unruled = None;
-        let rules = match Rules::at(&files) {
-            // The error quotes the file.
-            Err(BuildError::Rules(_)) if compiled.others => {
-                unruled = Some(format!("Its {RULES} does not read."));
-                Rules::default()
-            }
-            rules => rules?,
-        };
+        let (rules, unruled) = Rules::or_usual(&files, compiled.others)?;
         let crates = Crates::of(&compiled.facts, &compiled.packages);
         let joined = Joined::of(&compiled.facts, &crates);
         let known = Known::of(compiled, &crates);
