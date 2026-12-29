@@ -287,6 +287,7 @@ impl Company<'_> {
                 Files::Clean(_) | Files::Elsewhere => None,
                 Files::Pass(told) => Some(told),
                 Files::Faulty(why) => return Err(stays(why).into()),
+                Files::Conflicts(why) => return Err(Refusal::new(why).into()),
             },
             None => None,
         };

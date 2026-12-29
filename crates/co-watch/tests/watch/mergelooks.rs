@@ -523,14 +523,13 @@ fn all_who_ask_first_wait_for_one_judgement() {
 #[test]
 fn a_look_that_failed_is_made_again_and_the_duty_s_words_are_kept() {
     let desk = Desk::open();
-    let away = Refusal::new("GitHub is away");
-    desk.says
-        .send(Err(away.clone()))
-        .expect("the judge listens");
-    assert_eq!(desk.ask().map(|look| look.text), Err(away));
+    for why in ["GitHub is away", "GitHub is still away"].map(Refusal::new) {
+        desk.says.send(Err(why.clone())).expect("the judge listens");
+        assert_eq!(desk.ask().map(|look| look.text), Err(why));
+        assert_eq!(desk.looked(), 1);
+    }
     let found = desk.looks.keeps(&pull(URL), || Ok((7, "first".to_owned())));
     assert_eq!(found, Ok(7));
-    assert_eq!(desk.looked(), 1);
     assert_eq!(desk.told(), ("first".to_owned(), false));
     assert_eq!(desk.looked(), 0);
 }
