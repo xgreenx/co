@@ -44,7 +44,10 @@ impl Starting<'_> {
                 runs: runs.clone(),
                 runner: Arc::new(System::default()),
             })?;
-            self.start(LeftCopies { runs: runs.clone() })?;
+            self.start(LeftCopies {
+                build: daemon.build.clone(),
+                runs: runs.clone(),
+            })?;
             if let Some(heard) = hosted_heard {
                 self.start(HostedEnds {
                     github: daemon.github(),

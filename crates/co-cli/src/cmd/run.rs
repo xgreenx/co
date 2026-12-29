@@ -60,6 +60,7 @@ use co_core::{
     Sha,
     ShortSha as _,
     StartsAlone as _,
+    SteadyGit,
     System,
     SystemClock,
     TEAM_LEAD,
@@ -98,6 +99,7 @@ use co_run::{
     Lane,
     Lanes,
     LeftOut,
+    Line,
     Look,
     Machine,
     OfPush,
@@ -1287,6 +1289,8 @@ impl AddArgs {
             }
         };
         let store = queue.company.reader()?;
+        // What another compiled there is of commits that the manager read, so nobody else's run meets it.
+        let mut line = None;
         let owner = match &self.push {
             Some(push) => push.owner.clone(),
             None => {
@@ -1297,7 +1301,12 @@ impl AddArgs {
                     false => None,
                 };
                 match manager {
-                    Some(manager) => manager,
+                    Some(manager) => {
+                        line = files.repo.as_ref().zip(files.commit.as_ref()).map(
+                            |ground| Line::of(ground, GITHUB, &SteadyGit::default()),
+                        );
+                        manager
+                    }
                     None => queue.company.caller(store)?,
                 }
             }
@@ -1315,6 +1324,7 @@ impl AddArgs {
             folder: files.folder,
             commit: files.commit,
             of_commit: self.commit.is_some(),
+            line,
             tree: Some(files.tree),
             lane,
             command: self.command,

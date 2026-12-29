@@ -1,20 +1,33 @@
 //! The copies that a run goes over, as whoever starts it hands them over.
 
 use std::{
+    collections::BTreeSet,
     fs::{
         self,
         Permissions,
     },
     io::Write as _,
     num::NonZeroUsize,
-    os::unix::fs::PermissionsExt as _,
-    path::PathBuf,
+    os::unix::fs::{
+        PermissionsExt as _,
+        symlink,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::Command as Process,
+    time::{
+        Duration,
+        SystemTime,
+    },
 };
 
 use co_core::{
     Build,
     Clock as _,
     Sha,
+    System,
     SystemClock,
 };
 use co_fixtures::{
@@ -26,6 +39,7 @@ use co_run::{
     Copies,
     Lane,
     Lanes,
+    Line,
     Places,
     RunsError,
     State,
@@ -254,5 +268,271 @@ fn a_run_beside_the_first_of_its_lane_goes_behind_it() -> Outcome {
     assert_eq!(ended_beside, State::Ended(End::Passed));
     let behind = [Behind::Awaited.words(), &["nice", "-n", "10"]].concat();
     assert_eq!(fs::read_to_string(&said)?.trim(), level_behind(&behind));
+    Ok(())
+}
+
+/// Runs of commits of one repository, each for a line of work, that tell what they find and leave something in every place.
+struct OfLines {
+    queue: Machine,
+    lanes: Lanes,
+}
+
+impl OfLines {
+    /// What each run does: tells which file it reads, what the build output, the packages and the settings above it hold, and
+    /// the time of a file; then it leaves a word of its own in each.
+    const SCRIPT: &str = r#"cd "$(dirname "$0")" 2>/dev/null; at=../../..
+        echo "$(cat code), $(cat $at/target/built 2>/dev/null), $(cat $at/cargo/registry/crate 2>/dev/null), $(ls $at/cargo/config.toml $at/Cargo.toml $at/files/.cargo 2>/dev/null | wc -l | tr -d ' '), $(ls -l same | cut -c1-10)" >> "$1"
+        ls -i same >> "$1.same"
+        mkdir -p $at/target $at/cargo/registry $at/files/.cargo
+        cat code >> $at/target/built; cat code > $at/cargo/registry/crate
+        echo left > $at/cargo/config.toml; echo left > $at/Cargo.toml; echo left > $at/files/.cargo/config.toml
+        echo changed > code; echo more > more"#;
+
+    fn new() -> Outcome<OfLines> {
+        let (queue, lanes) = Machine::copying()?;
+        Ok(OfLines { queue, lanes })
+    }
+
+    /// A commit whose file `code` holds `code`.
+    fn commit(&self, code: &str) -> Outcome<Sha> {
+        let clone = self.queue.clone();
+        fs::write(clone.join("same"), "same")?;
+        fs::write(clone.join("code"), code)?;
+        Ok(clone.commit_all(code).trim().parse()?)
+    }
+
+    /// What the run of `commit` for `line` says of what it found.
+    fn finds(&self, commit: &Sha, line: Option<Line>) -> Outcome<String> {
+        let said = self.queue.path("said");
+        let words = ["sh", "-c", OfLines::SCRIPT, "sh", &said.to_string_lossy()];
+        let what = What {
+            repo: Some("acme/tool".parse()?),
+            commit: Some(commit.clone()),
+            of_commit: true,
+            line,
+            lane: Lane::Short,
+            ..self.queue.what(&words)
+        };
+        let copies = self
+            .lanes
+            .copies(&"acme/tool".parse()?, Lane::Short, &self.queue.runs)
+            .ok_or("no copies")?;
+        self.queue.passes(what, copies)?;
+        let all = fs::read_to_string(&said)?;
+        Ok(all.lines().last().ok_or("it said nothing")?.to_owned())
+    }
+
+    fn kept(&self, line: &str) -> PathBuf {
+        let rests = "copies/kept-commit/short/acme/tool";
+        self.queue.path(rests).join(line)
+    }
+}
+
+/// Breaks: empty the folder before a run or after it; begin a request's from nothing where main has one; hand a request what
+/// another compiled; leave settings, files or changes of the run before; or write a file again that is the same.
+#[test]
+fn a_run_of_a_commit_finds_what_the_one_before_on_the_same_work_compiled() -> Outcome {
+    let runs = OfLines::new()?;
+    let (first, second) = (runs.commit("one ")?, runs.commit("two ")?);
+    let (main, request) = (Some(Line::Main), Some(Line::Request(7)));
+    let rest = "0, -rw-r--r--";
+    assert_eq!(runs.finds(&first, main)?, format!("one , , , {rest}"));
+    let found = runs.finds(&second, request)?;
+    assert_eq!(found, format!("two , one , one , {rest}"));
+    // The older commit after the newer one.
+    let found = runs.finds(&first, request)?;
+    assert_eq!(found, format!("one , one two , two , {rest}"));
+    let found = runs.finds(&second, Some(Line::Request(8)))?;
+    assert_eq!(
+        found,
+        format!("two , one , one , {rest}"),
+        "of main's alone"
+    );
+    let found = runs.finds(&second, Some(Line::Other))?;
+    assert_eq!(found, format!("two , one , one , {rest}"));
+    let found = runs.finds(&second, None)?;
+    assert_eq!(found, format!("two , , , {rest}"));
+    let found = runs.finds(&first, main)?;
+    assert_eq!(
+        found,
+        format!("one , one , one , {rest}"),
+        "nothing of a request's"
+    );
+    let same = fs::read_to_string(runs.queue.path("said.same"))?;
+    let same: Vec<&str> = same.lines().collect();
+    assert_eq!(same[1], same[2], "the file is the one of the run before");
+    let rest = ["main", "r7", "r8", "other"].map(|line| runs.kept(line).exists());
+    assert_eq!(rest, [true, true, true, false]);
+    Ok(())
+}
+
+/// Breaks: take the folder of a request that is open, of the main branch or of one used lately; leave one whose request is
+/// over; or lose the folder of a run that was cut off.
+#[test]
+fn a_kept_folder_goes_with_its_request() -> Outcome {
+    let runs = OfLines::new()?;
+    let commit = runs.commit("one ")?;
+    for line in [
+        Line::Main,
+        Line::Request(7),
+        Line::Request(8),
+        Line::Request(9),
+    ] {
+        runs.finds(&commit, Some(line))?;
+    }
+    let rested = SystemTime::now() - Duration::from_secs(2 * 60 * 60);
+    for line in ["main", "r7", "r8"] {
+        fs::File::open(runs.kept(line).join(".cargo"))?.set_modified(rested)?;
+    }
+    // As a run leaves it that was cut off.
+    let copies = runs.queue.path("copies");
+    symlink(
+        runs.kept("r9.line"),
+        copies.join("kept-commit/short/stands"),
+    )?;
+    fs::rename(runs.kept("r9"), copies.join("short-commit"))?;
+    assert!(runs.queue.runs.clear_left_copies()?.is_empty());
+    let there = || ["main", "r7", "r8", "r9"].map(|line| runs.kept(line).exists());
+    assert_eq!(there(), [true; 4]);
+    let repo = "acme/tool".parse()?;
+    runs.queue
+        .runs
+        .let_requests_go(&repo, &BTreeSet::from([7]))?;
+    assert_eq!(there(), [true, true, false, true]);
+    Ok(())
+}
+
+/// Breaks: remove output while there is room; remove what a run uses; or take main's before a request's, or a newer one
+/// before an older.
+#[test]
+fn output_goes_between_the_runs_while_the_disk_is_short() -> Outcome {
+    let runs = OfLines::new()?;
+    let commit = runs.commit("one ")?;
+    for line in [Line::Main, Line::Request(7)] {
+        runs.finds(&commit, Some(line))?;
+    }
+    let of_lane = runs.queue.path("copies/main/target");
+    fs::create_dir_all(&of_lane)?;
+    assert!(runs.queue.runs.keep_room(&runs.lanes)?.is_empty());
+    let file = runs.queue.path("lanes.toml");
+    let settings = fs::read_to_string(&file)?;
+    fs::write(
+        &file,
+        format!("{settings}\n[copies.room]\nleast_gb = 1000000\n"),
+    )?;
+    let lanes = Lanes::of(&Build::at(runs.queue.folder.path()))?;
+    let went = runs.queue.runs.keep_room(&lanes)?;
+    assert_eq!(went, [of_lane, runs.kept("r7"), runs.kept("main")]);
+    assert!(went.iter().all(|folder| !folder.exists()));
+    Ok(())
+}
+
+/// Breaks: leave a program of the run before going on in the folder that the next run gets.
+#[test]
+fn no_program_of_a_run_before_goes_on_where_the_next_one_builds() -> Outcome {
+    let runs = OfLines::new()?;
+    let commit = runs.commit("one ")?;
+    runs.finds(&commit, Some(Line::Request(7)))?;
+    let program = runs.kept("r7").join("target/sleep");
+    fs::copy("/bin/sleep", &program)?;
+    let mut left = Process::new(&program).arg("600").spawn()?;
+    // It stands in the folder by the time the run begins.
+    let copies = runs.queue.path("copies");
+    symlink(
+        runs.kept("r7.line"),
+        copies.join("kept-commit/short/stands"),
+    )?;
+    fs::rename(runs.kept("r7"), copies.join("short-commit"))?;
+    runs.finds(&commit, Some(Line::Request(7)))?;
+    assert!(!left.wait()?.success());
+    Ok(())
+}
+
+/// Breaks: take the head of a request for a commit of nobody's or the other way round; or fail where nobody answers.
+#[test]
+fn a_commit_is_of_the_request_whose_head_it_is() -> Outcome {
+    let runs = OfLines::new()?;
+    let root = runs.queue.path("github");
+    let there = root.join("acme/tool");
+    fs::create_dir_all(&there)?;
+    let made = Process::new("git")
+        .args(["init", "-q", "-b", "main"])
+        .arg(&there)
+        .status()?;
+    assert!(made.success());
+    let mut commits = Vec::new();
+    for (code, name) in [
+        ("one", "refs/pull/7/head"),
+        ("two", "refs/pull/8/merge"),
+        ("three", "refs/heads/main"),
+    ] {
+        fs::write(there.join("code"), code)?;
+        let commit: Sha = there.commit_all(code).trim().parse()?;
+        let named = Process::new("git")
+            .arg("-C")
+            .arg(&there)
+            .args(["update-ref", name, commit.as_str()])
+            .status()?;
+        assert!(named.success());
+        commits.push(commit);
+    }
+    let of = |commit: &Sha, root: &Path| -> Outcome<Line> {
+        let repo = "acme/tool".parse()?;
+        let root = root.to_string_lossy();
+        Ok(Line::of((&repo, commit), &root, &System::default()))
+    };
+    let lines = [Line::Request(7), Line::Other, Line::Main];
+    for (commit, line) in commits.iter().zip(lines) {
+        assert_eq!(of(commit, &root)?, line);
+    }
+    assert_eq!(of(&commits[0], &root.join("nowhere"))?, Line::Other);
+    Ok(())
+}
+
+/// Breaks: tell nothing of packages that a build compiles again; or tell of the first build, of one of another command, of
+/// other files that decide it, or of the packages of the repository itself.
+#[test]
+fn a_build_that_compiles_the_packages_of_others_again_says_so() -> Outcome {
+    let runs = OfLines::new()?;
+    let clone = runs.queue.clone();
+    fs::write(clone.join("Cargo.lock"), "one")?;
+    let first: Sha = clone.commit_all("one").trim().parse()?;
+    fs::write(clone.join("code"), "another")?;
+    let second: Sha = clone.commit_all("two").trim().parse()?;
+    fs::write(clone.join("Cargo.lock"), "another")?;
+    let third: Sha = clone.commit_all("three").trim().parse()?;
+    // The log of the run itself is the newest one: the words of its command are those of the run before.
+    let log = runs.queue.runs.log(1);
+    let logs = log.parent().ok_or("a folder")?.display();
+    let script = |word: &str| {
+        format!(
+            "mkdir -p ../../../target; exec >> \"$(ls '{logs}'/*.log | tail -n 1)\"; \
+             echo '   Compiling outside v1.0.0'; echo '   Compiling {word} v0.1.0 (/a/folder)'; \
+             echo '    Finished `test` profile'"
+        )
+    };
+    let (own, other) = (script("own"), script("other"));
+    let none: &[&str] = &[];
+    for (id, (commit, script, anew)) in (1..).zip([
+        (&first, &own, none),
+        (&second, &own, &["outside v1.0.0"]),
+        (&second, &other, none),
+        (&third, &own, none),
+        (&first, &own, &["outside v1.0.0"]),
+    ]) {
+        let what = What {
+            repo: Some("acme/tool".parse()?),
+            commit: Some(commit.clone()),
+            of_commit: true,
+            line: Some(Line::Request(7)),
+            lane: Lane::Short,
+            ..runs.queue.what(&["sh", "-c", script])
+        };
+        let repo = "acme/tool".parse()?;
+        let copies = runs.lanes.copies(&repo, Lane::Short, &runs.queue.runs);
+        runs.queue.passes(what, copies.ok_or("no copies")?)?;
+        let said = runs.queue.runs.one(id)?.entry.compiled_anew;
+        assert!(said.iter().eq(anew), "{id}: {said:?}");
+    }
     Ok(())
 }

@@ -2,14 +2,20 @@
 //! of a lane build over each other's output, and a member's clone changes for none of them.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     env::JoinPathsError,
     ffi::OsStr,
     fs::{
         self,
         OpenOptions,
     },
-    io,
+    io::{
+        self,
+        Write as _,
+    },
     num::NonZeroUsize,
     os::unix::fs::OpenOptionsExt as _,
     path::{
@@ -19,11 +25,16 @@ use std::{
     process,
 };
 
+use base64::{
+    Engine as _,
+    prelude::BASE64_STANDARD,
+};
 use co_core::{
     Command,
     CommandRunner,
     Env,
     IfThere as _,
+    NotBegun,
     Refuses,
     Replace as _,
     Repo,
@@ -34,6 +45,10 @@ use co_core::{
 use co_sys::Behind;
 use flate2::read::GzDecoder;
 use serde::Deserialize;
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 use toml::{
     Table,
     Value,
@@ -41,6 +56,7 @@ use toml::{
 };
 
 use crate::{
+    anew::Builds,
     builds::{
         PastBuilds as _,
         VariableName as _,
@@ -48,12 +64,21 @@ use crate::{
     cache::PORT,
     entry::What,
     folders::ProgramFolders,
+    left::Waiting,
     room::{
         Output,
         Room,
         RoomError,
     },
-    runs::Runs,
+    runs::{
+        Runs,
+        RunsError,
+    },
+    standing::{
+        OfLine,
+        PACKAGES,
+        Standing,
+    },
     tree::DEADLINE,
 };
 
@@ -90,7 +115,7 @@ pub(crate) struct Building {
     cargo: Table,
     /// What the build output leaves of the disk.
     #[serde(default)]
-    room: Room,
+    pub(crate) room: Room,
 }
 
 /// Why a copy does not hold the files of a run.
@@ -110,6 +135,12 @@ pub enum CopyError {
     /// The disk has no room for the run.
     #[error(transparent)]
     Room(#[from] RoomError),
+    /// The queue, asked to make room.
+    #[error("no room is made on the disk: {0}")]
+    Runs(#[from] Box<RunsError>),
+    /// The folder of the commit's work does not begin.
+    #[error("the folder of a run of a commit: {0}")]
+    NotBegun(#[from] NotBegun),
     /// The settings for cargo are none.
     #[error("the settings of cargo in `[copies]`: {0}")]
     Cargo(#[from] NotToml),
@@ -129,7 +160,7 @@ pub enum CopyError {
 }
 
 impl CopyError {
-    fn io(path: &Path) -> impl FnOnce(io::Error) -> CopyError {
+    pub(crate) fn io(path: &Path) -> impl FnOnce(io::Error) -> CopyError {
         let path = path.to_owned();
         move |source| CopyError::Io { path, source }
     }
@@ -140,6 +171,7 @@ impl Refuses for CopyError {}
 /// The copies of one repository's files, one for each place of a lane.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Copies {
+    runs: Runs,
     folder: PathBuf,
     repo: Repo,
     building: Building,
@@ -220,14 +252,18 @@ pub(crate) struct Copy {
     output: Output,
     /// What a run of a commit stands on; none where a run takes its caller's environment.
     own: Option<Own>,
-    /// The commit whose run has it for itself: no other run's files, git or build output are ever in it.
+    /// The commit whose run has it for itself.
     commit: Option<Sha>,
+    /// The folder of the work that the commit is of. Without one a run of a commit meets nothing that another run left.
+    line: Option<OfLine>,
+    runs: Runs,
 }
 
 impl Copies {
     /// Those of `repo` beside the queue `runs`.
     pub(crate) fn of(runs: &Runs, repo: &Repo, building: Building) -> Copies {
         Copies {
+            runs: runs.clone(),
             folder: runs.folder().with_file_name(FOLDER),
             repo: repo.clone(),
             building,
@@ -270,19 +306,24 @@ impl Copies {
 
     /// The one for `what` at `place` of its lane.
     pub(crate) fn at(&self, what: &What, place: usize) -> Copy {
-        let (lane, beside) = (what.lane, place > 1);
+        let beside = place > 1;
         let commit = what.commit.clone().filter(|_| what.of_commit);
         let folder = self.folder.join(what.copy_name(place));
         let half = |jobs: NonZeroUsize| {
             NonZeroUsize::new(jobs.get() / 2).unwrap_or(NonZeroUsize::MIN)
         };
-        let output = self.building.room.output(&folder, lane, beside);
+        let output = Output::of(&folder);
+        let line = what.line.filter(|_| commit.is_some());
         Copy {
             files: folder.join("files").join(self.repo.to_string()),
-            output: match commit {
-                Some(_) => output.for_one_run(),
-                None => output,
+            output: match (&commit, line) {
+                (Some(_), None) => output.for_one_run(),
+                _ => output,
             },
+            line: line.map(|line| {
+                Standing::of(&self.folder, &what.copy_name(place)).line(&self.repo, line)
+            }),
+            runs: self.runs.clone(),
             place: folder,
             jobs: self
                 .building
@@ -347,7 +388,19 @@ impl Copy {
                 path: path.to_string_lossy().into_owned(),
             });
         }
-        self.output.make_room()?;
+        self.make_room()?;
+        if let Some(line) = &self.line {
+            writeln!(io::stdout(), "{}", line.begin()?)
+                .map_err(CopyError::io(&self.place))?;
+        } else if self.commit.is_some() {
+            // A run that was cut off left a kept folder there.
+            let copies = self.place.parent().unwrap_or(&self.place);
+            let name = self.place.file_name().unwrap_or_default().to_string_lossy();
+            Standing::of(copies, &name)
+                .leave()
+                .map_err(CopyError::io(&self.place))?;
+        }
+        self.output.begin()?;
         match &self.commit {
             Some(commit) => self.bring(&what.clone, commit),
             None => self.lay(&what.clone, tree),
@@ -367,7 +420,7 @@ impl Copy {
             // cargo compiles without another look at their checksums.
             command
                 .env(WRAPPER, "")
-                .env(CARGO, self.place.join("cargo"));
+                .env(CARGO, self.place.join(PACKAGES));
             // Its name is short: the path of a socket below it has room for about 100 characters.
             let temporary = self.place.join("t");
             fs::create_dir(&temporary).map_err(CopyError::io(&temporary))?;
@@ -415,9 +468,75 @@ impl Copy {
         ))
     }
 
-    /// Its build output.
-    pub(crate) fn into_output(self) -> Output {
-        self.output
+    /// Has output of other places go where the disk is short of what a run needs; refused where it is so all the same.
+    fn make_room(&self) -> Result<(), CopyError> {
+        let copies = self.place.parent().unwrap_or(&self.place);
+        fs::create_dir_all(copies).map_err(CopyError::io(copies))?;
+        let room = self.building.room;
+        if room.is_short(copies, true)? {
+            let copy = self.place.file_name().unwrap_or_default();
+            let waiting = Waiting {
+                copy: copy.to_string_lossy().into_owned(),
+                keeps: self.line.as_ref().map(OfLine::own),
+            };
+            let went = self
+                .runs
+                .give_room(room, Some(&waiting))
+                .map_err(Box::new)?;
+            for folder in went {
+                writeln!(io::stdout(), "removed for its room: {}", folder.display())
+                    .map_err(CopyError::io(copies))?;
+            }
+        }
+        Ok(room.has(copies)?)
+    }
+
+    /// All that decides which packages of others the command of `words` compiles there: the lock file, the manifests and
+    /// cargo's settings, as git has them, the toolchain and the settings of the queue.
+    pub(crate) fn names_build(&self, words: &[String]) -> Result<String, CopyError> {
+        let files = [
+            "*Cargo.toml",
+            "*Cargo.lock",
+            "*rust-toolchain*",
+            "*.cargo/config*",
+        ];
+        let files = self.own_git(&[&["ls-files", "-s", "--"], &files[..]].concat())?;
+        let mut all = Sha256::new();
+        for part in [
+            files,
+            words.join("\0"),
+            toml::to_string(&self.building.cargo)?,
+            format!("{:?} {:?}", self.building.env, self.jobs),
+        ] {
+            all.update(part);
+            all.update([0]);
+        }
+        Ok(BASE64_STANDARD.encode(all.finalize()))
+    }
+
+    /// The packages of others that the build `named` compiled again, as its log at `log` says.
+    pub(crate) fn compiled_anew(
+        &self,
+        named: &str,
+        log: &Path,
+    ) -> Result<BTreeSet<String>, CopyError> {
+        let said = fs::read(log).map_err(CopyError::io(log))?;
+        let target = self.output.folder();
+        if !target.is_dir() {
+            return Ok(BTreeSet::new());
+        }
+        Builds::over(&target).compiled_anew(named, &String::from_utf8_lossy(&said))
+    }
+
+    /// Leaves it once nothing of the run goes on: what the next run may find stays.
+    pub(crate) fn leave(&self) {
+        let left = match &self.line {
+            Some(line) => line.end(),
+            None => self.output.end().map_err(CopyError::from),
+        };
+        if let Err(error) = left {
+            tracing::warn!(%error, "co run: what a run left stays where it ran");
+        }
     }
 
     /// Makes the copy hold the files of `tree`, a tree of `clone`, and no other. A file that is the same stays as it is,
@@ -469,7 +588,7 @@ impl Copy {
         self.hold(tree.as_str())
     }
 
-    /// Makes the copy, an empty one, hold the files of `commit`. Git fetches it from `clone`, and so computes the id of each
+    /// Makes the copy hold the files of `commit`, and no other. Git fetches it from `clone`, and so computes the id of each
     /// object from what it holds: one that lies there under the id of another comes under its own, and the commit lacks it.
     fn bring(&self, clone: &Path, commit: &Sha) -> Result<(), CopyError> {
         self.begin()?;
@@ -483,6 +602,10 @@ impl Copy {
             &clone,
             commit.as_str(),
         ])?;
+        // A file of the run before that is the same keeps its time, by which cargo knows it. Git reads what each holds: the
+        // new index says nothing of any.
+        self.own_git(&["read-tree", commit.as_str()])?;
+        self.own_git(&["update-index", "-q", "--refresh"])?;
         self.hold(&format!("{commit}^{{tree}}"))
     }
 
