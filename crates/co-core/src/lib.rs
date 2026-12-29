@@ -14,6 +14,7 @@ mod ancestry;
 mod at;
 pub mod attached;
 pub mod blank;
+mod change_notes;
 mod chat;
 mod clock;
 mod code_language;
@@ -83,6 +84,10 @@ pub use at::{
     At,
     AtError,
     Minute,
+};
+pub use change_notes::{
+    NOTE_ASKS,
+    NOTES,
 };
 pub use chat::{
     ChatMessage,

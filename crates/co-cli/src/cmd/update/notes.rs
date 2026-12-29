@@ -13,6 +13,8 @@ use std::{
 use co_core::{
     Env,
     IfThere as _,
+    NOTE_ASKS,
+    NOTES,
     Refusal,
     Replace as _,
     company::PROGRAM_REPOSITORY,
@@ -42,8 +44,6 @@ const KNOWN_LOCK: &str = "known.lock";
 const HISTORY_LOCK: &str = "history.lock";
 /// The history of co's repository, in the same folder.
 const HISTORY: &str = "history.git";
-/// The notes on what a company has to do.
-const NOTES: &str = "changes/*.do.md";
 
 /// A note on what a company has to do.
 pub(crate) struct Note {
@@ -185,6 +185,7 @@ impl GitIn<'_> {
     /// The notes that `changes`, a call of git that lists changes, tells as new or changed: each path once, as it is told
     /// first.
     fn changed_notes(&self, changes: &[&str]) -> Result<Vec<Note>, Refusal> {
+        let asking = format!("{NOTES}*{NOTE_ASKS}");
         let files = [
             "--no-renames",
             "--diff-filter=AM",
@@ -192,7 +193,7 @@ impl GitIn<'_> {
             "--no-abbrev",
             "-z",
             "--",
-            NOTES,
+            &asking,
         ];
         let told = self.git(&[changes, &files].concat())?;
         let mut words = told.split('\0');
