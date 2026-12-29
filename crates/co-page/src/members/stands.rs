@@ -273,7 +273,7 @@ impl Reasons {
             }
             let Ok(turn) = turns.turn(pr);
             let Some(turn) = turn else { continue };
-            let judged = movers.mover(pr).map(|last| last.mover);
+            let judged = movers.current(pr);
             let wait = match Next::of(judged.as_ref(), &turn.who) {
                 Some(Next::Reviewers) => {
                     // Where nobody is there to review, the turn names the author.

@@ -1177,10 +1177,9 @@ impl Merging {
         let mut merging = Merging::default();
         if let Some(movers) = reads.movers {
             let open = tasks.iter().filter(|task| task.open());
-            let judged = open.flat_map(|task| task.unsettled_prs()).filter_map(|pr| {
-                let last = movers.mover(pr).filter(|last| !last.old)?;
-                Some((pr.clone(), last.mover))
-            });
+            let judged = open
+                .flat_map(|task| task.unsettled_prs())
+                .filter_map(|pr| Some((pr.clone(), movers.current(pr)?)));
             merging.movers.extend(judged);
         }
         let Some(told) = reads.told else {

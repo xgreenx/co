@@ -110,10 +110,6 @@ impl SelfMerges {
         if files.is_empty() {
             return Some(ByHand::Unlisted);
         }
-        let mut tags = tags.into_iter();
-        if let Some(tag) = tags.find(|tag| self.by_hand.iter().any(|name| name == tag)) {
-            return Some(ByHand::Tagged(tag.to_owned()));
-        }
         let left = files.iter().flat_map(Changed::paths).filter_map(|path| {
             let rule = rules.iter().find(|rule| rule.matches(repo.as_str(), path));
             let important = rule.map(|rule| ByHand::Importance {
@@ -126,10 +122,13 @@ impl SelfMerges {
                     .then(|| ByHand::Path(path.to_owned()))
             })
         });
-        // A path without an importance is a manager's alone, who then merges the others with it.
-        let mut left: Vec<ByHand> = left.collect();
-        let managers = left.iter().position(|by| matches!(by, ByHand::Path(_)));
-        (!left.is_empty()).then(|| left.swap_remove(managers.unwrap_or_default()))
+        // A path without an importance is a manager's alone, who then merges what a tag or an importance leaves with it.
+        let (managers, important): (Vec<_>, Vec<_>) =
+            left.partition(|by| matches!(by, ByHand::Path(_)));
+        let mut tags = tags.into_iter();
+        let tag = tags.find(|tag| self.by_hand.iter().any(|name| name == tag));
+        let tagged = tag.map(|tag| ByHand::Tagged(tag.to_owned()));
+        managers.into_iter().chain(tagged).chain(important).next()
     }
 }
 

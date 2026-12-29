@@ -1247,10 +1247,12 @@ fn a_change_merges_by_itself_only_where_the_table_leaves_it_to_nobody() {
         );
         // Whoever merges the one file may not merge the other.
         let both = [("src/login.rs", None), (lock, None)];
-        assert_eq!(
-            by_hand(&config, &app, &both, &[]),
-            Some(ByHand::Path(lock.to_owned()))
-        );
+        for tags in [&[][..], &["gate"]] {
+            assert_eq!(
+                by_hand(&config, &app, &both, tags),
+                Some(ByHand::Path(lock.to_owned()))
+            );
+        }
     }
 
     assert_eq!(

@@ -103,7 +103,7 @@ impl Reader {
             let Some(turn) = turn else {
                 continue;
             };
-            let judged = movers.mover(pr).map(|last| last.mover);
+            let judged = movers.current(pr);
             let Some(next) = Next::of(judged.as_ref(), &turn.who) else {
                 continue;
             };

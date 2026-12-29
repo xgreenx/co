@@ -109,6 +109,12 @@ impl fmt::Display for LastMover {
 pub trait Movers: Send + Sync {
     /// Whose move `pr` was found to wait for last; none where nobody looked yet.
     fn mover(&self, pr: &PullRequestRef) -> Option<LastMover>;
+
+    /// The same, but none where something changed since: it is judged again, and the log goes first until then.
+    fn current(&self, pr: &PullRequestRef) -> Option<Mover> {
+        let last = self.mover(pr).filter(|last| !last.old)?;
+        Some(last.mover)
+    }
 }
 
 impl fmt::Display for Does {

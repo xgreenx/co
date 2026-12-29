@@ -359,8 +359,8 @@ impl<G> StageReads<G> {
             }
             // One that nobody judged yet, or that changed since, is told once the daemon judged it: a guess would be a
             // second answer.
-            if let Some(last) = self.movers.mover(pr).filter(|last| !last.old) {
-                told.stands.insert(pr.clone(), Requested::Open(last.mover));
+            if let Some(mover) = self.movers.current(pr) {
+                told.stands.insert(pr.clone(), Requested::Open(mover));
             }
         }
         Ok(())
