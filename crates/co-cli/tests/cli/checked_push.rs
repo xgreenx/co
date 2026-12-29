@@ -275,6 +275,8 @@ fn a_red_check_starts_no_later_one_and_pushes_nothing() {
     let listed = pushes.case.passes("ada", &["list", "1"]);
     let refused = "1 refused by `cargo clippy --locked`, run 2 ";
     assert!(listed.starts_with(refused), "{listed}");
+    let all = pushes.case.passes("ada", &["list", "--all"]);
+    assert!(all.lines().any(|line| line.starts_with(refused)), "{all}");
 }
 
 /// Breaks: check the older commit to its end; leave one of its checks in the queue; or check the same commit twice.

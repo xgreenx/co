@@ -124,6 +124,32 @@ impl Entry {
     }
 }
 
+impl Seen {
+    /// What kept its push from the remote, in words; none for a run that sent its commit or is no push. `checks` gives the
+    /// checks of the push with a number.
+    pub fn kept_back<E>(
+        &self,
+        checks: impl FnOnce(u64) -> Result<Vec<Entry>, E>,
+    ) -> Result<Option<String>, E> {
+        let entry = &self.entry;
+        if entry.target().is_none() || self.state != State::Ended(End::Failed(None)) {
+            return Ok(None);
+        }
+        if entry.cleared.is_some() {
+            return Ok(Some("refused by git or a rule after its checks".to_owned()));
+        }
+        let failed: Vec<String> = checks(entry.id)?
+            .iter()
+            .filter(|check| check.end.as_ref() != Some(&End::Passed))
+            .map(|check| format!("`{}`, run {}", check.what.said(), check.id))
+            .collect();
+        Ok(Some(match failed.is_empty() {
+            true => "refused, since a check did not start".to_owned(),
+            false => format!("refused by {}", failed.join(" and ")),
+        }))
+    }
+}
+
 impl Runs {
     /// The newest run that cleared `commit` of `repo` for a push, and how; none among those added since `since`.
     pub fn cleared(
@@ -148,27 +174,6 @@ impl Runs {
         let later = self.only(push, |_| true)?.into_iter();
         let checks = later.filter(|seen| seen.entry.check_of() == Some(push));
         Ok(checks.map(|seen| seen.entry).collect())
-    }
-
-    /// What kept the push that `seen` made from its remote, in words; none for a run that sent its commit or is no push.
-    pub fn kept_back(&self, seen: &Seen) -> Result<Option<String>, RunsError> {
-        let (id, entry) = (seen.entry.id, &seen.entry);
-        if entry.target().is_none() || seen.state != State::Ended(End::Failed(None)) {
-            return Ok(None);
-        }
-        if entry.cleared.is_some() {
-            return Ok(Some("refused by git or a rule after its checks".to_owned()));
-        }
-        let failed: Vec<String> = self
-            .checks_of(id)?
-            .iter()
-            .filter(|check| check.end.as_ref() != Some(&End::Passed))
-            .map(|check| format!("`{}`, run {}", check.what.said(), check.id))
-            .collect();
-        Ok(Some(match failed.is_empty() {
-            true => "refused, since a check did not start".to_owned(),
-            false => format!("refused by {}", failed.join(" and ")),
-        }))
     }
 
     /// What a reader of `commit` of `repo` is told of the checks before its push; none where it had none since `since`.
@@ -200,6 +205,21 @@ impl Runs {
                 )
             }
         }))
+    }
+
+    /// The runs that still have a commit checked for a push to `branch` of `repo`.
+    pub fn pushing_to(&self, repo: &Repo, branch: &str) -> Result<Vec<Seen>, RunsError> {
+        let name = format!("refs/heads/{branch}");
+        let mut open = self.unsettled()?;
+        open.retain(|seen| {
+            seen.state.open()
+                && seen.entry.what.repo.as_ref() == Some(repo)
+                && seen
+                    .entry
+                    .target()
+                    .is_some_and(|target| target.refs.contains(&name))
+        });
+        Ok(open)
     }
 
     /// The runs that still have a commit checked for a push that sets a ref of `target`.

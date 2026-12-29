@@ -1246,11 +1246,12 @@ impl AddArgs {
 
 impl ListArgs {
     fn run(&self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
+        type Checks<'c> = &'c dyn Fn(u64) -> Result<Vec<Entry>, RunsError>;
         let now: At = SystemClock.now().into();
-        let lines = |seen: &[Seen]| -> Result<String, Refusal> {
+        let lines = |seen: &[Seen], checks: Checks<'_>| -> Result<String, Refusal> {
             let listed = |seen: &Seen| {
                 let log = queue.runs.log(seen.entry.id);
-                let refused = queue.runs.kept_back(seen)?;
+                let refused = seen.kept_back(checks)?;
                 let listed = Listed {
                     seen,
                     now,
@@ -1263,7 +1264,8 @@ impl ListArgs {
         };
         if !self.ids.is_empty() {
             let named = self.ids.iter().map(|id| queue.runs.one(*id));
-            return lines(&named.collect::<Result<Vec<_>, _>>()?);
+            let named = named.collect::<Result<Vec<_>, _>>()?;
+            return lines(&named, &|push| queue.runs.checks_of(push));
         }
         let mut seen = match self.all {
             true => queue.runs.all(),
@@ -1299,7 +1301,17 @@ impl ListArgs {
         if seen.is_empty() {
             return Ok("the queue is empty\n".to_owned());
         }
-        lines(&seen)
+        // The list holds each check already: no file is read again for it.
+        let mut checks: BTreeMap<u64, Vec<&Entry>> = BTreeMap::new();
+        for entry in seen.iter().map(|seen| &seen.entry) {
+            if let Some(push) = entry.check_of() {
+                checks.entry(push).or_default().push(entry);
+            }
+        }
+        lines(&seen, &|push| {
+            let own = checks.get(&push).into_iter().flatten();
+            Ok(own.map(|&check| check.clone()).collect())
+        })
     }
 }
 
