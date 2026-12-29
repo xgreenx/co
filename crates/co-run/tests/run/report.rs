@@ -377,7 +377,7 @@ fn a_command_that_names_a_program_and_starts_another_stays_as_it_is() -> Outcome
     for command in [
         &["pnpm", "run", "jest"][..],
         &["python3", "install.py", "pytest"],
-        &["python3", "--", "pytest"],
+        &["python3", "--", "npx", "jest"],
         &["bash", "-c", "\"$@\"", "tries", "python3", "-m", "pytest"],
     ] {
         let (end, log) = programs.tells(command)?;
