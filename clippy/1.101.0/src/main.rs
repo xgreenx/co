@@ -140,7 +140,7 @@ fn main() -> ExitCode {
                 Ok(parses) => parses,
                 Err(error) => early.early_fatal(format!("no files to parse: {error}")),
             };
-            rustc_driver::run_compiler(&parses.words(), &mut parses);
+            rustc_driver::compiler_entrypoint(&parses.words(), &mut parses);
             return ExitCode::SUCCESS;
         }
         let given = |option: &str| {
