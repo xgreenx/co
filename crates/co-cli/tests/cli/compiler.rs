@@ -33,6 +33,7 @@ use std::{
     thread,
     time::{
         Duration,
+        Instant,
         SystemTime,
     },
 };
@@ -488,7 +489,8 @@ fn the_folder_of_a_branch_goes_with_its_request() -> Outcome {
 }
 
 /// Breaks: have the folders of merged branches wait for a look while nobody builds; take one while somebody does; let the mark
-/// of an open request stay while others build, or a build for one write it; or take the folder of a request still to come.
+/// of an open request stay while others build, or a build for one write it; take the folder of a request still to come; or leave
+/// what was put aside, now or by a daemon that ended.
 #[test]
 fn the_end_of_a_build_has_the_folders_of_merged_branches_go() -> Outcome {
     let world = tempfile::tempdir()?;
@@ -503,6 +505,10 @@ fn the_end_of_a_build_has_the_folders_of_merged_branches_go() -> Outcome {
     };
     let folders = left.map(|folder| compiler.folder.join(folder));
     let stand = || folders.each_ref().map(|folder| folder.exists());
+    let aside = |name: &str| compiler.folder.join(format!("acme/station/gone-{name}"));
+    let aside = ["before".to_owned(), merged.to_string(), built.to_string()]
+        .map(|name| aside(&name));
+    fs::create_dir(&aside[0])?;
     let (repo, commit): (Repo, Sha) = ("acme/station".parse()?, "a".repeat(40).parse()?);
     let look = |open: &[Place]| {
         let open = open.iter().copied().collect();
@@ -531,6 +537,11 @@ fn the_end_of_a_build_has_the_folders_of_merged_branches_go() -> Outcome {
     drop(turn);
     builds(Place::Main);
     assert_eq!(stand(), [false, false, true]);
+    let until = Instant::now() + Duration::from_secs(20);
+    while aside.iter().any(|folder| folder.exists()) {
+        assert!(Instant::now() < until, "what was put aside stays");
+        thread::sleep(Duration::from_millis(10));
+    }
     Ok(())
 }
 

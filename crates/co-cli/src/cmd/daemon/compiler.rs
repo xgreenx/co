@@ -7,7 +7,10 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
-    ffi::OsStr,
+    ffi::{
+        OsStr,
+        OsString,
+    },
     fs::{
         self,
         File,
@@ -33,6 +36,7 @@ use std::{
         Stdio,
     },
     sync::Mutex,
+    thread,
     time::{
         Duration,
         Instant,
@@ -156,6 +160,8 @@ const POINTED: &str = "pointed";
 const SITE: &str = "building";
 /// How the name of a folder ends until it is copied whole.
 const HALF: &str = ".half";
+/// How the name of a folder begins that is to be deleted once nobody waits for the turn. No build has such a one.
+const ASIDE: &str = "gone-";
 /// The ending of the file beside the folder of the main branch's builds that stands as long as that may hold what a build
 /// there read of a folder of `[reads]`.
 const HAD_READS: &str = "had-reads";
@@ -309,6 +315,12 @@ impl Compiles for OwnCompiler {
             tracing::warn!(%repo, %error, "what the builds of merged branches left stays");
         }
         drop(turn);
+        // Neither the next build nor whoever waits for this index waits for it.
+        thread::spawn(move || {
+            if let Err(error) = site.delete_aside() {
+                tracing::warn!(folder = %site.of_repo.display(), %error, "what was put aside stays");
+            }
+        });
         made
     }
 
@@ -513,8 +525,9 @@ impl Site {
         }
     }
 
-    /// Removes the folder of each branch that `open` leaves out: at once where its request was open before, else after its
-    /// rest. Whoever asks holds the turn, so nothing is built or copied in any of them.
+    /// Puts the folder of each branch aside that `open` leaves out: at once where its request was open before, else after its
+    /// rest. Whoever asks holds the turn, so nothing is built or copied in any of them, and has [`Site::delete_aside`] delete
+    /// them after it.
     fn let_branches_go_but(&self, open: &BTreeSet<Place>) -> io::Result<()> {
         let names: BTreeSet<String> =
             open.iter().map(|place| OwnCompiler::name(*place)).collect();
@@ -524,8 +537,17 @@ impl Site {
             };
             let rests = || !name.ends_with(HALF) && folder.is_used_lately();
             if folder.is_of_branch() && !names.contains(name) && !rests() {
-                folder.let_go();
+                folder.put_aside();
             }
+        }
+        Ok(())
+    }
+
+    /// Deletes each folder that was put aside, one that a daemon left at its end too. It needs no turn.
+    fn delete_aside(&self) -> io::Result<()> {
+        let folders = Folders::of(&self.of_repo)?.into_iter();
+        for folder in folders.filter(|folder| folder.is_aside()) {
+            folder.let_go();
         }
         Ok(())
     }
@@ -833,7 +855,10 @@ impl OwnCompiler {
             // A build goes on there, whose end gives the folder its own name.
             names.extend([MAIN, SITE].map(str::to_owned));
             let folders = Folders::of(&site.of_repo)?;
-            for folder in folders.iter().filter(|folder| !folder.is_of_branch()) {
+            let others = folders
+                .iter()
+                .filter(|folder| !folder.is_of_branch() && !folder.is_aside());
+            for folder in others {
                 let place = folder.file_name().and_then(OsStr::to_str);
                 // One is copied under another name while its build holds the turn.
                 let copied = place.filter(|_| !is_free);
@@ -845,6 +870,7 @@ impl OwnCompiler {
                 }
             }
             drop(free);
+            site.delete_aside()?;
         }
         Ok(())
     }
@@ -1110,8 +1136,12 @@ impl OwnCompiler {
                 if folder.file_name() == Some(SITE.as_ref()) {
                     continue;
                 }
+                // One that was put aside may be deleted by now.
+                let Some(there) = fs::metadata(&folder).if_there()? else {
+                    continue;
+                };
                 // Each build begins with a new folder in it.
-                let used = fs::metadata(&folder)?.modified()?;
+                let used = there.modified()?;
                 let is_main = folder.file_name() == Some(MAIN.as_ref());
                 folders.push((folder == next, is_main, used, folder));
             }
@@ -1187,6 +1217,15 @@ trait Vacates {
     /// Removes it with what is known of it, or says in the log that it stays.
     fn let_go(&self);
 
+    /// The same, but for its files, which stay beside it under a name that begins with [`ASIDE`].
+    fn put_aside(&self);
+
+    /// Has `takes` take it away, then removes what is known of it; or says in the log that it stays.
+    fn goes_by(&self, takes: impl FnOnce(&Path) -> io::Result<()>);
+
+    /// Whether it was put aside.
+    fn is_aside(&self) -> bool;
+
     /// Has it go at the first look that finds no open request of its branch: it rests only for a request that is still to come.
     fn rests_no_more(&self);
 
@@ -1212,7 +1251,24 @@ impl Vacates for Path {
     }
 
     fn let_go(&self) {
-        let gone = fs::remove_dir_all(self).if_there().and_then(|_| {
+        self.goes_by(|folder| fs::remove_dir_all(folder));
+    }
+
+    fn put_aside(&self) {
+        self.goes_by(|folder| {
+            let mut aside = OsString::from(ASIDE);
+            aside.push(folder.file_name().unwrap_or_default());
+            fs::rename(folder, folder.with_file_name(aside))
+        });
+    }
+
+    fn is_aside(&self) -> bool {
+        let name = self.file_name().and_then(OsStr::to_str);
+        name.is_some_and(|name| name.starts_with(ASIDE))
+    }
+
+    fn goes_by(&self, takes: impl FnOnce(&Path) -> io::Result<()>) {
+        let gone = takes(self).if_there().and_then(|_| {
             for mark in [StrangerFolder::STOPPED, USED] {
                 fs::remove_file(self.with_extension(mark)).if_there()?;
             }
