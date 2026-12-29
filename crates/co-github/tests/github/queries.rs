@@ -775,8 +775,8 @@ fn the_merged_prs_a_pr_stands_on_come_from_its_commits() {
     assert_eq!(script.gh().merged_below(&pr).expect("the PRs"), [merged]);
 }
 
-/// Breaks: tell a commit as one that GitHub lacks where the answer refuses a part or leaves the commit out; or ask for more
-/// than one question takes, or for none.
+/// Breaks: tell a commit as one that GitHub lacks where the answer refuses a part or leaves the commit out; or ask
+/// about none.
 #[test]
 fn the_commits_that_github_knows_are_those_it_names() {
     let repo = repo("acme/tools");
@@ -797,9 +797,39 @@ fn the_commits_that_github_knows_are_those_it_names() {
     let script = ScriptedGh::new(&[]);
     let none = script.gh().known(&repo, &BTreeSet::new());
     assert_eq!(none.expect("nothing is asked"), BTreeSet::new());
-    let many = (0..=MOST_KNOWN).map(|n| sha(&format!("{n:040x}")));
-    let many = script.gh().known(&repo, &many.collect());
-    assert!(matches!(many, Err(GitHubError::TooMany { .. })), "{many:?}");
+}
+
+/// Breaks: ask about more commits in one query than it takes, drop what an earlier query told, or pass over a commit that a
+/// later one leaves out.
+#[test]
+fn more_commits_than_one_query_takes_are_asked_about_in_several() {
+    let repo = repo("acme/tools");
+    let many: Vec<Sha> = (0..=MOST_KNOWN)
+        .map(|n| sha(&format!("{n:040x}")))
+        .collect();
+    let (first, last) = many.split_at(MOST_KNOWN);
+    let all = BTreeSet::from_iter(many.iter().cloned());
+    let told = |of: &[Sha]| {
+        let held: Vec<String> = of
+            .iter()
+            .map(|commit| format!(r#""c{commit}": {{"oid": "{commit}"}}"#))
+            .collect();
+        let held = held.join(", ");
+        Answer::ok(format!(r#"{{"data": {{"repository": {{{held}}}}}}}"#))
+    };
+    let script = ScriptedGh::new(&[told(first), told(last)]);
+    assert_eq!(script.gh().known(&repo, &all).expect("each"), all);
+    let asked: Vec<usize> = script
+        .calls()
+        .iter()
+        .map(|call| call.join(" ").matches("object(oid:").count())
+        .collect();
+    assert_eq!(asked, [MOST_KNOWN, 1]);
+    for answers in [[told(&first[1..]), told(last)], [told(first), told(&[])]] {
+        let script = ScriptedGh::new(&answers);
+        let cut = script.gh().known(&repo, &all);
+        cut.expect_err("one is left out");
+    }
 }
 
 /// GitHub sends a null commit once a force-push dropped it, and a null user for a deleted account. Break: the fields
