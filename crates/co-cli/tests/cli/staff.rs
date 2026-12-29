@@ -764,7 +764,7 @@ fn a_lead_s_empty_conversation_begins_with_what_goes_on() -> Outcome {
     let mut hall = Hall::open();
     let hired: At = "2026-12-17T10:00:00+00:00".parse()?;
     hall.hire(hired)?;
-    hall.hire_as("lead-1", "team-lead", hired)?;
+    hall.hire_as("lead-1", TEAM_LEAD, hired)?;
     let long = |what: &str| -> Vec<String> {
         let words = "word ".repeat(20);
         (0..200).map(|n| format!("{what} {n} {words}")).collect()
@@ -790,7 +790,7 @@ fn a_lead_s_empty_conversation_begins_with_what_goes_on() -> Outcome {
     let work = hall.home.work().join("lead-1");
     fs::create_dir_all(&work)?;
     fs::write(work.join("next.md"), "an old note\n")?;
-    let page = begins("team-lead", true)?.text;
+    let page = begins(TEAM_LEAD, true)?.text;
     assert!(!page.contains("next.md"), "{page}");
     let length = page.encode_utf16().count();
     assert!(length <= HookRoom::KEPT, "{length} characters");
@@ -815,7 +815,7 @@ fn a_lead_s_empty_conversation_begins_with_what_goes_on() -> Outcome {
     ] {
         assert_eq!(page.matches(once).count(), 1, "{once}: {page}");
     }
-    for (role, empty) in [("team-lead", false), ("developer", true)] {
+    for (role, empty) in [(TEAM_LEAD, false), ("developer", true)] {
         let card = begins(role, empty)?.text;
         assert!(!card.contains("Held:"), "{role}, {empty}: {card}");
     }
