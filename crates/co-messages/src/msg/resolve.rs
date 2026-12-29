@@ -24,6 +24,7 @@ use crate::{
     envelope::{
         AnsweredBy,
         Kind,
+        MergeAsk,
         MessageId,
         Outgoing,
         SentTo,
@@ -37,9 +38,11 @@ use crate::{
             Mailroom,
         },
         record::{
+            Merge,
             Parked,
             Record,
             Sent,
+            Settling,
             Until,
             UntilError,
             Wake,
@@ -451,6 +454,28 @@ impl Sending {
             self.settled_meanwhile(pr);
         }
         Ok(until)
+    }
+
+    /// Refuses a merge line whose pull request is over, and says how it ended: nobody has to merge it, and another message
+    /// may tell its author of the merge. One that does not read lets the line go out.
+    pub(crate) fn to_merge(&self, line: &MergeAsk) -> Result<(), Refusal> {
+        let MergeAsk { pr, sha, .. } = line;
+        let how = match self.settlements.settling(pr) {
+            Ok(None) => return Ok(()),
+            Ok(Some(Settling::Closed)) => "is closed unmerged".to_owned(),
+            Ok(Some(Settling::Merged(None))) => "merged already".to_owned(),
+            Ok(Some(Settling::Merged(Some(Merge { head, commit })))) if head == *sha => {
+                format!("merged already at {commit}")
+            }
+            Ok(Some(Settling::Merged(Some(Merge { head, commit })))) => format!(
+                "merged already at {commit} from head {head}, not {sha} as your merge line names: check what merged"
+            ),
+            Err(error) => {
+                tracing::warn!(%pr, %error, "queue.resolve: a PR did not read before its merge line, which goes out");
+                return Ok(());
+            }
+        };
+        Err(Refusal::new(format!("not sent: {pr} {how}.")))
     }
 
     /// Reads `pr` once more after a park until it or a merge line naming it logged, and logs its settle when it merged or

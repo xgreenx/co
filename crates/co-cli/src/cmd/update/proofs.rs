@@ -73,14 +73,19 @@ impl Versions {
         Versions(builds.join("versions"))
     }
 
+    /// The folder of the version of `rev`.
+    pub(crate) fn folder(&self, rev: &Sha) -> PathBuf {
+        self.0.join(rev.as_str())
+    }
+
     /// What is kept of the version of `rev`; none where this machine never had its program.
     pub(crate) fn release(&self, rev: &Sha) -> Result<Option<Release>, Refusal> {
-        Proofs::read(&self.0.join(rev.as_str()).join(RELEASE))
+        Proofs::read(&self.folder(rev).join(RELEASE))
     }
 
     /// Where the program that this machine built of `rev` lies.
     pub(crate) fn program(&self, rev: &Sha) -> PathBuf {
-        self.0.join(rev.as_str()).join(PROGRAM)
+        self.folder(rev).join(PROGRAM)
     }
 
     /// The commit of the kept `version`; none where none has that name.
@@ -107,7 +112,7 @@ impl Versions {
     /// built.
     pub(crate) fn keep_built(&self, rev: &Sha, built: Built) -> Result<(), Refusal> {
         self.drop_built(rev)?;
-        let own = self.0.join(rev.as_str());
+        let own = self.folder(rev);
         let record = serde_json::to_vec(&Release::built_here(rev, built.sum))
             .map_err(Refusal::of)?;
         fs::create_dir_all(&own)
@@ -119,7 +124,7 @@ impl Versions {
     /// Removes the program that this machine built of `rev`, its record first: a record alone would name a program that is
     /// not there.
     pub(crate) fn drop_built(&self, rev: &Sha) -> Result<(), Refusal> {
-        for file in [self.0.join(rev.as_str()).join(RELEASE), self.program(rev)] {
+        for file in [self.folder(rev).join(RELEASE), self.program(rev)] {
             fs::remove_file(&file)
                 .if_there()
                 .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))?;
@@ -128,7 +133,7 @@ impl Versions {
     }
 
     /// The commits that have a folder.
-    fn commits(&self) -> Result<Vec<Sha>, Refusal> {
+    pub(crate) fn commits(&self) -> Result<Vec<Sha>, Refusal> {
         let unread = |e| Refusal::new(format!("{}: {e}", self.0.display()));
         let Some(folders) = fs::read_dir(&self.0).if_there().map_err(unread)? else {
             return Ok(Vec::new());
@@ -307,7 +312,7 @@ impl Proofs<'_> {
 
     /// The folder of the trial of `version`.
     pub(crate) fn own(&self, version: &Commit) -> PathBuf {
-        self.versions.0.join(version.rev.as_str())
+        self.versions.folder(&version.rev)
     }
 
     /// What the last trial of `version` on this machine passed on; none without one that passed.

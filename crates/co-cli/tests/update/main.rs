@@ -45,6 +45,7 @@ use std::{
         ExitCode,
         Stdio,
     },
+    slice,
     sync::{
         Arc,
         LazyLock,
@@ -6109,18 +6110,22 @@ fn the_whole_suite_runs_once_at_the_newest_numbered_version() {
     for tag in program.run(&["tag"]).lines() {
         program.run(&["tag", "-d", tag]);
     }
+    program.run(&["tag", &versions.state_of(2), &versions.commits[2]]);
     assert_eq!(whole(), None);
     assert_eq!(versions.here.taken(), [""; 0]);
 
-    program.run(&["tag", &versions.state_of(2), &versions.commits[2]]);
-    program.run(&["tag", "0.9.0", &versions.commits[0]]);
-    program.run(&["tag", "0.10.0", &versions.commits[1]]);
+    // The higher number is on the commit that sorts first.
+    let mut numbered = [&versions.commits[0], &versions.commits[1]];
+    numbered.sort();
+    let [highest, lower] = numbered;
+    program.run(&["tag", "0.9.0", lower]);
+    program.run(&["tag", "0.10.0", highest]);
     let end = whole();
     let Some(fencetests::End::Ran { commit, .. }) = end else {
         panic!("{end:?}")
     };
-    assert_eq!(commit.as_str(), versions.commits[1]);
-    assert_eq!(versions.here.taken(), [versions.commits[1].clone()]);
+    assert_eq!(commit.as_str(), highest);
+    assert_eq!(versions.here.taken(), slice::from_ref(highest));
     whole();
     assert_eq!(
         versions.here.taken(),
@@ -6228,6 +6233,22 @@ fn a_build_that_failed_is_not_repeated_and_one_that_was_cut_is() {
     assert_eq!(versions.here.taken(), newest);
     assert!(matches!(versions.end(), End::Stopped(_)));
     assert_eq!(versions.here.taken(), [""; 0]);
+}
+
+/// The programs that such a build left are ended where a fence is: this shows that its folder is found.
+/// Breaks: look in the folder of the next version alone; or remove what else is kept of a version.
+#[test]
+fn the_next_build_removes_what_one_of_another_version_left_that_was_cut() {
+    let versions = Versions::without_releases([true; 3]);
+    let kept = versions.checkout._folder.path().join("co-update/versions");
+    let cut = kept.join(&versions.commits[0]);
+    fs::create_dir_all(cut.join("build/program/target")).expect("a folder");
+    fs::write(cut.join("trial.json"), "").expect("written");
+
+    assert_eq!(versions.once(), End::Newest);
+    assert!(versions.built(), "a program");
+    assert!(!cut.join("build").exists(), "its process was ended");
+    assert!(cut.join("trial.json").exists());
 }
 
 /// Breaks: tell of the first build that was put off; tell of the second to a call alone, which another one takes back while

@@ -125,7 +125,7 @@ impl Offers {
     ) -> Option<String> {
         let commit = what.commit.as_ref().filter(|_| !told.is_empty())?;
         let clone = &what.clone;
-        let git = Git { clone, runner };
+        let git = Git::of(clone, runner);
         let patches = git.plain_files(commit).and_then(|files| {
             let patches = told.iter().map(|(top, remarks)| {
                 Offers::told(remarks).over(&git, &files, top, &BTreeSet::new())

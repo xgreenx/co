@@ -1,5 +1,6 @@
 //! Whether GitHub's answers on the open requests read, as a duty tells what it tried: one that does not read, such as the
-//! time of a merge, is a failure that stands until a look is told everything.
+//! time of a merge, is a failure that stands until a look is told everything, and a list of the open requests one that
+//! stands until that list reads.
 
 use std::{
     convert::Infallible,
@@ -26,11 +27,11 @@ use crate::{
     },
 };
 
-/// The duty: after each look at GitHub, whether it was told how the open requests stand.
+/// The duty: after each look at GitHub, whether it was told how the open requests stand, and which are open.
 pub struct RequestReads {
     /// The open requests, as the last look left them.
     pub requests: Arc<OpenRequests>,
-    /// What came of that look.
+    /// What came of that look and of the last lists.
     pub tried: Vec<Tried>,
 }
 
@@ -58,7 +59,13 @@ impl Duty for RequestReads {
             to: TEAM_LEAD.to_owned(),
             failed: told.fault.clone(),
         });
-        self.tried = looked.into_iter().collect();
+        let listed = told.listed.reads().map(|(name, fault)| Tried {
+            what: format!("what GitHub lists of {name}"),
+            key: TryKey::of("list", name),
+            to: TEAM_LEAD.to_owned(),
+            failed: fault.map(str::to_owned),
+        });
+        self.tried = looked.into_iter().chain(listed).collect();
         Ok(Vec::new())
     }
 

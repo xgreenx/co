@@ -163,7 +163,7 @@ impl What {
         runner: &dyn CommandRunner,
     ) -> Result<What, Stays> {
         Ok(What {
-            tree: Some(Git { clone, runner }.tree_of(commit)?),
+            tree: Some(Git::of(clone, runner).tree_of(commit)?),
             lane: Lane::Away,
             server: Some(server.to_owned()),
             ..What::by_itself((repo, clone, commit), command)
