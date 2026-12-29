@@ -106,6 +106,12 @@ impl Clone {
         fs::remove_dir_all(pointed).expect("it is there");
     }
 
+    /// How many copies the daemon holds of what somebody pointed at.
+    fn copies(&self) -> usize {
+        let copies = fs::read_dir(self.desk.state.path().join("pointed"));
+        copies.expect("a folder").count()
+    }
+
     fn passes(&self) -> bool {
         let mut duty = self.desk.duty(FakeGitHub::new(), &[]);
         duty.pass(&mut KeepsNothing, Desk::at(0)).is_ok()
@@ -143,7 +149,7 @@ fn a_change_of_a_clone_that_nobody_named_is_built_as_other_people_s() {
         assert_eq!(clone.holds(commit), [true, false], "{commit}");
     }
     assert!(!clone.pack(&clone.pointed).exists());
-    assert!(!clone.desk.state.path().join("pointed/copy.git").exists());
+    assert_eq!(clone.copies(), 0);
 
     // Another change from the same commit.
     let next = Pointed {
@@ -172,6 +178,38 @@ fn a_change_of_a_clone_that_nobody_named_is_built_as_other_people_s() {
             None,
             "each base has its own answer"
         );
+    }
+}
+
+/// A build goes on where its daemon ends, and starts git in its copy until its end. Breaks: make the copy of a change where a
+/// daemon before made its own; take away one that such a build may read; or leave it once that build ended.
+#[test]
+fn a_copy_of_a_daemon_before_stays_until_its_build_ended() {
+    let clone = Clone::new();
+    let state = clone.desk.state.path();
+    let left = [
+        "pointed/copy.git",
+        "pointed/1-a.git",
+        "pushed/1-b.git",
+        "texts/1-c.git",
+    ]
+    .map(|copy| state.join(copy).join("objects"));
+    for objects in &left {
+        fs::create_dir_all(objects).expect("a folder");
+    }
+    clone.desk.compiler.builds_for_one_before(true);
+    clone.hands_over(&clone.pointed);
+    assert!(clone.passes());
+    assert_eq!(clone.desk.compiler.asked().len(), 2, "a new one is built");
+    for objects in &left {
+        assert!(objects.exists(), "{}", objects.display());
+    }
+    assert_eq!(clone.copies(), 2, "its own went");
+    clone.desk.compiler.builds_for_one_before(false);
+    assert!(clone.passes());
+    for objects in &left {
+        let copy = objects.parent().expect("a copy");
+        assert!(!copy.exists(), "{}", copy.display());
     }
 }
 

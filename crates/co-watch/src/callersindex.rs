@@ -100,6 +100,7 @@ use crate::{
         ReviewName,
     },
     pointed::{
+        Copied,
         Pointed,
         PointedError,
     },
@@ -325,6 +326,9 @@ pub trait Compiles: Send + Sync {
         copy: &Path,
         commit: &Sha,
     ) -> Result<Index, Unmade>;
+
+    /// Whether a build goes on that a daemon before this one began, or it is not known.
+    fn builds_for_one_before(&self) -> bool;
 
     /// Removes the folder that the change of `repo` was built in which a command pointed at.
     fn let_pointed_go(&self, repo: &Repo);
@@ -923,6 +927,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         _told: &mut KeepsNothing,
         now: Timestamp,
     ) -> Result<Vec<Tell>, CallersIndexError> {
+        Copied::let_old_go(&self.state, &*self.compiler);
         let named = self.named()?;
         let mut turns = Turns::of(&self.state)?;
         let pushed = mem::take(&mut *self.heard.pushed.lock().whole());

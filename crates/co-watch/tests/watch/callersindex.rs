@@ -217,6 +217,8 @@ struct Given {
     stops_main: bool,
     /// Whether the build of what a command points at is stopped.
     stops_pointed: bool,
+    /// Whether a build goes on that a daemon before began.
+    builds_for_one_before: bool,
     /// How often a push wanted the place.
     yielded: usize,
     /// The stranger's request whose build is to stop.
@@ -257,6 +259,11 @@ impl Noted {
     /// Has the next build of what a command points at be stopped.
     pub(crate) fn stops_pointed(&self) {
         self.set(|given| given.stops_pointed = true);
+    }
+
+    /// Has a build go on that a daemon before began, or end.
+    pub(crate) fn builds_for_one_before(&self, goes_on: bool) {
+        self.set(|given| given.builds_for_one_before = goes_on);
     }
 
     /// What it was last told to keep of each repository.
@@ -395,6 +402,10 @@ impl Compiles for Noted {
                     .expect("an index"),
             }),
         }
+    }
+
+    fn builds_for_one_before(&self) -> bool {
+        self.0.lock().expect("it").builds_for_one_before
     }
 
     fn yields(&self, _: &Repo) {

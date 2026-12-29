@@ -901,6 +901,55 @@ fn a_build_that_died_after_its_daemon_is_built_again() -> Outcome {
     Ok(())
 }
 
+/// The end of its daemon may be why it failed. Breaks: take that failure for the commit's; or try it a third time.
+#[test]
+fn a_build_of_others_that_failed_after_its_daemon_is_built_once_more() -> Outcome {
+    let name =
+        "compiler::a_build_of_others_that_failed_after_its_daemon_is_built_once_more";
+    let theirs = Place::Stranger(8);
+    let Some(cut) = Cut::of(name, theirs)? else {
+        return Ok(());
+    };
+    cut.ends_by(r#"printf '{"failed":"%s"}' $$ > "$came""#)?;
+    let made = Cut::asks(cut.world.path(), theirs, "a")?;
+    let pids = cut.pids()?;
+    assert_eq!(pids.len(), 2);
+    assert_eq!(made, Unmade::ByCommit(pids[1].clone()));
+    Ok(())
+}
+
+/// Breaks: tell nothing of a build that a daemon before began and that goes on; or take one of this daemon for such a build, or
+/// one that ended; or take one of which nothing is known for this daemon's.
+#[test]
+fn a_daemon_knows_whether_a_build_of_the_one_before_goes_on() -> Outcome {
+    let name = "compiler::a_daemon_knows_whether_a_build_of_the_one_before_goes_on";
+    let Some(cut) = Cut::of(name, Place::Request(7))? else {
+        return Ok(());
+    };
+    let world = cut.world.path();
+    let compiler = Cut::compiler(world)?;
+    assert!(compiler.builds_for_one_before());
+    cut.ends()?;
+    Cut::asks(world, Place::Request(7), "a")?;
+    assert!(!compiler.builds_for_one_before(), "it ended");
+    fs::remove_file(world.join("end"))?;
+    let told = cut.told()?;
+    let own = thread::scope(|scope| {
+        let own = scope.spawn(|| Cut::asks(world, Place::Request(7), "b").ok());
+        fs::read(&told)?;
+        let is_of_one_before = compiler.builds_for_one_before();
+        cut.ends()?;
+        own.join().map_err(|_| io::Error::other("it panicked"))?;
+        io::Result::Ok(is_of_one_before)
+    })?;
+    assert!(!own, "this daemon began it");
+    fs::create_dir_all(world.join("compiled/acme/yard"))?;
+    let turn = File::create(world.join("compiled/acme/yard.turn"))?;
+    turn.lock()?;
+    assert!(compiler.builds_for_one_before(), "nobody told whose it is");
+    Ok(())
+}
+
 /// Break: have a request of ours wait for the build of a stranger's head that no thread of this daemon knows of.
 #[test]
 fn a_stranger_s_build_of_a_dead_daemon_gives_way_to_ours() -> Outcome {

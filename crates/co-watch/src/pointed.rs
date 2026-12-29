@@ -20,6 +20,7 @@ use std::{
         Path,
         PathBuf,
     },
+    process,
     sync::{
         Arc,
         atomic::AtomicUsize,
@@ -59,9 +60,14 @@ use serde::{
 };
 use thiserror::Error;
 
-use crate::callersindex::{
-    IndexNews,
-    Reviewed,
+use crate::{
+    callersindex::{
+        Compiles,
+        IndexNews,
+        Reviewed,
+    },
+    clonetexts::TEXTS,
+    pushed::PUSHED,
 };
 
 /// The folder of what the commands hand over, below that of the members, and of the copy that the daemon makes of one,
@@ -120,16 +126,70 @@ pub enum PointedError {
     },
 }
 
-/// A repository of the two commits of a change alone, which goes with this value.
+/// A repository of the two commits of a change alone, which goes with this value. Its name begins with the pid of the daemon
+/// that made it: the build of one that ended works on in its own.
 pub(crate) struct Copied {
     pub(crate) git_dir: PathBuf,
+}
+
+impl Copied {
+    /// How the name of each begins that this daemon makes.
+    fn begins() -> String {
+        format!("{}-", process::id())
+    }
+
+    /// An empty folder for one below `folder`.
+    fn below(folder: &Path) -> io::Result<Copied> {
+        folder.make_own()?;
+        let named = tempfile::Builder::new()
+            .prefix(&Copied::begins())
+            .suffix(".git")
+            .tempdir_in(folder)?;
+        Ok(Copied {
+            git_dir: named.keep(),
+        })
+    }
+
+    /// Takes away each below `state`, the daemon's folder, that a daemon before this one left, once no build goes on that one
+    /// began: such a build starts git in its copy until its end.
+    pub(crate) fn let_old_go(state: &Path, compiler: &dyn Compiles) {
+        let old = [POINTED, PUSHED, TEXTS]
+            .map(|top| Copied::old(&state.join(top)))
+            .concat();
+        if old.is_empty() || compiler.builds_for_one_before() {
+            return;
+        }
+        for git_dir in old {
+            drop(Copied { git_dir });
+        }
+    }
+
+    /// Those in `folder` that this daemon did not make.
+    fn old(folder: &Path) -> Vec<PathBuf> {
+        let own = Copied::begins();
+        let read = || -> io::Result<Vec<PathBuf>> {
+            let entries = fs::read_dir(folder).if_there()?.into_iter().flatten();
+            let paths = entries.map(|entry| Ok(entry?.path()));
+            paths.collect()
+        };
+        let mut old = read().unwrap_or_else(|error| {
+            let folder = folder.display();
+            tracing::warn!(%folder, %error, "the copies that a daemon before left are not read");
+            Vec::new()
+        });
+        old.retain(|copy| {
+            let name = copy.file_name().unwrap_or_default();
+            !name.to_string_lossy().starts_with(&own)
+        });
+        old
+    }
 }
 
 impl Drop for Copied {
     fn drop(&mut self) {
         if let Err(error) = fs::remove_dir_all(&self.git_dir).if_there() {
             let copy = self.git_dir.display();
-            tracing::warn!(%copy, %error, "the copy of a change that a command pointed at stays until the next one");
+            tracing::warn!(%copy, %error, "the copy of a change stays until the next start");
         }
     }
 }
@@ -300,8 +360,7 @@ impl Pointed {
         state: &Path,
         runner: &dyn CommandRunner,
     ) -> Result<Copied, PointedError> {
-        let git_dir = state.join(POINTED).join("copy.git");
-        self.handed().copied(members, git_dir, runner)
+        self.handed().copied(members, state, runner)
     }
 
     /// Takes away what was handed over of it below `members`: its build ended.
@@ -376,21 +435,17 @@ impl Handed<'_> {
         fs::rename(&made, &file).map_err(failed(&file))
     }
 
-    /// Makes the repository `git_dir` of what was handed over of it below `members`. Git checks each object
-    /// against its name, so the commits are those that they are called.
+    /// Makes a repository below `state`, the daemon's folder, of what was handed over of it below `members`. Git checks each
+    /// object against its name, so the commits are those that they are called.
     pub(crate) fn copied(
         &self,
         members: &Path,
-        git_dir: PathBuf,
+        state: &Path,
         runner: &dyn CommandRunner,
     ) -> Result<Copied, PointedError> {
-        let copied = Copied { git_dir };
+        let folder = state.join(self.top);
+        let copied = Copied::below(&folder).map_err(failed(&folder))?;
         let git_dir = &copied.git_dir;
-        // A daemon that ended meanwhile left its own.
-        fs::remove_dir_all(git_dir)
-            .if_there()
-            .map_err(failed(git_dir))?;
-        git_dir.make_own().map_err(failed(git_dir))?;
         let git = |args: &[&str]| -> Result<(), PointedError> {
             let git = Command::steady_git(args, PACKS).cwd(git_dir);
             runner.run(&git)?.checked()?;
