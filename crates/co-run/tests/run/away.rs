@@ -107,6 +107,7 @@ impl Search for Finds {
         let changes = String::from_utf8_lossy(&changes.stdout);
         let mut stops = vec!["our-secret-name"];
         stops.extend((readers == Readers::Anybody).then_some("our-known-name"));
+        stops.extend((readers != Readers::Within).then_some("our-name"));
         let found = stops.into_iter().find(|name| changes.contains(name));
         Ok(found.map(|name| format!("kept.txt:1: {name}\n")))
     }
@@ -1369,8 +1370,9 @@ fn a_private_repository_goes_to_our_machine_and_nowhere_else() -> Outcome {
     assert_eq!(job.private, Some(main));
     assert_eq!(bench.job(&what)?.private, None);
 
-    let changed = bench.of(bench.edited("kept.txt", "edited\n")?)?;
-    assert!(asks(&bench, &changed)?.is_ok());
+    let changed = bench.of(bench.edited("kept.txt", "our-name\n")?)?;
+    assert!(asks(&bench, &changed)?.is_ok(), "only a secret stops it");
+    bench.stays("stops its changes: kept.txt:1: our-name", &changed)?;
     for shown in [
         What {
             public: true,

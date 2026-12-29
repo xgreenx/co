@@ -280,6 +280,12 @@ impl Finds {
         rest
     }
 
+    /// The credentials among them.
+    fn credentials(mut self) -> Finds {
+        self.all.retain(|found| found.what == What::Credential);
+        self
+    }
+
     /// Whether `word` stands anywhere but in a path.
     fn holds(&self, word: &str) -> bool {
         self.all

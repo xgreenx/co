@@ -689,6 +689,34 @@ fn a_name_that_the_base_holds_is_no_news() -> Outcome {
     Ok(())
 }
 
+/// Breaks: stop private code for a name, an id, a home or a mail address in it; or pass a key, one of its first commit too.
+#[test]
+fn private_code_is_searched_for_secrets_alone() -> Outcome {
+    let company = Company::new()?;
+    company.setting(
+        "approvals.toml",
+        "[threads]\nrefuse = ['ghp_[A-Za-z0-9]{36,}']\n[notes]\nrefuse = []\n",
+    )?;
+    let tree = company.git(&["hash-object", "-w", "-t", "tree", "/dev/null"])?;
+    let nothing = company.git(&["commit-tree", "-m", "co: nothing", &tree])?;
+    let (id, home) = (format!("P-{}", 1234), format!("/Users/{}", "somebody"));
+    let mail = format!("ann{}example.org", '@');
+    let text = format!("{id}\n{home}\n{}\n{mail}\n", token());
+    company.commit("held.md", &text, "co: a file")?;
+    let commit = company.git(&["rev-parse", "HEAD"])?;
+    let finds = company
+        .names()?
+        .secrets(&company.clone(), &nothing, &commit)?
+        .to_string();
+    let held: Vec<&str> = finds
+        .lines()
+        .filter_map(|line| line.split_once("held.md:"))
+        .map(|(_, found)| found)
+        .collect();
+    assert_eq!(held, ["3: a credential"], "{finds}");
+    Ok(())
+}
+
 /// What goes to the company's own machine is searched beyond the files that strangers read. Breaks: take a line for public
 /// that stands in another file, or whose text differs; compare the first line of a find alone, so that a new value goes
 /// below a public name, or a new key below a public opening; take an old name and an old value from two places for one
