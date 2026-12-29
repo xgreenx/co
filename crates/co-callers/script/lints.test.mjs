@@ -8,6 +8,9 @@ import test from 'node:test'
 const here = import.meta.dirname
 const typescript = path.join(process.env.CO_TYPESCRIPT ?? here, 'node_modules/typescript')
 
+/** The fence in which the script runs hides the folder that it starts in. */
+const HIDDEN = "data:text/javascript,process.cwd = () => { throw new Error('the folder is hidden') }"
+
 /** What the script writes of a project of `files`, by their paths, `tests` among them. */
 const told = (files, modules = [[], []], tests = []) => {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), 'lints-')))
@@ -19,7 +22,7 @@ const told = (files, modules = [[], []], tests = []) => {
       writeFileSync(at, text)
     }
     const facts = path.join(folder, 'facts.json')
-    execFileSync(process.execPath, [path.join(here, '../src/typescript.mjs'), typescript, project, facts], { input: JSON.stringify({ paths: Object.keys(files), tests, modules }) })
+    execFileSync(process.execPath, ['--import', HIDDEN, path.join(here, '../src/typescript.mjs'), typescript, project, facts], { input: JSON.stringify({ paths: Object.keys(files), tests, modules }) })
     return JSON.parse(readFileSync(facts, 'utf8'))
   } finally {
     rmSync(folder, { recursive: true })
@@ -514,6 +517,14 @@ test('settings that others stand beside are read with them', () => {
   // Nobody holds it: the first that leads somewhere.
   const { 'a/tools/lib.ts': _, ...loose } = { ...files, 'a/tsconfig.app.json': app }
   assert.deepEqual(unused(loose), [LEFT('a')])
+  // So it is for a script below the settings at the top.
+  const top = {
+    'tsconfig.json': '{ "files": [], "references": [{ "path": "./tsconfig.app.json" }] }',
+    'tsconfig.app.json': app,
+    'src/util.ts': 'export const depart = 1\n',
+    'src/main.ts': "import { depart } from '@/util'\ndepart\n",
+  }
+  assert.deepEqual(depart('src/main.ts', top), ['src/`util.ts`/depart.'])
 })
 
 // Break: leave a test beside the code to the settings of the code, which do not hold it.
