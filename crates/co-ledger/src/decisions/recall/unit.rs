@@ -4,6 +4,7 @@
 use std::sync::LazyLock;
 
 use co_core::{
+    ChatTaskId,
     OneLine as _,
     TaskId,
     company::OWNER,
@@ -120,13 +121,30 @@ enum Said {
 /// A line with its number in its file, from 1.
 pub type Numbered = (usize, String);
 
-/// A message of the messages log, as recall reads it: a `sent` one relays the owner.
+/// A message, as recall reads it. A member's may quote the owner; one from a chat never does, whatever its text says.
+#[derive(Clone, Copy, Debug)]
+pub struct Relay<'m> {
+    /// Its id.
+    pub id: &'m str,
+    /// Who sent it, as the messages log writes it.
+    pub sender: &'m str,
+    /// The sender's name on the staff.
+    pub name: &'m str,
+    /// The address the sender wrote.
+    pub address: &'m str,
+    /// What it says.
+    pub text: &'m str,
+}
+
+/// A line of the messages log: a `sent` one is a message.
 #[derive(Debug, Deserialize)]
 struct Relayed {
     #[serde(default)]
     kind: String,
     #[serde(default)]
     id: String,
+    #[serde(default)]
+    sender: String,
     #[serde(default)]
     name: String,
     #[serde(default)]
@@ -329,14 +347,30 @@ impl Unit {
             .into_iter()
             .filter(|m| m.kind == "sent")
             .flat_map(|m| {
-                Unit::of_message(&m.id, &format!("{} to {}", m.name, m.address), &m.text)
+                Unit::of_message(Relay {
+                    id: &m.id,
+                    sender: &m.sender,
+                    name: &m.name,
+                    address: &m.address,
+                    text: &m.text,
+                })
             })
             .collect())
     }
 
-    /// The parts of the message `id`, headed by who sent it to which address: the same units wherever co read it, so a
-    /// message read twice is one `file`.
-    pub fn of_message(id: &str, heading: &str, text: &str) -> Vec<Unit> {
+    /// The parts of a message, headed by who sent it to which address: the same units wherever co read it, so a message
+    /// read twice is one `file`. One from a chat has none: its text never speaks for the owner.
+    pub fn of_message(message: Relay<'_>) -> Vec<Unit> {
+        let Relay {
+            id,
+            sender,
+            name,
+            address,
+            text,
+        } = message;
+        if sender.parse::<ChatTaskId>().is_ok() {
+            return Vec::new();
+        }
         let place = Place {
             tier: Tier::Relays,
             task: "",
@@ -345,7 +379,7 @@ impl Unit {
         };
         let mut parts = place.parts(text);
         for part in &mut parts {
-            part.heading = heading.to_owned();
+            part.heading = format!("{name} to {address}");
         }
         parts
     }
