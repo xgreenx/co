@@ -29,9 +29,20 @@ printf '%s' "\$go"; printf ' <%s>' "\${words[@]}"
 [ "\${words[2]}" != slow ] || exit 252
 exit 3
 SSH
+# The real rsync, with a folder here in place of the one there.
 cat > "$tmp/bin/rsync" <<SYNC
 #!/bin/bash
-if [ "\$1" = -c ]; then cp "\$4" "$tmp/got/names"; else cp -R "\$4" "$tmp/got/files"; fi
+words=()
+while [ \$# -gt 0 ]; do
+  case \$1 in
+    -e) shift ;;
+    dev@*.names) words+=("$tmp/got/names") ;;
+    dev@*) words+=("$tmp/got/files/") ;;
+    *) words+=("\$1") ;;
+  esac
+  shift
+done
+exec "$(command -v rsync)" "\${words[@]}"
 SYNC
 chmod +x "$tmp"/bin/*
 mkfifo "$tmp/up" "$tmp/ended"
@@ -82,6 +93,8 @@ clear() { rm -rf "$tmp/got"; mkdir "$tmp/got"; }
 
 # It ends with the command's code while its input stays open, and each word arrives as it is.
 clear
+# Two folders of the run before are a file and a link now.
+mkdir -p "$tmp/got/files/two words.txt/a" "$tmp/got/files/link/a"
 # The order is longer than a pipe holds, so it is written beside.
 mkfifo "$tmp/order"
 exec 7<> "$tmp/order" 8< "$tmp/order"
@@ -167,9 +180,14 @@ exec "$@"
 WRAP
   chmod +x "$tmp/bin/bwrap"
   mkdir "$tmp/work"
-  sed "s|/home/dev/work|$tmp/work|" "$here/run.sh" > "$tmp/run.sh"
-  runs() { # runs <branch> <command>...: brings one file, as send.sh does, and prints what the command says
-    local said
+  sed "s|/home/dev/work|$tmp/work|; s|flock -w 60|flock -w 0.1|" "$here/run.sh" > "$tmp/run.sh"
+  # runs <branch> <command>...: brings the files of $tmp/bring, as send.sh does, and prints what the command says. The third
+  # time that it hears `waits 1`, the lock that this script holds goes.
+  mkdir -p "$tmp/bring/real"
+  echo built > "$tmp/bring/.gitignore"
+  echo here > "$tmp/bring/real/file"
+  runs() {
+    local said waits=0
     rm -f "$tmp/asks" "$tmp/says"
     mkfifo "$tmp/asks" "$tmp/says"
     GIT_AUTHOR_NAME=ada GIT_AUTHOR_EMAIL=ada@localhost GIT_COMMITTER_NAME=ada GIT_COMMITTER_EMAIL=ada@localhost \
@@ -177,10 +195,14 @@ WRAP
     exec 7> "$tmp/asks" 8< "$tmp/says"
     { echo $(($# + 1)); printf '%s\0' ada/loom "$@"; } >&7
     while read -r said <&8 && [ "$said" != begins ]; do
-      [[ $said == "folder "* ]] || continue
-      echo here > "${said#folder }/sent"
-      printf 'sent\0' > "${said#folder }.names"
-      echo go >&7
+      case $said in
+        "folder "*)
+          rsync -rlc --force "$tmp/bring/" "${said#folder }/"
+          (cd "$tmp/bring" && find . \( -type f -o -type l \) -print0 | sed -z 's|^\./||') > "${said#folder }.names"
+          echo go >&7
+          ;;
+        "waits 1") waits=$((waits + 1)); [ "$waits" -lt 3 ] || flock -u 9 ;;
+      esac
     done
     cat <&8
     exec 7>&- 8<&-
@@ -196,6 +218,15 @@ WRAP
   is "what one begins with while the newest is in use" "$(adds four)" "main one one "
   is "what stands there" "$(cd "$tmp/work/ada/loom" && LC_ALL=C ls -d -- */ | tr '\n' ' ')" \
     "four.made/ four/ main.made/ main/ one.made/ one/ three.made/ three/ two.made/ two/ "
+  is "what a run finds that waited" "$(adds three)" "main one one three "
   exec 9>&-
+  # What a run wrote goes, unless it is ignored; what is sent no more goes; and nothing goes through a link.
+  mkdir "$tmp/bring/other"
+  echo here > "$tmp/bring/other/file"
+  runs one bash -c 'mkdir -p new/er; echo x > new/er/file; echo x > stray'
+  rm -r "$tmp/bring/other"
+  ln -s real "$tmp/bring/other"
+  is "what stands in a folder" "$(runs one bash -c 'find . -path ./.git -prune -o ! -type d -print | LC_ALL=C sort' | tr '\n' ' ')" \
+    "./.gitignore ./built ./other ./real/file "
 fi
 echo "the files, the words, the ends of a run and the folder it begins with"
