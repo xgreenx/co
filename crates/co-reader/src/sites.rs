@@ -15,14 +15,19 @@ use thiserror::Error;
 
 /// What an address begins with.
 const HTTPS: &str = "https://";
-/// The marks of a sentence that may stand behind an address.
-const MARKS: [char; 7] = ['.', ',', ';', ':', '!', '?', ')'];
+/// The marks of a sentence that may stand behind an address, those of Chinese and Japanese too.
+const MARKS: [char; 15] = [
+    '.', ',', ';', ':', '!', '?', ')', '。', '，', '、', '；', '：', '！', '？', '）',
+];
+/// The word that stands for a site in what is still to be judged.
+const PLAIN: &str = "site";
 /// The address of a site itself. The last part of its host begins with a letter, which no machine's number does.
 static SITE: LazyLock<Regex> = pattern!(
     r"^https://(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z](?:[a-z0-9-]*[a-z0-9])?$"
 );
 
-/// The addresses of our own sites that a text may name. No page of them counts, as a stranger may own one.
+/// The addresses of our own sites that a text may name. They let no page of a site leave: a page's name without `https://`
+/// leaves where a look-up showed it, as every name does.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "BTreeSet<String>")]
 pub struct OwnSites(BTreeSet<String>);
@@ -46,9 +51,9 @@ impl TryFrom<BTreeSet<String>> for OwnSites {
 }
 
 impl OwnSites {
-    /// `text` with a blank in the place of each of them, written whole or as its host alone. One counts as a word of its own,
-    /// in brackets or before the marks that end a sentence: with anything else around it, a reader or their program may take
-    /// it for another address.
+    /// `text` with a plain word in the place of each of them, written whole or as its host alone, so that an `@` before one
+    /// still has a name behind it. One counts as a word of its own, in brackets or before the marks that end a sentence:
+    /// with anything else around it, a reader or their program may take it for another address.
     pub(crate) fn taken_out(&self, text: &str) -> String {
         text.split_inclusive(|c: char| c.is_ascii_whitespace())
             .map(|word| {
@@ -59,7 +64,7 @@ impl OwnSites {
                 match self.names(site) {
                     true => {
                         let ahead = &word[..word.len() - opened.len()];
-                        format!("{ahead} {}", &opened[site.len()..])
+                        format!("{ahead}{PLAIN}{}", &opened[site.len()..])
                     }
                     false => word.to_owned(),
                 }

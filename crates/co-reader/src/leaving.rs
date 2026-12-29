@@ -35,7 +35,7 @@ const MOST: usize = 3_000;
 /// four start wherever they stand: a `_` or a letter before them hides nothing.
 static NAMES: [LazyLock<Regex>; 6] = [
     pattern!(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"),
-    pattern!(r"@\s?\w[\w.-]*"),
+    pattern!(r"@[\s(]*\w[\w.-]*"),
     pattern!(
         r"(?i)\d{1,3}(?:\.\d{1,3}){3}|(?:\b|_)[0-9a-f]{1,4}(?:(?::[0-9a-f]{1,4}){3,7}|(?::[0-9a-f]{1,4})*::[0-9a-f:]*)"
     ),
@@ -149,8 +149,8 @@ impl Leaving {
     /// `text` with the `proofs` of it, where nothing in it has to stay. What it names has to stand in `looked_up`, what
     /// the look-ups found: neither what somebody wrote in a chat nor a look-up that found nothing shows a name. The
     /// text leaves without the characters that a reader does not see, which could part a word, and its Markdown as the
-    /// look of the words: both the text as written and what its reader sees are judged, since a mark parts a word too. One of
-    /// `sites` leaves in it, shown or not.
+    /// look of the words: both the text as written and what its reader sees are judged, since a mark parts a word too. The
+    /// address of one of `sites` leaves in it, shown or not.
     pub fn of<'s>(
         text: &str,
         proofs: Vec<Proof>,

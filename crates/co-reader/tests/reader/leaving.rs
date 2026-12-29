@@ -149,6 +149,8 @@ fn an_address_of_our_own_site_leaves() {
         "Open shop.test, please.",
         "The shop (shop.test) and shop.test's fees, or shop.test\u{2019}s.",
         "Is it on https://shop.test?!",
+        "请打开 https://shop.test。",
+        "请打开 (https://shop.test）， 或 shop.test！",
         "The shop (https://shop.test) takes cards (more on https://shop.test).",
         "Twice:\n\n- https://shop.test\n- https://shop.test, and\n- https://shop.test https://shop.test",
     ] {
@@ -198,8 +200,9 @@ fn a_site_is_a_host_and_nothing_behind_it() {
     }
 }
 
-/// Break: go by the beginning of an address, by its host or by what a look-up showed; find it in the folded text; join the
-/// words around it; or let Markdown give it other words.
+/// Break: go by the beginning of an address or by its host; let a link leave since a look-up showed it; find it in the folded
+/// text; join the words around it; leave nothing behind an `@`; or let Markdown give it other words. A page's name that a
+/// look-up showed leaves as any other does.
 #[test]
 fn an_address_that_only_looks_like_ours_stays() {
     let shown = ["See https://shop.test/x/somebody and shop.test/x/somebody"];
@@ -214,6 +217,8 @@ fn an_address_that_only_looks_like_ours_stays() {
         "See https://shop.test@evil.example",
         "See https://shop.test.evil.example",
         "See https://shop.test,evil.example",
+        "See https://shop.test。evil.example",
+        "See https://shop.test，evil.example",
         "See https://shop.test)evil.example",
         "See https://shop.test|words",
         "See https://shop.test\\@evil.example",
@@ -248,6 +253,11 @@ fn an_address_that_only_looks_like_ours_stays() {
         "It is beta.shop.test",
         "It is \u{20AC}.shop.test",
         "It is me@shop.test",
+        "Write to ada@ shop.test.",
+        "Write to ada @ shop.test.",
+        "Write to ada @  (shop.test).",
+        "Write to ada \u{FF20} shop.test.",
+        "Write to ada@ https://shop.test",
         "It is shop.test*/x/somebody*",
         "It is shop.test'site",
         "It is Shop.test",
@@ -255,6 +265,8 @@ fn an_address_that_only_looks_like_ours_stays() {
         let leaving = Leaving::of(text, Vec::new(), [], &sites(), &approvals());
         assert_eq!(leaving, Err(Stays::Unshown), "{text}");
     }
+    let page = "It is shop.test/x/somebody.";
+    assert!(Leaving::of(page, Vec::new(), shown, &sites(), &approvals()).is_ok());
     let parted = "The key is 4Nd1mBQtrM https://shop.test JVYVfKf2PJ.";
     assert!(Leaving::of(parted, Vec::new(), [], &sites(), &approvals()).is_ok());
 }
