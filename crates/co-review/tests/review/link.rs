@@ -1390,7 +1390,7 @@ fn a_push_s_verdict_goes_once_its_member_s_row_of_another_task_went_in() -> Outc
     let taken = Taken {
         role: "team-lead".to_owned(),
         member: member("team-lead").id,
-        name: "team-lead".to_owned(),
+        name: "dry-team-lead".to_owned(),
         row: "Roof".to_owned(),
         repos: vec![REPO.to_owned()],
         word: None,
