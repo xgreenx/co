@@ -4,6 +4,8 @@
 # start          what the queue starts, before the program's own words; `cargo` and `forge` alone start the daemon's copy
 # here           what stands in place of `start` for what starts at once
 # light          its commands, and options without a command, that start at once
+#                Only the first command is looked at: a program that takes several in one call, as `just` and `make` do,
+#                gets no target here, since another may stand behind it
 # options_after  it reads its own options behind a command as it does before one
 # instead        the way on for a command that is refused
 # aliases        its short names of commands

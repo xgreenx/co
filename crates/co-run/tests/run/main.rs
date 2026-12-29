@@ -971,6 +971,7 @@ fn a_started_run_whose_file_names_no_place_has_the_first() {
         slow_server: None,
         cleared: None,
         tells: None,
+        finds: None,
         shut: None,
         losses: 0,
         ..machine.runs.one(first).expect("the run").entry

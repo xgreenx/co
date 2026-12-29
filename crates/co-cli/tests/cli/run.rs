@@ -3244,9 +3244,9 @@ fn the_names_in_a_commit_are_read_by_no_program_of_the_clone() {
     let read = clone.run(&["rev-parse", "HEAD:read.rs"]);
     let (folder, rest) = read.split_at(2);
     fs::remove_file(clone.join(".git/objects").join(folder).join(rest)).expect("it goes");
-    let _ = case.run("ada", &of_commit.concat());
+    let said = case.refused("ada", &of_commit.concat());
+    assert!(said.contains("nothing was searched: "), "{said}");
     assert!(!started.exists(), "a program of the clone's settings ran");
-    case.ended(1);
 }
 
 /// Breaks: start a test that cargo does not run in the folder; say nothing of it; or say of a trial that no test notices it.

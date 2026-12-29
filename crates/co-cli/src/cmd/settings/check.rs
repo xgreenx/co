@@ -461,12 +461,19 @@ impl Found {
     }
 
     /// Each program of `[start]` can be started: no command of co has its name, and its row holds nothing that is never
-    /// read. One without a stand-in is told where the company has stand-ins.
+    /// read. Each guard of `[guard]` is met by one of them or of those that co ships. A program without a stand-in is told
+    /// where the company has stand-ins.
     fn started(&mut self, root: &Path, build: &Build) {
         // A file that does not read is told where the files are.
         let Ok(lanes) = Lanes::of(build) else {
             return;
         };
+        self.wrong.extend(lanes.idle_guards().map(|name| {
+            format!(
+                "build/{}: `[guard.{name}]` guards nothing: no program that co starts has this file name in small letters",
+                Setting::Lanes
+            )
+        }));
         let what = format!("build/{}: `[start.", Setting::Lanes);
         let builds = root.join("bin/builds");
         for (name, row) in lanes.own_programs() {

@@ -150,7 +150,10 @@ pub use first::FirstArgs;
 pub use handover::HandoverArgs;
 pub use helped::HelpedArgs;
 pub use hold::HoldArgs;
-pub use join::JoinArgs;
+pub use join::{
+    JoinArgs,
+    Reached,
+};
 pub use land::LandArgs;
 pub use leave::LeaveArgs;
 pub use link::LinkArgs;
