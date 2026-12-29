@@ -48,6 +48,7 @@ use co_callers::{
     Lent,
     Opened,
     Picked,
+    Readers,
     STOP,
     Shelf,
     Started,
@@ -1470,6 +1471,44 @@ fn contracts_of_others_are_read_in_time() -> Outcome {
         refused.to_string(),
         "its code takes longer to read than a build may"
     );
+    Ok(())
+}
+
+/// Breaks: read the contracts of others by the usual rules where their own settings do not read, without a word; or say it
+/// once for each language.
+#[test]
+fn settings_of_others_that_do_not_read_are_told_once() -> Outcome {
+    let clone = contracts::Clone::new();
+    let code = clone.folder.path();
+    code.put("callers.toml", "[tests\n")?;
+    let kept = clone.kept.path().canonicalize()?;
+    let told = |commit: &str| -> Outcome<usize> {
+        let build = Build {
+            clone: code,
+            folder: &kept,
+            program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
+            clippy: &crate::CLIPPY,
+            compiler: Compiler::SERVES,
+            toolchain: None,
+            typescript: crate::NOWHERE.as_ref(),
+            whose: Whose::Others(Bounds::default()),
+            opened: Opened::default(),
+        };
+        let readers = Readers::of(build, clone.home.path());
+        let index = readers.index(&commit.parse()?, &System::default())?;
+        let text = String::from_utf8(index.written()?)?;
+        for (file, name) in [("Cargo.toml", "depart"), ("callers.toml", "Shop::pay")] {
+            assert!(!code.join(file).exists() || text.contains(name), "{text}");
+        }
+        Ok(text.matches("Its callers.toml does not read.").count())
+    };
+    assert_eq!(told(clone.commit(&[]).as_str())?, 1, "contracts alone");
+    let package =
+        "[package]\nname = \"theirs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    code.put("Cargo.toml", package)?;
+    code.put("src/lib.rs", "pub fn depart() -> u8 {\n    1\n}\n")?;
+    code.lock()?;
+    assert_eq!(told(&code.commit_all("two languages"))?, 1, "beside Rust");
     Ok(())
 }
 
