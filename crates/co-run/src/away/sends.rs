@@ -253,26 +253,20 @@ impl Sends<'_> {
             Ok(told
                 .map(|(((end, run), offers), left_out)| {
                     let code = end?;
-                    let patch = match code {
-                        0 => None,
-                        _ => objects
-                            .differs(&job.commit, &ran.borrow())
-                            .and_then(|differs| {
-                                offers.patch(&git, (&job.commit, &differs), run.what)
-                            })
-                            .unwrap_or_else(|why| {
-                                tracing::warn!(%why, "co run: what the compiler offers to rewrite is lost");
-                                None
-                            }),
-                    };
-                    for line in [left_out.as_str(), &unbuilt] {
-                        if !line.is_empty()
-                            && let Err(error) = writeln!(run.log, "{line}")
-                        {
-                            tracing::warn!(%error, "co run: a line of the log is not written");
-                        }
-                    }
-                    Ok(Came { code, patch })
+                    let failed = code != 0;
+                    let patch = failed.then(|| {
+                        let ran = ran.borrow();
+                        offers.patch_if_kept(
+                            (&git, &objects),
+                            (&job.commit, &ran),
+                            run.what,
+                        )
+                    });
+                    run.tell([&left_out, &unbuilt]);
+                    Ok(Came {
+                        code,
+                        patch: patch.flatten(),
+                    })
                 })
                 .collect())
         })
@@ -287,6 +281,17 @@ pub(crate) struct Sent<'a> {
     pub(crate) what: &'a What,
     /// Its output.
     pub(crate) log: &'a mut dyn Write,
+}
+
+impl Sent<'_> {
+    /// Writes each of `lines` that says something at the end of its output.
+    fn tell(&mut self, lines: [&str; 2]) {
+        for line in lines.into_iter().filter(|line| !line.is_empty()) {
+            if let Err(error) = writeln!(self.log, "{line}") {
+                tracing::warn!(%error, "co run: a line of the log is not written");
+            }
+        }
+    }
 }
 
 /// What a run on another machine came to.

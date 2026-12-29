@@ -29,7 +29,10 @@ use similar::TextDiff;
 
 use super::{
     Stays,
-    git::Git,
+    git::{
+        Git,
+        Objects,
+    },
 };
 use crate::{
     entry::What,
@@ -185,10 +188,27 @@ impl Offers {
         Ok(Some(root.map_or(*nearest, |((top, _), _)| *top)))
     }
 
+    /// The patch for `what`, which failed on the files of `ran`, over those of `commit`; none where it is lost, which costs the
+    /// run nothing else.
+    pub(crate) fn patch_if_kept(
+        &self,
+        (git, objects): (&Git<'_>, &Objects<'_>),
+        (commit, ran): (&Sha, &Sha),
+        what: &What,
+    ) -> Option<String> {
+        let patch = objects
+            .differs(commit, ran)
+            .and_then(|differs| self.patch(git, (commit, &differs), what));
+        patch.unwrap_or_else(|why| {
+            tracing::warn!(%why, "co run: what the compiler offers to rewrite is lost");
+            None
+        })
+    }
+
     /// The patch that puts them into the files of `commit`, for which `what` ran; none where nothing was offered. One
     /// that lies over another stays out, the same one told again too. So does one in a file that `differs` names: the
     /// compiler read another text of it, where other bytes stand at its places and other code uses its names.
-    pub(crate) fn patch(
+    fn patch(
         &self,
         git: &Git<'_>,
         (commit, differs): (&Sha, &BTreeSet<String>),
