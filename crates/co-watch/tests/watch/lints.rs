@@ -1059,6 +1059,8 @@ fn what_a_request_below_adds_is_asked_about_there_alone() {
     let below = case.push("page.js", &text(215));
     let head = case.push("page.js", &text(218));
     let beyond = case.push("page.js", &text(230));
+    // The copy holds a commit beyond the head too, so its text would count.
+    assert_eq!(case.says(&beyond).finds.len(), 1, "it was read");
     let other = |number: u64, head: &Sha, ours: bool| {
         let link = URL.replace("/9", &format!("/{number}"));
         let request = UnderReview {
