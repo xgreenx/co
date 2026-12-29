@@ -715,20 +715,23 @@ fn a_merged_pr_says_nothing_of_merging() -> Outcome {
 }
 
 #[test]
-fn checks_name_each_failure_and_what_billing_kept_from_starting() -> Outcome {
+fn checks_name_each_failure_and_what_never_started() -> Outcome {
     let desk = Desk::open()?;
     let mut answers = Answers::passing();
     answers.ci.draft = true;
     answers.ci.state = Some(RollupState::Failure);
-    answers.ci.failing = vec!["lint".to_owned(), "e2e".to_owned()];
+    answers.ci.failing = ["lint", "e2e", "deploy"].map(str::to_owned).into();
     answers.ci.refused = vec!["e2e".to_owned()];
+    answers.ci.unstarted = vec!["deploy".to_owned()];
     let printed = answers.state(&desk, URL)?;
     assert!(
         printed.starts_with(&format!("{URL}: open, draft\n")),
         "{printed}"
     );
     assert!(
-        printed.contains("\nchecks: failed: lint; never started, billing: e2e\n"),
+        printed.contains(
+            "\nchecks: failed: lint; never started: deploy; never started, billing: e2e\n"
+        ),
         "{printed}"
     );
     let mut answers = Answers::passing();

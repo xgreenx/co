@@ -5,9 +5,12 @@ use std::{
     fmt,
 };
 
-use co_core::TEAM_LEAD;
+use co_core::{
+    PullRequestRef,
+    TEAM_LEAD,
+};
 use co_github::{
-    Brought,
+    Arrived,
     GitHubError,
 };
 use co_messages::{
@@ -24,6 +27,14 @@ use crate::{
     duty::Tell,
     program::Program,
 };
+
+/// A request that came with a version, and files it changed.
+pub(crate) struct Brought {
+    /// The request.
+    pub(crate) pr: PullRequestRef,
+    /// The files, from the repository's root.
+    pub(crate) files: Vec<String>,
+}
 
 /// How many times as much is clearly more.
 const TIMES: f64 = 1.5;
@@ -222,12 +233,12 @@ impl Compared {
         names.collect::<Vec<_>>().join(", ")
     }
 
-    /// The requests since the last version before with their files, as `program` tells; none where either is a development
+    /// The commits since the last version before with their files, as `program` tells; none where either is a development
     /// build. Those of a version that served for no full stretch are among them.
     pub(crate) fn brought(
         &self,
         program: Option<&dyn Program>,
-    ) -> Result<Vec<Brought>, GitHubError> {
+    ) -> Result<Vec<Arrived>, GitHubError> {
         let last = self
             .before
             .first()

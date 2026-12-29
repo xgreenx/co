@@ -75,8 +75,9 @@ mod reads {
     const LIMITED: &str = "gh: API rate limit already exceeded for user ID 1.";
 
     /// A ruleset guards a branch not made yet; a protection one that is; a branch GitHub doesn't hold and no ruleset
-    /// names is free, and so is one of a private repository whose plan has no rulesets. Break: read the protection
-    /// alone, take its 404 for a refusal, or take any 403 for no rulesets.
+    /// names is free. Where GitHub tells no rulesets, the branch itself says whether it is guarded, and one that it does not
+    /// hold is free in a private repository alone, whose plan may have none. Break: read the protection alone, take its 404
+    /// for a refusal, or go by the words of a 403.
     #[test]
     fn a_ruleset_or_a_protection_guards_a_branch() {
         let o_r = repo("o/r");
@@ -90,17 +91,22 @@ mod reads {
             Answer::failed("gh: Not Found (HTTP 404)"),
         ]);
         assert!(!free.gh().guarded(&o_r, "fix").expect("no branch"));
-        let unruled = "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)";
-        let private = ScriptedGh::new(&[
-            Answer::failed(unruled),
-            Answer::ok(r#"{"protected": false}"#),
-        ]);
-        assert!(!private.gh().guarded(&o_r, "fix").expect("no rulesets"));
-        let refused = ScriptedGh::new(&[
-            Answer::failed("gh: Resource not accessible (HTTP 403)"),
-            Answer::ok(r#"{"protected": false}"#),
-        ]);
-        assert!(refused.gh().guarded(&o_r, "fix").is_err());
+        let refusal = |why: &str| Answer::failed(format!("gh: {why} (HTTP 403)"));
+        let missing = || Answer::failed("gh: Not Found (HTTP 404)");
+        // Whatever GitHub writes, the branch tells whether it is guarded.
+        for why in ["Upgrade to GitHub Pro", "This plan has no rulesets"] {
+            for protected in [true, false] {
+                let branch = Answer::ok(format!(r#"{{"protected": {protected}}}"#));
+                let untold = ScriptedGh::new(&[refusal(why), branch]);
+                assert_eq!(untold.gh().guarded(&o_r, "fix").expect(why), protected);
+            }
+            for private in [true, false] {
+                let seen = Answer::ok(format!(r#"{{"private": {private}}}"#));
+                let new = ScriptedGh::new(&[refusal(why), missing(), seen]);
+                let guarded = new.gh().guarded(&o_r, "new");
+                assert_eq!(guarded.ok(), private.then_some(false), "{why}");
+            }
+        }
     }
 
     /// GraphQL and REST have a limit each, so the other one goes on. Break: ask GitHub at each call, or pause both.

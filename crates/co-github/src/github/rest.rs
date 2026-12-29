@@ -62,6 +62,12 @@ pub(crate) struct Repository {
     pub(crate) default_branch: String,
 }
 
+/// A repository, as far as who may read it.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Visibility {
+    pub(crate) private: bool,
+}
+
 /// A rule of a ruleset that applies to a branch.
 #[derive(Debug, Deserialize)]
 pub(crate) struct BranchRule {

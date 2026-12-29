@@ -38,7 +38,6 @@ use co_github::{
     GitHub,
     GitHubError,
     Head,
-    Landed,
     MainRow,
     Merging,
     Mirror,
@@ -73,6 +72,7 @@ use serde::{
 use thiserror::Error;
 
 use crate::{
+    broughtby::BroughtBy as _,
     duty::{
         Duty,
         News,
@@ -253,7 +253,7 @@ pub enum Cause {
     Landed {
         /// The commit.
         commit: Sha,
-        /// The pull request it came with.
+        /// The pull request it came with; none where it was pushed without one, or GitHub did not say.
         pr: Option<PullRequestRef>,
         /// Whether it is a squash of what the request's branch holds already.
         #[serde(default, skip_serializing_if = "Not::not")]
@@ -594,7 +594,43 @@ impl<G: GitHub> Conflicts<G> {
                 }
             }
         }
+        self.name(repo, &tell, told);
         Ok(tell)
+    }
+
+    /// Names the request behind each commit of `repo` that brought a conflict to `tell`. Without GitHub's answer the commit
+    /// itself is told.
+    fn name(&self, repo: &Repo, tell: &[PullRequestRef], told: &mut ConflictsTold) {
+        let unnamed = |request: &Request| match &request.conflict.as_ref()?.cause {
+            Some(Cause::Landed {
+                commit, pr: None, ..
+            }) => Some(commit.clone()),
+            _ => None,
+        };
+        let commits: BTreeSet<Sha> = tell
+            .iter()
+            .filter_map(|pr| unnamed(told.0.get(pr)?))
+            .collect();
+        if commits.is_empty() {
+            return;
+        }
+        let by = match self.github.brought_by(repo, commits.into_iter().collect()) {
+            Ok(by) => by,
+            Err(error) => {
+                tracing::warn!(%error, %repo, "co daemon: the requests that brought conflicts are not known");
+                return;
+            }
+        };
+        for one in tell {
+            let request = told.0.get_mut(one);
+            let conflict = request.and_then(|request| request.conflict.as_mut());
+            if let Some(Cause::Landed { commit, pr, .. }) =
+                conflict.and_then(|conflict| conflict.cause.as_mut())
+                && pr.is_none()
+            {
+                *pr = by.get(commit).cloned();
+            }
+        }
     }
 
     /// One pass over `due`, or over every request where `whole`; what did not read is put back into `due`.
@@ -832,12 +868,14 @@ impl Request {
                 None => return Ok(None),
             },
         };
-        for Landed { commit, pr, .. } in
-            mirror.landings(&since, base)?.into_iter().take(TRIED)
-        {
+        for commit in mirror.landings(&since, base)?.into_iter().take(TRIED) {
             if conflicts(&commit)? {
                 let held = mirror.holds_squash(&commit, &self.head)?;
-                return Ok(Some(Cause::Landed { commit, pr, held }));
+                return Ok(Some(Cause::Landed {
+                    commit,
+                    pr: None,
+                    held,
+                }));
             }
         }
         Ok(None)

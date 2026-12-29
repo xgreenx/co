@@ -122,13 +122,13 @@ impl Head {
     }
 }
 
-/// The build that goes on.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct UnderWay {
+/// A build of ours.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct UnderWay {
     /// Of which repository.
-    pub(crate) repo: Repo,
+    pub repo: Repo,
     /// In the turn of which head; none for that of a main branch.
-    pub(crate) head: Option<Head>,
+    pub head: Option<Head>,
 }
 
 /// What the duty keeps of its builds.
@@ -152,6 +152,12 @@ pub(crate) struct Lines {
     /// Where members work.
     #[serde(default)]
     pub(crate) worked: WorkedIn,
+    /// Since when each request of a stranger waits for a build, whatever was pushed to it meanwhile.
+    #[serde(default)]
+    pub(crate) strangers: BTreeMap<ReviewName, Timestamp>,
+    /// The stranger's request whose build goes on and keeps its place: ours of its repository wait for the end.
+    #[serde(default)]
+    pub(crate) keeps_place: Option<ReviewName>,
 }
 
 impl Lines {
@@ -162,6 +168,18 @@ impl Lines {
             let head = build.head.as_ref();
             head.is_some_and(|head| !waiting.contains(head))
         });
+    }
+
+    /// Keeps since when each of `due`, requests of strangers, waits at `now`, and lets the others go.
+    pub(crate) fn note_strangers(&mut self, due: &Due, now: Timestamp) {
+        if due.known {
+            let waits =
+                |name: &ReviewName| due.requests.iter().any(|one| one.name == *name);
+            self.strangers.retain(|name, _| waits(name));
+        }
+        for request in &due.requests {
+            self.strangers.entry(request.name.clone()).or_insert(now);
+        }
     }
 
     /// Whether the turn of `head`, which begins, tells how long a build takes: it does not where its own went on from a daemon
@@ -309,6 +327,8 @@ pub(crate) struct Due {
     pub(crate) known: bool,
     /// Why some are missing.
     pub(crate) read: Result<(), CallersIndexError>,
+    /// Those whose merge waits for it alone.
+    pub(crate) merges: BTreeSet<ReviewName>,
 }
 
 /// Tells which requests wait for the index of their head.
@@ -327,16 +347,32 @@ impl Waiting<'_> {
         now: Timestamp,
     ) -> Result<Due, CallersIndexError> {
         let asks = Asks::file(self.state)?;
+        let mut due = self.due(true, now);
+        due.requests.sort_by_cached_key(|request| {
+            let head = Head::of(request);
+            (lines.cut.place(&head), asks.state().turn(request))
+        });
+        let merges = due
+            .requests
+            .iter()
+            .filter(|request| matches!(asks.state().turn(request), Turn::Merges(_)));
+        due.merges = merges.map(|request| request.name.clone()).collect();
+        Ok(due)
+    }
+
+    /// Those of all repositories, `ours` or those of strangers, in no order.
+    pub(crate) fn due(&self, ours: bool, now: Timestamp) -> Due {
         let repos = self.reviewed.repositories();
         let mut due = Due {
             requests: Vec::new(),
             // Before the requests are known, none of them is let go.
             known: !repos.is_empty(),
             read: Ok(()),
+            merges: BTreeSet::new(),
         };
         for repo in &repos {
             due.known &= self.reviewed.under_review(repo).is_some();
-            match self.heads(repo, true, now) {
+            match self.heads(repo, ours, now) {
                 Ok(heads) => due.requests.extend(heads),
                 Err(error) => {
                     due.known = false;
@@ -344,15 +380,11 @@ impl Waiting<'_> {
                 }
             }
         }
-        due.requests.sort_by_cached_key(|request| {
-            let head = Head::of(request);
-            (lines.cut.place(&head), asks.state().turn(request))
-        });
-        Ok(due)
+        due
     }
 
     /// The open requests of `repo`, `ours` or those of strangers, whose head is to be read.
-    pub(crate) fn heads(
+    fn heads(
         &self,
         repo: &Repo,
         ours: bool,
@@ -400,8 +432,8 @@ pub struct Wait {
 
 impl Wait {
     /// That of `head`, by what `lines` keep and those that are `due`; none where it does not wait.
-    fn of(head: &Head, lines: &Lines, due: &[UnderReview]) -> Option<Wait> {
-        let heads: Vec<Head> = due.iter().map(Head::of).collect();
+    fn of(head: &Head, lines: &Lines, due: &Due) -> Option<Wait> {
+        let heads: Vec<Head> = due.requests.iter().map(Head::of).collect();
         let place = heads.iter().position(|one| one == head)?;
         let under_way = lines.under_way.as_ref();
         let goes_on = under_way.and_then(|build| build.head.as_ref());
@@ -416,12 +448,17 @@ impl Wait {
             .chain(ahead.map(|one| one.name.repo()))
             .collect();
         let took = |repo: &Repo| lines.took.get(repo).copied();
+        let takes = repos.iter().try_fold(SignedDuration::ZERO, |all, repo| {
+            Some(all.saturating_add(took(repo)?))
+        });
+        // How long a stranger's takes, nobody noted.
+        let stranger_s = lines.keeps_place.as_ref().filter(|name| {
+            !begun && name.repo() == head.name.repo() && !due.merges.contains(&head.name)
+        });
         Some(Wait {
             begun,
-            before: repos.len(),
-            takes: repos.iter().try_fold(SignedDuration::ZERO, |all, repo| {
-                Some(all.saturating_add(took(repo)?))
-            }),
+            before: repos.len() + usize::from(stranger_s.is_some()),
+            takes: takes.filter(|_| stranger_s.is_none()),
             own: took(head.name.repo()),
         })
     }
@@ -583,8 +620,9 @@ impl TurnServed {
             reviewed: &*self.reviewed,
         };
         let due = waiting.ours(kept.state(), now)?;
+        let wait = Wait::of(head, kept.state(), &due);
         due.read?;
-        Ok(Wait::of(head, kept.state(), &due.requests))
+        Ok(wait)
     }
 
     /// Has `head`, whose merge waits for its index alone at `now`, built before all others.

@@ -1133,6 +1133,14 @@ fn red_at_the_head_shows_and_a_billing_refusal_does_not() {
         .next("developer", Some(&refused), &mut NoCarry)
         .expect("the moves");
     assert_eq!(next.red, []);
+    let unstarted = github(Ci {
+        unstarted: vec!["Tests".into()],
+        ..ci(HEAD, RollupState::Failure, &["Tests"])
+    });
+    let next = desk
+        .next("developer", Some(&unstarted), &mut NoCarry)
+        .expect("the moves");
+    assert_eq!(next.red, [pull(URL)]);
 }
 
 /// A PR whose CI or merge state GitHub did not tell prints as unread, never as passed or as nobody's move. Break: fold

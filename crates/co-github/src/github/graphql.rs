@@ -15,7 +15,6 @@ use serde::{
 use crate::github::reader::Reader;
 
 mod activity;
-mod annotated;
 mod author;
 mod branch_checks;
 mod checks;
@@ -34,6 +33,7 @@ mod settled;
 mod squash;
 mod state;
 mod tips;
+mod unstarted;
 
 pub(crate) use activity::{
     ActivityRaw,
@@ -41,7 +41,6 @@ pub(crate) use activity::{
     GitActor,
     Post,
 };
-pub(crate) use annotated::Annotated;
 pub(crate) use author::{
     Author,
     Named,
@@ -83,6 +82,10 @@ pub(crate) use state::StateRaw;
 pub(crate) use tips::{
     Newest,
     TipsRaw,
+};
+pub(crate) use unstarted::{
+    NeverStarted,
+    Unstarted,
 };
 
 /// A fragment on `PullRequest`, its text, and how many PRs one query asks it for: GitHub caps a query's cost.

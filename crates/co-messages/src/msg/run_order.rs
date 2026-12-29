@@ -2,7 +2,10 @@
 //! acts by the login that merges, writes the order down before its start, and answers with what GitHub showed.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     sync::Arc,
 };
 
@@ -36,32 +39,25 @@ use co_core::{
 use co_github::{
     Act,
     Acting,
+    ActionFile,
     ActionsRun,
     AskAgain,
     Gh,
     Mirrors,
     RunStatus,
+    STARTER_VARIABLE,
     Seen,
 };
 
-/// The folder of the workflows, in which a start again looks for calls of another repository's workflows.
-const WORKFLOWS: &[&str] = &[".github"];
-/// The workflows and every action of the head, wherever a workflow takes it from, in which a start again looks for
-/// GitHub's expressions that name who started the run.
-const EXPRESSIONS: &[&str] = &[".github", ":(glob)**/*.yml", ":(glob)**/*.yaml"];
-/// Every file of the run's head, in which a start again looks for the variable that names who started the run.
-const TREE: &[&str] = &["."];
-/// The field of GitHub's context that names who started a run's attempt, which a start again by another login changes.
-const STARTER: &str = "triggering_actor";
-/// The variable that gives a step's script the same name. It stands here in two pieces, so that this repository's own
-/// files name it nowhere and its runs start again.
-const STARTER_VARIABLE: &str = concat!("GITHUB_TRIGGERING", "_ACTOR");
-/// The whole of GitHub's context handed on as JSON, from which a script reads the same name, as `git grep -i -E`
-/// matches it.
-const WHOLE_CONTEXT: &str = r"tojson[[:space:]]*\([[:space:]]*github[[:space:]]*\)";
-/// A call of a reusable workflow of a repository named by its owner and name, as `git grep -E` matches it.
-const CALLED: &str =
-    r#"uses:[[:space:]]*['"]?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/\.github/workflows/"#;
+/// Every file of the run's head but its workflows and actions, in which a start again looks for the variable that names who
+/// started the run.
+const SCRIPTS: &[&str] = &[
+    ".",
+    ":(exclude,glob).github/workflows/*.yml",
+    ":(exclude,glob).github/workflows/*.yaml",
+    ":(exclude,glob)**/action.yml",
+    ":(exclude,glob)**/action.yaml",
+];
 
 /// Workflows, each by its repository and file name.
 pub type Workflows = BTreeSet<(Repo, String)>;
@@ -186,35 +182,21 @@ impl RunOrders {
         }
     }
 
-    /// Why a start again of `run` at `head` is refused: a workflow, action or script there names who started the run,
-    /// which a start again by another login changes, a workflow or action hands on the whole context, or a workflow calls
-    /// one of another repository, whose text is not read; or the files can't be read. A word search, so a script that builds the name
-    /// or asks GitHub's API for it passes. A pull request's run takes its workflows from the merge with its base, whose
-    /// own names go unseen.
+    /// Why a start again of `run` at `head` is refused: a workflow, action or script there reads who started the run, which a
+    /// start again by another login changes, or a workflow calls one of another repository, whose text is not read; or the
+    /// files can't be read. A script that builds the name or asks GitHub's API for it passes, and so does an action of
+    /// another repository. A pull request's run takes its workflows from the merge with its base, whose own names go unseen.
     fn unread(&self, run: &RunRef, head: &Sha) -> Option<String> {
-        let copy = self.copies.of(&run.repo);
-        let found = copy.hold(&[head]).and_then(|()| {
-            // Both in any case: expressions are read so, and so are a Windows runner's variables.
-            let named = ["-l", "-i", "-E", "-e", STARTER, "-e", WHOLE_CONTEXT];
-            let mut naming = copy.grep(head, EXPRESSIONS, &named)?;
-            naming.extend(copy.grep(
-                head,
-                TREE,
-                &["-l", "-i", "-F", "-e", STARTER_VARIABLE],
-            )?);
-            naming.sort();
-            naming.dedup();
-            let calls = copy.grep(head, WORKFLOWS, &["-h", "-o", "-E", "-e", CALLED])?;
-            Ok((naming, calls))
-        });
-        let (naming, calls) = match found {
+        let (files, mut naming) = match self.read(run, head) {
             Ok(found) => found,
-            Err(error) => {
+            Err(why) => {
                 return Some(format!(
-                    "the workflows of {run} at {head} can't be read: {error}"
+                    "the workflows of {run} at {head} can't be read: {why}"
                 ))
             }
         };
+        let reading = files.iter().filter(|(_, file)| file.reads_starter());
+        naming.extend(reading.map(|(path, _)| path.clone()));
         if !naming.is_empty() {
             return Some(format!(
                 "a workflow or script of {run} names who started the run, which a start again changes: {} at {head}; \
@@ -222,21 +204,46 @@ impl RunOrders {
                 naming.join(", ")
             ));
         }
-        let elsewhere = |call: &String| {
-            let called = call
-                .trim_start_matches("uses:")
-                .trim_start()
-                .trim_start_matches(['\'', '"']);
-            let mut parts = called.splitn(3, '/');
-            let (owner, name) = (
-                parts.next().unwrap_or_default(),
-                parts.next().unwrap_or_default(),
-            );
-            !format!("{owner}/{name}").eq_ignore_ascii_case(run.repo.as_str())
+        let elsewhere = |called: &&str| {
+            let own = called.split('/').take(2).collect::<Vec<_>>().join("/");
+            !own.eq_ignore_ascii_case(run.repo.as_str())
         };
-        calls.iter().find(|call| elsewhere(call)).map(|call| {
+        let mut calls = files.values().flat_map(ActionFile::calls);
+        calls.find(elsewhere).map(|call| {
             format!("a workflow of {run} at {head} calls one of another repository, whose text is not read: `{call}`")
         })
+    }
+
+    /// The workflows and actions of `run`'s repository at `head`, by path, and each other file there that names the variable
+    /// of who started the run.
+    fn read(
+        &self,
+        run: &RunRef,
+        head: &Sha,
+    ) -> Result<(BTreeMap<String, ActionFile>, Vec<String>), Refusal> {
+        let copy = self.copies.of(&run.repo);
+        copy.hold(&[head]).map_err(Refusal::of)?;
+        let paths = copy.paths(head).map_err(Refusal::of)?;
+        let paths: Vec<&str> = paths
+            .iter()
+            .map(String::as_str)
+            .filter(|path| ActionFile::stands_at(path))
+            .collect();
+        let texts = copy.texts(head, &paths).map_err(Refusal::of)?;
+        let texts = texts.ok_or_else(|| Refusal::new("the copy lacks the commit"))?;
+        let read = |(path, text): (String, Option<String>)| {
+            let text =
+                text.ok_or_else(|| Refusal::new(format!("{path} is not there")))?;
+            let file = ActionFile::read(&text)
+                .map_err(|error| Refusal::new(format!("{path}: {error}")))?;
+            Ok((path, file))
+        };
+        let files = texts.into_iter().map(read);
+        // A script is of any language, so nothing but its words tells what it reads. A Windows runner's variables are read
+        // in any case.
+        let how = ["-l", "-i", "-F", "-e", STARTER_VARIABLE];
+        let naming = copy.grep(head, SCRIPTS, &how).map_err(Refusal::of)?;
+        Ok((files.collect::<Result<_, Refusal>>()?, naming))
     }
 
     /// Reads each order without an end, which a stop of the daemon leaves, and ends those GitHub took or refused by

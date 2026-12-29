@@ -56,6 +56,10 @@ use co_core::{
     daemon::Serves as _,
 };
 use co_fixtures::{
+    clock::{
+        Hands,
+        StoppedAt,
+    },
     github::{
         FakeGitHub,
         Repo as _,
@@ -101,6 +105,7 @@ use co_watch::{
         Here,
         ReviewName,
     },
+    pointed::Pointed,
     prs::Hears,
     pushed::BranchFolder,
     turns::{
@@ -194,6 +199,10 @@ struct Given {
     yielded: usize,
     /// The stranger's request whose build is to stop.
     stops: Option<u64>,
+    /// The one whose build is to end with its index.
+    frees: Option<u64>,
+    /// A clock, and how far each build of ours moves it on.
+    moves: Option<(Hands, Duration)>,
     /// The repositories of which the folder of a change went that a command pointed at.
     let_go: Vec<String>,
     /// The repositories whose builds alone it was last told to keep, with their requests.
@@ -304,15 +313,25 @@ impl Compiles for Noted {
         if let Place::Stranger(number) = at.0
             && given.holds_strangers
         {
-            let goes_on = |given: &mut Given| given.stops != Some(number);
+            let goes_on = |given: &mut Given| {
+                given.stops != Some(number) && given.frees != Some(number)
+            };
             let long = Duration::from_secs(10);
             let (mut given, waited) =
                 self.1.wait_timeout_while(given, long, goes_on).expect("it");
+            if given.frees.take() == Some(number) {
+                return Ok(
+                    Index::read(Desk::index(commit, "").as_bytes()).expect("an index")
+                );
+            }
             given.stops = None;
             return Err(match waited.timed_out() {
                 true => Unmade::ByCommit("nobody stopped it".to_owned()),
                 false => Unmade::Stopped,
             });
+        }
+        if let (Place::Request(_), Some((clock, long))) = (at.0, &given.moves) {
+            clock.pass(*long);
         }
         let gives_none = given.refused.as_ref().is_none_or(|one| one == commit);
         match given.refuses.as_ref().filter(|_| gives_none) {
@@ -559,7 +578,8 @@ impl Desk {
             fetched: BTreeMap::new(),
             looked: BTreeMap::new(),
             waits: BTreeMap::new(),
-            stranger_waits: None,
+            clock: Arc::new(StoppedAt(Desk::at(0))),
+            aside: BTreeSet::new(),
             building: None,
             last_stranger: None,
         }
@@ -1805,6 +1825,269 @@ fn a_head_of_ours_stops_the_build_of_a_stranger_s() {
     assert!(strangers.holds(&open[0].head).expect("a look"));
 }
 
+impl Yard {
+    /// A day on which the queue is busy as `strangers` come, whose builds then go on until they are told to end.
+    fn busy_with(strangers: &[(u64, u32)]) -> (Yard, Vec<UnderReview>) {
+        let mut yard = Yard::new();
+        let open: Vec<_> = strangers
+            .iter()
+            .map(|(n, k)| yard.request(*n, *k))
+            .collect();
+        yard.desk.compiler.set(|given| {
+            given.busy = true;
+            given.holds_strangers = true;
+        });
+        assert_eq!(yard.pass(0, &open), []);
+        yard.desk.compiler.set(|given| given.busy = false);
+        (yard, open)
+    }
+
+    /// The request `number` of ours, at a new head that gives `n`.
+    fn ours(&self, number: u64, n: u32) -> UnderReview {
+        UnderReview {
+            ours: true,
+            ..self.request(number, n)
+        }
+    }
+
+    /// The request `number` of ours in the repository `a/b`, whose main branch is read.
+    fn ours_beside(&self, number: u64) -> UnderReview {
+        let (origin, first) = self.desk.main_of("a/b");
+        self.desk.project(&["o/r", "a/b"]);
+        let repo: Repo = "a/b".parse().expect("a repository");
+        let index = Index::read(Desk::index(&first, "").as_bytes()).expect("an index");
+        let shelf = Shelf::of(self.desk.state.path(), &repo);
+        shelf.keep(&index, None).expect("kept");
+        let head = Desk::head(&origin, 9);
+        let at = format!("refs/pull/{number}/head");
+        origin.run(&["update-ref", &at, head.as_str()]);
+        UnderReview {
+            name: format!("https://github.com/a/b/pull/{number}")
+                .parse()
+                .expect("a request"),
+            ours: true,
+            ..self.desk.stranger_s(&head)
+        }
+    }
+
+    /// Has the build of the stranger's request `number` end.
+    fn frees(&self, number: u64) {
+        self.desk.compiler.set(|given| given.frees = Some(number));
+        self.settle();
+    }
+
+    /// Has a command point at a change of `repo` in the clone at `path`.
+    fn points_at(&self, repo: &str, path: &Path) {
+        let pointed = Pointed {
+            repo: repo.parse().expect("a repository"),
+            base: Desk::head(path, 7),
+            head: Desk::head(path, 8),
+        };
+        let members = self.desk.state.path().join("members");
+        pointed
+            .hand_over(path, &members, &System::default())
+            .expect("handed over");
+    }
+
+    /// What answers the authors of `open`, and who merges them.
+    fn served(&self, open: &[UnderReview]) -> TurnServed {
+        TurnServed {
+            state: self.desk.state.path().to_owned(),
+            reviewed: Arc::new(Open(open.to_vec())),
+            here: Here { places: Vec::new() },
+            writes: Mutex::default(),
+        }
+    }
+}
+
+/// Breaks, each in turn: build it behind ours still; forget since when it waits as the daemon starts anew, or at a push; build
+/// one of ours in its folder, or stop it for one; hold the other repositories back; or tell the author that theirs is next.
+#[test]
+fn a_stranger_s_head_that_waited_for_two_hours_goes_before_ours() {
+    let (mut yard, _) = Yard::busy_with(&[(2, 2)]);
+    yard.duty = yard.desk.duty(FakeGitHub::new(), &[]);
+    let ours = yard.ours(5, 4);
+    let open = [yard.request(2, 3), ours.clone(), yard.ours_beside(8)];
+    let mut built = yard.pass(120, &open);
+    built.sort_by_key(|place| *place != Place::Stranger(2));
+    assert_eq!(built, [Place::Stranger(2), Place::Request(8)]);
+    let wait = yard.served(&open).serve(Head::of(&ours));
+    assert_eq!(
+        wait.expect("an answer").expect("it waits").to_string(),
+        "1 build stands before its own, for a time that is not known yet"
+    );
+    yard.frees(2);
+    assert_eq!(yard.pass(121, &open), [Place::Request(5)]);
+    let theirs = yard.desk.shelf().stranger_s(2);
+    assert!(theirs.holds(&open[0].head).expect("a look"));
+}
+
+/// Breaks: have it go before ours earlier; or let ours stop a build that began before the two hours were over.
+#[test]
+fn a_stranger_s_build_keeps_its_place_once_it_waited_for_two_hours() {
+    let (mut yard, mut open) = Yard::busy_with(&[(2, 2)]);
+    open.push(yard.ours(5, 3));
+    let both = [Place::Request(5), Place::Stranger(2)];
+    assert_eq!(yard.pass(119, &open), both);
+    open.push(yard.ours(8, 4));
+    assert_eq!(yard.pass(120, &open), []);
+    yard.frees(2);
+    assert_eq!(yard.pass(121, &open), [Place::Request(8)]);
+}
+
+/// Breaks: count the twenty minutes from the build's begin though it was not late yet; or from the end of the two hours though
+/// it began later.
+#[test]
+fn a_stranger_s_build_keeps_its_place_for_twenty_minutes() {
+    for (begins, last) in [(110, 139), (130, 149)] {
+        let (mut yard, mut open) = Yard::busy_with(&[(2, 2)]);
+        assert_eq!(yard.pass(begins, &open), [Place::Stranger(2)]);
+        open.push(yard.ours(5, 3));
+        assert_eq!(yard.pass(last, &open), [], "begun at {begins}");
+        yard.frees(2);
+        assert_eq!(yard.pass(last + 1, &open), [Place::Request(5)]);
+        let theirs = yard.desk.shelf().stranger_s(2);
+        assert!(theirs.holds(&open[0].head).expect("a look"));
+    }
+}
+
+/// Breaks: let it hold ours up until it ends; or have its request go before the next of ours again, since it waited for so
+/// long.
+#[test]
+fn a_stranger_s_build_that_kept_its_place_for_twenty_minutes_is_stopped_for_ours() {
+    let (mut yard, mut open) = Yard::busy_with(&[(2, 2)]);
+    assert_eq!(yard.pass(120, &open), [Place::Stranger(2)]);
+    open.push(yard.ours(5, 3));
+    // Behind the queue a request that waits anew does not begin at once.
+    yard.desk.compiler.set(|given| given.busy = true);
+    assert_eq!(yard.pass(140, &open), [Place::Request(5)]);
+    yard.settle();
+    open.push(yard.ours(8, 4));
+    assert_eq!(yard.pass(141, &open), [Place::Request(8)]);
+    yard.desk.compiler.set(|given| {
+        given.busy = false;
+        given.holds_strangers = false;
+    });
+    assert_eq!(yard.pass(142, &open), [Place::Stranger(2)]);
+    yard.settle();
+}
+
+/// Breaks, each in turn: begin a stranger's head before the merge; have the merge wait for the one that goes on; or let that go
+/// on again before the head of ours that waited for it.
+#[test]
+fn a_merge_goes_before_a_stranger_s_head_that_waited_for_two_hours() {
+    let (mut yard, mut open) = Yard::busy_with(&[(2, 2)]);
+    open.extend([yard.ours(5, 3), yard.ours(8, 4)]);
+    let merge = |yard: &Yard, open: &[UnderReview]| {
+        let head = Head::of(open.last().expect("one"));
+        let served = yard.served(open);
+        served.merge_waits(&head, Desk::at(120)).expect("kept");
+    };
+    merge(&yard, &open);
+    let both = [Place::Request(8), Place::Stranger(2)];
+    assert_eq!(yard.pass(120, &open), both);
+    open.push(yard.ours(9, 5));
+    merge(&yard, &open);
+    yard.desk
+        .compiler
+        .set(|given| given.holds_strangers = false);
+    let mut built = yard.pass(121, &open);
+    yard.settle();
+    built.extend(yard.pass(122, &open));
+    yard.settle();
+    let all = [Place::Request(9), Place::Request(5), Place::Stranger(2)];
+    assert_eq!(built, all);
+}
+
+/// Breaks: let the build of a stranger's head go on in the repository that a command points at, whose user waits; or take its
+/// turn from it as it stops.
+#[test]
+fn a_change_that_a_command_points_at_goes_before_a_stranger_s_build_that_keeps_its_place()
+{
+    let (mut yard, open) = Yard::busy_with(&[(2, 2)]);
+    assert_eq!(yard.pass(120, &open), [Place::Stranger(2)]);
+    yard.points_at("o/r", &yard.origin);
+    yard.desk
+        .compiler
+        .set(|given| given.holds_strangers = false);
+    let mut built = yard.pass(121, &open);
+    yard.settle();
+    built.extend(yard.pass(122, &open));
+    yard.settle();
+    let pointed = [true, false].map(|first| Place::Pointed { first });
+    assert_eq!(built[..2], pointed);
+    assert_eq!(built[2..], [Place::Stranger(2)]);
+}
+
+/// Break: stop it for a change of another repository, beside which it can go on.
+#[test]
+fn a_stranger_s_build_that_keeps_its_place_goes_on_beside_a_change_pointed_at_elsewhere()
+{
+    let (mut yard, open) = Yard::busy_with(&[(2, 2)]);
+    assert_eq!(yard.pass(120, &open), [Place::Stranger(2)]);
+    let (elsewhere, _) = yard.desk.main_of("far/away");
+    yard.points_at("far/away", &elsewhere);
+    let pointed = [true, false].map(|first| Place::Pointed { first });
+    assert_eq!(yard.pass(121, &open), pointed);
+    yard.frees(2);
+    let theirs = yard.desk.shelf().stranger_s(2);
+    assert!(theirs.holds(&open[0].head).expect("a look"));
+}
+
+/// Break: begin the next stranger's head before the one of ours that waited for the last.
+#[test]
+fn a_head_of_ours_waits_for_one_stranger_s_at_most() {
+    let (mut yard, mut open) = Yard::busy_with(&[(2, 2), (3, 3)]);
+    open.push(yard.ours(5, 4));
+    assert_eq!(yard.pass(120, &open), [Place::Stranger(2)]);
+    yard.frees(2);
+    let next = [Place::Request(5), Place::Stranger(3)];
+    assert_eq!(yard.pass(121, &open), next);
+    yard.frees(3);
+}
+
+/// Break: keep since when a request waited though its head was built, so that who pushes on and on goes first each time.
+#[test]
+fn a_stranger_s_request_waits_anew_after_its_turn() {
+    let (mut yard, mut open) = Yard::busy_with(&[(2, 2)]);
+    assert_eq!(yard.pass(120, &open), [Place::Stranger(2)]);
+    open[0] = yard.request(2, 3);
+    open.push(yard.ours(5, 4));
+    yard.frees(2);
+    let next = [Place::Request(5), Place::Stranger(2)];
+    assert_eq!(yard.pass(121, &open), next);
+    yard.frees(2);
+}
+
+/// Breaks: build main in the folder where a stranger's build keeps its place; or begin the next of theirs before main.
+#[test]
+fn a_main_branch_waits_for_one_stranger_s_head_at_most() {
+    let (mut yard, open) = Yard::busy_with(&[(2, 2), (3, 3)]);
+    let main = Desk::merged(&yard.origin, 5);
+    yard.duty = yard.desk.duty(FakeGitHub::new(), &[]);
+    assert_eq!(yard.pass(120, &open), [Place::Stranger(2)]);
+    yard.frees(2);
+    assert_eq!(yard.pass(121, &open), [Place::Main, Place::Stranger(3)]);
+    assert!(yard.desk.shelf().holds(&main).expect("a look"));
+    yard.frees(3);
+}
+
+/// Break: tell the time by the beginning of the pass, which goes on as long as heads of ours come.
+#[test]
+fn two_hours_go_by_within_a_pass_too() {
+    let mut yard = Yard::new();
+    let clock = Hands::at(Desk::at(0));
+    yard.duty.clock = Arc::new(clock.clone());
+    yard.desk.compiler.set(|given| {
+        given.holds_strangers = true;
+        given.moves = Some((clock, Duration::from_secs(2 * 60 * 60)));
+    });
+    let open = [yard.request(2, 2), yard.ours(6, 3), yard.ours(5, 4)];
+    let both = [Place::Request(6), Place::Stranger(2)];
+    assert_eq!(yard.pass(0, &open), both);
+    yard.frees(2);
+}
+
 /// Breaks: build the commit of main that a stranger's head is compared with as other people's code, or leave it out; or keep
 /// what it gives for that request alone.
 #[test]
@@ -2916,6 +3199,17 @@ fn a_push_brings_the_next_pass() {
     news.hear(&Desk::push("o/r", "topic"));
     rings.recv_timeout(RINGS).expect("the push");
     assert!(rings.recv_timeout(QUIET).is_err(), "it rang once");
+}
+
+/// Break: ring for a push alone, and a head of ours that waited for the build stands until the next look.
+#[test]
+fn the_end_of_a_stranger_s_build_brings_the_next_pass() {
+    let (mut yard, open) = Yard::busy_with(&[(2, 2)]);
+    let rings = Desk::rings(&yard.duty);
+    assert_eq!(yard.pass(120, &open), [Place::Stranger(2)]);
+    assert!(rings.recv_timeout(QUIET).is_err(), "it goes on");
+    yard.frees(2);
+    rings.recv_timeout(RINGS).expect("the end");
 }
 
 /// No server tells of it. Breaks: ring for a push alone; for whatever is written in the tasks; not for its next head; or
