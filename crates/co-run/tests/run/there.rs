@@ -111,7 +111,11 @@ impl Bench {
         let id = queue.sent_by(self, what, &call)?;
         let losses = || -> Outcome<u8> {
             queue.started("news");
-            Ok(queue.runs.one(id)?.entry.losses)
+            let first = queue.runs.one(id)?.entry;
+            for seen in queue.runs.carried(&first)?.iter() {
+                assert_eq!((&seen.state, seen.entry.started), (&State::Waiting, None));
+            }
+            Ok(first.losses)
         };
         // Any run that is added has the first tried once more.
         let again = || {
@@ -382,7 +386,7 @@ fn a_run_for_the_other_machine_alone_that_may_not_go_ends() -> Outcome {
 }
 
 /// Breaks: begin a run anew as often as the other machine loses it; count a loss where that machine was closed since; end the
-/// run without what the machine said; or leave the runs that go with it.
+/// run without what the machine said; leave the runs that go with it; or have those stand as begun while it waits anew.
 #[test]
 fn a_run_that_the_other_machine_loses_again_and_again_ends() -> Outcome {
     let bench = Bench::open()?;
