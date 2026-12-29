@@ -29,6 +29,7 @@ use co_cli::cmd::slack::{
         TellsShelf,
         ToldPages,
     },
+    site::Sites,
 };
 use co_core::{
     At,
@@ -36,10 +37,12 @@ use co_core::{
     Env,
     PrState,
     Refusal,
+    System,
     Whole as _,
     daemon::Serves as _,
 };
 use co_fixtures::{
+    Program as _,
     github::{
         Answer,
         FakeGitHub,
@@ -62,6 +65,7 @@ use co_github::{
 };
 use co_reader::{
     Page,
+    ReadVersion,
     SlackLevel,
 };
 use jiff::Timestamp;
@@ -89,6 +93,30 @@ answer_within = "3m"
 
 [answers]
 model = "a-model"
+"#;
+
+/// The site that stands at `https://example.com`: a folder that a `curl` of the test's own reads.
+trait Site {
+    /// Puts `text` at `file` of it; the page itself is `index`.
+    fn shows(&self, file: &str, text: &str) -> Result<(), Box<dyn Error>>;
+}
+
+impl<G> Site for Company<G> {
+    fn shows(&self, file: &str, text: &str) -> Result<(), Box<dyn Error>> {
+        let at = self.folder.path().join("site").join(file);
+        fs::create_dir_all(at.parent().ok_or("a file in a folder")?)?;
+        Ok(fs::write(at, text)?)
+    }
+}
+
+/// Prints each file it is asked for, and ends as curl does at the first that is not there.
+const CURL: &str = r#"#!/bin/sh
+while read -r key _ value; do
+  [ "$key" = url ] || continue
+  file=${value#\"https://example.com}
+  file=${file%\"}
+  cat "$SITE${file:-/index}" || exit 22
+done
 "#;
 
 /// A clock the test sets.
@@ -166,19 +194,30 @@ impl<G: GitHub + Send + Sync> Company<G> {
         let main = folder.path().join("company");
         fs::create_dir_all(&main)?;
         main.init("main");
+        // A copy that nobody signs in for and one that somebody does come from two folders, as if each saw only its own.
+        let copies = |host: &str| Mirrors {
+            folder: folder.path().join("copies"),
+            source: Source {
+                address: format!("file://{}/", folder.path().join(host).display()),
+                protocol: "file",
+                login: FetchLogin::Nobody,
+                checkouts: Default::default(),
+            },
+            forks: Arc::default(),
+        };
+        fs::create_dir(folder.path().join("bin"))?;
+        let curl = folder.path().join("bin/curl");
+        curl.stand_in(CURL)?;
+        let path = format!("{}:/usr/bin:/bin", folder.path().join("bin").display());
+        let site = folder.path().join("site");
+        let env =
+            Env([("PATH".into(), path.into()), ("SITE".into(), site.into())].into());
         let sources = ShelfSources {
-            copies: Mirrors {
-                folder: folder.path().join("copies"),
-                source: Source {
-                    address: format!(
-                        "file://{}/",
-                        folder.path().join("github").display()
-                    ),
-                    protocol: "file",
-                    login: FetchLogin::Nobody,
-                    checkouts: Default::default(),
-                },
-                forks: Arc::default(),
+            copies: copies("github"),
+            signed: copies("private"),
+            sites: Sites {
+                env,
+                runner: Arc::new(System::default()),
             },
             github: Arc::new(github),
             pages: vec![Arc::new(ToldPages {
@@ -208,8 +247,8 @@ impl<G: GitHub + Send + Sync> Company<G> {
     fn opens(&self, repositories: &[&str]) -> Result<(), Box<dyn Error>> {
         let source = |repository: &&str| {
             format!(
-                "[[source]]\nrepository = \"{repository}\"\npaths = [\"docs\"]\nat = \"main\"\nlevel = \"company\"\n\
-                 requests = true\n"
+                "[[source]]\nrepository = \"{repository}\"\nat = \"main\"\n\
+                 open = [{{ paths = [\"docs\"], level = \"company\", requests = true }}]\n"
             )
         };
         let sources: String = repositories.iter().map(source).collect();
@@ -226,10 +265,15 @@ impl<G: GitHub + Send + Sync> Company<G> {
 
     /// GitHub has `repository`, with one commit; its id.
     fn hosts(&self, repository: &str) -> Result<String, Box<dyn Error>> {
+        self.hosts_in("github", repository)
+    }
+
+    /// The same, in the folder `host`: `private` is what only a fetch that signs in sees.
+    fn hosts_in(&self, host: &str, repository: &str) -> Result<String, Box<dyn Error>> {
         let at: PathBuf = self
             .folder
             .path()
-            .join("github")
+            .join(host)
             .join(format!("{repository}.git"));
         fs::create_dir_all(&at)?;
         at.init(TRUNK);
@@ -243,7 +287,7 @@ impl<G: GitHub + Send + Sync> Company<G> {
         let files = shelf.files.iter();
         Ok([
             files
-                .map(|of| format!("{} {}", of.source.repository, of.commit))
+                .map(|of| format!("{} {}", of.repository, of.commit))
                 .collect(),
             shelf
                 .requests
@@ -328,20 +372,145 @@ fn a_merge_in_a_source_is_told_once_the_shelf_is_old() -> Result<(), Box<dyn Err
     Ok(())
 }
 
-/// Break: read a live source from its main branch.
+/// The end of a line that opens the docs of a source at its live version.
+const LIVE: &str = r#"at = { live = { site = "https://example.com" } }"#;
+
+/// A line that opens the docs of `repository`, with `rest`.
+fn docs_of(repository: &str, rest: &str) -> String {
+    format!(
+        "[[source]]\nrepository = \"{repository}\"\nopen = [{{ paths = [\"docs\"], level = \"company\" }}]\n{rest}\n"
+    )
+}
+
+/// Breaks, each in turn: read a live source from its main branch; read the page alone; ask another host for a script; or
+/// take an account's address or another repository's commit for the one it was built from.
 #[test]
-fn a_live_source_stays_out() -> Result<(), Box<dyn Error>> {
+fn a_live_source_is_read_at_the_commit_that_its_site_names() -> Result<(), Box<dyn Error>>
+{
     let company = Company::that_opens(&["acme/shop"])?;
     let shop = format!("acme/shop {}", company.hosts("acme/shop")?);
     company.hosts("acme/site")?;
-    let source = |repository: &str, at: &str| {
-        format!(
-            "[[source]]\nrepository = \"{repository}\"\npaths = [\"docs\"]\nat = \"{at}\"\nlevel = \"company\"\n"
-        )
+    let site = company.folder.path().join("github/acme/site.git");
+    commits(&site, "docs/fees.md", "A fee is paid twice.")?;
+    let live = site.head();
+    commits(&site, "docs/fees.md", "A fee is paid never.")?;
+    let merged = site.head();
+    company.shows(
+        "index",
+        "<link rel=\"modulepreload\" href=\"/_assets/wallet.js\">\
+         <script src=https://stats.example/count.js></script>\
+         <script type=\"module\" src=\"/_assets/index.js\"></script>",
+    )?;
+    let wallet = format!("pay(`0x{}`);built(`{}`)", "a".repeat(40), "b".repeat(40));
+    company.shows("_assets/wallet.js", &wallet)?;
+    let names = |commit: &str| {
+        company.shows("_assets/index.js", &format!("{{RELEASE:`{commit}`}}"))
     };
-    let sources = [source("acme/site", "live"), source("acme/shop", "main")].concat();
-    company.merges(SETTINGS, &format!("{LIMITS}{sources}"))?;
-    assert_eq!(company.told()?[0], [shop]);
+    names(&live)?;
+    let sources = [
+        docs_of("acme/site", LIVE),
+        docs_of("acme/shop", "at = \"main\""),
+    ];
+    company.merges(SETTINGS, &format!("{LIMITS}{}", sources.concat()))?;
+    assert_eq!(
+        company.told()?[0],
+        [format!("acme/site {live}"), shop.clone()]
+    );
+    assert_eq!(company.shelf.serve(())?.files[0].version, ReadVersion::Live);
+
+    names(&merged)?;
+    company.clock.on(PERIOD);
+    assert_eq!(company.told()?[0], [format!("acme/site {merged}"), shop]);
+    Ok(())
+}
+
+/// Breaks, each in turn: read main where the site does not answer, or names no commit; take a commit that main never held,
+/// or one of two; or hold however much a site sends.
+#[test]
+fn a_live_source_stays_out_while_its_live_commit_is_not_known()
+-> Result<(), Box<dyn Error>> {
+    let company = Company::that_opens(&["acme/shop"])?;
+    let shop = format!("acme/shop {}", company.hosts("acme/shop")?);
+    let first = company.hosts("acme/site")?;
+    let site = company.folder.path().join("github/acme/site.git");
+    commits(&site, "docs/fees.md", "A fee is paid twice.")?;
+    let live = site.head();
+    let sources = [
+        docs_of("acme/site", LIVE),
+        docs_of("acme/shop", "at = \"main\""),
+    ];
+    company.merges(SETTINGS, &format!("{LIMITS}{}", sources.concat()))?;
+    company.shows("long.js", "")?;
+    let long = company.folder.path().join("site/long.js");
+    fs::File::options()
+        .write(true)
+        .open(long)?
+        .set_len(50_000_001)?;
+    let stays_out = || -> Result<(), Box<dyn Error>> {
+        assert_eq!(company.told()?[0], slice::from_ref(&shop));
+        let out = company.shelf.serve(())?.out;
+        assert_eq!(out, [("acme/site".parse()?, SlackLevel::Company)]);
+        company.clock.on(LACKING);
+        Ok(())
+    };
+    stays_out()?;
+    for page in [
+        "Under repair".to_owned(),
+        "b".repeat(40),
+        format!("{first} {live}"),
+        format!("{live} <script src=\"/gone.js\"></script>"),
+        format!("{live} <script src=\"/long.js\"></script>"),
+    ] {
+        company.shows("index", &page)?;
+        stays_out()?;
+    }
+    company.shows("index", &live)?;
+    assert_eq!(company.told()?[0], [format!("acme/site {live}"), shop]);
+    Ok(())
+}
+
+/// Breaks, each in turn: read main where the settings name no site; fetch such a source; or gather all of them anew each
+/// minute until the settings change.
+#[test]
+fn a_live_source_without_a_site_stays_out_and_holds_nothing_up()
+-> Result<(), Box<dyn Error>> {
+    let company = Company::that_opens(&["acme/shop"])?;
+    let before = company.hosts("acme/shop")?;
+    company.hosts("acme/site")?;
+    let sources = [
+        docs_of("acme/site", "at = \"live\""),
+        docs_of("acme/shop", "at = \"main\""),
+    ];
+    company.merges(SETTINGS, &format!("{LIMITS}{}", sources.concat()))?;
+    assert_eq!(company.told()?[0], [format!("acme/shop {before}")]);
+    let out = company.shelf.serve(())?.out;
+    assert_eq!(out, [("acme/site".parse()?, SlackLevel::Company)]);
+    let copies = company.folder.path().join("copies");
+    assert!(!Mirrors::git_dir(&copies, &"acme/site".parse()?).exists());
+
+    let shop = company.folder.path().join("github/acme/shop.git");
+    commits(&shop, "docs/fees.md", "A fee is paid twice.")?;
+    company.clock.on(LACKING);
+    assert_eq!(company.told()?[0], [format!("acme/shop {before}")]);
+    company.clock.on(PERIOD - LACKING);
+    assert_eq!(company.told()?[0], [format!("acme/shop {}", shop.head())]);
+    Ok(())
+}
+
+/// Breaks, each in turn: sign in for a repository that the settings do not call private; or for none.
+#[test]
+fn only_a_source_listed_as_private_is_fetched_with_a_sign_in()
+-> Result<(), Box<dyn Error>> {
+    let company = Company::that_opens(&[])?;
+    let site = company.hosts_in("private", "acme/site")?;
+    let opens = |rest: &str| {
+        let source = docs_of("acme/site", &format!("at = \"main\"\n{rest}"));
+        company.merges(SETTINGS, &format!("{LIMITS}{source}"))
+    };
+    opens("")?;
+    assert_eq!(company.told()?[0], [""; 0]);
+    opens("private = true")?;
+    assert_eq!(company.told()?[0], [format!("acme/site {site}")]);
     Ok(())
 }
 
