@@ -768,13 +768,29 @@ impl Found {
         }
     }
 
-    /// Each folder where the settings look for programs is there. One that is not is told: another machine may hold it.
+    /// Each folder where the settings look for programs is kept by their lock, where they have one, and is there. One that is
+    /// not there is told: another machine may hold it.
     fn program_folders(&mut self, build: &Build, home: &Home) {
         // Whether the table reads is told with the others; no line names the usual folders.
-        let Ok(Some(folders)) = ShellToml::of(build).map(|shell| shell.program_folders)
+        let Ok(ShellToml {
+            program_folders: Some(folders),
+            lock,
+            ..
+        }) = ShellToml::of(build)
         else {
             return;
         };
+        if let Some(lock) = lock {
+            let open = folders
+                .within(home.path())
+                .filter(|folder| !lock.keeps(folder, home.path()));
+            self.wrong.extend(open.map(|folder| {
+                format!(
+                    "build/{SHELL}: `program_folders` names {}, which `kept` of `[lock]` does not hold",
+                    folder.display()
+                )
+            }));
+        }
         let gone = folders
             .within(home.path())
             .filter(|folder| !folder.is_dir());

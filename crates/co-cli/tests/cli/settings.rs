@@ -2129,6 +2129,48 @@ fn a_folder_of_programs_that_is_gone_is_named() -> Outcome {
     Ok(())
 }
 
+/// Breaks: pass over a folder of programs that the lock does not keep, or only remark on it; or ask for a lock where the
+/// settings have none.
+#[test]
+fn a_folder_of_programs_that_the_lock_does_not_keep_is_a_fault() -> Outcome {
+    let home = tempfile::tempdir()?;
+    for folder in [".here/bin", ".open/bin"] {
+        fs::create_dir_all(home.path().join(folder))?;
+    }
+    let installed = Installed::with(&settings("office"))?;
+    let checkout = installed.0.path();
+    fs::create_dir(checkout.join("build"))?;
+    Origin::git(checkout, &["init", "--quiet"])?;
+    let said = |folder: &str, lock: &str| -> Result<String, Box<dyn Error>> {
+        let table = format!("program_folders = [\"~/{folder}\"]\n{lock}");
+        fs::write(checkout.join("build/shell.toml"), table)?;
+        let ran = installed
+            .typed()?
+            .args(["settings", "check", "."])
+            .env("HOME", home.path())
+            .current_dir(checkout)
+            .output()?;
+        Ok(String::from_utf8([ran.stdout, ran.stderr].concat())?)
+    };
+    let lock = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = []\nkept = [\"~/.here\"]\n";
+    // A fault begins with a dash, a remark with `Nothing wrong`.
+    let is_fault = |line: &str| {
+        line.starts_with("- build/shell.toml: `program_folders` names ")
+            && line.ends_with("/.open/bin, which `kept` of `[lock]` does not hold")
+    };
+    let open = said(".open/bin", lock)?;
+    assert_eq!(
+        open.lines().filter(|line| is_fault(line)).count(),
+        1,
+        "{open}"
+    );
+    for (folder, lock) in [(".here/bin", lock), (".open/bin", "")] {
+        let held = said(folder, lock)?;
+        assert!(!held.contains("`program_folders` names"), "{held}");
+    }
+    Ok(())
+}
+
 /// A lead lays the lock from a command of its own session, which ends by itself. Break: name that one too.
 #[test]
 fn the_command_that_lays_the_lock_is_not_older_than_it() {
