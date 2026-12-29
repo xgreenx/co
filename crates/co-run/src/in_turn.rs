@@ -71,7 +71,7 @@ impl InTurn {
         commit: &Sha,
         laid: &BTreeMap<String, String>,
     ) -> Result<(Sha, Sha), Stays> {
-        let git = Git { clone, runner };
+        let git = Git::of(clone, runner);
         let tree = git.tree_of(commit)?;
         let laid = git.with(&tree, laid)?;
         Ok((tree, laid))

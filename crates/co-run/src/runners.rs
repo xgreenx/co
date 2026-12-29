@@ -61,8 +61,6 @@ struct Rows {
 struct Runner {
     name: String,
     counts: Counts,
-    /// Whether the lines of others count nothing beside its own.
-    alone: bool,
     /// How it reports its tests, where a run on another machine starts it itself.
     reporter: Option<Reporter>,
 }
@@ -84,8 +82,6 @@ struct Row {
     summary: Option<String>,
     number: Option<String>,
     each: Option<String>,
-    #[serde(default)]
-    alone: bool,
     report: Option<Written>,
 }
 
@@ -115,7 +111,6 @@ impl TryFrom<Row> for Runner {
             summary,
             number,
             each,
-            mut alone,
             report,
         } = row;
         let counts = match (summary, number, each) {
@@ -134,7 +129,6 @@ impl TryFrom<Row> for Runner {
                 let Some(known) = SHIPPED.iter().find(|known| known.name == name) else {
                     return Err(RowError::Neither(name));
                 };
-                alone |= known.alone;
                 known.counts.clone()
             }
             _ => return Err(RowError::Neither(name)),
@@ -149,7 +143,6 @@ impl TryFrom<Row> for Runner {
         Ok(Runner {
             name,
             counts,
-            alone,
             reporter,
         })
     }
@@ -167,40 +160,6 @@ impl Counts {
             }),
             Counts::Each(each) => each.is_match(line).then_some(1),
         }
-    }
-}
-
-/// How many tests the lines of an output tell of, as they are read.
-#[derive(Debug, Default)]
-pub(crate) struct Tally {
-    /// By the runners that count alone; none where no line is of one.
-    alone: Option<u64>,
-    /// By the others.
-    others: Option<u64>,
-}
-
-impl Tally {
-    /// Reads `line`, by the first of `runners` that prints such a one.
-    pub(crate) fn read(&mut self, runners: &Runners, line: &str) {
-        let line = line.shown();
-        let mut told = runners.0.iter().filter_map(|runner| {
-            let told = runner.counts.told(&line)?;
-            Some((runner.alone, told))
-        });
-        let Some((alone, told)) = told.next() else {
-            return;
-        };
-        let sum = if alone {
-            &mut self.alone
-        } else {
-            &mut self.others
-        };
-        *sum = Some(sum.unwrap_or(0).saturating_add(told));
-    }
-
-    /// The sum; none where no line told of tests.
-    pub(crate) fn ran(&self) -> Option<u64> {
-        self.alone.or(self.others)
     }
 }
 
@@ -240,13 +199,18 @@ impl Runners {
         runner.counts.told(&line.shown())
     }
 
-    /// How many tests a run's `output` tells of; none where no line does.
+    /// How many tests `line` tells of, by the first runner that prints such a one: it counts once.
+    pub(crate) fn told(&self, line: &str) -> Option<u64> {
+        let line = line.shown();
+        self.0.iter().find_map(|runner| runner.counts.told(&line))
+    }
+
+    /// How many tests a run's `output` tells of, of every program that it started; none where no line does.
     pub fn ran(&self, output: &str) -> Option<u64> {
-        let mut tally = Tally::default();
-        for line in output.every_line() {
-            tally.read(self, line);
-        }
-        tally.ran()
+        let lines = output.every_line().into_iter();
+        lines
+            .filter_map(|line| self.told(line))
+            .reduce(u64::saturating_add)
     }
 
     /// What the `output` of `command` tells of its tests; none where it tells of none and the command runs none.

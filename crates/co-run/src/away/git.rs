@@ -1,6 +1,7 @@
 //! What a clone's git holds, read as the commits have it.
 
 use std::{
+    cell::RefCell,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -10,6 +11,7 @@ use std::{
     fs,
     io,
     path::Path,
+    rc::Rc,
     sync::LazyLock,
     time::Duration,
 };
@@ -36,10 +38,7 @@ use super::{
     Stays,
     TEXT,
 };
-use crate::{
-    lent::LentRepo,
-    trials::LAID,
-};
+use crate::lent::LentRepo;
 
 /// How long git has for each step.
 const DEADLINE: Duration = Duration::from_secs(120);
@@ -53,10 +52,14 @@ static LEFT: LazyLock<Regex> =
 static CAME: LazyLock<Regex> = pattern!(r"^(\w+)\t.*branch '([^']+)' of ");
 
 /// The git of a clone. It reads a commit's own files, where a replacement of the clone's could stand for them, and without
-/// the colours that its settings may ask for.
+/// the colours that its settings may ask for. What it said once of a commit or a tree, which never change, it is not asked again.
 pub(crate) struct Git<'a> {
     pub(crate) clone: &'a Path,
     pub(crate) runner: &'a dyn CommandRunner,
+    /// The tree of each commit that was asked for.
+    trees: RefCell<BTreeMap<Sha, Sha>>,
+    /// The files of each tree that was asked for, as `ls-tree` prints them.
+    listed: RefCell<BTreeMap<Sha, Rc<str>>>,
 }
 
 /// The words of git before two trees whose difference `git apply` takes, byte for byte.
@@ -83,6 +86,17 @@ pub(crate) struct Change {
 impl Ancestry for Git<'_> {
     fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
         self.runner.run(&self.command(args, &[]))
+    }
+}
+
+impl<'a> Git<'a> {
+    pub(crate) fn of(clone: &'a Path, runner: &'a dyn CommandRunner) -> Git<'a> {
+        Git {
+            clone,
+            runner,
+            trees: RefCell::default(),
+            listed: RefCell::default(),
+        }
     }
 }
 
@@ -161,7 +175,54 @@ impl Git<'_> {
 
     /// The tree of `commit`.
     pub(crate) fn tree_of(&self, commit: &Sha) -> Result<Sha, Stays> {
-        self.sha(&format!("{commit}^{{tree}}"))
+        let known = self.trees.borrow().get(commit).cloned();
+        if let Some(tree) = known {
+            return Ok(tree);
+        }
+        let tree = self.sha(&format!("{commit}^{{tree}}"))?;
+        self.trees.borrow_mut().insert(commit.clone(), tree.clone());
+        Ok(tree)
+    }
+
+    /// Whether the clone holds each of `commits`; asked once for all, with their trees.
+    fn holds_each(&self, commits: [&Sha; 2]) -> Result<bool, Stays> {
+        let asked = commits
+            .map(|commit| format!("{commit}^{{tree}}\n"))
+            .concat();
+        let told = self.told(&["cat-file", "--batch-check=%(objectname)"], &asked)?;
+        // Of one that it lacks it says `<name> missing`.
+        if told.lines().any(|line| line.contains(' ')) {
+            return Ok(false);
+        }
+        for (commit, tree) in commits.into_iter().zip(told.lines()) {
+            self.trees
+                .borrow_mut()
+                .insert(commit.clone(), Git::id(tree)?);
+        }
+        Ok(true)
+    }
+
+    /// The files of `tree`, or of a commit's, as `ls-tree` prints them: each is its mode, its kind and its id, then a tab and its
+    /// path, and a zero byte.
+    pub(crate) fn listed(&self, tree: &Sha) -> Result<Rc<str>, Stays> {
+        let of_commit = self.trees.borrow().get(tree).cloned();
+        let tree = of_commit.unwrap_or_else(|| tree.clone());
+        let known = self.listed.borrow().get(&tree).cloned();
+        if let Some(listed) = known {
+            return Ok(listed);
+        }
+        let listed: Rc<str> = self.read(&["ls-tree", "-r", "-z", tree.as_str()])?.into();
+        self.listed.borrow_mut().insert(tree, Rc::clone(&listed));
+        Ok(listed)
+    }
+
+    /// The paths of all that `tree`, or a commit's, holds.
+    pub(crate) fn paths(&self, tree: &Sha) -> Result<BTreeSet<String>, Stays> {
+        let listed = self.listed(tree)?;
+        let paths = listed
+            .split_terminator('\0')
+            .filter_map(|entry| entry.split_once('\t'));
+        Ok(paths.map(|(_, path)| path.to_owned()).collect())
     }
 
     /// Whether the clone holds `commit`.
@@ -215,8 +276,8 @@ impl Git<'_> {
 
     /// A file that `git archive` puts through a filter of the clone's.
     pub(crate) fn filtered(&self, commit: &Sha) -> Result<Option<String>, Stays> {
-        let files =
-            self.read(&["ls-tree", "-r", "-z", "--name-only", commit.as_str()])?;
+        let files = self.paths(commit)?.into_iter();
+        let files: String = files.map(|file| file + "\0").collect();
         let source = format!("--source={commit}");
         let told =
             self.told(&["check-attr", &source, "-z", "--stdin", "filter"], &files)?;
@@ -242,13 +303,25 @@ impl Git<'_> {
                 .trim()
                 .to_owned(),
         ];
-        for rebase in ["rebase-merge/head-name", "rebase-apply/head-name"] {
-            stood.extend(self.kept(rebase)?.map(|name| name.trim().to_owned()));
-        }
+        let [merge, apply, fetched] = self.kept([
+            "rebase-merge/head-name",
+            "rebase-apply/head-name",
+            "FETCH_HEAD",
+        ])?;
+        let rebased = [merge, apply].into_iter().flatten();
+        stood.extend(rebased.map(|name| name.trim().to_owned()));
         // In a clone that never stood on a commit git has no log to read, and says so by an error.
-        let log = match self.run(&["reflog", "exists", "HEAD"], "", &[])?.code {
-            Some(1) => String::new(),
-            _ => self.read(&["log", "-g", "--date=unix", "--format=%gd %gs", "HEAD"])?,
+        let log = self.run(
+            &["log", "-g", "--date=unix", "--format=%gd %gs", "HEAD"],
+            "",
+            &[],
+        )?;
+        let is_none = !log.succeeded()
+            && self.run(&["reflog", "exists", "HEAD"], "", &[])?.code == Some(1);
+        let log = if is_none {
+            String::new()
+        } else {
+            Git::text(log)?
         };
         for left in log.lines().filter_map(|line| LEFT.captures(line)) {
             // A time that does not read counts as a late one.
@@ -259,7 +332,7 @@ impl Git<'_> {
                 stood.push(left[2].to_owned());
             }
         }
-        let fetched = self.kept("FETCH_HEAD")?.unwrap_or_default();
+        let fetched = fetched.unwrap_or_default();
         for came in fetched.lines().filter_map(|line| CAME.captures(line)) {
             if own.iter().any(|own| own.as_str() == &came[1]) {
                 stood.push(came[2].to_owned());
@@ -268,17 +341,25 @@ impl Git<'_> {
         Ok(stood)
     }
 
-    /// The text of a file of git's own; none where there is none.
-    fn kept(&self, name: &str) -> Result<Option<String>, Stays> {
-        // Relative to the clone, or whole in a linked work tree.
-        let path = self
-            .clone
-            .join(self.read(&["rev-parse", "--git-path", name])?.trim());
-        let text = fs::read(&path).if_there();
-        let text = text.map_err(|error| {
-            Stays::Here(format!("{} does not read: {error}", path.display()))
-        })?;
-        Ok(text.map(|text| String::from_utf8_lossy(&text).into_owned()))
+    /// The text of each of these files of git's own; none where there is none.
+    fn kept<const N: usize>(
+        &self,
+        names: [&str; N],
+    ) -> Result<[Option<String>; N], Stays> {
+        let asked = names.map(|name| ["--git-path", name]);
+        let told = self.read(&[&["rev-parse"], asked.as_flattened()].concat())?;
+        // Each is relative to the clone, or whole in a linked work tree.
+        let paths = told.lines().map(|path| self.clone.join(path));
+        let texts = paths.map(|path| {
+            let text = fs::read(&path).if_there().map_err(|error| {
+                Stays::Here(format!("{} does not read: {error}", path.display()))
+            })?;
+            Ok(text.map(|text| String::from_utf8_lossy(&text).into_owned()))
+        });
+        let texts = texts.collect::<Result<Vec<_>, Stays>>()?;
+        texts
+            .try_into()
+            .map_err(|_| Stays::here("git does not name its own files"))
     }
 
     /// The ids of the commits, folders and files of `branches` that none of `heads` holds.
@@ -324,8 +405,7 @@ impl Git<'_> {
         tree: &Sha,
         asked: impl Fn(&str) -> bool,
     ) -> Result<BTreeMap<String, String>, Stays> {
-        let entries = self.read(&["ls-tree", "-r", "-z", tree.as_str()])?;
-        // Each is its mode, its kind and its id, then a tab and its path.
+        let entries = self.listed(tree)?;
         let files = entries.split_terminator('\0').filter_map(|entry| {
             let (meta, path) = entry.split_once('\t')?;
             let mut words = meta.split(' ');
@@ -362,11 +442,6 @@ impl Git<'_> {
             })
         });
         changes.collect()
-    }
-
-    /// What `tree` changes in the files of `base`, as `git apply` takes it.
-    pub(crate) fn patch(&self, base: &Sha, tree: &Sha) -> Result<String, Stays> {
-        self.read(&[&PATCH[..], &[base.as_str(), tree.as_str()]].concat())
     }
 
     /// What each of these files holds, in their order, read by one git for all.
@@ -485,7 +560,9 @@ impl Git<'_> {
             "Changes",
             tree.as_str(),
         ];
-        Git::id(&Git::text(self.run(&words, "", more)?)?)
+        let made = Git::id(&Git::text(self.run(&words, "", more)?)?)?;
+        self.trees.borrow_mut().insert(made.clone(), tree.clone());
+        Ok(made)
     }
 }
 
@@ -556,34 +633,11 @@ impl<'a> Objects<'a> {
         ])?;
         if done.code == Some(0) {
             let merged = Git::id(&String::from_utf8_lossy(&done.stdout))?;
-            if merged != self.git.tree_of(main)? && self.tries_apart(commit, &merged)? {
+            if merged != self.git.tree_of(main)? {
                 return Ok((merged, Joins::With(main.clone())));
             }
         }
         Ok((commit.clone(), Joins::Not(main.clone())))
-    }
-
-    /// Whether the trials that lie in `commit` change no file which it holds otherwise than `merged`: a patch for the one
-    /// may not apply to the other.
-    fn tries_apart(&self, commit: &Sha, merged: &Sha) -> Result<bool, Stays> {
-        let laid = self.run(&[
-            "grep",
-            "-h",
-            "-e",
-            "^diff --git ",
-            "--end-of-options",
-            commit.as_str(),
-            "--",
-            LAID,
-        ])?;
-        let laid = String::from_utf8_lossy(&laid.stdout);
-        if laid.is_empty() {
-            return Ok(true);
-        }
-        Ok(!self.differs(commit, merged)?.iter().any(|file| {
-            laid.lines()
-                .any(|line| line.ends_with(&format!(" b/{file}")))
-        }))
     }
 
     /// The files that `commit` holds otherwise than the tree `ran`, by their paths.
@@ -635,7 +689,7 @@ impl<'a> Objects<'a> {
         commit: &Sha,
         main: &Sha,
     ) -> Result<bool, Stays> {
-        Ok(self.git.holds(base)?
+        Ok(self.git.holds_each([base, commit])?
             && self.git.tree_of(base)? != self.git.tree_of(commit)?
             && (self.before(base, commit)? || self.before(base, main)?))
     }

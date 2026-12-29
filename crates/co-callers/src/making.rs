@@ -299,6 +299,7 @@ impl Making<'_> {
             toolchain: Some(self.toolchain),
             wraps: None,
             others: false,
+            in_a_copy: false,
             opened: Opened {
                 starts: &starts,
                 reads: &reads,

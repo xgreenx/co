@@ -23,6 +23,7 @@ use co_disk::{
 };
 use co_messages::messages::record::Wake;
 use co_run::Lanes;
+use co_shown::PageFile;
 use co_sys::Bytes;
 use jiff::{
     SignedDuration,
@@ -186,11 +187,14 @@ impl<D: Disk> DiskClean<D> {
             return Ok(Vec::new());
         }
         told.short = Some(now);
+        let button = self.button();
         let left = match self.frees.by_press().as_deref() {
-            None => "What the button on the page could free is not known: the last look at the disk failed.".to_owned(),
-            Some([]) => "The button on the page would free nothing either.".to_owned(),
+            None => format!(
+                "What the button {button} could free is not known: the last look at the disk failed."
+            ),
+            Some([]) => format!("The button {button} would free nothing either."),
             Some(left) => format!(
-                "Only the button on the page frees the rest, {}: {}.",
+                "Only the button {button} frees the rest, {}: {}.",
                 Bytes(left.iter().map(|gone| gone.bytes).sum()),
                 DiskClean::<D>::kinds(left)
             ),
@@ -204,6 +208,18 @@ impl<D: Disk> DiskClean<D> {
             Bytes(below)
         );
         Ok(Tell::leads(&text).into())
+    }
+
+    /// The name of the page's button that frees the disk and the view it stands in, linked where the settings say where
+    /// the page is. Settings of the page that don't read stop no clean-up.
+    fn button(&self) -> String {
+        let address = PageFile::view(&self.build, "disk").unwrap_or_else(|error| {
+            tracing::warn!(%error, "the page's address is not read");
+            None
+        });
+        let view = address
+            .map_or_else(|| "Disk".to_owned(), |address| format!("[Disk]({address})"));
+        format!("\"Delete these\" in the page's view {view}")
     }
 
     /// `gone` in words, kind by kind.

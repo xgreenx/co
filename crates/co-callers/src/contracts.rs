@@ -140,7 +140,9 @@ pub(crate) enum NoContracts {
     )]
     NotInstalled(Version),
     /// No compiler is here, and the contracts name none.
-    #[error("no solc is installed, by which the contracts are read")]
+    #[error(
+        "no solc is installed, by which the contracts are read; `svm install <version>` installs one"
+    )]
     NoSolc,
     /// What the contracts ask for together.
     #[error(
@@ -268,14 +270,15 @@ impl Reader for Contracts<'_> {
         let store = Store::in_folder(&folder, fence.as_ref(), files.runner)?;
         let mut whole = Whole::of(files, store)?;
         let tests = whole.texts(tests.map(String::as_str))?;
-        let folders = Folders::of(&paths)
-            .with_tests(&test_files)
-            .with_sources(&paths, &mut whole)?;
+        let folders = Folders::of(&paths).with_tests(&test_files);
+        let sources = whole.texts(folders.sources().iter().map(String::as_str))?;
+        let folders = folders.with_sources(&paths, &sources);
         let projects = folders.projects(&paths);
+        let settings = Folders::settings(&projects);
         let mut commit = Commit {
             paths: &paths,
             folders: &folders,
-            settings: Folders::settings(&projects, &mut whole)?,
+            settings: whole.texts(settings.iter().map(String::as_str))?,
             tests: Tests::of(&tests),
             whole,
             installed: Installed::below(self.home).map_err(failed(self.home))?,
@@ -357,6 +360,49 @@ impl Contracts<'_> {
     pub(crate) fn is_among(paths: &[String]) -> bool {
         paths.iter().any(|path| path.is_solidity())
             && Folders::of(paths).hold_projects(paths)
+    }
+
+    /// Why the compilers below the folder `home` can't read each contract in `files`, by what these say themselves: what they
+    /// import is not looked at, so that no library is fetched.
+    pub(crate) fn lacks(
+        files: &Files<'_>,
+        home: &Path,
+    ) -> Result<BTreeSet<String>, NoPart> {
+        let paths = files.paths()?;
+        let (rules, _) = Rules::or_usual(files, true)?;
+        let folders = Folders::of(&paths).with_tests(&TestFiles::of(&rules));
+        let sources = files.texts(folders.sources().iter().map(String::as_str))?;
+        let folders = folders.with_sources(&paths, &sources);
+        let projects = folders.projects(&paths);
+        let settings = Folders::settings(&projects);
+        let settings = files.texts(settings.iter().map(String::as_str))?;
+        let installed = Installed::below(home)
+            .map_err(|error| NoPart::ForNow(format!("{}: {error}", home.display())))?;
+        let quoted = Cell::default();
+        let mut lacks = BTreeSet::new();
+        for folder in projects {
+            let read = (paths.as_slice(), &folders, &settings);
+            let project = match Project::own_alone(folder, read, files) {
+                Ok(project) if project.own.is_empty() => continue,
+                Ok(project) => project,
+                Err(NoContracts::Part(why)) => return Err(why),
+                Err(why) => {
+                    lacks.insert(why.to_string());
+                    continue;
+                }
+            };
+            match project.passes(&installed, &Limits::of(None, &quoted)) {
+                Ok(passes) => {
+                    let whys = passes.into_iter().filter_map(|pass| pass.solc.err());
+                    lacks.extend(whys.map(|why| why.to_string()));
+                }
+                Err(NoContracts::Part(why)) => return Err(why),
+                Err(why) => {
+                    lacks.insert(why.to_string());
+                }
+            }
+        }
+        Ok(lacks)
     }
 }
 

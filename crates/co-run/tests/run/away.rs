@@ -195,10 +195,6 @@ impl Bench {
         Ok(())
     }
 
-    pub(crate) fn place(&self) -> &Path {
-        &self.clone
-    }
-
     pub(crate) fn folder(&self) -> &Path {
         self.folder.path()
     }
@@ -513,6 +509,21 @@ fn the_branches_are_listed_once_for_a_branch_s_last_commit() -> Outcome {
         2,
         "a commit behind the last one is looked for"
     );
+    Ok(())
+}
+
+/// Breaks: ask for the files of a commit and of its tree, which are the same; or start one git for each of its own files.
+#[test]
+fn the_files_of_a_run_and_of_main_are_listed_once_each() -> Outcome {
+    let bench = Bench::open()?;
+    bench.git(&["checkout", "-q", "-b", "work", "trunk"])?;
+    bench.commit(&[("src/a.rs", "fn f() {}\n")])?;
+    let (what, added) = (bench.run(&["cargo", "check"])?, LATER.parse::<At>()?);
+    for (word, many) in [("ls-tree", 2), ("--git-path", 1)] {
+        let calls = Calls::of(word);
+        let goes = bench.asks(&Finds, &calls, |away| away.goes(&what, added))?;
+        assert_eq!((goes, calls.seen()), (Goes::There, many), "{word}");
+    }
     Ok(())
 }
 

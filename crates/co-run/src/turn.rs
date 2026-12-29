@@ -86,7 +86,6 @@ use crate::{
         Lane,
         Places,
     },
-    picked::PickedTests,
     programs::NAMED,
     push::Cleared,
     quiet::Quiet,
@@ -674,43 +673,13 @@ impl Turn {
         }
     }
 
-    /// Runs the command on another machine: once, or in as many jobs as its trials take.
+    /// Runs the command on another machine, with those that its job carries.
     fn there(&mut self, sends: &Sends<'_>) -> End {
         if !self.carried.is_empty() {
             return self.together(sends);
         }
-        let what = &self.entry.what.clone();
-        let Some(trials) = what.picked.as_ref().filter(|picked| picked.tries()) else {
-            return self.sent(sends, what);
-        };
-        let (runs, id) = (self.runs.clone(), self.entry.id);
-        let log = || runs.output(id).unwrap_or_default();
-        let mut left = trials.untold(&log());
-        while let Some(picked) = left {
-            let job = What {
-                picked: Some(picked.clone()),
-                ..what.clone()
-            };
-            let end = self.sent(sends, &job);
-            left = trials.untold(&log());
-            if end != End::Passed {
-                return end;
-            }
-            // A job that answered none would go round for ever.
-            let answered = |left: &PickedTests| left.trials.len() < picked.trials.len();
-            left = left.filter(answered);
-        }
-        let log = log();
-        let Some(tried) = trials.tried(&log) else {
-            return End::Passed;
-        };
-        if let Err(error) = writeln!(io::stdout(), "\n{tried}") {
-            tracing::warn!(%error, "co run: what became of the trials is not written");
-        }
-        match tried.hold() {
-            true => End::Passed,
-            false => End::Failed(Some(1)),
-        }
+        let what = self.entry.what.clone();
+        self.sent(sends, &what)
     }
 
     /// One job of `what` on another machine. The call is of this process's group: whoever ends the run ends it too.
@@ -783,16 +752,11 @@ impl Turn {
         log: &mut dyn Write,
     ) -> End {
         if let Ok(came) = &came {
-            // Of the jobs that its trials take, the first tests the change as it is.
-            self.entry.tested = self.entry.tested.or(came.tested);
+            self.entry.tested = came.tested;
         }
         let what = &self.entry.what;
         let why = match came {
-            Ok(Came { code: 0, .. }) => {
-                // Its trials may take more jobs.
-                self.entry.losses = 0;
-                return End::Passed;
-            }
+            Ok(Came { code: 0, .. }) => return End::Passed,
             Ok(Came { code, patch, .. }) => {
                 self.offers(patch, log);
                 return End::Failed(Some(code));

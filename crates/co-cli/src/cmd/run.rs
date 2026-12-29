@@ -100,7 +100,6 @@ use co_run::{
     OfPush,
     Out,
     Parts,
-    PickedTests,
     Place,
     Places,
     Quiet,
@@ -185,7 +184,6 @@ pub mod order;
 pub(crate) mod push;
 pub mod start;
 pub(crate) mod stopped;
-mod trials;
 
 use hand::HandArgs;
 use macos::{
@@ -195,10 +193,7 @@ use macos::{
 use names::NameSearch;
 use order::OrderArgs;
 use stopped::Stopped;
-use trials::Patches;
 
-/// Why a run of trials waits for the other machine alone.
-const TRIES: &str = "it tests the change without each of its rules";
 /// How long GitHub's Linux machines have for a whole run, before the other machine takes it.
 const SHARED: SignedDuration = SignedDuration::from_mins(40);
 
@@ -277,20 +272,10 @@ pub struct AddArgs {
     /// there are none.
     #[arg(long, value_name = "WHY")]
     all: Option<String>,
-    /// The folder is a trial: a line of its commit is taken out, to see which test notices. Only the tests run that what
-    /// differs from that commit can affect, until the first one fails; where there are none, nothing starts.
-    #[arg(long, conflicts_with = "all")]
-    trial: bool,
     /// Runs the files of this commit of the clone, by its full id, whatever lies in the folder: for a commit that you read. It
     /// starts over a copy or not at all. With `--mac macos` a terminal without a session takes it too, as the manager's.
-    #[arg(long, value_name = "SHA", requires = "mac", conflicts_with = "trial")]
+    #[arg(long, value_name = "SHA", requires = "mac")]
     commit: Option<Sha>,
-    /// A folder with a patch for each rule of the commit that is checked out, `<what the rule does>.patch`, which takes it
-    /// out: one run tests the commit as it is, then without each rule, and answers with a table of which test fell. It
-    /// runs what each patch can affect, on the other machine alone; where no list tells that, as for a commit without a pull
-    /// request, every test of the files that `--test` names.
-    #[arg(long, value_name = "FOLDER", conflicts_with_all = ["all", "trial", "mac", "public"])]
-    trials: Option<PathBuf>,
     /// The command, after `--`: its program and words, read by no shell.
     #[arg(last = true, required = true)]
     command: Vec<String>,
@@ -353,7 +338,7 @@ pub struct HoldArgs {
 /// `co run turn`.
 #[derive(Debug, Args)]
 pub struct TurnArgs {
-    /// The run's number. Its file tells the rest: an argument has no room for the tests of many trials.
+    /// The run's number. Its file tells the rest: an argument has no room for the names of many tests.
     id: u64,
     /// Start the process that does it and end, so that whoever asked for the run has it no more among its own.
     #[arg(long)]
@@ -646,10 +631,6 @@ impl<'c, 'e> Queue<'c, 'e> {
     /// The jobs of GitHub that may answer `what`; none where only a Mac answers it, or it goes alone: its result is then this
     /// machine's time.
     fn answers<'w>(what: &'w What, lanes: &'w Lanes) -> Option<(&'w Repo, &'w Ci)> {
-        // No check of GitHub's takes a rule out.
-        if what.picked.as_ref().is_some_and(PickedTests::tries) {
-            return None;
-        }
         if what.alone || what.mac.is_some() || what.push.is_some() {
             return None;
         }
@@ -1148,17 +1129,10 @@ impl AddArgs {
             server: None,
             public: false,
             all: None,
-            trial: false,
             commit: None,
-            trials: None,
             command,
             push: None,
         }
-    }
-
-    /// Whether it tests the change without one of its rules, or without each.
-    fn tries(&self) -> bool {
-        self.trial || self.trials.is_some()
     }
 
     /// Adds the run, unless a push does what it asks for.
@@ -1167,7 +1141,7 @@ impl AddArgs {
         lanes.admits(&self.command)?;
         let ground = self.ground(queue, &lanes)?;
         queue.leaves_to_push(&self, &ground.files, &lanes)?;
-        let anew = self.all.is_some() || self.tries() || self.mac.is_some();
+        let anew = self.all.is_some() || self.mac.is_some();
         if !anew
             && let Some(run) = queue.push_ran(&self.command, &ground.files, &lanes)?
         {
@@ -1264,21 +1238,13 @@ impl AddArgs {
             }
             why => self.server.or(why),
         };
-        let tries = self.trials.as_ref();
-        let server = server.or_else(|| tries.map(|_| TRIES.to_owned()));
         let lane = files.lane(&self.command);
         let asks = Asks {
             command: &self.command,
             all: self.all.as_deref(),
-            trial: self.trial,
             of_commit: self.commit.is_some(),
-            since: None,
         };
-        let choice = match &self.trials {
-            Some(folder) => Patches(folder).choice(&self.command, &files, queue.company),
-            None => Choice::of(&asks, &files, queue.company),
-        };
-        let (picked, tests) = match choice? {
+        let (picked, tests) = match Choice::of(&asks, &files, queue.company)? {
             Choice::Unasked => (None, String::new()),
             Choice::All(said) => (None, said),
             Choice::Some { picked, said, .. } => (Some(picked), said),
@@ -1332,7 +1298,6 @@ impl AddArgs {
             carries: Vec::new(),
             carried_by: None,
             picked,
-            trial: self.trial,
             push: self.push.map(|push| OfPush::Checks(push.run)),
             adder: Adder { role, sends },
         };

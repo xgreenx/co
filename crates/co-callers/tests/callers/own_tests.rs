@@ -6,10 +6,7 @@ use co_callers::{
     OwnTests,
     OwnTestsError,
 };
-use co_core::{
-    Sha,
-    System,
-};
+use co_core::System;
 use co_fixtures::github::Repo as _;
 use tempfile::TempDir;
 
@@ -38,45 +35,6 @@ fn found(files: &[(&str, &str)]) -> Result<FoundTests, OwnTestsError> {
         commit: &commit.parse().expect("a commit"),
         runner: &System::default(),
     })
-}
-
-/// Breaks: leave out a test that is new, or whose text differs; or name one that moved, that is gone, or that is none.
-#[test]
-fn a_commit_names_the_tests_that_it_brought_or_edited() {
-    let folder = TempDir::new().expect("a folder");
-    folder.path().init("trunk");
-    let commit = |files: &[(&str, &str)]| -> Sha {
-        for (file, text) in files {
-            write(folder.path(), file, text);
-        }
-        let commit = folder.path().commit_all("a change");
-        commit.parse().expect("a commit")
-    };
-    let from = commit(&[(
-        "tests/shop.rs",
-        "#[test]\nfn it_opens() {}\n\n#[test]\nfn it_shuts() {}\n\n#[test]\nfn it_goes() {}\n\nfn helps() {}\n",
-    )]);
-    let to = commit(&[
-        (
-            "tests/shop.rs",
-            "// It moves them.\n#[test]\nfn it_opens() {}\n\n#[test]\nfn it_shuts() {\n    helps();\n}\n\nfn helps() {\n    drop(1);\n}\n",
-        ),
-        (
-            "tests/new.rs",
-            "mod deep {\n    #[test]\n    fn it_sells() {}\n}\n",
-        ),
-        ("tests/odd.rs", "#[test] fn {"),
-    ]);
-    let files = Files {
-        clone: folder.path(),
-        commit: &to,
-        runner: &System::default(),
-    };
-    let tests = files.tests_since(&from).expect("the tests");
-    assert_eq!(
-        tests.into_iter().collect::<Vec<_>>(),
-        ["it_sells", "it_shuts"]
-    );
 }
 
 const TESTED: &str = r#"{"scripts":{"test":"vitest run"}}"#;

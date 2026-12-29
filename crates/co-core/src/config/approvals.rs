@@ -92,6 +92,13 @@ impl Gate {
             .or_else(|| self.requires.get("*"))
             .map_or(&[], Vec::as_slice)
     }
+
+    /// Whether it needs a verdict in each repo that a rule for `repo` holds in, where `*` is every repo.
+    pub(crate) fn asks_wherever(&self, repo: &str) -> bool {
+        let named = self.requires.values().filter(|_| repo == "*");
+        let mut asked = named.map(Vec::as_slice).chain([self.requires_for(repo)]);
+        asked.all(|groups| !groups.is_empty())
+    }
 }
 
 /// A gate's verdict groups: one list for every repo, or a table by repo.
