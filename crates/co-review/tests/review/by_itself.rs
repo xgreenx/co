@@ -1,7 +1,10 @@
 //! What keeps a merge line from merging by itself: a complete one is kept by nothing, and each reason alone keeps it.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     sync::atomic::Ordering,
 };
 
@@ -1337,6 +1340,23 @@ fn of_all_that_keeps_a_request_the_first_who_can_act_has_the_move() -> Outcome {
     held.hold()?;
     held.runs_its_checks()?;
     assert_eq!(mover(&held)?, Mover::Holder);
+    Ok(())
+}
+
+/// Breaks: tell what holds at the head of the line and at the newest one twice; or leave out that the line is at an
+/// earlier head.
+#[test]
+fn a_line_at_an_earlier_head_tells_once_what_holds_at_both() -> Outcome {
+    let mut moved = Complete::open()?;
+    moved.ask_changes()?;
+    moved.line()?.sha = OLDER.to_owned();
+    let found = moved.found()?;
+    let whys: Vec<&str> = found.lacks.iter().map(|lack| lack.why.as_str()).collect();
+    let each: BTreeSet<&str> = whys.iter().copied().collect();
+    assert_eq!(whys.len(), each.len(), "{whys:#?}");
+    let has = |mover: Mover| found.lacks.iter().any(|lack| lack.mover == mover);
+    assert!(has(Mover::Author(Does::Answer)), "{whys:#?}");
+    assert!(has(Mover::Author(Does::HandIn)), "{whys:#?}");
     Ok(())
 }
 

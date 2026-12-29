@@ -738,7 +738,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 Err(left) => leaves.push(left),
             }
         }
-        let lacks = leaves.iter().chain(&newest).map(Leaves::lack).collect();
+        // What holds at both heads is told once, as the newest one has it.
+        let mut lacks: Vec<Lack> = newest.iter().map(Leaves::lack).collect();
+        for lack in leaves.iter().map(Leaves::lack) {
+            if !lacks.iter().any(|told| told.why == lack.why) {
+                lacks.push(lack);
+            }
+        }
         let subject = pr.into();
         let thread = task.thread(&subject);
         let last = thread.iter().rfind(|entry| entry.verdict().is_some());
