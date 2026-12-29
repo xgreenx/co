@@ -149,7 +149,7 @@ impl Command for JoinArgs {
             ))?;
             return Ok(ExitCode::SUCCESS);
         };
-        let mut into = open.swap_remove(at);
+        let into = open.swap_remove(at);
         if into.fork {
             return Err(Refusal::new(format!(
                 "{url} comes from a fork, whose branch is not ours"
@@ -325,11 +325,12 @@ impl Command for JoinArgs {
             return Err(open_no_more());
         }
         if again.is_some() {
-            // Its author may have written in the text during the checks.
+            // The checks took minutes, in which it may have left the list.
             let open = github.open_pulls(&url.repo);
             let open = open.map_err(|why| piece.unread(&url, &why))?;
-            let fresh = open.into_iter().find(|one| one.pr == url);
-            into = fresh.ok_or_else(open_no_more)?;
+            if !open.iter().any(|one| one.pr == url) {
+                return Err(open_no_more());
+            }
         }
         // The commits stand there now: what fails from here on is said, and the rest still runs.
         let mut post = Post {
