@@ -6074,10 +6074,10 @@ fn the_whole_suite_runs_once_at_the_newest_numbered_version() {
     for tag in program.run(&["tag"]).lines() {
         program.run(&["tag", "-d", tag]);
     }
+    program.run(&["tag", &versions.state_of(2), &versions.commits[2]]);
     assert_eq!(whole(), None);
     assert_eq!(versions.here.taken(), [""; 0]);
 
-    program.run(&["tag", &versions.state_of(2), &versions.commits[2]]);
     program.run(&["tag", "0.9.0", &versions.commits[0]]);
     program.run(&["tag", "0.10.0", &versions.commits[1]]);
     let end = whole();
