@@ -51,7 +51,7 @@ type Makes = dyn Fn(Duration) -> Result<Reader, FenceError> + Send + Sync;
 #[derive(Debug, Error)]
 pub(crate) enum NoReader {
     /// Those of others took all of its time.
-    #[error("the texts of another request are read first")]
+    #[error("the texts of another change are read first")]
     Waits,
     /// The system starts none.
     #[error(transparent)]
