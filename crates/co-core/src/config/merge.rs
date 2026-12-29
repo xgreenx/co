@@ -22,6 +22,7 @@ use super::{
     },
 };
 use crate::{
+    MANAGER,
     TestLanguage,
     company::OWNER_WORD,
     globs::Globs,
@@ -38,6 +39,7 @@ pub use ruling::{
     Changed,
     Critical,
     HeldBy,
+    LeftToManager,
     Ruling,
 };
 
@@ -58,7 +60,10 @@ impl TryFrom<String> for Account {
         match word.as_str() {
             "app" => Ok(Account::App),
             OWNER_WORD => Ok(Account::Owner),
-            _ => Err(UnknownWord { word, other: "app" }),
+            _ => Err(UnknownWord {
+                word,
+                other: r#""app""#,
+            }),
         }
     }
 }
@@ -69,6 +74,8 @@ impl TryFrom<String> for Account {
 enum MergedBy {
     /// The company, through the merge gate.
     Company,
+    /// A manager, who judges whether a merge needs the owner; what `never`, `marked` and `asked` hold stays the owner's.
+    Manager,
     /// The owner.
     Owner,
 }
@@ -79,10 +86,11 @@ impl TryFrom<String> for MergedBy {
     fn try_from(word: String) -> Result<MergedBy, UnknownWord> {
         match word.as_str() {
             "company" => Ok(MergedBy::Company),
+            MANAGER => Ok(MergedBy::Manager),
             OWNER_WORD => Ok(MergedBy::Owner),
             _ => Err(UnknownWord {
                 word,
-                other: "company",
+                other: r#""company", "manager""#,
             }),
         }
     }
@@ -90,7 +98,7 @@ impl TryFrom<String> for MergedBy {
 
 /// A word of `[gate.merge]` that names neither the owner nor the company's side.
 #[derive(Debug, Error)]
-#[error("{word:?} is neither {other:?} nor {OWNER_WORD:?}")]
+#[error("{word:?} is neither {other} nor {OWNER_WORD:?}")]
 pub struct UnknownWord {
     word: String,
     other: &'static str,

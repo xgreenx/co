@@ -15,6 +15,7 @@ use co_core::{
     PullRequestRef,
     Refusal,
     Repo,
+    Ruling,
     RunRef,
     Sha,
 };
@@ -67,6 +68,7 @@ use crate::{
         MergeRequest,
         Stop,
         StopKind,
+        WhoseMerge as _,
     },
     state::State,
 };
@@ -137,6 +139,9 @@ pub enum Leaves {
     /// The owner merges it.
     #[error("{0}")]
     Owner(Refusal),
+    /// The merge table leaves it to a manager, who judges whether it needs the owner.
+    #[error("{0}")]
+    Manager(Refusal),
     /// The owner decided it already, by the decision named here: a manager merges it by that.
     #[error("it merges by the owner's decision {0}")]
     Decided(DecisionId),
@@ -305,7 +310,7 @@ impl Leaves {
             | Leaves::UnsaidChecks(_)
             | Leaves::CutChecks { .. }
             | Leaves::CutCommits { .. } => true,
-            Leaves::Decided(_) => true,
+            Leaves::Manager(_) | Leaves::Decided(_) => true,
             Leaves::Stop(stop) => {
                 matches!(stop.kind, StopKind::ToRead | StopKind::Checks)
             }
@@ -364,6 +369,7 @@ impl Leaves {
                 StopKind::Approval => "the approval clears it",
             },
             Leaves::Owner(_) => "the owner merges it",
+            Leaves::Manager(_) => "a manager merges it",
             Leaves::Decided(_) => "a manager merges it by that",
             Leaves::Faulty(_) => {
                 "its author clears it, or a version of co that takes it, which merges it as it starts"
@@ -816,14 +822,19 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if state.is_joint(github)? {
             leaves.push(Leaves::Joint);
         }
-        let owners = self.owner_merges(github, request, state)?;
-        if let Some(why) = owners {
-            let listing = self.store.as_ref().tasks()?;
-            let task = self.linking(&listing, pr)?;
-            leaves.push(match self.named_word(task, pr, &request.sha)? {
-                Some((id, Word::Covers(_))) => Leaves::Decided(id),
-                _ => Leaves::Owner(Refusal::new(why)),
-            });
+        match self.ruling(github, pr, state)? {
+            Ruling::Company => {}
+            Ruling::Manager(judged) => {
+                leaves.push(Leaves::Manager(Refusal::new(judged.whose_merge(pr))));
+            }
+            Ruling::Owner(why) => {
+                let listing = self.store.as_ref().tasks()?;
+                let task = self.linking(&listing, pr)?;
+                leaves.push(match self.named_word(task, pr, &request.sha)? {
+                    Some((id, Word::Covers(_))) => Leaves::Decided(id),
+                    _ => Leaves::Owner(Refusal::new(why.whose_merge(pr))),
+                });
+            }
         }
         let State { standing, .. } = state;
         let moved =

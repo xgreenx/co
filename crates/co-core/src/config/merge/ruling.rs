@@ -1,5 +1,5 @@
-//! Whose merge a change is, the company's or the owner's: approvals.toml's `[gate.merge.never]`, `routine`, `marked`,
-//! `asked` and `reasons`.
+//! Whose merge a change is, the company's, a manager's or the owner's: approvals.toml's `[gate.merge.never]`, `routine`,
+//! `marked`, `asked` and `reasons`.
 
 use std::{
     collections::BTreeMap,
@@ -19,6 +19,7 @@ use super::{
     MergedBy,
 };
 use crate::{
+    MANAGER,
     company::OWNER,
     config::{
         ConfigError,
@@ -73,8 +74,43 @@ impl Changed<'_> {
 pub enum Ruling {
     /// The company's.
     Company,
+    /// A manager's, who judges whether it needs the owner.
+    Manager(LeftToManager),
     /// The owner's, for this.
     Owner(Critical),
+}
+
+impl Ruling {
+    /// Whether nobody merges it without the owner's own word.
+    pub fn is_owners(&self) -> bool {
+        match self {
+            Ruling::Owner(_) => true,
+            Ruling::Company | Ruling::Manager(_) => false,
+        }
+    }
+}
+
+/// What makes a change a manager's to judge.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftToManager {
+    /// The first path of it that no row leaves to the company.
+    pub path: String,
+    /// What `[[gate.merge.reasons]]` says of the path.
+    pub reason: Option<String>,
+}
+
+impl fmt::Display for LeftToManager {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let LeftToManager { path, reason } = self;
+        let reason = reason
+            .as_ref()
+            .map(|reason| format!(" ({reason})"))
+            .unwrap_or_default();
+        write!(
+            f,
+            "{path}: no row of [gate.merge.routine] names it, and a {MANAGER} judges whether it needs {OWNER}{reason}"
+        )
+    }
 }
 
 /// What makes a change the owner's to merge.
@@ -92,6 +128,9 @@ pub enum Critical {
     /// A task that links it asks the owner about each of its merges, by its id.
     #[error("{0} asks {OWNER} about each merge (co task merges)")]
     Task(String),
+    /// A manager handed it to the owner, for this reason.
+    #[error("a {MANAGER} asks {OWNER} about it (co pr hand-up): {0}")]
+    Handed(String),
     /// A path of it.
     #[error("{path}: {why}{}", .reason.as_ref().map(|reason| format!(" ({reason})")).unwrap_or_default())]
     Path {
@@ -109,7 +148,7 @@ pub enum Critical {
 pub enum HeldBy {
     /// `[gate.merge.never]` names it.
     Never,
-    /// The owner merges in the repo, and `[gate.merge.routine]` does not name it.
+    /// The company does not merge in the repo, and `[gate.merge.routine]` does not name it.
     Unnamed,
     /// It says what CI runs or who reviews, and neither `[gate.merge.never]` nor `[[gate.merge.asked]]` names it.
     Guard,
@@ -352,7 +391,7 @@ impl MergeTable {
     /// Whose merge a change of `files` in `repo` is, when `said` tells whether an approve of a role at its head carries
     /// a check. `never` wins over every other row, and a path two rows hold is the owner's until both let it go. What CI
     /// runs and who reviews is the owner's where no row says otherwise, and so is every change while the table has a key
-    /// `co` does not know.
+    /// `co` does not know. One path of the owner's makes the whole change theirs, whatever a manager may judge beside it.
     pub fn ruling(
         &self,
         repo: &Repo,
@@ -374,21 +413,33 @@ impl MergeTable {
         if files.is_empty() {
             return Ruling::Owner(Critical::Unlisted);
         }
-        let held = files
-            .iter()
-            .flat_map(|file| file.paths().map(move |path| (file, path)))
-            .find_map(|(file, path)| Some((path, self.held(repo, file, path, &said)?)));
-        let Some((path, why)) = held else {
-            return Ruling::Company;
-        };
-        let mut reasons = self.rulings.reasons.iter();
-        Ruling::Owner(Critical::Path {
-            path: path.to_owned(),
-            why,
-            reason: reasons
+        let reason = |path: &str| {
+            let mut reasons = self.rulings.reasons.iter();
+            reasons
                 .find(|row| row.repos.contains(repo) && row.globs.hold(path))
-                .map(|row| row.why.clone()),
-        })
+                .map(|row| row.why.clone())
+        };
+        let mut judged = None;
+        let changed = files
+            .iter()
+            .flat_map(|file| file.paths().map(move |path| (file, path)));
+        for (file, path) in changed {
+            let Some(why) = self.held(repo, file, path, &said) else {
+                continue;
+            };
+            if why != HeldBy::Unnamed || self.merger_of(repo) != MergedBy::Manager {
+                return Ruling::Owner(Critical::Path {
+                    path: path.to_owned(),
+                    why,
+                    reason: reason(path),
+                });
+            }
+            judged.get_or_insert_with(|| LeftToManager {
+                path: path.to_owned(),
+                reason: reason(path),
+            });
+        }
+        judged.map_or(Ruling::Company, Ruling::Manager)
     }
 
     /// The role and the check of each approve that the company's merge of `path` waits for, but of a row that names `lines`.
@@ -403,7 +454,7 @@ impl MergeTable {
             .map(|row| (row.role.as_str(), row.check.as_str()))
     }
 
-    /// The rule that leaves `path` of `file` to the owner; none where the company merges it.
+    /// The rule that keeps `path` of `file` from the company's merge; none where the company merges it.
     fn held(
         &self,
         repo: &Repo,
@@ -440,7 +491,7 @@ impl MergeTable {
         if Changed::guards(path) {
             return Some(HeldBy::Guard);
         }
-        (self.merger_of(repo) == MergedBy::Owner && !named(routine))
+        (self.merger_of(repo) != MergedBy::Company && !named(routine))
             .then_some(HeldBy::Unnamed)
     }
 }

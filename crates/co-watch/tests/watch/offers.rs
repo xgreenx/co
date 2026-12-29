@@ -18,6 +18,7 @@ use co_core::{
     MANAGER,
     MergesWithoutOwner,
     PrDecided,
+    PrHandedUp,
     PrState,
     PullRequestRef,
     Refusal,
@@ -82,6 +83,7 @@ use co_messages::{
     },
     msg::merge::{
         Decided,
+        Judgement,
         Offer,
         Whose,
     },
@@ -166,6 +168,15 @@ fn decided(links: bool) -> Whose {
         decision: "P-0007".parse().expect("a decision"),
         settles: "it may merge".to_owned(),
         links,
+    }))
+}
+
+/// A merge that a manager judges.
+fn judged(lacks_approval: bool) -> Whose {
+    Whose::Manager(Box::new(Judgement {
+        what: "Parcels arrive on Sundays too.".to_owned(),
+        why: "src/pay.rs: a manager judges it".to_owned(),
+        lacks_approval,
     }))
 }
 
@@ -840,6 +851,55 @@ fn the_managers_hear_once_of_a_merge_that_the_owner_decided() {
         assert!(notice.contains("settles: it may merge"), "{notice}");
         assert_eq!(notice.contains("the first call merges nothing"), !links);
     }
+}
+
+/// Breaks: tell the managers nothing; say it again at the next event; leave out how they hand it to the owner; or name a
+/// merge that GitHub refuses them.
+#[test]
+fn the_managers_hear_once_of_a_merge_that_they_judge() {
+    for lacks_approval in [true, false] {
+        let mut desk = Desk::open(judged(lacks_approval));
+        desk.sends("M-900001", [AUTHOR, "local_lead"], None);
+        for _ in 0..2 {
+            assert_eq!(desk.passes(1).1, []);
+            desk.hears();
+        }
+        let notices = desk.notices();
+        let [notice] = &notices[..] else {
+            panic!("one notice: {notices:?}")
+        };
+        assert!(
+            notice.contains("Parcels arrive on Sundays too."),
+            "{notice}"
+        );
+        assert!(notice.contains("`co pr hand-up"), "{notice}");
+        let merges = notice.contains("`co pr merge --re M-900001`");
+        assert_eq!(merges, !lacks_approval, "{notice}");
+    }
+}
+
+/// Breaks: leave a merge on the owner's list that a manager judges now; or keep the list closed to that head once the
+/// manager hands it up.
+#[test]
+fn a_merge_that_a_manager_judges_leaves_the_owners_list_until_it_is_handed_up() {
+    let mut desk = Desk::open(owners(HEAD));
+    desk.sends("M-900001", [AUTHOR, "local_lead"], None);
+    assert_eq!(desk.passes(1).1.len(), 1);
+    desk.says(Ok(judged(false)));
+    desk.hears();
+    assert_eq!(desk.passes(1).1, []);
+    desk.says(Ok(owners(HEAD)));
+    let handed = PrHandedUp {
+        url: URL
+            .parse::<PullRequestRef>()
+            .expect("a pull request")
+            .into(),
+        why: Some("it decides how names work".to_owned()),
+    };
+    desk.tasks
+        .append(TASK, &session("local_manager"), handed.into(), None)
+        .expect("the hand-over");
+    assert_eq!(desk.passes(1).1.len(), 1);
 }
 
 /// Breaks: leave the button that stood there before the decision was named, and the owner is asked for what they decided; take

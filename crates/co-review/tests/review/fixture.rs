@@ -775,6 +775,17 @@ impl Desk {
         Ok(self)
     }
 
+    /// A manager judges each merge in `repo` that the merge gate does not name.
+    pub(crate) fn judged_by_a_manager(mut self, repo: &str) -> Outcome<Desk> {
+        let head = "[gate.merge.merger]\n";
+        let row = format!("{head}{repo:?} = \"manager\"\n");
+        let approvals = self.build.text("approvals.toml")?.replacen(head, &row, 1);
+        self.config = self
+            .config
+            .with_merge_gate(&approvals, &self.build.text("routing.toml")?)?;
+        Ok(self)
+    }
+
     /// The same desk with the tested row of a new company, which asks each project for all its tests, and the rows `named`:
     /// the company's own repository has no row either.
     pub(crate) fn asking_every_test(mut self, named: &str) -> Outcome<Desk> {

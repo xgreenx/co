@@ -1104,6 +1104,16 @@ pub struct PrDecided {
     pub decision: DecisionId,
 }
 
+/// Whether a manager has the owner decide on the merge of a linked PR, at whatever commit it stands. The newest one holds.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PrHandedUp {
+    /// The PR's link.
+    pub url: Stored<ChangeName>,
+    /// Why it needs the owner; none once the manager took it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+}
+
 /// How to see that what a linked PR brings for a row works once it is live, as the row's builder said before anybody
 /// reviewed it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1821,6 +1831,7 @@ bodies! {
     PrHolds => "pr-holds",
     PrMends => "pr-mends",
     PrDecided => "pr-decided",
+    PrHandedUp => "pr-handed-up",
     PushLetGo => "push-let-go",
     PushCounts => "push-counts",
     PrLook => "pr-look",
@@ -1924,6 +1935,7 @@ impl Body {
                 body.into.by_number(&number_of);
             }
             Body::PrDecided(body) => body.url.by_number(&number_of),
+            Body::PrHandedUp(body) => body.url.by_number(&number_of),
             Body::Message(body) => body.subject.by_number(&number_of),
             Body::Verdict(body) => body.subject.by_number(&number_of),
             Body::ShapeAsked(body) => {
