@@ -1,7 +1,7 @@
-//! The operating system calls no safe crate offers, each behind a safe function with typed arguments, the free space of a
-//! disk, the bytes that files take, how far a program steps back, what a thread and the process ask of the system, the lock of a file, a regular file by
-//! its path, a folder of the user's own and one held open. Each `unsafe` block carries a `// SAFETY:` line, which clippy
-//! requires.
+//! The operating system calls no safe crate offers, each behind a safe function with typed arguments, the free space of
+//! a disk, the bytes that files take, how far a program steps back, what a thread and the process ask of the system,
+//! the lock of a file, a regular file by its path, a folder of the user's own and one held open. Each `unsafe` block
+//! carries a `// SAFETY:` line, which clippy requires.
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
