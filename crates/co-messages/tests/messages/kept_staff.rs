@@ -7,8 +7,10 @@ use std::{
     fs::{
         self,
         OpenOptions,
+        Permissions,
     },
     io::Write as _,
+    os::unix::fs::PermissionsExt as _,
     path::PathBuf,
     sync::{
         Arc,
@@ -62,6 +64,7 @@ use co_store::{
         Session,
     },
     store::{
+        JOURNAL,
         Store,
         StoreError,
     },
@@ -288,6 +291,25 @@ fn asking(member: &str) -> Asking {
         member: session.clone(),
         session,
     }
+}
+
+/// Break: leave the journal that takes no line in its place, or keep the index of a store that has none.
+#[test]
+fn a_write_that_the_journal_misses_is_read_at_the_next_look() {
+    let logs = Logs::open();
+    logs.task("T-0001", "local_one");
+    let kept = KeptStaff::of(Arc::clone(logs.store.reading()));
+    assert_eq!(logs.names(&kept), ["local_lead", "local_one"]);
+    let journal = logs.root.join(JOURNAL);
+    fs::set_permissions(&journal, Permissions::from_mode(0o400))
+        .unwrap_or_else(|e| panic!("{e}"));
+    logs.task("T-0002", "local_two");
+    assert_eq!(logs.names(&kept), ["local_lead", "local_one", "local_two"]);
+    logs.task("T-0003", "local_three");
+    assert_eq!(
+        logs.names(&kept),
+        ["local_lead", "local_one", "local_three", "local_two"]
+    );
 }
 
 /// The compiled tables close T-0008. Break: tell the words of a closed task's blocker to whoever asks, or leave it out.
