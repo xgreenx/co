@@ -98,6 +98,7 @@ use crate::{
             SQUASH,
             SettledRaw,
             SquashAt,
+            Squashed,
             StateRaw,
             TipsRaw,
         },
@@ -405,13 +406,13 @@ impl Gh {
             .rest(&format!("repos/{}/pulls/{}", pr.repo, pr.number))
     }
 
-    /// What GitHub would write below the title of the squash of `pull`.
-    pub(crate) fn squash_text(&self, pull: &Pulled) -> Result<String> {
+    /// The squash that GitHub would make of `pull`.
+    pub(crate) fn squash(&self, pull: &Pulled) -> Result<Squashed> {
         let found: SquashAt = self
             .api
             .holder()
             .graphql(SQUASH, &[("id", &pull.node_id)])?;
-        Ok(found.node.body)
+        Ok(found.node)
     }
 
     /// What GitHub answers to `method` at `route` with `body`, a write on the account of `sign`.

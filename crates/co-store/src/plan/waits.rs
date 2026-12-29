@@ -573,8 +573,6 @@ pub struct Waits {
     closed: BTreeMap<String, Arc<Plan>>,
     /// How each row stood that a task's log has ended, by the task and the row's id: a plan may have dropped its line.
     ended: BTreeMap<String, BTreeMap<String, Stands>>,
-    /// The rows of each open task whose work is merged and that somebody else looks at, by id.
-    looked: BTreeMap<String, BTreeSet<String>>,
     outside: Outside,
     /// What each row of an open task waits for since its member let it go, by the task and the row's id.
     left: BTreeMap<String, BTreeMap<String, Vec<Need>>>,
@@ -641,15 +639,10 @@ impl Waits {
             .iter()
             .filter(|task| task.open())
             .map(|task| (task.id.clone(), Waits::linked(task)));
-        let looked = tasks.iter().filter(|task| task.open()).map(|task| {
-            let rows = task.looked_rows().map(str::to_owned).collect();
-            (task.id.clone(), rows)
-        });
         Ok(Waits {
             open,
             closed,
             ended,
-            looked: looked.collect(),
             outside,
             left: left.collect(),
             unasked,
@@ -798,9 +791,6 @@ impl Waits {
         };
         match stands {
             Stands::Open if self.closed.contains_key(of) => Stands::Left,
-            Stands::Open if self.looked.get(of).is_some_and(|rows| rows.contains(id)) => {
-                Stands::Done
-            }
             Stands::Unknown => {
                 let ended = self.ended.get(of).and_then(|rows| rows.get(id));
                 ended.copied().unwrap_or(Stands::Unknown)

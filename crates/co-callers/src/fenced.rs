@@ -184,6 +184,8 @@ pub(crate) enum Step {
     Lock,
     /// Gets the source of clippy by the script of a commit of our own, which starts git.
     Source,
+    /// Reads the manifests, without a network.
+    Manifests,
     /// Compiles, and so runs what the project says, without a network.
     Compile,
 }
@@ -200,8 +202,12 @@ impl Step {
     /// What is said of a step that failed over code of others as `done` tells, in the form in which cargo tells an error.
     /// Their code writes what cargo says, so none of that is told.
     fn failed(self, done: &Done) -> &'static str {
-        if self != Step::Compile {
-            return "error: a package of it is not to be had: only what everybody may fetch by https is";
+        match self {
+            Step::Fetch | Step::Lock | Step::Source => {
+                return "error: a package of it is not to be had: only what everybody may fetch by https is";
+            }
+            Step::Manifests => return "error: cargo does not take its manifests",
+            Step::Compile => {}
         }
         let said = String::from_utf8_lossy(&done.stdout);
         let messages: Vec<Message> = said
@@ -392,7 +398,7 @@ impl Fenced {
                 ..May::default()
             },
             // What it builds, it starts.
-            Step::Compile => May {
+            Step::Manifests | Step::Compile => May {
                 starts: [
                     toolchain,
                     self.code.clone(),
@@ -440,7 +446,8 @@ impl CommandRunner for Steps<'_> {
             .to_string_lossy()
             .into_owned();
         // Where it fetches, no word of the project's reaches a program that has a network.
-        let variables = (self.step == Step::Compile && name == "cargo")
+        let variables = (matches!(self.step, Step::Manifests | Step::Compile)
+            && name == "cargo")
             .then(|| self.fenced.variables.words());
         let argv = [program]
             .into_iter()

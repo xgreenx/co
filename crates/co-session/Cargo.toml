@@ -12,6 +12,7 @@ layer = 1
 
 [lib]
 test = false
+bench = false
 
 [dependencies]
 # co-core: the owner's name, which a stop's line prints. hex: a transcript entry's id as saved reads hold it.

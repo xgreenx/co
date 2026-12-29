@@ -424,16 +424,16 @@ pub struct Finished {
     pub beside: Option<String>,
 }
 
-/// The work on a plan row is merged and its builder is done with it: somebody else looks whether it works.
+/// Something is said of a merged plan row: a `LookTaken` names who says it, and a `LookEnded` what they found.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LookOpened {
     /// The row's id.
     pub row: String,
-    /// Its merged requests. The same ones open no second look.
+    /// Its merged requests.
     pub requests: Stored<BTreeSet<ChangeName>>,
 }
 
-/// The builder of a plan row says that more is to come there, so nobody looks at what is merged yet.
+/// The builder of a plan row says that more is to come there, so what is merged does not end it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LookLater {
     /// The row's id.
@@ -444,7 +444,7 @@ pub struct LookLater {
     pub comes: String,
 }
 
-/// The member that wrote the line takes the look at a plan row.
+/// The member that wrote the line looks at a merged plan row.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LookTaken {
     /// The row's id.
@@ -453,7 +453,7 @@ pub struct LookTaken {
     pub name: String,
 }
 
-/// The watcher gives the look at a plan row to a member at rest.
+/// A line of an earlier version: a member at rest was given the look at a plan row.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LookGiven {
     /// The row's id.
@@ -464,7 +464,7 @@ pub struct LookGiven {
     pub name: String,
 }
 
-/// What a look at a plan row has to see has not happened yet: whoever has the look is free of it.
+/// A line of an earlier version: what a look at a plan row has to see had not happened yet.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LookWaits {
     /// The row's id.

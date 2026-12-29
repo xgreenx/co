@@ -196,7 +196,6 @@ pub(crate) fn sample() -> Outcome<Table> {
             steps: (stage == Stage::InReview).then_some(StepsDone { done: 3, all: 5 }),
             time: None,
             next: next.to_owned(),
-            looker: None,
             helps: Vec::new(),
             for_owner: (stage == Stage::Waiting).then(|| OwnerWords {
                 says: "waits for".to_owned(),

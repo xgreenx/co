@@ -81,7 +81,10 @@ use crate::{
         Out,
         What,
     },
-    first::Programs,
+    first::{
+        Programs,
+        TOOLCHAIN,
+    },
     lanes::{
         Lane,
         Places,
@@ -312,7 +315,7 @@ impl Turn {
         Turn { silence, ..self }
     }
 
-    /// The same, whose tests `runners` count too, beside cargo, nextest and Playwright.
+    /// The same, whose tests `runners` count.
     pub fn counted_by(self, runners: Runners) -> Turn {
         Turn { runners, ..self }
     }
@@ -826,6 +829,13 @@ impl Turn {
                 Err(why) => return End::Unstarted(why.to_string()),
             },
         };
+        let named = match away {
+            true => None,
+            false => {
+                let env = Env::current().with_programs(folders);
+                programs.named_in(&mut words, &env, &what.clone.join(&what.folder))
+            }
+        };
         // One that asks for cargo's messages itself reads them itself.
         let builds = what.builds()
             && !away
@@ -901,9 +911,12 @@ impl Turn {
         {
             command.env("CARGO_HOME", home);
         }
+        if let Some(named) = named {
+            command.env(TOOLCHAIN, named);
+        }
         let mut told = match away {
             true => Vec::new(),
-            false => programs.come_first(&mut command),
+            false => programs.come_first(&mut command, scripted.then_some(what)),
         };
         told.extend(copy.as_ref().and_then(|copy| copy.told(&command)));
         for line in told {

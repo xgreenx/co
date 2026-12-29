@@ -65,6 +65,7 @@ use co_core::{
     Build,
     Clock as _,
     Home,
+    LastTest,
     Refusal,
     System,
     SystemClock,
@@ -289,7 +290,7 @@ fn a_run() {
                 let lanes = Lanes::of(&Build::at(there)).expect("the settings");
                 Starts::There(Box::new(Sends {
                     leaves: lanes.leaving().expect("what may leave").clone(),
-                    reports: co_run::Reports::default(),
+                    runners: co_run::Runners::default(),
                     github,
                     search: &away::Finds,
                     runner: Arc::new(away::AfterCall::of(std::env::var_os(CALLED))),
@@ -319,6 +320,7 @@ fn without_copies(home: &Path) -> Programs<'static> {
         kept: KeptPrograms::of(&Home::at(home), home, ProgramFolders::default()),
         lays: &|kept| unreachable!("a copy of {kept}"),
         cargo_home: None,
+        closed: Vec::new(),
     }
 }
 
@@ -1909,7 +1911,7 @@ fn the_last_run_of_some_words_is_the_newest_that_ended_over_the_same_files() {
     // Each holds the words, and the last runs one test alone.
     ends(&["false", "true", "--all"]);
     ends(&["true", "--all", "--test", "one"]);
-    assert_eq!(words(&what, "true --all"), Some((passed, true)));
+    assert_eq!(words(&what, "true --all"), Some(LastTest::Passed(passed)));
     let mut within = what.clone();
     within.folder = "sub".into();
     fs::create_dir_all(machine.clone().join("sub")).expect("a folder");
@@ -1917,43 +1919,108 @@ fn the_last_run_of_some_words_is_the_newest_that_ended_over_the_same_files() {
     machine.ended(id);
     assert_eq!(
         words(&what, "true --all"),
-        Some((passed, true)),
+        Some(LastTest::Passed(passed)),
         "in a folder below"
     );
     let tree = what.tree.as_ref().expect("a tree").as_str();
     let last = machine
         .runs
         .last_of(tree, Path::new("sub/"), "true --all", begun);
-    assert_eq!(last.expect("the runs"), Some((id, true)));
+    assert_eq!(last.expect("the runs"), Some(LastTest::Passed(id)));
     let mut some = what.clone();
     some.picked = PickedTests::of(["one".to_owned()].into(), 2);
     let id = machine.add(some);
     machine.ended(id);
     assert_eq!(
         words(&what, "true --all"),
-        Some((passed, true)),
+        Some(LastTest::Passed(passed)),
         "some tests alone"
     );
     let failed = ends(&["false"]);
-    assert_eq!(words(&what, "false"), Some((failed, false)));
+    assert_eq!(words(&what, "false"), Some(LastTest::Failed(failed)));
     let waits = machine.runs.add(what.clone(), SystemClock.now().into());
     let waits = waits.expect("a place");
-    assert_eq!(words(&what, "true --all"), Some((passed, true)));
+    assert_eq!(words(&what, "true --all"), Some(LastTest::Passed(passed)));
     machine.leaves(waits);
     let later = At::from(SystemClock.now() + SignedDuration::from_hours(1));
     assert_eq!(since(&what, "true --all", later), None);
 
     // Nothing here is a workspace of cargo, so it fails.
     let every = ends(&["cargo", "test", "--workspace", "--no-fail-fast"]);
-    assert_eq!(words(&what, "cargo test --workspace"), Some((every, false)));
+    assert_eq!(
+        words(&what, "cargo test --workspace"),
+        Some(LastTest::Failed(every))
+    );
     assert_eq!(words(&what, "forge test"), None, "of another kind");
     ends(&["cargo", "test", "--workspace", "--test", "one"]);
-    assert_eq!(words(&what, "cargo test --workspace"), Some((every, false)));
+    assert_eq!(
+        words(&what, "cargo test --workspace"),
+        Some(LastTest::Failed(every))
+    );
 
     fs::write(machine.clone().join("new.txt"), "new\n").expect("a file");
     let changed = machine.what(&["true"]);
     assert_ne!(changed.tree, what.tree);
     assert_eq!(words(&changed, "true --all"), None);
+}
+
+/// Breaks: take an older run for the newest where a newer record does not read or is gone; hold a run for unknown that is
+/// only being added, or for a record older than it; or stay unknown once a newer run ended.
+#[test]
+fn how_the_last_run_ended_is_unknown_past_a_record_that_nobody_can_read() {
+    let machine = Machine::new();
+    let begun = SystemClock.now().into();
+    let what = machine.what(&["true"]);
+    let tree = what.tree.as_ref().expect("a tree").as_str();
+    let last = || {
+        let last = machine.runs.last_of(tree, Path::new(""), "true", begun);
+        last.expect("the runs")
+    };
+    let ends = || {
+        let id = machine.add(what.clone());
+        machine.ended(id);
+        id
+    };
+    let record = |id: u64| machine.path(&format!("runs/{id}.json"));
+    fs::write(record(ends()), "{").expect("a record");
+    let passed = ends();
+    assert_eq!(last(), Some(LastTest::Passed(passed)), "an older record");
+
+    let broken = ends();
+    fs::write(record(broken), "{").expect("a record");
+    assert_eq!(last(), Some(LastTest::Unknown(broken)));
+    let passed = ends();
+    assert_eq!(last(), Some(LastTest::Passed(passed)), "a newer run");
+
+    let gone = ends();
+    fs::remove_file(record(gone)).expect("a record");
+    assert_eq!(last(), Some(LastTest::Unknown(gone)), "the last number");
+    machine.leaves(machine.runs.add(what.clone(), begun).expect("a place"));
+    assert_eq!(last(), Some(LastTest::Unknown(gone)), "below another run");
+    let passed = ends();
+    assert_eq!(last(), Some(LastTest::Passed(passed)));
+
+    let place = machine.runs.add(what.clone(), begun).expect("a place");
+    fs::remove_file(record(place.id())).expect("a record");
+    assert_eq!(last(), Some(LastTest::Passed(passed)), "one being added");
+}
+
+/// Breaks, each in turn: look at each number up to the one that the file gives, for the last run or for the next one's turn; or
+/// count past the largest one.
+#[test]
+fn a_last_number_that_is_garbled_holds_nothing_up() {
+    let machine = Machine::new();
+    let begun = SystemClock.now().into();
+    let what = machine.what(&["true"]);
+    let tree = what.tree.as_ref().expect("a tree").as_str();
+    let passed = machine.add(what.clone());
+    machine.ended(passed);
+    fs::write(machine.path("runs/order"), format!("{}\n", u64::MAX)).expect("a number");
+    let last = machine.runs.last_of(tree, Path::new(""), "true", begun);
+    let last = last.expect("the runs");
+    assert_eq!(last, Some(LastTest::Unknown(u64::MAX - 1)));
+
+    assert_eq!(machine.add(what.clone()), passed + 1, "the next number");
 }
 
 /// Break: begin at the first run the folder has; or begin past a run that waits, or past one added since the moment.

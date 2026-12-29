@@ -13,7 +13,10 @@ use jiff::Timestamp;
 use serde::Deserialize;
 
 use crate::{
-    disk::NoSize,
+    disk::{
+        NoImage,
+        NoSize,
+    },
     machine::Machine,
 };
 
@@ -77,6 +80,9 @@ pub enum DockerError {
     /// A size in it does not.
     #[error("Docker's answer does not read: {0}")]
     Unsized(#[from] NoSize),
+    /// The image that its disk is looked at from is not here.
+    #[error(transparent)]
+    NoImage(#[from] NoImage),
 }
 
 /// A container, as `docker inspect` prints it.

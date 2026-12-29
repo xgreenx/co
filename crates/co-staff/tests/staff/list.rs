@@ -295,7 +295,7 @@ fn the_table_says_what_a_member_has_to_do() -> Outcome {
     let of = |row: usize| list.staff[row].session.clone();
     let doing = BTreeMap::from([
         (of(0), Doing::Works),
-        (of(1), Doing::Looks),
+        (of(1), Doing::Free),
         (of(2), Doing::Free),
     ]);
     let table = list.table(&RoleNames::default(), &doing);
@@ -303,10 +303,7 @@ fn the_table_says_what_a_member_has_to_do() -> Outcome {
         .lines()
         .filter_map(|line| line.split(", ").nth(1))
         .collect();
-    assert_eq!(
-        says[..3],
-        ["has a row to work on", "has a last look", "free"]
-    );
+    assert_eq!(says[..3], ["has a row to work on", "free", "free"]);
     assert!(says[3].starts_with("at rest since"), "{table}");
     Ok(())
 }

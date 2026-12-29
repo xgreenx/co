@@ -773,28 +773,6 @@ fn a_verdict_that_holds_a_credential_is_refused_wherever_it_stands() -> Outcome 
 }
 
 #[test]
-fn a_seat_s_typed_review_without_findings_is_refused() -> Outcome {
-    let bench = Bench::seated(&["developer"])?;
-    let done = bench.verdict(
-        "peer",
-        Judgment {
-            decision: Some(Decision::Approve),
-            note: "read",
-            ..bench.ask()
-        },
-    );
-    assert_eq!(
-        done.refused(),
-        format!(
-            "the developer review is typed fields: write them to a file and record `co verdict {} {URL} --sha {HEAD} \
-             --findings <file.json>` (`co pr diff {URL}` prints the change)",
-            bench.task
-        )
-    );
-    Ok(())
-}
-
-#[test]
 fn each_shipped_seat_in_claude_code_is_refused_a_typed_review_and_the_manager_holds_none()
 -> Outcome {
     let bench = Bench::shipped()?;
@@ -824,10 +802,13 @@ fn each_shipped_seat_in_claude_code_is_refused_a_typed_review_and_the_manager_ho
                 ..bench.ask()
             },
         );
-        assert!(
-            done.refused()
-                .starts_with(&format!("the {role} review is typed fields")),
-            "{role}"
+        assert_eq!(
+            done.refused(),
+            format!(
+                "the {role} review is typed fields: write them to a file and record `co verdict {} {URL} --sha {HEAD} \
+                 --findings <file.json>` (`co pr diff {URL}` prints the change)",
+                bench.task
+            )
         );
     }
     assert!(!bench.build.seats()?.iter().any(|seat| seat == "manager"));

@@ -278,7 +278,8 @@ fn a_command_names_the_requests_it_works_on() {
     }
 }
 
-/// Break: take a link that any command prints for a run it started.
+/// Breaks: take a link that any command prints for a run it started; go by the words where they are text; or pass over a
+/// start inside quotes, in a shell of its own or with the repository first.
 #[test]
 fn a_command_that_starts_a_workflow_names_its_run_by_the_link_it_printed() {
     let link = "https://github.com/acme/site/actions/runs/7";
@@ -290,7 +291,23 @@ fn a_command_that_starts_a_workflow_names_its_run_by_the_link_it_printed() {
         shell(&after, &format!("Started: {link}\ndone\n")).started(),
         started
     );
-    for command in ["gh run list -R acme/site", "gh workflow view deploy.yml"] {
+    for command in [
+        format!("url=\"$({start})\"; echo \"$url\""),
+        format!("bash -c '{start}'"),
+        format!("{start} > /dev/null; gh run list -R acme/site"),
+        format!("bash <<'E'\n{start}\nE"),
+        format!("GH_DEBUG=1 timeout 60 {start}"),
+        "gh workflow -R acme/site run deploy.yml".to_owned(),
+    ] {
+        assert_eq!(shell(&command, link).started(), started, "{command}");
+    }
+    for command in [
+        "gh run list -R acme/site",
+        "gh workflow view deploy.yml",
+        "echo 'gh workflow run deploy.yml'; gh run list -R acme/site",
+        "rg 'gh workflow run' docs",
+        "cat > note.md <<'E'\ngh workflow run deploy.yml\nE\ncat note.md",
+    ] {
         assert_eq!(shell(command, link).started(), BTreeSet::new(), "{command}");
     }
     assert_eq!(shell(start, "").started(), BTreeSet::new());

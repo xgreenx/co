@@ -62,6 +62,7 @@ use co_ledger::{
         Ledger,
         Moment,
         Recall,
+        Relay,
         Unit,
     },
 };
@@ -636,13 +637,13 @@ impl Office<'_> {
                 mail.iter()
                     .flat_map(|received| {
                         let envelope = &received.message.envelope;
-                        let heading =
-                            format!("{} to {}", envelope.name, envelope.address);
-                        Unit::of_message(
-                            &envelope.id.to_string(),
-                            &heading,
-                            &received.message.text,
-                        )
+                        Unit::of_message(Relay {
+                            id: &envelope.id.to_string(),
+                            sender: &envelope.sender.to_string(),
+                            name: &envelope.name.to_string(),
+                            address: &envelope.address,
+                            text: &received.message.text,
+                        })
                     })
                     .filter(|unit| !held.contains(&unit.file)),
             );

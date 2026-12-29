@@ -216,7 +216,7 @@ impl Pages<'_> {
             .map(|(row, look)| format!("  {row}: {look}\n"))
             .collect();
         if !closed.is_empty() {
-            closed.insert_str(0, "Last looks that closed a row:\n");
+            closed.insert_str(0, "What was seen of rows once they were merged:\n");
         }
         let reminders = Reminders::of(*store).map_err(|e| refused(&e))?;
         let mut looks = String::new();

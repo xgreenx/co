@@ -12,6 +12,7 @@ layer = 1
 
 [lib]
 test = false
+bench = false
 
 [dependencies]
 # base64: the digests of the tests that a run keeps to, as one word of its command.

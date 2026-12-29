@@ -17,6 +17,7 @@ use co_core::{
     Refusal,
     Repo,
     Switches,
+    TestCommand,
 };
 use jiff::SignedDuration;
 use serde::{
@@ -62,8 +63,10 @@ pub const RECORDER: &str = "co-recorder";
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Lanes {
+    /// What the queue starts beside each [`TestCommand`].
+    #[serde(default)]
     programs: Vec<Program>,
-    /// What a member may start past the queue all the same: programs of `programs`, and scripts by their file's name.
+    /// What a member may start past the queue all the same: programs of the queue, and scripts by their file's name.
     /// Without the list each may be.
     by_hand: Option<Vec<Program>>,
     /// How many runs of the main lane go at once.
@@ -812,7 +815,7 @@ impl Lanes {
             && NamedTests::every(&what.command).is_some()
     }
 
-    /// Refuses a command the settings do not list, by its program and first word.
+    /// Refuses a command that the queue does not start, by its program and first word.
     pub fn admits(&self, command: &[String]) -> Result<(), Refusal> {
         if self.starts(command) {
             return Ok(());
@@ -824,7 +827,12 @@ impl Lanes {
                 run.start()
             )));
         }
-        let known: Vec<String> = self.programs.iter().map(Program::to_string).collect();
+        let own = self.programs.iter().map(Program::to_string);
+        let mut known: Vec<String> =
+            TestCommand::ALL.map(|one| one.words().to_owned()).into();
+        known.extend(
+            own.filter(|own| !TestCommand::ALL.iter().any(|one| one.words() == own)),
+        );
         let asked = command
             .iter()
             .take(2)
@@ -838,9 +846,10 @@ impl Lanes {
         )))
     }
 
-    /// Whether the settings list `command`.
+    /// Whether the queue starts `command`: it runs tests, or the settings list it.
     fn starts(&self, command: &[String]) -> bool {
-        self.programs.iter().any(|program| program.starts(command))
+        TestCommand::ALL.iter().any(|one| one.starts(command))
+            || self.programs.iter().any(|program| program.starts(command))
     }
 
     /// Whether a member starts `command` through the queue alone, where the settings name what is started by hand: as
