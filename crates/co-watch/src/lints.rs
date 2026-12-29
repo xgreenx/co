@@ -57,6 +57,7 @@ use co_github::{
     GitHub,
     GitHubError,
     github::pull_request::{
+        Compare,
         PullRequest,
         Tips,
     },
@@ -334,38 +335,46 @@ impl Linter {
         let rules = LintRules::of(&self.build)?;
         self.copies
             .reading(repo, (base, head), |clone, start, compare| {
-                let mut linted = match built.is_ours() {
-                    true => Linter::read(
-                        (&rules, &self.reader),
-                        clone,
-                        (start, head),
-                        compare.sides(),
-                    )?,
-                    false => {
-                        self.read_fenced(&rules, clone, (start, head), compare.sides())?
-                    }
-                };
-                let touched = compare.sides().map(|(_, path)| path).collect();
                 let asked = Asked {
                     clone,
                     base: start.clone(),
                     head: head.clone(),
                 };
+                if built.is_ours() {
+                    let by = (&rules, &self.reader, &shelf);
+                    return Linter::of_ours(by, &asked, compare);
+                }
+                let mut linted =
+                    self.read_fenced(&rules, clone, (start, head), compare.sides())?;
+                let touched = compare.sides().map(|(_, path)| path).collect();
                 Linter::by_compiler(
                     (&shelf, &rules, &built),
                     &asked,
                     &touched,
                     &mut linted,
                 );
-                if built.is_ours() {
-                    return Ok(linted);
-                }
                 linted.outside = true;
                 // The line of ours goes on last, past the cut of those whose number somebody else chooses.
                 let mut linted = linted.cut();
                 linted.leave_guards(&rules, &touched, NO_TESTS);
                 Ok(linted)
             })?
+    }
+
+    /// What the lints of `rules` say of `asked`, a change of ours to the files of `compare`: `reader` parses their texts, and the
+    /// indexes on `shelf` tell the rest.
+    pub fn of_ours(
+        (rules, reader, shelf): (&LintRules, &Reader, &Shelf),
+        asked: &Asked<'_>,
+        compare: &Compare,
+    ) -> Result<Linted, LintError> {
+        let ends = (&asked.base, &asked.head);
+        let mut linted =
+            Linter::read((rules, reader), asked.clone, ends, compare.sides())?;
+        let touched = compare.sides().map(|(_, path)| path).collect();
+        let by = (shelf, rules, &HeadBuild::Soon);
+        Linter::by_compiler(by, asked, &touched, &mut linted);
+        Ok(linted)
     }
 
     /// What they say of that change while nobody reads it, for `gap`: each file that one of them is due at.

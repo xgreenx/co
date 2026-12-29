@@ -6,6 +6,7 @@ use std::{
         BTreeSet,
     },
     fmt,
+    path::Path,
     sync::LazyLock,
     time::Duration,
 };
@@ -14,6 +15,9 @@ use co_core::{
     AskedMethod,
     At,
     Changed,
+    Command,
+    CommandRunner,
+    Done,
     PrState,
     PullRequestRef,
     Sha,
@@ -31,6 +35,9 @@ use serde::{
 };
 
 use crate::github::{
+    Result,
+    copied::DIFF,
+    error::GitHubError,
     graphql::Author,
     login::{
         BOT_LOGIN,
@@ -395,6 +402,35 @@ pub struct Compare {
 }
 
 impl Compare {
+    /// How long git may take to name the files between two commits.
+    const LISTS: Duration = Duration::from_secs(60);
+
+    /// The files that differ between `start` and `head`, two commits of `clone`, without the lines of any.
+    pub fn listed(
+        clone: &Path,
+        (start, head): (&Sha, &Sha),
+        runner: &dyn CommandRunner,
+    ) -> Result<Compare> {
+        let what = format!("git diff-tree {start} {head}");
+        let words = [&DIFF[..], &[start.as_str(), head.as_str()]].concat();
+        let done = runner
+            .run(&Command::git(&words, Compare::LISTS).cwd(clone))
+            .and_then(Done::checked);
+        let printed = match done {
+            Ok(done) => done.stdout,
+            Err(source) => {
+                return Err(GitHubError::Run {
+                    command: what,
+                    source,
+                });
+            }
+        };
+        Compare::printed(start, &printed, false).ok_or_else(|| GitHubError::Shape {
+            what,
+            answer: "git's diff does not read".to_owned(),
+        })
+    }
+
     /// The same list of files, which holds none of their patches.
     pub(crate) fn without_patches(&self) -> Compare {
         let files = self.files.iter().map(|file| FileDiff {

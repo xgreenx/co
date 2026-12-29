@@ -12,7 +12,11 @@ use std::{
     sync::mpsc,
 };
 
-use co_callers::Remarks;
+use co_callers::{
+    Index,
+    Remarks,
+    Shelf,
+};
 use co_cli::cmd::run::start::QUEUED;
 use co_core::{
     At,
@@ -346,6 +350,113 @@ fn a_push_asks_this_machine_for_its_clippy() {
         clippy.contains(&"cargo clippy --locked".to_owned()),
         "{clippy:?}"
     );
+}
+
+impl Pushes {
+    /// Commits `text` as `src/lamp.rs`, whose second and fifth line hold the functions `lit` and `dim`, and keeps the index
+    /// that this machine built of it, in which `lints` find what stands there. Its commit.
+    fn builds(&self, text: &str, lints: &str) -> String {
+        let file = self.clone().join("src/lamp.rs");
+        fs::create_dir_all(self.clone().join("src")).expect("a folder");
+        fs::write(file, text).expect("the code");
+        self.clone().commit_paths(&["src/lamp.rs"], "a lamp");
+        let head = self.clone().head();
+        self.keeps(&head, lints);
+        head
+    }
+
+    /// Keeps the index of `commit` with what the `lints` find in it.
+    fn keeps(&self, commit: &str, lints: &str) {
+        let item = |name: &str, line: u32| {
+            format!(
+                r#"{{"name":"{name}","at":{{"file":"src/lamp.rs","line":{line}}},"first":{line},"last":{},"is_type":false,
+                    "test":false,"entry":["command","{name}"],"tested":false,"callers":[]}}"#,
+                line + 2
+            )
+        };
+        let index = format!(
+            r#"{{"commit":"{commit}","items":[{},{}],"files":["src/lamp.rs"],
+                "lints":{{"finds":[{lints}],"stored":[],"copies":[],"uncalled":[]}},
+                "remarks":{{"said":[],"more":0,"unread":[]}}}}"#,
+            item("lit", 1),
+            item("dim", 4)
+        );
+        let index = Index::read(index.as_bytes()).expect("an index");
+        let store = StoreId::of(self.case.folder.root()).expect("a store");
+        let state = Home::at(self.case.home.path()).state_dir(&store);
+        let shelf = Shelf::of(&state, &"ada/engine".parse().expect("a repository"));
+        shelf.keep(&index, None).expect("kept");
+    }
+}
+
+/// Breaks: push what a lint refuses; tell it apart from what Clippy finds, so that the author mends twice; hold a push for what
+/// a lint only asks; leave out the ways to what the push changes, or the question; or tell those of an earlier push again.
+#[test]
+fn a_push_answers_with_the_lints_and_the_ways_to_what_it_changes() {
+    let pushes = Pushes::with(&format!("{CHECKS}\nclippy = \"here\""));
+    let modes =
+        "[lint.free-function]\nmode = \"refuse\"\n[lint.ask-in-loop]\nmode = \"told\"\n";
+    fs::write(pushes.company.at("build/lints.toml"), modes).expect("the settings");
+    pushes.keeps(&pushes.clone().run(&["rev-parse", "main"]), "");
+    let mut told = 0;
+    let stand_in = StandIn {
+        home: pushes.case.home.path(),
+        tasks: pushes.case.folder.root(),
+    };
+    stand_in.serve(move |_: Request<Pushed>| {
+        told += 1;
+        let said = match told {
+            1 => ["warning: unused `bulb`\n  --> src/bulb.rs:9:1\n".to_owned()].into(),
+            _ => Default::default(),
+        };
+        Answer::of(&Looked::Said(Remarks {
+            said,
+            ..Remarks::default()
+        }))
+    });
+    let find = |lint: &str, says: &str| {
+        format!(
+            r#"{{"file":"src/lamp.rs","line":1,"lint":"{lint}","key":"{says}","says":"{says}"}}"#
+        )
+    };
+    let code = "fn lit() {\n    1;\n}\nfn dim() {\n    1;\n}\n";
+    let asks = find("ask-in-loop", "a loop asks for each lamp");
+    let refused = find("free-function", "fn lit belongs on Lamp");
+    pushes.builds(code, &format!("{refused},{asks}"));
+    pushes.waits(&["push", "origin", "lights"]);
+    let tells = pushes.tells(1);
+    assert!(tells.starts_with("**Not pushed: "), "{tells}");
+    for place in [
+        "src/bulb.rs:9:1 error: unused `bulb`",
+        "- free-function, src/lamp.rs:1: fn lit belongs on Lamp",
+    ] {
+        assert!(tells.contains(place), "{place}: {tells}");
+    }
+    assert!(!tells.contains("Is all done"), "{tells}");
+    assert_eq!(pushes.tip(LIGHTS), "");
+
+    let second = pushes.builds(&code.replacen('1', "2", 1), &asks);
+    pushes.waits(&["push", "origin", "lights"]);
+    let tells = pushes.tells(4);
+    assert!(tells.starts_with("**Pushed: "), "{tells}");
+    assert!(
+        tells.contains("  - src/lamp.rs:1: a loop asks for each lamp"),
+        "{tells}"
+    );
+    assert!(
+        tells.contains("**Is all done that hangs on this change?**"),
+        "{tells}"
+    );
+    for way in ["  command `lit`: lit\n", "  command `dim`: dim\n"] {
+        assert!(tells.contains(way), "{way}: {tells}");
+    }
+    assert_eq!(pushes.tip(LIGHTS), second);
+
+    pushes.builds(&code.replace('1', "2"), &asks);
+    pushes.waits(&["push", "origin", "lights"]);
+    let tells = pushes.tells(8);
+    assert!(tells.contains("  command `dim`: dim\n"), "{tells}");
+    assert!(!tells.contains("command `lit`"), "{tells}");
 }
 
 /// Breaks: start a test though Clippy failed; push all the same; name one place alone; leave out the `main` that the check
