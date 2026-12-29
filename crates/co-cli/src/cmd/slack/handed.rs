@@ -431,6 +431,13 @@ impl Handed {
         Cancelled::Cancelled
     }
 
+    /// What was added to the task `task` before it was open, in its order.
+    pub fn added_to(&self, task: &Given) -> impl Iterator<Item = &Given> {
+        self.given.iter().filter(|given| {
+            given.answer == Handover::Added { id: None } && given.thread == task.thread
+        })
+    }
+
     /// Whether `given` is a task that waits for the team: none of `opened` came of it, and nobody dropped or cancelled
     /// it.
     pub fn waits(&self, given: &Given, opened: &[Opened]) -> bool {

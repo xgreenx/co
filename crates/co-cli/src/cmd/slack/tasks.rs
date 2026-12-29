@@ -339,7 +339,10 @@ impl ChatTasks {
 
     /// The messages of `given`; none where it was refused, but for the first of a day that was one task too many.
     fn of_given(&self, given: &Given, handed: &Handed) -> Result<Vec<Letter>, Refusal> {
-        // A message that was forgotten before it went tells nobody anything.
+        if given.answer == Handover::Taken {
+            return Ok(vec![self.of_task(given, handed)?]);
+        }
+        // Another message that was forgotten before it went tells nobody anything.
         if given.words.is_none() && given.answer != Handover::TooMany {
             return Ok(Vec::new());
         }
@@ -351,16 +354,10 @@ impl ChatTasks {
             .map(ChatWords::to_string)
             .unwrap_or_default();
         Ok(match &given.answer {
-            Handover::Taken => vec![self.to_managers(
-                format!(
-                    "{from} gives a task, {id}:\n{words}\n{NO_RIGHT} Open it with `co task new \"<title>\" --repo \
-                     <owner/name> --goal \"<what it is for>\" --slack {id}`, or end it with `co slack drop {id}`. `co msg \
-                     taken` does not end it: it comes again."
-                ),
-                true,
-            )?],
             Handover::Added { id: Some(task) } => {
-                let text = format!("{from} adds to {task}, a task from Slack:\n{words}\n{NO_RIGHT}");
+                let text = format!(
+                    "{from} adds to {task}, a task from Slack:\n{words}\n{NO_RIGHT}"
+                );
                 match self.to_lead(task, &text)? {
                     Some(letter) => vec![letter],
                     None => vec![self.to_managers(text, true)?],
@@ -370,7 +367,9 @@ impl ChatTasks {
                 let task = handed
                     .task_of(given)
                     .map_or_else(String::new, |task| format!(" to {task}"));
-                let text = format!("{from} adds{task}, which is not open yet:\n{words}\n{NO_RIGHT}");
+                let text = format!(
+                    "{from} adds{task}, which is not open yet:\n{words}\n{NO_RIGHT}"
+                );
                 vec![self.to_managers(text, true)?]
             }
             Handover::TooMany if given.tells_full => {
@@ -380,12 +379,35 @@ impl ChatTasks {
                 );
                 vec![self.to_managers(text, false)?]
             }
-            Handover::TooMany
+            Handover::Taken
+            | Handover::TooMany
             | Handover::Over
             | Handover::NoRight
             | Handover::Credential
             | Handover::TooLong { .. } => Vec::new(),
         })
+    }
+
+    /// The message that brings the task `given` to the manager, with what was added to it so far and how it ends.
+    fn of_task(&self, given: &Given, handed: &Handed) -> Result<Letter, Refusal> {
+        let from = self.name(&given.from)?;
+        let id = given.id;
+        let words = given.words.as_ref().map_or_else(
+            || "(its words were forgotten)".to_owned(),
+            ChatWords::to_string,
+        );
+        let mut added = String::new();
+        for more in handed.added_to(given) {
+            if let Some(words) = &more.words {
+                added += &format!("\n{} adds:\n{words}", self.name(&more.from)?);
+            }
+        }
+        let text = format!(
+            "{from} gives a task, {id}:\n{words}{added}\n{NO_RIGHT} Open it with `co task new \"<title>\" --repo <owner/name> \
+             --goal \"<what it is for>\" --slack {id}`, with `--into <T-…>` beside it where it belongs to an open task, or \
+             end it with `co slack drop {id}`. `co msg taken` does not end it: it comes again."
+        );
+        self.to_managers(text, true)
     }
 
     /// The messages of `cancel`: whoever leads the open task closes it, and one that is not open yet has ended.
