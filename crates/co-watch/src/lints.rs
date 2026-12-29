@@ -29,6 +29,8 @@ use co_callers::{
     Files,
     IN_LOOP,
     NOT_KNOWN,
+    SHOWN,
+    STORED,
     Shelf,
     ShelfError,
     is_script,
@@ -435,6 +437,12 @@ impl Linter {
                 for lint in rules.compiled() {
                     let own = finds.iter().filter(|find| find.lint == lint.name);
                     linted.by_index(lint, own.cloned());
+                }
+                if rules.compiled().any(|lint| lint.name == STORED) {
+                    let shown = finds.iter().filter(|find| find.lint == SHOWN);
+                    linted.by_hand.extend(shown.map(|find| {
+                        format!("{}:{}: {}", find.file, find.line, find.says)
+                    }));
                 }
                 if rules.compiled().any(|lint| lint.name == IN_LOOP) {
                     linted
