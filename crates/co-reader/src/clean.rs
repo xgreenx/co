@@ -86,7 +86,7 @@ impl Answerer {
     ) -> Result<BTreeMap<usize, Shows>, AskError> {
         let blocks: Vec<Block<'_>> = files
             .iter()
-            .filter_map(|file| file.block())
+            .filter_map(|file| file.block(0))
             .collect::<Result<_, _>>()?;
         let bounds = Bounds {
             schema: SCHEMA,

@@ -1,6 +1,7 @@
 //! The files that somebody sent with a question or a task: what is read of them, what is left out and why.
 
 use std::{
+    borrow::Cow,
     fmt,
     iter,
 };
@@ -30,8 +31,9 @@ use crate::{
     },
 };
 
-/// The most bytes of a text that a session is given.
-const TEXT: usize = 200 * 1024;
+/// The most bytes that a session is given of the texts of one message, together. As many cost about a fifth of a dollar
+/// with a large model, and an answer has to be paid besides.
+const TEXTS: usize = 40 * 1024;
 /// What a PDF with a password names in its trailer.
 const LOCK: &[u8] = b"/Encrypt";
 
@@ -84,6 +86,23 @@ impl TryFrom<String> for FileBytes {
 impl From<FileBytes> for String {
     fn from(bytes: FileBytes) -> String {
         BASE64_STANDARD.encode(bytes.0)
+    }
+}
+
+impl FileBytes {
+    /// The text they are, with `room` bytes of it at most: its beginning and, for the most part, its end, where a log
+    /// says what went wrong.
+    fn within(&self, room: usize) -> Cow<'_, str> {
+        let Some(left) = self.0.len().checked_sub(room).filter(|&left| left > 0) else {
+            return String::from_utf8_lossy(&self.0);
+        };
+        let first = room / 4;
+        // Each cut may stand inside a character.
+        let cut = char::REPLACEMENT_CHARACTER;
+        let begin = String::from_utf8_lossy(&self.0[..first]);
+        let end = String::from_utf8_lossy(&self.0[first + left..]);
+        let (begin, end) = (begin.trim_end_matches(cut), end.trim_start_matches(cut));
+        Cow::Owned(format!("{begin}\n[{left} bytes are left out here]\n{end}"))
     }
 }
 
@@ -202,36 +221,39 @@ impl GivenFile {
         self.kind().is_some_and(|kind| kind != FileKind::Text)
     }
 
-    /// It as a session is given it; none where it is not read.
-    pub(crate) fn block(&self) -> Option<Result<Block<'_>, serde_json::Error>> {
+    /// How many bytes of each text among `files` a session is given.
+    pub(crate) fn room(files: &[GivenFile]) -> usize {
+        let is_text = |file: &&GivenFile| file.kind() == Some(FileKind::Text);
+        TEXTS / files.iter().filter(is_text).count().max(1)
+    }
+
+    /// It as a session is given it, a text with `room` bytes at most; none where it is not read.
+    pub(crate) fn block(
+        &self,
+        room: usize,
+    ) -> Option<Result<Block<'_>, serde_json::Error>> {
         /// A text, with the number that parts it from what somebody wrote in the chat.
         #[derive(Serialize)]
         struct Text<'t> {
             file: u32,
-            text: &'t str,
+            text: Cow<'t, str>,
         }
         let bytes = self.bytes()?;
         Some(match self.kind()? {
-            FileKind::Text => {
-                let first = &bytes.0[..bytes.0.len().min(TEXT)];
-                let text = String::from_utf8_lossy(first);
-                // The cut may stand inside a character.
-                let text = text.trim_end_matches(char::REPLACEMENT_CHARACTER);
-                input(&Text {
-                    file: self.number,
-                    text,
-                })
-                .map(Block::text)
-            }
+            FileKind::Text => input(&Text {
+                file: self.number,
+                text: bytes.within(room),
+            })
+            .map(Block::text),
             kind => Ok(Block::of(kind, bytes)),
         })
     }
 
-    /// It in the list that a session is given.
-    pub(crate) fn listed(&self) -> Listed<'_> {
+    /// It in the list that a session is given, which has `room` for a text.
+    pub(crate) fn listed(&self, room: usize) -> Listed<'_> {
         let is_cut = self
             .bytes()
-            .is_some_and(|bytes| bytes.0.len() > TEXT && !self.has_to_be_looked_at());
+            .is_some_and(|bytes| bytes.0.len() > room && !self.has_to_be_looked_at());
         Listed {
             file: self.number,
             name: &self.name,
@@ -242,7 +264,7 @@ impl GivenFile {
             state: match (&self.content, self.kind()) {
                 (FileContent::Left(why), _) => format!("not read: {why}"),
                 (FileContent::Read(_), Some(kind)) if is_cut => {
-                    format!("{kind}, of which you have the beginning alone")
+                    format!("{kind}, of which you have the beginning and the end alone")
                 }
                 (FileContent::Read(_), kind) => {
                     kind.unwrap_or(FileKind::Other).to_string()

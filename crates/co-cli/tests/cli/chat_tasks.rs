@@ -410,17 +410,15 @@ fn a_task_that_did_not_go_goes_with_the_next_start() -> Outcome {
     let tables = office.tasks.tables.now();
     let terms = Terms {
         settings: &settings,
-        approvals: &tables.config.approvals,
-    };
-    let keeps = Keeps {
-        words: &office.tasks.words,
-        approvals: &tables.config.approvals,
+        keeps: Keeps {
+            words: &office.tasks.words,
+            approvals: &tables.config.approvals,
+        },
     };
     let taken = office.tasks.file.change(|handed| {
         handed.take(
             &task,
             terms,
-            keeps,
             &[],
             AT.parse().unwrap_or_else(|e| panic!("{e}")),
         )

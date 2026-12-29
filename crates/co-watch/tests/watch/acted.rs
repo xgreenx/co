@@ -246,7 +246,7 @@ impl Asks {
                 state.join("projects"),
             )),
             clock: Arc::clone(&self.desk.duties.sends.clock),
-            files: Files::beside(&state),
+            files: Files::beside(state),
         }
     }
 

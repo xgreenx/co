@@ -130,11 +130,9 @@ impl ChatTasks {
         let set = self.tables.now();
         let terms = Terms {
             settings: &settings,
-            approvals: &set.config.approvals,
+            keeps: self.keeps(&set.config.approvals),
         };
-        let keeps = self.keeps(terms.approvals);
-        let answer =
-            self.change(|handed| handed.take(task, terms, keeps, &opened, now))??;
+        let answer = self.change(|handed| handed.take(task, terms, &opened, now))??;
         self.tend();
         Ok(answer)
     }
@@ -146,10 +144,9 @@ impl ChatTasks {
         let set = self.tables.now();
         let terms = Terms {
             settings: &settings,
-            approvals: &set.config.approvals,
+            keeps: self.keeps(&set.config.approvals),
         };
-        let keeps = self.keeps(terms.approvals);
-        let answer = self.change(|handed| handed.ask(ask, terms, keeps, now))??;
+        let answer = self.change(|handed| handed.ask(ask, terms, now))??;
         self.tend();
         Ok(answer)
     }

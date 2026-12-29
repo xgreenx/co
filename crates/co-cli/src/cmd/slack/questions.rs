@@ -177,7 +177,7 @@ impl Wording {
         let mut kept: Vec<SaidBefore> = before
             .iter()
             .rev()
-            .filter(|remark| !remark.words.hold_secret(terms.approvals))
+            .filter(|remark| !remark.words.hold_secret(terms.keeps.approvals))
             .map_while(|remark| {
                 left = left.checked_sub(remark.words.characters())?;
                 Some(remark.clone())
@@ -199,7 +199,7 @@ impl Terms<'_> {
         let Some(grant) = ask.by.grant(self.settings) else {
             return Err(Asked::NoRight);
         };
-        if ask.words.hold_secret(self.approvals) {
+        if ask.words.hold_secret(self.keeps.approvals) {
             return Err(Asked::Credential);
         }
         let limits = &self.settings.limits;

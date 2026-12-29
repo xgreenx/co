@@ -16,7 +16,6 @@ use std::{
 };
 
 use co_core::{
-    Approvals,
     At,
     ChatMessage,
     ChatPerson,
@@ -173,13 +172,13 @@ impl Told {
     }
 }
 
-/// What words are judged by.
-#[derive(Clone, Copy, Debug)]
+/// What words and their files are judged by, and where the files are kept.
+#[derive(Clone, Copy)]
 pub struct Terms<'t> {
     /// Who may give tasks, how long one is, and how many a day has.
     pub settings: &'t SlackSettings,
-    /// The patterns of a credential, which no task may hold.
-    pub approvals: &'t Approvals,
+    /// The store of the files, and the patterns of a credential, which no task may hold.
+    pub keeps: Keeps<'t>,
 }
 
 /// A task of the store that came from a chat.
@@ -278,7 +277,6 @@ impl Handed {
         &mut self,
         ask: &TeamQuestion,
         terms: Terms<'_>,
-        keeps: Keeps<'_>,
         now: At,
     ) -> Result<Asked, Refusal> {
         if let Some(before) = self
@@ -290,7 +288,7 @@ impl Handed {
         }
         let mut judged = terms.judge(ask, &self.asked, now);
         if let Ok(said) = &mut judged {
-            said.files = keeps.keep(&ask.files)?;
+            said.files = terms.keeps.keep(&ask.files)?;
         }
         let question = Question::of(self.next(), ask, judged, now);
         let answer = question.answer.clone();
@@ -357,7 +355,6 @@ impl Handed {
         &mut self,
         task: &ChatTask,
         terms: Terms<'_>,
-        keeps: Keeps<'_>,
         opened: &[Opened],
         now: At,
     ) -> Result<Handover, Refusal> {
@@ -377,7 +374,7 @@ impl Handed {
         let answer = self.judge(task, terms, opened, now);
         let is_kept = matches!(answer, Handover::Taken | Handover::Added { .. });
         let files = match is_kept {
-            true => keeps.keep(&task.files)?,
+            true => terms.keeps.keep(&task.files)?,
             false => Vec::new(),
         };
         let tells_full = answer == Handover::TooMany
@@ -404,14 +401,11 @@ impl Handed {
         opened: &[Opened],
         now: At,
     ) -> Handover {
-        let Terms {
-            settings,
-            approvals,
-        } = terms;
+        let Terms { settings, keeps } = terms;
         if !task.by.gives_tasks(settings) {
             return Handover::NoRight;
         }
-        if task.words.hold_secret(approvals) {
+        if task.words.hold_secret(keeps.approvals) {
             return Handover::Credential;
         }
         let most = settings.limits.task_characters.get();

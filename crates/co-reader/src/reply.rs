@@ -216,6 +216,7 @@ enum Shown {
 impl<'q> Asking<'q> {
     fn given<'s>(&'s self, shelf: &'s Shelf) -> Given<'s> {
         let newest = self.thread.len().saturating_sub(THREAD);
+        let room = GivenFile::room(self.files);
         let out = shelf
             .out
             .iter()
@@ -233,7 +234,7 @@ impl<'q> Asking<'q> {
                     text: cut(&said.text),
                 })
                 .collect(),
-            files: self.files.iter().map(GivenFile::listed).collect(),
+            files: self.files.iter().map(|file| file.listed(room)).collect(),
             repositories: out.chain(read).collect(),
             pages: shelf.pages.iter().map(|page| page.name.as_str()).collect(),
             sites: self.sites,
@@ -242,7 +243,8 @@ impl<'q> Asking<'q> {
 
     /// What the session reads: each file that is there, then the question.
     fn line(&self, shelf: &Shelf) -> Result<String, serde_json::Error> {
-        let files = self.files.iter().filter_map(GivenFile::block);
+        let room = GivenFile::room(self.files);
+        let files = self.files.iter().filter_map(|file| file.block(room));
         let mut blocks: Vec<Block<'_>> = files.collect::<Result<_, _>>()?;
         blocks.push(Block::text(input(&self.given(shelf))?));
         Block::line(&blocks)

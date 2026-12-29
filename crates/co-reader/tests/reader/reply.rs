@@ -397,6 +397,34 @@ fn a_session_reads_the_files_before_the_question_that_lists_them() {
     );
 }
 
+/// Breaks: hand a long log over whole, and an answer costs more than it may; or cut its end off, where it says what
+/// failed; or give each of several logs as much as one has.
+#[test]
+fn a_long_log_is_given_by_its_beginning_and_its_end() {
+    let mut desk = Desk::open();
+    let log = format!("begun\n{}é failed", "still running é\n".repeat(20_000));
+    let read = || FileContent::Read(log.clone().into_bytes().into());
+    let answer = r#"{"kind":"unknown","text":"","proof":[]}"#;
+    for (count, most) in [(1, 42_000), (2, 21_500)] {
+        desk.files = (1..=count).map(|n| file(n, "log", read())).collect();
+        let (_, seen) = desk.asks(stream(answer));
+        let (blocks, given) = seen.given();
+        let state = "a text, of which you have the beginning and the end alone";
+        assert!(given.files.iter().all(|file| file.state == state));
+        assert_eq!(blocks.len(), given.files.len());
+        for block in &blocks {
+            let Block::Text { text } = block else {
+                panic!("{}", seen.input)
+            };
+            assert!(text.len() < most, "{}", text.len());
+            assert!(!text.contains(char::REPLACEMENT_CHARACTER));
+            for part in ["begun", "bytes are left out here", "é failed"] {
+                assert!(text.contains(part), "{part}");
+            }
+        }
+    }
+}
+
 /// Breaks: take a file that nobody read for a proof; or let a name that stands in a picture alone leave.
 #[test]
 fn a_file_shows_what_stands_in_it_and_no_name() {
