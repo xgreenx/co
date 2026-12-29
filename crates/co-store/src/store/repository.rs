@@ -514,9 +514,9 @@ impl ReadStore {
         self.has(MOVED)
     }
 
-    /// Lays the checkout's note of a move as a file of its own again where git packed it among the other refs, whose one
-    /// file every deletion of a branch writes anew. git reads a ref's own file first. It goes by git's own lock on the ref,
-    /// so a move back that takes the note out meanwhile is not undone; where another holds that, the next call lays it.
+    /// Lays the checkout's note of a move as a file of its own again after git packed it. It goes by git's own
+    /// lock on the ref, so a move back that takes the note out meanwhile is not undone; where another holds that, the next
+    /// call lays it.
     pub fn note_apart(&self) -> Result<(), StoreError> {
         if !self.root.join(".git").is_dir() {
             return Ok(());
