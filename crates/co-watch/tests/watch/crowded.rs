@@ -8,6 +8,7 @@ use std::{
     },
     fs,
     os::unix::fs::PermissionsExt as _,
+    slice,
     sync::{
         Arc,
         Mutex,
@@ -951,7 +952,7 @@ fn each_draft_of_ours_is_counted() {
         ),
     ] {
         let two = [drafts(3, "a.rs"), drafts(4, "b.rs")];
-        let crowding = Crowding::new([&two[..], &[one.clone()]].concat());
+        let crowding = Crowding::new([&two[..], slice::from_ref(&one)].concat());
         let why = crowding.judge.drafted(&["net/d.rs"], "");
         assert_eq!(why.is_some(), counts, "{one:?}: {why:?}");
     }

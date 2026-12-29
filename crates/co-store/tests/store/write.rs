@@ -149,6 +149,21 @@ impl<'c> Call<'c> {
 /// The store's git, each call first shown to `act`, which runs it or answers in its place.
 struct Watched<F>(F);
 
+impl Watched<()> {
+    /// What runs each call and counts in `asked` those that ask git what waits.
+    fn counting(
+        asked: Arc<AtomicUsize>,
+    ) -> Watched<impl Fn(&Call<'_>) -> Result<Done, RunError> + Send + Sync + 'static>
+    {
+        Watched::new(move |call: &Call<'_>| {
+            if call.sub == "log" && call.names("--not") {
+                asked.fetch_add(1, Ordering::Relaxed);
+            }
+            call.run()
+        })
+    }
+}
+
 impl<F: Fn(&Call<'_>) -> Result<Done, RunError> + Send + Sync> Watched<F> {
     fn new(act: F) -> Watched<F> {
         Watched(act)
@@ -2704,28 +2719,13 @@ fn what_waits_is_counted_from_the_branch() {
     );
 }
 
-/// What runs each call, and the count of those that asked git what waits.
-fn counting() -> (
-    Arc<AtomicUsize>,
-    Watched<impl Fn(&Call<'_>) -> Result<Done, RunError> + Send + Sync + 'static>,
-) {
-    let asked = Arc::new(AtomicUsize::new(0));
-    let logs = Arc::clone(&asked);
-    let counting = Watched::new(move |call: &Call<'_>| {
-        if call.sub == "log" && call.names("--not") {
-            logs.fetch_add(1, Ordering::Relaxed);
-        }
-        call.run()
-    });
-    (asked, counting)
-}
-
 /// Breaks: ask git where both refs name one commit; or take two refs that no file tells of for one commit.
 #[test]
 fn git_is_asked_what_waits_unless_both_refs_name_one_commit() {
     let clones = Clones::open();
     let main = clones.clone("main");
-    let (asked, counting) = counting();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counting = Watched::counting(Arc::clone(&asked));
     clones
         .store(&main, Writers::Any)
         .log("reminders", "reminder", |_| {
@@ -2757,7 +2757,8 @@ fn git_is_asked_what_waits_unless_both_refs_name_one_commit() {
 fn a_write_asks_git_what_waits_once_after_each_push() {
     let clones = Clones::open();
     let main = clones.clone("main");
-    let (asked, counting) = counting();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counting = Watched::counting(Arc::clone(&asked));
     let clock = Hands::at(jiff::Timestamp::now());
     let store = Store::branch(main.join(".tasks"), Writers::Any, counting);
     let store = store.with_clock(clock.clone());
