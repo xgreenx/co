@@ -325,7 +325,10 @@ fn a_push_on_top_of_open_requests_answers_for_its_own_change() {
         tasks: pushes.case.folder.root(),
     };
     stand_in.serve(move |asked: Request<DuringPush>| match asked.ask {
-        DuringPush::Clippy(_) => Answer::of(&Looked::Said(Remarks::default())),
+        DuringPush::Clippy(pushed) => {
+            assert_eq!(pushed.branch, "lights");
+            Answer::of(&Looked::Said(Remarks::default()))
+        }
         DuringPush::Below(to) => {
             assert_eq!(asked.route, BelowRoute::NAME);
             assert_eq!(to.refs, [LIGHTS.to_owned()].into());
