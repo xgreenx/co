@@ -107,6 +107,7 @@ use tempfile::TempDir;
 
 use crate::{
     done::Done,
+    ran::short_home,
     stand_in::{
         Answer,
         StandIn,
@@ -138,7 +139,7 @@ struct World {
 
 impl World {
     fn new() -> Outcome<World> {
-        let folder = tempfile::tempdir()?;
+        let folder = short_home();
         fs::create_dir(folder.path().join("tasks"))?;
         let clone = folder.path().join("station");
         fs::create_dir_all(clone.join("src"))?;
