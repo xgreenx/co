@@ -2938,6 +2938,12 @@ impl Lab {
         let plan = "| row | owner | files | after | state | points |\n|---|---|---|---|---|---|\n\
                     | Cart. push it | dev-2 (took; was free (developer)) | docs/flow.md | any | done | 1 |\n";
         fs::write(self.store.root().join(&task).join("plan.md"), plan)?;
+        // The store's next write would commit it under another name, by which nobody reads a plan.
+        self.store.git(&["add", "-A"]);
+        self.store
+            .git(&["commit", "-q", "-m", &format!("{task}: plan.md")]);
+        self.store
+            .git(&["update-ref", "refs/co/tasks-moved", "HEAD"]);
         let taken = Taken {
             role: "developer".to_owned(),
             member: "local_peer".to_owned(),
@@ -2968,13 +2974,8 @@ impl Lab {
             ends,
             None,
         )?;
-        self.store.git(&["add", "-A"]);
-        self.store
-            .git(&["commit", "-q", "-m", &format!("{task}: plan.md")]);
         // A committed plan is read through the checkout, whose note says that the store has a repository of its own.
         fs::write(self.store.outside().join(".git"), "gitdir: tasks/.git\n")?;
-        self.store
-            .git(&["update-ref", "refs/co/tasks-moved", "HEAD"]);
         Ok(task)
     }
 }
