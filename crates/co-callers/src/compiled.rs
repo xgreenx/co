@@ -1611,7 +1611,13 @@ impl Build<'_> {
             }
             other => other,
         };
-        let mut workspace = self.workspace(&at, &env, nightly, runner).map_err(theirs)?;
+        let reads = fenced
+            .as_ref()
+            .map(|fenced| fenced.step(Step::Manifests, outer));
+        let reads = reads
+            .as_ref()
+            .map_or(outer, |steps| steps as &dyn CommandRunner);
+        let mut workspace = self.workspace(&at, &env, nightly, reads).map_err(theirs)?;
         if so_far.done.contains(&workspace.folder) {
             return Ok(None);
         }
