@@ -154,7 +154,7 @@ impl fmt::Display for Help<'_> {
         let offer = |f: &mut fmt::Formatter<'_>, what: &str| match author {
             Some(author) if !own => write!(
                 f,
-                " Offer to {what}: `co msg send {author} --body-file -`, and push it on the yes."
+                " Offer to {what}: `co msg send {author} --ask --body-file -`, and push it on the yes."
             ),
             _ => Ok(()),
         };

@@ -978,7 +978,7 @@ impl Written<'_> {
         {
             let label = self.label(to);
             out.print(format_args!(
-                "{to} ({label}) was not told of your changes: write to it with `co msg send {to} --body-file -`\n"
+                "{to} ({label}) was not told of your changes: write to it with `co msg send {to} --ask --body-file -`\n"
             ))?;
         }
         Ok(())

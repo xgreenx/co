@@ -182,7 +182,7 @@ static HIRED: LazyLock<String> = LazyLock::new(|| {
 });
 
 const PROMPT: &str = "1 unread company messages (M-0001). Run `co msg inbox`, act on them, and answer with `co msg send \
-                      <sender> --body-file -`; a notice needs no answer.";
+                      <sender> --re <id> --body-file -`; a notice needs no answer.";
 
 /// The flags a wake starts with come from `roles.toml` as it stands then. Break: refuse the wake where the file
 /// does not read, or say nothing of it.

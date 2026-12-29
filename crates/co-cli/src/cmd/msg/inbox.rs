@@ -289,7 +289,7 @@ impl fmt::Display for Shown<'_> {
         if envelope.meeting.is_some() {
             writeln!(
                 f,
-                "reply to its sender: {} msg send {} --body-file -",
+                "reply to its sender: {} msg send {} --notice --body-file -",
                 self.co.display(),
                 envelope.name
             )?;

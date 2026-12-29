@@ -808,7 +808,7 @@ fn a_test_that_starts_a_sandbox_is_asked_of_the_manager() {
         commit.trim()
     );
     for part in [
-        "co msg send manager --body-file - <<'ASK'\n",
+        "co msg send manager --ask --body-file - <<'ASK'\n",
         commit.trim(),
         &run,
     ] {
