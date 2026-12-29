@@ -431,6 +431,35 @@ fn a_question_for_each_review_is_asked_at_every_head_and_of_every_reviewer() -> 
     Ok(())
 }
 
+/// Breaks: take the answer of an earlier head for one at this head; ask it again at the head it was answered at; ask the
+/// others again too; or drop an answer that says the same as the one before.
+#[test]
+fn an_answer_to_a_question_for_each_review_stands_at_its_own_head_alone() -> Outcome {
+    let mut case = Case::picks()?;
+    let last = "name = \"own-last\"\n";
+    let each = PICKS.replace(last, &format!("{last}each_review = true\n"));
+    case.set("questions.toml", &each.replace("review = 3", "review = 30"))?;
+    let answer = |question| OwnEntry {
+        question,
+        shown: None,
+        cannot: Some("nothing to show"),
+        finding: None,
+    };
+    let of_each = ["names", "hack"].map(answer);
+    let of_others = ["caller", "same", "shape", "simpler"].map(answer);
+    let all = [&of_each[..], &of_others[..]].concat();
+    assert_eq!(case.own("peer", &[], &all)?, "");
+    assert_eq!(case.own("peer", &[], &[])?, "", "at the same head");
+
+    case.push(&head(1), SHAPE);
+    let refused = case.own_refused("peer", &[], &[])?;
+    assert_eq!(names(&refused), ["names", "hack"], "{refused}");
+    assert_eq!(case.names("peer", URL)?, ["names", "hack"]);
+    assert_eq!(case.own("peer", &[], &of_each)?, "");
+    assert_eq!(case.own("peer", &[], &[])?, "", "the same words are kept");
+    Ok(())
+}
+
 /// Breaks: fill the half up with it where it does not fit; let it take the place of another where it does.
 #[test]
 fn a_question_for_each_review_of_a_scope_stands_beside_the_half() -> Outcome {

@@ -101,11 +101,12 @@ mod by_bond;
 mod by_content;
 mod by_trace;
 mod early;
-pub(super) mod pick;
+mod pick;
 mod reviewing;
 
 pub use by_content::ByContent;
 pub use early::AskedTask;
+pub(crate) use pick::Picked;
 
 /// A pull request at the head its change is asked about, on the task that links it.
 #[derive(Clone, Copy, Debug)]

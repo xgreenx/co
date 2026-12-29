@@ -344,7 +344,7 @@ impl Company<'_, Store> {
         }
     }
 
-    /// Leaves of `asked` what this session has not answered at `at`.
+    /// Leaves of `asked` what no answer of this session stands for at `at`.
     fn keep_open(
         &self,
         at: AskedAt<'_>,
