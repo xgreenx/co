@@ -145,10 +145,13 @@ fn a_fall_past_both_marks_is_told_once_to_the_manager_and_a_lead() {
             .iter()
             .all(|tell| tell.notice && tell.wake == Wake::Now)
     );
-    assert_eq!(
-        tells[0].text,
-        "**The disk has 43.5 GB free, under 48.0 GB.**"
+    let text = format!(
+        "**The disk has 43.5 GB free, under 48.0 GB.** No folder of `{}` took any in the last day, as far as this can tell: it \
+         looks at the files in folders that changed since then, so one written further in an unchanged folder is not counted, \
+         nor is what clones share.\n",
+        work.0.path().display()
     );
+    assert_eq!(tells[0].text, text);
     assert_eq!(work.pass(&mut told, 43 * GB), []);
 }
 
