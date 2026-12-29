@@ -3042,20 +3042,12 @@ fn a_trial_that_no_list_tells_of_runs_every_test_of_the_named_files() {
     fs::write(folder.join("one is one.patch"), patch).expect("a file");
     clone.run(&["checkout", "--quiet", "--", "src/lib.rs"]);
     let named = folder.display().to_string();
-    let trials = |file: &str| {
-        let words = [
-            "add",
-            "--trials",
-            &named,
-            "--",
-            "cargo",
-            "test",
-            "--workspace",
-        ];
-        let words = words.into_iter().chain(file.split_whitespace());
+    let trials = |picks: &str| {
+        let words = ["add", "--trials", &named, "--", "cargo", "test"];
+        let words = words.into_iter().chain(picks.split_whitespace());
         words.map(str::to_owned).collect::<Vec<String>>()
     };
-    let words = trials("reads_one");
+    let words = trials("--workspace reads_one");
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let said = case.refused("ada", &words);
     assert!(
@@ -3063,7 +3055,7 @@ fn a_trial_that_no_list_tells_of_runs_every_test_of_the_named_files() {
         "{said}"
     );
 
-    for whole in ["", "-p engine"] {
+    for whole in ["--workspace", "-p engine"] {
         let words = trials(whole);
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         let said = case.refused("ada", &words);
@@ -3086,7 +3078,7 @@ fn a_trial_that_no_list_tells_of_runs_every_test_of_the_named_files() {
         if id == 3 {
             clone.run(&["reset", "--quiet", "--hard", &commit]);
         }
-        let words = trials(&format!("--test {file}"));
+        let words = trials(&format!("--workspace --test {file}"));
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         let said = case.passes("ada", &words);
         assert!(
