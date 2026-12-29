@@ -3302,6 +3302,22 @@ fn the_end_of_a_stranger_s_build_brings_the_next_pass() {
     rings.recv_timeout(RINGS).expect("the end");
 }
 
+/// Break: ring for each end, and one whose answer is never kept is built again and again without a pause.
+#[test]
+fn a_stranger_s_build_whose_answer_was_not_kept_waits_for_the_next_look() {
+    let (mut yard, open) = Yard::busy_with(&[(2, 2)]);
+    let head = open[0].head.clone();
+    yard.desk.compiler.set(|given| given.dies_at = Some(head));
+    let rings = Desk::rings(&yard.duty);
+    yard.duty.reviewed = Arc::new(Open(open));
+    let passed = yard.duty.pass(&mut KeepsNothing, Desk::at(120));
+    yard.settle();
+    // The build may end within the pass, which then tells why.
+    assert!(matches!(passed, Ok(_) | Err(CallersIndexError::Unkept(_))));
+    assert!(!yard.desk.compiler.asked().is_empty());
+    assert!(rings.recv_timeout(QUIET).is_err(), "it rang");
+}
+
 /// No server tells of it. Breaks: ring for a push alone; for whatever is written in the tasks; not for its next head; or
 /// not for one that stood open before the first look at GitHub, until which nothing is built.
 #[test]
