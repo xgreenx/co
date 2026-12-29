@@ -14,12 +14,14 @@ use co_messages::answer::{
     Asking,
 };
 use co_review::{
+    company::Company,
     merge::FilesRoute,
     settled::SettledStates,
     state::{
         Head,
         Kept,
         Remembered,
+        State,
         StateRoute,
     },
 };
@@ -27,6 +29,7 @@ use co_store::Movers;
 use co_watch::standings::{
     OpenRequests,
     Standing,
+    Told,
 };
 
 use super::pressing::LiveLooks;
@@ -52,13 +55,32 @@ impl Answer<StateRoute> for States {
     ) -> Result<Option<Remembered>, Refusal> {
         let set = self.looks.settings();
         let (told, company) = (self.standings.told(), self.looks.company(&set));
-        let now = company.store.now();
         // One that is told as open is no merged one, however old that is.
         let open = |(merge, _): (&MergeState, _)| merge.state == PrState::Open;
         if !told.of(&pr).and_then(Standing::told).is_some_and(open) {
             return Ok(company.once_merged(self.looks.github(), &self.settled, &pr)?);
         }
-        let kept = told.answers(&pr, now).filter(|_| self.standings.hears());
+        let state = self.open_state(&company, &told, &pr)?;
+        Ok(state.map(|state| Remembered {
+            text: state.to_string(),
+            next: self.movers.mover(&pr),
+            at: state.at,
+            head: Some(Head::from(&state.standing.ci)),
+        }))
+    }
+}
+
+impl States {
+    /// Where the open request `pr` stands by what GitHub `told`, asking it nothing; none where that does not tell all of
+    /// it, or tells of none that is open.
+    pub(crate) fn open_state(
+        &self,
+        company: &Company<'_>,
+        told: &Told,
+        pr: &PullRequestRef,
+    ) -> Result<Option<State>, Refusal> {
+        let now = company.store.now();
+        let kept = told.answers(pr, now).filter(|_| self.standings.hears());
         let Some((standing, since)) = kept else {
             return Ok(None);
         };
@@ -73,13 +95,7 @@ impl Answer<StateRoute> for States {
             carry: told.carried(),
             at: since.into(),
         };
-        let state = company.remembered(&pr, kept)?;
-        Ok(state.map(|state| Remembered {
-            text: state.to_string(),
-            next: self.movers.mover(&pr),
-            at: state.at,
-            head: Some(Head::from(&state.standing.ci)),
-        }))
+        Ok(company.remembered(pr, kept)?)
     }
 }
 

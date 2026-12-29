@@ -196,7 +196,6 @@ impl Ring {
             fresh_start: routing.fresh_start,
             fresh_reviews: FreshReviews::of(build).map_err(|e| refused(&e))?,
             allowance: routing.allowance,
-            work: home.work(),
             questions: Box::new(Asked(daemon.clone())),
             stages: Box::new(Asked(daemon.clone())),
         };
@@ -265,8 +264,6 @@ pub struct Company {
     pub fresh_reviews: Option<FreshReviews>,
     /// The points a member may hold.
     pub allowance: u8,
-    /// The folder that holds the members' folders.
-    pub work: PathBuf,
     /// The questions that rows wait for.
     pub questions: Box<dyn TellsQuestions + Send + Sync>,
     /// How far the open rows are.
@@ -342,7 +339,6 @@ impl Read<'_> {
         };
         let Company {
             store,
-            work,
             questions,
             stages,
             allowance,
@@ -359,11 +355,11 @@ impl Read<'_> {
             questions: &**questions,
             stages: &**stages,
         };
-        let due = fresh.due(store, tells, (*allowance, None), work);
+        let due = fresh.due(store, tells, *allowance, None);
         due.inspect_err(|error| tracing::warn!(%error, "co_cli::cmd::msg::ring: who begins anew did not read"))
             .unwrap_or_default()
             .into_iter()
-            .filter_map(|(session, due)| due.noted().then_some(session))
+            .filter_map(|(session, due)| due.is_summed().then_some(session))
             .collect()
     }
 }

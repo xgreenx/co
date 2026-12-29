@@ -16,6 +16,7 @@ mod book;
 mod call;
 mod door;
 mod event;
+mod files;
 mod link;
 mod mind;
 mod missed;
@@ -67,6 +68,7 @@ pub use event::{
     Heard,
     Ignored,
 };
+pub use files::SlackFile;
 pub use link::SlackLink;
 pub use mind::{
     ChatQuestion,
@@ -126,5 +128,6 @@ pub use team::{
 pub use thread::{
     Remark,
     Speaker,
+    Talk,
 };
 pub use words::ChatWords;

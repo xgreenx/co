@@ -16,6 +16,7 @@ use std::{
     time::Duration,
 };
 
+use co_callers::Files;
 use co_core::{
     Ancestry,
     At,
@@ -326,8 +327,6 @@ pub struct Measure {
     pub shown: Option<Step>,
 }
 
-/// The attribute by which a repository says that a program writes a file; GitHub folds such a file in a request.
-const GENERATED: &str = "linguist-generated";
 /// A change of more generated files than this shows them all: git takes each that it leaves out as an argument.
 const MOST_LEFT_OUT: usize = 1000;
 
@@ -865,22 +864,15 @@ impl Checkout {
                 Some((str::from_utf8(path).ok()?, blob))
             })
             .collect();
-        let paths: String = changed
-            .iter()
-            .map(|(path, _)| format!("{path}\0"))
-            .collect();
-        let source = format!("--source={marks}");
-        let told = self.plain(
-            &["check-attr", &source, "-z", "--stdin", GENERATED],
-            paths.into_bytes(),
-        )?;
-        let told: Vec<&[u8]> = told.split(|byte| *byte == 0).collect();
-        // Each file is three words, in the order asked: its path, the attribute and its value.
+        let written = Files {
+            clone: &self.path,
+            commit: marks,
+            runner: &System::default(),
+        }
+        .generated(changed.iter().map(|(path, _)| *path))?;
         let marked: Vec<(&str, &str)> = changed
             .into_iter()
-            .zip(told.as_chunks::<3>().0)
-            .filter(|(_, [_, _, value])| [&b"set"[..], b"true"].contains(value))
-            .map(|(file, _)| file)
+            .filter(|(path, _)| written.contains(path))
             .collect();
         if marked.is_empty() || marked.len() > MOST_LEFT_OUT {
             return Ok(Vec::new());

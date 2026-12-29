@@ -17,6 +17,7 @@ use co_core::{
     Env,
     Repo,
     Sha,
+    SteadyGit,
     Wording,
 };
 
@@ -52,10 +53,42 @@ pub(crate) struct GitHub<'a> {
 pub(crate) struct Shown {
     /// The head of `main`, or of the default branch where there is no `main`. The clone holds it then.
     pub(crate) main: Sha,
-    /// The heads of all branches and pull requests.
-    pub(crate) heads: BTreeSet<Sha>,
+    /// The commit of each ref, by its name: of the branches, the tags and the pull requests, closed ones too.
+    refs: BTreeMap<String, Sha>,
     /// Whether no stranger reads the repository.
     pub(crate) private: bool,
+}
+
+impl Shown {
+    /// The commits of all of them.
+    pub(crate) fn heads(&self) -> BTreeSet<Sha> {
+        self.refs.values().cloned().collect()
+    }
+
+    /// The branch whose head `commit` is, else the pull request, as `pull/7`.
+    pub(crate) fn headed(&self, commit: &Sha) -> Option<String> {
+        let branch = self.branches().find(|(_, head)| *head == commit);
+        let branch = branch.map(|(name, _)| name.to_owned());
+        branch.or_else(|| {
+            let mut requests = self.requests();
+            let (number, _) = requests.find(|(_, head)| *head == commit)?;
+            Some(format!("pull/{number}"))
+        })
+    }
+
+    /// Each branch with its head.
+    fn branches(&self) -> impl Iterator<Item = (&str, &Sha)> {
+        let refs = self.refs.iter();
+        refs.filter_map(|(name, head)| Some((name.strip_prefix("refs/heads/")?, head)))
+    }
+
+    /// Each pull request with its head.
+    fn requests(&self) -> impl Iterator<Item = (u64, &Sha)> {
+        self.refs.iter().filter_map(|(name, head)| {
+            let number = name.strip_prefix("refs/pull/")?.strip_suffix("/head")?;
+            Some((number.parse().ok()?, head))
+        })
+    }
 }
 
 /// What GitHub shows of a repository, asked for on a thread of its own while the files of a run are read.
@@ -82,6 +115,25 @@ impl Look {
     pub(crate) fn came(&self) -> Result<Shown, Stays> {
         let came = self.0.came().cloned();
         came.unwrap_or_else(|| Err(Stays::Shut("GitHub does not answer".to_owned())))
+    }
+
+    /// `commit` and those before it that no branch of the repository holds: who may write there alone makes a branch, and
+    /// anybody a pull request of its commits. A branch whose head `clone` lacks counts for nothing.
+    pub fn beyond_branches(
+        &self,
+        clone: &Path,
+        commit: &Sha,
+    ) -> Result<BTreeSet<Sha>, Stays> {
+        let shown = self.came()?;
+        let heads = shown.branches().map(|(_, head)| head.clone()).collect();
+        Git::of(clone, &SteadyGit::default()).beyond(commit, &heads)
+    }
+
+    /// The numbers of the pull requests, closed ones too, whose head is one of `commits`.
+    pub fn requests(&self, commits: &BTreeSet<Sha>) -> Result<Vec<u64>, Stays> {
+        let shown = self.came()?;
+        let headed = shown.requests().filter(|(_, head)| commits.contains(*head));
+        Ok(headed.map(|(number, _)| number).collect())
     }
 }
 
@@ -137,7 +189,7 @@ impl GitHub<'_> {
             asked = git.signed_in(Path::new("/"), &["ls-remote", &from], NAMES)?;
             let said = asked.said();
             if HIDDEN.is_in(&said) {
-                // What the program that signs in said comes first: it is there, and failed for now.
+                // What the program that signs in said comes first: it is there, and failed.
                 let errors = String::from_utf8_lossy(&asked.stderr);
                 let before = errors
                     .lines()
@@ -146,9 +198,7 @@ impl GitHub<'_> {
                     .find(|line| !line.is_empty());
                 if let Some(why) = before {
                     let why: String = why.chars().take(200).collect();
-                    return Err(Stays::Shut(format!(
-                        "git's sign-in to GitHub failed: {why}"
-                    )));
+                    return Err(Stays::Unsigned(why));
                 }
                 return Err(Stays::here(
                     "git has no sign-in for https at GitHub on this machine, and its repository is private",
@@ -164,12 +214,12 @@ impl GitHub<'_> {
             return Err(Stays::Shut("GitHub does not answer".to_owned()));
         }
         let named = String::from_utf8_lossy(&asked.stdout);
-        let heads: BTreeMap<&str, Sha> = named
+        let refs: BTreeMap<String, Sha> = named
             .lines()
             .filter_map(|line| line.split_once('\t'))
-            .filter_map(|(commit, name)| Some((name, commit.parse().ok()?)))
+            .filter_map(|(commit, name)| Some((name.to_owned(), commit.parse().ok()?)))
             .collect();
-        let Some(main) = heads.get("HEAD").cloned() else {
+        let Some(main) = refs.get("HEAD").cloned() else {
             return Err(Stays::here("its repository has no default branch"));
         };
         if !git.holds(&main)? {
@@ -195,7 +245,7 @@ impl GitHub<'_> {
         }
         Ok(Shown {
             main,
-            heads: heads.into_values().collect(),
+            refs,
             private,
         })
     }

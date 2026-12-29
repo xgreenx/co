@@ -51,7 +51,10 @@ use super::{
         Bounds,
         TeamAnswer,
     },
-    handed::TeamEnd,
+    handed::{
+        Forgotten,
+        TeamEnd,
+    },
     released::ReleasedTasks,
     tasks::ChatTasks,
 };
@@ -194,7 +197,11 @@ impl Forgets {
     pub fn run(self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let quoted = ask::<ForgetRoute>(ctx.company.daemon()?, &self.message, ANSWER)?;
         ctx.out
-            .print("its words are let go; the application takes its answer out of the chat and deletes its record\n")?;
+            .print("its words and its files are let go; the application takes its answer out of the chat and deletes its record\n")?;
+        if !quoted.is_empty() {
+            ctx.out
+                .print("what a session has read of it already stays there\n")?;
+        }
         for id in quoted {
             ctx.out.print(format!(
                 "the message from {id}, which brought it to the team, still quotes it\n"
@@ -553,13 +560,18 @@ impl Answer<ForgetRoute> for Members {
             .collect::<Result<_, _>>()
             .map_err(Refusal::of)?;
         let now = self.tasks.clock.now().into();
-        let quoted = self
+        let Forgotten { passed_on, files } = self
             .tasks
             .file
             .change(|handed| handed.forget(messages, now))?;
         self.announced();
+        // Under the file's lock again: whoever posts one of them anew meanwhile stores it after this.
+        self.tasks
+            .file
+            .change(|_| self.tasks.words.let_go(&files))?
+            .map_err(Refusal::of)?;
         let room = &self.tasks.now.room;
-        let quoted: BTreeSet<ChatTaskId> = quoted
+        let quoted: BTreeSet<ChatTaskId> = passed_on
             .into_iter()
             .filter(|(id, since)| {
                 let id = id.to_string();

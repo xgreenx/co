@@ -18,6 +18,10 @@ use co_store::roster::Member;
 
 use crate::servers::WakeServers;
 
+/// Moves what Claude Code's system prompt says of the folder and the machine into the first message, so that the prompt
+/// is the same for every member of a role and the cache holds it.
+const SAME_PROMPT: &str = "--exclude-dynamic-system-prompt-sections";
+
 /// The folder of review results in the work folder, where no member of its name works.
 const PASSES: &str = "review-pass";
 /// A member's name and its role's settings, which decide its session's flags.
@@ -79,10 +83,10 @@ impl Profile {
         own.then_some(folder)
     }
 
-    /// The flags `claude` starts with: the unused tools refused, the role's effort, the user's MCP servers only for a
-    /// role that asks for them, `servers` for every role, and the work folder as an added directory when it exists. Each
-    /// list is one `=` token: these options take several values, and a prompt after a spaced list would be read as one
-    /// more.
+    /// The flags `claude` starts with: the unused tools refused, the role's effort, a system prompt that names no folder,
+    /// the user's MCP servers only for a role that asks for them, `servers` for every role, and the work folder as an
+    /// added directory when it exists. Each list is one `=` token: these options take several values, and a prompt after
+    /// a spaced list would be read as one more.
     pub fn argv(&self, home: &Home, servers: &WakeServers) -> Vec<OsString> {
         let mut flags = vec![OsString::from(format!(
             "--disallowedTools={}",
@@ -92,6 +96,7 @@ impl Profile {
         flags.extend(
             ["--effort".to_owned(), self.settings.effort.to_string()].map(OsString::from),
         );
+        flags.push(OsString::from(SAME_PROMPT));
         if !self.settings.user_servers {
             flags.push(OsString::from("--strict-mcp-config"));
         }

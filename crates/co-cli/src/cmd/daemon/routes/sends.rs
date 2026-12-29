@@ -6,7 +6,6 @@ use co_messages::{
     answer::Served,
     awaited,
     envelope::SendRoute,
-    files::Files,
     members::KeptBlockers,
     msg::{
         answer_files::{
@@ -57,7 +56,7 @@ impl Common<'_> {
         let identify = &self.identify;
         let sending = self.sending();
         let files = AnswerFiles {
-            files: Files::beside(&self.daemon.home.words_dir(&self.daemon.id)),
+            files: self.files(),
             judges: Judges {
                 screens: self.screens.clone(),
                 works: self.staff.clone(),

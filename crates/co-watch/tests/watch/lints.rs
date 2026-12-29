@@ -119,9 +119,11 @@ use co_watch::{
         Lints,
         LintsServed,
         LintsTold,
+        OUTSIDE,
         PushedTo,
         StopsAsk,
         ToDraft,
+        Written,
     },
     mergelooks::HearsLints,
     offers::OfferNews,
@@ -341,7 +343,7 @@ impl Case {
         self.root().join("origin").join(format!("{REPO}.git"))
     }
 
-    fn write(&self, path: &str, text: &str) {
+    pub(crate) fn write(&self, path: &str, text: &str) {
         let at = self.origin().join(path);
         fs::create_dir_all(at.parent().expect("a parent")).expect("a folder");
         fs::write(at, text).expect("a file");
@@ -1220,7 +1222,7 @@ fn a_change_without_code_says_nothing() {
 }
 
 /// A contract `name` with the lines that each other one has.
-fn contract(name: &str) -> String {
+pub(crate) fn contract(name: &str) -> String {
     let lines = (0..9).map(|n| format!("    total += price(rows[{n}], {n}) * 2;\n"));
     format!(
         "abstract contract {name} {{ function f() {{\n{}}} }}\n",
@@ -1250,6 +1252,62 @@ fn a_change_is_compared_with_the_files_that_it_does_not_touch() {
         linted.looked().any(|lint| lint.as_str() == "copied-block"),
         "{linted:?}"
     );
+}
+
+/// Breaks: ask about a copy in a file that the default branch calls generated, in a request into another branch too; take the
+/// word of the branch that such a one goes into, or of the request itself; leave out why its own word does not count; or have
+/// git read what a stranger wrote there.
+#[test]
+fn a_copy_in_a_file_that_a_program_writes_is_asked_of_nobody() {
+    let marks = "onchain/here.sol linguist-generated\n";
+    let finds = |marked_by: &str, request: &str| -> Vec<String> {
+        let into_default = request == "into the default branch";
+        let mut case = Case::new();
+        if marked_by == "the default branch" {
+            case.write(".gitattributes", marks);
+        }
+        case.base = case.push("onchain/there.sol", &contract("THERE"));
+        let main = case.base.clone();
+        if marked_by == "the branch below" {
+            case.write(".gitattributes", marks);
+        }
+        let below = case.push("README.md", "below\n");
+        if !into_default {
+            case.base = below;
+        }
+        case.write(".gitattributes", marks);
+        let head = case.push_built("onchain/here.sol", &contract("HERE"));
+        let git = |args: &[&str]| case.origin().git(args).expect("git");
+        git(&["branch", "change", head.as_str()]);
+        git(&["reset", "-q", "--hard", main.as_str()]);
+        if let Some(open) = &mut *case.open.0.lock().expect("the requests") {
+            for own in open {
+                own.below = into_default.then(|| "change".to_owned());
+            }
+        }
+        case.build = case.asks().build;
+        if request == "from outside" {
+            case.opened_outside();
+            case.pass(&head);
+        }
+        let linted = case.says(&head);
+        assert!(!linted.has_gaps(), "{linted:?}");
+        linted.finds.iter().map(ToString::to_string).collect()
+    };
+    for request in ["into the default branch", "into another", "from outside"] {
+        assert_eq!(finds("the default branch", request), [""; 0]);
+        for marked_by in ["the branch below", "the request"] {
+            let found = finds(marked_by, request);
+            let [find] = found.as_slice() else {
+                panic!("one place, marked by {marked_by}: {found:?}")
+            };
+            assert_eq!(
+                find.ends_with("which counts once the default branch says so"),
+                request != "from outside",
+                "{find}"
+            );
+        }
+    }
 }
 
 /// A block that stands in a file whose path has other than ASCII letters, which git quotes in a list of lines. Breaks: read
@@ -1931,8 +1989,8 @@ fn without_a_fence_a_stranger_s_text_is_unread_and_keeps_its_merge() {
     assert_eq!(case.looks.stops(&pr, &head, &case.unread()), None);
 }
 
-/// Breaks: let a stranger's request merge before the lints looked, or with a find of one that refuses; or make it a draft, or
-/// write to anybody of it, as is done of ours.
+/// Breaks: let a stranger's request merge before the lints looked, or with a find of one that refuses; have it wait for a
+/// build, which none makes; or make it a draft, or write to anybody of it, as is done of ours.
 #[test]
 fn a_find_keeps_the_merge_of_a_stranger_s_request_and_nobody_is_told() {
     let mut case = Case::new();
@@ -1941,7 +1999,10 @@ fn a_find_keeps_the_merge_of_a_stranger_s_request_and_nobody_is_told() {
     let pr = URL.parse().expect("a pull request");
     case.pass(&head);
     let stop = case.looks.stops(&pr, &head, &UnreadFiles::default());
-    assert!(matches!(stop, Some(Gap::NotYet(_))), "no build: {stop:?}");
+    let Some(Gap::Tool(why)) = stop else {
+        panic!("no build: {stop:?}")
+    };
+    assert!(why.contains(OUTSIDE), "{why}");
     case.built(&head, &[NEXT]);
     for _ in 0..3 {
         assert_eq!(case.pass(&head).0, Vec::new());
@@ -2317,7 +2378,7 @@ fn the_change_of_a_clone_is_told_by_its_build_alone() {
     };
     let of = (&case.shelf(), &rules, &HeadBuild::Never);
     let gap = Err(Gap::Tool("no daemon runs".to_owned()));
-    let linted = Linter::in_clone(of, &asked, &paths.into(), gap);
+    let linted = Linter::in_clone(of, &asked, (&paths.into(), &Written::default()), gap);
     let [found] = linted.finds.as_slice() else {
         panic!("not one find: {linted:?}");
     };

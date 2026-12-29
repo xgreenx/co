@@ -48,6 +48,7 @@ use jiff::Timestamp;
 use crate::lints::{
     Case,
     Held,
+    contract,
     large,
 };
 
@@ -131,6 +132,29 @@ fn the_texts_of_a_clone_are_parsed_in_the_sandbox() {
     assert_eq!(again, TextsRead::Unknown);
 }
 
+/// Breaks: ask about a copy in a file that the commit before the change calls generated; or pass over one that the change
+/// itself calls so.
+#[test]
+fn a_copy_in_a_generated_file_of_a_clone_is_asked_of_nobody() {
+    let marks = "onchain/here.sol linguist-generated\n";
+    let copied = |marked_before: bool| -> Vec<String> {
+        let mut clone = Texts::new();
+        if marked_before {
+            clone.case.write(".gitattributes", marks);
+        }
+        let there = clone.case.push("onchain/there.sol", &contract("THERE"));
+        clone.texts.0.base = there;
+        clone.case.write(".gitattributes", marks);
+        let here = clone.case.push("onchain/here.sol", &contract("HERE"));
+        clone.texts.0.head = here;
+        let linted = clone.said(&clone.served());
+        assert!(!linted.has_gaps(), "{linted:?}");
+        linted.finds.into_iter().map(|one| one.file).collect()
+    };
+    assert_eq!(copied(true), [""; 0]);
+    assert_eq!(copied(false), ["onchain/here.sol"]);
+}
+
 /// Break: parse the texts all the same, or say nothing of them, where the system starts no sandbox.
 #[test]
 fn without_a_sandbox_each_text_of_a_clone_is_told_as_unread() {
@@ -147,7 +171,9 @@ fn without_a_sandbox_each_text_of_a_clone_is_told_as_unread() {
 #[test]
 fn the_names_in_a_clone_s_change_are_cut() {
     let mut clone = Texts::new();
-    clone.texts.0.head = clone.case.push("site/ne\u{200b}xt.ts", &large("next"));
+    // A copy is told at one place alone, so the second file holds another block.
+    let next = large("next").replace("go();", "wait(1);");
+    clone.texts.0.head = clone.case.push("site/ne\u{200b}xt.ts", &next);
     let linted = clone.said(&clone.served());
     let mut found: Vec<&str> = linted.finds.iter().map(|one| one.file.as_str()).collect();
     found.sort();

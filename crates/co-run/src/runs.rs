@@ -614,6 +614,7 @@ impl Runs {
             compiled_anew: BTreeSet::new(),
             shut: None,
             losses: 0,
+            unsigned: 0,
             cleared: None,
             unsent: None,
             ended: None,
@@ -999,7 +1000,8 @@ impl Runs {
                     | End::Answered(_)
                     | End::Released
                     | End::Over(_)
-                    | End::Silent(_),
+                    | End::Silent(_)
+                    | End::Cut(_),
                 )
                 | None => continue,
             };

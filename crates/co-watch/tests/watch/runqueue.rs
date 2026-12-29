@@ -524,7 +524,7 @@ fn the_log_of_an_ended_job_is_asked_for_once() {
 #[test]
 fn three_jobs_of_github_answer_for_a_whole_run() {
     let build = tempfile::tempdir().expect("a folder");
-    let settings = "programs = [\"cargo test\"]\n[leaves]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\
+    let settings = "programs = [\"cargo test\"]\n[leaves]\nunseen = []\nthreads = 4\n\
                     [leaves.whole.\"xgreenx/co\"]\nbranch = \"linux/\"\ntests = \"Tests on Linux\"\n";
     fs::write(build.path().join("lanes.toml"), settings).expect("the settings");
     let lanes = Lanes::of(&Build::at(build.path())).expect("the settings");

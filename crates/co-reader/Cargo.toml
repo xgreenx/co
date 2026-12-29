@@ -15,6 +15,8 @@ test = false
 bench = false
 
 [dependencies]
+# base64: the bytes of a file that a session is given, and that go from one program of ours to the other.
+base64.workspace = true
 co-core.workspace = true
 co-github.workspace = true
 # co-ledger: the owner's decisions, which a note is held against.

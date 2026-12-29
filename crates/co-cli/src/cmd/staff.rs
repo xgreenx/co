@@ -1,6 +1,7 @@
 //! `staff`, `harness` and `join`: members and their sessions.
 
 mod manager;
+pub mod overview;
 
 use clap::{
     ArgGroup,
@@ -68,10 +69,7 @@ use co_messages::{
         ShowRoute,
     },
 };
-use co_review::fresh::{
-    FreshStart,
-    HandOver,
-};
+use co_review::fresh::FreshStart;
 use co_roles::roles::TaskPin;
 use co_session::prompt::Prompted;
 use co_staff::{
@@ -128,7 +126,6 @@ use std::{
     collections::BTreeMap,
     ffi::OsStr,
     fmt,
-    fs,
     io::{
         self,
         IsTerminal,
@@ -160,7 +157,14 @@ use crate::{
             Print,
             Sent,
         },
-        staff::manager::ManagerCard,
+        staff::{
+            manager::ManagerCard,
+            overview::{
+                Overview,
+                OverviewArgs,
+                OverviewRoute,
+            },
+        },
     },
     main_head::MainHead,
     unwound::Unwound,
@@ -242,6 +246,9 @@ pub struct RunArgs {
 pub enum StaffCommand {
     /// this member's role card and standing loop
     Card(CardArgs),
+    /// what goes on now, on one page: who works on what, the open requests, the holds, your promises, the next rows and
+    /// the asks that wait on you
+    Overview(OverviewArgs),
     /// each member: role, state and queue
     List(ListArgs),
     /// put a session on the staff, under a name and a role (manager)
@@ -280,7 +287,9 @@ impl CliCommand for StaffArgs {
                 QueueCheck::Resolve
             }
             StaffArgs::Staff(StaffCommand::Card(_)) => QueueCheck::Read,
-            StaffArgs::Staff(StaffCommand::List(_)) => QueueCheck::Read,
+            StaffArgs::Staff(StaffCommand::List(_) | StaffCommand::Overview(_)) => {
+                QueueCheck::Read
+            }
             StaffArgs::Staff(
                 StaffCommand::Hire(_)
                 | StaffCommand::Fire(_)
@@ -330,6 +339,7 @@ impl CliCommand for StaffArgs {
                     .map_err(|e| Refusal::new(format!("co staff list: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
+            StaffArgs::Staff(StaffCommand::Overview(overview)) => overview.run(ctx),
             StaffArgs::Harness(HarnessCommand::Run(run)) => run.run(ctx),
             StaffArgs::Harness(HarnessCommand::Usage(usage)) => usage.run(ctx),
             StaffArgs::Staff(StaffCommand::Card(card)) => {
@@ -356,6 +366,8 @@ impl CliCommand for StaffArgs {
                     doorbell: &Doorbell::of(&home),
                     stands: company,
                     start,
+                    began_empty: input.source.empty() == Some(true)
+                        && company.nested().is_ok_and(|nested| !nested),
                 };
                 let co = card
                     .co
@@ -573,10 +585,6 @@ const BEGAN: &str = "began";
 const QUIET: &str = "quiet";
 /// The staff log's kind of a line on a member's rest.
 const REST: &str = "rest";
-/// The list of its open work a member keeps in its folder of [`Home::work`].
-const OPEN_WORK: &str = "open.md";
-/// A longer note is told to the member who keeps it: about 4000 tokens.
-const LONG_NOTE: u64 = 16_000;
 
 /// `co staff quiet`: how this machine's builds go.
 #[derive(Debug, Args)]
@@ -1339,8 +1347,8 @@ pub enum Start {
     Compacted,
     /// Another conversation began that remembers what the member did.
     Other,
-    /// An empty one began; its member's last one ran since the time given.
-    Empty(At),
+    /// An empty one began.
+    Empty,
     /// Another one began, and the staff log does not say so, for the reason given.
     Unwritten(String),
 }
@@ -1376,9 +1384,9 @@ impl StartInput {
         }
         let roster = Roster::of(&**company.reader()?)?;
         let session = &company.session()?.id;
-        let Some(running) = roster.running.get(session) else {
+        if !roster.running.contains_key(session) {
             return Ok(Start::Same);
-        };
+        }
         let written = || -> Result<Option<Began>, Refusal> {
             let served = &company.config()?.routing.fresh_start;
             let fresh = FreshStart {
@@ -1399,7 +1407,7 @@ impl StartInput {
         };
         Ok(match written() {
             Ok(None) => Start::Same,
-            Ok(Some(began)) if began.empty => Start::Empty(running.since),
+            Ok(Some(began)) if began.empty => Start::Empty,
             Ok(Some(_)) => Start::Other,
             Err(why) => Start::Unwritten(why.to_string()),
         })
@@ -1468,6 +1476,8 @@ pub struct Desk<'d> {
     pub stands: &'d dyn Stands,
     /// What this start of the session changed.
     pub start: Start,
+    /// Whether nothing is said yet in the member's own conversation, whatever the staff log says of it.
+    pub began_empty: bool,
 }
 
 /// What the daemon tells of the session a card is for: a person's stop of it, and its open items.
@@ -1485,6 +1495,9 @@ pub trait Stands {
 
     /// The owner's decisions that hold for the member's open rows, as `room` takes them; none when none holds.
     fn decided(&self, room: HookRoom) -> Result<Option<String>, Refusal>;
+
+    /// What goes on now.
+    fn overview(&self) -> Result<Overview, Refusal>;
 }
 
 impl Stands for Company<'_> {
@@ -1508,6 +1521,10 @@ impl Stands for Company<'_> {
             &DecisionsAsk::InForce(room),
             ANSWER,
         )?)
+    }
+
+    fn overview(&self) -> Result<Overview, Refusal> {
+        Ok(daemon::ask::<OverviewRoute>(self.daemon()?, &(), ANSWER)?)
     }
 }
 
@@ -1564,22 +1581,27 @@ impl CardArgs {
                 if desk.start == Start::Compacted {
                     text.push_str(&card.compacted());
                 }
-                if let Some(note) = desk.note(&member.name) {
+                let leads = member.role == TEAM_LEAD;
+                if !leads && desk.start == Start::Empty {
                     text.push_str(&format!(
-                        "\n\nThis conversation is empty. Your last one left you a note: read `{}` first, with the Read tool.{}\n",
-                        note.0.display(),
-                        note.too_long()
-                    ));
-                }
-                if let Some(open) = desk.open_work(&member.name) {
-                    text.push_str(&format!(
-                        "\n\nYour own list of open work: read `{}` next, before anything new.{}\n",
-                        open.0.display(),
-                        open.too_long()
+                        "\n\nThis conversation is empty. `{co} next` names what waits on you, and `{co} summary <task> <row>` \
+                         prints how far a row of yours is.\n"
                     ));
                 }
                 let mut room = self.room();
                 room.take(&format!("{text}{GAP}"));
+                // A lead goes on from what the store holds.
+                if leads && desk.began_empty && !desk.in_wake {
+                    let page = match desk.stands.overview() {
+                        Ok(overview) => overview.text(co, room.less(DECISIONS)),
+                        Err(why) => format!(
+                            "What goes on now was not read: {why}. `{co} staff overview` prints it.\n"
+                        ),
+                    };
+                    let page = format!("{GAP}{page}");
+                    room.take(&page);
+                    text.push_str(&page);
+                }
                 match desk.stands.decided(room) {
                     Ok(None) => {}
                     Ok(Some(decided)) => text.push_str(&format!("{GAP}{decided}\n")),
@@ -1629,24 +1651,8 @@ impl CardArgs {
     }
 }
 
-/// A note that a member keeps for itself.
-trait Kept {
-    /// What its member reads beside its name where it is long, with a space before it; else nothing.
-    fn too_long(&self) -> String;
-}
-
-impl Kept for HandOver {
-    fn too_long(&self) -> String {
-        match fs::metadata(&self.0) {
-            Ok(note) if note.len() > LONG_NOTE => format!(
-                " It holds {} KB, and each start reads it again: cut it to {} KB at once, to what still holds.",
-                note.len() / 1000,
-                LONG_NOTE / 1000
-            ),
-            _ => String::new(),
-        }
-    }
-}
+/// The characters of a lead's start that its page leaves for the owner's decisions.
+const DECISIONS: usize = 1_000;
 
 impl Desk<'_> {
     /// What keeps the session from its work, as the line it reads first: the owner's hold, else a person's stop of it;
@@ -1660,28 +1666,6 @@ impl Desk<'_> {
                 "the daemon did not say whether a stop of yours stands: {why}; wait for {OWNER}"
             ))
         })
-    }
-
-    /// The note `member` wrote in its last conversation for this one, which began empty; none for any other start.
-    fn note(&self, member: &str) -> Option<HandOver> {
-        let Start::Empty(since) = self.start else {
-            return None;
-        };
-        let note = HandOver::of(&self.home.work(), member);
-        note.written_since(since).then_some(note)
-    }
-
-    /// The list of open work that `member` keeps in its work folder, or its note for a next conversation where that is
-    /// newer; none when it keeps no list, an empty one, or that note is what it reads already.
-    fn open_work(&self, member: &str) -> Option<HandOver> {
-        let work = self.home.work();
-        let list = HandOver(work.join(member).join(OPEN_WORK));
-        let listed = list.written()?;
-        let note = HandOver::of(&work, member);
-        if note.written().is_none_or(|noted| noted <= listed) {
-            return Some(list);
-        }
-        self.note(member).is_none().then_some(note)
     }
 
     /// Whether a watcher's wake of `member` runs now; never inside a wake, whose own claude is no wake.

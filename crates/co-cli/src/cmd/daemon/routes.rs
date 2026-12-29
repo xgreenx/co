@@ -69,7 +69,6 @@ use super::{
 use crate::cmd::{
     doers::FetchesAs as _,
     slack::{
-        members::Members,
         released::ReleasedTasks,
         shelf::{
             ShelfSources,
@@ -156,13 +155,13 @@ impl Common<'_> {
     }
 
     /// The server of every route: the messages', the company's views', GitHub's events', which tells `arrived` of
-    /// each, the listener's word of missed ones, which goes to `missing` and `arrived`, and the tally's; and the presses
-    /// that its daemon goes on with.
+    /// each, the listener's word of missed ones, which goes to `missing` and `arrived`, the tally's and those of the
+    /// `chat`; and the presses that its daemon goes on with.
     pub fn server(
         &self,
         arrived: SyncSender<()>,
         missing: SyncSender<()>,
-        chat: Option<Members>,
+        chat: Vec<Arc<dyn Handler>>,
     ) -> Result<(Server, Option<Tended>), Refusal> {
         let (news, heard) = PressNews::of(Arc::clone(&self.room));
         let judges = Judges {
@@ -213,10 +212,7 @@ impl Common<'_> {
                 .unwrap_or_default(),
         );
         handlers.extend(challenges);
-        handlers.extend(
-            chat.map(|chat| chat.handlers(&self.identify))
-                .unwrap_or_default(),
-        );
+        handlers.extend(chat);
         handlers.push(Arc::new(Misses {
             missing,
             arrived,

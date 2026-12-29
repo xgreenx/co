@@ -414,6 +414,8 @@ struct OfLint {
 pub struct OverTree {
     /// The lints.
     pub lints: BTreeSet<LintName>,
+    /// The files among those that the change touches that a program writes, by what the repository declares.
+    pub made: BTreeSet<String>,
 }
 
 /// Settings that can't be followed.
@@ -576,6 +578,7 @@ impl LintRules {
         });
         OverTree {
             lints: on.map(|lint| LintName::fixed(lint.name)).collect(),
+            made: BTreeSet::new(),
         }
     }
 

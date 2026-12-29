@@ -113,7 +113,7 @@ impl Way<'_> {
         };
         let mut wanted = apart(match self.passed_since(&named)? {
             Some(newest) => newest,
-            None => self.wanted(named)?,
+            None => self.proven(named)?,
         });
         if let Some((ran, passed)) = ran
             && (*ran == wanted.commit.rev

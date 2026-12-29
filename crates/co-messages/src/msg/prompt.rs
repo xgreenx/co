@@ -37,6 +37,7 @@ use crate::{
         Posted,
         PromptRoute,
     },
+    files::Files,
     members::Staff,
     messages::{
         record::Sent,
@@ -53,7 +54,6 @@ use crate::{
             Deliveries,
             Seen,
         },
-        reads::Reading,
         shown::Shown,
         stamps::Stamps,
         wait::Hearing,
@@ -93,6 +93,8 @@ pub struct Prompting {
     pub starts: Arc<dyn Starts>,
     /// Which settings their sessions run with.
     pub stamps: Arc<Stamps>,
+    /// The files that messages from a chat name.
+    pub files: Files,
     /// The daemon's clock.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
@@ -181,7 +183,7 @@ impl Answer<PromptRoute> for Prompting {
             Err(delivery) => return Ok(delivery),
         };
         let reach = self.staff.reach()?;
-        Ok(Delivery::Carries(Reading::received(&reach, &heard)?))
+        Ok(Delivery::Carries(self.files.received(&reach, &heard)?))
     }
 }
 
@@ -252,7 +254,7 @@ impl Prompting {
             return Ok(posted);
         }
         let reach = self.staff.reach()?;
-        let received = Reading::received(&reach, &fresh)?;
+        let received = self.files.received(&reach, &fresh)?;
         let (shown, left) = Shown::fitting(received, ask.room, HookRoom::hook());
         posted.pending |= left > 0 || !shown.is_empty();
         posted.shown = shown;

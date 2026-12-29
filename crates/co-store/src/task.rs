@@ -394,6 +394,17 @@ pub struct Take {
     pub repos: Vec<Repo>,
 }
 
+/// How far a member came with a plan row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Summary {
+    /// When it was written.
+    pub at: At,
+    /// The id of the member who wrote it.
+    pub by: String,
+    /// The text.
+    pub text: String,
+}
+
 /// The owner's pause of a task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pause {
@@ -464,6 +475,8 @@ pub struct Task {
     pub points: BTreeMap<String, BTreeMap<PointId, PointAnswered>>,
     /// What the builder of a plan row said is still to come there after its merges, by row id.
     pub later: BTreeMap<String, Later>,
+    /// The newest summary of each plan row, by row id: what its member wrote as one, or said as it let the row go.
+    pub summaries: BTreeMap<String, Summary>,
     /// How far its member came with each plan row it last let go, by row id.
     pub row_lefts: IndexMap<String, Left>,
     /// Each member that ever took a plan row, by row id: one that gave it back stays.
@@ -730,6 +743,21 @@ impl Task {
                     self.wrote.entry(pr).or_default().insert(member);
                 }
                 self.row_takes.shift_remove(&row);
+                // What `co` or another member says of the work is no summary by who did it.
+                if self.names.get(&member) == Some(&left.name) {
+                    let said: Vec<String> = left
+                        .parts()
+                        .map(|(part, said)| format!("{part}: {said}"))
+                        .collect();
+                    if !said.is_empty() {
+                        let summary = Summary {
+                            at: event.at,
+                            by: member,
+                            text: said.join("\n"),
+                        };
+                        self.summaries.insert(row.clone(), summary);
+                    }
+                }
                 self.row_lefts.insert(row, (**left).clone());
             }
             Body::Unassigned(unassigned) => {
@@ -1029,6 +1057,15 @@ impl Task {
             Body::PointAnswered(said) => {
                 let row = self.points.entry(said.row.clone()).or_default();
                 row.insert(said.answered.point, (**said).clone());
+            }
+            Body::Summed(summed) => {
+                let summary = Summary {
+                    at: event.at,
+                    by: self.member_id(&session).to_owned(),
+                    text: summed.text.clone(),
+                };
+                self.summaries
+                    .insert(Row::id_of(&summed.row).to_owned(), summary);
             }
             Body::Chatted(chatted) => self.chatted = Some((**chatted).clone()),
             Body::ReposAdded(added) => self.repos.extend(named(&added.repos)),

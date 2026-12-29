@@ -250,7 +250,8 @@ impl Texts<'_> {
 
 impl Tree<'_> {
     /// The blocks that the change adds and that stand somewhere else in the repository too, in the same language, each
-    /// with its file and all its places: one find for those of a file that stand in the same others.
+    /// with its file and all its places: one find for those of a file that stand in the same others. One in a file that a
+    /// program writes is none, but a block elsewhere may be a copy of it.
     pub(crate) fn copied(&self) -> Vec<(String, Find)> {
         let touched = Touched::of(self.changed);
         let runs: HashSet<u64> = touched.after.values().flat_map(Hashes::runs).collect();
@@ -285,11 +286,8 @@ impl Tree<'_> {
         let copies = detect_prepared(groups, WORDS, LINES, &PathFilters::default());
         let new: BTreeSet<Side<'_>> = copies
             .iter()
-            .filter_map(|copy| {
-                let (one, other) =
-                    (Side::of(&copy.fragment_a), Side::of(&copy.fragment_b));
-                [other, one].into_iter().find(|side| touched.adds(*side))
-            })
+            .flat_map(|copy| [&copy.fragment_a, &copy.fragment_b].map(Side::of))
+            .filter(|side| !self.made.contains(side.file) && touched.adds(*side))
             .collect();
         // Blocks of the same words share their places.
         let mut stands: HashMap<&[u64], Vec<Stands>> = HashMap::new();

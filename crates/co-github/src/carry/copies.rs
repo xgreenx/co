@@ -344,6 +344,19 @@ impl Copies {
         })
     }
 
+    /// The commit where `head` left the main branch of `repo` as it stands now; none where the two share none.
+    pub fn left_main(&self, repo: &Repo, head: &Sha) -> Result<Option<Sha>> {
+        let turn = self.turns.enter().entry(repo.clone()).or_default().clone();
+        let copy = self.mirrors.of(repo).within(self.fetch);
+        let fetching = turn.write().whole();
+        self.fetched(repo, || copy.fetch_main())?;
+        drop(fetching);
+        self.told(repo, &[head], |copy| match copy.has(&[head])? {
+            true => Ok(Some(copy.fork(&copy.newest()?, head)?)),
+            false => Ok(None),
+        })
+    }
+
     /// What `tell` says of the commits `of` in the copy of `repo`, which fetches them once where `tell` finds one
     /// lacking.
     fn told<T>(
@@ -365,7 +378,7 @@ impl Copies {
             let fetches = *fetching == seen;
             if fetches {
                 *fetching += 1;
-                self.fetch_of(repo, &copy, of)?;
+                self.fetched(repo, || copy.hold(of))?;
             }
             // Whoever fetched meanwhile may have brought them. To tell may take long, and keeps no other reader waiting.
             let reading = RwLockWriteGuard::downgrade(fetching);
@@ -387,8 +400,8 @@ impl Copies {
 }
 
 impl Copies {
-    /// Fetches `of` into `copy`, the copy of `repo`; refused without a fetch for an hour after one that ran out of time.
-    fn fetch_of(&self, repo: &Repo, copy: &Mirror<'_>, of: &[&Sha]) -> Result<()> {
+    /// Has `fetch` bring something into the copy of `repo`; refused without a fetch for an hour after one that ran out of time.
+    fn fetched(&self, repo: &Repo, fetch: impl FnOnce() -> Result<()>) -> Result<()> {
         let since = self.late.enter().get(repo).copied();
         if let Some(left) = since.and_then(|since| LATE_REST.checked_sub(since.elapsed()))
         {
@@ -397,7 +410,7 @@ impl Copies {
                 left,
             });
         }
-        let fetched = copy.hold(of);
+        let fetched = fetch();
         match &fetched {
             Err(why) if why.late() => {
                 self.late.enter().insert(repo.clone(), Instant::now())

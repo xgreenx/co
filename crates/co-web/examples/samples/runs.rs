@@ -155,6 +155,7 @@ impl Queue {
             finds: None,
             shut: None,
             losses: 0,
+            unsigned: 0,
             ended: ended.map(at).transpose()?,
             end,
         };

@@ -36,6 +36,7 @@ mod seat;
 pub(crate) mod shape;
 mod state;
 mod step;
+mod summary;
 mod tag;
 mod take;
 mod unassign;
@@ -191,6 +192,7 @@ pub use seat::{
 pub use shape::ShapeArgs;
 pub use state::StateArgs;
 pub use step::StepArgs;
+pub use summary::SummaryArgs;
 pub use tag::TagArgs;
 pub use take::TakeArgs;
 pub use unassign::UnassignArgs;
@@ -252,7 +254,7 @@ impl Keys {
 }
 
 handed! {
-    /// `assign`, `take`, `unassign`, `handover`, `plan`, `route` and `step`: forward steps on a task.
+    /// `assign`, `take`, `unassign`, `handover`, `plan`, `route`, `summary` and `step`: forward steps on a task.
     pub enum ForwardArgs {
         Assign(AssignArgs),
         Take(TakeArgs),
@@ -265,6 +267,7 @@ handed! {
         Plan(PlanArgs),
         Route(RouteArgs),
         Point(PointArgs),
+        Summary(SummaryArgs),
         Step(StepArgs),
     }
 }

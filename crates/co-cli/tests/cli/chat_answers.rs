@@ -37,6 +37,7 @@ use co_reader::{
     ApiKey,
     Ask,
     AskError,
+    Payer,
     Shelf,
     SlackLevel,
     Written,
@@ -116,8 +117,11 @@ fn answers(
         claude: PathBuf::from("/opt/claude"),
         git: PathBuf::from("/opt/git"),
         co: PathBuf::from("/opt/co"),
-        key: "made-up-key".parse()?,
-        home: home.to_owned(),
+        payer: Payer::Key {
+            key: "made-up-key".parse()?,
+            home: home.to_owned(),
+        },
+        folder: home.to_owned(),
         env: Env::current(),
         build,
         approvals: Config::load(&Build::compiled())?.approvals,
@@ -129,6 +133,7 @@ fn alone(message: &str) -> Written<'_> {
     Written {
         message,
         in_task: false,
+        files: &[],
     }
 }
 
@@ -149,6 +154,7 @@ fn an_answer_goes_by_the_model_and_the_limits_of_the_settings() -> Outcome {
     let replied = answers.reply(&ChatQuestion {
         question: "Is the refund live?",
         thread: &[],
+        files: &[],
         shelf: &Shelf::default(),
         level: SlackLevel::Company,
         rules: "Name the unit.",
@@ -261,9 +267,9 @@ fn a_start_empties_the_sessions_home() -> Outcome {
     let folder = tempfile::tempdir()?;
     let home = folder.path().join("claude");
     let answers = answers(Arc::new(Claude::default()), &home)?;
-    answers.clear_home()?;
+    answers.clear_folder()?;
     fs::write(home.join("left"), "a page of a task kept back since")?;
-    answers.clear_home()?;
+    answers.clear_folder()?;
     assert_eq!(fs::read_dir(&home)?.count(), 0);
     assert_eq!(fs::metadata(&home)?.permissions().mode() & 0o777, 0o700);
     Ok(())
