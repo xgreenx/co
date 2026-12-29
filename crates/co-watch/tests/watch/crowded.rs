@@ -1859,6 +1859,8 @@ fn a_place_is_kept_for_as_long_as_its_draft_is_tested() {
         public: false,
         part: None,
         in_turn: None,
+        carries: Vec::new(),
+        carried_by: None,
         picked: None,
         push: None,
         trial: false,

@@ -1006,3 +1006,141 @@ fn clippy_alone_is_asked_for_its_words_as_data() -> Outcome {
     }
     Ok(())
 }
+
+/// A run of Clippy that carries one of [`TEST`], for the other machine alone, and what that one says of them both: the first
+/// passes, the second fails with 7.
+fn carrying(bench: &Bench) -> Outcome<(What, String)> {
+    let alone = |what: What| What {
+        server: Some("a push".to_owned()),
+        ..what
+    };
+    let what = What {
+        carries: vec![alone(bench.run(&TEST)?)],
+        ..alone(bench.run(&["cargo", "clippy", "--workspace"])?)
+    };
+    let sent = bench.folder().join("sent");
+    let says = format!(
+        "commit=$(sed -n '1s/.*\"commit\":\"\\([0-9a-f]*\\)\".*/\\1/p' '{}')\nmark=\"each on $commit:\"\n{STARTED}\n\
+         echo \"$mark 1 begins\"\necho 'of clippy'\necho \"$mark 1 ended 0 3\"\n\
+         echo \"$mark 2 begins\"\n{PASSED}\necho \"$mark 2 ended 7 5\"\n{}",
+        sent.display(),
+        ends(1)
+    );
+    Ok((what, says))
+}
+
+/// Breaks: ask for a place for each; send a job for each; give both the job's own end; or mix their logs.
+#[test]
+fn runs_that_go_together_take_one_place_and_end_each_by_itself() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let (what, says) = carrying(&bench)?;
+    let jobs = bench.folder().join("jobs");
+    let call = format!(
+        "echo job >> '{}'\n{}\n{says}",
+        jobs.display(),
+        bench.hears("none")
+    );
+    let id = queue.sent_by(&bench, what, &call)?;
+    assert_eq!(
+        queue.ended(id),
+        State::Ended(End::Passed),
+        "{}",
+        queue.output(id)
+    );
+    let first = queue.runs.one(id)?.entry;
+    let [second] = &queue.runs.carried(&first)?[..] else {
+        return Err(queue.output(id).into());
+    };
+    assert_eq!(second.state, State::Ended(End::Failed(Some(7))));
+    assert_eq!(second.entry.what.command, TEST);
+    assert!(first.what.takes_place_there());
+    assert!(!second.entry.what.takes_place_there());
+    assert_eq!(second.entry.started, first.started);
+    assert_eq!(fs::read_to_string(&jobs)?, "job\n");
+    let (own, other) = (queue.output(id), queue.output(second.entry.id));
+    assert!(
+        own.contains("of clippy") && !own.contains("3 passed"),
+        "{own}"
+    );
+    assert!(
+        other.contains("3 passed") && !other.contains("of clippy"),
+        "{other}"
+    );
+    Ok(())
+}
+
+/// Breaks: end the runs of a job that nobody took; or start only the first of them when the machine answers.
+#[test]
+fn runs_that_go_together_wait_together_for_a_closed_machine() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let (what, says) = carrying(&bench)?;
+    let tried = bench.folder().join("tried");
+    let call = format!(
+        "if [ ! -e '{0}' ]; then touch '{0}'; exit 255; fi\n{1}\n{says}",
+        tried.display(),
+        bench.hears("none")
+    );
+    for pipe in ["news.up", "news.go"] {
+        queue.pipe(pipe);
+    }
+    let id = queue.sent_by(&bench, what, &call)?;
+    queue.started("news");
+    let waits = queue.runs.one(id)?.entry;
+    for seen in queue.runs.carried(&waits)?.iter() {
+        assert_eq!((&seen.state, seen.entry.started), (&State::Waiting, None));
+    }
+    // Another run has the machine answer again.
+    let other = queue.sent_by(
+        &bench,
+        bench.run(&TEST)?,
+        &format!("{}\n{STARTED}\n{PASSED}\n{}", bench.hears("none"), ends(0)),
+    )?;
+    assert_eq!(queue.ended(other), State::Ended(End::Passed));
+    bench
+        .folder()
+        .join("call")
+        .script(&format!("#!/bin/sh\n{call}\n"))?;
+    queue.go("news");
+    assert_eq!(
+        queue.ended(id),
+        State::Ended(End::Passed),
+        "{}",
+        queue.output(id)
+    );
+    let carried = queue.runs.carried(&queue.runs.one(id)?.entry)?;
+    let states: Vec<&State> = carried.iter().map(|seen| &seen.state).collect();
+    assert_eq!(states, [&State::Ended(End::Failed(Some(7)))]);
+    Ok(())
+}
+
+/// Breaks: leave one of them in the queue once the job is out; or say of one that its process died.
+#[test]
+fn a_run_taken_out_takes_those_of_its_job_along() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let line = bench.folder().join("line");
+    mkfifo(&line, Mode::S_IRWXU)?;
+    let (what, _) = carrying(&bench)?;
+    let call = format!(
+        "exec 3> '{}'\necho up >&3\necho 'base none'\n{STARTED}\nexec sleep 60",
+        line.display()
+    );
+    let id = queue.sent_by(&bench, what, &call)?;
+    fs::File::open(line)?.read_exact(&mut [0; 3])?;
+    let carried = queue.runs.carried(&queue.runs.one(id)?.entry)?;
+    let [second] = &carried[..] else {
+        return Err(queue.output(id).into());
+    };
+    let out = Out {
+        by: "Ada".to_owned(),
+        why: "no longer needed".to_owned(),
+        at: SystemClock.now().into(),
+    };
+    assert!(queue.runs.take_out(second.entry.id, &out, GRACE)?);
+    for id in [id, second.entry.id] {
+        let State::Out { out: said, .. } = queue.ended(id) else {
+            return Err(format!("run {id}: {}", queue.output(id)).into());
+        };
+        assert_eq!(said, out);
+    }
+    Ok(())
+}

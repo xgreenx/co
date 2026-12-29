@@ -11,7 +11,7 @@ use std::{
     fs::File,
     io::{
         self,
-        Write as _,
+        Write,
     },
     mem,
     num::NonZeroUsize,
@@ -38,6 +38,7 @@ use std::{
 };
 
 use co_core::{
+    At,
     Clock,
     Env,
     Exited,
@@ -61,8 +62,10 @@ use signal_hook::{
 
 use crate::{
     away::{
+        Came,
         Host,
         Sends,
+        Sent,
         Stays,
     },
     cache::{
@@ -213,6 +216,17 @@ pub struct Turn {
     quiet: Quiet,
     /// How long its command may say nothing.
     silence: Option<SignedDuration>,
+    /// The runs that its job does too.
+    carried: Vec<Carried>,
+}
+
+/// A run that the job of another does.
+#[derive(Debug)]
+struct Carried {
+    turn: Turn,
+    log: File,
+    /// How it ended; none before.
+    end: Option<End>,
 }
 
 impl Turn {
@@ -235,9 +249,28 @@ impl Turn {
             build: None,
             quiet: Quiet::default(),
             silence: None,
+            carried: Vec::new(),
         };
         turn.runs.write(&turn.entry)?;
-        Ok(turn)
+        turn.carrying()
+    }
+
+    /// The same, with a run in the queue for each command that it carries.
+    fn carrying(mut self) -> Result<Turn, TurnError> {
+        for what in self.entry.what.carries.clone() {
+            let what = What {
+                carried_by: Some(self.entry.id),
+                ..what
+            };
+            let place = self.runs.add(what, self.entry.added)?;
+            let (turn, log) = place.taken(&self.runs)?;
+            self.carried.push(Carried {
+                turn,
+                log,
+                end: None,
+            });
+        }
+        Ok(self)
     }
 
     /// The same, going quietly where `quiet` holds when its turn comes.
@@ -275,7 +308,7 @@ impl Turn {
         let mut over = Over::default();
         loop {
             if let Some(out) = self.runs.taken_out(self.entry.id)? {
-                self.runs.write_out(self.entry.clone(), &out)?;
+                self.goes_out(&out)?;
                 return Ok(false);
             }
             if let Standing::Behind(ahead) = self.standing(places, &mut over)? {
@@ -294,18 +327,34 @@ impl Turn {
             };
             if !stop.holds() && self.runs.taken_out(self.entry.id)?.is_none() {
                 if let Some(out) = stop.takes_out() {
-                    self.runs.put_out(self.entry.id, &out)?;
-                    self.runs.write_out(self.entry.clone(), &out)?;
+                    self.goes_out(&out)?;
                     return Ok(false);
                 }
                 self.build = Some(self.runs.build(self.entry.id)?);
-                self.entry.started = Some(clock.now().into());
                 self.entry.place = place;
-                self.runs.write(&self.entry)?;
+                self.starts(Some(clock.now().into()))?;
                 return Ok(true);
             }
             drop(order);
         }
+    }
+
+    /// Writes `started` as the time at which the job began, for each run that it does.
+    fn starts(&mut self, started: Option<At>) -> Result<(), RunsError> {
+        for run in &mut self.carried {
+            run.turn.starts(started)?;
+        }
+        self.entry.started = started;
+        self.runs.write(&self.entry)
+    }
+
+    /// Writes that `out` took it out before its turn, with the runs that it carries.
+    fn goes_out(&self, out: &Out) -> Result<(), RunsError> {
+        for run in &self.carried {
+            run.turn.goes_out(out)?;
+        }
+        self.runs.put_out(self.entry.id, out)?;
+        self.runs.write_out(self.entry.clone(), out)
     }
 
     /// Where the run stands now. What holds at its turn decides whether it goes quietly, not what held when it was added.
@@ -381,6 +430,9 @@ impl Turn {
 
     /// The run as one that waits.
     fn anew(mut self) -> Result<Turn, TurnError> {
+        for run in &mut self.carried {
+            run.turn.starts(None)?;
+        }
         self.entry.started = None;
         self.entry.place = None;
         // The short ones added since never counted it. As a long one it would change their order while they wait.
@@ -419,7 +471,18 @@ impl Turn {
         self
     }
 
+    /// Ends each run that it carries first: who waits for this one finds them over. One that the job did not come to never
+    /// takes this one's end for its own.
     fn end(mut self, end: End, clock: &impl Clock) -> Result<End, TurnError> {
+        for run in mem::take(&mut self.carried) {
+            let end = run.end.unwrap_or_else(|| {
+                End::Unstarted(format!(
+                    "run {}, which does it too, did not come to it",
+                    self.entry.id
+                ))
+            });
+            run.turn.end(end, clock)?;
+        }
         self.entry.ended = Some(clock.now().into());
         self.entry.end = Some(end.clone());
         self.runs.write(&self.entry)?;
@@ -508,14 +571,14 @@ impl Turn {
         }
     }
 
-    /// Keeps the `patch` of what the compiler offers to rewrite by itself, and ends the output with the way to take it.
-    fn offers(&self, patch: Option<String>) {
+    /// Keeps the `patch` of what the compiler offers to rewrite by itself, and ends the output, `log`, with the way to take it.
+    fn offers(&self, patch: Option<String>, log: &mut dyn Write) {
         let id = self.entry.id;
         let Some(patch) = patch else {
             return;
         };
         let kept = self.runs.keep_mends(id, &patch).and_then(|mends| {
-            writeln!(io::stdout(), "{}", mends.offer(id))
+            writeln!(log, "{}", mends.offer(id))
                 .map_err(RunsError::io(&self.runs.log(id)))
         });
         if let Err(error) = kept {
@@ -524,7 +587,10 @@ impl Turn {
     }
 
     /// Runs the command on another machine: once, or in as many jobs as its trials take.
-    fn there(&self, sends: &Sends<'_>) -> End {
+    fn there(&mut self, sends: &Sends<'_>) -> End {
+        if !self.carried.is_empty() {
+            return self.together(sends);
+        }
         let what = &self.entry.what;
         let Some(trials) = what.picked.as_ref().filter(|picked| picked.tries()) else {
             return self.sent(sends, what);
@@ -562,15 +628,76 @@ impl Turn {
     fn sent(&self, sends: &Sends<'_>, what: &What) -> End {
         let began = Instant::now();
         let mut log = io::stdout();
-        let why = match sends.run(
-            (self.entry.id, what),
-            self.entry.added,
-            &self.runs.waits(self.entry.id),
-            &mut log,
-        ) {
-            Ok((0, _)) => return End::Passed,
-            Ok((code, patch)) => {
-                self.offers(patch);
+        let mut run = [Sent {
+            id: self.entry.id,
+            what,
+            log: &mut log,
+        }];
+        let waits = self.runs.waits(self.entry.id);
+        match sends.run(&mut run, self.entry.added, &waits) {
+            Ok(came) => {
+                let ends = came
+                    .into_iter()
+                    .map(|came| self.came(came, began, &mut log));
+                ends.last().unwrap_or(End::Refused)
+            }
+            Err(why) => self.came(Err(why), began, &mut log),
+        }
+    }
+
+    /// One job for it and the runs that it carries: its own end, once each of them has its own.
+    fn together(&mut self, sends: &Sends<'_>) -> End {
+        let began = Instant::now();
+        let (waits, added) = (self.runs.waits(self.entry.id), self.entry.added);
+        let mut carried = mem::take(&mut self.carried);
+        let mut log = io::stdout();
+        let own = Sent {
+            id: self.entry.id,
+            what: &self.entry.what,
+            log: &mut log,
+        };
+        let others = carried.iter_mut().map(|run| Sent {
+            id: run.turn.entry.id,
+            what: &run.turn.entry.what,
+            log: &mut run.log,
+        });
+        let mut runs: Vec<Sent<'_>> = [own].into_iter().chain(others).collect();
+        let came = sends.run(&mut runs, added, &waits).unwrap_or_else(|why| {
+            let each = runs.iter().map(|_| Err(why.clone()));
+            each.collect()
+        });
+        drop(runs);
+        let mut came = came.into_iter();
+        let mut next = || came.next().unwrap_or_else(|| Err(Stays::lost()));
+        let own = self.came(next(), began, &mut log);
+        for run in &mut carried {
+            run.end = Some(run.turn.came(next(), began, &mut run.log));
+        }
+        let is_refused = |end: &End| *end == End::Refused;
+        let refused = is_refused(&own)
+            || carried
+                .iter()
+                .any(|run| run.end.as_ref().is_some_and(is_refused));
+        self.carried = carried;
+        // The machine may take it later: then the whole job goes again.
+        match refused {
+            true => End::Refused,
+            false => own,
+        }
+    }
+
+    /// Its end by what `came` of the job that `began` then, or why it was not run; `log` is its output.
+    fn came(
+        &self,
+        came: Result<Came, Stays>,
+        began: Instant,
+        log: &mut dyn Write,
+    ) -> End {
+        let what = &self.entry.what;
+        let why = match came {
+            Ok(Came { code: 0, .. }) => return End::Passed,
+            Ok(Came { code, patch }) => {
+                self.offers(patch, log);
                 return End::Failed(Some(code));
             }
             Err(why) => why,

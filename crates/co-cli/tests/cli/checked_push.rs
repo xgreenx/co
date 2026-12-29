@@ -9,6 +9,8 @@ use std::{
         Command,
         Output,
     },
+    sync::mpsc,
+    time::Duration,
 };
 
 use co_cli::cmd::run::start::QUEUED;
@@ -30,6 +32,7 @@ use co_run::{
     Runs,
     State,
 };
+use co_watch::kernel::Kernel;
 use jiff::SignedDuration;
 use nix::{
     sys::stat::Mode,
@@ -47,6 +50,8 @@ const CHECKS: &str = "away = \"away\"\n\
 /// What leaves a member the tests that they name.
 const NAMED: &str = "by_hand = \"named\"";
 const LIGHTS: &str = "refs/heads/lights";
+/// The longest a test waits for news of the queue.
+const BOUND: Duration = Duration::from_secs(60);
 
 /// A company whose pushes of ada/engine are checked by a script in place of the other machine, a clone of it on the branch
 /// `lights`, one commit past the main one, and a folder that its pushes go to.
@@ -345,6 +350,48 @@ fn a_newer_commit_takes_the_place_of_the_one_under_way() {
     assert!(tells.starts_with("**Pushed: "), "{tells}");
     assert_eq!(pushes.tip(LIGHTS), newer);
     drop(goes_on);
+}
+
+/// Breaks: ask the other machine for a place for each check of a step; let the first check of the next step go along; or leave
+/// a check in the queue once its push is out.
+#[test]
+fn the_checks_of_a_step_go_to_the_other_machine_as_one_job() {
+    let pushes = Pushes::new();
+    // No such machine is there, so the job stays in the queue.
+    pushes.case.settings(
+        &pushes.company,
+        "[leaves]\nmachine = \"work/other\"\nrepositories = [\"ada/engine\"]\n\
+         programs = [\"cargo clippy\", \"cargo test\"]\nunseen = []\nthreads = 4\n",
+    );
+    let runs = pushes.runs();
+    let (inputs, news) = mpsc::channel();
+    let kernel = Kernel::start(inputs).expect("the kernel");
+    kernel.follow(runs.folder()).expect("the queue is followed");
+    pushes.waits(&["push", "origin", "lights"]);
+    // The first of them has tried the machine by then.
+    let is_shut = || runs.one(2).is_ok_and(|seen| seen.entry.shut.is_some());
+    while !is_shut() {
+        news.recv_timeout(BOUND).expect("news of the queue");
+    }
+    let checks = runs.checks_of(1).expect("the checks");
+    let said: Vec<String> = checks.iter().map(|check| check.what.said()).collect();
+    assert_eq!(said, ["cargo clippy --locked", "cargo test layers"]);
+    let places = checks.iter().map(|check| check.what.takes_place_there());
+    assert_eq!(places.collect::<Vec<_>>(), [true, false]);
+    let listed = pushes.case.passes("ada", &["list"]);
+    assert_eq!(
+        listed.matches(", in the job of run 2").count(),
+        1,
+        "{listed}"
+    );
+
+    pushes
+        .case
+        .passes("ada", &["out", "1", "--because", "another way"]);
+    for run in [1, 2, 3] {
+        let state = runs.one(run).expect("the run").state;
+        assert!(matches!(state, State::Out { .. }), "{run}: {state}");
+    }
 }
 
 /// Break: take out the push alone, and its checks go on.
