@@ -224,6 +224,8 @@ struct Given {
     stops: Option<u64>,
     /// The one whose build is to end with its index.
     frees: Option<u64>,
+    /// Whether the test waits for the end of a stranger's build, which nothing stops any more.
+    is_awaited: bool,
     /// A clock, and how far each build of ours moves it on, one of a main branch too.
     moves: Option<(Hands, Duration)>,
     /// The repositories of which the folder of a change went that a command pointed at.
@@ -355,11 +357,11 @@ impl Compiles for Noted {
             && given.holds_strangers
         {
             let goes_on = |given: &mut Given| {
-                given.stops != Some(number) && given.frees != Some(number)
+                given.stops != Some(number)
+                    && given.frees != Some(number)
+                    && !given.is_awaited
             };
-            let long = Duration::from_secs(10);
-            let (mut given, waited) =
-                self.1.wait_timeout_while(given, long, goes_on).expect("it");
+            let mut given = self.1.wait_while(given, goes_on).expect("it");
             if given.frees.take() == Some(number) {
                 if given.dies_at.as_ref() == Some(commit) {
                     drop(given);
@@ -369,10 +371,9 @@ impl Compiles for Noted {
                     Index::read(Desk::index(commit, "").as_bytes()).expect("an index")
                 );
             }
-            given.stops = None;
-            return Err(match waited.timed_out() {
-                true => Unmade::ByCommit("nobody stopped it".to_owned()),
-                false => Unmade::Stopped,
+            return Err(match given.stops.take() == Some(number) {
+                true => Unmade::Stopped,
+                false => Unmade::ByCommit("nobody stopped it".to_owned()),
             });
         }
         if let (Place::Request(_) | Place::Main, Some((clock, long))) =
@@ -1819,9 +1820,12 @@ impl Yard {
         places()[before..].iter().map(|(place, _)| *place).collect()
     }
 
-    /// Waits for the end of the stranger's build that goes on.
+    /// Waits for the end of the stranger's build that goes on. Only a pass stops it, so one that is neither stopped nor freed
+    /// by now fails.
     fn settle(&self) {
+        self.desk.compiler.set(|given| given.is_awaited = true);
         Yard::ends(&self.duty);
+        self.desk.compiler.set(|given| given.is_awaited = false);
     }
 
     fn ends(duty: &CallersIndex<FakeGitHub>) {
@@ -2190,7 +2194,11 @@ fn a_stranger_s_build_that_keeps_its_place_goes_on_beside_a_change_pointed_at_el
     assert_eq!(yard.pass(121, &open), pointed);
     yard.frees(2);
     let theirs = yard.desk.shelf().stranger_s(2);
-    assert!(theirs.holds(&open[0].head).expect("a look"));
+    let why = theirs.why(&open[0].head).expect("a look");
+    assert!(
+        theirs.holds(&open[0].head).expect("a look"),
+        "its build was stopped, or gave none: {why:?}"
+    );
 }
 
 /// Break: begin the next stranger's head before the one of ours that waited for the last.
