@@ -404,6 +404,31 @@ fn github_is_asked_once_of_the_commits_that_no_branch_of_its_holds() {
     assert_eq!(called["known"].calls, 2);
 }
 
+/// Break: read a clone with a part of the history as a whole one, and git fails at its first commit.
+#[test]
+fn a_clone_with_a_part_of_the_history_goes_like_any_other() {
+    let shop = Shop::new(PrState::Merged);
+    shop.home.commit();
+    let remote = format!("file://{}", shop.home.path("github/acme/engine").display());
+    shop.home.git(&["push", "--quiet", &remote, "main"]);
+    shop.home.git(&[
+        "clone",
+        "--quiet",
+        "--depth=1",
+        "--branch=main",
+        &remote,
+        "../part",
+    ]);
+    let part = Shop::text(&shop.home.path("work/ada/part"));
+    let origin = "https://github.com/acme/engine";
+    shop.home
+        .git(&["-C", &part, "remote", "set-url", "origin", origin]);
+    let round = shop.round(TRIED, true);
+    let ends = round.ends.iter().map(|gone| gone.name.as_str());
+    let ends: BTreeSet<&str> = ends.collect();
+    assert_eq!(ends, [TREE, "work/ada/part"].into(), "{round:?}");
+}
+
 /// Break: go by what a clone held before GitHub was asked, and a branch made meanwhile goes with it.
 #[test]
 fn a_branch_made_during_the_round_keeps_the_clone() {

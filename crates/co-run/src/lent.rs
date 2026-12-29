@@ -89,6 +89,8 @@ impl<'a> LentRepo<'a> {
             "index",
             "--git-path",
             "objects",
+            "--git-path",
+            "shallow",
         ];
         let asked = [
             &[git.as_str(), "rev-parse"],
@@ -100,7 +102,9 @@ impl<'a> LentRepo<'a> {
         let done = self.runner.run(&done)?.checked()?;
         let told = String::from_utf8_lossy(&done.stdout).into_owned();
         let mut told = told.lines();
-        let (Some(index), Some(objects)) = (told.next(), told.next()) else {
+        let (Some(index), Some(objects), Some(shallow)) =
+            (told.next(), told.next(), told.next())
+        else {
             return Err(LentError::Untold);
         };
         let head = told.next().map(str::parse).transpose();
@@ -108,6 +112,10 @@ impl<'a> LentRepo<'a> {
         let mut repo = self.borrows(Path::new(objects));
         repo.lent
             .push(("GIT_INDEX_FILE".into(), PathBuf::from(index).into()));
+        // It names the commits at which the history of a clone with a part of it begins.
+        if Path::new(shallow).exists() {
+            repo.lent.push(("GIT_SHALLOW_FILE".into(), shallow.into()));
+        }
         Ok((repo, head))
     }
 
