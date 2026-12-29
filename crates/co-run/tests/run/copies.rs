@@ -147,10 +147,12 @@ fn a_run_beside_the_first_of_its_lane_goes_behind_it() -> Outcome {
         command: ["sh", "-c", &script].map(str::to_owned).into(),
         ..queue.apart("beside")
     });
-    assert_eq!(queue.ended(beside), State::Ended(End::Passed));
-    let behind = [Behind::Awaited.words(), &["nice", "-n", "10"]].concat();
-    assert_eq!(fs::read_to_string(&said)?.trim(), level_behind(&behind));
+    let ended_beside = queue.ended(beside);
+    // It has to end before anything here fails: the test ends only once each of its runs has.
     queue.go("first");
     assert_eq!(queue.ended(first), State::Ended(End::Passed));
+    assert_eq!(ended_beside, State::Ended(End::Passed));
+    let behind = [Behind::Awaited.words(), &["nice", "-n", "10"]].concat();
+    assert_eq!(fs::read_to_string(&said)?.trim(), level_behind(&behind));
     Ok(())
 }
