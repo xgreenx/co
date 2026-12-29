@@ -25,7 +25,10 @@ use std::{
         atomic::AtomicUsize,
     },
     thread,
-    time::Duration,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use co_callers::{
@@ -86,8 +89,10 @@ use crate::{
 /// The folder of what the pushes hand over, below that of the members, and of the copies that the daemon makes of it, below
 /// its own.
 const PUSHED: &str = "pushed";
-/// How long the daemon holds an answer back for a build: then the push asks again.
+/// How long the daemon holds an answer back for its looks and a build: then the push asks again.
 const WAITS: Duration = Duration::from_secs(60);
+/// How long the fetch of our branches may take: with the question to GitHub before it, it ends within [`WAITS`].
+const FETCHES: Duration = Duration::from_secs(30);
 /// How many pushes the daemon holds an answer back from at once.
 const MOST_WAIT: usize = 16;
 /// How long the way of an ask to the daemon and back may take.
@@ -389,7 +394,7 @@ impl ClippyServed {
         commits.insert(head.clone());
         let known = self.github.known(repo, &commits)?;
         let copies = self.copies.lock().whole();
-        let copy = copies.of(repo);
+        let copy = copies.of(repo).within(FETCHES);
         let foreign = || -> Result<Option<String>, GitHubError> {
             Ok(if !copy.main_holds(base)? {
                 Some(format!("its base {base} is not on the main branch"))
@@ -412,6 +417,7 @@ impl Serves for ClippyServed {
     type Error = ClippyError;
 
     fn serve(&self, pushed: Pushed) -> Result<Looked, ClippyError> {
+        let began = Instant::now();
         let builds = &self.builds;
         let repo = &pushed.change.repo;
         let lanes = Lanes::if_there(&self.build)?;
@@ -442,7 +448,7 @@ impl Serves for ClippyServed {
         // Each that waits holds a thread of the daemon: one too many is told at once that the build goes on.
         let held = HeldAsk::of(&self.waiting, MOST_WAIT).ok();
         let longest = match held {
-            Some(_) => WAITS,
+            Some(_) => WAITS.saturating_sub(began.elapsed()),
             None => Duration::ZERO,
         };
         let goes_on =
