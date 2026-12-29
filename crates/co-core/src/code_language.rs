@@ -46,7 +46,7 @@ const LANGUAGES: [(&str, &[&str]); 35] = [
 
 /// The path of a file in its repository.
 pub trait CodePath {
-    /// The language of its code; none for a file that is known to hold none.
+    /// The language of its code; none for an ending that is not in the list.
     fn code_language(&self) -> Option<&'static str>;
 }
 
