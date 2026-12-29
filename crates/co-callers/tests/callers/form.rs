@@ -29,6 +29,7 @@ const WRITTEN: &str = r#"
     "gaps":["no calls of pages"],
     "unread":{"the page":"no compiler"},
     "outside":{"tool/":"tool"},
+    "test_files":{"more":["checks/**"]},
     "lints":{
         "finds":[{"file":"src/lamp.rs","line":3,"lint":"loop","key":"on","says":"a loop"}],
         "stored":[
@@ -51,6 +52,24 @@ const WRITTEN: &str = r#"
                 "kinds":[{"writes":"Lit","reads":["Lit"]}]
             }
         ],
+        "kept":{
+            "marks":{
+                "socket":[{"trait":"lamp::Asks"}],
+                "named":[{"type":"lamp::Lamp","by":"lamp::FORM"}]
+            },
+            "holds":{"lamp::Lamp":["lamp::Rest"],"lamp::Rest":[]},
+            "passed":[{"path":"lamp::Lamp","by":"lamp::Asks"}],
+            "constants":{"lamp::FORM":{"value":"1","made_of":["src/lamp.rs"]}},
+            "texts":{
+                "lamp::Lamp":[
+                    {
+                        "file":"tests/stored/lamp.Lamp.json",
+                        "values":["{}"],
+                        "test":"lamp::reads"
+                    }
+                ]
+            }
+        },
         "copies":[
             {"file":"src/lamp.rs","first":3,"lines":9,"other":"src/lantern.rs","stands":7,"mark":11}
         ],

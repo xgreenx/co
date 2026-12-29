@@ -15,7 +15,6 @@ use co_callers::{
     Find,
     Index,
     MAKER,
-    MainBranch,
     NoPart,
     Shelf,
 };
@@ -114,7 +113,7 @@ fn what_the_script_tells_is_found_in_the_change() -> Outcome {
     let place = Place::that_writes(TOLD)?;
     let after = station.scripts(place.path())?;
     let given = fs::read_to_string(place.path().join("given"))?;
-    let paths = r#"{"paths":["package.json","page.ts"],"modules":"#;
+    let paths = r#"{"paths":["package.json","page.ts"],"tests":[],"modules":"#;
     assert!(given.starts_with(paths), "{given}");
     let finds = after.brings(&index(&[])?, &BTreeSet::from(["page.ts"]));
     let finds = finds.expect("both have lints");
@@ -147,6 +146,26 @@ fn the_packages_of_a_project_reach_the_script_before_ours() -> Outcome {
     let given = fs::read_to_string(place.path().join("given"))?;
     let own = r#""modules":[[{"name":"@gull/*","calls":["ask"],"gives":["ask"]},{"name":"axios","calls":[],"gives":[]}],[{"name":"axios","calls":["default","#;
     assert!(given.contains(own), "{given}");
+    Ok(())
+}
+
+/// Breaks: tell the script of no test file, or forget those that the project's settings name.
+#[test]
+fn the_script_is_told_which_files_are_tests() -> Outcome {
+    let station = Station::of(&[
+        ("callers.toml", "[tests]\nfiles = [\"checks/**\"]\n"),
+        ("package.json", "{}"),
+        ("checks/page.ts", "1\n"),
+        ("contest/page.ts", "1\n"),
+        ("page.test.ts", "1\n"),
+        ("page.ts", "1\n"),
+        ("src/__tests__/page.ts", "1\n"),
+    ])?;
+    let place = Place::that_writes(TOLD)?;
+    station.scripts(place.path())?;
+    let given = fs::read_to_string(place.path().join("given"))?;
+    let tests = r#""tests":["checks/page.ts","page.test.ts","src/__tests__/page.ts"]"#;
+    assert!(given.contains(tests), "{given}");
     Ok(())
 }
 
@@ -462,7 +481,7 @@ fn a_lint_that_came_with_an_update_is_no_fault_of_the_change() -> Outcome {
     assert_eq!(brought()?, nothing, "the base is read again");
     shelf.keep(&index(&head, &find)?, Some(&base))?;
     assert_eq!(brought()?, nothing, "both are");
-    fs::remove_file(folder.join(format!("{base}.4-{MAKER}.gz")))?;
+    fs::remove_file(folder.join(format!("{base}.5-{MAKER}.gz")))?;
     assert_eq!(brought()?, nothing, "the head is");
     Ok(())
 }
@@ -553,7 +572,7 @@ fn a_pair_that_answers_stays_after_a_second_update() -> Outcome {
     };
     let state = tempfile::tempdir()?;
     let shelf = Shelf::of(state.path(), &"a/post".parse()?);
-    shelf.keep_main(&MainBranch::At(main))?;
+    shelf.keep_main(&main)?;
     let asked = Asked {
         clone: station.code(),
         base: base.clone(),

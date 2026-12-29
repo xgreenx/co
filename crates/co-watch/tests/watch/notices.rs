@@ -4563,7 +4563,9 @@ fn events_past_what_the_worker_can_hold_are_refused_until_it_catches_up() {
     let taken = (0..FLOOD)
         .find(|_| watched.send(Kind::PullRequest, Some(9)) == Reply::Answer(()));
     assert!(taken.is_some(), "the route never took an event again");
-    assert_eq!(watched.next(), watched.merged());
+    // The worker first works off all that waited, so the time that takes is the machine's: only its end fails the test.
+    let told = watched.told.recv().expect("a worker that goes on");
+    assert_eq!(told, watched.merged());
 }
 
 #[test]
@@ -4665,6 +4667,7 @@ fn asked(id: &str, member: &str, text: String) -> Sent {
         offer: false,
         wake: None,
         about: None,
+        teller: None,
     }
 }
 
@@ -4833,6 +4836,7 @@ fn lined(id: &str, pr: &str, sha: &str) -> [Record; 2] {
         offer: false,
         wake: None,
         about: None,
+        teller: None,
     };
     let line = MergeLine {
         id: ask.id,

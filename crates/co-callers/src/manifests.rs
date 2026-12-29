@@ -264,6 +264,14 @@ impl Manifests {
         Some(Manifests([Side::of(&files, was)?, Side::of(&files, now)?]))
     }
 
+    /// The files of the packages of `links` that are built for the machine that compiles, by their `texts`: their code runs as
+    /// others are compiled.
+    pub(crate) fn for_the_host(links: &Links, texts: &Texts) -> BTreeSet<String> {
+        let side = Side::of(&Manifests::files(links), texts);
+        let host = side.as_ref().map(Side::for_the_host).unwrap_or_default();
+        host.into_iter().map(str::to_owned).collect()
+    }
+
     /// Whether cargo builds the same by the manifest `file` on both sides, where it uses the same packages of others.
     pub(crate) fn build_alike(&self, file: &str) -> bool {
         let [was, now] = &self.0;

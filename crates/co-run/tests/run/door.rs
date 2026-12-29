@@ -23,7 +23,9 @@ use co_run::{
     JOB,
     Job,
     Machine,
+    Offers,
     Parcel,
+    Part,
     Reach,
     Relayed,
     Stays,
@@ -100,8 +102,17 @@ impl Door {
         };
         let mut log = Vec::new();
         let waits = self.folder.path().join("waits");
-        let ended =
-            machine.run(&job, |_| Ok(Parcel::Tar(files.to_vec())), &waits, &mut log);
+        let ended = machine.run(
+            &job,
+            |_| Ok(Parcel::Tar(files.to_vec())),
+            &waits,
+            &mut [Part {
+                command: &job.command,
+                log: &mut log,
+                offers: &mut Offers::default(),
+            }],
+        );
+        let ended = ended.and_then(|mut ends| ends.remove(0));
         Ok((ended, String::from_utf8(log)?))
     }
 }
@@ -240,7 +251,11 @@ fn a_shut_door_is_no_reason_to_run_here() -> Outcome {
         &job,
         |_| Ok(Parcel::Tar(Vec::new())),
         &waits,
-        &mut Vec::new(),
+        &mut [Part {
+            command: &job.command,
+            log: &mut Vec::new(),
+            offers: &mut Offers::default(),
+        }],
     );
     assert!(matches!(ended, Err(Stays::Shut(_))), "{ended:?}");
     Ok(())

@@ -17,7 +17,7 @@ use super::*;
 
 /// The clippy that compiles in these tests: the one that they are built with, else what `cargo build --release` makes in its
 /// folder.
-const TESTED: &str = match option_env!("TESTED_CLIPPY") {
+pub(crate) const TESTED: &str = match option_env!("TESTED_CLIPPY") {
     Some(named) => named,
     None => concat!(
         env!("CARGO_MANIFEST_DIR"),

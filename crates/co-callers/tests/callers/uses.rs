@@ -234,6 +234,7 @@ impl Shop {
             head,
             beside: &[beside],
             past: &Globs::new(vec!["past/**".to_owned()]).expect("a pattern"),
+            why_none: None,
         };
         let [before, after] = [&self.base, head].map(|commit| self.index(commit));
         let read = Read::Compiled {

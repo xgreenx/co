@@ -40,6 +40,7 @@ use crate::{
         Names,
         TooMany,
     },
+    testcode::TestFiles,
     texts::MOST_TEXT,
 };
 
@@ -90,6 +91,8 @@ pub struct Uses<'u> {
     pub beside: &'u [Beside],
     /// The files that tell what was, such as a list of changes: a name stands there rightly.
     pub past: &'u Globs,
+    /// Why its last commit has no index, by whoever looked already; the shelf looks where nobody did.
+    pub why_none: Option<&'u str>,
 }
 
 /// The Rust code before a change and after it.
@@ -366,10 +369,7 @@ impl Uses<'_> {
         let args = ["diff", "--name-only", "--no-renames", "-z", base, head];
         let told = own.git("the changed files", &args)?;
         let files = told.split('\0').filter(|file| !file.is_empty());
-        let of_tests = |file: &str| {
-            file.split('/')
-                .any(|part| matches!(part, "tests" | "benches" | "examples"))
-        };
+        let tests = TestFiles::default();
         let ending = |file: &str| {
             Path::new(file)
                 .extension()
@@ -377,7 +377,7 @@ impl Uses<'_> {
                 .map(str::to_owned)
         };
         let (mut rust, mut other) = (Vec::new(), Vec::new());
-        for file in files.filter(|file| !of_tests(file)) {
+        for file in files.filter(|file| !tests.hold(file)) {
             match ending(file).as_deref() {
                 Some("rs") => rust.push(file.to_owned()),
                 Some(ending) if OTHER_CODE.contains(&ending) => {

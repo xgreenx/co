@@ -10,7 +10,10 @@ use globset::{
     GlobBuilder,
     GlobMatcher,
 };
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// A path glob: `*` stays within one segment, and a backslash is a character. Its matcher takes far longer to build than
 /// the glob to read, so the first path that it is asked for builds it.
@@ -41,8 +44,8 @@ impl Matcher {
 
 /// Path patterns: `*` stays within one segment and `**` spans any number of them. Each matches as written, a leading
 /// `!` a literal character.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(try_from = "Vec<String>")]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(try_from = "Vec<String>", into = "Vec<String>")]
 pub struct Globs {
     /// The globs as written.
     pub globs: Vec<String>,
@@ -54,6 +57,14 @@ pub struct Globs {
 impl PartialEq for Globs {
     fn eq(&self, other: &Globs) -> bool {
         self.globs == other.globs
+    }
+}
+
+impl Eq for Globs {}
+
+impl From<Globs> for Vec<String> {
+    fn from(globs: Globs) -> Vec<String> {
+        globs.globs
     }
 }
 

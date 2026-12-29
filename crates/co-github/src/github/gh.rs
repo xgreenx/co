@@ -4,6 +4,7 @@
 use std::time::Duration;
 use std::{
     collections::{
+        BTreeSet,
         HashMap,
         HashSet,
     },
@@ -661,6 +662,10 @@ impl GitHub for Gh {
             |copy, ends| copy.compare(repo, ends).map(Arc::unwrap_or_clone),
             |github| github.compare(base, head),
         )
+    }
+
+    fn known(&self, repo: &Repo, commits: &BTreeSet<Sha>) -> Result<BTreeSet<Sha>> {
+        self.api.of(repo).known(repo, commits)
     }
 
     fn contains(&self, repo: &Repo, ancestor: &Sha, head: &str) -> Result<bool> {

@@ -63,7 +63,12 @@ use co_messages::{
     members::KeptStaff,
     messages::{
         mailroom::Mailroom,
-        record::Wake,
+        record::{
+            Matter,
+            Sent,
+            Teller,
+            Wake,
+        },
     },
 };
 use co_store::{
@@ -390,12 +395,18 @@ impl Case {
             .unwrap();
     }
 
-    /// One turn: whom it asked, and what.
-    fn told(&mut self) -> Vec<(String, String)> {
+    /// One turn: what it sent.
+    fn sends(&mut self) -> Vec<Sent> {
         let Passed::Told(ids) = self.desk.duties.turn(&mut self.duty) else {
             panic!("the turn did not run")
         };
         let sent = ids.into_iter().map(|id| self.desk.room.logged(id));
+        sent.collect()
+    }
+
+    /// One turn: whom it asked, and what.
+    fn told(&mut self) -> Vec<(String, String)> {
+        let sent = self.sends().into_iter();
         sent.map(|sent| (sent.to.join(" "), sent.text)).collect()
     }
 
@@ -739,6 +750,30 @@ fn a_builder_with_an_open_step_is_asked_once_and_ten_minutes_are_a_no() {
     );
     case.desk.at("2026-12-17T10:15:00Z");
     assert_eq!((case.told(), case.open(), case.looked()), (vec![], 0, true));
+}
+
+/// Break: leave the row out of the question, of the word that a look is given, or of its reminder.
+#[test]
+fn what_is_told_of_a_row_names_the_duty_and_the_row() {
+    let menu = Teller {
+        duty: "last-merge".to_owned(),
+        of: Some(Matter::Row(format!("{TASK}/Menu").parse().unwrap())),
+    };
+    let tellers = |case: &mut Case| {
+        let sent = case.sends().into_iter();
+        sent.map(|sent| sent.teller).collect::<Vec<_>>()
+    };
+    let mut asked = Case::merged();
+    asked.steps(&["Write the page", "Print it", "live: the page is seen"], 1);
+    assert_eq!(tellers(&mut asked), [Some(menu.clone())], "the question");
+
+    let mut looks = Case::merged();
+    looks.desk.tasks.clock().set(NOW.parse().unwrap());
+    looks.rest(&[("dev-2", "developer")]);
+    looks.told();
+    assert_eq!(tellers(&mut looks), [Some(menu.clone())], "the look");
+    looks.desk.at("2026-12-17T11:05:00Z");
+    assert_eq!(tellers(&mut looks), [Some(menu)], "its reminder");
 }
 
 /// Breaks: ask a builder all the same; or heed only a later look that the builder set itself.

@@ -89,6 +89,8 @@ const HEADS: &str = "refs/requests/";
 const WRITTEN: &str = "--format=%H %ct %ae %at %s";
 /// Where a commit is kept that was asked for by its id.
 const COMMITS: &str = "refs/commits/";
+/// Where each branch is kept, where all of them are.
+const BRANCHES: &str = "refs/branches/";
 /// Where a base is kept.
 const BASES: &str = "refs/heads/";
 /// A fetch of what is named and nothing beside it.
@@ -483,6 +485,40 @@ impl Mirror<'_> {
         let call = [&FETCH[..], &["--depth", "1"]].concat();
         self.asks(&call, &[format!("+{}:{}", self.tip, Mirror::NEWEST)])?;
         self.weighed()
+    }
+
+    /// Fetches every branch, and the newest commit of the main one as [`Mirror::NEWEST`].
+    pub fn fetch_branches(&self) -> Result<()> {
+        self.open()?;
+        let call = [&FETCH[..], &["--prune"]].concat();
+        let newest = format!("+{}:{}", self.tip, Mirror::NEWEST);
+        self.asks(&call, &[newest, format!("+{BASES}*:{BRANCHES}*")])?;
+        self.weighed()
+    }
+
+    /// Whether the main branch holds `commit`, as [`Mirror::fetch_branches`] found it last.
+    pub fn main_holds(&self, commit: &Sha) -> Result<bool> {
+        if !Mirror::has_newest(&self.path) {
+            return Ok(false);
+        }
+        let newest = self.commit(Mirror::NEWEST)?;
+        Ok(self.holds(&newest, commit)? == Some(true))
+    }
+
+    /// Whether each of `commits` stands on a branch, as [`Mirror::fetch_branches`] found them last.
+    pub fn branches_hold(&self, commits: &BTreeSet<Sha>) -> Result<bool> {
+        let commits: Vec<&Sha> = commits.iter().collect();
+        if commits.is_empty() {
+            return Ok(true);
+        }
+        if !self.whole()? || !self.has(&commits)? {
+            return Ok(false);
+        }
+        let mut args = vec!["rev-list", "--max-count=1"];
+        args.extend(commits.into_iter().map(Sha::as_str));
+        let branches = format!("--glob={BRANCHES}*");
+        args.extend(["--not", &branches]);
+        Ok(self.git(&args)?.trim().is_empty())
     }
 
     /// Whether the copy in `git_dir` holds [`Mirror::NEWEST`].

@@ -2,7 +2,10 @@
 //! without a trace of one that names what the page never shows.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     sync::{
         Arc,
         Mutex,
@@ -108,6 +111,10 @@ impl Works for Fixed {
     fn repos(&self) -> Result<BTreeMap<TaskId, Vec<Repo>>, Refusal> {
         let repo = self.repo.lock().expect("the repo").parse().expect("a repo");
         Ok([(SHOWN.parse().expect("an id"), vec![repo])].into())
+    }
+
+    fn held(&self) -> Result<BTreeSet<Repo>, Refusal> {
+        Ok(BTreeSet::new())
     }
 }
 
@@ -251,6 +258,7 @@ impl Desk {
             offer: false,
             wake: None,
             about: None,
+            teller: None,
         };
         change(&mut sent);
         self.log(|_| vec![Record::Sent(sent)]);

@@ -8,7 +8,10 @@ use crate::{
     NoPart,
     Opened,
     checkout::CheckoutError,
-    facts::Target,
+    facts::{
+        Role,
+        Target,
+    },
     fence::{
         Bounds,
         Fence,
@@ -26,7 +29,10 @@ use crate::{
         Brought,
         Store,
     },
+    links::Spoken,
     lints::Lock,
+    remarks::Remarks,
+    texts::Ids,
     toolchain::{
         CLIPPY,
         Compiler,
@@ -51,7 +57,10 @@ use co_facts::{
     Facts,
     Kind,
 };
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    de::IgnoredAny,
+};
 use std::{
     collections::{
         BTreeMap,
@@ -237,6 +246,8 @@ struct Message {
     profile: Option<Profile>,
     #[serde(default)]
     filenames: Vec<PathBuf>,
+    /// Where a build script that ran writes what it makes.
+    out_dir: Option<PathBuf>,
     /// What the compiler says of the crate.
     message: Option<Remark>,
 }
@@ -244,6 +255,9 @@ struct Message {
 #[derive(Debug, Deserialize)]
 struct Remark {
     level: String,
+    message: String,
+    /// The lint or the error that it is of.
+    code: Option<IgnoredAny>,
     rendered: Option<String>,
 }
 
@@ -256,12 +270,31 @@ impl Message {
         Some((&*self.target.as_ref()?.src_path, shown))
     }
 
+    /// What clippy says of the crate, as it is shown.
+    fn remark(&self) -> Option<&str> {
+        let remark = self.message.as_ref()?;
+        let is_told = ["warning", "error"]
+            .iter()
+            .any(|level| remark.level.starts_with(level));
+        let is_told = is_told && !remark.is_count();
+        remark.rendered.as_deref().filter(|_| is_told)
+    }
+
     /// The crate that it tells the end of, by its first file, and whether that was compiled with its tests.
     fn made(&self) -> Option<(&Path, bool)> {
         let built = self.target.as_ref()?;
         let made = self.reason == "compiler-artifact";
         let tests = self.profile.as_ref().is_some_and(|profile| profile.test);
         made.then_some((&*built.src_path, tests))
+    }
+}
+
+impl Remark {
+    /// Whether it counts those before it, which the compiler does at the end of a crate.
+    fn is_count(&self) -> bool {
+        self.code.is_none()
+            && (self.message.ends_with(" emitted")
+                || self.message.starts_with("aborting due to "))
     }
 }
 
@@ -292,6 +325,16 @@ impl Built {
 
     fn is(&self, what: &str) -> bool {
         self.kind.iter().any(|kind| kind == what)
+    }
+
+    fn role(&self) -> Role {
+        let is_beside = self.gives(Part::Beside) && !self.test;
+        match self.is_library() {
+            true => Role::Library,
+            false if self.is("bin") => Role::Program,
+            false if is_beside => Role::Beside,
+            false => Role::Tests,
+        }
     }
 
     /// Whether it gives `part` where cargo compiles it.
@@ -331,6 +374,7 @@ struct Metadata {
 
 #[derive(Debug, Deserialize)]
 struct Package {
+    id: String,
     name: String,
     manifest_path: PathBuf,
     targets: Vec<Built>,
@@ -513,6 +557,29 @@ impl Workspace {
         ours.map(|ours| *file = ours).is_some()
     }
 
+    /// The build script of our package with cargo's `id`, with the package's folder, as if nothing were known of what it
+    /// says and prints; none where that has none.
+    fn script_of(&self, id: &str) -> Option<(String, Script)> {
+        let package = self.packages.iter().find(|package| package.id == id)?;
+        let built = package.targets.iter().find(|one| one.is("custom-build"))?;
+        let folder = self.within(package.manifest_path.parent()?)?;
+        let script = Script {
+            package: package.name.clone(),
+            file: self.within(&built.src_path)?.to_owned(),
+            spoken: Spoken::default(),
+            again: Again::Untold,
+        };
+        Some((folder.to_owned(), script))
+    }
+
+    /// Where `path`, which a script of the package in `folder` printed, leads in the repository; none outside of it.
+    fn led(&self, folder: &str, path: &str) -> Option<String> {
+        match Path::new(path).is_absolute() {
+            true => Ids::led("", self.within(Path::new(path))?),
+            false => Ids::led(folder, path),
+        }
+    }
+
     /// Leaves in `facts` only what stands in our files, but for its items.
     fn keeps_ours(&self, facts: &mut Facts) {
         let ours = |file: &mut String| self.is_ours(file);
@@ -634,6 +701,33 @@ impl Brought {
     }
 }
 
+/// Where cargo keeps what a build script printed, beside the folder of what it made: as 1.100 lays it out, and as older ones do.
+const PRINTED: [&str; 2] = ["run/stdout", "output"];
+
+/// What cargo runs a build script again for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Again {
+    /// Any file of its package: it printed nothing of that.
+    ForItsPackage,
+    /// The files and folders at these paths of the repository, which it printed; none where it named a variable alone.
+    For(BTreeSet<String>),
+    /// What it printed is not there.
+    Untold,
+}
+
+/// The build script of a package.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Script {
+    /// The package.
+    pub(crate) package: String,
+    /// Its file, by its path in the repository.
+    pub(crate) file: String,
+    /// What its code says.
+    pub(crate) spoken: Spoken,
+    /// What it runs again for.
+    pub(crate) again: Again,
+}
+
 /// The facts of a repository at a commit.
 #[derive(Debug, Default)]
 pub struct Compiled {
@@ -641,6 +735,8 @@ pub struct Compiled {
     pub(crate) facts: BTreeMap<Target, Vec<Facts>>,
     /// Those of the build scripts, for the lints alone: each has a `main`, which is no entry point of its package.
     pub(crate) scripts: Vec<Facts>,
+    /// The build script of each package that has one, by the package's folder.
+    pub(crate) builds: BTreeMap<String, Script>,
     /// The package of each crate without facts, by the crate's name: most are another repository's.
     pub(crate) packages: BTreeMap<String, String>,
     /// The packages in the repository that are no members of its workspace, by their folders: their crates have no facts.
@@ -660,6 +756,8 @@ pub struct Compiled {
     pub(crate) beside: BTreeMap<String, NoPart>,
     /// What cargo passes over while a feature is off, by its first file, with the features that it needs.
     pub(crate) off: BTreeMap<String, String>,
+    /// What clippy says of the crates of its workspaces.
+    pub(crate) said: Remarks,
     /// Which other compiler the project names, where a part was not read by this one.
     pub(crate) other_rust: Option<String>,
     /// Whether other people wrote all of this.
@@ -667,6 +765,23 @@ pub struct Compiled {
 }
 
 impl Compiled {
+    /// What clippy says of the commit; none where other people wrote it, or where something that may pass kept a part from
+    /// being looked at and nothing is said of the rest.
+    pub(crate) fn remarks(&self) -> Option<Remarks> {
+        let mut said = self.said.clone();
+        let parts = [&self.unread, &self.apart, &self.no_tests, &self.beside];
+        let mut is_whole = true;
+        for (place, why) in parts.into_iter().flatten() {
+            match why {
+                NoPart::InCommit(why) => {
+                    said.unread.insert(format!("`{place}`: {why}"));
+                }
+                _ => is_whole = false,
+            }
+        }
+        (!self.others && (is_whole || !said.is_clean())).then_some(said)
+    }
+
     /// Of how many crates it has the facts.
     fn crates(&self) -> usize {
         self.facts.values().map(Vec::len).sum()
@@ -678,6 +793,7 @@ impl Compiled {
             self.facts.entry(target).or_default().extend(facts);
         }
         self.scripts.extend(more.scripts);
+        self.builds.extend(more.builds);
         self.packages.extend(more.packages);
         self.outside.extend(more.outside);
         self.leads.extend(more.leads);
@@ -686,6 +802,7 @@ impl Compiled {
         self.unread.extend(more.unread);
         self.beside.extend(more.beside);
         self.off.extend(more.off);
+        self.said.join(more.said);
     }
 }
 
@@ -1146,6 +1263,14 @@ impl Build<'_> {
                 return Err(theirs(refused.into()));
             }
         }
+        for message in &messages {
+            let id = message.package_id.as_ref();
+            if id.is_some_and(|id| workspace.members.contains(id))
+                && let Some(text) = message.remark()
+            {
+                read.compiled.said.hear(text);
+            }
+        }
         for message in messages {
             self.take(message, &workspace, &mut read)?;
         }
@@ -1163,7 +1288,23 @@ impl Build<'_> {
         workspace: &Workspace,
         read: &mut Read,
     ) -> Result<(), CompileError> {
-        let (Some(id), Some(built)) = (message.package_id, message.target) else {
+        let Some(id) = message.package_id else {
+            return Ok(());
+        };
+        if message.reason == "build-script-executed" {
+            if let Some((folder, script)) = workspace.script_of(&id)
+                && let Some(made) = message.out_dir
+            {
+                let told = self.printed(&made, read)?;
+                let again = told.map_or(Again::Untold, |told| {
+                    told.asks_again(|path| workspace.led(&folder, path))
+                });
+                let known = read.compiled.builds.entry(folder).or_insert(script);
+                known.again = again;
+            }
+            return Ok(());
+        }
+        let Some(built) = message.target else {
             return Ok(());
         };
         if message.reason != "compiler-artifact" {
@@ -1178,10 +1319,17 @@ impl Build<'_> {
         if built.kind.iter().any(|kind| kind == "custom-build") {
             // Cargo runs the driver for its members alone: the script of another package has no facts.
             let (_, facts) = self.told(message.filenames.first(), &name, read)?;
-            read.compiled.scripts.extend(facts.map(|mut facts| {
-                workspace.keeps_ours(&mut facts);
-                facts
-            }));
+            let Some(mut facts) = facts else {
+                return Ok(());
+            };
+            if let Some((folder, script)) = workspace.script_of(&id) {
+                let known = read.compiled.builds.entry(folder).or_insert(script);
+                for item in &facts.items {
+                    known.spoken.add(&facts, item);
+                }
+            }
+            workspace.keeps_ours(&mut facts);
+            read.compiled.scripts.push(facts);
             return Ok(());
         }
         let into = &mut read.compiled;
@@ -1218,12 +1366,14 @@ impl Build<'_> {
                     .extend(facts.path(item.path).map(str::to_owned));
             }
         }
+        let folder = message.manifest_path.as_deref().and_then(Path::parent);
+        let folder = folder.and_then(|folder| workspace.within(folder));
         let target = Target {
             package,
+            folder: folder.unwrap_or_default().to_owned(),
             name,
             root: root.to_owned(),
-            library: built.is_library(),
-            beside: !built.test && (built.is("example") || built.is("bench")),
+            role: built.role(),
         };
         read.compiled.facts.entry(target).or_default().push(facts);
         Ok(())
@@ -1267,6 +1417,28 @@ impl Build<'_> {
             };
         }
         Ok((file, facts))
+    }
+
+    /// What the build script printed that makes its files in `made`; none where that is not there. Cargo keeps it beside that
+    /// folder.
+    fn printed(
+        &self,
+        made: &Path,
+        read: &mut Read,
+    ) -> Result<Option<String>, CompileError> {
+        let mut places = PRINTED.iter().map(|place| made.with_file_name(place));
+        let Some(file) = places.find_map(|place| place.open_below(self.folder)) else {
+            return Ok(None);
+        };
+        let mut text = Vec::new();
+        file.take(read.room + 1)
+            .read_to_end(&mut text)
+            .map_err(io_at(self.folder))?;
+        read.room = read
+            .room
+            .checked_sub(text.len() as u64)
+            .ok_or(CompileError::TooMuch)?;
+        Ok(Some(String::from_utf8_lossy(&text).into_owned()))
     }
 
     /// The crates that lead to a socket by the `Cargo.lock` in `workspace`; none where that does not read.
@@ -1378,6 +1550,34 @@ impl Build<'_> {
             members: told.workspace_members,
             packages: told.packages,
         })
+    }
+}
+
+/// What a build script printed.
+trait Printed {
+    /// What cargo runs it again for, where `led` tells the path in the repository of one that it printed.
+    fn asks_again(&self, led: impl Fn(&str) -> Option<String>) -> Again;
+}
+
+impl Printed for str {
+    fn asks_again(&self, led: impl Fn(&str) -> Option<String>) -> Again {
+        // One colon is the older form.
+        let asked = self
+            .lines()
+            .filter_map(|line| line.strip_prefix("cargo:"))
+            .map(|line| line.strip_prefix(':').unwrap_or(line))
+            .filter_map(|line| line.strip_prefix("rerun-if-"));
+        let mut is_told = false;
+        let mut paths = BTreeSet::new();
+        for asked in asked {
+            is_told = true;
+            let path = asked.strip_prefix("changed=").map(str::trim_end);
+            paths.extend(path.and_then(&led));
+        }
+        match is_told {
+            true => Again::For(paths),
+            false => Again::ForItsPackage,
+        }
     }
 }
 

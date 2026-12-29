@@ -15,11 +15,13 @@ mod begun;
 mod builds;
 mod cache;
 mod copies;
+mod each;
 mod entry;
 mod in_turn;
 mod kept;
 mod lanes;
 mod lent;
+mod mends;
 mod package;
 mod parts;
 mod picked;
@@ -45,7 +47,9 @@ pub use away::{
     Leaves,
     Look,
     Machine,
+    Offers,
     Parcel,
+    Part,
     Reach,
     Readers,
     Relayed,
@@ -68,6 +72,11 @@ pub use cache::{
 pub use copies::{
     Copies,
     CopyError,
+};
+pub use each::{
+    Each,
+    Ending,
+    Mark,
 };
 pub use entry::{
     Adder,
@@ -102,12 +111,17 @@ pub use lanes::{
     NamedTests,
     Places,
     ProgramRun,
+    RECORDER,
     Renewal,
     WholeRun,
 };
 pub use lent::{
     LentError,
     LentRepo,
+};
+pub use mends::{
+    Mended,
+    Mends,
 };
 pub use parts::Parts;
 pub use picked::PickedTests;
@@ -142,6 +156,7 @@ pub use trials::{
 };
 pub use turn::{
     Follow,
+    SaysClippy,
     Starts,
     Stop,
     Turn,

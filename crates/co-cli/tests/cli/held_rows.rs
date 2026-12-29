@@ -33,11 +33,15 @@ use co_messages::{
             History,
             Mailroom,
         },
+        record::Matter,
         room::Room,
     },
 };
 use co_watch::{
-    duty::Duty as _,
+    duty::{
+        Duty as _,
+        Tell,
+    },
     resolved::{
         Resolved,
         ResolvedTold,
@@ -118,25 +122,29 @@ impl Offers {
 
     /// The rows that the next pass offers to anybody.
     fn next(&mut self) -> BTreeSet<String> {
-        let told = self.told();
-        let rows = told.iter().filter_map(|text| {
-            let before = text.split_once(" is free for a ")?.0;
-            Some(before.rsplit(' ').next()?.to_owned())
+        let tells = self.tells().into_iter();
+        let rows = tells.filter_map(|tell| match tell.of {
+            Some(Matter::Row(subtask)) => Some(subtask.row),
+            _ => None,
         });
         rows.collect()
     }
 
     /// What the next pass tells anybody.
     fn told(&mut self) -> Vec<String> {
+        let tells = self.tells().into_iter();
+        tells.map(|tell| tell.text).collect()
+    }
+
+    /// The messages of the next pass.
+    fn tells(&mut self) -> Vec<Tell> {
         let root = self.case.folder.root();
         git(root, &["add", "-A"]);
         let message = format!("{}: plan.md", self.case.task);
         git(root, &["commit", "-q", "--allow-empty", "-m", &message]);
-        let tells = self
-            .duty
+        self.duty
             .pass(&mut self.told, Timestamp::now())
-            .expect("a pass");
-        tells.into_iter().map(|tell| tell.text).collect()
+            .expect("a pass")
     }
 }
 

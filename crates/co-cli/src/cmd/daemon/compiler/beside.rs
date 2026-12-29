@@ -42,6 +42,9 @@ pub struct Asked {
     pub commit: Sha,
     /// Whether other people wrote it.
     pub others: bool,
+    /// Whether tests are picked by the list that it makes: a build of ours, or of others in a folder where no other commit left
+    /// anything.
+    pub lists: bool,
     /// Whether it ends for one of ours that wants the place where it builds.
     pub gives_way: bool,
     /// The clippy that compiles it.
@@ -60,12 +63,14 @@ impl Asked {
         (
             &self.commit,
             self.others,
+            self.lists,
             &self.clippy,
             &self.maker,
             &self.lent,
         ) == (
             &other.commit,
             other.others,
+            other.lists,
             &other.clippy,
             &other.maker,
             &other.lent,
@@ -83,6 +88,8 @@ pub enum Came {
     Never(String),
     /// Something else stood in the way, which may pass.
     NotNow(String),
+    /// The build failed, and why. Another try of a stranger's code may end this program the same way.
+    Failed(String),
 }
 
 /// The files of the build in one folder, by the name that the folder bears while it does not build.
@@ -146,10 +153,16 @@ impl Beside {
                 Came::Index => {
                     let file = file.with_extension(INDEX);
                     let index = fs::read(&file).map_err(file.refused())?;
-                    Ok(Index::read(&index).map_err(|error| unread(&error))?)
+                    let index = Index::read(&index).map_err(|error| unread(&error))?;
+                    Ok(match asked.lists {
+                        true => index,
+                        false => index.without_tests(),
+                    })
                 }
                 Came::Never(why) => Err(Unmade::ByCommit(why)),
                 Came::NotNow(why) => Err(Unmade::ForNow(why)),
+                Came::Failed(why) if asked.others => Err(Unmade::ByCommit(why)),
+                Came::Failed(why) => Err(Unmade::ForNow(why)),
             })
         });
         // One that does not read is built again.

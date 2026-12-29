@@ -88,6 +88,9 @@ use crate::duty::{
     Tell,
 };
 
+/// The duty's name.
+pub const NAME: &str = "resolved";
+
 /// How long the duty sleeps where nothing it hears of brings a pass.
 const PACE: Duration = Duration::from_secs(60 * 60);
 /// How long one wait for a change of the store lasts.
@@ -911,7 +914,7 @@ impl Look {
 
 impl<O: Offering> Duty for Resolved<O> {
     const REST: Duration = STORE_REST;
-    const NAME: &'static str = "resolved";
+    const NAME: &'static str = NAME;
     const EVERY: Duration = PACE;
     type Told = ResolvedTold;
     type Error = ResolvedError;

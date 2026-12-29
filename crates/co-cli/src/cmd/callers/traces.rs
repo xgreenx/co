@@ -22,7 +22,11 @@ use co_core::{
 use super::{
     By,
     Named,
-    followed::Change,
+    followed::{
+        Answered,
+        Change,
+        Needs,
+    },
 };
 use crate::Context;
 
@@ -88,12 +92,16 @@ impl TracesArgs {
 
     fn made(&self, ctx: &Context<'_>) -> Result<Traces, Refusal> {
         let followed = self.of.followed(self.since.as_deref(), ctx)?;
-        for shelf in &followed.shelves {
-            if let Some(traces) = shelf.traces(&followed.asked(), &System::default())? {
-                return Ok(traces);
+        let traces = followed.told(Needs::Calls, ctx, |shelf| {
+            Ok(shelf.traces(&followed.asked(), &System::default())?)
+        })?;
+        match traces {
+            Answered::Now(traces) => Ok(traces),
+            Answered::Waits(waits) => {
+                let again = format!("co callers traces {}", self.of);
+                Err(followed.no_index(&waits, &again)?)
             }
         }
-        Err(followed.no_index(&format!("co callers traces {}", self.of))?)
     }
 
     fn write(&self, traces: &Traces, kept: bool, out: &mut dyn Write) -> io::Result<()> {

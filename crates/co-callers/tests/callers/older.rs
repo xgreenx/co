@@ -26,7 +26,6 @@ use co_callers::{
     Answer,
     Index,
     MAKER,
-    MainBranch,
     NoIndex,
     Reading,
     Shelf,
@@ -87,7 +86,7 @@ impl Case {
         let [head, main] = [4, 5].map(|n| {
             post.change(&[("    size();\n", &format!("    size();\n    {n};\n"))])
         });
-        let newest = MainBranch::At(main.clone());
+        let newest = main.clone();
         shelf.keep_main(&newest).expect("kept");
         let base = post.base.clone();
         let case = Case {
@@ -169,13 +168,13 @@ fn an_index_that_reads_less_replaces_none() {
     shelf
         .keep(&index(&head, &["b.ts"], fault), Some(&base))
         .expect("kept");
-    assert_eq!(shelf.fault(&head).expect("a look"), None);
+    assert_eq!(shelf.fault(&head, None).expect("a look"), None);
 
     shelf
         .keep(&index(&base, &["a.rs"], ""), None)
         .expect("kept");
     assert_eq!(kept(&base), (0, None));
-    let blamed = shelf.fault(&head).expect("a look");
+    let blamed = shelf.fault(&head, None).expect("a look");
     assert_eq!(blamed.as_deref(), Some("- No Rust: error"));
 }
 
@@ -191,7 +190,7 @@ fn an_older_index_answers_until_its_commit_is_read_again() {
     assert_eq!(case.older("before"), all);
     assert!(case.answers());
     for commit in &all {
-        let is_due = case.shelf.is_due(commit, Timestamp::UNIX_EPOCH);
+        let is_due = case.shelf.is_due(commit, None, Timestamp::UNIX_EPOCH);
         assert!(is_due.expect("a look"), "this version did not read it");
     }
 
@@ -244,31 +243,31 @@ fn an_older_index_that_does_not_read_is_none() {
     assert!(case.answers());
 
     let head = |form: u32| folder.join(format!("{}.{form}-second.gz", case.head));
-    let index = fs::read(head(4)).expect("an index");
+    let index = fs::read(head(5)).expect("an index");
     let note = r#"{"v1":{"base":null,"reading":{"index":{"unread":{}}}}}"#;
     for text in [
         "{\"v2\":[]}\n{}".to_owned(),
         format!("{note}\n{{\"v2\":[]}}"),
     ] {
-        write(&head(4), &text);
+        write(&head(5), &text);
         assert!(!case.answers(), "{text}");
     }
     for length in [0, index.len() / 2] {
-        fs::write(head(4), &index[..length]).expect("written");
+        fs::write(head(5), &index[..length]).expect("written");
         case.drop_rest();
         assert!(!case.answers(), "{length} bytes, as a power cut leaves it");
     }
-    fs::write(head(4), &index).expect("written");
+    fs::write(head(5), &index).expect("written");
     write(
-        &folder.join(format!("{}.4-second.gz", case.base)),
+        &folder.join(format!("{}.5-second.gz", case.base)),
         "{\"v2\":[]}\n{}",
     );
     assert!(case.answers(), "the head reads, and its base does not");
-    fs::remove_file(head(4)).expect("gone");
-    fs::write(head(3), index).expect("written");
+    fs::remove_file(head(5)).expect("gone");
+    fs::write(head(4), index).expect("written");
     assert!(!case.answers());
     case.drop_rest();
-    assert!(!head(3).exists());
+    assert!(!head(4).exists());
 }
 
 /// Breaks: ask the shelf of our requests for a stranger's head after an update, or let its older index go.
@@ -308,13 +307,14 @@ fn a_stranger_s_older_index_answers_too() {
     assert!(folder.names().iter().all(|name| !name.contains("before")));
 }
 
-/// Break: keep the older indexes of a repository whose main nobody reads, which no reading of it ends.
+/// Breaks: keep the older indexes of a repository whose main nobody reads, which no reading of it ends; or refuse the word of an
+/// older version that none is read.
 #[test]
 fn the_older_indexes_go_where_no_main_is_read() {
     let case = Case::new();
     case.folder().update("before");
-    let unread = MainBranch::Unread("no such branch".to_owned());
-    case.shelf.keep_main(&unread).expect("kept");
+    let unread = r#"{"v1":{"unread":"no such branch"}}"#;
+    fs::write(case.folder().join("main.json"), unread).expect("written");
     case.drop_rest();
     let request = BTreeSet::from([case.base.clone(), case.head.clone()]);
     assert_eq!(case.older("before"), request);
@@ -329,7 +329,7 @@ fn the_older_indexes_have_as_much_room_as_the_others() {
     let case = Case::new();
     case.folder().update("before");
     let file = |commit: &Sha| {
-        let path = case.folder().join(format!("{commit}.4-before.gz"));
+        let path = case.folder().join(format!("{commit}.5-before.gz"));
         fs::File::options()
             .write(true)
             .create(true)

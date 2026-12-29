@@ -429,6 +429,7 @@ impl CliCommand for StartCommand {
             Added::Answered(answer) if stand_in && !answer.passed() => {
                 (added.to_string(), ExitCode::FAILURE)
             }
+            Added::Untold(_) => (added.to_string(), ExitCode::FAILURE),
             Added::Queued(..) | Added::Answered(_) | Added::Nothing(_) => {
                 (added.to_string(), ExitCode::SUCCESS)
             }

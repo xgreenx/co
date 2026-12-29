@@ -86,6 +86,7 @@ use crate::{
         What,
     },
     lanes::Lane,
+    mends,
     parts::Parts,
     programs::KIND,
     turn::{
@@ -649,7 +650,16 @@ impl Runs {
         }
         self.drop_programs(id)?;
         // Its own file goes last: it is what the folder lists a run by.
-        for kind in ["log", "waits", "build", "out", "next", "lock", "json"] {
+        for kind in [
+            "log",
+            mends::KIND,
+            "waits",
+            "build",
+            "out",
+            "next",
+            "lock",
+            "json",
+        ] {
             let path = self.file(id, kind);
             fs::remove_file(&path)
                 .if_there()
@@ -972,6 +982,9 @@ impl Runs {
         places: NonZeroUsize,
         over: &mut Over,
     ) -> Result<Standing, RunsError> {
+        if mine.what.lane == Lane::Clippy {
+            return Ok(Standing::Aside);
+        }
         let (mut ahead, mut unread) = (Vec::new(), Vec::new());
         let mut taken = BTreeSet::new();
         let mut others = Vec::new();
@@ -999,10 +1012,10 @@ impl Runs {
         for Seen { entry, alive, .. } in others {
             let same_lane = entry.what.lane == mine.what.lane;
             let alone =
-                (entry.what.alone || mine.what.alone) && entry.what.lane != Lane::Away;
+                (entry.what.alone || mine.what.alone) && entry.what.lane.is_here();
             // Those that wait are no bar: one decides at a time, and the next then sees who started.
             let alone = alone
-                || mine.quiet && entry.started.is_some() && entry.what.lane != Lane::Away;
+                || mine.quiet && entry.started.is_some() && entry.what.lane.is_here();
             if !alive
                 || entry.shut.is_some()
                 || !(same_lane || alone)
@@ -1137,15 +1150,46 @@ impl Runs {
                 state: seen.state,
             });
         }
-        self.put_out(id, out)?;
+        // One process does the whole job, so none of its runs goes on without the others.
+        let whole: Vec<u64> = [id].into_iter().chain(self.beside(&seen.entry)?).collect();
+        for id in &whole {
+            self.put_out(*id, out)?;
+        }
         drop(order);
         let gone = self.end_group(&seen, grace)?;
-        let left = self.one(id)?;
-        // One that lives on writes its end itself, at its turn.
-        if gone && !left.alive {
-            self.write_out(left.entry, out)?;
+        for id in whole {
+            let left = self.one(id)?;
+            // One that lives on writes its end itself, at its turn.
+            if gone && !left.alive {
+                self.write_out(left.entry, out)?;
+            }
         }
         Ok(gone)
+    }
+
+    /// The runs that the job of `entry` does too, in the order in which it carries them.
+    pub fn carried(&self, entry: &Entry) -> Result<Vec<Seen>, RunsError> {
+        if entry.what.carries.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut carried = self.only(entry.id, |id| id != entry.id)?;
+        carried.retain(|seen| seen.entry.what.carried_by == Some(entry.id));
+        Ok(carried)
+    }
+
+    /// The other runs that the job of `entry` does and that are not over.
+    fn beside(&self, entry: &Entry) -> Result<Vec<u64>, RunsError> {
+        if entry.what.carries.is_empty() && entry.what.carried_by.is_none() {
+            return Ok(Vec::new());
+        }
+        let first = entry.what.carried_by.unwrap_or(entry.id);
+        let mut others = self.only(first, |id| id != entry.id)?;
+        others.retain(|seen| {
+            let is_of_it =
+                seen.entry.id == first || seen.entry.what.carried_by == Some(first);
+            seen.state.open() && is_of_it
+        });
+        Ok(others.into_iter().map(|seen| seen.entry.id).collect())
     }
 
     /// Writes into the file of the run of `entry`, which goes no further, that it ended when `out` was said.

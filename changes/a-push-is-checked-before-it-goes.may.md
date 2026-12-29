@@ -1,6 +1,6 @@
 - **`push` in a repository's row of `lanes.toml` says what checks a push:** a list of steps, `push = [["cargo clippy --workspace
-  --all-targets"], ["cargo test --workspace --no-fail-fast"]]`. The commands of one step run side by side, and the next step
-  starts once each of them passed. Without the line the manifest at the top decides: Clippy and the tests for `Cargo.toml`,
+  --all-targets"], ["cargo test --workspace --no-fail-fast"]]`. The commands of one step run whatever becomes of
+  the others, and the next step starts once each of them passed. Without the line the manifest at the top decides: Clippy and the tests for `Cargo.toml`,
   `forge test` for `foundry.toml`, and a push names each of them that `programs` does not. An empty list checks nothing.
 - **`git push -o unchecked="<why>"` sends a commit without its checks,** and its reviewers read the reason.
 - **Clippy starts by hand for the manager alone where a push runs it:** `co run add` refuses it to every other member and says

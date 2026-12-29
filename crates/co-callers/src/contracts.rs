@@ -65,6 +65,7 @@ use crate::{
         Whole,
     },
     missing::Missing,
+    testcode::TestFiles,
     texts::Texts,
 };
 use co_core::{
@@ -276,9 +277,11 @@ impl Reader for Contracts<'_> {
             absent: BTreeSet::new(),
             later: false,
             outside: None,
+            test_files: TestFiles::default(),
             lints: None,
             shapes: None,
             tests: None,
+            remarks: None,
             source: Source::default(),
         };
         let mut refused = Vec::new();
