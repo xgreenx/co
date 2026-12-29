@@ -15,6 +15,7 @@ use co_callers::{
     Opened,
     Reaches,
     Readers,
+    USUAL,
     Whose,
 };
 use co_core::{
@@ -254,6 +255,7 @@ impl Clone {
             clippy: nowhere,
             compiler: Compiler::SERVES,
             toolchain: None,
+            read_by: &USUAL,
             typescript,
             whose,
             opened: Opened::default(),

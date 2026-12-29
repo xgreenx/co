@@ -61,7 +61,9 @@ use co_callers::{
     Compiler,
     Index,
     LeftIn,
+    Limits,
     MAKER,
+    ReadBy,
     STOP,
 };
 use co_core::{
@@ -110,6 +112,7 @@ use co_watch::{
     pushed::BranchFolder,
 };
 use flate2::read::GzDecoder;
+use jiff::SignedDuration;
 
 pub mod beside;
 
@@ -134,8 +137,8 @@ pub struct Carried {
 }
 /// The variable that names the program for cargo to start in the compiler's place, where `co callers make` is not that itself.
 pub const BEFORE: &str = "CO_BEFORE_COMPILER";
-/// How long the daemon waits for one: it ends by itself before.
-pub const LONGEST: Duration = Duration::from_secs(95 * 60);
+/// How much longer than a build may take the daemon waits for it: it ends by itself before.
+const SPARE: Duration = Duration::from_secs(5 * 60);
 /// This many GB beyond what a run of the queue needs are free where one starts: a build of 24 crates keeps 1.2 GB.
 const BEYOND_GB: u64 = 2;
 /// What copies a folder with the times of its files, each file's blocks shared with the first until one of them is
@@ -191,8 +194,8 @@ pub struct OwnCompiler {
     pub env: Env,
     /// The program that was laid beside the clippy, held while either is laid down: two builds go on at a time.
     pub laying: Mutex<Option<PathBuf>>,
-    /// How long one build may take, [`LONGEST`] unless a test says less.
-    pub longest: Duration,
+    /// How long the daemon waits for one build, where not as long as its limits and [`SPARE`] say.
+    pub longest: Option<Duration>,
     /// What the folder of one build may hold: the bound of its sandbox, unless a test says less.
     pub most: Bytes,
     /// The open requests of each repository at the last look; none before the first.
@@ -301,13 +304,13 @@ impl Compiles for OwnCompiler {
         repo: &Repo,
         (place, pace): (Place, Pace),
         copy: &Path,
-        commit: &Sha,
+        read: (&Sha, &ReadBy),
     ) -> Result<Index, Unmade> {
         let for_now = |error: Refusal| Unmade::ForNow(error.to_string());
         let site = Site::of(self.folder.join(repo.to_string()));
         let turn = site.wait(place).map_err(for_now)?;
         site.leave().map_err(for_now)?;
-        let made = self.index_at((&site, &turn), repo, (place, pace), (copy, commit));
+        let made = self.index_at((&site, &turn), repo, (place, pace), (copy, read));
         // Another build may wait for the turn, and the look finds none that is free where one follows the other.
         if let Some(open) = self.open_in(repo)
             && let Err(error) = site.let_branches_go_but(&open)
@@ -322,6 +325,19 @@ impl Compiles for OwnCompiler {
             }
         });
         made
+    }
+
+    fn settings(&self, repos: &BTreeSet<Repo>) -> BTreeMap<Repo, ReadBy> {
+        match Machine::of(&self.build) {
+            Ok(table) => repos
+                .iter()
+                .map(|repo| (repo.clone(), table.read_by(repo)))
+                .collect(),
+            Err(error) => {
+                tracing::warn!(%error, "the indexes are read as the settings said last");
+                BTreeMap::new()
+            }
+        }
     }
 
     fn yields(&self, repo: &Repo) {
@@ -649,7 +665,7 @@ impl OwnCompiler {
         (site, turn): (&Site, &File),
         repo: &Repo,
         (place, pace): (Place, Pace),
-        (copy, commit): (&Path, &Sha),
+        (copy, (commit, read_by)): (&Path, (&Sha, &ReadBy)),
     ) -> Result<Index, Unmade> {
         let for_now = |error: Refusal| Unmade::ForNow(error.to_string());
         let theirs = matches!(place, Place::Stranger(_) | Place::StrangersBase(_));
@@ -703,6 +719,8 @@ impl OwnCompiler {
             head_follows: matches!(place, Place::StrangersBase(_)),
         });
         let laid = self.lays().map_err(for_now)?;
+        let features = read_by.features.iter();
+        let features = features.map(|feature| format!("--feature={feature}"));
         let asked = Asked {
             commit: commit.clone(),
             others: is_others,
@@ -717,7 +735,7 @@ impl OwnCompiler {
             gives_way: theirs || matches!(place, Place::Pointed { .. }),
             clippy: laid.clippy,
             maker: MAKER.to_owned(),
-            lent: given.words(),
+            lent: given.words().into_iter().chain(features).collect(),
             daemon: process::id(),
         };
         let beside = Beside::of(&folder);
@@ -745,6 +763,7 @@ impl OwnCompiler {
         let build = |at: &Path| {
             let begun = Begun {
                 asked: &asked,
+                limits: read_by.limits,
                 before: &laid.before,
                 toolchain: laid.toolchain.as_ref(),
                 beside: &beside,
@@ -949,6 +968,7 @@ impl OwnCompiler {
         let failed = |error: io::Error| folder.refused()(error);
         let Begun {
             asked,
+            limits,
             before,
             toolchain,
             beside,
@@ -972,6 +992,11 @@ impl OwnCompiler {
             .arg(beside.came())
             .args(asked.others.then_some("--others"))
             .args(&asked.lent)
+            .arg(format!(
+                "--part={:#}",
+                SignedDuration::try_from(limits.part).unwrap_or(SignedDuration::MAX)
+            ))
+            .arg(format!("--facts-mb={}", limits.facts_mb))
             .args(
                 toolchain
                     .iter()
@@ -986,7 +1011,9 @@ impl OwnCompiler {
             .new_session()
             .start_alone()
             .map_err(self.program.refused())?;
-        let ended = child.ends_within(self.longest).map_err(failed)?;
+        let usual = || limits.whole().saturating_add(SPARE);
+        let longest = self.longest.unwrap_or_else(usual);
+        let ended = child.ends_within(longest).map_err(failed)?;
         let said = beside.log();
         for line in said.lines() {
             tracing::info!(copy = %copy.display(), %commit, line, "a build of an index says");
@@ -1170,6 +1197,7 @@ struct Laid {
 /// A build that begins.
 struct Begun<'b> {
     asked: &'b Asked,
+    limits: Limits,
     before: &'b Path,
     toolchain: Option<&'b OwnToolchain>,
     beside: &'b Beside,

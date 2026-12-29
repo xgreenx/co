@@ -54,7 +54,7 @@ pub struct Asked {
     pub clippy: PathBuf,
     /// The code that reads the index from what the clippy says, by [`co_callers::MAKER`].
     pub maker: String,
-    /// The folders of this machine that it gets, as `co callers make` takes them.
+    /// The folders of this machine that it gets and the features that are on, as `co callers make` takes them.
     pub lent: Vec<String>,
     /// The pid of the daemon that began it.
     pub daemon: u32,

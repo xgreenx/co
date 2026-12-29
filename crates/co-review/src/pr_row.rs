@@ -9,6 +9,7 @@ use co_core::{
     MANAGER,
     NamesChange,
     PrDecided,
+    PrHandedUp,
     PrJoined,
     PrMends,
     PrRow,
@@ -49,6 +50,7 @@ use crate::{
         QuestionTasks as _,
         Took,
     },
+    look::OneLine,
     step::Seen,
     take::Taking,
     wanted::Wanted,
@@ -398,6 +400,35 @@ impl Company<'_> {
                     decision: id,
                 };
                 self.append(write, task_id.as_str(), decided.into(), None)?;
+            }
+            Ok(new)
+        })
+    }
+
+    /// Has the owner decide on the merge of `pr`, for the reason `why`, or, without one, no longer has them: whether that is
+    /// new. It holds at every later commit, whoever merges in the repository. Refused for anybody but a manager.
+    pub fn hands_up(
+        &mut self,
+        pr: &PullRequestRef,
+        why: Option<OneLine>,
+    ) -> Result<bool, CompanyError> {
+        let why = why.map(|OneLine(why)| why);
+        if let Some(why) = &why {
+            self.clean(why)?;
+        }
+        let store = self.store;
+        store.write(|write| {
+            let listing = write.tasks()?;
+            let task = self.linking(&listing, pr)?;
+            self.member(task, &[MANAGER])?;
+            let new = task.request(pr).and_then(LinkedRequest::handed) != why.as_deref();
+            if new {
+                let handed = PrHandedUp {
+                    url: pr.clone().into(),
+                    why: why.clone(),
+                };
+                let id = task.id.clone();
+                self.append(write, &id, handed.into(), None)?;
             }
             Ok(new)
         })

@@ -452,12 +452,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let changed: Vec<Changed<'_>> =
             files.iter().map(|path| Changed::at(path)).collect();
         let merge = &self.config.approvals.merge;
-        let ruling = match task.asks_owner(pr) {
-            true => Ruling::Owner(Critical::Task(task.id.clone())),
-            false => merge.ruling(&pr.repo, &changed, |_, _| true),
+        let ruling = match task.owner_asked_for(pr) {
+            Some(why) => Ruling::Owner(why),
+            None => merge.ruling(&pr.repo, &changed, |_, _| true),
         };
         match ruling {
             Ruling::Company
+            | Ruling::Manager(_)
             | Ruling::Owner(
                 Critical::Unlisted
                 | Critical::Path {
@@ -518,6 +519,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(
             match said.at_best(&self.config.approvals.merge, &pr.repo, &changed) {
                 Ruling::Company
+                | Ruling::Manager(_)
                 | Ruling::Owner(Critical::Path {
                     why: HeldBy::Lines | HeldBy::Marked,
                     ..

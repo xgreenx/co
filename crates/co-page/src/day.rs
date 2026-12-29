@@ -459,6 +459,7 @@ impl Reader {
             | Body::PrHolds(_)
             | Body::PrMends(_)
             | Body::PrDecided(_)
+            | Body::PrHandedUp(_)
             | Body::PushLetGo(_)
             | Body::PushCounts(_)
             | Body::PrLook(_)

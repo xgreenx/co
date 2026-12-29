@@ -100,6 +100,7 @@ pub use merge::{
     Changed,
     Critical,
     HeldBy,
+    LeftToManager,
     MergeTable,
     PinnedLine,
     Ruling,

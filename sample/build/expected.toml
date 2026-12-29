@@ -77,8 +77,9 @@ repository = "your-login/your-company"
 files = ["docs/org.md"]
 needs = [["developer"]]
 
-# Who merges a change of these files: `"company"`, `"person"`, `"by-itself"`, `{ by-hand = "<words of the reason>" }`, or
-# `{ kept-by = "<a job that keeps the next ones back>" }`. `line` is what it adds, `approve` an approve with its check.
+# Who merges a change of these files: `"company"`, `"manager"` who judges whether it needs the owner, `"owner"`, `"person"`
+# for either of the two, `"by-itself"`, `{ by-hand = "<words of the reason>" }`, or `{ kept-by = "<a job that keeps the next
+# ones back>" }`. `line` is what it adds, `approve` an approve with its check.
 [[merge]]
 why = "the company merges its own texts"
 repositories = ["your-login/your-company"]

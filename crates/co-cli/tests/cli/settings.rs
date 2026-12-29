@@ -466,6 +466,38 @@ fn each_kind_of_line_is_asked_of_the_checkout() -> Outcome {
     Ok(())
 }
 
+/// Break: take a manager's merge for the owner's, or the other way round: a path that leaves the owner's `never` row then
+/// goes to a manager, and no line tells.
+#[test]
+fn a_line_tells_the_owners_merge_from_one_that_a_manager_judges() -> Outcome {
+    let said = |merger: &str, gives: &str| -> Result<Vec<String>, Box<dyn Error>> {
+        Checkout::open()?
+            .turned(
+                "build/approvals.toml",
+                r#""*" = "company""#,
+                &format!(r#""*" = "{merger}""#),
+            )?
+            .turned(
+                "build/expected.toml",
+                r#"gives = "company""#,
+                &format!(r#"gives = "{gives}""#),
+            )?
+            .faults()
+    };
+    for (merger, told) in [
+        ("manager", "a manager's to judge"),
+        ("owner", "the owner's to merge"),
+    ] {
+        for gives in ["company", "person", "manager", "owner"] {
+            let faults = said(merger, gives)?;
+            let is_told = faults.iter().any(|fault| fault.contains(told));
+            let holds = gives == merger || gives == "person";
+            assert_eq!(is_told, !holds, "{merger} for {gives}: {faults:#?}");
+        }
+    }
+    Ok(())
+}
+
 /// A pattern that no text may have is looked for in each table of `build/`, a new one too, and told with its line. Breaks,
 /// each in turn: pass over a table that the line does not leave out; ask one that it does; count the line from the start of
 /// `between`; take a pattern that is none; leave out a table that is not there; or read one that is a link out of the

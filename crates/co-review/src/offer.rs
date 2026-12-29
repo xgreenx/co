@@ -30,6 +30,7 @@ use co_messages::{
     messages::record::MergeLine,
     msg::merge::{
         Decided,
+        Judgement,
         Offer,
         Whose,
     },
@@ -120,12 +121,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if state.is_joint(github)? {
             return Ok(Whose::NotYet);
         }
-        let Ruling::Owner(why) = self.ruling(github, pr, &state)? else {
-            return Ok(Whose::Company);
-        };
-        let word = match self.named_word(self.linking(&listing, pr)?, pr, &sha)? {
-            Some((_, Word::Unsaid(_))) => return Ok(Whose::NotYet),
-            word => word.map(|(_, word)| word),
+        let ruling = self.ruling(github, pr, &state)?;
+        let word = match &ruling {
+            Ruling::Company => return Ok(Whose::Company),
+            // They judge the change itself, so no word on a decision is waited for.
+            Ruling::Manager(_) => None,
+            Ruling::Owner(_) => {
+                match self.named_word(self.linking(&listing, pr)?, pr, &sha)? {
+                    Some((_, Word::Unsaid(_))) => return Ok(Whose::NotYet),
+                    word => word.map(|(_, word)| word),
+                }
+            }
         };
         if unsettled {
             return Ok(Whose::Untold);
@@ -158,6 +164,23 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 Err(kept) => kept,
             });
         }
+        let why = match ruling {
+            Ruling::Company => return Ok(Whose::Company),
+            Ruling::Manager(judged) => {
+                let Some(what) = &line.what else {
+                    return Ok(Whose::Unsaid);
+                };
+                return Ok(match Self::checked(files, &request, only_settings) {
+                    Ok(_) => Whose::Manager(Box::new(Judgement {
+                        what: what.to_string(),
+                        why: judged.to_string(),
+                        lacks_approval: approves && !gives_approval,
+                    })),
+                    Err(kept) => kept,
+                });
+            }
+            Ruling::Owner(why) => why,
+        };
         // GitHub merges it by itself then, and a merge's button would come second. The owner can't approve their own.
         let approval_merges =
             approves && standing.merge.by_itself && !standing.ci.opener.is_owner();

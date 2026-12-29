@@ -52,6 +52,8 @@ pub struct LinkedRequest {
     read: bool,
     /// The owner's decision by which it is to merge.
     decision: Option<DecisionId>,
+    /// Why a manager has the owner decide on its merge.
+    handed: Option<String>,
 }
 
 impl Default for LinkedRequest {
@@ -63,6 +65,7 @@ impl Default for LinkedRequest {
             named: false,
             read: false,
             decision: None,
+            handed: None,
         }
     }
 }
@@ -108,6 +111,16 @@ impl LinkedRequest {
     /// It is to merge by `decision` from now on.
     pub(crate) fn decides(&mut self, decision: DecisionId) {
         self.decision = Some(decision);
+    }
+
+    /// Why a manager has the owner decide on its merge; none where they do not.
+    pub fn handed(&self) -> Option<&str> {
+        self.handed.as_deref()
+    }
+
+    /// The owner decides on its merge from now on, for the reason `why`; without one they no longer do.
+    pub(crate) fn hands_up(&mut self, why: Option<String>) {
+        self.handed = why;
     }
 
     /// It is for `rows` from now on, in place of any before.
@@ -183,6 +196,7 @@ impl LinkedRequest {
             named,
             read,
             decision: link.decision.or(self.decision),
+            handed: link.handed.or(self.handed),
         }
     }
 

@@ -414,9 +414,10 @@ impl PushBuilds {
             self.news.kept();
             return Ok(true);
         }
+        let read = (base, shelf.read_by());
         let made = self
             .compiler
-            .index(repo, (place, Pace::Awaited), copy, base);
+            .index(repo, (place, Pace::Awaited), copy, read);
         if let Err(why @ (Unmade::ForNow(_) | Unmade::Stopped)) = &made {
             tracing::warn!(%repo, %base, %why, "a base was not read");
             return Ok(false);
@@ -475,7 +476,8 @@ impl PushBuilds {
         }
         if shelf.is_due(head, base.as_ref(), now)? {
             let at = (request.place(), Pace::Awaited);
-            let made = self.compiler.index(repo, at, &git_dir, head);
+            let read = (head, shelf.read_by());
+            let made = self.compiler.index(repo, at, &git_dir, read);
             let built = Built { shelf: &shelf, now };
             built.keep(made, (head, base.as_ref()))?;
             self.news.kept();
@@ -514,15 +516,17 @@ impl PushBuilds {
         if !job.is_last(branch, &self.jobs.lock().whole()) {
             return Ok(Looked::replaced());
         }
+        // Before the build: its outcome is kept by the features that it reads the code with.
+        let shelf = Shelf::of(&self.state, repo);
+        let read = (head, shelf.read_by());
         let made = self
             .compiler
-            .index(repo, (place, Pace::Awaited), &copy.git_dir, head);
+            .index(repo, (place, Pace::Awaited), &copy.git_dir, read);
         drop(copy);
         // What may pass is not kept: the head of the request is tried again at once.
         if let Err(why @ (Unmade::ForNow(_) | Unmade::Stopped)) = &made {
             return Ok(Looked::NotHere(why.to_string()));
         }
-        let shelf = Shelf::of(&self.state, repo);
         let built = Built {
             shelf: &shelf,
             now: Timestamp::now(),

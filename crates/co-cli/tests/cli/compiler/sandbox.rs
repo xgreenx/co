@@ -132,7 +132,7 @@ fn what_a_dead_daemon_s_build_left_running_is_ended_first() -> Outcome {
     assert!(Cut::runs(&pid)?, "its watch is dead, and it goes on");
     let at = (Place::Main, Pace::Awaited);
     let repo = "acme/station".parse()?;
-    let made = compiler.index(&repo, at, &endless.clone, &endless.commit);
+    let made = compiler.index(&repo, at, &endless.clone, (&endless.commit, &USUAL));
     assert_eq!(
         made.expect_err("no commit"),
         Unmade::ByCommit("target".to_owned())
@@ -203,7 +203,8 @@ fn an_index_is_compiled_by_the_compiler_of_its_own_folder() -> Outcome {
         ..compiler(world.path(), &[])?
     };
     let at = (Place::Main, Pace::AtLeisure);
-    let index = compiler.index(&"acme/station".parse()?, at, &clone, &commit)?;
+    let index =
+        compiler.index(&"acme/station".parse()?, at, &clone, (&commit, &USUAL))?;
     assert_eq!(index.commit(), &commit);
     let made = world.path().canonicalize()?.join("made");
     fs::create_dir(&made)?;
@@ -267,14 +268,20 @@ fn this_program_compiles_the_index_of_a_commit() -> Outcome {
         ..compiler(world.path(), &[])?
     };
     let repo = "acme/station".parse()?;
-    let index = compiler.index(&repo, (Place::Main, Pace::AtLeisure), &clone, &good)?;
+    let index = compiler.index(
+        &repo,
+        (Place::Main, Pace::AtLeisure),
+        &clone,
+        (&good, &USUAL),
+    )?;
     assert_eq!(index.commit(), &good);
     let written = String::from_utf8(index.written()?)?;
     assert!(written.contains("depart"), "{written}");
     let left = compiler.folder.join("acme/station/main");
     assert!(left.exists(), "the next build goes on from this one");
     let lacks = |place: Place| -> Result<String, Box<dyn Error>> {
-        let index = compiler.index(&repo, (place, Pace::Awaited), &clone, &bad)?;
+        let index =
+            compiler.index(&repo, (place, Pace::Awaited), &clone, (&bad, &USUAL))?;
         let index = String::from_utf8(index.written()?)?;
         let why = index.split_once(r#""The code of the top folder was not read":""#);
         let (_, why) = why.ok_or("it compiled")?;
@@ -332,7 +339,7 @@ fn another_version_compiles_nothing_again_and_another_clippy_all() -> Outcome {
             ..compiler(world.path(), &[])?
         };
         let at = (Place::Main, Pace::Awaited);
-        compiler.index(&"acme/station".parse()?, at, &clone, &commit)?;
+        compiler.index(&"acme/station".parse()?, at, &clone, (&commit, &USUAL))?;
         let mut left = BTreeMap::new();
         let mut folders = vec![compiler.folder.join("acme/station/main/target")];
         while let Some(folder) = folders.pop() {

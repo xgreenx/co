@@ -37,7 +37,6 @@ use co_core::{
     PrState,
     PullRequestRef,
     Repo,
-    Ruling,
     Whole as _,
 };
 use co_github::{
@@ -701,7 +700,7 @@ impl Tells for Look<'_> {
             None => judge.ruling(pr, said, &NoReviews),
         };
         let owners = match ruling {
-            Ok(ruling) => Ok(ruling != Ruling::Company),
+            Ok(ruling) => Ok(ruling.is_owners()),
             Err(error) if error.limited() => Err(Arc::new(error)),
             Err(error) => return Err(error),
         };

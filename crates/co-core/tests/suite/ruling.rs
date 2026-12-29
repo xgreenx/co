@@ -101,6 +101,7 @@ impl HeldIn for MergeTable {
             Ruling::Company => None,
             Ruling::Owner(Critical::Path { path, why, .. }) => Some((path, why)),
             Ruling::Owner(why) => panic!("no path: {why}"),
+            Ruling::Manager(judged) => panic!("a manager's: {judged}"),
         }
     }
 }
@@ -270,6 +271,36 @@ fn a_path_two_rows_hold_is_the_owners_until_both_let_it_go() {
         );
     }
     assert_eq!(table.held_in(ENGINE, &plain, &both), None);
+}
+
+/// Breaks: stop at the manager's path before one of the owner's; leave a workflow or a path of `never` to the manager; or
+/// ask the manager for what `routine` names.
+#[test]
+fn a_manager_judges_only_a_change_without_a_path_of_the_owners() {
+    let table = TWICE.replace(r#""acme/infra" = "owner""#, r#""acme/infra" = "manager""#);
+    let table: MergeTable = toml::from_str(&table).expect("a merge table");
+    let repo = INFRA.parse().expect("a repo");
+    let ruling = |paths: &[&'static str]| {
+        let files: Vec<Changed<'_>> =
+            paths.iter().map(|path| edited(path, &["one"])).collect();
+        table.ruling(&repo, &files, |_, _| true)
+    };
+    let Ruling::Manager(judged) = ruling(&["docs/page.md", "src/pay.rs"]) else {
+        panic!("no manager's");
+    };
+    assert_eq!(judged.path, "src/pay.rs");
+    assert_eq!(ruling(&["docs/page.md"]), Ruling::Company);
+    for (owners, held) in [
+        ("docs/live/shop.md", HeldBy::Never),
+        (".github/workflows/ci.yml", HeldBy::Guard),
+    ] {
+        let Ruling::Owner(Critical::Path { path, why, .. }) =
+            ruling(&["src/pay.rs", owners])
+        else {
+            panic!("{owners} is not the owner's");
+        };
+        assert_eq!((path.as_str(), why), (owners, held));
+    }
 }
 
 /// Break: pass over a key no rule has, and a misspelt `never` leaves its paths to the company.

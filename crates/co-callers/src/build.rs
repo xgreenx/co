@@ -299,6 +299,9 @@ impl Index {
             .extend(compiled.off.iter().map(|(file, features)| {
                 format!("`{file}` was not read: cargo compiles it only with {features}.")
             }));
+        index.gaps.extend(compiled.unknown.iter().map(|feature| {
+            format!("No package has the feature `{feature}`, which the settings turn on.")
+        }));
         if let Some(why) = &compiled.unparsed {
             let what = "The files that no crate names were not read".to_owned();
             index.gaps.push(format!("{what}: {why}."));

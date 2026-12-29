@@ -36,7 +36,9 @@ use co_callers::{
     Asked,
     Count,
     Index,
+    Limits,
     MAKER,
+    ReadBy,
     Shelf,
     TraceShelf,
     Traces,
@@ -209,6 +211,10 @@ struct Given {
     asked: Vec<(String, String)>,
     /// The folder of each, and who waited for it.
     places: Vec<(Place, Pace)>,
+    /// What each was read by.
+    read_by: Vec<ReadBy>,
+    /// What the settings say of each repository; none where they do not read.
+    settings: Option<ReadBy>,
     /// Whether the build of a stranger's head goes on until it is stopped.
     holds_strangers: bool,
     /// The commit whose build goes on until it is let go, and what it gives.
@@ -310,6 +316,16 @@ impl Noted {
         self.0.lock().expect("it").places.clone()
     }
 
+    /// What each build was read by.
+    pub(crate) fn read_by(&self) -> Vec<ReadBy> {
+        self.0.lock().expect("it").read_by.clone()
+    }
+
+    /// Has the settings say `read_by` of each repository, or not read.
+    pub(crate) fn says(&self, read_by: Option<ReadBy>) {
+        self.set(|given| given.settings = read_by);
+    }
+
     pub(crate) fn let_go(&self) -> Vec<String> {
         self.0.lock().expect("it").let_go.clone()
     }
@@ -334,6 +350,13 @@ impl Noted {
 }
 
 impl Compiles for Noted {
+    fn settings(&self, repos: &BTreeSet<Repo>) -> BTreeMap<Repo, ReadBy> {
+        let given = self.0.lock().expect("it");
+        let told = given.settings.iter();
+        told.flat_map(|read_by| repos.iter().map(|repo| (repo.clone(), read_by.clone())))
+            .collect()
+    }
+
     fn is_busy(&self) -> bool {
         self.0.lock().expect("it").busy
     }
@@ -343,13 +366,14 @@ impl Compiles for Noted {
         repo: &Repo,
         at: (Place, Pace),
         copy: &Path,
-        commit: &Sha,
+        (commit, read_by): (&Sha, &ReadBy),
     ) -> Result<Index, Unmade> {
         // The copy holds the commit.
         copy.to_owned().run(&["cat-file", "-e", commit.as_str()]);
         let mut given = self.0.lock().expect("it");
         given.asked.push((repo.to_string(), commit.to_string()));
         given.places.push(at);
+        given.read_by.push(read_by.clone());
         let kept = given.kept.clone();
         given.kept_at.push(kept);
         self.1.notify_all();
@@ -3957,4 +3981,66 @@ fn an_index_that_reads_more_has_its_traces_made_again() {
     assert_eq!(gaps(), ["No library."]);
     keep("No library.");
     assert!(!is_due());
+}
+
+/// Breaks: build with features that the settings do not name now; keep the outcome where another set is looked for; build all
+/// again, or with no feature, where the settings do not read; or build again what another set of limits alone would read the
+/// same.
+#[test]
+fn a_build_reads_the_code_as_the_settings_say_last() {
+    let desk = Desk::new();
+    let (_, head) = desk.head_beside_main();
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    let mut pass = |minutes| {
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        desk.compiler.read_by()
+    };
+    let with = |feature: &str| ReadBy {
+        features: [feature.parse().expect("a feature")].into(),
+        ..ReadBy::default()
+    };
+    desk.compiler.says(Some(ReadBy::default()));
+    assert_eq!(pass(0), [ReadBy::default()]);
+    desk.compiler.says(Some(with("more")));
+    // The head and its base.
+    let all = [ReadBy::default(), with("more"), with("more")];
+    assert_eq!(pass(100), all, "a new feature");
+    assert!(desk.shelf().holds(&head).expect("a look"));
+    desk.compiler.says(None);
+    assert_eq!(pass(200), all, "the table does not read");
+    desk.compiler.says(Some(ReadBy {
+        limits: Limits {
+            facts_mb: 1 << 10,
+            ..Limits::USUAL
+        },
+        ..with("more")
+    }));
+    assert_eq!(pass(300), all, "the index is whole");
+}
+
+/// Breaks: leave a commit without its index that a build may take more for now; or try it again where nothing grew.
+#[test]
+fn a_commit_that_met_a_limit_is_read_again_once_that_is_larger() {
+    let desk = Desk::new();
+    let (_, head) = desk.head_beside_main();
+    desk.compiler.refuses("the facts take more than 256 MB");
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    let mut pass = |minutes, facts_mb| {
+        desk.compiler.says(Some(ReadBy {
+            limits: Limits {
+                facts_mb,
+                ..Limits::USUAL
+            },
+            ..ReadBy::default()
+        }));
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        desk.compiler.asked().len()
+    };
+    assert_eq!(pass(0, 256), 1);
+    assert_eq!(pass(100, 256), 1, "nothing grew");
+    assert_eq!(pass(200, 128), 1, "it is smaller");
+    assert_eq!(pass(300, 512), 2, "it is larger");
+    assert_eq!(pass(400, 512), 2, "it was tried with this one");
 }

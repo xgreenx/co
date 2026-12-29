@@ -38,6 +38,7 @@ use co_callers::{
     Asked,
     Index,
     NoIndex,
+    ReadBy,
     Readers,
     Shelf,
     ShelfError,
@@ -339,15 +340,19 @@ pub trait Compiles: Send + Sync {
     /// Whether runs of the queue go on or wait here, behind which a build stands.
     fn is_busy(&self) -> bool;
 
-    /// The index of `commit` of `repo`, which the repository at `copy` holds, built `at` a folder and a pace; else why there is
-    /// none.
+    /// The index of a commit of `repo`, which the repository at `copy` holds, read as these settings say and built `at` a
+    /// folder and a pace; else why there is none.
     fn index(
         &self,
         repo: &Repo,
         at: (Place, Pace),
         copy: &Path,
-        commit: &Sha,
+        read: (&Sha, &ReadBy),
     ) -> Result<Index, Unmade>;
+
+    /// What the settings say of the indexes of each of `repos`; nothing where they do not read, and then what they said last
+    /// holds on.
+    fn settings(&self, repos: &BTreeSet<Repo>) -> BTreeMap<Repo, ReadBy>;
 
     /// Whether a build goes on that a daemon before this one began, or it is not known.
     fn builds_for_one_before(&self) -> bool;
@@ -748,11 +753,14 @@ struct Builder {
     compiler: Arc<dyn Compiles>,
     repo: Repo,
     copy: PathBuf,
+    /// How it reads the code: as the shelf says that keeps the outcome.
+    read_by: ReadBy,
 }
 
 impl Builder {
     fn index(&self, at: (Place, Pace), commit: &Sha) -> Result<Index, Unmade> {
-        let made = self.compiler.index(&self.repo, at, &self.copy, commit);
+        let read = (commit, &self.read_by);
+        let made = self.compiler.index(&self.repo, at, &self.copy, read);
         made.inspect_err(|why| {
             tracing::warn!(repo = %self.repo, ?at, %commit, %why, "no index of callers");
         })
@@ -996,6 +1004,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         self.reviewed.work_goes_on_in(ours.cloned().collect());
         let repos = self.in_work(&turns, &named);
         kept = kept.and(self.fetch_beside(&named.ours.projects, &pushed, now));
+        kept = kept.and(self.keep_settings(&repos));
         for repo in &repos {
             if self.mains.last(repo).is_none() {
                 kept = kept.and(self.main_of(repo, now).map(drop));
@@ -1013,7 +1022,9 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         kept = kept.and(self.build_ours((&mut turns, &mut tried), first, &named, &time));
         kept = kept.and(self.build_pointed((&mut turns, &mut tried), &named, &time));
         // After a start the open requests are known only now, and with them the repositories in work.
-        let mut followed: Vec<_> = self.in_work(&turns, &named).into_iter().collect();
+        let followed = self.in_work(&turns, &named);
+        kept = kept.and(self.keep_settings(&followed));
+        let mut followed: Vec<_> = followed.into_iter().collect();
         if !followed.is_empty() {
             turns.lines.cut_mains.keep_only(&followed);
         }
@@ -1104,6 +1115,14 @@ impl<G: GitHub> CallersIndex<G> {
             },
             of_tasks: of_tasks.collect(),
         })
+    }
+
+    /// Keeps what the settings say now of the indexes of each of `repos`, for the builds that follow.
+    fn keep_settings(&self, repos: &BTreeSet<Repo>) -> Result<(), CallersIndexError> {
+        for (repo, read_by) in self.compiler.settings(repos) {
+            Shelf::of(&self.state, &repo).keep_settings(&read_by)?;
+        }
+        Ok(())
     }
 
     /// The repositories in work: those with an open request, and those of `named` that `turns` say somebody works in, once the
@@ -1461,6 +1480,8 @@ impl<G: GitHub> CallersIndex<G> {
         let left = self.made_way.left_of(pointed);
         self.made_way.stopped.remove(&pointed.repo);
         let copied = pointed.copied(&self.members, &self.state, &git)?;
+        // Nobody may work in its repository.
+        self.keep_settings(&[pointed.repo.clone()].into())?;
         let own = Shelf::of(&self.state, &pointed.repo);
         let shelf = own.pointed();
         let compiler = Arc::clone(&self.compiler);
@@ -1483,6 +1504,7 @@ impl<G: GitHub> CallersIndex<G> {
                 compiler: Arc::clone(&self.compiler),
                 repo: pointed.repo.clone(),
                 copy: copied.git_dir.clone(),
+                read_by: shelf.read_by().clone(),
             };
             *self.heard.pointed.lock().whole() = Some(PointedBuild {
                 repo: pointed.repo.clone(),
@@ -1803,15 +1825,17 @@ impl<G: GitHub> Watched<'_, G> {
         now: Timestamp,
     ) -> Result<Ended, CallersIndexError> {
         self.duty.stop_stranger_s(self.repo);
-        let made = self.builder().index(at, commit);
+        let made = self.builder(shelf).index(at, commit);
         Built { shelf, now }.keep(made, (commit, base))
     }
 
-    fn builder(&self) -> Builder {
+    /// What builds for `shelf`.
+    fn builder(&self, shelf: &Shelf) -> Builder {
         Builder {
             compiler: Arc::clone(&self.duty.compiler),
             repo: self.repo.clone(),
             copy: Mirrors::git_dir(&self.duty.mirrors.folder, self.repo),
+            read_by: shelf.read_by().clone(),
         }
     }
 
@@ -1921,7 +1945,7 @@ impl<G: GitHub> Watched<'_, G> {
             None => false,
         };
         Ok(Some(StrangerBuild {
-            builder: self.builder(),
+            builder: self.builder(&bases),
             number: request.name.number(),
             head: request.head.clone(),
             base,
