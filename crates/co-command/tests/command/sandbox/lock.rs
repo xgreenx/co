@@ -15,6 +15,7 @@ use std::{
     fs,
     io,
     os::unix::fs::{
+        MetadataExt as _,
         PermissionsExt as _,
         symlink,
     },
@@ -706,6 +707,28 @@ fn what_is_kept_from_a_reader_leaves_it_the_switch() -> Outcome {
     for kept in ["~/way/state/co/one", "~/moved/co/one"] {
         assert!(stands(kept)?.is_ok(), "{kept}");
     }
+    Ok(())
+}
+
+/// Breaks: write the switch through a file beside it, whose name a readers' `kept` may close; or write through a link that
+/// stands in its place.
+#[test]
+fn the_switch_is_written_with_no_file_beside_it() -> Outcome {
+    let home = Home::open()?;
+    home.lock.switch(false)?;
+    let off = home.lock.path().join("off");
+    let first = fs::metadata(&off)?.ino();
+    home.lock.switch(false)?;
+    assert_eq!(
+        fs::metadata(&off)?.ino(),
+        first,
+        "another file took its place"
+    );
+    home.lock.switch(true)?;
+    let elsewhere = home.folder.join("elsewhere");
+    symlink(&elsewhere, &off)?;
+    assert!(home.lock.switch(false).is_err());
+    assert!(!elsewhere.exists());
     Ok(())
 }
 

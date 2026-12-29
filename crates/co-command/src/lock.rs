@@ -8,12 +8,16 @@ use std::{
     },
     ffi::OsStr,
     fmt,
-    fs,
+    fs::{
+        self,
+        OpenOptions,
+    },
     io,
     iter,
     num::NonZeroU16,
     os::unix::fs::{
         MetadataExt as _,
+        OpenOptionsExt as _,
         PermissionsExt as _,
     },
     path::{
@@ -614,6 +618,27 @@ impl LockedPath {
     }
 }
 
+/// Why no lock is laid by a table that reads.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum TableFault {
+    /// An open path of the readers that the profile could not open.
+    #[error(
+        "`{0}` of `[lock.readers] open` holds a `*`, lies in no place or in one with a `*`"
+    )]
+    Open(LockedPath),
+    /// A path kept from the readers that would keep the switch from them too.
+    #[error(
+        "`{0}` of `[lock.readers] kept` holds the lock's own switch, so nobody under a lock could switch it off"
+    )]
+    Kept(LockedPath),
+    /// A port named twice.
+    #[error("port {0} stands twice in `[lock] ports`")]
+    Port(NonZeroU16),
+    /// A variable with two values.
+    #[error("`{0}` stands in `[lock.vars]` and in `[lock.kept_vars]`")]
+    Variable(Variable),
+}
+
 /// What the laying says of a place.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum Remark {
@@ -838,9 +863,9 @@ impl Lock {
             .collect()
     }
 
-    /// The lock with the places it can hold in `home`, each of its paths by its real one too, and what there is to say of
-    /// them. It looks at the places alone, at nothing in them: [`Lock::gaps`] does.
-    pub fn standing(mut self, home: &Path) -> io::Result<(Lock, Vec<Remark>)> {
+    /// Why no lock is laid by this table in `home`; none where it is sound. What the table shows by itself comes before
+    /// what the links in `home` make of it, which may not read.
+    pub fn fault(&self, home: &Path) -> io::Result<Option<TableFault>> {
         let open = self.readers.iter().flat_map(|readers| &readers.open);
         for path in open {
             let held = self
@@ -852,29 +877,7 @@ impl Lock {
                 place.0.contains('*') && place.holds(&path.spelled(home), home)
             });
             if path.0.contains('*') || !held || starred {
-                let why = format!(
-                    "`{path}` of `[lock.readers] open` holds a `*`, lies in no place or in one with a `*`"
-                );
-                return Err(io::Error::new(io::ErrorKind::InvalidData, why));
-            }
-        }
-        // By its real path too: the profile closes the real one of each `kept`.
-        let switch = LockedPath::at(&LockFolder::below(&Home::at(home)).join(SWITCH))?;
-        let mut switches = switch.reals(home)?;
-        switches.insert(switch);
-        let kept = self.readers.iter().flat_map(|readers| &readers.kept);
-        for path in kept {
-            let real = path.reals(home)?;
-            let holds = |one: &LockedPath| {
-                switches
-                    .iter()
-                    .any(|switch| one.closes(&switch.spelled(home), home))
-            };
-            if holds(path) || real.iter().any(holds) {
-                let why = format!(
-                    "`{path}` of `[lock.readers] kept` holds the lock's own switch, so nobody under a lock could switch it off"
-                );
-                return Err(io::Error::new(io::ErrorKind::InvalidData, why));
+                return Ok(Some(TableFault::Open(path.clone())));
             }
         }
         if let Some(twice) = self
@@ -883,17 +886,43 @@ impl Lock {
             .enumerate()
             .find_map(|(at, port)| self.ports[..at].contains(port).then_some(port))
         {
-            let why = format!("port {twice} stands twice in `[lock] ports`");
-            return Err(io::Error::new(io::ErrorKind::InvalidData, why));
+            return Ok(Some(TableFault::Port(*twice)));
         }
         if let Some(twice) = self
             .kept_vars
             .keys()
             .find(|name| self.vars.contains_key(name))
         {
-            let why =
-                format!("`{twice}` stands in `[lock.vars]` and in `[lock.kept_vars]`");
-            return Err(io::Error::new(io::ErrorKind::InvalidData, why));
+            return Ok(Some(TableFault::Variable(twice.clone())));
+        }
+        let switch = LockedPath::at(&LockFolder::below(&Home::at(home)).join(SWITCH))?;
+        let kept = || self.readers.iter().flat_map(|readers| &readers.kept);
+        let spelled = switch.spelled(home);
+        if let Some(path) = kept().find(|path| path.closes(&spelled, home)) {
+            return Ok(Some(TableFault::Kept(path.clone())));
+        }
+        // By its real path too: the profile closes the real one of each `kept`.
+        let mut switches = switch.reals(home)?;
+        switches.insert(switch);
+        for path in kept() {
+            let real = path.reals(home)?;
+            let holds = |one: &LockedPath| {
+                switches
+                    .iter()
+                    .any(|switch| one.closes(&switch.spelled(home), home))
+            };
+            if holds(path) || real.iter().any(holds) {
+                return Ok(Some(TableFault::Kept(path.clone())));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The lock with the places it can hold in `home`, each of its paths by its real one too, and what there is to say of
+    /// them. It looks at the places alone, at nothing in them: [`Lock::gaps`] does.
+    pub fn standing(mut self, home: &Path) -> io::Result<(Lock, Vec<Remark>)> {
+        if let Some(fault) = self.fault(home)? {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, fault));
         }
         let mut said = Vec::new();
         let mut places = Vec::new();
@@ -1220,7 +1249,21 @@ impl LockFolder {
     pub fn switch(&self, on: bool) -> io::Result<()> {
         let off = self.folder.join(SWITCH);
         match on {
-            false => off.replace_with(b""),
+            // With no spare file beside it, whose name a reader's `kept` may close.
+            false => match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&off)
+            {
+                Err(e)
+                    if e.kind() == io::ErrorKind::AlreadyExists
+                        && off.try_exists()? =>
+                {
+                    Ok(())
+                }
+                made => made.map(drop),
+            },
             true => match fs::remove_file(off) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
                 done => done,
