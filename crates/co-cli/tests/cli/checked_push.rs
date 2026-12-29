@@ -362,22 +362,7 @@ fn what_failed_holds_a_push_whose_other_checks_no_machine_takes() {
     let settings = fs::read_to_string(&lanes).expect("the settings");
     fs::write(&lanes, format!("push_waits = \"1s\"\n{settings}")).expect("the settings");
     pushes.checks("exit 75");
-    let mut told = 0;
-    let stand_in = StandIn {
-        home: pushes.case.home.path(),
-        tasks: pushes.case.folder.root(),
-    };
-    stand_in.serve(move |_: Request<Pushed>| {
-        told += 1;
-        let said = match told {
-            1 => ["warning: unused `bulb`\n  --> src/bulb.rs:9:1\n".to_owned()].into(),
-            _ => Default::default(),
-        };
-        Answer::of(&Looked::Said(Remarks {
-            said,
-            ..Remarks::default()
-        }))
-    });
+    pushes.finds_in(1);
     pushes.waits(&["push", "origin", "lights"]);
     let tells = pushes.tells(1);
     assert!(tells.starts_with("**Not pushed: "), "{tells}");
@@ -403,11 +388,7 @@ fn a_push_asks_for_its_clippy_whose_toolchain_is_not_here() {
     fs::write(pushes.clone().join("rust-toolchain.toml"), names).expect("a file");
     let clone = pushes.clone();
     clone.commit_paths(&["rust-toolchain.toml"], "another toolchain");
-    let stand_in = StandIn {
-        home: pushes.case.home.path(),
-        tasks: pushes.case.folder.root(),
-    };
-    stand_in.serve(|_: Request<Pushed>| Answer::of(&Looked::Said(Remarks::default())));
+    pushes.finds_in(0);
     pushes.waits(&["push", "origin", "lights"]);
     let tells = pushes.tells(1);
     assert!(tells.starts_with("**Pushed: "), "{tells}");
@@ -415,6 +396,24 @@ fn a_push_asks_for_its_clippy_whose_toolchain_is_not_here() {
 }
 
 impl Pushes {
+    /// This machine's Clippy finds an unused `bulb` in the first `count` commits that it is asked for, and nothing in the later.
+    fn finds_in(&self, count: usize) {
+        let unused = "warning: unused `bulb`\n  --> src/bulb.rs:9:1\n";
+        let mut left = count;
+        let stand_in = StandIn {
+            home: self.case.home.path(),
+            tasks: self.case.folder.root(),
+        };
+        stand_in.serve(move |_: Request<Pushed>| {
+            let said = (left > 0).then(|| unused.to_owned());
+            left = left.saturating_sub(1);
+            Answer::of(&Looked::Said(Remarks {
+                said: said.into_iter().collect(),
+                ..Remarks::default()
+            }))
+        });
+    }
+
     /// Commits `text` as `src/lamp.rs`, whose second and fifth line hold the functions `lit` and `dim`, and keeps the index
     /// that this machine built of it, in which `lints` find what stands there. Its commit.
     fn builds(&self, text: &str, lints: &str) -> String {
@@ -460,22 +459,7 @@ fn a_push_answers_with_the_lints_and_the_ways_to_what_it_changes() {
         "[lint.free-function]\nmode = \"refuse\"\n[lint.ask-in-loop]\nmode = \"told\"\n";
     fs::write(pushes.company.at("build/lints.toml"), modes).expect("the settings");
     pushes.keeps(&pushes.clone().run(&["rev-parse", "main"]), "");
-    let mut told = 0;
-    let stand_in = StandIn {
-        home: pushes.case.home.path(),
-        tasks: pushes.case.folder.root(),
-    };
-    stand_in.serve(move |_: Request<Pushed>| {
-        told += 1;
-        let said = match told {
-            1 => ["warning: unused `bulb`\n  --> src/bulb.rs:9:1\n".to_owned()].into(),
-            _ => Default::default(),
-        };
-        Answer::of(&Looked::Said(Remarks {
-            said,
-            ..Remarks::default()
-        }))
-    });
+    pushes.finds_in(1);
     let find = |lint: &str, says: &str| {
         format!(
             r#"{{"file":"src/lamp.rs","line":1,"lint":"{lint}","key":"{says}","says":"{says}"}}"#
