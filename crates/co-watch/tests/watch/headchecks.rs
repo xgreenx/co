@@ -338,9 +338,9 @@ fn checks_are_read_every_five_minutes_once_an_event_was_missed() {
 }
 
 /// A request that ends, or is a draft no more, at the head that is kept has nothing read again, and is known as no draft. Its
-/// push, another title or base, and an end at another head have it read.
+/// push, another title or base, a label, and an end at another head have it read.
 /// Breaks: read it again at its end or its ready mark; believe one whose head changed while it was closed; keep a request
-/// as a draft that is none; or let an edit pass.
+/// as a draft that is none; or let an edit or a label pass.
 #[test]
 fn a_request_that_ends_or_is_ready_has_no_checks_read_again() {
     let runs = runs_that_ended().replace(r#""isDraft": false"#, r#""isDraft": true"#);
@@ -349,7 +349,7 @@ fn a_request_that_ends_or_is_ready_has_no_checks_read_again() {
     for (change, head, reads, draft) in [
         (PrChange::Ready, HEAD, 1, false),
         (PrChange::State, HEAD, 1, true),
-        (PrChange::Aside, HEAD, 1, true),
+        (PrChange::Aside, HEAD, 2, true),
         (PrChange::Edited, HEAD, 2, true),
         (PrChange::Pushed, HEAD, 2, true),
         (PrChange::State, &other, 2, true),
@@ -365,6 +365,32 @@ fn a_request_that_ends_or_is_ready_has_no_checks_read_again() {
         let (_, ci, _) = &asked.checks.told(Timestamp::UNIX_EPOCH)[0];
         assert_eq!(ci.draft, draft, "{change:?} at {head}");
     }
+}
+
+/// A request whose push and ready mark brought no event is known at its new head and as no draft once any later event of
+/// it comes, such as a label's.
+/// Break: have an event that changes neither its head nor its draft state keep the answer from before it.
+#[test]
+fn a_later_event_of_a_request_mends_what_a_lost_one_left() {
+    let runs = runs_that_ended();
+    let pr: PullRequestRef = PR.parse().expect("a PR link");
+    let other = "f".repeat(40);
+    let before = runs.replace(r#""isDraft": false"#, r#""isDraft": true"#);
+    let after = runs.replace(HEAD, &other);
+    let asked = Asked::of(&[before, after].map(|answer| Answer::ok(&answer)));
+    let stands = || {
+        let (_, ci, _) = asked.checks.told(Timestamp::UNIX_EPOCH).remove(0);
+        (ci.head.to_string(), ci.draft)
+    };
+    asked.reads_at(0);
+    assert_eq!(stands(), (HEAD.to_owned(), true));
+
+    asked.checks.hear(&GitHubEvent {
+        change: Some(PrChange::Aside),
+        ..GitHubEvent::merged(&pr, &other.parse().expect("a sha"))
+    });
+    asked.reads_at(1);
+    assert_eq!(stands(), (other, false));
 }
 
 /// Every client of GitHub that a program opens has the checks of a head read once for all of them, and again once an event
