@@ -80,7 +80,7 @@ use crate::{
 };
 
 /// Take an open plan row whose owner cell reads `free (<your role>)` or names you; with no row, list the free ones
-/// you can take now.
+/// you can take now. With one that you have, print again what its take said.
 #[derive(Debug, Args)]
 pub struct TakeArgs {
     /// The task.
