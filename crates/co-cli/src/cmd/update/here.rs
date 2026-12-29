@@ -52,8 +52,8 @@ pub struct Here<'h> {
     pub carried: Carried,
     /// The commit that the program that runs was built from, by its short name.
     pub serves: Option<&'h str>,
-    /// What starts programs.
-    pub runner: &'h dyn CommandRunner,
+    /// What starts programs, each behind those that somebody waits for.
+    pub runner: StepsBack<'h>,
 }
 
 /// A program that was built here.
@@ -72,7 +72,7 @@ impl Here<'_> {
     pub fn build(&self, commit: &Sha) -> Result<Built, MakeError> {
         let packed = self.clippy(commit)?;
         let program = self
-            .making(commit, &self.folder.join("program"), &self.behind())
+            .making(commit, &self.folder.join("program"), &self.runner)
             .program(&packed)?;
         Ok(Built {
             sum: Sum::of(&program),
@@ -91,13 +91,12 @@ impl Here<'_> {
     ) -> Result<Results, Refusal> {
         let packed = self.clippy(commit)?;
         let folder = self.folder.join("tests");
-        let behind = self.behind();
-        let making = self.making(commit, &folder, &behind);
+        let making = self.making(commit, &folder, &self.runner);
         let laid = making.lay(making.suites(&packed, tested)?)?;
         let results = laid.run(Outside {
             compiler: &self.toolchain.join("bin"),
             scripts,
-            runner: &behind,
+            runner: &self.runner,
         });
         Ok(results?)
     }
@@ -107,14 +106,9 @@ impl Here<'_> {
         match self.keeps_clippy(commit)? {
             true => Ok(self.carried.packed.to_vec()),
             false => self
-                .making(commit, &self.folder.join("clippy"), &self.behind())
+                .making(commit, &self.folder.join("clippy"), &self.runner)
                 .clippy(),
         }
-    }
-
-    /// What starts the programs of a build, behind those that somebody waits for.
-    fn behind(&self) -> StepsBack<'_> {
-        StepsBack(self.runner)
     }
 
     fn making<'m>(

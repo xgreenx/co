@@ -154,7 +154,7 @@ mod noted;
 pub mod own;
 pub(crate) mod pin;
 pub mod proofs;
-mod stepsback;
+pub mod stepsback;
 mod stopped;
 pub(crate) mod swapped;
 pub mod trial;

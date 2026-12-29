@@ -192,7 +192,7 @@ fn a_folder_is_kept_whole_where_nothing_in_it_leads_out() -> Outcome {
 }
 
 /// Breaks: refuse each link with a `..`; let one end outside the table; or let one pass through a folder that is not kept,
-/// which a locked command can turn into a link.
+/// which a locked command can turn into a link; or ask the system for the end of one that climbs from a file, which is an error.
 #[test]
 fn a_link_that_climbs_to_a_kept_place_leaves_its_folder_whole() -> Outcome {
     let home = Home::open()?;
@@ -203,6 +203,7 @@ fn a_link_that_climbs_to_a_kept_place_leaves_its_folder_whole() -> Outcome {
         ("climbs", "../lib/program"),
         ("leaves", "../../free/program"),
         ("passes", "../../free/../passes/lib/program"),
+        ("returns", "../lib/program/../program"),
     ];
     for (own, to) in links {
         for below in ["bin", "lib"] {
