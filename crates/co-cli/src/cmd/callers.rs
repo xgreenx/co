@@ -107,7 +107,7 @@ use followed::{
 };
 use lints::LintsArgs;
 use tests::TestsArgs;
-use traces::TracesArgs;
+pub(crate) use traces::TracesArgs;
 use uses::{
     Neighbours,
     UsesArgs,
@@ -398,7 +398,7 @@ impl Here {
     }
 
     /// The commit that git answers `args` with; none where it finds none.
-    fn commit(&self, args: &[&str]) -> Result<Option<Sha>, Refusal> {
+    pub(crate) fn commit(&self, args: &[&str]) -> Result<Option<Sha>, Refusal> {
         let done = self.ran(args)?;
         if !done.succeeded() {
             tracing::debug!(

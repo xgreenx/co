@@ -56,4 +56,5 @@ ci = { check = "ci", covers = ["cargo test"] }
 # by_hand = "named"
 # With this line the daemon says what Clippy finds in the commit of a push, by the build of its index on this machine: that
 # check waits for no other run. It stands in the step before the tests, which are picked by the list that this build makes.
+# What `lints.toml` refuses holds the push too, in the same answer.
 # clippy = "here"

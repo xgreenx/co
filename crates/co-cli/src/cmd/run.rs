@@ -165,6 +165,7 @@ use crate::{
 };
 
 mod affected;
+mod built;
 mod clippy;
 pub mod hand;
 mod macos;
