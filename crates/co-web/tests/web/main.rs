@@ -182,7 +182,9 @@ use tempfile::TempDir;
 mod entry;
 mod sample;
 #[cfg(target_os = "macos")]
-mod speech;
+mod macos {
+    mod speech;
+}
 mod stumble;
 mod web_page;
 

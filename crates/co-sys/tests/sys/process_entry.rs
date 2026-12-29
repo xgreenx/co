@@ -26,6 +26,9 @@ use std::{
 use co_sys::Process;
 use tempfile::TempDir;
 
+#[cfg(target_os = "macos")]
+mod macos;
+
 /// A copy of this test program in a folder of its own, run as `waits_for_its_input`. macOS ends a copy of a system
 /// program such as `cat` at its start.
 struct Waiter {
@@ -74,17 +77,6 @@ fn started(path: &Path) -> Child {
 #[ignore = "the program the other tests start"]
 fn waits_for_its_input() {
     io::copy(&mut io::stdin(), &mut io::sink()).expect("its input");
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn a_running_process_has_a_version_and_a_reaped_one_none() {
-    let own = i32::try_from(std::process::id()).expect("a pid fits an i32");
-    assert!(Process(own).version().is_some());
-    let mut child = Command::new("/usr/bin/true").spawn().expect("true runs");
-    let pid = i32::try_from(child.id()).expect("a pid fits an i32");
-    child.wait().expect("true ends");
-    assert_eq!(Process(pid).version(), None);
 }
 
 /// A process started through a link runs the file the link named, and keeps naming it once the link turns. Break: read

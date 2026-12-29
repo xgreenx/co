@@ -1,8 +1,6 @@
 //! `co hook write` over a Bash line that names a path the settings close: which lines are refused, which run, and what
 //! the member reads.
 
-#[cfg(target_os = "macos")]
-use std::process::Command;
 use std::{
     error::Error,
     fs::{
@@ -47,16 +45,13 @@ use jiff::{
     SignedDuration,
     Timestamp,
 };
-#[cfg(target_os = "macos")]
-use rustix::fs::{
-    CWD,
-    CloneFlags,
-    fclonefileat,
-};
 use serde::Deserialize;
 use tempfile::TempDir;
 
 use crate::member::Member;
+
+#[cfg(target_os = "macos")]
+mod macos;
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -1804,49 +1799,6 @@ fn a_folder_moved_in_is_new_to_the_list() -> Outcome {
     Ok(())
 }
 
-/// Break: ask only when a folder was made, which a copy sets back.
-#[cfg(target_os = "macos")]
-#[test]
-fn a_copy_that_keeps_its_times_is_new_to_the_list() -> Outcome {
-    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)"]}}"#)?;
-    let home = desk.home.path();
-    let tree = home.join("tree");
-    fs::create_dir_all(home.join("work/old"))?;
-    fs::create_dir_all(tree.join("many"))?;
-    for name in 0..=5_000 {
-        fs::write(tree.join("many").join(name.to_string()), "")?;
-    }
-    fs::create_dir_all(tree.join("1/2/3/.box"))?;
-    desk.listed(Timestamp::now())?;
-    let (tree, work) = (tree.display().to_string(), home.join("work"));
-    let copies = [
-        (
-            "cp",
-            [
-                "-pR".to_owned(),
-                tree.clone(),
-                work.join("kept").display().to_string(),
-            ],
-        ),
-        (
-            "rsync",
-            [
-                "-a".to_owned(),
-                format!("{tree}/"),
-                work.join("synced").display().to_string(),
-            ],
-        ),
-    ];
-    for (program, args) in copies {
-        assert!(Command::new(program).args(args).status()?.success());
-    }
-    for line in ["grep -r key ~/work/kept", "grep -r key ~/work/synced"] {
-        assert!(desk.refuses(line)?, "runs: {line}");
-    }
-    assert!(!desk.refuses("grep -r key ~/work/old")?);
-    Ok(())
-}
-
 /// Break: write the list as any other file, and the others of the computer read it.
 #[test]
 fn the_daemon_lists_the_closed_places_for_its_owner_alone() -> Outcome {
@@ -1924,37 +1876,6 @@ fn a_walk_finds_what_came_below_a_folder_that_did_not_change() -> Outcome {
 
     fs::remove_dir(depth("new").join(".box"))?;
     assert_eq!(found(calm(50))?, (all.get(..2).ok_or("fewer")?.to_vec(), 1));
-    Ok(())
-}
-
-/// A folder cloned in whole leaves the time of the one it comes into as it was. Break: go by the time alone.
-#[cfg(target_os = "macos")]
-#[test]
-fn a_walk_finds_what_lies_in_a_folder_that_was_cloned_in() -> Outcome {
-    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)"]}}"#)?;
-    let (work, from) = (desk.home.path().join("work"), desk.home.path().join("from"));
-    fs::create_dir_all(work.join("a"))?;
-    fs::create_dir_all(from.join(".box"))?;
-    let calm = |seconds| Timestamp::now() + SignedDuration::from_secs(seconds);
-    let state = desk.listed(calm(10))?;
-    let changed = |folder: PathBuf| {
-        fs::metadata(folder).map(|stands| (stands.ctime(), stands.ctime_nsec()))
-    };
-    let before = changed(work.join("a"))?;
-    fclonefileat(
-        File::open(from)?,
-        CWD,
-        work.join("a/in"),
-        CloneFlags::empty(),
-    )?;
-    assert_eq!(changed(work.join("a"))?, before);
-
-    desk.listed(calm(20))?;
-    let places = Places::read(&state, calm(20)).ok_or("no list")?;
-    assert_eq!(
-        places.below(&work, ".box"),
-        Some(vec![work.join("a/in/.box")])
-    );
     Ok(())
 }
 

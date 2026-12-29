@@ -448,7 +448,7 @@ pub struct Stop {
 }
 
 impl Stop {
-    fn new(kind: StopKind, why: String) -> Stop {
+    pub(crate) fn new(kind: StopKind, why: String) -> Stop {
         Stop { kind, why }
     }
 
@@ -828,6 +828,7 @@ impl Company<'_, Store> {
                 let yes = self.yes_over(request, &request.pr, &why)?;
                 Ok((Some(why), Some(yes)))
             }
+            Files::Conflicts(why) => Err(Refusal::new(why)),
         }
     }
 

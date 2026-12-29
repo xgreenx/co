@@ -241,8 +241,8 @@ impl Pointed {
         self.handed().hand_over(clone, members, runner)
     }
 
-    /// Each that was handed over below `members`, by its repository's name and its own. A folder that does not read keeps none
-    /// of the others back.
+    /// Each that was handed over below `members`, the first one first. A folder that does not read keeps none of the others
+    /// back.
     pub(crate) fn all(members: &Path, now: Timestamp) -> Vec<Pointed> {
         Pointed::all_in((members, POINTED), now)
     }
@@ -253,9 +253,11 @@ impl Pointed {
         now: Timestamp,
     ) -> Vec<Pointed> {
         let files = Pointed::files(members, top, now).into_iter();
-        files
+        let mut changes: Vec<Pointed> = files
             .filter_map(|(repo, _, file)| Pointed::of_file(&repo, &file))
-            .collect()
+            .collect();
+        changes.sort_by_cached_key(|change| Handed { change, top }.written(members));
+        changes
     }
 
     /// Takes away each file below `top` of the `members` that was handed over longer than `waits` before `now`: whoever asked
@@ -402,10 +404,13 @@ impl Handed<'_> {
 
     /// Whether it was handed over and waits for its build.
     pub(crate) fn waits(&self, members: &Path) -> bool {
-        let written = self
-            .opened(members)
-            .and_then(|folder| folder.written(&self.name()));
-        matches!(written, Ok(Some(_)))
+        self.written(members).is_some()
+    }
+
+    /// When it was handed over; none where it waits no more.
+    fn written(&self, members: &Path) -> Option<SystemTime> {
+        let folder = self.opened(members).ok()?;
+        folder.written(&self.name()).ok()?
     }
 
     /// Hands it over from `clone`, below `members`: the files of its two commits, and nothing of the commits before them.
