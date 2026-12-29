@@ -1146,13 +1146,17 @@ fn deep(name: &str) -> String {
     format!("pub fn {name}(a: bool) {{ {opens}drop(a); {ends}}}\n")
 }
 
-/// Breaks: find nothing where the code does not compile; take what stood there, or in a file for another system, for new,
-/// whichever of the two commits does not compile; or say that the lints which need types saw it.
+/// Breaks: find nothing where the code does not compile; take what stood there for new, also in a file for another system or
+/// in one that the change leaves alone, whichever of the two commits does not compile; or say that the lints which need
+/// types saw it.
 #[test]
 fn what_needs_no_types_is_found_where_the_code_does_not_compile() -> Outcome {
     let copied =
         format!("pub fn apart(first: i64, second: i64) -> i64 {{\n{BLOCK}    sum\n}}\n");
-    let whole = format!("#[cfg(windows)]\nmod apart;\n{}{copied}", deep("old"));
+    let whole = format!(
+        "#[cfg(windows)]\nmod apart;\nmod left;\n{}{copied}",
+        deep("old")
+    );
     let program = Program::of(&[
         (
             "Cargo.toml",
@@ -1160,6 +1164,8 @@ fn what_needs_no_types_is_found_where_the_code_does_not_compile() -> Outcome {
         ),
         ("src/lib.rs", &whole),
         ("src/apart.rs", &format!("{}{copied}", deep("there"))),
+        ("src/left.rs", "pub fn idle() {}\n"),
+        ("src/bin/fires.rs", "fn main() {}\n"),
     ])?;
     let compiles = program.indexed()?;
     let broken = format!("{whole}{}pub fn lost(a: Gone) {{}}\n", deep("new"));
@@ -1189,7 +1195,6 @@ fn what_needs_no_types_is_found_where_the_code_does_not_compile() -> Outcome {
         let finds: Vec<_> = finds
             .into_iter()
             .map(|find| (find.lint, find.key))
-            .filter(|(lint, _)| lint != "no-caller")
             .collect();
         Ok((finds, unread, fault))
     };
