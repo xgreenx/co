@@ -191,6 +191,29 @@ fn a_start_that_was_built_behind_another_commit_gets_its_list_of_tests() {
     assert_eq!(clone.desk.compiler.places().last(), Some(&last));
 }
 
+/// Break: build a start for its list of tests at each command, though the last try gave none.
+#[test]
+fn a_start_whose_build_for_its_tests_failed_rests_until_its_next_try() {
+    let clone = Clone::new();
+    let alone = Pointed {
+        base: clone.pointed.head.clone(),
+        ..clone.pointed.clone()
+    };
+    let builds = |pointed, minutes| {
+        clone.hands_over(pointed);
+        let mut duty = clone.desk.duty(FakeGitHub::new(), &[]);
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        clone.desk.compiler.asked().len()
+    };
+    clone.desk.compiler.compiles_code();
+    assert_eq!(builds(&clone.pointed, 0), 2);
+    clone.desk.compiler.lacks("no room");
+    let tries = [0, 1, 59, 61].map(|minutes| builds(&alone, minutes));
+    assert_eq!(tries, [3, 3, 3, 4]);
+    assert_eq!(clone.holds(&alone.head), [true, false]);
+}
+
 /// Breaks: build it again at each command; or leave the folder of a build that failed.
 #[test]
 fn a_commit_that_does_not_compile_is_built_once_until_its_next_try() {
