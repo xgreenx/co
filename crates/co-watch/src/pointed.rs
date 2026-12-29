@@ -183,7 +183,15 @@ impl Pointed {
     /// Each that was handed over below `members`, by its repository's name and its own. A folder that does not read keeps none
     /// of the others back.
     pub(crate) fn all(members: &Path, now: Timestamp) -> Vec<Pointed> {
-        let files = Pointed::files(members, POINTED, now).into_iter();
+        Pointed::all_in((members, POINTED), now)
+    }
+
+    /// The same of those in the folder `top`, which holds what is handed over for one purpose.
+    pub(crate) fn all_in(
+        (members, top): (&Path, &'static str),
+        now: Timestamp,
+    ) -> Vec<Pointed> {
+        let files = Pointed::files(members, top, now).into_iter();
         files
             .filter_map(|(repo, _, file)| Pointed::of_file(&repo, &file))
             .collect()

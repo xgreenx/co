@@ -24,6 +24,7 @@ pub use self::{
     stored::{
         SHOWN,
         STORED,
+        UNPROVABLE,
     },
 };
 pub(crate) use self::{

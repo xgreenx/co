@@ -27,6 +27,7 @@ use co_callers::{
     Compiler,
     MakeError,
     Results,
+    Tested,
 };
 use co_core::{
     Env,
@@ -84,7 +85,9 @@ const FOLDER: &str = "build";
 /// The words by which the queue names a build.
 const WORDS: [&str; 5] = ["co", "version", "next", "--by-itself", "--builds"];
 /// Those by which it names a run of the tests that start a fence.
-const TESTS: [&str; 5] = ["co", "version", "next", "--by-itself", "--fence-tests"];
+const FENCE_TESTS: [&str; 5] = ["co", "version", "next", "--by-itself", "--fence-tests"];
+/// Those by which it names a run of the whole suite.
+const WHOLE_SUITE: [&str; 5] = ["co", "version", "next", "--by-itself", "--whole-suite"];
 /// What a build holds until its end, in the folder of the versions, and what it says, beside it.
 const LOCK: &str = "build.lock";
 const LOG: &str = "build.log";
@@ -171,9 +174,10 @@ pub trait Builds {
         newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
     ) -> Result<Built, Unbuilt>;
 
-    /// What came of the tests of `wanted` that start a fence. `newer` as with [`Builds::build`].
+    /// What came of the tests of `wanted` that `tested` names. `newer` as with [`Builds::build`].
     fn tests(
         &self,
+        tested: Tested,
         wanted: &mut Wanted,
         newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
     ) -> Result<Results, Unbuilt>;
@@ -320,11 +324,16 @@ impl Builds for InQueue<'_, '_, '_> {
 
     fn tests(
         &self,
+        tested: Tested,
         wanted: &mut Wanted,
         newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
     ) -> Result<Results, Unbuilt> {
-        self.at(&TESTS, wanted, newer, |here, commit| {
-            Ok(here.tests(commit, &self.scripts)?)
+        let words = match tested {
+            Tested::Fenced => &FENCE_TESTS,
+            Tested::All => &WHOLE_SUITE,
+        };
+        self.at(words, wanted, newer, |here, commit| {
+            Ok(here.tests(commit, tested, &self.scripts)?)
         })
     }
 }

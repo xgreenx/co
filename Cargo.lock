@@ -436,6 +436,7 @@ name = "co-callers"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "co-callers",
  "co-core",
  "co-facts",
  "co-fixtures",

@@ -23,6 +23,7 @@ use std::{
         Mutex,
         OnceLock,
         atomic::{
+            AtomicBool,
             AtomicU64,
             Ordering,
         },
@@ -455,6 +456,8 @@ pub struct Building {
     pub began: Timestamp,
     /// What it does as one of ours is to begin.
     pub stand: Stand,
+    /// Whether one of ours waits for its place.
+    pub is_awaited: Arc<AtomicBool>,
 }
 
 /// What the build of a stranger's head does as one of ours is to begin.
@@ -464,7 +467,10 @@ pub enum Stand {
     Yields,
     /// It goes on, since its request was [`LATE`]: what stops it is a merge of its repository, a push there, or a change there
     /// that a command points at.
-    Keeps,
+    Keeps {
+        /// When it kept its place for long enough.
+        until: Timestamp,
+    },
     /// It stops, since it kept its place for as long as [`KEEPS`]: its request had its turn.
     Kept,
 }
@@ -473,13 +479,18 @@ impl Stand {
     /// That at `now` of a build that began at `began`, whose request waits since `since`.
     fn of(since: Timestamp, began: Timestamp, now: Timestamp) -> Stand {
         let late = since + LATE;
+        let until = late.max(began) + KEEPS;
         if now < late {
             Stand::Yields
-        } else if now < late.max(began) + KEEPS {
-            Stand::Keeps
+        } else if now < until {
+            Stand::Keeps { until }
         } else {
             Stand::Kept
         }
+    }
+
+    fn keeps_place(self) -> bool {
+        matches!(self, Stand::Keeps { .. })
     }
 }
 
@@ -726,6 +737,21 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
     const REST: Duration = Duration::from_secs(5);
     type Told = KeepsNothing;
     type Error = CallersIndexError;
+
+    /// The moment the place is free that one of ours waits for: no event tells of it.
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
+        let building = self.building.as_ref()?;
+        let repo = building.name.repo();
+        if !self.aside.iter().any(|build| build.repo == *repo) {
+            return None;
+        }
+        match building.stand {
+            Stand::Yields => None,
+            Stand::Keeps { until } => Some(until),
+            // The time ran out after this pass had asked for the place.
+            Stand::Kept => Some(now),
+        }
+    }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         let IndexHeard { room, count, .. } = &self.heard;
@@ -999,10 +1025,12 @@ impl<G: GitHub> CallersIndex<G> {
             let (waiting, free): (Vec<_>, Vec<_>) = left
                 .into_iter()
                 .partition(|one| self.is_taken(one.name.repo()) && !merges(one));
-            self.aside.extend(waiting.into_iter().map(|one| UnderWay {
-                repo: one.name.repo().clone(),
-                head: Some(Head::of(one)),
-            }));
+            for one in waiting {
+                self.stand_aside(UnderWay {
+                    repo: one.name.repo().clone(),
+                    head: Some(Head::of(one)),
+                });
+            }
             let Some(next) = free.first() else {
                 return kept.and(turns.save().map_err(CallersIndexError::from));
             };
@@ -1066,7 +1094,7 @@ impl<G: GitHub> CallersIndex<G> {
             return Ok(());
         };
         if self.is_taken(repo) {
-            self.aside.insert(own);
+            self.stand_aside(own);
             return Ok(());
         }
         let since = *self.waits.entry(repo.clone()).or_insert(now);
@@ -1174,10 +1202,22 @@ impl<G: GitHub> CallersIndex<G> {
             .then(|| self.watched(repo).copy().base(main).ok())?
     }
 
+    /// Has `build`, one of ours, wait for the stranger's which keeps its place. The end of that one brings the next pass.
+    fn stand_aside(&mut self, build: UnderWay) {
+        if let Some(building) = &self.building {
+            building.is_awaited.store(true, Ordering::SeqCst);
+            // One that ended just before this rang for nobody.
+            if building.ended.get().is_some() {
+                self.heard.ring();
+            }
+        }
+        self.aside.insert(build);
+    }
+
     /// Whether a stranger's build that keeps its place goes on in the folder of `repo`.
     fn is_taken(&self, repo: &Repo) -> bool {
         self.building.as_ref().is_some_and(|building| {
-            building.stand == Stand::Keeps
+            building.stand.keeps_place()
                 && building.ended.get().is_none()
                 && building.name.repo() == repo
         })
@@ -1188,7 +1228,7 @@ impl<G: GitHub> CallersIndex<G> {
     fn stop_stranger_s(&self, repo: &Repo) {
         if let Some(building) = &self.building
             && building.ended.get().is_none()
-            && (building.stand != Stand::Keeps || building.name.repo() == repo)
+            && (!building.stand.keeps_place() || building.name.repo() == repo)
         {
             let name = &building.name;
             tracing::info!(%name, "the build of a stranger's head is stopped for one of ours");
@@ -1236,7 +1276,7 @@ impl<G: GitHub> CallersIndex<G> {
             building.stand = Stand::of(since(&building.name), building.began, now);
         }
         let keeps = self.building.as_ref();
-        let keeps = keeps.filter(|one| one.stand == Stand::Keeps);
+        let keeps = keeps.filter(|one| one.stand.keeps_place());
         turns.lines.keeps_place = keeps.map(|one| one.name.clone());
         ended.and(due.read)?;
         if self.building.is_some() {
@@ -1278,6 +1318,8 @@ impl<G: GitHub> CallersIndex<G> {
         let part = Part::here();
         let ended = Arc::new(OnceLock::new());
         let (end, heard) = (Arc::clone(&ended), self.heard.clone());
+        let is_awaited = Arc::<AtomicBool>::default();
+        let awaited = Arc::clone(&is_awaited);
         let run = move || {
             let ran = AssertUnwindSafe(|| part.does(|| build.run(now)));
             let ran = match panic::catch_unwind(ran) {
@@ -1285,19 +1327,20 @@ impl<G: GitHub> CallersIndex<G> {
                 Err(_) => Err("it panicked".to_owned()),
             };
             let ended = end.get_or_init(|| ran.unwrap_or_else(Ended::Unkept));
-            // Ours of its repository may wait for it. One whose answer was not kept is due again: the next look tries it.
-            if !matches!(ended, Ended::Unkept(_)) {
+            // One whose answer was not kept is due again at once: where none of ours waits, the next look tries it.
+            if !matches!(ended, Ended::Unkept(_)) || awaited.load(Ordering::SeqCst) {
                 heard.ring();
             }
         };
         named.spawn(run).map_err(CallersIndexError::Thread)?;
         tracing::info!(name = %next.name, waited = %now.duration_since(since), ?stand, "the build of a stranger's head begins");
-        turns.lines.keeps_place = (stand == Stand::Keeps).then(|| next.name.clone());
+        turns.lines.keeps_place = stand.keeps_place().then(|| next.name.clone());
         self.building = Some(Building {
             name: next.name,
             ended,
             began: now,
             stand,
+            is_awaited,
         });
         Ok(())
     }

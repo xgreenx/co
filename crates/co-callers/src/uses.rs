@@ -283,7 +283,12 @@ impl Uses<'_> {
             folder: self.clone,
             runner,
         };
-        let (changed, unread) = self.changed(own)?;
+        let usual = TestFiles::default();
+        let tests = match read {
+            Read::Compiled { after, .. } => &after.test_files,
+            Read::Not(_) => &usual,
+        };
+        let (changed, unread) = self.changed(own, tests)?;
         let is_unseen = |one: &Touched| match read {
             Read::Compiled { before, after } => {
                 one.stood && before.lacks(&one.file)
@@ -375,10 +380,11 @@ impl Uses<'_> {
         })))
     }
 
-    /// The files of code that the change touches, tests aside: those in Rust, then those in another language.
+    /// The files of code that the change touches, `tests` aside: those in Rust, then those in another language.
     fn changed(
         &self,
         own: Repository<'_>,
+        tests: &TestFiles,
     ) -> Result<(Vec<Touched>, Vec<String>), RunError> {
         let (base, head) = (self.base.as_str(), self.head.as_str());
         let args = ["diff", "--name-status", "--no-renames", "-z", base, head];
@@ -386,7 +392,6 @@ impl Uses<'_> {
         // A letter for what became of a file, then its name.
         let mut parts = told.split_terminator('\0');
         let files = iter::from_fn(|| parts.next().zip(parts.next()));
-        let tests = TestFiles::default();
         let ending = |file: &str| {
             Path::new(file)
                 .extension()
