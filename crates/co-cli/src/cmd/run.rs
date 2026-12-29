@@ -56,6 +56,7 @@ use co_core::{
     RunRef,
     Sha,
     ShortSha as _,
+    StartsAlone as _,
     System,
     SystemClock,
     TEAM_LEAD,
@@ -130,7 +131,10 @@ use co_store::{
     store::ReadStore,
     task::Tasks as _,
 };
-use co_sys::Process;
+use co_sys::{
+    NewSession as _,
+    Process,
+};
 use co_watch::{
     hostedends::{
         Awaited,
@@ -350,6 +354,9 @@ pub struct HoldArgs {
 pub struct TurnArgs {
     /// The run's number. Its file tells the rest: an argument has no room for the tests of many trials.
     id: u64,
+    /// Start the process that does it and end, so that whoever asked for the run has it no more among its own.
+    #[arg(long)]
+    apart: bool,
 }
 
 /// Who asks.
@@ -531,16 +538,31 @@ impl<'c, 'e> Queue<'c, 'e> {
 
     /// Adds a run and starts its process, which waits for the turn.
     pub(crate) fn start(&self, what: What) -> Result<u64, Refusal> {
-        let place = self.runs.add(what, SystemClock.now().into())?;
+        Queue::begun(self.runs.add(what, SystemClock.now().into())?)
+    }
+
+    /// The number of the run whose `place` goes to a process of its own.
+    fn begun(place: Place) -> Result<u64, Refusal> {
         let id = place.id();
-        Queue::process(place)
-            .map(drop)
-            .map_err(|error| Refusal::new(format!("run {id} did not start: {error}")))?;
-        Ok(id)
+        let failed = |why: &dyn fmt::Display| {
+            Refusal::new(format!("run {id} did not start: {why}"))
+        };
+        // A session ends a command with all that descends from it, and a push waits here for its run.
+        let started = Queue::handed(place, &["--apart"]);
+        let ended = started.and_then(|mut starter| starter.wait());
+        match ended.map_err(|error| failed(&error))? {
+            ended if ended.success() => Ok(id),
+            ended => Err(failed(&ended)),
+        }
     }
 
     /// The process that waits for the turn of `place` and runs it.
     pub(crate) fn process(place: Place) -> io::Result<Child> {
+        Queue::handed(place, &[])
+    }
+
+    /// The same, asked for with `flags`.
+    fn handed(place: Place, flags: &[&str]) -> io::Result<Child> {
         let id = place.id().to_string();
         let mut command = Command::new(std::env::current_exe()?);
         // It outlives the session that a push came from, so it speaks for the owner that its file names.
@@ -549,7 +571,7 @@ impl<'c, 'e> Queue<'c, 'e> {
                 command.env_remove(name);
             }
         }
-        place.hand_to(command.args(["run", TURN, &id]))
+        place.hand_to(command.args(["run", TURN, &id]).args(flags))
     }
 
     /// Does `work` in this process once the turn of `what` has come. The run's output says why it failed.
@@ -1775,7 +1797,24 @@ impl HoldArgs {
 }
 
 impl TurnArgs {
+    /// Hands the place, which this process has as its input, on to one that outlives it.
+    fn starts(&self) -> Result<ExitCode, Refusal> {
+        let program = std::env::current_exe();
+        let started = program.and_then(|program| {
+            let mut turn = Command::new(program);
+            turn.args(["run", TURN, &self.id.to_string()]);
+            turn.new_session().start_alone()
+        });
+        started.map_err(|error| {
+            Refusal::new(format!("run {} did not start: {error}", self.id))
+        })?;
+        Ok(ExitCode::SUCCESS)
+    }
+
     fn run(self, queue: &Queue<'_, '_>) -> Result<ExitCode, Refusal> {
+        if self.apart {
+            return self.starts();
+        }
         let entry = queue.runs.one(self.id)?.entry;
         if let Some(target) = entry.target().cloned() {
             return queue.pushes(entry, &target);

@@ -30,6 +30,7 @@ mod pinned;
 mod programs;
 mod push;
 mod quiet;
+mod reader;
 mod room;
 mod runs;
 mod silent;
@@ -145,6 +146,10 @@ pub use push::{
     Target,
 };
 pub use quiet::Quiet;
+pub use reader::{
+    Reader,
+    Reading,
+};
 pub use room::RoomError;
 pub use runs::{
     GRACE,
