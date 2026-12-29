@@ -19,6 +19,7 @@ mod asks;
 mod config;
 mod day;
 mod keys;
+mod layout;
 mod leaving;
 mod look;
 mod programs;
@@ -51,6 +52,12 @@ pub use day::{
     Voice,
 };
 pub use keys::Key;
+pub use layout::{
+    Layout,
+    Look,
+    Piece,
+    Run,
+};
 pub use leaving::{
     Leaving,
     Proof,

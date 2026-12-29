@@ -7,10 +7,17 @@ use crate::{
     checkout::{
         CHECKOUT,
         CheckoutError,
+        GIT as GIT_TIME,
     },
     fenced::Written as _,
 };
-use co_core::IfThere as _;
+use co_core::{
+    Command,
+    CommandRunner,
+    Env,
+    IfThere as _,
+    RunError,
+};
 use co_sys::{
     PlainFile as _,
     PlainFolder,
@@ -112,6 +119,35 @@ impl Copy {
     /// The checkout.
     pub(crate) fn checkout(&self) -> &Path {
         &self.checkout
+    }
+
+    /// Whether the `.gitignore` files of the checkout keep out each of the `paths`, which nothing holds there. No ignore file of
+    /// this machine counts, and a path at which git stops is not kept out.
+    pub(crate) fn are_ignored(
+        &self,
+        paths: &BTreeSet<&str>,
+        runner: &dyn CommandRunner,
+    ) -> Result<bool, RunError> {
+        let ask = [
+            "-c",
+            "core.excludesFile=/dev/null",
+            "check-ignore",
+            "-z",
+            "--stdin",
+        ];
+        let ask = Command::git(ask, GIT_TIME)
+            .cwd(&self.checkout)
+            .env(Env::current().real().own_git())
+            .input(
+                paths
+                    .iter()
+                    .flat_map(|path| [path, "\0"])
+                    .collect::<String>(),
+            );
+        let done = runner.run(&ask)?;
+        let told = String::from_utf8_lossy(&done.stdout);
+        let told: BTreeSet<&str> = told.split_terminator('\0').collect();
+        Ok(done.succeeded() && told == *paths)
     }
 
     /// Whether a compile ran in it since it was laid.

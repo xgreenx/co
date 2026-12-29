@@ -12,7 +12,6 @@ use std::{
 use co_core::{
     Approvals,
     At,
-    Beginning as _,
     ChatMessage,
     ChatPerson,
     SlackPerson,
@@ -128,8 +127,6 @@ const DAY: SignedDuration = SignedDuration::from_hours(24);
 /// minute, and nobody is to use them up for the rest.
 const A_MINUTE: usize = 10;
 const MINUTE: SignedDuration = SignedDuration::from_mins(1);
-/// The most characters of a task's words that the answer repeats.
-const REPEATED: usize = 200;
 
 /// Why a message, or a piece of news, is not settled. It is taken up again.
 #[derive(Debug, thiserror::Error)]
@@ -268,7 +265,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             .lock()
             .whole()
             .insert(message.clone(), Read::Ready(utterance.clone()));
-        let words = utterance.leaving().text().to_owned();
+        let words = utterance.leaving().text();
         // Forgotten in the meantime: nothing is said.
         if !self.step(&message, ChatStep::Says { words }, now)? {
             return Ok(None);
@@ -470,7 +467,11 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             Ask::Question | Ask::Unclear if age > HOUR => Ok(Some(line(AWAY))),
             Ask::Question | Ask::Unclear => match self.reply(heard, grant, &settings)? {
                 Answered::Here(utterance) => Ok(Some(utterance)),
-                Answered::Nowhere { before } => self.pass(heard, &room, before, now),
+                Answered::Nowhere { before } if ask == Ask::Question => {
+                    self.pass(heard, &room, before, now)
+                }
+                // What may be a task goes to nobody as a question.
+                Answered::Nowhere { .. } => Ok(Some(line(UNKNOWN))),
             },
         }
     }
@@ -553,7 +554,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         Ok(Some(match handover {
             Handover::Taken => {
                 self.step(&message, ChatStep::Tasked, now)?;
-                self.taken(&heard.words)
+                line(TAKEN)
             }
             Handover::Added { id: Some(id) } => {
                 self.told(&format!("Passed on to {id}."), Vec::new(), PASSED_ON)
@@ -570,12 +571,6 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             }
             Handover::TooMany => line(NO_MORE_TASKS),
         }))
-    }
-
-    /// That `words` are a task now, with their beginning where it may leave.
-    fn taken(&self, words: &str) -> Utterance {
-        let start = words.beginning(REPEATED);
-        self.told(&format!("Taken as a task: “{start}”."), Vec::new(), TAKEN)
     }
 
     /// `text` with `proofs` where it may leave, else `plain`.

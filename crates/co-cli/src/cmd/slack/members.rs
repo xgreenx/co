@@ -108,7 +108,7 @@ impl fmt::Display for ChatTaskName {
 pub struct Say {
     /// The task, `T-…` or `S-…`, or the question, `S-…`.
     task: ChatTaskName,
-    /// The words; - reads standard input.
+    /// The words; - reads standard input. Lists by `- ` and `1. ` and bold by `**` show in Slack as such.
     #[arg(long)]
     body_file: BodyFile,
     /// Of an answer to a question: a pull request that proves it, by its link; one for each.
