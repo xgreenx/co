@@ -75,8 +75,8 @@ use crate::{
 
 /// The most a call of git or gh may take.
 const CALL: Duration = Duration::from_secs(120);
-/// How long the push of a join may wait for its checks, which end by themselves.
-const CHECKED: Duration = Duration::from_secs(24 * 60 * 60);
+/// The same of a push whose commit is checked first: past the longest that such checks take.
+const CHECKED: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// Put the commits of this folder's branch onto the branch of an open PR, each with its author, so that both have one
 /// set of checks, one set of reviews and one merge. The PR's text names what was joined, its author is told, and a PR of
@@ -240,7 +240,8 @@ impl Command for JoinArgs {
             .then(|| JoinArgs::again(&url, rows, because.as_deref()))
             .transpose()?;
         let mut unchecked = None;
-        let joined = here.join(&into, goes_on, || {
+        let most = if is_checked { CHECKED } else { CALL };
+        let joined = here.join(&into, most, goes_on, || {
             // Made from the branch as it stands there, this one would lack those commits and take their place.
             let under_way = Queue::of(place)?.runs.pushing_to(&url.repo, &into.branch)?;
             if let Some(push) = under_way.first() {
@@ -315,16 +316,20 @@ impl Command for JoinArgs {
         // Merged or closed while this ran, it takes in no commit any more, and the own request has to stay.
         let read = github.pull_request(Some(&url.to_string()), None, &cwd);
         let state = read.map_err(|why| piece.unread(&url, &why))?.state;
-        if state != PrState::Open {
-            return Err(Refusal::new(format!(
+        let open_no_more = || {
+            Refusal::new(format!(
                 "{url} is open no more, so it takes your commits in no longer: your own request stays as it was"
-            )));
+            ))
+        };
+        if state != PrState::Open {
+            return Err(open_no_more());
         }
         if again.is_some() {
             // Its author may have written in the text during the checks.
             let open = github.open_pulls(&url.repo);
             let open = open.map_err(|why| piece.unread(&url, &why))?;
-            into = open.into_iter().find(|one| one.pr == url).unwrap_or(into);
+            let fresh = open.into_iter().find(|one| one.pr == url);
+            into = fresh.ok_or_else(open_no_more)?;
         }
         // The commits stand there now: what fails from here on is said, and the rest still runs.
         let mut post = Post {
@@ -493,6 +498,7 @@ impl Tools<'_> {
     fn join(
         &self,
         into: &OpenPull,
+        most: Duration,
         goes_on: impl FnOnce(&[String]) -> bool,
         checks: impl FnOnce() -> Result<(), Refusal>,
     ) -> Result<Joined, Refusal> {
@@ -558,7 +564,7 @@ impl Tools<'_> {
             format!("the end of the tree {}", tree.named()),
         );
         let head = head?;
-        let reached = self.pushes(into, &head)?;
+        let reached = self.pushes(into, &head, most)?;
         Ok(Joined {
             subjects,
             head,
@@ -568,9 +574,14 @@ impl Tools<'_> {
 
     /// Pushes `head` to the branch of `into`, once it passed its checks where it has some. The run that checks it reads
     /// this folder, which outlives the call.
-    fn pushes(&self, into: &OpenPull, head: &str) -> Result<Reached, RunError> {
+    fn pushes(
+        &self,
+        into: &OpenPull,
+        head: &str,
+        most: Duration,
+    ) -> Result<Reached, RunError> {
         let to = format!("{head}:refs/heads/{}", into.branch);
-        let push = Run::git(["push", "--quiet", "origin", &to], CHECKED);
+        let push = Run::git(["push", "--quiet", "origin", &to], most);
         let command = push.env(self.env.clone()).cwd(self.folder);
         let done = System::default().run(&command)?;
         let said = done.said();

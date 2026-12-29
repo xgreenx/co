@@ -2186,6 +2186,19 @@ impl Joining {
         .expect("the plan");
     }
 
+    /// Has `git push` say what its checks ended with, and `change` the list of open requests right after it.
+    fn once_pushed(&self, change: &str) {
+        let tools = self.case.tools.path();
+        let path = std::env::var("PATH").expect("a PATH");
+        let script = format!(
+            "#!/bin/sh\nPATH='{path}' git \"$@\" || exit\nif [ \"$1\" = push ]; then echo '**Pushed: all of it**' >&2; {change} \
+             '{open}'; fi\n",
+            open = tools.join("open.json").display()
+        );
+        let git = tools.join("git");
+        git.script(&script).expect("the stand-in git");
+    }
+
     fn joins(&self) -> Ran {
         self.joins_with(&[])
     }
@@ -2848,14 +2861,7 @@ fn a_join_waits_for_the_checks_of_its_push_and_ends_in_the_same_call() {
     }];
     let joining = Joining::of("b.txt", "Cargo.toml", &listed, "OPEN");
     joining.plans();
-    let path = std::env::var("PATH").expect("a PATH");
-    let script = format!(
-        "#!/bin/sh\nPATH='{path}' git \"$@\" || exit\nif [ \"$1\" = push ]; then echo '**Pushed: all of it**' >&2; sed -i.old 's/An \
-         old text/A newer text/' '{open}'; fi\n",
-        open = joining.case.tools.path().join("open.json").display()
-    );
-    let git = joining.case.tools.path().join("git");
-    git.script(&script).expect("the stand-in git");
+    joining.once_pushed("sed -i.old 's/An old text/A newer text/'");
     let ran = joining.joins_with(&["--row", "Bread"]);
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
     let again = format!("co pr join {URL} --row Bread");
@@ -2870,6 +2876,25 @@ fn a_join_waits_for_the_checks_of_its_push_and_ends_in_the_same_call() {
     let body = body.expect("the text");
     assert!(body.starts_with("A newer text\n"), "{body}");
     assert_eq!(joining.theirs().lines().count(), 3, "{}", joining.theirs());
+}
+
+/// Break: write the text as it was read before the checks into a request that the list has no more.
+#[test]
+fn a_join_whose_request_left_the_list_during_the_checks_writes_nothing() {
+    let listed = [
+        Listed::of(9, Joining::THEIRS, "b.txt"),
+        Listed::of(31, BRANCH, "Cargo.toml"),
+    ];
+    let joining = Joining::of("b.txt", "Cargo.toml", &listed, "OPEN");
+    joining
+        .once_pushed(r#"echo '{"data":{"repository":{"pullRequests":{"nodes":[]}}}}' >"#);
+    let ran = joining.joins();
+    assert_ne!(ran.code, Some(0), "{}", ran.out);
+    assert!(ran.err.contains("is open no more"), "{}", ran.err);
+    let calls = joining.case.gh_calls();
+    let writes =
+        |call: &String| call.starts_with("pr edit") || call.starts_with("pr close");
+    assert!(!calls.iter().any(writes), "{calls:?}");
 }
 
 /// Breaks: put a join in the place of a push to that branch which is still being checked; or let one to another branch hold
