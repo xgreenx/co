@@ -91,6 +91,8 @@ use co_watch::{
         IndexHeard,
         IndexNews,
         KeepsNothing,
+        Left,
+        MadeWay,
         Pace,
         Place,
         ReviewBase,
@@ -213,6 +215,8 @@ struct Given {
     remarks: Option<String>,
     /// Whether the next build of a main branch is stopped.
     stops_main: bool,
+    /// Whether the build of what a command points at is stopped.
+    stops_pointed: bool,
     /// How often a push wanted the place.
     yielded: usize,
     /// The stranger's request whose build is to stop.
@@ -248,6 +252,16 @@ impl Noted {
     /// Has the build of `commit` go on until it is asked for none.
     pub(crate) fn halts(&self, commit: Option<&Sha>) {
         self.set(|given| given.halts = commit.cloned());
+    }
+
+    /// Has the next build of what a command points at be stopped.
+    pub(crate) fn stops_pointed(&self) {
+        self.set(|given| given.stops_pointed = true);
+    }
+
+    /// What it was last told to keep of each repository.
+    pub(crate) fn kept(&self) -> BTreeMap<Repo, Option<BTreeSet<Place>>> {
+        self.0.lock().expect("it").kept.clone().unwrap_or_default()
     }
 
     /// How often a push wanted the place of what is built.
@@ -323,6 +337,9 @@ impl Compiles for Noted {
         if at.0 == Place::Main && mem::take(&mut given.stops_main) {
             return Err(Unmade::Stopped);
         }
+        if matches!(at.0, Place::Pointed { .. }) && mem::take(&mut given.stops_pointed) {
+            return Err(Unmade::Stopped);
+        }
         if let Some(remarks) = &given.remarks {
             let text = Desk::index(commit, "");
             let text = format!("{},\"remarks\":{remarks}}}", &text[..text.len() - 1]);
@@ -366,7 +383,9 @@ impl Compiles for Noted {
             None if given.is_compiled => {
                 let index = Desk::index_with_tests(commit);
                 Ok(match at.0 {
-                    Place::Pointed { first: true } => index,
+                    Place::Pointed {
+                        left: Left::ByOthers | Left::ByItself,
+                    } => index,
                     _ => index.without_tests(),
                 })
             }
@@ -379,7 +398,12 @@ impl Compiles for Noted {
     }
 
     fn yields(&self, _: &Repo) {
-        self.set(|given| given.yielded += 1);
+        self.set(|given| {
+            given.yielded += 1;
+            if matches!(given.places.last(), Some((Place::Pointed { .. }, _))) {
+                given.stops_pointed = given.halts.take().is_some();
+            }
+        });
     }
 
     fn stop(&self, _: &Repo, number: u64) {
@@ -604,6 +628,7 @@ impl Desk {
             waits: BTreeMap::new(),
             clock: Arc::new(StoppedAt(Desk::at(0))),
             aside: BTreeSet::new(),
+            made_way: MadeWay::default(),
             building: None,
             last_stranger: None,
         }
@@ -673,7 +698,7 @@ impl Desk {
     }
 
     /// What GitHub tells of a push to `branch` of `repo`.
-    fn push(repo: &str, branch: &str) -> GitHubEvent {
+    pub(crate) fn push(repo: &str, branch: &str) -> GitHubEvent {
         GitHubEvent {
             delivery: None,
             kind: Kind::Push,
@@ -703,7 +728,7 @@ impl Desk {
     }
 
     /// The index of `commit`, whose code was compiled, with a list of its tests that holds none.
-    fn index_with_tests(commit: &Sha) -> Index {
+    pub(crate) fn index_with_tests(commit: &Sha) -> Index {
         let text = format!(
             r#"{{"commit":"{commit}","items":[],"files":[],"tests":{{"commit":"{commit}","files":[],"left_out":[],"lacks":[],
                 "scripts":{{}},"links":{{"packages":{{}},"pieces":[]}}}}}}"#
@@ -2088,7 +2113,7 @@ fn a_change_that_a_command_points_at_goes_before_a_stranger_s_build_that_keeps_i
     yard.settle();
     built.extend(yard.pass(122, &open));
     yard.settle();
-    let pointed = [true, false].map(|first| Place::Pointed { first });
+    let pointed = [Left::ByOthers, Left::ByItsStart].map(|left| Place::Pointed { left });
     assert_eq!(built[..2], pointed);
     assert_eq!(built[2..], [Place::Stranger(2)]);
 }
@@ -2109,7 +2134,8 @@ fn a_head_of_ours_that_is_known_once_the_first_pass_goes_on_is_built_in_it() {
         .expect("a pass");
     let places = yard.desk.compiler.places();
     let places: Vec<_> = places.iter().map(|(place, _)| *place).collect();
-    let [first, second] = [true, false].map(|first| Place::Pointed { first });
+    let [first, second] =
+        [Left::ByOthers, Left::ByItsStart].map(|left| Place::Pointed { left });
     let ours = Place::Request(5);
     assert_eq!(places, [first, second, ours, first, second]);
 }
@@ -2122,7 +2148,7 @@ fn a_stranger_s_build_that_keeps_its_place_goes_on_beside_a_change_pointed_at_el
     assert_eq!(yard.pass(120, &open), [Place::Stranger(2)]);
     let (elsewhere, _) = yard.desk.main_of("far/away");
     yard.points_at("far/away", &elsewhere);
-    let pointed = [true, false].map(|first| Place::Pointed { first });
+    let pointed = [Left::ByOthers, Left::ByItsStart].map(|left| Place::Pointed { left });
     assert_eq!(yard.pass(121, &open), pointed);
     yard.frees(2);
     let theirs = yard.desk.shelf().stranger_s(2);
