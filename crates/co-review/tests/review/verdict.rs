@@ -406,9 +406,10 @@ impl Bench {
         Ok(reviews.keys().map(|role| (*role).to_owned()).collect())
     }
 
-    /// The decision standing at `sha` for `member` in `role`.
+    /// The decision standing at `sha` for `member` in `role`, as the merge reads it: among all tasks.
     fn ballot(&self, sha: &str, member: &str, role: &str) -> Outcome<Option<Decision>> {
-        let task = self.load()?;
+        let listing = self.folder.store().tasks()?;
+        let task = listing.task_of(&subject(URL)).ok_or("no task links it")?;
         let mut carry = NoCarry;
         let mut turns = task.turns(&mut carry);
         let Ok(ballots) = turns.ballots(&subject(URL), Some(&commit_id(sha)), None);
