@@ -18,14 +18,21 @@ use co_core::{
     ChangeId,
     ChangeName,
     Created,
+    NamesChange as _,
+    PrJoined,
+    TakeSaid,
+    Taken,
 };
 use co_fixtures::{
     orders::Orders as _,
     store::GitStore,
     tasks::{
         AT,
+        REPO,
         TaskFolder,
+        URL,
         blocker,
+        pull,
         session,
     },
 };
@@ -301,6 +308,48 @@ fn two_new_tasks_never_get_one_number() -> Outcome {
     assert_eq!(task.id, "T-0002");
     assert_eq!(folder.store().load("T-0001")?.title, "theirs");
     assert_eq!(folder.store().load("T-0002")?.title, "ours");
+    Ok(())
+}
+
+/// Break: tell the other tasks of who wrote a part of their change only once the write that joins it has ended.
+#[test]
+fn a_write_that_joins_a_row_tells_the_other_task_who_wrote_it() -> Outcome {
+    let folder = TaskFolder::open();
+    folder.staffed();
+    let by = session("local_late");
+    let mut writer = Writer {
+        session: &by,
+        routing: folder.routing(),
+        carry: &mut NoCarry,
+    };
+    let taken = Taken {
+        role: "developer".to_owned(),
+        member: "local_late".to_owned(),
+        name: "late".to_owned(),
+        row: "Roof".to_owned(),
+        repos: vec![REPO.to_owned()],
+        word: None,
+        said: TakeSaid::default(),
+    };
+    let joined = PrJoined {
+        url: pull(URL).into(),
+        rows: vec!["Roof".to_owned()],
+    };
+    let listing = folder.store().write(|write| {
+        let created = Created {
+            title: "another".into(),
+            repos: vec![REPO.to_owned()],
+            differs: None,
+        };
+        let task = write.create(created, "", writer.again(), folder.build())?;
+        for body in [Body::from(taken.clone()), joined.clone().into()] {
+            write.append(&task.id, body, writer.again(), None)?;
+        }
+        Ok::<_, LoadError>(write.tasks()?)
+    })?;
+    let first = listing.tasks.first().ok_or("a first task")?;
+    let writers = first.written_elsewhere.get(&pull(URL).name());
+    assert!(writers.is_some_and(|writers| writers.contains("local_late")));
     Ok(())
 }
 

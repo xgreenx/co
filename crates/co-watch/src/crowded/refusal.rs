@@ -49,6 +49,21 @@ use crate::{
 const BY_ITSELF: &str = "`co` marks it ready by itself once its last commit is built and it has a place, or tells you what \
                          else is missing: do not send the command again";
 
+impl Tip {
+    /// Which push takes the change on this branch out of the line: any one of a branch without a request, and of a draft, its
+    /// `own`, one that does more than take the base in.
+    fn leaves(&self, own: Option<&PullRequestRef>) -> String {
+        let more = match own {
+            Some(_) => " that does more than take the base in",
+            None => "",
+        };
+        format!(
+            "A push to `{}`{more} takes yours out of the line",
+            self.branch
+        )
+    }
+}
+
 /// Why no draft is opened: its repository has as many as it may, whoever asks and whatever for.
 struct NoDraft<'n> {
     repo: &'n Repo,
@@ -381,9 +396,8 @@ impl<G: GitHub> Crowd<G> {
                 }
                 self.line.join(change_in_line(None));
                 Some(format!(
-                    "It stays a draft until its last commit is built. {BY_ITSELF}. A push to `{}` that does more than take the base in \
-                     takes it out of the line",
-                    tip.branch
+                    "It stays a draft until its last commit is built. {BY_ITSELF}. {}",
+                    tip.leaves(ask.own.as_ref())
                 ))
             }
             None => {
@@ -433,12 +447,11 @@ impl<G: GitHub> Crowd<G> {
                 };
                 Some(format!(
                     "{}{}{mend}. Until it is joined or has a place it waits in line for a place, {before} before it{}. \
-                     {held}Help one of those above meanwhile: that is what frees a place{then}. A push to `{}` takes \
-                     yours out of the line",
+                     {held}Help one of those above meanwhile: that is what frees a place{then}. {}",
                     text.start,
                     text.rest,
                     first.unwrap_or_default(),
-                    tip.branch
+                    tip.leaves(ask.own.as_ref())
                 ))
             }
         })
