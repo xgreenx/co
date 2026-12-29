@@ -16,7 +16,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from base import Unmade, prepared  # noqa: E402
+from base import Unmade, guest_files, prepared  # noqa: E402
 from machine import Size  # noqa: E402
 
 STORE = Path("/var/lib/build-server")
@@ -118,7 +118,7 @@ def make(asked: Asked) -> str:
     part = asked.image.with_suffix(".part")
     command = ["bash", "/root/build/prepare.sh", asked.repository, asked.commit]
     try:
-        prepared(command, part, SIZE, hear, ["python3", "-I", LOCKS], f"packages {asked.packages}\n".encode())
+        prepared(command, part, SIZE, hear, ["python3", "-I", LOCKS], f"packages {asked.packages}\n".encode(), guest_files())
     except Unmade as why:
         part.unlink(missing_ok=True)
         asked.failed.touch()

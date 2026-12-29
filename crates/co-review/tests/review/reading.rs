@@ -112,6 +112,27 @@ fn a_changed_function_is_shown_whole_and_alone() -> Outcome {
     Ok(())
 }
 
+/// Breaks: leave out that a file goes, or show all that it held.
+#[test]
+fn a_deleted_file_is_shown_by_its_name() -> Outcome {
+    let suite = Suite::open()?;
+    let path = suite.root().join("clone");
+    fs::create_dir(&path)?;
+    path.run(&["init", "-q", "-b", "main"]);
+    path.put("gone.rs", &lines(20))?;
+    let base = path.commit_all("a commit");
+    fs::remove_file(path.join("gone.rs"))?;
+    let head = path.commit_all("another");
+    let diff = Checkout::at(&*path).by_function().tree_diff(&base, &head)?;
+    let diff = String::from_utf8(diff)?;
+    assert!(
+        diff.contains("a/gone.rs") && diff.contains("deleted file"),
+        "{diff}"
+    );
+    assert!(!diff.contains("step(0)"), "{diff}");
+    Ok(())
+}
+
 /// Breaks: show all that stands before the first function where one import changes, or end a function at a constant inside it.
 #[test]
 fn an_import_that_changes_is_shown_without_the_others() -> Outcome {
@@ -273,7 +294,7 @@ fn a_caller_stands_with_the_lines_around_its_call() -> Outcome {
     let path = suite.root().join("clone");
     fs::create_dir(&path)?;
     path.run(&["init", "-q", "-b", "main"]);
-    path.put("a.rs", &lines(40))?;
+    path.put("a.rs", &lines(80))?;
     let head = commit_id(&path.commit_all("the head"));
     let at = |line| Place {
         file: "a.rs".to_owned(),
@@ -304,6 +325,11 @@ fn a_caller_stands_with_the_lines_around_its_call() -> Outcome {
         changed: vec![
             changed("called", 1..4, vec![caller(3, false), caller(21, true)]),
             changed("alone", 5..6, Vec::new()),
+            changed(
+                "everywhere",
+                70..71,
+                (40..50).map(|line| caller(line, false)).collect(),
+            ),
         ],
         named: vec![Named {
             name: "used".to_owned(),
@@ -331,6 +357,12 @@ fn a_caller_stands_with_the_lines_around_its_call() -> Outcome {
     );
     assert!(!told.contains("step(2);"), "{told}");
     assert!(told.contains("a.rs:21, by a trait or a closure"), "{told}");
+    assert!(told.contains("- 1 in what the change shows"), "{told}");
+    assert!(
+        told.contains("`at_47`") && !told.contains("`at_48`"),
+        "{told}"
+    );
+    assert!(told.contains("- 2 more elsewhere"), "{told}");
     assert!(told.contains("the tests did not compile"), "{told}");
     assert!(
         told.contains("no caller outside tests is known of: `alone`"),

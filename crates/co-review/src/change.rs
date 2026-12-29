@@ -811,7 +811,10 @@ impl Checkout {
                 let info = self.path.join("info");
                 fs::create_dir_all(&info)?;
                 fs::write(info.join("attributes"), LANGUAGES)?;
-                (&FIRST_LINES, &["--function-context"])
+                (
+                    &FIRST_LINES,
+                    &["--function-context", "--irreversible-delete"],
+                )
             }
         };
         let args: Vec<&str> = settings

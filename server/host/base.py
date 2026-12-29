@@ -6,6 +6,9 @@ they are now, and each starts from the full one, so nothing gathers from step to
 full; where that fails, or another image is being made, steps go on from the older one. Where a step fails, the image is made
 in full.
 
+`main` of a public repository comes from GitHub, that of a private one from the pack that keep.py took in: nothing here signs in
+anywhere, and before the first pack there is no image.
+
 usage: base.py <owner>/<name>. Does nothing where the image that stands holds `main` as it is now, or where all was tried
 today with it: one that fails waits for a new commit, new files or the next day, and keeps no other image waiting. A repository
 without an image is tried at each look. The new image takes the old one's place only after a job's machine started from it.
@@ -21,10 +24,11 @@ import tarfile
 import time
 from pathlib import Path
 
+import recipes
+from keep import held
 from machine import BASE, JOB, Machine, Size, folder, used
+from recipes import PRIVATE, PUBLIC, Kind
 
-HERE = Path(__file__).resolve().parent
-STORE = Path("/var/lib/build-server")
 UBUNTU = "https://cloud-images.ubuntu.com/noble/current/"
 IMAGE = "noble-server-cloudimg-amd64.img"
 KEYS = "/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg"
@@ -72,24 +76,46 @@ def seed(place: Path) -> Path:
     return place / "seed.img"
 
 
-def guest_files() -> list[bytes]:
+def tools() -> list[Path]:
+    """The files of guest/ that each image gets."""
+    return sorted(path for path in recipes.GUEST.iterdir() if path.is_file())
+
+
+def pack_of(kind: Kind, repository: str) -> Path | None:
+    """The pack from which the image of a private repository is made; None for a public one."""
+    return kind.folder() / f"{repository}.pack" if kind == PRIVATE else None
+
+
+def guest_files(kind: Kind = PUBLIC, repository: str | None = None) -> list[bytes]:
+    """What the first start finds in its folder: the tools, the recipe of `repository` alone, and the pack of a private one."""
     whole = io.BytesIO()
     with tarfile.open(fileobj=whole, mode="w") as tar:
-        tar.add(HERE.parent / "guest", arcname=".")
+        for path in tools():
+            tar.add(path, arcname=path.name)
+        if repository:
+            for path in kind.files(repository):
+                tar.add(path, arcname=f"repositories/{path.relative_to(recipes.GUEST / kind.recipes)}")
+            if pack := pack_of(kind, repository):
+                tar.add(pack, arcname="main.pack")
     return [whole.getvalue()]
 
 
-def state(repository: str) -> tuple[str, str, str]:
-    """What an image is made of: `main`'s commit, its files of guest/, and the day, for Ubuntu's own updates."""
-    main = subprocess.run(
+def newest(kind: Kind, repository: str) -> str | None:
+    """The commit of `main` now; None for a private repository of which none came yet."""
+    if kind == PRIVATE:
+        return held(repository)
+    return subprocess.run(
         ["git", "ls-remote", "--exit-code", f"https://github.com/{repository}", "refs/heads/main"],
         check=True, capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin:/bin", "GIT_TERMINAL_PROMPT": "0"},
     ).stdout.split()[0]
+
+
+def state(kind: Kind, repository: str) -> tuple[str | None, str, str]:
+    """What an image is made of: `main`'s commit, its files of guest/, and the day, for Ubuntu's own updates."""
     files = hashlib.sha256()
-    guest = HERE.parent / "guest"
-    for path in sorted([*guest.glob("*.*"), *guest.glob(f"repositories/{repository}.*")]):
+    for path in [*tools(), *kind.files(repository)]:
         files.update(f"{path} ".encode() + hashlib.sha256(path.read_bytes()).digest())
-    return main, files.hexdigest(), time.strftime("%F", time.gmtime())
+    return newest(kind, repository), files.hexdigest(), time.strftime("%F", time.gmtime())
 
 
 class Unmade(Exception):
@@ -97,18 +123,19 @@ class Unmade(Exception):
 
 
 def prepared(
-    command: list[str], made: Path, size: Size, hear, tries: list[str], says: bytes, start: Path | None = None,
+    command: list[str], made: Path, size: Size, hear, tries: list[str], says: bytes, files: list[bytes],
+    start: Path | None = None,
 ) -> re.Match:
-    """Makes the image `made` by `command`, with a network: from Ubuntu's as root, or from the standing image `start` as
-    `dev`. Then starts a job's machine from it, without one: `tries` has to print a line that begins as the pattern
+    """Makes the image `made` by `command` over `files`, with a network: from Ubuntu's as root, with the files in its folder, or
+    from the standing image `start` as `dev`, where they are the pack of the new `main`. Then starts a job's machine from it, without one: `tries` has to print a line that begins as the pattern
     `says`, which is given back."""
     with folder() as place:
         place = Path(place)
         if start:
-            code = Machine(place, size, NETWORK).run(start, command, [], hear, shut_down=True)
+            code = Machine(place, size, NETWORK).run(start, command, files, hear, shut_down=True, kind="main")
         else:
             first = ["-drive", f"file={seed(place)},if=virtio,format=raw,readonly=on"]
-            code = Machine(place, size, NETWORK + first).run(ubuntu(place), command, guest_files(), hear, shut_down=True)
+            code = Machine(place, size, NETWORK + first).run(ubuntu(place), command, files, hear, shut_down=True)
         print(used())
         if code != 0:
             raise Unmade(f"the preparation ended with {code}")
@@ -141,9 +168,12 @@ def said(file: Path) -> list[str]:
 
 
 def main(repository: str):
-    link = STORE / "images" / f"{repository}.qcow2"
+    kind = PRIVATE if PRIVATE.named(repository) else PUBLIC
+    link = kind.folder() / f"{repository}.qcow2"
     link.parent.mkdir(exist_ok=True)
-    main, files, day = state(repository)
+    main, files, day = state(kind, repository)
+    if not main:
+        return
     # The last image that was made in full, with the files and the day it was made of beside it; and what was tried last.
     full, tried = link.with_suffix(".full"), link.with_suffix(".state")
     whole = full.resolve()
@@ -153,18 +183,18 @@ def main(repository: str):
     if is_new and (held == [main] or link.exists() and failed == [main, files, day]):
         return
     made = link.with_name(f"{link.stem}.{int(time.time())}.qcow2")
-    builds = HERE.parent / "guest" / "repositories" / f"{repository}.build.sh"
-    may_step = builds.exists() and made_of[:1] == [files]
+    builds = any(path.name.endswith(".build.sh") for path in kind.files(repository))
+    may_step = builds and made_of[:1] == [files]
     # A new `main` that only a full making brings waits for its turn. Any other full making leaves it to the next look.
     waits = not may_step and held != [main]
     failures = []
 
-    def make(command: list[str], start: Path | None = None) -> bool:
+    def make(command: list[str], brings: list[bytes], start: Path | None = None) -> bool:
         """Makes it, with the commit of main that lies in it beside it: job.py tells that to a caller that sends a
         difference against it."""
         try:
             line = prepared(
-                command, made, BASE, say, ["git", "log", "-1", "--format=%H %cI"], rb"([0-9a-f]{40}) ", start=start,
+                command, made, BASE, say, ["git", "log", "-1", "--format=%H %cI"], rb"([0-9a-f]{40}) ", brings, start=start,
             )
         except (Unmade, subprocess.SubprocessError) as why:
             made.unlink(missing_ok=True)
@@ -175,12 +205,13 @@ def main(repository: str):
         return True
 
     def step() -> bool:
-        return make(["bash", "/usr/local/lib/build-next.sh"], whole)
+        pack = pack_of(kind, repository)
+        return make(["bash", "/usr/local/lib/build-next.sh"], [pack.read_bytes()] if pack else [], whole)
 
     def in_full() -> bool:
         nonlocal files, day
-        # One at a time: it takes long, and as much memory as a job. A step waits for none.
-        with (STORE / "images" / "turn").open("w") as turn:
+        # One at a time, public or private: it takes long, and as much memory as a job. A step waits for none.
+        with (recipes.STORE / "turn").open() as turn:
             try:
                 fcntl.flock(turn, fcntl.LOCK_EX if waits or failures else fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
@@ -188,8 +219,8 @@ def main(repository: str):
                 ways.extend([in_full] if steps else [])
                 return False
             # It may have waited past midnight. `main` stays the one of this look: a newer one has had no step yet.
-            _, files, day = state(repository)
-            if not make(["bash", "/root/build/prepare.sh", repository]):
+            _, files, day = state(kind, repository)
+            if not make(["bash", "/root/build/prepare.sh", repository], guest_files(kind, repository)):
                 tried.write_text(f"{main} {files} {day}")
                 return False
         made.with_suffix(".recipe").write_text(f"{files} {day}")

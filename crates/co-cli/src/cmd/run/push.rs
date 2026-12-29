@@ -459,7 +459,7 @@ impl Queue<'_, '_> {
             owner,
             task,
             row,
-            adder: Adder { role, sends: false },
+            adder: Adder { role },
             ..What::by_itself((repo, clone, commit), words)
         })
     }
