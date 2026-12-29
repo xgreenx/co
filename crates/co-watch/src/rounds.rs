@@ -45,6 +45,7 @@ use co_store::{
     settings::Settings,
     task::{
         Entry,
+        ROUND,
         Task,
         Turn,
         Turns,
@@ -64,9 +65,6 @@ use crate::duty::{
     Tell,
     news::CountNews,
 };
-
-/// How long the first `changes` at a commit wait for the seats that are still open.
-pub const ROUND: Duration = Duration::from_secs(15 * 60);
 
 /// How often the requests are read with no change of a task, at least.
 const EVERY: Duration = Duration::from_secs(60 * 60);

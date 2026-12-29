@@ -6,14 +6,17 @@ use co_core::{
     At,
     Group,
     PullRequestRef,
+    TEAM_LEAD,
 };
-use co_github::Checks;
 use serde::{
     Deserialize,
     Serialize,
 };
 
 use super::{
+    Comes,
+    Does,
+    Mover,
     OwnerCell,
     RowState,
     Wait,
@@ -89,12 +92,7 @@ pub enum Requested {
         draft: bool,
     },
     /// It is open for its reviewers.
-    Open {
-        /// How the checks at its head stand.
-        checks: Checks,
-        /// What its approves lack.
-        lacks: Lacks,
-    },
+    Open(Mover),
     /// It merged.
     Merged(Served),
 }
@@ -106,14 +104,7 @@ impl Requested {
     pub fn taken_in(self) -> Requested {
         match self {
             Requested::Draft | Requested::InLine => Requested::TakenIn { draft: true },
-            Requested::Open {
-                checks: Checks::Failing,
-                ..
-            }
-            | Requested::Open {
-                lacks: Lacks::Changes,
-                ..
-            } => Requested::TakenIn { draft: false },
+            Requested::Open(Mover::Author(_)) => Requested::TakenIn { draft: false },
             stands => stands,
         }
     }
@@ -128,17 +119,6 @@ pub enum Served {
     Lacking,
     /// Nothing here tells: a site, a service or a contract is deployed after its merge.
     Untold,
-}
-
-/// What a request's approves lack at its head.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Lacks {
-    /// Nothing.
-    Nothing,
-    /// A reviewer asks for changes there.
-    Changes,
-    /// An approve by each of these groups; by any reviewer, where nobody can say which ones it needs.
-    Approves(Vec<Group>),
 }
 
 /// What has to happen next for a row to go on.
@@ -162,12 +142,18 @@ pub enum Next {
     Theirs,
     /// Its member mends a check that failed.
     Mend,
+    /// Its member takes in the branch that a request goes into, with which it conflicts.
+    Solve,
+    /// Its member hands a request in.
+    HandIn,
     /// Its member answers the changes a reviewer asks for.
     Answer,
     /// These groups approve; any reviewer, where none is named.
     Approve(Vec<Group>),
     /// The checks end.
     Check,
+    /// What keeps back its merge alone passes, in words.
+    Rests(String),
     /// It is merged.
     Merge,
     /// A version that holds it serves.
@@ -269,6 +255,7 @@ impl Next {
         let words = match self {
             Next::Lift(next) => return next.stood(),
             Next::Come(Wait::State(state)) => return format!("it was {state}"),
+            Next::Rests(why) => return format!("it was approved: {why}"),
             Next::Build(step) => {
                 return format!(
                     "it was being written, step {} of {}",
@@ -292,6 +279,10 @@ impl Next {
                 "it was finished and went on with the request that took it in"
             }
             Next::Mend => "a check had failed, and it was being mended",
+            Next::Solve => {
+                "it conflicted with the branch it goes into, and that was being solved"
+            }
+            Next::HandIn => "its member was about to hand it in",
             Next::Answer => "a reviewer had asked for changes, and they were being made",
             Next::Approve(_) => "it waited for a reviewer to approve its newest version",
             Next::Check => "it was approved, and its checks still ran",
@@ -344,22 +335,25 @@ impl Next {
     /// The order in which a row's requests say what comes next.
     fn rank(&self) -> u8 {
         match self {
-            Next::Mend => 0,
-            Next::Answer => 1,
-            Next::Approve(_) => 2,
-            Next::Check => 3,
-            Next::Merge => 4,
-            Next::Finish => 5,
-            Next::Place => 6,
-            Next::Theirs => 7,
-            Next::Serve => 8,
-            Next::Confirm => 9,
-            Next::Look => 10,
+            Next::Solve => 0,
+            Next::Mend => 1,
+            Next::Answer => 2,
+            Next::Approve(_) => 3,
+            Next::HandIn => 4,
+            Next::Check => 5,
+            Next::Rests(_) => 6,
+            Next::Merge => 7,
+            Next::Finish => 8,
+            Next::Place => 9,
+            Next::Theirs => 10,
+            Next::Serve => 11,
+            Next::Confirm => 12,
+            Next::Look => 13,
             Next::Lift(_)
             | Next::Come(_)
             | Next::Begin(_)
             | Next::Write
-            | Next::Build(_) => 11,
+            | Next::Build(_) => 14,
         }
     }
 
@@ -367,16 +361,45 @@ impl Next {
     pub fn stage(&self) -> Stage {
         match self {
             Next::Lift(_) => Stage::Stopped,
-            Next::Come(_) | Next::Place => Stage::Waiting,
+            Next::Come(_) | Next::Place | Next::Rests(_) => Stage::Waiting,
             Next::Begin(_) => Stage::NotStarted,
-            Next::Write | Next::Build(_) | Next::Finish | Next::Mend => Stage::Working,
-            Next::Answer | Next::Approve(_) | Next::Check | Next::Theirs => {
-                Stage::InReview
+            Next::Write | Next::Build(_) | Next::Finish | Next::Mend | Next::Solve => {
+                Stage::Working
             }
+            Next::Answer
+            | Next::Approve(_)
+            | Next::HandIn
+            | Next::Check
+            | Next::Theirs => Stage::InReview,
             Next::Merge => Stage::ReadyToMerge,
             Next::Serve => Stage::Unreleased,
             Next::Confirm => Stage::Merged,
             Next::Look => Stage::Live,
+        }
+    }
+}
+
+impl From<&Mover> for Next {
+    fn from(mover: &Mover) -> Next {
+        match mover {
+            Mover::Author(Does::Finish) => Next::Finish,
+            Mover::Author(Does::Solve) => Next::Solve,
+            Mover::Author(Does::Mend) => Next::Mend,
+            Mover::Author(Does::Answer) => Next::Answer,
+            Mover::Author(Does::Clear | Does::Review | Does::HandIn) => Next::HandIn,
+            Mover::Reviewers(groups) => Next::Approve(groups.clone()),
+            Mover::Lead => Next::Approve(vec![vec![TEAM_LEAD.to_owned()]]),
+            Mover::Holder => {
+                Next::Rests("is held by a member, who lets it go".to_owned())
+            }
+            Mover::Nobody(comes @ (Comes::Lift | Comes::Other(_) | Comes::Base)) => {
+                Next::Rests(comes.to_string())
+            }
+            Mover::Nobody(Comes::Checks | Comes::Lints | Comes::GitHub) => Next::Check,
+            Mover::Nobody(Comes::Merge)
+            | Mover::Merger
+            | Mover::Manager
+            | Mover::Owner => Next::Merge,
         }
     }
 }
@@ -387,23 +410,7 @@ impl From<&Requested> for Next {
             Requested::Draft => Next::Finish,
             Requested::InLine => Next::Place,
             Requested::TakenIn { .. } => Next::Theirs,
-            Requested::Open {
-                checks: Checks::Failing,
-                ..
-            } => Next::Mend,
-            Requested::Open {
-                lacks: Lacks::Changes,
-                ..
-            } => Next::Answer,
-            Requested::Open {
-                lacks: Lacks::Approves(groups),
-                ..
-            } => Next::Approve(groups.clone()),
-            Requested::Open {
-                checks: Checks::Pending,
-                ..
-            } => Next::Check,
-            Requested::Open { .. } => Next::Merge,
+            Requested::Open(mover) => Next::from(mover),
             Requested::Merged(Served::Lacking) => Next::Serve,
             Requested::Merged(Served::Untold) => Next::Confirm,
             Requested::Merged(Served::Held) => Next::Look,
@@ -435,6 +442,11 @@ impl fmt::Display for Next {
                 f.write_str("is finished, goes on with the request that took it in")
             }
             Next::Mend => f.write_str("a check failed, which its member mends"),
+            Next::Solve => f.write_str(
+                "conflicts with the branch it goes into, which its member takes in",
+            ),
+            Next::HandIn => f.write_str("its member hands it in"),
+            Next::Rests(why) => f.write_str(why),
             Next::Answer => {
                 f.write_str("its member makes the changes that a reviewer asked for")
             }
@@ -481,15 +493,20 @@ impl Stood {
             return false;
         }
         match self.next {
-            Next::Begin(_) | Next::Write | Next::Build(_) | Next::Mend | Next::Answer => {
-                true
-            }
+            Next::Begin(_)
+            | Next::Write
+            | Next::Build(_)
+            | Next::Mend
+            | Next::Solve
+            | Next::Answer => true,
             Next::Lift(_) | Next::Come(_) => false,
             Next::Place
             | Next::Theirs
             | Next::Finish
             | Next::Approve(_)
+            | Next::HandIn
             | Next::Check
+            | Next::Rests(_)
             | Next::Merge
             | Next::Serve
             | Next::Confirm

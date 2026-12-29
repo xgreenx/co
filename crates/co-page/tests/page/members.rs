@@ -107,6 +107,7 @@ impl Page {
             kept: Arc::clone(&self.days.staff),
             store: Arc::clone(self.store().reading()),
             questions: self.questions.clone(),
+            movers: self.movers.clone(),
             runs: Arc::new(Told(TestRuns {
                 since: at(0),
                 requests: now.checks,

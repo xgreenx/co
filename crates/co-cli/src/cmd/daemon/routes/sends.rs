@@ -88,6 +88,7 @@ impl Common<'_> {
                 settings: self.daemon.settings.clone(),
             },
             news: self.calls.clone(),
+            movers: Arc::new(self.merge_looks.clone()),
         };
         let by_hand = MovesByHand {
             sends: takes.sends.clone(),

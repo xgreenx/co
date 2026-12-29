@@ -1,4 +1,7 @@
-//! The first judgement of each linked request, which whoever asks first is answered from.
+//! The judgement of each open linked request, made anew once something of it changed: whoever asks whose move one is, is
+//! answered from it, and who has something to clear is told of it.
+
+mod lacks;
 
 use std::{
     io,
@@ -6,7 +9,8 @@ use std::{
     time::Duration,
 };
 
-use co_messages::messages::room::Room;
+use co_messages::members::KeptStaff;
+use co_store::settings::Settings;
 use jiff::Timestamp;
 
 use crate::{
@@ -15,7 +19,6 @@ use crate::{
         News,
         PassError,
         Tell,
-        news::CountNews,
     },
     mergelooks::{
         LooksAtMerges,
@@ -23,31 +26,44 @@ use crate::{
     },
 };
 
-/// How often the linked requests are gone through with no change of a task.
+/// How often the linked requests are gone through though nothing told of a change.
 const EVERY: Duration = Duration::from_secs(60 * 60);
 
-/// The duty: one pass at each change of a task, a link among them.
+pub use lacks::LacksTold;
+
+/// The duty: one pass once a task changed or an event made a judgement old, for all that came by then.
 pub struct FirstLooks<J> {
     /// The last judgement of each request.
     pub looks: MergeLooks<J>,
-    /// Whose news of the store brings a pass.
-    pub room: Arc<Room>,
+    /// The staff, whose tasks name who hears.
+    pub staff: Arc<KeptStaff>,
+    /// Who of the staff is gone.
+    pub settings: Settings,
 }
 
 impl<J: LooksAtMerges> Duty for FirstLooks<J> {
-    /// Whoever links a request may ask in the next seconds, and a pass with no new one reads memory alone.
-    const REST: Duration = Duration::from_secs(1);
+    /// The jobs of one run end within seconds of each other, and one look answers them all.
+    const REST: Duration = Duration::from_secs(5);
     const NAME: &'static str = "first-looks";
     const EVERY: Duration = EVERY;
-    type Told = ();
+    type Told = LacksTold;
     type Error = PassError;
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        Ok(Some(Box::new(CountNews::of_the_store(&self.room))))
+        Ok(Some(self.looks.wakes()))
     }
 
-    fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, PassError> {
-        self.looks.judges_new()?;
-        Ok(Vec::new())
+    fn next(&self, _: Timestamp) -> Option<Timestamp> {
+        self.looks.next()
+    }
+
+    fn pass(
+        &mut self,
+        told: &mut LacksTold,
+        _: Timestamp,
+    ) -> Result<Vec<Tell>, PassError> {
+        self.looks.judges_due()?;
+        let limits = &self.settings.now().limits;
+        Ok(told.tells(self.looks.found(), &self.staff, limits)?)
     }
 }

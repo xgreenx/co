@@ -71,6 +71,7 @@ use co_store::{
         Session,
     },
     task::{
+        Asks,
         Carries,
         NoCarry,
         Seated,
@@ -462,6 +463,15 @@ impl Case {
         turn.expect("a linked PR")
     }
 
+    /// What the review of PR 9 waits for at its head beside the approves it lacks.
+    fn asks(&self) -> Option<Asks> {
+        let Ok(asks) = self
+            .task()
+            .turns(&mut NoCarry)
+            .asks(&pull(URL), &commit_id(HEAD));
+        asks
+    }
+
     /// Who and whom PR 9's turn wakes.
     fn who(&self) -> (Who, Vec<String>) {
         let turn = self.turn(URL);
@@ -495,6 +505,48 @@ fn an_answer_at_the_same_commit_makes_it_the_leads_turn() {
     assert_eq!(case.who(), (Who::Author, ids(&["developer"])));
     case.by("developer", answers);
     assert_eq!(case.who(), (Who::Reviewers, ids(&["team-lead"])));
+    let lead = Asks::Again(groups(&[&["team-lead"]]));
+    assert_eq!(
+        case.asks(),
+        Some(lead),
+        "nothing changed, so it judges again"
+    );
+}
+
+/// Breaks: leave out the seats that may ask for more, or the lead's, whose word is part of the round; tell the last
+/// `changes` as the first, so that each one makes the round longer; ask its author where the lead decides.
+#[test]
+fn a_review_asks_its_author_the_lead_or_an_objector_beside_the_approves_it_lacks() {
+    let mut case = Case::new();
+    let on = On::pr(HEAD, EVERY_SEAT);
+    case.thread("developer", HEAD, EVERY_SEAT);
+    assert_eq!(case.asks(), Some(Asks::Own));
+    case.verdict("developer", Decision::Approve, on);
+    assert_eq!(case.asks(), None);
+    case.verdict("peer", Decision::Changes, on);
+    let first = case.at;
+    let round = |silent: &[&[&str]]| {
+        let silent = groups(silent);
+        Some(Asks::Changes { first, silent })
+    };
+    let open = [&["security-auditor"][..], &["architect"], &["team-lead"]];
+    assert_eq!(case.asks(), round(&open));
+    case.verdict("security-auditor", Decision::Changes, on);
+    assert_eq!(case.asks(), round(&open[1..]));
+    case.verdict("team-lead", Decision::Approve, on);
+    let positions = groups(&[&["developer"], &["security-auditor"]]);
+    assert_eq!(
+        case.asks(),
+        Some(Asks::Again(positions)),
+        "the lead approved over both"
+    );
+    case.verdict("peer", Decision::Approve, on);
+    case.verdict("peer", Decision::Changes, on);
+    assert_eq!(
+        case.asks(),
+        Some(Asks::Lead),
+        "raised again after its approve"
+    );
 }
 
 #[test]
