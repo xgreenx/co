@@ -1350,6 +1350,8 @@ fn runs_that_go_together_wait_together_for_a_closed_machine() -> Outcome {
     let waits = queue.runs.one(id)?.entry;
     for seen in queue.runs.carried(&waits)?.iter() {
         assert_eq!((&seen.state, seen.entry.started), (&State::Waiting, None));
+        // With a place of its own it would keep the next one waiting for ever.
+        assert!(!seen.entry.what.takes_place_there());
     }
     // Another run has the machine answer again.
     let other = queue.sent_by(
