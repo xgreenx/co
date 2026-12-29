@@ -144,7 +144,8 @@ impl<G: GitHub> Teller<G> {
         let freed = self.freed(pr, settlement);
         if settlement.state == PrState::Closed {
             for (waited, freed) in freed? {
-                self.say(&waited, &url, &Told::Closed { freed })?;
+                let base = settlement.base.clone();
+                self.say(&waited, &url, &Told::Closed { freed, base })?;
             }
             return Ok(());
         }

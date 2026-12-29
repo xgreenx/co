@@ -242,6 +242,7 @@ impl Ci {
         unstarted: &HashSet<String>,
         now: At,
     ) -> Option<Self> {
+        let into_default = raw.based_on_default();
         let commit = raw.head.nodes.into_iter().next()?.commit;
         let rollup = commit.status_check_rollup.as_ref();
         let to_come = commit.to_come(now);
@@ -296,6 +297,7 @@ impl Ci {
             title: raw.title,
             branch: raw.head_ref_name,
             base: raw.base_ref_name,
+            into_default,
             cross: raw.is_cross_repository,
             passed: first_of_each(runs().filter(|c| c.passed()).map(Context::name)),
             checks: runs()

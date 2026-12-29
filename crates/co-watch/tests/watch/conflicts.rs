@@ -62,7 +62,10 @@ use co_messages::{
         room::Room,
     },
 };
-use co_store::called::called;
+use co_store::{
+    called::called,
+    settings::Settings,
+};
 use co_watch::{
     conflicts::{
         ConflictNews,
@@ -84,6 +87,8 @@ use jiff::Timestamp;
 
 use crate::moves::room;
 
+mod ahead;
+
 const NOW: &str = "2026-12-20T10:00:00Z";
 /// The developer who linked [`URL`].
 const AUTHOR: &str = "local_developer";
@@ -102,6 +107,11 @@ struct Desk {
 impl Desk {
     /// The desk after a first look, which finds no conflict.
     fn open() -> Desk {
+        Desk::of(|_| settings(StaffLimits::default()))
+    }
+
+    /// The desk after a first look, in a company with the settings that `settings` lays in a folder.
+    fn of<S: Into<Settings>>(settings: impl FnOnce(&Path) -> S) -> Desk {
         let tasks = TaskFolder::open();
         tasks.staffed();
         let root = tasks.suite().root().to_owned();
@@ -125,6 +135,7 @@ impl Desk {
                 author: Login::from(APP_LOGIN),
                 member: false,
                 base: "main".to_owned(),
+                branch: "feature".to_owned(),
                 deleted_base: None,
                 asked: Vec::new(),
             },
@@ -150,7 +161,7 @@ impl Desk {
                 Arc::new(github),
                 OnDuty {
                     staff,
-                    settings: settings(StaffLimits::default()),
+                    settings: settings(&root.join("build")).into(),
                 },
                 mirrors.clone(),
                 heard,
@@ -230,12 +241,17 @@ impl Desk {
 
     /// Links request `n` to the task, at `head`.
     fn links(&mut self, n: u64, head: Head) {
+        self.links_as(AUTHOR, n, head);
+    }
+
+    /// Has the member `author` link request `n` to the task, at `head`.
+    fn links_as(&mut self, author: &str, n: u64, head: Head) {
         let linked = PrLinked {
             url: pull(n).into(),
             author: String::new(),
         };
         self.tasks
-            .append("T-0001", &session(AUTHOR), linked.into(), None)
+            .append("T-0001", &session(author), linked.into(), None)
             .expect("another request");
         self.stands(pull(n).to_string(), head);
         self.news.hear(&event(Kind::PullRequest, Some(n), None));

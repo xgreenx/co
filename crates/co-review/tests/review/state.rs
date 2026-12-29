@@ -476,6 +476,7 @@ impl Desk {
             },
             at: Some((self.store().now() - Duration::from_secs(minutes * 60)).into()),
             by: String::new(),
+            base: "main".to_owned(),
             branch: "feature".to_owned(),
             fork: false,
             head: HEAD.parse()?,

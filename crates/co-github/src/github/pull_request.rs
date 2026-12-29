@@ -735,6 +735,9 @@ pub struct Ci {
     pub branch: String,
     /// Its base branch.
     pub base: String,
+    /// Whether that is the default branch of its repository.
+    #[serde(default)]
+    pub into_default: bool,
     /// Whether the head branch lives in another repository than the base, as a fork's does.
     pub cross: bool,
     /// The name of each check that passed: a run that succeeded, was skipped or was neutral, a status that
@@ -1003,6 +1006,8 @@ pub struct Head {
     pub member: bool,
     /// The branch it merges into.
     pub base: String,
+    /// Its own branch.
+    pub branch: String,
     /// The base GitHub last moved it off, as that branch was deleted.
     pub deleted_base: Option<String>,
     /// The users asked to review it who have not answered yet.
@@ -1112,6 +1117,8 @@ pub struct Settlement {
     pub at: Option<At>,
     /// The login that merged it; empty for a close.
     pub by: String,
+    /// The branch it merges into.
+    pub base: String,
     /// Its head branch.
     pub branch: String,
     /// Whether that branch is a fork's, not the PR's own repo's.
