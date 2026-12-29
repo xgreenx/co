@@ -32,6 +32,9 @@ const FETCH: Duration = Duration::from_secs(60);
 /// What git says where GitHub asks a stranger to sign in: the repository is private, or there is none.
 const HIDDEN: &str = "could not read Username";
 
+/// What git says where GitHub knows who asks, and does not let them read the repository or refuses the sign-in.
+const UNREAD: [&str; 2] = ["Repository not found", "Authentication failed"];
+
 /// GitHub, asked as somebody it does not know.
 pub(crate) struct GitHub<'a> {
     pub(crate) address: &'a str,
@@ -111,8 +114,8 @@ impl GitHub<'_> {
     }
 
     /// What it shows of `repo`. The head of its default branch is in the clone then: without it, what the clone has of that
-    /// branch would count as shown to nobody. `privately` asks for a private one once more by the clone's own git,
-    /// which signs in.
+    /// branch would count as shown to nobody. `privately` asks for a private one once more as this machine's user,
+    /// who signs in.
     pub(crate) fn shown(
         &self,
         git: &Git<'_>,
@@ -125,7 +128,18 @@ impl GitHub<'_> {
             return Err(Stays::here("GitHub shows its repository to no stranger"));
         }
         if private {
-            asked = git.signed_in(&["ls-remote", &from], NAMES)?;
+            asked = git.signed_in(Path::new("/"), &["ls-remote", &from], NAMES)?;
+            let said = asked.said();
+            if said.contains(HIDDEN) {
+                return Err(Stays::here(
+                    "git has no sign-in for https at GitHub on this machine, and its repository is private",
+                ));
+            }
+            if UNREAD.iter().any(|unread| said.contains(unread)) {
+                return Err(Stays::here(
+                    "this machine's sign-in to GitHub does not read its repository",
+                ));
+            }
         }
         if !asked.succeeded() {
             return Err(Stays::Shut("GitHub does not answer".to_owned()));
@@ -153,7 +167,7 @@ impl GitHub<'_> {
                 main.as_str(),
             ];
             let fetched = match private {
-                true => git.signed_in(&words, FETCH)?,
+                true => git.signed_in(git.clone, &words, FETCH)?,
                 false => self.ask(git.clone, &words, FETCH)?,
             };
             if !fetched.succeeded() {

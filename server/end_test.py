@@ -230,12 +230,19 @@ class Private(unittest.TestCase):
                 self.assertEqual(base.state(recipes.PRIVATE, "ada/loom")[0], "a" * 40)
 
     def test_what_has_no_recipe_leaves(self):
-        """Breaks: leave the image of a repository that became private; or take the file of `loom.rs` for one of `loom`."""
+        """Breaks: leave the image of a repository that became private; take the file of `loom.rs` for one of `loom`; or follow a
+        link out of the images."""
         for name in ("images/ada/loom.qcow2", "images/ada/loom.17.qcow2", "images/ada/engine.17.commit", "private/ada/loom.pack",
                      "private/ada/loom.rs.17.qcow2", "private/ada/engine.pack", "private/ada/loom.py.17.qcow2"):
             (self.store / name).touch()
+        link = self.store / "images/evil"
+        link.symlink_to(self.store / "private/ada")
         gone = [str(path.relative_to(self.store)) for kind in (recipes.PUBLIC, recipes.PRIVATE) for path in recipes.strays(kind)]
         self.assertEqual(gone, ["images/ada/loom.17.qcow2", "images/ada/loom.qcow2", "private/ada/engine.pack", "private/ada/loom.py.17.qcow2"])
+        with self.assertRaises(OSError):
+            recipes.unlink(link / "engine.pack")
+        recipes.unlink(self.store / "private/ada/engine.pack")
+        self.assertFalse((self.store / "private/ada/engine.pack").exists())
 
 
 # A call that never gets on ends itself, so that its test fails in place of waiting.

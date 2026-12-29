@@ -201,7 +201,7 @@ impl Sends<'_> {
 
     /// Has `machine` hold the `main` of `job`'s private repository for its next image, by a call of its own, and gives the line
     /// that tells of it; none where that machine has it. What the search finds in that `main` keeps the run here: its files
-    /// hold the same.
+    /// hold the same. A machine that says nothing of a `main` would take a private repository for one that strangers read.
     fn keeps_main(
         &self,
         machine: &Machine,
@@ -212,13 +212,15 @@ impl Sends<'_> {
         let Some(main) = &job.private else {
             return Ok(None);
         };
-        if kept.and_then(HeldMain::commit) == Some(main) {
+        let Some(kept) = kept else {
+            return Err(Stays::here(
+                "the other machine knows no private repository yet: its `setup.sh` is of an earlier version",
+            ));
+        };
+        if kept.commit() == Some(main) {
             return Ok(None);
         }
         let files = self.away().main_of(git, main)?;
-        let Some(kept) = kept else {
-            return Ok(None);
-        };
         let call = machine.call();
         let went = call.and_then(|call| call.keeps((&job.repo, main), kept, &files));
         Ok(Some(match went {

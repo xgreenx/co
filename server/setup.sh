@@ -82,12 +82,19 @@ systemctl daemon-reload
 systemctl try-restart build-job.socket
 systemctl enable -q --now build-stranger.socket
 systemctl try-restart build-stranger.service
-# A repository whose recipe is gone from its place leaves nothing behind.
-systemctl list-units --all --plain --no-legend 'build-base@*.timer' 'build-private-base@*.timer' | cut -d' ' -f1 |
-  xargs -r systemctl disable -q --now
+# A repository whose recipe is gone from its place leaves nothing behind, and no image that is being made comes after it.
+systemctl list-units --all --plain --no-legend 'build-base@*' 'build-private-base@*' | cut -d' ' -f1 | while read -r unit; do
+  recipes=repositories
+  [[ $unit != build-private-base@* ]] || recipes=private
+  name=${unit#*@}
+  [ ! -e "guest/$recipes/$(systemd-escape --unescape "${name%.*}").env" ] || continue
+  [[ $unit != *.timer ]] || systemctl disable -q "$unit"
+  systemctl stop "$unit"
+done
 python3 -I /usr/local/lib/build-server/host/recipes.py
 for kind in repositories:build-base private:build-private-base; do
-  (cd "guest/${kind%:*}" 2> /dev/null && find . -mindepth 2 -name '*.env' -printf '%P\n') | while read -r file; do
+  [ -d "guest/${kind%:*}" ] || continue
+  (cd "guest/${kind%:*}" && find . -mindepth 2 -name '*.env' -printf '%P\n') | while read -r file; do
     unit=${kind#*:}@$(systemd-escape "${file%.env}")
     systemctl enable -q --now "$unit.timer"
     systemctl start --no-block "$unit.service"

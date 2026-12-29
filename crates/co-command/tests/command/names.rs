@@ -702,7 +702,7 @@ fn private_code_is_searched_for_secrets_alone() -> Outcome {
     let (id, home) = (format!("P-{}", 1234), format!("/Users/{}", "somebody"));
     let mail = format!("ann{}example.org", '@');
     let text = format!("{id}\n{home}\n{}\n{mail}\n", token());
-    company.commit("held.md", &text, "co: a file")?;
+    company.commit("held.md", &text, &format!("co: {}", token()))?;
     let commit = company.git(&["rev-parse", "HEAD"])?;
     let finds = company
         .names()?
@@ -714,6 +714,12 @@ fn private_code_is_searched_for_secrets_alone() -> Outcome {
         .map(|(_, found)| found)
         .collect();
     assert_eq!(held, ["3: a credential"], "{finds}");
+    let told = finds.lines().filter(|line| line.ends_with("a credential"));
+    assert_eq!(
+        (told.count(), finds.lines().count()),
+        (2, 2),
+        "its message too: {finds}"
+    );
     Ok(())
 }
 

@@ -1341,6 +1341,14 @@ impl AddArgs {
         if queue.hosted(&what, lanes)? {
             return Err(what.asked_for()?);
         }
+        if let (Some(why), Some(repo)) = (&what.server, &what.repo)
+            && lanes.keeps_here(repo)
+        {
+            return Err(Refusal::new(format!(
+                "not queued: it runs on another machine alone ({why}), and `here` under `[leaves]` of `lanes.toml` keeps \
+                 {repo} on this one"
+            )));
+        }
         if lanes.leaves(&what) {
             what.lane = Lane::Away;
             if lanes.says_here(&what) {
