@@ -405,8 +405,13 @@ fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
         ),
         (
             "[gate.release]",
+            "[[gate.merge.tested]]\nrepo = \"*\"\nfolder = \"api\"\nrun = \"make test\"\n\n[gate.release]",
+            "asks for every test, so it names no folder, no globs and no run",
+        ),
+        (
+            "[gate.release]",
             "[[gate.merge.tested]]\nrepo = \"*\"\nglobs = [\"src/**\"]\nrun = \"make test\"\n\n[gate.release]",
-            "asks for every test, so it names no globs and no run",
+            "asks for every test, so it names no folder, no globs and no run",
         ),
         (
             "[gate.release]",
@@ -427,6 +432,25 @@ fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
         .expect("an edit");
         let refused = Config::load(&build).expect_err(why).to_string();
         assert!(refused.contains(why), "{refused}");
+    }
+}
+
+/// Breaks: let a branch stand on another where commits land anew, or where its author can't move its base.
+#[test]
+fn a_branch_stands_on_another_where_its_commits_stay_and_its_author_moves_it() {
+    let repo: Repo = "acme/site".parse().expect("a repo");
+    for (method, retargeter, stacks) in [
+        ("squash", "app", true),
+        ("merge", "app", true),
+        ("rebase", "app", false),
+        ("squash", "owner", false),
+    ] {
+        let text = format!(
+            "opener = {{ \"*\" = \"app\" }}\nmerger = {{ \"*\" = \"company\" }}\nmethod = {{ \"*\" = \"{method}\" }}\nretargeter = {{ \
+             \"*\" = \"{retargeter}\" }}\n"
+        );
+        let table: MergeTable = toml::from_str(&text).expect("a table");
+        assert_eq!(table.stacks(&repo), stacks, "{method}, {retargeter}");
     }
 }
 

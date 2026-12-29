@@ -45,6 +45,7 @@ use co_github::{
     GitHubError,
     GitHubReview,
     Head,
+    Landed,
     Login,
     MainRow,
     MergeStatus,
@@ -140,7 +141,7 @@ fn compared(entries: &[(&str, Option<&str>)]) -> String {
 #[test]
 fn a_head_names_each_user_asked_to_review_it_and_when_last() {
     let pr = format!(
-        r#"{{"headRefOid": "{HEAD}", "additions": 10, "deletions": 2, "changedFiles": 3, "state": "OPEN", "isDraft": false, "isCrossRepository": true, "author": null, "authorAssociation": "MEMBER", "baseRefName": "main", "timelineItems": {{"nodes": [{{"oldBase": "t010-reqwatch"}}]}}, "reviewRequests": {{"nodes": [{{"requestedReviewer": {{"login": "{OWNER_LOGIN}"}}}}, {{"requestedReviewer": {{"login": "cy"}}}}, {{"requestedReviewer": {{}}}}, {{"requestedReviewer": null}}]}}, "requests": {{"nodes": [{{"createdAt": "2026-12-03T10:06:27Z", "requestedReviewer": {{"login": "{OWNER_LOGIN}"}}}}, {{"createdAt": "2026-12-22T04:17:31Z", "requestedReviewer": {{"login": "{OWNER_LOGIN}"}}}}, {{"createdAt": "2026-12-22T05:00:00Z", "requestedReviewer": {{"login": "bo"}}}}, {{"createdAt": "2026-12-22T05:00:01Z", "requestedReviewer": {{}}}}, {{"createdAt": "2026-12-22T05:00:02Z", "requestedReviewer": null}}]}}}}"#
+        r#"{{"headRefOid": "{HEAD}", "additions": 10, "deletions": 2, "changedFiles": 3, "state": "OPEN", "isDraft": false, "headRefName": "feature", "isCrossRepository": true, "author": null, "authorAssociation": "MEMBER", "baseRefName": "main", "timelineItems": {{"nodes": [{{"oldBase": "t010-reqwatch"}}]}}, "reviewRequests": {{"nodes": [{{"requestedReviewer": {{"login": "{OWNER_LOGIN}"}}}}, {{"requestedReviewer": {{"login": "cy"}}}}, {{"requestedReviewer": {{}}}}, {{"requestedReviewer": null}}]}}, "requests": {{"nodes": [{{"createdAt": "2026-12-03T10:06:27Z", "requestedReviewer": {{"login": "{OWNER_LOGIN}"}}}}, {{"createdAt": "2026-12-22T04:17:31Z", "requestedReviewer": {{"login": "{OWNER_LOGIN}"}}}}, {{"createdAt": "2026-12-22T05:00:00Z", "requestedReviewer": {{"login": "bo"}}}}, {{"createdAt": "2026-12-22T05:00:01Z", "requestedReviewer": {{}}}}, {{"createdAt": "2026-12-22T05:00:02Z", "requestedReviewer": null}}]}}}}"#
     );
     let script = ScriptedGh::new(&[Answer::ok(format!(
         r#"{{"data": {{"p0": {{"pullRequest": {pr}}}}}}}"#
@@ -161,6 +162,7 @@ fn a_head_names_each_user_asked_to_review_it_and_when_last() {
         author: Login::ghost(),
         member: true,
         base: "main".into(),
+        branch: "feature".to_owned(),
         deleted_base: Some("t010-reqwatch".into()),
         asked: vec![
             Asked {
@@ -1430,6 +1432,75 @@ fn a_head_passes_once_each_of_its_workflows_ended() {
             stood("still running: tests", None),
         ]
     );
+}
+
+/// A made-up answer for PRs 71 to 73, whose workflow skipped `browsers` while each was a draft: nothing ran since; it runs
+/// since the PR is ready; and it passed there.
+const SKIPPED: &str = include_str!("../checks/skipped-on-a-draft.json");
+
+/// A check that a draft skipped tests nothing, though GitHub counts it as passed, and says nothing beside the newer one of
+/// the same head. Breaks: take a skipped check for one that passed; or ask that each one of the name passed.
+#[test]
+fn a_check_skipped_on_a_draft_has_not_passed() {
+    let prs = [71, 72, 73]
+        .map(|number| reference(&format!("https://github.com/acme/site/pull/{number}")));
+    let script = ScriptedGh::new(&[Answer::ok(SKIPPED)]);
+    let checks = script
+        .gh()
+        .checks(&prs)
+        .and_then(Answers::whole)
+        .expect("the checks");
+    let passed = prs.each_ref().map(|pr| checks[pr].has_passed("browsers"));
+    assert_eq!(passed, [false, false, true]);
+}
+
+/// GitHub gave each of these answers for a page that was merged and for a request that is open; only names were changed, and
+/// lists cut. A request that was a draft first has `browsers` twice at one head: skipped, then passed. Breaks, each
+/// in turn: judge the skipped run of a workflow beside its newer one; or read the link of a request from another field.
+#[test]
+fn what_proves_a_page_reads_as_github_gives_it() {
+    let site = repo("acme/site");
+    let asked = |answer: &str| ScriptedGh::new(&[Answer::ok(answer)]);
+    let pr = reference("https://github.com/acme/site/pull/244");
+    let head = sha("450bc45e6f9e2d7d11535ebae651a18aa4013527");
+
+    let ready = asked(include_str!("fixtures/ready-after-a-draft.json"));
+    let checks = ready
+        .gh()
+        .checks(slice::from_ref(&pr))
+        .and_then(Answers::whole)
+        .expect("the checks");
+    let ci = &checks[&pr];
+    assert_eq!(ci.head, head);
+    assert!(ci.has_passed("ci") && ci.has_passed("browsers"), "{ci:?}");
+    assert!(!ci.has_passed("Tests"), "the draft skipped it: {ci:?}");
+
+    let rev = sha("0ff0ed5dbabfffab11fc959175e6c1012fb71ace");
+    let landed = asked(include_str!("fixtures/landed.json"));
+    let landed = landed.gh().merged(&site, &rev, None).expect("the commits");
+    assert_eq!(
+        landed[0],
+        Landed {
+            commit: rev,
+            tree: sha("e14297408545bf7d2f0e490f990d7894ba7c1672"),
+            parent: Some(sha("540ff87ea0b739ad7f5bec097ac6c2cf729456e7")),
+            pr: Some(pr.clone()),
+        }
+    );
+
+    let open = |answer: &str| asked(answer).gh().open_pr(&site, "bo/search-page");
+    let listed = open(include_str!("fixtures/listed.json")).expect("the list");
+    let link = reference("https://github.com/acme/site/pull/1640");
+    assert_eq!(listed, Some(link));
+    assert_eq!(open("[]").expect("an empty list"), None);
+
+    let viewed = asked(include_str!("fixtures/viewed.json"));
+    let viewed = viewed
+        .gh()
+        .pull_request(Some(&pr.to_string()), None, Path::new("."))
+        .expect("the request");
+    assert_eq!((viewed.reference, viewed.head_sha), (pr, head));
+    assert_eq!((viewed.state, viewed.draft), (PrState::Merged, false));
 }
 
 /// Right after a push GitHub may leave a suite of the head empty: that request is not told yet, and the others are. Breaks:

@@ -84,6 +84,10 @@ use co_watch::{
         UnderReview,
     },
     duty::Duty as _,
+    guests::{
+        Guests,
+        READ,
+    },
     lints::Linter,
     recorded::{
         AddError,
@@ -94,7 +98,7 @@ use jiff::Timestamp;
 use tempfile::TempDir;
 
 /// The guard on the second line of the contract.
-const GUARD: &str = r#"{"folder":"","file":"End.sol","line":2,"within":"End.end","words":"revert()","decides":"","off":{"Statement":4}}"#;
+const GUARD: &str = r#"{"folder":"","file":"End.sol","line":2,"within":"End.end","words":"revert()","decides":"","off":{"Statement":4},"word":"Random"}"#;
 
 /// Makes GitHub tell something else of a request.
 type Changes = fn(&mut Head);
@@ -203,7 +207,8 @@ impl Case {
     /// The same as the request's head, whose index is there, with the guard on its second line.
     fn push(&mut self, text: &str) {
         self.head = self.commit(text);
-        self.keeps(&self.head, GUARD);
+        let reads = text.contains("prevrandao");
+        self.keeps_index(&self.head, GUARD, if reads { "\"End.sol\"" } else { "" });
     }
 
     fn shelf(&self) -> Shelf {
@@ -211,9 +216,14 @@ impl Case {
     }
 
     fn keeps(&self, commit: &Sha, guards: &str) {
+        self.keeps_index(commit, guards, "");
+    }
+
+    /// Keeps the index of `commit` with these guards, and with these files as those that read the word of the block.
+    fn keeps_index(&self, commit: &Sha, guards: &str, read_word: &str) {
         let index = format!(
             r#"{{"commit":"{commit}","items":[],"lints":{{"finds":[],"stored":[],"copies":[],"uncalled":[],
-                "contracts":{{"read":["End.sol"],"places":[]}},"guards":[{guards}]}}}}"#
+                "contracts":{{"read":["End.sol"],"places":[]}},"guards":[{guards}],"read_word":[{read_word}]}}}}"#
         );
         let index = Index::read(index.as_bytes()).expect("an index");
         let base = (*commit != self.base).then_some(&self.base);
@@ -254,6 +264,7 @@ impl Case {
                 author: Login::from(APP_LOGIN),
                 member: false,
                 base: TRUNK.to_owned(),
+                branch: "feature".to_owned(),
                 deleted_base: None,
                 asked: Vec::new(),
             },
@@ -295,6 +306,7 @@ impl Case {
                     forks: Arc::default(),
                 })),
                 reader: Reader(Arc::new(Unasked)),
+                guests: Arc::new(Guests::by(READ, |_| Ok(Reader(Arc::new(Unasked))))),
                 state: self.path("state"),
                 build: Build::at(self.path("build")),
             },
@@ -303,6 +315,7 @@ impl Case {
                     name: URL.parse().expect("a request"),
                     head: self.head.clone(),
                     base: ReviewBase::Branch(self.into.clone()),
+                    below: None,
                     ours: self.known.0,
                     draft: self.known.1,
                     pushed: None,

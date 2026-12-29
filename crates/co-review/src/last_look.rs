@@ -402,24 +402,32 @@ impl Company<'_> {
             Ok::<_, CompanyError>(Some(self.end_row(write, task_id, end)?))
         })?;
         match closed {
-            Some(closed) => self.end_words(task_id, &closed),
+            Some(closed) => self.end_words(task_id, &opened, &closed),
             None => Ok(Vec::new()),
         }
     }
 
-    /// What the owner of the row that `closed` ended hears of it, and what the leads hear where that member has no row left.
+    /// What the owner of the row that `closed` ended by the merges of `opened` hears of it, and what the leads hear where that member has no row left.
     fn end_words(
         &mut self,
         task_id: &TaskId,
+        opened: &LookOpened,
         closed: &Closed,
     ) -> Result<Vec<EndWord>, CompanyError> {
         let roster = self.staff()?;
         let ended = closed.planned.ended(&roster);
+        let requests = opened.requests.of(&closed.task);
+        let names = requests.map(|one| {
+            let change = one.first();
+            let shown = closed.task.shown_by(&change);
+            shown.map_or_else(|| change.to_string(), ToString::to_string)
+        });
+        let merged = names.collect::<Vec<_>>().join(", ");
         let mut words: Vec<EndWord> = ended
             .iter()
             .map(|one| EndWord {
                 member: one.member.clone(),
-                text: format!("{task_id} {one}"),
+                text: format!("{merged} merged. {task_id} {one}"),
             })
             .collect();
         // The end is written: a word to the leads that fails takes the owner's with it no more.

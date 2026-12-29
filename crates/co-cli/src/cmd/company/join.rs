@@ -65,6 +65,10 @@ use crate::{
             ANSWER,
             Print,
         },
+        run::{
+            Queue,
+            start::QUEUED,
+        },
     },
 };
 
@@ -75,9 +79,11 @@ const CALL: Duration = Duration::from_secs(120);
 /// set of checks, one set of reviews and one merge. The PR's text names what was joined, its author is told, and a PR of
 /// this branch is closed with a link and its rows go along. A branch without a PR is for your open row there, or for
 /// those `--row` names. Where both change the same lines, nothing is pushed and the files are named. A draft takes in a
-/// change of any feature and size. Nothing is pushed to a ready PR that would hold too much with yours, by what the line
-/// for a place puts together. With `--row` and a PR that merged with
-/// your work in it, the PR is recorded for those rows of yours, and nothing else is written.
+/// change of any feature and size. They are checked before they go there, as at each push: once a message says that
+/// they are pushed, the call that this prints writes the text and the notice and records the rows. While another push to
+/// that branch is still being checked, nothing is joined. Nothing is pushed to a ready PR that would hold too much with
+/// yours, by what the line for a place puts together. With `--row` and a PR that merged with your work in it, the PR is
+/// recorded for those rows of yours, and nothing else is written.
 #[derive(Debug, Args)]
 pub struct JoinArgs {
     /// The PR that takes them in: https://github.com/<owner>/<repo>/pull/<n>
@@ -191,7 +197,10 @@ impl Command for JoinArgs {
             }
         };
         co.may_go_along(own.as_ref().map(|own| &own.pr), &along, &url)?;
-        let goes_on = own.is_some() || !row.is_empty();
+        // A caller without a row there has none to name again.
+        let goes_on = |brought: &[String]| {
+            own.is_some() || !row.is_empty() || along.is_empty() && !brought.is_empty()
+        };
         // It saves time alone: where the daemon does not tell, the join goes on.
         let starts_anew = || {
             let told = place
@@ -217,6 +226,16 @@ impl Command for JoinArgs {
         };
         let mut unchecked = None;
         let joined = here.join(&into, goes_on, || {
+            // Made from the branch as it stands there, this one would lack those commits and take their place.
+            let under_way = Queue::of(place)?.runs.pushing_to(&url.repo, &into.branch)?;
+            if let Some(push) = under_way.first() {
+                let (id, what) = (push.entry.id, &push.entry.what);
+                return Err(Refusal::new(format!(
+                    "nothing is joined: run {id} of {} still checks a push to the branch of {url}. Run this again once it is \
+                     over, `co run list {id}` shows it",
+                    what.owner
+                )));
+            }
             let brings = brings()?;
             let told = place
                 .daemon()
@@ -239,6 +258,20 @@ impl Command for JoinArgs {
                 ))),
             }
         })?;
+        if let Reached::Waits(said) = &joined.reached {
+            let rows = match &own {
+                Some(_) => &[][..],
+                None => &along,
+            };
+            ctx.out.print(format_args!(
+                "{said}\n{} for the branch of {url}: once a message says that {} is pushed, run this here. It then writes the \
+                 text, tells the author and records the rows:\n{}\n",
+                joined.counted(),
+                joined.head,
+                JoinArgs::again(&url, rows, because.as_deref())?
+            ))?;
+            return Ok(ExitCode::from(QUEUED));
+        }
         ctx.out.print(format_args!(
             "{} put onto the branch of {url}, now at {}\n",
             joined.counted(),
@@ -303,6 +336,23 @@ impl Command for JoinArgs {
 }
 
 impl JoinArgs {
+    /// The call that ends a join into `url` for `rows` once its commits stand there, as a shell takes it.
+    fn again(
+        url: &PullRequestRef,
+        rows: &[JoinedRows],
+        because: Option<&str>,
+    ) -> Result<String, Refusal> {
+        let url = url.to_string();
+        let mut words = vec!["co", "pr", "join", url.as_str()];
+        for row in rows.iter().flat_map(|one| &one.rows) {
+            words.extend(["--row", row.as_str()]);
+        }
+        words.extend(because.into_iter().flat_map(|why| ["--because", why]));
+        shlex::try_join(words).map_err(|error| {
+            Refusal::new(format!("the call that ends this join: {error}"))
+        })
+    }
+
     /// Each of `rows` with its task.
     fn named(rows: &JoinedRows) -> impl Iterator<Item = Subtask> {
         let task = rows.task.parse().ok();
@@ -343,10 +393,25 @@ struct Joined {
     subjects: Vec<String>,
     /// The branch's head after it.
     head: String,
+    /// How they came there.
+    reached: Reached,
+}
+
+/// How the commits of a join stand on the branch.
+enum Reached {
+    /// An earlier join pushed them.
+    Before,
+    /// This one pushed them.
+    Now,
+    /// They are checked first: what the push said.
+    Waits(String),
 }
 
 impl Joined {
     fn counted(&self) -> String {
+        if matches!(self.reached, Reached::Before) {
+            return "nothing new".to_owned();
+        }
         match self.subjects.len() {
             0 => "nothing new".to_owned(),
             1 => "1 commit".to_owned(),
@@ -393,12 +458,12 @@ impl Tools<'_> {
     }
 
     /// Puts this folder's commits onto the branch of `into` by a merge, made in a folder of its own. Where they stand there
-    /// already, an earlier join broke off after its push: nothing is left to push, and it `goes_on` or is refused. Nothing
-    /// is pushed where `checks` refuses it.
+    /// already, an earlier join pushed them: nothing is left to push, and it `goes_on` with what they
+    /// brought or is refused. Nothing is pushed where `checks` refuses it.
     fn join(
         &self,
         into: &OpenPull,
-        goes_on: bool,
+        goes_on: impl FnOnce(&[String]) -> bool,
         checks: impl FnOnce() -> Result<(), Refusal>,
     ) -> Result<Joined, Refusal> {
         if !self
@@ -417,12 +482,21 @@ impl Tools<'_> {
             self.git(&["rev-parse", "FETCH_HEAD"])?,
             self.git(&["rev-parse", "HEAD"])?,
         );
+        // What the base brought is no work of this branch, by a merge of it or because the branch began there later.
+        let base = format!("^refs/remotes/origin/{}", into.base);
+        let brought = |range: &str| {
+            let log = ["log", "--first-parent", "--no-merges", "--format=%s"];
+            let told = self.git(&[&log[..], &[range, &base]].concat())?;
+            Ok::<_, RunError>(told.lines().map(str::to_owned).collect::<Vec<_>>())
+        };
         let range = format!("{theirs}..{own}");
         if self.git(&["rev-list", "--count", &range])? == "0" {
-            if goes_on {
+            let subjects = brought(&own)?;
+            if goes_on(&subjects) {
                 return Ok(Joined {
-                    subjects: Vec::new(),
+                    subjects,
                     head: theirs,
+                    reached: Reached::Before,
                 });
             }
             return Err(Refusal::new(format!(
@@ -431,16 +505,7 @@ impl Tools<'_> {
             )));
         }
         checks()?;
-        // What the base brought is no work of this branch, by a merge of it or because the branch began there later.
-        let base = format!("^refs/remotes/origin/{}", into.base);
-        let subjects = self.git(&[
-            "log",
-            "--first-parent",
-            "--no-merges",
-            "--format=%s",
-            &range,
-            &base,
-        ])?;
+        let subjects = brought(&range)?;
         let folder = tempfile::tempdir()
             .map_err(|e| Refusal::new(format!("no folder to join in: {e}")))?;
         let tree = Tree {
@@ -456,16 +521,33 @@ impl Tools<'_> {
             &theirs,
         ])?;
         let head = tree.joins(into, &own);
-        // Its folder goes with `folder`; git's list of trees names it no longer.
+        // Its folder goes with `folder`; git's list of trees names it no longer. The commit stays in the clone.
         let removed = self.git(&["worktree", "remove", "--force", &tree.named()]);
         Post::landed(
             removed.map(drop).map_err(Refusal::from),
             format!("the end of the tree {}", tree.named()),
         );
+        let head = head?;
+        let reached = self.pushes(into, &head)?;
         Ok(Joined {
-            subjects: subjects.lines().map(str::to_owned).collect(),
-            head: head?,
+            subjects,
+            head,
+            reached,
         })
+    }
+
+    /// Pushes `head` to the branch of `into`, or has it checked first. The run that checks it reads
+    /// this folder, which outlives the call.
+    fn pushes(&self, into: &OpenPull, head: &str) -> Result<Reached, RunError> {
+        let to = format!("{head}:refs/heads/{}", into.branch);
+        let push = Run::git(["push", "--quiet", "origin", &to], CALL);
+        let command = push.env(self.env.clone()).cwd(self.folder);
+        let done = System::default().run(&command)?;
+        if done.code == Some(QUEUED.into()) {
+            let said = String::from_utf8_lossy(&done.stderr);
+            return Ok(Reached::Waits(said.trim().to_owned()));
+        }
+        done.checked().map(|_| Reached::Now)
     }
 }
 
@@ -480,7 +562,7 @@ impl Tree<'_> {
         self.path.display().to_string()
     }
 
-    /// Merges `own` into the tree and pushes it to the branch of `into`: the branch's head after it.
+    /// Merges `own` into the tree, for the branch of `into`: the commit that it makes.
     fn joins(&self, into: &OpenPull, own: &str) -> Result<String, Refusal> {
         let here = Tools {
             folder: &self.path,
@@ -511,12 +593,6 @@ impl Tree<'_> {
                 files.lines().collect::<Vec<_>>().join(", ")
             )));
         }
-        here.git(&[
-            "push",
-            "--quiet",
-            "origin",
-            &format!("HEAD:refs/heads/{}", into.branch),
-        ])?;
         Ok(here.git(&["rev-parse", "HEAD"])?)
     }
 }

@@ -2,6 +2,7 @@
 
 use co_fixtures::tasks::commit_id;
 use std::{
+    error::Error,
     fs,
     path::{
         Path,
@@ -45,6 +46,9 @@ use co_ledger::decisions::{
     Ledger,
 };
 use co_reader::{
+    Looks as _,
+    Programs,
+    ReaderToml,
     Server,
     World,
 };
@@ -72,6 +76,7 @@ fn opened(member: bool) -> Head {
         author: Login::from("someone"),
         member,
         base: "main".to_owned(),
+        branch: "feature".to_owned(),
         deleted_base: None,
         asked: Vec::new(),
     }
@@ -83,6 +88,7 @@ struct Desk {
     store: Store,
     github: FakeGitHub,
     approvals: Approvals,
+    programs: Programs,
     env: Env,
 }
 
@@ -162,6 +168,7 @@ impl Desk {
             suite,
             github,
             approvals: config.approvals,
+            programs: Programs::default(),
             env: Env::current(),
         };
         desk.decide();
@@ -244,6 +251,7 @@ impl Desk {
             places: &places,
             runner: &runner,
             co: self.co(),
+            programs: self.programs.clone(),
             env: self.env.clone(),
         })
     }
@@ -428,6 +436,45 @@ fn a_command_s_help_is_read_and_no_other_word_reaches_a_program() {
             r#"{{"name": "help", "arguments": {{"command": "{command}"}}}}"#
         ));
     }
+}
+
+/// Breaks: read no program of the company's; take the shipped row beside its own; leave the company's out of what a reader
+/// is told; or take a path for a name.
+#[test]
+fn a_company_names_the_programs_whose_help_is_read() -> Result<(), Box<dyn Error>> {
+    let folder = tempfile::tempdir()?;
+    let written = |rows: &str| {
+        let text = format!("model = \"m\"\ndollars = 1.0\n[repositories]\n{rows}");
+        fs::write(folder.path().join("reader.toml"), text)?;
+        Ok::<_, Box<dyn Error>>(ReaderToml::of(&Build::at(folder.path()))?.programs())
+    };
+    assert_eq!(written("")?, Programs::default());
+    assert_eq!(
+        Programs::default().to_string(),
+        "co, gh, git, cargo, kubectl, docker, forge, cast or anvil"
+    );
+
+    let mut desk = Desk::open();
+    desk.programs = written(
+        "[program.rustup]\nasks = \"short\"\nwords = 1\n[program.co]\nasks = \"short\"\nwords = 2\n",
+    )?;
+    let listed = desk.world(|world| world.list());
+    assert!(
+        listed.contains("cast, anvil or rustup, each with its"),
+        "{listed}"
+    );
+    let help = |command: &str| {
+        format!(r#"{{"name": "help", "arguments": {{"command": "{command}"}}}}"#)
+    };
+    assert_eq!(desk.answer(&help("co pr link")), "#1\nhelp of pr link -h\n");
+    desk.refusal(&help("co pr link again"));
+
+    for name in ["\"../rustup\"", "\"-rustup\"", "\"bin/rustup\"", "\"\""] {
+        let row = format!("[program.{name}]\nasks = \"help\"\nwords = 1\n");
+        let refused = written(&row).expect_err(name).to_string();
+        assert!(refused.contains("names no program"), "{refused}");
+    }
+    Ok(())
 }
 
 #[test]

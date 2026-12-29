@@ -525,6 +525,33 @@ fn a_plan_gives_a_piece_to_nobody_at_work() -> Outcome {
     Ok(())
 }
 
+/// Breaks: give no piece to a member whose only row waits for its run; or leave such a member out of those who are free.
+#[test]
+fn a_plan_gives_a_piece_to_a_member_whose_row_waits() -> Outcome {
+    let desk = Desk::open()?;
+    for key in ["dev-9", "dev-8"] {
+        desk.hire(key, "developer", "claude")?;
+    }
+    let plan = |rows: &str| {
+        format!("| row | owner | points | state |\n|---|---|---|---|\n{rows}")
+    };
+    let begun = "| Cart | dev-9 (took; was free (developer)) | 1 | open |\n\
+                 | Shelf | dev-8 (took; was free (developer)) | 1 | open |\n";
+    fs::write(desk.path("plan.md"), plan(begun))?;
+    let give = |to: &str| {
+        let text = plan(&format!("{begun}| Till | {to} | 1 | open |\n"));
+        desk.co("manager")
+            .plan(&desk.rewrite(HandFile::Plan, &text, None))
+    };
+    let refused = give("dev-9").refused();
+    assert!(refused.contains("No developer is free now"), "{refused}");
+    desk.runs_for("dev-9", Some("Cart"))?;
+    let refused = give("dev-8").refused();
+    assert!(refused.contains("Free now: dev-9."), "{refused}");
+    give("dev-9")?;
+    Ok(())
+}
+
 /// A row that the plan means for a member keeps it from a free one of another feature alone. Breaks: let it keep the member
 /// from a free row of its own feature too; or from none.
 #[test]

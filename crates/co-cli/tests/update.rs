@@ -184,6 +184,7 @@ use co_fixtures::{
     github::{
         FakeGitHub,
         Repo as _,
+        ci_at,
         opened,
     },
     renamed::Renamed,
@@ -197,10 +198,14 @@ use co_fixtures::{
 };
 use co_github::{
     ActionsRun,
+    CheckStands,
     Commit,
     Conclusion,
+    HeadCheck,
     JobAttempt,
     Landed,
+    Outcome,
+    PullRequest,
     RunEvent,
     RunStatus,
     WorkflowRun,
@@ -3362,7 +3367,10 @@ fn a_slip_in_a_switch_is_told() {
     .expect("the file");
     assert!(!sample.reads(Setting::Routing), "a question's slip");
 
-    assert_eq!(unsaid(Setting::Page), ["site.sign_in.providers"]);
+    assert_eq!(
+        unsaid(Setting::Page),
+        ["site.sign_in.providers", "speech", "stumbles"]
+    );
     let shell = "closed = false\nrefuse_crashed = false\n[lock]\non = false\nwho = { only = [\"one\"] }\nplaces = []\n";
     fs::write(sample.0.path().join(Setting::Shell.file()), shell).expect("the file");
     assert_eq!(unsaid(Setting::Shell), Vec::<String>::new());
@@ -3914,6 +3922,11 @@ fn the_acts_leave_with_their_binary() {
     );
 }
 
+/// The request that brought the page's newest commit.
+const PAGE_REQUEST: &str = "https://github.com/example/page/pull/3";
+/// The checks of a request whose tests all passed.
+const PASSED: [&str; 2] = ["ci", "browsers"];
+
 /// A main checkout whose settings name a page, and that page's repository.
 struct Paged {
     checkout: Checkout,
@@ -3959,11 +3972,47 @@ impl Paged {
         self.checkout.merged();
     }
 
+    /// The files of `rev`.
+    fn tree(&self, rev: &str) -> Sha {
+        sha(&self.repo().run(&["rev-parse", &format!("{rev}^{{tree}}")]))
+    }
+
+    /// `github` says that a request brought `rev`, whose head had the same files and passed `checks`.
+    fn brings(&self, github: &mut FakeGitHub, rev: &str, checks: &[&str]) {
+        let pr: PullRequestRef = PAGE_REQUEST.parse().expect("a link");
+        let mut ci = ci_at(rev, None, "page", "main");
+        let passed = |name: &&str| HeadCheck {
+            name: (*name).to_owned(),
+            stands: CheckStands::Ended {
+                outcome: Some(Outcome::Passed),
+                started: None,
+                ended: None,
+            },
+        };
+        ci.checks = checks.iter().map(passed).collect();
+        github.ci.insert(pr.to_string(), ci);
+        let landed = Landed {
+            commit: sha(rev),
+            tree: self.tree(rev),
+            parent: Some(sha(rev)),
+            pr: Some(pr),
+        };
+        let repo = Paged::REPO.to_owned();
+        github
+            .holds
+            .insert((repo.clone(), rev.to_owned(), rev.to_owned()));
+        github.merged_in.entry(repo).or_default().push(landed);
+    }
+
     /// An update with `vars` set, where GitHub says that `proven` is on the page's main with its checks passed.
     fn update(&self, vars: &[(&str, &str)], proven: &[&str]) -> Ran {
+        self.update_by(vars, &self.github(proven))
+    }
+
+    /// The same, with all that GitHub says.
+    fn update_by(&self, vars: &[(&str, &str)], github: &FakeGitHub) -> Ran {
         let checkout = &self.checkout;
         let env = self.env(vars);
-        let github = self.github(proven);
         let heard = Heard {
             launches: checkout.launches.clone(),
             deaf: false,
@@ -3971,7 +4020,7 @@ impl Paged {
             took: None,
             serving: None,
         };
-        checkout.update_by(&env, &heard, 0, &github)
+        checkout.update_by(&env, &heard, 0, github)
     }
 
     /// The checkout's environment with `vars`, where GitHub's repositories are folders.
@@ -4154,6 +4203,35 @@ fn a_page_that_cannot_be_served_leaves_the_one_before() {
     }
     assert_eq!(checkout.kicks(), Vec::<String>::new());
     assert!(!checkout.bin.join("out.js").exists());
+}
+
+/// Break: ask for the checks on main alone of the page that is laid.
+#[test]
+fn an_update_lays_a_page_whose_tests_passed_before_its_merge() {
+    let paged = Paged::open();
+    let checkout = &paged.checkout;
+    let page = paged.draw("one");
+    paged.name(&page);
+    let update = |checks: &[&str]| {
+        let mut github = paged.github(&[]);
+        let main = "main".to_owned();
+        github
+            .holds
+            .insert((Paged::REPO.to_owned(), page.clone(), main));
+        paged.brings(&mut github, &page, checks);
+        paged.update_by(&[("LOADED", "1")], &github)
+    };
+    let waits = update(&["ci"]);
+    assert!(
+        waits.err.contains("`browsers` has not passed"),
+        "{}",
+        waits.err
+    );
+
+    let ran = update(&PASSED);
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    let laid = Some((format!("web-{page}"), "one".to_owned()));
+    assert_eq!(paged.serves(&checkout.tree()), laid);
 }
 
 /// A page whose server does not answer with it goes, the one before stands again, and later updates leave it away until
@@ -4703,6 +4781,8 @@ struct Origin {
     pages: Vec<String>,
     /// The commits of the page whose checks passed.
     passed: Vec<usize>,
+    /// The checks that passed on the request of the newest one.
+    checked: &'static [&'static str],
     /// The branch and text of each request.
     requests: Mutex<Vec<(String, String)>>,
     /// Whether the requests have their approvals.
@@ -4824,6 +4904,7 @@ impl Origin {
             pages,
             passed: vec![0, 1],
             requests: Mutex::default(),
+            checked: &[],
             approved: false,
             row: None,
         }
@@ -4839,16 +4920,25 @@ impl Origin {
         let mut github = self.paged.github(&passed);
         let landed = self.pages.iter().rev().map(|page| Landed {
             commit: sha(page),
+            tree: self.paged.tree(page),
+            parent: None,
             pr: None,
         });
         github
             .merged_in
-            .insert(Paged::REPO.to_owned(), landed.collect());
+            .insert(Paged::REPO.to_owned(), landed.skip(1).collect());
+        let newest = self.pages.last().expect("a page");
+        self.paged.brings(&mut github, newest, self.checked);
+        let landed = github.merged_in.get_mut(Paged::REPO).expect("the commits");
+        landed.rotate_right(1);
         for (at, (branch, _)) in self.requests.lock().whole().iter().enumerate() {
             let head = self.folder.run(&["rev-parse", branch]);
-            github
-                .prs
-                .insert(branch.clone(), opened(Origin::link(at + 1), head));
+            let link = Origin::link(at + 1);
+            let request = PullRequest {
+                head_branch: branch.clone(),
+                ..opened(link.clone(), head)
+            };
+            github.prs.insert(link.to_string(), request);
         }
         let folder = self.folder.display().to_string();
         let env = self.paged.env(&[
@@ -4939,6 +5029,88 @@ fn a_page_goes_live_once_its_request_has_its_approvals() {
         "{again}"
     );
     assert_eq!(origin.requests.lock().whole().len(), 1);
+}
+
+/// The page's newest commit goes live before its checks on main have ended, where they passed on its files before the merge.
+/// Breaks, each in turn: ask for those on main alone; or leave out of the request on what the commit is proven.
+#[test]
+fn a_page_goes_live_at_once_where_its_tests_passed_before_the_merge() {
+    let origin = Origin::open();
+    let [two, three] = [1, 2].map(|page| origin.pages[page].clone());
+    let unproven = origin.live().expect("a request");
+    assert!(
+        unproven.contains(&format!("passed over: example/page@{three} has no run")),
+        "{unproven}"
+    );
+    assert!(
+        unproven.contains(&format!("names example/page@{two}\n")),
+        "{unproven}"
+    );
+
+    drop(origin);
+    let mut origin = Origin::open();
+    let three = origin.pages[2].clone();
+    origin.checked = &PASSED;
+    let opened = origin.live().expect("a request");
+    assert!(
+        opened.contains(&format!("names example/page@{three}\n")),
+        "{opened}"
+    );
+    let requests = origin.requests.lock().whole().clone();
+    let body = &requests[0].1;
+    let stands =
+        format!("before the merge on the same files, at the head of {PAGE_REQUEST}");
+    assert!(body.contains(&stands), "{body}");
+    assert!(
+        body.contains("`co page live` after it bring the page before back"),
+        "{body}"
+    );
+    origin.approved = true;
+    let live = origin.live().expect("live");
+    assert!(
+        live.ends_with(&format!("live: example/page@{three}\n")),
+        "{live}"
+    );
+}
+
+/// A commit that changes no file of the page gets no request, and the next one that does brings it along. Breaks, each in
+/// turn: ask whether any file changed; compare with the commit before alone; or say nothing of it.
+#[test]
+fn a_commit_that_changes_nothing_of_the_page_gets_no_request() {
+    let mut origin = Origin::open();
+    let one = origin.pages[0].clone();
+    let repo = origin.paged.repo();
+    let beside = |text: &str| {
+        fs::write(repo.join("README.md"), text).expect("a file");
+        repo.commit_all(text)
+    };
+    // The page is again as the settings name it.
+    origin.paged.draw("one");
+    let same = beside("other checks");
+    origin.pages = vec![one.clone(), same.clone()];
+    let none = origin.live().expect("nothing to bring");
+    let said = format!(
+        "example/page@{same} changes nothing of the page since {one}: no request\n"
+    );
+    assert!(none.contains(&said), "{none}");
+    assert!(
+        none.ends_with(&format!("live: example/page@{one}\n")),
+        "{none}"
+    );
+    assert_eq!(*origin.requests.lock().whole(), []);
+
+    let drawn = origin.paged.draw("four");
+    let after = beside("more checks");
+    origin.pages.extend([drawn.clone(), after.clone()]);
+    origin.passed = vec![0, 1, 2, 3];
+    let opened = origin.live().expect("a request");
+    assert!(
+        opened.contains(&format!("names example/page@{after}\n")),
+        "{opened}"
+    );
+    let requests = origin.requests.lock().whole().clone();
+    let body = &requests[0].1;
+    assert!(body.contains(&drawn) && body.contains(&same), "{body}");
 }
 
 /// A request that waits when a newer commit's checks pass goes in first, and the newer one gets its own after it. Break:
@@ -5337,6 +5509,8 @@ impl Versions {
                 .lines()
                 .map(|rev| Landed {
                     commit: sha(rev),
+                    tree: sha(rev),
+                    parent: None,
                     pr: None,
                 })
                 .collect(),

@@ -1780,6 +1780,7 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
     let told = |untold| {
         let request = Request {
             base: "main".to_owned(),
+            branch: None,
             head: HEAD.parse().expect("a commit"),
             draft: false,
             clean: None,
@@ -1788,6 +1789,7 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
                 untold,
                 ..conflict.clone()
             }),
+            meets: BTreeMap::new(),
         };
         Some(ConflictsTold(
             [(URL.parse().expect("a link"), request)].into(),
@@ -2699,6 +2701,7 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
         name: pull(URL).into(),
         head: ready.head.clone(),
         base: ReviewBase::Branch(ready.base.clone()),
+        below: None,
         ours: true,
         draft: false,
         pushed: Some(pushed.into()),

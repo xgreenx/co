@@ -36,6 +36,7 @@ use co_core::{
     Repo,
     RunError,
     Sha,
+    Wording,
     company::Place,
 };
 use co_sys::OwnFolder as _;
@@ -65,6 +66,12 @@ use compared::{
     AS_THEY_STAND,
     SHALLOW,
 };
+
+/// What git says of a commit that the repository lacks.
+const NOT_THERE: Wording = Wording::new(
+    "not our ref",
+    "git ends with 128 for each failure of a fetch",
+);
 
 /// How long one fetch may take, the first of a repository included.
 const DEADLINE: Duration = Duration::from_secs(300);
@@ -244,6 +251,9 @@ impl Source {
 
 /// How many merges of the base one mended request may take between two looks.
 const STEPS: usize = 20;
+
+/// How many commits of a branch are tried for the one that a squash was made of.
+const OWN: usize = 200;
 
 /// The folder of the copies, one for each repository. A clone keeps in the same place where two commits part.
 #[derive(Clone, Debug)]
@@ -524,7 +534,7 @@ impl Mirror<'_> {
             .map(|one| format!("+{one}:{COMMITS}{one}"))
             .collect();
         match self.asks(&FETCH, &refs) {
-            Err(GitHubError::Failed { stderr, .. }) if stderr.contains("not our ref") => {
+            Err(GitHubError::Failed { stderr, .. }) if NOT_THERE.is_in(&stderr) => {
                 Err(GitHubError::Shape {
                     what: format!("a fetch from {}", self.repo),
                     answer: stderr,
@@ -798,6 +808,31 @@ impl Mirror<'_> {
         Merging::all(&self.path, pairs)
     }
 
+    /// Whether `head` holds what the squash `landed` brought: merging one of its own commits into the base before `landed`
+    /// gives exactly the files of `landed`. Of these the newest [`OWN`] are tried.
+    pub fn holds_squash(&self, landed: &Sha, head: &Sha) -> Result<bool> {
+        let printed = self.git(&["rev-list", "--parents", "-n", "1", landed.as_str()])?;
+        let Some(before) = printed.split_whitespace().nth(1) else {
+            return Ok(false);
+        };
+        let before = self.sha(before)?;
+        let tree = self.git(&["rev-parse", "--verify", &format!("{landed}^{{tree}}")])?;
+        let (most, since) = (format!("--max-count={OWN}"), format!("^{before}"));
+        let own = self.git(&["rev-list", &most, head.as_str(), &since])?;
+        let own: Vec<Sha> = own
+            .lines()
+            .map(|commit| self.sha(commit))
+            .collect::<Result<_>>()?;
+        let pairs: Vec<(&Sha, &Sha)> =
+            own.iter().map(|commit| (&before, commit)).collect();
+        for merging in self.merges(&pairs)? {
+            if matches!(merging?, Merging::Clean(gives) if gives == tree.trim()) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// The commit that `head` merged into `base` by `method` would give, which no ref holds; none where the two conflict.
     pub fn merged(
         &self,
@@ -1006,13 +1041,18 @@ impl Mirror<'_> {
             "log",
             "--first-parent",
             "--reverse",
-            "--format=%H %s",
+            "--format=%H%x00%T%x00%P%x00%s",
             &range,
         ])?;
         let landing = |line: &str| {
-            let (commit, subject) = line.split_once(' ').unwrap_or((line, ""));
+            let mut parts = line.splitn(4, '\0');
+            let [commit, tree, parents, subject] =
+                [(); 4].map(|()| parts.next().unwrap_or_default());
+            let parent = parents.split(' ').find(|parent| !parent.is_empty());
             Ok(Landed {
                 commit: self.sha(commit)?,
+                tree: self.sha(tree)?,
+                parent: parent.map(|parent| self.sha(parent)).transpose()?,
                 pr: self.named(subject),
             })
         };

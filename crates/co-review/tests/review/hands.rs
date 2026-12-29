@@ -153,6 +153,31 @@ fn a_verdict_is_handed_in_by_its_giver_in_a_role_it_holds() -> Outcome {
     Ok(())
 }
 
+/// Break: go by who gives a verdict in every other role, and a manager writes the owner's as a subagent's.
+#[test]
+fn no_member_hands_in_the_owners_verdict() -> Outcome {
+    let case = Case::open()?;
+    for key in ["developer", "manager"] {
+        for by in [key.to_owned(), "owner".to_owned()] {
+            let yes = Verdict {
+                name: "Ada".to_owned(),
+                ..verdict("owner")
+            };
+            let line = Event {
+                at: AT.parse::<At>()?,
+                session: match by == key {
+                    true => format!("local_{key}"),
+                    false => by,
+                },
+                body: yes.into(),
+            };
+            let refused = case.adds(key, &case.log(), &line.to_json()?)?;
+            assert!(refused.is_err(), "{key}");
+        }
+    }
+    Ok(())
+}
+
 /// Breaks: let every member hand in each kind; or let a manager hand in what the daemon alone writes.
 #[test]
 fn a_kind_comes_from_the_roles_that_may_hand_it_in() -> Outcome {
@@ -833,7 +858,7 @@ fn a_change_is_opened_and_shown_by_its_author_alone() -> Outcome {
     assert_eq!(
         why(hands("peer", opened("C-0001", "brakes")?.into())?),
         format!(
-            "branch brakes is C-0001, which {author} opened: its author alone opens it again."
+            "branch brakes is C-0001, which {author} opened: its author alone opens it again. Your own branch needs another name: `git branch -m <name>`."
         )
     );
 

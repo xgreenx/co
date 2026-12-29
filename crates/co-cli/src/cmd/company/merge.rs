@@ -405,13 +405,13 @@ impl MergeArgs {
                 Ok(Merged {
                     method,
                     by,
-                    unnamed,
+                    told,
                     yes,
                     approved,
                     trunk,
                     files,
                 }) => {
-                    for line in unnamed.into_iter().chain(files).chain(trunk) {
+                    for line in told.into_iter().chain(files).chain(trunk) {
                         out.print(format_args!("{line}\n"))?;
                     }
                     let login =

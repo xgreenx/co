@@ -277,6 +277,7 @@ fn full() -> FakeGitHub {
             author: bo(),
             member: true,
             base: "main".to_owned(),
+            branch: "feature".to_owned(),
             deleted_base: Some("gone".to_owned()),
             asked: vec![co_github::Asked {
                 of: bo(),
@@ -295,6 +296,7 @@ fn full() -> FakeGitHub {
             },
             at: Some(at()),
             by: "bo".to_owned(),
+            base: "main".to_owned(),
             branch: "b/c".to_owned(),
             fork: false,
             head: sha(HEAD),

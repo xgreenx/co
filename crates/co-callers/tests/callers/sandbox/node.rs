@@ -135,7 +135,7 @@ for (const [what, tried] of Object.entries(tries)) {{
 if (!starts(path.join(typescript, '../@typescript/own/tsc'))) came.push('has no compiler')
 if (!fs.readFileSync(path.join(code, 'page.ts'), 'utf8').includes('one')) came.push('has no page')
 const says = `came: ${{came.join(', ')}}.`
-fs.writeFileSync(facts, JSON.stringify({{ symbols: [], files: [], finds: [{{ file: 'page.ts', line: 1, lint: 'unused-code', of: ['one'], says }}], unread: [] }}))
+fs.writeFileSync(facts, JSON.stringify({{ symbols: [], files: [], finds: [{{ file: 'page.ts', line: 1, lint: 'unused-code', of: ['one'], says }}], unread: [], broken: [] }}))
 process.exit(0)
 "#
     ))?;
@@ -151,10 +151,10 @@ fn the_facts_of_others_are_no_link_and_bounded() -> Outcome {
     let secret = home.path().canonicalize()?.join("secret");
     fs::write(
         &secret,
-        r#"{"symbols": [], "files": [], "finds": [], "unread": ["a secret"]}"#,
+        r#"{"symbols": [], "files": [], "finds": [], "unread": ["a secret"], "broken": []}"#,
     )?;
     let link = format!("fs.symlinkSync('{}', facts)", secret.display());
-    let long = "fs.writeFileSync(facts, '{\"symbols\": [], \"files\": [], \"finds\": [], \"unread\": []}'.padEnd(65 * 1024 * 1024))";
+    let long = "fs.writeFileSync(facts, '{\"symbols\": [], \"files\": [], \"finds\": [], \"unread\": [], \"broken\": []}'.padEnd(65 * 1024 * 1024))";
     for tells in [link.as_str(), long] {
         let does = format!(
             "import fs from 'node:fs'\nconst facts = process.argv[4]\n{tells}\nprocess.exit(0)\n"
@@ -171,8 +171,8 @@ fn the_facts_of_others_are_no_link_and_bounded() -> Outcome {
 }
 
 /// Breaks: keep the real compiler of TypeScript, as the lock file of our script installs it, from what it needs of the
-/// system; or let our script ask for a version that the lock file does not name. The package is that of the folder that
-/// `CO_TYPESCRIPT` names, else one that is installed here.
+/// system; let our script ask for a version that the lock file does not name; or start what a project names in its settings.
+/// The package is that of the folder that `CO_TYPESCRIPT` names, else one that is installed here.
 #[test]
 fn the_real_compiler_of_scripts_reads_in_the_fence() -> Outcome {
     let (code, kept, place) = (
@@ -197,11 +197,45 @@ fn the_real_compiler_of_scripts_reads_in_the_fence() -> Outcome {
         }
     }
     code.path().init("main");
-    code.path().put("package.json", "{}")?;
-    code.path().put(
-        "page.ts",
-        "function low() { return 1 }\nexport function top() { return low() }\nconst spare = 1\n",
-    )?;
+    // Each of these leaves a word where the fence lets it, once it starts.
+    let starts =
+        "require('node:fs').writeFileSync(process.env.TMPDIR + '/started', 'x')\n";
+    for (file, text) in [
+        (
+            "package.json",
+            r#"{ "scripts": { "prepare": "node runs.js", "postinstall": "node runs.js" } }"#,
+        ),
+        (
+            "tsconfig.json",
+            r#"{ "extends": ["./base.json", "./runs.js"], "compilerOptions": { "plugins": [{ "name": "theirs" }, { "transform": "./runs.js" }] } }"#,
+        ),
+        (
+            "base.json",
+            r#"{ "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }"#,
+        ),
+        ("runs.js", starts),
+        ("eslint.config.js", starts),
+        (
+            "node_modules/theirs/package.json",
+            r#"{ "name": "theirs" }"#,
+        ),
+        ("node_modules/theirs/index.js", starts),
+        (
+            "src/low.ts",
+            "export const low = () => 1\nexport const left = 1\n",
+        ),
+        (
+            "page.ts",
+            "import { low } from '@/low'\nexport function top() { return low() }\nconst spare = 1\n",
+        ),
+    ] {
+        code.path().put(file, text)?;
+    }
+    let ran = Command::new(place.path().join("node"))
+        .arg(code.path().join("runs.js"))
+        .env("TMPDIR", place.path())
+        .status()?;
+    assert!(ran.success() && place.path().join("started").exists());
     let folder = kept.path().canonicalize()?;
     let build = Build {
         clone: code.path(),
@@ -218,5 +252,13 @@ fn the_real_compiler_of_scripts_reads_in_the_fence() -> Outcome {
     let index = Readers::of(build, kept.path()).index(&commit, &System::default())?;
     let index = String::from_utf8(index.written()?)?;
     assert!(index.contains("nobody uses `spare`"), "{index}");
+    assert!(
+        index.contains("nobody uses `left`") && !index.contains("nobody uses `low`"),
+        "the settings that `extends` names are read: {index}"
+    );
+    assert!(
+        !folder.join("moment/started").exists(),
+        "one of its files started"
+    );
     Ok(())
 }

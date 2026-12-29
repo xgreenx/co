@@ -1,6 +1,7 @@
 //! `co init`: a company made of an empty folder.
 
 use std::{
+    env,
     error::Error,
     fs,
     path::{
@@ -78,6 +79,30 @@ impl Home {
         Ok(folder)
     }
 
+    /// `co args` in `folder`, where `gh` is the shell script `gh`.
+    fn co_by(
+        &self,
+        gh: &str,
+        folder: &Path,
+        args: &[&str],
+    ) -> Result<Output, Box<dyn Error>> {
+        let tools = self.home.path().canonicalize()?.join("tools");
+        fs::create_dir_all(&tools)?;
+        tools.join("gh").script(&format!("#!/bin/sh\n{gh}\n"))?;
+        let path = format!("PATH={}:{}", tools.display(), env::var("PATH")?);
+        let words = [&path, env!("CARGO_BIN_EXE_co")];
+        let words: Vec<&str> = words.into_iter().chain(args.iter().copied()).collect();
+        self.run(Path::new("/usr/bin/env"), folder, &words)
+    }
+
+    /// The same, a clone of `origin`.
+    fn cloned(&self, name: &str, origin: &str) -> Result<PathBuf, Box<dyn Error>> {
+        let folder = self.project(name, "main")?;
+        let args = ["remote", "add", "origin", origin];
+        self.run(Path::new("git"), &folder, &args)?.said()?;
+        Ok(folder)
+    }
+
     /// `co args` in `folder`.
     fn co(&self, folder: &Path, args: &[&str]) -> Result<Output, Box<dyn Error>> {
         self.run(Path::new(env!("CARGO_BIN_EXE_co")), folder, args)
@@ -136,8 +161,8 @@ fn an_update_of_a_made_company_keeps_its_program_and_leaves_nothing_to_commit() 
     Ok(())
 }
 
-/// Break: leave the line `sample = true` in the settings, or the sample's `bin/co` without its mode, and the new
-/// company's program refuses to start.
+/// Breaks: leave the line `sample = true` in the settings, or the sample's `bin/co` without its mode, and the new company's
+/// program refuses to start; or put a line in with its key, and the comment above it is gone.
 #[test]
 fn an_empty_folder_becomes_a_company_whose_program_serves_it() -> Outcome {
     let home = Home::with(&[("user.name", "Lin"), ("user.email", "lin@example.com")])?;
@@ -159,6 +184,8 @@ fn an_empty_folder_becomes_a_company_whose_program_serves_it() -> Outcome {
         "email = \"lin@example.com\"".to_owned(),
         format!("checkout = \"{checkout}\""),
         format!("work = \"{checkout}-work\""),
+        "# What co calls you.\nname =".to_owned(),
+        "# Under your home folder:".to_owned(),
     ] {
         assert!(settings.contains(&line), "{line} in {settings}");
     }
@@ -402,5 +429,127 @@ fn what_is_no_project_beside_the_company_makes_none() -> Outcome {
     let refused = home.init(&shop)?.refused()?;
     let command = format!("`co init --project {}`", shop.display());
     assert!(refused.contains(&command), "{refused}");
+    Ok(())
+}
+
+/// A `gh` that is signed in as `ada-lin`, for the one call that asks it.
+const SIGNED_IN: &str = "[ \"$*\" = 'api user --jq .login' ] && echo ada-lin";
+
+/// A clone of GitHub is worked on there: its name is in the first task, the settings get no row for it, and the owner's
+/// account is the one that `gh` is signed in with. A second one joins without a change of the settings. Once its remote is
+/// renamed, by the command that co names, the first is a project of this computer. One company goes through it all, since
+/// macOS looks for seconds at each copy of the program. Breaks: take each project for one of this computer; ask one of GitHub
+/// for a branch; leave the account out; write the settings anew for one of GitHub; or look at each remote of a clone.
+#[test]
+fn a_clone_of_github_is_a_project_there_until_its_remote_is_renamed() -> Outcome {
+    let home = Home::with(&[("user.name", "Lin"), ("user.email", "lin@example.com")])?;
+    let git =
+        |folder: &Path, args: &[&str]| home.run(Path::new("git"), folder, args)?.said();
+    let shop = home.cloned("shop", "git@github.com:Ada/Shop.git")?;
+    git(&shop, &["checkout", "-q", "--detach"])?;
+    home.cloned("till", "https://github.com/ada/till")?;
+    let folder = home.folder("office")?;
+    let company = folder.join("build/company.toml");
+    let args = ["init", "--project", "../shop"];
+
+    let made = home.co_by(SIGNED_IN, &folder, &args)?.said()?;
+
+    let there = "ada/shop is on GitHub: its changes are pull requests there.";
+    assert!(made.contains(there), "{made}");
+    assert!(!made.contains("does not know your account"), "{made}");
+    let before = fs::read_to_string(&company)?;
+    let settings = Settings::read(&company, &before)?;
+    let places = settings.places.iter().map(|place| place.repo.as_str());
+    assert_eq!(places.collect::<Vec<_>>(), ["this.computer/office"]);
+    assert_eq!(settings.owner_login.as_deref(), Some("ada-lin"));
+    let intake = fs::read_to_string(folder.join(".tasks/T-0001/intake.md"))?;
+    assert!(intake.contains("ada/shop"), "{intake}");
+
+    let joined = home
+        .co(&folder, &["init", "--project", "../till"])?
+        .said()?;
+
+    let next = "`bin/co task repos <task> add ada/till`.\n";
+    assert!(joined.ends_with(next), "{joined}");
+    assert!(!joined.contains("commit it"), "{joined}");
+    assert!(!joined.contains("does not know your account"), "{joined}");
+    assert_eq!(fs::read_to_string(&company)?, before);
+
+    let rename = ["remote", "rename", "origin", "upstream"];
+    let named = format!("`git -C {} {}`", shop.display(), rename.join(" "));
+    assert!(made.contains(&named), "{made}");
+    git(&shop, &rename)?;
+    git(&shop, &["checkout", "-q", "main"])?;
+
+    let here = home.co(&folder, &args)?.said()?;
+
+    assert!(
+        here.contains("this.computer/shop is ") && here.contains("commit it"),
+        "{here}"
+    );
+    assert!(!here.contains("pushed"), "it has no origin: {here}");
+    let row = "[[repository]]\nname = \"this.computer/shop\"\n";
+    let settings = fs::read_to_string(&company)?;
+    assert!(settings.contains(row), "{settings}");
+    Ok(())
+}
+
+/// Breaks: say nothing of the push to another host; print the address of that origin, which holds a credential here; go on
+/// without a word where `gh` names no account, in a new company or in one that stands; or take what `gh` printed as it failed.
+#[test]
+fn a_company_hears_of_the_push_and_of_the_login_that_are_left_to_its_owner() -> Outcome {
+    let home = Home::with(&[("user.name", "Lin"), ("user.email", "lin@example.com")])?;
+    let shop = home.cloned("shop", "https://s3same@gitlab.com/lin/shop.git")?;
+    home.cloned("till", "https://github.com/ada/till")?;
+    home.cloned("later", "https://github.com/ada/later")?;
+    let folder = home.folder("office")?;
+    let args = ["init", "--project", "../shop", "--project", "../till"];
+    let login = "`login = \"<your login>\"` under `[owner]`";
+
+    let made = home.co_by("echo nobody; exit 4", &folder, &args)?.said()?;
+
+    let push = format!("`git -C {} push origin main`", shop.display());
+    assert!(
+        made.contains("this.computer/shop is ") && made.contains(&push),
+        "{made}"
+    );
+    assert!(!made.contains("s3same"), "{made}");
+    assert!(made.contains(login), "{made}");
+    let settings = fs::read_to_string(folder.join("build/company.toml"))?;
+    assert!(!settings.contains("\nlogin ="), "{settings}");
+    let joined = home.co(&folder, &["init", "--project", "../later"])?;
+    let joined = joined.said()?;
+    assert!(joined.contains(login), "{joined}");
+    Ok(())
+}
+
+/// A folder may be called as the sample's own, and a name may hold a quote. Breaks: read what is put in once more; or put a
+/// name into the settings without its quotes.
+#[test]
+fn a_company_may_be_called_as_the_sample_calls_it() -> Outcome {
+    let home = Home::with(&[
+        ("user.name", r#""Lin \"Owner\" Ek""#),
+        ("user.email", "lin@example.com"),
+    ])?;
+    let folder = home.folder("your-company-2")?;
+
+    home.init(&folder)?.said()?;
+
+    let company = folder.join("build/company.toml");
+    let settings: toml::Table = fs::read_to_string(&company)?.parse()?;
+    let name = settings["owner"]["name"].as_str();
+    assert_eq!(name, Some(r#"Lin "Owner" Ek"#));
+    let words = fs::read_to_string(folder.join("build/company.words"))?;
+    assert!(
+        words.lines().any(|line| line == "your-company-2"),
+        "{words}"
+    );
+    let user = UserHome::of_user()?.path().canonicalize()?;
+    let checkout = folder.strip_prefix(user)?.to_string_lossy().into_owned();
+    let hooks = fs::read_to_string(folder.join(".claude/settings.json"))?;
+    assert!(
+        hooks.contains(&format!("$HOME/{checkout}/bin/co\\\"")),
+        "{hooks}"
+    );
     Ok(())
 }

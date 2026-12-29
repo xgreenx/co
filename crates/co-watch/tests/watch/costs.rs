@@ -19,6 +19,7 @@ use co_core::{
     Build,
     Config,
     Decision,
+    Home,
     Left,
     LookOpened,
     PrRow,
@@ -330,6 +331,7 @@ impl Tells for FakeGitHub {
             author: app(),
             member: false,
             base: "main".to_owned(),
+            branch: "feature".to_owned(),
             deleted_base: None,
             asked: Vec::new(),
         };
@@ -714,6 +716,7 @@ impl Company {
             gives: KeepsRows,
             runs: self.runs(),
             work: self.desk.tasks.root().with_file_name("work"),
+            home: Home::at("/nowhere"),
             runner: Arc::new(AnySystem),
             co: "bin/co".into(),
         }

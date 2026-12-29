@@ -928,6 +928,117 @@ fn a_run_of_a_commit_meets_nothing_that_another_run_left() {
     assert_eq!(runs, [&line; 2], "{journal}");
 }
 
+/// Breaks: look for programs where whoever adds the run does; hand on a variable of theirs that names a program; lay the
+/// files by a git that reads their settings; start a program from a folder that is not kept; leave out what was done; wait
+/// for somebody to make the folder of the run; or do the same to a run of the folder's own files.
+#[test]
+fn a_run_of_a_commit_takes_no_program_that_its_caller_names() {
+    let script = "echo \"$PATH|${LANG-}|$TMPDIR|${RUSTC-}${RUSTUP_TOOLCHAIN-}${GIT_CONFIG_GLOBAL-}\" >> \"$HOME/journal\"";
+    let (company, case) = Case::copied(script);
+    let clone = case.path("clone");
+    let commit = clone.commit_all("a change");
+    let programs = case.path(".cargo/bin");
+    fs::create_dir_all(&programs).expect("a folder");
+    fs::copy(case.path("bin/cargo"), programs.join("cargo")).expect("a program");
+    // By these settings git looks for the clone where nothing is.
+    let settings = case.path("settings");
+    let elsewhere = format!(
+        "[url \"/nowhere/\"]\n\tinsteadOf = \"{}\"\n",
+        clone.display()
+    );
+    fs::write(&settings, elsewhere).expect("the settings");
+    let adds = |files: &[&str]| {
+        let mut add = case.co(&clone, "ada");
+        add.args(["run", "add", "--mac", "macos"])
+            .args(files)
+            .args(["--", "cargo", "test", "-p", "engine", "a_name"])
+            .env("LANG", "C")
+            .env("TMPDIR", case.home.path())
+            .env("RUSTC", "theirs")
+            .env("RUSTUP_TOOLCHAIN", "theirs")
+            .env("GIT_CONFIG_GLOBAL", &settings);
+        let ran = add.output().expect("co");
+        assert!(ran.status.success(), "{ran:?}");
+    };
+    let of_commit = ["--commit", commit.trim()];
+    let keeps = |folder: &str| {
+        let table = format!(
+            "[lock]\non = true\nwho = {{ only = [\"one\"] }}\nplaces = []\nkept = [\"{folder}\"]\n"
+        );
+        fs::write(company.at("build/shell.toml"), table).expect("the table");
+    };
+
+    keeps("~/.cargo/bin");
+    let place = case.copy("short-commit");
+    assert!(!place.exists(), "the run makes its own folder");
+    adds(&of_commit);
+    case.ended(1);
+    let output = Home::at(case.home.path()).work().join("runs/1.log");
+    let log = fs::read_to_string(output).expect("its output");
+    let journal = case.journal();
+    let (path, rest) = journal.trim().split_once('|').expect(&log);
+    let temporary = place.join("t");
+    assert_eq!(rest, format!("C|{}|", temporary.display()), "{journal}");
+    let programs = programs.canonicalize().expect("a folder");
+    let folders: Vec<&str> = path.split(':').collect();
+    assert_eq!(folders.first().map(Path::new), Some(programs.as_path()));
+    let others = folders.iter().skip(1).filter(|one| {
+        !["/usr/bin", "/bin", "/usr/sbin", "/sbin"].contains(one)
+            && !one.ends_with("/Developer/usr/bin")
+            && !one.ends_with("/XcodeDefault.xctoolchain/usr/bin")
+    });
+    assert_eq!(others.count(), 0, "{journal}");
+    let looks = format!("it looks for its programs in {path}\n");
+    assert!(log.contains(&looks), "{log}");
+    let mut lines = log.lines();
+    let left = lines.find_map(|line| {
+        line.strip_prefix("it does not get these variables of its caller: ")
+    });
+    let left: Vec<&str> = left.expect(&log).split(", ").collect();
+    for name in ["RUSTC", "RUSTUP_TOOLCHAIN", "GIT_CONFIG_GLOBAL"] {
+        assert!(left.contains(&name), "{log}");
+    }
+    assert!(!left.contains(&"LANG"), "{log}");
+
+    keeps("~/none");
+    adds(&of_commit);
+    case.ended(2);
+    let listed = case.passes("ada", &["list", "--all"]);
+    let said = "`cargo` is in no folder of programs that a run of a commit looks in: /";
+    assert!(listed.contains(said), "{listed}");
+    assert_eq!(case.journal(), journal);
+
+    adds(&[]);
+    case.ended(3);
+    let theirs = format!(
+        "|C|{}|theirstheirs{}\n",
+        case.home.path().display(),
+        settings.display()
+    );
+    assert!(case.journal().ends_with(&theirs), "{}", case.journal());
+}
+
+/// Break: look through the folders of programs for a run of the folder's own files too.
+#[test]
+fn a_folder_of_programs_that_does_not_read_stops_a_run_of_a_commit_alone() {
+    let (company, case) = Case::copied("echo ran >> \"$HOME/journal\"");
+    let commit = case.path("clone").commit_all("a change");
+    let programs = case.path(".cargo/bin");
+    fs::create_dir_all(&programs).expect("a folder");
+    symlink("itself", programs.join("itself")).expect("a link");
+    let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = []\nkept = [\"~/.cargo/bin\"]\n";
+    fs::write(company.at("build/shell.toml"), table).expect("the table");
+    let test = [
+        "--mac", "macos", "--", "cargo", "test", "-p", "engine", "a_name",
+    ];
+    let of_commit = [&["add", "--commit", commit.trim()], &test[..]].concat();
+    let said = case.refused("ada", &of_commit);
+    assert!(said.contains("the programs in "), "{said}");
+    case.passes("ada", &[&["add"], &test[..]].concat());
+    case.ended(1);
+    assert_eq!(case.journal(), "ran\n");
+}
+
 /// Breaks: borrow the objects of the clone, by which a file under the id of another is laid as it stands; or let git
 /// fetch what the clone lacks, by the program that its settings name.
 #[test]

@@ -16,6 +16,7 @@ use co_core::{
     SessionRecords,
     System,
     WATCHER,
+    company::OWNER_WORD,
 };
 use thiserror::Error;
 
@@ -62,6 +63,14 @@ impl Session {
     pub fn watcher() -> Session {
         Session {
             id: WATCHER.to_owned(),
+            claude: None,
+        }
+    }
+
+    /// The one under which the daemon writes what the owner did in a terminal of their own.
+    pub fn owner() -> Session {
+        Session {
+            id: OWNER_WORD.to_owned(),
             claude: None,
         }
     }

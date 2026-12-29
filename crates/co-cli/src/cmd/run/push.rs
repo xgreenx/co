@@ -41,6 +41,7 @@ use co_core::{
     ShortSha as _,
     System,
     SystemClock,
+    company::places,
 };
 use co_run::{
     Adder,
@@ -81,6 +82,10 @@ use crate::{
     Company,
     cmd::shims::push_stop::Held,
 };
+
+mod catch_up;
+
+use catch_up::CatchUp;
 
 /// Why the checks of a push never run on this machine.
 const THERE: &str = "a push is checked on the other machine";
@@ -133,11 +138,12 @@ impl Pushing<'_, '_> {
         else {
             return Ok(Next::Goes(call));
         };
-        let steps = lanes.push(clone.checkout(), clone.origin().as_ref());
+        let repo = clone.repository(places(), &self.company.records_home()?);
+        let steps = lanes.push(clone.checkout(), repo.as_ref());
         if words.is_dry() || words.deletes() {
             return Ok(Next::Goes(call));
         }
-        for left in lanes.push_leaves(clone.checkout(), clone.origin().as_ref()) {
+        for left in lanes.push_leaves(clone.checkout(), repo.as_ref()) {
             self.says(&format!(
                 "co: `{left}` checks no push here: `programs` of `build/lanes.toml` does not name it. `push` in the \
                  repository's row says what does.\n"
@@ -172,7 +178,7 @@ impl Pushing<'_, '_> {
             }
             return Ok(Next::Goes(call));
         };
-        let files = Files::at(clone.checkout(), commit)?;
+        let files = Files::at(clone.checkout(), repo, commit)?;
         let target = Target {
             remote,
             refs: sent.iter().map(|sent| sent.to.clone()).collect(),
@@ -237,6 +243,19 @@ impl Pushing<'_, '_> {
         let sends = queue.sends(&checking, &push)?;
         if words.sets_upstream() {
             self.git.follow(&call, &remote, &sent)?;
+        }
+        if let ([(only, _)], Some(main)) = (branches.as_slice(), main.as_deref())
+            && let Some(branch) = only.branch()
+        {
+            let place = (self.git, &call, clone.checkout());
+            // A hint alone: the push goes on without it.
+            match CatchUp::of(place, (branch, commit), main) {
+                Ok(Some(hint)) => self.says(&format!("co: {hint}\n")),
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(%error, "whether a push only takes the main branch in is not known");
+                }
+            }
         }
         // Nothing refuses it from here on, so the one under way goes only for one that starts.
         self.unsent(&queue.replaced(&under_way, &checking)?);
@@ -552,8 +571,15 @@ impl PushRun<'_, '_, '_> {
     fn checks(&self) -> Result<Checks, Refusal> {
         let commit = self.what.commit.clone();
         let commit = commit.ok_or_else(|| Refusal::new("the push is of no commit"))?;
-        let files = Files::at(&self.what.clone, &commit)?;
+        let files = Files::at(&self.what.clone, self.what.repo.clone(), &commit)?;
         let steps = self.lanes.push(&files.clone, files.repo.as_ref());
+        // Its push had checks when it was queued: a clone that is gone names none.
+        if steps.iter().all(Vec::is_empty) {
+            return Err(Refusal::new(format!(
+                "none of its checks is known any more: {} is gone, or `build/lanes.toml` names none for it",
+                files.clone.display()
+            )));
+        }
         let ground = Ground {
             look: self.queue.look(&files.clone, self.lanes)?,
             files,

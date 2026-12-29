@@ -1,16 +1,19 @@
 //! A pull request that merged, closed or opened again, and the items of the owner's list that wait on one.
 
-use crate::hook::{
-    linked::Linked,
-    logged::Untold,
-    notices::{
-        Teller,
-        rooms::Merging as _,
-        told::{
-            Freed,
-            Told,
+use crate::{
+    hook::{
+        linked::Linked,
+        logged::Untold,
+        notices::{
+            Teller,
+            rooms::Merging as _,
+            told::{
+                Freed,
+                Told,
+            },
         },
     },
+    lastmerge::MergedRows,
 };
 use co_core::{
     At,
@@ -33,8 +36,12 @@ use co_store::task::{
     MergedAlready,
     Said,
     Task,
+    Tasks as _,
 };
-use std::collections::BTreeMap;
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+};
 
 impl<G: GitHub> Teller<G> {
     /// Takes the items that wait on `pr` off the owner's list, as `ending` came at `at`.
@@ -88,9 +95,13 @@ impl<G: GitHub> Teller<G> {
         };
         let news =
             settlement.state != PrState::Open && !recorded(telling, pr, settlement.state);
+        let asked = match settlement.state {
+            PrState::Merged if news => self.asked(&linking, pr),
+            _ => BTreeSet::new(),
+        };
         let mut answered = Vec::new();
         if parked && let Some(how) = settlement.settling() {
-            let settled = self.settles.settled(pr, settlement.at, how);
+            let settled = self.settles.settled(pr, settlement.at, how, &asked);
             answered = settled.unwrap_or_else(|e| {
                 tracing::warn!(url = %pr, error = %e, "co watch.github: a parked ask's PR settled unlogged");
                 Vec::new()
@@ -98,6 +109,7 @@ impl<G: GitHub> Teller<G> {
         }
         if settlement.state == PrState::Merged {
             answered.extend(self.settles.merge_told(pr));
+            answered.extend(asked);
         }
         if news {
             self.settled(pr, &settlement, linked, &answered)?;
@@ -132,7 +144,8 @@ impl<G: GitHub> Teller<G> {
         let freed = self.freed(pr, settlement);
         if settlement.state == PrState::Closed {
             for (waited, freed) in freed? {
-                self.say(&waited, &url, &Told::Closed { freed })?;
+                let base = settlement.base.clone();
+                self.say(&waited, &url, &Told::Closed { freed, base })?;
             }
             return Ok(());
         }
@@ -178,6 +191,35 @@ impl<G: GitHub> Teller<G> {
             }
         }
         Ok(())
+    }
+
+    /// The members whom the merge of `pr`, once recorded in the tasks `linking` it, leaves with a merged row: the word on
+    /// that row tells them of it. One whose plan does not read is left out, and hears of the merge alone.
+    fn asked(&self, linking: &[Task], pr: &PullRequestRef) -> BTreeSet<String> {
+        let read = self.reads.staff.read(|_, roster| {
+            let sessions = roster.members().iter();
+            let sessions =
+                sessions.map(|member| (member.name.clone(), member.session.clone()));
+            (roster.hold.clone(), sessions.collect::<BTreeMap<_, _>>())
+        });
+        let (hold, sessions) = match read {
+            Ok(read) => read,
+            Err(error) => {
+                tracing::warn!(url = %pr, %error, "co watch.github: the staff did not read, so a merge is told apart");
+                return BTreeSet::new();
+            }
+        };
+        let at = self.reads.clock.now().into();
+        let owners = linking.iter().filter_map(|task| {
+            let plan = self.reads.plans.plan(&task.id).inspect_err(|error| {
+                tracing::warn!(task = %task.id, %error, "co watch.github: a plan did not read, so a merge is told apart");
+            });
+            Some(MergedRows::of(task, hold.as_ref()).owners(&*plan.ok()?, pr, at))
+        });
+        owners
+            .flatten()
+            .filter_map(|name| sessions.get(&name).cloned())
+            .collect()
     }
 
     /// The standing managers' sessions, those fired or off aside.
