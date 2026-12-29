@@ -1285,6 +1285,7 @@ impl Company<'_> {
                 let before =
                     rows().fold(hand, |sum, row| sum.without(task_id.as_str(), row));
                 if wanted.said.mend.is_none()
+                    && joins.is_none()
                     && let Some(refusal) =
                         rows().find_map(|row| before.refuses(&task, row))
                 {
