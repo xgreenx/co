@@ -320,7 +320,7 @@ impl Workspace {
         Ok(found)
     }
 
-    /// The Rust files under the `src/` of `package`.
+    /// The Rust files under the `folder` of `package`; none where it has no such folder.
     fn sources(package: &Package, folder: &str) -> Result<Vec<PathBuf>, Box<dyn Error>> {
         let mut found = Vec::new();
         let mut folders = vec![

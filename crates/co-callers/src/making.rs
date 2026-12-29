@@ -28,6 +28,7 @@ use co_core::{
     Command,
     CommandRunner,
     Done,
+    MAC_TESTS,
     Refuses,
     RunError,
     Sha,
@@ -101,7 +102,7 @@ pub enum MakeError {
     #[error(transparent)]
     Folder(#[from] NoFolder),
     /// None of its test programs has a module whose tests run on macOS alone.
-    #[error("no test program of it has a module `sandbox`")]
+    #[error("no test program of it has a module {}", MAC_TESTS.join(" or "))]
     NoSuite,
     /// The build left no plain file of a size that a program has.
     #[error("the build left no program at {}", .0.display())]
