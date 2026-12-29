@@ -4,7 +4,6 @@
 use std::{
     collections::BTreeSet,
     fs,
-    io,
     path::{
         Path,
         PathBuf,
@@ -42,6 +41,8 @@ impl Runs {
         let order = self.order()?;
         let used = self.used_copies()?;
         let (mut left, mut leaving) = (Vec::new(), Vec::new());
+        // One that stays keeps no other.
+        let mut stays = Ok(());
         for name in Runs::filled(&copies)? {
             let folder = copies.join(&name);
             if name.starts_with(LEAVING) {
@@ -56,20 +57,23 @@ impl Runs {
                 .map(|number: u64| copies.join(format!("{LEAVING}{number}-{name}")))
                 .find(|path| !path.exists());
             let Some(gone) = free else { continue };
-            fs::rename(&folder, &gone).map_err(RunsError::io(&folder))?;
-            left.push(folder);
-            leaving.push(gone);
+            // macOS renames no folder that is closed to its owner.
+            folder.open_own();
+            let renamed = fs::rename(&folder, &gone).map_err(RunsError::io(&folder));
+            if renamed.is_ok() {
+                left.push(folder);
+                leaving.push(gone);
+            }
+            stays = stays.and(renamed);
         }
         drop(order);
-        // One that stays keeps no other.
-        let mut stays = Ok(());
         for folder in leaving {
             stays = stays.and(folder.remove_own().map_err(RunsError::io(&folder)));
         }
         stays.map(|()| left)
     }
 
-    /// The names of the copies of runs of a commit in `copies` that hold anything.
+    /// The names of the copies of runs of a commit in `copies` that hold anything, or that can't be looked into.
     fn filled(copies: &Path) -> Result<BTreeSet<String>, RunsError> {
         let Some(listed) = fs::read_dir(copies)
             .if_there()
@@ -83,15 +87,13 @@ impl Runs {
             let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
                 continue;
             };
-            let holds = |path: &Path| -> io::Result<bool> {
-                Ok(fs::read_dir(path)
-                    .if_there()?
-                    .is_some_and(|mut held| held.next().is_some()))
+            let holds = |path: &Path| {
+                fs::read_dir(path).if_there().map_or(true, |held| {
+                    held.is_some_and(|mut held| held.next().is_some())
+                })
             };
-            let path = entry.path();
             if name.ends_with(OF_COMMIT)
-                && (name.starts_with(LEAVING)
-                    || holds(&path).map_err(RunsError::io(&path))?)
+                && (name.starts_with(LEAVING) || holds(&entry.path()))
             {
                 filled.insert(name);
             }
