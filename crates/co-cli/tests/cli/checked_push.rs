@@ -247,13 +247,13 @@ impl Pushes {
     }
 }
 
-/// The compiler's line by which it offers to take out what `lit` does, in the second line of `src/lamp.rs`.
+/// The compiler's remark by which it offers to take out what `lit` does, in the second line of `src/lamp.rs`.
 const LIT_ENDS: &str = concat!(
-    r#"{"reason":"compiler-message","message":{"message":"no effect","code":null,"level":"warning","spans":[],"children":["#,
+    r#"{"message":"no effect","code":null,"level":"warning","spans":[],"children":["#,
     r#"{"message":"remove it","code":null,"level":"help","spans":[{"file_name":"src/lamp.rs","byte_start":15,"byte_end":17,"#,
     r#""line_start":2,"line_end":2,"column_start":5,"column_end":7,"is_primary":true,"label":null,"expansion":null,"#,
     r#""text":[{"text":"    1;","highlight_start":5,"highlight_end":7}],"suggested_replacement":"","#,
-    r#""suggestion_applicability":"MachineApplicable"}],"children":[],"rendered":null}],"rendered":null}}"#,
+    r#""suggestion_applicability":"MachineApplicable"}],"children":[],"rendered":null}],"rendered":null}"#,
 );
 
 /// Breaks: send the branch before its checks are over; start the tests beside Clippy; send what the branch holds by then;

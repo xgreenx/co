@@ -104,19 +104,19 @@ impl Offers {
         command.splice(2..2, words.into_iter().flatten().map(str::to_owned));
     }
 
-    /// Those of `lines`, each a message as data.
-    fn told<'l>(lines: impl IntoIterator<Item = &'l String>) -> Offers {
-        let mut offers = Offers {
-            asked: true,
-            ..Offers::default()
-        };
-        for line in lines {
-            offers.read(line);
+    /// Those of `remarks`, each the compiler's as data.
+    fn told<'r>(remarks: impl IntoIterator<Item = &'r String>) -> Offers {
+        let mut offers = Offers::default();
+        for remark in remarks {
+            match serde_json::from_str(remark) {
+                Ok(remark) => _ = offers.collect(&remark),
+                Err(why) => tracing::warn!(%why, "co run: a rewrite did not read"),
+            }
         }
         offers
     }
 
-    /// The patch that puts what `told` offers into the files of `what`'s commit: the compiler's lines, by the folder of the
+    /// The patch that puts what `told` offers into the files of `what`'s commit: the compiler's remarks, by the folder of the
     /// workspace from which they name files. None where it is lost, or where nothing was offered.
     pub fn patch_of(
         told: &BTreeMap<PathBuf, BTreeSet<String>>,
@@ -127,8 +127,8 @@ impl Offers {
         let clone = &what.clone;
         let git = Git { clone, runner };
         let patches = git.plain_files(commit).and_then(|files| {
-            let patches = told.iter().map(|(top, lines)| {
-                Offers::told(lines).over(&git, &files, top, &BTreeSet::new())
+            let patches = told.iter().map(|(top, remarks)| {
+                Offers::told(remarks).over(&git, &files, top, &BTreeSet::new())
             });
             patches.collect::<Result<Vec<_>, _>>()
         });

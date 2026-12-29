@@ -141,14 +141,14 @@ fn a_safe_rewrite_is_kept_for_the_folder_of_its_workspace() -> Outcome {
     program.write(file, &format!("{}{}{unsure}", ends("one"), ends("two")))?;
     let told = program.told()?;
     assert_eq!(told.said.len(), 3, "{told:?}");
-    let [(folder, lines)] = &told.offers.into_iter().collect::<Vec<_>>()[..] else {
+    let [(folder, remarks)] = &told.offers.into_iter().collect::<Vec<_>>()[..] else {
         return Err("one workspace".into());
     };
     assert_eq!(folder, "rust".as_ref() as &Path);
-    assert_eq!(lines.len(), 2, "{lines:?}");
-    for line in lines {
-        assert!(line.contains("needless_return"), "{line}");
-        assert!(line.contains(r#""file_name":"src/lib.rs""#), "{line}");
+    assert_eq!(remarks.len(), 2, "{remarks:?}");
+    for remark in remarks {
+        assert!(remark.contains("needless_return"), "{remark}");
+        assert!(remark.contains(r#""file_name":"src/lib.rs""#), "{remark}");
     }
     Ok(())
 }

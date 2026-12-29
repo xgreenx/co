@@ -65,6 +65,7 @@ use serde::{
     Deserialize,
     de::IgnoredAny,
 };
+use serde_json::value::RawValue;
 use std::{
     collections::{
         BTreeMap,
@@ -277,6 +278,13 @@ struct Remark {
     /// What it adds to that, a rewrite too.
     #[serde(default)]
     children: Vec<Beside>,
+}
+
+/// A line's remark as the compiler wrote it. The line around it names the folder of the build, another one each time.
+#[derive(Debug, Deserialize)]
+struct Verbatim<'l> {
+    #[serde(borrow)]
+    message: &'l RawValue,
 }
 
 /// What the compiler adds to a remark.
@@ -1331,8 +1339,9 @@ impl Build<'_> {
                 if said.hear(text)
                     && message.message.as_ref().is_some_and(Remark::is_offer)
                     && let Some(top) = top
+                    && let Ok(Verbatim { message }) = serde_json::from_str(line)
                 {
-                    said.offer(top.as_ref(), line);
+                    said.offer(top.as_ref(), message.get());
                 }
             }
         }

@@ -17,8 +17,8 @@ use serde::{
     Serialize,
 };
 
-/// How many bytes the texts of one commit may take together, and as many the lines that offer a rewrite. A text beyond is
-/// counted, such a line is left out.
+/// How many bytes the texts of one commit may take together, and as many the remarks that offer a rewrite. A text beyond is
+/// counted, such a remark is left out.
 const MOST: usize = 1024 * 1024;
 
 /// What clippy says of the code of a commit. A commit is clean where it holds nothing.
@@ -31,7 +31,7 @@ pub struct Remarks {
     /// What it did not look at for a fault of the commit, a clause each with why. Behind a crate that does not compile stand
     /// those that need it.
     pub unread: BTreeSet<String>,
-    /// The compiler's lines of data that offer a rewrite which is right as it is, by the folder of their workspace in the
+    /// The compiler's remarks, as data, that offer a rewrite which is right as it is, by the folder of their workspace in the
     /// repository: from there they name each file.
     #[serde(default)]
     pub offers: BTreeMap<PathBuf, BTreeSet<String>>,
@@ -84,12 +84,12 @@ impl Remarks {
         self.said.insert(text.to_owned())
     }
 
-    /// Takes in `line`, by which the compiler offers a rewrite in the workspace at `folder`.
-    pub(crate) fn offer(&mut self, folder: &Path, line: &str) {
+    /// Takes in `remark`, by which the compiler offers a rewrite in the workspace at `folder`.
+    pub(crate) fn offer(&mut self, folder: &Path, remark: &str) {
         let held: usize = self.offers.values().flatten().map(String::len).sum();
-        if held + line.len() <= MOST {
-            let lines = self.offers.entry(folder.to_owned()).or_default();
-            lines.insert(line.to_owned());
+        if held + remark.len() <= MOST {
+            let remarks = self.offers.entry(folder.to_owned()).or_default();
+            remarks.insert(remark.to_owned());
         }
     }
 
@@ -100,9 +100,9 @@ impl Remarks {
         }
         self.more += other.more;
         self.unread.extend(other.unread);
-        for (folder, lines) in &other.offers {
-            for line in lines {
-                self.offer(folder, line);
+        for (folder, remarks) in &other.offers {
+            for remark in remarks {
+                self.offer(folder, remark);
             }
         }
     }

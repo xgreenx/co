@@ -128,6 +128,8 @@ use nix::{
         mkfifo,
     },
 };
+use serde::Deserialize;
+use serde_json::value::RawValue;
 use tempfile::TempDir;
 
 /// The queue's folder, for the process of a run.
@@ -146,7 +148,7 @@ const PLACES: &str = "CO_RUN_TEST_PLACES";
 const AWAY_PLACES: &str = "CO_RUN_TEST_AWAY_PLACES";
 /// The file that holds what this machine says of a run of Clippy: nothing, what it finds, or no file where it does not say.
 const SAYS: &str = "CO_RUN_TEST_SAYS";
-/// The ending of the file with the lines that offer a rewrite.
+/// The ending of the file with the compiler's lines that offer a rewrite.
 const OFFERS: &str = "offers";
 /// How long the run's command may say nothing.
 const SILENCE: &str = "CO_RUN_TEST_SILENCE";
@@ -196,6 +198,12 @@ impl Follow for Told {
     }
 }
 
+/// A line of the compiler's data.
+#[derive(Deserialize)]
+struct Line {
+    message: Box<RawValue>,
+}
+
 /// Says what stands in a file, and offers what the compiler's lines beside it do, which name files from the folder `rust`.
 struct Says(PathBuf);
 
@@ -204,8 +212,11 @@ impl SaysClippy for Says {
         let said = fs::read_to_string(&self.0).map_err(Refusal::of)?;
         write!(log, "{said}").map_err(Refusal::of)?;
         let lines = fs::read_to_string(self.0.with_extension(OFFERS)).unwrap_or_default();
-        let lines = lines.lines().map(str::to_owned).collect();
-        let offers = BTreeMap::from([("rust".into(), lines)]);
+        let lines = lines
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Line>(line).ok());
+        let remarks = lines.map(|line| line.message.get().to_owned()).collect();
+        let offers = BTreeMap::from([("rust".into(), remarks)]);
         Ok(Said {
             is_clean: said.is_empty(),
             patch: Offers::patch_of(&offers, what, &System::default()),
