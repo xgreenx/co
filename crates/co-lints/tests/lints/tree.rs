@@ -90,6 +90,22 @@ fn block(head: &str) -> String {
     format!("{head}\n{}}}\n", lines.collect::<String>())
 }
 
+/// Break: take a long copy for told where a shorter one that begins it was told in an earlier file.
+#[test]
+fn a_long_copy_is_told_beside_a_short_one_that_begins_it() {
+    let (head, tail) = (block("head {"), block("tail {").replace("share", "part"));
+    let whole = format!("{head}{tail}");
+    let short = format!("{head}last();\n");
+    let changed = [("a.ts", None, Some(&*short)), ("b.ts", None, Some(&*whole))];
+    assert_eq!(
+        found(COPIED, &changed, &[("d.ts", &whole)]),
+        [
+            "a.ts:1: 10 lines stand at b.ts:1 and d.ts:1 too",
+            "b.ts:1: 20 lines stand at d.ts:1 too"
+        ]
+    );
+}
+
 /// Breaks: look at one language alone; or name the place that stood, not the one that is new.
 #[test]
 fn a_block_that_stands_elsewhere_is_named_in_each_language() {
