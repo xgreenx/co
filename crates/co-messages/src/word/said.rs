@@ -7,7 +7,10 @@ use std::{
     },
     io,
     iter,
-    path::Path,
+    path::{
+        Path,
+        PathBuf,
+    },
     sync::{
         Arc,
         Mutex,
@@ -123,7 +126,8 @@ pub trait Company: Send + Sync {
     /// The session of the team lead at work on the task; none without one, and none for a closed task.
     fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal>;
 
-    /// The files that go with the members' answers and notes, every one of them or none told.
+    /// The files that go with the members' answers and notes and with what came from the chat, every one of them or none
+    /// told.
     fn files(&self) -> Result<BTreeSet<Sum>, Refusal>;
 }
 
@@ -420,6 +424,40 @@ impl Words {
                 .map_err(NotSaid::Files),
             false => Ok(None),
         }
+    }
+
+    /// Stores `bytes`, which wait for whoever names their sum; none where there is no room for them.
+    pub fn store(&self, bytes: &[u8]) -> Result<Option<Stored>, NotSaid> {
+        match self.room()? {
+            true => self.files.store(bytes).map(Some).map_err(NotSaid::Files),
+            false => Ok(None),
+        }
+    }
+
+    /// Where the file with this sum lies; none where there is none.
+    pub fn place(&self, sum: &Sum) -> Result<Option<PathBuf>, NotSaid> {
+        self.files.path(sum).map_err(NotSaid::Files)
+    }
+
+    /// Deletes each of `sums` that no word, answer, note or entry of the chat names. The log is held meanwhile, so no word
+    /// comes to name one of them.
+    pub fn let_go(&self, sums: &BTreeSet<Sum>) -> Result<(), NotSaid> {
+        if sums.is_empty() {
+            return Ok(());
+        }
+        let named = self.company.files()?;
+        let log = self.log()?;
+        let said: BTreeSet<&Sum> = log
+            .said()
+            .iter()
+            .flat_map(|said| &said.files)
+            .map(|file| &file.sum)
+            .collect();
+        for sum in sums.difference(&named).filter(|sum| !said.contains(sum)) {
+            self.files.delete(sum).map_err(NotSaid::Files)?;
+        }
+        drop(log);
+        Ok(())
     }
 
     /// `text`, which `said` became, as a member gets it: below it each file with the path to read it at.

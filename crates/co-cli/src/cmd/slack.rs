@@ -48,6 +48,7 @@ pub mod key;
 pub mod members;
 pub mod merged;
 pub mod news;
+pub mod posted;
 pub mod questions;
 pub mod released;
 pub mod shelf;

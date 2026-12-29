@@ -242,7 +242,6 @@ use super::{
     msg::ring::Machine,
     offer::LiveOffers,
     slack::{
-        handed::HandedFile,
         members::Members,
         merged::{
             Merged,
@@ -903,7 +902,8 @@ impl Daemon {
         let (missing, missed) = mpsc::sync_channel(1);
         let docker = self.docker(&room, &kept)?;
         let common = Common::of(self, Arc::clone(&room), kept, docker.as_ref())?;
-        let chat = (self.serves == Serves::Company).then(|| self.chat(common.now()));
+        let chat = (self.serves == Serves::Company)
+            .then(|| self.chat(common.now(), Arc::clone(&common.words)));
         let chat = chat.map(|tasks| Chat {
             rules: Arc::new(TellsRules(Merged::of(
                 Env::current(),
@@ -966,9 +966,10 @@ impl Daemon {
     }
 
     /// The tasks from the chat, for the company as it is `now`.
-    fn chat(&self, now: Now) -> Arc<ChatTasks> {
+    fn chat(&self, now: Now, words: Arc<Words>) -> Arc<ChatTasks> {
         Arc::new(ChatTasks {
-            file: HandedFile::of(&self.home.state_dir(&self.id)),
+            file: Arc::clone(&now.chat),
+            words,
             settings: Arc::new(Merged::of(Env::current(), self.main.clone(), SETTINGS)),
             tables: self.settings.clone(),
             now,

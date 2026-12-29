@@ -16,6 +16,7 @@ use co_core::{
     ChatPerson,
     SlackPerson,
     Whole as _,
+    attached::FileKind,
 };
 use co_reader::{
     Ask,
@@ -42,6 +43,10 @@ use crate::{
         SlackSelf,
     },
     event::Heard,
+    files::{
+        Files,
+        SlackFile,
+    },
     mind::{
         ChatQuestion,
         Mind,
@@ -85,12 +90,13 @@ use crate::{
     thread::{
         Remark,
         Speaker,
+        Talk,
     },
     words::ChatWords,
 };
 
 const IN_CHANNEL: &str = "Please ask me in a channel.";
-const PICTURE: &str = "I can't see pictures or files. Please paste the text.";
+const FILES_UNREAD: &str = "I can't read the files in this place. Please paste the text.";
 const EMPTY: &str = "Please write what you want in the same message as my name.";
 const WHICH: &str =
     "A task or a question? Please write it again, and begin a task with \"Task:\".";
@@ -106,7 +112,9 @@ const HOURLY: &str =
     "That was the last question of yours for this hour. Please ask again later.";
 const DAILY: &str = "I have no more answers today. Please ask again tomorrow.";
 const TAKEN: &str = "Taken as a task.";
+const TAKEN_ALONE: &str = "Taken as a task, without its files: I can't read them here.";
 const PASSED_ON: &str = "Passed on.";
+const PASSED_ON_ALONE: &str = "Passed on, without the files: I can't read them here.";
 const NO_MORE_TASKS: &str =
     "I can take no more tasks today. Please send it again tomorrow.";
 const CREDENTIAL: &str =
@@ -180,7 +188,29 @@ enum Answered {
     Nowhere {
         /// What was said before it in its thread.
         before: Vec<Remark>,
+        /// What there is of its files.
+        files: Files,
     },
+}
+
+/// What Slack has beside a message.
+struct Beside<'h> {
+    heard: &'h Heard,
+    /// Its files and its thread; or why Slack does not show them.
+    talk: Result<Talk, SlackCallError>,
+}
+
+impl Beside<'_> {
+    /// The kinds of its own files, as Slack names them.
+    fn kinds(&self) -> Vec<FileKind> {
+        let files = self.talk.iter().flat_map(|talk| &talk.files);
+        files.map(SlackFile::seems).collect()
+    }
+
+    /// Whether it came with a file that Slack does not show.
+    fn is_hidden(&self) -> bool {
+        self.heard.files && self.kinds().is_empty()
+    }
 }
 
 /// The program's own line.
@@ -414,19 +444,30 @@ impl<T: Team, M: Mind> Attendant<T, M> {
                 SlackRight::InChannel => return Ok(Some(line(IN_CHANNEL))),
                 SlackRight::May(grant) => grant,
             };
-        if heard.files {
-            return Ok(Some(line(PICTURE)));
-        }
-        if heard.words.is_empty() {
-            return Ok(Some(line(EMPTY)));
+        let beside = Beside {
+            heard,
+            talk: match self.slack.talk(heard, &self.own) {
+                Err(error) if !error.is_places_own() && !error.is_final() => {
+                    return Err(error.into());
+                }
+                talk => talk,
+            },
+        };
+        let kinds = beside.kinds();
+        if heard.words.is_empty() && kinds.is_empty() {
+            return Ok(Some(line(match beside.is_hidden() {
+                true => FILES_UNREAD,
+                false => EMPTY,
+            })));
         }
         let has = |step: &ChatStep| steps.iter().any(|record| record.step == *step);
         if has(&ChatStep::Handed) {
-            return self.hand(heard, &room, now);
+            return self.hand(beside, &room, &settings, now);
         }
         if has(&ChatStep::Passed) {
-            let before = self.slack.before(heard, &self.own)?;
-            return self.pass(heard, &room, before, now);
+            let talk = beside.talk?;
+            let files = self.slack.files(&talk, &heard.from, &self.approvals);
+            return self.pass(heard, &room, (talk.before, files), &settings, now);
         }
         let in_task = grant.tasks && self.book().task_in(&heard.thread()).is_some();
         let ask = match sorted.or_else(|| Ask::plain(&heard.words)) {
@@ -443,8 +484,15 @@ impl<T: Team, M: Mind> Attendant<T, M> {
                 let written = Written {
                     message: &heard.words,
                     in_task,
+                    files: &kinds,
                 };
-                match self.mind.sort(written, &settings) {
+                let sorted = match heard.words.is_empty() {
+                    // Files alone ask what they show, but in the thread of a task they are for that.
+                    true if in_task => Ok(Ask::Unclear),
+                    true => Ok(Ask::Question),
+                    false => self.mind.sort(written, &settings),
+                };
+                match sorted {
                     Ok(ask) => {
                         self.read
                             .lock()
@@ -464,20 +512,22 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             Ask::Task | Ask::Unclear if grant.tasks && (in_task || ask == Ask::Task) => {
                 match age > DAY {
                     true => Ok(Some(line(STALE))),
-                    false => self.hand(heard, &room, now),
+                    false => self.hand(beside, &room, &settings, now),
                 }
             }
             Ask::Unclear if grant.tasks => Ok(Some(line(WHICH))),
             Ask::Task => Ok(Some(line(NO_TASKS))),
             Ask::Cancel => self.cancel(heard, &room).map(Some),
             Ask::Question | Ask::Unclear if age > HOUR => Ok(Some(line(AWAY))),
-            Ask::Question | Ask::Unclear => match self.reply(heard, grant, &settings)? {
+            Ask::Question | Ask::Unclear => match self.reply(beside, grant, &settings)? {
                 Answered::Here(utterance) => Ok(Some(utterance)),
-                Answered::Nowhere { before } if ask == Ask::Question => {
-                    self.pass(heard, &room, before, now)
+                Answered::Nowhere { before, files } if ask == Ask::Question => {
+                    self.pass(heard, &room, (before, files), &settings, now)
                 }
                 // What may be a task goes to nobody as a question.
-                Answered::Nowhere { .. } => Ok(Some(line(UNKNOWN))),
+                Answered::Nowhere { files, .. } => {
+                    Ok(Some(line(UNKNOWN).with(&files.all())))
+                }
             },
         }
     }
@@ -540,43 +590,57 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         }
     }
 
-    /// Hands the words of `heard` to the team, and says what became of them; none where they were forgotten.
+    /// Hands the words and the files of the message to the team, and says what became of them; none where they were
+    /// forgotten. Files that Slack does not show cost the task nothing else.
     fn hand(
         &self,
-        heard: &Heard,
+        beside: Beside<'_>,
         room: &Room,
+        settings: &SlackSettings,
         now: At,
     ) -> Result<Option<Utterance>, Unsettled> {
+        let (heard, is_hidden) = (beside.heard, beside.is_hidden());
         let message = heard.message();
         if !self.step(&message, ChatStep::Handed, now)? {
             return Ok(None);
         }
+        let own = Talk {
+            before: Vec::new(),
+            ..beside.talk.unwrap_or_default()
+        };
+        let files = self.slack.files(&own, &heard.from, &self.approvals);
+        let mut files = files.theirs();
+        self.mind.clean(&mut files, settings);
         let handover = self.team.hand(&ChatTask {
             message: message.clone(),
             thread: heard.thread(),
             by: Self::asker(heard, room),
             words: ChatWords::from(heard.words.clone()),
+            files: files.clone(),
         })?;
-        Ok(Some(match handover {
+        let taken = match handover {
             Handover::Taken => {
                 self.step(&message, ChatStep::Tasked, now)?;
-                line(TAKEN)
+                line(if is_hidden { TAKEN_ALONE } else { TAKEN })
             }
+            Handover::Added { .. } if is_hidden => line(PASSED_ON_ALONE),
             Handover::Added { id: Some(id) } => {
                 self.told(&format!("Passed on to {id}."), Vec::new(), PASSED_ON)
             }
             Handover::Added { id: None } => line(PASSED_ON),
-            Handover::Over => line(OVER),
-            Handover::NoRight => line(NO_TASKS),
-            Handover::Credential => line(CREDENTIAL),
+            Handover::Over => return Ok(Some(line(OVER))),
+            Handover::NoRight => return Ok(Some(line(NO_TASKS))),
+            Handover::Credential => return Ok(Some(line(CREDENTIAL))),
             Handover::TooLong { most } => {
                 let text = format!(
                     "A task has {most} characters at most. Please send it again, shorter."
                 );
-                self.told(&text, Vec::new(), "This is too long for a task.")
+                let plain = "This is too long for a task.";
+                return Ok(Some(self.told(&text, Vec::new(), plain)));
             }
-            Handover::TooMany => line(NO_MORE_TASKS),
-        }))
+            Handover::TooMany => return Ok(Some(line(NO_MORE_TASKS))),
+        };
+        Ok(Some(taken.with(&files)))
     }
 
     /// `text` with `proofs` where it may leave, else `plain`.
@@ -598,14 +662,16 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         }))
     }
 
-    /// The answer to the question `heard`, where a source gives one.
+    /// The answer to the question, where a source or one of its files gives one.
     fn reply(
         &self,
-        heard: &Heard,
+        Beside { heard, talk }: Beside<'_>,
         grant: SlackGrant,
         settings: &SlackSettings,
     ) -> Result<Answered, Unsettled> {
-        let before = self.slack.before(heard, &self.own)?;
+        let talk = talk?;
+        let files = self.slack.files(&talk, &heard.from, &self.approvals);
+        let before = talk.before;
         let thread: Vec<Earlier> = before
             .iter()
             .map(|remark| Earlier {
@@ -620,32 +686,37 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             })
             .collect();
         let (shelf, rules) = (self.team.shelf()?, self.team.rules()?);
+        let given = files.all();
         let replied = self.mind.reply(&ChatQuestion {
             question: &heard.words,
             thread: &thread,
+            files: &given,
             shelf: &shelf,
             level: grant.level,
             rules: &rules,
             settings,
         });
         Ok(match replied.map(|replied| replied.reply) {
-            Ok(Reply::Told(leaving)) => Answered::Here(Utterance::Answer(leaving)),
+            Ok(Reply::Told(leaving)) => {
+                Answered::Here(Utterance::Answer(leaving).with(&given))
+            }
             Ok(Reply::Security) => Answered::Here(line(SECURITY)),
-            Ok(Reply::Unknown) => Answered::Nowhere { before },
+            Ok(Reply::Unknown) => Answered::Nowhere { before, files },
             Err(error) => {
                 tracing::warn!(%error, "slack: a question has no answer");
-                Answered::Nowhere { before }
+                Answered::Nowhere { before, files }
             }
         })
     }
 
     /// Asks the team what `heard` asks, and says what became of that; none where the question was forgotten. Of what was
-    /// said `before` it, the words of the asker and of the application go along alone.
+    /// said `before` it, the words of the asker and of the application go along alone, and of the `files` the asker's.
     fn pass(
         &self,
         heard: &Heard,
         room: &Room,
-        before: Vec<Remark>,
+        (before, files): (Vec<Remark>, Files),
+        settings: &SlackSettings,
         now: At,
     ) -> Result<Option<Utterance>, Unsettled> {
         let message = heard.message();
@@ -654,10 +725,15 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         }
         let after: Vec<_> = before.iter().map(|remark| heard.at(remark.time)).collect();
         // Slack still shows a message that was forgotten here alone, and what was said after it may repeat it.
+        let mut files = files.theirs();
         let before = match after.iter().any(|message| self.book().forgot(message)) {
-            true => Vec::new(),
+            true => {
+                files.retain(|file| !file.earlier);
+                Vec::new()
+            }
             false => before,
         };
+        self.mind.clean(&mut files, settings);
         let said = before.into_iter().filter_map(|remark| {
             let by = match remark.by {
                 Speaker::Own => Before::Application,
@@ -674,9 +750,10 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             words: ChatWords::from(heard.words.clone()),
             before: said.collect(),
             after,
+            files: files.clone(),
         })?;
         Ok(Some(match asked {
-            Asked::Taken => line(PASSED),
+            Asked::Taken => line(PASSED).with(&files),
             Asked::NoRight => line(UNKNOWN),
             Asked::Credential => line(CREDENTIAL),
             Asked::TooLong { most } => {

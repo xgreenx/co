@@ -23,6 +23,7 @@ use thiserror::Error;
 use unicode_normalization::UnicodeNormalization as _;
 
 use crate::{
+    files::FilesTold,
     layout::Layout,
     sites::OwnSites,
 };
@@ -243,6 +244,12 @@ impl Leaving {
             0 => whole,
             pairs => &inner[..inner.len() - pairs],
         }
+    }
+
+    /// It, with what is `told` of the files below it.
+    pub fn and(mut self, told: FilesTold<'_>) -> Leaving {
+        self.layout.push(told.to_string());
+        self
     }
 
     /// The text as its reader sees it.

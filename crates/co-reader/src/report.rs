@@ -382,6 +382,7 @@ impl ReportReader {
             schema: &schema,
             dollars: dollars.as_deref(),
             looks: None,
+            blocks: false,
         };
         let session = Headless {
             program: &self.program,

@@ -1,6 +1,7 @@
 //! What people handed to the team in a chat and what each was answered, in a file of the daemon's own.
 
 use std::{
+    collections::BTreeSet,
     fs,
     io::{
         self,
@@ -27,6 +28,7 @@ use co_core::{
     TaskId,
     Whole as _,
 };
+use co_messages::files::Sum;
 use co_slack::{
     Asked,
     Cancelled,
@@ -54,6 +56,10 @@ use serde::{
 
 use super::{
     news::Happened,
+    posted::{
+        Keeps,
+        Posted,
+    },
     questions::{
         Question,
         QuestionEnd,
@@ -93,6 +99,9 @@ pub struct Given {
     /// Whether the manager hears by it that the day is full: of a day's messages refused as one task too many, the
     /// first.
     pub tells_full: bool,
+    /// Its files; none where it was refused.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Posted>,
 }
 
 impl Given {
@@ -186,6 +195,16 @@ pub struct Opened {
     pub kept_back: bool,
 }
 
+/// What went on of forgotten messages.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Forgotten {
+    /// The numbers under which their words may have gone to the team, each with the time from which its messages hold
+    /// them.
+    pub passed_on: Vec<(ChatTaskId, At)>,
+    /// The files that no entry names any more.
+    pub files: BTreeSet<Sum>,
+}
+
 /// All that was handed in or told, and is kept.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -230,6 +249,17 @@ impl Handed {
         &self.asked
     }
 
+    /// The files that what was handed in names.
+    pub fn files(&self) -> BTreeSet<Sum> {
+        let given = self.given.iter().flat_map(|given| &given.files);
+        let asked = self.asked.iter().flat_map(Question::files);
+        given
+            .chain(asked)
+            .filter_map(Posted::sum)
+            .cloned()
+            .collect()
+    }
+
     /// The question `id`, which the team has not ended; refused for a task's number and one that is unknown.
     pub fn question(&self, id: ChatTaskId) -> Result<&Question, Refusal> {
         if self.given.iter().any(|given| given.id == id) {
@@ -242,20 +272,30 @@ impl Handed {
             .open()
     }
 
-    /// Takes the question `ask` at `now`, or refuses it, by `terms`. A message that came before is answered as it was.
-    pub fn ask(&mut self, ask: &TeamQuestion, terms: Terms<'_>, now: At) -> Asked {
+    /// Takes the question `ask` at `now`, or refuses it, by `terms`. A message that came before is answered as it was. Its
+    /// files are stored first: where that fails, nothing is taken.
+    pub fn ask(
+        &mut self,
+        ask: &TeamQuestion,
+        terms: Terms<'_>,
+        keeps: Keeps<'_>,
+        now: At,
+    ) -> Result<Asked, Refusal> {
         if let Some(before) = self
             .asked
             .iter()
             .find(|question| question.message == ask.message)
         {
-            return before.answer.clone();
+            return Ok(before.answer.clone());
         }
-        let judged = terms.judge(ask, &self.asked, now);
+        let mut judged = terms.judge(ask, &self.asked, now);
+        if let Ok(said) = &mut judged {
+            said.files = keeps.keep(&ask.files)?;
+        }
         let question = Question::of(self.next(), ask, judged, now);
         let answer = question.answer.clone();
         self.asked.push(question);
-        answer
+        Ok(answer)
     }
 
     /// Ends the question `id` as `kind` says; its thread hears it at `now`.
@@ -312,29 +352,34 @@ impl Handed {
     }
 
     /// Takes `task` at `now`, or refuses it, by `terms` and the tasks that are `opened`. A message that came before is
-    /// answered as it was.
+    /// answered as it was. Its files are stored first: where that fails, nothing is taken.
     pub fn take(
         &mut self,
         task: &ChatTask,
         terms: Terms<'_>,
+        keeps: Keeps<'_>,
         opened: &[Opened],
         now: At,
-    ) -> Handover {
+    ) -> Result<Handover, Refusal> {
         if let Some(given) = self
             .given
             .iter()
             .find(|given| given.message == task.message)
         {
-            return given.answer.clone();
+            return Ok(given.answer.clone());
         }
         if opened
             .iter()
             .any(|opened| opened.chatted.message == task.message)
         {
-            return Handover::Taken;
+            return Ok(Handover::Taken);
         }
         let answer = self.judge(task, terms, opened, now);
         let is_kept = matches!(answer, Handover::Taken | Handover::Added { .. });
+        let files = match is_kept {
+            true => keeps.keep(&task.files)?,
+            false => Vec::new(),
+        };
         let tells_full = answer == Handover::TooMany
             && !self.within_a_day(now).any(|before| before.tells_full);
         let id = self.next();
@@ -347,8 +392,9 @@ impl Handed {
             words: is_kept.then(|| task.words.clone()),
             answer: answer.clone(),
             tells_full,
+            files,
         });
-        answer
+        Ok(answer)
     }
 
     fn judge(
@@ -526,14 +572,14 @@ impl Handed {
         self.told.push(Told { id, at, what });
     }
 
-    /// Lets go of the words of each of `messages` and has the application forget it. Answers the numbers under which its
-    /// words may have gone on to the team, each with the time from which its messages hold them: an addition goes under
-    /// its own number, and under its task's each time that comes again.
+    /// Lets go of the words and the files of each of `messages` and has the application forget it. Of what went on, an
+    /// addition goes under its own number, and under its task's each time that comes again.
     pub fn forget(
         &mut self,
         messages: impl IntoIterator<Item = ChatMessage>,
         now: At,
-    ) -> Vec<(ChatTaskId, At)> {
+    ) -> Forgotten {
+        let named = self.files();
         let mut passed_on = Vec::new();
         for message in messages {
             let added = self.given.iter().filter(|given| {
@@ -547,6 +593,7 @@ impl Handed {
                 .filter(|given| given.message == message)
             {
                 given.words = None;
+                given.files.clear();
                 if matches!(given.answer, Handover::Taken | Handover::Added { .. }) {
                     passed_on.push((given.id, given.at));
                 }
@@ -576,7 +623,10 @@ impl Handed {
             });
             self.announce(NewsKind::Forget { message }, now);
         }
-        passed_on
+        Forgotten {
+            passed_on,
+            files: &named - &self.files(),
+        }
     }
 
     /// What `co task new` writes of the task `id`; refused for one that is no task, is cancelled or is unknown.
@@ -645,7 +695,8 @@ impl Handed {
     }
 
     /// Lets go what is older than [`KEPT`] and `is_done`: a task that is not open yet stays with what was added to it
-    /// until it is, or until it is cancelled, and a question until the team ends it.
+    /// until it is, or until it is cancelled, and a question until the team ends it. What has files stays: nothing else
+    /// names them, and the message that brought them to the team tells where they lie.
     pub fn expire(
         &mut self,
         opened: &[Opened],
@@ -663,10 +714,14 @@ impl Handed {
             let is_told_again =
                 matches!(given.answer, Handover::Taken | Handover::Added { .. })
                     && waiting.contains(&given.thread);
-            !old(given.at) || !is_done(given.id) || is_told_again
+            !old(given.at)
+                || !is_done(given.id)
+                || is_told_again
+                || !given.files.is_empty()
         });
-        self.asked
-            .retain(|question| !old(question.at) || question.waits());
+        self.asked.retain(|question| {
+            !old(question.at) || question.waits() || !question.files().is_empty()
+        });
         // A wish outlives its task, so that no entry without it reads as a task that waits.
         let given = &self.given;
         self.cancelled.retain(|cancel| {

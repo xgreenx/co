@@ -29,12 +29,17 @@ use thiserror::Error;
 
 use crate::{
     asks::Answerer,
+    files::{
+        GivenFile,
+        Listed,
+    },
     leaving::{
         Leaving,
         Proof,
         Stays,
     },
     session::{
+        Block,
         Bounds,
         Heard,
         cut,
@@ -58,6 +63,8 @@ pub struct Asking<'q> {
     pub question: &'q str,
     /// What was said before in the same place, oldest first.
     pub thread: &'q [Earlier],
+    /// The files that came with it and before it.
+    pub files: &'q [GivenFile],
     /// What answers are drawn from.
     pub shelf: &'q Shelf,
     /// How much of it whoever asks may read.
@@ -131,7 +138,7 @@ pub enum ReplyError {
         /// What it cost.
         spent: Tokens,
     },
-    /// The answer names no line that shows it, or one that no look-up showed.
+    /// The answer names nothing that shows it, or a line that no look-up showed, or a file that was not read.
     #[error("the answer has no proof")]
     Unproved {
         /// What it cost.
@@ -173,6 +180,7 @@ const OUT: &str = "can't be read now";
 struct Given<'q> {
     question: String,
     thread: Vec<Earlier>,
+    files: Vec<Listed<'q>>,
     /// Each repository's version.
     repositories: BTreeMap<&'q str, String>,
     pages: Vec<&'q str>,
@@ -195,11 +203,14 @@ enum Kind {
     Security,
 }
 
-/// A line of a look-up's answer.
+/// What shows a statement.
 #[derive(Deserialize)]
-struct Shown {
-    look: u32,
-    line: usize,
+#[serde(untagged)]
+enum Shown {
+    /// A line of a look-up's answer.
+    Line { look: u32, line: usize },
+    /// A file, by its number.
+    File { file: u32 },
 }
 
 impl<'q> Asking<'q> {
@@ -222,13 +233,30 @@ impl<'q> Asking<'q> {
                     text: cut(&said.text),
                 })
                 .collect(),
+            files: self.files.iter().map(GivenFile::listed).collect(),
             repositories: out.chain(read).collect(),
             pages: shelf.pages.iter().map(|page| page.name.as_str()).collect(),
             sites: self.sites,
         }
     }
 
-    /// `written` as a reply: `shelf` holds every line it names, a look-up showed it, and the text may leave.
+    /// What the session reads: each file that is there, then the question.
+    fn line(&self, shelf: &Shelf) -> Result<String, serde_json::Error> {
+        let files = self.files.iter().filter_map(GivenFile::block);
+        let mut blocks: Vec<Block<'_>> = files.collect::<Result<_, _>>()?;
+        blocks.push(Block::text(input(&self.given(shelf))?));
+        Block::line(&blocks)
+    }
+
+    /// Whether the session read the file `number`.
+    fn has_read(&self, number: u32) -> bool {
+        self.files
+            .iter()
+            .any(|file| file.number == number && file.bytes().is_some())
+    }
+
+    /// `written` as a reply: `shelf` holds every line it names, a look-up showed it, each file it names was read, and the
+    /// text may leave. No link stands for a file, and what a file alone names shows no name.
     fn checked(
         &self,
         shelf: &Shelf,
@@ -240,14 +268,18 @@ impl<'q> Asking<'q> {
             Kind::Unknown => Reply::Unknown,
             Kind::Security => Reply::Security,
             Kind::Told => {
-                let place = |shown: &Shown| {
-                    shelf.place(heard.answered.get(&shown.look)?, shown.line)
+                let place = |shown: &Shown| match *shown {
+                    Shown::Line { look, line } => {
+                        shelf.place(heard.answered.get(&look)?, line).map(Some)
+                    }
+                    Shown::File { file } => self.has_read(file).then_some(None),
                 };
-                let proofs: Option<Vec<Proof>> =
+                let places: Option<Vec<Option<Proof>>> =
                     written.proof.iter().map(place).collect();
-                let Some(mut proofs) = proofs.filter(|proofs| !proofs.is_empty()) else {
+                let Some(places) = places.filter(|places| !places.is_empty()) else {
                     return Err(ReplyError::Unproved { spent });
                 };
+                let mut proofs: Vec<Proof> = places.into_iter().flatten().collect();
                 let mut seen = BTreeSet::new();
                 proofs.retain(|proof| seen.insert(proof.clone()));
                 let looked_up = heard.answered.values().map(String::as_str);
@@ -283,7 +315,7 @@ impl Answerer {
             Command::new(self.replying(asking, &served(&server)?), asking.within)
                 .env(self.payer.session(&self.env))
                 .cwd(&self.folder)
-                .input(input(&asking.given(&shelf))?);
+                .input(asking.line(&shelf)?);
         let done = self.runner.run(&command)?;
         let heard = Heard::<Written>::of(&done.stdout)?;
         let Some(ending) = &heard.ending else {
@@ -318,6 +350,7 @@ impl Answerer {
             schema: SCHEMA,
             dollars: Some(&asking.dollars.to_string()),
             looks: Some(servers),
+            blocks: true,
         };
         self.paid(prompt.trim_end(), &bounds)
     }

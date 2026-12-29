@@ -9,6 +9,7 @@ mod awaited;
 mod callers;
 mod calls;
 mod chat_answers;
+mod chat_files;
 mod chat_members;
 mod chat_news;
 mod chat_questions;

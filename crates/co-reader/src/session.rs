@@ -21,6 +21,7 @@ use co_core::{
     Env,
     Replace as _,
     RunError,
+    attached::FileKind,
     company::OWNER,
 };
 use co_usage::{
@@ -41,6 +42,7 @@ use thiserror::Error;
 
 use crate::{
     config::ReaderToml,
+    files::FileBytes,
     reading::{
         Answer,
         Judged,
@@ -83,21 +85,26 @@ pub(crate) struct Bounds<'b> {
     pub(crate) dollars: Option<&'b str>,
     /// The look-ups it is served, as [`served`] writes them; none for a session without a tool.
     pub(crate) looks: Option<&'b str>,
+    /// Whether it is given [`Block`]s, as [`Block::line`] writes them, and no plain text.
+    pub(crate) blocks: bool,
 }
 
 impl<'b> Bounds<'b> {
-    /// Its flags. With look-ups it prints each step, as [`Heard`] reads them, else its [`HeadlessEnd`] alone.
+    /// Its flags. With look-ups or blocks it prints each step, as [`Heard`] reads them, else its [`HeadlessEnd`] alone.
     pub(crate) fn flags(&self) -> Vec<&'b str> {
         let mut flags = vec!["--json-schema", self.schema.trim_end()];
         if let Some(dollars) = self.dollars {
             flags.extend(["--max-budget-usd", dollars]);
         }
-        match self.looks {
-            Some(servers) => {
-                flags.extend(["--allowedTools", TOOLS, "--mcp-config", servers]);
-                flags.extend(["--output-format", "stream-json", "--verbose"]);
-            }
-            None => flags.extend(["--output-format", "json"]),
+        if let Some(servers) = self.looks {
+            flags.extend(["--allowedTools", TOOLS, "--mcp-config", servers]);
+        }
+        if self.blocks {
+            flags.extend(["--input-format", "stream-json"]);
+        }
+        match self.looks.is_some() || self.blocks {
+            true => flags.extend(["--output-format", "stream-json", "--verbose"]),
+            false => flags.extend(["--output-format", "json"]),
         }
         flags
     }
@@ -201,6 +208,65 @@ impl Payer {
 /// `document` as the JSON a session is given, each `@` escaped.
 pub(crate) fn input(document: &impl Serialize) -> Result<String, serde_json::Error> {
     Ok(serde_json::to_string_pretty(document)?.replace('@', "\\u0040"))
+}
+
+/// A part of what a session is given at once.
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(crate) enum Block<'b> {
+    Image { source: Source<'b> },
+    Document { source: Source<'b> },
+    Text { text: String },
+}
+
+/// The bytes of a [`Block`].
+#[derive(Serialize)]
+pub(crate) struct Source<'b> {
+    r#type: &'static str,
+    media_type: &'static str,
+    data: &'b FileBytes,
+}
+
+impl<'b> Block<'b> {
+    /// The file `data` of `kind`, a picture or a PDF.
+    pub(crate) fn of(kind: FileKind, data: &'b FileBytes) -> Block<'b> {
+        let source = Source {
+            r#type: "base64",
+            media_type: kind.content_type(),
+            data,
+        };
+        match kind {
+            FileKind::Pdf => Block::Document { source },
+            _ => Block::Image { source },
+        }
+    }
+
+    /// `text`, which [`input`] wrote.
+    pub(crate) fn text(text: String) -> Block<'b> {
+        Block::Text { text }
+    }
+
+    /// `blocks` as the one line that a session with `--input-format stream-json` reads.
+    pub(crate) fn line(blocks: &[Block<'_>]) -> Result<String, serde_json::Error> {
+        #[derive(Serialize)]
+        struct Line<'l> {
+            r#type: &'static str,
+            message: Said<'l>,
+        }
+        #[derive(Serialize)]
+        struct Said<'l> {
+            role: &'static str,
+            content: &'l [Block<'l>],
+        }
+        let line = Line {
+            r#type: "user",
+            message: Said {
+                role: "user",
+                content: blocks,
+            },
+        };
+        Ok(serde_json::to_string(&line)? + "\n")
+    }
 }
 
 /// What the reader is given of one note.
@@ -369,13 +435,13 @@ struct Message {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Content {
-    Blocks(Vec<Block>),
+    Blocks(Vec<Printed>),
     Other(IgnoredAny),
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-enum Block {
+enum Printed {
     ToolResult {
         #[serde(default)]
         is_error: bool,
@@ -449,7 +515,7 @@ impl<A: DeserializeOwned> Heard<A> {
                         },
                 } => heard
                     .answered
-                    .extend(blocks.iter().filter_map(Block::answered)),
+                    .extend(blocks.iter().filter_map(Printed::answered)),
                 Line::System { tools } => {
                     heard.served |= tools.iter().any(|tool| tool.starts_with(TOOLS))
                 }
@@ -461,10 +527,10 @@ impl<A: DeserializeOwned> Heard<A> {
     }
 }
 
-impl Block {
+impl Printed {
     /// A look-up's number, with which its answer starts, and the answer, when it was answered.
     fn answered(&self) -> Option<(u32, String)> {
-        let Block::ToolResult {
+        let Printed::ToolResult {
             is_error: false,
             content,
         } = self
@@ -546,6 +612,7 @@ impl Reader<'_> {
             schema: SCHEMA,
             dollars: Some(&dollars),
             looks: Some(&servers),
+            blocks: false,
         };
         let session = Headless {
             program: &self.program,
