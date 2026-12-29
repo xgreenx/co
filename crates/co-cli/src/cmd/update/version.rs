@@ -1193,11 +1193,11 @@ impl Way<'_> {
             let mut stops = Vec::new();
             for fails in self.fails(version, (began, log.after), &named, out)? {
                 let since = fails.since;
+                let line = format!("fails since {since}: {fails}");
                 let fault = Fault::Duty {
                     duty: fails.duty,
-                    what: fails.what,
+                    key: fails.key,
                 };
-                let line = format!("fails since {since}: {fault}");
                 match named.why(&fault) {
                     _ if since < began => {
                         out.print(format_args!("as before, {line}\n"))?
@@ -1289,7 +1289,7 @@ impl Way<'_> {
         let waits = |fails: &Fails| {
             let fault = Fault::Duty {
                 duty: fails.duty.clone(),
-                what: fails.what.clone(),
+                key: fails.key.clone(),
             };
             fails.since >= began && named.why(&fault).is_none()
         };

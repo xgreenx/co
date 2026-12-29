@@ -47,8 +47,9 @@ pub enum Fault {
     Duty {
         /// Its name.
         duty: String,
-        /// The thing, as the duty names it.
-        what: String,
+        /// What the duty knows the thing by. A version before this one reads it as `what`.
+        #[serde(rename = "what")]
+        key: String,
     },
     /// The log has an error of a module.
     Error {
@@ -126,7 +127,7 @@ impl Fault {
 impl Display for Fault {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            Fault::Duty { duty, what } => write!(f, "{duty}, {what}"),
+            Fault::Duty { duty, key } => write!(f, "{duty}, {key}"),
             Fault::Error { module } => write!(f, "an error of {module}"),
             Fault::Panic { file } => write!(f, "a panic in {file}"),
             Fault::Unread { path } => write!(f, "the state {}", path.display()),

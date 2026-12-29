@@ -7963,11 +7963,16 @@ impl Looked {
 
     /// The duty `mail` fails since so long after it began; none that it works.
     fn mail_fails(&self, since: Option<&str>) {
+        self.mail_fails_at("the letters", since);
+    }
+
+    /// The same of its one try, named `what` in a message.
+    fn mail_fails_at(&self, what: &str, since: Option<&str>) {
         let records = Records::in_state(&self.work().join("state")).folder;
         fs::create_dir_all(&records).expect("the records");
         let fails = since.map(|since| {
             format!(
-                "\"the letters\":{{\"since\":\"{}\",\"told\":false}}",
+                "\"letters\":{{\"since\":\"{}\",\"told\":false,\"what\":\"{what}\"}}",
                 self.at(since)
             )
         });
@@ -8167,7 +8172,7 @@ fn the_log_tells_of_a_version_that_wrote_nothing_down() {
 
 /// A duty that fails since the version serves stops it, and nothing else does that a duty can't do. Breaks: stop on what failed
 /// before; on what began to fail after the look; or on what works at the next turn; pass a version whose duty still fails then;
-/// ask again after somebody said why.
+/// ask again after somebody said why, or once its message says it in other words.
 #[test]
 fn a_duty_that_fails_since_a_version_serves_stops_it() {
     let looked = Looked::open();
@@ -8202,6 +8207,14 @@ fn a_duty_that_fails_since_a_version_serves_stops_it() {
             "{said}"
         );
     }
+
+    looked.mail_fails_at("each letter", Some("1ms"));
+    let said = looked.again().expect("the same failure in other words");
+    assert!(
+        said.contains("seen, a caller went away, fails since ")
+            && said.contains("mail, each letter"),
+        "{said}"
+    );
 }
 
 /// Breaks: stop at the first sight of a duty that fails, though its next turn is soon.

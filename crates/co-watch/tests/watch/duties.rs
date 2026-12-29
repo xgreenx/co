@@ -110,7 +110,10 @@ use co_watch::{
         Runs,
         RunsTold,
     },
-    tried::Tried,
+    tried::{
+        Tried,
+        TryKey,
+    },
     watched::WatchedRows,
 };
 use jiff::{
@@ -511,6 +514,12 @@ impl Desk {
             .unwrap();
     }
 
+    /// What the duties can't do, each by its duty and its key.
+    fn fails(&self) -> Vec<(String, String)> {
+        let fails = self.duties.records.fails().expect("the records");
+        fails.into_iter().map(|one| (one.duty, one.key)).collect()
+    }
+
     fn record<T: for<'de> Deserialize<'de>>(&self, name: &str) -> Option<Saved<T>> {
         fs::read(self.record_file(name))
             .ok()
@@ -719,6 +728,10 @@ fn a_cluster_that_does_not_read_for_an_hour_is_told_once_and_once_when_it_reads(
             && !failing.contains("staging"),
         "{failing}"
     );
+    assert_eq!(
+        desk.fails(),
+        [("alerts".into(), "alerts production".into())]
+    );
     desk.clusters.down.lock().unwrap().clear();
     let id = desk.next_id();
     desk.alerts_turn();
@@ -750,6 +763,7 @@ fn a_duty_that_fails_for_an_hour_is_told_to_a_team_lead_once() {
         "{}",
         told.text
     );
+    assert_eq!(desk.fails(), [("alerts".into(), "turn".into())]);
     *desk.clusters.broken.lock().unwrap() = false;
     assert_eq!(desk.alerts_turn(), Passed::Told(Vec::new()));
     assert_eq!(desk.messages(), 2, "it works again");
@@ -779,6 +793,7 @@ impl Duty for Trying {
 fn an_address_that_cannot_be_reached_makes_no_other_hear_twice() {
     let desk = Desk::new();
     let failing = |what: &str, to: &str| Tried {
+        key: TryKey::of("thing", what),
         what: what.to_owned(),
         to: to.to_owned(),
         failed: Some("no answer".to_owned()),

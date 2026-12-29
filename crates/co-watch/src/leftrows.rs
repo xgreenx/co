@@ -40,7 +40,10 @@ use crate::{
         RETRY,
         Tell,
     },
-    tried::Tried,
+    tried::{
+        Tried,
+        TryKey,
+    },
 };
 
 /// The duty: one pass as each UTC day starts, over the plan of each task that closed since the last one.
@@ -137,6 +140,7 @@ impl Duty for LeftRows {
             }
             let plan = self.store.plan(&task.id);
             tried.push(Tried {
+                key: TryKey::of("plan", &task.id),
                 what: format!(
                     "the read of {}'s {}, for its open rows",
                     task.id,

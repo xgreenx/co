@@ -380,6 +380,15 @@ fn a_workflow_whose_runs_do_not_read_is_tried_and_failed() {
         .insert("deploy.yml".to_owned());
     desk.look();
     assert_eq!(failed(&desk), both(true));
+    let keys: Vec<String> = desk
+        .duty
+        .tried()
+        .iter()
+        .map(|one| one.key.to_string())
+        .collect();
+    let both =
+        ["push", "workflow_dispatch"].map(|on| format!("runs {REPO} {on} The site"));
+    assert_eq!(keys, both);
 }
 
 /// Break: keep one record for a workflow, whatever started its runs, and the old ones of another event are told as new.
