@@ -43,6 +43,7 @@ use crate::{
     },
     push::{
         Cleared,
+        JoinedInto,
         OfPush,
     },
     report::Tested,
@@ -135,6 +136,9 @@ pub struct What {
     /// What it is to a push of its commit; none for a run that a push has nothing to do with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push: Option<OfPush>,
+    /// The request that its push joins commits into; none for any other run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joins: Option<JoinedInto>,
     /// Other commands on its files that its job on another machine does too. Each becomes a run of its own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub carries: Vec<What>,
@@ -210,6 +214,7 @@ impl What {
             carried_by: None,
             picked: None,
             push: None,
+            joins: None,
         }
     }
 

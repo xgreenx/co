@@ -46,6 +46,7 @@ use co_run::{
     Entry,
     Files,
     Goes,
+    JoinedInto,
     Joins,
     Lane,
     Lanes,
@@ -85,9 +86,12 @@ use super::{
 };
 use crate::{
     Company,
-    cmd::shims::{
-        git::RealGit,
-        push_stop::Held,
+    cmd::{
+        company::Taking,
+        shims::{
+            git::RealGit,
+            push_stop::Held,
+        },
     },
 };
 
@@ -136,6 +140,8 @@ struct Checking<'a> {
     repo: &'a Repo,
     commit: &'a Sha,
     target: Target,
+    /// The request that it joins commits into; none for any other push.
+    joins: Option<JoinedInto>,
 }
 
 impl Pushing<'_, '_> {
@@ -215,6 +221,7 @@ impl Pushing<'_, '_> {
             repo,
             commit,
             target,
+            joins: Taking::told(self.company.env())?,
         };
         if let Some(why) = &words.unchecked {
             if why.is_empty() {
@@ -482,6 +489,7 @@ impl Queue<'_, '_> {
             tree: Some(checking.files.tree.clone()),
             lane: Lane::Away,
             push: Some(OfPush::Sends(checking.target.clone())),
+            joins: checking.joins.clone(),
             ..self.asked(of, words.collect::<Result<_, _>>()?)?
         })
     }
@@ -570,6 +578,10 @@ impl Queue<'_, '_> {
             );
             return push.ends(turn, false, (not_pushed, finds));
         };
+        if let Some(why) = push.is_left_out() {
+            let not_pushed = format!("**Not pushed: {push}.** {why}");
+            return push.ends(turn, false, (not_pushed, finds));
+        }
         turn.clears(cleared.clone())?;
         match push.sent() {
             Ok(()) => push.ends(turn, true, (push.pushed(&cleared), finds)),
@@ -893,6 +905,22 @@ impl PushRun<'_, '_, '_> {
         format!(
             "**Pushed: {self}**, {how}. Next, for a branch without a pull request: `gh pr create`, then `co pr link`."
         )
+    }
+
+    /// Why its commits no longer go into the request that they were to join: the checks took minutes, in which that may have
+    /// turned ready or merged. None for any other push.
+    fn is_left_out(&self) -> Option<String> {
+        let joins = self.what.joins.as_ref()?;
+        let taking = Taking {
+            company: self.queue.company,
+            request: &joins.request,
+        };
+        taking.refuses(joins.only).unwrap_or_else(|why| {
+            Some(format!(
+                "Whether {} still takes commits in did not read: {why}. Join them again.",
+                joins.request
+            ))
+        })
     }
 
     /// Pushes the commit from its clone, judged as each push of a member is. No session runs it, so the owner's stop is asked

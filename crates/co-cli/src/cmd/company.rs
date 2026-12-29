@@ -153,6 +153,7 @@ pub use hand_up::HandUpArgs;
 pub use handover::HandoverArgs;
 pub use helped::HelpedArgs;
 pub use hold::HoldArgs;
+pub(crate) use join::Taking;
 pub use join::{
     JoinArgs,
     Reached,

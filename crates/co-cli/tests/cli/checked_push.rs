@@ -20,6 +20,10 @@ use std::{
     sync::{
         Arc,
         Mutex,
+        atomic::{
+            AtomicUsize,
+            Ordering::Relaxed,
+        },
         mpsc::{
             self,
             RecvTimeoutError,
@@ -73,6 +77,7 @@ use co_run::{
     What,
 };
 use co_watch::{
+    crowded::ThroughRoute,
     lints::{
         BelowRoute,
         PushedTo,
@@ -364,6 +369,22 @@ impl Joins {
     const HELD: &'static str = "refs/heads/co-join/";
 
     fn new() -> Joins {
+        Joins::of(&Self::listed(), |_| None)
+    }
+
+    /// Both requests as GitHub lists them, that of the branch `theirs` first.
+    fn listed() -> [Listed<'static>; 2] {
+        [
+            Listed::of(pull(URL).number, "theirs", "door"),
+            Listed::of(31, "lights", "lamp"),
+        ]
+    }
+
+    /// Those `listed`, where the daemon tells what a join starts anew as `soon` does, given how often that was asked before.
+    fn of(
+        listed: &[Listed<'_>],
+        soon: impl Fn(usize) -> Option<&'static str> + Send + 'static,
+    ) -> Joins {
         let pushes = Pushes::new();
         let (clone, there) = (pushes.clone(), pushes.there());
         clone.run(&["checkout", "-q", "-b", "theirs", "main"]);
@@ -371,16 +392,11 @@ impl Joins {
         clone.run(&["push", "-q", &there.to_string_lossy(), "theirs"]);
         clone.run(&["checkout", "-q", "lights"]);
         clone.run(&["branch", "-q", "-D", "theirs"]);
-        let number = pull(URL).number;
-        let listed = [
-            Listed::of(number, "theirs", "door"),
-            Listed::of(31, "lights", "lamp"),
-        ];
         let case = &pushes.case;
         Listed::told_by_gh(
             &case.path("bin"),
             &case.path("gh-calls"),
-            &listed,
+            listed,
             (&head, "OPEN"),
         );
         let linked = PrLinked {
@@ -408,25 +424,39 @@ impl Joins {
             tasks: case.folder.root(),
         };
         // Nothing waits for its members, and no message is stopped.
-        stand_in.serve(|asked: Request<IgnoredAny>| match asked.route.as_str() {
-            StandsRoute::NAME => Answer::of(&None::<String>),
-            ClippyRoute::NAME | BelowRoute::NAME => Answer::refused("not here"),
-            _ => Answer::of(&[(); 0]),
-        });
+        let looks = AtomicUsize::new(0);
+        stand_in.serve(
+            move |asked: Request<IgnoredAny>| match asked.route.as_str() {
+                StandsRoute::NAME => Answer::of(&None::<String>),
+                ThroughRoute::NAME => Answer::of(&soon(looks.fetch_add(1, Relaxed))),
+                ClippyRoute::NAME | BelowRoute::NAME => Answer::refused("not here"),
+                _ => Answer::of(&[(); 0]),
+            },
+        );
         Joins { pushes, tools }
     }
 
     /// Whether a join of `lights` went, and all that it said.
     fn joins(&self) -> (bool, String) {
+        Self::ended(self.call().output().expect("co runs"))
+    }
+
+    /// Whether the join that `ran` went, and all that it said.
+    fn ended(ran: Output) -> (bool, String) {
+        let said = [ran.stdout, ran.stderr].concat();
+        (ran.status.success(), String::from_utf8(said).expect("text"))
+    }
+
+    /// The call that joins `lights`.
+    fn call(&self) -> Command {
         let case = &self.pushes.case;
         let mut co = case.co(&self.pushes.clone(), "ada");
         let path = env::var("PATH").expect("a PATH");
         let folders = [&self.tools, &case.path("builds"), &case.path("bin")]
             .map(|folder| folder.display().to_string());
         co.env("PATH", format!("{}:{path}", folders.join(":")));
-        let ran = co.args(["pr", "join", URL]).output().expect("co runs");
-        let said = [ran.stdout, ran.stderr].concat();
-        (ran.status.success(), String::from_utf8(said).expect("text"))
+        co.args(["pr", "join", URL]);
+        co
     }
 
     /// The branches that hold a join.
@@ -475,6 +505,47 @@ fn a_join_whose_checks_failed_leaves_no_branch_and_the_next_one_goes() {
     assert!(went, "{said}");
     assert_ne!(joins.pushes.tip(Joins::THEIRS), before);
     assert_eq!(joins.held(), "");
+}
+
+/// Break: push the commits of a join onto a draft that turned ready while they were checked.
+#[test]
+fn a_join_leaves_a_draft_alone_that_turned_ready_during_its_checks() {
+    let [theirs, own] = Joins::listed();
+    let joins = Joins::of(&[theirs.drafted(), own], |_| None);
+    let before = joins.pushes.tip(Joins::THEIRS);
+    let goes_on = joins.pushes.halts("--workspace");
+    let mut call = joins.call();
+    let call = call.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let call = call.spawn().expect("co runs");
+    joins.pushes.halted();
+    let open = joins.pushes.case.path("bin").join("open.json");
+    Listed::told_in(&open, &Joins::listed());
+    fs::write(goes_on, "0\n").expect("the checks go on");
+    let (went, said) = Joins::ended(call.wait_with_output().expect("its end"));
+    assert!(!went, "{said}");
+    assert!(said.contains("turned ready while your commits"), "{said}");
+    assert_eq!(joins.pushes.tip(Joins::THEIRS), before);
+    assert_eq!(joins.held(), "");
+}
+
+/// Breaks: ask only before the checks whether a ready request is about to merge; or push nothing to a draft that stays one.
+#[test]
+fn a_join_asks_right_before_its_push_whether_the_request_merges_soon() {
+    let soon = |looks| (looks > 0).then_some("its reviews (1 given)");
+    let joins = Joins::of(&Joins::listed(), soon);
+    let before = joins.pushes.tip(Joins::THEIRS);
+    let (went, said) = joins.joins();
+    assert!(!went, "{said}");
+    assert!(!joins.pushes.checked().is_empty(), "{said}");
+    assert!(said.contains("merges within minutes"), "{said}");
+    assert_eq!(joins.pushes.tip(Joins::THEIRS), before);
+
+    let [theirs, own] = Joins::listed();
+    let joins = Joins::of(&[theirs.drafted(), own], |_| None);
+    let before = joins.pushes.tip(Joins::THEIRS);
+    let (went, said) = joins.joins();
+    assert!(went, "{said}");
+    assert_ne!(joins.pushes.tip(Joins::THEIRS), before);
 }
 
 /// The compiler's remark by which it offers to take out what `lit` does, in the second line of `src/lamp.rs`.
