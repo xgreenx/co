@@ -544,8 +544,8 @@ fn the_base_of_an_open_request_is_read_before_the_next_push() {
     assert_eq!(built, [&newer, &first, base, &second].map(Sha::to_string));
 }
 
-/// Breaks: leave a merge that waits for its build alone behind the pushes; build its head after the push; or build it again at
-/// the next one.
+/// Breaks: leave a merge that waits for its build alone behind the pushes; build its head after the push; build it again at
+/// the next one; or build it beside the base of a push, which gives up before a third build ends.
 #[test]
 fn a_head_whose_merge_waits_is_read_before_the_push() {
     let clone = Clone::new();
@@ -559,7 +559,7 @@ fn a_head_whose_merge_waits_is_read_before_the_push() {
     let Pointed { base, head, .. } = &clone.pushed.change;
     let built = clone.desk.compiler.asked().into_iter();
     let built: Vec<String> = built.map(|(_, commit)| commit).collect();
-    let due = [base, &merges, head, &next.change.head];
+    let due = [base, head, &merges, &next.change.head];
     assert_eq!(built, due.map(Sha::to_string));
 }
 
