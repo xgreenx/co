@@ -256,10 +256,15 @@ impl Drop for Newcomer {
 /// A release's program reads a project in each language that it has never heard of. Breaks: read our own projects alone, or need
 /// a setting that `co init` does not write.
 #[test]
-#[ignore = "needs a Mac without a company, a network, the compilers of three languages and a program that CO_PROGRAM names"]
 fn a_new_company_reads_public_projects() -> Outcome {
-    let program = env::var_os(PROGRAM)
-        .ok_or_else(|| io::Error::other(format!("{PROGRAM} names no program")))?;
+    let top = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let ran = Command::new("sh")
+        .arg("scripts/stranger/compilers.sh")
+        .current_dir(&top)
+        .status()?;
+    assert!(ran.success(), "{ran}");
+    let program =
+        env::var_os(PROGRAM).map_or_else(|| top.join("target/debug/co"), PathBuf::from);
     let newcomer = Newcomer::with(Path::new(&program))?;
     let mut lacks = Vec::new();
     for project in &PROJECTS {
