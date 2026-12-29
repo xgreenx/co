@@ -2,9 +2,13 @@
 //! call read, wrote and printed.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     ffi::OsStr,
     fs,
+    mem,
     path::{
         Path,
         PathBuf,
@@ -137,6 +141,9 @@ pub struct ToolResponse {
 /// A pull request as a link or a ref's path names it.
 static REQUEST: LazyLock<Regex> = pattern!(r"\b(?:pull|pr)/(\d+)\b");
 
+/// The options of `gh pr` and `co pr` with a value behind them that is no pull request's number.
+const VALUED: [&str; 6] = ["-R", "--repo", "-L", "--limit", "-i", "--interval"];
+
 /// The tools that write a file whole or in part.
 const WRITES: [&str; 3] = ["Write", "Edit", "MultiEdit"];
 
@@ -145,8 +152,8 @@ const CREATED: &str = "File created successfully at";
 
 impl ToolCall {
     /// The numbers of the pull requests Bash's command line names: each in a link, a `pull/<n>` or `pr/<n>` path, and
-    /// each number of a line that says `pr` or `verdict`. A message that names one is no work on it, and neither is a
-    /// heredoc's text.
+    /// each number that `gh pr`, `co pr` or `co verdict` takes, itself or by a variable of the line. A message that names one
+    /// is no work on it, and neither is a heredoc's text.
     pub fn requests(&self) -> BTreeSet<u64> {
         let words: Vec<&str> = self.tool_input.typed().collect();
         if words
@@ -160,10 +167,59 @@ impl ToolCall {
             .flat_map(|word| REQUEST.captures_iter(word))
             .filter_map(|found| found[1].parse().ok())
             .collect();
-        if words.iter().any(|word| ["pr", "verdict"].contains(word)) {
-            requests.extend(words.iter().filter_map(|word| word.parse::<u64>().ok()));
-        }
+        requests.extend(
+            self.tool_input
+                .before_text()
+                .map_or_else(Vec::new, ToolCall::taken),
+        );
         requests
+    }
+
+    /// The numbers that `gh pr`, `co pr` and `co verdict` take in `line`.
+    fn taken(line: &str) -> Vec<u64> {
+        // What each variable of the line holds: the words of a loop, or the value of `name=value`.
+        let mut held: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        let mut taken = Vec::new();
+        for command in line.split([';', '|', '&', '(', '`', '\n']) {
+            let mut words = Vec::new();
+            for word in ToolInput::split(command).filter(|word| !word.is_empty()) {
+                let name = word.strip_prefix('$');
+                let name = name.map(|name| name.trim_matches(['{', '}']));
+                match name.and_then(|name| held.get(name)) {
+                    Some(values) => words.extend(values),
+                    None => words.push(word),
+                }
+            }
+            if let ["for", name, "in", values @ ..] = words.as_slice() {
+                held.insert(name, values.to_vec());
+                continue;
+            }
+            if let Some((name, value)) =
+                words.first().and_then(|word| word.split_once('='))
+            {
+                held.insert(name, vec![value]);
+            }
+            let programs = words.iter().map(|word| word.rsplit('/').next());
+            let Some((at, program)) = programs
+                .enumerate()
+                .find(|(_, program)| matches!(program, Some("gh" | "co")))
+            else {
+                continue;
+            };
+            let mut valued = false;
+            let mut args = words[at + 1..].iter().filter(|arg| {
+                !mem::replace(&mut valued, VALUED.contains(arg)) && !arg.starts_with('-')
+            });
+            let on_requests = match args.next() {
+                Some(&"pr") => true,
+                Some(&"verdict") => program == Some("co"),
+                _ => false,
+            };
+            if on_requests {
+                taken.extend(args.filter_map(|arg| arg.parse::<u64>().ok()));
+            }
+        }
+        taken
     }
 
     /// Whether the command line speaks of a workflow.
