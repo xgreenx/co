@@ -515,7 +515,7 @@ impl Desk {
     }
 
     /// What the duties can't do, each by its duty and its key.
-    fn fails(&self) -> Vec<(String, String)> {
+    fn failing(&self) -> Vec<(String, String)> {
         let fails = self.duties.records.fails().expect("the records");
         fails.into_iter().map(|one| (one.duty, one.key)).collect()
     }
@@ -729,7 +729,7 @@ fn a_cluster_that_does_not_read_for_an_hour_is_told_once_and_once_when_it_reads(
         "{failing}"
     );
     assert_eq!(
-        desk.fails(),
+        desk.failing(),
         [("alerts".into(), "alerts production".into())]
     );
     desk.clusters.down.lock().unwrap().clear();
@@ -763,7 +763,7 @@ fn a_duty_that_fails_for_an_hour_is_told_to_a_team_lead_once() {
         "{}",
         told.text
     );
-    assert_eq!(desk.fails(), [("alerts".into(), "turn".into())]);
+    assert_eq!(desk.failing(), [("alerts".into(), "turn".into())]);
     *desk.clusters.broken.lock().unwrap() = false;
     assert_eq!(desk.alerts_turn(), Passed::Told(Vec::new()));
     assert_eq!(desk.messages(), 2, "it works again");
