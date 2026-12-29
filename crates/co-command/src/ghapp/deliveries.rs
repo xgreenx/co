@@ -1,6 +1,6 @@
 //! The App's webhook deliveries: GitHub sends each event once and lists for three days whether the attempt was taken;
 //! an event whose attempt failed comes again only when GitHub is asked for another: at the daemon's start, once the
-//! listener says that it missed some, and once none came for a while.
+//! listener says that it missed some, once none came for a while, and at a steady pace.
 
 use std::{
     collections::HashSet,
@@ -53,15 +53,18 @@ pub struct Waits {
     pub first: Duration,
     /// The longest; once nothing was missed for that long, the next wait is the first again.
     pub longest: Duration,
+    /// The longest between two asks, whatever comes: a few events may be lost among others that come.
+    pub steady: Duration,
 }
 
 impl Waits {
     /// The daemon's: a missed event comes ten minutes late at the most, for six asks an hour while the listener keeps
-    /// missing some, or while a silence lasts.
+    /// missing some, while a silence lasts, and while all is well.
     pub const DAEMON: Waits = Waits {
         quiet: Duration::from_secs(300),
         first: ANSWERED.unsigned_abs(),
         longest: Duration::from_secs(600),
+        steady: Duration::from_secs(600),
     };
 }
 
@@ -87,6 +90,8 @@ enum Why {
     SilenceEnded,
     /// The ask before failed, and a delivery came.
     Failed,
+    /// The last ask was long ago.
+    Steady,
 }
 
 /// One attempt to deliver an event, as GitHub lists it.
@@ -143,13 +148,14 @@ impl<H: Http, C: Clock> App<H, C> {
     /// [`App::redeliver`] now, and again after each word of missed events, one ask at a time at `waits`: what is missed
     /// while an ask waits or runs makes one more after it. It asks in a silence too, and once more after the first
     /// delivery that ends one, as GitHub may still wait for the last attempts of it. A delivery after
-    /// an ask that failed makes one more too, at the same waits: it shows that GitHub is reached. Returns once nobody can
-    /// tell of any.
+    /// an ask that failed makes one more too, at the same waits: it shows that GitHub is reached. No ask is longer ago
+    /// than the steady wait. Returns once nobody can tell of any.
     pub fn follow(&self, asked: &Asked, signals: &Signals, waits: Waits) {
         let mut failed = !self.ask(asked, Why::Start);
         // Whether a delivery came since the ask that failed.
         let mut reached = false;
         let mut came = Instant::now();
+        let mut last = came;
         // How long no delivery came by the next ask of a silence.
         let mut silence = waits.quiet;
         let mut wait = waits.first;
@@ -174,7 +180,8 @@ impl<H: Http, C: Clock> App<H, C> {
                 due = None;
                 failed = !self.ask(asked, why);
                 reached = false;
-                calm = Instant::now() + waits.longest;
+                last = Instant::now();
+                calm = last + waits.longest;
                 continue;
             }
             let quiet = came + silence;
@@ -182,9 +189,18 @@ impl<H: Http, C: Clock> App<H, C> {
                 silence += silence.min(waits.longest);
                 failed = !self.ask(asked, Why::Silence);
                 reached = false;
+                last = Instant::now();
                 continue;
             }
-            let next = due.map_or(quiet, |(at, _)| at.min(quiet));
+            let steady = last + waits.steady;
+            if steady <= now {
+                failed = !self.ask(asked, Why::Steady);
+                reached = false;
+                last = Instant::now();
+                continue;
+            }
+            let idle = quiet.min(steady);
+            let next = due.map_or(idle, |(at, _)| at.min(idle));
             match signals.arrived.recv_timeout(next - now) {
                 Ok(()) => {
                     came = Instant::now();
