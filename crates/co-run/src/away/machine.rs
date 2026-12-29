@@ -565,6 +565,14 @@ impl<W: Write> Heard<'_, W> {
         }
     }
 
+    /// Puts what a reader gets of `line` into the log, and counts its tests in `ran`.
+    fn keeps(&mut self, line: &str, ran: &mut Ran) {
+        for line in self.offers.read(line) {
+            ran.read(&line, self.job);
+            self.log.add(line);
+        }
+    }
+
     /// The exit code of the job. None where its files went as a difference that the machine did not take.
     fn end(mut self, call: &mut Call, waits: &Path) -> Result<Option<i32>, Stays> {
         let first = self.place(waits).ok_or_else(|| call.closed())?;
@@ -585,10 +593,7 @@ impl<W: Write> Heard<'_, W> {
                 Ok(line) => {
                     unapplied |= line == UNAPPLIED;
                     if let Some(line) = held.replace(line) {
-                        for line in self.offers.read(&line) {
-                            ran.read(&line, self.job);
-                            self.log.add(line);
-                        }
+                        self.keeps(&line, &mut ran);
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => break held,
