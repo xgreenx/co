@@ -28,8 +28,6 @@ reasons = ["macos"]
 #   private one the machine gets its files from here, `main` for its image included, and needs a recipe for it. Without this
 #   line a private one stays.
 # here = ["ada/letters"]
-#   The commands whose text is all that is asked for.
-# programs = ["cargo test", "cargo check"]
 #   How a part of a branch's name begins whose work nobody outside may see before it is merged: it goes to `machine`, and never
 #   where GitHub shows it.
 # unseen = ["private-"]

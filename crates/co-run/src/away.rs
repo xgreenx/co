@@ -1,5 +1,5 @@
 //! Which run may leave this machine: its files are those of a pushed commit, or such a commit's with changes of text that the
-//! search before a push passes, and its command is one that text answers, in plain words. A private repository goes to the
+//! search before a push passes, and no word of its command is a place on this machine. A private repository goes to the
 //! company's own machine alone, and only where the settings name it. What nobody released yet goes where no stranger reads it.
 
 use std::{
@@ -94,9 +94,6 @@ pub(crate) use sends::{
 /// Where GitHub shows its repositories.
 pub const GITHUB: &str = "https://github.com";
 
-/// The options of the browser tests whose value picks tests by name.
-const NAMING: [&str; 3] = ["-g", "--grep", "--grep-invert"];
-
 /// The folder that Playwright leaves behind.
 const LEFT_BEHIND: &str = "test-results";
 
@@ -124,8 +121,8 @@ pub struct Leaves {
     /// The repositories whose runs stay on this machine: every other one goes, a private one too. Without this list a private
     /// one stays.
     here: Option<BTreeSet<Repo>>,
-    /// The commands that text answers.
-    pub(crate) programs: Vec<Program>,
+    #[serde(default, rename = "programs")]
+    _programs: Gone,
     #[serde(default, rename = "repositories")]
     _repositories: Gone,
     #[serde(default, rename = "unpushed")]
@@ -579,32 +576,10 @@ impl Away<'_> {
     /// The words that the other machine gets: `what`'s own, in its folder.
     fn command(&self, what: &What) -> Result<Vec<String>, Stays> {
         let command = &what.command;
+        if let Some(place) = command.iter().find(|word| Word(word).is_here()) {
+            return Err(Stays::Here(format!("{place:?} is a place on this machine")));
+        }
         let browser = command.iter().any(|word| word == "playwright");
-        let befores = [""].into_iter().chain(command.iter().map(String::as_str));
-        if let Some((_, odd)) = befores
-            .zip(command)
-            .find(|(before, word)| !Word(word).goes(before, browser))
-        {
-            let why = format!("the other machine takes plain words alone, not {odd:?}");
-            return Err(match odd.contains(' ') {
-                true => Stays::Amiss(format!(
-                    "{why}: write each word by itself, without quotes around them"
-                )),
-                false => Stays::Here(why),
-            });
-        }
-        if !self
-            .leaves
-            .programs
-            .iter()
-            .any(|program| program.starts(command))
-        {
-            let asked: Vec<&str> = command.iter().take(3).map(String::as_str).collect();
-            return Err(Stays::Here(format!(
-                "text from another machine does not answer `{}`",
-                asked.join(" ")
-            )));
-        }
         let threads = self.leaves.threads;
         if browser
             && Word::workers(command).any(|asked| {
@@ -620,11 +595,6 @@ impl Away<'_> {
         let folder = what.folder.to_string_lossy();
         if folder.is_empty() {
             return Ok(command.clone());
-        }
-        if !Word(&folder).plain() {
-            return Err(Stays::Here(format!(
-                "the other machine takes plain words alone, not the folder {folder:?}"
-            )));
         }
         let within = ["env", "-C", &folder].map(str::to_owned);
         Ok(within.into_iter().chain(command.iter().cloned()).collect())
@@ -830,53 +800,21 @@ impl Files<'_> {
     }
 }
 
-/// A word of a command, which no shell reads on its way.
+/// A word of a command, which goes as it is: no shell reads it on its way.
 struct Word<'w>(&'w str);
 
-impl<'w> Word<'w> {
-    /// Whether the other machine may read it behind `before`. In a command of browser tests a name of a test goes as one
-    /// word, whatever it holds but a place on this machine.
-    fn goes(&self, before: &str, browser: bool) -> bool {
-        if browser && NAMING.contains(&before) {
-            return self.names();
-        }
-        match self.0.split_once('=') {
-            Some((option, name)) if browser && NAMING.contains(&option) => {
-                Word(name).names()
-            }
-            _ => self.plain(),
-        }
-    }
-
-    /// Whether it names no place on this machine, behind a sign or an option's letter either, and no shell reads it
-    /// otherwise.
-    fn plain(&self) -> bool {
+impl Word<'_> {
+    /// Whether it names a place on this machine, which another one lacks: a path from the root, from a home folder or out of
+    /// the checkout, behind a sign or an option's letter too.
+    fn is_here(&self) -> bool {
         let word = self.0;
-        let known = |c: char| c.is_ascii_alphanumeric() || "_:=.,/@+-".contains(c);
-        let letter = word.starts_with('-') && !word.starts_with("--");
-        !word.is_empty()
-            && word.chars().all(known)
-            && !word.contains("..")
-            && !(letter && word.contains('/'))
-            && self.before(&['/']).all(|before| {
-                before.is_some_and(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
-            })
-    }
-
-    /// Whether it is a name of tests, in one line, that holds no place on this machine.
-    fn names(&self) -> bool {
-        !self.0.is_empty()
-            && self.0.chars().all(|c| matches!(c, ' '..='~'))
-            && self.before(&['/', '~']).all(|before| {
-                before.is_some_and(|c| c.is_ascii_alphanumeric() || "_.".contains(c))
-            })
-    }
-
-    /// What stands before each of `signs` in it; none at its start.
-    fn before(&self, signs: &'w [char]) -> impl Iterator<Item = Option<char>> + 'w {
-        let word = self.0;
-        word.match_indices(signs)
-            .map(move |(at, _)| word[..at].chars().next_back())
+        let letter = word.starts_with('-') && word.chars().nth(2) == Some('/');
+        let within = |c: char| c.is_alphanumeric() || "_.-@*?])}".contains(c);
+        let begins = word.match_indices(['/', '~']).any(|(at, _)| {
+            let before = word[..at].chars().next_back();
+            !before.is_some_and(within)
+        });
+        begins || letter || word.split(|c: char| !within(c)).any(|part| part == "..")
     }
 
     /// How many workers `command` asks for, each time it says so.

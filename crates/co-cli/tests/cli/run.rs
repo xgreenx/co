@@ -283,7 +283,7 @@ impl Case {
         let (company, case) = Case::scripted("");
         case.settings(
             &company,
-            "[leaves]\nmachine = \"work/other\"\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n",
+            "[leaves]\nmachine = \"work/other\"\nunseen = []\nthreads = 4\n",
         );
         let loom = "https://github.com/grace/loom.git";
         case.path("clone")
@@ -314,7 +314,7 @@ impl Case {
         let lanes = company.at("build/lanes.toml");
         let settings = fs::read_to_string(&lanes).expect("the settings");
         let of = "[repo.\"ada/engine\"]";
-        let leaves = "[leaves]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
+        let leaves = "[leaves]\nunseen = []\nthreads = 4\n\n\
                       [leaves.hosted.\"ada/engine\"]\nstarts = [\"sandbox-exec\"]\n";
         fs::write(&lanes, settings.replacen(of, &format!("{leaves}\n{of}"), 1))
             .expect("the settings");
@@ -884,28 +884,20 @@ fn a_run_for_another_machine_alone_goes_there_once_another_run_did() {
 
     let lanes = company.at("build/lanes.toml");
     let settings = fs::read_to_string(&lanes).expect("the settings");
-    let leaves = "[leaves]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n[repo.\"ada/engine\"]";
+    let leaves = "[leaves]\nunseen = []\nthreads = 4\n\n[repo.\"ada/engine\"]";
     fs::write(
         &lanes,
         settings.replacen("[repo.\"ada/engine\"]", leaves, 1),
     )
     .expect("the settings");
-    let said = case.refused("ada", &["add", "--", "cargo", "test", "two names"]);
-    assert!(
-        said.contains("not queued: the other machine takes plain words alone"),
-        "{said}"
-    );
-    assert!(
-        !case.passes("ada", &["list", "--all"]).contains("two names"),
-        "queued"
-    );
-    let said = case.passes("ada", &["add", "--", "cargo", "test", "$name"]);
-    let why = "\nit runs on this machine: the other machine takes plain words alone, not \"$name\"\nrun 3 waits";
+    let here = ["add", "--", "cargo", "test", "/opt/name"];
+    let said = case.passes("ada", &here);
+    let why = "\nit runs on this machine: \"/opt/name\" is a place on this machine\nrun 3 waits";
     assert!(said.contains(why), "{said}");
     fs::read(&asked).expect("the third is there");
     fs::write(&answer, "75\n").expect("it is sent back");
     case.ended(3);
-    assert_eq!(case.journal(), "cargo test $name\n");
+    assert_eq!(case.journal(), "cargo test /opt/name\n");
     let strange = [
         "add",
         "--server",
@@ -913,7 +905,7 @@ fn a_run_for_another_machine_alone_goes_there_once_another_run_did() {
         "--",
         "cargo",
         "test",
-        "$name",
+        "/opt/name",
     ];
     let said = case.refused("ada", &strange);
     assert!(
@@ -1320,7 +1312,7 @@ fn a_test_for_macos_alone_takes_no_answer_of_linux() {
     let ci = "ci = { check = \"ci\", covers = [\"cargo test\"] }";
     let named = "ci = { check = \"ci\", tests = \"Tests\", covers = [\"cargo test\"] }";
     let of = "[repo.\"ada/engine\"]";
-    let leaves = "[leaves]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
+    let leaves = "[leaves]\nunseen = []\nthreads = 4\n\n\
                   [leaves.hosted.\"ada/engine\"]\nstarts = [\"sandbox-exec\"]\n";
     assert!(settings.contains(ci), "{settings}");
     let settings = settings.replacen(ci, named, 1);
@@ -1347,7 +1339,7 @@ fn a_whole_run_that_github_does_not_take_says_why() {
     let lanes = company.at("build/lanes.toml");
     let settings = fs::read_to_string(&lanes).expect("the settings");
     let of = "[repo.\"ada/engine\"]";
-    let leaves = "[leaves]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
+    let leaves = "[leaves]\nunseen = []\nthreads = 4\n\n\
                   [leaves.whole.\"ada/engine\"]\nbranch = \"linux/\"\ntests = \"Tests\"\n";
     fs::write(&lanes, settings.replacen(of, &format!("{leaves}\n{of}"), 1))
         .expect("the settings");
@@ -1397,7 +1389,7 @@ fn a_run_without_another_machine_runs_here_and_says_so_where_one_is_named() {
     let settings = fs::read_to_string(&lanes).expect("the settings");
     let of = "[repo.\"ada/engine\"]";
     for (machine, named) in [("", false), ("machine = \"work/other\"\n", true)] {
-        let leaves = "programs = [\"cargo test\"]\nunseen = []\nthreads = 4\n";
+        let leaves = "unseen = []\nthreads = 4\n";
         let written =
             settings.replacen(of, &format!("[leaves]\n{machine}{leaves}\n{of}"), 1);
         fs::write(&lanes, written).expect("the settings");

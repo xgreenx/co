@@ -552,16 +552,17 @@ impl Found {
         }
     }
 
-    /// The queue and the other machine start the program that `[record]` of `lanes.toml` needs.
+    /// The queue starts the program that `[record]` of `lanes.toml` needs.
     fn recorder(&mut self, build: &Build) {
         // A table that does not read is told where the tables are.
         let Ok(lanes) = Lanes::of(build) else {
             return;
         };
-        let lacking = lanes.without_recorder().into_iter();
-        self.wrong.extend(lacking.map(|list| {
-            format!("build/lanes.toml: `[record]` needs `{RECORDER}`, which {list} lacks")
-        }));
+        if lanes.lacks_recorder() {
+            self.wrong.push(format!(
+                "build/lanes.toml: `[record]` needs `{RECORDER}`, which `programs` lacks"
+            ));
+        }
     }
 
     /// The hooks of the sessions and the files co lays are what co prints for the company of the checkout.

@@ -3261,8 +3261,8 @@ fn a_guard_that_no_started_program_meets_is_told() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave out one of the two lists, and each recording ends before its turn while the settings pass; or ask for the
-/// program where nothing asks for records.
+/// Breaks: let the settings pass, though each recording would end before its turn; or ask for the program where nothing asks
+/// for records.
 #[test]
 fn settings_that_ask_for_records_let_the_recorder_start() -> Outcome {
     let checkout = Checkout::open()?;
@@ -3270,17 +3270,14 @@ fn settings_that_ask_for_records_let_the_recorder_start() -> Outcome {
     let (home, env) = (Home::at(checkout.1.path()), Env::current());
     let queue =
         "build/lanes.toml: `[record]` needs `co-recorder`, which `programs` lacks";
-    let there = "build/lanes.toml: `[record]` needs `co-recorder`, which `programs` under `[leaves]` lacks";
     let record = "[record]\ncommits = 20\nafter = \"24h\"\n";
-    for (programs, sent, record, wrong) in [
-        ("cargo test", "cargo test", record, &[queue, there][..]),
-        ("cargo test", "co-recorder", record, &[queue]),
-        ("co-recorder", "cargo test", record, &[there]),
-        ("co-recorder", "co-recorder", record, &[]),
-        ("cargo test", "cargo test", "", &[]),
+    for (programs, record, wrong) in [
+        ("cargo test", record, &[queue][..]),
+        ("co-recorder", record, &[]),
+        ("cargo test", "", &[]),
     ] {
         let text = format!(
-            "programs = [\"{programs}\"]\n{record}[leaves]\nprograms = [\"{sent}\"]\nunseen = []\nthreads = 4\n"
+            "programs = [\"{programs}\"]\n{record}[leaves]\nunseen = []\nthreads = 4\n"
         );
         fs::write(root.join("build/lanes.toml"), text)?;
         let found = Found::at(root, &home, &env, &StaffRoll::Unread)?;

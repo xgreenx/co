@@ -65,7 +65,6 @@ pub(crate) const SETTINGS: &str = r#"
 programs = ["cargo test"]
 
 [leaves]
-programs = ["cargo test", "cargo check", "cargo clippy", "forge test", "npx playwright test"]
 unseen = ["private-", "fix-sec"]
 front = ["next", "pin"]
 threads = 4
@@ -596,7 +595,7 @@ fn a_run_of_a_commit_that_github_shows_goes_as_it_is() -> Outcome {
 
 /// Breaks: leave out the check of `mac`, of `front`, or of the words; or keep every run in front.
 #[test]
-fn a_run_for_this_machine_and_words_that_a_shell_reads_stay() -> Outcome {
+fn a_run_for_this_machine_and_one_that_names_a_place_on_it_stay() -> Outcome {
     let bench = Bench::open()?;
     let what = bench.run(&TEST)?;
     let mac = Some("it asks launchd".to_owned());
@@ -621,43 +620,40 @@ fn a_run_for_this_machine_and_words_that_a_shell_reads_stay() -> Outcome {
         "/opt/a/b",
         "--manifest-path=/opt/a",
         "../other",
-        "$HOME",
-        "a b",
-        "x;y",
+        "--root=../other",
         "~/x",
         "-L/opt/a/b",
-        "-Lb/c",
         "x:/opt/a",
         "x,/opt/a",
-        "",
-        "a\nb",
-        "ä",
+        "in /opt/a",
     ] {
-        bench.stays("plain words", &bench.run(&["cargo", "test", word])?)?;
+        bench.stays(
+            "is a place on this machine",
+            &bench.run(&["cargo", "test", word])?,
+        )?;
     }
-    for word in ["a/b", "crates/co-run", "--test=a/b", "a::b", "co_run@0.1.0"] {
-        bench.job(&bench.run(&["cargo", "test", word])?)?;
-    }
-    let quoted = bench.stays(
-        "each word by itself",
-        &bench.run(&["cargo", "test", "--test store numbers"])?,
-    )?;
-    assert!(matches!(quoted, Stays::Amiss(_)));
     Ok(())
 }
 
-/// Break: leave out the check of the program.
+/// Breaks: name the commands that may go; or keep a word that a shell would read, though none does.
 #[test]
-fn a_command_that_is_asked_for_more_than_its_text_stays() -> Outcome {
+fn any_command_goes_with_its_words_as_they_are() -> Outcome {
     let bench = Bench::open()?;
     for command in [
-        &["cargo", "build", "--release"][..],
-        &["all-tests"],
-        &["cargo"],
-        &["npx", "playwright", "install"],
-        &["npx", "x", "test"],
+        &["cargo", "test", "--test=a/b"][..],
+        &["cargo", "test", "$name", "a b", "x;y", "", "a\nb", "ä"],
+        &["cargo", "build", "-Lb/c", "co_run@0.1.0"],
+        &[
+            "forge",
+            "snapshot",
+            "--match-path",
+            "contracts/{a,b}/**/*.t.sol",
+        ],
+        &["forge", "test", "--match-contract", "First|Second", "0..5"],
+        &["npx", "playwright", "test", "--grep=it's (his|hers) $"],
+        &["just", "sim"],
     ] {
-        bench.stays("does not answer", &bench.run(command)?)?;
+        assert_eq!(bench.job(&bench.run(command)?)?.command, command);
     }
     Ok(())
 }
@@ -1640,44 +1636,6 @@ fn a_run_stays_that_needs_a_package_which_main_lacks() -> Outcome {
         ])?;
         bench.stays(&format!("it needs {name} {version}"), &bench.run(&TEST)?)?;
     }
-    Ok(())
-}
-
-/// Breaks: ask of a name what is asked of other words; or take any word behind any option for a name.
-#[test]
-fn the_name_of_a_browser_test_goes_as_one_word() -> Outcome {
-    let bench = Bench::open()?;
-    let browsers =
-        |words: &[&str]| bench.run(&[&["npx", "playwright", "test"], words].concat());
-    for name in [
-        "a card opens|a card closes",
-        "it's (his|hers) $",
-        "^x; touch y",
-        "and/or",
-    ] {
-        let behind = format!("--grep={name}");
-        for words in [
-            &["-g", name][..],
-            &["--grep", name],
-            &["--grep-invert", name],
-            &[&behind],
-        ] {
-            let what = browsers(words)?;
-            assert_eq!(bench.job(&what)?.command, what.command);
-        }
-    }
-    for words in [
-        &["-g", "/opt/a"][..],
-        &["-g", "in /opt/a"],
-        &["-g", "~/x"],
-        &["-g", "a\nb"],
-        &["--project", "a b"],
-        &["--project=a b"],
-        &["a b"],
-    ] {
-        bench.stays("plain words", &browsers(words)?)?;
-    }
-    bench.stays("plain words", &bench.run(&["cargo", "test", "-g", "a b"])?)?;
     Ok(())
 }
 
