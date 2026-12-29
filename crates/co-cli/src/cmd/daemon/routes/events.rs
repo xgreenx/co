@@ -192,6 +192,7 @@ impl Common<'_> {
             store: Arc::clone(store.reading()),
             stages: Arc::clone(&stages),
             movers: Arc::new(self.merge_looks.clone()),
+            carried: self.tells_carried(),
             moving: Moving {
                 room: self.room.clone(),
                 runs: Arc::new(OwnRuns::of(home.clone())),

@@ -279,6 +279,20 @@ fn the_board_tells_the_move_a_request_was_judged_to_wait_for() -> Outcome {
             line.contains(&format!("waiting on {step}, since ")),
             "{line}"
         );
+        let index = folder.store.index()?;
+        let page = Page::of(
+            &folder.store,
+            &index,
+            &folder.store.load(&task)?,
+            None,
+            None,
+            Some(&judged),
+        )?
+        .to_string();
+        assert!(
+            page.contains(&format!("waiting on {step}, since ")),
+            "{page}"
+        );
         Ok(listed.prs[0].mover.clone())
     };
     let own = Some(Mover::Author(Does::Review));

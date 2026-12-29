@@ -23,6 +23,7 @@ use co_core::{
         ask,
     },
 };
+use co_github::Carried;
 use co_ledger::{
     Projects,
     Reminders,
@@ -45,7 +46,9 @@ use co_review::{
     },
 };
 use co_store::{
+    Judged,
     Movers,
+    board::TellsCarried,
     order::Subtask,
     page::{
         Page,
@@ -131,8 +134,16 @@ pub struct Pages<'a> {
     pub stages: Box<dyn Fn(Ask) -> Result<Stages, Refusal> + 'a>,
     /// The tasks whose words an order leaves out.
     pub sealed: BTreeSet<TaskId>,
-    /// Whose move each open request waits for; none outside the daemon, which alone judges them.
-    pub movers: Option<&'a dyn Movers>,
+    /// Whose move the open requests wait for; none outside the daemon, which alone judges them.
+    pub requests: Option<ToldRequests<'a>>,
+}
+
+/// What the daemon tells of the open requests.
+pub struct ToldRequests<'a> {
+    /// How each was judged.
+    pub movers: &'a dyn Movers,
+    /// Which verdicts of earlier commits count.
+    pub carried: Arc<dyn AsRef<Carried>>,
 }
 
 impl Pages<'_> {
@@ -174,13 +185,18 @@ impl Pages<'_> {
                 .map(|(key, row)| (key.row.clone(), row.at(now).to_string()))
                 .collect(),
         });
+        let judged = self.requests.as_ref().map(|told| Judged {
+            movers: told.movers,
+            carried: (*told.carried).as_ref(),
+            now: store.now().into(),
+        });
         let page = Page::of(
             store,
             &index,
             task,
             questions.as_ref().ok(),
             stages.as_ref(),
-            self.movers,
+            judged.as_ref(),
         )
         .map_err(|e| refused(&e))?;
         let projects = Projects::of(build).map_err(|e| refused(&e))?;
@@ -427,7 +443,7 @@ impl crate::Company<'_> {
             company: self.looking()?,
             stages: Box::new(|asked| self.stages(asked.task.as_ref())),
             sealed,
-            movers: None,
+            requests: None,
         })
     }
 }
@@ -446,6 +462,8 @@ pub struct KeptPages<G> {
     pub moving: Moving,
     /// Whose move each open request waits for.
     pub movers: Arc<dyn Movers>,
+    /// Which verdicts of earlier commits count.
+    pub carried: Box<TellsCarried>,
 }
 
 impl<G: Send + Sync> KeptPages<G> {
@@ -463,7 +481,10 @@ impl<G: Send + Sync> KeptPages<G> {
             },
             stages: Box::new(|asked| self.stages.serve(asked)),
             sealed: closed.ids().cloned().collect(),
-            movers: Some(&*self.movers),
+            requests: Some(ToldRequests {
+                movers: &*self.movers,
+                carried: (self.carried)(),
+            }),
         })
     }
 }

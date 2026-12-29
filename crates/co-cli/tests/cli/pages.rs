@@ -39,7 +39,10 @@ use co_core::{
 };
 use co_fixtures::{
     github::FakeGitHub,
-    movers::FoundLast,
+    movers::{
+        FoundLast,
+        none_carried,
+    },
     settings::settings,
     tasks::{
         TaskFolder,
@@ -116,6 +119,7 @@ impl KeptAnswers for TaskFolder {
             store,
             stages: Arc::new(stages),
             movers: Arc::new(FoundLast::of(None)),
+            carried: none_carried(),
             moving: Moving {
                 room,
                 runs: Arc::new(OwnRuns::of(Home::at(mail))),
