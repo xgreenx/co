@@ -287,23 +287,74 @@ impl Machine {
         waits: &Path,
         parts: &mut [Part<'_>],
     ) -> Result<Vec<Result<Ended, Stays>>, Stays> {
+        self.call()?.run(job, files, waits, parts)
+    }
+
+    /// A call that has asked for nothing yet. It takes a second to get there, in which its caller finds out what to ask.
+    pub(crate) fn call(&self) -> Result<Opened<'_>, Stays> {
+        let started = self.call.start();
+        let (call, to, lines) = started.map_err(|error| self.call.unstarted(&error))?;
+        Ok(Opened {
+            machine: self,
+            call,
+            to,
+            lines,
+        })
+    }
+
+    fn closed() -> Stays {
+        Stays::Shut("the other machine is closed or silent".to_owned())
+    }
+
+    /// Why `line` in the place of a job's start sends the run elsewhere: a job that is refused is refused again.
+    fn untaken(line: &str) -> Stays {
+        match line.strip_prefix("refused: ") {
+            Some(why) => Stays::Here(format!(
+                "the other machine refuses the job: {}",
+                why.shown()
+            )),
+            None => Machine::closed(),
+        }
+    }
+}
+
+/// A call that has begun, before anything went over.
+pub(crate) struct Opened<'m> {
+    machine: &'m Machine,
+    call: Call,
+    /// Where the job goes in.
+    to: Input,
+    /// What it says.
+    lines: Receiver<String>,
+}
+
+impl Opened<'_> {
+    /// [`Machine::run`] by this call.
+    pub(crate) fn run(
+        self,
+        job: &Job,
+        files: impl Fn(Option<&Sha>) -> Result<Parcel, Stays>,
+        waits: &Path,
+        parts: &mut [Part<'_>],
+    ) -> Result<Vec<Result<Ended, Stays>>, Stays> {
+        let machine = self.machine;
         if let Some(ends) = self.once(job, &files, waits, parts)? {
             return Ok(ends);
         }
         for part in parts.iter_mut() {
-            Log::of(&mut *part.log, self.kept).say("away: the other machine did not take the difference; the files go again, whole");
+            Log::of(&mut *part.log, machine.kept).say("away: the other machine did not take the difference; the files go again, whole");
         }
         let whole = Job {
             shown: None,
             ..job.clone()
         };
-        let ends = self.once(&whole, &files, waits, parts)?;
+        let ends = machine.call()?.once(&whole, &files, waits, parts)?;
         ends.ok_or_else(|| Stays::Lost(vec![UNAPPLIED.to_owned()]))
     }
 
     /// One call for `job`. None where its files went as a difference that the machine did not take.
     fn once(
-        &self,
+        self,
         job: &Job,
         files: &impl Fn(Option<&Sha>) -> Result<Parcel, Stays>,
         waits: &Path,
@@ -322,16 +373,18 @@ impl Machine {
         let mut sent = serde_json::to_vec(&asked)
             .map_err(|error| Stays::Here(format!("the job is not written: {error}")))?;
         sent.push(b'\n');
-        let (mut call, mut to, lines) = self
-            .call
-            .start()
-            .map_err(|error| self.call.unstarted(&error))?;
+        let Opened {
+            machine,
+            mut call,
+            mut to,
+            lines,
+        } = self;
         let mut heard = Heard {
             job,
             said: Said {
                 lines,
-                patience: self.opens,
-                silent: self.silent,
+                patience: machine.opens,
+                silent: machine.silent,
             },
             joins: Joins::Nothing,
             each: (parts.len() > 1).then(|| Each::of(&job.commit)),
@@ -341,7 +394,7 @@ impl Machine {
                 .iter_mut()
                 .map(|part| Heeded {
                     command: part.command,
-                    log: Log::of(&mut *part.log, self.kept),
+                    log: Log::of(&mut *part.log, machine.kept),
                     offers: &mut *part.offers,
                     tests: Tests::of(part.command),
                     lacks: false,
@@ -382,21 +435,6 @@ impl Machine {
             to.end()
         });
         heard.end(&mut call, waits)
-    }
-
-    fn closed() -> Stays {
-        Stays::Shut("the other machine is closed or silent".to_owned())
-    }
-
-    /// Why `line` in the place of a job's start sends the run elsewhere: a job that is refused is refused again.
-    fn untaken(line: &str) -> Stays {
-        match line.strip_prefix("refused: ") {
-            Some(why) => Stays::Here(format!(
-                "the other machine refuses the job: {}",
-                why.shown()
-            )),
-            None => Machine::closed(),
-        }
     }
 }
 

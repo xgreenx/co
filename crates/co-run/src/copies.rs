@@ -183,6 +183,27 @@ struct Carried {
     packed: &'static [u8],
 }
 
+/// A run's command, started behind the work of people.
+pub(crate) trait StepsBack: Sized {
+    /// The command of `words` for a run at `place` of its lane: one beside the first steps back further.
+    fn stepping_back(words: &[String], place: usize) -> Self;
+}
+
+impl StepsBack for process::Command {
+    fn stepping_back(words: &[String], place: usize) -> process::Command {
+        let further = if place > 1 { FURTHER } else { 0 }.to_string();
+        // `nice` stands last: where the program is not there, it ends as a shell does.
+        let mut starts = Behind::Awaited
+            .words()
+            .iter()
+            .copied()
+            .chain(["nice", "-n", &further]);
+        let mut command = process::Command::new(starts.next().unwrap_or("nice"));
+        command.args(starts).args(words);
+        command
+    }
+}
+
 /// The copy at one place of a lane. The run whose turn it is there has it for itself.
 #[derive(Debug)]
 pub(crate) struct Copy {
@@ -190,7 +211,8 @@ pub(crate) struct Copy {
     place: PathBuf,
     files: PathBuf,
     jobs: Option<NonZeroUsize>,
-    further: u8,
+    /// Its place in the lane, from 1.
+    at: usize,
     building: Building,
     carried: Option<Carried>,
     output: Output,
@@ -271,7 +293,7 @@ impl Copies {
                 .building
                 .jobs
                 .map(|jobs| if beside { half(jobs) } else { jobs }),
-            further: if beside { FURTHER } else { 0 },
+            at: place,
             building: self.building.clone(),
             carried: self.carried.filter(|_| commit.is_some()),
             own: self.own.clone(),
@@ -322,15 +344,7 @@ impl Copy {
             None => self.lay(&what.clone, tree),
         }?;
         self.set_cargo()?;
-        // `nice` stands last: where the program is not there, it ends as a shell does.
-        let further = self.further.to_string();
-        let mut starts = Behind::Awaited
-            .words()
-            .iter()
-            .copied()
-            .chain(["nice", "-n", &further]);
-        let mut command = process::Command::new(starts.next().unwrap_or("nice"));
-        command.args(starts).args(words);
+        let mut command = process::Command::stepping_back(words, self.at);
         let env = env
             .0
             .into_iter()

@@ -3,6 +3,7 @@
 use std::{
     collections::BTreeSet,
     error::Error,
+    ffi::OsString,
     fs,
     io::Write,
     os::unix::fs::{
@@ -20,6 +21,7 @@ use std::{
             AtomicUsize,
             Ordering,
         },
+        mpsc,
     },
     thread,
     time::Duration,
@@ -390,6 +392,31 @@ impl Tests for Github {
             }
         }
         Ok(0)
+    }
+}
+
+/// The system's programs, of which the look at GitHub waits for the call to the other machine.
+pub(crate) struct AfterCall(Option<PathBuf>);
+
+impl AfterCall {
+    /// With the pipe on which the call says that it began; none where nothing waits.
+    pub(crate) fn of(pipe: Option<OsString>) -> AfterCall {
+        AfterCall(pipe.map(PathBuf::from))
+    }
+}
+
+impl CommandRunner for AfterCall {
+    fn run(&self, command: &co_core::Command) -> Result<Done, RunError> {
+        let looks = command.argv().iter().any(|word| word == "ls-remote");
+        if let Some(pipe) = self.0.clone().filter(|_| looks) {
+            let (told, called) = mpsc::channel();
+            thread::spawn(move || told.send(fs::read(pipe)));
+            let called = called.recv_timeout(Duration::from_secs(20));
+            called
+                .expect("the call began before GitHub was asked")
+                .expect("a word");
+        }
+        System::default().run(command)
     }
 }
 

@@ -554,7 +554,7 @@ impl Queue<'_, '_> {
             cleared,
             mut finds,
             is_built_here,
-        } = push.checks().unwrap_or_else(|why| Checked {
+        } = push.checks(&mut turn).unwrap_or_else(|why| Checked {
             cleared: None,
             finds: vec![format!("- {why}")],
             is_built_here: false,
@@ -614,7 +614,7 @@ impl fmt::Display for PushRun<'_, '_, '_> {
 
 impl PushRun<'_, '_, '_> {
     /// Runs the checks step by step, each whatever becomes of the others: their author mends all that they find at once.
-    fn checks(&self) -> Result<Checked, Refusal> {
+    fn checks(&self, turn: &mut Turn) -> Result<Checked, Refusal> {
         let commit = self.what.commit.clone();
         let commit = commit.ok_or_else(|| Refusal::new("the push is of no commit"))?;
         let files = Files::at(&self.what.clone, self.what.repo.clone(), &commit)?;
@@ -701,6 +701,10 @@ impl PushRun<'_, '_, '_> {
                     refused.map(|refused| format!("**The lints refuse:**\n\n{refused}"));
                 finds.extend(refused);
                 finds.extend(Some(asked).filter(|asked| !asked.is_empty()));
+            }
+            if let Err(error) = turn.found(Self::all(&finds)) {
+                // Its end tells them all the same.
+                tracing::warn!(id = self.id, %error, "co git push: what a step found is not told yet");
             }
             if is_silent {
                 // It takes none of the later ones either.
@@ -912,6 +916,12 @@ impl PushRun<'_, '_, '_> {
         }
     }
 
+    /// The `finds` as one text; none without any.
+    fn all(finds: &[String]) -> Option<String> {
+        let finds: Vec<_> = finds.iter().map(|find| find.trim_end()).collect();
+        Some(finds.join("\n\n")).filter(|finds| !finds.is_empty())
+    }
+
     /// Ends the run, whose owner reads `text` of its end and what was found. The text says where all of that stands: a pipe
     /// may have cut it off.
     fn ends(
@@ -920,21 +930,19 @@ impl PushRun<'_, '_, '_> {
         passed: bool,
         (text, finds): (String, Vec<String>),
     ) -> Result<ExitCode, Refusal> {
-        let finds = finds.iter().map(|find| find.trim_end());
-        let finds = finds.collect::<Vec<_>>().join("\n\n");
-        let text = match finds.is_empty() {
-            true => text,
-            false => {
+        let finds = Self::all(&finds);
+        let text = match &finds {
+            None => text,
+            Some(_) => {
                 let log = self.queue.runs.log(self.id);
                 format!("{text}\n\nAll that was found: {}", log.display())
             }
         };
         io::Write::write_all(
             &mut io::stdout(),
-            format!("{finds}\n\n{text}\n").as_bytes(),
+            format!("{}\n\n{text}\n", finds.as_deref().unwrap_or_default()).as_bytes(),
         )
         .map_err(|error| Refusal::new(format!("the run's log: {error}")))?;
-        let finds = Some(finds).filter(|finds| !finds.is_empty());
         turn.telling(text, finds).worked(passed, &SystemClock)?;
         Ok(ExitCode::SUCCESS)
     }

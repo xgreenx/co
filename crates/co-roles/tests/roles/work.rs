@@ -303,7 +303,7 @@ fn each_clone_worktree_and_submodule_with_unsaved_work_is_named_and_nothing_goes
     b.with_submodule()?;
     b.cloned("a/ahead")?.commit("mine")?;
     fs::write(b.cloned("dirty")?.join("file"), "edited")?;
-    fs::write(b.cloned("new")?.join("notes"), "untracked")?;
+    fs::write(b.cloned("new")?.join("the notes"), "untracked")?;
     let stash = b.cloned("stashed")?;
     fs::write(stash.join("file"), "later")?;
     stash.run(&["stash", "-q"]);
@@ -337,7 +337,7 @@ fn each_clone_worktree_and_submodule_with_unsaved_work_is_named_and_nothing_goes
     let text = b.refused(&[
         "  a/ahead: 1 unpushed, the newest [0-9a-f]+ on refs/heads/main",
         "  dirty: 1 changed or untracked:  M file",
-        r"  new: 1 changed or untracked: \?\? notes",
+        r"  new: 1 changed or untracked: \?\? the notes",
         "  stashed: 1 stashed",
         "  deep/lib: 1 unpushed",
         "  (branch|detached): 2 unpushed",

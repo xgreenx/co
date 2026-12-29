@@ -5,6 +5,7 @@ use std::{
     fs,
     io::Read as _,
     os::unix::fs::symlink,
+    path::Path,
     time::{
         Duration,
         Instant,
@@ -36,7 +37,10 @@ use nix::{
 };
 
 use super::{
+    CALLED,
     Machine as Queue,
+    OFFERS,
+    SAYS,
     THERE,
     away::{
         Bench,
@@ -109,7 +113,11 @@ impl Bench {
         let id = queue.sent_by(self, what, &call)?;
         let losses = || -> Outcome<u8> {
             queue.started("news");
-            Ok(queue.runs.one(id)?.entry.losses)
+            let first = queue.runs.one(id)?.entry;
+            for seen in queue.runs.carried(&first)?.iter() {
+                assert_eq!((&seen.state, seen.entry.started), (&State::Waiting, None));
+            }
+            Ok(first.losses)
         };
         // Any run that is added has the first tried once more.
         let again = || {
@@ -219,16 +227,34 @@ impl Clippy<'_> {
 /// A run whose call is a script.
 pub(crate) trait SentBy {
     /// Adds `what`, sent by a call that is this shell script.
-    fn sent_by(&self, bench: &Bench, what: What, call: &str) -> Outcome<u64>;
+    fn sent_by(&self, bench: &Bench, what: What, call: &str) -> Outcome<u64> {
+        self.sent_with(bench, what, call, &[])
+    }
+
+    /// The same with `more` in the environment of the run's process.
+    fn sent_with(
+        &self,
+        bench: &Bench,
+        what: What,
+        call: &str,
+        more: &[(&str, &Path)],
+    ) -> Outcome<u64>;
 }
 
 impl SentBy for Queue {
-    fn sent_by(&self, bench: &Bench, what: What, call: &str) -> Outcome<u64> {
+    fn sent_with(
+        &self,
+        bench: &Bench,
+        what: What,
+        call: &str,
+        more: &[(&str, &Path)],
+    ) -> Outcome<u64> {
         bench
             .folder()
             .join("call")
             .script(&format!("#!/bin/sh\n{call}\n"))?;
-        Ok(self.add_with(what, &[(THERE, bench.folder())]))
+        let there = (THERE, bench.folder());
+        Ok(self.add_with(what, &[&[there], more].concat()))
     }
 }
 
@@ -255,6 +281,35 @@ fn the_files_go_as_they_were_when_the_run_was_added() -> Outcome {
         queue.output(id)
     );
     assert_eq!(queue.runs.one(id)?.entry.tested, Some(Tested::Ran(3)));
+    Ok(())
+}
+
+/// Breaks: call the other machine only once GitHub has said what it shows; or send anything of a run that then stays here.
+#[test]
+fn the_call_begins_before_github_answers_and_carries_nothing_until_then() -> Outcome {
+    for (file, goes) in [("kept.txt", true), ("Cargo.lock", false)] {
+        let (queue, bench) = (Queue::new(), Bench::open()?);
+        let edited = bench.of(bench.edited(file, "edited\n")?)?;
+        let (pipe, sent) = (queue.pipe("called"), bench.folder().join("sent"));
+        // The end of its input is the end of a call that was asked for nothing.
+        let call = format!(
+            "echo up > '{}'\nread -r order || {{ echo nothing > '{sent}'; exit; }}\necho \"$order\" > '{sent}'\n\
+             echo 'base none'\ncat > /dev/null\n{STARTED}\n{PASSED}\n{}",
+            pipe.display(),
+            ends(0),
+            sent = sent.display(),
+        );
+        let what = What {
+            server: Some("an outsider's code".to_owned()),
+            ..edited
+        };
+        let id = queue.sent_with(&bench, what, &call, &[(CALLED, &pipe)])?;
+        let ended = queue.ended(id);
+        let log = queue.output(id);
+        assert_eq!(ended == State::Ended(End::Passed), goes, "{log}");
+        let sent = fs::read_to_string(sent).unwrap_or_default();
+        assert_eq!(sent.contains("\"commit\""), goes, "{sent}");
+    }
     Ok(())
 }
 
@@ -334,7 +389,7 @@ fn a_run_for_the_other_machine_alone_that_may_not_go_ends() -> Outcome {
 }
 
 /// Breaks: begin a run anew as often as the other machine loses it; count a loss where that machine was closed since; end the
-/// run without what the machine said; or leave the runs that go with it.
+/// run without what the machine said; leave the runs that go with it; or have those stand as begun while it waits anew.
 #[test]
 fn a_run_that_the_other_machine_loses_again_and_again_ends() -> Outcome {
     let bench = Bench::open()?;
@@ -636,9 +691,10 @@ fn a_program_that_the_clone_names_while_the_run_waits_starts_not() -> Outcome {
     }
     for (held, form) in [("none", "tar\n"), (base.as_str(), "diff\n")] {
         let queue = Queue::new();
+        let hears = bench.hears(held);
+        let (order, answers) = hears.split_once('\n').ok_or("no answer")?;
         let call = format!(
-            "{named}{}\n{STARTED}\n{PASSED}\n{}",
-            bench.hears(held),
+            "{order}\n{named}{answers}\n{STARTED}\n{PASSED}\n{}",
             ends(0)
         );
         let id = queue.sent_by(&bench, bench.run(&TEST)?, &call)?;
@@ -875,6 +931,41 @@ fn what_clippy_calls_safe_goes_into_the_files_as_they_stand() -> Outcome {
     Ok(())
 }
 
+/// Breaks: keep no patch where this machine says what Clippy finds; look for a file from the clone's top; or offer a rewrite
+/// where nothing that the compiler offered is safe.
+#[test]
+fn what_is_said_here_comes_with_its_rewrites() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let (one, other) = ("rust/src/lib.rs", "rust/src/other.rs");
+    bench.commit(&[("src/lib.rs", TOOL), (one, TOOL), (other, TOOL)])?;
+    let said = bench.folder().join("said");
+    fs::write(&said, "error: unused import\n")?;
+    let ends = |offers: &str| -> Outcome<u64> {
+        fs::write(said.with_extension(OFFERS), offers)?;
+        let what = What {
+            lane: Lane::Clippy,
+            ..bench.run(&["cargo", "clippy", "--workspace"])?
+        };
+        let id = queue.add_with(what, &[(SAYS, &said)]);
+        assert_eq!(queue.ended(id), State::Ended(End::Failed(Some(1))));
+        Ok(id)
+    };
+    let id = ends(&(CLIPPY.to_owned() + &CLIPPY.replace("src/lib.rs", "src/other.rs")))?;
+    let mends = queue.runs.mends(id)?.ok_or_else(|| queue.output(id))?;
+    let log = queue.output(id);
+    assert!(log.contains(&mends.offer(id)), "{log}");
+    let mended = mends
+        .apply(&bench.clone, &System::default())
+        .map_err(|why| why.to_string())?;
+    assert_eq!(mended.files, [one, other]);
+    for (file, text) in [("src/lib.rs", TOOL), (one, MENDED), (other, MENDED)] {
+        assert_eq!(fs::read_to_string(bench.clone.join(file))?, text, "{file}");
+    }
+    let unsure = CLIPPY.replace("MachineApplicable", "MaybeIncorrect");
+    assert_eq!(queue.runs.mends(ends(&unsure)?)?, None);
+    Ok(())
+}
+
 /// The compiler reads the merge, and its places are those of that text. Break: offer its rewrites for a file that the
 /// commit holds otherwise.
 #[test]
@@ -1020,7 +1111,8 @@ fn data_that_the_owner_asked_for_stays_data() -> Outcome {
     Ok(())
 }
 
-/// Break: keep whatever a run offers, however much: code that is compiled there can print such lines without an end.
+/// Breaks: keep whatever a run offers, however much: code that is compiled there can print such lines without an end; or
+/// leave out of the offer what a rewrite may take too much of.
 #[test]
 fn what_a_run_offers_is_kept_up_to_a_bound() -> Outcome {
     let (queue, bench) = (Queue::new(), Bench::open()?);
@@ -1041,6 +1133,8 @@ fn what_a_run_offers_is_kept_up_to_a_bound() -> Outcome {
     .run(&queue, &bench, "")?;
     let offer = queue.runs.mends(id)?.ok_or("a patch")?.offer(id);
     assert!(offer.contains("src/lib.rs;"), "{offer}");
+    let goes_too = "an import that only tests or another system need goes too";
+    assert!(offer.ends_with(goes_too), "{offer}");
     Ok(())
 }
 
@@ -1292,6 +1386,8 @@ fn runs_that_go_together_wait_together_for_a_closed_machine() -> Outcome {
     let waits = queue.runs.one(id)?.entry;
     for seen in queue.runs.carried(&waits)?.iter() {
         assert_eq!((&seen.state, seen.entry.started), (&State::Waiting, None));
+        // With a place of its own it would keep the next one waiting for ever.
+        assert!(!seen.entry.what.takes_place_there());
     }
     // Another run has the machine answer again.
     let other = queue.sent_by(

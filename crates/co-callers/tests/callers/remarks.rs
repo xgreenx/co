@@ -1,6 +1,12 @@
 //! What clippy says of a commit, as the build of its index hears it.
 
-use std::collections::BTreeSet;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    path::Path,
+};
 
 use co_callers::{
     Index,
@@ -114,6 +120,39 @@ fn a_warning_is_told_wherever_it_stands_and_at_each_commit() -> Outcome {
     Ok(())
 }
 
+/// Breaks: keep no rewrite, or one that the compiler is not sure of; keep each twice, as the crate and its tests give it; or
+/// lose from where its files are named.
+#[test]
+fn a_safe_rewrite_is_kept_for_the_folder_of_its_workspace() -> Outcome {
+    let file = "rust/src/lib.rs";
+    let program = Program::below(
+        "rust",
+        &[
+            (
+                "rust/Cargo.toml",
+                "[package]\nname = \"cup\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+            ),
+            (file, "pub fn fills() {}\n"),
+        ],
+    )?;
+    assert_eq!(program.told()?.offers, BTreeMap::new());
+    let ends = |name: &str| format!("pub fn {name}() -> u32 {{\n    return 1;\n}}\n");
+    let unsure = "pub fn fills(rows: &[u8]) {\n    for n in 0..rows.len() {\n        assert!(rows[n] > 0);\n    }\n}\n";
+    program.write(file, &format!("{}{}{unsure}", ends("one"), ends("two")))?;
+    let told = program.told()?;
+    assert_eq!(told.said.len(), 3, "{told:?}");
+    let [(folder, remarks)] = &told.offers.into_iter().collect::<Vec<_>>()[..] else {
+        return Err("one workspace".into());
+    };
+    assert_eq!(folder, "rust".as_ref() as &Path);
+    assert_eq!(remarks.len(), 2, "{remarks:?}");
+    for remark in remarks {
+        assert!(remark.contains("needless_return"), "{remark}");
+        assert!(remark.contains(r#""file_name":"src/lib.rs""#), "{remark}");
+    }
+    Ok(())
+}
+
 /// Break: hold a crate for clean whose lints alone changed.
 #[test]
 fn a_lint_that_the_manifest_alone_turns_on_is_told() -> Outcome {
@@ -125,6 +164,25 @@ fn a_lint_that_the_manifest_alone_turns_on_is_told() -> Outcome {
     assert_eq!(told.said.len(), 1, "{told:?}");
     assert!(
         told.said.iter().all(|text| text.contains("unwrap_used")),
+        "{told:?}"
+    );
+    Ok(())
+}
+
+/// Breaks: hold a crate for clean that denies what clippy finds in it; or say that it was not looked at.
+#[test]
+fn a_lint_that_a_crate_denies_is_told() -> Outcome {
+    let program = Program::of(&FILES)?;
+    let denies = "#![deny(clippy::all)]\n";
+    let ends = "\npub fn ends() -> u32 {\n    return 1;\n}\n";
+    program.write("cup/src/lib.rs", &format!("{denies}{}{ends}", FILES[2].1))?;
+    let told = program.told()?;
+    assert!(told.unread.is_empty(), "{told:?}");
+    assert_eq!(told.said.len(), 1, "{told:?}");
+    assert!(
+        told.said
+            .iter()
+            .all(|text| text.contains("needless_return")),
         "{told:?}"
     );
     Ok(())
@@ -223,6 +281,7 @@ fn the_log_of_a_check_refuses_each_warning() {
         more: 2,
         unread: ["`shop`: no time".to_owned()].into(),
         beside: ["`tool/`: no `source`".to_owned()].into(),
+        ..Remarks::default()
     };
     let lines = "error[E0425]: no `cup`\n\nerror: unused `lamp`\n\nerror: not looked at: `shop`: no time\nerror: 2 more \
                  are not shown\nnote: in another workspace, which refuses nothing: `tool/`: no `source`\n";

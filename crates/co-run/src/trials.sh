@@ -42,7 +42,8 @@ for ((n = 1; n <= many; n++)); do
   case $code in
     0) echo "$n held ${unbuilt:-0}" ;;
     100) echo "$n fell $test" ;;
-    124) echo "$n endless" ;;
+    # One that fell in time is told, though another never ended.
+    124) echo "$n ${test:+fell }${test:-endless}" ;;
     *)
       if [ "$test" ]; then
         echo "$n fell $test"

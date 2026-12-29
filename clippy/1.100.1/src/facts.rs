@@ -114,10 +114,12 @@ use crate::{
 
 /// The crates of the standard library, of whose items a use is told of [`TOLD`] alone.
 const STANDARD: [&str; 5] = ["std", "core", "alloc", "proc_macro", "test"];
-/// What the facts tell of the standard library: what starts a thread, at which a part of a program begins, and what asks
-/// another program.
-const TOLD: [&str; 5] = [
+/// What the facts tell of the standard library: what starts a thread, at which a part of a program begins, what asks
+/// another program, and what names the one that runs, by which a test starts its own.
+const TOLD: [&str; 7] = [
+    "std::env::current_exe",
     "std::net::tcp::TcpStream::connect",
+    "std::process::Command::new",
     "std::process::Command::output",
     "std::process::Command::spawn",
     "std::process::Command::status",
