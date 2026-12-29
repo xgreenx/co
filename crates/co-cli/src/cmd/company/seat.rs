@@ -56,51 +56,54 @@ impl Command for SeatArgs {
         checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
+        let store = place.store(&checked)?;
         let Taken { change, said } =
             ask::<TakeRoute>(place.daemon()?, &self.url, ANSWER)?;
+        let ChangeName::PullRequest(pr) = &change else {
+            ctx.out.print(format_args!("{said}\n"))?;
+            return Ok(ExitCode::SUCCESS);
+        };
+        // The seat is taken: without a text or a form its review is given all the same.
+        let forms = Forms::of(place, store, None);
+        let text = forms.as_ref().map_err(Refusal::clone);
+        let text = text.and_then(|forms| DiffArgs::to_read(place, pr, forms.text(pr)));
+        // The files come first: who reads the top of this alone finds them.
+        match text {
+            Ok(parts) => {
+                ctx.out.print(format_args!(
+                    "The change to review, whole, with its callers and tests. Read the first part: it says what stands \
+                     in each, and only the last ones may be left out. Of a deleted file only the name is here: `co pr diff \
+                     {pr}` has its lines, and else no more.\n"
+                ))?;
+                for part in parts {
+                    ctx.out.print(format_args!("- {}\n", part.display()))?;
+                }
+            }
+            Err(why) => ctx.out.print(format_args!(
+                "The change is not written to files: {why}\n`co pr diff {pr}` prints it.\n"
+            ))?,
+        }
         ctx.out.print(format_args!("{said}\n"))?;
-        if let ChangeName::PullRequest(pr) = &change {
-            let github = place.github()?.with_reserve();
-            let source = Source::github(place.build().fetches_as());
-            let forms = Forms::of(place, place.store(&checked)?, None);
-            // The seat is taken: without a text or a form its review is given all the same.
-            let text = forms.as_ref().map_err(Refusal::clone);
-            let text =
-                text.and_then(|forms| DiffArgs::to_read(place, pr, forms.text(pr)));
-            match text {
-                Ok(parts) => {
+        let github = place.github()?.with_reserve();
+        let source = Source::github(place.build().fetches_as());
+        match forms.and_then(|forms| forms.written(pr, (&github, &source))) {
+            Ok(form) => {
+                ctx.out.print(format_args!(
+                    "Your review's form: {}\nFill it in, then `co verdict {pr}` hands it in.\n{}",
+                    form.path.display(),
+                    form.look_again()
+                ))?;
+                let lacks = &form.lacks;
+                if !lacks.is_empty() {
                     ctx.out.print(format_args!(
-                        "The change to review, whole, with its callers and tests. Read the first part: it says what stands \
-                         in each, and only the last ones may be left out. Of a deleted file only the name is here: `co pr diff \
-                         {pr}` has its lines, and else no more.\n"
+                        "It may lack a trace of the change: `co pr take {pr}` writes it anew and keeps what you filled \
+                         in.\n{lacks}"
                     ))?;
-                    for part in parts {
-                        ctx.out.print(format_args!("- {}\n", part.display()))?;
-                    }
                 }
-                Err(why) => ctx.out.print(format_args!(
-                    "The change is not written to files: {why}\n`co pr diff {pr}` prints it.\n"
-                ))?,
             }
-            match forms.and_then(|forms| forms.written(pr, (&github, &source))) {
-                Ok(form) => {
-                    ctx.out.print(format_args!(
-                        "Your review's form: {}\nFill it in, then `co verdict {pr}` hands it in.\n{}",
-                        form.path.display(),
-                        form.look_again()
-                    ))?;
-                    let lacks = &form.lacks;
-                    if !lacks.is_empty() {
-                        ctx.out.print(format_args!(
-                            "It may lack a trace of the change: `co pr take {pr}` writes it anew and keeps what you filled \
-                             in.\n{lacks}"
-                        ))?;
-                    }
-                }
-                Err(why) => ctx.out.print(format_args!(
-                    "Its form is not written: {why}\n`co pr take {pr}` tries again.\n"
-                ))?,
-            }
+            Err(why) => ctx.out.print(format_args!(
+                "Its form is not written: {why}\n`co pr take {pr}` tries again.\n"
+            ))?,
         }
         Ok(ExitCode::SUCCESS)
     }

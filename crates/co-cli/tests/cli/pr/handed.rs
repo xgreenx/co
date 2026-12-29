@@ -339,7 +339,7 @@ fn a_second_call_hands_in_what_changed_in_the_form() -> Result<(), Box<dyn Error
     Ok(())
 }
 
-/// Breaks: give a review without its change or its form; name a file that is not there; empty what its reviewer filled in at a
+/// Breaks: give a review without its change or its form; name its files behind what the ask says; name a file that is not there; empty what its reviewer filled in at a
 /// second take; bring the form to a new head without naming the findings to look at again; keep a folder that is no clone of the request's repository as the one it was read in; or refuse the review, whose seat is taken, where GitHub does not answer.
 #[test]
 fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>> {
@@ -354,6 +354,10 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
     let origin = format!("https://github.com/{REPO}.git");
     git(&checkout.path(), &["remote", "add", "origin", &origin]);
     let elsewhere = case.takes(case.tools.path());
+    let (files, _) = elsewhere
+        .split_once("waits for your review")
+        .ok_or_else(|| format!("no ask: {elsewhere}"))?;
+    assert!(files.contains("1-of-the-change.md"), "{elsewhere}");
     let told = case.takes(&checkout.path());
     let parts = told.lines().filter_map(|line| line.strip_prefix("- "));
     let parts = parts
