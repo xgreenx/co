@@ -109,10 +109,7 @@ use co_review::{
         TellsStages,
         Untold,
     },
-    state::{
-        Kept,
-        StateError,
-    },
+    state::Kept,
 };
 use co_store::{
     called::called,
@@ -151,6 +148,7 @@ use co_watch::{
     },
     stages::StageReads,
     standings::OpenRequests,
+    state::StateError,
     turns::TurnServed,
 };
 
