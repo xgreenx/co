@@ -429,12 +429,19 @@ impl Workspace {
         MAC_TESTS.iter().any(|one| module == *one)
     }
 
-    /// The lines of `text` that begin a test for macOS alone, or a module of another name than the [`MAC_TESTS`] that only macOS
-    /// compiles.
+    /// The lines of `text` that begin a test for macOS alone, a module of another name than the [`MAC_TESTS`] that only macOS
+    /// compiles, or a test inside one of the [`MAC_TESTS`] written in `text` itself: the Mac finds a program by its files.
     fn mac_tests(text: &str) -> Vec<usize> {
         let (mut mac, mut test) = (false, false);
         let mut found = Vec::new();
-        for (at, line) in text.lines().map(str::trim_start).enumerate() {
+        // How far the module of the [`MAC_TESTS`] that is open here stands in.
+        let mut inside = None;
+        for (at, whole) in text.lines().enumerate() {
+            let line = whole.trim_start();
+            let indent = whole.len() - line.len();
+            if line == "}" && inside == Some(indent) {
+                inside = None;
+            }
             if line.starts_with("#[") {
                 mac |= line.starts_with("#[cfg(")
                     && line.contains("target_os = \"macos\"")
@@ -450,8 +457,12 @@ impl Workspace {
                 let end = name.find([';', ' ']).unwrap_or(name.len());
                 OsStr::new(&name[..end])
             });
-            if mac && (test || module.is_some_and(|name| !Workspace::is_for_mac(name))) {
+            let is_for_mac = module.map(Workspace::is_for_mac);
+            if mac && (test || is_for_mac == Some(false)) || test && inside.is_some() {
                 found.push(at + 1);
+            }
+            if is_for_mac == Some(true) && line.ends_with('{') {
+                inside = Some(indent);
             }
             (mac, test) = (false, false);
         }
@@ -784,13 +795,13 @@ fn each_test_for_macos_alone_stands_where_it_is_run() -> Result<(), Box<dyn Erro
     assert_eq!(
         Workspace::read()?.mac_tests_elsewhere()?,
         Vec::<String>::new(),
-        "move it to a module `macos`, or to `sandbox` where it starts one",
+        "move it to a module `macos` in a file of its own, or to `sandbox` where it starts one",
     );
     Ok(())
 }
 
-/// Breaks: read the attributes in one order alone; pass over a module of a file of its own; or name what is no test, or runs
-/// elsewhere too.
+/// Breaks: read the attributes in one order alone; pass over a module of a file of its own, or a test inside a module `macos`
+/// of this file; or name what is no test, or runs elsewhere too.
 #[test]
 fn a_test_for_macos_alone_is_told_by_its_attributes() {
     let mac = "#[cfg(target_os = \"macos\")]\n";
@@ -801,6 +812,14 @@ fn a_test_for_macos_alone_is_told_by_its_attributes() {
         (format!("{mac}pub(crate) mod speech {{\n"), true),
         (format!("{mac}mod macos;\n"), false),
         (format!("{mac}mod sandbox {{\n"), false),
+        (
+            "mod macos {\n    #[test]\n    fn lists() {}\n}\n".to_owned(),
+            true,
+        ),
+        (
+            "mod macos {\n    mod daemon;\n}\n#[test]\nfn lists() {}\n".to_owned(),
+            false,
+        ),
         (
             format!("{mac}use std::fs;\n#[test]\nfn lists() {{}}\n"),
             false,
