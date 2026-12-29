@@ -11,6 +11,7 @@ use crate::{
         indent,
         is_public,
     },
+    rules::Rules,
     scip::Occurrence,
     script,
     texts::Texts,
@@ -30,46 +31,6 @@ use std::{
     sync::LazyLock,
 };
 
-/// The functions that take another one and run it later, by their package.
-const TAKES: [(Kind, &str, &[&str]); 7] = [
-    (
-        Kind::Route,
-        "axum",
-        &[
-            "any",
-            "connect",
-            "delete",
-            "fallback",
-            "from_fn",
-            "from_fn_with_state",
-            "get",
-            "head",
-            "on",
-            "options",
-            "patch",
-            "post",
-            "put",
-            "trace",
-        ],
-    ),
-    (Kind::Route, "actix-web", &["default_service", "to"]),
-    (Kind::Route, "jsonrpsee", REGISTERS),
-    (Kind::Route, "jsonrpsee-core", REGISTERS),
-    (Kind::Route, "jsonrpsee-server", REGISTERS),
-    (
-        Kind::Task,
-        "tokio",
-        &["spawn", "spawn_blocking", "spawn_local", "spawn_on"],
-    ),
-    (Kind::Task, "std", &["spawn"]),
-];
-/// Those of a jsonrpsee module, whose first argument is the method's name.
-const REGISTERS: &[&str] = &[
-    "register_async_method",
-    "register_blocking_method",
-    "register_method",
-    "register_subscription",
-];
 /// The words by which an entry point is known, each once.
 pub(crate) struct Words<'w>(Vec<&'w str>);
 
@@ -134,8 +95,10 @@ const COMMON: [&str; 24] = [
     "Serialize",
     "TryFrom",
 ];
-/// The names of axum's functions that are no method of HTTP.
-const NO_METHOD: [&str; 5] = ["any", "fallback", "from_fn", "from_fn_with_state", "on"];
+/// The methods of HTTP, as a server's functions that take a handler for one are called.
+const METHODS: [&str; 9] = [
+    "connect", "delete", "get", "head", "options", "patch", "post", "put", "trace",
+];
 
 /// An attribute by which actix-web and its like hand a path to the function below it.
 static PATH: LazyLock<Regex> = pattern!(
@@ -234,6 +197,25 @@ pub(crate) struct Doors<'d, 'c, 's> {
     pub(crate) items: &'d Items<'c, 's>,
     /// The text of the tests, without its blanks.
     pub(crate) spoken: &'d str,
+    /// What the repository says of its entry points.
+    pub(crate) rules: &'d Rules,
+}
+
+/// How the entry point is shown whose function `taker` was handed: by the `path` where it is known, with the method of HTTP
+/// that `taker` is called by.
+struct Shown<'s> {
+    taker: &'s str,
+    path: Option<&'s str>,
+}
+
+impl Shown<'_> {
+    fn name(&self) -> Option<String> {
+        let path = self.path?;
+        Some(match METHODS.contains(&self.taker) {
+            true => format!("{} {path}", self.taker.to_uppercase()),
+            false => path.to_owned(),
+        })
+    }
 }
 
 impl<'s> Doors<'_, '_, 's> {
@@ -320,21 +302,28 @@ impl<'s> Doors<'_, '_, 's> {
             let Some((number, item)) = found else {
                 continue;
             };
-            let kind = match opens.to {
-                Opened::Route => Kind::Route,
-                Opened::Task => Kind::Task,
-                Opened::Export => Kind::Export,
+            let (kind, path, name) = match &opens.to {
+                Opened::Route => (Kind::Route, opens.path.as_deref(), opens.name.clone()),
+                Opened::Export => (Kind::Export, None, opens.name.clone()),
+                Opened::Taker(taker) => {
+                    let Some(kind) = self.rules.takes(&taker.package, &taker.name) else {
+                        continue;
+                    };
+                    let path = opens.path.as_deref().or(taker.first.as_deref());
+                    let path = path.filter(|_| kind == Kind::Route);
+                    let taker = taker.name.as_str();
+                    (kind, path, Shown { taker, path }.name())
+                }
                 Opened::Option => {
                     let options = options.entry(number).or_default();
                     options.extend(opens.path.as_deref());
                     continue;
                 }
             };
-            let path = opens.path.as_deref();
             doors.push(Door {
                 item: number,
                 kind,
-                name: opens.name.clone().unwrap_or_else(|| item.name.clone()),
+                name: name.unwrap_or_else(|| item.name.clone()),
                 tested: path.is_some_and(|path| self.speaks(path))
                     || self.items.is_tested(number),
             });
@@ -368,7 +357,7 @@ impl<'s> Doors<'_, '_, 's> {
     }
 
     /// The functions that the code hands to a server or starts beside itself. A closure or an `async` block handed there
-    /// is told by the function that holds it. No script names one of [`TAKES`], and the line of a packed one is all of it.
+    /// is told by the function that holds it. No script names such a one, and the line of a packed one is all of it.
     fn handed(&self) -> Vec<Door> {
         let mut doors = Vec::new();
         let documents = self.items.code.documents.iter();
@@ -386,9 +375,7 @@ impl<'s> Doors<'_, '_, 's> {
             }
             let found = names.iter().filter_map(|(at, name)| {
                 let symbol = self.items.code.symbols.get(name.symbol)?;
-                let (kind, package, _) = TAKES.iter().find(|(_, package, names)| {
-                    *package == symbol.package && names.contains(&symbol.name())
-                })?;
+                let kind = self.rules.takes(symbol.package, symbol.name())?;
                 let given = text.after(at + symbol.name().len())?;
                 let handed = names
                     .iter()
@@ -410,24 +397,14 @@ impl<'s> Doors<'_, '_, 's> {
                     .items
                     .get(item as usize)
                     .filter(|item| !item.test)?;
-                let path = match (*kind, *package) {
-                    (Kind::Route, "axum" | "actix-web") => text.path_around(*at),
-                    (Kind::Route, _) => text.first(&given),
-                    _ => None,
-                };
-                let method = (*package == "axum" && !NO_METHOD.contains(&symbol.name()))
-                    .then(|| symbol.name());
-                let shown = match (path, method) {
-                    (Some(path), Some(method)) => {
-                        format!("{} {path}", method.to_uppercase())
-                    }
-                    (Some(path), None) => path.to_owned(),
-                    (None, _) => known.name.clone(),
-                };
+                let path = || text.path_around(*at).or_else(|| text.string(&given));
+                let path = (kind == Kind::Route).then(path).flatten();
+                let taker = symbol.name();
+                let shown = Shown { taker, path }.name();
                 Some(Door {
                     item,
-                    kind: *kind,
-                    name: shown,
+                    kind,
+                    name: shown.unwrap_or_else(|| known.name.clone()),
                     tested: path.is_some_and(|path| self.speaks(path))
                         || self.items.is_tested(item),
                 })

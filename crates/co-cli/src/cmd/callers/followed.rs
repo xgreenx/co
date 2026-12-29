@@ -1,6 +1,7 @@
 //! What `co callers` follows: the change that ends at a commit of the reader's clone, or that of a pull request.
 
 use std::{
+    cell::OnceCell,
     convert::Infallible,
     env,
     fmt,
@@ -247,31 +248,38 @@ impl Company<'_> {
         }
     }
 
-    /// Whether a stranger's commit is in `pointed`, a change of `clone`. Where GitHub does not say, it is built: the daemon reads
-    /// each as other people's code.
+    /// Whether a stranger's commit is in `pointed`, a change of `clone`. Where GitHub says it of neither end, it is built: the
+    /// daemon reads each as other people's code.
     fn is_outside(&self, pointed: &Pointed, clone: &Path) -> bool {
-        let of = |commit: &Sha| -> Result<bool, Refusal> {
-            let files = Files::at(clone, Some(pointed.repo.clone()), commit)?;
-            if files.beyond_main(commit)?.is_empty() {
-                return Ok(false);
+        let Pointed { repo, base, head } = pointed;
+        // One look tells of both ends.
+        let look = OnceCell::new();
+        let looks = |repo: &Repo| look.get_or_init(|| Look::now(clone, repo)).clone();
+        // Whether one is among the last `commit` and those before it, and whether `base` is one of these.
+        let of = |commit: &Sha| -> Result<(bool, bool), Refusal> {
+            let files = Files::at(clone, Some(repo.clone()), commit)?;
+            let own = files.beyond_main(commit)?;
+            if own.is_empty() {
+                return Ok((false, false));
             }
-            let looks = |repo: &Repo| Look::now(clone, repo);
             let whose = Whose {
                 github: &self.github()?.with_reserve(),
                 files: &files,
-                look: Some(looks(&pointed.repo)),
+                look: Some(looks(repo)),
                 looks: &looks,
             };
-            Ok(whose.stranger()?.is_some())
+            Ok((whose.stranger()?.is_some(), own.contains(base)))
         };
-        let asked = [&pointed.head, &pointed.base].into_iter().map(of);
-        asked.collect::<Result<Vec<bool>, _>>().map_or_else(
-            |error| {
+        let told = |commit: &Sha| {
+            of(commit).inspect_err(|error| {
                 tracing::warn!(%error, "co callers: whose the commits are is not known");
-                false
-            },
-            |outside| outside.contains(&true),
-        )
+            })
+        };
+        match told(head) {
+            Ok((true, _)) => true,
+            Ok((false, true)) => false,
+            Ok((false, false)) | Err(_) => told(base).is_ok_and(|(outside, _)| outside),
+        }
     }
 }
 

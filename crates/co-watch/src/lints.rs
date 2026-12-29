@@ -497,7 +497,7 @@ impl Linter {
                 below: under.get(new).map_or(&[], Vec::as_slice),
             })
             .collect();
-        let added = reader.added(&edited, by_text.clone())?;
+        let added = reader.added(&edited, by_text.clone(), rules.bounds())?;
         // Of a file that does not read this time the first answer stands.
         let unread: BTreeSet<&str> =
             added.unread.iter().map(|(path, _)| path.as_str()).collect();
@@ -667,6 +667,7 @@ impl Linter {
         let all = Touched {
             files: touched,
             made: Some(&marked),
+            words: rules.bounds().words,
         };
         let gap = match shelf.brings(asked, all, &System::default()) {
             Ok(Brought::Looked {
@@ -799,7 +800,9 @@ impl Linter {
                 below: &[],
             })
             .collect();
-        let mut linted = reader.added(&edited, rules.by_text())?.linted();
+        let mut linted = reader
+            .added(&edited, rules.by_text(), rules.bounds())?
+            .linted();
         let too_long = Gap::Tool(format!("it has over {} bytes", Tree::LONGEST));
         for (_, path) in &long {
             linted.miss_text(rules, path, &too_long);

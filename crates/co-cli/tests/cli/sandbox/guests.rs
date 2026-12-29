@@ -8,6 +8,7 @@ use std::{
 };
 
 use co_lints::{
+    Bounds,
     Edited,
     Linted,
 };
@@ -48,7 +49,11 @@ impl Kept {
                 below: &[],
             })
             .collect();
-        let added = reader.added(&files, ["growing-function".parse()?].into())?;
+        let added = reader.added(
+            &files,
+            ["growing-function".parse()?].into(),
+            Bounds::default(),
+        )?;
         Ok(added.linted())
     }
 }

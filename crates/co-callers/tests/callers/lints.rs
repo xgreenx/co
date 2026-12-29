@@ -15,6 +15,7 @@ use co_callers::{
     NoIndex,
     Readers,
     Shelf,
+    Touched,
     Unseen,
     Uses,
     Why,
@@ -1565,12 +1566,38 @@ fn a_copy_of_what_nobody_had_read_is_none() -> Outcome {
         );
         Index::read(text.as_bytes())
     };
-    let copy = r#"{"mark":7,"stands":[{"file":"src/apart.rs","line":3},{"file":"src/lib.rs","line":1}],
+    let copy = r#"{"mark":7,"words":64,"stands":[{"file":"src/apart.rs","line":3},{"file":"src/lib.rs","line":1}],
         "blocks":[{"file":"src/lib.rs","first":1,"lines":12}]}"#;
     let after = index("", copy)?;
     let touched = BTreeSet::from(["src/lib.rs"]);
     let count = |before: &Index| after.brings(before, &touched).map(|finds| finds.len());
     assert_eq!(count(&index("", "")?), Some(0));
     assert_eq!(count(&index(r#","src/apart.rs""#, "")?), Some(1));
+    Ok(())
+}
+
+/// Breaks: ask about a copy that is shorter than the set number of words; or take one of just that many for shorter.
+#[test]
+fn a_copy_is_asked_about_from_the_set_number_of_words_on() -> Outcome {
+    let index = |copies: &str| {
+        let commit = "a".repeat(40);
+        let text = format!(
+            r#"{{"commit":"{commit}","items":[],"files":["src/lib.rs","src/apart.rs"],
+                "lints":{{"finds":[],"copies":[{copies}],"uncalled":[]}}}}"#
+        );
+        Index::read(text.as_bytes())
+    };
+    let copy = r#"{"mark":7,"words":64,"stands":[{"file":"src/apart.rs","line":3},{"file":"src/lib.rs","line":1}],
+        "blocks":[{"file":"src/lib.rs","first":1,"lines":12}]}"#;
+    let (before, after) = (index("")?, index(copy)?);
+    let files = BTreeSet::from(["src/lib.rs"]);
+    let count = |words| {
+        let touched = Touched {
+            words,
+            ..Touched::from(&files)
+        };
+        after.brings(&before, touched).map(|finds| finds.len())
+    };
+    assert_eq!([50, 64, 65].map(count), [Some(1), Some(1), Some(0)]);
     Ok(())
 }
