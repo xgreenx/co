@@ -30,7 +30,6 @@ use co_fixtures::{
     pr,
     store::git,
     tasks::{
-        HEAD,
         pull,
         verdict_of,
     },
