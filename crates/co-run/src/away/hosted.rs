@@ -209,10 +209,7 @@ impl Branch {
         let clone = what.clone.clone();
         let lease = format!("--force-with-lease={name}:{commit}");
         let delete = Arc::new(move || {
-            let git = Git {
-                clone: &clone,
-                runner: &*runner,
-            };
+            let git = Git::of(&clone, &*runner);
             // One that was never pushed, or holds something else, stays as it is.
             let gone = git.read(&["push", &lease, &address, &format!(":{name}")]);
             if let Err(why) = gone {
@@ -296,10 +293,7 @@ impl Branches<'_> {
             |error: io::Error| Stays::Shut(format!("no folder for a push: {error}"));
         let folder = tempfile::tempdir().map_err(unmade)?;
         // A push needs a repository to start in, and the hooks of a clone may refuse it.
-        let git = Git {
-            clone: folder.path(),
-            runner: self.runner,
-        };
+        let git = Git::of(folder.path(), self.runner);
         git.read(&["init", "--quiet", "--bare", "--template=", "."])?;
         let mut stays = Ok(());
         for (repo, branch) in self.leaves.branches() {

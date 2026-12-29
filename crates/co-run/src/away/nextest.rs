@@ -119,8 +119,8 @@ impl Nextest {
         }
         let settings = what.folder.join(SETTINGS);
         let settings = settings.to_string_lossy();
-        let listed = git.read(&["ls-tree", "--name-only", commit.as_str(), &settings])?;
-        let nextest = nextest.filter(|_| !listed.is_empty());
+        let has_settings = git.paths(commit)?.contains(&*settings);
+        let nextest = nextest.filter(|_| has_settings);
         if nextest.is_none() && picked.is_none() {
             return Ok(command);
         }
