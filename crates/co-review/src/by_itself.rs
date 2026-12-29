@@ -490,7 +490,7 @@ impl Leaves {
         let foreign = touched
             .commits
             .iter()
-            .filter(|commit| !commit.by.as_ref().is_some_and(Login::looked_after));
+            .filter(|commit| !commit.by.as_ref().is_some_and(Login::opened_by_us));
         let mut leaves: Vec<Leaves> = foreign
             .map(|Committed { sha, by, .. }| Leaves::Commit {
                 sha: sha.clone(),
