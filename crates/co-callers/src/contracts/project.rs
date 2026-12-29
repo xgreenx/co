@@ -14,6 +14,7 @@ use crate::{
     },
     libraries::Whole,
     missing::Missing,
+    testcode::TestFiles,
     texts::Texts,
 };
 use co_core::{
@@ -291,6 +292,8 @@ pub(crate) struct Folders<'p> {
     settled: BTreeMap<&'p str, Option<String>>,
     /// Those with one of [`MARKS`].
     marked: BTreeSet<&'p str>,
+    /// Which files are tests.
+    tests: TestFiles,
 }
 
 impl<'p> Folders<'p> {
@@ -311,6 +314,15 @@ impl<'p> Folders<'p> {
                 .map(|folder| (folder, None))
                 .collect(),
             marked: with(&MARKS),
+            tests: TestFiles::default(),
+        }
+    }
+
+    /// The same where `tests` are the project's.
+    pub(crate) fn with_tests(self, tests: &TestFiles) -> Folders<'p> {
+        Folders {
+            tests: tests.clone(),
+            ..self
         }
     }
 
@@ -368,9 +380,16 @@ impl<'p> Folders<'p> {
         paths.map_while(move |path| path.strip_prefix(folder))
     }
 
+    /// Whether `path` is that of contracts which are deployed, and no package of others.
+    fn may_own(&self, path: &str) -> bool {
+        path.is_solidity()
+            && !self.tests.hold(path)
+            && !path.split('/').any(|part| part == PACKAGES)
+    }
+
     /// The folder of the project of each of `paths` that such a project may deploy.
     fn of_own(&self, paths: &[String]) -> impl Iterator<Item = &'p str> {
-        let own = paths.iter().filter(|path| Project::may_own(path));
+        let own = paths.iter().filter(|path| self.may_own(path));
         own.filter_map(|path| {
             let folder = self.around(path);
             let below = Path::new(path.strip_prefix(folder)?);
@@ -408,13 +427,6 @@ impl Project {
         Folders::of(paths).settled.into_keys().collect()
     }
 
-    /// Whether `path` is that of contracts which are deployed, and no package of others.
-    fn may_own(path: &str) -> bool {
-        path.is_solidity()
-            && !path.is_beside_deployed()
-            && !path.split('/').any(|part| part == PACKAGES)
-    }
-
     /// The files that say how the project in `folder` is built.
     fn settings(folder: &str) -> [String; 2] {
         [SETTINGS, REMAPPINGS].map(|file| format!("{folder}{file}"))
@@ -443,7 +455,7 @@ impl Project {
         let libs: Vec<String> = libs.iter().filter_map(|lib| within(lib)).collect();
         let own = Folders::below(paths, folder).filter(|below| {
             let path = format!("{folder}{below}");
-            Project::may_own(&path) && folders.around(&path) == folder
+            folders.may_own(&path) && folders.around(&path) == folder
         });
         let own = own.filter(|path| {
             let path = Path::new(path);

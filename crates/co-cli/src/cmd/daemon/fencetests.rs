@@ -1,4 +1,4 @@
-//! Who runs the tests that start a fence: a call of `co version` beside the daemon.
+//! Who runs the tests of `co` on this machine: a call of `co version` beside the daemon.
 
 use std::{
     io,
@@ -6,10 +6,14 @@ use std::{
     thread,
 };
 
+use co_callers::Tested;
 use co_core::Refusal;
 use co_watch::fencetests::{
-    FenceTests,
+    Fenced,
     RunsTests,
+    SuiteTests,
+    Tests,
+    Whole,
 };
 
 use super::{
@@ -21,6 +25,7 @@ use crate::cmd::update::{
     BUILDS,
     own::Beside,
     version::{
+        ByDaemon,
         Trials,
         Way,
     },
@@ -32,6 +37,8 @@ pub struct LiveTests {
     main: PathBuf,
     /// The log of the last call.
     log: PathBuf,
+    /// Which it runs.
+    tested: Tested,
 }
 
 impl RunsTests for LiveTests {
@@ -40,38 +47,62 @@ impl RunsTests for LiveTests {
             main: &self.main,
             log: &self.log,
         };
-        let words = ["version", "next", "--by-itself", "--fence-tests"];
-        let mut call = beside.start(&words)?;
+        let which = match self.tested {
+            Tested::Fenced => "--fence-tests",
+            Tested::All => "--whole-suite",
+        };
+        let mut call = beside.start(&["version", "next", "--by-itself", which])?;
         // Without somebody who waits, the system keeps its end as long as the daemon runs.
         thread::Builder::new()
-            .name("fence tests".to_owned())
+            .name("tests of co".to_owned())
             .spawn(move || call.wait())
             .map(drop)
     }
 }
 
 impl Daemon {
-    /// The duty that has these tests run; none over a copy of the store, nor where `version.toml` has this machine build
-    /// no version.
+    /// The duty that has the tests run that start a fence; none over a copy of the store, nor where `version.toml` has this
+    /// machine build no version.
     pub(crate) fn fence_tests(
         &self,
         common: &Common<'_>,
-    ) -> Result<Option<FenceTests<LiveTests>>, Refusal> {
-        let builds_here = || -> Result<bool, Refusal> {
-            Ok(Trials::of(&self.build)?.next.is_some_and(|next| next.here))
-        };
-        if self.serves != Serves::Company || !builds_here()? {
-            return Ok(None);
+    ) -> Result<Option<SuiteTests<Fenced, LiveTests>>, Refusal> {
+        let builds = self.builds_here()?;
+        builds
+            .map(|_| self.tests(Tested::Fenced, Fenced(common.proven_heard.clone())))
+            .transpose()
+    }
+
+    /// The one that has the whole suite run; none too where `version.toml` names no time for it.
+    pub(crate) fn whole_suite(
+        &self,
+    ) -> Result<Option<SuiteTests<Whole, LiveTests>>, Refusal> {
+        let from = self.builds_here()?.and_then(|next| next.whole_suite);
+        from.map(|from| self.tests(Tested::All, Whole(from)))
+            .transpose()
+    }
+
+    /// How the daemon brings the versions where this machine builds them.
+    fn builds_here(&self) -> Result<Option<ByDaemon>, Refusal> {
+        match self.serves {
+            Serves::Company => Ok(Trials::of(&self.build)?.next.filter(|next| next.here)),
+            _ => Ok(None),
         }
+    }
+
+    fn tests<T: Tests>(
+        &self,
+        tested: Tested,
+        tests: T,
+    ) -> Result<SuiteTests<T, LiveTests>, Refusal> {
         let builds = self.home.work().join(BUILDS);
         let runs = LiveTests {
             main: self.main.clone(),
-            log: Way::fence_tests_log(&builds),
+            log: Way::tests_log(&builds, tested),
+            tested,
         };
-        let end = Way::fence_tests_end(&builds);
+        let end = Way::tests_end(&builds, tested);
         let unlaid = |e| Refusal::new(format!("{}: {e}", end.display()));
-        FenceTests::of(runs, end.clone(), common.proven_heard.clone())
-            .map(Some)
-            .map_err(unlaid)
+        SuiteTests::of(tests, runs, end.clone()).map_err(unlaid)
     }
 }

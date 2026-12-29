@@ -90,6 +90,7 @@ pub use lints::{
     NOT_KNOWN,
     SHOWN,
     STORED,
+    UNPROVABLE,
 };
 pub use making::{
     MakeError,
@@ -164,6 +165,7 @@ pub use suites::{
     Suite,
     SuiteError,
     Suites,
+    Tested,
 };
 pub use tests::{
     Affected,

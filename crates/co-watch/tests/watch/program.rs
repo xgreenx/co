@@ -165,18 +165,23 @@ fn a_program_tells_its_merges_from_one_fetch() {
     assert!(held(&newer, &later) && held(&newer, &latest));
 }
 
-/// Breaks: name the commits of a request's own branch; ask the copy before its first fetch.
+/// Breaks: name the commits of a request's own branch; ask the copy before its first fetch; or name a file as git quotes it.
 #[test]
 fn a_program_names_the_commits_it_brought_and_their_files() {
     let shelf = Shelf::open();
-    let [before, middle, served] = ["one", "two", "three"].map(|text| shelf.merges(text));
+    let before = shelf.merges("one");
+    let odd = ["a \"kit\".txt", "a.txt", "gr\u{fc}n.txt"];
+    for file in odd {
+        fs::write(shelf.origin().join(file), "").expect("a file");
+    }
+    let [middle, served] = ["two", "three"].map(|text| shelf.merges(text));
     let program = shelf.built(&served);
     let brought = program
         .brought(before.as_str())
         .expect("one fetch brings the copy");
-    let of = |commit: &Sha| Arrived {
+    let of = |commit: &Sha, files: &[&str]| Arrived {
         commit: commit.clone(),
-        files: vec!["a.txt".to_owned()],
+        files: files.iter().map(|&file| file.to_owned()).collect(),
     };
-    assert_eq!(brought, [of(&middle), of(&served)]);
+    assert_eq!(brought, [of(&middle, &odd), of(&served, &["a.txt"])]);
 }

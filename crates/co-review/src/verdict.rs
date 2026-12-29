@@ -620,17 +620,6 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             None => task,
         };
         let member = task.member_id(&self.session.id).to_owned();
-        if let Some(on_pr) = &pr
-            && asked.on_behalf.is_none()
-            && task.self_reviewer(on_pr.change) != Some(&member)
-            && task.has_written(on_pr.change, &member)
-        {
-            return Err(Refusal::new(format!(
-                "you wrote a part of {}, so another member reviews it. Tell its author by message what you see.",
-                on_pr.change
-            ))
-            .into());
-        }
         let seated = match pr {
             Some(on_pr) => self.seated(&task, on_pr.change, role.as_str())?,
             None => false,
@@ -898,9 +887,23 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         })
     }
 
+    /// Whether `member` wrote a part of `pr`, which `task` links: a row of another task that went into it counts too.
+    fn has_part_in(
+        &self,
+        task: &Task,
+        pr: &impl NamesChange,
+        member: &str,
+    ) -> Result<bool, CompanyError> {
+        if task.has_written(pr, member) {
+            return Ok(true);
+        }
+        let listing = self.store.as_ref().tasks()?;
+        Ok(listing.iter().any(|other| other.has_written(pr, member)))
+    }
+
     /// Whether this review of a PR is a seat's, recorded as typed fields: a role `reviews.toml` lists, reviewed in
-    /// Claude Code, and not the author's self-review. A standing session that is no member of the task writes as
-    /// itself, as the author of a PR it took from a member that left.
+    /// Claude Code, and not the review of one who wrote a part of it. A standing session that is no member of the task
+    /// writes as itself, as the author of a PR it took from a member that left.
     pub(crate) fn seated(
         &self,
         task: &Task,
@@ -909,7 +912,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<bool, CompanyError> {
         let staff = self.store.as_ref().roster()?;
         let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
-        if task.self_reviewer(pr) == Some(writer) {
+        if self.has_part_in(task, pr, writer)? {
             return Ok(false);
         }
         self.is_typed_in(role, &staff)
@@ -964,8 +967,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         )))
     }
 
-    /// Whether this session's verdict on a change is its author's own review of it, given in Claude Code in a role that reviews: that is typed fields as a
-    /// seat's is, so a fault that its author knows is a finding too.
+    /// Whether this session's verdict on a change is the review of one who wrote a part of it, given in Claude Code in a
+    /// role that reviews: that is typed fields as a seat's is, so a fault that its author knows is a finding too.
     fn reviews_own(
         &self,
         task: &Task,
@@ -978,12 +981,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let staff = self.store.as_ref().roster()?;
         let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
-        Ok(task.self_reviewer(change) == Some(writer)
-            && self.is_typed_in(role, &staff)?)
+        Ok(self.has_part_in(task, change, writer)? && self.is_typed_in(role, &staff)?)
     }
 
-    /// Why this session's review of `pr`, a draft, is not recorded; none for its author, whose self-review comes before
-    /// it is ready. A review `on_behalf` of another position is never the author's.
+    /// Why this session's review of `pr`, a draft, is not recorded; none for whoever wrote a part of it, whose own
+    /// review comes before it is ready. A review `on_behalf` of another position is never the author's.
     pub fn too_early(
         &self,
         task_id: &str,
@@ -993,7 +995,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let task = self.store.as_ref().load(task_id)?;
         let staff = self.store.as_ref().roster()?;
         let writer = self.member_of(&task, &staff).unwrap_or(&self.session.id);
-        if on_behalf.is_none() && task.self_reviewer(pr) == Some(writer) {
+        if on_behalf.is_none() && self.has_part_in(&task, pr, writer)? {
             return Ok(None);
         }
         Ok(Some(Refusal::new(format!(
@@ -1001,8 +1003,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         ))))
     }
 
-    /// The limit that keeps this session from a review seat on a PR, in words; none for a member without one and for the
-    /// author, whose self-review takes no seat.
+    /// What keeps this session from a review seat on a PR, in words: a part of it that it wrote, or a limit. None for a
+    /// member without either and for the author, whose self-review takes no seat.
     fn beside(
         &self,
         task: &Task,
@@ -1012,6 +1014,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
         if task.self_reviewer(pr) == Some(writer) {
             return Ok(None);
+        }
+        if self.has_part_in(task, pr, writer)? {
+            return Ok(Some("wrote a part of it".to_owned()));
         }
         let Some(member) = staff.by_session(writer) else {
             return Ok(None);

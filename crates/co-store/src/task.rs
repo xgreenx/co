@@ -1930,13 +1930,34 @@ impl Task {
                 .is_some_and(|holders| holders.contains(member))
     }
 
-    /// Whether `member` wrote a part of a PR: its author, or one that let another go on with it.
+    /// Whether `member` wrote a part of a PR: its author, one that let another go on with it, or the last that took a row it
+    /// carries. A take after the PR ended is of what comes next.
     pub fn has_written(&self, pr: &impl NamesChange, member: &str) -> bool {
+        let ended = self.settled.get(pr).map(|end| end.at);
+        let took = |row: &String| {
+            self.row_takes.get(row).is_some_and(|take| {
+                self.names.get(member) == Some(&take.name)
+                    && ended.is_none_or(|ended| take.at < ended)
+            })
+        };
         self.self_reviewer(pr) == Some(member)
             || self
                 .wrote
                 .get(pr)
                 .is_some_and(|wrote| wrote.contains(member))
+            || self.rows_of(pr, Of::Any).iter().any(took)
+    }
+
+    /// Each member that this task's log knows to have written a part of a PR, as [`Task::has_written`] tells it; none where
+    /// it neither links nor joined that.
+    pub fn writers<'t>(
+        &'t self,
+        pr: &'t impl NamesChange,
+    ) -> impl Iterator<Item = &'t str> {
+        let left = self.wrote.get(pr).into_iter().flatten();
+        let known = self.names.keys().chain(left).map(String::as_str);
+        let known = self.request(pr).map(|_| known).into_iter().flatten();
+        known.filter(move |member| self.has_written(pr, member))
     }
 
     /// Every verdict, in the order given.

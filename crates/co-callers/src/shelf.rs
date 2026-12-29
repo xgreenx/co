@@ -110,7 +110,7 @@ const TRACES: &str = ".json.gz";
 const ENDING: &str = ".gz";
 /// The ending of the file of a commit's tests. Its number is that of the file's form: a change of that raises it, and each
 /// version finds none of another's.
-const TESTS: &str = ".tests-4.gz";
+const TESTS: &str = ".tests-5.gz";
 /// The ending of the file of what the tests of a commit ran, by the number of [`RECORD`]: a record of another form is none.
 const RAN: &str = ".ran-1.gz";
 const _: () = assert!(RECORD == 1, "the ending of a record's file names its form");
@@ -1203,7 +1203,11 @@ impl Shelf {
         {
             return Ok(None);
         }
-        Ok(Some(Switched::all(added, lints, &of(&asked.head))?))
+        Ok(Some(Switched::all(
+            added,
+            (lints, &head.test_files),
+            &of(&asked.head),
+        )?))
     }
 
     /// The nearest commit that has an index: `commit` of the repository at `clone`, or one before it.

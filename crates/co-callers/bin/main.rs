@@ -1,6 +1,6 @@
-//! `co-callers compile <folder> <commit> <index>`: makes the index of a commit of the clone it stands in, out of what the
-//! reader of each language finds. Our clippy, which stands beside this program, reads Rust. The folder keeps the build for
-//! the next commit. `--fenced` before the folder does it in a sandbox of macOS, `--others` too, with code of other people.
+//! `co-callers compile --fenced <folder> <commit> <index>`: makes the index of a commit of the clone it stands in, out of what
+//! the reader of each language finds, in a sandbox of macOS. Our clippy, which stands beside this program, reads Rust. The
+//! folder keeps the build for the next commit. `--others` in place of `--fenced` is for the code of other people.
 //! As cargo's `RUSTC_WORKSPACE_WRAPPER` it hands over to the clippy.
 
 use co_callers::{
@@ -36,6 +36,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     let made = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
+        #[cfg(feature = "test-helpers")]
         [word, folder, commit, index] if word == "compile" => {
             Whose::Ours.write_compiled(folder, commit, index)
         }
@@ -50,7 +51,7 @@ fn main() -> ExitCode {
             Whose::Others(Bounds::default()).write_compiled(folder, commit, index)
         }
         _ => Err(Refusal::new(
-            "co-callers compile [--fenced|--others] <folder> <commit> <index>",
+            "co-callers compile --fenced|--others <folder> <commit> <index>",
         )),
     };
     match made {

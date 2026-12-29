@@ -2976,12 +2976,21 @@ fn a_ready_request_goes_back_to_a_draft_only_where_one_more_may_be() {
 }
 
 /// The stand-in for `gh` asks the daemon before it opens one. Breaks: ask about a draft not at all; leave out the text; or
-/// read the changed files or the branch from another folder than the call's.
+/// read the changed files or the branch from another folder than the call's; name a file as git quotes it, or a renamed one by its
+/// old name; or count the lines of some files alone.
 #[test]
 fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
     let joining = Joining::of("b.txt", "c.txt", &[], "OPEN");
     joining.checkout.path().run(&["fetch", "--quiet", "origin"]);
     joining.checkout.path().holds_origins("main", "main");
+    let odd = "gr\u{fc}n \"1\".txt";
+    joining.checkout.commit(odd, "one\ntwo\n");
+    for renames in [
+        &["mv", "a.txt", "moved.txt"][..],
+        &["commit", "--quiet", "-m", "a name"],
+    ] {
+        joining.checkout.path().run(renames);
+    }
     let at = |name: &str| {
         joining
             .checkout
@@ -3008,8 +3017,9 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
             draft,
             ..
         } = asked.ask;
-        assert_eq!((own, files), (None, vec!["c.txt".to_owned()]));
-        assert_eq!(lines, Some(1));
+        let changed = ["c.txt", odd, "moved.txt"].map(str::to_owned);
+        assert_eq!((own, files), (None, changed.to_vec()));
+        assert_eq!(lines, Some(3));
         assert_eq!(
             tip.map(|tip| (tip.branch, tip.head.to_string())),
             Some(stands.clone())

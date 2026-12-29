@@ -180,8 +180,16 @@ impl Pointed {
     /// Each that was handed over below `members`, by its repository's name and its own. A folder that does not read keeps none
     /// of the others back. The folder of a command that ended as it packed goes, once no packing at `now` can be as old.
     pub(crate) fn all(members: &Path, now: Timestamp) -> Vec<Pointed> {
+        Pointed::all_in((members, POINTED), now)
+    }
+
+    /// The same of those in the folder `top`, which holds what is handed over for one purpose.
+    pub(crate) fn all_in(
+        (members, top): (&Path, &'static str),
+        now: Timestamp,
+    ) -> Vec<Pointed> {
         let mut all = Vec::new();
-        for (repo, folder) in Pointed::repos(members) {
+        for (repo, folder) in Pointed::repos(members, top) {
             for file in Pointed::names(members, &folder) {
                 if !file.starts_with(LAID) {
                     all.extend(Pointed::of_file(&repo, &file));
@@ -195,9 +203,9 @@ impl Pointed {
         all
     }
 
-    /// The repositories with a folder below `members`, each with it.
-    fn repos(members: &Path) -> Vec<(Repo, PathBuf)> {
-        let folder = Path::new(POINTED);
+    /// The repositories with a folder in the one called `top` below `members`, each with it.
+    fn repos(members: &Path, top: &'static str) -> Vec<(Repo, PathBuf)> {
+        let folder = Path::new(top);
         let owners = Pointed::names(members, folder).into_iter();
         let named = owners.flat_map(|owner| {
             let names = Pointed::names(members, &folder.join(&owner)).into_iter();

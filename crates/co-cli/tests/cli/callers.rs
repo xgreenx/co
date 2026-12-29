@@ -81,6 +81,11 @@ use co_review::{
     },
 };
 use co_watch::{
+    clonetexts::{
+        CloneTexts,
+        TextsRead,
+        TextsRoute,
+    },
     lints::{
         LintAsk,
         LintRoute,
@@ -93,6 +98,7 @@ use co_watch::{
     },
 };
 use jiff::Timestamp;
+use serde::Deserialize;
 use tempfile::TempDir;
 
 use crate::{
@@ -243,7 +249,8 @@ impl World {
     fn tested(&self, commit: &str) -> Outcome {
         self.kept(&format!(
             r#"{{"commit":"{commit}","items":[],"tests":{{"commit":"{commit}","files":[],"left_out":[["src/mac.rs","it_wakes"]],
-                "lacks":[],"scripts":{{}},"links":{{"packages":{{"":"station"}},"pieces":[
+                "lacks":[],"scripts":{{}},"links":{{"packages":{{"":{{"name":"station","workspace":"",
+                "targets":{{"src/main.rs":{{"Program":"station"}},"tests/main.rs":{{"Test":"main"}}}}}}}},"pieces":[
                 {{"package":"station","name":"station main().","file":"src/main.rs","first":1,"last":1,"test":null,
                   "for_tests":false,"uses":[],"by_trait":[],"means":0,"stands_for":null,"reads":[]}},
                 {{"package":"station","name":"station it_runs().","file":"tests/main.rs","first":1,"last":4,
@@ -412,9 +419,13 @@ fn the_lints_of_a_change_in_a_clone_are_printed() -> Outcome {
     assert_eq!(found.code, Some(0), "{found}");
     assert!(!found.stdout.contains("small.ts:1"), "{found}");
     assert!(!found.stdout.contains("find nothing"), "{found}");
-    let unread = "`large.ts`, `small.ts`: a clone's texts are not parsed";
+    let unread = "`large.ts`, `small.ts`: a clone's texts are parsed by the daemon alone";
     assert!(found.stdout.contains(unread), "{found}");
-    assert!(found.stdout.contains("`co daemon` starts one"), "{found}");
+    assert_eq!(
+        found.stdout.matches("`co daemon` starts one").count(),
+        2,
+        "of the texts and of the build: {found}"
+    );
     assert!(!found.stdout.contains("a minute or two"), "{found}");
     let other = "a".repeat(40).parse()?;
     let untouched = NoIndex::Never(Why::Untouched);
@@ -428,6 +439,87 @@ fn the_lints_of_a_change_in_a_clone_are_printed() -> Outcome {
     let nothing = world.co(&["lints", "--since", &head])?;
     let said = "No lint reads a file that it changes.\n";
     assert_eq!(nothing.stdout, said, "{nothing}");
+    Ok(())
+}
+
+/// What the daemon is asked of a change in a clone: of its texts, or of its build.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum OfClone {
+    Build(PointAsk),
+    Texts(CloneTexts),
+}
+
+/// Breaks: parse the texts of a clone here in place of the daemon; hand them over before it is asked; leave out what it finds in
+/// them; or ask it for them where no lint reads one.
+#[test]
+fn the_texts_of_a_clone_are_read_by_the_daemon() -> Outcome {
+    let mut world = World::new()?;
+    let company = Renamed::open()?;
+    company.at("").init("main");
+    world.program = company.at("bin/co");
+    world.program.copy_of(Path::new(env!("CARGO_BIN_EXE_co")))?;
+    fs::write(company.at("build/lints.toml"), "")?;
+    let clone = world.folder.path().join("station");
+    fs::write(clone.join("small.ts"), "const lamp = 1;\n")?;
+    let head = clone.commit_all("a lamp");
+    let tasks = world.folder.path().join("tasks");
+    let members = Home::at(world.folder.path()).members_dir(&StoreId::of(&tasks)?);
+    let pack = format!("texts/acme/station/{}-{head}.pack", world.base);
+    let pack = members.join(pack);
+    let asks = Arc::new(Mutex::new(Vec::new()));
+    let heard = Arc::clone(&asks);
+    let mut linted = Linted {
+        finds: vec![Found {
+            lint: Lint::NO_CALLER.name(),
+            file: "small.ts".into(),
+            find: Find {
+                line: 1,
+                key: "lamp".into(),
+                says: "a lamp that the daemon found".into(),
+            },
+        }],
+        origin: Origin::NotKnown,
+        ..Linted::default()
+    };
+    let gap = Gap::Tool("the daemon did not read it".into());
+    linted.miss(Lint::NO_CALLER.name(), "large.ts", gap);
+    StandIn {
+        home: world.folder.path(),
+        tasks: &tasks,
+    }
+    .serve(move |asked: Request<OfClone>| match asked.ask {
+        OfClone::Build(_) => Answer::of(&Pointing::Soon),
+        OfClone::Texts(texts) => {
+            assert_eq!(asked.route, TextsRoute::NAME);
+            let is_handed = pack.exists();
+            heard.lock().expect("the asks").push((texts.0, is_handed));
+            Answer::of(&match is_handed {
+                true => TextsRead::Said(linted.clone()),
+                false => TextsRead::Unknown,
+            })
+        }
+    });
+    let told = world.co(&["lints"])?;
+    assert_eq!(told.code, Some(0), "{told}");
+    for said in [
+        "small.ts:1: a lamp that the daemon found",
+        "`large.ts`: the daemon did not read it",
+    ] {
+        assert!(told.stdout.contains(said), "{told}");
+    }
+    let change = Pointed {
+        repo: "acme/station".parse()?,
+        base: world.base.parse()?,
+        head: head.parse()?,
+    };
+    let of = |is_handed| (change.clone(), is_handed);
+    assert_eq!(*asks.lock().expect("the asks"), [of(false), of(true)]);
+
+    fs::write(clone.join("notes.txt"), "a note\n")?;
+    clone.commit_all("a note");
+    world.co(&["lints", "--since", &head])?;
+    assert_eq!(asks.lock().expect("the asks").len(), 2, "no text is due");
     Ok(())
 }
 
