@@ -19,6 +19,10 @@ use co_cli::cmd::{
         Stands,
         Start,
         StartInput,
+        overview::{
+            Overview,
+            Part,
+        },
     },
 };
 use co_core::{
@@ -112,6 +116,7 @@ struct Said {
     items: Result<Vec<Item>, String>,
     decided: Result<Option<String>, String>,
     questions: Result<TaskQuestions, String>,
+    overview: Result<Overview, String>,
     asked: Cell<u32>,
 }
 
@@ -131,6 +136,10 @@ impl Stands for Said {
 
     fn decided(&self, _: HookRoom) -> Result<Option<String>, Refusal> {
         self.decided.clone().map_err(Refusal::new)
+    }
+
+    fn overview(&self) -> Result<Overview, Refusal> {
+        self.overview.clone().map_err(Refusal::new)
     }
 }
 
@@ -153,6 +162,7 @@ impl Hall {
             items: Ok(Vec::new()),
             decided: Ok(None),
             questions: Ok(TaskQuestions::default()),
+            overview: Ok(Overview::default()),
             asked: Cell::new(0),
         };
         Hall {
@@ -172,6 +182,7 @@ impl Hall {
             items: Ok(Vec::new()),
             decided: Ok(None),
             questions: Ok(TaskQuestions::default()),
+            overview: Ok(Overview::default()),
             asked: Cell::new(0),
         };
         Hall { daemon, ..self }
@@ -211,6 +222,16 @@ impl Hall {
         hook: bool,
         start: Start,
     ) -> Result<CardText, Refusal> {
+        self.begun(session, hook, (start, false))
+    }
+
+    /// As [`Hall::started`], for a conversation that `began_empty` or not.
+    fn begun(
+        &self,
+        session: &Session,
+        hook: bool,
+        (start, began_empty): (Start, bool),
+    ) -> Result<CardText, Refusal> {
         let desk = Desk {
             store: self.folder.shared().reading(),
             session,
@@ -220,6 +241,7 @@ impl Hall {
             doorbell: &Doorbell::of(&self.home),
             stands: &self.daemon,
             start,
+            began_empty,
         };
         let card = CardArgs { hook, co: None };
         card.text(&desk, CO, |_| {
@@ -678,42 +700,42 @@ fn a_member_whose_daemon_does_not_answer_reads_that_a_stop_cannot_be_told() -> O
     Ok(())
 }
 
-/// A team lead that keeps a list of its open work reads where it stands after its card, and one that keeps none, or
+/// A manager that keeps a list of its open work reads where it stands after its card, and one that keeps none, or
 /// an empty one, reads the card alone. Break: name the list without a look at the file.
 #[test]
-fn a_team_lead_reads_where_its_own_open_work_stands() -> Outcome {
+fn a_manager_reads_where_its_own_open_work_stands() -> Outcome {
     let hall = Hall::open();
-    hall.hire_as("lead-1", TEAM_LEAD, "2026-12-17T10:00:00+00:00".parse()?)?;
-    let bare = hall.card(TEAM_LEAD, true)?.text;
-    let list = hall.home.work().join("lead-1").join("open.md");
+    hall.hire_as("boss", MANAGER, "2026-12-17T10:00:00+00:00".parse()?)?;
+    let bare = hall.card(MANAGER, true)?.text;
+    let list = hall.home.work().join("boss").join("open.md");
     fs::create_dir_all(list.parent().ok_or("a folder")?)?;
     fs::write(&list, "")?;
-    assert_eq!(hall.card(TEAM_LEAD, true)?.text, bare, "an empty list");
+    assert_eq!(hall.card(MANAGER, true)?.text, bare, "an empty list");
     fs::write(&list, "- a watch to start again\n")?;
-    let card = hall.card(TEAM_LEAD, true)?.text;
+    let card = hall.card(MANAGER, true)?.text;
     let line = card.strip_prefix(&bare).ok_or("the card comes first")?;
     assert!(line.contains(&format!("`{}`", list.display())), "{line}");
     assert!(!line.contains("cut it"), "{line}");
 
     fs::write(&list, "a line\n".repeat(3_000))?;
-    let card = hall.card(TEAM_LEAD, true)?.text;
+    let card = hall.card(MANAGER, true)?.text;
     assert!(card.contains("It holds 21 KB"), "{card}");
     assert!(card.contains("cut it to 16 KB"), "{card}");
     Ok(())
 }
 
-/// Of its list of open work and its note, a team lead reads the newer one alone. Breaks: name the list beside a newer note;
+/// Of its list of open work and its note, a manager reads the newer one alone. Breaks: name the list beside a newer note;
 /// name a note older than the list; or name a note where no list is kept.
 #[test]
-fn a_team_lead_reads_the_newer_of_its_list_and_its_note() -> Outcome {
+fn a_manager_reads_the_newer_of_its_list_and_its_note() -> Outcome {
     let hall = Hall::open();
-    hall.hire_as("lead-1", TEAM_LEAD, "2026-12-17T10:00:00+00:00".parse()?)?;
-    let work = hall.home.work().join("lead-1");
+    hall.hire_as("boss", MANAGER, "2026-12-17T10:00:00+00:00".parse()?)?;
+    let work = hall.home.work().join("boss");
     fs::create_dir_all(&work)?;
     let (list, note) = (work.join("open.md"), work.join("next.md"));
-    let bare = hall.card(TEAM_LEAD, true)?.text;
+    let bare = hall.card(MANAGER, true)?.text;
     fs::write(&note, "a row goes on\n")?;
-    assert_eq!(hall.card(TEAM_LEAD, true)?.text, bare, "no list");
+    assert_eq!(hall.card(MANAGER, true)?.text, bare, "no list");
     fs::write(&list, "- a watch to start again\n")?;
     let written = |file: &Path, seconds| {
         let at = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
@@ -723,7 +745,7 @@ fn a_team_lead_reads_the_newer_of_its_list_and_its_note() -> Outcome {
     {
         written(&list, listed)?;
         written(&note, noted)?;
-        let card = hall.card(TEAM_LEAD, true)?.text;
+        let card = hall.card(MANAGER, true)?.text;
         assert!(
             card.contains(&format!("read `{}` next", named.display())),
             "{card}"
@@ -733,19 +755,92 @@ fn a_team_lead_reads_the_newer_of_its_list_and_its_note() -> Outcome {
     Ok(())
 }
 
-/// A team lead whose conversation began empty reads its note from the last one, in place of an older list of open work; and one whose
+/// A team lead that goes on from an empty conversation reads what goes on, within one hook's output: a short part gives
+/// its room to the long ones, each of which counts what it leaves out, and the decisions keep theirs.
+/// Breaks, each in turn: send it to its old note; print the page at every start, or for each role; print a part whole; give each part the same
+/// room; leave out why the page did not read.
+#[test]
+fn a_lead_s_empty_conversation_begins_with_what_goes_on() -> Outcome {
+    let mut hall = Hall::open();
+    let hired: At = "2026-12-17T10:00:00+00:00".parse()?;
+    hall.hire(hired)?;
+    hall.hire_as("lead-1", TEAM_LEAD, hired)?;
+    let long = |what: &str| -> Vec<String> {
+        let words = "word ".repeat(20);
+        (0..200).map(|n| format!("{what} {n} {words}")).collect()
+    };
+    let one = vec!["dev-1 holds it".to_owned()];
+    hall.daemon.overview = Ok(Overview {
+        parts: vec![
+            Part::of("Rows", Some("order --all"), Ok(long("row"))),
+            Part::of("Held", None, Ok(one)),
+            Part::of("Promises", None, Ok(Vec::new())),
+            Part::of("Requests", None, Ok(long("request"))),
+            Part::of("Asks", Some("next"), Err(Refusal::new("no daemon"))),
+        ],
+    });
+    hall.daemon.decided = Ok(Some("the owner's decisions".to_owned()));
+    let begins = |role: &str, empty| {
+        hall.begun(
+            &session(&format!("local_{role}")),
+            true,
+            (Start::Same, empty),
+        )
+    };
+    let work = hall.home.work().join("lead-1");
+    fs::create_dir_all(&work)?;
+    fs::write(work.join("next.md"), "an old note\n")?;
+    let page = begins(TEAM_LEAD, true)?.text;
+    assert!(!page.contains("next.md"), "{page}");
+    let length = page.encode_utf16().count();
+    assert!(length <= HookRoom::KEPT, "{length} characters");
+    let shown = |what: &str| {
+        let lines = page.lines();
+        lines
+            .filter(|line| line.starts_with(&format!("  {what} ")))
+            .count()
+    };
+    let (rows, requests) = (shown("row"), shown("request"));
+    assert!(
+        rows > 5 && rows.abs_diff(requests) <= 1,
+        "{rows}, {requests}"
+    );
+    for once in [
+        "Held:\n  dev-1 holds it\n",
+        "Promises: none\n",
+        "Asks:\n  not read: no daemon\n",
+        &format!("  {} more: `{CO} order --all`\n", 200 - rows),
+        &format!("  {} more\n", 200 - requests),
+        "the owner's decisions\n",
+    ] {
+        assert_eq!(page.matches(once).count(), 1, "{once}: {page}");
+    }
+    for (role, empty) in [(TEAM_LEAD, false), ("developer", true)] {
+        let card = begins(role, empty)?.text;
+        assert!(!card.contains("Held:"), "{role}, {empty}: {card}");
+    }
+
+    hall.daemon.overview = Err("the daemon is down".to_owned());
+    let lead = session("local_team-lead");
+    let card = hall.begun(&lead, true, (Start::Same, true))?.text;
+    let why = format!("not read: the daemon is down. `{CO} staff overview` prints it.");
+    assert!(card.contains(&why), "{card}");
+    Ok(())
+}
+
+/// A manager whose conversation began empty reads its note from the last one, in place of an older list of open work; and one whose
 /// new conversation the staff log does not hold hears it, or nobody would know why no row reaches it.
 /// Breaks: call the note the last conversation's at every start, or one written before that; leave the failed write out.
 #[test]
-fn a_team_lead_s_card_names_the_note_of_the_last_conversation_and_a_start_that_was_not_written()
+fn a_manager_s_card_names_the_note_of_the_last_conversation_and_a_start_that_was_not_written()
 -> Outcome {
     let hall = Hall::open();
-    hall.hire_as("lead-1", TEAM_LEAD, "2026-12-17T10:00:00+00:00".parse()?)?;
-    let member = session("local_team-lead");
-    let work = hall.home.work().join("lead-1");
+    hall.hire_as("boss", MANAGER, "2026-12-17T10:00:00+00:00".parse()?)?;
+    let member = session("local_manager");
+    let work = hall.home.work().join("boss");
     fs::create_dir_all(&work)?;
     fs::write(work.join("open.md"), "- a watch to start again\n")?;
-    let bare = hall.card(TEAM_LEAD, true)?.text;
+    let bare = hall.card(MANAGER, true)?.text;
     let since: At = "2026-12-17T11:00:00+00:00".parse()?;
     let empty = |since| hall.started(&member, true, Start::Empty(since));
     assert_eq!(empty(since)?.text, bare, "no note");

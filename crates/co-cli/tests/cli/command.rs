@@ -1323,6 +1323,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "aws session test",
                 "staff card",
                 "staff list --json",
+                "staff overview",
                 "harness run dev-2",
                 "harness usage",
                 "task list",

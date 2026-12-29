@@ -231,6 +231,7 @@ use crate::{
 };
 
 mod merged;
+mod overview;
 mod sandbox;
 
 /// The test that runs as a daemon child or a sender child, by the variable set below.

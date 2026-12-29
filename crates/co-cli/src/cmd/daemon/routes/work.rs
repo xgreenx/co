@@ -90,6 +90,39 @@ use crate::cmd::{
 };
 
 impl Common<'_> {
+    /// Tells where a request stands.
+    pub(crate) fn states(&self) -> States {
+        let Daemon { home, id, .. } = self.daemon;
+        let staff = Arc::clone(&self.staff) as _;
+        States {
+            looks: self.daemon.looks(&self.room, &self.github, staff),
+            standings: Arc::clone(&self.standings),
+            settled: SettledStates(home.state_dir(id).join("merged")),
+        }
+    }
+
+    /// Tells what waits on a member.
+    pub(crate) fn nexts(&self) -> Nexts {
+        let Daemon {
+            home, store, id, ..
+        } = self.daemon;
+        let reading = self.reading();
+        let questioning = self.questioning();
+        Nexts {
+            store: Arc::clone(store.reading()),
+            staff: Arc::clone(&self.staff),
+            settings: self.daemon.settings.clone(),
+            standings: Arc::clone(&self.standings),
+            holds: Arc::new(self.sending()),
+            items: Arc::new(reading.clone()),
+            questions: Arc::new(questioning.clone()),
+            raised: Arc::new(questioning),
+            ledger: KeptLedger::of(Arc::clone(store.reading())),
+            taken: Arc::new(reading),
+            records: Records::of(home, id),
+        }
+    }
+
     /// The handlers of a member's next piece, its rest and its news, of where a request stands, and of the
     /// App's tokens for its calls.
     pub fn work(&self) -> Handlers {
@@ -97,9 +130,6 @@ impl Common<'_> {
             home, store, id, ..
         } = self.daemon;
         let identify = &self.identify;
-        let sending = self.sending();
-        let reading = self.reading();
-        let questioning = self.questioning();
         let moving = Moving {
             room: self.room.clone(),
             runs: Arc::new(OwnRuns::of(home.clone())),
@@ -130,11 +160,7 @@ impl Common<'_> {
             state: home.state_dir(id),
         };
         let early = KeptEarly(EarlyWords::of(&home.state_dir(id)));
-        let states = States {
-            looks: looks(),
-            standings: Arc::clone(&self.standings),
-            settled: SettledStates(home.state_dir(id).join("merged")),
-        };
+        let states = self.states();
         let files = FilesAtMerge {
             checks: KeptChecks {
                 repository: REPOSITORY.to_string(),
@@ -168,19 +194,7 @@ impl Common<'_> {
             identify: identify.clone(),
             home: self.daemon.home.clone(),
         };
-        let nexts = Nexts {
-            store: Arc::clone(store.reading()),
-            staff: Arc::clone(&self.staff),
-            settings: self.daemon.settings.clone(),
-            standings: Arc::clone(&self.standings),
-            holds: Arc::new(sending),
-            items: Arc::new(reading.clone()),
-            questions: Arc::new(questioning.clone()),
-            raised: Arc::new(questioning),
-            ledger: KeptLedger::of(Arc::clone(store.reading())),
-            taken: Arc::new(reading),
-            records: Records::of(home, id),
-        };
+        let nexts = self.nexts();
         let givens = Givens {
             records: Records::of(home, id),
             mirrors: self.daemon.mirrors(CopyUse::Conflicts),

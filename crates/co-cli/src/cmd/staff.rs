@@ -1,6 +1,7 @@
 //! `staff`, `harness` and `join`: members and their sessions.
 
 mod manager;
+pub mod overview;
 
 use clap::{
     ArgGroup,
@@ -160,7 +161,14 @@ use crate::{
             Print,
             Sent,
         },
-        staff::manager::ManagerCard,
+        staff::{
+            manager::ManagerCard,
+            overview::{
+                Overview,
+                OverviewArgs,
+                OverviewRoute,
+            },
+        },
     },
     main_head::MainHead,
     unwound::Unwound,
@@ -242,6 +250,9 @@ pub struct RunArgs {
 pub enum StaffCommand {
     /// this member's role card and standing loop
     Card(CardArgs),
+    /// what goes on now, on one page: who works on what, the open requests, the holds, your promises, the next rows and
+    /// the asks that wait on you
+    Overview(OverviewArgs),
     /// each member: role, state and queue
     List(ListArgs),
     /// put a session on the staff, under a name and a role (manager)
@@ -280,7 +291,9 @@ impl CliCommand for StaffArgs {
                 QueueCheck::Resolve
             }
             StaffArgs::Staff(StaffCommand::Card(_)) => QueueCheck::Read,
-            StaffArgs::Staff(StaffCommand::List(_)) => QueueCheck::Read,
+            StaffArgs::Staff(StaffCommand::List(_) | StaffCommand::Overview(_)) => {
+                QueueCheck::Read
+            }
             StaffArgs::Staff(
                 StaffCommand::Hire(_)
                 | StaffCommand::Fire(_)
@@ -330,6 +343,7 @@ impl CliCommand for StaffArgs {
                     .map_err(|e| Refusal::new(format!("co staff list: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
+            StaffArgs::Staff(StaffCommand::Overview(overview)) => overview.run(ctx),
             StaffArgs::Harness(HarnessCommand::Run(run)) => run.run(ctx),
             StaffArgs::Harness(HarnessCommand::Usage(usage)) => usage.run(ctx),
             StaffArgs::Staff(StaffCommand::Card(card)) => {
@@ -356,6 +370,8 @@ impl CliCommand for StaffArgs {
                     doorbell: &Doorbell::of(&home),
                     stands: company,
                     start,
+                    began_empty: input.source.empty() == Some(true)
+                        && company.nested().is_ok_and(|nested| !nested),
                 };
                 let co = card
                     .co
@@ -573,9 +589,9 @@ const BEGAN: &str = "began";
 const QUIET: &str = "quiet";
 /// The staff log's kind of a line on a member's rest.
 const REST: &str = "rest";
-/// The list of its open work that a manager or a team lead keeps in its folder of [`Home::work`].
+/// The list of its open work that a manager keeps in its folder of [`Home::work`].
 const OPEN_WORK: &str = "open.md";
-/// The file there in which one of them writes what its next conversation has to know.
+/// The file there in which it writes what its next conversation has to know.
 const NOTE: &str = "next.md";
 /// A longer note is told to whoever keeps it: about 4000 tokens.
 const LONG_NOTE: u64 = 16_000;
@@ -1470,6 +1486,8 @@ pub struct Desk<'d> {
     pub stands: &'d dyn Stands,
     /// What this start of the session changed.
     pub start: Start,
+    /// Whether nothing is said yet in the member's own conversation, whatever the staff log says of it.
+    pub began_empty: bool,
 }
 
 /// What the daemon tells of the session a card is for: a person's stop of it, and its open items.
@@ -1487,6 +1505,9 @@ pub trait Stands {
 
     /// The owner's decisions that hold for the member's open rows, as `room` takes them; none when none holds.
     fn decided(&self, room: HookRoom) -> Result<Option<String>, Refusal>;
+
+    /// What goes on now.
+    fn overview(&self) -> Result<Overview, Refusal>;
 }
 
 impl Stands for Company<'_> {
@@ -1510,6 +1531,10 @@ impl Stands for Company<'_> {
             &DecisionsAsk::InForce(room),
             ANSWER,
         )?)
+    }
+
+    fn overview(&self) -> Result<Overview, Refusal> {
+        Ok(daemon::ask::<OverviewRoute>(self.daemon()?, &(), ANSWER)?)
     }
 }
 
@@ -1566,8 +1591,9 @@ impl CardArgs {
                 if desk.start == Start::Compacted {
                     text.push_str(&card.compacted());
                 }
-                let keeps = [MANAGER, TEAM_LEAD].contains(&member.role.as_str());
-                if !keeps && matches!(desk.start, Start::Empty(_)) {
+                let leads = member.role == TEAM_LEAD;
+                let keeps = member.role == MANAGER;
+                if !keeps && !leads && matches!(desk.start, Start::Empty(_)) {
                     text.push_str(&format!(
                         "\n\nThis conversation is empty. `{co} next` names what waits on you, and `{co} summary <task> <row>` \
                          prints how far a row of yours is.\n"
@@ -1589,6 +1615,18 @@ impl CardArgs {
                 }
                 let mut room = self.room();
                 room.take(&format!("{text}{GAP}"));
+                // A lead goes on from what the store holds, no note of its own.
+                if leads && desk.began_empty && !desk.in_wake {
+                    let page = match desk.stands.overview() {
+                        Ok(overview) => overview.text(co, room.less(DECISIONS)),
+                        Err(why) => format!(
+                            "What goes on now was not read: {why}. `{co} staff overview` prints it.\n"
+                        ),
+                    };
+                    let page = format!("{GAP}{page}");
+                    room.take(&page);
+                    text.push_str(&page);
+                }
                 match desk.stands.decided(room) {
                     Ok(None) => {}
                     Ok(Some(decided)) => text.push_str(&format!("{GAP}{decided}\n")),
@@ -1638,7 +1676,7 @@ impl CardArgs {
     }
 }
 
-/// A file in which a manager or a team lead keeps what it has to know.
+/// A file in which a manager keeps what it has to know.
 struct HandOver(PathBuf);
 
 impl HandOver {
@@ -1670,6 +1708,9 @@ impl HandOver {
         }
     }
 }
+
+/// The characters of a lead's start that its page leaves for the owner's decisions.
+const DECISIONS: usize = 1_000;
 
 impl Desk<'_> {
     /// What keeps the session from its work, as the line it reads first: the owner's hold, else a person's stop of it;
