@@ -135,7 +135,7 @@ for (const [what, tried] of Object.entries(tries)) {{
 if (!starts(path.join(typescript, '../@typescript/own/tsc'))) came.push('has no compiler')
 if (!fs.readFileSync(path.join(code, 'page.ts'), 'utf8').includes('one')) came.push('has no page')
 const says = `came: ${{came.join(', ')}}.`
-fs.writeFileSync(facts, JSON.stringify({{ symbols: [], files: [], finds: [{{ file: 'page.ts', line: 1, lint: 'unused-code', of: ['one'], says }}], unread: [] }}))
+fs.writeFileSync(facts, JSON.stringify({{ symbols: [], files: [], finds: [{{ file: 'page.ts', line: 1, lint: 'unused-code', of: ['one'], says }}], unread: [], broken: [] }}))
 process.exit(0)
 "#
     ))?;
