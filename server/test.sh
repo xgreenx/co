@@ -1,0 +1,150 @@
+#!/bin/bash
+# What files.sh lays, what send.sh sends, and what it makes of each end of a run, with stand-ins for ssh and rsync.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+fails() { echo "FAILED: $*" >&2; exit 1; }
+is() { [ "$2" = "$3" ] || fails "$1: $2, not $3"; }
+
+mkdir "$tmp/bin" "$tmp/server" "$tmp/got"
+echo 192.0.2.1 > "$tmp/server/address"
+# The server: it says what it heard. The command `waits` runs until its caller is gone.
+cat > "$tmp/bin/ssh" <<SSH
+#!/bin/bash
+words=()
+read -r count
+while [ "\${#words[@]}" -lt "\$count" ]; do IFS= read -r -d '' word; words+=("\$word"); done
+[ "\${words[2]}" != never ] || { echo "refused: no such thing"; exit 2; }
+echo "waits 1"
+echo "folder /home/dev/work/ada/loom/main"
+read -r go
+[ "\${words[2]}" != early ] || exit 1
+echo begins
+printf '%s' "\$go"; printf ' <%s>' "\${words[@]}"
+[ "\${words[2]}" != waits ] || { trap '' TERM; echo up > "$tmp/up"; read -r _ || true; echo > "$tmp/ended"; exit 9; }
+[ "\${words[2]}" != breaks ] || exit 255
+exit 3
+SSH
+cat > "$tmp/bin/rsync" <<SYNC
+#!/bin/bash
+if [ "\$1" = -c ]; then cp "\$4" "$tmp/got/names"; else cp -R "\$4" "$tmp/got/files"; fi
+SYNC
+chmod +x "$tmp"/bin/*
+mkfifo "$tmp/up" "$tmp/ended"
+# Open from the start: a process that ends would interrupt the opening of a pipe.
+exec 5<> "$tmp/up" 6<> "$tmp/ended"
+sed "s|PATH=/usr/bin:/bin ssh|PATH=$tmp/bin:/usr/bin:/bin ssh|" "$here/send.sh" > "$tmp/send.sh"
+
+# A repository with a submodule, whose settings name a filter.
+g() { git -c user.name=ada -c user.email=ada@localhost -c protocol.file.allow=always -c core.autocrlf=false "$@"; }
+mkdir "$tmp/module" "$tmp/clone"
+(cd "$tmp/module" && g init -q && echo inner > in.txt && g add . && g commit -qm module)
+cd "$tmp/clone"
+g init -q
+g submodule --quiet add "$tmp/module" lib/module
+printf 'a\r\nb\n' > ends.txt
+echo plain > 'two words.txt'
+ln -s ends.txt link
+printf '* text=auto eol=crlf filter=starts\n' > .gitattributes
+g add . 2> /dev/null
+g commit -qm clone
+for step in smudge clean; do git config "filter.starts.$step" "touch '$tmp/started'; cat"; done
+tree=$(git rev-parse 'HEAD^{tree}')
+
+lays() { rm -rf "$tmp/laid"; mkdir "$tmp/laid"; bash "$here/files.sh" "$tmp/clone" "$1" "$tmp/laid"; }
+lays "$tree"
+[ ! -e "$tmp/started" ] || fails "a filter of the clone started"
+is "the module's file" "$(cat "$tmp/laid/lib/module/in.txt")" inner
+is "the link" "$(readlink "$tmp/laid/link")" ends.txt
+for file in ends.txt 'two words.txt' .gitattributes; do
+  is "the bytes of $file" "$(git hash-object --no-filters "$tmp/laid/$file")" "$(git rev-parse "HEAD:$file")"
+done
+tar -cf "$tmp/tar" -C "$tmp/laid" .
+lacks() { # lacks <tree> <reason>
+  code=0
+  said=$(lays "$1" 2>&1) || code=$?
+  is "what is lacking" "$code $said" "2 the clone lacks $2"
+}
+lacks "${tree//[0-9]/a}" "the tree ${tree//[0-9]/a}"
+mv lib/module/.git "$tmp/kept"
+lacks "$tree" "the submodule lib/module"
+mv "$tmp/kept" lib/module/.git
+lays "$tree"
+
+order() { echo $#; printf '%s\0' "$@"; echo $(($(wc -c < "$tmp/tar"))); cat "$tmp/tar"; }
+mkdir "$tmp/tmp"
+sends() { env -i TMPDIR="$tmp/tmp" PATH="$tmp/bin:/usr/bin:/bin" HOME=/var/empty BUILD_SERVER="$tmp/server" bash "$tmp/send.sh"; }
+clear() { rm -rf "$tmp/got"; mkdir "$tmp/got"; }
+
+# It ends with the command's code while its input stays open, and each word arrives as it is.
+clear
+# The order is longer than a pipe holds, so it is written beside.
+mkfifo "$tmp/order"
+exec 7<> "$tmp/order" 8< "$tmp/order"
+order ada/loom feature/x cargo "it's \$x | y" '' >&7 &
+code=0
+said=$(sends <&8 7>&- 8<&-) || code=$?
+is "the code" "$code" 3
+[[ $said =~ ^"waits 1"$'\n'"started 1 "([0-9a-f]{32})$'\n'"go <ada/loom> <feature_x-"[0-9a-f]{8}"> <cargo> <it's \$x | y> <>"$'\n'"ended "([0-9a-f]{32})" 3 "[0-9]+$ ]] ||
+  fails "the words: $said"
+is "the word at the end" "${BASH_REMATCH[2]}" "${BASH_REMATCH[1]}"
+is "the files" "$(diff -r "$tmp/laid" "$tmp/got/files" 2>&1)" ""
+is "the names" "$(tr '\0' '\n' < "$tmp/got/names" | LC_ALL=C sort)" \
+  "$(cd "$tmp/laid" && find . \( -type f -o -type l \) | sed 's|^\./||' | LC_ALL=C sort)"
+
+# Refused, lost before the command began, and lost while it ran.
+ends() { # ends <code> <how the last line begins> <command>
+  clear
+  order ada/loom main "$3" >&7 &
+  code=0
+  said=$(sends <&8 7>&- 8<&- 2> /dev/null) || code=$?
+  is "the code of $3" "$code" "$1"
+  [[ ${said##*$'\n'} == "$2"* ]] || fails "the last line of $3: $said"
+}
+ends 2 "refused: no such thing" never
+ends 255 "waits 1" early
+ends 255 "go <" breaks
+
+# A tar names no file outside: what this script may read and its caller may not stays unread.
+echo closed > "$tmp/closed"
+python3 -I - "$tmp" <<'PYTHON'
+import io, sys, tarfile
+top = sys.argv[1]
+for number, target in enumerate((f"{top}/closed", "../../closed")):
+    with tarfile.open(f"{top}/bad{number}", "w") as tar:
+        link = tarfile.TarInfo("taken")
+        link.type, link.linkname = tarfile.LNKTYPE, target
+        tar.addfile(link)
+PYTHON
+cp "$tmp/tar" "$tmp/good"
+for bad in "$tmp"/bad?; do
+  clear
+  cp "$bad" "$tmp/tar"
+  order ada/loom main cargo | sends > /dev/null 2>&1 && fails "a tar with a link outside passed"
+  [ ! -e "$tmp/got/files/taken" ] || fails "a file outside went along"
+done
+cp "$tmp/good" "$tmp/tar"
+
+# When its input ends, or it is killed, the command there ends.
+clear
+order ada/loom main waits >&7 &
+sends <&8 7>&- 8<&- > /dev/null 2>&1 &
+sender=$!
+read -r -t 20 _ <&5 || fails "the command did not start"
+exec 7>&- 8<&-
+wait "$sender" && fails "a run whose caller left passed"
+read -r -t 20 _ <&6 || fails "the command there outlived the input"
+is "what it left" "$(ls "$tmp/tmp")" ""
+
+clear
+exec 7<> "$tmp/order" 8< "$tmp/order"
+order ada/loom main waits >&7 &
+env -i PATH="$tmp/bin:/usr/bin:/bin" HOME=/var/empty BUILD_SERVER="$tmp/server" bash "$tmp/send.sh" <&8 7>&- 8<&- > /dev/null 2>&1 &
+sender=$!
+read -r -t 20 _ <&5 || fails "the command did not start"
+kill -9 "$sender"
+read -r -t 20 _ <&6 || fails "the command there outlived its caller"
+wait "$sender" 2> /dev/null || true
+exec 7>&- 8<&-
+echo "the files, the words and the ends of a run"
