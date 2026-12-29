@@ -80,7 +80,7 @@ impl Limits {
     }
 
     /// Whether they let a build take more than `before` did.
-    pub(crate) fn allow_more_than(self, before: Limits) -> bool {
+    pub fn allow_more_than(self, before: Limits) -> bool {
         self.part > before.part || self.facts_mb > before.facts_mb
     }
 

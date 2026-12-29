@@ -229,7 +229,7 @@ impl Sending {
 
     /// Takes the merge that `line` asks for off the owner's list, where a merge line put it, and answers the message that
     /// `line` stands in. None, and nothing is written, once the line is gone or while a press of the item runs.
-    fn off_the_list(&self, line: &MergeLine) -> Result<Option<Line>, Refusal> {
+    pub fn off_the_list(&self, line: &MergeLine) -> Result<Option<Line>, Refusal> {
         let MergeLine { id, pr, .. } = line;
         let at: At = self.clock.now().into();
         let staged = |mailroom: &Mailroom| {

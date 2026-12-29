@@ -1700,6 +1700,27 @@ fn an_ask_that_outlasts_several_waits_of_a_silence_is_followed_by_one_after_a_wa
     assert!(no_sooner(&asks, &[20, 260]), "{asks:?}");
 }
 
+/// Break: ask about a silence that ended during a long ask for missed events before what came meanwhile is read, and two asks
+/// stand in a row.
+#[test]
+fn an_ask_for_missed_events_that_outlasts_the_quiet_is_followed_by_none() {
+    let key = Key::new();
+    let github = Deliveries::of(&[]);
+    let (app, asked) = github.app(&key, 1);
+    let (missing, missed) = mpsc::sync_channel(1);
+    let (arriving, arrived) = mpsc::sync_channel(1);
+    *github.tells.borrow_mut() = [vec![missing], vec![arriving]].into();
+    *github.takes.borrow_mut() = [Duration::ZERO, Duration::from_millis(600)].into();
+
+    app.follow(&asked, &Signals { arrived, missed }, waits(400, 10, 400));
+
+    assert_eq!(
+        github.asks.borrow().len(),
+        2,
+        "the start's and the missed events'"
+    );
+}
+
 /// Break: ask only in a silence or at a word of missed events, and one lost among others that come never comes again.
 #[test]
 fn github_is_asked_at_a_steady_pace_though_no_silence_begins() {
