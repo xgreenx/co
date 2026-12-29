@@ -112,7 +112,7 @@ fn a_taken_row_is_as_far_as_its_requests() {
         (
             vec![Requested::Merged(Served::Untold)],
             Stage::Merged,
-            "is merged, its member looks whether it serves",
+            "is merged and ends by itself",
         ),
         (
             vec![Requested::Merged(Served::Held)],
@@ -292,10 +292,7 @@ fn a_stopped_row_says_how_it_stood() {
             Next::Serve,
             "it was merged and waited for the next version of co",
         ),
-        (
-            Next::Confirm,
-            "it was merged, and nobody had looked yet whether it serves",
-        ),
+        (Next::Confirm, "it was merged, to end by itself"),
         (Next::Look, "it was live"),
     ] {
         let words = OwnerWords {
