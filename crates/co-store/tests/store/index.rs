@@ -461,10 +461,8 @@ fn a_task_knows_who_wrote_a_part_of_its_change_by_a_row_of_another() -> Outcome 
     assert!(index.tasks().any(|task| task.id == "T-0007" && knows(task)));
 
     logs.write("T-0007", &[("local_member", noted("execution", "more"))])?;
-    assert!(
-        knows(&logs.store.shared("T-0007")?),
-        "its log alone was read"
-    );
+    let alone = logs.store.shared("T-0007")?;
+    assert!(knows(&alone), "its log alone was read");
     logs.updated()?;
     Ok(())
 }
