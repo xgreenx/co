@@ -538,15 +538,19 @@ impl Told {
         let read: Option<Vec<_>> = requests
             .map(|(pr, one)| Some((pr, one.ci.as_ref()?, one.activity.as_ref())))
             .collect();
-        let told = read?.into_iter().map(|(pr, ci, activity)| UnderReview {
-            name: pr.clone().into(),
-            head: ci.head.clone(),
-            base: ReviewBase::Branch(ci.base.clone()),
-            ours: !ci.cross && ci.opener.opened_by_us(),
-            draft: ci.draft,
-            pushed: activity
-                .and_then(|kept| kept.told.pushed)
-                .map(Timestamp::from),
+        let told = read?.into_iter().map(|(pr, ci, activity)| {
+            let ours = !ci.cross && ci.opener.opened_by_us();
+            UnderReview {
+                name: pr.clone().into(),
+                head: ci.head.clone(),
+                base: ReviewBase::Branch(ci.base.clone()),
+                ours,
+                branch: ours.then(|| ci.branch.clone()),
+                draft: ci.draft,
+                pushed: activity
+                    .and_then(|kept| kept.told.pushed)
+                    .map(Timestamp::from),
+            }
         });
         Some(told.collect())
     }

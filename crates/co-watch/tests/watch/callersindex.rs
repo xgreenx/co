@@ -102,6 +102,7 @@ use co_watch::{
         ReviewName,
     },
     prs::Hears,
+    pushed::BranchFolder,
     turns::{
         Head,
         MergeTurnServed,
@@ -183,6 +184,14 @@ struct Given {
     places: Vec<(Place, Pace)>,
     /// Whether the build of a stranger's head goes on until it is stopped.
     holds_strangers: bool,
+    /// The commit whose build goes on until it is let go, and what it gives.
+    halts: Option<Sha>,
+    /// What clippy says of each commit that it compiles, as a file holds it.
+    remarks: Option<String>,
+    /// Whether the next build of a main branch is stopped.
+    stops_main: bool,
+    /// How often a push wanted the place.
+    yielded: usize,
     /// The stranger's request whose build is to stop.
     stops: Option<u64>,
     /// The repositories of which the folder of a change went that a command pointed at.
@@ -204,8 +213,23 @@ impl Noted {
         self.1.notify_all();
     }
 
+    /// Has each index hold that clippy says `remarks`, as a file holds them.
+    pub(crate) fn remarks(&self, remarks: &str) {
+        self.set(|given| given.remarks = Some(remarks.to_owned()));
+    }
+
+    /// Has the build of `commit` go on until it is asked for none.
+    pub(crate) fn halts(&self, commit: Option<&Sha>) {
+        self.set(|given| given.halts = commit.cloned());
+    }
+
+    /// How often a push wanted the place of what is built.
+    pub(crate) fn yielded(&self) -> usize {
+        self.0.lock().expect("it").yielded
+    }
+
     /// Waits until the builds that it was asked for are `enough`, by their places.
-    fn begun(&self, enough: impl Fn(&[Place]) -> bool) {
+    pub(crate) fn begun(&self, enough: impl Fn(&[Place]) -> bool) {
         let given = self.0.lock().expect("it");
         let more = |given: &mut Given| {
             let places: Vec<_> = given.places.iter().map(|(place, _)| *place).collect();
@@ -225,6 +249,11 @@ impl Noted {
 
     pub(crate) fn let_go(&self) -> Vec<String> {
         self.0.lock().expect("it").let_go.clone()
+    }
+
+    /// Has each build fail for something in the commit.
+    pub(crate) fn refuses(&self, why: &str) {
+        self.set(|given| given.refuses = Some(why.to_owned()));
     }
 
     /// Has each build fail for something that may pass.
@@ -259,6 +288,19 @@ impl Compiles for Noted {
             drop(given);
             panic!("the daemon dies");
         }
+        let halted = |given: &mut Given| given.halts.as_ref() == Some(commit);
+        let long = Duration::from_secs(10);
+        let (mut given, waited) =
+            self.1.wait_timeout_while(given, long, halted).expect("it");
+        assert!(!waited.timed_out(), "nobody let it go");
+        if at.0 == Place::Main && mem::take(&mut given.stops_main) {
+            return Err(Unmade::Stopped);
+        }
+        if let Some(remarks) = &given.remarks {
+            let text = Desk::index(commit, "");
+            let text = format!("{},\"remarks\":{remarks}}}", &text[..text.len() - 1]);
+            return Ok(Index::read(text.as_bytes()).expect("an index"));
+        }
         if let Place::Stranger(number) = at.0
             && given.holds_strangers
         {
@@ -291,6 +333,10 @@ impl Compiles for Noted {
                     .expect("an index"),
             }),
         }
+    }
+
+    fn yields(&self, _: &Repo) {
+        self.set(|given| given.yielded += 1);
     }
 
     fn stop(&self, _: &Repo, number: u64) {
@@ -432,6 +478,7 @@ impl Desk {
             head: head.clone(),
             base: ReviewBase::Commit(base.clone()),
             ours: true,
+            branch: None,
             draft: false,
             pushed: None,
         }
@@ -563,6 +610,7 @@ impl Desk {
             head: head.clone(),
             base: ReviewBase::Branch("trunk".to_owned()),
             ours: true,
+            branch: None,
             draft: false,
             pushed: None,
         }
@@ -1497,6 +1545,41 @@ fn a_head_is_built_once_in_the_folder_of_its_request() {
     assert_eq!(note.base, Some(main), "what it is compared with");
 }
 
+/// Break: build the head of a request in another folder than the push of its branch did, which compiles all of it again.
+#[test]
+fn a_request_of_ours_is_built_in_the_folder_of_its_branch() {
+    let desk = Desk::new();
+    let (_, head) = desk.head_beside_main();
+    let request = UnderReview {
+        branch: Some("mend".to_owned()),
+        ..desk.request(&head)
+    };
+    let mut duty = desk.duty(FakeGitHub::new(), &[]);
+    duty.reviewed = Arc::new(Open(vec![request]));
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    let place = Place::Branch(BranchFolder::of("mend"));
+    assert_eq!(desk.compiler.places(), [(place, Pace::Awaited)]);
+}
+
+/// Break: take a build of the main branch that a push stopped for one that was made, and leave the commit without an index
+/// until the next look at the branch.
+#[test]
+fn a_build_of_main_that_a_push_stopped_begins_again_at_the_next_pass() {
+    let desk = Desk::new();
+    let (_, main) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    desk.compiler.set(|given| given.stops_main = true);
+    let head = Desk::commit("b");
+    desk.settle(&head);
+    let mut duty = desk.duty(FakeGitHub::new(), &[head]);
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    assert_eq!(desk.compiler.asked().len(), 1);
+    assert!(!desk.shelf().holds(&main).expect("a look"));
+    duty.pass(&mut KeepsNothing, Desk::at(1)).expect("a pass");
+    assert!(desk.shelf().holds(&main).expect("a look"));
+    assert_eq!(desk.compiler.asked().len(), 2);
+}
+
 /// Breaks: forget what the compiler said of it; try it again; or take it for a fault of main.
 #[test]
 fn a_head_that_does_not_compile_keeps_the_reason() {
@@ -1836,6 +1919,7 @@ fn a_repository_that_does_not_come_keeps_no_other_back() {
         head: Desk::commit("b"),
         base: ReviewBase::Branch("trunk".to_owned()),
         ours: true,
+        branch: None,
         draft: false,
         pushed: None,
     };

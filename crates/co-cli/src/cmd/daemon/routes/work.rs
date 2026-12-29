@@ -46,6 +46,10 @@ use co_watch::{
         Nexts,
     },
     pointed::PointServed,
+    pushed::{
+        ClippyServed,
+        PushBuilds,
+    },
     turns::MergeTurnServed,
 };
 
@@ -218,6 +222,18 @@ impl Common<'_> {
                 members: self.daemon.home.members_dir(&self.daemon.id),
                 reviewed: Arc::clone(&self.standings) as Arc<dyn Reviewed>,
                 news: Arc::clone(&self.indexes),
+            }),
+            Arc::new(ClippyServed {
+                build: self.daemon.build.clone(),
+                builds: Arc::new(PushBuilds::of(
+                    (
+                        self.daemon.linter.state.clone(),
+                        self.daemon.home.members_dir(&self.daemon.id),
+                    ),
+                    Arc::clone(&self.compiler),
+                    Arc::clone(&self.indexes),
+                )),
+                waiting: AtomicUsize::default(),
             }),
             self.turns.clone(),
             Arc::new(MergeTurnServed(self.turns.clone())),

@@ -136,6 +136,7 @@ impl Draft {
             head: self.head.clone(),
             base: ReviewBase::Branch("main".to_owned()),
             ours: true,
+            branch: None,
             draft: true,
             pushed: None,
         })

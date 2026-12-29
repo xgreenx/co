@@ -79,6 +79,7 @@ use co_watch::{
         Unmade,
     },
     openchanges::Here,
+    pushed::BranchFolder,
 };
 
 use flate2::{
@@ -428,6 +429,43 @@ fn a_copy_under_way_stays() -> Outcome {
     drop(turn);
     compiler.keep_only(&open);
     assert_eq!(stands(), [false, false]);
+    Ok(())
+}
+
+/// Marks the folder of a branch below `folder` as built in `hours` ago.
+fn used(folder: &Path, hours: u64) -> Outcome {
+    let mark = File::create(folder.with_extension("used"))?;
+    Ok(mark.set_modified(SystemTime::now() - Duration::from_secs(hours * 60 * 60))?)
+}
+
+/// Breaks: remove the folder of a branch between two pushes of a day, or in the middle of a build; or keep it for ever.
+#[test]
+fn the_folder_of_a_branch_goes_a_day_after_its_last_build() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let folder = |branch| format!("acme/station/{}", BranchFolder::of(branch));
+    let left = ["fresh", "old", "never"].map(folder);
+    let compiler = compiler(world.path(), &left.each_ref().map(String::as_str))?;
+    used(&compiler.folder.join(&left[0]), 23)?;
+    used(&compiler.folder.join(&left[1]), 25)?;
+    let stands = || {
+        left.each_ref()
+            .map(|folder| compiler.folder.join(folder).exists())
+    };
+    let open = [("acme/station".parse()?, Some([].into()))].into();
+    let turn = File::create(compiler.folder.join("acme/station.turn"))?;
+    turn.lock()?;
+    compiler.keep_only(&open);
+    assert_eq!(stands(), [true, true, true]);
+    drop(turn);
+    compiler.keep_only(&open);
+    assert_eq!(stands(), [true, false, false]);
+    assert!(
+        !compiler
+            .folder
+            .join(&left[1])
+            .with_extension("used")
+            .exists()
+    );
     Ok(())
 }
 
@@ -838,6 +876,43 @@ fn a_stranger_s_build_of_a_dead_daemon_gives_way_to_ours() -> Outcome {
         ours.join().map_err(|_| io::Error::other("it panicked"))
     })?;
     assert_eq!(ours, Some(Unmade::ByCommit(cut.pids()?[1].clone())));
+    Ok(())
+}
+
+/// Breaks: have a push wait for the build of the main branch or of a stranger's head; or stop that of a request of ours.
+#[test]
+fn a_push_stops_the_build_of_main_and_of_a_stranger_alone() -> Outcome {
+    let name = "compiler::a_push_stops_the_build_of_main_and_of_a_stranger_alone";
+    let branch = Place::Branch(BranchFolder::of("mend"));
+    for (place, stops) in [
+        (Place::Main, true),
+        (Place::Stranger(8), true),
+        (Place::Request(7), false),
+    ] {
+        let Some(cut) = Cut::of(name, place)? else {
+            return Ok(());
+        };
+        let world = cut.world.path();
+        let first = cut.pids()?[0].clone();
+        let told = cut.told()?;
+        Cut::compiler(world)?.yields(&"acme/station".parse()?);
+        let made = thread::scope(|scope| {
+            let push = scope.spawn(|| Cut::asks(world, branch, "b").ok());
+            if stops {
+                // The one of the push begins once the other ended, which nothing but its stop does.
+                fs::read(&told)?;
+                cut.ends()?;
+            } else {
+                assert!(Cut::runs(&first).expect("a pid"), "it goes on");
+                fs::remove_file(&told)?;
+                cut.ends()?;
+            }
+            push.join().map_err(|_| io::Error::other("it panicked"))
+        })?;
+        let pids = cut.pids()?;
+        assert_eq!(pids.len(), 2, "{place:?}");
+        assert_eq!(made, Some(Unmade::ByCommit(pids[1].clone())), "{place:?}");
+    }
     Ok(())
 }
 

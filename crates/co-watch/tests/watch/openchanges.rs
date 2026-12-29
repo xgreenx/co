@@ -156,6 +156,7 @@ fn a_change_is_told_at_its_newest_head_until_it_is_merged() {
         head: second,
         base: ReviewBase::Commit(commit_id("a")),
         ours: true,
+        branch: None,
         draft: false,
         pushed: None,
     };

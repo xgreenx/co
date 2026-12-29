@@ -36,6 +36,7 @@ use std::{
     time::{
         Duration,
         Instant,
+        SystemTime,
     },
 };
 
@@ -67,6 +68,7 @@ use co_core::{
     Home,
     IfThere as _,
     Refusal,
+    Replace as _,
     Repo,
     Sha,
     StartsAlone as _,
@@ -99,6 +101,7 @@ use co_watch::{
         Unmade,
     },
     openchanges::Here,
+    pushed::BranchFolder,
 };
 use flate2::read::GzDecoder;
 
@@ -150,6 +153,10 @@ const COPY: &[&str] = if cfg!(target_os = "macos") {
 };
 /// How long that may take.
 const COPYING: Duration = Duration::from_secs(5 * 60);
+/// The ending of the file beside the folder of a branch that is written as a build begins there.
+const USED: &str = "used";
+/// How long the folder of a branch stays that nothing is built in.
+const RESTS: Duration = Duration::from_secs(24 * 60 * 60);
 /// The folder of the main branch's build, beside those that bear a request's number.
 const MAIN: &str = "main";
 /// The folder of the builds that commands point at, beside it.
@@ -304,6 +311,7 @@ impl Compiles for OwnCompiler {
             Place::Request(number)
             | Place::Stranger(number)
             | Place::StrangersBase(number) => site.of_repo.join(number.to_string()),
+            Place::Branch(branch) => site.of_repo.join(branch.to_string()),
             Place::Pointed { .. } => site.of_repo.join(POINTED),
         };
         let starts = match pace {
@@ -409,6 +417,16 @@ impl Compiles for OwnCompiler {
             // Another change may have left something of its own there.
             folder.vacate().map_err(for_now)?;
         }
+        let stop = folder.with_extension(STOP);
+        if folder.is_of_branch() {
+            let mark = folder.with_extension(USED);
+            mark.replace_with(b"")
+                .map_err(|error| for_now(mark.refused()(error)))?;
+            // Whoever wrote it meant the build that ended before this one.
+            fs::remove_file(&stop)
+                .if_there()
+                .map_err(|error| for_now(stop.refused()(error)))?;
+        }
         // What came of one build, and whether it lacked room for what was there before.
         let once = |begin: &dyn Fn() -> Result<(), Refusal>| {
             let begun = self
@@ -429,7 +447,7 @@ impl Compiles for OwnCompiler {
             (made, lacked_room && had > 0)
         };
         let (mut made, was_full) = once(&|| self.begin(&folder, &main, begins));
-        if was_full {
+        if was_full && !stop.exists() {
             tracing::info!(%repo, ?place, %commit, "the folder of a build was full, so it is built once more from an empty one");
             // Main's may be as full.
             (made, _) = once(&|| match folder == main {
@@ -437,8 +455,19 @@ impl Compiles for OwnCompiler {
                 false => fs::create_dir(&folder).map_err(folder.refused()),
             });
         }
+        let is_stopped = fs::remove_file(&stop).is_ok();
         drop(turn);
-        made.map_err(|why| lacking.told(why))
+        match made {
+            Err(_) if is_stopped => Err(Unmade::Stopped),
+            made => made.map_err(|why| lacking.told(why)),
+        }
+    }
+
+    fn yields(&self, repo: &Repo) {
+        let site = Site::of(self.folder.join(repo.to_string()));
+        if let Err(error) = site.yields() {
+            tracing::warn!(%repo, %error, "a push waits for the end of a build that goes on");
+        }
     }
 
     fn let_pointed_go(&self, repo: &Repo) {
@@ -521,6 +550,20 @@ impl Site {
         }
         turn.lock().map_err(self.of_repo.refused())?;
         Ok(turn)
+    }
+
+    /// Has the build that goes on there stop where it is main's or a stranger's, whichever daemon began it.
+    fn yields(&self) -> Result<(), Refusal> {
+        if self.free()?.is_some() {
+            return Ok(());
+        }
+        let own = self.whose().map_err(self.link.refused())?;
+        let is_main = own.is_some_and(|own| own.ends_with(MAIN));
+        if is_main || self.asked().is_some_and(|asked| asked.gives_way) {
+            // By the link it stands beside the folder's own name.
+            File::create(&self.link).map_err(self.link.refused())?;
+        }
+        Ok(())
     }
 
     /// Whether nobody builds there; it stays so as long as what this gives is held.
@@ -692,7 +735,11 @@ impl OwnCompiler {
                 // One is copied under another name while its build holds the turn.
                 let copied = place.filter(|_| !matches!(&free, Ok(Some(_))));
                 let copied = copied.and_then(|place| place.strip_suffix(HALF));
+                let is_free = matches!(&free, Ok(Some(_)));
                 let stays = place.is_some_and(|place| {
+                    if folder.is_of_branch() && place != SITE {
+                        return !is_free || folder.is_used_lately();
+                    }
                     // A build goes on there, whose end gives the folder its own name.
                     [MAIN, SITE].contains(&place)
                         || copied.unwrap_or(place).parse().is_ok_and(is_open)
@@ -1044,6 +1091,15 @@ trait Vacates {
     /// Removes it with what is known of it, or says in the log that it stays.
     fn let_go(&self);
 
+    /// Whether the commits of a branch are built in it.
+    fn is_of_branch(&self) -> bool;
+
+    /// When the last build of the branch began there; none where none did.
+    fn used(&self) -> io::Result<Option<SystemTime>>;
+
+    /// Whether that is not longer ago than such a folder [`RESTS`], as far as it is known.
+    fn is_used_lately(&self) -> bool;
+
     /// The bytes in it; none where it is empty or not there.
     fn held(&self) -> io::Result<u64>;
 }
@@ -1058,11 +1114,33 @@ impl Vacates for Path {
 
     fn let_go(&self) {
         let gone = fs::remove_dir_all(self).if_there().and_then(|_| {
-            fs::remove_file(self.with_extension(StrangerFolder::STOPPED)).if_there()?;
+            for mark in [StrangerFolder::STOPPED, USED] {
+                fs::remove_file(self.with_extension(mark)).if_there()?;
+            }
             Beside::of(self).let_go()
         });
         if let Err(error) = gone {
             tracing::warn!(folder = %self.display(), %error, "what the builds of work that ended left stays");
+        }
+    }
+
+    fn is_of_branch(&self) -> bool {
+        let name = self.file_name().and_then(OsStr::to_str);
+        name.is_some_and(|name| name.starts_with(BranchFolder::BEGINS))
+    }
+
+    fn used(&self) -> io::Result<Option<SystemTime>> {
+        let mark = fs::metadata(self.with_extension(USED)).if_there()?;
+        mark.map(|mark| mark.modified()).transpose()
+    }
+
+    fn is_used_lately(&self) -> bool {
+        match self.used() {
+            Ok(used) => used.is_some_and(|used| {
+                // A time ahead of the clock is no old one.
+                used.elapsed().is_ok_and(|ago| ago < RESTS) || used.elapsed().is_err()
+            }),
+            Err(_) => true,
         }
     }
 

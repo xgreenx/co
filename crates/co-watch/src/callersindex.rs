@@ -102,6 +102,7 @@ use crate::{
         PointedError,
     },
     prs::Hears,
+    pushed::BranchFolder,
     standings::OpenRequests,
     state::StateError,
     turns::{
@@ -133,6 +134,8 @@ pub struct UnderReview {
     /// Whether the company opened it, from a branch of the repository's own: a stranger who may write opens one from there
     /// too.
     pub ours: bool,
+    /// The branch of ours that it goes from; none for a stranger's, and for a change of this computer.
+    pub branch: Option<String>,
     /// Whether it is a draft.
     pub draft: bool,
     /// When we last pushed to it, as far as it is known.
@@ -197,7 +200,7 @@ pub enum Unmade {
     /// Something else stood in the way, which may pass.
     #[error("{0}")]
     ForNow(String),
-    /// It was a stranger's, and [`Compiles::stop`] ended it.
+    /// Another one wanted its place: [`Compiles::stop`] or [`Compiles::yields`] ended it.
     #[error("it was stopped, and goes on later")]
     Stopped,
 }
@@ -209,6 +212,8 @@ pub enum Place {
     Main,
     /// That of the open request of this number, which begins as a copy of main's.
     Request(u64),
+    /// That of a branch of ours, which begins as a copy of main's too: a push builds there before a request is open.
+    Branch(BranchFolder),
     /// The same of a stranger's request, made anew for each commit: one alone that was stopped goes on there. Nothing that its
     /// code says is told in its words.
     Stranger(u64),
@@ -251,6 +256,10 @@ pub trait Compiles: Send + Sync {
 
     /// Ends the build of the stranger's request `number` of `repo` within a few seconds, with [`Unmade::Stopped`].
     fn stop(&self, repo: &Repo, number: u64);
+
+    /// Ends the build of the main branch of `repo`, or of a stranger's head there, within a few seconds, with
+    /// [`Unmade::Stopped`]: a push waits for the place. Nothing where another goes on.
+    fn yields(&self, repo: &Repo);
 
     /// Removes what the builds left of each repository that `open` does not name, and of each request that it does not. All
     /// of a repository stays whose open requests are not known, which it names with none.
@@ -486,9 +495,9 @@ impl StrangerBuild {
 }
 
 /// Where the outcome of a build is kept.
-struct Built<'s> {
-    shelf: &'s Shelf,
-    now: Timestamp,
+pub(crate) struct Built<'s> {
+    pub(crate) shelf: &'s Shelf,
+    pub(crate) now: Timestamp,
 }
 
 impl Built<'_> {
@@ -503,7 +512,7 @@ impl Built<'_> {
 
     /// Keeps what the build of `commit`, compared with `base`, `made`; of one that was stopped nothing. An index that lacks a
     /// part stays where the next try gives none.
-    fn keep(
+    pub(crate) fn keep(
         self,
         made: Result<Index, Unmade>,
         (commit, base): (&Sha, Option<&Sha>),
@@ -936,8 +945,12 @@ impl<G: GitHub> CallersIndex<G> {
         let built = watched.build(at, &watched.shelf(), (&newest, None), now);
         turns.lines.under_way = None;
         turns.lines.cut_mains.ends(repo);
+        if matches!(built, Ok(Ended::Stopped)) {
+            // It goes on once the push that wanted the place is built.
+            self.looked.remove(repo);
+        }
         saved
-            .and(built)
+            .and(built.map(drop))
             .and(turns.save().map_err(CallersIndexError::from))
     }
 
@@ -1217,10 +1230,10 @@ impl<G: GitHub> Watched<'_, G> {
         shelf: &Shelf,
         (commit, base): (&Sha, Option<&Sha>),
         now: Timestamp,
-    ) -> Result<(), CallersIndexError> {
+    ) -> Result<Ended, CallersIndexError> {
         self.duty.stop_stranger_s();
         let made = self.builder().index(at, commit);
-        Built { shelf, now }.keep(made, (commit, base)).map(drop)
+        Built { shelf, now }.keep(made, (commit, base))
     }
 
     fn builder(&self) -> Builder {
@@ -1372,8 +1385,12 @@ impl<G: GitHub> Watched<'_, G> {
         if !shelf.is_due(head, base.as_ref(), now)? {
             return Ok(());
         }
-        let at = (Place::Request(request.name.number()), Pace::Awaited);
-        self.build(at, &shelf, (head, base.as_ref()), now)
+        let place = match &request.branch {
+            Some(branch) => Place::Branch(BranchFolder::of(branch)),
+            None => Place::Request(request.name.number()),
+        };
+        let at = (place, Pace::Awaited);
+        self.build(at, &shelf, (head, base.as_ref()), now).map(drop)
     }
 
     /// Keeps the traces of each request under review whose head has an index. One that gets none keeps none of the others

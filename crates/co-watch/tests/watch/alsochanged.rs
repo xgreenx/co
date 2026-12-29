@@ -83,6 +83,7 @@ impl Bakery {
             head: "a".repeat(40).parse::<Sha>().expect("a commit"),
             base: ReviewBase::Branch("main".to_owned()),
             ours: true,
+            branch: None,
             draft: false,
             pushed: None,
         });

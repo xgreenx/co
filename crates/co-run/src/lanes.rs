@@ -226,6 +226,16 @@ struct RepoRun {
     push: Option<Vec<Vec<Program>>>,
     /// What a member starts by hand of the runs that a push makes by itself; all of them but Clippy without it.
     by_hand: Option<ByHand>,
+    /// Which machine says what Clippy finds in a commit that is about to be pushed; the one of the other checks without it.
+    clippy: Option<ClippyAt>,
+}
+
+/// The machine that says what Clippy finds in a commit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ClippyAt {
+    /// This one, by the build that gives the commit's index. That build reads the commit as our own code.
+    Here,
 }
 
 /// What a member may start of the runs that a push makes by itself.
@@ -900,6 +910,12 @@ impl Lanes {
     pub fn names_by_hand(&self, repo: &Repo) -> bool {
         let row = self.repo.get(repo);
         row.is_some_and(|row| row.by_hand == Some(ByHand::Named))
+    }
+
+    /// Whether this machine says what Clippy finds in a commit of `repo` that is about to be pushed.
+    pub fn has_clippy_here(&self, repo: &Repo) -> bool {
+        let row = self.repo.get(repo);
+        row.is_some_and(|row| row.clippy == Some(ClippyAt::Here))
     }
 
     /// The jobs on GitHub that answer `command` for `repo`; none where only a run does.

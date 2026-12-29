@@ -24,7 +24,7 @@ pub struct Remarks {
 
 impl Remarks {
     /// Those of a commit of which nothing compiles, and `why`.
-    pub(crate) fn nothing_read(why: String) -> Remarks {
+    pub fn nothing_read(why: String) -> Remarks {
         Remarks {
             unread: BTreeSet::from([why]),
             ..Remarks::default()

@@ -74,6 +74,7 @@ impl Case {
             head: head.clone(),
             base: ReviewBase::Branch("main".to_owned()),
             ours: true,
+            branch: None,
             draft: false,
             pushed: None,
         }

@@ -347,6 +347,7 @@ impl Case {
             head: head.clone(),
             base: ReviewBase::Branch(TRUNK.to_owned()),
             ours: true,
+            branch: None,
             draft: false,
             pushed: None,
         }]);
@@ -1691,6 +1692,7 @@ fn heads_from_outside_have_their_own_time_of_a_pass_and_take_turns() {
         head: head.clone(),
         base: ReviewBase::Branch(TRUNK.to_owned()),
         ours,
+        branch: None,
         draft: false,
         pushed: None,
     };

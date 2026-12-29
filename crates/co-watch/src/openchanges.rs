@@ -165,6 +165,7 @@ impl OpenChanges {
             head: one.head.clone(),
             base: ReviewBase::Commit(one.base.clone()),
             ours: true,
+            branch: None,
             draft: false,
             pushed: None,
         })

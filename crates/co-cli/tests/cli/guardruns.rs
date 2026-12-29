@@ -315,6 +315,7 @@ impl Case {
                     head: self.head.clone(),
                     base: ReviewBase::Branch(self.into.clone()),
                     ours: self.known.0,
+                    branch: None,
                     draft: self.known.1,
                     pushed: None,
                 },

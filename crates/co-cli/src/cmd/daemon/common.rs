@@ -1,12 +1,17 @@
 //! What the daemon's duties and routes share.
 
-use std::sync::{
-    Arc,
-    Mutex,
+use std::{
+    env,
+    sync::{
+        Arc,
+        Mutex,
+    },
 };
 
+use co_callers::Bounds;
 use co_core::{
     Build,
+    Env,
     LauncherRoots,
     Refusal,
     SessionRecords,
@@ -65,6 +70,7 @@ use co_usage::{
 use co_watch::{
     appapprovals::ApprovalNews,
     callersindex::{
+        Compiles,
         IndexHeard,
         IndexNews,
     },
@@ -117,6 +123,11 @@ use co_watch::{
 use super::{
     BUILD,
     Daemon,
+    compiler::{
+        Carried as Lints,
+        LONGEST,
+        OwnCompiler,
+    },
     copies::CopyUse,
     deciding::LedgerDecides,
     hearing::StoreHearing,
@@ -126,7 +137,13 @@ use super::{
     removable::LockedPaths,
 };
 use crate::{
-    cmd::update::fetch::Release,
+    cmd::{
+        toolchain::OwnToolchains,
+        update::{
+            BUILDS,
+            fetch::Release,
+        },
+    },
     provenance::Provenance,
 };
 
@@ -200,6 +217,8 @@ pub struct Common<'d> {
     pub indexes: Arc<IndexNews>,
     /// What it heard, for the duty.
     pub indexes_heard: IndexHeard,
+    /// What makes those indexes, for the duty and for what is about to be pushed.
+    pub compiler: Arc<dyn Compiles>,
     /// What hears that GitHub ended the tests of a run on its Mac; none where the queue's folder can't be had.
     pub hosted: Option<Arc<HostedNews>>,
     /// What it heard, for the duty.
@@ -412,6 +431,21 @@ impl<'d> Common<'d> {
             conflicts_heard,
             indexes: Arc::new(indexes),
             indexes_heard,
+            compiler: Arc::new(OwnCompiler {
+                folder: daemon.home.state_dir(&daemon.id).join("compiled"),
+                program: env::current_exe()
+                    .map_err(|error| Refusal::new(format!("this program: {error}")))?,
+                clippy: Lints::OURS,
+                toolchains: OwnToolchains::of(&daemon.home.work().join(BUILDS)),
+                home: daemon.home.clone(),
+                build: daemon.build.clone(),
+                hooks: daemon.parts.hooks(),
+                here: daemon.here(),
+                env: Env::current(),
+                laying: Mutex::default(),
+                longest: LONGEST,
+                most: Bounds::default().folder,
+            }),
             hosted: hosted.map(Arc::new),
             hosted_heard,
             train: Arc::new(train),

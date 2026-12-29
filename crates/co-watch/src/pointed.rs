@@ -148,24 +148,12 @@ impl Pointed {
         self.base == self.head
     }
 
-    /// The folder of the repository's, below that of the members.
-    fn folder(&self) -> PathBuf {
-        Path::new(POINTED).join(self.repo.to_string())
-    }
-
-    /// The name in it of what is handed over.
-    fn name(&self) -> OsString {
-        format!("{}-{}.{PACK}", self.base, self.head).into()
-    }
-
-    /// The path of that, below `members`, for a person to read.
-    fn file(&self, members: &Path) -> PathBuf {
-        members.join(self.folder()).join(self.name())
-    }
-
-    /// That folder as the daemon opens it: a member writes above it too, so no part of its path may be a link.
-    fn opened(&self, members: &Path) -> io::Result<PlainFolder> {
-        PlainFolder::below(members, &self.folder())
+    /// It as a command hands it over that asks what it reaches.
+    fn handed(&self) -> Handed<'_> {
+        Handed {
+            change: self,
+            top: POINTED,
+        }
     }
 
     /// The change of `repo` whose file is called `name`.
@@ -181,10 +169,7 @@ impl Pointed {
 
     /// Whether it was handed over and waits for its build.
     fn waits(&self, members: &Path) -> bool {
-        let written = self
-            .opened(members)
-            .and_then(|folder| folder.written(&self.name()));
-        matches!(written, Ok(Some(_)))
+        self.handed().waits(members)
     }
 
     /// Hands it over from `clone`, below `members`: the files of its two commits, and nothing of the commits before them.
@@ -194,25 +179,7 @@ impl Pointed {
         members: &Path,
         runner: &dyn CommandRunner,
     ) -> Result<(), PointedError> {
-        let folder = members.join(self.folder());
-        folder.make_own().map_err(failed(&folder))?;
-        let laid = tempfile::Builder::new().prefix(LAID).tempdir_in(&folder);
-        let laid = laid.map_err(failed(&folder))?;
-        let commits = self.commits().map(Sha::as_str);
-        let list = ["rev-list", "--objects", "--no-walk"].into_iter();
-        let list = Command::git(list.chain(commits), PACKS).cwd(clone);
-        let objects = runner.run(&list)?.checked()?.stdout;
-        let packed = laid.path().join(PACK);
-        let packed = packed.to_string_lossy();
-        let pack = Command::git(["pack-objects", "--quiet", &packed], PACKS);
-        let name = runner.run(&pack.cwd(clone).input(objects))?.checked()?;
-        let name = String::from_utf8_lossy(&name.stdout);
-        let made = laid.path().join(format!("{PACK}-{}.{PACK}", name.trim()));
-        if fs::metadata(&made).map_err(failed(&made))?.len() > MOST {
-            return Err(PointedError::TooMuch);
-        }
-        let file = self.file(members);
-        fs::rename(&made, &file).map_err(failed(&file))
+        self.handed().hand_over(clone, members, runner)
     }
 
     /// Each that was handed over below `members`, by its repository's name and its own. A folder that does not read keeps none
@@ -287,17 +254,98 @@ impl Pointed {
         names
     }
 
-    /// Makes a repository below `state`, the daemon's folder, of what was handed over of it below `members`. Git checks each
-    /// object against its name, so the commits are those that they are called.
+    /// Makes a repository below `state`, the daemon's folder, of what was handed over of it below `members`.
     pub(crate) fn copied(
         &self,
         members: &Path,
         state: &Path,
         runner: &dyn CommandRunner,
     ) -> Result<Copied, PointedError> {
-        let copied = Copied {
-            git_dir: state.join(POINTED).join("copy.git"),
-        };
+        let git_dir = state.join(POINTED).join("copy.git");
+        self.handed().copied(members, git_dir, runner)
+    }
+
+    /// Takes away what was handed over of it below `members`: its build ended.
+    pub(crate) fn let_go(&self, members: &Path) -> Result<(), PointedError> {
+        self.handed().let_go(members)
+    }
+}
+
+/// A change on its way from a clone to the daemon: a file below the folder of the members that holds the files of its two
+/// commits. The daemon opens nothing of the clone.
+#[derive(Clone, Copy)]
+pub(crate) struct Handed<'c> {
+    pub(crate) change: &'c Pointed,
+    /// The folder of those that are handed over for one purpose.
+    pub(crate) top: &'static str,
+}
+
+impl Handed<'_> {
+    /// The folder of the repository's, below that of the members.
+    fn folder(&self) -> PathBuf {
+        Path::new(self.top).join(self.change.repo.to_string())
+    }
+
+    /// The name in it of what is handed over.
+    fn name(&self) -> OsString {
+        format!("{}-{}.{PACK}", self.change.base, self.change.head).into()
+    }
+
+    /// The path of that, below `members`, for a person to read.
+    fn file(&self, members: &Path) -> PathBuf {
+        members.join(self.folder()).join(self.name())
+    }
+
+    /// That folder as the daemon opens it: a member writes above it too, so no part of its path may be a link.
+    fn opened(&self, members: &Path) -> io::Result<PlainFolder> {
+        PlainFolder::below(members, &self.folder())
+    }
+
+    /// Whether it was handed over and waits for its build.
+    pub(crate) fn waits(&self, members: &Path) -> bool {
+        let written = self
+            .opened(members)
+            .and_then(|folder| folder.written(&self.name()));
+        matches!(written, Ok(Some(_)))
+    }
+
+    /// Hands it over from `clone`, below `members`: the files of its two commits, and nothing of the commits before them.
+    pub(crate) fn hand_over(
+        &self,
+        clone: &Path,
+        members: &Path,
+        runner: &dyn CommandRunner,
+    ) -> Result<(), PointedError> {
+        let folder = members.join(self.folder());
+        folder.make_own().map_err(failed(&folder))?;
+        let laid = tempfile::Builder::new().prefix(LAID).tempdir_in(&folder);
+        let laid = laid.map_err(failed(&folder))?;
+        let commits = self.change.commits().map(Sha::as_str);
+        let list = ["rev-list", "--objects", "--no-walk"].into_iter();
+        let list = Command::git(list.chain(commits), PACKS).cwd(clone);
+        let objects = runner.run(&list)?.checked()?.stdout;
+        let packed = laid.path().join(PACK);
+        let packed = packed.to_string_lossy();
+        let pack = Command::git(["pack-objects", "--quiet", &packed], PACKS);
+        let name = runner.run(&pack.cwd(clone).input(objects))?.checked()?;
+        let name = String::from_utf8_lossy(&name.stdout);
+        let made = laid.path().join(format!("{PACK}-{}.{PACK}", name.trim()));
+        if fs::metadata(&made).map_err(failed(&made))?.len() > MOST {
+            return Err(PointedError::TooMuch);
+        }
+        let file = self.file(members);
+        fs::rename(&made, &file).map_err(failed(&file))
+    }
+
+    /// Makes the repository `git_dir` of what was handed over of it below `members`. Git checks each object
+    /// against its name, so the commits are those that they are called.
+    pub(crate) fn copied(
+        &self,
+        members: &Path,
+        git_dir: PathBuf,
+        runner: &dyn CommandRunner,
+    ) -> Result<Copied, PointedError> {
+        let copied = Copied { git_dir };
         let git_dir = &copied.git_dir;
         // A daemon that ended meanwhile left its own.
         fs::remove_dir_all(git_dir)
@@ -330,9 +378,13 @@ impl Pointed {
         git(&["index-pack", &pack.to_string_lossy()])?;
         // The commits before them are not there.
         let shallow = git_dir.join("shallow");
-        let commits: String = self.commits().map(|one| format!("{one}\n")).collect();
+        let commits: String = self
+            .change
+            .commits()
+            .map(|one| format!("{one}\n"))
+            .collect();
         fs::write(&shallow, commits).map_err(failed(&shallow))?;
-        for commit in self.commits() {
+        for commit in self.change.commits() {
             git(&["cat-file", "-e", &format!("{commit}^{{commit}}")])?;
         }
         Ok(copied)
