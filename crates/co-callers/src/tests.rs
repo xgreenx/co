@@ -338,12 +338,13 @@ impl<'l> Paths<'l> {
             let beside = file.rsplit_once('/').map_or("", |(folder, _)| folder);
             for (number, lines) in text.own_lines(&pieces) {
                 let for_tests = self.links.piece(number).is_some_and(|one| one.for_tests);
+                let found = self.read(&lines, home, &[home, beside], for_tests);
+                count += found.len();
+                if count > MOST_READS {
+                    return None;
+                }
                 if let Some(read) = read.get_mut(number as usize) {
-                    *read = self.read(&lines, home, &[home, beside], for_tests);
-                    count += read.len();
-                    if count > MOST_READS {
-                        return None;
-                    }
+                    *read = found;
                 }
             }
         }
