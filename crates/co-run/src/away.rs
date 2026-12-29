@@ -421,11 +421,6 @@ impl Away<'_> {
             address: self.github,
             runner: self.runner,
         };
-        let trials = what.picked.as_ref().filter(|picked| picked.tries());
-        let laid = trials
-            .map(|trials| trials.laid(&git, tree, &self.leaves.pins))
-            .transpose()?;
-        let tree = laid.as_ref().unwrap_or(tree);
         let shown = match look {
             Some(look) => look.came(),
             None => github.shown(&git, repo),
@@ -491,10 +486,7 @@ impl Away<'_> {
                 command.truncate(command.len() - what.command.len());
                 let mut own = Nextest::instead(&git, &goes, what)?;
                 Offers::asked_of(&mut own);
-                command.extend(match trials {
-                    Some(trials) => trials.command(own, what.folder.components().count()),
-                    None => own,
-                });
+                command.extend(own);
                 (goes, command)
             }
         };

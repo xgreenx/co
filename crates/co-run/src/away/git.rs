@@ -38,10 +38,7 @@ use super::{
     Stays,
     TEXT,
 };
-use crate::{
-    lent::LentRepo,
-    trials::LAID,
-};
+use crate::lent::LentRepo;
 
 /// How long git has for each step.
 const DEADLINE: Duration = Duration::from_secs(120);
@@ -447,11 +444,6 @@ impl Git<'_> {
         changes.collect()
     }
 
-    /// What `tree` changes in the files of `base`, as `git apply` takes it.
-    pub(crate) fn patch(&self, base: &Sha, tree: &Sha) -> Result<String, Stays> {
-        self.read(&[&PATCH[..], &[base.as_str(), tree.as_str()]].concat())
-    }
-
     /// What each of these files holds, in their order, read by one git for all.
     pub(crate) fn held<'i>(
         &self,
@@ -641,34 +633,11 @@ impl<'a> Objects<'a> {
         ])?;
         if done.code == Some(0) {
             let merged = Git::id(&String::from_utf8_lossy(&done.stdout))?;
-            if merged != self.git.tree_of(main)? && self.tries_apart(commit, &merged)? {
+            if merged != self.git.tree_of(main)? {
                 return Ok((merged, Joins::With(main.clone())));
             }
         }
         Ok((commit.clone(), Joins::Not(main.clone())))
-    }
-
-    /// Whether the trials that lie in `commit` change no file which it holds otherwise than `merged`: a patch for the one
-    /// may not apply to the other.
-    fn tries_apart(&self, commit: &Sha, merged: &Sha) -> Result<bool, Stays> {
-        let laid = self.run(&[
-            "grep",
-            "-h",
-            "-e",
-            "^diff --git ",
-            "--end-of-options",
-            commit.as_str(),
-            "--",
-            LAID,
-        ])?;
-        let laid = String::from_utf8_lossy(&laid.stdout);
-        if laid.is_empty() {
-            return Ok(true);
-        }
-        Ok(!self.differs(commit, merged)?.iter().any(|file| {
-            laid.lines()
-                .any(|line| line.ends_with(&format!(" b/{file}")))
-        }))
     }
 
     /// The files that `commit` holds otherwise than the tree `ran`, by their paths.
