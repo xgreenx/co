@@ -2055,6 +2055,9 @@ struct Joining {
 impl Joining {
     /// The branch of the request that takes the other in.
     const THEIRS: &'static str = "theirs";
+    /// The folder of the answers that the stand-in `gh` lists after each edit of a text, one an edit in the order of their
+    /// names; where none is left, the list stays.
+    const AFTER: &'static str = "after";
 
     /// With `theirs` changing `their_file` and the checkout's branch `own_file`, and a stand-in `gh` that lists the open
     /// requests `listed`, tells [`URL`] as `state` and keeps the text of each it edits.
@@ -2082,11 +2085,7 @@ impl Joining {
         checkout.commit(own_file, "own\n");
         folder.run(&["push", "--quiet", "origin", "main", Self::THEIRS]);
         let open = case.tools.path().join("open.json");
-        let nodes = serde_json::to_string(listed).expect("the requests");
-        let answer = format!(
-            r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":{nodes}}}}}}}}}"#
-        );
-        fs::write(&open, answer).expect("the open requests");
+        fs::write(&open, Self::answer(listed)).expect("the open requests");
         let head = folder.head();
         let viewed = Viewed {
             url: URL,
@@ -2117,8 +2116,10 @@ impl Joining {
             ),
             format!("*headRefName*) cat '{}' ;;", open.display()),
             format!(
-                "\"pr edit \"*) cat > '{}' ;;",
-                case.tools.path().join("body").display()
+                "\"pr edit \"*) cat > '{}'; for next in '{}'/*; do [ ! -e \"$next\" ] || mv \"$next\" '{}'; break; done ;;",
+                case.tools.path().join("body").display(),
+                case.tools.path().join(Self::AFTER).display(),
+                open.display()
             ),
             "\"pr close \"*|\"pr create \"*) ;;".to_owned(),
             "*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;".to_owned(),
@@ -2134,6 +2135,33 @@ impl Joining {
             origin,
             checkout,
         }
+    }
+
+    /// GitHub's answer that lists the open requests `listed`.
+    fn answer(listed: &[Listed<'_>]) -> String {
+        let nodes = serde_json::to_string(listed).expect("the requests");
+        format!(r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":{nodes}}}}}}}}}"#)
+    }
+
+    /// After each edit of the text of [`URL`] it reads as the next of `texts`.
+    fn others_write(&self, texts: &[&str]) {
+        let after = self.case.tools.path().join(Self::AFTER);
+        fs::create_dir(&after).expect("a folder");
+        for (at, body) in texts.iter().enumerate() {
+            let theirs = Listed {
+                body,
+                ..Listed::of(9, Self::THEIRS, "b.txt")
+            };
+            fs::write(after.join(at.to_string()), Self::answer(&[theirs]))
+                .expect("their text");
+        }
+    }
+
+    /// How often a join edited a text.
+    fn edits(&self) -> usize {
+        let calls = self.case.gh_calls();
+        let edits = calls.iter().filter(|call| call.starts_with("pr edit"));
+        edits.count()
     }
 
     /// The team lead linked `url` for the row `Bread`.
@@ -2423,6 +2451,78 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
     );
     let trees = joining.checkout.path().run(&["worktree", "list"]);
     assert_eq!(trees.lines().count(), 1, "{trees}");
+}
+
+/// Somebody writes into the text while the join pushes. Breaks: write the line into the text that was read before the push;
+/// or write once more while GitHub answers with the text from before the write.
+#[test]
+fn a_join_keeps_what_others_wrote_into_the_text_while_it_pushed() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    joining.links_for_a_row(URL);
+    let tools = joining.case.tools.path();
+    let theirs = Listed {
+        body: "Why it is.\n\nWords of another part.",
+        ..Listed::of(9, Joining::THEIRS, "b.txt")
+    };
+    let meanwhile = tools.join("meanwhile.json");
+    fs::write(&meanwhile, Joining::answer(&[theirs])).expect("their words");
+    let path = std::env::var("PATH").expect("a PATH");
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = push ]; then mv '{}' '{}'; fi\nPATH='{path}' exec git \"$@\"\n",
+        meanwhile.display(),
+        tools.join("open.json").display()
+    );
+    tools.join("git").script(&script).expect("the stand-in git");
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    assert!(!meanwhile.exists(), "their words came while it pushed");
+    let body = fs::read_to_string(tools.join("body")).expect("the text");
+    assert_eq!(
+        body,
+        format!(
+            "Why it is.\n\nWords of another part.\n\n**Joined**\n\n- c.txt, from the branch `{BRANCH}`\n"
+        )
+    );
+    assert_eq!(joining.edits(), 1);
+}
+
+/// Another join read the text before this one wrote, and wrote after it. Breaks: write once and look no more; write the
+/// line into the text that this one had read; or write again where the line stands.
+#[test]
+fn a_join_whose_line_another_one_wrote_over_writes_it_beside_theirs() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    joining.links_for_a_row(URL);
+    let tools = joining.case.tools.path();
+    let other = "Why it is.\n\n**Joined**\n\n- d.txt, from the branch `other`";
+    let both = format!("{other}\n- c.txt, from the branch `{BRANCH}`\n");
+    joining.others_write(&[other, &both]);
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let body = fs::read_to_string(tools.join("body")).expect("the text");
+    assert_eq!(body, both);
+    assert_eq!(joining.edits(), 2);
+}
+
+/// Breaks: write for as long as others do; or say nothing of a line that is not there.
+#[test]
+fn a_join_whose_line_is_written_over_each_time_says_so() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    joining.links_for_a_row(URL);
+    joining.others_write(&["One.", "Two.", "Three.", "Four."]);
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!(ran.code, Some(0), "the commits stand there: {}", ran.err);
+    assert!(
+        ran.err.contains("others wrote over it 3 times"),
+        "{}",
+        ran.err
+    );
+    assert_eq!(joining.edits(), 3);
 }
 
 /// Break: start the gh that edits or closes a request without the empty settings.
