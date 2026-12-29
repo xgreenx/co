@@ -85,25 +85,6 @@ impl Bench {
     }
 }
 
-/// `test_a_wake_runs_to_its_end_when_the_app_resumes_its_session_and_is_then_handed_over`: the session the app
-/// resumed while the wake ran is told, once the wake ended, which messages it was for and since when it ran.
-#[test]
-fn a_wake_the_app_resumed_a_session_beside_is_handed_over_once_it_ended() {
-    let bench = Bench::peer();
-    *bench.launch.pid.lock().unwrap() = Some(77);
-    bench.resumed_beside();
-    let ringer = bench.ringer();
-    assert_eq!(
-        bench.wake_for(&ringer, 1),
-        Ran::Woke,
-        "the wake runs to its end"
-    );
-    assert_eq!(
-        *bench.notices.handovers.lock().unwrap(),
-        [Bench::handed(vec![id("M-200001")], Bench::now())]
-    );
-}
-
 /// `test_a_wake_that_failed_beside_the_apps_session_is_handed_over_too`.
 #[test]
 fn a_wake_that_failed_beside_a_live_session_is_handed_over_too() {
@@ -153,7 +134,8 @@ fn a_wake_whose_claude_never_started_is_handed_to_nobody() {
     assert_eq!(*bench.notices.handovers.lock().unwrap(), []);
 }
 
-/// The daemon bounds one hand-over at [`WOKEN_LIMIT`] woken messages: a wake for more names its first ones.
+/// The session that the app resumed while a wake ran is told, once that ended, which messages it was for and since when it
+/// ran. The daemon bounds one hand-over at [`WOKEN_LIMIT`] woken messages: a wake for more names its first ones.
 #[test]
 fn a_hand_over_names_at_most_the_limit_of_woken_messages() {
     let bench = Bench::peer();
