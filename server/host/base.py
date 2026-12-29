@@ -127,8 +127,8 @@ def prepared(
     start: Path | None = None,
 ) -> re.Match:
     """Makes the image `made` by `command` over `files`, with a network: from Ubuntu's as root, with the files in its folder, or
-    from the standing image `start` as `dev`, where they are the pack of the new `main`. Then starts a job's machine from it, without one: `tries` has to print a line that begins as the pattern
-    `says`, which is given back."""
+    from the standing image `start` as `dev`, where they are the pack of the new `main`. Then starts a job's machine from it,
+    without one: `tries` has to print a line that begins as the pattern `says`, which is given back."""
     with folder() as place:
         place = Path(place)
         if start:
