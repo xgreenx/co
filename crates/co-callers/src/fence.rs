@@ -38,6 +38,7 @@ use std::{
         Hasher as _,
     },
     io,
+    num::NonZero,
     path::{
         Path,
         PathBuf,
@@ -69,11 +70,11 @@ const AGAIN: Duration = Duration::from_millis(20);
 const ASK: Duration = Duration::from_secs(60);
 /// The most that is kept of what a fenced program writes to each of its outputs.
 const OUTPUT: u64 = 256 * 1024 * 1024;
-/// How much longer than the build a processor may work for one of its programs: the watch ends one that only computes first,
-/// and says why.
+/// How much longer than the build each processor may work for one of its programs: the watch ends one that computes on all
+/// of them first, and says why.
 const SPARE: Duration = Duration::from_secs(60);
-/// Limits itself, then becomes the program: `$0` is the most processes of this user, `$1` the seconds that a processor may
-/// work for one of them. So one that lost its watch ends too.
+/// Limits itself, then becomes the program: `$0` is the most processes of this user, `$1` the seconds that the
+/// processors may work for one of them, all its threads together. So one that lost its watch ends too.
 const LIMITED: &str = r#"ulimit -u "$0" && ulimit -t "$1" && shift && exec "$@""#;
 /// The folders of the system and of Apple's compiler: they hold programs, and nothing of a user's.
 const SYSTEM: [&str; 9] = [
@@ -283,12 +284,14 @@ impl Fence {
     ) -> Result<Command<'l>, FenceError> {
         let running = Process::of_user().map_or(0, |all| all.len());
         let most = running + self.inside.bounds.processes as usize;
+        let processors = thread::available_parallelism().map_or(1, NonZero::get);
+        let seconds = (self.inside.bounds.time + SPARE).as_secs() * processors as u64;
         let lead = [
             "/bin/bash",
             "-c",
             LIMITED,
             &most.to_string(),
-            &(self.inside.bounds.time + SPARE).as_secs().to_string(),
+            &seconds.to_string(),
             SANDBOX,
             "-p",
             &self.profile(may)?,

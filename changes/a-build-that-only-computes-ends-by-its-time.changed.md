@@ -1,1 +1,1 @@
-- **A build that takes longer than its time says so,** also where its script only computes: on macOS it could end by the limit of the processor, with `signal: 24` as its reason.
+- **A build that takes longer than its time says so,** also where its script only computes. On macOS it ended by the limit of the processors, sooner with each thread, and was told as code that does not compile.
