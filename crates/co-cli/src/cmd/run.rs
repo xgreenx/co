@@ -954,8 +954,8 @@ enum Found {
 
 /// What became of a command given to the queue.
 enum Added {
-    /// It waits in the queue by this number; where and how, in words.
-    Queued(u64, String),
+    /// It waits in the queue; by which number, where and how, in words.
+    Queued(String),
     /// GitHub's jobs answered it, so nothing waits.
     Answered(Answer),
     /// Its change affects no test, so there is nothing to run; in words.
@@ -965,7 +965,7 @@ enum Added {
 impl fmt::Display for Added {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Added::Queued(_, said) | Added::Nothing(said) => f.write_str(said),
+            Added::Queued(said) | Added::Nothing(said) => f.write_str(said),
             Added::Answered(answer) => {
                 writeln!(
                     f,
@@ -1104,7 +1104,7 @@ impl AddArgs {
                 let log = queue.runs.log(id);
                 let said =
                     format!("{before}run {id} {waits}; its output: {}\n", log.display());
-                Added::Queued(id, said)
+                Added::Queued(said)
             }
             Found::Answered(answer) => Added::Answered(answer),
             Found::Nothing(said) => Added::Nothing(said),

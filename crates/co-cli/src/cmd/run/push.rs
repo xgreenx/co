@@ -568,7 +568,7 @@ impl fmt::Display for PushRun<'_, '_, '_> {
 }
 
 impl PushRun<'_, '_, '_> {
-    /// Runs the checks step by step, the runs of one step side by side.
+    /// Runs the checks step by step, those of one step whatever becomes of the others.
     fn checks(&self) -> Result<Checks, Refusal> {
         let commit = self.what.commit.clone();
         let commit = commit.ok_or_else(|| Refusal::new("the push is of no commit"))?;
