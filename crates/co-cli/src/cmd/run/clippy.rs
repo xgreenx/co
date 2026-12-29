@@ -35,7 +35,7 @@ use crate::cmd::callers::Here;
 const LONGEST: Duration = Duration::from_secs(15 * 60);
 
 /// Asks the daemon of the queue's company.
-pub(super) struct AsksDaemon<'q, 'c, 'e>(pub(super) &'q Queue<'c, 'e>);
+pub(crate) struct AsksDaemon<'q, 'c, 'e>(pub(crate) &'q Queue<'c, 'e>);
 
 impl AsksDaemon<'_, '_, '_> {
     /// The commit of `what`, with the branch that its push goes to.
