@@ -27,7 +27,6 @@ mod helper;
 #[cfg(feature = "test-helpers")]
 pub mod knowledge;
 #[cfg(feature = "test-helpers")]
-#[cfg(feature = "test-helpers")]
 pub mod logs;
 #[cfg(feature = "test-helpers")]
 pub mod movers;

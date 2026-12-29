@@ -231,10 +231,15 @@ fn the_copy_of_a_commit_s_run_goes_once_its_run_is_gone() -> Outcome {
     Ok(())
 }
 
-/// The words of a shell that print how it stands among the programs of this machine: its niceness, and on macOS its
-/// priority, which a class such as `utility` lowers from 31 to 20.
+/// The words of a shell that print how a program of it stands among those of this machine: its niceness, and on macOS its
+/// base priority, 31 without a class and 20 in the class `utility`. `ps` tells the current priority alone, which the kernel lowers for a while where many programs want the processor.
+/// So the system's Perl asks the kernel, by `proc_info` (336) of a pid (2): for the handles of its threads (6), then for what
+/// the first one is (5), where `pth_priority` stands behind two times and six numbers.
 const TELLS_LEVEL: &str = if cfg!(target_os = "macos") {
-    "ps -o pri=,nice= -p $$"
+    r#"/usr/bin/perl -e 'my ($threads, $thread) = ("\0" x 8, "\0" x 112);
+        syscall(336, 2, $$ + 0, 6, 0, $threads, 8) == 8 or die "no threads: $!";
+        syscall(336, 2, $$ + 0, 5, unpack("Q", $threads), $thread, 112) == 112 or die "no thread: $!";
+        print((unpack("QQi7", $thread))[8], " ", getpriority(0, 0), "\n")'"#
 } else {
     "nice"
 };
@@ -247,6 +252,8 @@ fn a_run_has_the_priority_of_what_starts_it() -> Outcome {
     let plain = Process::new("sh")
         .args(["-c", TELLS_LEVEL])
         .output_alone()?;
+    // Two empty answers would be alike.
+    assert!(plain.status.success(), "no priority is told: {plain:?}");
     let plain = String::from_utf8(plain.stdout)?;
     let said = queue.path("said");
     let script = format!("{TELLS_LEVEL} > '{}'", said.display());
