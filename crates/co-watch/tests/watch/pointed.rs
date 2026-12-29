@@ -592,12 +592,12 @@ fn what_made_way_for_a_pushed_head_goes_on_behind_it() {
             });
             pass.join().expect("no panic").expect("a pass");
         });
-        let stopped = compiler.asked().len();
-        duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
-        assert_eq!(compiler.asked().len(), stopped, "the head is to come");
         let (own, others) = (true, 0);
         let told = clone.served(&news).stands(&clone.pointed);
         assert_eq!(told, Pointing::Behind(Before { own, others }));
+        let stopped = compiler.asked().len();
+        duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+        assert_eq!(compiler.asked().len(), stopped, "the head is to come");
         assert_eq!(duty.next(Desk::at(0)), Some(Desk::at(1)));
         let kept = || compiler.kept().get(&clone.pointed.repo).cloned();
         let left = Left::ByItsStart;
