@@ -18,7 +18,10 @@ use co_watch::calls::{
 
 use super::{
     diff::DiffArgs,
-    form::Forms,
+    form::{
+        Forms,
+        Written,
+    },
 };
 use crate::{
     Checked,
@@ -37,7 +40,7 @@ use crate::{
 /// prints what the ask says that you get for it, and your verdict ends that ask. It writes the change
 /// of a pull request to files that one read each takes whole, and the form of its review
 /// to a file, which `co verdict <link>` hands in. A second time, for a review of yours that takes longer, it keeps
-/// the seat for as long again, and the form as you filled it in.
+/// the seat for as long again, and writes the form anew with all that you filled in and that is still asked.
 #[derive(Debug, Args)]
 pub struct SeatArgs {
     /// https://github.com/<owner>/<repo>/pull/<n>, or the number of a change, `C-0001`
@@ -71,7 +74,8 @@ impl Command for SeatArgs {
                 Ok(parts) => {
                     ctx.out.print(format_args!(
                         "The change to review, whole, with its callers and tests. Read the first part: it says what stands \
-                         in each, and only the last ones may be left out. `co pr diff` has no more.\n"
+                         in each, and only the last ones may be left out. Of a deleted file only the name is here: `co pr diff \
+                         {pr}` has its lines, and else no more.\n"
                     ))?;
                     for part in parts {
                         ctx.out.print(format_args!("- {}\n", part.display()))?;
@@ -82,10 +86,18 @@ impl Command for SeatArgs {
                 ))?,
             }
             match forms.and_then(|forms| forms.written(pr, (&github, &source))) {
-                Ok(form) => ctx.out.print(format_args!(
-                    "Your review's form: {}\nFill it in, then `co verdict {pr}` hands it in.\n",
-                    form.display()
-                ))?,
+                Ok(Written { path, lacks, .. }) => {
+                    ctx.out.print(format_args!(
+                        "Your review's form: {}\nFill it in, then `co verdict {pr}` hands it in.\n",
+                        path.display()
+                    ))?;
+                    if !lacks.is_empty() {
+                        ctx.out.print(format_args!(
+                            "It may lack a trace of the change: `co pr take {pr}` writes it anew and keeps what you filled \
+                             in.\n{lacks}"
+                        ))?;
+                    }
+                }
                 Err(why) => ctx.out.print(format_args!(
                     "Its form is not written: {why}\n`co pr take {pr}` tries again.\n"
                 ))?,

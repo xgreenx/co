@@ -3,23 +3,32 @@
 use std::{
     error::Error,
     fs,
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
 };
 
 use co_core::{
     Decision,
     PullRequestRef,
 };
-use co_fixtures::tasks::REPO;
+use co_fixtures::{
+    store::git,
+    tasks::REPO,
+};
+use co_messages::messages::record::ByItself;
 use co_store::task::{
     NoCarry,
     Of,
 };
 
 use super::{
+    AsLine as _,
     BRANCH,
     Case,
     Checkout,
+    LATER,
     NEW,
     TAKEN,
 };
@@ -49,15 +58,23 @@ const SAID: &[(&str, &str)] = &[
 ];
 
 impl Case {
-    /// Has the stand-in `gh` tell of [`NEW`] as an open draft without a text, and take its text and that it is ready.
+    /// Has the stand-in `gh` tell of [`NEW`] as an open draft without a text, and take its text and that it is ready. Somebody
+    /// edits the text as soon as it is written.
     fn tells_of_a_draft(&self) -> Result<(), Box<dyn Error>> {
         let gh = self.tools.path().join("gh");
         let script = fs::read_to_string(&gh)?;
         let first = "case \"$*\" in\n";
         assert_eq!(script.matches(first).count(), 1, "{script}");
+        let issue = self.tools.path().join("issue");
+        let of = |body: &str| {
+            format!(r#"{{"created_at":"2026-01-02T03:04:05Z","body":{body}}}"#)
+        };
+        fs::write(&issue, of("null"))?;
         let more = format!(
-            "{first}\"pr edit {NEW} \"*) cat > '{}' ;;\n\"pr ready {NEW}\") ;;\n\"api repos/{REPO}/issues/31\") echo '{{\"created_at\":\"2026-01-02T03:04:05Z\",\"body\":null}}' ;;\n",
-            self.text().display()
+            "{first}\"pr edit {NEW} \"*) cat > '{}'; echo '{}' > '{issue}' ;;\n\"pr ready {NEW}\") ;;\n\"api repos/{REPO}/issues/31\") cat '{issue}' ;;\n",
+            self.text().display(),
+            of(r#""Edited since.""#),
+            issue = issue.display(),
         );
         let script = script.replace(first, &more).replace(
             r#""isDraft":false,"maintainer"#,
@@ -65,6 +82,15 @@ impl Case {
         );
         fs::write(gh, script)?;
         Ok(())
+    }
+
+    /// Its plan has the one row `Lock`, which the developer holds.
+    fn plans_a_lock(&self) -> Result<(), Box<dyn Error>> {
+        let plan = "| task | owner | state |\n|---|---|---|\n| Lock: one key | dry-developer | open |\n";
+        Ok(fs::write(
+            self.folder.root().join(&self.task).join("plan.md"),
+            plan,
+        )?)
     }
 
     /// Where the stand-in `gh` keeps the text that it was given.
@@ -83,9 +109,9 @@ impl Case {
         calls.filter(writes).collect()
     }
 
-    /// What `co pr take` prints to the reviewer in the folder of `checkout`.
-    fn takes(&self, checkout: &Checkout) -> String {
-        let ran = self.co("peer", &["pr", "take", NEW], &checkout.path());
+    /// What `co pr take` prints to the reviewer in `folder`.
+    fn takes(&self, folder: &Path) -> String {
+        let ran = self.co("peer", &["pr", "take", NEW], folder);
         assert_eq!(ran.code, Some(0), "{}{}", ran.out, ran.err);
         assert!(ran.out.starts_with(TAKEN), "{}", ran.out);
         ran.out
@@ -98,8 +124,7 @@ impl Case {
 fn a_request_is_handed_in_by_its_form_alone() -> Result<(), Box<dyn Error>> {
     let case = Case::new();
     case.hires_developers()?;
-    let plan = "| task | owner | state |\n|---|---|---|\n| Lock: one key | dry-developer | open |\n";
-    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
+    case.plans_a_lock()?;
     let checkout = Checkout::on(BRANCH);
     let base = checkout.commit("a.txt", "one\n");
     let head = checkout.commit("a.txt", "two\n");
@@ -182,8 +207,84 @@ fn a_request_is_handed_in_by_its_form_alone() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Breaks: write the form's text over one that was edited on GitHub since; send a merge line twice; or keep the first line
+/// where its author changed what the merge waits for, who merges it or what it is good for, at the same head.
+#[test]
+fn a_second_call_hands_in_what_changed_in_the_form() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    case.plans_a_lock()?;
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    let head = checkout.commit("a.txt", "two\n");
+    case.gh(&head, &base);
+    case.tells_of_a_draft()?;
+    let row = format!("{}/Lock", case.task);
+    let hand = || {
+        let words = ["pr", "hand", NEW, "--row", &row];
+        let ran = case.co("developer", &words, &checkout.path());
+        assert_eq!(ran.code, Some(0), "{}{}", ran.out, ran.err);
+        ran.out
+    };
+    let told = hand();
+    let form = told
+        .lines()
+        .find_map(|line| line.split_once(" is the form of "));
+    let (form, _) = form.ok_or_else(|| format!("no form: {told}"))?;
+    let writes = |pairs: &[(&str, &str)]| -> Result<(), Box<dyn Error>> {
+        let mut text = fs::read_to_string(form)?;
+        for (was, now) in pairs {
+            text = text.replace(was, now);
+        }
+        Ok(fs::write(form, text)?)
+    };
+    let lines = || {
+        let sent = case.sent.lock().expect("the messages");
+        let lines = sent.iter().enumerate();
+        lines
+            .filter_map(|(at, sent)| Some((sent.line(at)?.by_itself, sent.text.clone())))
+            .collect::<Vec<_>>()
+    };
+    writes(SAID)?;
+    hand();
+    assert_eq!(lines().len(), 1);
+    hand();
+    assert_eq!(lines().len(), 1, "nothing changed");
+    let edits = case.written();
+    let edits = edits.iter().filter(|call| call.starts_with("pr edit "));
+    assert_eq!(edits.count(), 1, "the text is another one's now");
+
+    let after = format!(r#""after":["{LATER}"]"#);
+    let by_itself = |after: &[&str]| -> Result<_, Box<dyn Error>> {
+        let after = after.iter().map(|url| url.parse());
+        Ok(Some(ByItself {
+            after: after.collect::<Result<_, _>>()?,
+        }))
+    };
+    let changes = [
+        ((r#""after":[]"#, after.as_str()), by_itself(&[LATER])?),
+        ((after.as_str(), r#""after":[]"#), by_itself(&[])?),
+        ((r#""by_itself":true"#, r#""by_itself":false"#), None),
+        (("no dead page.", "no page at all."), None),
+    ];
+    for (count, (change, wants)) in (2..).zip(changes) {
+        writes(&[change])?;
+        hand();
+        let lines = lines();
+        assert_eq!(lines.len(), count, "{change:?}: {lines:?}");
+        let last = lines.last().map(|(by_itself, _)| by_itself);
+        assert_eq!(last, Some(&wants), "{change:?}");
+    }
+    assert!(
+        lines()
+            .last()
+            .is_some_and(|(_, text)| text.contains("no page at all."))
+    );
+    Ok(())
+}
+
 /// Breaks: give a review without its change or its form; name a file that is not there; empty what its reviewer filled in at a
-/// second take; or refuse the review, whose seat is taken, where GitHub does not answer.
+/// second take; keep a folder that is no clone of the request's repository as the one it was read in; or refuse the review, whose seat is taken, where GitHub does not answer.
 #[test]
 fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>> {
     let case = Case::new();
@@ -194,7 +295,10 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
     case.gh(&head, &base);
     case.linked(NEW);
 
-    let told = case.takes(&checkout);
+    let origin = format!("https://github.com/{REPO}.git");
+    git(&checkout.path(), &["remote", "add", "origin", &origin]);
+    let elsewhere = case.takes(case.tools.path());
+    let told = case.takes(&checkout.path());
     let parts = told.lines().filter_map(|line| line.strip_prefix("- "));
     let parts = parts
         .map(fs::read_to_string)
@@ -210,15 +314,20 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
     };
     let path = form(&told)?;
     let blank = fs::read_to_string(&path)?;
+    assert_eq!(form(&elsewhere)?, path);
     assert!(blank.contains(&head), "{blank}");
+    let elsewhere = case.tools.path().display().to_string();
+    assert!(!blank.contains(&elsewhere), "{blank}");
+    let read_in = checkout.path().canonicalize()?.display().to_string();
+    assert!(blank.contains(&read_in), "{blank}");
     let filled = blank.replace(r#""decision": """#, r#""decision": "approve""#);
     assert_ne!(filled, blank);
     fs::write(&path, &filled)?;
-    assert_eq!(form(&case.takes(&checkout))?, path);
+    assert_eq!(form(&case.takes(&checkout.path()))?, path);
     assert_eq!(fs::read_to_string(&path)?, filled);
 
     fs::write(case.tools.path().join("gh"), "#!/bin/sh\nexit 1\n")?;
-    let told = case.takes(&checkout);
+    let told = case.takes(&checkout.path());
     for said in [
         "The change is not written to files: ",
         "Its form is not written: ",

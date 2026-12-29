@@ -74,9 +74,14 @@ impl Traces<'_> {
     /// Why no trace was put, where one may be missing; empty otherwise.
     pub(crate) fn untold(&self) -> String {
         match self.traced.traces.is_empty() {
-            true => Lacks(&self.traced.lacks).to_string(),
+            true => self.lacks(),
             false => String::new(),
         }
+    }
+
+    /// Why a trace may be missing, among those put too; empty where none is.
+    pub(crate) fn lacks(&self) -> String {
+        Lacks(&self.traced.lacks).to_string()
     }
 }
 

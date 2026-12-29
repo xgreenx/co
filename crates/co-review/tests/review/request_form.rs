@@ -27,7 +27,9 @@ use crate::{
     answers::{
         Case,
         ONE,
+        OwnEntry,
     },
+    findings::Found,
     fixture::Outcome,
 };
 
@@ -248,5 +250,39 @@ fn a_merge_that_can_t_be_is_a_gap() -> Outcome {
         gaps.contains("only a request that merges by itself"),
         "{gaps}"
     );
+    Ok(())
+}
+
+/// Break: take from the form, with a push, what its author said of a finding.
+#[test]
+fn an_answer_to_a_finding_outlasts_a_push() -> Outcome {
+    let mut case = Case::by_role()?;
+    let found = Found {
+        place: "src/net.rs:1",
+        text: "it waits for ever",
+        severity: "medium",
+        trigger: "realistic",
+        fix: "small",
+        rule: "none",
+    };
+    let answers = ["reads", "case"].map(|question| OwnEntry {
+        question,
+        shown: None,
+        cannot: Some("it has none"),
+        finding: None,
+    });
+    case.changes("peer", &[found], &answers)?;
+    let stays = (
+        r#""finding":1}"#,
+        r#""finding":1,"stays":"it has a limit"}"#,
+    );
+    let old = case.filled_in(&case.request_form()?, &[stays])?;
+    case.push(NEXT, ONE);
+    let own = Moved::Files(BTreeSet::from(["src/net.rs".to_owned()]));
+    for moved in [None, Some(&own)] {
+        let kept = case.request_form()?.keeping(old.clone(), moved)?;
+        let text = serde_json::to_string(&kept)?;
+        assert_eq!(text.matches("it has a limit").count(), 1, "{text}");
+    }
     Ok(())
 }

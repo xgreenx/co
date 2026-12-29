@@ -117,10 +117,14 @@ use co_lints::{
 };
 use co_messages::{
     envelope::{
+        AnsweredBy,
         Kind,
+        MergeAsk,
         Outgoing,
         SendRoute,
         SentTo,
+        ShowRoute,
+        Sort,
         StandsRoute,
     },
     messages::record::MergeLine,
@@ -218,6 +222,7 @@ use tempfile::TempDir;
 
 use crate::{
     decided::Decides as _,
+    msg::received,
     ran::{
         Ran,
         short_home,
@@ -286,6 +291,37 @@ pub(crate) struct Case {
     hands: Arc<AtomicBool>,
 }
 
+/// The id of the message that the stand-in daemon took after `at` others.
+fn number(at: usize) -> String {
+    format!("M-{:04}", at + 1)
+}
+
+/// The same as an ask holds it.
+fn quoted(at: usize) -> String {
+    format!("\"{}\"", number(at))
+}
+
+/// A sent message as the daemon's records have it.
+trait AsLine {
+    /// The merge line that it is, by its author; none where it is none.
+    fn line(&self, at: usize) -> Option<MergeLine>;
+}
+
+impl AsLine for Outgoing {
+    fn line(&self, at: usize) -> Option<MergeLine> {
+        let Kind::Ask(AnsweredBy::Merge(ask)) = &self.kind else {
+            return None;
+        };
+        let MergeAsk {
+            pr, sha, by_itself, ..
+        } = ask;
+        Some(MergeLine {
+            by_itself: by_itself.clone(),
+            ..line(&number(at), &pr.to_string(), sha)
+        })
+    }
+}
+
 impl Case {
     fn new() -> Case {
         let case = Case::alone();
@@ -348,7 +384,17 @@ impl Case {
                 return Answer::of(&Moves::default());
             }
             if asked.route == LastMergeLinesRoute::NAME {
-                return Answer::of(&Vec::<MergeLine>::new());
+                let sent = sent.lock().expect("the messages");
+                let lines = sent.iter().enumerate();
+                let last = lines.filter_map(|(at, sent)| sent.line(at)).next_back();
+                return Answer::of(&Vec::from_iter(last));
+            }
+            if asked.route == ShowRoute::NAME {
+                let sent = sent.lock().expect("the messages");
+                let mut numbered = sent.iter().enumerate();
+                let shown = numbered.find(|(at, _)| asked.ask.get() == quoted(*at));
+                let (at, shown) = shown.expect("a message that was sent");
+                return Answer::of(&received(&number(at), Sort::Ask, &shown.text));
             }
             if asked.route == TakeRoute::NAME {
                 return Answer::of(&Taken {

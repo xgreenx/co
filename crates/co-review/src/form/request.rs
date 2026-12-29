@@ -33,6 +33,7 @@ use serde_json::value::{
 };
 
 use super::{
+    Check,
     Entries,
     Entry as _,
     FOLDER,
@@ -76,7 +77,7 @@ pub struct RequestForm {
     /// A clone of its repository that holds the head; none where it is the folder that hands the form in.
     #[serde(default)]
     pub clone: Option<PathBuf>,
-    /// The text to give it; none keeps the one that it has on GitHub.
+    /// The text to give it; none keeps the one that it has on GitHub, and so does a form whose text was written there.
     #[serde(default)]
     text: Option<String>,
     rows: Vec<Box<RawValue>>,
@@ -261,8 +262,9 @@ impl AuthorAnswer {
             && self.elsewhere.is_none()
     }
 
-    /// What `old`, which its author said of an earlier head, still answers after `moved`; else this blank one.
-    fn or_kept(self, old: &[AuthorAnswer], moved: &Moved) -> AuthorAnswer {
+    /// What `old`, which its author said, still answers after `moved`, none where both are of one head; else this blank one.
+    fn or_kept(self, old: &[AuthorAnswer], moved: Option<&Moved>) -> AuthorAnswer {
+        let touches = |text: &str| moved.is_some_and(|moved| moved.touches(text));
         let same = old.iter().find(|one| {
             (&one.set, &one.question, &one.asks)
                 == (&self.set, &self.question, &self.asks)
@@ -271,7 +273,7 @@ impl AuthorAnswer {
             let mut names = [&one.shown, &one.cannot, &one.compared]
                 .into_iter()
                 .flatten();
-            !names.any(|text| moved.touches(text)) && !moved.touches(&one.asks)
+            !names.any(|text| touches(text)) && !touches(&one.asks)
         });
         match stands {
             Some(one) => AuthorAnswer {
@@ -288,7 +290,11 @@ impl AuthorAnswer {
     }
 }
 
-impl Form for RequestForm {}
+impl Form for RequestForm {
+    fn request(&self) -> &PullRequestRef {
+        &self.request
+    }
+}
 
 impl RequestForm {
     /// Where the member whose work folder is `folder` has the form of its `request`.
@@ -305,6 +311,11 @@ impl RequestForm {
         rows.map(|row| row.row).collect()
     }
 
+    /// Forgets the text that GitHub has now: whoever edits it there has the last word.
+    pub fn text_is_written(&mut self) {
+        self.text = None;
+    }
+
     /// This form, which nobody filled in, with what `old` holds and still stands after `moved`; none where both are of one
     /// head. The author's decision, what they read, the checks and the test runs are asked again at another head.
     pub fn keeping(
@@ -312,8 +323,6 @@ impl RequestForm {
         old: RequestForm,
         moved: Option<&Moved>,
     ) -> Result<RequestForm, FormError> {
-        let nothing = Moved::nothing();
-        let changed = moved.unwrap_or(&nothing);
         let rows: Vec<FormRow> = old.rows.iter().filter_map(|row| row.says()).collect();
         let rows = self.rows.into_iter().map(|raw| {
             let Some(blank) = raw.says::<FormRow>() else {
@@ -335,7 +344,7 @@ impl RequestForm {
             self.answers
                 .into_iter()
                 .map(|raw| match raw.says::<AuthorAnswer>() {
-                    Some(blank) => to_raw_value(&blank.or_kept(&answered, changed)),
+                    Some(blank) => to_raw_value(&blank.or_kept(&answered, moved)),
                     None => Ok(raw),
                 });
         let merge = match (
@@ -360,13 +369,12 @@ impl RequestForm {
             _ => Ok(old.merge),
         };
         let written = || {
-            let (review, checks) = match moved {
-                None => (old.review, old.checks),
-                Some(moved) => {
-                    let asked = ToAnswer::default();
-                    let review = self.review.keeping(old.review, &asked, moved)?;
-                    (review, self.checks)
-                }
+            let review = self
+                .review
+                .keeping(old.review, &ToAnswer::default(), moved)?;
+            let checks = match moved {
+                None => Check::kept(self.checks, &old.checks),
+                Some(_) => self.checks,
             };
             Ok::<_, serde_json::Error>(RequestForm {
                 clone: old.clone.or(self.clone),

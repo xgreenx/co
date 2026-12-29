@@ -197,6 +197,19 @@ struct Unindexed {
     why: Option<Why>,
 }
 
+impl Unindexed {
+    /// What it means for the traces of a review, on a line of its own.
+    fn to_reviewer(&self) -> String {
+        match &self.why {
+            Some(why) => format!("no trace is known: {why}\n"),
+            None => format!(
+                "no trace is known yet: the code has no index at {}\n",
+                self.head
+            ),
+        }
+    }
+}
+
 impl fmt::Display for Unindexed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.why {

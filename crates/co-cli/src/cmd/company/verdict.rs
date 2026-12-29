@@ -438,6 +438,12 @@ pub struct Given {
 }
 
 impl Given {
+    /// The current directory, where that is a clone of `repo`.
+    pub(crate) fn clone_here(repo: &Repo) -> Option<PathBuf> {
+        let here = env::current_dir().ok()?;
+        (GitDir::of(&here)?.github_origin().as_ref() == Some(repo)).then_some(here)
+    }
+
     /// The clone the review is measured in, with the head and the base of `pr` as `live` has them: the one named, else the
     /// current directory where that is a clone of the repository.
     fn at_hand(
@@ -446,11 +452,8 @@ impl Given {
         pr: &PullRequestRef,
         live: Option<&Live>,
     ) -> Option<AtHand> {
-        let named = self.said.clone.clone().or_else(|| {
-            let here = env::current_dir().ok()?;
-            (GitDir::of(&here)?.github_origin().as_ref() == Some(&pr.repo))
-                .then_some(here)
-        })?;
+        let named = self.said.clone.clone();
+        let named = named.or_else(|| Given::clone_here(&pr.repo))?;
         let commits: Vec<&Sha> = live.map(Live::commits).unwrap_or_default();
         let at_hand = AtHand::of(Checkout::at(named), source, &pr.repo, &commits);
         let into = live.and_then(|live| Some((live.base.as_deref()?, live.base_sha())));

@@ -40,6 +40,7 @@ use crate::{
     fixture::Outcome,
     ways::{
         FILE,
+        Index,
         LATER,
         reaches,
         way,
@@ -68,6 +69,11 @@ name = "rests"
 text = "What is left?"
 card = "cards/developer.md:7"
 "#;
+
+/// A push that changed `file`.
+fn files(file: &str) -> Moved {
+    Moved::Files(BTreeSet::from([file.to_owned()]))
+}
 
 /// A component that held, as a form's list has it.
 const HELD: &str = r#""components": [{"name": "the call", "held": true, "why": "it has a limit", "shown": ["src/net.rs:3"]}]"#;
@@ -287,7 +293,17 @@ fn a_form_asks_its_reviewer_to_judge_the_authors_answers() -> Outcome {
     );
     let text = fs::read_to_string(&path)?;
     fs::write(&path, text.replace(r#""held":null"#, r#""held":true"#))?;
-    let filled = ReviewForm::read(&path)?.filled()?;
+    let judged = ReviewForm::read(&path)?;
+    let filled = judged.filled()?;
+    let (fresh, to_answer) = case.form_asking("peer", &NoCallers)?;
+    fresh.keeping(judged.clone(), &to_answer, None)?.filled()?;
+    let kept = |file: &str| -> Outcome<String> {
+        let (fresh, to_answer) = case.form_asking("peer", &NoCallers)?;
+        let kept = fresh.keeping(judged.clone(), &to_answer, Some(&files(file)))?;
+        Ok(kept.filled().err().ok_or("nothing is asked")?.to_string())
+    };
+    assert!(!kept("src/other.rs")?.contains(".answers["));
+    assert!(kept("src/net.rs")?.contains(".answers[0]"));
     let weighed = case.weighed_typed("peer", &filled.findings, &filled.checks)?;
     assert!(weighed.refused.is_none(), "{weighed:?}");
 
@@ -299,7 +315,8 @@ fn a_form_asks_its_reviewer_to_judge_the_authors_answers() -> Outcome {
     Ok(())
 }
 
-/// Breaks: keep the word that a finding is mended where its file changed since; empty what stands in files that no push
+/// Breaks: keep the word that a finding is mended where its file changed since, or that it is not, which a mend in another
+/// file changes; empty what stands in files that no push
 /// touched; keep the decision, by which nobody read the new head; or keep an answer about a trace, whose number is another
 /// one's now.
 #[test]
@@ -338,19 +355,19 @@ fn a_form_brought_to_a_new_head_keeps_what_still_stands() -> Outcome {
         ReviewForm::path(&case.desk.store().root().join("member"), &old.request, None);
     let text = fs::read_to_string(&path)?;
     assert_eq!(text.matches(r#""fixed":null"#).count(), 2, "{text}");
-    fs::write(&path, text.replace(r#""fixed":null"#, r#""fixed":true"#))?;
+    let text = text.replacen(r#""fixed":null"#, r#""fixed":true"#, 1);
+    fs::write(&path, text.replace(r#""fixed":null"#, r#""fixed":false"#))?;
     let old = ReviewForm::read(&path)?;
     let gaps = |moved: &Moved| -> Outcome<String> {
         let (fresh, to_answer) = case.form_asking("peer", &NoCallers)?;
-        let kept = fresh.keeping(old.clone(), &to_answer, moved)?;
+        let kept = fresh.keeping(old.clone(), &to_answer, Some(moved))?;
         Ok(kept.filled().err().ok_or("it is whole")?.to_string())
     };
-    let files = |file: &str| Moved::Files(BTreeSet::from([file.to_owned()]));
     let elsewhere = gaps(&files("src/other.rs"))?;
-    for field in [".decision", ".read"] {
+    for field in [".decision", ".read", ".prior[1].fixed"] {
         assert!(elsewhere.contains(field), "{elsewhere}");
     }
-    for field in [".prior", ".components"] {
+    for field in [".prior[0]", ".components"] {
         assert!(!elsewhere.contains(field), "{elsewhere}");
     }
     for moved in [files("src/net.rs"), Moved::Unknown] {
@@ -359,5 +376,104 @@ fn a_form_brought_to_a_new_head_keeps_what_still_stands() -> Outcome {
             assert!(there.contains(field), "{field}: {there}");
         }
     }
+    Ok(())
+}
+
+/// Break: keep the answer to a question of the role by a line that a push changed.
+#[test]
+fn an_answer_that_names_a_changed_file_is_asked_again() -> Outcome {
+    let case = Case::by_role()?;
+    let blank = case.form("peer", &NoCallers)?;
+    let old = case.filled(
+        &blank,
+        &[
+            (
+                r#""asks":"Who reads it?","shown":"""#,
+                r#""asks":"Who reads it?","shown":"src/net.rs:1""#,
+            ),
+            (
+                r#""asks":"Which input is untried?","shown":"""#,
+                r#""asks":"Which input is untried?","cannot":"it has none""#,
+            ),
+        ],
+    )?;
+    for (file, open) in [("src/other.rs", false), ("src/net.rs", true)] {
+        let (fresh, to_answer) = case.form_asking("peer", &NoCallers)?;
+        let kept = fresh.keeping(old.clone(), &to_answer, Some(&files(file)))?;
+        let gaps = kept.filled().err().ok_or("no review")?.to_string();
+        assert_eq!(gaps.contains(".own[0]"), open, "{file}: {gaps}");
+        assert!(!gaps.contains(".own[1]"), "{file}: {gaps}");
+    }
+    Ok(())
+}
+
+/// Break: name no finding whose file a push changed, or one that stands where nothing did.
+#[test]
+fn a_push_names_each_finding_whose_file_it_changed() -> Outcome {
+    let case = Case::by_role()?;
+    let blank = case.form("peer", &NoCallers)?;
+    let two = r#""findings": [{"where": "src/other.rs:4"}, {"where": "src/net.rs:1"}]"#;
+    let form = case.filled(&blank, &[(r#""findings": []"#, two)])?;
+    let moved = form.moved(&files("src/net.rs"));
+    assert_eq!(moved, [(2, "src/net.rs:1".to_owned())]);
+    assert_eq!(form.moved(&files("src/last.rs")), []);
+    assert_eq!(form.moved(&Moved::Unknown).len(), 2);
+    Ok(())
+}
+
+/// The callers of a change are often followed only after its reviewer took it. Breaks: leave the traces out of the form for
+/// good, or without a word; or empty what the reviewer filled in where they come, or what they say of a trace where the
+/// callers can't be followed any more.
+#[test]
+fn a_form_of_the_same_head_takes_in_the_traces_that_came_later() -> Outcome {
+    let case = Case::of_traces()?;
+    let ways = [way("co one", 10, &[])];
+    let index = reaches(&[("rule::typed", &ways)]);
+    let lacks = |callers: &dyn Callers| -> Outcome<String> {
+        Ok(case
+            .asked_by("peer", callers)?
+            .map_or_else(String::new, |asked| asked.lacks))
+    };
+    let awaited = Index::awaited();
+    assert!(lacks(&awaited)?.starts_with("no trace is known yet: "));
+    let blank = case.form("peer", &awaited)?;
+    let old = case.filled(
+        &blank,
+        &[
+            (r#""decision": """#, r#""decision": "approve""#),
+            (r#""read": """#, r#""read": "whole""#),
+            (r#""components": []"#, HELD),
+        ],
+    )?;
+    assert_eq!(lacks(&index)?, "");
+    let (fresh, to_answer) = case.form_asking("peer", &index)?;
+    let kept = fresh.keeping(old, &to_answer, None)?;
+    let gaps = kept.filled().err().ok_or("no trace is asked")?.to_string();
+    assert_eq!(gaps.lines().count(), 1, "{gaps}");
+    assert!(gaps.contains(".traces[0]"), "{gaps}");
+
+    let answered = case.filled(
+        &kept,
+        &[(r#""shown":"""#, r#""cannot":"it reads nothing""#)],
+    )?;
+    let (fresh, to_answer) = case.form_asking("peer", &awaited)?;
+    let kept = fresh.keeping(answered, &to_answer, None)?;
+    kept.filled()?;
+    assert!(serde_json::to_string(&kept)?.contains("it reads nothing"));
+    Ok(())
+}
+
+/// Break: take the form of one request for the review of another.
+#[test]
+fn a_form_of_another_request_is_refused() -> Outcome {
+    let case = Case::by_role()?;
+    let form = case.form("peer", &NoCallers)?;
+    let other = pull("https://github.com/xgreenx/co/pull/1");
+    let path = ReviewForm::path(&case.desk.store().root().join("member"), &other, None);
+    form.write(&path)?;
+    let refused = ReviewForm::of(&path, &other).err().ok_or("it is taken")?;
+    let said = format!("is of {URL}, not of {other}");
+    assert!(refused.to_string().contains(&said), "{refused}");
+    ReviewForm::of(&path, &pull(URL))?;
     Ok(())
 }

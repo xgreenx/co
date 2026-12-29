@@ -75,6 +75,16 @@ pub(crate) const FILE: &[&str] = &["fn go() {}", "fn test_of_go() {}"];
 #[derive(Debug)]
 pub(crate) struct Index(Answer);
 
+impl Index {
+    /// One that is not built yet.
+    pub(crate) fn awaited() -> Index {
+        Index(Answer::NoIndex {
+            head: commit_id(HEAD),
+            why: None,
+        })
+    }
+}
+
 /// At most two names are told that are used outside the code.
 const USES: &str = r#"
 author = "Show each."
@@ -316,10 +326,7 @@ fn a_draft_is_asked_about_its_ways_once_it_has_an_index() -> Outcome {
         let co = case.desk.co("developer");
         co.stays_draft(&case.github, pr, index, None)
     };
-    let none = Index(Answer::NoIndex {
-        head: commit_id(HEAD),
-        why: None,
-    });
+    let none = Index::awaited();
     let said = case.follow(&none, None)?;
     assert!(
         said.contains("`gh pr ready` asks it once it has one"),

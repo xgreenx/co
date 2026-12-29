@@ -94,7 +94,10 @@ pub use changed::{
     ChangedPoint,
     StillAsks,
 };
-pub(crate) use given::Entry;
+pub(crate) use given::{
+    Entry,
+    Places,
+};
 pub use given::{
     Given,
     GivenAnswers,

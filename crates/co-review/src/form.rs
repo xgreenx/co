@@ -39,6 +39,7 @@ use serde::{
     de::{
         DeserializeOwned,
         Error as _,
+        IgnoredAny,
     },
 };
 use serde_json::value::{
@@ -48,7 +49,10 @@ use serde_json::value::{
 use thiserror::Error;
 
 use crate::{
-    answers::SetName,
+    answers::{
+        Places,
+        SetName,
+    },
     findings::{
         Findings,
         Place,
@@ -251,6 +255,16 @@ pub enum FormError {
         /// What reading it said, with the field.
         source: serde_path_to_error::Error<serde_json::Error>,
     },
+    /// It is the form of another request.
+    #[error("the form {} is of {holds}, not of {asked}: move it away", path.display())]
+    Another {
+        /// The file.
+        path: PathBuf,
+        /// The request that it names.
+        holds: PullRequestRef,
+        /// The request that was asked for.
+        asked: PullRequestRef,
+    },
     /// What it should hold does not write.
     #[error("the form is not written: {0}")]
     Unwritten(#[source] serde_json::Error),
@@ -270,8 +284,42 @@ struct Check {
     passed: Option<bool>,
 }
 
+/// The name of a check, whatever else its entry says.
+#[derive(Deserialize)]
+struct CheckName {
+    check: String,
+}
+
+impl Check {
+    /// `blank`, the checks of which nobody said anything, each as `said` of the same head has it.
+    fn kept(blank: Vec<Box<RawValue>>, said: &[Box<RawValue>]) -> Vec<Box<RawValue>> {
+        let name = |raw: &RawValue| raw.says::<CheckName>().map(|one| one.check);
+        let kept = blank.into_iter().map(|blank| {
+            let same = said.iter().find(|raw| name(raw) == name(&blank));
+            same.cloned().unwrap_or(blank)
+        });
+        kept.collect()
+    }
+}
+
 /// A form in a file of its own.
 pub trait Form: Serialize + DeserializeOwned {
+    /// The request that it is of.
+    fn request(&self) -> &PullRequestRef;
+
+    /// The one of `request` at `path`; refused where it names another one.
+    fn of(path: &Path, request: &PullRequestRef) -> Result<Self, FormError> {
+        let form = Self::read(path)?;
+        match form.request() == request {
+            true => Ok(form),
+            false => Err(FormError::Another {
+                path: path.to_owned(),
+                holds: form.request().clone(),
+                asked: request.clone(),
+            }),
+        }
+    }
+
     /// The one at `path`.
     fn read(path: &Path) -> Result<Self, FormError> {
         let bytes = fs::read(path).map_err(|source| match source.kind() {
@@ -305,7 +353,11 @@ pub trait Form: Serialize + DeserializeOwned {
     }
 }
 
-impl Form for ReviewForm {}
+impl Form for ReviewForm {
+    fn request(&self) -> &PullRequestRef {
+        &self.request
+    }
+}
 
 impl ReviewForm {
     /// Where the member whose work folder is `folder` has the form of its review of `request`, for `position` where it gives
@@ -328,16 +380,21 @@ impl ReviewForm {
         path.with_extension("")
     }
 
-    /// This form, which nobody filled in and which asks `to_answer`, with what `old` holds of an earlier head and still stands
-    /// after `moved`. The decision, what was read and the checks are asked again.
+    /// This form, which nobody filled in and which asks `to_answer`, with what `old` holds and still stands after `moved`;
+    /// none where both are of one head. The decision, what was read and the checks are asked again at another head.
     pub fn keeping(
         self,
         old: ReviewForm,
         to_answer: &ToAnswer,
-        moved: &Moved,
+        moved: Option<&Moved>,
     ) -> Result<ReviewForm, FormError> {
         let review = self.review.keeping(old.review, to_answer, moved);
+        let checks = match moved {
+            Some(_) => self.checks,
+            None => Check::kept(self.checks, &old.checks),
+        };
         Ok(ReviewForm {
+            checks,
             clone: old.clone.or(self.clone),
             critical: old.critical,
             met: old.met,
@@ -349,6 +406,16 @@ impl ReviewForm {
     /// The decision, once its reviewer wrote one.
     pub fn decision(&self) -> Option<Decision> {
         self.review.decision()
+    }
+
+    /// The place of each finding whose file `moved` changed, with its number.
+    pub fn moved(&self, moved: &Moved) -> Vec<(usize, String)> {
+        let findings = (1..).zip(&self.review.findings);
+        let places = findings.filter_map(|(number, raw)| {
+            let found: FoundAt = raw.says()?;
+            Some((number, found.place))
+        });
+        places.filter(|(_, place)| moved.touches(place)).collect()
     }
 
     /// What its reviewer filled in; refused naming every gap.
@@ -489,6 +556,13 @@ struct JudgedLift {
     prior: Vec<Box<RawValue>>,
 }
 
+/// Where a finding stands, whatever else it says.
+#[derive(Deserialize)]
+struct FoundAt {
+    #[serde(rename = "where")]
+    place: String,
+}
+
 /// An answer to a question of the role, by what is filled in of it.
 #[derive(Deserialize)]
 struct OwnAnswer {
@@ -502,6 +576,91 @@ impl OwnAnswer {
     fn is_blank(&self) -> bool {
         let empty = |text: &Option<String>| text.as_deref().is_none_or(str::is_empty);
         empty(&self.shown) && empty(&self.cannot)
+    }
+
+    /// Whether it names a file that `moved` changed.
+    fn is_moved(&self, moved: &Moved) -> bool {
+        let mut texts = [&self.shown, &self.cannot].into_iter().flatten();
+        texts.any(|text| moved.touches(text))
+    }
+}
+
+/// What an entry answers, by the fields that `co` writes: the others are its writer's.
+#[derive(Deserialize)]
+struct Asked {
+    set: Option<SetName>,
+    place: Option<usize>,
+    question: Option<QuestionName>,
+    trace: Option<Places>,
+    bond: Option<Places>,
+    asks: Option<String>,
+}
+
+impl Asked {
+    /// Whether it answers what `put`, an entry of `co`, asks. One that lacks the words is known by its numbers.
+    fn covers(&self, put: &Asked) -> bool {
+        let numbers = |own: &Option<Places>, put: &Option<Places>| match (own, put) {
+            (Some(own), Some(put)) => put.each().iter().all(|n| own.each().contains(n)),
+            (None, None) => true,
+            _ => false,
+        };
+        (self.asks.is_none() || self.asks == put.asks)
+            && (&self.set, self.place, &self.question)
+                == (&put.set, put.place, &put.question)
+            && numbers(&self.trace, &put.trace)
+            && numbers(&self.bond, &put.bond)
+    }
+
+    /// The entries of `old`, a form of the same head, as their writer left them, but for those whose question is not asked
+    /// any more; then those of `blank` that none of them answers. One that does not read stays, and is named as a gap.
+    fn kept(blank: Vec<Box<RawValue>>, old: Vec<Box<RawValue>>) -> Vec<Box<RawValue>> {
+        let put: Vec<Asked> = blank.iter().filter_map(|raw| raw.says()).collect();
+        let mut kept = old;
+        kept.retain(|raw| {
+            let said: Option<Asked> = raw.says();
+            said.is_none_or(|said| put.iter().any(|put| said.covers(put)))
+        });
+        let said: Vec<Asked> = kept.iter().filter_map(|raw| raw.says()).collect();
+        let lacks = |raw: &Box<RawValue>| {
+            let put: Option<Asked> = raw.says();
+            put.is_none_or(|put| !said.iter().any(|said| said.covers(&put)))
+        };
+        kept.extend(blank.into_iter().filter(lacks));
+        kept
+    }
+}
+
+/// The finding that an entry is about, by who raised it where the entry says so, and whether it says more than `co` wrote.
+#[derive(Deserialize)]
+struct About {
+    by: Option<String>,
+    given: At,
+    finding: usize,
+    commit: Option<IgnoredAny>,
+    stays: Option<IgnoredAny>,
+}
+
+impl About {
+    fn is(&self, other: &About) -> bool {
+        (&self.by, self.given, self.finding) == (&other.by, other.given, other.finding)
+    }
+
+    /// `blank`, the author's answers to findings, each as `old` has it where its author wrote one there: a push takes
+    /// neither the commit that mends a finding nor the reason why it stays.
+    fn kept(blank: Vec<Box<RawValue>>, old: &[Box<RawValue>]) -> Vec<Box<RawValue>> {
+        let kept = blank.into_iter().map(|blank| {
+            let Some(asks) = blank.says::<About>() else {
+                return blank;
+            };
+            let same = old.iter().find(|raw| {
+                let said: Option<About> = raw.says();
+                said.is_some_and(|said| {
+                    said.is(&asks) && (said.commit.is_some() || said.stays.is_some())
+                })
+            });
+            same.cloned().unwrap_or(blank)
+        });
+        kept.collect()
     }
 }
 
@@ -524,11 +683,6 @@ pub enum Moved {
 }
 
 impl Moved {
-    /// Where both heads are one.
-    fn nothing() -> Moved {
-        Moved::Files(BTreeSet::new())
-    }
-
     /// Whether it changed a file that `text` names.
     fn touches(&self, text: &str) -> bool {
         match self {
@@ -680,14 +834,18 @@ impl Entries {
         self
     }
 
-    /// These, which nobody filled in, with what `old` holds of an earlier head and stands at this one. A trace and the other
-    /// side of a bond are asked again: at another head a number means another one.
+    /// These, which nobody filled in, with what `old` holds and stands after `moved`; none where both are of one head, at
+    /// which all stands whose question is still asked. At another one a trace and the other side of a bond are asked again:
+    /// a number means another one there.
     fn keeping(
         self,
         old: Entries,
         to_answer: &ToAnswer,
-        moved: &Moved,
+        moved: Option<&Moved>,
     ) -> Result<Entries, serde_json::Error> {
+        let Some(moved) = moved else {
+            return self.again(old);
+        };
         let stands = |question: &QuestionName| {
             let mut own = to_answer.own.iter();
             own.any(|put| put.question == *question && !put.each_review)
@@ -700,7 +858,9 @@ impl Entries {
             let mut old = old.own.iter();
             let said = old.find(|raw| {
                 let one: Option<OwnAnswer> = raw.says();
-                one.is_some_and(|one| one.question == question && !one.is_blank())
+                one.is_some_and(|one| {
+                    one.question == question && !one.is_blank() && !one.is_moved(moved)
+                })
             });
             said.cloned().unwrap_or(blank)
         });
@@ -712,6 +872,7 @@ impl Entries {
                 (&one.set, &one.question, &one.asks)
                     == (&blank.set, &blank.question, &blank.asks)
             });
+            let said = said.filter(|_| !moved.touches(&blank.asks));
             Some(JudgedAnswer {
                 held: said.and_then(|said| said.held),
                 finding: said.and_then(|said| said.finding),
@@ -728,7 +889,7 @@ impl Entries {
                 .find(|one| (&one.by, one.given) == (&blank.by, blank.given));
             Some(JudgedLift {
                 prior: match said {
-                    Some(said) => moved.kept(blank.prior, &said.prior),
+                    Some(said) => BlankPrior::kept(blank.prior, &said.prior, Some(moved)),
                     None => blank.prior,
                 },
                 ..blank
@@ -750,23 +911,63 @@ impl Entries {
         Ok(Entries {
             findings: old.findings,
             components: components.collect::<Result<_, _>>()?,
-            prior: moved.kept(self.prior, &old.prior),
+            prior: BlankPrior::kept(self.prior, &old.prior, Some(moved)),
             lifts,
+            answered: About::kept(self.answered, &old.answered),
             answers,
             own: own.collect(),
             back: old.back.or(self.back),
             ..self
         })
     }
+
+    /// These, which nobody filled in, with all that `old` of the same head holds and is still asked.
+    fn again(self, old: Entries) -> Result<Entries, serde_json::Error> {
+        // None is put where the callers can't be followed now, and what was answered of them stands.
+        let numbered = |blank: Vec<_>, old: Vec<_>| match blank.is_empty() {
+            true => old,
+            false => Asked::kept(blank, old),
+        };
+        let lifts = self.lifts.into_iter().map(|raw| {
+            let Some(blank) = raw.says::<JudgedLift>() else {
+                return Ok(raw);
+            };
+            let mut lifted = old.lifts.iter().filter_map(|raw| raw.says::<JudgedLift>());
+            let said =
+                lifted.find(|one| (&one.by, one.given) == (&blank.by, blank.given));
+            match said {
+                Some(said) => to_raw_value(&JudgedLift {
+                    prior: BlankPrior::kept(blank.prior, &said.prior, None),
+                    ..said
+                }),
+                None => Ok(raw),
+            }
+        });
+        Ok(Entries {
+            decision: old.decision,
+            read: old.read,
+            findings: old.findings,
+            components: old.components,
+            prior: BlankPrior::kept(self.prior, &old.prior, None),
+            lifts: lifts.collect::<Result<_, _>>()?,
+            answered: About::kept(self.answered, &old.answered),
+            answers: Asked::kept(self.answers, old.answers),
+            own: Asked::kept(self.own, old.own),
+            traces: numbered(self.traces, old.traces),
+            bonds: numbered(self.bonds, old.bonds),
+            back: old.back.or(self.back),
+        })
+    }
 }
 
-impl Moved {
-    /// `blank`, the judgements of earlier findings that nobody filled in, each as `said` has it where that is filled in and
-    /// no file that the finding names changed.
+impl BlankPrior {
+    /// `blank`, the judgements of earlier findings that nobody filled in, each as `said` has it: all of them at the same
+    /// head, and after `moved` those that say it is mended and name no file that changed. A mend often stands in another
+    /// file than its finding, so one that was not mended is asked again.
     fn kept(
-        &self,
         blank: Vec<Box<RawValue>>,
         said: &[Box<RawValue>],
+        moved: Option<&Moved>,
     ) -> Vec<Box<RawValue>> {
         let kept = blank.into_iter().map(|blank| {
             let Some(asks) = blank.says::<BlankPrior>() else {
@@ -774,12 +975,13 @@ impl Moved {
             };
             let same = said.iter().find(|raw| {
                 let one: Option<BlankPrior> = raw.says();
-                one.is_some_and(|one| {
-                    (one.finding, one.given) == (asks.finding, asks.given)
-                        && one.fixed.is_some()
+                let one = one
+                    .filter(|one| (one.finding, one.given) == (asks.finding, asks.given));
+                one.is_some_and(|one| match moved {
+                    Some(moved) => one.fixed == Some(true) && !moved.touches(&asks.says),
+                    None => true,
                 })
             });
-            let same = same.filter(|_| !self.touches(&asks.says));
             same.cloned().unwrap_or(blank)
         });
         kept.collect()

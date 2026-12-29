@@ -7,7 +7,10 @@ use co_fixtures::{
     github::TRUNK,
     staff::hired,
 };
-use co_github::Compare;
+use co_github::{
+    Compare,
+    FileDiff,
+};
 
 use super::*;
 use crate::{
@@ -837,7 +840,9 @@ fn a_review_is_handed_in_by_its_form_alone() {
         (r#""passed":null"#, r#""passed":true"#),
         (
             r#""components": []"#,
-            r#""components": [{"name": "the gate", "held": true, "why": "w", "shown": ["build/approvals.toml:1"]}]"#,
+            r#""components": [
+      {"name": "the gate", "held": true, "why": "w", "shown": ["build/approvals.toml:1"]}
+    ]"#,
         ),
     ] {
         assert_eq!(text.matches(blank).count(), 1, "{blank} in {text}");
@@ -861,7 +866,8 @@ fn a_review_is_handed_in_by_its_form_alone() {
     hand_in().expect_err("a form is handed in once");
 }
 
-/// Breaks: record the verdict of a form at the head that its reviewer never read; or empty what still stands there.
+/// Breaks: record the verdict of a form at the head that its reviewer never read; empty what still stands there; or leave out
+/// which findings the push may have changed.
 #[test]
 fn a_form_of_an_earlier_head_is_brought_to_the_new_one_and_records_nothing() {
     const NEXT: &str = "cccccccccccccccccccccccccccccccccccccccc";
@@ -874,13 +880,24 @@ fn a_form_of_an_earlier_head_is_brought_to_the_new_one_and_records_nothing() {
         .replace(r#""read": """#, r#""read": "whole""#)
         .replace(r#""passed":null"#, r#""passed":true"#)
         .replace(
+            r#""findings": []"#,
+            r#""findings": [{"where": "src/gate.rs:3"}, {"where": "src/door.rs:1"}]"#,
+        )
+        .replace(
             r#""components": []"#,
             r#""components": [{"name": "the gate", "held": true, "why": "w", "shown": ["build/approvals.toml:1"]}]"#,
         );
     fs::write(&form, text).expect("the filled form");
     desk.github.add(URL, NEXT, &["build/approvals.toml"]);
     let elsewhere = Compare {
-        files: Vec::new(),
+        files: vec![FileDiff {
+            filename: "src/door.rs".to_owned(),
+            status: "modified".to_owned(),
+            previous_filename: None,
+            blob: None,
+            patch: None,
+            changes: 1,
+        }],
         merge_base: HEAD.to_owned(),
     };
     let pair = (HEAD.to_owned(), NEXT.to_owned());
@@ -893,9 +910,11 @@ fn a_form_of_an_earlier_head_is_brought_to_the_new_one_and_records_nothing() {
         &format!("{URL} went on from {HEAD} to {NEXT}"),
         "the findings.decision: ",
         "the findings.checks[0].passed: is empty",
+        "look again at finding 2, whose file changed: src/door.rs:1\n",
     ] {
         assert!(refused.contains(said), "{said}: {refused}");
     }
+    assert!(!refused.contains("finding 1,"), "{refused}");
     let brought = fs::read_to_string(&form).expect("the form");
     assert!(
         brought.contains(NEXT) && !brought.contains(HEAD),

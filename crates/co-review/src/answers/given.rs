@@ -38,6 +38,7 @@
 
 use std::{
     fmt,
+    slice,
     str::FromStr,
 };
 
@@ -350,12 +351,20 @@ struct Fields {
 /// The places of an entry, by their numbers.
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Places {
+pub(crate) enum Places {
     One(usize),
     Several(Vec<usize>),
 }
 
 impl Places {
+    /// Their numbers, as they are written.
+    pub(crate) fn each(&self) -> &[usize] {
+        match self {
+            Places::One(place) => slice::from_ref(place),
+            Places::Several(places) => places,
+        }
+    }
+
     /// Their numbers, one at least.
     fn all(self) -> Result<Vec<usize>, String> {
         match self {

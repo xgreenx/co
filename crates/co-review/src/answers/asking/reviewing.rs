@@ -27,6 +27,7 @@ use super::{
     AskedAt,
     HeadTexts,
     ToRead,
+    Unindexed,
     by_bond::ToCompare,
     by_trace::Traces,
     judge_of,
@@ -128,6 +129,8 @@ pub struct ToReview {
     pub said: String,
     /// What it has yet to answer.
     pub to_answer: ToAnswer,
+    /// Why a trace of the change may be missing there; empty where none is.
+    pub lacks: String,
 }
 
 impl Numbered {
@@ -231,6 +234,14 @@ impl Company<'_, Store> {
         self.keep_open(at, &mut asked)?;
         let put = self.traces_open(&mut texts, &questions, &asker);
         let untold = put.as_ref().map(Traces::untold).unwrap_or_default();
+        let lacks = match &put {
+            Some(put) => put.lacks(),
+            None => texts
+                .unindexed
+                .as_ref()
+                .map(Unindexed::to_reviewer)
+                .unwrap_or_default(),
+        };
         let sides = self.sides_open(&texts, &questions, &asker);
         let own = asked.iter().map(|picked| OwnPut {
             question: picked.question.name.clone(),
@@ -244,7 +255,13 @@ impl Company<'_, Store> {
             bonds: sides.as_ref().map(ToCompare::puts).unwrap_or_default(),
         };
         let sides = sides.map(|sides| sides.to_string()).unwrap_or_default();
-        let asks = |said: String| Ok(Some(ToReview { said, to_answer }));
+        let asks = |said: String| {
+            Ok(Some(ToReview {
+                said,
+                to_answer,
+                lacks,
+            }))
+        };
         if let Some(traces) = put.filter(|put| !put.is_empty()) {
             return asks(format!(
                 "{calls}{}{sides}{traces}\nNo verdict is recorded yet.\n",

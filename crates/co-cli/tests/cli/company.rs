@@ -1383,7 +1383,9 @@ impl Desk {
         let company = co_cli::Company::new(&env, Build::at(&self.build), SystemClock);
         let store = Store::folder(self.case.folder.root());
         let source = self.source();
-        Forms::of(&company, &store, None)?.written(&pull(URL), (&self.github, &source))
+        let forms = Forms::of(&company, &store, None)?;
+        let written = forms.written(&pull(URL), (&self.github, &source))?;
+        Ok(written.path)
     }
 
     /// The folder that the commits come from in place of GitHub.

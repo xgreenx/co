@@ -27,9 +27,12 @@ use co_github::{
     PullRequest,
 };
 use co_lints::Linted;
-use co_messages::queue::{
-    LastMergeLinesRoute,
-    QueueCheck,
+use co_messages::{
+    envelope::ShowRoute,
+    queue::{
+        LastMergeLinesRoute,
+        QueueCheck,
+    },
 };
 use co_review::{
     answers::{
@@ -54,6 +57,7 @@ use co_store::{
     task::{
         NoCarry,
         Of,
+        Task,
         Tasks as _,
     },
 };
@@ -191,6 +195,8 @@ impl Opened {
 struct HandsIn<'c, 'a> {
     ctx: &'c mut Context<'a>,
     checked: Checked<HandArgs>,
+    /// Its file.
+    path: PathBuf,
     form: RequestForm,
     filled: Request,
     opened: Opened,
@@ -267,7 +273,7 @@ impl Command for HandArgs {
         let roster = Roster::of(&**store)?;
         let member = place.acting(store)?.standing(&roster)?.name.clone();
         let path = RequestForm::path(&place.home()?.work().join(member), url);
-        let old = match RequestForm::read(&path) {
+        let old = match RequestForm::of(&path, url) {
             Ok(old) => Some(old),
             Err(FormError::Absent(_)) => None,
             Err(broken) => return Err(broken.into()),
@@ -353,6 +359,7 @@ impl Command for HandArgs {
         let mut hands_in = HandsIn {
             ctx,
             checked,
+            path,
             form,
             filled,
             opened,
@@ -369,6 +376,41 @@ impl Command for HandArgs {
 }
 
 impl HandsIn<'_, '_> {
+    /// Takes the text out of the form once GitHub has it: `co pr says` and `co pr join` write into it there, and the next call
+    /// leaves that as it is.
+    fn text_is_written(&mut self) -> Result<(), Refusal> {
+        self.form.text_is_written();
+        Ok(self.form.write(&self.path)?)
+    }
+
+    /// Whether the author's approve stands at the head and answers each finding that asks for an answer.
+    fn reviewed(&self, task: &Task) -> bool {
+        let RequestForm { request, head, .. } = &self.form;
+        let Ok(own) = task.turns(&mut NoCarry).own(request, Some(head));
+        let faults = task.faults_to_answer(request);
+        own.is_some_and(|own| own.decision == Decision::Approve)
+            && faults
+                .iter()
+                .all(|one| task.last_answer_to(request, one).is_some())
+    }
+
+    /// Whether the author's last merge line names the head and says what the form does.
+    fn line_stands(&self, task: &Task, own: &str) -> Result<bool, Refusal> {
+        let RequestForm { request, head, .. } = &self.form;
+        let daemon = self.ctx.company.daemon()?;
+        let author = task.member_id(own);
+        let merge = &self.filled.merge;
+        let lines = ask::<LastMergeLinesRoute>(daemon, request, ANSWER)?;
+        let last = lines.iter().rfind(|line| line.by == author);
+        let Some(line) = last.filter(|line| {
+            line.sha == head.as_str() && line.by_itself == merge.by_itself
+        }) else {
+            return Ok(false);
+        };
+        let sent = ask::<ShowRoute>(daemon, &line.id, ANSWER)?;
+        Ok(sent.message.text.trim_end().ends_with(merge.text.trim()))
+    }
+
     /// Whether the task links the request for each of its rows, and its author has nothing more to answer.
     fn linked(&self) -> Result<bool, Refusal> {
         let RequestForm { request, task, .. } = &self.form;
@@ -491,33 +533,25 @@ impl HandsIn<'_, '_> {
 
 impl Writes for HandsIn<'_, '_> {
     fn stands(&mut self, step: Step) -> Result<bool, Refusal> {
-        let RequestForm {
-            request,
-            task,
-            head,
-            ..
-        } = &self.form;
+        let RequestForm { request, task, .. } = &self.form;
         let place = &self.ctx.company;
         let store = place.store(&self.checked)?;
         match step {
             Step::Text => {
-                let text = self.filled.text.as_ref();
-                Ok(text.is_none_or(|text| text.trim() == self.opened.body.trim()))
+                let Some(text) = &self.filled.text else {
+                    return Ok(true);
+                };
+                let stands = text.trim() == self.opened.body.trim();
+                if stands {
+                    self.text_is_written()?;
+                }
+                Ok(stands)
             }
             Step::Link => self.linked(),
-            Step::Review => {
-                let task = store.load(task.as_str())?;
-                let Ok(own) = task.turns(&mut NoCarry).own(request, Some(head));
-                Ok(own.is_some_and(|own| own.decision == Decision::Approve))
-            }
+            Step::Review => Ok(self.reviewed(&store.load(task.as_str())?)),
             Step::Line => {
                 let task = store.load(task.as_str())?;
-                let own = place.acting(store)?.session.id;
-                let author = task.member_id(&own);
-                let lines = ask::<LastMergeLinesRoute>(place.daemon()?, request, ANSWER)?;
-                Ok(lines
-                    .iter()
-                    .any(|line| line.by == author && line.sha == head.as_str()))
+                self.line_stands(&task, &place.acting(store)?.session.id)
             }
             Step::Ready => Ok(!Opened::read(&place.github()?, request)?.draft),
         }
@@ -528,7 +562,8 @@ impl Writes for HandsIn<'_, '_> {
         match step {
             Step::Text => {
                 let text = self.filled.text.clone().unwrap_or_default();
-                self.gh(&["pr", "edit", &link, "--body-file", "-"], &text)
+                self.gh(&["pr", "edit", &link, "--body-file", "-"], &text)?;
+                self.text_is_written()
             }
             Step::Link => self.link(),
             Step::Review => self.review(),
