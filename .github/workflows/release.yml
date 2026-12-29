@@ -430,12 +430,13 @@ jobs:
     env: *env
     steps: *steps
 
-  # It fails where a program did not go the stranger's way to its end, and passes else, in a run that built none too. A run is
-  # red after each try without a machine as well, so who watches main goes by this job.
+  # It passes where a program went the stranger's way to its end, fails where one did not get there, and is skipped where none
+  # began it. A run is red after each try without a machine as well, so who watches main goes by this job.
   stranger:
     name: A stranger's way
     needs: [build, build-second, build-third]
-    if: ${{ !cancelled() }}
+    # The outcome is empty where no program was built, and `skipped` where the build ended before the way.
+    if: ${{ !cancelled() && (contains(needs.*.outputs.stranger, 'success') || contains(needs.*.outputs.stranger, 'failure') || contains(needs.*.outputs.stranger, 'cancelled')) }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     permissions: {}
@@ -450,7 +451,7 @@ jobs:
               exit 1
               ;;
           esac
-          echo "it ended with: ${ENDED:-no program}"
+          echo "it ended with: $ENDED"
 
   # The one job that may write and sign. It checks nothing out and starts no file of the build.
   # GitHub answers it 404 where a workflow file changed on main while a version waited for its machine. No second attempt
