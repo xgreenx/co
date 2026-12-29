@@ -215,7 +215,8 @@ pub enum Place {
 pub enum Pace {
     /// Nobody: it goes behind all else on this machine.
     AtLeisure,
-    /// The author of a request: behind the build of a main branch too, which the next request may have to wait for.
+    /// The author of a request, also where it is a main branch's build, which the next request may have to wait for: it goes
+    /// before the build of a version and the runs of the queue here.
     Awaited,
 }
 

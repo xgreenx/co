@@ -61,14 +61,21 @@ use co_core::{
     Replace as _,
     Sha,
 };
-use co_fixtures::github::Repo as _;
+use co_fixtures::{
+    TELLS_LEVEL,
+    github::Repo as _,
+    level_behind,
+};
 use co_run::{
     Adder,
     Lane,
     Runs,
     What,
 };
-use co_sys::Bytes;
+use co_sys::{
+    Behind,
+    Bytes,
+};
 use co_watch::callersindex::{
     Compiles as _,
     Pace,
@@ -486,6 +493,31 @@ fn each_folder_of_a_repository_builds_at_one_path() -> Outcome {
     // As one leaves it that ends before the folder stands there.
     symlink("7.stop", station.join("building.stop"))?;
     assert_eq!(made(Place::Main)?, at("main"));
+    Ok(())
+}
+
+/// Breaks: start the build that somebody waits for behind others, or the one that nobody waits for beside them.
+#[test]
+fn a_build_that_somebody_waits_for_goes_before_the_others() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let program = world.path().join("co");
+    fs::write(&program, script(&format!("never $({TELLS_LEVEL})")))?;
+    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+    let compiler = OwnCompiler {
+        program,
+        ..compiler(world.path(), &["acme/station/main"])?
+    };
+    let commit = "a".repeat(40).parse()?;
+    for (pace, starts) in [
+        (Pace::Awaited, &[][..]),
+        (Pace::AtLeisure, Behind::All.words()),
+    ] {
+        let at = (Place::Main, pace);
+        let made = compiler.index(&"acme/station".parse()?, at, world.path(), &commit);
+        let level = level_behind(starts);
+        let level = level.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(made.expect_err("no commit"), Unmade::ByCommit(level));
+    }
     Ok(())
 }
 

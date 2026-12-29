@@ -31,6 +31,7 @@ use co_core::{
     Sha,
     SteadyGit,
 };
+use co_sys::Behind;
 use flate2::read::GzDecoder;
 use serde::Deserialize;
 use toml::{
@@ -57,10 +58,8 @@ use crate::{
 
 /// The folder of the copies, beside the queue's.
 const FOLDER: &str = "copies";
-/// How far a run steps back from the programs of the machine's user.
-const NICE: u8 = 5;
-/// The same for a run beside the first one of its lane.
-const NICE_BESIDE: u8 = 15;
+/// How much further than the first run of its lane one beside it steps back.
+const FURTHER: u8 = 10;
 /// What cargo starts in the compiler's place: empty, it starts the compiler itself, whatever its settings name.
 const WRAPPER: &str = "RUSTC_WRAPPER";
 /// Where cargo keeps the packages that it fetched.
@@ -169,7 +168,7 @@ pub(crate) struct Copy {
     place: PathBuf,
     files: PathBuf,
     jobs: Option<NonZeroUsize>,
-    nice: u8,
+    further: u8,
     building: Building,
     carried: Option<Carried>,
     output: Output,
@@ -241,7 +240,7 @@ impl Copies {
                 .building
                 .jobs
                 .map(|jobs| if beside { half(jobs) } else { jobs }),
-            nice: if beside { NICE_BESIDE } else { NICE },
+            further: if beside { FURTHER } else { 0 },
             building: self.building.clone(),
             carried: self.carried.filter(|_| commit.is_some()),
             own: self.own.clone().filter(|_| commit.is_some()),
@@ -291,8 +290,15 @@ impl Copy {
             None => self.lay(&what.clone, tree),
         }?;
         self.set_cargo()?;
-        let mut command = process::Command::new("nice");
-        command.arg("-n").arg(self.nice.to_string()).args(words);
+        // `nice` stands last: where the program is not there, it ends as a shell does.
+        let further = self.further.to_string();
+        let mut starts = Behind::Awaited
+            .words()
+            .iter()
+            .copied()
+            .chain(["nice", "-n", &further]);
+        let mut command = process::Command::new(starts.next().unwrap_or("nice"));
+        command.args(starts).args(words);
         let env = env
             .0
             .into_iter()
