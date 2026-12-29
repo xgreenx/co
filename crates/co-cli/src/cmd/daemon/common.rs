@@ -455,7 +455,7 @@ impl<'d> Common<'d> {
             offers: OfferNews::of(Arc::clone(&room)),
             merges: OfferNews::of(Arc::clone(&room)),
             approvals: ApprovalNews::of(Arc::clone(&room)),
-            merge_looks: daemon.merge_looks(&room, &staff),
+            merge_looks: daemon.merge_looks(&room, &staff)?,
             calls,
             board,
             drafts: Arc::new(drafts),

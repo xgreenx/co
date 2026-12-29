@@ -109,7 +109,10 @@ use co_review::{
         TellsStages,
         Untold,
     },
-    state::Kept,
+    state::{
+        Kept,
+        StateError,
+    },
 };
 use co_store::{
     called::called,
@@ -670,12 +673,13 @@ impl Daemon {
         &self,
         room: &Arc<Room>,
         staff: &Arc<KeptStaff>,
-    ) -> MergeLooks<LiveLines> {
+    ) -> Result<MergeLooks<LiveLines>, StateError> {
         let judge = LiveLines {
             looks: self.looks(room, &self.github(), Arc::clone(staff) as _),
             kept: None,
         };
         MergeLooks::of(
+            self.home.state_dir(&self.id).join("merge-looks.json"),
             judge,
             Arc::clone(room),
             Arc::clone(staff),
