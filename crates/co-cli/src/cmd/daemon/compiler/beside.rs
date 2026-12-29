@@ -17,7 +17,10 @@ use std::{
     },
 };
 
-use co_callers::Index;
+use co_callers::{
+    Index,
+    Limits,
+};
 use co_core::{
     IfThere as _,
     Refusal,
@@ -56,12 +59,15 @@ pub struct Asked {
     pub maker: String,
     /// The folders of this machine that it gets and the features that are on, as `co callers make` takes them.
     pub lent: Vec<String>,
+    /// How much it may take.
+    #[serde(default)]
+    pub limits: Limits,
     /// The pid of the daemon that began it.
     pub daemon: u32,
 }
 
 impl Asked {
-    /// Whether what came of it answers `other` too.
+    /// Whether what came of it answers `other` too: a build that may take more could give more.
     fn gives(&self, other: &Asked) -> bool {
         (
             &self.commit,
@@ -77,7 +83,7 @@ impl Asked {
             &other.clippy,
             &other.maker,
             &other.lent,
-        )
+        ) && !other.limits.allow_more_than(self.limits)
     }
 }
 

@@ -61,7 +61,6 @@ use co_callers::{
     Compiler,
     Index,
     LeftIn,
-    Limits,
     MAKER,
     ReadBy,
     STOP,
@@ -736,6 +735,7 @@ impl OwnCompiler {
             clippy: laid.clippy,
             maker: MAKER.to_owned(),
             lent: given.words().into_iter().chain(features).collect(),
+            limits: read_by.limits,
             daemon: process::id(),
         };
         let beside = Beside::of(&folder);
@@ -763,7 +763,6 @@ impl OwnCompiler {
         let build = |at: &Path| {
             let begun = Begun {
                 asked: &asked,
-                limits: read_by.limits,
                 before: &laid.before,
                 toolchain: laid.toolchain.as_ref(),
                 beside: &beside,
@@ -968,7 +967,6 @@ impl OwnCompiler {
         let failed = |error: io::Error| folder.refused()(error);
         let Begun {
             asked,
-            limits,
             before,
             toolchain,
             beside,
@@ -994,9 +992,10 @@ impl OwnCompiler {
             .args(&asked.lent)
             .arg(format!(
                 "--part={:#}",
-                SignedDuration::try_from(limits.part).unwrap_or(SignedDuration::MAX)
+                SignedDuration::try_from(asked.limits.part)
+                    .unwrap_or(SignedDuration::MAX)
             ))
-            .arg(format!("--facts-mb={}", limits.facts_mb))
+            .arg(format!("--facts-mb={}", asked.limits.facts_mb))
             .args(
                 toolchain
                     .iter()
@@ -1011,7 +1010,7 @@ impl OwnCompiler {
             .new_session()
             .start_alone()
             .map_err(self.program.refused())?;
-        let usual = || limits.whole().saturating_add(SPARE);
+        let usual = || asked.limits.whole().saturating_add(SPARE);
         let longest = self.longest.unwrap_or_else(usual);
         let ended = child.ends_within(longest).map_err(failed)?;
         let said = beside.log();
@@ -1197,7 +1196,6 @@ struct Laid {
 /// A build that begins.
 struct Begun<'b> {
     asked: &'b Asked,
-    limits: Limits,
     before: &'b Path,
     toolchain: Option<&'b OwnToolchain>,
     beside: &'b Beside,

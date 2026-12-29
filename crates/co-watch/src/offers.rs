@@ -208,7 +208,7 @@ pub(crate) struct Subject {
     holds: Vec<PrHold>,
     /// Whether a press of an item on it runs, a member's own too, which keeps that where it is.
     pressed: bool,
-    /// Whether its task asks the owner about its merge.
+    /// Whether a task that links it asks the owner about its merge, a closed one too.
     asks: bool,
     /// The files that a team lead let pass unread.
     passed: PassedFiles,
@@ -249,7 +249,7 @@ impl Subject {
         let author = task.and_then(|task| task.prs.get(pr));
         self.lines.retain(|line| author == Some(&line.by));
         self.said = task.map_or(0, |task| task.thread(&on).len());
-        self.asks = task.is_some_and(|task| task.asks_owner(pr));
+        self.asks = index.tasks().any(|task| task.asks_owner(pr));
         let passed = task.and_then(|task| task.lints_passed.get(pr));
         self.passed = passed.cloned().unwrap_or_default();
         self.decision = task
@@ -382,7 +382,7 @@ impl<G, J: Judges> Offers<G, J> {
             return Ok(Some(WHOLE));
         };
         // One that a decision carries leaves the list, and the decision may be named or judged after it went there. So
-        // does one that a merge line put there, once the settings leave it to a manager.
+        // does one that a merge line put there, once the settings leave it to a manager or the company.
         let offered = |mailroom: &Mailroom| {
             let mut offers = mailroom.offers();
             mailroom.was_offered(pr, head)
@@ -392,7 +392,7 @@ impl<G, J: Judges> Offers<G, J> {
             return Ok(Some(WHOLE));
         }
         match self.judge.whose(line)? {
-            Whose::Company => Ok(None),
+            Whose::Company => self.sending.off_the_list(line).map(|_| None),
             Whose::NotYet => Ok(Some(WHOLE)),
             Whose::Unread => {
                 self.turns.line_waits(line, now);

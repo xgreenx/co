@@ -65,6 +65,7 @@ use co_review::{
         LinkedFrom,
         Linking,
     },
+    look::OneLine,
     pr_row::{
         JoinInto,
         JoinedRows,
@@ -509,6 +510,30 @@ fn a_closed_tasks_pr_links_to_a_new_task_which_then_owns_it() -> Outcome {
         Some(later.as_str()),
         "the open task owns the PR, not the closed one"
     );
+    Ok(())
+}
+
+/// Break: take a hand-up back in the open task alone, and the closed one that holds it keeps the merge the owner's.
+#[test]
+fn a_hand_up_in_a_task_that_closed_since_is_taken_back_too() -> Outcome {
+    let desk = Desk::open()?;
+    let pr: PullRequestRef = URL.parse()?;
+    let why = "it decides how names work".parse::<OneLine>()?;
+    assert!(desk.co("manager").hands_up(&pr, Some(why))?);
+    let later = desk.later_task()?;
+    desk.write_as("manager", step(Step::Done, "stopped: the review was sent"))?;
+    desk.co("peer").link(&later, &Pr::at(URL)?)?;
+    let is_asked = || -> Outcome<bool> {
+        Ok(desk
+            .store()
+            .tasks()?
+            .iter()
+            .any(|task| task.asks_owner(&pr)))
+    };
+    assert!(is_asked()?);
+    assert!(desk.co("manager").hands_up(&pr, None)?);
+    assert!(!is_asked()?);
+    assert!(!desk.co("manager").hands_up(&pr, None)?);
     Ok(())
 }
 
