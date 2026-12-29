@@ -1284,9 +1284,11 @@ impl<G: GitHub> CallersIndex<G> {
                 Ok(ran) => ran.map_err(|error| error.to_string()),
                 Err(_) => Err("it panicked".to_owned()),
             };
-            end.get_or_init(|| ran.unwrap_or_else(Ended::Unkept));
-            // Ours of its repository may wait for it.
-            heard.ring();
+            let ended = end.get_or_init(|| ran.unwrap_or_else(Ended::Unkept));
+            // Ours of its repository may wait for it. One whose answer was not kept is due again: the next look tries it.
+            if !matches!(ended, Ended::Unkept(_)) {
+                heard.ring();
+            }
         };
         named.spawn(run).map_err(CallersIndexError::Thread)?;
         tracing::info!(name = %next.name, waited = %now.duration_since(since), ?stand, "the build of a stranger's head begins");
