@@ -106,14 +106,38 @@ impl ScriptPrograms {
             .map_or_else(|| home.join(".local/share/co-typescript"), PathBuf::from)
     }
 
-    /// Those of `place`, with the script in `folder`.
-    fn of(place: &Path, folder: &Path) -> Result<ScriptPrograms, NoPart> {
+    /// That `why`, for want of one of `absent`, with the command that brings all of them to `place`.
+    fn lacking<const N: usize>(place: &Path, why: &str, absent: [PathBuf; N]) -> NoPart {
+        let at = place.display();
+        let version = ScriptPrograms::VERSION;
+        NoPart::not_installed(
+            format!(
+                "{why}; `npm install --prefix \"{at}\" --ignore-scripts typescript@{version} && ln -sfn \"$(command -v node)\" \
+                 \"{at}/node\"` brings it"
+            ),
+            absent,
+        )
+    }
+
+    /// What of them is not in `place`, in a sentence without its full stop; none where all are.
+    pub fn lacks(place: &Path) -> Result<Option<String>, NoPart> {
+        let found = ScriptPrograms::found(place)
+            .and_then(|(_, typescript)| ScriptPrograms::own(place, &typescript));
+        match found {
+            Ok(_) => Ok(None),
+            Err(NoPart::NotInstalled { why, .. }) => Ok(Some(why)),
+            Err(why) => Err(why),
+        }
+    }
+
+    /// `node` and the package `typescript` of `place`.
+    fn found(place: &Path) -> Result<(PathBuf, PathBuf), NoPart> {
         let found = |name: &str| {
             let path = place.join(name);
             let found = path.canonicalize().if_there().map_err(failed(&path))?;
             found.ok_or_else(|| {
                 let why = format!("{} is not there", path.display());
-                NoPart::not_installed(why, [path])
+                ScriptPrograms::lacking(place, &why, [path])
             })
         };
         let node = found("node")?;
@@ -128,8 +152,23 @@ impl ScriptPrograms {
                 ScriptPrograms::VERSION,
                 place.display()
             );
-            return Err(NoPart::not_installed(why, []));
+            return Err(ScriptPrograms::lacking(place, &why, []));
         }
+        Ok((node, typescript))
+    }
+
+    /// The folder of TypeScript's own program, a package for each kind of machine, beside the package `typescript` of `place`.
+    fn own(place: &Path, typescript: &Path) -> Result<PathBuf, NoPart> {
+        let beside = typescript.with_file_name("@typescript");
+        beside.canonicalize().map_err(|error| {
+            let why = format!("{}: {error}", beside.display());
+            ScriptPrograms::lacking(place, &why, [beside.clone()])
+        })
+    }
+
+    /// Those of `place`, with the script in `folder`.
+    fn of(place: &Path, folder: &Path) -> Result<ScriptPrograms, NoPart> {
+        let (node, typescript) = ScriptPrograms::found(place)?;
         let script = folder.join("typescript.mjs");
         fs::write(&script, SCRIPT).map_err(failed(&script))?;
         Ok(ScriptPrograms {
@@ -139,13 +178,9 @@ impl ScriptPrograms {
         })
     }
 
-    /// What starts: `node`, and TypeScript's own program, which stands in a package for each kind of machine.
-    fn started(&self) -> Result<Vec<PathBuf>, NoPart> {
-        let beside = self.typescript.with_file_name("@typescript");
-        let beside = beside.canonicalize().map_err(|error| {
-            let why = format!("{}: {error}", beside.display());
-            NoPart::not_installed(why, [beside.clone()])
-        })?;
+    /// What starts: `node`, and TypeScript's own program, both of `place`.
+    fn started(&self, place: &Path) -> Result<Vec<PathBuf>, NoPart> {
+        let beside = ScriptPrograms::own(place, &self.typescript)?;
         let mut starts = vec![self.node.clone(), beside];
         // Homebrew's `node` has its libraries in other packages.
         if self.node.starts_with(HOMEBREW[0]) {
@@ -249,7 +284,7 @@ impl Reader for TypeScript<'_> {
                 let fence = Fence::around(&folder, reads, within, at.runner)
                     .map_err(|error| NoPart::ForNow(error.to_string()))?;
                 let may = May {
-                    starts: programs.started()?,
+                    starts: programs.started(self.place)?,
                     writes: vec![told],
                     ..May::default()
                 };

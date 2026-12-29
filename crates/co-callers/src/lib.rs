@@ -36,6 +36,7 @@ mod making;
 mod manifests;
 mod missing;
 mod names;
+mod needs;
 mod opened;
 mod own_tests;
 mod page;
@@ -96,6 +97,7 @@ pub use making::{
     MakeError,
     Making,
 };
+pub use missing::Language;
 pub use names::NameKind;
 pub use opened::{
     Lent,

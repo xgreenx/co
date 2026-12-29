@@ -108,11 +108,18 @@ pub trait Reader {
     fn index(&self, at: &Files<'_>) -> Result<Index, NoPart>;
 }
 
-impl Reader for Build<'_> {
-    fn reads(&self, paths: &[String]) -> bool {
+impl Build<'_> {
+    /// Whether `paths`, those of a commit, hold a package of Rust.
+    pub(crate) fn is_among(paths: &[String]) -> bool {
         paths
             .iter()
             .any(|path| path.rsplit('/').next() == Some("Cargo.toml"))
+    }
+}
+
+impl Reader for Build<'_> {
+    fn reads(&self, paths: &[String]) -> bool {
+        Build::is_among(paths)
     }
 
     fn index(&self, at: &Files<'_>) -> Result<Index, NoPart> {

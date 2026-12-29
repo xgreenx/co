@@ -246,7 +246,7 @@ fn a_call_that_the_script_tells_is_in_the_index() -> Outcome {
 fn without_the_compiler_of_scripts_the_rest_is_read_and_a_line_says_so() -> Outcome {
     let index = Station::of_two()?.written(crate::NOWHERE.as_ref())?;
     assert!(index.contains("depart"), "{index}");
-    let said = "The JavaScript and TypeScript was not read: /nowhere/node is not there.";
+    let said = "The JavaScript and TypeScript was not read: /nowhere/node is not there; `npm install --prefix";
     assert!(index.contains(said), "{index}");
     let scripts = Station::of(&[("package.json", "{}"), ("page/page.js", PAGE)])?;
     let refused = scripts.scripts(crate::NOWHERE.as_ref());

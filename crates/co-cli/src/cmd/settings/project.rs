@@ -1,4 +1,4 @@
-//! `settings project`: what a Rust repository needs for co's checks, traces and questions.
+//! `settings project`: what a repository gets of co's lints, call paths and questions, and what it lacks.
 
 use std::{
     fmt,
@@ -11,6 +11,13 @@ use std::{
     time::Duration,
 };
 
+use co_callers::{
+    Compiler,
+    Files,
+    Language,
+    NoPart,
+    ScriptPrograms,
+};
 use co_command::ghapp::{
     AppConfig,
     AppError,
@@ -23,20 +30,33 @@ use co_core::{
     Home,
     Repo,
     RunError,
+    Sha,
     company::places,
 };
 use co_review::sets::{
     Questions,
     QuestionsError,
 };
+use co_run::{
+    KeptPrograms,
+    Pinned,
+};
 use thiserror::Error;
 
 /// How long git may take for an answer.
 const GIT: Duration = Duration::from_secs(60);
 
-/// A repository that holds Rust.
-pub(crate) struct RustProject {
+/// A repository with code that co reads.
+pub(crate) struct Project {
     repo: Repo,
+    languages: Vec<Read>,
+}
+
+/// A language of a repository.
+struct Read {
+    language: Language,
+    /// What this machine lacks to read it, a sentence each without its full stop.
+    lacks: Vec<String>,
 }
 
 /// Why a folder can't be set up.
@@ -45,9 +65,19 @@ pub(crate) enum ProjectError {
     /// It is in no clone.
     #[error("{} is in no clone of a repository of GitHub, nor of a `[[repository]]` of company.toml", .0.display())]
     NoClone(PathBuf),
-    /// git knows no `Cargo.toml` in it.
-    #[error("git knows no Cargo.toml in {}, so there is no Rust to set up", .0.display())]
-    NoRust(PathBuf),
+    /// Its newest commit holds none.
+    #[error(
+        "the newest commit in {} holds no Cargo.toml, no script below a package.json or a tsconfig.json and no contract, so there \
+         is nothing to set up",
+        .0.display()
+    )]
+    NoCode(PathBuf),
+    /// Its code does not read.
+    #[error(transparent)]
+    Code(#[from] NoPart),
+    /// git named no commit.
+    #[error("git names no commit in {}", .0.display())]
+    NoCommit(PathBuf),
     /// git gave no answer.
     #[error(transparent)]
     Git(#[from] RunError),
@@ -69,7 +99,7 @@ pub(crate) enum ProjectError {
 
 /// What a repository has once it is set up.
 pub(crate) struct SetUp {
-    project: RustProject,
+    project: Project,
     /// Whether the company's App reaches it; true for a company without one.
     reached: bool,
     /// Whether the company asks questions about a change.
@@ -78,27 +108,64 @@ pub(crate) struct SetUp {
     asks_ways: bool,
 }
 
-impl RustProject {
-    /// The clone that holds `folder`.
+impl Project {
+    /// The clone that holds `folder`, by its newest commit. Below `home` lie the places that co keeps itself, and below
+    /// `programs` those that read code.
     pub(crate) fn at(
-        (folder, home): (&Path, &Home),
+        folder: &Path,
+        (home, programs): (&Home, &Home),
         git: &impl CommandRunner,
-    ) -> Result<RustProject, ProjectError> {
+    ) -> Result<Project, ProjectError> {
         let no_clone = || ProjectError::NoClone(folder.to_owned());
-        let folder = fs::canonicalize(folder).map_err(|source| ProjectError::Folder {
-            folder: folder.to_owned(),
-            source,
-        })?;
+        let of_folder = |folder: &Path| {
+            let folder = folder.to_owned();
+            |source| ProjectError::Folder { folder, source }
+        };
+        let folder = fs::canonicalize(folder).map_err(of_folder(folder))?;
         let dir = GitDir::of(&folder).ok_or_else(no_clone)?;
         let repo = dir.repository(places(), home).ok_or_else(no_clone)?;
         let clone = dir.checkout();
-        let crates =
-            Command::git(["ls-files", "-z", "--", "Cargo.toml", "*/Cargo.toml"], GIT)
-                .cwd(clone);
-        if git.run(&crates)?.checked()?.stdout.is_empty() {
-            return Err(ProjectError::NoRust(clone.to_owned()));
+        let newest = ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"];
+        let newest = git.run(&Command::git(newest, GIT).cwd(clone))?;
+        let commit: Sha = String::from_utf8_lossy(&newest.stdout)
+            .trim()
+            .parse()
+            .map_err(|_| ProjectError::NoCommit(clone.to_owned()))?;
+        let files = Files {
+            clone,
+            commit: &commit,
+            runner: git,
+        };
+        let mut languages = Vec::new();
+        for language in files.languages()? {
+            let lacks = match language {
+                Language::Rust => {
+                    let version = Compiler::SERVES.version();
+                    let toolchains = KeptPrograms::toolchains_of(programs);
+                    let lacking = Pinned::of(version).lacking(&toolchains);
+                    let lacking = lacking.map_err(of_folder(&toolchains))?;
+                    let lacking = lacking.map(|_| {
+                        format!(
+                            "Rust {version}, which reads each project, is not installed; `rustup toolchain install {version} \
+                             --profile minimal` installs it"
+                        )
+                    });
+                    lacking.into_iter().collect()
+                }
+                Language::Scripts => {
+                    let place = ScriptPrograms::place(programs.path());
+                    ScriptPrograms::lacks(&place)?.into_iter().collect()
+                }
+                Language::Solidity => {
+                    files.contracts_lack(programs.path())?.into_iter().collect()
+                }
+            };
+            languages.push(Read { language, lacks });
         }
-        Ok(RustProject { repo })
+        match languages.is_empty() {
+            true => Err(ProjectError::NoCode(clone.to_owned())),
+            false => Ok(Project { repo, languages }),
+        }
     }
 
     /// What the settings in `build` give the repository.
@@ -121,22 +188,31 @@ impl RustProject {
 impl SetUp {
     /// Whether nothing is missing.
     pub(crate) fn whole(&self) -> bool {
-        self.reached && self.asks && self.asks_ways
+        let mut languages = self.project.languages.iter();
+        self.reached
+            && self.asks
+            && self.asks_ways
+            && languages.all(|read| read.lacks.is_empty())
     }
 }
 
 impl fmt::Display for SetUp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let RustProject { repo } = &self.project;
+        let Project { repo, languages } = &self.project;
         writeln!(f, "{repo}")?;
         writeln!(
             f,
-            "- checks: `co pr link` names each new free function that takes an object first; nothing to set up"
+            "- lints and call paths: the daemon reads the main branch and each pull request, and `co pr link` tells what it \
+             finds, in"
         )?;
-        writeln!(
-            f,
-            "- traces: the daemon compiles its main branch and each pull request; nothing to set up"
-        )?;
+        for Read { language, lacks } in languages {
+            if lacks.is_empty() {
+                writeln!(f, "  - {language}: nothing to set up")?;
+            }
+            for lack in lacks {
+                writeln!(f, "  - {language}, missing: {lack}")?;
+            }
+        }
         match (self.asks, self.asks_ways) {
             (true, true) => writeln!(
                 f,
