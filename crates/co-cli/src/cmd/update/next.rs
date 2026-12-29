@@ -194,9 +194,10 @@ impl Way<'_> {
     ) -> Result<End, Halt> {
         let lock = self.locks(KNOWN_LOCK).at(Stage::Checks)?;
         let mut known = self.known().at(Stage::Checks)?;
-        self.leaves(stands, &mut known).at(Stage::Checks)?;
+        // First, for the other forgets a version that the serving one holds.
         self.leaves_faulty(&stands.named, &mut known)
             .at(Stage::Checks)?;
+        self.leaves(stands, &mut known).at(Stage::Checks)?;
         if args.by_itself {
             self.ends_failed(&stands.named).at(Stage::Checks)?;
         }
