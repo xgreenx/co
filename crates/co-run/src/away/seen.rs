@@ -137,6 +137,19 @@ impl GitHub<'_> {
             asked = git.signed_in(Path::new("/"), &["ls-remote", &from], NAMES)?;
             let said = asked.said();
             if HIDDEN.is_in(&said) {
+                // What the program that signs in said comes first: it is there, and failed for now.
+                let errors = String::from_utf8_lossy(&asked.stderr);
+                let before = errors
+                    .lines()
+                    .map(str::trim)
+                    .take_while(|line| !HIDDEN.is_in(line))
+                    .find(|line| !line.is_empty());
+                if let Some(why) = before {
+                    let why: String = why.chars().take(200).collect();
+                    return Err(Stays::Shut(format!(
+                        "git's sign-in to GitHub failed: {why}"
+                    )));
+                }
                 return Err(Stays::here(
                     "git has no sign-in for https at GitHub on this machine, and its repository is private",
                 ));

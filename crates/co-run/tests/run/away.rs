@@ -1439,6 +1439,14 @@ fn a_private_repository_goes_to_our_machine_and_nowhere_else() -> Outcome {
             "{stays:?}"
         );
     }
+    let fails = SignsIn(
+        "helper: the service restarts\nfatal: could not read Username for 'https://github.com'",
+    );
+    let stays = bench.asks(&Finds, &fails, |away| away.job(&unread, added, None))?;
+    assert!(
+        matches!(&stays, Err(Stays::Shut(why)) if why.ends_with("helper: the service restarts")),
+        "{stays:?}"
+    );
 
     bench.git(&["reset", "-q", "--hard"])?;
     bench.commit(&[("kept.txt", "our-secret-name\n")])?;
