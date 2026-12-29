@@ -109,7 +109,7 @@ impl Shop {
         self.looks_at(FakeGitHub::new());
     }
 
-    fn looks_at(&self, github: FakeGitHub) {
+    fn looks_at(&self, github: FakeGitHub) -> RequestSources {
         let github = Arc::new(github);
         let reading = Arc::clone(&github);
         let known = self.tasks.suite().root().join("known");
@@ -127,6 +127,7 @@ impl Shop {
         self.requests
             .look(&looks, &KeptFiles::default())
             .expect("a look");
+        looks
     }
 
     pub(crate) fn write(&self, body: Body) {
@@ -212,7 +213,8 @@ fn a_branch_stands_only_on_one_of_ours_that_goes_into_the_default_branch() {
         shop.write(linked(&request));
         github.ci.insert(request, ci.clone());
     }
-    shop.looks_at(github);
+    let looks = shop.looks_at(github);
+    shop.requests.list_open(&looks);
     let told = shop
         .requests
         .under_review(&REPO.parse().expect("a repository"));
