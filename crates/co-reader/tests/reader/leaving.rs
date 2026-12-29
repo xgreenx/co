@@ -186,7 +186,7 @@ fn a_link_is_built_from_the_place_and_leads_nowhere_else() {
     let leaving = Leaving::of("It is so.", vec![file.clone()], SHOWN, &approvals())
         .expect("it leaves");
     assert_eq!(
-        (leaving.text(), leaving.proofs()),
+        (leaving.text().as_str(), leaving.proofs()),
         ("It is so.", &[file][..])
     );
 }
