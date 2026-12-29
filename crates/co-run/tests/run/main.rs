@@ -1476,7 +1476,6 @@ fn trials_hold_fewer_than_half_of_the_places() {
             name: "a rule".to_owned(),
             tree: what.tree.clone().expect("its files"),
             tests: None,
-            untold: BTreeSet::new(),
         };
         What {
             picked: PickedTests::trying(vec![trial], 0),

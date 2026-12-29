@@ -3688,54 +3688,6 @@ fn a_run_of_more_tests_than_an_argument_holds_starts() {
     case.ended(1);
 }
 
-/// Breaks: say nothing of a test that starts its own program where nothing tells what that runs, in the answer to a run or
-/// in the table of its trials.
-#[test]
-fn a_run_names_the_tests_that_start_their_own_program() {
-    let (company, case) = Case::scripted("away = \"away\"");
-    company
-        .at("away")
-        .script("#!/bin/sh\nexit 0\n")
-        .expect("a script");
-    let clone = case.path("clone");
-    let commit = clone.lays_the_engine();
-    clone.holds_origins("main", &commit);
-    let of_two = r#""uses":[1],"by_trait":[],"means":0,"stands_for":null,"reads":[]"#;
-    let unnamed = format!(r#"{of_two},"starts_unnamed":true"#);
-    let index = TWO_TESTS
-        .replace("COMMIT", &commit)
-        .replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]")
-        .replace(of_two, &unnamed);
-    case.keeps(&index);
-
-    let less = ENGINE.replace("    1", "    3");
-    fs::write(clone.join("src/lib.rs"), less).expect("a file");
-    let patch = clone.run(&["diff"]) + "\n";
-    let every = ["add", "--", "cargo", "test", "--workspace"];
-    let said = case.passes("ada", &every);
-    let starts = "`reads_two` starts its own program, and nothing tells what that runs";
-    let line = format!("not known, and not run: {starts}\n");
-    assert!(said.contains(&line), "{said}");
-    case.ended(1);
-    clone.run(&["checkout", "--quiet", "--", "src/lib.rs"]);
-
-    let folder = case.path("trials");
-    fs::create_dir(&folder).expect("a folder");
-    fs::write(folder.join("one is one.patch"), patch).expect("a file");
-    let folder = folder.display().to_string();
-    let trials = [&["add", "--trials", &folder][..], &every[1..]].concat();
-    case.passes("ada", &trials);
-    case.ended(2);
-    let runs = Runs::home(&Home::at(case.home.path())).expect("the queue");
-    let picked = runs.one(2).expect("the run").entry.what.picked;
-    let tried = picked
-        .as_ref()
-        .and_then(|picked| picked.tried("trials: 1\n1 held 0\n"));
-    let table = tried.expect("trials").to_string();
-    let row = format!("| one is one | not known: {starts}; no test fell |\n");
-    assert!(table.ends_with(&row), "{table}");
-}
-
 /// Breaks: try every test at a commit without a list; read a trial of files that nobody committed, or against another commit; take one that does not apply for a
 /// rule that nothing notices; start a run where no test reaches any; let a trial keep to the tests of another; or send
 /// them where a run of one trial goes, to this machine.

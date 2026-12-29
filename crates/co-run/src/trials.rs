@@ -32,8 +32,6 @@ const SCRIPT: &str = include_str!("trials.sh");
 pub(crate) const LAID: &str = ".co-trials";
 /// How the line begins that stands before what became of the trials.
 const HEAD: &str = "trials: ";
-/// How many tests that are not known a line names.
-const NAMED: usize = 5;
 /// Where the digests of the tests stand among the words that [`Nextest`](crate::away) gives.
 const DIGESTS: usize = 5;
 
@@ -47,36 +45,6 @@ pub struct Trial {
     /// The tests that can notice it, no name where no known test reaches what it takes out; none where no list tells them, and
     /// every test runs that the command names.
     pub tests: Option<BTreeSet<String>>,
-    /// The tests of which it is not known whether they can, since each starts its own program and nothing tells what that
-    /// runs.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub untold: BTreeSet<String>,
-}
-
-/// Tests that start their own program where nothing tells what that runs, in a clause that names the first of them.
-#[derive(Clone, Copy, Debug)]
-pub struct OwnStarts<'t>(pub &'t BTreeSet<String>);
-
-impl fmt::Display for OwnStarts<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let named: Vec<String> = self
-            .0
-            .iter()
-            .take(NAMED)
-            .map(|test| format!("`{test}`"))
-            .collect();
-        f.write_str(&named.join(", "))?;
-        match self.0.len().saturating_sub(NAMED) {
-            0 => {}
-            more => write!(f, " and {more} more")?,
-        }
-        let does = if self.0.len() == 1 {
-            "starts its"
-        } else {
-            "start their"
-        };
-        write!(f, " {does} own program, and nothing tells what that runs")
-    }
 }
 
 /// What became of a trial.
@@ -146,14 +114,7 @@ impl fmt::Display for Trials<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("| Taken out | What fell |\n|---|---|\n")?;
         for (trial, tried) in &self.0 {
-            let tried = match tried {
-                // Another test may notice it.
-                Tried::Held(_) | Tried::Unreached if !trial.untold.is_empty() => {
-                    format!("not known: {}; {tried}", OwnStarts(&trial.untold))
-                }
-                tried => tried.to_string(),
-            };
-            let tried = tried.replace('|', "\\|");
+            let tried = tried.to_string().replace('|', "\\|");
             writeln!(f, "| {} | {tried} |", trial.name.replace('|', "\\|"))?;
         }
         Ok(())
