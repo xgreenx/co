@@ -89,7 +89,6 @@ use co_run::{
     Runs,
 };
 use co_sys::{
-    Behind,
     Bytes,
     FreeSpace as _,
     NewSession as _,
@@ -100,7 +99,6 @@ use co_watch::{
         Compiles,
         Left,
         Ours,
-        Pace,
         Place,
         Unmade,
     },
@@ -157,8 +155,8 @@ const ASIDE: &str = "gone-";
 const HAD_READS: &str = "had-reads";
 
 /// Compiles in a folder for the main branch of each repository and for each open request, which holds the build for the
-/// next commit there. A request's begins as a copy of main's, so that its first build compiles what it changes alone; a
-/// stranger's does so for each commit, and nothing of it stays. Each builds at the [`Site`] of its repository.
+/// next commit there. A request's begins as a copy of main's, so that its first build compiles what it changes alone.
+/// Each builds at the [`Site`] of its repository.
 #[derive(Debug)]
 pub struct OwnCompiler {
     /// The folder of those.
@@ -289,7 +287,7 @@ impl Compiles for OwnCompiler {
     fn index(
         &self,
         repo: &Repo,
-        (place, pace): (Place, Pace),
+        place: Place,
         copy: &Path,
         read: (&Sha, &ReadBy),
     ) -> Result<Index, Unmade> {
@@ -297,7 +295,7 @@ impl Compiles for OwnCompiler {
         let site = Site::of(self.folder.join(repo.to_string()));
         let turn = site.wait(place).map_err(for_now)?;
         site.leave().map_err(for_now)?;
-        let made = self.index_at((&site, &turn), repo, (place, pace), (copy, read));
+        let made = self.index_at((&site, &turn), repo, place, (copy, read));
         // Another build may wait for the turn, and the look finds none that is free where one follows the other.
         if let Some(open) = self.open_in(repo)
             && let Err(error) = site.let_branches_go_but(&open)
@@ -358,13 +356,6 @@ impl Compiles for OwnCompiler {
             Err(error) => {
                 tracing::warn!(%repo, %error, "what the builds of a change left that a command pointed at stays");
             }
-        }
-    }
-
-    fn stop(&self, repo: &Repo, number: u64) {
-        let folder = self.folder.join(repo.to_string()).join(number.to_string());
-        if let Err(error) = File::create(folder.with_extension(STOP)) {
-            tracing::warn!(%repo, number, %error, "the build of a stranger's head goes on beside one of ours");
         }
     }
 
@@ -431,7 +422,7 @@ impl Site {
         File::create(&beside).map_err(beside.refused())
     }
 
-    /// The same once it is this daemon's, for a build at `place`. One of ours has a build that gives way stop which a daemon
+    /// The same once it is this daemon's, for a build at `place`. It has a build that gives way stop which a daemon
     /// before began: no thread of this one knows of it. What a command points at waits for that of its own folder, which it
     /// may take.
     fn wait(&self, place: Place) -> Result<File, Refusal> {
@@ -442,8 +433,7 @@ impl Site {
         let own = self.stand.whose().map_err(self.stand.link.refused())?;
         let is_same = own.is_some_and(|own| own.ends_with(OwnCompiler::name(place)));
         let begun = self.asked().filter(|asked| asked.daemon != process::id());
-        let ours = !matches!(place, Place::Stranger(_) | Place::StrangersBase(_));
-        if ours && !is_same && begun.is_some_and(|asked| asked.gives_way) {
+        if !is_same && begun.is_some_and(|asked| asked.gives_way) {
             File::create(&self.stand.link).map_err(self.stand.link.refused())?;
         }
         turn.lock().map_err(self.of_repo.refused())?;
@@ -513,8 +503,7 @@ impl Site {
         self.stand.leave().map_err(self.stand.at.refused())
     }
 
-    /// Ends what still runs of an earlier build there, a stranger's too: its sandbox lets it write to whatever folder comes
-    /// next.
+    /// Ends what still runs of an earlier build there: its sandbox lets it write to whatever folder comes next.
     fn clear(&self) -> Result<(), Refusal> {
         let of_repo = self.of_repo.canonicalize();
         let at = of_repo.map_err(self.of_repo.refused())?.join(SITE);
@@ -559,80 +548,12 @@ impl Site {
     }
 }
 
-/// The folder of the builds of a stranger's request. What is known of it stands beside it, where no build may write.
-struct StrangerFolder<'f> {
-    folder: &'f Path,
-    /// Whether the build of the head follows this one, so that a stop which comes at the end of this one is for that.
-    head_follows: bool,
-}
-
-impl StrangerFolder<'_> {
-    /// The file that names the commit whose build was stopped there.
-    const STOPPED: &'static str = "stopped";
-
-    /// What `build` makes of `commit` there. It goes on from a build of this very commit that was stopped, and begins with no
-    /// folder else; one that was not stopped leaves none.
-    fn build(
-        &self,
-        commit: &Sha,
-        build: impl FnOnce() -> Result<Result<Index, Unmade>, Refusal>,
-    ) -> Result<Index, Unmade> {
-        let for_now =
-            |error: io::Error| Unmade::ForNow(self.folder.refused()(error).to_string());
-        let (stop, stopped) = (
-            self.folder.with_extension(STOP),
-            self.folder.with_extension(StrangerFolder::STOPPED),
-        );
-        if !stop.exists() {
-            let last = fs::read_to_string(&stopped).if_there().map_err(for_now)?;
-            if last.is_none_or(|last| last != commit.as_str()) {
-                self.folder
-                    .vacate()
-                    .map_err(|error| Unmade::ForNow(error.to_string()))?;
-            }
-            fs::remove_file(&stopped).if_there().map_err(for_now)?;
-            let made =
-                build().unwrap_or_else(|error| Err(Unmade::ForNow(error.to_string())));
-            if made.is_ok() || !stop.exists() {
-                self.leave();
-                return made;
-            }
-            fs::write(&stopped, commit.as_str()).map_err(for_now)?;
-        }
-        fs::remove_file(&stop).if_there().map_err(for_now)?;
-        Err(Unmade::Stopped)
-    }
-
-    /// Removes it, with what is known of it but a stop for the head that follows.
-    fn leave(&self) {
-        let gone = self.folder.vacate().map_err(|error| error.to_string());
-        let stop = (!self.head_follows).then_some(STOP);
-        let known = stop
-            .into_iter()
-            .chain([StrangerFolder::STOPPED])
-            .map(|ending| {
-                let file = self.folder.with_extension(ending);
-                fs::remove_file(&file)
-                    .if_there()
-                    .map_err(|error| error.to_string())
-            });
-        for error in known.map(|one| one.map(drop)).chain([gone.map(drop)]) {
-            if let Err(error) = error {
-                let folder = self.folder.display();
-                tracing::warn!(%folder, %error, "what the build of a stranger's head left stays until the next one");
-            }
-        }
-    }
-}
-
 impl OwnCompiler {
     /// What the folder of `place` is called.
     fn name(place: Place) -> String {
         match place {
             Place::Main => MAIN.to_owned(),
-            Place::Request(number)
-            | Place::Stranger(number)
-            | Place::StrangersBase(number) => number.to_string(),
+            Place::Request(number) => number.to_string(),
             Place::Branch(branch) => branch.to_string(),
             Place::Pointed { .. } => POINTED.to_owned(),
         }
@@ -648,17 +569,12 @@ impl OwnCompiler {
         &self,
         (site, turn): (&Site, &File),
         repo: &Repo,
-        (place, pace): (Place, Pace),
+        place: Place,
         (copy, (commit, read_by)): (&Path, (&Sha, &ReadBy)),
     ) -> Result<Index, Unmade> {
         let for_now = |error: Refusal| Unmade::ForNow(error.to_string());
-        let theirs = matches!(place, Place::Stranger(_) | Place::StrangersBase(_));
         let main = site.of_repo.join(MAIN);
         let folder = site.of_repo.join(OwnCompiler::name(place));
-        let starts = match pace {
-            Pace::AtLeisure => Behind::All.words(),
-            Pace::Awaited => &[],
-        };
         let give_back = |had| {
             self.give_back(&folder, had).unwrap_or_else(|error| {
                 tracing::warn!(%repo, %error, "what the build of an index left stays");
@@ -680,10 +596,9 @@ impl OwnCompiler {
         let ours = self.ours().map_err(for_now)?;
         // A task may name a repository of strangers, and its main branch is theirs too.
         let is_main_ours = ours.holds(repo);
-        let is_others =
-            matches!(place, Place::Stranger(_) | Place::Pointed { .. }) || !is_main_ours;
+        let is_others = matches!(place, Place::Pointed { .. }) || !is_main_ours;
         if !given.reads.is_empty() {
-            // They may hold what is ours alone, and a stranger's build can carry it into its index.
+            // They may hold what is ours alone, and a build of others can carry it into its index.
             let withheld = match is_others {
                 true => {
                     Some("a folder of `[reads]`, which the builds of others do not get")
@@ -698,10 +613,6 @@ impl OwnCompiler {
                 lacking.withheld(withheld);
             }
         }
-        let strangers = theirs.then_some(StrangerFolder {
-            folder: &folder,
-            head_follows: matches!(place, Place::StrangersBase(_)),
-        });
         let laid = self.lays().map_err(for_now)?;
         let features = read_by.features.iter();
         let features = features.map(|feature| format!("--feature={feature}"));
@@ -716,7 +627,7 @@ impl OwnCompiler {
                         left: Left::ByOthers | Left::ByItself
                     }
                 ),
-            gives_way: theirs || matches!(place, Place::Pointed { .. }),
+            gives_way: matches!(place, Place::Pointed { .. }),
             clippy: laid.clippy,
             maker: MAKER.to_owned(),
             lent: given.words().into_iter().chain(features).collect(),
@@ -732,9 +643,6 @@ impl OwnCompiler {
         let came = came.filter(|made| !matches!(made, Err(Unmade::ForNow(_))));
         if let Some(made) = came {
             tracing::info!(%repo, ?place, %commit, "took what came of a build that a daemon before began");
-            if let Some(strangers) = strangers {
-                strangers.leave();
-            }
             give_back(0);
             return made.map_err(|why| lacking.told(why));
         }
@@ -753,16 +661,8 @@ impl OwnCompiler {
                 beside: &beside,
                 turn,
             };
-            self.make((at, starts), copy, begun)
+            self.make(at, copy, begun)
         };
-        if let Some(strangers) = strangers {
-            let made = strangers.build(commit, || {
-                self.has_room()?;
-                self.begin(&folder, &main, begins)?;
-                site.build(&folder, build)
-            });
-            return made.map_err(|why| lacking.told(why));
-        }
         // What the last build left may be what the disk lacks for this one.
         give_back(0);
         if let Place::Pointed {
@@ -929,12 +829,11 @@ impl OwnCompiler {
         Ok(main.begin(folder)?)
     }
 
-    /// What came of the build that `begun` tells, made in `folder` by this program, which the words `starts` start; refused
-    /// where it ended without a word of it. The program goes on where this one ends: it leads a session of its own, holds
-    /// the turn and writes to files alone.
+    /// What came of the build that `begun` tells, made in `folder` by this program; refused where it ended without a word of
+    /// it. The program goes on where this one ends: it leads a session of its own, holds the turn and writes to files alone.
     fn make(
         &self,
-        (folder, starts): (&Path, &[&str]),
+        folder: &Path,
         copy: &Path,
         begun: Begun<'_>,
     ) -> Result<Result<Index, Unmade>, Refusal> {
@@ -948,18 +847,16 @@ impl OwnCompiler {
         } = begun;
         let (commit, began) = (&asked.commit, Instant::now());
         let log = beside.begins(asked)?;
-        let words = starts.iter().map(OsStr::new).chain([
-            self.program.as_os_str(),
+        let words = [
             OsStr::new("callers"),
             OsStr::new("make"),
             folder.as_os_str(),
-        ]);
-        let mut words = words.chain([OsStr::new(commit.as_str())]);
-        let first = words.next().unwrap_or(self.program.as_os_str());
+            OsStr::new(commit.as_str()),
+        ];
         let mut env = self.env(toolchain);
         env.0.insert(CLIPPY.into(), asked.clippy.clone().into());
         env.0.insert(BEFORE.into(), before.into());
-        let mut child = Process::new(first)
+        let mut child = Process::new(&self.program)
             .args(words)
             .arg(beside.came())
             .args(asked.others.then_some("--others"))
@@ -1269,9 +1166,7 @@ impl Vacates for Path {
 
     fn goes_by(&self, takes: impl FnOnce(&Path) -> io::Result<()>) {
         let gone = takes(self).if_there().and_then(|_| {
-            for mark in [StrangerFolder::STOPPED, USED] {
-                fs::remove_file(self.with_extension(mark)).if_there()?;
-            }
+            fs::remove_file(self.with_extension(USED)).if_there()?;
             Beside::of(self).let_go()
         });
         if let Err(error) = gone {

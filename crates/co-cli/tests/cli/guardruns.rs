@@ -187,7 +187,7 @@ impl Case {
     /// Lets the runs of every repository go to the other machine but those that `here`, a list in quotes, names.
     fn keeps_here(&self, here: &str) {
         let lanes = format!(
-            "programs = []\n[leaves]\nmachine = \"server\"\nhere = [{here}]\nprograms = [\"forge test\"]\nunseen = []\nthreads = 4\n"
+            "programs = []\n[leaves]\nmachine = \"server\"\nhere = [{here}]\nunseen = []\nthreads = 4\n"
         );
         let path = self.path("build").join("lanes.toml");
         fs::write(path, lanes).expect("the settings");

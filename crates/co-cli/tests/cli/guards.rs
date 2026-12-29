@@ -206,6 +206,7 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
         finds: None,
         shut: None,
         losses: 0,
+        unsigned: 0,
         ended: Some(at),
         end: Some(End::Failed(Some(1))),
     };

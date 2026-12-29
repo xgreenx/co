@@ -179,8 +179,8 @@ impl fmt::Display for NotKnown<'_> {
 const EVERY: Duration = Duration::from_secs(60);
 /// What is said of the compiler's lints while a head waits for its build.
 const NOT_YET: &str = "the compiler's lints have not looked yet: the head waits for its build, which takes a minute or two";
-/// What is said of them while the head of a stranger's request waits for its build.
-const LAST: &str = "the compiler's lints have not looked yet: a head from outside, or of a request that no open task links, is built once nothing of ours waits, and a draft's after those that are ready";
+/// Why the head of a stranger's request has no build.
+pub const OUTSIDE: &str = "nothing of a request from outside, or of one that no open task links, is compiled by itself";
 /// The same of a change of a clone that is built now.
 const POINTED: &str = "the compiler's lints have not looked yet: the daemon builds the change now, which takes minutes";
 /// What is said of them where a head waits for a build that no pass makes.
@@ -712,7 +712,6 @@ impl Linter {
             }
             Ok(Brought::NotYet | Brought::NoBase) => match built {
                 HeadBuild::Soon => Gap::NotYet(NOT_YET.to_owned()),
-                HeadBuild::Last => Gap::NotYet(LAST.to_owned()),
                 HeadBuild::Pointed => Gap::NotYet(POINTED.to_owned()),
                 HeadBuild::Behind(before) => Gap::NotYet(format!(
                     "the compiler's lints have not looked yet: the daemon builds the change {before}"
@@ -983,8 +982,6 @@ impl Route for LintRoute {
 pub enum HeadBuild {
     /// Within minutes: it is one of ours.
     Soon,
-    /// Once nothing of ours waits: a stranger wrote it.
-    Last,
     /// Never, as far as whoever asks waits for it.
     Never,
     /// It is built now, as a change of a clone: nobody knows who wrote it.
@@ -1000,7 +997,7 @@ impl HeadBuild {
     fn of(request: &UnderReview) -> HeadBuild {
         match request.ours {
             true => HeadBuild::Soon,
-            false => HeadBuild::Last,
+            false => HeadBuild::Not(OUTSIDE.to_owned()),
         }
     }
 }

@@ -140,6 +140,11 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
 
+/// What a stand-in for the other machine's call begins with, in bash: it reads the words of an order into `order`, each
+/// ended by a bar, and the length of its files into `size`. The files come next.
+const TAKES: &str = "read -r count || exit 255; order=\n\
+                     for ((n = 0; n < count; n++)); do IFS= read -r -d '' word; order+=\"$word|\"; done\nread -r size";
+
 /// The queue's folder, for the process of a run.
 const RUNS: &str = "CO_RUN_TEST_RUNS";
 /// The run, for its process.
@@ -154,6 +159,8 @@ const THERE: &str = "CO_RUN_TEST_THERE";
 const CALLED: &str = "CO_RUN_TEST_CALLED";
 /// Set where GitHub tells the repository to nobody who does not sign in.
 const HIDDEN: &str = "CO_RUN_TEST_HIDDEN";
+/// Set where the program that signs in to GitHub fails too.
+const UNSIGNED: &str = "CO_RUN_TEST_UNSIGNED";
 /// How many places the main lane has; one where it is not set.
 const PLACES: &str = "CO_RUN_TEST_PLACES";
 /// How many places the lane of the other machine has; one where it is not set.
@@ -296,6 +303,9 @@ fn a_run() {
                     github,
                     search: &away::Finds,
                     runner: match std::env::var_os(HIDDEN) {
+                        Some(_) if std::env::var_os(UNSIGNED).is_some() => {
+                            Arc::new(away::SignsIn(away::NO_ACCESS))
+                        }
                         Some(_) => Arc::new(away::Hides),
                         None => Arc::new(away::AfterCall::of(std::env::var_os(CALLED))),
                     },
@@ -305,6 +315,7 @@ fn a_run() {
                         silent: Duration::from_secs(20),
                         kept: 2_000_000,
                     }),
+                    searched: PathBuf::from(format!("{there}/searched")),
                     tests: &hears,
                 }))
             }
@@ -1055,6 +1066,7 @@ fn a_started_run_whose_file_names_no_place_has_the_first() {
         finds: None,
         shut: None,
         losses: 0,
+        unsigned: 0,
         ..machine.runs.one(first).expect("the run").entry
     };
     let file = serde_json::to_vec(&entry).expect("a document");

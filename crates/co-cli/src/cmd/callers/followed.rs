@@ -36,12 +36,15 @@ use co_review::change::{
     AtHand,
     Checkout,
 };
-use co_watch::pointed::{
-    Before,
-    PointAsk,
-    PointRoute,
-    Pointed,
-    Pointing,
+use co_watch::{
+    lints::OUTSIDE,
+    pointed::{
+        Before,
+        PointAsk,
+        PointRoute,
+        Pointed,
+        Pointing,
+    },
 };
 
 use jiff::Timestamp;
@@ -390,6 +393,7 @@ impl Followed {
             Some(Pointing::Soon) => Waits::Soon,
             Some(Pointing::UnderWay) => Waits::UnderWay,
             Some(Pointing::Behind(before)) => Waits::Behind(before),
+            Some(Pointing::Outside) => Waits::Ended(Why::Hindered(OUTSIDE.to_owned())),
             None => Waits::NoDaemon,
         };
         Ok(Answered::Waits(waits))
