@@ -31,6 +31,7 @@ use co_core::daemon::{
     Route as _,
     Unanswered,
 };
+use co_github::CountedCall;
 use serde_json::value::{
     RawValue,
     to_raw_value,
@@ -117,14 +118,16 @@ impl Mint for &Own {
     }
 }
 
-/// Break: mint first, or ask for another repository, scope or age than the call's.
+/// Break: mint first, or ask for another repository, scope or age than the call's; or leave out what it asks.
 #[test]
 fn the_daemon_hands_the_token_and_the_key_is_not_touched() {
     let daemon = Hands::new(Some(Handed::Token(Secret("handed".to_owned()))));
     let own = Own::default();
+    let call = CountedCall::by(&["pr", "view"]);
     let app = ByDaemon {
         daemon: Some(&daemon),
         own: &own,
+        call: Some(call.clone()),
     };
     assert_eq!(
         app.token("ada/company", Scope::Push).expect("a token"),
@@ -139,10 +142,12 @@ fn the_daemon_hands_the_token_and_the_key_is_not_touched() {
             Wanted::Repo {
                 repo: "ada/company".to_owned(),
                 scope: Scope::Push,
+                call: Some(call.clone()),
             },
             Wanted::Account {
                 account: "ada".to_owned(),
                 age: Age::New,
+                call: Some(call),
             },
         ]
     );
@@ -163,6 +168,7 @@ fn the_daemon_s_no_stands_and_keeps_its_kind() {
         let app = ByDaemon {
             daemon: Some(&daemon),
             own: &own,
+            call: None,
         };
         let answered = (
             app.reads("ada", Age::Kept, Elsewhere::Nothing),
@@ -207,7 +213,11 @@ fn where_the_daemon_answers_no_token_the_key_s_reader_mints() {
     let refuses = Hands::new(None);
     let own = Own::default();
     for daemon in [Some(&refuses), None] {
-        let app = ByDaemon { daemon, own: &own };
+        let app = ByDaemon {
+            daemon,
+            own: &own,
+            call: None,
+        };
         assert_eq!(
             app.token("ada/company", Scope::Push).expect("a token"),
             "own"
@@ -222,6 +232,7 @@ fn where_the_daemon_answers_no_token_the_key_s_reader_mints() {
     let app = ByDaemon {
         daemon: Some(&refuses),
         own: &closed,
+        call: None,
     };
     let error = app
         .token("ada/company", Scope::Push)

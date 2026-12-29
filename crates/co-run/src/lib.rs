@@ -171,7 +171,6 @@ pub use tree::{
     TreeError,
 };
 pub use trials::{
-    OwnStarts,
     Trial,
     Trials,
     Tried,

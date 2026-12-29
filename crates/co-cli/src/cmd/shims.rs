@@ -24,6 +24,7 @@ use co_command::{
     ghapp::{
         AppConfig,
         Operation,
+        handed,
     },
     git::{
         GitSettings,
@@ -521,7 +522,10 @@ impl RealGh<'_> {
             }
             ByDaemon::Not(why) => Err(why),
             ByDaemon::Own => {
-                let app = self.company.app();
+                let app = handed::ByDaemon {
+                    call: shim.asked(&self.args),
+                    ..self.company.app()
+                };
                 Err(shim
                     .exec_gh(&self.args, input, &mut io::stdin(), &app)
                     .to_string())

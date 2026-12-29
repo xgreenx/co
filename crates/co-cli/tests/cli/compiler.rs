@@ -461,6 +461,30 @@ fn the_folder_of_an_open_request_stays_and_another_goes_after_its_rest() -> Outc
     Ok(())
 }
 
+/// Breaks: keep the folder of a branch for its rest once its request is merged; or have one go that is built in again after
+/// that, for a request still to come.
+#[test]
+fn the_folder_of_a_branch_goes_with_its_request() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let branch = BranchFolder::of("mend");
+    let left = format!("acme/station/{branch}");
+    let compiler = compiler(world.path(), &[&left])?;
+    let folder = compiler.folder.join(&left);
+    let look = |open: &[Place]| -> Result<bool, Box<dyn Error>> {
+        let open = open.iter().copied().collect();
+        compiler.keep_only(&[("acme/station".parse()?, Some(open))].into());
+        Ok(folder.exists())
+    };
+    used(&folder, 0)?;
+    assert!(look(&[])?, "its request is still to come");
+    assert!(look(&[Place::Branch(branch)])?);
+    used(&folder, 0)?;
+    assert!(look(&[])?, "a build after the last look");
+    assert!(look(&[Place::Branch(branch)])?);
+    assert!(!look(&[])?, "its request is merged");
+    Ok(())
+}
+
 /// Break: let one folder that does not go keep those behind it.
 #[test]
 fn a_folder_that_does_not_go_keeps_no_other() -> Outcome {

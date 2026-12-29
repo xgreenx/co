@@ -1,7 +1,6 @@
 //! Each member hears once that its hold of the machine's queue began and how its run there ended.
 
 use std::{
-    collections::BTreeSet,
     fs,
     path::PathBuf,
     sync::Arc,
@@ -944,7 +943,6 @@ fn a_run_of_trials_tells_what_fell_for_each() {
         name: name.to_owned(),
         tree: "a".repeat(40).parse().expect("a tree"),
         tests: Some([name.replace(' ', "_")].into()),
-        untold: BTreeSet::new(),
     });
     let what = What {
         picked: PickedTests::trying(trials.into(), 9),

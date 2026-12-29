@@ -36,8 +36,6 @@ const SCRIPT: &str = include_str!("trials.sh");
 pub(crate) const LAID: &str = ".co-trials";
 /// How the line begins that stands before what became of the trials.
 const HEAD: &str = "trials: ";
-/// How many tests that are not known a line names.
-const NAMED: usize = 5;
 /// Where the digests of the tests stand among the words that [`Nextest`](crate::away) gives.
 const DIGESTS: usize = 5;
 
@@ -51,9 +49,6 @@ pub struct Trial {
     /// The tests that can notice it, no name where no known test reaches what it takes out; none where no list tells them, and
     /// every test runs that the command names.
     pub tests: Option<BTreeSet<String>>,
-    /// The tests of which it is not known whether they can, since each starts its own program and nothing tells what that
-    /// runs.
-    pub untold: BTreeSet<String>,
 }
 
 /// A trial as its run knows it.
@@ -64,13 +59,9 @@ pub(crate) struct Tries {
     tree: Sha,
     /// As those of a [`Trial`].
     pub(crate) tests: Option<Names>,
-    /// The first of the `untold` of a [`Trial`], which a line names.
-    untold: BTreeSet<String>,
-    /// How many more there are.
-    more: usize,
 }
 
-/// It, as a run's file has it. A process of an earlier version reads it too, which knows neither `beside` nor `more`.
+/// It, as a run's file has it. A process of an earlier version reads it too, which knows no `beside`.
 #[derive(Serialize, Deserialize)]
 struct TriesFile {
     name: String,
@@ -78,10 +69,6 @@ struct TriesFile {
     tests: Option<BTreeSet<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     beside: Option<Told>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    untold: BTreeSet<String>,
-    #[serde(default)]
-    more: usize,
 }
 
 impl From<TriesFile> for Tries {
@@ -90,8 +77,6 @@ impl From<TriesFile> for Tries {
             tests: file.tests.map(|tests| Names::joined(tests, file.beside)),
             name: file.name,
             tree: file.tree,
-            untold: file.untold,
-            more: file.more,
         }
     }
 }
@@ -104,8 +89,6 @@ impl From<Tries> for TriesFile {
             tree: trial.tree,
             tests,
             beside: beside.flatten(),
-            untold: trial.untold,
-            more: trial.more,
         }
     }
 }
@@ -116,8 +99,6 @@ impl From<Trial> for Tries {
             name: trial.name,
             tree: trial.tree,
             tests: trial.tests.map(Names::Here),
-            more: trial.untold.len().saturating_sub(NAMED),
-            untold: trial.untold.into_iter().take(NAMED).collect(),
         }
     }
 }
@@ -138,44 +119,6 @@ impl Tries {
             None => None,
         };
         Some(Tries { tests, ..self })
-    }
-}
-
-/// Tests that start their own program where nothing tells what that runs, in a clause that names the first of them.
-#[derive(Clone, Copy, Debug)]
-pub struct OwnStarts<'t> {
-    names: &'t BTreeSet<String>,
-    /// How many there are beside those.
-    more: usize,
-}
-
-impl<'t> OwnStarts<'t> {
-    /// All of `names`.
-    pub fn of(names: &'t BTreeSet<String>) -> OwnStarts<'t> {
-        OwnStarts { names, more: 0 }
-    }
-}
-
-impl fmt::Display for OwnStarts<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let named: Vec<String> = self
-            .names
-            .iter()
-            .take(NAMED)
-            .map(|test| format!("`{test}`"))
-            .collect();
-        f.write_str(&named.join(", "))?;
-        let all = self.names.len() + self.more;
-        match all.saturating_sub(NAMED) {
-            0 => {}
-            more => write!(f, " and {more} more")?,
-        }
-        let does = if all == 1 {
-            "starts its"
-        } else {
-            "start their"
-        };
-        write!(f, " {does} own program, and nothing tells what that runs")
     }
 }
 
@@ -246,18 +189,7 @@ impl fmt::Display for Trials<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("| Taken out | What fell |\n|---|---|\n")?;
         for (trial, tried) in &self.0 {
-            let tried = match tried {
-                // Another test may notice it.
-                Tried::Held(_) | Tried::Unreached if !trial.untold.is_empty() => {
-                    let starts = OwnStarts {
-                        names: &trial.untold,
-                        more: trial.more,
-                    };
-                    format!("not known: {starts}; {tried}")
-                }
-                tried => tried.to_string(),
-            };
-            let tried = tried.replace('|', "\\|");
+            let tried = tried.to_string().replace('|', "\\|");
             writeln!(f, "| {} | {tried} |", trial.name.replace('|', "\\|"))?;
         }
         Ok(())

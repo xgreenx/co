@@ -2388,6 +2388,39 @@ fn a_head_of_texts_is_looked_at_again_once_its_request_goes_into_another_branch(
     }
 }
 
+/// Break: keep that a head touches no code for the last branch alone, and each of two open requests with it is due for ever.
+#[test]
+fn a_head_of_texts_that_goes_into_two_branches_is_looked_at_once_for_each() {
+    let desk = Desk::new();
+    let (origin, _) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let main = Desk::merged(&origin, 3);
+    origin.run(&["branch", "newer", main.as_str()]);
+    let head = Desk::texts(&origin, "wider");
+    origin.run(&["update-ref", "refs/pull/8/head", head.as_str()]);
+    let into = |number: u32, branch: &str| UnderReview {
+        name: format!("https://github.com/o/r/pull/{number}")
+            .parse()
+            .expect("a request"),
+        base: ReviewBase::Branch(branch.to_owned()),
+        ..desk.request(&head)
+    };
+    let mut duty = desk.duty(FakeGitHub::new(), &[]);
+    duty.reviewed = Arc::new(Open(vec![into(7, "trunk"), into(8, "newer")]));
+    let mut pass = |minutes| {
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        Yard::ends(&duty);
+    };
+    pass(0);
+    let note = desk.shelf().note(&head).expect("a look");
+    let note = note.expect("it is looked at");
+    for branch in ["trunk", "newer"] {
+        assert!(!note.is_untouched_elsewhere(branch), "{branch}: {note:?}");
+    }
+    assert!(note.is_untouched_elsewhere("older"), "{note:?}");
+}
+
 /// Break: compare a request that stands on another one with that one's branch. A text on top of code then has no index, also once
 /// the other is merged and the request goes into main.
 #[test]

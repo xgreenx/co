@@ -41,9 +41,6 @@ use serde_json::value::RawValue;
 
 use super::installed::Installed;
 
-/// Whom the reads of a caller without a session are counted for.
-const NO_SESSION: &str = "without a session";
-
 /// Runs gh, each call counted for the part that asks.
 pub struct Counting<R> {
     /// What starts it.
@@ -90,7 +87,7 @@ struct Asker<'a, R, C> {
     /// For the log.
     name: String,
     /// Whom its reads are counted for.
-    member: String,
+    part: Part,
     /// What runs them.
     gh: &'a OwnersGh<R, C>,
 }
@@ -98,10 +95,10 @@ struct Asker<'a, R, C> {
 impl<R: CommandRunner, C: Clock> OwnersReads<R, C> {
     /// What gh prints for `read`. A refusal leaves the caller to its own gh, as long as the login is open to that.
     fn gh(&self, caller: &Caller, read: &reads::Read) -> Result<Answered, Refusal> {
-        let Asker { name, member, gh } = self.asker(caller)?;
+        let Asker { name, part, gh } = self.asker(caller)?;
         let accounts = AppConfig::load(&self.build)?.installations;
-        let answered = Part::member(&member)
-            .does(|| gh.read(read, |account| accounts.contains_key(account)));
+        let answered =
+            part.does(|| gh.read(read, |account| accounts.contains_key(account)));
         let whose = match read.whose() {
             Of::Repo(repo) => repo.to_string(),
             Of::Account(account) => account.clone(),
@@ -129,7 +126,7 @@ impl<R: CommandRunner, C: Clock> OwnersReads<R, C> {
     /// What GitHub answers to `read`, asked anew each time. A refusal leaves the caller to its own client, as long as
     /// the login is open to that.
     fn github(&self, caller: &Caller, read: &Read) -> Result<Told, Refusal> {
-        let Asker { name, member, gh } = self.asker(caller)?;
+        let Asker { name, part, gh } = self.asker(caller)?;
         let accounts = AppConfig::load(&self.build)?.installations;
         let repos = read.repos();
         let installed = |account: &str| accounts.contains_key(account);
@@ -140,8 +137,9 @@ impl<R: CommandRunner, C: Clock> OwnersReads<R, C> {
             }
             _ => None,
         };
-        let allowed =
-            Part::member(&member).does(|| match copies.filter(|&of| !installed(of)) {
+        let allowed = part
+            .clone()
+            .does(|| match copies.filter(|&of| !installed(of)) {
                 Some(outside) => Err(ReadError::Outside(outside.to_owned())),
                 None => gh.allow(&repos, installed),
             });
@@ -157,7 +155,7 @@ impl<R: CommandRunner, C: Clock> OwnersReads<R, C> {
                 return Err(error.into());
             }
         };
-        let told = Part::member(&member).goes_on(|| match read {
+        let told = part.goes_on(|| match read {
             Read::Copied { repo, base, head } => {
                 let compared = self.compares.compare(repo, (base, head));
                 Told::of(compared.map(Arc::unwrap_or_clone))
@@ -188,10 +186,8 @@ impl<R: CommandRunner, C: Clock> OwnersReads<R, C> {
                 "this daemon reads nothing on the owner's login",
             ));
         };
-        let member = self.installed.identify.asking(caller);
-        let member = member
-            .map_or_else(|_| NO_SESSION.to_owned(), |asking| asking.name.to_string());
-        Ok(Asker { name, member, gh })
+        let part = self.installed.part(caller);
+        Ok(Asker { name, part, gh })
     }
 }
 

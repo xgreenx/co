@@ -49,7 +49,8 @@ impl Counts {
     pub(crate) fn note<T>(&self, payer: Payer, args: &[&str], answer: &Result<T>) {
         self.adds(
             payer,
-            args,
+            Part::here(),
+            CountedCall::by(args),
             answer.as_ref().is_err_and(GitHubError::limited),
         );
     }
@@ -58,17 +59,24 @@ impl Counts {
     pub fn ran(&self, args: &[&str], printed: &str) {
         self.adds(
             Payer::Holder,
-            args,
+            Part::here(),
+            CountedCall::by(args),
             RATE_LIMIT.is_in(&printed.to_lowercase()),
         );
     }
 
-    fn adds(&self, payer: Payer, args: &[&str], refused: bool) {
+    /// Counts `asked`, which `part` is about to ask with the App's token on `account`. How it ends is not heard.
+    pub fn begins(&self, account: &str, part: Part, asked: CountedCall) {
+        self.adds(Payer::of(Some(account)), part, asked, false);
+    }
+
+    fn adds(&self, payer: Payer, part: Part, asked: CountedCall, refused: bool) {
+        let CountedCall { quota, route } = asked;
         let asked = Counted {
             payer,
-            quota: Quota::of(args),
-            part: Part::here(),
-            route: Route::of(args),
+            quota,
+            part,
+            route,
         };
         let mut counts = self.calls.lock().whole();
         let times = counts.entry(asked).or_default();
@@ -83,7 +91,7 @@ impl Counts {
 
     /// Counts one more page of the list `gh <args>`, asked for `payer`, whose first [`Counts::note`] counts.
     pub(crate) fn turns(&self, payer: Payer, args: &[&str]) {
-        self.adds(payer, args, false);
+        self.adds(payer, Part::here(), CountedCall::by(args), false);
     }
 
     /// Notes what the head of an answer to the App on `account`, or to the login `gh` holds, said.
@@ -94,6 +102,25 @@ impl Counts {
     /// What the answers to `payer` said of its limits since this was last asked, each counter by itself.
     pub fn told(&self, payer: &Payer) -> BTreeMap<Quota, Vec<Limit>> {
         self.rates.take(payer)
+    }
+}
+
+/// What one call asks of GitHub, and which limit it takes from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CountedCall {
+    /// The limit.
+    pub quota: Quota,
+    /// What it asks, without its values.
+    pub route: Route,
+}
+
+impl CountedCall {
+    /// That of `gh <args>`: `api <route>`, `api -X <method> <route>`, `api graphql query=<text>` or `<command> <verb>`.
+    pub fn by(args: &[&str]) -> CountedCall {
+        CountedCall {
+            quota: Quota::of(args),
+            route: Route::of(args),
+        }
     }
 }
 
@@ -124,6 +151,9 @@ pub struct Part(String);
 type Counting = Box<dyn FnOnce(&mut dyn FnMut()) + Send>;
 
 impl Part {
+    /// What the part of a member begins with.
+    const MEMBER: &str = "member ";
+
     /// The part that answers the daemon's route `name`.
     pub fn route(name: &str) -> Part {
         Part(format!("route {name}"))
@@ -131,7 +161,12 @@ impl Part {
 
     /// What the member `name` reads.
     pub fn member(name: &str) -> Part {
-        Part(format!("member {name}"))
+        Part(format!("{}{name}", Part::MEMBER))
+    }
+
+    /// The member whose reads these are; none for a part of the daemon.
+    pub fn of_member(&self) -> Option<&str> {
+        self.0.strip_prefix(Part::MEMBER)
     }
 
     /// The part that runs here: the one the thread works for, else by the thread's name.
