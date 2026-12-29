@@ -74,12 +74,15 @@ use co_messages::{
 };
 use co_run::{
     Adder,
+    End,
+    Entry,
     Kept,
     KeptPrograms,
     ProgramFolders,
     Readers,
     Runs,
     Search as _,
+    Tested,
 };
 use co_store::{
     log::LogRow as _,
@@ -611,6 +614,52 @@ fn a_list_of_numbers_tells_of_these_runs_alone() {
     );
     let said = case.refused("ada", &["list", "1", "9"]);
     assert!(said.contains("the queue has no run 9"), "{said}");
+}
+
+/// Breaks: list the end of a run alone; take a number that is not known for none; ask for one where no test program
+/// started, or of a run that never began.
+#[test]
+fn a_listed_run_says_how_many_tests_ran() {
+    let case = Case::new();
+    let file = Home::at(case.home.path()).work().join("runs/1.json");
+    case.tests(1);
+    let ended: Entry =
+        serde_json::from_slice(&fs::read(&file).expect("its file")).expect("a run");
+    let test = ended.what.command.clone();
+    let check = ["cargo", "check"].map(str::to_owned).to_vec();
+    let unkept = ", how many tests ran is not known here, its output may tell";
+    let failed = || End::Failed(Some(1));
+    for (command, end, tested, told) in [
+        (&test, End::Passed, None, unkept),
+        (&test, failed(), None, unkept),
+        (&check, End::Passed, None, ""),
+        (&test, End::Moved, None, ""),
+        (&test, End::Passed, Some(Tested::Ran(0)), ", no test ran"),
+        (&test, End::Passed, Some(Tested::Ran(1)), ", 1 test ran"),
+        (&test, failed(), Some(Tested::Ran(52)), ", 52 tests ran"),
+        (
+            &test,
+            End::Passed,
+            Some(Tested::Unknown),
+            ", how many tests ran is not known",
+        ),
+        (&test, End::Passed, Some(Tested::Nothing), ""),
+    ] {
+        let mut entry = ended.clone();
+        entry.what.command.clone_from(command);
+        let head = format!("1 {end} ");
+        entry.end = Some(end);
+        entry.tested = tested;
+        fs::write(&file, serde_json::to_string(&entry).expect("a document"))
+            .expect("its file");
+        let listed = case.passes("ada", &["list", "1"]);
+        let (minutes, _) = listed
+            .strip_prefix(&head)
+            .and_then(|rest| rest.split_once(", short lane, ada, clone"))
+            .unwrap_or_else(|| panic!("{head:?}: {listed}"));
+        let (_, tests) = minutes.split_once(" min").expect("its minutes");
+        assert_eq!(tests, told, "{listed}");
+    }
 }
 
 #[test]

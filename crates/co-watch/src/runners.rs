@@ -107,6 +107,14 @@ impl Runners {
         Ok(build.read_if_there(FILE)?.unwrap_or_default())
     }
 
+    /// The same; none, with a warning, where the file does not read.
+    pub fn readable(build: &Build) -> Runners {
+        Runners::of(build).unwrap_or_else(|error| {
+            tracing::warn!(%error, "co_watch::runners::Runners::readable: the runners of tests do not read");
+            Runners::default()
+        })
+    }
+
     /// How many tests `line` of a run's output tells of; none where no runner prints such a line.
     pub(crate) fn told(&self, line: &str) -> Option<u64> {
         self.runner
@@ -115,7 +123,7 @@ impl Runners {
     }
 
     /// Whether `command` runs tests: a word of it is `test` or the name of a runner.
-    pub(crate) fn run_by(&self, command: &[String]) -> bool {
+    pub fn run_by(&self, command: &[String]) -> bool {
         let named = |word: &String| {
             let program = word.rsplit('/').next().unwrap_or(word);
             program == "test" || self.runner.iter().any(|runner| runner.name == program)
