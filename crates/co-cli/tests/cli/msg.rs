@@ -2442,7 +2442,7 @@ fn a_new_message_says_what_answers_it_whatever_its_words_are() {
 }
 
 /// Breaks: send the ask without the row that it tells; leave the sender in the dark which row waits; look for a row where
-/// nothing is asked; or take `--row` for an answer that asks nothing.
+/// nothing is asked; take `--row` for an answer that asks nothing; or refuse it beside an act.
 #[test]
 fn an_ask_goes_with_the_row_that_waits_and_says_which() {
     let sent = || SentTo {
@@ -2498,6 +2498,9 @@ fn an_ask_goes_with_the_row_that_waits_and_says_which() {
         assert_eq!(about.as_ref(), Some(&held[1]), "{args:?}");
         assert!(out.contains("T-0001/Menu waits for the answer"), "{out}");
     }
+    let (about, _) =
+        send(&["--take", "T-0001/Bell", "--row", "T-0001/Menu"]).expect("it goes out");
+    assert_eq!(about.as_ref(), Some(&held[1]), "a row waits for an act too");
     let (about, out) = send(&["--ask"]).expect("it goes out");
     assert_eq!(about, None);
     assert!(out.contains("(T-0001/Bell, T-0001/Menu)"), "{out}");

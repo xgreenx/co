@@ -687,53 +687,163 @@ fn waits_once_approved(begins: impl Fn(&TaskFolder)) {
 /// Break: count the author's approve at its own commit alone, and a merge of main into the branch asks for it again.
 #[test]
 fn a_draft_whose_branch_merged_main_is_still_finished() {
-    let folder = TempDir::new().expect("a folder");
-    let repo = folder.path();
-    let commit = |file: &str, text: &str| {
-        fs::write(repo.join(file), text).expect("a file");
-        repo.commit_all(text)
-    };
-    repo.init(TRUNK);
-    commit("a.rs", "the start");
-    repo.run(&["checkout", "-q", "-b", "change-9"]);
-    let approved = commit("c.rs", "the change");
-    repo.run(&["checkout", "-q", TRUNK]);
-    commit("b.rs", "main moved");
-    repo.run(&["checkout", "-q", "change-9"]);
-    repo.run(&["merge", "-q", "--no-edit", TRUNK]);
-    let merged = repo.head();
-
-    let requests = vec![open(5, "a.rs"), open(12, "b.rs"), draft()];
-    let mut crowding = Crowding::new(requests.clone());
-    let own = Verdict {
-        sha: Some(commit_id(&approved)),
-        ..verdict_of("developer", Decision::Approve)
-    };
-    crowding
-        .desk
-        .tasks
-        .append(TASK, &session("local_developer"), own.into(), None)
-        .expect("a verdict");
-    let mut ci = ci_at(&merged, Some(RollupState::Success), "oven", TRUNK);
-    ci.draft = true;
-    let mut github = FakeGitHub {
-        clone: Some(repo.to_owned()),
-        ci: [(URL.to_owned(), ci)].into(),
-        ..Crowding::github(requests)
-    };
-    github.add(URL, &merged, &["c.rs"]);
-    crowding.shown(github);
-    let asks = || {
-        let tip = Tip {
-            branch: "change-9".to_owned(),
-            head: commit_id(&merged),
-        };
-        crowding.judge.refused_at(Some(URL), &[], "", Some(tip))
-    };
+    let merged = MergedMain::of(&[open(5, "a.rs"), open(12, "b.rs")], None);
+    let asks = || merged.asks(&merged.head, false);
     assert!(asks().is_some_and(|why| why.contains("Once your own review of it")));
-    crowding.looks();
+    merged.crowding.looks();
     let why = asks().unwrap_or_default();
     assert!(why.contains("in line for a place, 0 before it"), "{why}");
+}
+
+/// Break: tell the author of a draft that a merge of the base costs its place, or that of a branch without one that it does
+/// not.
+#[test]
+fn a_change_in_line_is_told_which_push_takes_it_out() {
+    let more = "A push to `change-9` that does more than take the base in takes yours out of the line";
+    // It waits for its build at a free place, and for a place.
+    let both = [open(5, "a.rs"), open(12, "b.rs")];
+    for (ready, unbuilt) in [(&both[..1], true), (&both[..], false)] {
+        let why = Crowding::drafted(ready).asks_ready(unbuilt);
+        let why = why.unwrap_or_default();
+        assert_eq!(
+            why.contains("until its last commit is built"),
+            unbuilt,
+            "{why}"
+        );
+        assert!(why.ends_with(more), "{why}");
+    }
+    let crowding = Crowding::new(both.to_vec());
+    let branch = crowding
+        .judge
+        .refused_at(None, &["c.rs"], LAST, tip("oven", "a"));
+    let why = branch.unwrap_or_default();
+    assert!(
+        why.ends_with("A push to `oven` takes yours out of the line"),
+        "{why}"
+    );
+}
+
+/// A draft that its author approved before its branch merged main.
+struct MergedMain {
+    crowding: Crowding,
+    /// The commit that its author approved.
+    approved: Sha,
+    /// The merge.
+    head: Sha,
+    /// The repository that holds them.
+    _repo: TempDir,
+}
+
+impl MergedMain {
+    /// The draft beside the `ready` requests, whose merge gave its own file the text `edit` too, where there is one.
+    fn of(ready: &[OpenPull], edit: Option<&str>) -> MergedMain {
+        let folder = TempDir::new().expect("a folder");
+        let repo = folder.path();
+        let commit = |file: &str, text: &str| {
+            fs::write(repo.join(file), text).expect("a file");
+            repo.commit_all(text)
+        };
+        repo.init(TRUNK);
+        let start = commit("a.rs", "the start");
+        repo.run(&["checkout", "-q", "-b", "change-9"]);
+        let approved = commit("c.rs", "the change");
+        repo.run(&["checkout", "-q", TRUNK]);
+        commit("b.rs", "main moved");
+        repo.run(&["checkout", "-q", "change-9"]);
+        repo.run(&["merge", "-q", "--no-commit", "--no-ff", TRUNK]);
+        if let Some(edit) = edit {
+            fs::write(repo.join("c.rs"), edit).expect("a file");
+        }
+        let merged = repo.commit_all("a merge of main");
+
+        let pushed = OpenPull {
+            commits: vec![commit_id(&approved), commit_id(&merged)],
+            ..draft()
+        };
+        let requests = [ready, &[pushed]].concat();
+        let mut crowding = Crowding::new(requests.clone());
+        let own = Verdict {
+            sha: Some(commit_id(&approved)),
+            base_sha: Some(commit_id(&start)),
+            ..verdict_of("developer", Decision::Approve)
+        };
+        crowding
+            .desk
+            .tasks
+            .append(TASK, &session("local_developer"), own.into(), None)
+            .expect("a verdict");
+        let mut ci = ci_at(&merged, Some(RollupState::Success), "oven", TRUNK);
+        ci.draft = true;
+        let mut github = FakeGitHub {
+            clone: Some(repo.to_owned()),
+            ci: [(URL.to_owned(), ci)].into(),
+            ..Crowding::github(requests)
+        };
+        github.add(URL, &merged, &["c.rs"]);
+        // Its base is the tip that the repository has.
+        github.prs.get_mut(URL).expect("the PR").base_sha = None;
+        crowding.shown(github);
+        MergedMain {
+            crowding,
+            approved: commit_id(&approved),
+            head: commit_id(&merged),
+            _repo: folder,
+        }
+    }
+
+    /// Asks for a place at `head`, which waits for its build where it is `unbuilt`.
+    fn asks(&self, head: &Sha, unbuilt: bool) -> Option<String> {
+        let ask = CrowdAsk {
+            repo: REPO.parse().expect("a repository"),
+            own: Some(pull(URL)),
+            files: Vec::new(),
+            lines: None,
+            text: String::new(),
+            tip: Some(Tip {
+                branch: "change-9".to_owned(),
+                head: head.clone(),
+            }),
+            draft: false,
+            unbuilt,
+        };
+        self.crowding.judge.answers("local_developer", ask)
+    }
+}
+
+/// Breaks: mark it ready before its last commit is built; call the reviewers to a merge that its author changed and did not
+/// review; or hold one back that nobody has looked at yet, or whose review carries over.
+#[test]
+fn a_draft_in_line_that_merged_main_is_marked_once_its_review_counts_there() {
+    for edit in [None, Some("the change, and more")] {
+        let mut merged = MergedMain::of(&[open(5, "a.rs")], edit);
+        assert!(merged.asks(&merged.approved, true).is_some());
+        let crowding = &mut merged.crowding;
+        crowding.stand(Stands::Unbuilt);
+        crowding.pushes_to("change-9", merged.head.clone());
+        assert_eq!(crowding.told(), []);
+        crowding.stand(Stands::Free);
+        assert_eq!(crowding.told(), [], "nobody has looked at the merge");
+        assert_eq!(crowding.marked(), []);
+
+        crowding.looks();
+        let told = crowding.told();
+        let [(_, told)] = told.as_slice() else {
+            panic!("its author hears once: {told:?}")
+        };
+        let is_clean = edit.is_none();
+        let marked = if is_clean {
+            vec![pull(URL)]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(crowding.marked(), marked, "{told}");
+        assert_eq!(
+            told.contains("your own review does not approve"),
+            !is_clean,
+            "{told}"
+        );
+        assert_eq!(crowding.told(), []);
+    }
 }
 
 impl Judge {
@@ -1447,7 +1557,7 @@ fn after_a_push(ready: &[OpenPull], since: &[&str], parents: &[&str]) -> FakeGit
     github
 }
 
-/// Breaks: send it to the end of the line; have its author ask once more; or mark it ready before its last commit is built.
+/// Breaks: send it to the end of the line; or have its author ask once more.
 #[test]
 fn a_push_that_only_takes_the_base_in_keeps_the_place_in_line() {
     let mut crowding = waits_with_a_draft();
@@ -1458,17 +1568,6 @@ fn a_push_that_only_takes_the_base_in_keeps_the_place_in_line() {
     bell.wait().expect("the look");
     assert_eq!(crowding.told(), []);
     assert_eq!(crowding.in_line(), ["change-9", "door"]);
-
-    let mut crowding = Crowding::drafted(&ready);
-    assert!(crowding.asks_ready(false).is_some());
-    crowding.stand(Stands::Unbuilt);
-    crowding.shown(after_a_push(&ready[..1], &["b"], &["own", "e"]));
-    crowding.pushes_commit("change-9", "b");
-    crowding.told();
-    assert_eq!(crowding.marked(), []);
-    crowding.stand(Stands::Free);
-    crowding.told();
-    assert_eq!(crowding.marked(), [pull(URL)]);
 }
 
 /// Breaks: take a commit of its own, a merge of another branch or a rewritten branch for a merge of the base; or give
@@ -1998,9 +2097,14 @@ impl Crowding {
 
     /// The same with the commit of forty `letter`s.
     fn pushes_commit(&self, branch: &str, letter: &str) {
+        let head = letter.repeat(40);
+        self.pushes_to(branch, head.parse().expect("a commit"));
+    }
+
+    fn pushes_to(&self, branch: &str, head: Sha) {
         self.judge.0.line.hear(&GitHubEvent {
             branch: Some(branch.to_owned()),
-            head: Some(letter.repeat(40).parse::<Sha>().expect("a commit")),
+            head: Some(head),
             ..event(Kind::Push, None)
         });
     }

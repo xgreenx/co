@@ -147,6 +147,9 @@ pub struct PickedTests {
     all: usize,
     /// The trials of the change that these tests run for, one after the other; none where they run for the files alone.
     pub(crate) trials: Vec<Tries>,
+    /// Those that a trial starts ahead of the others, by their names without the modules around them. No test runs for them
+    /// that would not run without.
+    pub(crate) likely: BTreeSet<String>,
     /// Whether they passed on the change without a trial already.
     pub(crate) stands: bool,
 }
@@ -160,6 +163,8 @@ struct PickedFile {
     all: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     trials: Vec<Tries>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    likely: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "ops::Not::not")]
     stands: bool,
 }
@@ -170,6 +175,7 @@ impl From<PickedFile> for PickedTests {
             names: Names::joined(file.names, file.beside),
             all: file.all,
             trials: file.trials,
+            likely: file.likely,
             stands: file.stands,
         }
     }
@@ -183,6 +189,7 @@ impl From<PickedTests> for PickedFile {
             beside,
             all: picked.all,
             trials: picked.trials,
+            likely: picked.likely,
             stands: picked.stands,
         }
     }
@@ -195,6 +202,7 @@ impl PickedTests {
             names: Names::Here(names),
             all,
             trials: Vec::new(),
+            likely: BTreeSet::new(),
             stands: false,
         })
     }
@@ -205,6 +213,16 @@ impl PickedTests {
         let picked = PickedTests::of(names.cloned().collect(), all)?;
         let trials = trials.into_iter().map(Tries::from).collect();
         Some(PickedTests { trials, ..picked })
+    }
+
+    /// The same, where each trial starts those of `likely` ahead of the others.
+    pub fn first(self, likely: BTreeSet<String>) -> PickedTests {
+        PickedTests { likely, ..self }
+    }
+
+    /// Those that a trial starts ahead of the others.
+    pub fn likely(&self) -> &BTreeSet<String> {
+        &self.likely
     }
 
     /// The names of the tests.
@@ -218,6 +236,7 @@ impl PickedTests {
             names: self.names.apart(),
             all: self.all,
             trials: self.trials.iter().map(Tries::apart).collect(),
+            likely: self.likely.clone(),
             stands: self.stands,
         }
     }
@@ -261,6 +280,7 @@ impl PickedTests {
             names: self.names.read(&beside.names)?,
             all: self.all,
             trials: trials.collect::<Option<_>>()?,
+            likely: self.likely,
             stands: self.stands,
         })
     }

@@ -82,6 +82,7 @@ use crate::{
     tried::{
         Tried,
         Tries,
+        TryKey,
     },
 };
 
@@ -451,6 +452,7 @@ where
                 told.0.insert(pr.clone(), kept);
             }
             tries.add(
+                TryKey::of("approval", &pr),
                 format!("the application's approval of {pr}"),
                 &lead,
                 failed.clone(),

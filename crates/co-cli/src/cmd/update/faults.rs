@@ -47,13 +47,18 @@ pub enum Fault {
     Duty {
         /// Its name.
         duty: String,
-        /// The thing, as the duty names it.
-        what: String,
+        /// What the duty knows the thing by. A version before this one reads it as `what`.
+        #[serde(rename = "what")]
+        key: String,
     },
     /// The log has an error of a module.
     Error {
         /// The module.
         module: String,
+        /// The names of its fields, which tell the errors of one module apart; none for one that was named before they were
+        /// kept.
+        #[serde(default)]
+        fields: BTreeSet<String>,
     },
     /// A thread panicked in a source file.
     Panic {
@@ -91,25 +96,22 @@ impl Fault {
     /// The fault that `what` is, with its line for people and the error that it names; none where it is none. A panic and a
     /// state count whoever's turn it was: the duty can have failed before, or go on without the state.
     fn of(what: &What) -> Option<(Fault, Cow<'_, str>, Option<&str>)> {
-        let turn = |duty: &Option<String>| match duty {
-            Some(duty) => format!("in the turn of {duty}: "),
-            None => String::new(),
-        };
         Some(match what {
             What::Begins => return None,
-            What::Unread { path, duty } => {
-                let line =
-                    format!("{}the state {} did not read", turn(duty), path.display());
-                (Fault::Unread { path: path.clone() }, line.into(), None)
+            What::Unread { path, .. } => {
+                let fault = Fault::Unread { path: path.clone() };
+                (fault, what.unread()?.into(), None)
             }
             What::Panic { file, duty, line } => {
-                let line = turn(duty) + line;
+                let line = What::turn(duty.as_deref()) + line;
                 (Fault::Panic { file: file.clone() }, line.into(), None)
             }
             What::Error(words) => {
-                let module = words.module.clone();
-                let cause = words.cause.as_deref();
-                (Fault::Error { module }, (&words.line).into(), cause)
+                let fault = Fault::Error {
+                    module: words.module.clone(),
+                    fields: words.fields.clone(),
+                };
+                (fault, (&words.line).into(), words.cause.as_deref())
             }
             What::Warning(words) => {
                 let fault = Fault::Warning {
@@ -120,18 +122,6 @@ impl Fault {
                 (fault, (&words.line).into(), words.cause.as_deref())
             }
         })
-    }
-}
-
-impl Display for Fault {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        match self {
-            Fault::Duty { duty, what } => write!(f, "{duty}, {what}"),
-            Fault::Error { module } => write!(f, "an error of {module}"),
-            Fault::Panic { file } => write!(f, "a panic in {file}"),
-            Fault::Unread { path } => write!(f, "the state {}", path.display()),
-            Fault::Warning { module, .. } => write!(f, "a warning of {module}"),
-        }
     }
 }
 

@@ -68,6 +68,7 @@ use crate::{
     tried::{
         Tried,
         Tries,
+        TryKey,
     },
     watched::WatchedRows,
 };
@@ -275,6 +276,15 @@ impl Watched {
             "the {} runs{on} in {} that {} hears of",
             self.event, self.repo, self.to
         )
+    }
+
+    /// What the watch knows the read of them by. No branch has the name `*`.
+    fn tries(&self) -> TryKey {
+        let branch = self.branch().unwrap_or("*");
+        let Watched {
+            repo, event, to, ..
+        } = self;
+        TryKey::of("runs", format_args!("{repo} {event} {branch} {to}"))
     }
 
     /// The runs list's branch filter.
@@ -1204,7 +1214,7 @@ impl<R: RunReads + Send + 'static> Duty for Runs<R> {
         }
         for watched in &rows.runs {
             let read = self.read(watched, told);
-            tried.add(watched.runs(), &watched.to, read.unread);
+            tried.add(watched.tries(), watched.runs(), &watched.to, read.unread);
             for one in read.due {
                 match one {
                     Due::Failed(failed) => {

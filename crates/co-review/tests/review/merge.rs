@@ -2621,6 +2621,43 @@ fn a_joint_request_stands_still_while_one_it_holds_is_held() -> Outcome {
     Ok(())
 }
 
+/// Breaks: merge past a held request that GitHub does not show; stand still for one that nobody holds; or take a request of
+/// another repository for a part.
+#[test]
+fn a_held_request_that_github_does_not_show_stops_the_one_that_links_it() -> Outcome {
+    let request = MergeRequest {
+        pr: URL.parse()?,
+        sha: HEAD.parse()?,
+        unnamed: None,
+        read: None,
+        decision: None,
+        reverts: None,
+    };
+    let merges = |github: &FakeGitHub, held: &[&str]| -> Outcome<Option<String>> {
+        let desk = Desk::open()?.approved(URL)?;
+        let held: Result<_, _> = held.iter().map(|pr| Told::hold_on(pr)).collect();
+        desk.holds.0.replace(Some(held?));
+        let mut co = desk.co("team-lead");
+        let mut attempts =
+            co.merge(github.merging(), slice::from_ref(&request), |_, _| ());
+        let merged = attempts.next().ok_or("the attempt")?.merged;
+        Ok(merged.err().map(|why| why.to_string()))
+    };
+    let (part, elsewhere) = (pr!(10), "https://github.com/acme/elsewhere/pull/3");
+    let mut unseen = joining(&[part])?;
+    unseen.head_states.remove(part);
+    assert_eq!(
+        merges(&unseen, &[part])?,
+        Some(format!(
+            "GitHub shows no {part}, which {URL} links and which may not merge yet."
+        ))
+    );
+    assert_eq!(merges(&unseen, &[pr!(8)])?, None, "nobody holds it");
+    let other = joining(&[elsewhere])?;
+    assert_eq!(merges(&other, &[elsewhere])?, None, "of another repository");
+    Ok(())
+}
+
 /// The request's own row goes on, and a part's does not. Breaks: ask the stop about the request alone; or take a part that no task links for one that goes on.
 #[test]
 fn a_request_stands_still_while_the_stop_holds_a_row_of_a_part() -> Outcome {

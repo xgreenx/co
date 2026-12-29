@@ -397,6 +397,7 @@ impl Tasks for Write<'_> {
                 }
             }
         }
+        Task::tell_writers(&mut listing.tasks);
         Ok(listing)
     }
 }

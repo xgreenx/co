@@ -38,6 +38,7 @@ use co_github::{
     GitHubError,
     MainRow,
     OpenPull,
+    Untold,
     crowd::{
         Change,
         Few,
@@ -560,6 +561,24 @@ impl<'l> Look<'l> {
             let Ok(own) = task.turns(&mut carry).own(pr, head);
             own.is_some_and(|own| own.decision == Decision::Approve)
         })
+    }
+
+    /// The same of a commit that a push brought: refused while no look has told whether a review of an earlier commit counts
+    /// there.
+    fn finished_since(
+        &self,
+        pr: &PullRequestRef,
+        tip: &Tip,
+        carried: &Carried,
+    ) -> Result<bool, Untold> {
+        if self.finished(pr, tip, carried) {
+            return Ok(true);
+        }
+        for task in self.index.open() {
+            let mut told = carried;
+            task.turns(&mut told).own(pr, Some(&tip.head))?;
+        }
+        Ok(false)
     }
 
     /// Each who judged `one`, but for its author.

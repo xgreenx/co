@@ -1,6 +1,9 @@
 //! Which tests `co run add` of every test, or of whole test files or crates, keeps to: those that the change in its folder can affect.
 
+use std::collections::BTreeSet;
+
 use co_callers::{
+    Files as Texts,
     NoList,
     Picked,
     Shelf,
@@ -158,6 +161,21 @@ impl Choice {
             }
             Ok(Some(Pointing::Soon | Pointing::Rests) | None) => Refusal::new(none),
         }
+    }
+
+    /// The names of the tests that the commit of `files` has, and that it lacked or held otherwise where it left main.
+    pub(crate) fn tests_since_main(
+        files: &Files,
+        company: &Company<'_>,
+    ) -> Result<BTreeSet<String>, Refusal> {
+        let (_, commit) = Choice::place(files)?;
+        let (_, base) = Choice::lists(files, company)?;
+        let texts = Texts {
+            clone: &files.clone,
+            commit,
+            runner: &System::default(),
+        };
+        texts.tests_since(&base).map_err(Refusal::of)
     }
 
     /// What tells the tests of each trial of the commit of `files`.

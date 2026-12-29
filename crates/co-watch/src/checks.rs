@@ -58,7 +58,10 @@ use crate::{
         RETRY,
         Tell,
     },
-    tried::Tried,
+    tried::{
+        Tried,
+        TryKey,
+    },
 };
 use daemon_cost::{
     Judged,
@@ -614,6 +617,7 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
                 Err(error) => Err(error),
             };
             tried.push(Tried {
+                key: TryKey::of("check", &check.name),
                 what: format!("the check `{}`", check.name),
                 to: check.to.clone(),
                 failed: ran.as_ref().err().map(ToString::to_string),

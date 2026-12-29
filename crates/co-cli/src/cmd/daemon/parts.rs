@@ -121,38 +121,61 @@ impl PartsRead {
         let mut starts = Starts::default();
         PartsRead {
             watched: WatchedRows {
-                mains: starts.part("no main branch is watched", MainRow::all(build)),
-                runs: starts.part("the run watch does not run", Watched::all(build)),
-                stops: starts.part("no run is stopped", Watched::stops(build)),
+                mains: starts.part(
+                    "mains",
+                    "no main branch is watched",
+                    MainRow::all(build),
+                ),
+                runs: starts.part(
+                    "runs",
+                    "the run watch does not run",
+                    Watched::all(build),
+                ),
+                stops: starts.part("stops", "no run is stopped", Watched::stops(build)),
             },
-            issues: starts.part("no watched issue is told", issues()),
-            days: starts.part("no day is read", ReaderToml::days(build)),
+            issues: starts.part("issues", "no watched issue is told", issues()),
+            days: starts.part("days", "no day is read", ReaderToml::days(build)),
             alerts: starts.part(
+                "alerts",
                 "the site alerts and the daily line do not run",
                 AlertSource::of(build),
             ),
-            checks: starts.part("the company's own checks do not run", Check::all(build)),
+            checks: starts.part(
+                "checks",
+                "the company's own checks do not run",
+                Check::all(build),
+            ),
             room: starts.part(
+                "room",
                 "the disk is watched by the default room",
                 Room::in_build(build),
             ),
-            budget: starts
-                .part("the weekly budget's pace is not told", Budget::of(build)),
+            budget: starts.part(
+                "budget",
+                "the weekly budget's pace is not told",
+                Budget::of(build),
+            ),
             deploys: starts.part(
+                "deploys",
                 "the deployments are not followed, and no order on a run is taken",
                 DeployRow::all(build).map(Some),
             ),
             docker: starts.part(
+                "docker",
                 "nobody can hold Docker's machine, and nothing stops it",
                 DockerRules::of(build),
             ),
-            weekly: starts
-                .part("the weekly runs are not told", WeeklyRuns::schedules(build)),
+            weekly: starts.part(
+                "weekly",
+                "the weekly runs are not told",
+                WeeklyRuns::schedules(build),
+            ),
             second_look: starts.part(
+                "second_look",
                 "every reviewer reads a request again after a push",
                 SecondLook::of(build),
             ),
-            waits: starts.part(WAITS_UNREAD, Waits::of(build)),
+            waits: starts.part("waits", WAITS_UNREAD, Waits::of(build)),
             prices: PartsRead::prices(build, &mut starts),
             app: None,
             reviews: None,
@@ -163,6 +186,7 @@ impl PartsRead {
     /// What a model's tokens cost, by `build`.
     fn prices(build: &Build, starts: &mut Starts) -> Prices {
         starts.part(
+            "prices",
             "the tokens are counted at the shipped prices",
             Prices::of(build),
         )
@@ -201,10 +225,11 @@ impl PartsRead {
         let mut starts = Starts::default();
         PartsRead {
             second_look: starts.part(
+                "second_look",
                 "every reviewer reads a request again after a push",
                 SecondLook::of(build),
             ),
-            waits: starts.part(WAITS_UNREAD, Waits::of(build)),
+            waits: starts.part("waits", WAITS_UNREAD, Waits::of(build)),
             prices: PartsRead::prices(build, &mut starts),
             starts,
             ..PartsRead::default()
@@ -216,12 +241,15 @@ impl PartsRead {
         if AppConfig::named(build) {
             let app = AppConfig::load(build).map(Some);
             self.app = self.starts.part(
+                "app",
                 "no review request is told, and no failed delivery is asked for again",
                 app,
             );
-            self.reviews = self
-                .starts
-                .part("no review request is told", build.review_task());
+            self.reviews = self.starts.part(
+                "reviews",
+                "no review request is told",
+                build.review_task(),
+            );
         }
         self
     }

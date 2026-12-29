@@ -48,6 +48,7 @@ const CARGO: &str = r#"#!/bin/sh
 case "$*" in
   'nextest --version') exit 0 ;;
   'nextest list '*)
+    case "$*" in *--tool-config-file=co:/*) echo 'the list has the order' >> "$SAW" ;; esac
     if grep -q broken src/rules.rs; then echo 'error[E0425]: cannot find `rule`' >&2; exit 101; fi
     echo '{"rust-suites":{"tool":{"testcases":{"tests::one":{},"tests::two":{}}}}}' ;;
   'nextest run '*)
@@ -57,7 +58,15 @@ case "$*" in
     echo '2 fell a_made_up_line'
     echo 'trials: 9' >&2
     echo '2 fell a_made_up_line' >&2
-    for rule in one two; do
+    rules='one two'
+    for word; do
+      case $word in
+        --tool-config-file=co:*)
+          cat "${word#*:}" >> "$SAW"
+          rules='two one' ;;
+      esac
+    done
+    for rule in $rules; do
       if ! grep -q "rule $rule" src/rules.rs; then
         echo "        FAIL [   0.004s] (1/2) tool tests::$rule"
         echo 'error: test run failed'
@@ -217,6 +226,48 @@ fn each_trial_is_tested_on_the_change_without_its_own_rule_alone() -> Outcome {
     assert_eq!(
         saw,
         [goes_on, ends, swapped, ends, whole, ends, ends].concat()
+    );
+    Ok(())
+}
+
+/// Breaks: give the order of the likely tests to the tests of the change as it is; keep it from those of a trial, or from the list of them;
+/// or tell no times.
+#[test]
+fn a_trial_starts_its_likely_tests_ahead_of_the_others() -> Outcome {
+    let bench = Bench::open()?;
+    let mut what = bench.tries(&[
+        ("both", &[("src/rules.rs", "rule three\n")]),
+        ("one", &[("src/rules.rs", "rule two\nrule three\n")]),
+    ])?;
+    let picked = what.picked.take().ok_or("no trials")?;
+    what.picked = Some(picked.first(["one", "two"].map(str::to_owned).into()));
+    let (code, log, saw) = bench.did(&what, "0")?;
+    assert_eq!(code, 0, "{log}");
+    assert_eq!(
+        what.told(&log)?.0,
+        [
+            "| both | `tests::two` fell |",
+            "| one | `tests::one` fell |"
+        ],
+        "{log}"
+    );
+    let took = |line: &&str| line.contains(" took ") && line.contains("s:");
+    assert_eq!(log.lines().filter(took).count(), 2, "{log}");
+    let order = "[[profile.default.overrides]]\nfilter = 'test(/(^|::)(one|two)$/)'\npriority = 100\n";
+    let listed = "the list has the order\n";
+    let ran = |how: &str, many: usize| format!("{how} {many} old.rs rules.rs \n");
+    assert_eq!(
+        saw,
+        [
+            &ran("--no-fail-fast", 3),
+            listed,
+            &ran("--fail-fast", 1),
+            order,
+            listed,
+            &ran("--fail-fast", 2),
+            order,
+        ]
+        .concat()
     );
     Ok(())
 }
@@ -559,13 +610,15 @@ impl Queue {
     }
 }
 
-/// Breaks: start a run without the names that lie beside its file; or lose those of a run that an earlier version wrote with
-/// the names inside.
+/// Breaks: start a run without the names that lie beside its file; lose those of a run that an earlier version wrote with
+/// the names inside; or lose which tests its trials start first.
 #[test]
 fn a_run_starts_with_the_names_beside_its_file_or_inside_it() -> Outcome {
     for is_old in [false, true] {
         let queue = Queue::new();
-        let what = queue.tells_its_words(&["one", "two"]);
+        let mut what = queue.tells_its_words(&["one", "two"]);
+        let likely = BTreeSet::from(["two".to_owned()]);
+        what.picked = what.picked.map(|picked| picked.first(likely.clone()));
         let place = queue.runs.add(what, SystemClock.now().into())?;
         let beside = queue.path(&format!("runs/{}.tests", place.id()));
         if is_old {
@@ -578,6 +631,8 @@ fn a_run_starts_with_the_names_beside_its_file_or_inside_it() -> Outcome {
         let told = fs::read_to_string(queue.path("told"))?;
         assert_eq!(told, "-- --exact one two\n", "{is_old}");
         assert!(beside.exists(), "{is_old}");
+        let kept = queue.runs.one(id)?.entry.what.picked.ok_or("no tests")?;
+        assert_eq!(kept.likely(), &likely, "{is_old}");
     }
     Ok(())
 }

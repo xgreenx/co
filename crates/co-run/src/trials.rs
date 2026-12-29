@@ -255,6 +255,15 @@ impl PickedTests {
     ) -> Result<Sha, Stays> {
         let mut texts: BTreeMap<String, String> =
             [(format!("{LAID}/tests"), self.digests()?)].into();
+        let likely = self.likely();
+        if !likely.is_empty() {
+            let names: Vec<&str> = likely.iter().map(String::as_str).collect();
+            let order = format!(
+                "[[profile.default.overrides]]\nfilter = 'test(/(^|::)({})$/)'\npriority = 100\n",
+                names.join("|")
+            );
+            texts.insert(format!("{LAID}/likely.toml"), order);
+        }
         for (at, trial) in self.trials.iter().enumerate() {
             let changed = git.changed(tree, &trial.tree)?;
             let named = |path: &str| path.rsplit('/').next().map(str::to_owned);

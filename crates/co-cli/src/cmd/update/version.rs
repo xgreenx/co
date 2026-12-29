@@ -88,6 +88,7 @@ use super::{
     SETTINGS,
     Tree,
     Update,
+    Waits,
     beside::ACTS,
     faults::{
         Fault,
@@ -551,6 +552,7 @@ impl CliCommand for VersionArgs {
                 min_free: Room::for_update(ctx.company.build(), &mut io::stderr())
                     .update(),
                 takes: Takes::Served,
+                waits: Waits::default(),
             },
             requests: &CompanyRequests { main: &main, env },
             trial: &trial,
@@ -1193,11 +1195,11 @@ impl Way<'_> {
             let mut stops = Vec::new();
             for fails in self.fails(version, (began, log.after), &named, out)? {
                 let since = fails.since;
+                let line = format!("fails since {since}: {fails}");
                 let fault = Fault::Duty {
                     duty: fails.duty,
-                    what: fails.what,
+                    key: fails.key,
                 };
-                let line = format!("fails since {since}: {fault}");
                 match named.why(&fault) {
                     _ if since < began => {
                         out.print(format_args!("as before, {line}\n"))?
@@ -1289,7 +1291,7 @@ impl Way<'_> {
         let waits = |fails: &Fails| {
             let fault = Fault::Duty {
                 duty: fails.duty.clone(),
-                what: fails.what.clone(),
+                key: fails.key.clone(),
             };
             fails.since >= began && named.why(&fault).is_none()
         };
@@ -1396,7 +1398,7 @@ impl Log {
         let logged = Happened::of_log(&String::from_utf8_lossy(&log));
         let told = Happened::all(state).map_err(|e| unread(state, e))?;
         let begins = |one: &&Happened| one.what == What::Begins;
-        let covered = told.iter().find(begins).map(|one| one.at);
+        let covered = told.first().map(|one| one.at);
         let uncovered = |one: &&Happened| covered.is_none_or(|from| one.at < from);
         let earlier = logged.iter().filter(uncovered).chain(&told);
         let before = Faults::between(earlier, began - self.before, began);

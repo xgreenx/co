@@ -471,12 +471,10 @@ fn a_refusal_is_told_once_and_only_another_failure_is_tried_again() {
     *approving.site.refuses.lock().whole() = Some(502);
     let (asked, told) = approving.pass(Duration::ZERO);
     assert_eq!((asked, told), (vec![taken_back()], Vec::new()));
-    let failed = approving
-        .duty
-        .tried()
-        .iter()
-        .map(|one| one.failed.is_some());
-    assert_eq!(failed.collect::<Vec<_>>(), [true]);
+    let tried = approving.duty.tried().iter();
+    let failed = tried.map(|one| (one.key.to_string(), one.failed.is_some()));
+    let key = format!("approval {}", pull(URL));
+    assert_eq!(failed.collect::<Vec<_>>(), [(key, true)]);
 
     *approving.site.refuses.lock().whole() = Some(403);
     let later = Duration::from_secs(5 * 60);

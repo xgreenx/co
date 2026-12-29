@@ -31,6 +31,7 @@ use crate::{
     tried::{
         Tried,
         Tries,
+        TryKey,
     },
 };
 
@@ -93,6 +94,7 @@ impl<W: WritesLeftover> Duty for LeftoverDuty<W> {
                     }
                 }
                 tries.add(
+                    TryKey::of("findings", format_args!("{} {change}", task.id)),
                     format!("the row of {} for the open findings on {change}", task.id),
                     HEARS,
                     written.err().map(|error| error.to_string()),

@@ -72,6 +72,24 @@ pub enum Serves {
 }
 
 impl Serves {
+    /// The copy `tasks`, the company's own store without one. Refused where this binary may not open that.
+    pub fn of(tasks: Option<PathBuf>) -> Result<Serves, Refusal> {
+        match tasks {
+            Some(tasks) => Ok(Serves::Copy(tasks)),
+            None => crate::Company::serves_one().map(|()| Serves::Company),
+        }
+    }
+
+    /// The copy `tasks` with the watcher's duties, under `home`. Refused where [`Rehearsal::of`] refuses it.
+    pub fn rehearsal(
+        build: &Build,
+        home: &Home,
+        tasks: PathBuf,
+    ) -> Result<Serves, Refusal> {
+        let main = crate::Company::main_checkout_of(build)?;
+        Rehearsal::of(tasks, home, &main).map(Serves::Rehearsal)
+    }
+
     /// The copy; none for the company's own store.
     pub fn copy(&self) -> Option<&Path> {
         match self {

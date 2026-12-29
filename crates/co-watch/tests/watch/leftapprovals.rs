@@ -106,6 +106,8 @@ fn what_a_dead_run_left_is_taken_back_and_told_once() {
         .map(|one| one.failed.is_some())
         .collect();
     assert_eq!(failed, [false, true], "{:?}", duty.tried());
+    let keys: Vec<String> = duty.tried().iter().map(|one| one.key.to_string()).collect();
+    assert_eq!(keys, [LEFT, UNREAD].map(|pr| format!("approval {pr}")));
 
     assert_eq!(duty.pass(&mut (), now).expect("a pass"), []);
 }

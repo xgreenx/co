@@ -186,6 +186,14 @@ impl<J: LooksAtMerges> MergeLooks<J> {
             .read(|index, _| index.tasks().any(|task| task.prs.contains_key(pr)))
     }
 
+    /// Whether a task links `pr`, and none knows that it merged or closed.
+    fn is_open(&self, pr: &PullRequestRef) -> Result<bool, Refusal> {
+        self.0.staff.read(|index, _| {
+            index.tasks().any(|task| task.prs.contains_key(pr))
+                && !index.tasks().any(|task| task.settled.contains_key(pr))
+        })
+    }
+
     /// What the store and the log say of `pr` now.
     fn says(&self, pr: &PullRequestRef) -> Result<Says, Refusal> {
         let stop = self.0.staff.read(|index, roster| {
@@ -276,11 +284,13 @@ impl<J: LooksAtMerges> MergeLooks<J> {
         self.0.words.lock().whole().state().get(pr).cloned()
     }
 
-    /// Whether `pr` was never judged and nobody judges it now.
+    /// Whether no judgement of `pr` was tried and nobody judges it now: one that failed is tried again for whoever asks.
     fn is_new(&self, pr: &PullRequestRef) -> bool {
         let slots = self.slots();
         let slot = slots.get(pr);
-        slot.is_none_or(|slot| slot.made.is_none() && slot.runs.is_none())
+        slot.is_none_or(|slot| {
+            slot.made.is_none() && slot.runs.is_none() && slot.failed.is_none()
+        })
     }
 
     /// Gives what `judges` finds of `pr`, and keeps its words, unless somebody judges it for a member right now.
@@ -473,7 +483,7 @@ impl<J: LooksAtMerges> Hears for MergeLooks<J> {
         let first = |pr: &PullRequestRef| !ends && self.is_new(pr);
         if let Some(pr) = &request
             && (event.change == Some(PrChange::Ready) || first(pr))
-            && let Err(why) = self.is_linked(pr).and_then(|linked| match linked {
+            && let Err(why) = self.is_open(pr).and_then(|open| match open {
                 true => self.judges_beside(pr),
                 false => Ok(()),
             })
