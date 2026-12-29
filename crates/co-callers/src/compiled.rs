@@ -1847,7 +1847,7 @@ impl Causes for [&str] {
 }
 
 /// What the compiler or cargo wrote to standard error.
-trait Said {
+pub(crate) trait Said {
     /// Its lines from the first error on.
     fn since_first_error(&self) -> impl Iterator<Item = &str>;
 

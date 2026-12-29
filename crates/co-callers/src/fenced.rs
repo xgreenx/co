@@ -4,7 +4,10 @@ use crate::{
     Lent,
     Opened,
     Started,
-    compiled::Message,
+    compiled::{
+        Message,
+        Said as _,
+    },
     fence::{
         Bounds,
         Fence,
@@ -212,9 +215,9 @@ impl Step {
     /// Whether build scripts alone failed in what cargo has `done`, one of them as the system refused it something.
     fn is_refused_script(done: &Done) -> bool {
         let told = String::from_utf8_lossy(&done.stderr);
-        let mut errors = told.split("\nerror");
-        let is_refused =
-            errors.any(|error| SCRIPT_FAILED.is_in(error) && NOT_PERMITTED.is_in(error));
+        let is_refused = told
+            .errors()
+            .any(|error| SCRIPT_FAILED.is_in(error) && NOT_PERMITTED.is_in(error));
         let said = String::from_utf8_lossy(&done.stdout);
         let mut messages = said
             .lines()
