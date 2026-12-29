@@ -2,6 +2,7 @@
 
 use std::{
     collections::VecDeque,
+    fmt,
     fs,
     io::{
         self,
@@ -82,6 +83,11 @@ static STARTED: LazyLock<Regex> = pattern!(r"^started [0-9]+ ([0-9a-f]{32})$");
 static BASE: LazyLock<Regex> = pattern!(r"^base (?:([0-9a-f]{40})|none)$");
 static ENDED: LazyLock<Regex> = pattern!(r"^ended ([0-9a-f]{32}) ([0-9]{1,3}) [0-9]+$");
 
+/// How the log begins once the machine works on the job; the commit follows.
+const BEGUN: &str = "away: on the other machine, commit ";
+/// What the log says before the `main` that the commit was merged with.
+const MERGED: &str = ", merged with main at ";
+
 /// What the machine says, before anything of the job runs, of a difference that its files do not take.
 const UNAPPLIED: &str =
     "the difference does not apply to the main of the build server's image";
@@ -100,13 +106,49 @@ static RESULTS: [LazyLock<Regex>; 6] = [
 const LONGEST_LINE: u64 = 200_000;
 /// How many lines are read ahead of the log.
 const AHEAD: usize = 256;
+/// How many of the last lines tell why a job had no end.
+const TOLD: usize = 3;
+/// How many characters of each.
+const TOLD_LINE: usize = 200;
 
 /// The files of a job, as they go over.
 pub enum Parcel {
-    /// The difference from a commit that the machine holds, as `git apply` takes it.
-    Difference(Vec<u8>),
+    /// The difference from the `main` that the machine holds, as `git apply` takes it, and what it makes of that.
+    Difference(Vec<u8>, Joins),
     /// All of them, as a tar.
     Tar(Vec<u8>),
+}
+
+/// What the files are that a difference makes of the machine's `main`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Joins {
+    /// The commit's: it holds all of that `main`.
+    Nothing,
+    /// Those of a merge with that `main`, which holds more than the commit's own.
+    With(Sha),
+    /// The commit's, although that `main` holds more: the two do not merge by themselves, that `main` has the whole change
+    /// already, or a trial changes what it changed.
+    Not(Sha),
+}
+
+impl Joins {
+    /// The `main` that the run of `log` was tested as merged with; none where its files were the commit's own.
+    pub fn main_of(log: &str) -> Option<Sha> {
+        let begun = log.lines().find_map(|line| line.strip_prefix(BEGUN))?;
+        let (_, main) = begun.split_once(MERGED)?;
+        main.trim_end().parse().ok()
+    }
+}
+
+/// The commit of a run, as its log names it.
+impl fmt::Display for Joins {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Joins::Nothing => Ok(()),
+            Joins::With(main) => write!(f, "{MERGED}{main}"),
+            Joins::Not(main) => write!(f, ", not merged with main at {main}"),
+        }
+    }
 }
 
 /// The first line of a call, which asks for the job; the files follow it.
@@ -255,7 +297,7 @@ impl Machine {
             ..job.clone()
         };
         let ends = self.once(&whole, &files, waits, parts)?;
-        ends.ok_or_else(Stays::lost)
+        ends.ok_or_else(|| Stays::Lost(vec![UNAPPLIED.to_owned()]))
     }
 
     /// One call for `job`. None where its files went as a difference that the machine did not take.
@@ -290,6 +332,7 @@ impl Machine {
                 patience: self.opens,
                 silent: self.silent,
             },
+            joins: Joins::Nothing,
             each: (parts.len() > 1).then(|| Each::of(&job.commit)),
             at: 0,
             parts: parts
@@ -300,6 +343,7 @@ impl Machine {
                     offers: &mut *part.offers,
                     ran: Ran::default(),
                     ending: None,
+                    told: VecDeque::new(),
                 })
                 .collect(),
         };
@@ -319,9 +363,12 @@ impl Machine {
             }
             false => files(None)?,
         };
+        if let Parcel::Difference(_, joins) = &parcel {
+            heard.joins = joins.clone();
+        }
         thread::spawn(move || {
             let (kind, bytes) = match &parcel {
-                Parcel::Difference(bytes) => ("diff\n", bytes),
+                Parcel::Difference(bytes, _) => ("diff\n", bytes),
                 Parcel::Tar(bytes) => ("tar\n", bytes),
             };
             if difference {
@@ -560,6 +607,8 @@ pub struct Part<'a> {
 struct Heard<'a> {
     job: &'a Job,
     said: Said,
+    /// What the files are that went over.
+    joins: Joins,
     /// How the lines are told by which the output goes from one part to the next; none for a job of one command.
     each: Option<Each>,
     /// Whose output comes now.
@@ -575,9 +624,26 @@ struct Heeded<'a> {
     ran: Ran,
     /// How it ended, in a job of several commands; none before.
     ending: Option<Ending>,
+    /// The last [`TOLD`] of the lines that a reader got.
+    told: VecDeque<String>,
 }
 
 impl Heard<'_> {
+    /// Writes what is left of each log.
+    fn log_ends(&mut self) {
+        for part in &mut self.parts {
+            part.log.end();
+        }
+    }
+
+    /// That the job has no end of its own, with the last lines of the part whose output came then.
+    fn lost(&self) -> Stays {
+        let told = self.parts.get(self.at).into_iter();
+        let told = told.flat_map(|part| part.told.iter().rev());
+        let told = told.map(|line| line.plain().chars().take(TOLD_LINE).collect());
+        Stays::Lost(told.collect())
+    }
+
     /// Writes a line of this process into the log of the part whose output comes now.
     fn say(&mut self, line: &str) {
         if let Some(part) = self.parts.get_mut(self.at) {
@@ -641,7 +707,7 @@ impl Heard<'_> {
             .captures(&first)
             .ok_or_else(|| Machine::untaken(&first))?;
         let word = &started[1];
-        let begun = format!("away: on the other machine, commit {}", self.job.commit);
+        let begun = format!("{BEGUN}{}{}", self.job.commit, self.joins);
         if self.each.is_none() {
             self.say(&begun);
         }
@@ -657,32 +723,39 @@ impl Heard<'_> {
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => break held,
-                Err(RecvTimeoutError::Timeout) => break None,
+                Err(RecvTimeoutError::Timeout) => {
+                    if let Some(line) = held.take() {
+                        self.keeps(&line, &begun);
+                    }
+                    break None;
+                }
             }
         };
-        for part in &mut self.parts {
-            part.log.end();
-        }
         let end = last.as_deref().and_then(|last| ENDED.captures(last));
         let code = end
             .filter(|end| end[1] == *word)
             .and_then(|end| end[2].parse::<u8>().ok())
             .map(i32::from);
         if code.is_none() && self.job.shown.is_some() && unapplied {
+            self.log_ends();
             return Ok(None);
         }
         // The call ends with the job's code too.
         let ended = code.filter(|code| call.code() == Some(*code));
-        let code = ended.ok_or_else(Stays::lost)?;
+        if let Some(last) = last.filter(|_| ended.is_none()) {
+            self.keeps(&last, &begun);
+        }
+        self.log_ends();
+        let code = ended.ok_or_else(|| self.lost())?;
         if self.each.is_none() {
             let told = self.parts.into_iter().map(|part| part.told(code, None));
             return Ok(Some(told.collect()));
         }
         let ends = self.parts.iter().map(|part| part.ending);
-        let ends: Vec<Ending> = ends.collect::<Option<_>>().ok_or_else(Stays::lost)?;
+        let ends: Vec<Ending> = ends.collect::<Option<_>>().ok_or_else(|| self.lost())?;
         // A script that failed otherwise than by a command's end tells nothing of them.
         if ends.iter().all(|end| end.code == 0) != (code == 0) {
-            return Err(Stays::lost());
+            return Err(self.lost());
         }
         let told = self.parts.into_iter().zip(ends);
         Ok(Some(
@@ -697,6 +770,10 @@ impl Heeded<'_> {
     fn keeps(&mut self, line: &str) {
         for line in self.offers.read(line) {
             self.ran.read(&line, self.command);
+            if !line.trim().is_empty() {
+                self.told.truncate(TOLD - 1);
+                self.told.push_front(line.clone());
+            }
             self.log.add(line);
         }
     }

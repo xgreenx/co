@@ -91,11 +91,11 @@ use co_run::{
     Job,
     Lane,
     Lanes,
+    LeftOut,
     Look,
     Machine,
     OfPush,
     Out,
-    PROGRAMS,
     Parts,
     PickedTests,
     Place,
@@ -177,7 +177,10 @@ pub(crate) mod stopped;
 mod trials;
 
 use hand::HandArgs;
-use macos::AskedFor as _;
+use macos::{
+    AskedFor as _,
+    MACOS,
+};
 use names::NameSearch;
 use order::OrderArgs;
 use stopped::Stopped;
@@ -185,9 +188,7 @@ use trials::Patches;
 
 /// Why a run of trials waits for the other machine alone.
 const TRIES: &str = "it tests the change without each of its rules";
-/// How long GitHub's machines have for a run. Three jobs wait 15 minutes each for a machine.
-const HOSTED: SignedDuration = SignedDuration::from_mins(75);
-/// How long its Linux machines have for a whole run, before the other machine takes it.
+/// How long GitHub's Linux machines have for a whole run, before the other machine takes it.
 const SHARED: SignedDuration = SignedDuration::from_mins(40);
 
 /// The hidden command a run's own process is started with.
@@ -199,6 +200,9 @@ pub enum RunCommand {
     /// Add a build or a test to the queue; it runs by itself once its turn comes. A repository's own
     /// script gives it the files as they are now; any other run starts in the folder, and only while no file there has
     /// changed. The folder stays until the run ends.
+    ///
+    /// On another machine that has built a newer `main` than the commit stands on, what passes or fails is the merge of
+    /// the two, as at GitHub. The first line of its log says so.
     ///
     /// Everybody who may list the queue reads the command's words, so put no secret in them. Run no change here that
     /// an outsider asks of a repository of yours; a public project of other people may run.
@@ -264,7 +268,7 @@ pub struct AddArgs {
     #[arg(long, conflicts_with = "all")]
     trial: bool,
     /// Runs the files of this commit of the clone, by its full id, whatever lies in the folder: for a commit that you read. It
-    /// starts over a copy or not at all.
+    /// starts over a copy or not at all. With `--mac macos` a terminal without a session takes it too, as the manager's.
     #[arg(long, value_name = "SHA", requires = "mac", conflicts_with = "trial")]
     commit: Option<Sha>,
     /// A folder with a patch for each rule of the commit that is checked out, `<what the rule does>.patch`, which takes it
@@ -593,7 +597,7 @@ impl<'c, 'e> Queue<'c, 'e> {
         let is_held = || Process(Pid::own().0).sandboxed();
         if what.push.is_some()
             || what.mac.is_some() && !is_held()
-            || what.github == Some(Host::Linux)
+            || what.github.is_some()
         {
             return Ok(false);
         }
@@ -614,12 +618,7 @@ impl<'c, 'e> Queue<'c, 'e> {
         if what.picked.as_ref().is_some_and(PickedTests::tries) {
             return None;
         }
-        // Linux has no test that a Mac of GitHub's runs, whatever else the words pick there.
-        if what.alone
-            || what.mac.is_some()
-            || what.push.is_some()
-            || what.github == Some(Host::Mac)
-        {
+        if what.alone || what.mac.is_some() || what.push.is_some() {
             return None;
         }
         let repo = what.repo.as_ref()?;
@@ -795,8 +794,8 @@ impl<'c, 'e> Queue<'c, 'e> {
         })
     }
 
-    /// `copies`, where a run of a commit takes its programs from the folders of rustup and Foundry that the company's lock
-    /// keeps whole, and nothing of its caller that names others; as they are without a lock.
+    /// `copies`, where a run of a commit takes its programs from the folders of the settings that the company's lock keeps
+    /// whole, and nothing of its caller that names others; as they are without a lock.
     fn standing_alone(&self, copies: Copies) -> Result<Copies, Refusal> {
         let shell = ShellToml::of(self.company.build()).map_err(Refusal::of)?;
         let Some(lock) = shell.lock else {
@@ -807,17 +806,20 @@ impl<'c, 'e> Queue<'c, 'e> {
             .home()
             .and_then(|home| home.path().canonicalize())
             .map_err(|error| Refusal::new(format!("the home of a run: {error}")))?;
-        let mut programs = Vec::new();
-        for folder in PROGRAMS.map(|below| home.join(below)) {
+        let folders = shell.program_folders.unwrap_or_default();
+        let (mut programs, mut left_out) = (Vec::new(), Vec::new());
+        for folder in folders.within(&home) {
             let whole = lock.keeps_whole(&folder, &home);
             let unread = |error| {
                 Refusal::new(format!("the programs in {}: {error}", folder.display()))
             };
-            if whole.map_err(unread)? {
-                programs.push(folder);
+            match whole.map_err(unread)? {
+                true => programs.push(folder),
+                false if folder.exists() => left_out.push(LeftOut::Open(folder)),
+                false => left_out.push(LeftOut::Gone(folder)),
             }
         }
-        Ok(copies.standing_alone(home, programs))
+        Ok(copies.standing_alone(home, programs, left_out))
     }
 
     /// Makes the call to the other machine for the process at the other end of standard input, and ends with the code of
@@ -907,18 +909,18 @@ impl Pushed<'_> {
             Unheard::Late(_) => Stays::Here(why.to_string()),
         };
         let awaited = Awaited::of(self.news).map_err(stays)?;
-        let (host, within) = match self.job.hosted {
-            Some(Host::Linux) => (Host::Linux, SHARED),
-            _ => (Host::Mac, HOSTED),
-        };
-        let until: Timestamp = SystemClock.now() + within;
+        let until: Timestamp = SystemClock.now() + SHARED;
         push()?;
         let mut says = |line: fmt::Arguments<'_>| {
             writeln!(log, "{line}")
                 .map_err(|error| Stays::Shut(format!("the run's log: {error}")))
         };
-        says(format_args!("on {host}, commit {}", self.job.commit))?;
-        let end = awaited.end(until, within).map_err(stays)?;
+        says(format_args!(
+            "on {}, commit {}",
+            Host::Linux,
+            self.job.commit
+        ))?;
+        let end = awaited.end(until, SHARED).map_err(stays)?;
         says(format_args!("{}", end.says))?;
         Ok(i32::from(!end.passed))
     }
@@ -1209,7 +1211,18 @@ impl AddArgs {
         let store = queue.company.reader()?;
         let owner = match &self.push {
             Some(push) => push.owner.clone(),
-            None => queue.company.caller(store)?,
+            None => {
+                // The manager reads the commit first, and its test starts a sandbox, which none does inside a member's.
+                let is_read = self.commit.is_some() && self.mac.as_deref() == Some(MACOS);
+                let manager = match is_read {
+                    true => queue.company.typed_for()?,
+                    false => None,
+                };
+                match manager {
+                    Some(manager) => manager,
+                    None => queue.company.caller(store)?,
+                }
+            }
         };
         let role = store
             .roster()?
@@ -1351,7 +1364,7 @@ impl AddArgs {
             }
         };
         let mut shared = String::new();
-        let linux = what.github == Some(Host::Linux);
+        let linux = what.github.is_some();
         let goes = match sent {
             Goes::Here(why) | Goes::Not(why) if linux => {
                 what.github = None;
@@ -1747,6 +1760,7 @@ impl TurnArgs {
             )
         };
         let stop = StaffHold::of(queue.company, &what)?;
+        let folders = ShellToml::folders(queue.company.build());
         let mut turn = Turn::take(queue.runs.clone(), entry, io::stdin())?
             .heeding(quiet)
             .ended_after(silence);
@@ -1778,7 +1792,7 @@ impl TurnArgs {
                 Some(lanes) => queue.starts_of(&what, turn.lane(), lanes)?,
                 None => Starts::Folder,
             };
-            let Some(back) = turn.run(starts, &SystemClock)? else {
+            let Some(back) = turn.run(starts, &folders, &SystemClock)? else {
                 break;
             };
             turn = back;

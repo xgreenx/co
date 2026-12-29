@@ -1,6 +1,7 @@
 //! A run that goes to another machine at its turn.
 
 use std::{
+    cell::RefCell,
     collections::BTreeSet,
     fmt,
     io::Write,
@@ -33,10 +34,7 @@ use super::{
         Git,
         Objects,
     },
-    hosted::{
-        Branch,
-        Host,
-    },
+    hosted::Branch,
 };
 use crate::entry::What;
 
@@ -79,8 +77,7 @@ impl Sends<'_> {
         let machine = self.machine.as_ref().map_err(Stays::clone);
         // GitHub's machines answer also while the other one is silent.
         if let Err(why) = &machine
-            && what.github != Some(Host::Linux)
-            && !self.hosts(what)?
+            && what.github.is_none()
         {
             return Err(why.clone());
         }
@@ -204,18 +201,21 @@ impl Sends<'_> {
         let runner = &*self.runner;
         let git = Git { clone, runner };
         let objects = Objects::of(&git)?;
+        // The commit, or the tree of its merge, whose files went over.
+        let ran = RefCell::new(job.commit.clone());
         // Its difference where one from the commit that the machine has may go, else all files.
         let files = |held: Option<&Sha>| {
-            let difference = match held.zip(job.shown.as_ref()) {
-                Some((held, main)) if objects.compares(held, &job.commit, main)? => {
-                    objects.difference(held, &job.commit)?
+            if let Some((held, main)) = held.zip(job.shown.as_ref())
+                && objects.compares(held, &job.commit, main)?
+            {
+                let (goes, joins) = objects.joined(held, &job.commit)?;
+                if let Some(difference) = objects.difference(held, &goes)? {
+                    ran.replace(goes);
+                    return Ok(Parcel::Difference(difference, joins));
                 }
-                _ => None,
-            };
-            match difference {
-                Some(difference) => Ok(Parcel::Difference(difference)),
-                None => objects.archive(&job.commit).map(Parcel::Tar),
             }
+            ran.replace(job.commit.clone());
+            objects.archive(&job.commit).map(Parcel::Tar)
         };
         let whats: Vec<&What> = runs.iter().map(|run| run.what).collect();
         thread::scope(|beside| {
@@ -240,7 +240,7 @@ impl Sends<'_> {
                     offers,
                 })
                 .collect();
-            let ends = machine.run(&job, files, waits, &mut parts)?;
+            let ends = machine.run(&job, &files, waits, &mut parts)?;
             let unbuilt = unbuilt.join().unwrap_or_else(|_| {
                 "away: whether code for macOS alone changed is not known".to_owned()
             });
@@ -255,8 +255,11 @@ impl Sends<'_> {
                     let code = end?;
                     let patch = match code {
                         0 => None,
-                        _ => offers
-                            .patch(&git, &job.commit, run.what)
+                        _ => objects
+                            .differs(&job.commit, &ran.borrow())
+                            .and_then(|differs| {
+                                offers.patch(&git, (&job.commit, &differs), run.what)
+                            })
                             .unwrap_or_else(|why| {
                                 tracing::warn!(%why, "co run: what the compiler offers to rewrite is lost");
                                 None

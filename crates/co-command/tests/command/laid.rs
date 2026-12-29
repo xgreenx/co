@@ -23,6 +23,9 @@ trait CompanyText {
 impl CompanyText for Laid {
     fn company_text(self) -> String {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../co-fixtures");
-        self.text(&Places::at(&fixtures).expect("the places of the tests' company"))
+        self.text(
+            &Places::at(&fixtures, [".cargo/bin"])
+                .expect("the places of the tests' company"),
+        )
     }
 }

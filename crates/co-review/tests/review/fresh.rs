@@ -147,6 +147,7 @@ impl Desk {
             seen: None,
             parts: Vec::new(),
             met: Vec::new(),
+            beside: None,
         };
         self.write_as(key, finished)?;
         Ok(())

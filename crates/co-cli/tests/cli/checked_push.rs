@@ -348,13 +348,14 @@ fn a_push_asks_this_machine_for_its_clippy() {
     );
 }
 
-/// Breaks: start a test though Clippy failed; push all the same; name one place alone; or list the push without the check
-/// that refused it.
+/// Breaks: start a test though Clippy failed; push all the same; name one place alone; leave out the `main` that the check
+/// was merged with; or list the push without the check that refused it.
 #[test]
 fn a_red_check_starts_no_later_one_and_pushes_nothing() {
     let pushes = Pushes::new();
     pushes.checks(
-        "case \"$*\" in *clippy*) printf 'error: unused `lamp`\\n  --> src/lamp.rs:3:7\\n   |\\n\\nerror: unused \
+        "case \"$*\" in *clippy*) printf 'away: on the other machine, commit 0, merged with main at \
+         b0b1b2b3b4b5b6b7b8b9b0b1b2b3b4b5b6b7b8b9\\nerror: unused `lamp`\\n  --> src/lamp.rs:3:7\\n   |\\n\\nerror: unused \
          `bulb`\\n  --> src/bulb.rs:9:1\\n'; exit 101;; esac",
     );
     pushes.waits(&["push", "origin", "lights"]);
@@ -364,6 +365,7 @@ fn a_red_check_starts_no_later_one_and_pushes_nothing() {
         "src/lamp.rs:3:7 error: unused `lamp`",
         "src/bulb.rs:9:1 error: unused `bulb`",
         "`cargo clippy --locked`: run ",
+        "tested as merged with main at b0b1b2b3b4b5b6b7b8b9b0b1b2b3b4b5b6b7b8b9",
     ] {
         assert!(tells.contains(place), "{place}: {tells}");
     }

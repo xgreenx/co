@@ -110,7 +110,10 @@ mod tools;
 
 pub use tools::Tools;
 
-use git::GitArgs;
+use git::{
+    GitArgs,
+    GitSshArgs,
+};
 
 /// `shims` and `gh-app`: the gh and git shims and the GitHub App token.
 #[derive(Debug, Subcommand)]
@@ -123,10 +126,14 @@ pub enum ShimsArgs {
     /// The GitHub App's logins: gh's, and git's credential helper.
     #[command(subcommand)]
     GhApp(GhAppArgs),
-    /// Runs the real git, as `bin/shims/git` hands it over: with the https and file transports alone and traces that hide
-    /// credentials. Refused: a push that skips its search or that the owner's stop holds, and, in the company's checkout,
+    /// Runs the real git, as `bin/shims/git` hands it over: with the https and file transports, ssh to the hosts of the
+    /// company's projects, and traces that hide credentials. Refused: a push that skips its search or that the owner's stop holds, and, in the company's checkout,
     /// what would change its settings or push past the check of its address.
     Git(GitArgs),
+    /// Starts ssh for git, which runs it in ssh's place: for a fetch from a host that a project of the company has as its
+    /// origin, and for a push to where that project pushes. Any other call is refused.
+    #[command(hide = true)]
+    GitSsh(GitSshArgs),
 }
 
 impl Command for ShimsArgs {
@@ -134,9 +141,10 @@ impl Command for ShimsArgs {
         match self {
             // git and gh run it on every call, and they run with no gate or refusal; a session's start runs
             // `shims` before it reads anything.
-            ShimsArgs::Shims | ShimsArgs::GhApp(_) | ShimsArgs::Git(_) => {
-                QueueCheck::Read
-            }
+            ShimsArgs::Shims
+            | ShimsArgs::GhApp(_)
+            | ShimsArgs::Git(_)
+            | ShimsArgs::GitSsh(_) => QueueCheck::Read,
         }
     }
 
@@ -196,6 +204,7 @@ impl Command for ShimsArgs {
             }
             ShimsArgs::GhApp(call) => Ok(call.run(&ctx.company)),
             ShimsArgs::Git(call) => call.run(&ctx.company),
+            ShimsArgs::GitSsh(call) => call.run(&ctx.company),
         }
     }
 }
@@ -243,16 +252,19 @@ impl Checkout {
             first.extend_from_slice(&folder.quoted());
             first.push(b':');
         }
-        let [cargo, foundry] = &tools.hidden;
         let mut line = b"case \":$PATH:\" in :".to_vec();
         line.extend_from_slice(&first);
         line.extend_from_slice(
-            b"*) ;; *) PATH=$(printf %s \"$PATH\" | awk -v RS=: -v ORS=: -v a=",
+            b"*) ;; *) PATH=$(printf %s \"$PATH\" | awk -v RS=: -v ORS=:",
         );
-        line.extend_from_slice(&cargo.quoted());
-        line.extend_from_slice(b" -v b=");
-        line.extend_from_slice(&foundry.quoted());
-        line.extend_from_slice(b" '$0 != a && $0 != b'); export PATH=");
+        let mut stays = vec!["1".to_owned()];
+        for (at, hidden) in tools.hidden.iter().enumerate() {
+            line.extend_from_slice(format!(" -v f{at}=").as_bytes());
+            line.extend_from_slice(&hidden.quoted());
+            stays.push(format!("$0 != f{at}"));
+        }
+        let stays = format!(" '{}'); export PATH=", stays.join(" && "));
+        line.extend_from_slice(stays.as_bytes());
         line.extend_from_slice(&first);
         line.extend_from_slice(b"\"${PATH%:}\" ;; esac\n");
         line

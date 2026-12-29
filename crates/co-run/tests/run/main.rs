@@ -91,6 +91,7 @@ use co_run::{
     PickedTests,
     Place,
     Places,
+    ProgramFolders,
     Reach,
     Runs,
     RunsError,
@@ -272,7 +273,10 @@ fn a_run() {
             _ => std::env::var_os(script)
                 .map_or(Starts::Folder, |script| Starts::Script(script.into())),
         };
-        let Some(back) = turn.run(starts, &SystemClock).expect("an end") else {
+        let Some(back) = turn
+            .run(starts, &ProgramFolders::default(), &SystemClock)
+            .expect("an end")
+        else {
             break;
         };
         turn = back;
@@ -986,6 +990,7 @@ fn a_started_run_whose_file_names_no_place_has_the_first() {
         cleared: None,
         tells: None,
         shut: None,
+        losses: 0,
         ..machine.runs.one(first).expect("the run").entry
     };
     let file = serde_json::to_vec(&entry).expect("a document");
@@ -1495,7 +1500,7 @@ fn beside_a_run_of_an_earlier_version_no_short_run_lets_a_long_one_go_first() {
     assert_eq!(passes, [Some(1), Some(1), Some(1), Some(0)]);
 }
 
-/// Breaks, for each kind of GitHub's machines: count a run that they have among those that take a place there; or have it wait for one.
+/// Breaks: count a run that GitHub's machines have among those that take a place there; or have it wait for one.
 #[test]
 fn a_run_that_github_has_takes_no_place_on_another_machine() {
     let machine = Machine::new();
@@ -1515,11 +1520,9 @@ fn a_run_that_github_has_takes_no_place_on_another_machine() {
             .standing(place.entry(), NonZeroUsize::MIN, looks);
         standing.expect("a look")
     };
-    let [first, other, second] =
-        [add(Some(Host::Linux)), add(None), add(Some(Host::Mac))];
+    let [shared, other] = [add(Some(Host::Linux)), add(None)];
     assert_eq!(standing(&other), Standing::First(1));
-    assert_eq!(standing(&first), Standing::Aside);
-    assert_eq!(standing(&second), Standing::Aside);
+    assert_eq!(standing(&shared), Standing::Aside);
 }
 
 /// Breaks: end a run that the other machine did not take; or keep its lock, so that those behind it wait for its end.

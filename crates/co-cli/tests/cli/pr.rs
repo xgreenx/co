@@ -2188,6 +2188,29 @@ impl Joining {
     }
 }
 
+/// Breaks: leave the text as it was; write to a request that is open no more; or take a call that gives no reason.
+#[test]
+fn a_request_says_by_a_command_why_it_keeps_apart() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    let says = |more: &[&str]| {
+        let call = [&["pr", "says"], more].concat();
+        joining
+            .case
+            .co("team-lead", &call, &joining.checkout.path())
+    };
+    let body = joining.case.tools.path().join("body");
+    assert_ne!(says(&[URL]).code, Some(0));
+    let gone = says(&["https://github.com/ada/engine/pull/99", "--alone", "a gap"]);
+    assert!(gone.err.contains("is not open"), "{}", gone.err);
+    assert!(!body.exists(), "nothing is written");
+
+    let ran = says(&[URL, "--alone", "it mends a gap"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let text = fs::read_to_string(&body).expect("the text");
+    assert_eq!(text, "Why it is.\n\nAlone: it mends a gap\n");
+}
+
 /// The base moved after the other branch began, and the own branch began from there.
 /// Breaks: count the base's commits as the piece's own.
 #[test]

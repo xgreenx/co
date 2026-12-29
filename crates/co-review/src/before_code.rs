@@ -50,7 +50,6 @@ use crate::{
         AsksOwner,
         OwnerPoint,
         StillAsks,
-        YES,
     },
     beside::{
         Area,
@@ -141,7 +140,7 @@ impl NoYes {
     /// That to `asked` in `told`; none while it is open, where he said yes, and where it was taken back.
     fn of(asked: QuestionId, told: &TaskQuestions) -> Option<NoYes> {
         let answer = told.answer(&asked)?;
-        let refused = !answer.says(YES) && *answer != Answer::TakenBack;
+        let refused = !answer.says(Answer::YES) && *answer != Answer::TakenBack;
         refused.then(|| NoYes {
             asked,
             words: answer.words().map(str::to_owned),

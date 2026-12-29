@@ -63,7 +63,6 @@ use signal_hook::{
 use crate::{
     away::{
         Came,
-        Host,
         Sends,
         Sent,
         Stays,
@@ -79,6 +78,7 @@ use crate::{
         Out,
         What,
     },
+    folders::ProgramFolders,
     lanes::{
         Lane,
         Places,
@@ -102,6 +102,10 @@ pub(crate) const NOT_NOW: i32 = 75;
 
 /// The exit code by which the script of another machine says that this run may never go there: sysexits' `EX_NOPERM`.
 pub(crate) const NEVER: i32 = 77;
+
+/// How many tries in a row may be lost on another machine before the run ends: that machine answers, so the next one ends as
+/// they did.
+const LOSSES: u8 = 3;
 
 /// How often a run's output is looked at in the time it may say nothing.
 const LOOKS: u32 = 10;
@@ -375,12 +379,13 @@ impl Turn {
         self.runs.standing(&self.entry, places, over)
     }
 
-    /// Runs the command, where `starts` says, and records how it ended. Gives
+    /// Runs the command, where `starts` says and with `folders` behind the others on PATH, and records how it ended. Gives
     /// back a run that the other machine did not take, with its number: it waits in its lane here next, or for that
     /// machine where it goes nowhere else.
     pub fn run(
         mut self,
         starts: Starts<'_>,
+        folders: &ProgramFolders,
         clock: &impl Clock,
     ) -> Result<Option<Turn>, TurnError> {
         let away = self.lane() == Lane::Away;
@@ -398,16 +403,14 @@ impl Turn {
         } else if away && !matches!(starts, Starts::Script(_)) {
             End::Unstarted("its repository has no script for another machine".to_owned())
         } else {
-            self.command(starts)
+            self.command(starts, folders)
         };
         match end {
             End::Unstarted(_) if self.lane() == Lane::Clippy => {
                 self.entry.what.lane = Lane::Away;
                 return self.anew().map(Some);
             }
-            End::Refused | End::Unstarted(_)
-                if self.entry.what.github == Some(Host::Linux) =>
-            {
+            End::Refused | End::Unstarted(_) if self.entry.what.github.is_some() => {
                 self.entry.what.github = None;
                 return self.anew().map(Some);
             }
@@ -623,11 +626,12 @@ impl Turn {
         if !self.carried.is_empty() {
             return self.together(sends);
         }
-        let what = &self.entry.what;
+        let what = &self.entry.what.clone();
         let Some(trials) = what.picked.as_ref().filter(|picked| picked.tries()) else {
             return self.sent(sends, what);
         };
-        let log = || self.runs.output(self.entry.id).unwrap_or_default();
+        let (runs, id) = (self.runs.clone(), self.entry.id);
+        let log = || runs.output(id).unwrap_or_default();
         let mut left = trials.untold(&log());
         while let Some(picked) = left {
             let job = What {
@@ -657,7 +661,7 @@ impl Turn {
     }
 
     /// One job of `what` on another machine. The call is of this process's group: whoever ends the run ends it too.
-    fn sent(&self, sends: &Sends<'_>, what: &What) -> End {
+    fn sent(&mut self, sends: &Sends<'_>, what: &What) -> End {
         let began = Instant::now();
         let mut log = io::stdout();
         let mut run = [Sent {
@@ -720,14 +724,18 @@ impl Turn {
 
     /// Its end by what `came` of the job that `began` then, or why it was not run; `log` is its output.
     fn came(
-        &self,
+        &mut self,
         came: Result<Came, Stays>,
         began: Instant,
         log: &mut dyn Write,
     ) -> End {
         let what = &self.entry.what;
         let why = match came {
-            Ok(Came { code: 0, .. }) => return End::Passed,
+            Ok(Came { code: 0, .. }) => {
+                // Its trials may take more jobs.
+                self.entry.losses = 0;
+                return End::Passed;
+            }
             Ok(Came { code, patch }) => {
                 self.offers(patch, log);
                 return End::Failed(Some(code));
@@ -747,14 +755,31 @@ impl Turn {
             tracing::warn!(%error, "co run: a line of the log is not written");
         }
         match why {
-            Stays::Shut(_) => End::Refused,
+            // What was lost before may have been that machine's own fault.
+            Stays::Shut(_) => {
+                self.entry.losses = 0;
+                End::Refused
+            }
+            Stays::Lost(last) => {
+                self.entry.losses += 1;
+                if self.entry.losses < LOSSES {
+                    return End::Refused;
+                }
+                let last = match last.is_empty() {
+                    true => "it said nothing".to_owned(),
+                    false => format!("its last lines: {}", last.join(" / ")),
+                };
+                End::Unstarted(format!(
+                    "the other machine began it {LOSSES} times and gave no end; {last}"
+                ))
+            }
             Stays::Here(_) | Stays::Amiss(_) => End::Unstarted(
                 "the other machine does not take it, and its output says why".to_owned(),
             ),
         }
     }
 
-    fn command(&mut self, starts: Starts<'_>) -> End {
+    fn command(&mut self, starts: Starts<'_>, folders: &ProgramFolders) -> End {
         let cache = match &starts {
             // A quiet run has a server of its own, in the class it is meant for.
             Starts::Copy(copies) if !self.entry.quiet => {
@@ -800,7 +825,7 @@ impl Turn {
                     .arg(&what.clone)
                     .arg("--")
                     .args(&words)
-                    .envs(Env::current().without_builds().with_programs().0)
+                    .envs(Env::current().without_builds().with_programs(folders).0)
                     .env(PLACE, self.entry.place.unwrap_or(1).to_string())
                     .env(WAITS, self.runs.waits(self.entry.id))
                     .current_dir(&what.clone);
@@ -808,7 +833,7 @@ impl Turn {
             }
             (Starts::Copy(copies), Some(tree)) => {
                 let copy = copies.at(what, self.entry.place.unwrap_or(1));
-                match copy.command(what, tree, &words) {
+                match copy.command(what, tree, &words, folders) {
                     Ok(command) => {
                         if let Some(told) = copy.told(&command)
                             && let Err(error) = writeln!(io::stdout(), "{told}")
@@ -830,7 +855,7 @@ impl Turn {
                 let mut command = Command::new(&words[0]);
                 command
                     .args(&words[1..])
-                    .envs(Env::current().without_builds().with_programs().0)
+                    .envs(Env::current().without_builds().with_programs(folders).0)
                     .current_dir(what.clone.join(&what.folder));
                 command
             }

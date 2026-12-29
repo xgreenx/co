@@ -11,6 +11,9 @@ use co_core::{
 use co_run::What;
 use co_store::called::called;
 
+/// The reason of `lanes.toml` for a test that macOS alone answers.
+pub(crate) const MACOS: &str = "macos";
+
 /// The message by which a member asks the manager for such a run, ready to send.
 struct Ask<'w> {
     what: &'w What,
@@ -69,7 +72,7 @@ impl AskedFor for What {
         if let Some(row) = &self.row {
             call.extend(["--row", row]);
         }
-        call.extend(["--commit", commit.as_str(), "--mac", "macos", "--"]);
+        call.extend(["--commit", commit.as_str(), "--mac", MACOS, "--"]);
         call.extend(self.command.iter().map(String::as_str));
         let quoted = |words: Vec<&str>| {
             shlex::try_join(words)

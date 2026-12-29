@@ -17,6 +17,7 @@ mod cache;
 mod copies;
 mod each;
 mod entry;
+mod folders;
 mod in_turn;
 mod kept;
 mod lanes;
@@ -44,6 +45,7 @@ pub use away::{
     Hosted,
     JOB,
     Job,
+    Joins,
     Leaves,
     Look,
     Machine,
@@ -60,10 +62,7 @@ pub use away::{
     Whole,
 };
 pub use begun::Begun;
-pub use builds::{
-    PROGRAMS,
-    PastBuilds,
-};
+pub use builds::PastBuilds;
 pub use cache::{
     CachePort,
     Listener,
@@ -72,6 +71,7 @@ pub use cache::{
 pub use copies::{
     Copies,
     CopyError,
+    LeftOut,
 };
 pub use each::{
     Each,
@@ -87,6 +87,10 @@ pub use entry::{
     Shut,
     State,
     What,
+};
+pub use folders::{
+    NoFolder,
+    ProgramFolders,
 };
 pub use in_turn::{
     Heard,

@@ -50,6 +50,7 @@ impl Page {
             row: row.map(|row| row.parse().expect("a row")),
             text: text.to_owned(),
             minutes: Some(Minutes(minutes)).filter(|minutes| minutes.0 > 0),
+            counts: None,
         };
         let (store, approvals) = (self.store(), Page::approvals());
         let known = Gripes::of(&**store.reading()).expect("the gripes");

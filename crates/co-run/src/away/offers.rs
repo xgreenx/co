@@ -4,6 +4,7 @@
 use std::{
     collections::{
         BTreeMap,
+        BTreeSet,
         HashSet,
     },
     path::{
@@ -184,12 +185,13 @@ impl Offers {
         Ok(Some(root.map_or(*nearest, |((top, _), _)| *top)))
     }
 
-    /// The patch that puts them into the files of `commit`, on which `what` ran; none where nothing was offered. One
-    /// that lies over another stays out, the same one told again too.
+    /// The patch that puts them into the files of `commit`, for which `what` ran; none where nothing was offered. One
+    /// that lies over another stays out, the same one told again too. So does one in a file that `differs` names: the
+    /// compiler read another text of it, where other bytes stand at its places and other code uses its names.
     pub(crate) fn patch(
         &self,
         git: &Git<'_>,
-        commit: &Sha,
+        (commit, differs): (&Sha, &BTreeSet<String>),
         what: &What,
     ) -> Result<Option<String>, Stays> {
         if self.safe.is_empty() {
@@ -209,7 +211,7 @@ impl Offers {
             };
             let path = top.join(name);
             let held = path.to_str().and_then(|path| files.get_key_value(path));
-            if let Some((path, _)) = held {
+            if let Some((path, _)) = held.filter(|(path, _)| !differs.contains(*path)) {
                 offered.entry(path).or_default().push(one);
             }
         }

@@ -2203,6 +2203,39 @@ fn a_kept_folder_that_is_gone_is_named() -> Outcome {
     Ok(())
 }
 
+/// Breaks: say nothing of a folder of programs that is gone; name one that is there, or a usual one that no line names; or
+/// call it a fault of the checkout.
+#[test]
+fn a_folder_of_programs_that_is_gone_is_named() -> Outcome {
+    let home = tempfile::tempdir()?;
+    fs::create_dir_all(home.path().join(".here/bin"))?;
+    let installed = Installed::with(&settings("office"))?;
+    let checkout = installed.0.path();
+    fs::create_dir(checkout.join("build"))?;
+    Origin::git(checkout, &["init", "--quiet"])?;
+    for (table, told) in [
+        ("", 0),
+        ("program_folders = [\"~/.here/bin\", \"~/.gone/bin\"]\n", 1),
+    ] {
+        fs::write(checkout.join("build/shell.toml"), table)?;
+        let ran = installed
+            .typed()?
+            .args(["settings", "check", "."])
+            .env("HOME", home.path())
+            .current_dir(checkout)
+            .output()?;
+        let said = String::from_utf8(ran.stdout)?;
+        assert!(said.contains("Nothing wrong"), "{said}");
+        assert_eq!(
+            said.matches("`program_folders` names").count(),
+            told,
+            "{said}"
+        );
+        assert_eq!(said.matches(".gone/bin").count(), told, "{said}");
+    }
+    Ok(())
+}
+
 /// Breaks: go through the places without a word of a second name or of a link that leads out; leave the lock off where one
 /// is found; or go through them with nothing said where none is.
 #[test]

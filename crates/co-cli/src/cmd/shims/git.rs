@@ -1,5 +1,6 @@
 //! `co git`: the real git, run in place of this process with the words of a call that the shim did not judge itself. The
-//! files that a commit takes are formatted first, and the commit that a push sends is checked first.
+//! files that a commit takes are formatted first, and the commit that a push sends is checked first. `co git-ssh`: ssh, as
+//! that git starts it.
 
 use std::{
     env,
@@ -8,18 +9,33 @@ use std::{
         self,
         Write as _,
     },
+    os::unix::ffi::OsStringExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
     process::ExitCode,
 };
 
 use clap::Args;
-use co_command::git::{
-    GitCall,
-    GitShim,
+use co_command::{
+    ghapp::AppConfig,
+    git::{
+        GitCall,
+        GitShim,
+        Projects,
+        SshCheck,
+    },
 };
-use co_core::Refusal;
+use co_core::{
+    Env,
+    Refusal,
+    company::places,
+};
 use co_run::Lanes;
 
 use super::{
+    Quoted as _,
     format::Format,
     push_stop::Held,
 };
@@ -59,10 +75,12 @@ impl GitArgs {
             return Ok(ExitCode::from(NOT_FOUND));
         };
         let checkout = company.main_checkout()?;
+        let ssh = company.ssh_check(&real, &env)?;
         let git = GitShim {
             real: &real,
             env: &env,
             checkout: &checkout,
+            ssh: ssh.as_ref(),
         };
         let call = git.judged(GitCall::of(self.words))?;
         if let Some(refusal) = Held::by_the_stop(company, (&call, &cwd), None)? {
@@ -98,5 +116,64 @@ impl GitArgs {
             writeln!(io::stderr(), "co: {said}").ok();
         }
         Err(git.exec(&call).into())
+    }
+}
+
+/// `co git-ssh -- <ssh's words>`.
+#[derive(Debug, Args)]
+pub struct GitSshArgs {
+    /// ssh's words, as git gives them.
+    #[arg(last = true)]
+    words: Vec<String>,
+}
+
+impl GitSshArgs {
+    /// Runs ssh in place of this process; returns only where the call is refused or ssh does not start.
+    pub(crate) fn run(self, company: &Company<'_>) -> Result<ExitCode, Refusal> {
+        let env = company.env().clone().real();
+        let real = env.real_tool("git", Path::new("/"));
+        let checkouts = company.project_checkouts()?;
+        let projects = company.projects(&real, &env, &checkouts);
+        Err(projects.dial(&self.words).into())
+    }
+}
+
+impl Company<'_> {
+    /// The checkouts of the company's projects: its own main one, and that of each `[[repository]]`.
+    fn project_checkouts(&self) -> Result<Vec<PathBuf>, Refusal> {
+        let mut checkouts = vec![self.main_checkout()?];
+        if !places().is_empty() {
+            let home = self.records_home()?;
+            checkouts.extend(places().iter().map(|place| place.folder(&home)));
+        }
+        checkouts.sort();
+        checkouts.dedup();
+        Ok(checkouts)
+    }
+
+    /// Those of `checkouts`, asked by `git`.
+    fn projects<'a>(
+        &self,
+        git: &'a Path,
+        env: &'a Env,
+        checkouts: &'a [PathBuf],
+    ) -> Projects<'a> {
+        Projects {
+            git,
+            env,
+            checkouts,
+            app: AppConfig::named(self.build()),
+        }
+    }
+
+    /// The check that git starts in place of ssh; none where no project has an ssh address as its origin.
+    fn ssh_check(&self, git: &Path, env: &Env) -> Result<Option<SshCheck>, Refusal> {
+        let checkouts = self.project_checkouts()?;
+        if self.projects(git, env, &checkouts).origins().is_empty() {
+            return Ok(None);
+        }
+        let program = env::current_exe()
+            .map_err(|error| Refusal::new(format!("this program: {error}")))?;
+        Ok(Some(SshCheck::by(OsString::from_vec(program.quoted()))))
     }
 }

@@ -55,6 +55,8 @@ use sha2::{
 use tempfile::NamedTempFile;
 use thiserror::Error;
 
+use crate::ProgramFolders;
+
 /// The program a toolchain builds with, in its folder `bin`.
 const CARGO: &str = "cargo";
 
@@ -213,14 +215,16 @@ impl<T> Doing<T> for io::Result<T> {
     }
 }
 
-/// The copies of cargo and forge: rustup's folder of toolchains, Foundry's folder of programs, and the daemon's folder of
+/// The copies of cargo and forge: rustup's folder of toolchains, the folders of programs, and the daemon's folder of
 /// copies, which only it writes.
 #[derive(Clone, Debug)]
 pub struct KeptPrograms {
     /// rustup's folder of toolchains, `~/.rustup/toolchains`.
     pub toolchains: PathBuf,
-    /// Foundry's folder of programs, `~/.foundry/bin`.
-    pub foundry: PathBuf,
+    /// The home, in which `folders` lie.
+    pub home: PathBuf,
+    /// The folders of programs, of which the first that holds forge gives it.
+    pub folders: ProgramFolders,
     /// The daemon's folder of copies: one folder in it for each toolchain's cargo, and one for forge.
     pub copies: PathBuf,
 }
@@ -228,10 +232,11 @@ pub struct KeptPrograms {
 impl KeptPrograms {
     /// The copies in the daemon's folder `state`, of the programs under `home`. `RUSTUP_HOME` and `FOUNDRY_DIR` are not
     /// read: a session sets them.
-    pub fn of(home: &Home, state: &Path) -> KeptPrograms {
+    pub fn of(home: &Home, state: &Path, folders: ProgramFolders) -> KeptPrograms {
         KeptPrograms {
             toolchains: home.path().join(".rustup").join("toolchains"),
-            foundry: home.path().join(".foundry").join("bin"),
+            home: home.path().to_owned(),
+            folders,
             copies: state.join("kept"),
         }
     }
@@ -289,7 +294,7 @@ impl KeptPrograms {
     pub fn programs(&self, toolchain: &Toolchain) -> Result<PathBuf, KeptError> {
         let kept = Kept::Cargo(toolchain.clone());
         self.original(&kept)?;
-        let (folder, below) = self.place(&kept);
+        let (folder, below) = self.place(&kept)?;
         Ok(folder.join(below))
     }
 
@@ -362,21 +367,26 @@ impl KeptPrograms {
     }
 
     /// The folder of the originals of `kept`'s kind, and the folder of this one below it.
-    fn place(&self, kept: &Kept) -> (&Path, PathBuf) {
-        match kept {
+    fn place(&self, kept: &Kept) -> Result<(PathBuf, PathBuf), KeptError> {
+        Ok(match kept {
             Kept::Cargo(toolchain) => {
-                (&self.toolchains, Path::new(&toolchain.0).join("bin"))
+                let below = Path::new(&toolchain.0).join("bin");
+                (self.toolchains.clone(), below)
             }
-            Kept::Forge => (&self.foundry, PathBuf::new()),
-        }
+            Kept::Forge => {
+                let holding = self.folders.holding(FORGE, &self.home).next();
+                let folder = holding.ok_or_else(|| KeptError::Missing(kept.clone()))?;
+                (folder, PathBuf::new())
+            }
+        })
     }
 
     /// The original of `kept`, opened: the file itself, never what a link in its place or in that of a folder leads to.
     fn original(&self, kept: &Kept) -> Result<Original, KeptError> {
-        let (folder, below) = self.place(kept);
+        let (folder, below) = self.place(kept)?;
         let path = folder.join(&below).join(kept.name());
-        let outside = || KeptError::Outside(kept.clone(), folder.to_owned());
-        let opened = PlainFolder::below(folder, &below)
+        let outside = || KeptError::Outside(kept.clone(), folder.clone());
+        let opened = PlainFolder::below(&folder, &below)
             .and_then(|folder| folder.open_plain(OsStr::new(kept.name())));
         match opened {
             Ok(file) => {

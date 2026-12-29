@@ -226,6 +226,7 @@ impl Seen {
             seen: seen.map(str::to_owned),
             parts: Vec::new(),
             met: Vec::new(),
+            beside: None,
         })
     }
 }

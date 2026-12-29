@@ -33,6 +33,7 @@ use co_core::{
     PullRequestRef,
     Repo,
     StaffLimits,
+    TaskId,
     Work,
     pattern,
 };
@@ -91,6 +92,7 @@ pub use waits::{
 };
 
 use crate::{
+    order::Subtask,
     spec::FeatureName,
     task::Take,
 };
@@ -271,6 +273,11 @@ impl Row {
         OwnerCell::try_from(self.owner.as_str()).ok()
     }
 
+    /// The names of the members it is meant for, while nobody took it.
+    pub fn meant_for(&self) -> Vec<&str> {
+        self.cell().map(OwnerCell::meant_for).unwrap_or_default()
+    }
+
     /// Whether the owner cell names the member anywhere, as an owner, a peer or a reviewer.
     pub fn names(&self, name: &str) -> bool {
         !name.is_empty() && whole(&self.owner, name, name_char).is_some()
@@ -281,6 +288,21 @@ impl Row {
         self.needs.iter().any(
             |need| matches!(&need.what, What::Row { task: None, id } if id == other.id()),
         )
+    }
+
+    /// The rows that its `after` cell names, itself being one of the task `own`.
+    pub fn rows_before(&self, own: &TaskId) -> impl Iterator<Item = Subtask> {
+        self.needs.iter().filter_map(|need| match &need.what {
+            What::Row { task, id } => Some(Subtask {
+                task: task.as_ref().unwrap_or(own).clone(),
+                row: id.clone(),
+            }),
+            What::Request(_)
+            | What::Release(_)
+            | What::Draft(_)
+            | What::Run(_)
+            | What::Question { .. } => None,
+        })
     }
 
     /// Whether its text says that it comes after `other`: `once Core has merged`.

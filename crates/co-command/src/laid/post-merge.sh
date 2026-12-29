@@ -5,9 +5,9 @@
 # settings. Every worktree shares .git/hooks, so a merge in a worktree or on another branch updates nothing.
 [ "$(git rev-parse --absolute-git-dir)" = "$(git rev-parse --path-format=absolute --git-common-dir)" ] || exit 0
 [ "$(git symbolic-ref -q --short HEAD)" = @MAIN@ ] || exit 0
-# A GUI client or a launchd job runs git without the login PATH; rustup's cargo goes first, so the toolchain
-# build/co pins builds rather than another cargo on that PATH.
-PATH="$HOME/.cargo/bin:$PATH"
+# A GUI client or a launchd job runs git without the login PATH; the folders of programs that the settings name go first,
+# so the toolchain build/co pins builds rather than another cargo on that PATH.
+PATH="@PROGRAMS@$PATH"
 export PATH
 log="$HOME/@WORK@/co-update"
 mkdir -p "$log"

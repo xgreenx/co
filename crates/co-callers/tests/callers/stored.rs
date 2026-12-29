@@ -339,6 +339,15 @@ pub struct Take { pub dev: u8 }
 pub struct Both { pub dev: u8, pub disk: Option<u8> }
 
 #[derive(serde::Serialize, serde::Deserialize)]
+pub struct Second { pub dev: u8 }
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Beside { pub dev: u8 }
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Neither { pub dev: u8 }
+
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Unread { pub dev: u8 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -391,6 +400,15 @@ pub struct Take { pub dev: u8, pub disk: u8 }
 pub struct Both { pub dev: u8, pub disk: u8 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
+pub struct Second { pub dev: u8, pub disk: u8 }
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Beside { pub dev: u8, pub disk: u8 }
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Neither { pub dev: u8, pub disk: u8 }
+
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Unread { pub dev: u8, pub disk: u8 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -437,10 +455,25 @@ pub struct Part { pub part: u8 }
 ";
 
 /// The texts of the version before, each by its type.
-const TEXTS: [(&str, &str); 15] = [
+const TEXTS: [(&str, &str); 21] = [
     ("tests/stored/shop.Both.json", "{\"dev\": 1}\n"),
     (
         "tests/stored/shop.Both.jsonl",
+        "{\"dev\": 1, \"disk\": 2}\n",
+    ),
+    (
+        "tests/stored/shop.Second.json",
+        "{\"dev\": 1, \"disk\": 2}\n",
+    ),
+    ("tests/stored/shop.Second.jsonl", "{\"dev\": 1}\n"),
+    ("tests/stored/shop.Beside.json", "{\"dev\": 1}\n"),
+    ("tests/stored/shop.Beside.jsonl", "{\"dev\": 1}\n"),
+    (
+        "tests/stored/shop.Neither.json",
+        "{\"dev\": 1, \"disk\": 2}\n",
+    ),
+    (
+        "tests/stored/shop.Neither.jsonl",
         "{\"dev\": 1, \"disk\": 2}\n",
     ),
     ("tests/stored/shop.Take.json", "{\"dev\": 1}\n"),
@@ -480,6 +513,8 @@ fn an_older_one_reads() {
         include_str!(\"stored/shop.Take.json\"),
         include_str!(\"stored/shop.Both.json\"),
         include_str!(\"stored/shop.Both.jsonl\"),
+        include_str!(\"stored/shop.Second.jsonl\"),
+        include_str!(\"stored/shop.Beside.jsonl\"),
         include_str!(\"stored/shop.Newer.json\"),
         include_str!(\"stored/shop.Emptied.json\"),
         include_str!(\"stored/shop.Strange.json\"),
@@ -491,7 +526,12 @@ fn an_older_one_reads() {
         include_str!(\"stored/shop.Loose.json\"),
         include_str!(\"stored/shop.Flat.json\"),
     ];
-    assert_eq!(texts.len(), 13);
+    assert_eq!(texts.len(), 15);
+}
+
+#[test]
+fn the_same_one_reads_again() {
+    assert_ne!(include_str!(\"stored/shop.Take.json\"), \"\");
 }
 
 #[test]
@@ -530,18 +570,31 @@ fn told(of: &str) -> [Vec<&'static str>; 2] {
     })
 }
 
-/// Breaks: ask about it all the same; or say nothing of it.
+/// Breaks: ask about it all the same; say nothing of it; or name the last of the tests that read its text.
 #[test]
 fn a_change_that_a_test_shows_is_told_and_not_asked_about() {
     let shown = "`Take` needs `disk`, which a stored one may lack: shown by `old::an_older_one_reads`";
     assert_eq!(told("Take"), [vec![], vec![shown]]);
 }
 
-/// Break: keep one text of a type alone, and what a later one lays beside it takes the place of the first.
+/// Breaks: keep the first text of a type alone, or the last; or look for a test of the first alone that shows the change.
 #[test]
 fn each_text_of_a_type_counts() {
-    let shown = "`Both` needs `disk`, which a stored one may lack: shown by `old::an_older_one_reads`";
-    assert_eq!(told("Both"), [vec![], vec![shown]]);
+    for of in ["Both", "Second", "Beside"] {
+        let shown = format!(
+            "`{of}` needs `disk`, which a stored one may lack: shown by `old::an_older_one_reads`"
+        );
+        assert_eq!(told(of), [vec![], vec![shown.as_str()]]);
+    }
+}
+
+/// Break: name one text of several that do not show the change, and say nothing of the others.
+#[test]
+fn the_texts_that_do_not_show_the_change_are_counted() {
+    let [asked, shown] = told("Neither");
+    let why = "(`tests/stored/shop.Neither.json` and 1 more hold none of the version before without `disk`)";
+    assert!(asked[0].ends_with(why), "{asked:?}");
+    assert_eq!(shown, Vec::<&str>::new());
 }
 
 /// Breaks: take a text that no test names, or that an ignored one names, for a proof.

@@ -87,6 +87,8 @@ use co_core::{
     ScopePlaces,
     SessionRecord,
     SystemClock,
+    TakeSaid,
+    Taken,
     TaskId,
     WATCHER,
     company::{
@@ -1181,6 +1183,20 @@ impl Desk {
         let folder = &self.case.folder;
         folder.create_up_to(id, "Another", &session("local_manager"));
         fs::write(folder.root().join(id).join("plan.md"), text).expect("a plan");
+    }
+
+    /// Records that the developer took `row`, at that clock.
+    pub(crate) fn takes(&self, row: &str) {
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: "local_developer".to_owned(),
+            name: "dry-developer".to_owned(),
+            row: row.to_owned(),
+            repos: Vec::new(),
+            word: None,
+            said: TakeSaid::default(),
+        };
+        self.records([taken.into()]);
     }
 
     /// Records the request `url` as one of `row` that merged, at the folder's clock, days before any command here.

@@ -2926,6 +2926,7 @@ impl Lab {
             seen: None,
             parts: Vec::new(),
             met: Vec::new(),
+            beside: None,
         };
         store.append(
             &task,

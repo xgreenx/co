@@ -1,5 +1,25 @@
 {
   "data": {
+    "repository": {
+      "pullRequests": {
+        "nodes": [
+          {
+            "number": 100,
+            "title": "The page",
+            "body": "Why it is.",
+            "isDraft": true,
+            "createdAt": "2026-12-17T10:00:00Z",
+            "headRefName": "the-page",
+            "baseRefName": "main",
+            "isCrossRepository": false,
+            "additions": 1,
+            "deletions": 1,
+            "files": { "nodes": [{ "path": "a.txt" }] },
+            "commits": { "nodes": [{ "commit": { "oid": "$HEAD" } }] }
+          }
+        ]
+      }
+    },
     "p0": {
       "pullRequest": {
         "title": "The page",

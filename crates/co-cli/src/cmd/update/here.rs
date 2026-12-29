@@ -23,7 +23,10 @@ use co_core::{
 };
 use co_sys::Bytes;
 
-use super::fetch::Sum;
+use super::{
+    fetch::Sum,
+    stepsback::StepsBack,
+};
 use crate::cmd::daemon::compiler::Carried;
 
 /// How long git may take to compare two commits.
@@ -68,7 +71,7 @@ impl Here<'_> {
     pub fn build(&self, commit: &Sha) -> Result<Built, MakeError> {
         let packed = self.clippy(commit)?;
         let program = self
-            .making(commit, &self.folder.join("program"))
+            .making(commit, &self.folder.join("program"), &self.behind())
             .program(&packed)?;
         Ok(Built {
             sum: Sum::of(&program),
@@ -82,12 +85,13 @@ impl Here<'_> {
     pub fn tests(&self, commit: &Sha, scripts: &Path) -> Result<Results, Refusal> {
         let packed = self.clippy(commit)?;
         let folder = self.folder.join("tests");
-        let making = self.making(commit, &folder);
+        let behind = self.behind();
+        let making = self.making(commit, &folder, &behind);
         let laid = making.lay(making.suites(&packed)?)?;
         let results = laid.run(Outside {
             compiler: &self.toolchain.join("bin"),
             scripts,
-            runner: self.runner,
+            runner: &behind,
         });
         Ok(results?)
     }
@@ -96,11 +100,23 @@ impl Here<'_> {
     fn clippy(&self, commit: &Sha) -> Result<Vec<u8>, MakeError> {
         match self.keeps_clippy(commit)? {
             true => Ok(self.carried.packed.to_vec()),
-            false => self.making(commit, &self.folder.join("clippy")).clippy(),
+            false => self
+                .making(commit, &self.folder.join("clippy"), &self.behind())
+                .clippy(),
         }
     }
 
-    fn making<'m>(&'m self, commit: &'m Sha, folder: &'m Path) -> Making<'m> {
+    /// What starts the programs of a build, behind those that somebody waits for.
+    fn behind(&self) -> StepsBack<'_> {
+        StepsBack(self.runner)
+    }
+
+    fn making<'m>(
+        &'m self,
+        commit: &'m Sha,
+        folder: &'m Path,
+        runner: &'m StepsBack<'m>,
+    ) -> Making<'m> {
         Making {
             clone: self.history,
             commit,
@@ -111,7 +127,7 @@ impl Here<'_> {
                 memory: MEMORY,
                 ..Bounds::default()
             },
-            runner: self.runner,
+            runner,
         }
     }
 

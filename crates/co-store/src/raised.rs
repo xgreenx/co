@@ -14,6 +14,7 @@ use co_core::{
     QuestionId,
     Refusal,
     TaskId,
+    details::Say,
 };
 use serde::{
     Deserialize,
@@ -100,7 +101,14 @@ pub enum Stands {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
-    /// The words that answered it: a member's, or the owner's on the page or in a decision.
+    /// The owner chose this one of the answers that the question offered.
+    Chosen {
+        /// The answer.
+        say: Say,
+        /// It with what follows it, for a reader.
+        words: String,
+    },
+    /// The words that answered it: a member's, or the owner's own on the page or in a decision.
     Words(String),
     /// Answered, with no words kept to judge it by: the owner's files alone, or a line an earlier co wrote.
     Wordless,
@@ -109,16 +117,23 @@ pub enum Answer {
 }
 
 impl Answer {
+    /// The answer that agrees to what a question of co's own proposes.
+    pub const YES: &str = "yes";
+
     /// The words that answered; none where none were kept.
     pub fn words(&self) -> Option<&str> {
         match self {
-            Answer::Words(words) => Some(words),
+            Answer::Chosen { words, .. } | Answer::Words(words) => Some(words),
             Answer::Wordless | Answer::TakenBack => None,
         }
     }
 
-    /// Whether its words begin with the word `answer`, in any case: `Yes: the menu goes live` begins with `yes`.
+    /// Whether it is `answer`: the choice itself, `yes` and not `yes, for a week`. Free words and a line that an earlier co
+    /// wrote name no choice, so theirs begin with it, in any case: `Yes: the menu goes live` begins with `yes`.
     pub fn says(&self, answer: &str) -> bool {
+        if let Answer::Chosen { say, .. } = self {
+            return say.is_given_by(answer);
+        }
         let words = self.words().unwrap_or_default().trim_start();
         let Some((head, rest)) = words.split_at_checked(answer.len()) else {
             return false;
