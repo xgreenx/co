@@ -1,4 +1,4 @@
-//! `co pr hand` as its author runs it: from the blank form to a request that is ready.
+//! `co pr hand` as its author runs it, from the blank form to a request that is ready, and `co pr take` as its reviewer does.
 
 use std::{
     error::Error,
@@ -21,6 +21,7 @@ use super::{
     Case,
     Checkout,
     NEW,
+    TAKEN,
 };
 use crate::ran::Ran;
 
@@ -80,6 +81,14 @@ impl Case {
                 .any(|write| call.starts_with(write))
         };
         calls.filter(writes).collect()
+    }
+
+    /// What `co pr take` prints to the reviewer in the folder of `checkout`.
+    fn takes(&self, checkout: &Checkout) -> String {
+        let ran = self.co("peer", &["pr", "take", NEW], &checkout.path());
+        assert_eq!(ran.code, Some(0), "{}{}", ran.out, ran.err);
+        assert!(ran.out.starts_with(TAKEN), "{}", ran.out);
+        ran.out
     }
 }
 
@@ -170,5 +179,52 @@ fn a_request_is_handed_in_by_its_form_alone() -> Result<(), Box<dyn Error>> {
     assert_eq!(written.len(), 2, "{written:?}");
     assert!(written[0].starts_with("pr edit "), "{written:?}");
     assert_eq!(written[1], format!("pr ready {NEW}"));
+    Ok(())
+}
+
+/// Breaks: give a review without its change or its form; name a file that is not there; empty what its reviewer filled in at a
+/// second take; or refuse the review, whose seat is taken, where GitHub does not answer.
+#[test]
+fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    let head = checkout.commit("a.txt", "two\n");
+    case.gh(&head, &base);
+    case.linked(NEW);
+
+    let told = case.takes(&checkout);
+    let parts = told.lines().filter_map(|line| line.strip_prefix("- "));
+    let parts = parts
+        .map(fs::read_to_string)
+        .collect::<Result<Vec<_>, _>>()?;
+    let first = parts.first().ok_or_else(|| format!("no part: {told}"))?;
+    assert!(first.contains(&format!("head: {head}")), "{first}");
+    assert!(parts.concat().contains("-one\n+two"), "{told}");
+    let form = |told: &str| {
+        let mut lines = told.lines();
+        let form = lines.find_map(|line| line.strip_prefix("Your review's form: "));
+        form.map(PathBuf::from)
+            .ok_or_else(|| format!("no form: {told}"))
+    };
+    let path = form(&told)?;
+    let blank = fs::read_to_string(&path)?;
+    assert!(blank.contains(&head), "{blank}");
+    let filled = blank.replace(r#""decision": """#, r#""decision": "approve""#);
+    assert_ne!(filled, blank);
+    fs::write(&path, &filled)?;
+    assert_eq!(form(&case.takes(&checkout))?, path);
+    assert_eq!(fs::read_to_string(&path)?, filled);
+
+    fs::write(case.tools.path().join("gh"), "#!/bin/sh\nexit 1\n")?;
+    let told = case.takes(&checkout);
+    for said in [
+        "The change is not written to files: ",
+        "Its form is not written: ",
+    ] {
+        assert!(told.contains(said), "{said}: {told}");
+    }
+    assert_eq!(fs::read_to_string(&path)?, filled);
     Ok(())
 }

@@ -180,6 +180,10 @@ use co_store::{
     },
 };
 use co_watch::{
+    calls::{
+        TakeRoute,
+        Taken,
+    },
     crowded::{
         CrowdAsk,
         CrowdRoute,
@@ -236,6 +240,9 @@ const LATER: &str = concat!("https://github.com/", account!(), "/", name!(), "/p
 const SHOP: &str = "https://github.com/ada/shop/pull/4";
 /// The branch the checkout and PR 31 share.
 pub(crate) const BRANCH: &str = "t-link";
+
+/// What the stand-in daemon says of a review that a member took.
+const TAKEN: &str = "yours: the review of a page";
 
 /// What `gh pr view` prints of a PR.
 #[derive(Serialize)]
@@ -342,6 +349,12 @@ impl Case {
             }
             if asked.route == LastMergeLinesRoute::NAME {
                 return Answer::of(&Vec::<MergeLine>::new());
+            }
+            if asked.route == TakeRoute::NAME {
+                return Answer::of(&Taken {
+                    change: pull(NEW).into(),
+                    said: TAKEN.to_owned(),
+                });
             }
             if asked.route == TokenRoute::NAME && hands.load(Ordering::Relaxed) {
                 return Answer::of(&Handed::Token(Secret("a-token".to_owned())));
