@@ -35,8 +35,12 @@ static PAGE: LazyLock<Regex> = pattern!(
 
 /// The addresses of our own sites that a text may name. The listed addresses leave, no page of them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "BTreeSet<String>")]
-pub struct OwnSites(BTreeSet<String>);
+#[serde(try_from = "BTreeSet<String>", into = "BTreeSet<String>")]
+pub struct OwnSites {
+    listed: BTreeSet<String>,
+    /// The repositories, `owner/name` in small letters, that may be named as one of them is.
+    repositories: BTreeSet<String>,
+}
 
 /// An address in the list of our sites that is more or less than a site's.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
@@ -51,12 +55,34 @@ impl TryFrom<BTreeSet<String>> for OwnSites {
     fn try_from(sites: BTreeSet<String>) -> Result<OwnSites, NoSite> {
         match sites.iter().find(|site| !SITE.is_match(site)) {
             Some(site) => Err(NoSite(site.clone())),
-            None => Ok(OwnSites(sites)),
+            None => Ok(OwnSites {
+                listed: sites,
+                repositories: BTreeSet::new(),
+            }),
         }
     }
 }
 
+impl From<OwnSites> for BTreeSet<String> {
+    fn from(sites: OwnSites) -> BTreeSet<String> {
+        sites.listed
+    }
+}
+
 impl OwnSites {
+    /// The same beside `repositories`, a path in one of which is no page of a site.
+    #[must_use]
+    pub fn beside<'r>(
+        &self,
+        repositories: impl IntoIterator<Item = &'r str>,
+    ) -> OwnSites {
+        let repositories = repositories.into_iter().map(str::to_lowercase);
+        OwnSites {
+            listed: self.listed.clone(),
+            repositories: repositories.collect(),
+        }
+    }
+
     /// `text` with a plain word in the place of each of them, written whole or as its host alone, so that an `@` before one
     /// still has a name behind it. One counts as a word of its own, in brackets or before the marks that end a sentence:
     /// with anything else around it, a reader or their program may take it for another address.
@@ -79,21 +105,28 @@ impl OwnSites {
     }
 
     /// Whether `text`, a folded one, names a page of one of them, with `https://` or without. The end of another host, such
-    /// as `beta.` before one, makes it that host's page, and a word with a `/` before one a repository of that name.
+    /// as `beta.` before one, makes it that host's page, and the owner and a `/` before one the repository of that name.
     pub(crate) fn have_a_page_in(&self, text: &str) -> bool {
         let text = text.to_lowercase();
-        self.0
+        self.listed
             .iter()
             .filter_map(|site| site.strip_prefix(HTTPS))
             .any(|host| {
                 text.match_indices(host).any(|(start, _)| {
                     let ahead = &text[..start];
-                    let ahead = ahead
-                        .strip_suffix('/')
-                        .unwrap_or(ahead)
-                        .trim_end_matches(['.', '-', '_']);
-                    let another = ahead.ends_with(char::is_alphanumeric);
-                    !another && PAGE.is_match(&text[start + host.len()..])
+                    let marks = ['.', '-', '_'];
+                    let another = ahead
+                        .trim_end_matches(marks)
+                        .ends_with(char::is_alphanumeric);
+                    let is_repository = ahead.strip_suffix('/').is_some_and(|ahead| {
+                        let owned = |c: char| c.is_alphanumeric() || marks.contains(&c);
+                        let owner = &ahead[ahead.trim_end_matches(owned).len()..];
+                        let owner = owner.trim_start_matches(marks);
+                        self.repositories.contains(&format!("{owner}/{host}"))
+                    });
+                    !another
+                        && !is_repository
+                        && PAGE.is_match(&text[start + host.len()..])
                 })
             })
     }
@@ -102,6 +135,6 @@ impl OwnSites {
     fn names(&self, word: &str) -> bool {
         let host = word.strip_suffix("'s").or(word.strip_suffix("\u{2019}s"));
         let host = host.unwrap_or(word);
-        self.0.contains(word) || self.0.contains(&format!("{HTTPS}{host}"))
+        self.listed.contains(word) || self.listed.contains(&format!("{HTTPS}{host}"))
     }
 }

@@ -285,16 +285,19 @@ fn a_page_of_our_own_site_stays_also_when_shown() {
         "It is shop.test\u{2044}x\u{2044}somebody",
         "It is shop.test\u{2215}x\u{2215}somebody",
         "请打开shop.test/x/somebody",
+        "See see/shop.test/x/somebody.",
+        "See x-owner/shop.test/x/somebody.",
         "Both shop.test and shop.test/x/somebody",
     ] {
         for shown in [None, Some(text)] {
-            let leaving = Leaving::of(text, Vec::new(), shown, &sites(), &approvals());
+            let sites = sites().beside(["Owner/shop.test"]);
+            let leaving = Leaving::of(text, Vec::new(), shown, &sites, &approvals());
             assert_eq!(leaving, Err(Stays::Page), "{text}, shown: {shown:?}");
         }
     }
 }
 
-/// Break: take the end of another host or a repository's name for our own site, a number for a part of a page, or the mark
+/// Break: take the end of another host or the name of a repository of the sources for our own site, a number for a part of a page, or the mark
 /// that ends a sentence for a query.
 #[test]
 fn a_shown_page_of_a_site_that_is_not_listed_leaves() {
@@ -303,12 +306,14 @@ fn a_shown_page_of_a_site_that_is_not_listed_leaves() {
         "It is myshop.test/x/somebody.",
         "It is shop.test.example/x/somebody.",
         "It is in owner/shop.test/src/app.rs.",
+        "It is in _Owner/shop.test/src/app.rs_.",
         "See owner/shop.test#12.",
         "In shop.test #12 it is mended.",
         "Is it on **shop.test?**",
         "Is it on shop.test / beta.shop.test?",
     ] {
-        let leaving = Leaving::of(text, Vec::new(), [text], &sites(), &approvals());
+        let sites = sites().beside(["Owner/shop.test"]);
+        let leaving = Leaving::of(text, Vec::new(), [text], &sites, &approvals());
         assert!(leaving.is_ok(), "{text}: {leaving:?}");
     }
 }

@@ -251,11 +251,13 @@ impl<'q> Asking<'q> {
                 let mut seen = BTreeSet::new();
                 proofs.retain(|proof| seen.insert(proof.clone()));
                 let looked_up = heard.answered.values().map(String::as_str);
+                let files = shelf.files.iter();
+                let sites = self.sites.beside(files.map(|of| of.repository.as_str()));
                 match Leaving::of(
                     &written.text,
                     proofs,
                     looked_up,
-                    self.sites,
+                    &sites,
                     self.approvals,
                 ) {
                     Ok(leaving) => Reply::Told(leaving),
