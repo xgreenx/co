@@ -28,8 +28,8 @@ use super::Lab;
 /// The request that dev-1 opened.
 const OVEN: &str = "https://github.com/acme/widgets/pull/41";
 
-/// dev-1 works on a row, holds its request back and asks dev-2, who is free and promised something: the page of dev-2
-/// says each once.
+/// dev-1 holds a row whose request is open, so it is free for another one, as dev-2 is. It holds the request back and asks
+/// dev-2, who read that and promised something: the page of dev-2 says each once.
 /// Breaks, each in turn: no `staff.overview` handler; list the promises of all; leave the holds, the free members or the
 /// asks out.
 #[test]
@@ -84,21 +84,24 @@ fn the_overview_tells_each_part_once() -> Result<(), Box<dyn Error>> {
             "local_dev",
             &["remind", "add", "2999-01-01", other, "--row", &row],
         ),
-        (
-            "local_dev",
-            &["msg", "send", "dev-2", "--ask", "--body-file", ask],
-        ),
+        // Asks are owed from here on.
+        ("local_boss", &["msg", "gate", "on"]),
     ] {
         let ran = lab.run_as(who, args);
         assert_eq!(ran.code, Some(0), "{args:?}: {}", ran.err);
     }
+    let send = ["msg", "send", "dev-2", "--ask", "--body-file", ask];
+    let asked = lab.run_as("local_dev", &send).sent();
+    // One that is not read yet comes with its own text, and the page leaves it out.
+    let read = lab.run(&["msg", "read", &asked]);
+    assert_eq!(read.code, Some(0), "{}", read.err);
     let page = lab.run(&["staff", "overview"]);
     serving.crash();
 
     assert_eq!((page.code, page.err.as_str()), (Some(0), ""));
     let requests = format!("  {OVEN} ({task}, dev-1): ");
     for once in [
-        "  free: dev-2\n",
+        "  free: dev-1, dev-2\n",
         &format!("  dev-1: {row}"),
         &requests,
         &format!(" holds {OVEN} since "),
