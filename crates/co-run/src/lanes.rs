@@ -40,8 +40,16 @@ use crate::{
     silent::Silent,
 };
 
+mod starts;
 mod whole;
 
+pub use starts::{
+    Asked,
+    ProgramName,
+    Source,
+    Start,
+    Started,
+};
 pub use whole::WholeRun;
 
 /// The file's name in the build folder.
@@ -83,6 +91,12 @@ pub struct Lanes {
     record: Renewal,
     #[serde(default)]
     repo: BTreeMap<Repo, RepoRun>,
+    /// The programs that `co <name>` starts, each in place of the shipped row of its name.
+    #[serde(default)]
+    start: BTreeMap<ProgramName, Start>,
+    /// What those programs may not do, beside what co ships.
+    #[serde(default)]
+    guard: BTreeMap<String, starts::Guard>,
 }
 
 impl Switches for Lanes {
@@ -101,6 +115,8 @@ impl Switches for Lanes {
             quiet: _,
             record: _,
             repo: _,
+            start: _,
+            guard: _,
         } = self;
         [
             ("programs_need_gb", programs_need_gb.is_some()),
@@ -373,7 +389,7 @@ struct Cargo<'c> {
 }
 
 /// A program's command line, read as cargo or forge reads it.
-pub trait CommandLine {
+pub(crate) trait CommandLine {
     /// Where the program's own command stands: the first word after its name that is neither an option nor the value of
     /// one of cargo's options or of `valued`.
     fn verb_at(&self, valued: &[&str]) -> Option<usize>;
@@ -784,13 +800,9 @@ impl Lanes {
     /// Whether `command` goes into the queue: the queue starts it, or the build in it, and the settings don't leave it to
     /// be started by hand. One that asks for its help, its version or a list of its tests is free.
     pub fn queues(&self, command: &[String]) -> bool {
-        let asks = |word: &String| {
-            ["--help", "-h", "--version", "-V", "--list"].contains(&word.as_str())
-        };
-        let own = command.iter().take_while(|word| *word != "--");
         let builds = |run: ProgramRun| self.starts(&run.build);
         let queued = self.starts(command) || ProgramRun::of(command).is_some_and(builds);
-        queued && !self.free(command) && !own.into_iter().any(asks)
+        queued && !self.free(command) && !self.asks(command)
     }
 
     /// Whether the settings leave `command`, a program or a script by its name, to be started by hand.

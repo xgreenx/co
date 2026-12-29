@@ -15,7 +15,6 @@ use std::{
     sync::LazyLock,
 };
 
-use clap::CommandFactory as _;
 use co_command::{
     laid::{
         Installed,
@@ -202,6 +201,7 @@ impl Found {
         found.members(&build, expected.as_ref(), staff);
         found.guards(&build);
         found.programs(&build);
+        found.started(&root, &build);
         found.judges(&build);
         found.recall(&build, home);
         found.company(&root, &build, env);
@@ -450,6 +450,37 @@ impl Found {
                 self.told.push(format!(
                     "{what}: {} is not there, so it is passed over",
                     folder.as_ref().display()
+                ));
+            }
+        }
+    }
+
+    /// Each program of `[start]` can be started: no command of co has its name, and its row holds nothing that is never
+    /// read. One without a stand-in is told where the company has stand-ins.
+    fn started(&mut self, root: &Path, build: &Build) {
+        // A file that does not read is told where the files are.
+        let Ok(lanes) = Lanes::of(build) else {
+            return;
+        };
+        let what = format!("build/{}: `[start.", Setting::Lanes);
+        let builds = root.join("bin/builds");
+        for (name, row) in lanes.own_programs() {
+            let name = name.to_string();
+            if Cli::has(&name) {
+                self.wrong.push(format!(
+                    "{what}{name}]` is never read: `co {name}` is a command of co"
+                ));
+            }
+            if row.is_here_unread() {
+                self.wrong.push(format!(
+                    "{what}{name}]`: `here` is never read, since co starts its own copy of that program"
+                ));
+            }
+            let stand_in = builds.join(&name);
+            if builds.is_dir() && !stand_in.exists() {
+                self.told.push(format!(
+                    "{what}{name}]` has no stand-in, so {name} typed alone starts past co: link {} to that of cargo",
+                    stand_in.display()
                 ));
             }
         }
@@ -794,7 +825,7 @@ impl Found {
     /// Each `co` command and option that the texts `expected` names, and the skills below `skills`, name is one of this
     /// program's.
     fn commands(&mut self, root: &Path, expected: Option<&Expected>, skills: &Path) {
-        let cli = Cli::command();
+        let cli = Cli::of_company(&Build::at(root.join("build")));
         let places = expected.map_or(&[][..], |expected| expected.texts.as_slice());
         if expected.is_some() && places.is_empty() {
             self.told.push(format!(

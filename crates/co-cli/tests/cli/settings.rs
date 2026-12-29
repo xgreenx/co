@@ -3342,6 +3342,45 @@ fn a_word_of_a_routing_list_is_a_role_or_a_member() -> Outcome {
     Ok(())
 }
 
+/// Breaks: take a row whose name is a command of co, which never starts; or a `here` that is never read; or don't tell
+/// that a program lacks its stand-in.
+#[test]
+fn a_started_program_that_cannot_start_is_told() -> Outcome {
+    let checkout = Checkout::open()?;
+    let root = checkout.0.path();
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    let lanes = root.join("build/lanes.toml");
+    let text = fs::read_to_string(&lanes)?;
+    let rows = r#"
+[start.run]
+start = ["run"]
+[start.crates]
+start = ["cargo"]
+here = ["cargo", "-q"]
+[start.just]
+start = ["just"]
+"#;
+    fs::write(&lanes, format!("{text}{rows}"))?;
+    let builds = root.join("bin/builds");
+    fs::create_dir_all(&builds)?;
+    for name in ["run", "crates"] {
+        fs::write(builds.join(name), "")?;
+    }
+    let found = Found::at(root, &home, &env, &StaffRoll::Unread)?;
+    let starts = |line: &&String| line.contains("[start.");
+    assert_eq!(
+        found.wrong().iter().filter(starts).collect::<Vec<_>>(),
+        [
+            "build/lanes.toml: `[start.crates]`: `here` is never read, since co starts its own copy of that program",
+            "build/lanes.toml: `[start.run]` is never read: `co run` is a command of co",
+        ]
+    );
+    let said = found.to_string();
+    assert_eq!(said.matches("has no stand-in").count(), 1, "{said}");
+    assert!(said.contains("`[start.just]` has no stand-in"), "{said}");
+    Ok(())
+}
+
 /// Breaks: take any role or any repository, so one spelled wrong guards nothing and nobody hears of it; or refuse one that
 /// is spelled right.
 #[test]
