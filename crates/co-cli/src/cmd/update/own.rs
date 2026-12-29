@@ -158,7 +158,8 @@ impl Work {
         }
     }
 
-    /// Its run at the commit of `wanted`. The queue starts no two runs of one clone at once, and the tests go beside a build.
+    /// Its run at the commit of `wanted`. The queue starts no two runs of one clone at once, so a build takes a free place
+    /// beside the tests.
     pub fn run(self, wanted: &Wanted) -> What {
         let clone = match self {
             Work::Build => &wanted.history,
@@ -214,7 +215,8 @@ pub trait Builds {
     /// Ends the build that goes on, for `why`.
     fn stop(&self, why: &str) -> Result<(), Refusal>;
 
-    /// What came of the tests of `wanted` that macOS alone runs. `newer` as with [`Builds::build`].
+    /// What came of the tests of `wanted` that macOS alone runs. `newer` as with [`Builds::build`]. They begin beside no
+    /// build of a version, and one that has to wait for a place ends them.
     fn tests(
         &self,
         wanted: &mut Wanted,
@@ -236,6 +238,9 @@ pub enum Unbuilt {
     /// Its checks failed before its turn came, or a version came out meanwhile, and nothing else is to be built.
     #[error("nothing is to be built any more")]
     Dropped,
+    /// A version is built first: the tests begin at a later call.
+    #[error("the build of a version goes first")]
+    GivesWay,
     /// It does not compile, takes more than a build may, or its program is not what it has to be.
     #[error("{0}")]
     Faulty(MakeError),
@@ -306,7 +311,14 @@ impl InQueue<'_, '_, '_> {
         })?;
         // Before the turn: a commit that waits for GitHub's program is met again at each call.
         let mut compiler = self.compiler(wanted)?;
-        self.queue.in_turn(work.run(wanted), || {
+        let makes_room = || {
+            if work == Work::Build
+                && let Err(error) = self.ends_tests()
+            {
+                tracing::warn!(%error, "co version: the tests for macOS alone go on before a build");
+            }
+        };
+        self.queue.in_turn(work.run(wanted), makes_room, || {
             if let Some(newer) = newer(&wanted.commit)? {
                 *wanted = newer;
                 compiler = self.compiler(wanted)?;
@@ -326,6 +338,13 @@ impl InQueue<'_, '_, '_> {
             };
             does(&here, &wanted.commit.rev)
         })
+    }
+
+    /// Ends the tests that go on, with what they build. A call that begins them meanwhile finds the build in the queue.
+    fn ends_tests(&self) -> Result<(), Refusal> {
+        let why = "the build of a version waits for its place";
+        self.queue.ends_own(Work::Tests.words(), why)?;
+        Way::ends_left(&self.versions.join(fencetests::FOLDER))
     }
 }
 
@@ -368,7 +387,15 @@ impl Builds for InQueue<'_, '_, '_> {
         wanted: &mut Wanted,
         newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Unbuilt>,
     ) -> Result<Results, Unbuilt> {
-        self.at(Work::Tests, wanted, newer, |here, commit| {
+        // At its turn: a build that is added later finds these tests in the queue.
+        let newer = |than: &Commit| {
+            let builds = self.queue.runs.added_by_co(Work::Build.words());
+            match builds.map_err(Refusal::from)?.is_empty() {
+                true => newer(than),
+                false => Err(Unbuilt::GivesWay),
+            }
+        };
+        self.at(Work::Tests, wanted, &newer, |here, commit| {
             Ok(here.tests(commit, &self.scripts)?)
         })
     }
@@ -552,7 +579,7 @@ impl Way<'_> {
             return Ok(());
         };
         self.forgets(BUILDING)?;
-        self.ends_left()
+        Way::ends_left(&self.folder().join(FOLDER))
     }
 
     /// What a build holds, none while one goes on.
@@ -611,7 +638,7 @@ impl Way<'_> {
         };
         // Of a build that was cut.
         self.forgets(BUILDING)?;
-        if let Err(error) = self.ends_left() {
+        if let Err(error) = Way::ends_left(&self.folder().join(FOLDER)) {
             tracing::warn!(%error, "co version: which builds were cut is not known");
         }
         let Some((named, mut next)) = self.next_own()? else {
@@ -624,7 +651,7 @@ impl Way<'_> {
             Err(why) => {
                 out.print(format_args!("{}: {why}\n", next.version))?;
                 match why {
-                    Unbuilt::Dropped => return Ok(()),
+                    Unbuilt::Dropped | Unbuilt::GivesWay => return Ok(()),
                     // The run's output in the queue holds all of it.
                     Unbuilt::Elsewhere(_) | Unbuilt::Later(_) => {
                         return self.puts_off(&named, &why);
@@ -646,12 +673,10 @@ impl Way<'_> {
         self.writes(BUILT, &Timestamp::now())
     }
 
-    /// Ends what still runs in each fenced folder of a build whose process was itself ended. The caller holds [`LOCK`], so none
-    /// goes on.
-    fn ends_left(&self) -> Result<(), Refusal> {
-        let folder = self.folder().join(FOLDER);
+    /// Ends what still runs in each fenced folder of `folder`, whose process was itself ended. None goes on there.
+    fn ends_left(folder: &Path) -> Result<(), Refusal> {
         let unread = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
-        let Some(fenced) = fs::read_dir(&folder).if_there().map_err(unread)? else {
+        let Some(fenced) = fs::read_dir(folder).if_there().map_err(unread)? else {
             return Ok(());
         };
         let mut left: Result<(), Refusal> = Ok(());

@@ -247,9 +247,8 @@ use co_review::merge::{
     MergeRequest,
 };
 use co_run::{
-    Over,
+    Places,
     Runs,
-    Standing,
 };
 use co_store::{
     order::Subtask,
@@ -5938,10 +5937,10 @@ impl Versions {
     }
 }
 
-/// A version waits for its program and for the tests that macOS alone runs, so those two go at once where the lane has a place
-/// for each. Break: give both one clone.
+/// Breaks: give both one clone, so that a build waits though a place is free; let it wait behind the tests, unseen; or end
+/// what somebody else asked for.
 #[test]
-fn a_version_is_built_beside_the_tests_of_macos_alone() {
+fn a_build_waits_for_the_tests_of_macos_alone_only_where_no_place_is_free() {
     let folder = tempfile::tempdir().expect("a folder");
     let versions = folder.path().join("versions");
     let queue = Runs::at(folder.path().join("runs")).expect("the queue");
@@ -5956,11 +5955,25 @@ fn a_version_is_built_beside_the_tests_of_macos_alone() {
     let two = NonZeroUsize::new(2).expect("two places");
     let now = || SystemClock.now().into();
     let tests = Work::Tests.run(&wanted("fence-tests"));
-    let _tests = queue.add(tests, now()).expect("a place");
+    let words = tests.command.clone();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let tests = queue.add(tests, now()).expect("a place");
+    let same = co_run::What::of("ada", versions.join("ada"), words.clone());
+    let same = queue.add(same, now()).expect("a place");
+    let own = queue.added_by_co(&words).expect("a look");
+    let own: Vec<u64> = own.iter().map(|seen| seen.entry.id).collect();
+    assert_eq!(own, [tests.id()]);
+    drop(same);
+
     let build = Work::Build.run(&wanted("own/build"));
     let build = queue.add(build, now()).expect("a place");
-    let standing = queue.standing(build.entry(), two, &mut Over::default());
-    assert!(matches!(standing.expect("a look"), Standing::First(_)));
+    let (mut build, _log) = build.taken(&queue).expect("its turn");
+    let main = |main| Places {
+        main,
+        ..Places::default()
+    };
+    assert!(!build.is_behind(main(two)).expect("a look"));
+    assert!(build.is_behind(main(NonZeroUsize::MIN)).expect("a look"));
 }
 
 impl Builds for Versions {
@@ -6287,7 +6300,7 @@ fn the_tests_of_a_fence_run_once_at_the_newest_commit_that_passed() {
 
 /// Each commit passes its checks and changes one file. Breaks: run them for each commit; pass by a change of a test for macOS
 /// alone, of the code that they answer for, or of a file that says how a sandbox starts, also where the change takes that out;
-/// pass by the commit after one at which a test failed; or run them again at one commit.
+/// run them again after a test failed, where nothing of theirs changed; or run them again at one commit.
 #[test]
 fn the_tests_of_a_fence_run_only_where_a_change_touches_them() {
     let mut versions = Versions::without_releases([true; 3]);
@@ -6318,16 +6331,32 @@ fn the_tests_of_a_fence_run_only_where_a_change_touches_them() {
     }
     versions.here.results.red =
         ["co-callers callers sandbox::fence::closes".into()].into();
-    for (file, runs) in [("crates/co-sys/src/lib.rs", 1), ("a.md", 1), ("b.md", 1)] {
+    for (file, runs) in [
+        ("crates/co-sys/src/lib.rs", 1),
+        ("a.md", 0),
+        ("crates/co-sys/src/lib.rs", 1),
+    ] {
         let path = program.join(file);
         fs::create_dir_all(path.parent().expect("its folder")).expect("a folder");
-        fs::write(&path, "// another").expect("a file");
+        fs::write(&path, format!("// {}", versions.commits.len())).expect("a file");
         versions.commits.push(program.commit_all("a change"));
         versions.here.passed.push(true);
         versions.fences();
         versions.fences();
         assert_eq!(versions.here.taken().len(), runs, "{file}");
     }
+}
+
+/// Breaks: tell of tests that gave way to a build as of ones that do not run; or leave their commit for good.
+#[test]
+fn tests_of_a_fence_that_gave_way_to_a_build_are_tried_again() {
+    let versions = Versions::without_releases([true; 3]);
+    versions.here.fails.lock().whole().push(Unbuilt::GivesWay);
+    assert_eq!(versions.fences(), None);
+    versions.here.taken();
+    let end = versions.fences();
+    assert!(matches!(end, Some(fencetests::End::Ran { .. })), "{end:?}");
+    assert_eq!(versions.here.taken(), [versions.commits[2].clone()]);
 }
 
 /// Breaks: take a build that did not come for tests that passed, or for ones that ran; or leave the commit for good.
