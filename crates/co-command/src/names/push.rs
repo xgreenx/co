@@ -36,6 +36,8 @@ use super::{
 
 /// How long one git has: a first push of a branch reads all it adds.
 const TIMEOUT: Duration = Duration::from_secs(60);
+/// How the mode of a file begins, one that runs too; not that of a link.
+const FILE: &str = "100";
 /// The mode of a submodule, whose commit lies elsewhere.
 const GITLINK: &str = "160000";
 
@@ -168,7 +170,7 @@ impl Git {
         Ok(String::from_utf8_lossy(&told).into_owned())
     }
 
-    /// What each file that `commit` changes holds in the commit `base`, by its path.
+    /// What each file that `commit` changes holds in the commit `base`, by its path; none for a link and what is no text.
     fn changed(
         &self,
         clone: &Path,
@@ -190,19 +192,21 @@ impl Git {
             else {
                 return Err(NamesError::Shape("list of changed files"));
             };
-            if !none(sha) && mode != GITLINK {
+            if mode.starts_with(FILE) {
                 shas.insert(path.to_owned(), sha.to_owned());
             }
         }
         let asked: String = shas.values().map(|sha| format!("{sha}\n")).collect();
         let held = self.told(clone, &["cat-file", "--batch"], asked)?;
         let mut rest = held.as_slice();
-        shas.iter()
-            .map(|(path, sha)| {
-                let held = Object::next(sha, &mut rest)?.held;
-                Ok((path.clone(), String::from_utf8_lossy(held).into_owned()))
-            })
-            .collect()
+        let mut texts = BTreeMap::new();
+        for (path, sha) in &shas {
+            let held = Object::next(sha, &mut rest)?.held;
+            if let Ok(text) = std::str::from_utf8(held) {
+                texts.insert(path.clone(), text.to_owned());
+            }
+        }
+        Ok(texts)
     }
 
     /// Whether `clone` holds the object `sha`.
