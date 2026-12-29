@@ -4,7 +4,8 @@ members = ["crates/*"]
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.101"
+# The oldest compiler that reads this code: a daemon compiles each commit with the one of its own version.
+rust-version = "1.100"
 license = "FSL-1.1-ALv2"
 publish = false
 
