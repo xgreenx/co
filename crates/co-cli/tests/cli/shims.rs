@@ -48,6 +48,7 @@ use co_fixtures::{
         URL,
     },
 };
+use co_run::ProgramFolders;
 use rustix::process::{
     Pid,
     Signal,
@@ -257,7 +258,8 @@ impl Start {
     fn lines(&self, checkout: &Path) -> StartLines {
         let home = Home::at(self.home.path());
         StartLines {
-            tools: self.tools(),
+            state: self.home.path().join("state"),
+            build: Build::at(checkout.join("build")),
             home,
             checkout: Checkout(checkout.to_owned()),
         }
@@ -265,7 +267,11 @@ impl Start {
 
     /// The daemon's folder of links, in a state folder of this home.
     fn tools(&self) -> Tools {
-        Tools::of(&Home::at(self.home.path()), &self.home.path().join("state"))
+        Tools::of(
+            &Home::at(self.home.path()),
+            &self.home.path().join("state"),
+            &ProgramFolders::default(),
+        )
     }
 
     /// Listens as the store's daemon, and answers each ask with what `reply` says.
@@ -312,12 +318,14 @@ fn a_session_start_puts_the_checkout_s_shims_first_on_path() -> Result<(), Box<d
     let shims = copied.checkout.join("bin/shims");
     let quoted = shims.display().to_string().replace('\'', "'\\''");
     let tools = start.tools();
-    let [cargo, foundry] = &tools.hidden;
+    let [cargo, foundry] = &tools.hidden[..] else {
+        return Err("two folders are hidden".into());
+    };
     assert_eq!(
         fs::read_to_string(&start.file)?,
         format!(
             "export EARLIER=1\ncase \":$PATH:\" in :'{quoted}':'{tools}':*) ;; *) PATH=$(printf %s \"$PATH\" | awk -v \
-             RS=: -v ORS=: -v a='{cargo}' -v b='{foundry}' '$0 != a && $0 != b'); export PATH='{quoted}':'{tools}':\"${{PATH%:}}\" \
+             RS=: -v ORS=: -v f0='{cargo}' -v f1='{foundry}' '1 && $0 != f0 && $0 != f1'); export PATH='{quoted}':'{tools}':\"${{PATH%:}}\" \
              ;; esac\n",
             tools = tools.folder.display(),
             cargo = cargo.display(),
@@ -370,7 +378,7 @@ fn a_session_start_puts_the_stand_ins_of_the_builds_on_path() -> Result<(), Box<
         fs::read_to_string(&start.file)?,
         format!(
             "case \":$PATH:\" in :'{shims}':'{builds}':'{tools}':*) ;; *) PATH=$(printf %s \"$PATH\" | awk -v RS=: -v \
-             ORS=: -v a='{cargo}' -v b='{foundry}' '$0 != a && $0 != b'); export PATH='{shims}':'{builds}':'{tools}':\
+             ORS=: -v f0='{cargo}' -v f1='{foundry}' '1 && $0 != f0 && $0 != f1'); export PATH='{shims}':'{builds}':'{tools}':\
              \"${{PATH%:}}\" ;; esac\n",
             shims = quoted(&shims),
             builds = quoted(&builds),
@@ -379,6 +387,55 @@ fn a_session_start_puts_the_stand_ins_of_the_builds_on_path() -> Result<(), Box<
             foundry = quoted(&tools.hidden[1]),
         )
     );
+    Ok(())
+}
+
+/// Breaks: take a folder without cargo, forge, rustup and foundryup off PATH, or link its programs; read the settings
+/// once for all starts; or give a start no line where they do not read.
+#[test]
+fn a_folder_of_other_programs_stays_on_path() -> Result<(), Box<dyn Error>> {
+    let copied = Copied::new()?;
+    let start = Start::new()?;
+    let at = |below: &str| start.home.path().join(below);
+    for (folder, program) in [
+        (".cargo/bin", "cargo"),
+        (".cargo/bin", "rustfmt"),
+        (".node/bin", "node"),
+    ] {
+        fs::create_dir_all(at(folder))?;
+        fs::write(at(folder).join(program), "#!/bin/sh\n")?;
+    }
+    let build = copied.checkout.join("build");
+    fs::create_dir_all(&build)?;
+    let lines = start.lines(&copied.checkout);
+    let node = at(".node/bin").display().to_string();
+    let cargo = at(".cargo/bin").display().to_string();
+    for settings in [
+        "program_folders = [\"~/.node/bin\", \"~/.cargo/bin\"]\n",
+        "program_folders = 1\n",
+    ] {
+        fs::write(build.join("shell.toml"), settings)?;
+        fs::write(&start.file, "")?;
+        lines.serve(StartAsk {
+            file: start.file.clone(),
+            line: StartLine::Path,
+        })?;
+        let linked: Vec<_> = fs::read_dir(at("state/tools"))?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<Result<_, _>>()?;
+        assert_eq!(linked, ["rustfmt"], "{settings}");
+        for shell in SHELLS {
+            let path = Command::new(shell)
+                .args(["-c", ". \"$1\" && printf %s \"$PATH\"", shell])
+                .arg(&start.file)
+                .env("HOME", start.home.path())
+                .env("PATH", format!("{node}:{cargo}:/usr/bin:/bin"))
+                .output()?;
+            let path = String::from_utf8(path.stdout)?;
+            assert!(path.ends_with(&format!(":{node}:/usr/bin:/bin")), "{path}");
+            assert!(!path.contains(&cargo), "{path}");
+        }
+    }
     Ok(())
 }
 
@@ -407,7 +464,9 @@ fn a_start_whose_links_fail_keeps_the_checkout_s_programs() -> Result<(), Box<dy
 fn a_folder_of_programs_that_is_a_link_gives_no_links() -> Result<(), Box<dyn Error>> {
     let start = Start::new()?;
     let tools = start.tools();
-    let [cargo, foundry] = &tools.hidden;
+    let [cargo, foundry] = &tools.hidden[..] else {
+        return Err("two folders are hidden".into());
+    };
     let other = start.home.path().join("other");
     fs::create_dir_all(&other)?;
     fs::write(other.join("elsewhere"), "")?;
@@ -429,7 +488,9 @@ fn a_folder_of_programs_that_is_a_link_gives_no_links() -> Result<(), Box<dyn Er
 fn starts_at_once_each_lay_the_links() -> Result<(), Box<dyn Error>> {
     let start = Start::new()?;
     let tools = start.tools();
-    let [cargo, _] = &tools.hidden;
+    let [cargo, _] = &tools.hidden[..] else {
+        return Err("two folders are hidden".into());
+    };
     fs::create_dir_all(cargo)?;
     for name in ["rustfmt", "cargo-nextest", "cargo-deny", "clippy-driver"] {
         fs::write(cargo.join(name), "#!/bin/sh\n")?;
@@ -476,7 +537,9 @@ fn a_session_start_puts_links_in_place_of_the_real_programs() -> Result<(), Box<
     let copied = Copied::new()?;
     let start = Start::new()?;
     let tools = start.tools();
-    let [cargo, foundry] = &tools.hidden;
+    let [cargo, foundry] = &tools.hidden[..] else {
+        return Err("two folders are hidden".into());
+    };
     for (folder, name) in [
         (cargo, "cargo"),
         (cargo, "rustup"),

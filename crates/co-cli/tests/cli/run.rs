@@ -929,7 +929,8 @@ fn a_run_of_a_commit_meets_nothing_that_another_run_left() {
 }
 
 /// Breaks: look for programs where whoever adds the run does; hand on a variable of theirs that names a program; lay the
-/// files by a git that reads their settings; start a program from a folder that is not kept; leave out what was done; wait
+/// files by a git that reads their settings; start a program from a folder that is not kept; leave out what was done, or a
+/// folder of the settings without a word; wait
 /// for somebody to make the folder of the run; or do the same to a run of the folder's own files.
 #[test]
 fn a_run_of_a_commit_takes_no_program_that_its_caller_names() {
@@ -963,10 +964,16 @@ fn a_run_of_a_commit_takes_no_program_that_its_caller_names() {
     let of_commit = ["--commit", commit.trim()];
     let keeps = |folder: &str| {
         let table = format!(
-            "[lock]\non = true\nwho = {{ only = [\"one\"] }}\nplaces = []\nkept = [\"{folder}\"]\n"
+            "program_folders = [\"~/.cargo/bin\", \"~/.node/bin\", \"~/.open/bin\", \"~/.gone/bin\"]\n\n\
+             [lock]\non = true\nwho = {{ only = [\"one\"] }}\nplaces = []\nkept = [\"{folder}\", \"~/.node\"]\n"
         );
         fs::write(company.at("build/shell.toml"), table).expect("the table");
     };
+    for folder in [".node/bin", ".node/lib", ".open/bin"] {
+        fs::create_dir_all(case.path(folder)).expect("a folder");
+    }
+    fs::write(case.path(".node/lib/npm.js"), "").expect("a program");
+    symlink("../lib/npm.js", case.path(".node/bin/npm")).expect("a link");
 
     keeps("~/.cargo/bin");
     let place = case.copy("short-commit");
@@ -981,8 +988,13 @@ fn a_run_of_a_commit_takes_no_program_that_its_caller_names() {
     assert_eq!(rest, format!("C|{}|", temporary.display()), "{journal}");
     let programs = programs.canonicalize().expect("a folder");
     let folders: Vec<&str> = path.split(':').collect();
-    assert_eq!(folders.first().map(Path::new), Some(programs.as_path()));
-    let others = folders.iter().skip(1).filter(|one| {
+    let home = case.home.path().canonicalize().expect("the home");
+    let kept = [programs, home.join(".node/bin")];
+    assert_eq!(
+        folders[..2],
+        kept.each_ref().map(|one| one.to_str().expect("text"))
+    );
+    let others = folders.iter().skip(2).filter(|one| {
         !["/usr/bin", "/bin", "/usr/sbin", "/sbin"].contains(one)
             && !one.ends_with("/Developer/usr/bin")
             && !one.ends_with("/XcodeDefault.xctoolchain/usr/bin")
@@ -990,6 +1002,13 @@ fn a_run_of_a_commit_takes_no_program_that_its_caller_names() {
     assert_eq!(others.count(), 0, "{journal}");
     let looks = format!("it looks for its programs in {path}\n");
     assert!(log.contains(&looks), "{log}");
+    for (folder, why) in [
+        (".open/bin", "is not kept whole by the lock"),
+        (".gone/bin", "is not there"),
+    ] {
+        let said = format!("`program_folders`: {} {why}\n", home.join(folder).display());
+        assert!(log.contains(&said), "{log}");
+    }
     let mut lines = log.lines();
     let left = lines.find_map(|line| {
         line.strip_prefix("it does not get these variables of its caller: ")

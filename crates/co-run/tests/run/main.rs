@@ -90,6 +90,7 @@ use co_run::{
     PickedTests,
     Place,
     Places,
+    ProgramFolders,
     Reach,
     Runs,
     RunsError,
@@ -254,7 +255,10 @@ fn a_run() {
             _ => std::env::var_os(script)
                 .map_or(Starts::Folder, |script| Starts::Script(script.into())),
         };
-        let Some(back) = turn.run(starts, &SystemClock).expect("an end") else {
+        let Some(back) = turn
+            .run(starts, &ProgramFolders::default(), &SystemClock)
+            .expect("an end")
+        else {
             break;
         };
         turn = back;

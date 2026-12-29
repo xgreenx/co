@@ -8,6 +8,7 @@ use std::{
 
 use co_command::laid::Places;
 use co_core::{
+    Build,
     Env,
     GitDir,
     Replace as _,
@@ -17,7 +18,10 @@ use co_core::{
     },
 };
 
-use crate::git_in::GitIn;
+use crate::{
+    cmd::hook::shelltoml::ShellToml,
+    git_in::GitIn,
+};
 
 /// The company's settings, in its checkout.
 pub(crate) const OWN: &str = "build/company.toml";
@@ -70,7 +74,10 @@ pub(crate) fn named(root: &Path, env: &Env) -> Result<Option<String>, Box<dyn Er
     let line = format!("{TABLE}\nmain = \"{main}\"");
     let text = text.replacen(TABLE, &line, 1);
     let settings = Settings::read(&file, &text)?;
-    Places::of(&settings)?;
+    Places::of(
+        &settings,
+        ShellToml::folders(&Build::at(root.join("build"))).below_home(),
+    )?;
     if settings.main != main {
         return Err(format!("write `main = \"{main}\"` under `{TABLE}`").into());
     }

@@ -210,6 +210,7 @@ impl Found {
         found.lock(&build, home);
         found.compiles(&build, home);
         found.keeps(&build, home);
+        found.program_folders(&build, home);
         found.commands(&root, expected.as_ref(), &home.claude_skills());
         match Checkout::of(&root, home, env) {
             Ok(checkout) => {
@@ -554,7 +555,9 @@ impl Found {
                 SecretValue::none_in(&company.claude_env, &config.approvals),
             );
         }
-        if let Some(places) = self.hold(&what, Places::of(&company)) {
+        let folders = ShellToml::folders(build);
+        if let Some(places) = self.hold(&what, Places::of(&company, folders.below_home()))
+        {
             self.laid(root, &places, env);
         }
         // The clone can know an old name, so this holds no settings back.
@@ -747,6 +750,24 @@ impl Found {
         if let Some(told) = rules.told_of_keep(home.path()) {
             self.told.push(format!("build/{}: {told}", DiskRules::FILE));
         }
+    }
+
+    /// Each folder where the settings look for programs is there. One that is not is told: another machine may hold it.
+    fn program_folders(&mut self, build: &Build, home: &Home) {
+        // Whether the table reads is told with the others; no line names the usual folders.
+        let Ok(Some(folders)) = ShellToml::of(build).map(|shell| shell.program_folders)
+        else {
+            return;
+        };
+        let gone = folders
+            .within(home.path())
+            .filter(|folder| !folder.is_dir());
+        self.told.extend(gone.map(|folder| {
+            format!(
+                "build/{SHELL}: `program_folders` names {}, and no folder is there: no program is found in it",
+                folder.display()
+            )
+        }));
     }
 
     /// The lock of macOS stands in `home` as `[lock]` of the checkout's `shell.toml` has it. What differs is told: a

@@ -326,7 +326,11 @@ impl Command for SettingsArgs {
                     }
                 }
             }
-            let places = Places::at(&root).map_err(|e| refused(&e))?;
+            let places = Places::at(
+                &root,
+                ShellToml::folders(&Build::at(root.join("build"))).below_home(),
+            )
+            .map_err(|e| refused(&e))?;
             if !hooks {
                 for laid in Laid::ALL {
                     if let Some(wanting) = laid.wants(&places) {

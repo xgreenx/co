@@ -13,6 +13,7 @@ use std::{
 
 use cargo_metadata::Message;
 use co_core::{
+    Build,
     Command,
     CommandRunner as _,
     Env,
@@ -25,6 +26,8 @@ use co_sys::{
     Bytes,
     FreeSpace as _,
 };
+
+use crate::cmd::hook::shelltoml::ShellToml;
 
 use super::{
     BUILD,
@@ -213,9 +216,10 @@ impl Update<'_> {
     /// The environment of what it starts: the real cargo, past the stand-in that sends a member's cargo to the queue.
     pub(crate) fn env_of_builds(&self) -> Result<Env, Refusal> {
         let env = self.env.clone().real();
+        let folders = ShellToml::folders(&Build::at(self.checkout.join("build")));
         Ok(match self.compiler()? {
-            Some(own) => own.env(env),
-            None => env.with_programs(),
+            Some(own) => own.env(env, &folders),
+            None => env.with_programs(&folders),
         })
     }
 

@@ -76,6 +76,7 @@ use crate::{
         Out,
         What,
     },
+    folders::ProgramFolders,
     lanes::{
         Lane,
         Places,
@@ -318,12 +319,13 @@ impl Turn {
         self.runs.standing(&self.entry, places, over)
     }
 
-    /// Runs the command, where `starts` says, and records how it ended. Gives
+    /// Runs the command, where `starts` says and with `folders` behind the others on PATH, and records how it ended. Gives
     /// back a run that the other machine did not take, with its number: it waits in its lane here next, or for that
     /// machine where it goes nowhere else.
     pub fn run(
         mut self,
         starts: Starts<'_>,
+        folders: &ProgramFolders,
         clock: &impl Clock,
     ) -> Result<Option<Turn>, TurnError> {
         let away = self.lane() == Lane::Away;
@@ -339,7 +341,7 @@ impl Turn {
         } else if away && !matches!(starts, Starts::Script(_)) {
             End::Unstarted("its repository has no script for another machine".to_owned())
         } else {
-            self.command(starts)
+            self.command(starts, folders)
         };
         match end {
             End::Refused | End::Unstarted(_)
@@ -577,7 +579,7 @@ impl Turn {
         }
     }
 
-    fn command(&mut self, starts: Starts<'_>) -> End {
+    fn command(&mut self, starts: Starts<'_>, folders: &ProgramFolders) -> End {
         let cache = match &starts {
             // A quiet run has a server of its own, in the class it is meant for.
             Starts::Copy(copies) if !self.entry.quiet => {
@@ -623,7 +625,7 @@ impl Turn {
                     .arg(&what.clone)
                     .arg("--")
                     .args(&words)
-                    .envs(Env::current().without_builds().with_programs().0)
+                    .envs(Env::current().without_builds().with_programs(folders).0)
                     .env(PLACE, self.entry.place.unwrap_or(1).to_string())
                     .env(WAITS, self.runs.waits(self.entry.id))
                     .current_dir(&what.clone);
@@ -631,7 +633,7 @@ impl Turn {
             }
             (Starts::Copy(copies), Some(tree)) => {
                 let copy = copies.at(what, self.entry.place.unwrap_or(1));
-                match copy.command(what, tree, &words) {
+                match copy.command(what, tree, &words, folders) {
                     Ok(command) => {
                         if let Some(told) = copy.told(&command)
                             && let Err(error) = writeln!(io::stdout(), "{told}")
@@ -653,7 +655,7 @@ impl Turn {
                 let mut command = Command::new(&words[0]);
                 command
                     .args(&words[1..])
-                    .envs(Env::current().without_builds().with_programs().0)
+                    .envs(Env::current().without_builds().with_programs(folders).0)
                     .current_dir(what.clone.join(&what.folder));
                 command
             }

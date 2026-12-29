@@ -45,6 +45,7 @@ use crate::cmd::{
         Given,
         Machine,
     },
+    hook::shelltoml::ShellToml,
     toolchain::{
         OwnToolchain,
         OwnToolchains,
@@ -830,9 +831,10 @@ impl OwnCompiler {
     /// starts gets one of the fence's own.
     fn env(&self, toolchain: Option<&OwnToolchain>) -> Env {
         let env = self.env.clone().without_builds();
+        let folders = ShellToml::folders(&self.build);
         let mut env = match toolchain {
-            Some(own) => own.env(env),
-            None => env.with_programs(),
+            Some(own) => own.env(env, &folders),
+            None => env.with_programs(&folders),
         };
         env.0
             .insert("RUST_LOG".into(), "warn,co_callers=info".into());

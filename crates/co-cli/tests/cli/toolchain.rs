@@ -39,6 +39,7 @@ use co_core::{
     RunError,
     System,
 };
+use co_run::ProgramFolders;
 use sha2::{
     Digest as _,
     Sha256,
@@ -232,9 +233,14 @@ fn two_at_once_lay_one_compiler() -> Outcome {
 fn what_it_starts_finds_this_compiler_alone() -> Outcome {
     let server = Server::open()?;
     let own: OwnToolchain = server.whole().laid(&server)?;
+    let home = tempfile::tempdir()?;
+    let at = |below: &str| home.path().join(below).display().to_string();
+    fs::create_dir_all(at(".cargo/bin"))?;
+    fs::write(at(".cargo/bin/rustup"), "")?;
+    let path = format!("{}:/usr/bin:/opt/cargo/bin", at(".cargo/bin"));
     let given = [
-        ("PATH", "/home/ada/.cargo/bin:/usr/bin:/opt/cargo/bin"),
-        ("HOME", "/home/ada"),
+        ("PATH", &*path),
+        ("HOME", &*at("")),
         ("CARGO_HOME", "/opt/cargo"),
         ("RUSTC", "/opt/rustc"),
         ("RUSTC_WRAPPER", "/opt/wrapper"),
@@ -246,7 +252,7 @@ fn what_it_starts_finds_this_compiler_alone() -> Outcome {
         .map(|(name, value)| (name.into(), value.into()))
         .into());
     let bin = own.root().join("bin");
-    let path = format!("{}:/usr/bin:/home/ada/.foundry/bin", bin.display());
+    let path = format!("{}:/usr/bin:{}", bin.display(), at(".foundry/bin"));
     let home = own.root().with_file_name("cargo-home");
     let named: BTreeMap<&OsStr, PathBuf> = [
         ("CARGO_HOME", home.as_path()),
@@ -257,7 +263,7 @@ fn what_it_starts_finds_this_compiler_alone() -> Outcome {
     ]
     .map(|(name, value)| (OsStr::new(name), value.to_owned()))
     .into();
-    let env = own.env(env).0;
+    let env = own.env(env, &ProgramFolders::default()).0;
     let told = env.iter();
     let told: BTreeMap<_, _> = told
         .map(|(name, value)| (name.as_os_str(), PathBuf::from(value)))

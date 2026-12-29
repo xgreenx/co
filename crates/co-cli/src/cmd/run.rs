@@ -87,11 +87,11 @@ use co_run::{
     Job,
     Lane,
     Lanes,
+    LeftOut,
     Look,
     Machine,
     OfPush,
     Out,
-    PROGRAMS,
     Parts,
     PickedTests,
     Place,
@@ -768,8 +768,8 @@ impl<'c, 'e> Queue<'c, 'e> {
         })
     }
 
-    /// `copies`, where a run of a commit takes its programs from the folders of rustup and Foundry that the company's lock
-    /// keeps whole, and nothing of its caller that names others; as they are without a lock.
+    /// `copies`, where a run of a commit takes its programs from the folders of the settings that the company's lock keeps
+    /// whole, and nothing of its caller that names others; as they are without a lock.
     fn standing_alone(&self, copies: Copies) -> Result<Copies, Refusal> {
         let shell = ShellToml::of(self.company.build()).map_err(Refusal::of)?;
         let Some(lock) = shell.lock else {
@@ -780,17 +780,20 @@ impl<'c, 'e> Queue<'c, 'e> {
             .home()
             .and_then(|home| home.path().canonicalize())
             .map_err(|error| Refusal::new(format!("the home of a run: {error}")))?;
-        let mut programs = Vec::new();
-        for folder in PROGRAMS.map(|below| home.join(below)) {
+        let folders = shell.program_folders.unwrap_or_default();
+        let (mut programs, mut left_out) = (Vec::new(), Vec::new());
+        for folder in folders.within(&home) {
             let whole = lock.keeps_whole(&folder, &home);
             let unread = |error| {
                 Refusal::new(format!("the programs in {}: {error}", folder.display()))
             };
-            if whole.map_err(unread)? {
-                programs.push(folder);
+            match whole.map_err(unread)? {
+                true => programs.push(folder),
+                false if folder.exists() => left_out.push(LeftOut::Open(folder)),
+                false => left_out.push(LeftOut::Gone(folder)),
             }
         }
-        Ok(copies.standing_alone(home, programs))
+        Ok(copies.standing_alone(home, programs, left_out))
     }
 
     /// Makes the call to the other machine for the process at the other end of standard input, and ends with the code of
@@ -1600,6 +1603,7 @@ impl TurnArgs {
             )
         };
         let stop = StaffHold::of(queue.company, &what)?;
+        let folders = ShellToml::folders(queue.company.build());
         let mut turn = Turn::take(queue.runs.clone(), entry, io::stdin())?
             .heeding(quiet)
             .ended_after(silence);
@@ -1631,7 +1635,7 @@ impl TurnArgs {
                 Some(lanes) => queue.starts_of(&what, turn.lane(), lanes)?,
                 None => Starts::Folder,
             };
-            let Some(back) = turn.run(starts, &SystemClock)? else {
+            let Some(back) = turn.run(starts, &folders, &SystemClock)? else {
                 break;
             };
             turn = back;

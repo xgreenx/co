@@ -1,6 +1,7 @@
 //! The file Claude Code sources before each Bash command of a session, and the lines that the daemon writes into it.
 
 use co_core::{
+    Build,
     Env,
     Home,
     IfThere as _,
@@ -31,9 +32,12 @@ use std::{
     time::Duration,
 };
 
-use crate::cmd::shims::{
-    Checkout,
-    Tools,
+use crate::cmd::{
+    hook::shelltoml::ShellToml,
+    shims::{
+        Checkout,
+        Tools,
+    },
 };
 
 /// How long a session's start waits for a restarting daemon, and then for its answer: together less than Claude Code
@@ -134,8 +138,10 @@ pub struct StartLines {
     pub home: Home,
     /// The main checkout, whose programs come first on PATH.
     pub checkout: Checkout,
-    /// The folder of links that comes after them, laid at each start.
-    pub tools: Tools,
+    /// The daemon's folder, in which the links that come after them are laid at each start.
+    pub state: PathBuf,
+    /// The settings, which name the folders of the linked programs.
+    pub build: Build,
 }
 
 impl StartLines {
@@ -190,11 +196,13 @@ impl Serves for StartLines {
                 return Err(NoLine::NoShims(self.checkout.shims()));
             }
             StartLine::Path => {
-                let laid = self.tools.lay().map_err(|source| NoLine::Unlaid {
-                    folder: self.tools.folder.clone(),
+                let folders = ShellToml::folders(&self.build);
+                let tools = Tools::of(&self.home, &self.state, &folders);
+                let laid = tools.lay().map_err(|source| NoLine::Unlaid {
+                    folder: tools.folder.clone(),
                     source,
                 });
-                (self.checkout.export(&self.tools), laid)
+                (self.checkout.export(&tools), laid)
             }
             StartLine::Nonomatch => (b"setopt nonomatch\n".to_vec(), Ok(())),
         };

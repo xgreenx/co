@@ -1,5 +1,5 @@
-//! The folder of links that stands on a session's PATH in place of the folders of rustup's and Foundry's programs: each
-//! program of those folders is reached by its name, but those that co starts itself or that install a toolchain.
+//! The folder of links that stands on a session's PATH in place of the folders that hold cargo or forge: each program of
+//! those folders is reached by its name, but those that co starts itself or that install a toolchain.
 
 use std::{
     collections::BTreeSet,
@@ -22,11 +22,11 @@ use co_core::{
     Home,
     IfThere as _,
 };
-use co_run::PROGRAMS;
+use co_run::ProgramFolders;
 use co_sys::PlainFolder;
 use rustix::io::Errno;
 
-/// The programs of those folders that get no link: co starts cargo and forge, and rustup and foundryup install a
+/// The programs that get no link, and by which a folder is hidden: co starts cargo and forge, and rustup and foundryup install a
 /// toolchain.
 const UNLINKED: [&str; 4] = ["cargo", "forge", "rustup", "foundryup"];
 
@@ -40,17 +40,21 @@ pub struct Tools {
     home: PathBuf,
     /// The folder of links, which the daemon alone writes.
     pub folder: PathBuf,
-    /// The folders of the real programs, which leave a session's PATH: `~/.cargo/bin` and `~/.foundry/bin`.
-    pub hidden: [PathBuf; 2],
+    /// The folders which leave a session's PATH: those of the settings that hold a program of [`UNLINKED`], or are not there
+    /// yet.
+    pub hidden: Vec<PathBuf>,
 }
 
 impl Tools {
-    /// The links in the daemon's folder `state`, of the programs under `home`.
-    pub fn of(home: &Home, state: &Path) -> Tools {
+    /// The links in the daemon's folder `state`, of the programs that lie in `folders` under `home`.
+    pub fn of(home: &Home, state: &Path, folders: &ProgramFolders) -> Tools {
+        let hides = |folder: &PathBuf| {
+            !folder.exists() || UNLINKED.iter().any(|name| folder.join(name).exists())
+        };
         Tools {
             folder: state.join("tools"),
             home: home.path().to_owned(),
-            hidden: PROGRAMS.map(|below| home.path().join(below)),
+            hidden: folders.within(home.path()).filter(hides).collect(),
         }
     }
 
@@ -60,8 +64,9 @@ impl Tools {
     pub fn lay(&self) -> io::Result<()> {
         fs::create_dir_all(&self.folder)?;
         let mut linked = BTreeSet::new();
-        for (below, hidden) in PROGRAMS.iter().zip(&self.hidden) {
-            let folder = match PlainFolder::below(&self.home, Path::new(below)) {
+        for hidden in &self.hidden {
+            let below = hidden.strip_prefix(&self.home).map_err(io::Error::other)?;
+            let folder = match PlainFolder::below(&self.home, below) {
                 Ok(folder) => folder,
                 Err(error) => match Errno::from_io_error(&error) {
                     Some(Errno::NOENT) => continue,
