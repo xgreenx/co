@@ -37,17 +37,24 @@ fn approvals() -> Approvals {
         .approvals
 }
 
-/// Why the file `bytes` is left out; none where it is read.
-fn left(bytes: &[u8]) -> Option<LeftOut> {
-    left_of(&mut Allowance::default(), bytes)
+/// Reads files against what is allowed for all of a message.
+trait Reads {
+    /// Why the file `bytes`, which comes with those before it, is left out; none where it is read.
+    fn left(&mut self, bytes: &[u8]) -> Option<LeftOut>;
 }
 
-/// The same for one that comes with others, with `room` for it.
-fn left_of(room: &mut Allowance, bytes: &[u8]) -> Option<LeftOut> {
-    match FileContent::of(bytes.to_vec().into(), room, &approvals()) {
-        FileContent::Read(_) => None,
-        FileContent::Left(why) => Some(why),
+impl Reads for Allowance {
+    fn left(&mut self, bytes: &[u8]) -> Option<LeftOut> {
+        match FileContent::of(bytes.to_vec().into(), self, &approvals()) {
+            FileContent::Read(_) => None,
+            FileContent::Left(why) => Some(why),
+        }
     }
+}
+
+/// Why the file `bytes` is left out where it comes alone; none where it is read.
+fn left(bytes: &[u8]) -> Option<LeftOut> {
+    Allowance::default().left(bytes)
 }
 
 /// The heads of a picture of each kind, `width` by `height` pixels.
@@ -270,9 +277,9 @@ fn a_pdf_of_too_many_pages_is_left_out() {
         assert_eq!(left(&long), Some(LeftOut::Long));
         let mut room = Allowance::default();
         let twenty = form(&objects(20));
-        assert_eq!(left_of(&mut room, &twenty), None);
-        assert_eq!(left_of(&mut room, &twenty), Some(LeftOut::Long));
-        assert_eq!(left_of(&mut room, &form(&objects(10))), None);
+        assert_eq!(room.left(&twenty), None);
+        assert_eq!(room.left(&twenty), Some(LeftOut::Long));
+        assert_eq!(room.left(&form(&objects(10))), None);
     }
     let file = GivenFile {
         number: 2,
