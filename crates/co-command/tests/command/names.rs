@@ -695,7 +695,7 @@ fn private_code_is_searched_for_secrets_alone() -> Outcome {
     let company = Company::new()?;
     company.setting(
         "approvals.toml",
-        "[threads]\nrefuse = ['ghp_[A-Za-z0-9]{36,}']\n[notes]\nrefuse = []\n",
+        "[threads]\nrefuse = ['ghp_[A-Za-z0-9]{36,}']\n[notes]\nrefuse = ['(?i)token=(?P<mixed>\\w{8,})']\n",
     )?;
     let tree = company.git(&["hash-object", "-w", "-t", "tree", "/dev/null"])?;
     let nothing = company.git(&["commit-tree", "-m", "co: nothing", &tree])?;

@@ -297,7 +297,7 @@ fn a_private_repository_s_main_goes_over_once_for_the_next_image() -> Outcome {
             "read -r order\ncase $order in\n*'\"keeps\"'*) printf '%s\\n' \"$order\" > '{brought}'; cat >> '{brought}'; \
              echo \"$order\" | sed 's/.*\"commit\":\"\\([0-9a-f]*\\)\".*/kept \\1/'; exit;;\n\
              *'\"private\":true'*) echo 'base none main {holds}';;\nesac\n\
-             echo \"$order\" > '{sent}'\ncat > /dev/null\n{STARTED}\n{PASSED}\n{}",
+             cat > '{sent}'\n{STARTED}\n{PASSED}\n{}",
             ends(0),
             brought = brought.display(),
             sent = bench.folder().join("sent").display(),
@@ -340,7 +340,8 @@ fn a_private_repository_s_main_goes_over_once_for_the_next_image() -> Outcome {
         log.contains("here, since the search") && log.contains("in its main"),
         "{log}"
     );
-    assert!(!brought.exists() && !bench.folder().join("sent").exists());
+    let sent = fs::read(bench.folder().join("sent"))?;
+    assert!(!brought.exists() && sent.is_empty(), "its files went");
     Ok(())
 }
 
