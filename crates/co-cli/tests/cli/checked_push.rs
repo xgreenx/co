@@ -507,25 +507,51 @@ fn a_join_whose_checks_failed_leaves_no_branch_and_the_next_one_goes() {
     assert_eq!(joins.held(), "");
 }
 
-/// Break: push the commits of a join onto a draft that turned ready while they were checked.
+/// Breaks: push the commits of a join onto a draft that turned ready while they were checked, or onto a request that merged or
+/// closed meanwhile; or list that run as one whose check did not start.
 #[test]
-fn a_join_leaves_a_draft_alone_that_turned_ready_during_its_checks() {
+fn a_join_leaves_a_request_alone_that_moved_on_during_its_checks() {
     let [theirs, own] = Joins::listed();
-    let joins = Joins::of(&[theirs.drafted(), own], |_| None);
+    let [ready, lights] = Joins::listed();
+    let [_, alone] = Joins::listed();
+    let cases = [
+        (
+            [theirs.drafted(), own],
+            vec![ready, lights],
+            "turned ready while your commits",
+        ),
+        (Joins::listed(), vec![alone], "is open no more"),
+    ];
+    for (before, after, why) in cases {
+        let joins = Joins::of(&before, |_| None);
+        let tip = joins.pushes.tip(Joins::THEIRS);
+        let goes_on = joins.pushes.halts("--workspace");
+        let mut call = joins.call();
+        let call = call.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let call = call.spawn().expect("co runs");
+        joins.pushes.halted();
+        let open = joins.pushes.case.path("bin").join("open.json");
+        Listed::told_in(&open, &after);
+        fs::write(goes_on, "0\n").expect("the checks go on");
+        let (went, said) = Joins::ended(call.wait_with_output().expect("its end"));
+        assert!(!went, "{said}");
+        assert!(said.contains(why), "{said}");
+        assert_eq!(joins.pushes.tip(Joins::THEIRS), tip);
+        assert_eq!(joins.held(), "");
+        let listed = joins.pushes.case.passes("ada", &["list", "1"]);
+        assert!(listed.contains("its request takes it no more"), "{listed}");
+    }
+}
+
+/// Break: refuse a join that was asked for with `--anew`, since its request is about to merge.
+#[test]
+fn a_join_asked_for_anew_goes_into_a_request_that_merges_soon() {
+    let joins = Joins::of(&Joins::listed(), |_| Some("its reviews (1 given)"));
     let before = joins.pushes.tip(Joins::THEIRS);
-    let goes_on = joins.pushes.halts("--workspace");
-    let mut call = joins.call();
-    let call = call.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let call = call.spawn().expect("co runs");
-    joins.pushes.halted();
-    let open = joins.pushes.case.path("bin").join("open.json");
-    Listed::told_in(&open, &Joins::listed());
-    fs::write(goes_on, "0\n").expect("the checks go on");
-    let (went, said) = Joins::ended(call.wait_with_output().expect("its end"));
-    assert!(!went, "{said}");
-    assert!(said.contains("turned ready while your commits"), "{said}");
-    assert_eq!(joins.pushes.tip(Joins::THEIRS), before);
-    assert_eq!(joins.held(), "");
+    let ran = joins.call().arg("--anew").output().expect("co runs");
+    let (went, said) = Joins::ended(ran);
+    assert!(went, "{said}");
+    assert_ne!(joins.pushes.tip(Joins::THEIRS), before);
 }
 
 /// Breaks: ask only before the checks whether a ready request is about to merge; or push nothing to a draft that stays one.

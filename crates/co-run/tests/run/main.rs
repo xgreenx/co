@@ -1043,6 +1043,7 @@ fn a_started_run_whose_file_names_no_place_has_the_first() {
         place: None,
         slow_server: None,
         cleared: None,
+        left_out: false,
         tested: None,
         tells: None,
         finds: None,

@@ -186,6 +186,12 @@ impl Seen {
         if entry.cleared.is_some() {
             return Ok(Some("refused by git or a rule after its checks".to_owned()));
         }
+        if entry.left_out {
+            return Ok(Some(
+                "refused after its checks: its request takes it no more, or did not read"
+                    .to_owned(),
+            ));
+        }
         let failed: Vec<String> = checks(entry.id)?
             .iter()
             .filter(|check| check.end.as_ref() != Some(&End::Passed))

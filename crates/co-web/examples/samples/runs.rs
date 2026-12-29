@@ -148,6 +148,7 @@ impl Queue {
             quiet: false,
             slow_server: None,
             cleared: None,
+            left_out: false,
             tested: None,
             tells: None,
             finds: None,

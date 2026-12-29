@@ -1131,6 +1131,17 @@ impl PlaceLine {
         self.of_same_head(change, |one| one.unbuilt = false);
     }
 
+    /// The last commit of `change` is not built, or a push to its branch is still checked: it waits for that in line, and
+    /// whoever is next gets its place. Where that push brings more than the base, it stands first once its author asks again.
+    pub(crate) fn waits_for_build(&self, change: &Finished) {
+        self.of_same_head(change, |one| {
+            one.told = None;
+            one.ran_out = true;
+            one.unbuilt = true;
+        });
+        self.bell.ring();
+    }
+
     /// How `change` stands could not be read. Answers whether its author is to hear of it: once for each time that they ask.
     pub(crate) fn unread(&self, change: &Finished) -> bool {
         let mut is_first = false;

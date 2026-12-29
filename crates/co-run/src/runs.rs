@@ -607,6 +607,7 @@ impl Runs {
             shut: None,
             losses: 0,
             cleared: None,
+            left_out: false,
             ended: None,
             end: None,
             tested: None,
