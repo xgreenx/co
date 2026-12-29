@@ -107,6 +107,18 @@ struct Clippy<'a> {
 impl Clippy<'_> {
     /// Its run in `folder` of the clone, by its number, and the order that the machine got.
     fn run(&self, queue: &Queue, bench: &Bench, folder: &str) -> Outcome<(u64, String)> {
+        let command = ["cargo", "clippy", "--workspace", "--", "-D", "warnings"];
+        self.run_as(&command, queue, bench, folder)
+    }
+
+    /// The same of `command`.
+    fn run_as(
+        &self,
+        command: &[&str],
+        queue: &Queue,
+        bench: &Bench,
+        folder: &str,
+    ) -> Outcome<(u64, String)> {
         let printed = bench.folder().join("printed");
         fs::write(&printed, self.told)?;
         let call = format!(
@@ -117,7 +129,7 @@ impl Clippy<'_> {
         );
         let what = What {
             folder: folder.into(),
-            ..bench.run(&["cargo", "clippy", "--workspace", "--", "-D", "warnings"])?
+            ..bench.run(command)?
         };
         let id = queue.sent_by(bench, what, &call)?;
         let end = match self.code {
@@ -683,7 +695,11 @@ impl Bench {
 #[test]
 fn what_clippy_calls_safe_goes_into_the_files_as_they_stand() -> Outcome {
     let (queue, bench) = (Queue::new(), Bench::open()?);
-    bench.commit(&[("src/lib.rs", TOOL), ("src/other.rs", TOOL)])?;
+    bench.commit(&[
+        ("Cargo.toml", ""),
+        ("src/lib.rs", TOOL),
+        ("src/other.rs", TOOL),
+    ])?;
     let told = CLIPPY.to_owned() + &CLIPPY.replace("src/lib.rs", "src/other.rs");
     let (id, order) = Clippy {
         told: &told,
@@ -734,28 +750,89 @@ fn what_clippy_calls_safe_goes_into_the_files_as_they_stand() -> Outcome {
     Ok(())
 }
 
-/// Break: look for the file from the clone's top alone, though the compiler names it from its workspace's.
+/// Breaks: look for the file from the clone's top, or from the run's own folder up, though the compiler names it from its
+/// workspace's top; pass over the package that the command names; or take a package that the workspace excludes for one of
+/// its own.
 #[test]
-fn the_files_of_a_workspace_below_the_top_are_found() -> Outcome {
+fn a_file_is_found_from_the_top_of_its_workspace_alone() -> Outcome {
     let (queue, bench) = (Queue::new(), Bench::open()?);
-    bench.commit(&[("rust/src/lib.rs", TOOL), ("rust/tool/Cargo.toml", "")])?;
-    for folder in ["rust", "rust/tool"] {
-        let (id, _) = Clippy {
+    let other = format!("// {}\n{TOOL}", "another file ".repeat(20));
+    bench.commit(&[
+        ("Cargo.toml", ""),
+        ("src/lib.rs", &other),
+        ("rust/Cargo.toml", "[workspace]\nexclude = [\"./apart\"]\n"),
+        ("rust/src/lib.rs", TOOL),
+        ("rust/tool/Cargo.toml", ""),
+        ("rust/tool/src/lib.rs", &other),
+        ("rust/apart/Cargo.toml", ""),
+        ("rust/apart/src/lib.rs", TOOL),
+    ])?;
+    let (top, apart) = ("rust/src/lib.rs", "rust/apart/src/lib.rs");
+    for (folder, words, file) in [
+        ("rust", &["--workspace"][..], top),
+        ("rust/tool", &["--workspace"], top),
+        ("", &["--manifest-path", "rust/Cargo.toml"], top),
+        ("", &["--manifest-path=rust/tool/Cargo.toml"], top),
+        ("rust", &["--manifest-path", "apart/Cargo.toml"], apart),
+        ("rust/apart", &[], apart),
+    ] {
+        let clippy = Clippy {
             told: CLIPPY,
             code: 101,
-        }
-        .run(&queue, &bench, folder)?;
-        let mends = queue.runs.mends(id)?.ok_or("a patch")?;
+        };
+        let command = [&["cargo", "clippy"], words].concat();
+        let (id, _) = clippy.run_as(&command, &queue, &bench, folder)?;
+        let mends = queue.runs.mends(id)?.ok_or_else(|| queue.output(id))?;
         let mended = mends
             .apply(&bench.clone, &System::default())
             .map_err(|why| why.to_string())?;
-        assert_eq!(mended.files, ["rust/src/lib.rs"]);
-        assert_eq!(
-            fs::read_to_string(bench.clone.join("rust/src/lib.rs"))?,
-            MENDED
-        );
-        bench.put("rust/src/lib.rs", TOOL)?;
+        assert_eq!(mended.files, [file], "{folder}: {words:?}");
+        assert_eq!(fs::read_to_string(bench.clone.join(file))?, MENDED);
+        bench.put(file, TOOL)?;
     }
+    Ok(())
+}
+
+/// Breaks: show the owner who asked for data the text in its place, or drop a line of it.
+#[test]
+fn data_that_the_owner_asked_for_stays_data() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    bench.commit(&[("Cargo.toml", ""), ("src/lib.rs", TOOL)])?;
+    let built = "{\"reason\":\"build-finished\",\"success\":false}\n";
+    let told = CLIPPY.to_owned() + built;
+    let clippy = Clippy {
+        told: &told,
+        code: 101,
+    };
+    let command = ["cargo", "clippy", "--message-format=json"];
+    let (id, _) = clippy.run_as(&command, &queue, &bench, "")?;
+    let log = queue.output(id);
+    assert!(log.contains(&told), "{log}");
+    assert_eq!(queue.runs.mends(id)?, None);
+    Ok(())
+}
+
+/// Break: keep whatever a run offers, however much: code that is compiled there can print such lines without an end.
+#[test]
+fn what_a_run_offers_is_kept_up_to_a_bound() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    bench.commit(&[
+        ("Cargo.toml", ""),
+        ("src/lib.rs", TOOL),
+        ("src/other.rs", TOOL),
+    ])?;
+    let one = CLIPPY.lines().next().ok_or("a line")?;
+    let long = format!("\"rendered\":\"{}", "x".repeat(150_000));
+    let long = one.replacen("\"rendered\":\"", &long, 1) + "\n";
+    let last = one.replace("src/lib.rs", "src/other.rs") + "\n";
+    let told = long.repeat(8_000_000 / long.len() + 1) + &long + &last;
+    let (id, _) = Clippy {
+        told: &told,
+        code: 101,
+    }
+    .run(&queue, &bench, "")?;
+    let offer = queue.runs.mends(id)?.ok_or("a patch")?.offer(id);
+    assert!(offer.contains("src/lib.rs;"), "{offer}");
     Ok(())
 }
 
@@ -764,7 +841,7 @@ fn the_files_of_a_workspace_below_the_top_are_found() -> Outcome {
 #[test]
 fn a_run_without_a_safe_rewrite_offers_none() -> Outcome {
     let (queue, bench) = (Queue::new(), Bench::open()?);
-    bench.commit(&[("src/lib.rs", TOOL), ("run.sh", TOOL)])?;
+    bench.commit(&[("Cargo.toml", ""), ("src/lib.rs", TOOL), ("run.sh", TOOL)])?;
     fs::write(bench.folder().join("beyond.rs"), TOOL)?;
     let judged: String = CLIPPY
         .split_inclusive('\n')
@@ -820,7 +897,7 @@ fn a_link_is_no_file_to_rewrite() -> Outcome {
     bench.git(&["commit", "-q", "--no-verify", "-m", "a link"])?;
     // A run that changes a link stays here.
     bench.push("trunk")?;
-    bench.commit(&[("src/lib.rs", TOOL)])?;
+    bench.commit(&[("Cargo.toml", ""), ("src/lib.rs", TOOL)])?;
     let (id, _) = Clippy {
         told: &adds().replace("src/lib.rs", "link.rs"),
         code: 101,
@@ -835,7 +912,7 @@ fn a_link_is_no_file_to_rewrite() -> Outcome {
 #[test]
 fn what_is_told_twice_is_written_once() -> Outcome {
     let (queue, bench) = (Queue::new(), Bench::open()?);
-    bench.commit(&[("src/lib.rs", TOOL)])?;
+    bench.commit(&[("Cargo.toml", ""), ("src/lib.rs", TOOL)])?;
     let adds = adds();
     assert_eq!(adds.matches("// one").count(), 2, "{adds}");
     let (id, _) = Clippy {
