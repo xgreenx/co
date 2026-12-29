@@ -2008,6 +2008,20 @@ fn a_seat_given_back_can_be_taken_before_the_next_pass() {
     );
 }
 
+/// Break: open the seat for its earlier reader, whose ask moved on, and who reads now loses theirs.
+#[test]
+fn who_had_a_seat_before_its_ask_moved_gives_nothing_back() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Working);
+    seats.called();
+    let text = seats.take(FIRST, None).unwrap();
+    seats.close(FIRST);
+    let sends = &seats.desk.duties.sends;
+    sends.ask(SECOND, &text, Wake::Now).unwrap();
+    assert!(seats.leave(FIRST, URL).unwrap_err().contains("no review"));
+    assert_eq!(seats.open(SECOND), 1);
+}
+
 /// Break: take the seat from the one who alone can fill it, and the next pass calls them again.
 #[test]
 fn who_alone_can_fill_a_seat_does_not_give_it_back() {

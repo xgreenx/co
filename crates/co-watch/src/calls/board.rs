@@ -764,14 +764,23 @@ impl SeatTakes {
     fn leave(&self, member: &str, change: ChangeName) -> Result<String, NotLeft> {
         let turn = self.board.turn();
         let change = self.board.listed(change);
-        let held = self
-            .board
-            .own(&change, member, |seat| (seat.alone, seat.text.clone()));
-        let text = match held {
-            None => return Err(NotLeft::NoSeat(change)),
-            Some((true, _)) => return Err(NotLeft::Alone(change)),
-            Some((false, text)) => text,
+        let held = self.board.own(&change, member, |seat| {
+            (seat.alone, seat.text.clone(), seat.readers.clone())
+        });
+        let Some((alone, text, readers)) = held else {
+            return Err(NotLeft::NoSeat(change));
         };
+        // An ask that its member had not begun may have moved on since the last pass, and the seat with it.
+        let moved = |mailroom: &Mailroom| {
+            let mut others = readers.iter().filter(|reader| *reader != member);
+            others.any(|reader| mailroom.inbox(reader).told(&[&text]).is_some())
+        };
+        if self.sends.room.read(moved) {
+            return Err(NotLeft::NoSeat(change));
+        }
+        if alone {
+            return Err(NotLeft::Alone(change));
+        }
         self.sends.take_back(&text)?;
         let now = self.sends.clock.now().into();
         self.board.own(&change, member, |seat| {
