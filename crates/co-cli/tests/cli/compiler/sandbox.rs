@@ -15,6 +15,9 @@ use co_fixtures::Program as _;
 
 use super::*;
 
+/// A run of the queue sets it, and `xcrun` then starts `xcodebuild` for each question: seconds in place of a hundredth of
+/// one, and more beside other builds. The daemon has none.
+const NO_CACHE: &str = "xcrun_nocache";
 /// The clippy that compiles in these tests: the one that they are built with, else what `cargo build --release` makes in its
 /// folder.
 pub(crate) const TESTED: &str = match option_env!("TESTED_CLIPPY") {
@@ -190,6 +193,7 @@ fn an_index_is_compiled_by_the_compiler_of_its_own_folder() -> Outcome {
         fs::set_permissions(&program, Permissions::from_mode(0o755))?;
     }
     let mut env = Env::current();
+    env.0.remove(OsStr::new(NO_CACHE));
     let path = env.0.remove(OsStr::new("PATH")).unwrap_or_default();
     let path = env::join_paths([rustups].into_iter().chain(env::split_paths(&path)))?;
     env.0.insert("PATH".into(), path.clone());
@@ -216,6 +220,7 @@ fn an_index_is_compiled_by_the_compiler_of_its_own_folder() -> Outcome {
         .args(["--toolchain", sysroot.trim()])
         .env("PATH", path)
         .env("CO_CLIPPY", TESTED)
+        .env_remove(NO_CACHE)
         .current_dir(&clone)
         .status()?;
     assert!(make.success());
@@ -258,6 +263,7 @@ fn this_program_compiles_the_index_of_a_commit() -> Outcome {
     fs::write(clone.join("src/main.rs"), "fn main() {\n    arrive();\n}\n")?;
     let bad = clone.commit_all("a call of nothing").parse()?;
     let mut env = Env::current();
+    env.0.remove(OsStr::new(NO_CACHE));
     env.0.insert("STATION_TOKEN".into(), "a secret".into());
     env.0.insert("CO_CLIPPY".into(), TESTED.into());
     let link = world.path().join("co-current");

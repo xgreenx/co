@@ -91,6 +91,7 @@ use co_run::{
     Files,
     Follow,
     GITHUB,
+    GRACE,
     Goes,
     Host,
     Job,
@@ -102,6 +103,7 @@ use co_run::{
     Line,
     Look,
     Machine,
+    OURS,
     OfPush,
     Out,
     Parts,
@@ -615,6 +617,27 @@ impl<'c, 'e> Queue<'c, 'e> {
             true => Ok((turn, log)),
             false => Err(Refusal::new(format!("run {id} was taken out of the queue"))),
         }
+    }
+
+    /// Ends each run of `command` that `co` itself added, for `why`.
+    pub(crate) fn ends_own(&self, command: &[&str], why: &str) -> Result<(), Refusal> {
+        let out = Out {
+            by: OURS.to_owned(),
+            why: why.to_owned(),
+            at: SystemClock.now().into(),
+        };
+        for seen in self.runs.unsettled()? {
+            let what = &seen.entry.what;
+            if !seen.state.open() || what.owner != OURS || what.command != command {
+                continue;
+            }
+            match self.runs.take_out(seen.entry.id, &out, GRACE) {
+                // It ended by itself meanwhile.
+                Ok(_) | Err(RunsError::Over { .. }) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(())
     }
 
     /// Refused where the disk has no room for what a run builds, once programs of ended runs made some.
