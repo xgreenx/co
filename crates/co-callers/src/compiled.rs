@@ -117,10 +117,10 @@ const WRAPPER: &str = "RUSTC_WORKSPACE_WRAPPER";
 const MOST_FACTS: u64 = 256 * 1024 * 1024;
 /// The file in which cargo writes down each package of a workspace.
 const LOCK: &str = "Cargo.lock";
-/// What is said of one of ours that lacks what a `Cargo.toml` asks for.
-const BEHIND: &str = "error: its Cargo.lock is behind its Cargo.toml";
 /// The most bytes of it that are read.
 const MOST_LOCK: u64 = 16 * 1024 * 1024;
+/// What is said of one of ours that lacks what a `Cargo.toml` asks for.
+const BEHIND: &str = "error: its Cargo.lock is behind its Cargo.toml";
 
 /// Why a repository gave no facts.
 #[derive(Debug, thiserror::Error)]

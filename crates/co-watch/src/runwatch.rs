@@ -90,6 +90,8 @@ const RUN_LINES: usize = 20;
 /// What a held row's failure adds: its alert holds over several runs and has no task yet.
 /// A job log line's timestamp prefix, as GitHub writes it.
 static STAMP: LazyLock<Regex> = pattern!(r"^\x{feff}?\d{4}-\d\d-\d\dT[\d:.]+Z ?");
+// The patterns below read a job's log, which is text alone: GitHub's annotations name a failed step, and neither its tests nor
+// its crates.
 /// A test's end as nextest prints it, `FAIL [   0.006s] (12/80) crate::binary module::test`: its status, its crate, its
 /// binary and its name. `[> 60.000s]` is of a test that goes on. Only what a crate, a binary and a path of modules hold:
 /// a pull request's own test prints what it likes, and a name goes into a message.
