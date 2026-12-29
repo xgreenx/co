@@ -124,18 +124,6 @@ impl Fault {
     }
 }
 
-impl Display for Fault {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        match self {
-            Fault::Duty { duty, key } => write!(f, "{duty}, {key}"),
-            Fault::Error { module } => write!(f, "an error of {module}"),
-            Fault::Panic { file } => write!(f, "a panic in {file}"),
-            Fault::Unread { path } => write!(f, "the state {}", path.display()),
-            Fault::Warning { module, .. } => write!(f, "a warning of {module}"),
-        }
-    }
-}
-
 /// The faults in a stretch of time.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Faults(BTreeMap<Fault, Met>);
