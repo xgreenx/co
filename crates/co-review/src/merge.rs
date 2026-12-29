@@ -513,6 +513,26 @@ pub struct Stop {
     pub why: String,
     /// Who lifts it, where its cause says more than its kind.
     by: Option<Mover>,
+    /// The part of `why` that stays while it stands; none where that is all of it.
+    fault: Option<String>,
+}
+
+/// What the checks of a request still owe.
+struct OwedChecks {
+    /// What is wrong with those that ended, or that some run.
+    fault: String,
+    /// Those that run beside a fault.
+    running: Vec<String>,
+}
+
+impl fmt::Display for OwedChecks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.fault)?;
+        if !self.running.is_empty() {
+            write!(f, "; still running: {}", self.running.join(", "))?;
+        }
+        Ok(())
+    }
 }
 
 impl Stop {
@@ -521,7 +541,21 @@ impl Stop {
             kind,
             why,
             by: None,
+            fault: None,
         }
+    }
+
+    /// The stop of this `kind` for what the checks owe.
+    fn checks(kind: StopKind, owed: OwedChecks) -> Stop {
+        Stop {
+            fault: Some(owed.fault.clone()),
+            ..Stop::new(kind, owed.to_string())
+        }
+    }
+
+    /// The part of `why` that stays while it stands.
+    pub(crate) fn fault(&self) -> &str {
+        self.fault.as_deref().unwrap_or(&self.why)
     }
 
     /// The same, which `mover` lifts; as its kind says where there is none.
@@ -766,7 +800,7 @@ impl State {
     }
 
     /// What its checks still owe, but for what came before the look they `read`.
-    fn unread_checks(&self, read: Option<At>) -> Option<String> {
+    fn unread_checks(&self, read: Option<At>) -> Option<OwedChecks> {
         // Any look read a check GitHub gives no time for.
         self.owed_checks()
             .filter(|_| match self.standing.ci.last_owed {
@@ -777,7 +811,7 @@ impl State {
 
     /// What the checks still owe: the failed ones by name, those that GitHub never started apart and those billing kept from
     /// starting aside, that they failed where GitHub names none, or that some run.
-    fn owed_checks(&self) -> Option<String> {
+    fn owed_checks(&self) -> Option<OwedChecks> {
         let ci = &self.standing.ci;
         let (unstarted, failed): (Vec<&str>, Vec<&str>) = ci
             .failing
@@ -789,21 +823,25 @@ impl State {
             ("these checks failed", failed),
             ("GitHub never started these", unstarted),
         ];
-        let mut owed: Vec<String> = named
+        let owed: Vec<String> = named
             .into_iter()
             .filter(|(_, names)| !names.is_empty())
             .map(|(what, names)| format!("{what}: {}", names.join(", ")))
             .collect();
-        if !owed.is_empty() && !ci.running.is_empty() {
-            owed.push(format!("still running: {}", ci.running.join(", ")));
-        }
+        let alone = |fault: &str| OwedChecks {
+            fault: fault.to_owned(),
+            running: Vec::new(),
+        };
         match ci.state {
-            _ if !owed.is_empty() => Some(owed.join("; ")),
+            _ if !owed.is_empty() => Some(OwedChecks {
+                fault: owed.join("; "),
+                running: ci.running.clone(),
+            }),
             _ if ci.red() => {
-                Some("its checks failed, and GitHub doesn't say which".to_owned())
+                Some(alone("its checks failed, and GitHub doesn't say which"))
             }
             Some(RollupState::Pending | RollupState::Expected) => {
-                Some("checks still running".to_owned())
+                Some(alone("checks still running"))
             }
             _ => None,
         }
@@ -1386,7 +1424,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         };
         let checks = state.unread_checks(request.look(state.at));
         let by = state.standing.checks_mover();
-        stops.extend(checks.map(|why| Stop::new(kind.clone(), why).by(by.clone())));
+        stops.extend(checks.map(|owed| Stop::checks(kind, owed).by(by)));
         // Read last and only where nothing else stops it for sure, since an unread head is read from GitHub.
         let may_pass = stops
             .iter()
