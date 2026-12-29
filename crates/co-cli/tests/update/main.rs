@@ -399,14 +399,31 @@ struct Heard {
     /// The daemon that serves once the jobs restarted.
     serving: Option<Serving>,
     /// Why it lets no draft be opened.
-    full: Option<String>,
+    full: Option<Full>,
+}
+
+/// Why no draft is opened, from the first ask that finds no place.
+struct Full {
+    why: String,
+    /// How many asks find a place before.
+    places: AtomicUsize,
+}
+
+impl Full {
+    fn answers(&self) -> Option<String> {
+        let takes = |left: usize| left.checked_sub(1);
+        self.places
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, takes)
+            .is_err()
+            .then(|| self.why.clone())
+    }
 }
 
 impl Tell for Heard {
     fn no_draft(&self, _: &Repo) -> Result<Option<String>, Refusal> {
         match self.deaf {
             true => Err(Refusal::new("co daemon not answering")),
-            false => Ok(self.full.clone()),
+            false => Ok(self.full.as_ref().and_then(Full::answers)),
         }
     }
 
@@ -5232,6 +5249,10 @@ struct Versions {
     drafts: bool,
     /// Why the daemon lets no draft be opened.
     full: Option<String>,
+    /// How many asks of a call find a place before.
+    places: usize,
+    /// Whether the daemon does not answer.
+    deaf: bool,
     /// What GitHub has of the commits after the first, and what comes of their builds here.
     here: ByMachine,
     /// How long a look waits for a duty that fails to work again.
@@ -5390,6 +5411,8 @@ impl Versions {
             told: true,
             drafts: false,
             full: None,
+            places: 0,
+            deaf: false,
             here: ByMachine::default(),
             works_within: AGAIN,
         }
@@ -5600,11 +5623,14 @@ impl Versions {
         let (github, env) = self.world();
         let heard = Heard {
             launches: self.checkout.launches.clone(),
-            deaf: false,
+            deaf: self.deaf,
             failures: Mutex::default(),
             took: None,
             serving: None,
-            full: self.full.clone(),
+            full: self.full.clone().map(|why| Full {
+                why,
+                places: AtomicUsize::new(self.places),
+            }),
         };
         let work = self.checkout._folder.path();
         let way = Way {
@@ -7004,6 +7030,33 @@ fn a_version_stops_where_no_draft_more_may_be_open() {
     assert!(versions.tried.lock().whole().is_empty(), "no trial ran");
 
     versions.full = None;
+    let opened = versions.once();
+    assert!(matches!(&opened, End::Opened(_)), "{opened:?}");
+}
+
+/// Break: look at the open drafts before the trial alone.
+#[test]
+fn a_version_stops_where_the_last_place_was_taken_during_its_trial() {
+    let mut versions = Versions::open("");
+    versions.by_itself = true;
+    let why = "acme/company has 3 drafts: 5, 6, 7";
+    versions.full = Some(why.to_owned());
+    versions.places = 1;
+    let stopped = versions.once();
+    assert!(
+        matches!(&stopped, End::Stopped(said) if said.contains(why)),
+        "{stopped:?}"
+    );
+    assert_eq!(versions.tried.lock().whole().len(), 1, "its trial ran");
+    assert!(versions.requests.lock().whole().is_empty());
+}
+
+/// Break: stop where the daemon does not tell how many drafts are open.
+#[test]
+fn a_version_goes_on_beside_a_daemon_that_does_not_answer() {
+    let mut versions = Versions::open("");
+    versions.by_itself = true;
+    versions.deaf = true;
     let opened = versions.once();
     assert!(matches!(&opened, End::Opened(_)), "{opened:?}");
 }
