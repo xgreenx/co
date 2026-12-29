@@ -134,6 +134,8 @@ pub use board::{
     CallsRoute,
     Followed,
     HearRoute,
+    LeaveRoute,
+    NotLeft,
     NotTaken,
     OpenSeat,
     ReadingRoute,
@@ -435,12 +437,26 @@ pub(crate) struct Call {
     /// Who had the seat and let the time pass without a verdict.
     #[serde(default)]
     late: BTreeSet<String>,
+    /// Who gave the seat back, with the commit at which none of them hears of it again.
+    #[serde(default)]
+    left: BTreeMap<String, Sha>,
     /// How it stands open at the newest commit; none while somebody has it.
     #[serde(default)]
     lonely: Option<Lonely>,
 }
 
 impl Call {
+    /// The call as it stands since `at`, when its reader gave the seat back.
+    fn given_back(&self, at: At) -> Call {
+        Call {
+            to: None,
+            at,
+            text: String::new(),
+            longer: false,
+            ..self.clone()
+        }
+    }
+
     /// What each ask says that is out for it.
     fn asks(&self) -> impl Iterator<Item = &String> {
         let told = self.lonely.as_ref().and_then(|lonely| lonely.told.as_ref());
@@ -604,13 +620,13 @@ impl Open {
         open
     }
 
-    /// The command that takes a review of it.
-    fn take(&self) -> String {
-        let command = match self.here {
-            Some(_) => "co change take",
-            None => "co pr take",
+    /// The command that does `what` with a review of it.
+    fn command(&self, what: &str) -> String {
+        let kind = match self.here {
+            Some(_) => "change",
+            None => "pr",
         };
-        format!("`{command} {}`", self.change)
+        format!("`co {kind} {what} {}`", self.change)
     }
 
     /// What shows what it changes, or with `since` what it changed since the reader's last verdict.
@@ -731,7 +747,7 @@ impl Words {
         let Open {
             change: pr, task, ..
         } = open;
-        let take = open.take();
+        let [take, leave] = ["take", "leave"].map(|what| open.command(what));
         let positions = Turn::positions(slice::from_ref(&vacant.group));
         let whose = round.whose();
         let sha = sha.short_sha();
@@ -744,7 +760,7 @@ impl Words {
             true => String::new(),
             false => format!(
                 " In {minutes} minutes without one the seat is open to its role again; {take} keeps it once \
-                 for {minutes} more."
+                 for {minutes} more, and {leave} gives it back."
             ),
         };
         if *calling == Calling::Designs {
@@ -1469,6 +1485,18 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         now: Timestamp,
     ) -> Seated {
         let (pr, group) = (&round.open.change, &vacant.group);
+        let (gave, since) = self.board.left(pr, group).unwrap_or_default();
+        let given_back = last
+            .filter(|last| last.to.as_ref().is_some_and(|to| gave.contains(to)))
+            .zip(since)
+            .map(|(last, since)| last.given_back(since));
+        let last = given_back.as_ref().or(last);
+        let (mut left, pushed): (BTreeMap<_, _>, BTreeMap<_, _>) = last
+            .map(|last| last.left.clone())
+            .unwrap_or_default()
+            .into_iter()
+            .partition(|(_, sha)| sha == round.sha);
+        left.extend(gave.into_iter().map(|member| (member, round.sha.clone())));
         let sitters = self.sitters(round, vacant, busy);
         let given = self.given(round, vacant, &sitters);
         let alone = given.as_ref().is_some_and(|given| given.alone);
@@ -1495,6 +1523,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             rode: BTreeSet::new(),
             asked: None,
             late: BTreeSet::new(),
+            left: BTreeMap::new(),
             lonely: None,
         };
         if let Some(reading) =
@@ -1532,6 +1561,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 call.rode.clone_from(&open.rode);
                 call.asked = open.asked.max(asked);
             }
+            call.heard.retain(|member| !pushed.contains_key(member));
+            call.heard.extend(left.keys().cloned());
             // Who went off or left takes it no more, so nobody waits for them.
             let may_take = call
                 .heard
@@ -1572,6 +1603,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             }
         }
         call.late = late;
+        call.left = left;
         let shows = OpenSeat {
             group: group.clone(),
             readers: round.readers(vacant),
@@ -1587,6 +1619,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             alone,
             heard: call.heard.clone(),
             asked: call.asked,
+            left: BTreeSet::new(),
             last: vacant.last.as_ref().map(|last| last.by.clone()),
             waits: waits && call.to.is_none() && !call.nobody,
             nobody: call.nobody,
@@ -1680,6 +1713,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             rode: BTreeSet::new(),
             asked: None,
             late: BTreeSet::new(),
+            left: BTreeMap::new(),
             lonely: None,
         })
     }

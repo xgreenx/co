@@ -128,6 +128,9 @@ pub struct OpenSeat {
     /// When the last of them heard.
     #[serde(skip)]
     pub asked: Option<At>,
+    /// The sessions of those who gave it back since the duty's last pass.
+    #[serde(skip)]
+    pub left: BTreeSet<String>,
     /// The session of who gave the last verdict for it.
     #[serde(skip)]
     pub last: Option<String>,
@@ -382,6 +385,15 @@ impl CallBoard {
         self.of_seat(change, group, |seat| seat.waits.then_some(seat.since))?
     }
 
+    /// Who gave the seat of `group` on `change` back since the last pass, and since when it is open where nobody took it.
+    pub(crate) fn left(
+        &self,
+        change: &ChangeName,
+        group: &Group,
+    ) -> Option<(BTreeSet<String>, Option<At>)> {
+        self.of_seat(change, group, |seat| (seat.left.clone(), Some(seat.since)))
+    }
+
     /// What `read` makes of the seat of `group` on `change`.
     fn of_seat<T>(
         &self,
@@ -426,10 +438,23 @@ impl CallBoard {
 
     /// Keeps the seat of `change` that `member` reads for longer, once; none where `member` reads for none.
     fn longer(&self, change: &ChangeName, member: &str) -> Option<bool> {
+        self.own(change, member, |seat| {
+            seat.alone || !mem::replace(&mut seat.longer, true)
+        })
+    }
+
+    /// What `change` makes of the seat of `name` that `member` has; none where they have none.
+    fn own<T>(
+        &self,
+        name: &ChangeName,
+        member: &str,
+        change: impl FnOnce(&mut OpenSeat) -> T,
+    ) -> Option<T> {
         let mut followed = self.followed.lock().whole();
-        let mut seats = followed.get_mut(change)?.seats.iter_mut();
-        let seat = seats.find(|seat| seat.to.as_deref() == Some(member))?;
-        Some(seat.alone || !mem::replace(&mut seat.longer, true))
+        let mut seats = followed.get_mut(name)?.seats.iter_mut();
+        seats
+            .find(|seat| seat.to.as_deref() == Some(member))
+            .map(change)
     }
 
     /// What `change` makes of the open seat that has waited longest of those `member` may take and `fits` lets through;
@@ -593,6 +618,15 @@ impl Route for TakeRoute {
     type Answer = String;
 }
 
+/// `calls.leave`: opens the seat of the request that the caller has to its role again, and answers what it did.
+pub struct LeaveRoute;
+
+impl Route for LeaveRoute {
+    const NAME: &'static str = "calls.leave";
+    type Ask = ChangeName;
+    type Answer = String;
+}
+
 /// `calls.reading`: since when the caller has a review seat of the request; none where it has none.
 pub struct ReadingRoute;
 
@@ -644,7 +678,23 @@ pub enum NotTaken {
 
 impl Refuses for NotTaken {}
 
-/// Gives the seats to those who take them.
+/// Why a seat was not given back.
+#[derive(Debug, Error)]
+pub enum NotLeft {
+    /// The caller has no seat of it.
+    #[error("you have no review of {0} to give back")]
+    NoSeat(ChangeName),
+    /// Nobody else can fill it.
+    #[error("nobody else can give your review of {0}: it stays yours until your verdict")]
+    Alone(ChangeName),
+    /// Its ask was not taken back.
+    #[error(transparent)]
+    Ask(#[from] NoticeError),
+}
+
+impl Refuses for NotLeft {}
+
+/// Gives the seats to those who take them, and opens those that are given back.
 #[derive(Clone)]
 pub struct SeatTakes {
     /// The seats.
@@ -703,10 +753,41 @@ impl SeatTakes {
             seat.name = Some(name.to_owned());
             seat.since = since;
             seat.text = text.clone();
+            seat.left.remove(member);
         });
         drop(turn);
         self.sends.room.moved(Part::Seats);
         Ok(text)
+    }
+
+    /// Opens the seat of `change` that `member` has to its role again, without the ask of it.
+    fn leave(&self, member: &str, change: ChangeName) -> Result<String, NotLeft> {
+        let turn = self.board.turn();
+        let change = self.board.listed(change);
+        let held = self
+            .board
+            .own(&change, member, |seat| (seat.alone, seat.text.clone()));
+        let text = match held {
+            None => return Err(NotLeft::NoSeat(change)),
+            Some((true, _)) => return Err(NotLeft::Alone(change)),
+            Some((false, text)) => text,
+        };
+        self.sends.take_back(&text)?;
+        let now = self.sends.clock.now().into();
+        self.board.own(&change, member, |seat| {
+            seat.to = None;
+            seat.name = None;
+            seat.since = now;
+            seat.text.clear();
+            seat.longer = false;
+            seat.heard.insert(member.to_owned());
+            seat.left.insert(member.to_owned());
+        });
+        drop(turn);
+        self.sends.room.moved(Part::Seats);
+        // The role hears of it by a pass.
+        self.news.all();
+        Ok(format!("{change} is open to its role again."))
     }
 }
 
@@ -717,6 +798,12 @@ impl Answer<TakeRoute> for SeatTakes {
         change: Option<ChangeName>,
     ) -> Result<String, Refusal> {
         Ok(self.take(asking.member.as_str(), asking.name.as_str(), change)?)
+    }
+}
+
+impl Answer<LeaveRoute> for SeatTakes {
+    fn answer(&self, asking: &Asking, change: ChangeName) -> Result<String, Refusal> {
+        Ok(self.leave(asking.member.as_str(), change)?)
     }
 }
 
