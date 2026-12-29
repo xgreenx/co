@@ -434,7 +434,7 @@ impl Base {
 
     /// The same with other names in place of some.
     fn lists_as(&self, commit: &Sha, names: &[(&str, &str)]) -> Outcome {
-        let index = serde_json::to_string(&self.index)?;
+        let index = String::from_utf8(self.index.written()?)?;
         let mut index = index.replace(self.index.commit().as_str(), commit.as_str());
         for (name, other) in names {
             index = index.replace(name, other);
