@@ -404,12 +404,7 @@ fn whoever_asks_is_answered_from_what_is_open_to_them() {
 #[test]
 fn whoever_asks_is_answered_with_the_version_that_each_repository_is_read_at() {
     let mut desk = Desk::open();
-    let live = |unsettled| ReadVersion::Live {
-        deployed: "2026-12-01T10:00:00+00:00".parse().expect("a time"),
-        unsettled,
-    };
-    desk.shelf.files[0].version = live(false);
-    desk.shelf.files[1].version = live(true);
+    desk.shelf.files[0].version = ReadVersion::Live;
     let out =
         |repository: &str, level| (repository.parse().expect("a repository"), level);
     desk.shelf.out = vec![
@@ -423,12 +418,9 @@ fn whoever_asks_is_answered_with_the_version_that_each_repository_is_read_at() {
         given.repositories
     };
     let company = [
-        ("ada/shop", "live, deployed 2026-12-01T10:00:00+00:00"),
+        ("ada/shop", "live"),
         ("ada/till", "can't be read now"),
-        (
-            "ada/tool",
-            "live, deployed 2026-12-01T10:00:00+00:00; a later deployment has not succeeded, so newer code may be live",
-        ),
+        ("ada/tool", "the newest code"),
     ];
     let work = [
         ("ada/plans", "the newest code"),

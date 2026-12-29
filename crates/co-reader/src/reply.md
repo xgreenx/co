@@ -19,6 +19,7 @@ How `text` reads:
 - The answer comes first, in one or two sentences, then only what the reader needs to act on it. At most 150 words.
 - Plain words, for somebody who does not read code. Explain what the product does, not how the code is written.
 - Where the look-ups show only a part, tell that part and say what they do not show.
+- Where it rests on `the newest code`, say that it may not have reached the users yet.
 - Promise nothing, and name no day by which something will be done.
 - No links and no handles or addresses, and no greeting or closing line. The links to your proof are added beside the text.
 

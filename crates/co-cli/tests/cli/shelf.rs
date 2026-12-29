@@ -29,6 +29,7 @@ use co_cli::cmd::slack::{
         TellsShelf,
         ToldPages,
     },
+    site::Sites,
 };
 use co_core::{
     At,
@@ -36,10 +37,12 @@ use co_core::{
     Env,
     PrState,
     Refusal,
+    System,
     Whole as _,
     daemon::Serves as _,
 };
 use co_fixtures::{
+    Program as _,
     github::{
         Answer,
         FakeGitHub,
@@ -51,7 +54,6 @@ use co_fixtures::{
 };
 use co_github::{
     Association,
-    Conclusion,
     Counts,
     FetchLogin,
     GitHub,
@@ -60,17 +62,13 @@ use co_github::{
     Mirrors,
     Part,
     Source,
-    WorkflowRun,
 };
 use co_reader::{
     Page,
     ReadVersion,
     SlackLevel,
 };
-use jiff::{
-    SignedDuration,
-    Timestamp,
-};
+use jiff::Timestamp;
 use tempfile::TempDir;
 
 /// The settings but for their sources.
@@ -97,22 +95,29 @@ answer_within = "3m"
 model = "a-model"
 "#;
 
-impl Company {
-    /// GitHub tells of `runs` as those of `acme/site`'s workflow that deploys, the newest first.
-    fn deploys(&self, runs: Vec<WorkflowRun>) {
-        let asked = ["acme/site", "deploy.yml", "workflow_dispatch", TRUNK];
-        let mut known = self.github.workflow_runs.lock().whole();
-        known.insert(asked.map(str::to_owned), runs);
-    }
+/// The site that stands at `https://example.com`: a folder that a `curl` of the test's own reads.
+trait Site {
+    /// Puts `text` at `file` of it; the page itself is `index`.
+    fn shows(&self, file: &str, text: &str) -> Result<(), Box<dyn Error>>;
+}
 
-    /// Whether a later deployment of the first source, a live one, has not succeeded.
-    fn unsettled(&self) -> Result<bool, Box<dyn Error>> {
-        match self.shelf.serve(())?.files.first().map(|of| &of.version) {
-            Some(ReadVersion::Live { unsettled, .. }) => Ok(*unsettled),
-            version => Err(format!("not live: {version:?}").into()),
-        }
+impl<G> Site for Company<G> {
+    fn shows(&self, file: &str, text: &str) -> Result<(), Box<dyn Error>> {
+        let at = self.folder.path().join("site").join(file);
+        fs::create_dir_all(at.parent().ok_or("a file in a folder")?)?;
+        Ok(fs::write(at, text)?)
     }
 }
+
+/// Prints each file it is asked for, and ends as curl does at the first that is not there.
+const CURL: &str = r#"#!/bin/sh
+while read -r key _ value; do
+  [ "$key" = url ] || continue
+  file=${value#\"https://example.com}
+  file=${file%\"}
+  cat "$SITE${file:-/index}" || exit 22
+done
+"#;
 
 /// A clock the test sets.
 struct Hands(Mutex<Timestamp>);
@@ -132,7 +137,6 @@ impl Clock for Hands {
 /// A company's checkout, and a GitHub of folders.
 struct Company<G = FakeGitHub> {
     folder: TempDir,
-    github: Arc<G>,
     shelf: TellsShelf<G>,
     tasks: Arc<Tasks>,
     clock: Arc<Hands>,
@@ -201,11 +205,21 @@ impl<G: GitHub + Send + Sync> Company<G> {
             },
             forks: Arc::default(),
         };
-        let github = Arc::new(github);
+        fs::create_dir(folder.path().join("bin"))?;
+        let curl = folder.path().join("bin/curl");
+        curl.stand_in(CURL)?;
+        let path = format!("{}:/usr/bin:/bin", folder.path().join("bin").display());
+        let site = folder.path().join("site");
+        let env =
+            Env([("PATH".into(), path.into()), ("SITE".into(), site.into())].into());
         let sources = ShelfSources {
             copies: copies("github"),
             signed: copies("private"),
-            github: Arc::clone(&github),
+            sites: Sites {
+                env,
+                runner: Arc::new(System::default()),
+            },
+            github: Arc::new(github),
             pages: vec![Arc::new(ToldPages {
                 env: Env::current(),
                 main: main.clone(),
@@ -222,7 +236,6 @@ impl<G: GitHub + Send + Sync> Company<G> {
                 Arc::clone(&clock) as Arc<dyn Clock + Send + Sync>,
             ),
             folder,
-            github,
             tasks,
             clock,
         };
@@ -360,8 +373,7 @@ fn a_merge_in_a_source_is_told_once_the_shelf_is_old() -> Result<(), Box<dyn Err
 }
 
 /// The end of a line that opens the docs of a source at its live version.
-const LIVE: &str =
-    r#"at = { live = { workflow = "deploy.yml", event = "workflow_dispatch" } }"#;
+const LIVE: &str = r#"at = { live = { site = "https://example.com" } }"#;
 
 /// A line that opens the docs of `repository`, with `rest`.
 fn docs_of(repository: &str, rest: &str) -> String {
@@ -370,30 +382,52 @@ fn docs_of(repository: &str, rest: &str) -> String {
     )
 }
 
-/// A run of the workflow that deploys, on `head`, which began `hour` hours after [`AT`].
-fn deploy(
-    head: &str,
-    hour: i64,
-    conclusion: Option<Conclusion>,
-) -> Result<WorkflowRun, Box<dyn Error>> {
-    let began = AT.parse::<Timestamp>()? + SignedDuration::from_hours(hour);
-    Ok(WorkflowRun {
-        id: hour.unsigned_abs(),
-        workflow: "deploy.yml".to_owned(),
-        head: head.parse()?,
-        head_repo: "acme/site".to_owned(),
-        url: String::new(),
-        started: began.into(),
-        changed: began.into(),
-        conclusion,
-        attempt: 1,
-    })
+/// Breaks, each in turn: read a live source from its main branch; read the page alone; ask another host for a script; or
+/// take an account's address or another repository's commit for the one it was built from.
+#[test]
+fn a_live_source_is_read_at_the_commit_that_its_site_names() -> Result<(), Box<dyn Error>>
+{
+    let company = Company::that_opens(&["acme/shop"])?;
+    let shop = format!("acme/shop {}", company.hosts("acme/shop")?);
+    company.hosts("acme/site")?;
+    let site = company.folder.path().join("github/acme/site.git");
+    commits(&site, "docs/fees.md", "A fee is paid twice.")?;
+    let live = site.head();
+    commits(&site, "docs/fees.md", "A fee is paid never.")?;
+    let merged = site.head();
+    company.shows(
+        "index",
+        "<link rel=\"modulepreload\" href=\"/_assets/wallet.js\">\
+         <script src=https://stats.example/count.js></script>\
+         <script type=\"module\" src=\"/_assets/index.js\"></script>",
+    )?;
+    let wallet = format!("pay(`0x{}`);built(`{}`)", "a".repeat(40), "b".repeat(40));
+    company.shows("_assets/wallet.js", &wallet)?;
+    let names = |commit: &str| {
+        company.shows("_assets/index.js", &format!("{{RELEASE:`{commit}`}}"))
+    };
+    names(&live)?;
+    let sources = [
+        docs_of("acme/site", LIVE),
+        docs_of("acme/shop", "at = \"main\""),
+    ];
+    company.merges(SETTINGS, &format!("{LIMITS}{}", sources.concat()))?;
+    assert_eq!(
+        company.told()?[0],
+        [format!("acme/site {live}"), shop.clone()]
+    );
+    assert_eq!(company.shelf.serve(())?.files[0].version, ReadVersion::Live);
+
+    names(&merged)?;
+    company.clock.on(PERIOD);
+    assert_eq!(company.told()?[0], [format!("acme/site {merged}"), shop]);
+    Ok(())
 }
 
-/// Breaks, each in turn: read a live source from its main branch; take the run that began last, however it ended; or the
-/// first that succeeded; or say nothing of a later one that failed.
+/// Breaks, each in turn: read main where the settings name no site, where it does not answer, or names no commit; or take a commit that main never
+/// held, or one of two.
 #[test]
-fn a_live_source_is_read_at_the_commit_that_was_deployed_last()
+fn a_live_source_stays_out_while_its_live_commit_is_not_known()
 -> Result<(), Box<dyn Error>> {
     let company = Company::that_opens(&["acme/shop"])?;
     let shop = format!("acme/shop {}", company.hosts("acme/shop")?);
@@ -401,62 +435,32 @@ fn a_live_source_is_read_at_the_commit_that_was_deployed_last()
     let site = company.folder.path().join("github/acme/site.git");
     commits(&site, "docs/fees.md", "A fee is paid twice.")?;
     let live = site.head();
-    commits(&site, "docs/fees.md", "A fee is paid never.")?;
-    let merged = site.head();
-    company.deploys(vec![
-        deploy(&merged, 4, None)?,
-        deploy(&merged, 3, Some(Conclusion::Failure))?,
-        deploy(&live, 2, Some(Conclusion::Success))?,
-        deploy(&first, 1, Some(Conclusion::Success))?,
-    ]);
-    let sources = [
-        docs_of("acme/site", LIVE),
-        docs_of("acme/shop", "at = \"main\""),
-    ];
-    company.merges(SETTINGS, &format!("{LIMITS}{}", sources.concat()))?;
-    assert_eq!(company.told()?[0], [format!("acme/site {live}"), shop]);
-    assert!(company.unsettled()?);
-
-    // The one that is live runs again, and GitHub shows only that.
-    company.deploys(vec![
-        deploy(&merged, 5, None)?,
-        deploy(&live, 2, Some(Conclusion::Success))?,
-    ]);
-    company.clock.on(PERIOD);
-    assert!(company.unsettled()?);
-    company.deploys(vec![
-        deploy(&merged, 5, Some(Conclusion::Success))?,
-        deploy(&live, 2, Some(Conclusion::Success))?,
-    ]);
-    company.clock.on(PERIOD);
-    assert!(!company.unsettled()?);
-    Ok(())
-}
-
-/// Breaks, each in turn: read main where no run succeeded; or a deployed commit that main never held.
-#[test]
-fn a_live_source_stays_out_while_its_live_commit_is_not_known()
--> Result<(), Box<dyn Error>> {
-    let company = Company::that_opens(&["acme/shop"])?;
-    let shop = format!("acme/shop {}", company.hosts("acme/shop")?);
-    let live = company.hosts("acme/site")?;
-    let sources = [
-        docs_of("acme/site", LIVE),
-        docs_of("acme/shop", "at = \"main\""),
-    ];
-    company.merges(SETTINGS, &format!("{LIMITS}{}", sources.concat()))?;
-    for runs in [
-        vec![],
-        vec![deploy(&live, 1, Some(Conclusion::Failure))?],
-        vec![deploy(&"b".repeat(40), 1, Some(Conclusion::Success))?],
-    ] {
-        company.deploys(runs);
+    let opens = |at: &str| {
+        let shop = docs_of("acme/shop", "at = \"main\"");
+        let site = docs_of("acme/site", at);
+        company.merges(SETTINGS, &format!("{LIMITS}{site}{shop}"))
+    };
+    opens("at = \"live\"")?;
+    let stays_out = || -> Result<(), Box<dyn Error>> {
         assert_eq!(company.told()?[0], slice::from_ref(&shop));
         let out = company.shelf.serve(())?.out;
         assert_eq!(out, [("acme/site".parse()?, SlackLevel::Company)]);
         company.clock.on(LACKING);
+        Ok(())
+    };
+    stays_out()?;
+    opens(LIVE)?;
+    stays_out()?;
+    for page in [
+        "Under repair".to_owned(),
+        "b".repeat(40),
+        format!("{first} {live}"),
+        format!("{live} <script src=\"/gone.js\"></script>"),
+    ] {
+        company.shows("index", &page)?;
+        stays_out()?;
     }
-    company.deploys(vec![deploy(&live, 1, Some(Conclusion::Success))?]);
+    company.shows("index", &live)?;
     assert_eq!(company.told()?[0], [format!("acme/site {live}"), shop]);
     Ok(())
 }

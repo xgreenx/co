@@ -65,7 +65,6 @@ use answers::{
 };
 use shapes::Shapes;
 pub use sign_in::{
-    HttpsAddress,
     Identity,
     Provider,
     Shows,

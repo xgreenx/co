@@ -258,6 +258,8 @@ enum Unusable {
         "the source {0} is read as it is live, so it can't tell of its pull requests: a merged one may not be live"
     )]
     Requests(Repo),
+    #[error("the source {0} has two lines that differ in `at` or `private`")]
+    Versions(Repo),
     #[error("limits: kept_for_writers is more than day")]
     Kept,
     #[error("limits: dollars_an_answer is no price")]
@@ -327,17 +329,16 @@ impl TryFrom<SlackFile> for SlackSettings {
                 return Err(Unusable::Twice(id.to_string()));
             }
         }
-        let mut listed = BTreeSet::new();
-        for source in &file.source {
+        let mut sources: Vec<SlackSource> = Vec::new();
+        for source in file.source {
             let repository = &source.repository;
-            if !listed.insert(repository) {
-                return Err(Unusable::Twice(repository.to_string()));
-            }
             if source.open.is_empty() {
                 return Err(Unusable::Closed(repository.clone()));
             }
+            // Without a site the whole source stays out, its pull requests too.
+            let told = matches!(source.at, SlackRevision::Live { site: Some(_) });
             for open in &source.open {
-                if open.requests && source.at != SlackRevision::Main {
+                if open.requests && told {
                     return Err(Unusable::Requests(repository.clone()));
                 }
                 if open.paths.is_empty() {
@@ -349,6 +350,13 @@ impl TryFrom<SlackFile> for SlackSettings {
                         path: path.to_owned(),
                     });
                 }
+            }
+            match sources.iter_mut().find(|one| one.repository == *repository) {
+                Some(one) if one.at == source.at && one.private == source.private => {
+                    one.open.extend(source.open);
+                }
+                Some(_) => return Err(Unusable::Versions(repository.clone())),
+                None => sources.push(source),
             }
         }
         let limits = file.limits;
@@ -369,7 +377,7 @@ impl TryFrom<SlackFile> for SlackSettings {
             workspaces,
             people,
             channels,
-            sources: file.source,
+            sources,
             limits,
             answers: file.answers,
         })

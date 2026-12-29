@@ -103,7 +103,6 @@ pub use session::{
     Reader,
 };
 pub use source::{
-    LiveBy,
     SlackLevel,
     SlackOpen,
     SlackRevision,

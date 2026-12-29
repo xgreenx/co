@@ -23,6 +23,7 @@ use std::sync::{
 use co_core::{
     Env,
     Refusal,
+    System,
     daemon::Handler,
 };
 use co_docker::OwnersMachine;
@@ -74,6 +75,7 @@ use crate::cmd::{
             ShelfSources,
             ToldPages,
         },
+        site::Sites,
     },
 };
 
@@ -99,6 +101,10 @@ impl Common<'_> {
                 ..copies.clone()
             },
             copies,
+            sites: Sites {
+                env: Env::current(),
+                runner: Arc::new(System::default()),
+            },
             github: self.github.clone(),
             pages: vec![Arc::new(told)],
         }

@@ -11,7 +11,6 @@ use co_core::{
     SlackPerson,
 };
 use co_reader::{
-    LiveBy,
     SlackLevel,
     SlackOpen,
     SlackRevision,
@@ -50,7 +49,7 @@ may = "none"
 
 [[source]]
 repository = "example/site"
-at = { live = { workflow = "deploy.yml", event = "workflow_dispatch" } }
+at = { live = { site = "https://example.com" } }
 open = [{ paths = ["docs", "src/shop"], level = "company" }]
 
 [limits]
@@ -257,10 +256,9 @@ fn a_source_opens_the_paths_it_names_and_no_way_out_of_them() {
     assert_eq!(
         (&source.at, open.level, open.requests, source.private),
         (
-            &SlackRevision::Live(LiveBy {
-                workflow: "deploy.yml".to_owned(),
-                event: "workflow_dispatch".to_owned()
-            }),
+            &SlackRevision::Live {
+                site: Some("https://example.com".parse().expect("an address"))
+            },
             SlackLevel::Company,
             false,
             false
@@ -287,6 +285,30 @@ fn a_source_opens_the_paths_it_names_and_no_way_out_of_them() {
         .parse()
         .expect("they read");
     assert!(whole.sources[0].open[0].holds(Path::new("src/shopkeeper.rs")));
+}
+
+/// Breaks, each in turn: refuse a source that says on its own row what it opens; keep one line of a repository alone; or
+/// refuse `live` without a site.
+#[test]
+fn a_source_can_say_on_its_own_row_what_it_opens() {
+    let row = |rest: &str| format!("[[source]]\nrepository = \"example/shop\"\n{rest}\n");
+    let shop = |rows: &[&str]| {
+        let rows: String = rows.iter().map(|rest| row(rest)).collect();
+        let settings: SlackSettings =
+            format!("{SETTINGS}{rows}").parse().expect("they read");
+        settings.sources[1].clone()
+    };
+    let short = shop(&[
+        "at = \"main\"\npaths = [\"docs\"]\nlevel = \"company\"\nrequests = true",
+        "at = \"main\"\npaths = [\".\"]\nlevel = \"work\"",
+    ]);
+    let whole = shop(&[r#"at = "main"
+open = [{ paths = ["docs"], level = "company", requests = true }, { paths = ["."], level = "work" }]"#]);
+    assert_eq!(short, whole);
+    assert_eq!(short.open.len(), 2);
+    let live =
+        shop(&["at = \"live\"\npaths = [\".\"]\nlevel = \"company\"\nrequests = true"]);
+    assert_eq!(live.at, SlackRevision::Live { site: None });
 }
 
 #[test]
@@ -350,9 +372,19 @@ fn settings_nobody_can_go_by_are_refused_with_the_line_to_mend() {
             r#""/shop" of the source example/site is no path in it"#,
         ),
         (
-            r#"{ live = { workflow = "deploy.yml", event = "workflow_dispatch" } }"#,
-            r#""live""#,
-            "invalid type: unit variant, expected newtype variant",
+            r#"{ live = { site = "https://example.com" } }"#,
+            r#""newest""#,
+            r#"invalid value: string "newest", expected "main" or { live = { site"#,
+        ),
+        (
+            r#""https://example.com" }"#,
+            r#""https://example.com", workflow = "deploy.yml" }"#,
+            "unknown field `workflow`",
+        ),
+        (
+            r#""https://example.com""#,
+            r#""http://example.com""#,
+            r#""http://example.com" is no address"#,
         ),
         (
             r#"level = "company" }"#,
@@ -361,13 +393,18 @@ fn settings_nobody_can_go_by_are_refused_with_the_line_to_mend() {
         ),
         (
             "[limits]",
-            "[[source]]\nrepository = \"example/site\"\nat = \"main\"\nopen = []\n[limits]",
-            "example/site has two lines",
+            "[[source]]\nrepository = \"example/site\"\nat = \"main\"\nopen = [{ paths = [\"docs\"], level = \"work\" }]\n[limits]",
+            "example/site has two lines that differ in `at` or `private`",
         ),
         (
             r#"[{ paths = ["docs", "src/shop"], level = "company" }]"#,
             "[]",
             "the source example/site opens no path",
+        ),
+        (
+            r#"level = "company" }]"#,
+            "level = \"company\" }]\nlevel = \"work\"",
+            "the source example/site opens nothing that is clear",
         ),
         (
             "kept_for_writers = 20",

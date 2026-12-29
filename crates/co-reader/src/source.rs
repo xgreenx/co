@@ -1,31 +1,100 @@
 //! A source of the settings: a repository that answers may draw on, at which version, and whose questions its files
 //! answer.
 
-use std::path::{
-    Component,
-    Path,
-    PathBuf,
+use std::{
+    fmt::{
+        self,
+        Formatter,
+    },
+    path::{
+        Component,
+        Path,
+        PathBuf,
+    },
 };
 
-use co_core::Repo;
+use co_core::{
+    HttpsAddress,
+    Repo,
+};
 use serde::{
     Deserialize,
+    Deserializer,
     Serialize,
+    de::{
+        self,
+        MapAccess,
+        Unexpected,
+        Visitor,
+        value::MapAccessDeserializer,
+    },
 };
 
 /// A repository that an answer may draw on.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "Written")]
 pub struct SlackSource {
     /// The repository.
     pub repository: Repo,
     /// The version that is read.
     pub at: SlackRevision,
     /// Whether it is private: only then somebody signs in to fetch it.
-    #[serde(default)]
     pub private: bool,
     /// What of it is open.
     pub open: Vec<SlackOpen>,
+}
+
+/// A `[[source]]` as it is written: what it opens stands in `open`, or as one opening on its own row.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Written {
+    repository: Repo,
+    at: SlackRevision,
+    #[serde(default)]
+    private: bool,
+    open: Option<Vec<SlackOpen>>,
+    paths: Option<Vec<PathBuf>>,
+    level: Option<SlackLevel>,
+    requests: Option<bool>,
+}
+
+/// A source that says in both ways what it opens, or in neither.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "the source {0} opens nothing that is clear: write `open = [{{ paths = [\"docs\"], level = \"company\" }}]`, and no \
+     `paths`, `level` or `requests` beside it"
+)]
+struct Unclear(Repo);
+
+impl TryFrom<Written> for SlackSource {
+    type Error = Unclear;
+
+    fn try_from(written: Written) -> Result<SlackSource, Unclear> {
+        let Written {
+            repository,
+            at,
+            private,
+            open,
+            paths,
+            level,
+            requests,
+        } = written;
+        let open = match (open, paths, level, requests) {
+            (Some(open), None, None, None) => open,
+            (None, Some(paths), Some(level), requests) => vec![SlackOpen {
+                paths,
+                level,
+                requests: requests.unwrap_or_default(),
+            }],
+            _ => return Err(Unclear(repository)),
+        };
+        Ok(SlackSource {
+            repository,
+            at,
+            private,
+            open,
+        })
+    }
 }
 
 /// Files of a repository that are open to the questions of one level.
@@ -68,24 +137,61 @@ fn inside(path: &Path) -> bool {
             .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
 }
 
-/// The version of a repository that is read.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// The version of a repository that is read: `"main"`, or `{ live = { site = "https://example.com" } }`.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SlackRevision {
     /// Its main branch.
     Main,
-    /// What its users have now, by the workflow that brings it to them.
-    Live(LiveBy),
+    /// What its users have now: the commit that the scripts of their site name.
+    Live {
+        /// The site's page; none where the settings say `"live"` alone, and then nobody knows the commit.
+        site: Option<HttpsAddress>,
+    },
 }
 
-/// The workflow whose runs bring a repository's code to its users: each deploys the commit that it runs on.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+impl<'de> Deserialize<'de> for SlackRevision {
+    fn deserialize<D: Deserializer<'de>>(given: D) -> Result<SlackRevision, D::Error> {
+        given.deserialize_any(RevisionWritten)
+    }
+}
+
+/// Reads a [`SlackRevision`]: a word or a table.
+struct RevisionWritten;
+
+/// The table of a version that a site tells.
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct LiveBy {
-    /// Its file's name.
-    pub workflow: String,
-    /// The event whose runs deploy, such as `workflow_dispatch`.
-    pub event: String,
+struct ByLive {
+    live: BySite,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BySite {
+    site: HttpsAddress,
+}
+
+impl<'de> Visitor<'de> for RevisionWritten {
+    type Value = SlackRevision;
+
+    fn expecting(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(r#""main" or { live = { site = "https://example.com" } }"#)
+    }
+
+    fn visit_str<E: de::Error>(self, word: &str) -> Result<SlackRevision, E> {
+        match word {
+            "main" => Ok(SlackRevision::Main),
+            "live" => Ok(SlackRevision::Live { site: None }),
+            _ => Err(E::invalid_value(Unexpected::Str(word), &self)),
+        }
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, table: A) -> Result<SlackRevision, A::Error> {
+        let ByLive {
+            live: BySite { site },
+        } = ByLive::deserialize(MapAccessDeserializer::new(table))?;
+        Ok(SlackRevision::Live { site: Some(site) })
+    }
 }
 
 /// Whose questions a source answers, each with what stands before it.

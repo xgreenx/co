@@ -21,7 +21,6 @@ pub use line::{
 };
 pub use page::{
     HeaderName,
-    HttpsAddress,
     Identity,
     PageFile,
     PageList,

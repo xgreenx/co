@@ -31,6 +31,7 @@ mod globs;
 mod heard;
 mod home;
 mod hook_room;
+mod https_address;
 mod ids;
 mod json;
 mod launchd;
@@ -235,6 +236,10 @@ pub use heard::{
 };
 pub use home::Home;
 pub use hook_room::HookRoom;
+pub use https_address::{
+    HttpsAddress,
+    NoHttpsAddress,
+};
 pub use ids::{
     AccountNumber,
     CompanySession,

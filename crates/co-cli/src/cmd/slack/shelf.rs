@@ -16,22 +16,21 @@ use std::{
 use co_core::{
     Clock,
     Env,
+    HttpsAddress,
     Refusal,
-    Repo,
     Sha,
     Whole as _,
     daemon::Serves,
 };
 use co_github::{
     Beside as _,
-    Conclusion,
     GitHub,
     GitHubError,
+    Mirror,
     Mirrors,
 };
 use co_reader::{
     Files,
-    LiveBy,
     Page,
     ReadVersion,
     Request,
@@ -46,7 +45,13 @@ use co_slack::{
 };
 use jiff::Timestamp;
 
-use super::merged::Merged;
+use super::{
+    merged::Merged,
+    site::{
+        SiteUnread,
+        Sites,
+    },
+};
 use crate::main_head::MainHead;
 
 /// The folder of the pages written for telling.
@@ -93,6 +98,8 @@ pub struct ShelfSources<G> {
     pub copies: Mirrors,
     /// The copies of those listed as private, in the same folder.
     pub signed: Mirrors,
+    /// What reads the sites that say which commit is live.
+    pub sites: Sites,
     /// What tells of their pull requests.
     pub github: Arc<G>,
     /// Who writes its pages.
@@ -112,12 +119,22 @@ struct Stock {
 enum Unread {
     #[error(transparent)]
     GitHub(#[from] GitHubError),
-    /// No run of the workflow that brings it to its users succeeded, among the newest.
-    #[error("what is live is not known: none of the newest runs of {0} succeeded")]
-    NeverLive(String),
-    /// What is live never stood on its main branch.
-    #[error("its live commit {live} is not on {main}")]
-    Elsewhere { live: Sha, main: String },
+    #[error(transparent)]
+    Site(#[from] SiteUnread),
+    /// Its settings say that it is read as it is live, and not where that is told.
+    #[error(
+        "which commit is live is not known: write its site, `at = {{ live = {{ site = \"https://example.com\" }} }}`"
+    )]
+    NoSite,
+    /// No commit that the site names stands on its main branch, or more than one does.
+    #[error(
+        "which commit is live is not known: {site} names {held} that stand on {main}"
+    )]
+    Unsaid {
+        site: HttpsAddress,
+        held: usize,
+        main: String,
+    },
 }
 
 /// A shelf, and whether each source it names could be read.
@@ -199,12 +216,9 @@ impl<G: GitHub + Send + Sync> ShelfSources<G> {
         let tip = copy.base(&main)?;
         let (commit, version) = match &source.at {
             SlackRevision::Main => (tip, ReadVersion::Main),
-            SlackRevision::Live(by) => {
-                let (live, version) = self.live(repo, by, &main)?;
-                if copy.holds(&tip, &live)? != Some(true) {
-                    return Err(Unread::Elsewhere { live, main });
-                }
-                (live, version)
+            SlackRevision::Live { site: None } => return Err(Unread::NoSite),
+            SlackRevision::Live { site: Some(site) } => {
+                (self.live(&copy, site, &main, &tip)?, ReadVersion::Live)
             }
         };
         let newest = if source.open.iter().any(|open| open.requests) {
@@ -228,27 +242,29 @@ impl<G: GitHub + Send + Sync> ShelfSources<G> {
         })
     }
 
-    /// The commit of `repo` that its users have: that of the last run of `by` on `main` that succeeded. A later run may
-    /// have deployed before it failed, and GitHub lists one that runs again without its earlier success.
+    /// The commit that `site`'s users have: the only one it names that `tip` of `main` in `copy` holds. A release that
+    /// went live by another way than the last one is seen too.
     fn live(
         &self,
-        repo: &Repo,
-        by: &LiveBy,
+        copy: &Mirror<'_>,
+        site: &HttpsAddress,
         main: &str,
-    ) -> Result<(Sha, ReadVersion), Unread> {
-        let runs = self
-            .github
-            .runs(repo, &by.workflow, &by.event, Some(main))?;
-        let deployed = runs
-            .iter()
-            .filter(|run| run.conclusion == Some(Conclusion::Success))
-            .max_by_key(|run| run.started);
-        let run = deployed.ok_or_else(|| Unread::NeverLive(by.workflow.clone()))?;
-        let version = ReadVersion::Live {
-            deployed: run.changed,
-            unsettled: runs.iter().any(|later| later.started > run.started),
-        };
-        Ok((run.head.clone(), version))
+        tip: &Sha,
+    ) -> Result<Sha, Unread> {
+        let named = self.sites.commits(site)?;
+        let on_main = copy.history(tip.as_str())?;
+        let held: Vec<Sha> = named
+            .into_iter()
+            .filter(|commit| on_main.contains(commit))
+            .collect();
+        match <[Sha; 1]>::try_from(held) {
+            Ok([live]) => Ok(live),
+            Err(held) => Err(Unread::Unsaid {
+                site: site.clone(),
+                held: held.len(),
+                main: main.to_owned(),
+            }),
+        }
     }
 }
 

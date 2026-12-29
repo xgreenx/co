@@ -93,31 +93,15 @@ pub enum ReadVersion {
     /// Its main branch.
     Main,
     /// What its users have.
-    Live {
-        /// When it was deployed.
-        deployed: At,
-        /// Whether a deployment that began later has not succeeded, so that newer code may be live.
-        unsettled: bool,
-    },
+    Live,
 }
 
 impl Display for ReadVersion {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        match self {
-            ReadVersion::Main => f.write_str("the newest code"),
-            ReadVersion::Live {
-                deployed,
-                unsettled,
-            } => {
-                write!(f, "live, deployed {deployed}")?;
-                match unsettled {
-                    true => f.write_str(
-                        "; a later deployment has not succeeded, so newer code may be live",
-                    ),
-                    false => Ok(()),
-                }
-            }
-        }
+        f.write_str(match self {
+            ReadVersion::Main => "the newest code",
+            ReadVersion::Live => "live",
+        })
     }
 }
 
