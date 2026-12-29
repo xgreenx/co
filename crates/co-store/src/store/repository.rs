@@ -349,7 +349,7 @@ impl Store {
         self.same(&own, &main)?;
         let entry = aside.entry(shared)?.ok_or_else(|| {
             aside.io(io::Error::new(
-                io::ErrorKind::NotFound,
+                ErrorKind::NotFound,
                 "git made no entry of a work tree",
             ))
         })?;
