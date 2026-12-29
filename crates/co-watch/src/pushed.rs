@@ -230,6 +230,8 @@ pub struct PushBuilds {
     ended: Condvar,
     /// Held by whoever builds a push of the repository.
     turns: Mutex<BTreeMap<Repo, Arc<Mutex<()>>>>,
+    /// The bases of open requests that were tried after a push: one that is still unread is the duty's.
+    tried: Mutex<BTreeSet<(Repo, Sha)>>,
 }
 
 impl PushBuilds {
@@ -253,6 +255,7 @@ impl PushBuilds {
             jobs: Mutex::default(),
             ended: Condvar::new(),
             turns: Mutex::default(),
+            tried: Mutex::default(),
         }
     }
 
@@ -304,7 +307,7 @@ impl PushBuilds {
     }
 
     /// Builds `pushed`, which is `job` of `branch`, once no other push of the repository is built, and lets go what was handed
-    /// over of it. Whoever pushed has the answer before the bases of other requests are read, and the next push after it.
+    /// over of it. Whoever pushed has the answer before the bases of other requests are read, and the next push after one of them.
     fn build(&self, (branch, job): (&Branch, &Arc<Job>), pushed: &Pushed) {
         let repo = &pushed.change.repo;
         // Until its index is kept, so that the duty does not build the commit too.
@@ -317,7 +320,7 @@ impl PushBuilds {
             Ok(Err(error)) => Looked::NotHere(error.to_string()),
             Err(_) => Looked::NotHere("its build panicked".to_owned()),
         };
-        let bases = self.unread_bases(repo).unwrap_or_else(|error| {
+        let bases = self.untried_bases(repo).unwrap_or_else(|error| {
             tracing::warn!(%repo, %error, "which bases of open requests were not read is not known");
             BTreeSet::new()
         });
@@ -331,7 +334,15 @@ impl PushBuilds {
         drop(jobs);
         self.ended.notify_all();
         let copy = self.copies.lock().whole().of(repo).git_dir().to_owned();
-        for base in &bases {
+        for (before, base) in bases.iter().enumerate() {
+            // Those left are read after that push, or by the duty.
+            if before > 0 && self.push_waits(repo) {
+                break;
+            }
+            self.tried
+                .lock()
+                .whole()
+                .insert((repo.clone(), base.clone()));
             let read = || self.read_base(repo, (Place::Main, &copy), base);
             match panic::catch_unwind(AssertUnwindSafe(read)) {
                 Ok(Ok(_)) => {}
@@ -345,6 +356,20 @@ impl PushBuilds {
         }
         drop(held);
         self.news.point();
+    }
+
+    /// Whether a push of `repo` waits for the turn, asked by whoever has it and gave the answer of its own.
+    fn push_waits(&self, repo: &Repo) -> bool {
+        self.jobs.lock().whole().keys().any(|(of, _)| of == repo)
+    }
+
+    /// Those of [`PushBuilds::unread_bases`] that no push tried yet. Of those tried, the ones that were read since are forgotten.
+    fn untried_bases(&self, repo: &Repo) -> Result<BTreeSet<Sha>, ShelfError> {
+        let mut bases = self.unread_bases(repo)?;
+        let mut tried = self.tried.lock().whole();
+        tried.retain(|(of, base)| of != repo || bases.contains(base));
+        bases.retain(|base| !tried.contains(&(repo.clone(), base.clone())));
+        Ok(bases)
     }
 
     /// The commits of main that open requests of ours in `repo` are compared with and that are to be read, though the heads of
