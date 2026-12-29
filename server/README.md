@@ -57,7 +57,7 @@ Each repository it builds is `guest/repositories/<owner>/<name>.sh`, which runs 
 ## How an image follows `main`
 
 - **In full,** from Ubuntu: at the first look of a day, and when a file of `guest/` has changed. One at a time. Where that
-  of a new day fails, steps go on from the older one.
+  of a new day fails, or has to wait for another image, steps go on from the older one.
 - **By a step,** for a repository with a `<name>.build.sh`: once `main` has moved, the last full image starts with a network,
   `guest/next.sh` brings its checkout to `main`, and `<name>.build.sh` builds what differs. Each step starts from the full
   image, never from another step, so nothing gathers in it. A step waits for no other repository.

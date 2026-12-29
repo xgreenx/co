@@ -4,6 +4,8 @@ set -euo pipefail
 here=$(dirname "$0")
 # The machine of a job has no network, and its settings say so to cargo.
 export CARGO_NET_OFFLINE=false GIT_TERMINAL_PROMPT=0
+# A minute without data ends a fetch.
+export GIT_HTTP_LOW_SPEED_LIMIT=1 GIT_HTTP_LOW_SPEED_TIME=60
 # Nothing at the start of the machine waits for the network.
 for try in $(seq 30); do
   ! git fetch -q origin main || break

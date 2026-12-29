@@ -2,6 +2,7 @@
 
 python3 -I server/end_test.py
 """
+import fcntl
 import importlib.util
 import json
 import os
@@ -428,6 +429,41 @@ class Images(unittest.TestCase):
         self.look()
         with mock.patch.object(base.fcntl, "flock", side_effect=AssertionError("it waits")):
             self.assertEqual(self.look("b"), "a+b")
+
+    def test_an_image_due_for_the_day_alone_waits_for_no_other(self):
+        """Breaks: have it wait; take no step meanwhile; make a step where `main` stands still; or have one wait for the
+        next look whose jobs get the new `main` by a full making alone."""
+        self.look()
+        self.day, waits = "tuesday", []
+
+        def taken(turn, how):
+            """The turn, while another image is being made."""
+            if how & fcntl.LOCK_NB:
+                raise BlockingIOError
+            waits.append(self.main)
+
+        with mock.patch.object(base.fcntl, "flock", taken):
+            self.assertEqual(self.look("b"), "a+b")
+            self.look_at_nothing_new()
+            self.builds.unlink()
+            self.look_at_nothing_new()
+            self.assertEqual(waits, [])
+            self.assertEqual(self.look("c"), "c")
+            self.builds.touch()
+            self.files = "otherfiles"
+            self.assertEqual(self.look("d"), "d")
+            self.assertEqual(waits, ["c", "d"])
+        self.day = "wednesday"
+        self.assertEqual(self.look(), "d")
+        self.assertEqual(self.made, ["full", "step", "full", "full", "full"])
+
+    def test_a_step_that_fails_waits_for_its_full_making(self):
+        """Break: leave the turn to the next look, which tries the same step again."""
+        self.look()
+        self.fails, waited = ["step"], []
+        with mock.patch.object(base.fcntl, "flock", lambda file, how: waited.append(how)):
+            self.assertEqual(self.look("b"), "b")
+        self.assertEqual(waited, [fcntl.LOCK_EX])
 
 
 class NextMain(unittest.TestCase):

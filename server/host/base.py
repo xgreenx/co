@@ -3,7 +3,8 @@
 In full: Ubuntu's own cloud image, prepared by guest/prepare.sh. By a step: the last full image, whose checkout guest/next.sh
 brings to `main` and builds. Steps are for a repository with a <name>.build.sh, over an image made with the files of guest/ as
 they are now, and each starts from the full one, so nothing gathers from step to step. The first image of a day is made in
-full; where that fails, steps go on from the older one. Where a step fails, the image is made in full.
+full; where that fails, or another image is being made, steps go on from the older one. Where a step fails, the image is made
+in full.
 
 usage: base.py <owner>/<name>. Does nothing where the image that stands holds `main` as it is now, or where all was tried
 today with it: one that fails waits for a new commit, new files or the next day, and keeps no other image waiting. A repository
@@ -152,6 +153,11 @@ def main(repository: str):
     if is_new and (held == [main] or link.exists() and failed == [main, files, day]):
         return
     made = link.with_name(f"{link.stem}.{int(time.time())}.qcow2")
+    builds = HERE.parent / "guest" / "repositories" / f"{repository}.build.sh"
+    may_step = builds.exists() and made_of[:1] == [files]
+    # A new `main` that only a full making brings waits for its turn. Any other full making leaves it to the next look.
+    waits = not may_step and held != [main]
+    failures = []
 
     def make(command: list[str], start: Path | None = None) -> bool:
         """Makes it, with the commit of main that lies in it beside it: job.py tells that to a caller that sends a
@@ -163,6 +169,7 @@ def main(repository: str):
         except Unmade as why:
             made.unlink(missing_ok=True)
             print(f"{repository}: no {'step' if start else 'full image'}: {why}", flush=True)
+            failures.append(why)
             return False
         made.with_suffix(".commit").write_text(line[1].decode() + "\n")
         return True
@@ -173,7 +180,10 @@ def main(repository: str):
     def in_full() -> bool:
         # One at a time: it takes long, and as much memory as a job. A step waits for none.
         with (STORE / "images" / "turn").open("w") as turn:
-            fcntl.flock(turn, fcntl.LOCK_EX)
+            try:
+                fcntl.flock(turn, fcntl.LOCK_EX if waits or failures else fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
             if not make(["bash", "/root/build/prepare.sh", repository]):
                 tried.write_text(f"{main} {files} {day}")
                 return False
@@ -181,11 +191,11 @@ def main(repository: str):
         lay(full, made)
         return True
 
-    builds = HERE.parent / "guest" / "repositories" / f"{repository}.build.sh"
-    may_step = builds.exists() and made_of[:1] == [files]
-    ways = [step, in_full] if may_step and is_new else [in_full, step] if may_step else [in_full]
-    if not any(way() for way in ways):
-        sys.exit(f"{repository}: the image before it stays")
+    steps = [step] if may_step and held != [main] else []
+    if not any(way() for way in ([*steps, in_full] if is_new else [in_full, *steps])):
+        if failures:
+            sys.exit(f"{repository}: the image before it stays")
+        return
     lay(link, made)
     # A job may have opened the one before, and each step starts from the full one; older ones go.
     stays = full.resolve()
