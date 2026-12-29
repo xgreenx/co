@@ -563,7 +563,8 @@ impl StartCommand {
 
 /// A program that co starts here and now, past the stand-ins of `bin/builds`.
 pub(crate) trait HereAndNow {
-    /// Starts it with the real programs of `folders` on PATH and ends with its own exit code; `name` names it where it does not start.
+    /// Starts it with the real programs of `folders` on PATH and ends with its own exit code; `name` names it where it does
+    /// not start.
     fn here_and_now(&mut self, name: &str, folders: &ProgramFolders) -> ExitCode {
         let env = Env::current().without_builds().with_programs(folders);
         self.started(name, env)

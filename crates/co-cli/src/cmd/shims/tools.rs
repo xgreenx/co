@@ -26,8 +26,8 @@ use co_run::ProgramFolders;
 use co_sys::PlainFolder;
 use rustix::io::Errno;
 
-/// The programs that get no link, and by which a folder is hidden: co starts cargo and forge, and rustup and foundryup install a
-/// toolchain.
+/// The programs that get no link, and by which a folder is hidden: co starts cargo and forge, and rustup and foundryup
+/// install a toolchain.
 const UNLINKED: [&str; 4] = ["cargo", "forge", "rustup", "foundryup"];
 
 /// The number of the next fresh link of this process: the daemon lays for sessions that start at once, on threads of
