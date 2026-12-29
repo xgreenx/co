@@ -1492,7 +1492,11 @@ fn a_project_that_no_settings_name_asks_the_other_machine_and_then_runs_here() {
 /// did; stop the manager; or start it where GitHub does not say whose the commits are.
 #[test]
 fn a_stranger_s_commit_starts_by_the_manager_alone() {
-    let (_company, case) = Case::scripted("");
+    let (company, case) = Case::scripted("");
+    case.settings(
+        &company,
+        "[leaves]\nmachine = \"work/other\"\nunseen = []\nthreads = 4\n",
+    );
     let clone = case.path("clone");
     let commit = |text: &str| {
         fs::write(clone.join("notes.md"), text).expect("a file");
