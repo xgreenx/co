@@ -95,7 +95,7 @@ pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 pub(crate) const ADA: &str = "U0ADA";
 const CLEO: &str = "U0CLEO";
 /// Somebody who may only ask.
-const BEN: &str = "U0BEN";
+pub(crate) const BEN: &str = "U0BEN";
 pub(crate) const MANAGER: &str = "local_manager";
 pub(crate) const LEAD: &str = "local_team-lead";
 
@@ -212,7 +212,7 @@ impl Office {
     }
 
     /// Each message `member` got from the chat: its sender, whether it asks, and its text.
-    fn got(&self, member: &str) -> Outcome<Vec<Sent>> {
+    pub(crate) fn got(&self, member: &str) -> Outcome<Vec<Sent>> {
         let mut got = self
             .tasks
             .now
@@ -234,7 +234,7 @@ pub(crate) fn message(n: u32) -> ChatMessage {
     }
 }
 
-fn asker(user: &str) -> ChatAsker {
+pub(crate) fn asker(user: &str) -> ChatAsker {
     ChatAsker {
         person: ChatPerson::Slack {
             person: format!("T0EXAMPLE/{user}")

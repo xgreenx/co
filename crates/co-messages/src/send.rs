@@ -509,7 +509,8 @@ impl Reach {
         }
         match address.parse::<ChatTaskId>() {
             Ok(task) => Err(Refusal::new(format!(
-                "{task} is a task from a chat, and nobody there reads a message: `co msg taken <id>` ends its ask."
+                "{task} came from a chat, and nobody there reads a message: `co slack say {task} --body-file -` says something \
+                 in its thread, and `co msg taken <id>` ends the ask of a task."
             ))),
             Err(_) => Ok(()),
         }
