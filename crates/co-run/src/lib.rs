@@ -134,7 +134,10 @@ pub use mends::{
     Mends,
 };
 pub use parts::Parts;
-pub use picked::PickedTests;
+pub use picked::{
+    NamesBeside,
+    PickedTests,
+};
 pub use pinned::{
     Lacking,
     Pinned,

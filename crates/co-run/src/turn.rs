@@ -265,6 +265,7 @@ impl Turn {
         if !runs.is_place(entry.id, &lock)? || lock.try_lock().is_err() {
             return Err(TurnError::NoPlace(entry.id));
         }
+        let entry = runs.named(entry)?;
         let process = Pid::own().read().map(|process| process.start());
         let turn = Turn {
             runs,
@@ -829,7 +830,10 @@ impl Turn {
         let mut words = match starts {
             // Whoever sends it there packs the names of its tests.
             Starts::There(_) => what.command.clone(),
-            _ => what.words(),
+            _ => match what.words() {
+                Ok(words) => words,
+                Err(why) => return End::Unstarted(why.to_string()),
+            },
         };
         // One that asks for cargo's messages itself reads them itself.
         let builds = what.builds()

@@ -102,7 +102,7 @@ impl Patches<'_> {
                 Ok(Choice::Some { picked, untold, .. }) => {
                     all = picked.all();
                     not_known = untold;
-                    Some(picked.names().clone())
+                    Some(picked.names()?.clone())
                 }
                 Ok(Choice::Nothing(_)) => Some(BTreeSet::new()),
                 Ok(Choice::Unasked | Choice::All(_)) => None,
@@ -138,7 +138,7 @@ impl Patches<'_> {
                  notice: `--test <file>`, once for each"
             )));
         }
-        if picked.names().is_empty() && !picked.is_every() {
+        if picked.names()?.is_empty() && !picked.is_every() {
             let tried = picked.tried("").map(|tried| tried.to_string());
             return Ok(Choice::Nothing(format!(
                 "nothing runs: no known test reaches any of them\n{}",

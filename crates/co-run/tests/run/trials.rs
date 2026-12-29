@@ -7,8 +7,10 @@ use std::{
 };
 
 use co_core::{
+    Clock as _,
     Home,
     Sha,
+    SystemClock,
 };
 use co_fixtures::Program as _;
 use co_run::{
@@ -144,7 +146,9 @@ trait Tells {
 
 impl Tells for What {
     fn told(&self, log: &str) -> Outcome<(Vec<String>, bool)> {
-        let tried = self.picked.as_ref().and_then(|picked| picked.tried(log));
+        // As its file has it.
+        let read: What = serde_json::from_str(&serde_json::to_string(self)?)?;
+        let tried = read.picked.as_ref().and_then(|picked| picked.tried(log));
         let tried = tried.ok_or("no trials")?;
         let lines = tried
             .to_string()
@@ -537,5 +541,120 @@ fn a_change_goes_as_merged_where_its_trials_leave_alone_what_main_changed() -> O
         let log = queue.output(id);
         assert!(log.contains(&format!("{joins} main at {main}")), "{log}");
     }
+    Ok(())
+}
+
+/// Breaks: write the names into the run's own file, those of the run or of a trial; write one more than once beside it; or
+/// say another number of them.
+#[test]
+fn the_file_of_a_run_stays_small_however_many_tests_it_keeps_to() -> Outcome {
+    let queue = Queue::new();
+    let what = queue.suite("Ada", false);
+    let tree = what.tree.clone().ok_or("no files")?;
+    let named = |number: usize| format!("{:a<54}{number:06}", "crowded::room::");
+    let names: BTreeSet<String> = (0..3_000).map(named).collect();
+    let trials = (0..20).map(|at| Trial {
+        name: format!("rule {at}"),
+        tree: tree.clone(),
+        tests: Some(names.iter().skip(at).cloned().collect()),
+        untold: names.clone(),
+    });
+    let what = What {
+        picked: PickedTests::trying(trials.collect(), 9_000),
+        ..what
+    };
+    let said = what.said();
+    let place = queue.runs.add(what, SystemClock.now().into())?;
+    let id = place.id();
+    let size = |kind: &str| fs::metadata(queue.path(&format!("runs/{id}.{kind}")));
+    let own = size("json")?.len();
+    assert!(own < 20_000, "{own}");
+    let beside = fs::read_to_string(queue.path(&format!("runs/{id}.tests")))?;
+    assert_eq!(beside.matches(&named(7)).count(), 1);
+    assert_eq!(queue.runs.one(id)?.entry.what.said(), said);
+    queue.leaves(place);
+    Ok(())
+}
+
+/// A run that writes the words it gets into `told`, and keeps to these tests.
+fn tells_its_words(queue: &Queue, names: &[&str]) -> What {
+    let told = queue.path("told").display().to_string();
+    let script = format!("echo \"$*\" > '{told}'");
+    let names = names.iter().map(|name| (*name).to_owned()).collect();
+    What {
+        picked: PickedTests::of(names, 9),
+        ..queue.what(&["sh", "-c", &script, "sh"])
+    }
+}
+
+/// Breaks: start a run without the names that lie beside its file; or lose those of a run that an earlier version wrote with
+/// the names inside.
+#[test]
+fn a_run_starts_with_the_names_beside_its_file_or_inside_it() -> Outcome {
+    for is_old in [false, true] {
+        let queue = Queue::new();
+        let what = tells_its_words(&queue, &["one", "two"]);
+        let place = queue.runs.add(what, SystemClock.now().into())?;
+        let beside = queue.path(&format!("runs/{}.tests", place.id()));
+        if is_old {
+            queue.writes(place.entry());
+            fs::remove_file(&beside)?;
+        }
+        let id = queue.begins(place, &[]);
+        queue.ended(id);
+        assert_eq!(queue.state(id), State::Ended(End::Passed));
+        let told = fs::read_to_string(queue.path("told"))?;
+        assert_eq!(told, "-- --exact one two\n", "{is_old}");
+        assert!(beside.exists(), "{is_old}");
+    }
+    Ok(())
+}
+
+/// Breaks: start a run, which then runs every test, where the file with the names is gone or has others.
+#[test]
+fn a_run_whose_names_are_gone_or_others_never_starts() -> Outcome {
+    let same = |text: &str| text.to_owned();
+    let other = |text: &str| text.replace("two", "six");
+    let cut = |text: &str| text.replace("trials\":[", "trials\":[null");
+    let breaks: [(&dyn Fn(&str) -> String, bool); 4] = [
+        (&same, true),
+        (&other, false),
+        (&cut, false),
+        (&same, false),
+    ];
+    for (at, (change, is_gone)) in breaks.into_iter().enumerate() {
+        let queue = Queue::new();
+        let what = tells_its_words(&queue, &["one", "two"]);
+        let place = queue.runs.add(what, SystemClock.now().into())?;
+        let beside = queue.path(&format!("runs/{}.tests", place.id()));
+        let text = fs::read_to_string(&beside)?;
+        fs::write(&beside, change(&text))?;
+        if is_gone {
+            fs::remove_file(&beside)?;
+        }
+        let id = queue.begins(place, &[]);
+        queue.ended(id);
+        let is_whole = at == 3;
+        assert_eq!(queue.path("told").exists(), is_whole, "{at}");
+        let died = State::Died { building: false };
+        assert_eq!(queue.state(id) == died, !is_whole, "{at}");
+    }
+    Ok(())
+}
+
+/// Break: send a job that keeps to no test, where the names lie beside the run's file and nobody read them.
+#[test]
+fn a_job_whose_names_nobody_read_stays() -> Outcome {
+    let bench = Bench::open()?;
+    let what = bench.tries(&[("one", &[("src/rules.rs", "rule two\n")])])?;
+    let queue = Queue::new();
+    let place = queue.runs.add(what, SystemClock.now().into())?;
+    let read = queue.runs.one(place.id())?.entry.what;
+    let stays = bench.job(&read).err().ok_or("it goes")?.to_string();
+    assert_eq!(
+        stays,
+        "the names of its tests lie beside the run's file and were not read"
+    );
+    queue.leaves(place);
     Ok(())
 }

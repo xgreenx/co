@@ -431,8 +431,14 @@ impl Machine {
             .runs
             .add(what, SystemClock.now().into())
             .expect("a place");
+        self.begins(place, env)
+    }
+
+    /// Starts the process of the run at `place`, which knows it by its file.
+    fn begins(&self, place: Place, env: &[(&str, &Path)]) -> u64 {
         let id = place.id();
-        let entry = serde_json::to_string(place.entry()).expect("a document");
+        let entry = self.runs.one(id).expect("the run").entry;
+        let entry = serde_json::to_string(&entry).expect("a document");
         let mut command = Command::new(std::env::current_exe().expect("this program"));
         command
             .args(["--exact", "a_run", "--ignored"])
@@ -3007,7 +3013,10 @@ fn a_run_whose_file_does_not_read_keeps_its_turn() {
 #[test]
 fn a_run_s_files_go_a_week_after_its_end_and_its_number_stays_taken() {
     let machine = Machine::new();
-    let first = machine.add(machine.what(&["true"]));
+    let first = machine.add(What {
+        picked: PickedTests::of(["one".to_owned()].into(), 2),
+        ..machine.what(&["true"])
+    });
     assert_eq!(machine.ended(first), State::Ended(End::Passed));
     let ended = machine
         .runs

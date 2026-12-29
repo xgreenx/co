@@ -288,7 +288,7 @@ impl Choice {
         };
         let started = match untold.is_empty() {
             true => String::new(),
-            false => format!("not known, and not run: {}\n", OwnStarts(&untold)),
+            false => format!("not known, and not run: {}\n", OwnStarts::of(&untold)),
         };
         let unknown = match beyond.len() {
             0 => format!("{started}{unread}{others}"),
