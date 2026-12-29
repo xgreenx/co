@@ -49,8 +49,8 @@ use crate::{
     },
 };
 
-/// The ref a file is read at: the tip of its repository's default branch.
-const DEFAULT_BRANCH: &str = "HEAD";
+/// What GitHub takes for the default branch of any repository.
+pub(crate) const DEFAULT_BRANCH: &str = "HEAD";
 
 /// The note sources duty: each day it reads the file each shown note rests on, once a file.
 pub struct NoteSources<G> {

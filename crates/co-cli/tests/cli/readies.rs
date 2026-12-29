@@ -34,6 +34,7 @@ use co_fixtures::{
     Program as _,
     github::{
         Answer,
+        FakeGitHub,
         Repo as _,
         ScriptedGh,
     },
@@ -44,6 +45,7 @@ use co_fixtures::{
     },
 };
 use co_github::{
+    Compare,
     Copies,
     FetchLogin,
     Mirrors,
@@ -197,6 +199,13 @@ impl Draft {
                         },
                         forks: Arc::default(),
                     })),
+                    github: Arc::new(FakeGitHub {
+                        compare_any: Some(Compare {
+                            files: Vec::new(),
+                            merge_base: self.base.to_string(),
+                        }),
+                        ..FakeGitHub::default()
+                    }),
                     reader: Reader(Arc::new(Program(reads.to_vec()))),
                     guests: {
                         let program = Program(reads.to_vec());

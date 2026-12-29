@@ -305,6 +305,7 @@ impl Case {
                     source,
                     forks: Arc::default(),
                 })),
+                github: Arc::new(FakeGitHub::default()),
                 reader: Reader(Arc::new(Unasked)),
                 guests: Arc::new(Guests::by(READ, |_| Ok(Reader(Arc::new(Unasked))))),
                 state: self.path("state"),

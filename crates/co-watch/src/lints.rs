@@ -114,6 +114,7 @@ use crate::{
         NoReader,
     },
     mergelooks::HearsLints,
+    notesources::DEFAULT_BRANCH,
     offers::OfferNews,
     openchanges::{
         HeadNews,
@@ -214,6 +215,8 @@ const MARKED_LATE: &str = "; `.gitattributes` calls the file generated, which co
 pub struct Linter {
     /// The daemon's copies in which commits are compared.
     pub copies: Arc<Copies>,
+    /// Names the commit where a head left the default branch.
+    pub github: Arc<dyn GitHub + Send + Sync>,
     /// Parses them: a text can end the process that does.
     pub reader: Reader,
     /// Parses those of a request that is not known to be ours.
@@ -371,8 +374,13 @@ impl Linter {
         (origin, built): (Origin, HeadBuild),
     ) -> Result<Linted, LintError> {
         let (repo, base, head) = (&ask.repo, &ask.base, &ask.head);
-        // The author of one into another branch may have written what that branch says of its files.
-        let goes_in = ask.among(open).is_some_and(|own| own.below.is_some());
+        // The author may have written what any other branch says of its files. GitHub need not know the repository of a change
+        // that no request shows.
+        let left = ask
+            .pr
+            .as_ref()
+            .map(|_| self.github.merge_base(repo, DEFAULT_BRANCH, head.as_str()));
+        let left = left.transpose()?;
         let shelf = Shelf::of(&self.state, repo);
         let shelf = match &ask.pr {
             Some(pr) => shelf.telling(pr.number, head)?,
@@ -387,10 +395,14 @@ impl Linter {
                         base: start.clone(),
                         head: head.clone(),
                     };
-                    let made = match goes_in {
-                        true => Written::of(&asked, compare.sides())?,
-                        false => Written::default(),
-                    };
+                    let marked = left.clone().map(|base| Asked {
+                        base,
+                        ..asked.clone()
+                    });
+                    let made = marked.map_or_else(
+                        || Ok(Written::default()),
+                        |marked| Written::of(&marked, compare.sides()),
+                    )?;
                     if origin.is_ours() {
                         let by = (&rules, &self.reader, (&shelf, &built));
                         return Linter::of_ours(by, &asked, (compare, &made), || {

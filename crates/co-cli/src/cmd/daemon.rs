@@ -846,14 +846,16 @@ impl Daemon {
                 copies: &copies,
             },
         ));
-        let carry = KeptCarry::new(github, known.clone(), Carry::monotonic())
-            .told_by(parts.hooks())
-            .looking(parts.second_look.clone());
+        let carry =
+            KeptCarry::new(Arc::clone(&github) as _, known.clone(), Carry::monotonic())
+                .told_by(parts.hooks())
+                .looking(parts.second_look.clone());
         Ok(Daemon {
             known,
             forks,
             linter: Linter {
                 copies,
+                github,
                 reader,
                 guests: Arc::new(guests),
                 state: home.state_dir(&id),

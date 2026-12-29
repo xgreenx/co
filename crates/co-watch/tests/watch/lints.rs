@@ -75,6 +75,7 @@ use co_fixtures::{
     },
 };
 use co_github::{
+    Compare,
     Copies,
     FetchLogin,
     Mirrors,
@@ -240,6 +241,8 @@ impl Reviewed for Elsewhere {
 pub(crate) struct Case {
     pub(crate) desk: Desk,
     pub(crate) base: Sha,
+    /// Where each head left the default branch; none where that is the base.
+    left: Option<Sha>,
     pub(crate) open: Arc<Open>,
     told: LintsTold,
     pub(crate) looks: HeadLooks,
@@ -315,6 +318,7 @@ impl Case {
             merges: OfferNews::of(Arc::clone(&desk.room)),
             desk,
             base: commit_id("b"),
+            left: None,
             open: Arc::new(Open(Mutex::default(), [unread].into())),
             told: LintsTold::default(),
             build: Build::compiled(),
@@ -606,6 +610,13 @@ impl Case {
                 },
                 forks: Arc::default(),
             })),
+            github: Arc::new(FakeGitHub {
+                compare_any: Some(Compare {
+                    files: Vec::new(),
+                    merge_base: self.left.as_ref().unwrap_or(&self.base).to_string(),
+                }),
+                ..FakeGitHub::default()
+            }),
             reader: match self.is_closed {
                 true => Reader(Arc::new(Nobody)),
                 false => Reader(Arc::new(Here)),
@@ -1253,38 +1264,47 @@ fn a_change_is_compared_with_the_files_that_it_does_not_touch() {
     );
 }
 
-/// Breaks: ask about a copy in a file that the default branch calls generated; take the word of the branch that a request
-/// goes into, or of the request itself; or leave out why its own word does not count.
+/// Breaks: ask about a copy in a file that the default branch calls generated, where the request goes into another branch or
+/// comes from outside; take the word of the branch that it goes into, or its own; or leave out why its own does not count.
 #[test]
 fn a_copy_in_a_file_that_a_program_writes_is_asked_of_nobody() {
     let marks = "onchain/here.sol linguist-generated\n";
-    let finds = |marked_before: bool, into_default: bool| -> Vec<String> {
+    let finds = |marked_in: &str, origin: Origin| -> Vec<String> {
         let mut case = Case::new();
-        if marked_before {
-            case.write(".gitattributes", marks);
-        }
-        case.base = case.push("onchain/there.sol", &contract("THERE"));
-        case.write(".gitattributes", marks);
-        let head = case.push_built("onchain/here.sol", &contract("HERE"));
-        if let Some(open) = &mut *case.open.0.lock().expect("the requests") {
-            for own in open {
-                own.below = into_default.then(|| "change".to_owned());
+        let marks_in = |case: &Case, place: &str| {
+            if marked_in == place {
+                case.write(".gitattributes", marks);
             }
+        };
+        marks_in(&case, "default");
+        case.left = Some(case.push("onchain/there.sol", &contract("THERE")));
+        marks_in(&case, "another");
+        case.base = case.push("README.md", "of another branch\n");
+        marks_in(&case, "request");
+        let head = case.push_built("onchain/here.sol", &contract("HERE"));
+        let ask = LintAsk {
+            repo: REPO.parse().expect("a repository"),
+            base: case.base.clone(),
+            head,
+            pr: Some(URL.parse().expect("a pull request")),
+        };
+        let linted = case.asks().linted(&ask, &[], (origin, HeadBuild::Never));
+        let finds = linted.expect("it reads the change").finds;
+        finds.iter().map(ToString::to_string).collect()
+    };
+    for origin in [Origin::Ours, Origin::Outside] {
+        assert_eq!(finds("default", origin), [""; 0], "{origin:?}");
+        for marked_in in ["another", "request"] {
+            let asked = finds(marked_in, origin);
+            let [find] = asked.as_slice() else {
+                panic!("one place, marked in {marked_in}: {asked:?}")
+            };
+            assert!(
+                find.ends_with("which counts once the default branch says so"),
+                "{find}"
+            );
         }
-        let linted = case.said_by(&case.asks(), &head);
-        linted.finds.iter().map(ToString::to_string).collect()
-    };
-    assert_eq!(finds(true, true), [""; 0]);
-    let into_another = finds(true, false);
-    assert_eq!(into_another.len(), 1, "{into_another:?}");
-    let by_itself = finds(false, true);
-    let [find] = by_itself.as_slice() else {
-        panic!("one place: {by_itself:?}")
-    };
-    assert!(
-        find.ends_with("which counts once the default branch says so"),
-        "{find}"
-    );
+    }
 }
 
 /// A block that stands in a file whose path has other than ASCII letters, which git quotes in a list of lines. Breaks: read
