@@ -57,6 +57,7 @@ use rustix::{
 
 use super::{
     Env,
+    GitVersion,
     alone::StartsAlone as _,
     said::{
         Said,
@@ -177,6 +178,14 @@ impl<'lock> Command<'lock> {
             }
         }
         steady
+    }
+
+    /// The same git, asked for its version alone.
+    pub(crate) fn asks_version(&self) -> Command<'lock> {
+        let mut asks = self.clone();
+        asks.argv = ["git", "version"].map(str::to_owned).into();
+        asks.said = None;
+        asks
     }
 
     /// git with `args`, given up on past `deadline`.
@@ -328,6 +337,12 @@ pub enum RunError {
         /// What it wrote to standard error.
         stderr: String,
     },
+    /// The git that was started is older than [`GitVersion::OLDEST`], and can't read what `co` asks of it.
+    #[error(
+        "git {0} is too old, co needs {oldest} or later: where it is Apple's, update Xcode or its command line tools",
+        oldest = GitVersion::OLDEST
+    )]
+    OldGit(GitVersion),
     /// It was ended because it took more than it may, and would the next time.
     #[error("error: {0}")]
     PastBound(String),
