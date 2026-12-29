@@ -347,7 +347,6 @@ impl ChatTasks {
             return Ok(Vec::new());
         }
         let from = self.name(&given.from)?;
-        let id = given.id;
         let words = given
             .words
             .as_ref()
