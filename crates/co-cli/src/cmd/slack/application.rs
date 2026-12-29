@@ -145,6 +145,7 @@ impl Mind for Answers {
             dollars: asked.settings.limits.dollars_an_answer,
             within: asked.settings.limits.answer_within,
             server: &self.server(),
+            sites: &asked.settings.sites,
             approvals: &self.approvals,
         })
     }

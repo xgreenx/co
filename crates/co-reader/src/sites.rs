@@ -1,0 +1,76 @@
+//! The addresses of our own sites, which an answer may name.
+
+use std::{
+    collections::BTreeSet,
+    sync::LazyLock,
+};
+
+use co_core::pattern;
+use regex::Regex;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use thiserror::Error;
+
+/// What an address begins with.
+const HTTPS: &str = "https://";
+/// The marks of a sentence that may stand behind an address.
+const MARKS: [char; 7] = ['.', ',', ';', ':', '!', '?', ')'];
+/// The address of a site itself. The last part of its host begins with a letter, which no machine's number does.
+static SITE: LazyLock<Regex> = pattern!(
+    r"^https://(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z](?:[a-z0-9-]*[a-z0-9])?$"
+);
+
+/// The addresses of our own sites that a text may name. No page of them counts, as a stranger may own one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "BTreeSet<String>")]
+pub struct OwnSites(BTreeSet<String>);
+
+/// An address in the list of our sites that is more or less than a site's.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error(
+    "{0:?} is no address of a site: write https:// and its host in small letters, with nothing behind it"
+)]
+pub struct NoSite(String);
+
+impl TryFrom<BTreeSet<String>> for OwnSites {
+    type Error = NoSite;
+
+    fn try_from(sites: BTreeSet<String>) -> Result<OwnSites, NoSite> {
+        match sites.iter().find(|site| !SITE.is_match(site)) {
+            Some(site) => Err(NoSite(site.clone())),
+            None => Ok(OwnSites(sites)),
+        }
+    }
+}
+
+impl OwnSites {
+    /// `text` with a blank in the place of each of them, written whole or as its host alone. One counts as a word of its own,
+    /// in brackets or before the marks that end a sentence: with anything else around it, a reader or their program may take
+    /// it for another address.
+    pub(crate) fn taken_out(&self, text: &str) -> String {
+        text.split_inclusive(|c: char| c.is_ascii_whitespace())
+            .map(|word| {
+                let opened = word.trim_start_matches('(');
+                let site = opened
+                    .trim_end_matches(|c: char| c.is_ascii_whitespace())
+                    .trim_end_matches(MARKS);
+                match self.names(site) {
+                    true => {
+                        let ahead = &word[..word.len() - opened.len()];
+                        format!("{ahead} {}", &opened[site.len()..])
+                    }
+                    false => word.to_owned(),
+                }
+            })
+            .collect()
+    }
+
+    /// Whether `word` is one of them, or the host of one, of which something may be said to be its own.
+    fn names(&self, word: &str) -> bool {
+        let host = word.strip_suffix("'s").or(word.strip_suffix("\u{2019}s"));
+        let host = host.unwrap_or(word);
+        self.0.contains(word) || self.0.contains(&format!("{HTTPS}{host}"))
+    }
+}

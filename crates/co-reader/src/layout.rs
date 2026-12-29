@@ -51,10 +51,14 @@ pub struct Layout {
 }
 
 impl Layout {
-    /// Whether `text` holds a line that Markdown takes for the address of a link, and shows nowhere.
-    pub fn hides_a_line(text: &str) -> bool {
-        let parser = Parser::new(text);
+    /// Whether `text` holds a link or a picture of Markdown's, whose words may name another place than it leads to, or a line
+    /// that Markdown takes for the address of one, and shows nowhere.
+    pub fn holds_a_link(text: &str) -> bool {
+        let mut parser = Parser::new(text);
         parser.reference_definitions().iter().next().is_some()
+            || parser.any(|event| {
+                matches!(event, Event::Start(Tag::Link { .. } | Tag::Image { .. }))
+            })
     }
 
     /// Its pieces, in their order.

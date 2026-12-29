@@ -12,6 +12,7 @@ use co_core::{
 };
 use co_reader::{
     Leaving,
+    OwnSites,
     Proof,
 };
 use co_slack::{
@@ -190,7 +191,8 @@ fn an_answer_stands_in_its_thread_with_its_places_and_says_who_wrote_it() {
         Proof::Page("Known problems".to_owned()),
     ];
     let text = "A \"half\" \\ of <!channel> & more\nis shut.";
-    let answer = Leaving::of(text, proofs, [], &approvals).expect("it leaves");
+    let answer = Leaving::of(text, proofs, [], &OwnSites::default(), &approvals)
+        .expect("it leaves");
     let post = sent(|slack| {
         let said = slack
             .say(&spot(), &Utterance::Answer(answer))
@@ -241,7 +243,8 @@ fn lists_and_bold_words_go_out_in_slack_s_own_form() {
         .approvals;
     let text =
         "Two fees:\n- **The network's:** small\n- ours\n\nIn steps:\n\n2. Pay\n3. Wait";
-    let answer = Leaving::of(text, Vec::new(), [], &approvals).expect("it leaves");
+    let answer = Leaving::of(text, Vec::new(), [], &OwnSites::default(), &approvals)
+        .expect("it leaves");
     let post =
         sent(|slack| drop(slack.say(&spot(), &Utterance::Line(answer)).expect("said")));
     let list = |style: &str, offset, elements| Rich::RichTextList {

@@ -22,7 +22,10 @@ use regex::{
 use thiserror::Error;
 use unicode_normalization::UnicodeNormalization as _;
 
-use crate::layout::Layout;
+use crate::{
+    layout::Layout,
+    sites::OwnSites,
+};
 
 /// The most characters of a text that leaves.
 const MOST: usize = 3_000;
@@ -146,11 +149,13 @@ impl Leaving {
     /// `text` with the `proofs` of it, where nothing in it has to stay. What it names has to stand in `looked_up`, what
     /// the look-ups found: neither what somebody wrote in a chat nor a look-up that found nothing shows a name. The
     /// text leaves without the characters that a reader does not see, which could part a word, and its Markdown as the
-    /// look of the words: both the text as written and what its reader sees are judged, since a mark parts a word too.
+    /// look of the words: both the text as written and what its reader sees are judged, since a mark parts a word too. One of
+    /// `sites` leaves in it, shown or not.
     pub fn of<'s>(
         text: &str,
         proofs: Vec<Proof>,
         looked_up: impl IntoIterator<Item = &'s str>,
+        sites: &OwnSites,
         approvals: &Approvals,
     ) -> Result<Leaving, Stays> {
         let text = text.shown();
@@ -163,15 +168,17 @@ impl Leaving {
         if seen.is_empty() {
             return Err(Stays::Length);
         }
-        let plain = [folded(text), folded(&seen)];
-        if [text, &seen]
-            .into_iter()
-            .chain(plain.iter().map(String::as_str))
+        // Before the folding: a letter that only folds to one of theirs makes another address.
+        let rest = [text, &seen].map(|text| sites.taken_out(text));
+        let plain = [folded(&rest[0]), folded(&rest[1])];
+        if rest
+            .iter()
+            .chain(&plain)
             .any(|text| approvals.note_secret(text).is_some())
         {
             return Err(Stays::Secret);
         }
-        if Layout::hides_a_line(text) || plain.iter().any(|plain| LINK.is_match(plain)) {
+        if Layout::holds_a_link(text) || plain.iter().any(|plain| LINK.is_match(plain)) {
             return Err(Stays::Link);
         }
         let known: BTreeSet<String> = looked_up

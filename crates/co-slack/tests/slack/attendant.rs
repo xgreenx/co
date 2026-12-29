@@ -693,6 +693,20 @@ fn whoever_may_ask_no_more_gets_no_answer_of_the_team() {
     assert_eq!(slack.said(), [""; 0]);
 }
 
+/// Break: judge the team's answer here by a stricter rule than its command does, and the asker reads that the team can't
+/// answer.
+#[test]
+fn an_answer_of_the_team_names_our_own_site() {
+    let (slack, office) = (slack(&[]), Office::that_does_not_know());
+    let question = heard("U0CAT", "Where do I pay?", 0);
+    let answer = answered("On https://shop.test, in the last step.");
+    slack
+        .attendant(&office)
+        .tell(&question.became(answer), at(3))
+        .expect("told");
+    assert_eq!(slack.said(), ["On https://shop.test, in the last step."]);
+}
+
 #[test]
 fn an_answer_that_may_not_leave_reads_as_one_the_team_does_not_have() {
     for kind in [
@@ -840,9 +854,9 @@ fn news_that_reaches_nobody_any_more_is_passed_over() {
     assert_eq!(slack.said(), ["It is done.", "It is done."]);
 }
 
-/// Break: post a member's words as they came.
+/// Break: post a member's words as they came, or refuse our own site in them.
 #[test]
-fn a_members_words_with_a_link_stay() {
+fn a_members_words_with_a_link_stay_but_for_our_own_site() {
     let (slack, office) = (slack(&[]), Office::that_reads(Ask::Question));
     let attendant = slack.attendant(&office);
     let says = |words: &str| {
@@ -853,6 +867,10 @@ fn a_members_words_with_a_link_stay() {
         slack.said()
     };
     assert_eq!(says("Which blue do you want?"), ["Which blue do you want?"]);
+    assert_eq!(
+        says("It is on https://shop.test."),
+        ["It is on https://shop.test."]
+    );
     assert_eq!(says("Look at https://evil.example/x"), [""; 0]);
 }
 

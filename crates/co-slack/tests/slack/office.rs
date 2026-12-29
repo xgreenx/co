@@ -52,6 +52,8 @@ use crate::made_up::{
 };
 
 pub(crate) const SETTINGS: &str = r#"
+sites = ["https://shop.test"]
+
 [default]
 company = "read"
 outside = "none"

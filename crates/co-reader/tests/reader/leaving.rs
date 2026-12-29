@@ -1,5 +1,7 @@
 //! Which texts may leave the company, and which links stand beside them.
 
+use std::collections::BTreeSet;
+
 use co_core::{
     Approvals,
     Build,
@@ -7,6 +9,8 @@ use co_core::{
 };
 use co_reader::{
     Leaving,
+    NoSite,
+    OwnSites,
     Proof,
     Stays,
 };
@@ -25,7 +29,7 @@ fn approvals() -> Approvals {
 
 /// Why `text` stays; none where it leaves.
 fn stays(text: &str) -> Option<Stays> {
-    Leaving::of(text, Vec::new(), SHOWN, &approvals()).err()
+    Leaving::of(text, Vec::new(), SHOWN, &OwnSites::default(), &approvals()).err()
 }
 
 #[test]
@@ -115,8 +119,127 @@ fn a_link_and_a_secret_stay_also_when_shown() {
         assert_eq!(stays(link), Some(Stays::Link), "{link}");
     }
     let secret = format!("The key is ghp_{}.", "a1".repeat(18));
-    let own = Leaving::of(&secret, Vec::new(), [secret.as_str()], &approvals());
+    let own = Leaving::of(
+        &secret,
+        Vec::new(),
+        [secret.as_str()],
+        &OwnSites::default(),
+        &approvals(),
+    );
     assert_eq!(own, Err(Stays::Secret));
+}
+
+/// The one of `address` as our own site.
+fn site(address: &str) -> Result<OwnSites, NoSite> {
+    OwnSites::try_from(BTreeSet::from([address.to_owned()]))
+}
+
+/// Our own site.
+fn sites() -> OwnSites {
+    site("https://shop.test").expect("a site")
+}
+
+/// Break: ask of our own address what is asked of others.
+#[test]
+fn an_address_of_our_own_site_leaves() {
+    for text in [
+        "https://shop.test",
+        "Open https://shop.test.",
+        "shop.test",
+        "Open shop.test, please.",
+        "The shop (shop.test) and shop.test's fees, or shop.test\u{2019}s.",
+        "Is it on https://shop.test?!",
+        "The shop (https://shop.test) takes cards (more on https://shop.test).",
+        "Twice:\n\n- https://shop.test\n- https://shop.test, and\n- https://shop.test https://shop.test",
+    ] {
+        let leaving = Leaving::of(text, Vec::new(), [], &sites(), &approvals());
+        assert!(leaving.is_ok(), "{text}: {leaving:?}");
+    }
+    let text = "Open https://shop.test.";
+    let leaving = Leaving::of(text, Vec::new(), [], &sites(), &approvals());
+    assert_eq!(leaving.expect("it leaves").text(), text);
+}
+
+/// Break: list what is more than a site, and whatever stands behind its host leaves with it.
+#[test]
+fn a_site_is_a_host_and_nothing_behind_it() {
+    for more in [
+        "https://shop.test/",
+        "https://shop.test/x",
+        "https://shop.test:444",
+        "https://ada@shop.test",
+        "https://*.shop.test",
+        "https://Shop.test",
+        "https://shop.test ",
+        "https://127.0.0.1",
+        "https://shop",
+        "http://shop.test",
+        "shop.test",
+    ] {
+        let refused = site(more).expect_err(more).to_string();
+        assert!(refused.contains("is no address of a site"), "{refused}");
+    }
+}
+
+/// Break: go by the beginning of an address, by its host or by what a look-up showed; find it in the folded text; join the
+/// words around it; or let Markdown give it other words.
+#[test]
+fn an_address_that_only_looks_like_ours_stays() {
+    let shown = ["See https://shop.test/x/somebody and shop.test/x/somebody"];
+    for text in [
+        "See https://shop.test/x/somebody.",
+        "See https://shop.test/",
+        "See https://shop.test//x.",
+        "See https://shop.test?to=somebody",
+        "See https://shop.test#x",
+        "See https://shop.test/faq",
+        "See https://shop.test:444",
+        "See https://shop.test@evil.example",
+        "See https://shop.test.evil.example",
+        "See https://shop.test,evil.example",
+        "See https://shop.test)evil.example",
+        "See https://shop.test|words",
+        "See https://shop.test\\@evil.example",
+        "See https://shop.test%2Fx",
+        "See https://shop.test\u{A0}x",
+        "See https://shop.test**.evil.example**",
+        "See https://shop.test&#46;evil.example",
+        "See https://beta.shop.test",
+        "See http://shop.test",
+        "See HTTPS://shop.test",
+        "See https://Shop.test",
+        "See www.shop.test",
+        "See \u{FF48}ttps://shop.test",
+        "See https://shop\u{FF0E}test",
+        "See javascript:https://shop.test",
+        "See https://shop.test and https://evil.example.",
+        "[your wallet](https://shop.test)",
+        "[your wallet]( https://shop.test )",
+        "![a picture](https://shop.test)",
+        "<https://shop.test>",
+        "view-source:https://shop.test",
+    ] {
+        let leaving = Leaving::of(text, Vec::new(), shown, &sites(), &approvals());
+        assert_eq!(leaving, Err(Stays::Link), "{text}");
+    }
+    for text in [
+        "It is shop.test/x/somebody.",
+        "It is shop.test?send",
+        "It is shop.test\u{2044}x\u{2044}somebody",
+        "It is shop.test\u{2215}x\u{2215}somebody",
+        "It is somebody.x.shop.test",
+        "It is beta.shop.test",
+        "It is \u{20AC}.shop.test",
+        "It is me@shop.test",
+        "It is shop.test*/x/somebody*",
+        "It is shop.test'site",
+        "It is Shop.test",
+    ] {
+        let leaving = Leaving::of(text, Vec::new(), [], &sites(), &approvals());
+        assert_eq!(leaving, Err(Stays::Unshown), "{text}");
+    }
+    let parted = "The key is 4Nd1mBQtrM https://shop.test JVYVfKf2PJ.";
+    assert!(Leaving::of(parted, Vec::new(), [], &sites(), &approvals()).is_ok());
 }
 
 /// Break: check the text as it came, and each of these characters parts the key in two short words.
@@ -128,8 +251,14 @@ fn a_character_that_nobody_sees_hides_nothing_and_does_not_leave() {
         let key = format!("The key is 4Nd1mBQtrM{unseen}JVYVfKf2PJ.");
         assert_eq!(stays(&key), Some(Stays::Unshown), "{unseen:?}");
         let plain = format!("It is {unseen}so.");
-        let leaving =
-            Leaving::of(&plain, Vec::new(), SHOWN, &approvals()).expect("it leaves");
+        let leaving = Leaving::of(
+            &plain,
+            Vec::new(),
+            SHOWN,
+            &OwnSites::default(),
+            &approvals(),
+        )
+        .expect("it leaves");
         assert_eq!(leaving.text(), "It is so.", "{unseen:?}");
     }
 }
@@ -183,8 +312,14 @@ fn a_link_is_built_from_the_place_and_leads_nowhere_else() {
         request
     );
 
-    let leaving = Leaving::of("It is so.", vec![file.clone()], SHOWN, &approvals())
-        .expect("it leaves");
+    let leaving = Leaving::of(
+        "It is so.",
+        vec![file.clone()],
+        SHOWN,
+        &OwnSites::default(),
+        &approvals(),
+    )
+    .expect("it leaves");
     assert_eq!(
         (leaving.text().as_str(), leaving.proofs()),
         ("It is so.", &[file][..])

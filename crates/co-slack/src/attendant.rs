@@ -21,6 +21,7 @@ use co_reader::{
     Ask,
     Earlier,
     Leaving,
+    OwnSites,
     Proof,
     Reply,
 };
@@ -575,7 +576,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
 
     /// `text` with `proofs` where it may leave, else `plain`.
     fn told(&self, text: &str, proofs: Vec<Proof>, plain: &'static str) -> Utterance {
-        Leaving::of(text, proofs, [], &self.approvals)
+        Leaving::of(text, proofs, [], &OwnSites::default(), &self.approvals)
             .map_or_else(|_| line(plain), Utterance::Line)
     }
 
@@ -694,7 +695,8 @@ impl<T: Team, M: Mind> Attendant<T, M> {
 
     /// Says `news`, the piece `id`, in its task's thread.
     fn say(&self, id: NewsId, news: &TaskNews) -> Result<(), Unsettled> {
-        let Some(utterance) = self.news(&news.kind) else {
+        let settings = self.team.settings()?;
+        let Some(utterance) = self.news(&news.kind, &settings.sites) else {
             return Ok(());
         };
         self.post(id, &news.thread, &news.from, &utterance)?;
@@ -734,7 +736,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         let utterance = match &news.kind {
             QuestionNewsKind::Answered { words, requests } => {
                 let proofs = requests.iter().cloned().map(Proof::Request).collect();
-                match Leaving::of(words, proofs, [], &self.approvals) {
+                match Leaving::of(words, proofs, [], &settings.sites, &self.approvals) {
                     Ok(leaving) => Utterance::Answer(leaving),
                     Err(why) => {
                         tracing::warn!(news = %id, %why, "slack: an answer of the team stays");
@@ -800,8 +802,8 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         }
     }
 
-    /// `what` in words; none for a member's words that have to stay.
-    fn news(&self, what: &TaskNewsKind) -> Option<Utterance> {
+    /// `what` in words, which may name `sites`; none for a member's words that have to stay.
+    fn news(&self, what: &TaskNewsKind, sites: &OwnSites) -> Option<Utterance> {
         Some(match what {
             TaskNewsKind::Opened { id } => {
                 let text =
@@ -827,7 +829,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             TaskNewsKind::Done => line("It is done."),
             TaskNewsKind::Dropped => line("It is closed and was not done."),
             TaskNewsKind::Says { words } => {
-                match Leaving::of(words, Vec::new(), [], &self.approvals) {
+                match Leaving::of(words, Vec::new(), [], sites, &self.approvals) {
                     Ok(leaving) => Utterance::Answer(leaving),
                     Err(why) => {
                         tracing::warn!(%why, "slack: a member's words stay");

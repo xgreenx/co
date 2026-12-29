@@ -41,6 +41,7 @@ use crate::{
         input,
         served,
     },
+    sites::OwnSites,
     sources::Shelf,
 };
 
@@ -69,6 +70,8 @@ pub struct Asking<'q> {
     pub within: Duration,
     /// The command line that serves the look-ups; the file that holds the shelf follows it.
     pub server: &'q [String],
+    /// The addresses of our own that an answer may name.
+    pub sites: &'q OwnSites,
     /// The patterns of a credential, which no answer may hold.
     pub approvals: &'q Approvals,
 }
@@ -155,6 +158,7 @@ struct Given<'q> {
     /// Each repository's version.
     repositories: BTreeMap<&'q str, String>,
     pages: Vec<&'q str>,
+    sites: &'q OwnSites,
 }
 
 /// The session's answer.
@@ -202,6 +206,7 @@ impl<'q> Asking<'q> {
                 .collect(),
             repositories: out.chain(read).collect(),
             pages: shelf.pages.iter().map(|page| page.name.as_str()).collect(),
+            sites: self.sites,
         }
     }
 
@@ -228,7 +233,13 @@ impl<'q> Asking<'q> {
                 let mut seen = BTreeSet::new();
                 proofs.retain(|proof| seen.insert(proof.clone()));
                 let looked_up = heard.answered.values().map(String::as_str);
-                match Leaving::of(&written.text, proofs, looked_up, self.approvals) {
+                match Leaving::of(
+                    &written.text,
+                    proofs,
+                    looked_up,
+                    self.sites,
+                    self.approvals,
+                ) {
                     Ok(leaving) => Reply::Told(leaving),
                     Err(why) => return Err(ReplyError::Stays { why, spent }),
                 }

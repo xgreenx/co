@@ -498,6 +498,7 @@ impl Answer<SayRoute> for Members {
             &words,
             Vec::new(),
             [],
+            &self.tasks.settings.now()?.value.sites,
             &self.tasks.tables.now().config.approvals,
         )
         .map_err(|why| Refusal::new(format!("these words do not leave: {why}.")))?;
