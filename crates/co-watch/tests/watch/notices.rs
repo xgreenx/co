@@ -1233,6 +1233,7 @@ fn asking() -> Head {
         author: "bo".into(),
         member: true,
         base: "main".into(),
+        branch: "feature".to_owned(),
         deleted_base: None,
         asked: vec![
             request("dee", Some(ASKED)),
@@ -1337,6 +1338,7 @@ fn settlement(state: PrState) -> Settlement {
         },
         at: None,
         by: OWNER_LOGIN.to_owned(),
+        base: "main".to_owned(),
         branch: BRANCH.into(),
         fork: false,
         head: commit_id(HEAD),
@@ -1686,21 +1688,28 @@ fn each_review_since_the_companys_last_answer_is_told_once() {
 }
 
 /// Break: read who waited at a merge alone, and a close wakes nobody; tell the linker
-/// too, and it reads a close it made itself.
+/// too, and it reads a close it made itself; or name the default branch, and the lowest one's commits show in the highest
+/// of three.
 #[test]
 fn a_close_unmerged_wakes_each_member_whose_pr_waited_on_it_once() {
     let waited = |folder: &TaskFolder, task: &Task| {
         folder.twelve_linked(task);
         folder.link_as("local_peer", &task.id, &pr(13));
     };
+    let closed = Settlement {
+        base: "the-lowest".to_owned(),
+        ..settlement(PrState::Closed)
+    };
     let github = FakeGitHub {
-        settled: [(URL.to_owned(), settlement(PrState::Closed))].into(),
+        settled: [(URL.to_owned(), closed)].into(),
         ..heads([(pr(12), onto(BRANCH)), (pr(13), onto(BRANCH))])
     };
     let watched = Watched::with(github, false, waited);
-    let told = |member: &str, waited: &str| {
+    let told = |member: &str, n: u64| {
+        let own = pr(n);
         let text = format!(
-            "{}: {URL} closed unmerged. Yours waited on it: {waited}.",
+            "{}: {URL} closed unmerged. Yours waited on it: {own}, stacked on it. Move it before the branch below it is \
+             deleted: `gh pr edit {own} --base the-lowest`. It still holds the commits of the closed one.",
             watched.task
         );
         (member.to_owned(), text, Wake::Now)
@@ -1708,10 +1717,8 @@ fn a_close_unmerged_wakes_each_member_whose_pr_waited_on_it_once() {
 
     watched.event(Kind::PullRequest, Some(9));
 
-    let stacked = format!("{}, stacked on it", pr(12));
-    assert_eq!(watched.next(), told("local_architect", &stacked));
-    let held = format!("{}, stacked on it", pr(13));
-    assert_eq!(watched.next(), told("local_peer", &held));
+    assert_eq!(watched.next(), told("local_architect", 12));
+    assert_eq!(watched.next(), told("local_peer", 13));
     watched.event(Kind::PullRequest, Some(9));
     watched.event(Kind::PullRequestReview, Some(9));
     assert_eq!(watched.next(), watched.reviewed());
@@ -4536,7 +4543,9 @@ fn events_past_what_the_worker_can_hold_are_refused_until_it_catches_up() {
     let taken = (0..FLOOD)
         .find(|_| watched.send(Kind::PullRequest, Some(9)) == Reply::Answer(()));
     assert!(taken.is_some(), "the route never took an event again");
-    assert_eq!(watched.next(), watched.merged());
+    // The worker first works off all that waited, so the time that takes is the machine's: only its end fails the test.
+    let told = watched.told.recv().expect("a worker that goes on");
+    assert_eq!(told, watched.merged());
 }
 
 #[test]

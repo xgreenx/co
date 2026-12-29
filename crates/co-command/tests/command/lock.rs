@@ -146,6 +146,40 @@ fn a_closed_place_is_not_reached_however_it_is_spelled() -> Outcome {
     Ok(())
 }
 
+/// Breaks: pass over whether the table keeps it, over where a link in it ends or passes through, over a second name of a
+/// file, or over a link that stands for the folder itself.
+#[test]
+fn a_folder_is_kept_whole_where_nothing_in_it_leads_out() -> Outcome {
+    let home = Home::open()?;
+    let at = |below: &str| home.folder.join(below);
+    let kept = ["whole", "out", "gone", "through", "named", "stands"];
+    for own in kept.iter().chain(&["free"]).filter(|own| **own != "stands") {
+        fs::create_dir_all(at(own))?;
+        fs::write(at(own).join("program"), "one")?;
+        symlink("program", at(own).join("same"))?;
+    }
+    symlink(at("free/program"), at("out/other"))?;
+    symlink("nothing", at("gone/other"))?;
+    symlink(at("whole/program"), at("free/way"))?;
+    symlink(at("free/way"), at("through/other"))?;
+    fs::hard_link(at("named/program"), at("free/second"))?;
+    symlink(at("whole"), at("stands"))?;
+    let names: Vec<String> = kept.iter().map(|own| format!("\"~/{own}\"")).collect();
+    let table = TABLE.replace(
+        r#"kept = ["~/settings.json"]"#,
+        &format!("kept = [{}]", names.join(", ")),
+    );
+    let lock: Lock = toml::from_str(&table)?;
+    let mut whole = Vec::new();
+    for own in kept.iter().chain(&["free", "none"]) {
+        if lock.keeps_whole(&at(own), &home.folder)? {
+            whole.push(*own);
+        }
+    }
+    assert_eq!(whole, ["whole"]);
+    Ok(())
+}
+
 /// Break: leave `kept` or the lock's folder out of the profile, and the line that writes there goes well.
 #[test]
 #[cfg(target_os = "macos")]

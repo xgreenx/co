@@ -252,6 +252,7 @@ impl Case {
                 },
                 at: None,
                 by: (*by).to_owned(),
+                base: "main".to_owned(),
                 branch: "ship".to_owned(),
                 fork: false,
                 head: commit_id(HEAD),

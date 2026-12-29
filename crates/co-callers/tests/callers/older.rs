@@ -244,31 +244,31 @@ fn an_older_index_that_does_not_read_is_none() {
     assert!(case.answers());
 
     let head = |form: u32| folder.join(format!("{}.{form}-second.gz", case.head));
-    let index = fs::read(head(4)).expect("an index");
+    let index = fs::read(head(5)).expect("an index");
     let note = r#"{"v1":{"base":null,"reading":{"index":{"unread":{}}}}}"#;
     for text in [
         "{\"v2\":[]}\n{}".to_owned(),
         format!("{note}\n{{\"v2\":[]}}"),
     ] {
-        write(&head(4), &text);
+        write(&head(5), &text);
         assert!(!case.answers(), "{text}");
     }
     for length in [0, index.len() / 2] {
-        fs::write(head(4), &index[..length]).expect("written");
+        fs::write(head(5), &index[..length]).expect("written");
         case.drop_rest();
         assert!(!case.answers(), "{length} bytes, as a power cut leaves it");
     }
-    fs::write(head(4), &index).expect("written");
+    fs::write(head(5), &index).expect("written");
     write(
-        &folder.join(format!("{}.4-second.gz", case.base)),
+        &folder.join(format!("{}.5-second.gz", case.base)),
         "{\"v2\":[]}\n{}",
     );
     assert!(case.answers(), "the head reads, and its base does not");
-    fs::remove_file(head(4)).expect("gone");
-    fs::write(head(3), index).expect("written");
+    fs::remove_file(head(5)).expect("gone");
+    fs::write(head(4), index).expect("written");
     assert!(!case.answers());
     case.drop_rest();
-    assert!(!head(3).exists());
+    assert!(!head(4).exists());
 }
 
 /// Breaks: ask the shelf of our requests for a stranger's head after an update, or let its older index go.
@@ -329,7 +329,7 @@ fn the_older_indexes_have_as_much_room_as_the_others() {
     let case = Case::new();
     case.folder().update("before");
     let file = |commit: &Sha| {
-        let path = case.folder().join(format!("{commit}.4-before.gz"));
+        let path = case.folder().join(format!("{commit}.5-before.gz"));
         fs::File::options()
             .write(true)
             .create(true)
