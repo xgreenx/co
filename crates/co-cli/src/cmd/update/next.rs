@@ -33,7 +33,6 @@ use co_core::{
 };
 use co_github::{
     Answers,
-    Checked,
     Commit,
     Standing,
 };
@@ -58,7 +57,10 @@ use super::{
         Kept,
         Note,
     },
-    own::COMPILER,
+    own::{
+        COMPILER,
+        OnMain,
+    },
     proofs::{
         Proofs,
         Versions,
@@ -93,7 +95,7 @@ const KNOCK: &str = "knock";
 pub(crate) struct Known {
     /// The versions that no way goes to again, by their commits.
     left: BTreeMap<Sha, Left>,
-    /// What was done about each note, by the commit that brought it to main and its path.
+    /// What was done about each note, by [`Note::key`].
     notes: BTreeMap<String, String>,
 }
 
@@ -183,7 +185,7 @@ impl Way<'_> {
     ) -> Result<End, Halt> {
         let lock = self.kept().locks_known().at(Stage::Checks)?;
         let mut known = self.kept().known().at(Stage::Checks)?;
-        let checked = self.checked(&stands.named.repo).at(Stage::Checks)?;
+        let checked = self.checked(&stands.named.repo);
         // First, for the other forgets a version that the serving one holds.
         self.leaves_faulty((&stands.named, &checked), &mut known)
             .at(Stage::Checks)?;
@@ -278,7 +280,7 @@ impl Way<'_> {
     pub(crate) fn next_own(&self) -> Result<Option<(Commit, Out)>, Refusal> {
         let stands = self.stands()?;
         let lock = self.kept().locks_known()?;
-        let checked = self.checked(&stands.named.repo)?;
+        let checked = self.checked(&stands.named.repo);
         let comes = self.newest((&stands.named, &checked), &mut self.kept().known()?)?;
         drop(lock);
         Ok(match comes {
@@ -290,7 +292,7 @@ impl Way<'_> {
     /// Leaves the version after `named` whose build failed, once its checks passed.
     fn leaves_faulty(
         &self,
-        (named, checked): (&Commit, &Checked),
+        (named, checked): (&Commit, &OnMain<'_>),
         known: &mut Known,
     ) -> Result<(), Refusal> {
         let Some((rev, why)) = self.proven_faulty(named, checked)? else {
@@ -635,8 +637,23 @@ impl Way<'_> {
                 open.join("\n")
             )));
         };
-        known.answers(open, what);
+        known.answers(open.iter().map(Note::key), what);
         self.kept().keep_known(known)
+    }
+
+    /// Each note between `named` and `next` that was answered, with its answer.
+    pub(crate) fn answered(
+        &self,
+        named: &Commit,
+        next: &Commit,
+    ) -> Result<String, Refusal> {
+        let known = self.kept().known()?;
+        let notes = self.kept().notes(named, next.rev.as_str())?;
+        let answered = notes.iter().filter_map(|note| {
+            let done = known.notes.get(&note.key())?;
+            Some(format!("{note}\n  - Answer: {done}\n"))
+        });
+        Ok(answered.collect())
     }
 
     /// The newest commit on the main of the repository of `of`; none where it has no main.
@@ -649,7 +666,7 @@ impl Way<'_> {
     /// comes, and one whose checks failed never does. One whose request was closed is left from then on.
     fn newest(
         &self,
-        (named, checked): (&Commit, &Checked),
+        (named, checked): (&Commit, &OnMain<'_>),
         known: &mut Known,
     ) -> Result<Comes, Refusal> {
         let main = self.main();
@@ -725,8 +742,8 @@ impl Way<'_> {
             return Ok(Comes::Out(Out { commit, version }));
         }
         let own = match self.builds_here()? {
-            true => checked.to_build(&without).cloned(),
-            false => None,
+            true if !without.is_empty() => checked.read()?.to_build(&without).cloned(),
+            _ => None,
         };
         Ok(match own {
             Some(rev) => Comes::Own(Out {
@@ -877,10 +894,9 @@ const WAITS: &str = "nothing newer comes before `co version next --done \"<what 
                      `co version next --again`, which tries it anew";
 
 impl Known {
-    /// Keeps `what` as what was done about each of `notes`.
-    pub(crate) fn answers(&mut self, notes: Vec<Note>, what: &str) {
-        let answered = notes.iter().map(|note| (note.key(), what.to_owned()));
-        self.notes.extend(answered);
+    /// Keeps `what` as what was done about the note of each of `keys`.
+    pub(crate) fn answers(&mut self, keys: impl Iterator<Item = String>, what: &str) {
+        self.notes.extend(keys.map(|key| (key, what.to_owned())));
     }
 
     /// Leaves `version` for `why`, unless it was left before.

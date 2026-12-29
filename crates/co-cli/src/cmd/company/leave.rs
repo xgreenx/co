@@ -309,7 +309,7 @@ impl WaitArgs {
             Some(folder) => leaving.from_clone(&folder, &System::default())?,
             None => leaving,
         };
-        co.may_leave(&id, &named)?;
+        co.may_leave(&id, &named, &leaving)?;
         let asked = TellsQuestions::of(place, slice::from_ref(&id))?;
         let mine = asked.asked(id.as_str()).find_map(|raised| {
             match (&raised.id, &raised.stands) {

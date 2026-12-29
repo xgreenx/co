@@ -1254,6 +1254,40 @@ fn a_change_is_compared_with_the_files_that_it_does_not_touch() {
     );
 }
 
+/// Breaks: ask by the usual number of words where the settings have another one, about what the files' texts show or what an
+/// index holds.
+#[test]
+fn a_copy_shorter_than_the_settings_say_is_asked_of_nobody() {
+    let files = ["onchain/here.sol", "src/here.rs"];
+    let finds = |settings: &str| -> Vec<&str> {
+        let mut case = Case::new();
+        case.base = case.push("onchain/there.sol", &contract("THERE"));
+        case.push("onchain/here.sol", &contract("HERE"));
+        let head = case.push("src/here.rs", "fn here() {}\n");
+        let copy = r#""copies":[{"mark":7,"words":90,
+            "stands":[{"file":"src/here.rs","line":1},{"file":"src/there.rs","line":1}],
+            "blocks":[{"file":"src/here.rs","first":1,"lines":12}]}]"#;
+        for (commit, copies) in [(&case.base, r#""copies":[]"#), (&head, copy)] {
+            let read = r#"["src/here.rs","src/there.rs"]"#;
+            let index =
+                Case::written(commit, &[], read).replace(r#""copies":[]"#, copies);
+            let index = Index::read(index.as_bytes()).expect("an index");
+            let base = Some(&case.base).filter(|base| *base != commit);
+            case.shelf().keep(&index, base).expect("kept");
+        }
+        let linter = case.asks();
+        fs::write(case.root().join("build/lints.toml"), settings).expect("the settings");
+        let linted = case.said_by(&linter, &head);
+        let told = |file: &&str| {
+            let mut copies = linted.finds.iter();
+            copies.any(|find| find.lint.as_str() == "copied-block" && find.file == **file)
+        };
+        files.into_iter().filter(told).collect()
+    };
+    assert_eq!(finds(""), files);
+    assert_eq!(finds("[lint.copied-block]\nwords = 400\n"), [""; 0]);
+}
+
 /// Breaks: ask about a copy in a file that the default branch calls generated, in a request into another branch too; take the
 /// word of the branch that such a one goes into, or of the request itself; leave out why its own word does not count; or have
 /// git read what a stranger wrote there.

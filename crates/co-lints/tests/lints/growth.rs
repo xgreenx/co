@@ -1,6 +1,7 @@
 //! The large functions that a change makes larger.
 
 use co_lints::{
+    Bounds,
     Edited,
     Lint,
 };
@@ -18,6 +19,21 @@ fn asked(path: &str, before: Option<&str>, after: &str) -> Vec<String> {
     asked_over(&[], path, before, after)
 }
 
+/// The same where a function is large that has more than so many `lines`.
+fn asked_from(lines: usize, path: &str, before: &str, after: &str) -> Vec<String> {
+    let bounds = Bounds {
+        lines,
+        ..Bounds::default()
+    };
+    let edited = Edited {
+        path,
+        before: Some(before),
+        after: Some(after),
+        below: &[],
+    };
+    edited.asked(bounds)
+}
+
 /// The same of a change that stands on others, at whose heads the file has the texts `below`.
 fn asked_over(
     below: &[String],
@@ -31,12 +47,23 @@ fn asked_over(
         after: Some(after),
         below,
     };
-    let (found, unread) = Lint::in_file(Lint::ALL.iter(), &edited);
-    assert_eq!(unread, None);
-    let found = found.iter().filter(|found| found.lint.as_str() == GROWING);
-    found
-        .map(|found| format!("{}: {}", found.find.line, found.find.says))
-        .collect()
+    edited.asked(Bounds::default())
+}
+
+/// What is asked of one change, `line: what` of each.
+trait Asked {
+    fn asked(&self, bounds: Bounds) -> Vec<String>;
+}
+
+impl Asked for Edited<'_> {
+    fn asked(&self, bounds: Bounds) -> Vec<String> {
+        let (found, unread) = Lint::in_file(Lint::ALL.iter(), bounds, self);
+        assert_eq!(unread, None);
+        let found = found.iter().filter(|found| found.lint.as_str() == GROWING);
+        found
+            .map(|found| format!("{}: {}", found.find.line, found.find.says))
+            .collect()
+    }
 }
 
 /// Breaks: ask of a small function, of a few lines more, of one that is new, or of one that got shorter.
@@ -105,6 +132,15 @@ fn of_two_functions_the_one_that_grew_is_asked_about() {
             "42: `page.row` has 272 lines, 20 more than before"
         ]
     );
+}
+
+/// Breaks: count by the usual bound where another one is set, in the function or in its whole file.
+#[test]
+fn a_function_is_large_from_the_set_number_of_lines_on() {
+    let of = |lines: usize| format!("function f() {{\n{}}}\n", body(lines));
+    let asks = |lines| asked_from(lines, "a.ts", &of(60), &of(80));
+    assert_eq!(asks(81), ["1: `f` has 82 lines, 20 more than before"]);
+    assert_eq!(asks(82), [""; 0]);
 }
 
 /// Break: compare a function with another one of its name.

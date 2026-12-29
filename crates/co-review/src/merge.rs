@@ -632,7 +632,6 @@ impl Mergeable<'_> {
                 approved: false,
                 trunk: None,
                 files: None,
-                answered: None,
             }),
             Seen::NotDone { why } | Seen::Waits { why, .. } => {
                 Err(Refusal::new(format!("{pr} is not merged as asked: {why}.")))
@@ -671,8 +670,6 @@ pub struct Merged {
     pub trunk: Option<String>,
     /// What [`HeadFiles`] tells of the files it made, where that did not stop it.
     pub files: Option<String>,
-    /// What became of the answer to what it asked of the company; none where it asked nothing.
-    pub answered: Option<String>,
 }
 
 /// What became of one request.
@@ -871,8 +868,8 @@ impl Company<'_, Store> {
     }
 
     /// Merges what `mergeable` holds once the files its merge makes pass, or their faults have the owner's yes, and what it
-    /// asks of the company is answered: `before` hears how as it is about to start, then the store is read last for a stop,
-    /// and a pinned line that moves on its facts has them written into its thread. The answer is kept after the merge.
+    /// asks of the company is answered: `before` hears how as it is about to start, the answer is kept, then the store is read
+    /// last for a stop, and a pinned line that moves on its facts has them written into its thread.
     fn land<G: GitHub, A: Acting>(
         &mut self,
         by: &Merging<'_, G, A>,
@@ -886,6 +883,14 @@ impl Company<'_, Store> {
         let merged = mergeable.merge(by, |method, yes| {
             // It may take seconds, in which a stop can come.
             before(request, method);
+            if let Some((asks, asked)) = by.asks.zip(asked) {
+                asks.keeps(&asked).map_err(|why| {
+                    let pr = &request.pr;
+                    Refusal::new(format!(
+                        "{pr} is not merged: its answer is not kept: {why}"
+                    ))
+                })?;
+            }
             let yes = self.unstopped(by.github, request, yes)?;
             if let Some((task_id, proven)) = pinned {
                 self.proven(request, &task_id, &proven)?;
@@ -893,12 +898,9 @@ impl Company<'_, Store> {
             Ok(yes)
         })?;
         let yes = merged.yes.or(over);
-        let kept = by.asks.zip(asked);
-        let answered = kept.map(|(asks, asked)| asks.keeps(request, &asked));
         Ok(Merged {
             files,
             yes,
-            answered,
             ..merged
         })
     }

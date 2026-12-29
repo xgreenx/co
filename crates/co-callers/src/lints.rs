@@ -50,6 +50,7 @@ use crate::{
 };
 use co_core::SolidityPath as _;
 use co_facts::{
+    Block,
     Find,
     Free,
     Shape,
@@ -101,11 +102,17 @@ pub struct Touched<'t> {
     pub files: &'t BTreeSet<&'t str>,
     /// Those of them that a program writes: nobody keeps two blocks in one alike by hand.
     pub made: Option<&'t BTreeSet<&'t str>>,
+    /// How many words a block has at least that is asked about where it stands twice.
+    pub words: usize,
 }
 
 impl<'t> From<&'t BTreeSet<&'t str>> for Touched<'t> {
     fn from(files: &'t BTreeSet<&'t str>) -> Touched<'t> {
-        Touched { files, made: None }
+        Touched {
+            files,
+            made: None,
+            words: Block::WORDS,
+        }
     }
 }
 
@@ -118,10 +125,8 @@ impl Index {
         before: &Index,
         touched: impl Into<Touched<'t>>,
     ) -> Option<Vec<Find>> {
-        let Touched {
-            files: touched,
-            made,
-        } = touched.into();
+        let all = touched.into();
+        let touched = all.files;
         let (after, lints) = (self.lints.as_ref()?, before.lints.as_ref()?);
         let is_known = |file: &str| {
             let files = before.files.as_ref();
@@ -130,7 +135,7 @@ impl Index {
                 || lints.has_read(file)
                 || lints.has_parsed(file)
         };
-        let mut finds = after.since(lints, (touched, made), &is_known);
+        let mut finds = after.since(lints, all, &is_known);
         if let (Some(stood), Some(stand)) = (&before.shapes, &self.shapes) {
             // Nobody can tell what became of a type in a file that did not compile.
             let is_read = |file: &str| {
@@ -292,14 +297,21 @@ impl Lints {
     fn since(
         &self,
         before: &Lints,
-        (touched, made): (&BTreeSet<&str>, Option<&BTreeSet<&str>>),
+        Touched {
+            files: touched,
+            made,
+            words,
+        }: Touched<'_>,
         is_known: &dyn Fn(&str) -> bool,
     ) -> Vec<Find> {
         let mut new: Vec<Find> = self.new_places(before);
         let is_asked = |file: &str| {
             touched.contains(file) && !made.is_some_and(|made| made.contains(file))
         };
-        new.extend(self.copies.added(&before.copies, is_known, &is_asked));
+        new.extend(
+            self.copies
+                .added(&before.copies, words, is_known, &is_asked),
+        );
         new.retain(|find| touched.contains(find.file.as_str()));
         for (after, before) in [
             (&self.scripts, &before.scripts),

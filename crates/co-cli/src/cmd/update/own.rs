@@ -1,6 +1,7 @@
 //! A version of which GitHub has no program: when this machine builds one, and its build in the company's queue.
 
 use std::{
+    cell::OnceCell,
     env,
     fmt,
     fs::{
@@ -44,6 +45,7 @@ use co_core::{
 use co_github::{
     Checked,
     Commit,
+    GitHub,
     Standing,
 };
 use co_run::{
@@ -373,6 +375,24 @@ impl Builds for InQueue<'_, '_, '_> {
     }
 }
 
+/// How the checks of a repository's main stand, which GitHub is asked at the first need, once.
+pub(crate) struct OnMain<'c> {
+    repo: &'c Repo,
+    github: &'c dyn GitHub,
+    read: OnceCell<Checked>,
+}
+
+impl OnMain<'_> {
+    pub(crate) fn read(&self) -> Result<&Checked, Refusal> {
+        if let Some(checked) = self.read.get() {
+            return Ok(checked);
+        }
+        let checked =
+            Commit::checked_on_main(self.repo, self.github).map_err(Refusal::of)?;
+        Ok(self.read.get_or_init(|| checked))
+    }
+}
+
 impl Way<'_> {
     /// What each build writes at its end, in the update's folder `builds`.
     pub(crate) fn built_file(builds: &Path) -> PathBuf {
@@ -396,17 +416,21 @@ impl Way<'_> {
     }
 
     /// How the checks of `repo`'s main stand.
-    pub(crate) fn checked(&self, repo: &Repo) -> Result<Checked, Refusal> {
-        Commit::checked_on_main(repo, self.update.github).map_err(Refusal::of)
+    pub(crate) fn checked<'c>(&'c self, repo: &'c Repo) -> OnMain<'c> {
+        OnMain {
+            repo,
+            github: self.update.github,
+            read: OnceCell::new(),
+        }
     }
 
     /// How the checks of `commit` stand, which `checked` need not name any more.
     pub(crate) fn standing(
         &self,
         commit: &Commit,
-        checked: &Checked,
+        checked: &OnMain<'_>,
     ) -> Result<Standing, Refusal> {
-        match checked.of(&commit.rev) {
+        match checked.read()?.of(&commit.rev) {
             Some(standing) => Ok(standing),
             None => commit.old_standing(self.update.github).map_err(Refusal::of),
         }
@@ -438,7 +462,8 @@ impl Way<'_> {
         if later.is_empty() || !self.builds_here()? {
             return Ok(None);
         }
-        let checked = self.checked(&than.repo)?;
+        let checked = self.checked(&than.repo);
+        let checked = checked.read()?;
         let mut later = later.into_iter().map(|landed| landed.commit);
         let newest = later.find(|rev| checked.of(rev) == Some(Standing::Passed));
         let newest = newest.map(|rev| Commit {
@@ -512,11 +537,11 @@ impl Way<'_> {
     }
 
     /// Ends the build that goes on where the checks of its commit ended without passing.
-    pub(crate) fn ends_failed(&self, checked: &Checked) -> Result<(), Refusal> {
+    pub(crate) fn ends_failed(&self, checked: &OnMain<'_>) -> Result<(), Refusal> {
         let Some(building) = self.reads::<Sha>(BUILDING)? else {
             return Ok(());
         };
-        let standing = checked.of(&building);
+        let standing = checked.read()?.of(&building);
         let ended = matches!(standing, Some(Standing::Failed | Standing::Dropped));
         if !ended || self.locks_build()?.is_some() {
             return Ok(());
@@ -554,7 +579,7 @@ impl Way<'_> {
     pub(crate) fn proven_faulty(
         &self,
         named: &Commit,
-        checked: &Checked,
+        checked: &OnMain<'_>,
     ) -> Result<Option<(Sha, String)>, Refusal> {
         let Some(Unproven { commit, why }) = self.reads(UNPROVEN)? else {
             return Ok(None);

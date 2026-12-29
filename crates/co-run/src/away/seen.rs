@@ -84,6 +84,18 @@ impl Shown {
         refs.filter_map(|(name, head)| Some((name.strip_prefix("refs/heads/")?, head)))
     }
 
+    /// The head of each branch and the commit of each tag: who may write to the repository alone makes one.
+    fn written(&self) -> BTreeSet<Sha> {
+        let tags = self.refs.iter().filter_map(|(name, id)| {
+            name.strip_prefix("refs/tags/")?;
+            // A tag with a text of its own is no commit: the name with `^{}` has the one that it stands on.
+            let is_text = self.refs.contains_key(&format!("{name}^{{}}"));
+            (!is_text).then_some(id)
+        });
+        let heads = self.branches().map(|(_, head)| head);
+        heads.chain(tags).cloned().collect()
+    }
+
     /// Each pull request with its head.
     fn requests(&self) -> impl Iterator<Item = (u64, &Sha)> {
         self.refs.iter().filter_map(|(name, head)| {
@@ -142,27 +154,25 @@ impl Look {
         came.unwrap_or_else(|| Err(Stays::Shut("GitHub does not answer".to_owned())))
     }
 
-    /// `commit` and those before it that no branch of the repository holds: who may write there alone makes a branch, and
-    /// anybody a pull request of its commits. A branch whose head `clone` lacks counts for nothing.
+    /// `commit` and those before it that no branch and no tag of the repository holds: who may write there alone makes one,
+    /// and anybody a pull request of its commits. One whose commit `clone` lacks counts for nothing.
     pub fn beyond_branches(
         &self,
         clone: &Path,
         commit: &Sha,
     ) -> Result<BTreeSet<Sha>, Stays> {
         let shown = self.came()?;
-        let heads = shown.branches().map(|(_, head)| head.clone()).collect();
-        Git::of(clone, &SteadyGit::default()).beyond(commit, &heads)
+        Git::of(clone, &SteadyGit::default()).beyond(commit, &shown.written())
     }
 
-    /// The same, once `clone` has the head of each branch: it fetches those that it lacks, and no ref of it changes.
+    /// The same, once `clone` has the commit of each branch and tag: it fetches those that it lacks, and no ref of it changes.
     pub fn beyond_every_branch(
         &self,
         clone: &Path,
         commit: &Sha,
     ) -> Result<BTreeSet<Sha>, Stays> {
         let shown = self.came()?;
-        let heads: BTreeSet<Sha> =
-            shown.branches().map(|(_, head)| head.clone()).collect();
+        let heads = shown.written();
         let git = Git::of(clone, &*self.runner);
         let held = git.here_of(&heads)?;
         let lacks: Vec<&Sha> = heads.difference(&held).collect();

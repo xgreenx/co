@@ -49,8 +49,6 @@ use crate::{
     },
 };
 
-/// How many words a copy has at least, as jscpd counts.
-const WORDS: usize = 50;
 /// How many lines a copy has at least. Shorter ones are mostly the first lines of two tests, which nobody would join.
 const LINES: usize = 10;
 impl Tongue {
@@ -88,12 +86,13 @@ impl Tongue {
 struct Hashes(Vec<u64>);
 
 impl Hashes {
-    /// The hash of each run of [`WORDS`] words.
-    fn runs(&self) -> impl Iterator<Item = u64> {
-        let power = base_pow(WORDS - 1);
-        let first = self.0.get(..WORDS).map(hash_window);
+    /// The hash of each run of so many `words`.
+    fn runs(&self, words: usize) -> impl Iterator<Item = u64> {
+        let first = self.0.get(..words).map(hash_window);
+        // It takes a step for each word, and the file may have fewer.
+        let power = first.map_or(1, |_| base_pow(words.saturating_sub(1)));
         let mut now = first;
-        let mut slides = self.0.iter().zip(self.0.iter().skip(WORDS));
+        let mut slides = self.0.iter().zip(self.0.iter().skip(words));
         iter::from_fn(move || {
             let run = now?;
             now = slides.next().map(|(out, new)| roll(run, *out, *new, power));
@@ -254,7 +253,8 @@ impl Tree<'_> {
     /// program writes is none, but a block elsewhere may be a copy of it.
     pub(crate) fn copied(&self) -> Vec<(String, Find)> {
         let touched = Touched::of(self.changed);
-        let runs: HashSet<u64> = touched.after.values().flat_map(Hashes::runs).collect();
+        let (least, after) = (self.bounds.words, touched.after.values());
+        let runs: HashSet<u64> = after.flat_map(|file| file.runs(least)).collect();
         let mut sources: BTreeMap<Tongue, Vec<PreparedSource>> = BTreeMap::new();
         let mut texts = Texts(BTreeMap::new());
         for (path, text) in self.files {
@@ -263,7 +263,7 @@ impl Tree<'_> {
             };
             let words = tongue.counted(text);
             let hashes = Hashes(words.iter().copied().map(Word::hash).collect());
-            if !hashes.runs().any(|run| runs.contains(&run)) {
+            if !hashes.runs(least).any(|run| runs.contains(&run)) {
                 continue;
             }
             let lines = words.iter().map(|word| word.line).collect();
@@ -283,7 +283,7 @@ impl Tree<'_> {
             });
         }
         let groups = sources.into_values().collect();
-        let copies = detect_prepared(groups, WORDS, LINES, &PathFilters::default());
+        let copies = detect_prepared(groups, least, LINES, &PathFilters::default());
         let new: BTreeSet<Side<'_>> = copies
             .iter()
             .flat_map(|copy| [&copy.fragment_a, &copy.fragment_b].map(Side::of))
