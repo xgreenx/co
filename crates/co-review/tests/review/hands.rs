@@ -16,6 +16,7 @@ use co_core::{
     LookOpened,
     LookTaken,
     PANEL,
+    PrHandedUp,
     PrSettled,
     PrState,
     PrTagged,
@@ -208,7 +209,11 @@ fn a_kind_comes_from_the_roles_that_may_hand_it_in() -> Outcome {
             sha: commit_id("a"),
             base: commit_id("b"),
         };
-        for line in [assigned, case.event(key, gone)?] {
+        let handed = PrHandedUp {
+            url: URL.parse()?,
+            why: Some("it decides how names work".to_owned()),
+        };
+        for line in [assigned, case.event(key, gone)?, case.event(key, handed)?] {
             let taken = case.adds(key, &case.log(), &line)?;
             assert_eq!(taken.is_ok(), may, "{key}: {taken:?}");
         }
