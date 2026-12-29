@@ -136,11 +136,9 @@ unsafe_code = "forbid"
 unreachable_pub = "deny"
 unused_qualifications = "deny"
 
-# A backtrace names its lines; a debugger sees no variables.
+# Without line tables a build of our crates takes a tenth less. A panic names its place all the same; for the lines of a
+# backtrace: `CARGO_PROFILE_DEV_DEBUG=line-tables-only`.
 [profile.dev]
-debug = "line-tables-only"
-
-[profile.dev.package."*"]
 debug = false
 
 # Each load of the settings compiles their patterns, which takes these crates many times longer unoptimised.
