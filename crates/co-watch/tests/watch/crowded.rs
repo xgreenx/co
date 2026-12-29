@@ -1472,14 +1472,21 @@ fn a_push_that_only_takes_the_base_in_keeps_the_place_in_line() {
 #[test]
 fn a_push_that_brings_more_than_the_base_leaves_the_line() {
     let ready = [open(5, "a.rs"), open(12, "b.rs")];
-    let pushes: [(&[&str], &[&str]); 2] =
-        [(&["b"], &["own"]), (&["e", "b"], &["own", "e"])];
+    let pushes: [(&[&str], &[&str]); 3] = [
+        (&["b"], &["own"]),
+        (&["e", "b"], &["own", "e"]),
+        // One merge of a commit on the base and of the base.
+        (&["d", "b"], &["own", "d", "f"]),
+    ];
     for (since, parents) in pushes {
         let mut crowding = waits_with_a_draft();
         let mut github = after_a_push(&ready, since, parents);
         github
             .parents_of
             .insert("e".repeat(40), vec!["d".repeat(40), "f".repeat(40)]);
+        github
+            .parents_of
+            .insert("d".repeat(40), vec!["f".repeat(40)]);
         crowding.shown(github);
         crowding.pushes_commit("change-9", "b");
         crowding.told();
