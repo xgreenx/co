@@ -272,7 +272,7 @@ impl Copies {
     pub(crate) fn at(&self, what: &What, place: usize) -> Copy {
         let (lane, beside) = (what.lane, place > 1);
         let commit = what.commit.clone().filter(|_| what.of_commit);
-        let folder = self.folder.join(name_at(what, place));
+        let folder = self.folder.join(what.copy_name(place));
         let half = |jobs: NonZeroUsize| {
             NonZeroUsize::new(jobs.get() / 2).unwrap_or(NonZeroUsize::MIN)
         };
@@ -297,16 +297,18 @@ impl Copies {
     }
 }
 
-/// The name of the copy for `what` at `place` of its lane.
-pub(crate) fn name_at(what: &What, place: usize) -> String {
-    let mut name = what.lane.to_string();
-    if place > 1 {
-        name = format!("{name}-{place}");
+impl What {
+    /// The name of its copy at `place` of its lane.
+    pub(crate) fn copy_name(&self, place: usize) -> String {
+        let mut name = self.lane.to_string();
+        if place > 1 {
+            name = format!("{name}-{place}");
+        }
+        if self.of_commit {
+            name.push_str(OF_COMMIT);
+        }
+        name
     }
-    if what.of_commit {
-        name.push_str(OF_COMMIT);
-    }
-    name
 }
 
 impl Carried {

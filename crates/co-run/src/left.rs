@@ -17,7 +17,6 @@ use crate::{
     copies::{
         FOLDER,
         OF_COMMIT,
-        name_at,
     },
     runs::{
         Runs,
@@ -104,7 +103,7 @@ impl Runs {
         for id in self.live()? {
             let entry = self.one(id)?.entry;
             if entry.started.is_some() && entry.what.of_commit {
-                used.insert(name_at(&entry.what, entry.place.unwrap_or(1)));
+                used.insert(entry.what.copy_name(entry.place.unwrap_or(1)));
             }
         }
         Ok(used)
