@@ -41,6 +41,7 @@ use co_run::{
     End,
     Entry,
     Heard,
+    Joins,
     Lane,
     Runs,
     Seen,
@@ -154,11 +155,18 @@ impl RunEnds {
                 failed: Some(format!("what fell without each rule:\n\n{tried}\n")),
             };
         }
+        let main = Joins::main_of(&log);
         let log = JobLog(&log);
         Said {
             ran: self.ran(&seen.entry, end, &log),
             failed: match end {
-                End::Failed(_) => RunEnds::failed(&seen.entry, &log),
+                End::Failed(_) => {
+                    let main =
+                        main.map(|main| format!("tested as merged with main at {main}"));
+                    let said = RunEnds::failed(&seen.entry, &log).into_iter().chain(main);
+                    Some(said.collect::<Vec<_>>().join("; "))
+                        .filter(|said| !said.is_empty())
+                }
                 End::Silent(_) => RunEnds::last(&seen.entry, &log),
                 _ => None,
             },

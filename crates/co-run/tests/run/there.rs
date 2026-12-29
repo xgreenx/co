@@ -55,7 +55,7 @@ const PASSED: &str = "echo 'test result: ok. 3 passed; 0 failed; 0 ignored'";
 impl Bench {
     /// What keeps the call's order in `sent`, tells a job of a public commit that the machine holds `base`, and keeps what
     /// follows.
-    fn hears(&self, base: &str) -> String {
+    pub(crate) fn hears(&self, base: &str) -> String {
         let sent = self.folder().join("sent");
         let sent = sent.display();
         format!(
@@ -439,6 +439,68 @@ fn files_go_as_their_difference_from_what_the_machine_holds() -> Outcome {
     Ok(())
 }
 
+/// Breaks: send what `main` gained since the commit as if the commit took it back, which builds anew all that stands on it;
+/// give the run up where the two do not merge; send no difference at all where `main` has the change already; or leave out
+/// of the log which of them ran.
+#[test]
+fn a_commit_on_an_older_main_goes_as_merged_with_the_one_that_is_built() -> Outcome {
+    let bench = Bench::open()?;
+    let base = bench.head()?.to_string();
+    let main = bench
+        .commit(&[("beside.txt", "of main\n"), ("more.txt", "of main\n")])?
+        .to_string();
+    bench.push("trunk")?;
+    for (branch, file, text, joins, goes) in [
+        (
+            "one",
+            "kept.txt",
+            "changed\n",
+            ", merged with",
+            &["kept.txt"][..],
+        ),
+        (
+            "two",
+            "beside.txt",
+            "of the change\n",
+            ", not merged with",
+            &["beside.txt", "more.txt"],
+        ),
+        (
+            "three",
+            "beside.txt",
+            "of main\n",
+            ", not merged with",
+            &["more.txt"],
+        ),
+    ] {
+        bench.git(&["reset", "-q", "--hard", &base])?;
+        let commit = bench.commit(&[(file, text)])?;
+        bench.push(branch)?;
+        let queue = Queue::new();
+        let call = format!("{}\n{STARTED}\n{PASSED}\n{}", bench.hears(&main), ends(0));
+        let id = queue.sent_by(&bench, bench.run(&TEST)?, &call)?;
+        assert_eq!(
+            queue.ended(id),
+            State::Ended(End::Passed),
+            "{}",
+            queue.output(id)
+        );
+        let sent = fs::read_to_string(bench.folder().join("sent"))?;
+        let (_, sent) = sent.split_once("\ndiff\n").ok_or("no difference went")?;
+        let touched: Vec<&str> = sent
+            .lines()
+            .filter_map(|line| line.strip_prefix("diff --git a/"))
+            .filter_map(|names| names.split(' ').next())
+            .collect();
+        assert_eq!(touched, goes);
+        let log = queue.output(id);
+        let first =
+            format!("away: on the other machine, commit {commit}{joins} main at {main}");
+        assert!(log.lines().any(|line| line == first), "{log}");
+    }
+    Ok(())
+}
+
 /// Break: send the difference and search it afterwards, or not at all.
 #[test]
 fn changes_that_the_search_stops_do_not_go_as_a_difference() -> Outcome {
@@ -777,6 +839,41 @@ fn what_clippy_calls_safe_goes_into_the_files_as_they_stand() -> Outcome {
     );
     assert_eq!(bench.head()?, head);
     assert_eq!(bench.git(&["diff", "--cached", "--name-only"])?, "");
+    Ok(())
+}
+
+/// The compiler reads the merge, and its places are those of that text. Break: offer its rewrites for a file that the
+/// commit holds otherwise.
+#[test]
+fn a_file_that_main_changed_too_gets_no_rewrite() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let (own, beside) = ("src/lib.rs", "src/other.rs");
+    bench.commit(&[("Cargo.toml", ""), (own, TOOL), (beside, TOOL)])?;
+    let base = bench.head()?.to_string();
+    let of_main = format!("// A tool.\n{TOOL}");
+    let main = bench.commit(&[(own, &of_main)])?.to_string();
+    bench.push("trunk")?;
+    bench.git(&["reset", "-q", "--hard", &base])?;
+    bench.commit(&[(own, &format!("{TOOL}\npub fn later() {{}}\n"))])?;
+    bench.push("one")?;
+    let printed = bench.folder().join("printed");
+    fs::write(&printed, CLIPPY.to_owned() + &CLIPPY.replace(own, beside))?;
+    let call = format!(
+        "{}\n{STARTED}\ncat '{}'\n{}",
+        bench.hears(&main),
+        printed.display(),
+        ends(101)
+    );
+    let what = bench.run(&["cargo", "clippy", "--workspace"])?;
+    let id = queue.sent_by(&bench, what, &call)?;
+    assert_eq!(queue.ended(id), State::Ended(End::Failed(Some(101))));
+    let log = queue.output(id);
+    assert!(
+        log.contains(&format!(", merged with main at {main}")),
+        "{log}"
+    );
+    let offer = queue.runs.mends(id)?.ok_or("a patch")?.offer(id);
+    assert!(offer.contains(&format!("in {beside};")), "{offer}");
     Ok(())
 }
 

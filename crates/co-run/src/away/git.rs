@@ -32,10 +32,14 @@ use jiff::Timestamp;
 use regex::Regex;
 
 use super::{
+    Joins,
     Stays,
     TEXT,
 };
-use crate::lent::LentRepo;
+use crate::{
+    lent::LentRepo,
+    trials::LAID,
+};
 
 /// How long git has for each step.
 const DEADLINE: Duration = Duration::from_secs(120);
@@ -508,6 +512,72 @@ impl<'a> Objects<'a> {
         ])
     }
 
+    /// The files that run in place of those of `commit` where the machine holds `main`: where that has something which the
+    /// commit lacks, those of a merge, so that the difference is the commit's own change alone and what the machine built of
+    /// `main` serves for the rest.
+    pub(crate) fn joined(&self, main: &Sha, commit: &Sha) -> Result<(Sha, Joins), Stays> {
+        if self.before(main, commit)? {
+            return Ok((commit.clone(), Joins::Nothing));
+        }
+        let done = self.run(&[
+            "merge-tree",
+            "--write-tree",
+            "--no-messages",
+            "--end-of-options",
+            main.as_str(),
+            commit.as_str(),
+        ])?;
+        if done.code == Some(0) {
+            let merged = Git::id(&String::from_utf8_lossy(&done.stdout))?;
+            if merged != self.git.tree_of(main)? && self.tries_apart(commit, &merged)? {
+                return Ok((merged, Joins::With(main.clone())));
+            }
+        }
+        Ok((commit.clone(), Joins::Not(main.clone())))
+    }
+
+    /// Whether the trials that lie in `commit` change no file which it holds otherwise than `merged`: a patch for the one
+    /// may not apply to the other.
+    fn tries_apart(&self, commit: &Sha, merged: &Sha) -> Result<bool, Stays> {
+        let laid = self.run(&[
+            "grep",
+            "-h",
+            "-e",
+            "^diff --git ",
+            "--end-of-options",
+            commit.as_str(),
+            "--",
+            LAID,
+        ])?;
+        let laid = String::from_utf8_lossy(&laid.stdout);
+        if laid.is_empty() {
+            return Ok(true);
+        }
+        Ok(!self.differs(commit, merged)?.iter().any(|file| {
+            laid.lines()
+                .any(|line| line.ends_with(&format!(" b/{file}")))
+        }))
+    }
+
+    /// The files that `commit` holds otherwise than the tree `ran`, by their paths.
+    pub(crate) fn differs(
+        &self,
+        commit: &Sha,
+        ran: &Sha,
+    ) -> Result<BTreeSet<String>, Stays> {
+        let differs = self.written(&[
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            "--end-of-options",
+            commit.as_str(),
+            ran.as_str(),
+        ])?;
+        let differs = String::from_utf8_lossy(&differs);
+        Ok(differs.split_terminator('\0').map(str::to_owned).collect())
+    }
+
     /// What `commit` changes in the files of `base`, byte for byte, as `git apply` takes it; none where it holds a file's
     /// bytes as git packs them, which no search for secrets reads.
     pub(crate) fn difference(
@@ -530,8 +600,8 @@ impl<'a> Objects<'a> {
         Ok(holds.map_err(Stays::unread)? == Holds::Yes)
     }
 
-    /// Whether `commit` goes as its difference from `base`: a difference starts from an earlier commit of the same line,
-    /// its own or that of the shown `main`, and is not empty.
+    /// Whether `commit` goes as a difference from `base`: that starts from an earlier commit of the same line, its own or
+    /// that of the shown `main`, and is not empty.
     pub(crate) fn compares(
         &self,
         base: &Sha,

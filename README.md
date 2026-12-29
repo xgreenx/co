@@ -433,7 +433,7 @@ bin/co staff hire <its session id> reviewer --name rev-1
 
 ### Build server
 
-`[leaves]` in [`lanes.toml`](crates/co-fixtures/build/lanes.toml) names the folder with the address and the keys of another machine, and which runs may go there. The queue of `co run add` sends them.
+`[leaves]` in [`lanes.toml`](crates/co-fixtures/build/lanes.toml) names the folder with the address and the keys of another machine, and which runs may go there. The queue of `co run add` sends them. Where that machine has built a newer `main` than a commit stands on, it tests the merge of the two, as GitHub does, and the log says so.
 
 A `git push` of a member has its commit checked there first and ends with code 75. The push goes out once the checks pass, and a message tells its end or each place that failed. `push` in the repository's row says which commands check it, and `git push -o unchecked="<why>"` sends it without them. Where it runs Clippy, the manager alone starts that by hand. With `by_hand = "named"` in that row a member starts only tests by their names before the push.
 
