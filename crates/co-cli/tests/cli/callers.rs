@@ -1218,7 +1218,8 @@ fn a_request_is_followed_by_its_link_in_any_folder() -> Outcome {
 }
 
 /// Breaks: read a merged request by its own commits, which nobody builds any more; count what others merged before it; say that its
-/// head is built by itself; or take the last of several commits for all of it.
+/// head is built by itself; take the last of several commits for all of it; or take a merge for one of several, as part of what it
+/// brings was there before.
 #[test]
 fn a_merged_request_is_read_as_what_its_merge_brought() -> Outcome {
     let mut world = World::new()?;
@@ -1231,6 +1232,12 @@ fn a_merged_request_is_read_as_what_its_merge_brought() -> Outcome {
     fs::write(clone.join("src/other.rs"), "fn below() {\n    1;\n}\n")?;
     let below = clone.commit_all("merged before it");
     let landed = world.freshened()?;
+    clone.run(&["switch", "-q", "-c", "side", &below]);
+    fs::write(clone.join("src/side.rs"), "fn side() {}\n")?;
+    clone.commit_all("on a side branch");
+    clone.run(&["switch", "-q", "-"]);
+    clone.run(&["merge", "-q", "--no-ff", "-m", "both", "side"]);
+    let joined = clone.head();
     let copies = world.state()?.join("copies/callers/acme");
     fs::create_dir_all(&copies)?;
     clone.run(&[
@@ -1272,10 +1279,14 @@ fn a_merged_request_is_read_as_what_its_merge_brought() -> Outcome {
     let of_several = ("MERGED", 2, oid.as_str());
     let refused = world.co_shown(ends, of_several, &["of", REQUEST])?;
     assert_eq!(refused.code, Some(1), "{refused}");
-    assert!(
-        refused.stderr.contains("merged as several commits"),
-        "{refused}"
+    let says = format!(
+        "changes 1 of its 2 files; its other commits may stand below that one. `--since {below}`"
     );
+    assert!(refused.stderr.contains(&says), "{refused}");
+    let oid = format!(r#"{{"oid":"{joined}"}}"#);
+    let of_merge = world.co_shown(ends, ("MERGED", 2, &oid), &["of", REQUEST])?;
+    let says = format!("no call paths at {}: it is not built", &joined[..7]);
+    assert!(of_merge.stderr.contains(&says), "{of_merge}");
     let untold = world.co_shown(ends, ("MERGED", 1, "null"), &["of", REQUEST])?;
     assert!(
         untold.stderr.contains("does not say which commit"),
