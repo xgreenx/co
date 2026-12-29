@@ -63,6 +63,7 @@ use co_core::{
     Repo,
     Sha,
     company,
+    daemon::Restart,
 };
 use co_fixtures::{
     TELLS_LEVEL,
@@ -531,16 +532,16 @@ fn the_end_of_a_build_has_the_folders_of_merged_branches_go() -> Outcome {
     builds(Place::Branch(built));
     assert_eq!(stand(), [false, true, true]);
 
+    let station = compiler.folder.join("acme/station");
+    let mut kept = Restart::of(&station, Duration::from_secs(20))?;
     let turn = File::create(compiler.folder.join("acme/station.turn"))?;
     turn.lock()?;
     look(&[]);
     drop(turn);
     builds(Place::Main);
     assert_eq!(stand(), [false, false, true]);
-    let until = Instant::now() + Duration::from_secs(20);
     while aside.iter().any(|folder| folder.exists()) {
-        assert!(Instant::now() < until, "what was put aside stays");
-        thread::sleep(Duration::from_millis(10));
+        assert!(kept.wait(), "what was put aside stays");
     }
     Ok(())
 }
