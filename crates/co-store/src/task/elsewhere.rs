@@ -32,16 +32,17 @@ impl Task {
         let mut told: Vec<BTreeMap<ChangeName, BTreeSet<String>>> =
             vec![BTreeMap::new(); tasks.len()];
         for (change, held) in &holders {
-            for (at, task) in held.iter().filter_map(|at| Some((at, tasks.get(*at)?))) {
-                let writers: BTreeSet<String> =
-                    task.writers(change).map(str::to_owned).collect();
-                for other in held.iter().filter(|other| *other != at) {
-                    if let Some(told) = told.get_mut(*other)
-                        && !writers.is_empty()
-                    {
-                        let own = told.entry(change.clone()).or_default();
-                        own.extend(writers.iter().cloned());
-                    }
+            for at in held {
+                let others = held.iter().filter(|other| *other != at);
+                let writers: BTreeSet<String> = others
+                    .filter_map(|other| tasks.get(*other))
+                    .flat_map(|task| task.writers(change))
+                    .map(str::to_owned)
+                    .collect();
+                if !writers.is_empty()
+                    && let Some(told) = told.get_mut(*at)
+                {
+                    told.insert(change.clone(), writers);
                 }
             }
         }

@@ -408,6 +408,29 @@ impl Bench {
         Ok(reviews.keys().map(|role| (*role).to_owned()).collect())
     }
 
+    /// `who` takes a row of a new task, which then goes into PR 9.
+    fn joins_by_another_task(&self, who: &str) -> Outcome {
+        let by = member(who);
+        let other = self.folder.create("Roofs", &member("manager")).id;
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: by.id.clone(),
+            name: who.to_owned(),
+            row: "Roof".to_owned(),
+            repos: vec![REPO.to_owned()],
+            word: None,
+            said: TakeSaid::default(),
+        };
+        let joined = PrJoined {
+            url: pull(URL).into(),
+            rows: vec!["Roof".to_owned()],
+        };
+        for body in [Body::from(taken), joined.into()] {
+            self.folder.append(&other, &by, body, None)?;
+        }
+        Ok(())
+    }
+
     /// The decision standing at `sha` for `member` in `role`, as the merge reads it: among all tasks.
     fn ballot(&self, sha: &str, member: &str, role: &str) -> Outcome<Option<Decision>> {
         let listing = self.folder.store().tasks()?;
@@ -586,24 +609,7 @@ fn who_joined_a_row_of_another_task_fills_no_review_seat() -> Outcome {
     let bench = Bench::seated(&[])?;
     bench.limits("")?;
     bench.hire("local_dev-7", "dev-7", "developer", CLAUDE)?;
-    let by = member("dev-7");
-    let other = bench.folder.create("Roofs", &member("manager")).id;
-    let taken = Taken {
-        role: "developer".to_owned(),
-        member: by.id.clone(),
-        name: "dev-7".to_owned(),
-        row: "Roof".to_owned(),
-        repos: vec![REPO.to_owned()],
-        word: None,
-        said: TakeSaid::default(),
-    };
-    let joined = PrJoined {
-        url: pull(URL).into(),
-        rows: vec!["Roof".to_owned()],
-    };
-    for body in [Body::from(taken), joined.into()] {
-        bench.folder.append(&other, &by, body, None)?;
-    }
+    bench.joins_by_another_task("dev-7")?;
     let task = bench.verdict("dev-7", bench.approve())?;
     let given = task.on_pr().pop().ok_or("no verdict")?;
     assert_eq!(given.beside.as_deref(), Some("wrote a part of it"));
@@ -620,8 +626,6 @@ fn a_verdict_before_a_row_of_another_task_went_in_counts_no_more() -> Outcome {
         let bench = Bench::seated(&[])?;
         bench.limits("")?;
         bench.hire("local_dev-7", "dev-7", "developer", CLAUDE)?;
-        let by = member("dev-7");
-        let other = bench.folder.create("Roofs", &member("manager")).id;
         let given = Judgment {
             decision: Some(decision),
             ..bench.approve()
@@ -629,22 +633,7 @@ fn a_verdict_before_a_row_of_another_task_went_in_counts_no_more() -> Outcome {
         bench.verdict("dev-7", given)?;
         let stands = || bench.ballot(HEAD, "local_dev-7", "developer");
         assert_eq!(stands()?, Some(decision), "before the row went in");
-        let taken = Taken {
-            role: "developer".to_owned(),
-            member: by.id.clone(),
-            name: "dev-7".to_owned(),
-            row: "Roof".to_owned(),
-            repos: vec![REPO.to_owned()],
-            word: None,
-            said: TakeSaid::default(),
-        };
-        let joined = PrJoined {
-            url: pull(URL).into(),
-            rows: vec!["Roof".to_owned()],
-        };
-        for body in [Body::from(taken), joined.into()] {
-            bench.folder.append(&other, &by, body, None)?;
-        }
+        bench.joins_by_another_task("dev-7")?;
         if decision == Decision::Changes {
             let task = bench.verdict("dev-7", bench.approve())?;
             let last = task.on_pr().pop().ok_or("no verdict")?;

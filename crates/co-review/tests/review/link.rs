@@ -47,7 +47,6 @@ use co_fixtures::{
         REPO,
         URL,
         commit_id,
-        member,
         pull,
         step,
         subject,
@@ -95,6 +94,7 @@ use crate::fixture::{
     Outcome,
     Refused,
     SECOND_REPO,
+    member,
 };
 
 /// The second PR the cases link.
