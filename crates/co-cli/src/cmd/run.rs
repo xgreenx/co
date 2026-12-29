@@ -228,6 +228,9 @@ pub enum RunCommand {
     List(ListArgs),
     /// Take a run out: your own, or anybody's as the manager or a team lead.
     Out(OutArgs),
+    /// Remove the copies that runs of a commit left behind when they were cut off. The daemon does it by itself; a copy that a
+    /// run uses stays.
+    Clear,
     /// Put the rewrites that the compiler of your failed run calls safe into the files of its clone as they stand now. It
     /// commits nothing and names each file that changed too much since.
     Mend(MendArgs),
@@ -1671,6 +1674,20 @@ impl fmt::Display for Listed<'_> {
     }
 }
 
+impl Queue<'_, '_> {
+    /// `co run clear`.
+    fn clear(&self) -> Result<String, Refusal> {
+        let left = self.runs.clear_left_copies()?;
+        if left.is_empty() {
+            return Ok("no run left a copy of a commit behind\n".to_owned());
+        }
+        Ok(left
+            .iter()
+            .map(|folder| format!("removed {}\n", folder.display()))
+            .collect())
+    }
+}
+
 impl OutArgs {
     fn run(self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
         let caller = Caller::of(queue.company)?;
@@ -1957,6 +1974,7 @@ impl CliCommand for RunCommand {
             },
             RunCommand::List(args) => args.run(&queue()?)?,
             RunCommand::Out(args) => args.run(&queue()?)?,
+            RunCommand::Clear => queue()?.clear()?,
             RunCommand::Mend(args) => args.run(&queue()?)?,
             RunCommand::Hold(args) => args.run(&queue()?)?,
             RunCommand::Again(args) => args.run(ctx.company.daemon()?, OnRun::Again)?,

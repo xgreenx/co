@@ -479,6 +479,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "run add",
     "run again",
     "run call",
+    "run clear",
     "run hand",
     "run hold",
     "run out",
