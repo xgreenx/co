@@ -608,6 +608,51 @@ fn who_joined_a_row_of_another_task_fills_no_review_seat() -> Outcome {
     Ok(())
 }
 
+/// Break: ask the request's own task alone for who wrote a part, and a verdict given before the row of another task went in
+/// stands: an approve fills the seat, and a `changes` holds the merge though its giver approves later.
+#[test]
+fn a_verdict_before_a_row_of_another_task_went_in_counts_no_more() -> Outcome {
+    let mut stand = Vec::new();
+    for decision in [Decision::Approve, Decision::Changes] {
+        let bench = Bench::seated(&[])?;
+        bench.limits("")?;
+        bench.hire("local_dev-7", "dev-7", "developer", CLAUDE)?;
+        let by = member("dev-7");
+        let other = bench.folder.create("Roofs", &member("manager")).id;
+        let given = Judgment {
+            decision: Some(decision),
+            ..bench.approve()
+        };
+        bench.verdict("dev-7", given)?;
+        let stands = || bench.ballot(HEAD, "local_dev-7", "developer");
+        assert_eq!(stands()?, Some(decision), "before the row went in");
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: by.id.clone(),
+            name: "dev-7".to_owned(),
+            row: "Roof".to_owned(),
+            repos: vec![REPO.to_owned()],
+            word: None,
+            said: TakeSaid::default(),
+        };
+        let joined = PrJoined {
+            url: pull(URL).into(),
+            rows: vec!["Roof".to_owned()],
+        };
+        for body in [Body::from(taken), joined.into()] {
+            bench.folder.append(&other, &by, body, None)?;
+        }
+        if decision == Decision::Changes {
+            let task = bench.verdict("dev-7", bench.approve())?;
+            let last = task.on_pr().pop().ok_or("no verdict")?;
+            assert_eq!(last.beside.as_deref(), Some("wrote a part of it"));
+        }
+        stand.push(stands()?);
+    }
+    assert_eq!(stand, [None, None], "an approve, a `changes`");
+    Ok(())
+}
+
 /// PR 9's verdicts as a task holds them.
 trait OnPr9 {
     /// The verdicts on PR 9, oldest first.

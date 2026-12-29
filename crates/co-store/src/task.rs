@@ -5,6 +5,7 @@ mod back;
 mod by_change;
 mod clock;
 mod covers;
+mod elsewhere;
 mod file;
 mod judge;
 mod judged;
@@ -493,6 +494,9 @@ pub struct Task {
     pub prs: ByChange<String>,
     /// The members that wrote a part of a linked or joined PR and let another go on with it, or let go of a row it carries.
     pub wrote: ByChange<BTreeSet<String>>,
+    /// The members that wrote a part of a linked or joined PR by a row of another task, as those that were read with this one
+    /// tell it: no log of its own does.
+    pub written_elsewhere: BTreeMap<ChangeName, BTreeSet<String>>,
     /// Each PR someone outside the company opened that the task links or a review row of its plan names, with the
     /// opener's GitHub login: no member self-reviews it.
     pub outside: ByChange<String>,

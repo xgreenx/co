@@ -323,6 +323,7 @@ pub trait Tasks {
                 }
             }
         }
+        Task::tell_writers(&mut listing.tasks);
         Ok(listing)
     }
 

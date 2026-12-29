@@ -439,7 +439,8 @@ pub struct Round {
 
 impl Task {
     /// The messages and verdicts on a PR, in the order written. The verdicts of the push it was opened from stand among
-    /// them where they count ([`Task::pushed`]), but for those of a member who wrote a part of the PR.
+    /// them where they count ([`Task::pushed`]), but for those of a member who wrote a part of the PR,
+    /// by a row of any task that was read with this one.
     pub fn thread(&self, on: &Subject) -> Vec<Entry<'_>> {
         let named = self.first_name(on);
         let on = named.as_ref();
@@ -448,7 +449,7 @@ impl Task {
         let part = |member: &str| {
             change.as_ref().is_some_and(|change| {
                 self.self_reviewer(change) != Some(member)
-                    && self.has_written(change, member)
+                    && self.knows_writer(change, member)
             })
         };
         let mut author = None;
@@ -471,7 +472,7 @@ impl Task {
                     })
                 }
                 Some(entry) => {
-                    let wrote = |change: &ChangeName| self.has_written(change, member);
+                    let wrote = |change: &ChangeName| self.knows_writer(change, member);
                     if !change.as_ref().is_some_and(wrote) {
                         thread.push(entry);
                     }
