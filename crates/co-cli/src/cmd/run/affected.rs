@@ -1,6 +1,7 @@
 //! Which tests `co run add` of every test, or of whole test files or crates, keeps to: those that the change in its folder can affect.
 
 use co_callers::{
+    NoList,
     Picked,
     Shelf,
     Since,
@@ -45,8 +46,10 @@ pub(crate) enum Choice {
     All(String),
     /// These.
     Some(PickedTests, String),
-    /// None.
+    /// None, since none can notice the change.
     Nothing(String),
+    /// None, since only the list of its files would tell which, and there is no whole one.
+    Unlisted(NoList),
 }
 
 impl Choice {
@@ -64,10 +67,7 @@ impl Choice {
                     "`--all` is for a run of every test, `cargo test --workspace`, or of whole test files and crates, `--test <file>` and `-p <crate>`: this command says \
                      itself which it runs",
                 )),
-                (None, true) => Err(Refusal::new(
-                    "`--trial` picks the tests itself: `co run add --trial -- cargo test --workspace`, with `--test <file>` for \
-                     those of one file. A test that you name runs without it",
-                )),
+                (None, true) => Err(Choice::picks_itself()),
             };
         };
         if let Some(why) = asks.all {
@@ -85,13 +85,7 @@ impl Choice {
                 "nothing runs: the folder is as its commit has it. Commit the change first, then take the line out",
             ));
         }
-        let made = match command.iter().any(|word| word == "--") {
-            true => Err(Refusal::new(
-                "the names of some would stand behind the `--`, which this command has for itself",
-            )),
-            false => Choice::made(asks, &named, files, company),
-        };
-        made.or_else(|why| {
+        Choice::made(asks, &named, files, company).or_else(|why| {
             if asks.trial {
                 return Err(Refusal::new(format!(
                     "nothing runs, since which tests the trial can affect is not known: {why}. Name the one that has to notice \
@@ -103,6 +97,14 @@ impl Choice {
             let of = if is_every { "" } else { " that it names" };
             Ok(Choice::All(format!("all tests{of} run: {why}\n")))
         })
+    }
+
+    /// Why a command that names its tests is no trial.
+    pub(crate) fn picks_itself() -> Refusal {
+        Refusal::new(
+            "`--trial` and `--trials` pick the tests themselves: they go before `-- cargo test --workspace`, with \
+             `--test <file>` for those of one file. A test that you name runs without them",
+        )
     }
 
     /// The repository and the commit of `files`.
@@ -143,12 +145,18 @@ impl Choice {
         since.ok_or_else(|| Choice::no_list(&base))
     }
 
-    fn made(
+    /// Those of `named` that what differs in `files` can affect; the reason where no list tells them.
+    pub(crate) fn made(
         asks: &Asks<'_>,
         named: &NamedTests,
         files: &Files,
         company: &Company<'_>,
     ) -> Result<Choice, Refusal> {
+        if asks.command.iter().any(|word| word == "--") {
+            return Err(Refusal::new(
+                "the names of some would stand behind the `--`, which this command has for itself",
+            ));
+        }
         let (_, commit) = Choice::place(files)?;
         let system = System::default();
         let affected = match (asks.since, asks.trial) {
@@ -158,9 +166,21 @@ impl Choice {
             }
             (None, false) => {
                 let (shelf, base) = Choice::lists(files, company)?;
-                let picked = shelf.picked(&files.clone, &base, &files.tree, &system)?;
+                // The commit may have a list, which a tree has not.
+                let head = match files.is_committed()? {
+                    true => commit,
+                    false => &files.tree,
+                };
+                let picked =
+                    shelf.picked(&files.clone, (&base, commit), head, &system)?;
                 picked.ok_or_else(|| Choice::no_list(&base))?
             }
+        };
+        // Ahead of a file that no list has: whether the change reaches that one is not known either.
+        let (mut tests, whole) = match affected.picked {
+            Picked::All(why) => return Err(Refusal::new(why)),
+            Picked::Unlisted(no_list) => return Ok(Choice::Unlisted(no_list)),
+            Picked::Some { tests, whole } => (tests, whole),
         };
         let all = affected.known.len();
         let programs = affected.known.iter().map(|test| test.program.as_str());
@@ -170,10 +190,6 @@ impl Choice {
         let since = match asks.trial {
             true => format!("the commit {}", commit.short_sha()),
             false => format!("main at {}", affected.since.short_sha()),
-        };
-        let (mut tests, whole) = match affected.picked {
-            Picked::All(why) => return Err(Refusal::new(why)),
-            Picked::Some { tests, whole } => (tests, whole),
         };
         let reached = tests.len();
         tests.retain(|test| named.picks(&test.program, &test.name));

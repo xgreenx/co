@@ -43,6 +43,7 @@ mod hosted;
 mod machine;
 mod macos;
 mod nextest;
+mod offers;
 mod packages;
 mod seen;
 mod sends;
@@ -68,6 +69,8 @@ pub use machine::{
 };
 use macos::MacCode;
 use nextest::Nextest;
+pub(crate) use offers::FILE;
+pub use offers::Offers;
 use packages::Package;
 pub use seen::Look;
 use seen::{
@@ -462,7 +465,8 @@ impl Away<'_> {
                 // What `command` has before the member's own words leads to their folder.
                 let mut command = command;
                 command.truncate(command.len() - what.command.len());
-                let own = Nextest::instead(&git, &goes, what)?;
+                let mut own = Nextest::instead(&git, &goes, what)?;
+                Offers::asked_of(&mut own);
                 command.extend(match trials {
                     Some(trials) => trials.command(own, what.folder.components().count()),
                     None => own,

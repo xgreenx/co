@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use co_core::{
     Made as _,
     SolidityPath as _,
+    TestPath as _,
 };
 
 use crate::{
@@ -15,11 +16,6 @@ use crate::{
         Word,
     },
 };
-
-/// The folders of tests.
-const TESTS: [&str; 3] = ["test", "tests", "e2e"];
-/// What stands before the ending in the name of a test, as in `Gate.t.sol` and `calls.test.ts`.
-const TEST: [&str; 3] = ["t", "test", "spec"];
 
 /// An error or a contract that a file declares.
 struct Declared<'t> {
@@ -58,13 +54,6 @@ impl<'t> Declared<'t> {
 }
 
 impl Tree<'_> {
-    /// Whether the file at `path` is a test or stands beside tests.
-    fn is_test(path: &str) -> bool {
-        let (above, name) = path.rsplit_once('/').unwrap_or(("", path));
-        above.split('/').any(|one| TESTS.contains(&one))
-            || name.split('.').skip(1).any(|part| TEST.contains(&part))
-    }
-
     /// The errors and contracts that the change adds to the project's Solidity and that no test names, each with its
     /// file. One that stood in a changed file before was moved.
     pub(crate) fn untested(&self) -> Vec<(String, Find)> {
@@ -84,7 +73,7 @@ impl Tree<'_> {
         if added.is_empty() {
             return Vec::new();
         }
-        let tests = self.files.iter().filter(|(path, _)| Tree::is_test(path));
+        let tests = self.files.iter().filter(|(path, _)| path.is_test());
         let mut named = BTreeSet::new();
         for (path, text) in tests {
             let Some(tongue) = Tongue::of(path) else {
