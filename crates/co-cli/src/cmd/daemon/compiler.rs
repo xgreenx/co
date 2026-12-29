@@ -301,7 +301,7 @@ impl Compiles for OwnCompiler {
         let site = Site::of(self.folder.join(repo.to_string()));
         let turn = site.wait(place).map_err(for_now)?;
         site.leave().map_err(for_now)?;
-        let made = self.index_at((&site, &turn), repo, (place, pace), copy, commit);
+        let made = self.index_at((&site, &turn), repo, (place, pace), (copy, commit));
         // Another build may wait for the turn, and the look finds none that is free where one follows the other.
         if let Some(open) = self.open_in(repo)
             && let Err(error) = site.let_branches_go_but(&open)
@@ -627,8 +627,7 @@ impl OwnCompiler {
         (site, turn): (&Site, &File),
         repo: &Repo,
         (place, pace): (Place, Pace),
-        copy: &Path,
-        commit: &Sha,
+        (copy, commit): (&Path, &Sha),
     ) -> Result<Index, Unmade> {
         let for_now = |error: Refusal| Unmade::ForNow(error.to_string());
         let theirs = matches!(place, Place::Stranger(_) | Place::StrangersBase(_));
