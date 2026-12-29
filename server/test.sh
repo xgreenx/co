@@ -1,5 +1,6 @@
 #!/bin/bash
-# What files.sh lays, what send.sh sends, and what it makes of each end of a run, with stand-ins for ssh and rsync.
+# What files.sh lays, what send.sh sends, what it makes of each end of a run, and what run.sh begins a folder with, with stand-ins
+# for ssh, rsync and bwrap.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
@@ -153,4 +154,48 @@ kill -9 "$sender"
 read -r -t 20 _ <&6 || fails "the command there outlived its caller"
 wait "$sender" 2> /dev/null || true
 exec 7>&- 8<&-
-echo "the files, the words and the ends of a run"
+# On the server a new folder begins with the one that was used last, of those in which nothing runs.
+if command -v flock > /dev/null; then
+  cat > "$tmp/bin/bwrap" <<'WRAP'
+#!/bin/bash
+while [ "$1" != /usr/local/bin/build-repositories ]; do
+  [ "$1" != --bind ] || cd "$2"
+  shift
+done
+shift 2
+exec "$@"
+WRAP
+  chmod +x "$tmp/bin/bwrap"
+  mkdir "$tmp/work"
+  sed "s|/home/dev/work|$tmp/work|" "$here/run.sh" > "$tmp/run.sh"
+  runs() { # runs <branch> <command>...: brings one file, as send.sh does, and prints what the command says
+    local said
+    rm -f "$tmp/asks" "$tmp/says"
+    mkfifo "$tmp/asks" "$tmp/says"
+    GIT_AUTHOR_NAME=ada GIT_AUTHOR_EMAIL=ada@localhost GIT_COMMITTER_NAME=ada GIT_COMMITTER_EMAIL=ada@localhost \
+      PATH="$tmp/bin:$PATH" bash "$tmp/run.sh" < "$tmp/asks" > "$tmp/says" &
+    exec 7> "$tmp/asks" 8< "$tmp/says"
+    { echo $(($# + 1)); printf '%s\0' ada/loom "$@"; } >&7
+    while read -r said <&8 && [ "$said" != begins ]; do
+      [[ $said == "folder "* ]] || continue
+      echo here > "${said#folder }/sent"
+      printf 'sent\0' > "${said#folder }.names"
+      echo go >&7
+    done
+    cat <&8
+    exec 7>&- 8<&-
+  }
+  adds() { runs "$1" bash -c "cat built 2> /dev/null; echo $1 >> built" | tr '\n' ' '; }
+  is "what the first folder begins with" "$(adds main)" ""
+  is "what a branch begins with" "$(adds one)" "main "
+  is "what the next one begins with" "$(adds two)" "main one "
+  is "what a branch finds again" "$(adds one)" "main one "
+  is "what one begins with after that" "$(adds three)" "main one one "
+  exec 9> "$tmp/work/ada/loom/three.lock"
+  flock 9
+  is "what one begins with while the newest is in use" "$(adds four)" "main one one "
+  is "what stands there" "$(cd "$tmp/work/ada/loom" && LC_ALL=C ls -d -- */ | tr '\n' ' ')" \
+    "four.made/ four/ main.made/ main/ one.made/ one/ three.made/ three/ two.made/ two/ "
+  exec 9>&-
+fi
+echo "the files, the words, the ends of a run and the folder it begins with"

@@ -7,7 +7,7 @@ A rented machine (Ubuntu 24.04) that runs builds and tests, each in a folder tha
 | `files.sh` | on the machine that asks: lays the files of a git tree and its submodules into a folder |
 | `send.sh` | on the machine that asks: brings files there, starts the command, prints what it says and ends with its code |
 | `run.sh` | on the server, as `/usr/local/bin/build-run`: takes the branch's folder, waits for the files, runs the command |
-| `test.sh` | what the first two do, with stand-ins for ssh and rsync |
+| `test.sh` | what the three do, with stand-ins for ssh, rsync and, on Linux, bwrap |
 
 ## A run
 
@@ -24,7 +24,7 @@ It prints `waits 1` while another run has the folder, `started 1 <word>` when th
 
 - **The files** are those of the tree and of its submodules, byte for byte. Ignored files are in no tree. No setting of the clone counts, so a filter named there starts nothing. The caller searches the files for keys first.
 - **The folder** is `/home/dev/work/<owner>/<name>/<branch>`, a git checkout. rsync compares by content, so a file that is equal keeps its time and is not built again. What the tree no longer has goes; what was built stays.
-- **A new branch** begins with a copy of `main`'s folder. Every folder is built at the path `/home/dev/checkout`, so what `main` has built counts in the copy.
+- **A new branch** begins with a copy of the folder that its repository used last, of those in which nothing runs. Every folder is built at the path `/home/dev/checkout`, so what one has built counts in its copy.
 - **One run at a time** in a folder; a second one waits. Other branches go beside it.
 - **Limits:** 30 minutes, and the memory that the user `dev` may take. `/tmp` is the run's own, in memory.
 - **The exit code** is the command's, with 254 for its 252, 253 and 255. `ended <word> memory <seconds>` or `ended <word> time <seconds>` says that this limit ended the run.

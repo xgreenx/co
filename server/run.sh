@@ -34,17 +34,23 @@ touch "$folder.lock"
 flock -n 9 || { echo "waits 1"; flock 9; }
 
 if [ ! -e "$folder/.git" ]; then
-  # A new line of work begins with what main has built.
-  if [ "$line" != main ] && [ -e "$all/main/.git" ] && exec 7< "$all/main.lock" && flock -s -w 60 7; then
-    rm -rf "$folder" "$folder.made"
-    cp -a --reflink=auto "$all/main" "$folder"
-    cp -a "$all/main.made" "$folder.made"
-    git -C "$folder" update-ref refs/remotes/origin/main HEAD
-    flock -u 7
-  else
-    mkdir -p "$folder"
-    git init -q -b main "$folder"
-  fi
+  # A new line of work begins with what the last run of its repository built, in the newest folder that no run has now.
+  rm -rf "$folder" "$folder.made" "$folder.new"
+  # The names hold no space and no sign of the shell.
+  # shellcheck disable=SC2045
+  for lock in $(ls -t "$all"/*.lock); do
+    last=${lock%.lock}
+    [ -e "$last/.git" ] && [ -e "$last.made" ] && exec 7< "$lock" || continue
+    if flock -s -n 7; then
+      cp -a "$last.made" "$folder.made"
+      # Under its own name only once it is whole.
+      cp -a --reflink=auto "$last" "$folder.new"
+      mv "$folder.new" "$folder"
+      break
+    fi
+  done
+  exec 7<&-
+  [ -e "$folder/.git" ] || git init -q -b main "$folder"
 fi
 mkdir -p "$folder.made"
 echo "folder $folder"
@@ -57,7 +63,7 @@ git add -u
 git --literal-pathspecs add -f --pathspec-from-file="$folder.names" --pathspec-file-nul
 git diff --cached --quiet HEAD 2> /dev/null || git commit -q --allow-empty --no-verify -m "The files of a run"
 
-# Every folder is built at one path, so what main has built counts in its copies. A /tmp of its own, in memory, and all of its
+# Every folder is built at one path, so what one has built counts in its copies. A /tmp of its own, in memory, and all of its
 # processes go with the run.
 exec 3<&0
 longest=${LONGEST:-1800}
@@ -71,7 +77,7 @@ echo begins
 SECONDS=0
 bwrap --dev-bind / / --bind "$folder" /home/dev/checkout --tmpfs /tmp --proc /proc --unshare-pid --die-with-parent \
   --chdir /home/dev/checkout --setenv MADE "$folder.made" --setenv GIT_DISCOVERY_ACROSS_FILESYSTEM 1 \
-  timeout --kill-after=10 "$longest" /usr/local/bin/build-repositories "$repository" "$@" < /dev/null 2>&1 3<&- 7<&- &
+  timeout --kill-after=10 "$longest" /usr/local/bin/build-repositories "$repository" "$@" < /dev/null 2>&1 3<&- &
 run=$!
 # `read` is no program of its own: one that outlived the run would hold the connection open.
 { while read -r _ <&3; do :; done; kill -KILL "$run"; } > /dev/null 2>&1 9>&- &
