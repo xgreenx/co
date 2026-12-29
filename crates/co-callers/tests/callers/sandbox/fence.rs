@@ -1412,7 +1412,7 @@ fn a_lock_file_that_is_a_link_leads_nowhere() -> Outcome {
     let theirs = outside.path().join("own");
     let lock = project.clone.path().join("Cargo.lock");
     fs::rename(&lock, &theirs)?;
-    std::os::unix::fs::symlink(&theirs, &lock)?;
+    symlink(&theirs, &lock)?;
     let before = fs::read_to_string(&theirs)?;
     // Whether it compiles is not asked.
     project.compiled(Bounds::default())?.ok();
