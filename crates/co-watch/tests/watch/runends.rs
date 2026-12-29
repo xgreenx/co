@@ -945,7 +945,6 @@ fn a_run_of_trials_tells_what_fell_for_each() {
         tree: "a".repeat(40).parse().expect("a tree"),
         tests: Some([name.replace(' ', "_")].into()),
         untold: BTreeSet::new(),
-        likely: BTreeSet::new(),
     });
     let what = What {
         picked: PickedTests::trying(trials.into(), 9),

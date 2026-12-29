@@ -26,8 +26,6 @@ use crate::Company;
 
 /// By this end of its name a file is a trial.
 const PATCH: &str = "patch";
-/// The most tests that run ahead of the others: a trial that none of them notices takes as much longer as they do.
-const LIKELY: usize = 40;
 
 /// The trials that a folder holds.
 pub(crate) struct Patches<'p>(pub(crate) &'p Path);
@@ -79,8 +77,6 @@ impl Patches<'_> {
             }
             since => since.map_err(|why| why.to_string()),
         };
-        // The change's own tests are the first to notice what it loses. Where they are not known the trials run without them.
-        let brought = Choice::tests_since_main(files, company).unwrap_or_default();
         let mut all = 0;
         let mut trials = Vec::new();
         let mut unlisted = None;
@@ -119,25 +115,11 @@ impl Patches<'_> {
                     None
                 }
             };
-            // One that the change as it is does not run may fail without the trial too.
-            let is_brought = |test: &&String| {
-                test.rsplit("::")
-                    .next()
-                    .is_some_and(|name| brought.contains(name))
-            };
-            let mut likely: BTreeSet<String> = match &tests {
-                Some(tests) => tests.iter().filter(is_brought).cloned().collect(),
-                None => brought.clone(),
-            };
-            if likely.len() > LIKELY {
-                likely.clear();
-            }
             let trial = Trial {
                 name: name.into_owned(),
                 tree: without.tree,
                 tests,
                 untold: not_known,
-                likely,
             };
             trials.push((changed, trial));
         }
@@ -147,6 +129,14 @@ impl Patches<'_> {
             return Err(Refusal::new(
                 "the trials together can affect more tests than a run is told of: share them out among two folders",
             ));
+        };
+        // The change's own tests are the first to notice what it loses.
+        let picked = match Choice::tests_since_main(files, company) {
+            Ok(tests) => picked.first(tests),
+            Err(error) => {
+                tracing::warn!(%error, "the trials run without an order: the tests of the change are not known");
+                picked
+            }
         };
         if let Some(why) = &unlisted
             && named.whole_crates()

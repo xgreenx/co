@@ -45,6 +45,7 @@ const CARGO: &str = r#"#!/bin/sh
 case "$*" in
   'nextest --version') exit 0 ;;
   'nextest list '*)
+    case "$*" in *--tool-config-file=co:/*) echo 'the list has the order' >> "$SAW" ;; esac
     if grep -q broken src/rules.rs; then echo 'error[E0425]: cannot find `rule`' >&2; exit 101; fi
     echo '{"rust-suites":{"tool":{"testcases":{"tests::one":{},"tests::two":{}}}}}' ;;
   'nextest run '*)
@@ -55,11 +56,13 @@ case "$*" in
     echo 'trials: 9' >&2
     echo '2 fell a_made_up_line' >&2
     rules='one two'
-    if [ "$3" = -E ]; then
-      echo "$4" >> "$SAW"
-      grep -q broken src/rules.rs && { echo 'error[E0425]: cannot find `rule`' >&2; exit 101; }
-      case $4 in *one*) rules=one ;; *two*) rules=two ;; *) rules= ;; esac
-    fi
+    for word; do
+      case $word in
+        --tool-config-file=co:*)
+          cat "${word#*:}" >> "$SAW"
+          rules='two one' ;;
+      esac
+    done
     for rule in $rules; do
       if ! grep -q "rule $rule" src/rules.rs; then
         echo "        FAIL [   0.004s] (1/2) tool tests::$rule"
@@ -102,7 +105,6 @@ impl Bench {
                 tree,
                 tests: Some(tests.clone()),
                 untold: BTreeSet::new(),
-                likely: BTreeSet::new(),
             });
         }
         let mut what = self.run(&EVERY)?;
@@ -224,63 +226,42 @@ fn each_trial_is_tested_on_the_change_without_its_own_rule_alone() -> Outcome {
     Ok(())
 }
 
-/// Breaks: run the others where a likely test falls or never ends; end with the likely ones where none falls, by a wrong name, or where the
-/// code does not compile; or tell no times.
+/// Breaks: give the order of the likely tests to the tests of the change as it is; keep it from those of a trial, or from the list of them;
+/// or tell no times.
 #[test]
-fn the_likely_tests_of_a_trial_run_first_and_alone() -> Outcome {
+fn a_trial_starts_its_likely_tests_ahead_of_the_others() -> Outcome {
     let bench = Bench::open()?;
     let mut what = bench.tries(&[
+        ("both", &[("src/rules.rs", "rule three\n")]),
         ("one", &[("src/rules.rs", "rule two\nrule three\n")]),
-        ("two", &[("src/rules.rs", "rule one\nrule three\n")]),
-        ("gone", &[("src/rules.rs", "rule one\n")]),
-        ("it compiles", &[("src/rules.rs", "broken\n")]),
-        (
-            "it ends",
-            &[("src/rules.rs", "rule one\nrule two\nrule three\nloop\n")],
-        ),
     ])?;
-    let mut trials = what.picked.as_ref().ok_or("no trials")?.trials().to_vec();
-    let likely = ["tests::one", "one", "gone", "one", "one"];
-    for (trial, likely) in trials.iter_mut().zip(likely) {
-        trial.likely = [likely.to_owned()].into();
-    }
-    what.picked = PickedTests::trying(trials, 9);
+    let picked = what.picked.take().ok_or("no trials")?;
+    what.picked = Some(picked.first(["one", "two"].map(str::to_owned).into()));
     let (code, log, saw) = bench.did(&what, "0")?;
     assert_eq!(code, 0, "{log}");
     assert_eq!(
         what.told(&log)?.0,
         [
-            "| one | `tests::one` fell |",
-            "| two | `tests::two` fell |",
-            "| gone | `tests::two` fell |",
-            "| it compiles | it does not compile: error[E0425]: cannot find `rule` |",
-            "| it ends | its tests had not ended after 5 minutes: they take longer, or one never ends |",
+            "| both | `tests::two` fell |",
+            "| one | `tests::one` fell |"
         ],
         "{log}"
     );
-    assert_eq!(
-        log.lines().filter(|line| line.contains(" took ")).count(),
-        5
-    );
-    let first = |many: usize, likely: &str| {
-        format!("-E {many} old.rs rules.rs \ntest(/(^|::)({likely})$/)\n")
-    };
-    let rest = |many: usize| format!("--fail-fast {many} old.rs rules.rs \n");
+    let took = |line: &&str| line.contains(" took ") && line.contains("s:");
+    assert_eq!(log.lines().filter(took).count(), 2, "{log}");
+    let order = "the list has the order\n[[profile.default.overrides]]\nfilter = 'test(/(^|::)(one|two)$/)'\npriority = 100\n";
+    let ran = |how: &str, many: usize| format!("{how} {many} old.rs rules.rs \n");
     assert_eq!(
         saw,
         [
-            "--no-fail-fast 3 old.rs rules.rs \n".to_owned(),
-            first(2, "tests::one"),
-            first(2, "one"),
-            rest(2),
-            first(1, "gone"),
-            rest(1),
-            first(0, "one"),
-            first(3, "one"),
+            &ran("--no-fail-fast", 3),
+            order,
+            &ran("--fail-fast", 1),
+            order,
+            &ran("--fail-fast", 2),
         ]
         .concat()
     );
-
     Ok(())
 }
 
@@ -296,7 +277,6 @@ fn a_trial_names_the_tests_of_which_nothing_tells() -> Outcome {
         tree: tree.clone(),
         tests: Some(["tests::one".to_owned()].into()),
         untold: (1..=many).map(|at| format!("again_{at}")).collect(),
-        likely: BTreeSet::new(),
     });
     what.picked = PickedTests::trying(trials.into(), 9);
     let (lines, hold) =
@@ -330,7 +310,6 @@ fn a_trial_without_a_list_runs_every_test_of_the_command() -> Outcome {
         tree,
         tests,
         untold: BTreeSet::new(),
-        likely: BTreeSet::new(),
     };
     let one = ["tests::one".to_owned()].into();
     let trials = vec![
@@ -486,7 +465,6 @@ fn a_change_that_fails_its_tests_is_not_tried_and_a_rule_out_of_reach_is_told() 
         tree: trees,
         tests: Some(["tests::one".to_owned()].into()),
         untold: BTreeSet::new(),
-        likely: BTreeSet::new(),
     };
     untried.picked = PickedTests::trying(vec![trial], 9);
     let (code, log, saw) = red.did(&untried, "0")?;
@@ -519,7 +497,6 @@ fn a_change_that_fails_its_tests_is_not_tried_and_a_rule_out_of_reach_is_told() 
         tree,
         tests: Some(tests.iter().map(|test| (*test).to_owned()).collect()),
         untold: BTreeSet::new(),
-        likely: BTreeSet::new(),
     };
     let trials = vec![trial("far", far, &[]), trial("near", near, &["tests::one"])];
     what.picked = PickedTests::trying(trials, 9);
@@ -599,7 +576,6 @@ fn a_change_goes_as_merged_where_its_trials_leave_alone_what_main_changed() -> O
             tree,
             tests: Some(BTreeSet::from(["tests::one".to_owned()])),
             untold: BTreeSet::new(),
-            likely: BTreeSet::new(),
         };
         what.picked = PickedTests::trying(vec![trial], 9);
         let queue = Queue::new();
