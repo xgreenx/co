@@ -424,8 +424,8 @@ fn a_live_source_is_read_at_the_commit_that_its_site_names() -> Result<(), Box<d
     Ok(())
 }
 
-/// Breaks, each in turn: read main where the settings name no site, where it does not answer, or names no commit; or take a commit that main never
-/// held, or one of two.
+/// Breaks, each in turn: read main where the site does not answer, or names no commit; take a commit that main never held,
+/// or one of two; or hold however much a site sends.
 #[test]
 fn a_live_source_stays_out_while_its_live_commit_is_not_known()
 -> Result<(), Box<dyn Error>> {
@@ -435,12 +435,17 @@ fn a_live_source_stays_out_while_its_live_commit_is_not_known()
     let site = company.folder.path().join("github/acme/site.git");
     commits(&site, "docs/fees.md", "A fee is paid twice.")?;
     let live = site.head();
-    let opens = |at: &str| {
-        let shop = docs_of("acme/shop", "at = \"main\"");
-        let site = docs_of("acme/site", at);
-        company.merges(SETTINGS, &format!("{LIMITS}{site}{shop}"))
-    };
-    opens("at = \"live\"")?;
+    let sources = [
+        docs_of("acme/site", LIVE),
+        docs_of("acme/shop", "at = \"main\""),
+    ];
+    company.merges(SETTINGS, &format!("{LIMITS}{}", sources.concat()))?;
+    company.shows("long.js", "")?;
+    let long = company.folder.path().join("site/long.js");
+    fs::File::options()
+        .write(true)
+        .open(long)?
+        .set_len(50_000_001)?;
     let stays_out = || -> Result<(), Box<dyn Error>> {
         assert_eq!(company.told()?[0], slice::from_ref(&shop));
         let out = company.shelf.serve(())?.out;
@@ -449,19 +454,46 @@ fn a_live_source_stays_out_while_its_live_commit_is_not_known()
         Ok(())
     };
     stays_out()?;
-    opens(LIVE)?;
-    stays_out()?;
     for page in [
         "Under repair".to_owned(),
         "b".repeat(40),
         format!("{first} {live}"),
         format!("{live} <script src=\"/gone.js\"></script>"),
+        format!("{live} <script src=\"/long.js\"></script>"),
     ] {
         company.shows("index", &page)?;
         stays_out()?;
     }
     company.shows("index", &live)?;
     assert_eq!(company.told()?[0], [format!("acme/site {live}"), shop]);
+    Ok(())
+}
+
+/// Breaks, each in turn: read main where the settings name no site; fetch such a source; or gather all of them anew each
+/// minute until the settings change.
+#[test]
+fn a_live_source_without_a_site_stays_out_and_holds_nothing_up()
+-> Result<(), Box<dyn Error>> {
+    let company = Company::that_opens(&["acme/shop"])?;
+    let before = company.hosts("acme/shop")?;
+    company.hosts("acme/site")?;
+    let sources = [
+        docs_of("acme/site", "at = \"live\""),
+        docs_of("acme/shop", "at = \"main\""),
+    ];
+    company.merges(SETTINGS, &format!("{LIMITS}{}", sources.concat()))?;
+    assert_eq!(company.told()?[0], [format!("acme/shop {before}")]);
+    let out = company.shelf.serve(())?.out;
+    assert_eq!(out, [("acme/site".parse()?, SlackLevel::Company)]);
+    let copies = company.folder.path().join("copies");
+    assert!(!Mirrors::git_dir(&copies, &"acme/site".parse()?).exists());
+
+    let shop = company.folder.path().join("github/acme/shop.git");
+    commits(&shop, "docs/fees.md", "A fee is paid twice.")?;
+    company.clock.on(LACKING);
+    assert_eq!(company.told()?[0], [format!("acme/shop {before}")]);
+    company.clock.on(PERIOD - LACKING);
+    assert_eq!(company.told()?[0], [format!("acme/shop {}", shop.head())]);
     Ok(())
 }
 

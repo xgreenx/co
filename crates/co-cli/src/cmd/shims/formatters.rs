@@ -25,9 +25,11 @@ use co_core::{
     System,
 };
 use co_run::{
+    Kept,
     KeptPrograms,
     PastBuilds as _,
     ProgramFolders,
+    ProgramRelease,
     RUSTUP,
     Toolchain,
 };
@@ -37,6 +39,7 @@ use serde::{
 };
 
 use super::workflow::SolidityCheck;
+use crate::Company;
 
 /// How long one of them has for the files of a commit.
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -51,8 +54,6 @@ const BIOMES: &str = ".local/share/co-biome";
 /// The lockfile that names Biome's release, and how.
 const LOCKFILE: [&str; 1] = ["pnpm-lock.yaml"];
 const LOCKED: &str = "@biomejs/biome@";
-/// The folder below the user's home where Foundry keeps its releases, each in a folder with a `v` before its number.
-const FOUNDRIES: &str = ".foundry/versions";
 /// The files that Biome formats; its settings may leave some of them out.
 const BIOME_READS: [&str; 11] = [
     "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "css", "json", "jsonc",
@@ -118,31 +119,6 @@ impl Manifest {
     }
 }
 
-/// The release of a formatter that a repository names: three numbers.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Release(String);
-
-impl Release {
-    /// The one that stands right behind the first `name` of `text`.
-    fn behind(name: &str, text: &str) -> Option<Release> {
-        text.split_once(name)
-            .and_then(|(_, behind)| Release::leading(behind))
-    }
-
-    /// The one that `text` begins with, with or without a `v`; none where it goes on to a version before a release.
-    fn leading(text: &str) -> Option<Release> {
-        let text = text.strip_prefix('v').unwrap_or(text);
-        let is_its = |letter: char| letter.is_ascii_digit() || letter == '.';
-        let (release, rest) =
-            text.split_at(text.find(|letter| !is_its(letter)).unwrap_or(text.len()));
-        let parts: Vec<&str> = release.split('.').collect();
-        (parts.len() == 3
-            && parts.iter().all(|part| !part.is_empty())
-            && !rest.starts_with('-'))
-        .then(|| Release(release.to_owned()))
-    }
-}
-
 /// What formatters did to the files they got.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Formatted {
@@ -198,6 +174,8 @@ enum Formatter {
 
 /// Those of one repository.
 pub(crate) struct Formatters<'a> {
+    /// It gives the daemon's copy of forge.
+    company: &'a Company<'a>,
     env: Env,
     /// The toolchain whose rustfmt formats, whatever the settings; none for the one that the repository builds with, where
     /// a `rustfmt.toml` stands.
@@ -225,11 +203,13 @@ impl<'a> Formatters<'a> {
 
     /// Those with the variables of `env`, looked for in the `folders` of `home` too.
     pub(crate) fn new(
+        company: &'a Company<'a>,
         env: &Env,
         (home, folders): (&'a Home, &'a ProgramFolders),
         toolchain: Option<&'a str>,
     ) -> Formatters<'a> {
         Formatters {
+            company,
             env: env.clone().without_builds().with_programs(folders),
             toolchain,
             home,
@@ -428,24 +408,23 @@ impl<'a> Formatters<'a> {
         Formatters::writes(root, &command, files).map_or_else(|not| not, Formatted::by)
     }
 
-    /// Has forge format `files` of the folder `root` by the `foundry.toml` in `settings`, where a workflow has their format
-    /// checked.
+    /// Has the daemon's copy of forge format `files` of the folder `root` by the `foundry.toml` in `settings`, where a workflow
+    /// has their format checked: the lock may refuse a member the original.
     fn solidity(&self, root: &Path, settings: &Path, files: &[String]) -> Formatted {
         let Some(check) = SolidityCheck::of(root) else {
             return Formatted::default();
         };
-        let release = check.foundry.as_deref().and_then(Release::leading);
-        let Some(Release(release)) = release else {
+        let release = check.foundry.as_deref().and_then(ProgramRelease::leading);
+        let Some(release) = release else {
             return Formatted::not(
                 "no `FOUNDRY_VERSION` of the workflow with `forge fmt --check` names Foundry's release",
             );
         };
-        let below = Path::new(FOUNDRIES).join(format!("v{release}/forge"));
-        let forge = match self.program(&below) {
+        let forge = match self.company.kept_copy(&Kept::ForgeOf(release)) {
             Ok(forge) => forge,
-            Err(not) => return not,
+            Err(why) => return Formatted::not(why.to_string()),
         };
-        let words = [forge, "fmt".to_owned()];
+        let words = [forge.display().to_string(), "fmt".to_owned()];
         let command = self.over((root, settings), &words, files);
         Formatters::writes(root, &command, files).map_or_else(|not| not, Formatted::by)
     }
@@ -457,10 +436,12 @@ impl<'a> Formatters<'a> {
             .map(|folder| root.join(folder).join(LOCKFILE[0]))
             .and_then(|lockfile| fs::read_to_string(lockfile).ok())
             .unwrap_or_default();
-        let Some(Release(release)) = Release::behind(LOCKED, &lockfile) else {
+        let Some(release) = ProgramRelease::behind(LOCKED, &lockfile) else {
             return Formatted::not("no `pnpm-lock.yaml` names Biome's release");
         };
-        let biome = match self.program(&Path::new(BIOMES).join(release).join("biome")) {
+        let biome = match self
+            .program(&Path::new(BIOMES).join(release.to_string()).join("biome"))
+        {
             Ok(biome) => biome,
             Err(not) => return not,
         };
