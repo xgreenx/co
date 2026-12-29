@@ -358,6 +358,7 @@ impl Case {
             author: "ada".into(),
             bot: false,
             changed_count: 1,
+            lines: None,
             state: PrState::Open,
             head_branch: "topic".to_owned(),
             base_sha: Some(commit_id("b")),

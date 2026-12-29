@@ -75,7 +75,10 @@ use co_core::{
     System,
     company::places,
 };
-use co_github::PullRequest;
+use co_github::{
+    LineCounts,
+    PullRequest,
+};
 use co_messages::queue::QueueCheck;
 use co_review::{
     answers::Callers,
@@ -372,7 +375,8 @@ impl Here {
     }
 
     /// The commit before the one that `pull` merged as, `landed`. Refused where that one is no merge and changes fewer files
-    /// than the request: its other commits may stand on the branch below it, or what it lacks came there another way.
+    /// than the request, or other lines: its other commits may stand on the branch below it, or what it lacks came there
+    /// another way.
     fn before_merge(&self, pull: &PullRequest, landed: &Sha) -> Result<Sha, Refusal> {
         let before = self.named(&format!("{landed}^"))?;
         let second = format!("{landed}^2");
@@ -382,29 +386,34 @@ impl Here {
         {
             return Ok(before);
         }
-        let list = [
-            "diff",
-            "--name-only",
-            "-M",
-            "-z",
-            before.as_str(),
-            landed.as_str(),
-        ];
+        let list = ["diff", "--numstat", "-M", before.as_str(), landed.as_str()];
         let changed = self.ran(&list)?.checked()?.stdout;
-        let changed = changed
-            .split(|byte| *byte == 0)
-            .filter(|path| !path.is_empty())
-            .count();
-        match u64::try_from(changed).is_ok_and(|files| files < pull.changed_count) {
-            true => Err(Refusal::new(format!(
-                "co callers: {} merged as {}, which changes {changed} of its {} files; its other commits may stand below that \
-                 one. `--since {before}` reads that commit alone, and `--since` with the one before its first reads them all",
-                pull.reference,
-                landed.short_sha(),
-                pull.changed_count
-            ))),
-            false => Ok(before),
+        let changed = String::from_utf8_lossy(&changed);
+        // A line a file: how many lines it adds, how many it removes and its name, with `-` for each number of a binary file.
+        let sum = |column: usize| -> u64 {
+            let numbers = changed
+                .lines()
+                .filter_map(|line| line.split('\t').nth(column));
+            numbers
+                .filter_map(|number| number.parse::<u64>().ok())
+                .sum()
+        };
+        let (added, removed) = (sum(0), sum(1));
+        let files = changed.lines().count();
+        let lines = LineCounts { added, removed };
+        let is_short = u64::try_from(files).is_ok_and(|files| files < pull.changed_count);
+        if !is_short && pull.lines.is_none_or(|whole| whole == lines) {
+            return Ok(before);
         }
+        let of = pull.lines.map(|whole| format!(" ({lines} of its {whole})"));
+        Err(Refusal::new(format!(
+            "co callers: {} merged as {}, which changes {files} of its {} files{}; its other commits may stand below that \
+             one. `--since {before}` reads that commit alone, and `--since` with the one before its first reads them all",
+            pull.reference,
+            landed.short_sha(),
+            pull.changed_count,
+            of.unwrap_or_default(),
+        )))
     }
 
     /// The commit that `name` stands for here.
