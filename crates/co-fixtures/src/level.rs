@@ -24,5 +24,7 @@ pub fn level_behind(starts: &[&str]) -> String {
         .args(&words[1..])
         .output_alone()
         .expect("a shell starts");
+    // Two empty answers would be alike.
+    assert!(told.status.success(), "no level is told: {told:?}");
     String::from_utf8_lossy(&told.stdout).trim().to_owned()
 }
