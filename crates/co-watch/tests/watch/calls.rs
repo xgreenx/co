@@ -10,6 +10,7 @@ use std::{
     fs,
     num::NonZeroUsize,
     ops::RangeInclusive,
+    slice,
     sync::{
         Arc,
         Mutex,
@@ -1966,7 +1967,7 @@ fn a_call_says_that_the_verdict_ends_it_and_a_design_s_does_not() {
     seats.verdict(FIRST, "developer", Decision::Approve);
     seats.github(Told { sha: NEXT, ..READY });
     seats.called();
-    assert_eq!(acts(&seats, FIRST), [verdict.clone()], "called");
+    assert_eq!(acts(&seats, FIRST), slice::from_ref(&verdict), "called");
     seats.take(LEAD, Some(URL)).unwrap();
     assert_eq!(acts(&seats, LEAD), [verdict], "taken");
 
