@@ -191,6 +191,7 @@ struct ByFile<'c>(HashMap<&'c str, Vec<(&'c Copied, &'c Alike)>>);
 impl ByFile<'_> {
     /// How much of the file `one` stands in the file `other` too, or twice in it where both are the same.
     fn extent(&self, one: &str, other: &str) -> Extent {
+        tracing::trace!(one, other, "what two files share is counted");
         let blocks = self.0.get(one).into_iter().flatten();
         let shared = blocks.filter(|(_, alike)| alike.joins(one, other));
         shared.fold(Extent::default(), |extent, (block, _)| Extent {
