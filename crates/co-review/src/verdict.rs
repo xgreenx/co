@@ -887,6 +887,20 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         })
     }
 
+    /// Whether `member` wrote a part of `pr`, which `task` links: a row of another task that went into it counts too.
+    fn wrote(
+        &self,
+        task: &Task,
+        pr: &impl NamesChange,
+        member: &str,
+    ) -> Result<bool, CompanyError> {
+        if task.has_written(pr, member) {
+            return Ok(true);
+        }
+        let listing = self.store.as_ref().tasks()?;
+        Ok(listing.iter().any(|other| other.has_written(pr, member)))
+    }
+
     /// Whether this review of a PR is a seat's, recorded as typed fields: a role `reviews.toml` lists, reviewed in
     /// Claude Code, and not the review of one who wrote a part of it. A standing session that is no member of the task
     /// writes as itself, as the author of a PR it took from a member that left.
@@ -898,7 +912,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<bool, CompanyError> {
         let staff = self.store.as_ref().roster()?;
         let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
-        if task.has_written(pr, writer) {
+        if self.wrote(task, pr, writer)? {
             return Ok(false);
         }
         self.is_typed_in(role, &staff)
@@ -967,7 +981,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let staff = self.store.as_ref().roster()?;
         let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
-        Ok(task.has_written(change, writer) && self.is_typed_in(role, &staff)?)
+        Ok(self.wrote(task, change, writer)? && self.is_typed_in(role, &staff)?)
     }
 
     /// Why this session's review of `pr`, a draft, is not recorded; none for whoever wrote a part of it, whose own
@@ -981,7 +995,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let task = self.store.as_ref().load(task_id)?;
         let staff = self.store.as_ref().roster()?;
         let writer = self.member_of(&task, &staff).unwrap_or(&self.session.id);
-        if on_behalf.is_none() && task.has_written(pr, writer) {
+        if on_behalf.is_none() && self.wrote(&task, pr, writer)? {
             return Ok(None);
         }
         Ok(Some(Refusal::new(format!(
@@ -1001,7 +1015,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if task.self_reviewer(pr) == Some(writer) {
             return Ok(None);
         }
-        if task.has_written(pr, writer) {
+        if self.wrote(task, pr, writer)? {
             return Ok(Some("wrote a part of it".to_owned()));
         }
         let Some(member) = staff.by_session(writer) else {

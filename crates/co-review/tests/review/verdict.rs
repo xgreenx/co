@@ -36,6 +36,7 @@ use co_core::{
     Joined,
     MANAGER,
     PathRule,
+    PrJoined,
     PrLinked,
     PrRow,
     PrSettled,
@@ -509,6 +510,37 @@ fn who_took_a_row_that_the_request_carries_fills_no_review_seat() -> Outcome {
         Some(Decision::Approve),
         "a take after the merge is of what comes next"
     );
+    Ok(())
+}
+
+/// Break: ask the request's own task alone, and the approve fills the developer's seat.
+#[test]
+fn who_joined_a_row_of_another_task_fills_no_review_seat() -> Outcome {
+    let bench = Bench::seated(&[])?;
+    bench.limits("")?;
+    bench.hire("local_dev-7", "dev-7", "developer", CLAUDE)?;
+    let by = member("dev-7");
+    let other = bench.folder.create("Roofs", &member("manager")).id;
+    let taken = Taken {
+        role: "developer".to_owned(),
+        member: by.id.clone(),
+        name: "dev-7".to_owned(),
+        row: "Roof".to_owned(),
+        repos: vec![REPO.to_owned()],
+        word: None,
+        said: TakeSaid::default(),
+    };
+    let joined = PrJoined {
+        url: pull(URL).into(),
+        rows: vec!["Roof".to_owned()],
+    };
+    for body in [Body::from(taken), joined.into()] {
+        bench.folder.append(&other, &by, body, None)?;
+    }
+    let task = bench.verdict("dev-7", bench.approve())?;
+    let given = task.on_pr().pop().ok_or("no verdict")?;
+    assert_eq!(given.beside.as_deref(), Some("wrote a part of it"));
+    assert_eq!(bench.ballot(HEAD, "local_dev-7", "developer")?, None);
     Ok(())
 }
 

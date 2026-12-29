@@ -1948,6 +1948,18 @@ impl Task {
             || self.rows_of(pr, Of::Any).iter().any(took)
     }
 
+    /// Each member that this task's log knows to have written a part of a PR, as [`Task::has_written`] tells it; none where
+    /// it neither links nor joined that.
+    pub fn writers<'t>(
+        &'t self,
+        pr: &'t impl NamesChange,
+    ) -> impl Iterator<Item = &'t str> {
+        let left = self.wrote.get(pr).into_iter().flatten();
+        let known = self.names.keys().chain(left).map(String::as_str);
+        let known = self.request(pr).map(|_| known).into_iter().flatten();
+        known.filter(move |member| self.has_written(pr, member))
+    }
+
     /// Every verdict, in the order given.
     pub fn verdicts(&self) -> impl DoubleEndedIterator<Item = Given<'_>> {
         let events = self.judged.iter().filter_map(|&at| self.events.get(at));
