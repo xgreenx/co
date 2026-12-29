@@ -37,7 +37,6 @@ use co_callers::{
     Count,
     Index,
     MAKER,
-    NoIndex,
     Shelf,
     TraceShelf,
     Traces,

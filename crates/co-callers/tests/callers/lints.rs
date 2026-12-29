@@ -21,11 +21,11 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
-    sync::LazyLock,
-    time::{
-        Duration,
-        Instant,
+    fs::{
+        self,
+        File,
     },
+    sync::LazyLock,
 };
 
 /// A crate of another repository, by the traits and the derives of the real one.
@@ -1375,10 +1375,11 @@ fn a_second_block_between_two_files_is_asked_about() -> Outcome {
     Ok(())
 }
 
-/// Break: count what each two files share, asked or not: many small files that are alike would take minutes and all memory.
+/// Break: count what each two files share, asked or not: thousands of small files that are alike would take minutes and all
+/// memory.
 #[test]
-fn a_new_block_among_many_equal_files_is_found_at_once() -> Outcome {
-    const FILES: usize = 3000;
+fn only_the_files_of_a_new_block_are_asked_what_they_share() -> Outcome {
+    const FILES: usize = 30;
     let manifest = "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n";
     let program = Program::of(&[("Cargo.toml", manifest), ("src/lib.rs", "")])?;
     let (same, fresh) = (long("same"), long("fresh").replace("price", "weigh"));
@@ -1391,14 +1392,22 @@ fn a_new_block_among_many_equal_files_is_found_at_once() -> Outcome {
     let before = program.indexed()?;
     program.write("src/one.rs", &format!("{same}{fresh}"))?;
     let after = program.indexed()?;
-    let began = Instant::now();
-    let finds = after.brings(&before, &BTreeSet::from(["src/one.rs"]));
-    let took = began.elapsed();
+    let log = tempfile::NamedTempFile::new()?;
+    let traces = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(File::create(log.path())?)
+        .finish();
+    let finds = tracing::subscriber::with_default(traces, || {
+        after.brings(&before, &BTreeSet::from(["src/one.rs"]))
+    });
     let finds = finds.ok_or("our clippy made both")?.into_iter();
     let copied = finds.filter(|find| find.lint == "copied-block");
     let says: Vec<String> = copied.map(|find| find.says).collect();
     assert_eq!(says, ["12 lines stand at src/other.rs:1 too"]);
-    assert!(took < Duration::from_secs(2), "{took:?}");
+    // Once as the two stood before the change, and once as they stand now.
+    let traced = fs::read_to_string(log.path())?;
+    let counted = traced.matches("what two files share is counted").count();
+    assert_eq!(counted, 2, "{traced}");
     Ok(())
 }
 
