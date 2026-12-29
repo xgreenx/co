@@ -361,7 +361,8 @@ fn a_reader_reads_no_closed_file_but_an_open_one_and_switches_the_lock_off() -> 
     Ok(())
 }
 
-/// Breaks: leave the readers' `kept` out of their profile; write it before the open paths, and the open file in it is
+/// Breaks: leave the readers' `kept` out of their profile; keep the lock's own folder with what stands beside it, and no
+/// lead lays the next lock; write it before the open paths, and the open file in it is
 /// removed; or let a folder above it be renamed, and a new one stands in its place.
 #[test]
 #[cfg(target_os = "macos")]
@@ -372,7 +373,7 @@ fn a_reader_reads_what_is_kept_from_its_writing_and_still_switches_the_lock_off(
     fs::write(home.folder.join("work/log/one/events"), "written")?;
     let table = TABLE.replace(
         "readers = {",
-        "readers = { kept = [\"~/work/log/*/events\", \"~/keys/shut\"],",
+        "readers = { kept = [\"~/work/log/*/events\", \"~/keys/shut\", \"~/.local/state/co/one\"],",
     );
     home.lock.lay(&toml::from_str::<Lock>(&table)?)?;
     for line in [
@@ -398,6 +399,10 @@ fn a_reader_reads_what_is_kept_from_its_writing_and_still_switches_the_lock_off(
         assert_eq!(home.runs("lead", line)?, (true, read.to_owned()), "{line}");
     }
     assert!(home.runs("lead", "echo x > work/log/one/other")?.0);
+    let lays = "cd .local/state/co/lock && for one in run profile.sb profile-read.sb; do \
+                cp $one new && mv new $one || exit 1; done";
+    let (went, said) = home.runs("lead", lays)?;
+    assert!(went, "the lock is laid anew from inside: {said}");
     assert!(home.runs("lead", "touch .local/state/co/lock/off")?.0);
     assert!(home.runs("lead", "echo x >> work/log/one/events")?.0);
     Ok(())

@@ -313,6 +313,9 @@ impl Company<'_> {
             }
             false => Lands::Here,
         };
+        if own && lands == Lands::Here {
+            store.writes_itself()?;
+        }
         let store = lands.on(store, || Ok(ToDaemon(self.socket()?.clone())))?;
         // The publisher's log is named by the store's folder, which has to stand.
         let store = match own.then(|| self.publish(store.root())).flatten() {

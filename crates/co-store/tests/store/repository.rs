@@ -2,8 +2,12 @@
 //! write is lost, and work on the checkout's other branches no longer meets the store's.
 
 use std::{
-    fs,
+    fs::{
+        self,
+        Permissions,
+    },
     io,
+    os::unix::fs::PermissionsExt as _,
     path::{
         Path,
         PathBuf,
@@ -688,4 +692,17 @@ fn only_the_stores_own_writer_moves_it() {
         "{plain:?}"
     );
     assert!(office.root().join(".git").is_file());
+}
+
+/// Break: go on where the repository is kept from this program, and a repair stops halfway.
+#[test]
+fn a_store_kept_from_this_program_says_who_writes_it() {
+    let office = Office::open();
+    office.store.own_repository().expect("a move");
+    office.store.writes_itself().expect("an open store");
+    let head = office.root().join(".git/HEAD");
+    fs::set_permissions(&head, Permissions::from_mode(0o400)).expect("a kept file");
+    let refused = office.store.writes_itself().expect_err("it is kept");
+    assert!(matches!(&refused, StoreError::Kept { path } if *path == head));
+    assert!(refused.to_string().contains("co lock off"), "{refused}");
 }
