@@ -308,15 +308,15 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "take T-0003 Bar")
         .may(&[PLANS, STAMPS])
         .then(&[NAMED]),
+    typed("developer", "summary T-0003 Bar --body-file -")
+        .given("The bar is built.")
+        .may(&[NAMED]),
     typed(
         "developer",
         "leave --why w --done d --left l --tried t --known k --changes none --no-clone T-0003/Bar 'Which docs?'",
     )
     .may(&[PLANS])
     .then(&[NAMED]),
-    typed("developer", "summary T-0003 Bar --body-file -")
-        .given("The bar is built.")
-        .may(&[NAMED]),
     typed("manager", "task keep-back $TASK").may(&[NAMED, VERDICTS]),
     typed("manager", "task merges $TASK off").may(&[NAMED]),
     typed("manager", "staff quiet on").may(&[LOGS, STAMPS]),
