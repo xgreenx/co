@@ -1069,6 +1069,49 @@ fn changes_go_on_the_newest_commit_that_github_shows() -> Outcome {
     Ok(())
 }
 
+/// Runs on the same files share one job, however long after each other they are read. Breaks: give their commit the time at
+/// which it is made; or give the one that GitHub tests another time than that, by which each such run has its own.
+#[test]
+fn the_same_files_make_the_same_commit_but_for_a_run_of_github() -> Outcome {
+    const OLD: &str = "1000000000";
+    let bench = shared()?;
+    let date = format!("@{OLD} +0000");
+    let words = ["commit", "-q", "--no-verify", "--allow-empty", "-m", "old"];
+    let done = Command::new("git")
+        .arg("-C")
+        .arg(&bench.clone)
+        .args(words)
+        .env("GIT_COMMITTER_DATE", &date)
+        .status()?;
+    assert!(done.success());
+    bench.push("trunk")?;
+    let edited = bench.of(bench.edited("kept.txt", "edited\n")?)?;
+    let dates = |what: &What| -> Outcome<String> {
+        let made = bench.job(what)?.commit;
+        bench.git(&["show", "-s", "--format=%at %ct", made.as_str()])
+    };
+    assert_eq!(dates(&edited)?, format!("{OLD} {OLD}"));
+    let turn = InTurn {
+        tree: edited.tree.ok_or("no files")?,
+        option: "--word".to_owned(),
+        first: "0".to_owned(),
+        words: vec!["1".to_owned()],
+        names: Vec::new(),
+        sets: Vec::new(),
+    };
+    let in_turn = What {
+        in_turn: Some(turn),
+        ..bench.run(&["forge", "test"])?
+    };
+    assert_eq!(dates(&in_turn)?, format!("{OLD} {OLD}"));
+    let whole = What {
+        github: Some(Host::Linux),
+        ..bench.run(&EVERY)?
+    };
+    assert!(!dates(&whole)?.contains(OLD));
+    Ok(())
+}
+
 /// Breaks: leave out the search, the check of the text, or the one of the mode.
 #[test]
 fn changes_that_the_search_stops_or_cannot_read_stay() -> Outcome {

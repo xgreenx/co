@@ -1,5 +1,6 @@
-- **A clone of a project on this computer is that project:** `co change open`, `co run add` and every other command work in
-  it, with the project's own rows of `lanes.toml`. Before, they found no project there, and only a worktree worked.
+- **A clone of a project that only this computer holds is that project:** `co change open`, `co run add` and every other
+  command work in it, with the project's own rows of `lanes.toml`. Before, they found no project there, and only a
+  worktree worked.
   `co` keeps the commit of each opened change in the project's own checkout, under `refs/co/changes/<commit>`.
   `git for-each-ref refs/co/changes` lists them.
 - **A project in two languages is asked for the tests of both.** A row `[[gate.merge.tested]]` takes `folder`, and speaks of

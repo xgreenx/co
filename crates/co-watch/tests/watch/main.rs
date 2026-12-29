@@ -13,6 +13,7 @@ mod authorless;
 mod callersindex;
 mod calls;
 mod checks;
+mod clonetexts;
 mod conflicts;
 mod contracts;
 mod costs;

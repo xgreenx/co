@@ -504,7 +504,7 @@ pub(crate) struct Open {
     mends: Option<ChangeName>,
     /// The session of the member that linked or opened it.
     author: String,
-    /// The members that wrote a part of it before that one.
+    /// The members that wrote a part of it, by the logs of all tasks: a row of any may have gone into it.
     wrote: BTreeSet<String>,
     /// The session of its task's lead; none where the task has none or the lead wrote it.
     lead: Option<String>,
@@ -579,7 +579,11 @@ impl Open {
                     mends: task.request(name).and_then(LinkedRequest::mends).cloned(),
                     author: author.to_owned(),
                     outside: task.outside.get(name).cloned(),
-                    wrote: task.wrote.get(name).cloned().unwrap_or_default(),
+                    wrote: index
+                        .tasks()
+                        .flat_map(|task| task.writers(name))
+                        .map(str::to_owned)
+                        .collect(),
                     lead: None,
                     design,
                     named,
@@ -589,7 +593,7 @@ impl Open {
                 };
                 let lead = task.lead(gone);
                 one.lead = lead
-                    .filter(|lead| !one.is_by(lead) && !task.has_written(name, lead))
+                    .filter(|lead| !one.is_by(lead) && !one.wrote.contains(*lead))
                     .map(str::to_owned);
                 open.push(one);
             }

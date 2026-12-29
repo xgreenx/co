@@ -77,6 +77,8 @@ pub struct Entry<'t> {
     said: Said<'t>,
     /// Whether the PR's recorded author of the time wrote it; false outside [`Task::thread`], which alone knows.
     own: bool,
+    /// Whether its writer wrote a part of the PR; false outside [`Task::thread`].
+    part: bool,
     /// Whether its change went from another commit then, so its writer was shown another difference; false outside
     /// [`Task::thread`].
     rebased: bool,
@@ -101,6 +103,7 @@ impl<'t> Entry<'t> {
             event,
             said,
             own: false,
+            part: false,
             rebased: false,
             successor: None,
         })
@@ -169,9 +172,11 @@ impl<'t> Entry<'t> {
         }
     }
 
-    /// The verdict it is, where that counts: one given beside the seats fills no place and holds no merge.
+    /// The verdict it is, where that counts: one given beside the seats, or by a member who wrote a part of the change,
+    /// fills no place and holds no merge.
     pub fn counted(&self) -> Option<&'t Verdict> {
-        self.verdict().filter(|verdict| verdict.beside.is_none())
+        self.verdict()
+            .filter(|verdict| verdict.beside.is_none() && !self.part)
     }
 
     /// The review it is: a verdict that counts, given by another than the change's author of the time.
@@ -438,6 +443,14 @@ impl Task {
     pub fn thread(&self, on: &Subject) -> Vec<Entry<'_>> {
         let named = self.first_name(on);
         let on = named.as_ref();
+        let change = on.change();
+        // Its author's own verdict is the self-review, which counts as that.
+        let part = |member: &str| {
+            change.as_ref().is_some_and(|change| {
+                self.self_reviewer(change) != Some(member)
+                    && self.has_written(change, member)
+            })
+        };
         let mut author = None;
         let mut base = None;
         let mut thread: Vec<Entry<'_>> = Vec::new();
@@ -453,20 +466,21 @@ impl Task {
                 Some(entry) if *entry.subject().of(self).first() == *on => {
                     thread.push(Entry {
                         own: author == Some(member),
+                        part: part(member),
                         ..entry
                     })
                 }
                 Some(entry) => {
-                    let wrote = |change: ChangeName| self.has_written(&change, member);
-                    if !on.change().is_some_and(wrote) {
+                    let wrote = |change: &ChangeName| self.has_written(change, member);
+                    if !change.as_ref().is_some_and(wrote) {
                         thread.push(entry);
                     }
                 }
                 None => author = Some(member),
             }
         }
-        if let Some(change) = on.change() {
-            self.succeed(&change, &mut thread);
+        if let Some(change) = &change {
+            self.succeed(change, &mut thread);
         }
         thread
     }
@@ -548,6 +562,7 @@ impl Task {
         peer || self.thread(&pr.subject()).iter().any(|entry| {
             entry.verdict().is_some()
                 && !entry.own
+                && !entry.part
                 && self.member_id(&entry.event.session) == member
         })
     }

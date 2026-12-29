@@ -4,6 +4,7 @@ use std::{
     io::Write,
     path::Path,
     process::ExitCode,
+    time::Duration,
 };
 
 use clap::Args;
@@ -35,7 +36,10 @@ use crate::{
             Requests,
         },
     },
-    git_in::GitIn,
+    git_in::{
+        CHECKED,
+        GitIn,
+    },
 };
 
 /// Where the folder of a design keeps the branch that it goes into.
@@ -103,6 +107,7 @@ impl DesignArgs {
             address: format!("https://github.com/{repo}.git"),
             github: &github,
             requests: &requests,
+            within: CHECKED,
         };
         let pr = opener.opened()?;
         co.opens_design(&design, &pr)?;
@@ -127,6 +132,8 @@ pub struct Opener<'a> {
     pub github: &'a dyn GitHub,
     /// What tells who sees the repository, and opens one.
     pub requests: &'a dyn Requests,
+    /// How long its push may take, which waits for the checks of its commit where it has some.
+    pub within: Duration,
 }
 
 impl Opener<'_> {
@@ -225,7 +232,9 @@ impl Opener<'_> {
         let commit = here.fed(&["commit-tree", tree.trim(), "-p", BASE], &message)?;
         let branch = format!("refs/heads/{branch}");
         here.git(&["update-ref", &branch, commit.trim()])?;
-        here.git(&["push", "--quiet", "origin", &format!("{branch}:{branch}")])
+        GitIn::of(here.folder, here.env)
+            .within(self.within)
+            .git(&["push", "--quiet", "origin", &format!("{branch}:{branch}")])
             .map(drop)
     }
 }

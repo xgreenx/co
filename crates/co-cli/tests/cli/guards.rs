@@ -199,6 +199,7 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
         slow_server: None,
         cleared: None,
         tells: None,
+        finds: None,
         shut: None,
         losses: 0,
         ended: Some(at),

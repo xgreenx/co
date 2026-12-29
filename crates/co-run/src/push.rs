@@ -26,6 +26,7 @@ use crate::{
         Out,
         State,
     },
+    lanes::Lane,
     runs::{
         GRACE,
         Runs,
@@ -92,17 +93,27 @@ pub enum Cleared {
 
 /// Since when the other machine takes none of some runs.
 #[derive(Debug, Default)]
-pub struct Silence(Option<Instant>);
+pub struct Silence {
+    /// The first look that found one of them refused since it took the last.
+    since: Option<Instant>,
+    /// When its work on the last of them ended.
+    taken: Option<At>,
+}
 
 impl Silence {
-    /// How long it lasts at `now`, as `runs` stand then. A run that goes there ends it.
+    /// How long it lasts at `now`, as `runs` stand then, those that ended included; nothing while one of them runs or none was
+    /// refused. A run that only asks that machine again ends no silence: one that it took does.
     pub fn lasts(&mut self, runs: &[Seen], now: Instant) -> Duration {
+        let taken = runs.iter().filter_map(Seen::left_there).max();
+        if taken > self.taken {
+            *self = Silence { since: None, taken };
+        }
         let mut open = runs.iter().filter(|seen| seen.state.open());
-        let is_taken = open.clone().any(|seen| seen.state == State::Running);
-        let is_silent = !is_taken && open.any(|seen| seen.entry.shut.is_some());
-        self.0 = is_silent.then(|| self.0.unwrap_or(now));
-        self.0
-            .map_or(Duration::ZERO, |since| now.duration_since(since))
+        let is_running = open.clone().any(|seen| seen.state == State::Running);
+        if is_running || !open.any(|seen| seen.entry.shut.is_some()) {
+            return Duration::ZERO;
+        }
+        now.duration_since(*self.since.get_or_insert(now))
     }
 }
 
@@ -125,6 +136,21 @@ impl Entry {
 }
 
 impl Seen {
+    /// When the other machine's work on it ended, by its end or by that machine's loss; none where that took none of it.
+    fn left_there(&self) -> Option<At> {
+        let Entry {
+            what,
+            ended,
+            shut,
+            losses,
+            ..
+        } = &self.entry;
+        let has_end = matches!(self.state, State::Ended(End::Passed | End::Failed(_)));
+        let was_there = what.lane == Lane::Away && (has_end || *losses > 0);
+        let lost = || shut.as_ref().map(|shut| shut.at);
+        was_there.then(|| ended.or_else(lost)).flatten()
+    }
+
     /// What kept its push from the remote, in words; none for a run that sent its commit or is no push. `checks` gives the
     /// checks of the push with a number.
     pub fn kept_back<E>(
@@ -229,6 +255,21 @@ impl Runs {
             seen.state.open() && seen.entry.target().is_some_and(|own| own.meets(target))
         });
         Ok(open)
+    }
+
+    /// What is read of the end of a push whose run, over as `seen`, said nothing of it itself: the commit may have gone once
+    /// the run began to send it.
+    pub fn unsaid(&self, seen: &Seen) -> String {
+        let id = seen.entry.id;
+        let what = match seen.entry.cleared {
+            None => format!("**Nothing was pushed:** its run {id} {}", seen.state),
+            Some(_) => format!(
+                "**Your push may not have gone:** its run {id} {}, after the checks, while it pushed",
+                seen.state
+            ),
+        };
+        let log = self.log(id);
+        format!("{what}. `git push` again; its output: {}", log.display())
     }
 
     /// The checks of the push that run `push` makes which are not over.

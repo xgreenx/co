@@ -43,6 +43,15 @@ fn desk() -> Outcome<Desk> {
 impl Desk {
     /// The plan of `rows`, each its id, owner cell, the rows it waits for and state.
     pub(crate) fn plan(&self, rows: &[(&str, &str, &str, &str)]) -> Outcome {
+        self.plan_of(&self.task, rows)
+    }
+
+    /// The plan of `task` with `rows`, as [`Desk::plan`] writes it.
+    pub(crate) fn plan_of(
+        &self,
+        task: &str,
+        rows: &[(&str, &str, &str, &str)],
+    ) -> Outcome {
         let mut text =
             "| task | owner | files it owns | after | state | points |\n|---|---|---|---|---|---|\n".to_owned();
         for (id, owner, after, state) in rows {
@@ -50,7 +59,10 @@ impl Desk {
                 "| {id}. work | {owner} | docs/flow.md | {after} | {state} | 1 |\n"
             );
         }
-        Ok(fs::write(self.path("plan.md"), text)?)
+        Ok(fs::write(
+            self.store().root().join(task).join("plan.md"),
+            text,
+        )?)
     }
 
     fn linked(&self, url: &str) -> Outcome {

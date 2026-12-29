@@ -27,6 +27,7 @@ use std::{
     },
     mem,
     net::TcpListener,
+    num::NonZeroUsize,
     os::unix::{
         fs::{
             OpenOptionsExt as _,
@@ -74,6 +75,7 @@ use co_callers::{
     FencedError,
     MakeError,
     Results,
+    Tested,
 };
 use co_cli::{
     Cli,
@@ -124,6 +126,7 @@ use co_cli::{
                 Builds,
                 Unbuilt,
                 Wanted,
+                Work,
             },
             proofs::Proofs,
             trial::{
@@ -155,6 +158,7 @@ use co_core::{
     Acts,
     At,
     Build,
+    Clock as _,
     Env,
     Home,
     IfThere as _,
@@ -237,6 +241,11 @@ use co_messages::{
         Secrets,
         Sending,
     },
+};
+use co_run::{
+    Over,
+    Runs,
+    Standing,
 };
 use co_store::{
     order::Subtask,
@@ -5656,7 +5665,7 @@ impl Versions {
         match does {
             Does::Goes => {}
             Does::Builds => return way.builds_own(out),
-            Does::Tests => return way.tests_fence(out),
+            Does::Tests(tested) => return way.tests(tested, out),
         }
         // The daemon calls no other.
         let by_itself = self.by_itself && to == "next";
@@ -5669,6 +5678,7 @@ impl Versions {
             by_itself,
             builds: false,
             fence_tests: false,
+            whole_suite: false,
         };
         if by_itself {
             way.reports(&args, out)
@@ -5815,18 +5825,52 @@ enum Does {
     Goes,
     /// It builds one here.
     Builds,
-    /// It runs the tests that start a fence.
-    Tests,
+    /// It runs tests of `co`.
+    Tests(Tested),
 }
 
 impl Versions {
     /// How far a call that runs the tests of a fence came; none where nothing was written.
     fn fences(&self) -> Option<fencetests::End> {
-        self.calls("next", (None, None), Does::Tests, &mut io::stderr())
+        self.runs(Tested::Fenced, "fence-tests.json")
+    }
+
+    /// The same of one that runs `tested` and writes its end to `file`.
+    fn runs(&self, tested: Tested, file: &str) -> Option<fencetests::End> {
+        self.calls("next", (None, None), Does::Tests(tested), &mut io::stderr())
             .expect("a call");
         let folder = self.checkout._folder.path().join("co-update/versions");
-        let last = fencetests::LastCall::read(&folder.join("fence-tests.json"));
+        let last = fencetests::LastCall::read(&folder.join(file));
         last.expect("its end").map(|last| last.end)
+    }
+}
+
+/// A version waits for its program and for the tests that start a fence, so those two go at once where the lane has a place
+/// for each. Breaks: give both one clone; or give the whole suite one of its own, which then takes the memory of a build.
+#[test]
+fn a_version_is_built_beside_the_tests_that_start_a_fence() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let versions = folder.path().join("versions");
+    let queue = Runs::at(folder.path().join("runs")).expect("the queue");
+    let wanted = |folder: &str| Wanted {
+        commit: Commit {
+            repo: "ada/engine".parse().expect("a repository"),
+            rev: "a".repeat(40).parse().expect("a commit"),
+        },
+        history: versions.join("history.git"),
+        folder: versions.join(folder),
+    };
+    let two = NonZeroUsize::new(2).expect("two places");
+    let suite = Work::Tests(Tested::All).run(&wanted("whole-suite"));
+    let fenced = Work::Tests(Tested::Fenced).run(&wanted("fence-tests"));
+    for (ahead, goes) in [(fenced, true), (suite, false)] {
+        let now = || SystemClock.now().into();
+        let ahead = queue.add(ahead, now()).expect("a place");
+        let build = Work::Build.run(&wanted("own/build"));
+        let build = queue.add(build, now()).expect("a place");
+        let standing = queue.standing(build.entry(), two, &mut Over::default());
+        let is_first = matches!(standing.expect("a look"), Standing::First(_));
+        assert_eq!(is_first, goes, "{}", ahead.entry().what.said());
     }
 }
 
@@ -5874,6 +5918,7 @@ impl Builds for Versions {
 
     fn tests(
         &self,
+        _: Tested,
         wanted: &mut Wanted,
         newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
     ) -> Result<Results, Unbuilt> {
@@ -6017,6 +6062,46 @@ fn the_tests_of_a_fence_run_once_at_the_newest_commit_that_passed() {
         versions.commits[1],
         "the later ones did not pass"
     );
+}
+
+/// Breaks: run the whole suite where no version has a number; at the newest state of main; at the number that sorts last as
+/// text; at one that GitHub does not say passed on main; or twice at one version.
+#[test]
+fn the_whole_suite_runs_once_at_the_newest_numbered_version() {
+    let versions = Versions::without_releases([true; 3]);
+    let program = versions.checkout._folder.path().join("program");
+    let whole = || versions.runs(Tested::All, "whole-suite.json");
+    for tag in program.run(&["tag"]).lines() {
+        program.run(&["tag", "-d", tag]);
+    }
+    assert_eq!(whole(), None);
+    assert_eq!(versions.here.taken(), [""; 0]);
+
+    program.run(&["tag", &versions.state_of(2), &versions.commits[2]]);
+    program.run(&["tag", "0.9.0", &versions.commits[0]]);
+    program.run(&["tag", "0.10.0", &versions.commits[1]]);
+    let end = whole();
+    let Some(fencetests::End::Ran { commit, .. }) = end else {
+        panic!("{end:?}")
+    };
+    assert_eq!(commit.as_str(), versions.commits[1]);
+    assert_eq!(versions.here.taken(), [versions.commits[1].clone()]);
+    whole();
+    assert_eq!(
+        versions.here.taken(),
+        [""; 0],
+        "it ran at this version before"
+    );
+
+    fs::write(program.join("co"), "five").expect("a file");
+    let unproved = program.commit_all("five");
+    program.run(&["tag", "0.11.0", &unproved]);
+    let end = whole();
+    assert!(
+        matches!(end, Some(fencetests::End::NotRun { .. })),
+        "GitHub says nothing of it: {end:?}"
+    );
+    assert_eq!(versions.here.taken(), [""; 0]);
 }
 
 /// Breaks: take a build that did not come for tests that passed, or for ones that ran; or leave the commit for good.

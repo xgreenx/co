@@ -596,10 +596,16 @@ impl RealGh<'_> {
     }
 
     /// Why a member's call that opens a pull request with `text` does not run: it has a place that a lint
-    /// refuses, or its repository has as many ready as it may have, and it goes into the nearest one. It runs
-    /// where that does not read, which standard error says.
+    /// refuses, or its repository has as many ready as it may have, and it goes into the nearest one. Where that does not
+    /// read, one that may bring a draft more waits, and any other runs, which standard error says.
     fn goes_into(&self, opening: &Opening, text: &str) -> Option<String> {
         self.crowded(opening, text).unwrap_or_else(|why| {
+            if opening.kind.may_draft() {
+                return Some(format!(
+                    "no draft is opened: how many there are was not read: {why}. Send the command again once they can be \
+                     counted"
+                ));
+            }
             // Standard error may be closed; gh still runs.
             writeln!(
                 io::stderr(),
@@ -613,8 +619,12 @@ impl RealGh<'_> {
     /// The same for `opening`, in a repository whose main branch is watched or in which the caller works on a task.
     fn crowded(&self, opening: &Opening, text: &str) -> Result<Option<String>, Refusal> {
         let named = opening.repo.as_deref().map(str::parse::<Repo>);
-        let Some(Ok(repo)) = named else {
-            return Ok(None);
+        let repo = match named {
+            Some(Ok(repo)) => repo,
+            _ if opening.kind.may_draft() => {
+                return Err(Refusal::new("the call names no repository of GitHub"));
+            }
+            _ => return Ok(None),
         };
         let co = self.company.looking()?;
         let rows = MainRow::all(self.build)?;
@@ -680,6 +690,11 @@ impl RealGh<'_> {
                     head: closed.head_sha,
                 };
                 (None, Some(tip), Changed::default())
+            }
+            // It stands on a branch that GitHub makes, so the folder tells nothing of it.
+            OpeningKind::Reverted { draft: as_draft } => {
+                draft = *as_draft;
+                (None, None, Changed::default())
             }
             OpeningKind::Created | OpeningKind::Drafted | OpeningKind::Api => {
                 let of_folder = self
@@ -751,7 +766,7 @@ impl RealGh<'_> {
         let found = FoundRepo::asked(repo, &clone, &github);
         let since = Changed::since(&found.map_err(Refusal::of)?.main.name);
         let args = [&Changed::ARGS[..], &[&since]].concat();
-        Ok(Changed::from(self.git_lines(cwd, &args)?.as_slice()))
+        Ok(Changed::from(self.git(cwd, &args)?.as_str()))
     }
 
     /// The branch that the folder `cwd` stands on, with its commit; none where it stands on none.
@@ -770,6 +785,11 @@ impl RealGh<'_> {
 
     /// The lines that git answers `args` with in the folder `cwd`.
     fn git_lines(&self, cwd: &Path, args: &[&str]) -> Result<Vec<String>, Refusal> {
+        let told = self.git(cwd, args)?;
+        Ok(told.lines().map(str::to_owned).collect())
+    }
+
+    fn git(&self, cwd: &Path, args: &[&str]) -> Result<String, Refusal> {
         let git = self
             .env
             .which_real("git", cwd)
@@ -779,10 +799,7 @@ impl RealGh<'_> {
         let done = System::default()
             .run(&Run::new(argv, CHANGED).cwd(cwd))?
             .checked()?;
-        Ok(String::from_utf8_lossy(&done.stdout)
-            .lines()
-            .map(str::to_owned)
-            .collect())
+        Ok(String::from_utf8_lossy(&done.stdout).into_owned())
     }
 
     /// What the lints say of `pr`; none where they don't read it, or the daemon does not tell, which standard error says.
@@ -798,8 +815,18 @@ impl RealGh<'_> {
         linted.as_ref()
     }
 
-    /// The same for `opening`, of a member's call.
+    /// The same for `opening`, of a member's call. One through the API runs for no member: it tells neither whether it
+    /// brings a draft nor, by GraphQL, in which repository.
     fn unasked(&self, opening: &Opening) -> Result<Option<String>, Refusal> {
+        if opening.kind == OpeningKind::Api {
+            return Ok(Some(
+                "nothing is sent: a pull request is opened by `gh pr create --draft` and `gh pr ready <link>`, which ask \
+                 its author the questions on it first, and opened again by `gh pr reopen <link>`. `gh pr ready --undo <link>` \
+                 makes it a draft again, and `gh pr revert --draft <link>` opens one that takes it back. Each counts the open \
+                 ones"
+                    .to_owned(),
+            ));
+        }
         let co = self.company.looking()?;
         let Ok(repo) = opening.repo.as_deref().map(str::parse::<Repo>).transpose() else {
             return Ok(None);
@@ -808,22 +835,21 @@ impl RealGh<'_> {
             return Ok(None);
         };
         match &opening.kind {
-            OpeningKind::Created => Ok(Some(format!(
-                "nothing is opened: a pull request starts as a draft, and its author answers the questions on it before \
+            OpeningKind::Created | OpeningKind::Reverted { draft: false } => {
+                Ok(Some(format!(
+                    "nothing is opened: a pull request starts as a draft, and its author answers the questions on it before \
                  anybody reviews it. Add `--draft`; then `co pr link {task} <link> --row <row>` asks them, and `gh pr \
                  ready <link>` opens it once they are answered"
-            ))),
-            OpeningKind::Api => Ok(Some(
-                "nothing is sent: a pull request of a task is opened by `gh pr create --draft` and `gh pr ready <link>`, \
-                 which ask its author the questions on it first, and opened again by `gh pr reopen <link>`, which counts \
-                 the open ones. `gh pr ready --undo <link>` makes it a draft again"
-                    .to_owned(),
-            )),
-            OpeningKind::Drafted
+                )))
+            }
+            OpeningKind::Api
+            | OpeningKind::Drafted
+            | OpeningKind::Reverted { draft: true }
             | OpeningKind::BackToDraft(_)
             | OpeningKind::Reopened(_) => Ok(None),
             OpeningKind::Ready(named) => {
-                let cwd = env::current_dir().map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
+                let cwd = env::current_dir()
+                    .map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
                 let github = self.company.github()?;
                 let pr = self.opened(&github, opening, named.as_deref(), &cwd)?;
                 let linted = match self.company.lint_rules()?.ask() {

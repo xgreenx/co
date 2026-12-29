@@ -107,10 +107,11 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
         pr: &PullRequestRef,
         approves: bool,
     ) -> Result<Act, CompanyError> {
-        let standing = self.state(github, pr)?.standing;
+        let state = self.state(github, pr)?;
+        let standing = &state.standing;
         let request = MergeRequest {
             pr: pr.clone(),
-            sha: standing.ci.head,
+            sha: standing.ci.head.clone(),
             joint: false,
             unnamed: None,
             read: None,
@@ -118,11 +119,11 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
             reverts: None,
         };
         Ok(Act::Merge {
-            how: self.method(&request, &standing.merge)?,
+            how: self.method(&request, &state)?,
             pr: request.pr,
             head: request.sha,
             approves: approves && !standing.ci.opener.is_owner(),
-            base: standing.ci.base,
+            base: standing.ci.base.clone(),
         })
     }
 

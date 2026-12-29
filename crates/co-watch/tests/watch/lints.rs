@@ -39,6 +39,7 @@ use co_callers::{
     NoIndex,
     SHOWN,
     Shelf,
+    UNPROVABLE,
     Why,
 };
 use co_core::{
@@ -108,6 +109,7 @@ use co_watch::{
         READ,
     },
     lints::{
+        BelowServed,
         HeadBuild,
         HeadLooks,
         LintAsk,
@@ -115,6 +117,7 @@ use co_watch::{
         Lints,
         LintsServed,
         LintsTold,
+        PushedTo,
         StopsAsk,
         ToDraft,
     },
@@ -151,10 +154,10 @@ impl Answers for Here {
 }
 
 /// Says that a reader has begun, and reads the files once it is let go, or after so long.
-struct Held {
-    began: Sender<()>,
-    go: Mutex<Receiver<()>>,
-    most: Duration,
+pub(crate) struct Held {
+    pub(crate) began: Sender<()>,
+    pub(crate) go: Mutex<Receiver<()>>,
+    pub(crate) most: Duration,
 }
 
 impl Answers for Held {
@@ -243,9 +246,9 @@ pub(crate) struct Case {
     pub(crate) build: Build,
     now: Timestamp,
     /// Whether the system starts a fence.
-    fences: bool,
+    pub(crate) fences: bool,
     /// Whether nothing reads outside of it.
-    is_closed: bool,
+    pub(crate) is_closed: bool,
     /// How long a pass begins with heads from outside.
     outside: Duration,
 }
@@ -332,7 +335,7 @@ impl Case {
         self.desk.tasks.root().join("lints")
     }
 
-    fn origin(&self) -> PathBuf {
+    pub(crate) fn origin(&self) -> PathBuf {
         self.root().join("origin").join(format!("{REPO}.git"))
     }
 
@@ -551,7 +554,7 @@ impl Case {
     }
 
     /// The linter with settings by which each lint of the change asks.
-    fn asks(&self) -> Linter {
+    pub(crate) fn asks(&self) -> Linter {
         let build = self.root().join("build");
         fs::create_dir_all(&build).expect("a folder");
         fs::write(build.join("lints.toml"), "").expect("the settings");
@@ -921,6 +924,28 @@ fn a_change_of_stored_data_that_a_test_shows_is_looked_at_by_hand() {
     assert_eq!(case.said_by(&off, &head).by_hand(), None);
 }
 
+/// Breaks: say nothing of it; or refuse it with what a test ends, so that no author gets it out of a draft.
+#[test]
+fn a_change_of_stored_data_that_no_test_can_show_is_asked_about_and_not_refused() {
+    let mut case = Case::new();
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    let unprovable = Found {
+        lint: UNPROVABLE,
+        says: "`Row` needs `n`",
+        ..NEXT
+    };
+    case.built(&head, &[unprovable]);
+    let build = case.root().join("stored");
+    fs::create_dir_all(&build).expect("a folder");
+    let modes = "[lint.stored-form]\nmode = \"refuse\"\n\n[lint.stored-unprovable]\nmode = \"ask\"\n";
+    fs::write(build.join("lints.toml"), modes).expect("the settings");
+    case.build = Build::at(build);
+    let linted = case.says(&head);
+    let rules = LintRules::of(&case.build).expect("the settings");
+    assert!(linted.asks(&rules), "{linted:?}");
+    assert_eq!(case.stops(&linted), None);
+}
+
 /// Breaks: let a request wait for a build that no pass makes, as one that no task links; or end the wait of a stranger's, or
 /// while the requests are not known.
 #[test]
@@ -1080,6 +1105,49 @@ fn what_a_request_below_adds_is_asked_about_there_alone() {
     let both = [own, other(7, &below, true)].map(draft);
     *case.open.0.lock().expect("the requests") = Some(both.to_vec());
     assert_eq!(case.says(&head).finds, [], "both are drafts");
+}
+
+/// Breaks: take the last push of the branch itself, or a stranger's request for one below; take a draft for
+/// one where a ready request is pushed to; or say none while the open ones are not known.
+#[test]
+fn a_push_is_told_the_requests_that_its_branch_may_stand_on() {
+    let request = |number: u64, branch: &str, ours: bool, draft: bool| UnderReview {
+        name: format!("https://github.com/{REPO}/pull/{number}")
+            .parse()
+            .expect("a pull request"),
+        head: commit_id(&number.to_string()),
+        base: ReviewBase::Branch(TRUNK.to_owned()),
+        below: None,
+        ours,
+        branch: ours.then(|| branch.to_owned()),
+        draft,
+        pushed: None,
+    };
+    let open = Arc::new(Open::default());
+    let served = BelowServed(Arc::clone(&open) as Arc<dyn Reviewed>);
+    let told = |branches: &[&str]| {
+        let refs = branches.iter().map(|one| format!("refs/heads/{one}"));
+        let pushed = PushedTo {
+            repo: REPO.parse().expect("a repository"),
+            refs: refs.collect(),
+        };
+        served.serve(pushed).expect("an answer")
+    };
+    assert_eq!(told(&["new"]), None);
+    let all = vec![
+        request(1, "ready", true, false),
+        request(2, "draft", true, true),
+        request(3, "strange", false, false),
+    ];
+    *open.0.lock().expect("the requests") = Some(all);
+    let heads = |numbers: &[u64]| {
+        let heads = numbers.iter().map(|one| commit_id(&one.to_string()));
+        Some(heads.collect::<BTreeSet<Sha>>())
+    };
+    assert_eq!(told(&["new"]), heads(&[1, 2]));
+    assert_eq!(told(&["draft"]), heads(&[1]));
+    assert_eq!(told(&["ready"]), heads(&[]));
+    assert_eq!(told(&["draft", "ready"]), heads(&[]));
 }
 
 /// Breaks: ask for a member's clone where the index of the head holds what the lints find in its contracts; or tell a find
@@ -1715,7 +1783,7 @@ fn a_head_that_can_not_be_read_is_read_later() {
 }
 
 /// The text of a function `name` that is large.
-fn large(name: &str) -> String {
+pub(crate) fn large(name: &str) -> String {
     format!("function {name}() {{\n{}}}\n", "  go();\n".repeat(201))
 }
 
@@ -2183,14 +2251,15 @@ fn the_change_of_a_clone_is_told_by_its_build_alone() {
         head,
     };
     let of = (&case.shelf(), &rules, &HeadBuild::Never);
-    let linted = Linter::in_clone(of, &asked, &paths.into());
+    let gap = Err(Gap::Tool("no daemon runs".to_owned()));
+    let linted = Linter::in_clone(of, &asked, &paths.into(), gap);
     let [found] = linted.finds.as_slice() else {
         panic!("not one find: {linted:?}");
     };
     assert_eq!(found.file, NEXT.file);
     let unread = linted.unread().expect("a line");
     let another = "`ab.ts`, `onchain/new.sol`: its path has a sign that is left out here";
-    let not_parsed = "`site/lamp.ts`: a clone's texts are not parsed";
+    let not_parsed = "`site/lamp.ts`: no daemon runs";
     for said in [another, not_parsed] {
         assert!(unread.contains(said), "{unread}");
     }
