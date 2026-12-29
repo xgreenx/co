@@ -1,7 +1,9 @@
 //! Where the company's files live: the user's home and what it holds.
 
 use std::{
+    fs,
     io,
+    os::unix::fs::symlink,
     path::{
         Path,
         PathBuf,
@@ -14,6 +16,7 @@ use nix::unistd::{
 };
 
 use crate::{
+    IfThere as _,
     company::{
         CHECKOUT,
         CLAUDE_PROGRAM,
@@ -150,11 +153,30 @@ impl Home {
         self.state().join("members").join(id.as_str())
     }
 
-    /// The folder of what the daemon and a command that merges share while they act on GitHub for the store `id`: the acts'
-    /// locks and the copies in which a revert is tried. It holds no record, so a lock may keep the daemon's own folder from
+    /// The folder of what a command that merges writes for the store `id`: the acts' locks, which it shares with the daemon,
+    /// and its own copies in which a revert is tried. It holds no record, so a lock may keep the daemon's folder from
     /// such a command and leave it this one.
     pub fn acts_dir(&self, id: &StoreId) -> PathBuf {
         self.state().join("acts").join(id.as_str())
+    }
+
+    /// The folder of the acts' locks in [`Home::acts_dir`]. One that a `co` before this laid in the daemon's folder moves
+    /// here with the locks held in it, and a link stays in its place: so both versions take the same locks.
+    pub fn act_locks(&self, id: &StoreId) -> io::Result<PathBuf> {
+        let locks = self.acts_dir(id).join("locks");
+        if locks.try_exists()? {
+            return Ok(locks);
+        }
+        fs::create_dir_all(self.acts_dir(id))?;
+        let before = self.state_dir(id).join("acts");
+        match fs::rename(&before, &locks).if_there() {
+            Ok(Some(())) => symlink(&locks, &before)?,
+            Ok(None) => {}
+            // Another process moved it meanwhile.
+            Err(_) if locks.try_exists()? => {}
+            Err(why) => return Err(why),
+        }
+        Ok(locks)
     }
 
     /// The folder of the owner's words for the store `id`, with the files that came with them.

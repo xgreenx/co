@@ -680,7 +680,12 @@ fn what_is_kept_from_a_reader_leaves_it_the_switch() -> Outcome {
         let lock: Lock = toml::from_str(&TABLE.replace("readers = {", &named))?;
         Ok(lock.standing(&home.folder).map(drop))
     };
-    for kept in ["~/.local", "~/.local/state/co", "~/.local/state/co/lock"] {
+    for kept in [
+        "~/.local",
+        "~/.local/state/co",
+        "~/.local/state/co/lock",
+        "~/.local/state/co/l*",
+    ] {
         let why = stands(kept)?.expect_err(kept).to_string();
         assert!(why.contains(kept), "{why}");
     }

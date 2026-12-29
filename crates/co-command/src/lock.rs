@@ -99,7 +99,8 @@ pub struct Readers {
     pub who: Option<LockedMembers>,
     /// What in the places their commands still read: each lies in a place and holds no `*`.
     pub open: Vec<LockedPath>,
-    /// What their commands read and never write, as `kept` of the lock does for its own. Never what `co lock off` writes.
+    /// What their commands read and never write, as `kept` of the lock does for its own. Never what `co lock off` writes: so it
+    /// stops a mistake, and nobody who means to write there.
     #[serde(default)]
     pub kept: Vec<LockedPath>,
     /// The programs their commands do not start, beside none of `outside`.

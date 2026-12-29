@@ -45,19 +45,10 @@ use co_github::{
     Mirrors,
     Programs,
     Seen,
-    Source,
     TakenBack,
 };
 use co_store::settings::Settings;
 use co_sys::FileLock;
-
-use crate::cmd::daemon::copies::{
-    CopyUse,
-    StateCopies,
-};
-
-/// The folder of the acts' locks in [`Home::acts_dir`].
-const LOCKS: &str = "locks";
 
 /// git's credential helper that signs in as `gh` does.
 pub(crate) const GH_HELPER: &str = "!gh auth git-credential";
@@ -107,19 +98,19 @@ pub struct CompanyDoers {
 }
 
 impl CompanyDoers {
-    /// Those of the installed `co` that runs, for the account of `home`, whose daemon keeps its files in `state`. They
-    /// mint the App's tokens themselves.
+    /// Those of the installed `co` that runs, for the account of `home` and its task store `store`. They try a revert in
+    /// `copies` and mint the App's tokens themselves.
     pub fn installed(
         github: &Arc<Gh>,
         build: &Build,
         settings: &Settings,
         home: &Home,
         store: &StoreId,
+        copies: Mirrors,
     ) -> Result<CompanyDoers, ActsError> {
         let program = env::current_exe()
             .and_then(fs::canonicalize)
             .map_err(ActsError::Program)?;
-        let shared = home.acts_dir(store);
         Ok(CompanyDoers {
             github: Arc::clone(github),
             app: Arc::new(build.clone()),
@@ -127,12 +118,8 @@ impl CompanyDoers {
             programs: Acts::beside(&program),
             setup: Acts::installed(build)?.program().clone(),
             home: home.path().to_owned(),
-            locks: shared.join(LOCKS),
-            copies: Mirrors {
-                folder: StateCopies::of(shared).at(CopyUse::Reverts),
-                source: Source::github(build.fetches_as()),
-                forks: Arc::default(),
-            },
+            locks: home.act_locks(store).map_err(ActsError::Locks)?,
+            copies,
         })
     }
 

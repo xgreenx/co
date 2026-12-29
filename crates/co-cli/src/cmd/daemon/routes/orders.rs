@@ -67,6 +67,7 @@ impl Common<'_> {
             &daemon.settings,
             &daemon.home,
             &daemon.id,
+            daemon.mirrors(CopyUse::Reverts),
         );
         let acts = Acts::installed(&daemon.build).map_err(|error| error.to_string())?;
         let deploys = daemon.parts.deploys.clone();

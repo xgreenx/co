@@ -708,6 +708,7 @@ impl Daemon {
                 &self.settings,
                 &self.home,
                 &self.id,
+                self.mirrors(CopyUse::Reverts),
             )?,
             acts: Acts::installed(&self.build)?,
             again: AskAgain::default(),
@@ -738,6 +739,7 @@ impl Daemon {
                 &self.settings,
                 &self.home,
                 &self.id,
+                self.mirrors(CopyUse::Reverts),
             )?,
             rounds: self.looks(room, &github, Arc::clone(staff) as _),
             github,
@@ -760,6 +762,7 @@ impl Daemon {
             &self.settings,
             &self.home,
             &self.id,
+            self.mirrors(CopyUse::Reverts),
         )?;
         Ok(Some(LeftApprovalsDuty {
             acting,
@@ -781,6 +784,7 @@ impl Daemon {
             &self.settings,
             &self.home,
             &self.id,
+            self.mirrors(CopyUse::Reverts),
         )?;
         Ok(Pressing {
             room: Arc::clone(room),
