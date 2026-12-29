@@ -921,12 +921,9 @@ fn a_run_for_another_machine_alone_goes_there_once_another_run_did() {
         "{said}"
     );
 
-    let kept = fs::read_to_string(&lanes).expect("the settings").replacen(
-        "[leaves]\n",
-        "[leaves]\nhere = [\"ada/engine\"]\n",
-        1,
-    );
-    fs::write(&lanes, kept).expect("the settings");
+    let kept = leaves.replacen("[leaves]\n", "[leaves]\nhere = [\"ada/engine\"]\n", 1);
+    fs::write(&lanes, settings.replacen("[repo.\"ada/engine\"]", &kept, 1))
+        .expect("the settings");
     let there = [
         "add",
         "--server",
