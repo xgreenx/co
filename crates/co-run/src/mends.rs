@@ -23,6 +23,8 @@ use crate::{
     },
 };
 
+/// How a place in a file of a patch begins.
+const PLACE: &str = "@@";
 /// The ending of the file that holds the patch.
 pub(crate) const KIND: &str = "patch";
 
@@ -40,10 +42,27 @@ struct Mend {
 /// What became of a patch.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Mended {
-    /// The files that hold it now.
+    /// The files that it was put into, at one place of them at least.
     pub files: Vec<String>,
-    /// Those that changed since where it would go, and stay as they are.
+    /// Those that held all of it already, as after another run that offered the same.
+    pub held: Vec<String>,
+    /// Those that changed since at a place where it would go, and stay there as they are.
     pub left: Vec<String>,
+}
+
+impl Mend {
+    /// It, a patch for each place in the file.
+    fn places(&self) -> Vec<String> {
+        let mut head = String::new();
+        let mut places: Vec<String> = Vec::new();
+        for line in self.patch.split_inclusive('\n') {
+            if line.starts_with(PLACE) {
+                places.push(head.clone());
+            }
+            places.last_mut().unwrap_or(&mut head).push_str(line);
+        }
+        places
+    }
 }
 
 impl Runs {
@@ -86,12 +105,14 @@ impl Mends {
     pub fn offer(&self, id: u64) -> String {
         let files: Vec<&str> = self.0.iter().map(|mend| mend.path.as_str()).collect();
         format!(
-            "`co run mend {id}` makes the rewrites that the compiler calls safe, in {}; look at them and commit",
+            "`co run mend {id}` makes the rewrites that the compiler calls safe for what this run compiled, in {}; look at \
+             them and commit: an import that only tests or another system need goes too",
             files.join(", ")
         )
     }
 
-    /// Puts them into the files of `clone` as they stand, and commits nothing. A file where one no longer fits stays whole.
+    /// Puts them into the files of `clone` as they stand, and commits nothing. A place where one no longer fits
+    /// stays as it is.
     pub fn apply(
         &self,
         clone: &Path,
@@ -107,11 +128,24 @@ impl Mends {
             return Ok(mended);
         }
         for mend in &self.0 {
-            let became = match git.applies(&mend.patch)? {
-                true => &mut mended.files,
-                false => &mut mended.left,
-            };
-            became.push(mend.path.clone());
+            let (mut put, mut left) = (git.applies(&mend.patch)?, false);
+            if !put {
+                for place in mend.places() {
+                    match git.applies(&place)? {
+                        true => put = true,
+                        false => left |= !git.has_applied(&place)?,
+                    }
+                }
+            }
+            if put {
+                mended.files.push(mend.path.clone());
+            }
+            if left {
+                mended.left.push(mend.path.clone());
+            }
+            if !put && !left {
+                mended.held.push(mend.path.clone());
+            }
         }
         Ok(mended)
     }

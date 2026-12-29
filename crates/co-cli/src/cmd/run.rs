@@ -1447,9 +1447,15 @@ impl MendArgs {
                 mended.files.join(", ")
             ));
         }
+        if !mended.held.is_empty() {
+            said.push_str(&format!(
+                "nothing to do, they hold it already: {}\n",
+                mended.held.join(", ")
+            ));
+        }
         if !mended.left.is_empty() {
             said.push_str(&format!(
-                "left as they are, since they changed or hold it already: {}\n",
+                "not rewritten where they changed since: {}; run Clippy again for what is left\n",
                 mended.left.join(", ")
             ));
         }
