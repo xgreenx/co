@@ -176,7 +176,7 @@ impl Files<'_> {
             commit: from,
             ..*self
         };
-        let [was, is] = [before.texts(&mut code())?, self.texts(&mut code())?];
+        let [was, is] = [before.texts(code())?, self.texts(code())?];
         let mut tests = BTreeSet::new();
         for (file, text) in &is {
             let was = was.get(file).map_or("", String::as_str);
