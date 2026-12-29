@@ -132,6 +132,14 @@ impl Runners {
         Ok(build.read_if_there(FILE)?.unwrap_or_default())
     }
 
+    /// The same; none, with a warning, where the file does not read.
+    pub fn readable(build: &Build) -> Runners {
+        Runners::of(build).unwrap_or_else(|error| {
+            tracing::warn!(%error, "co_run::runners::Runners::readable: the runners of tests do not read");
+            Runners::default()
+        })
+    }
+
     /// How those that write a report do so.
     pub fn reports(&self) -> Reports {
         let reporters = self.runner.iter();

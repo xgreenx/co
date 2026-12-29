@@ -83,6 +83,17 @@ impl Tested {
             _ => Tested::Unknown,
         }
     }
+
+    /// The same in words, for a person; none where no test program started.
+    pub fn told(self) -> Option<String> {
+        Some(match self {
+            Tested::Nothing => return None,
+            Tested::Unknown => "how many tests ran is not known".to_owned(),
+            Tested::Ran(0) => "no test ran".to_owned(),
+            Tested::Ran(1) => "1 test ran".to_owned(),
+            Tested::Ran(tests) => format!("{tests} tests ran"),
+        })
+    }
 }
 
 /// The form of a report that a program of the settings writes.
