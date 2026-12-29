@@ -73,6 +73,7 @@ impl Main {
     ) -> Outcome<&'static str> {
         let folder = tempfile::tempdir()?;
         let folder = folder.path();
+        let runner = System::default();
         let here = Here {
             history: self.history.path(),
             folder,
@@ -83,7 +84,7 @@ impl Main {
                 ..Carried::OURS
             },
             serves,
-            runner: StepsBack::of(&System::default()),
+            runner: StepsBack::of(&runner),
         };
         let refused = here.build(commit).map(drop);
         assert!(
