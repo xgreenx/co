@@ -180,14 +180,14 @@ impl Case {
         let build = case.path("build");
         fs::create_dir(&build).expect("the settings");
         fs::write(build.join("lints.toml"), "").expect("the settings");
-        case.sends(REPO);
+        case.keeps_here("");
         case
     }
 
-    /// Lets the runs of `repo` alone go to the other machine.
-    fn sends(&self, repo: &str) {
+    /// Lets the runs of every repository go to the other machine but those that `here`, a list in quotes, names.
+    fn keeps_here(&self, here: &str) {
         let lanes = format!(
-            "programs = []\n[leaves]\nrepositories = [\"{repo}\"]\nprograms = [\"forge test\"]\nunseen = []\nthreads = 4\n"
+            "programs = []\n[leaves]\nmachine = \"server\"\nhere = [{here}]\nprograms = [\"forge test\"]\nunseen = []\nthreads = 4\n"
         );
         let path = self.path("build").join("lanes.toml");
         fs::write(path, lanes).expect("the settings");
@@ -581,7 +581,7 @@ fn a_base_that_never_gets_an_index_leaves_nothing_to_try() {
 #[test]
 fn a_repository_whose_runs_stay_here_has_no_guard_tried() {
     let mut case = Case::new();
-    case.sends("acme/beside");
+    case.keeps_here(&format!("{REPO:?}"));
     assert_eq!(case.pass(case.github()).len(), 0);
 }
 
