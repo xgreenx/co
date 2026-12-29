@@ -221,11 +221,29 @@ impl Newcomer {
         Ok(clone)
     }
 
+    /// What co says of the project in `clone`; an error where one of its languages needs something first. What the company
+    /// asks about a change is its own choice, and `co init` leaves that open.
+    fn set_up(&self, clone: &Path) -> Outcome<String> {
+        let mut asks = self.command(&self.co, clone);
+        let told = asks.args(["settings", "project"]).output()?;
+        let said = String::from_utf8_lossy(&told.stdout).into_owned();
+        let mut languages = said
+            .lines()
+            .filter(|line| line.starts_with("  - "))
+            .peekable();
+        let is_ready = languages.peek().is_some()
+            && languages.all(|line| line.ends_with(": nothing to set up"));
+        if is_ready {
+            return Ok(said);
+        }
+        let wrong = String::from_utf8_lossy(&told.stderr);
+        Err(format!("co settings project, {}:\n{said}{wrong}", told.status).into())
+    }
+
     /// Asks each question about `project`, and gives what its answers lack.
     fn reads(&self, project: &Project) -> Outcome<Vec<String>> {
         let clone = self.clones(project)?;
-        // It ends with another code where this machine lacks a compiler that the project needs, and names it.
-        let has = self.ask(&clone, &["settings", "project"])?;
+        let has = self.set_up(&clone)?;
         println!("== {}\n{has}", project.address);
         let mut lacks = Vec::new();
         for (question, named) in project.names {
