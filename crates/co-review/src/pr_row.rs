@@ -406,8 +406,9 @@ impl Company<'_> {
     }
 
     /// Has the owner decide on the merge of `pr`, for the reason `why`, or, without one, no longer has them: whether that is
-    /// new. It holds at every later commit, whoever merges in the repository, and is taken back in each task that links `pr`:
-    /// one that closed since asks the owner as long as it holds there. Refused for anybody but a manager.
+    /// new. It holds at every later commit, whoever merges in the repository. A new reason, and the end of it, go into each
+    /// task that holds one of `pr` too: one that closed since asks the owner as long as it holds there. Refused for
+    /// anybody but a manager.
     pub fn hands_up(
         &mut self,
         pr: &PullRequestRef,
@@ -422,13 +423,14 @@ impl Company<'_> {
             let listing = write.tasks()?;
             let task = self.linking(&listing, pr)?;
             self.member(task, &[MANAGER])?;
-            let differs = |task: &&Task| {
-                task.request(pr).and_then(LinkedRequest::handed) != why.as_deref()
-            };
-            let changed: Vec<&Task> = match &why {
-                Some(_) => [task].into_iter().filter(differs).collect(),
-                None => listing.iter().filter(differs).collect(),
-            };
+            let changed: Vec<&Task> = listing
+                .iter()
+                .filter(|one| {
+                    let handed = one.request(pr).and_then(LinkedRequest::handed);
+                    let holds = one.id == task.id || handed.is_some();
+                    holds && handed != why.as_deref()
+                })
+                .collect();
             for task in &changed {
                 let handed = PrHandedUp {
                     url: pr.clone().into(),
