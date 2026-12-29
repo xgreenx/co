@@ -114,6 +114,10 @@ const GIVEN_UP: [&str; 2] = [
 
 /// How forge says that a compiler is not there. It ends with the same code as for a contract that does not compile.
 const FORGE_LACKS: &str = "error sending request for url";
+/// How cargo says that one of its commands is not there. It ends with the same code as for code that does not compile.
+const CARGO_LACKS: &str = "error: no such command: `";
+/// The code of a command whose program is not there, as a shell and `env` give it.
+const NOT_FOUND: i32 = 127;
 
 /// The longest piece of a line that is read at once.
 const LONGEST_LINE: u64 = 200_000;
@@ -978,7 +982,8 @@ impl Heeded<'_> {
     fn keeps(&mut self, line: &str) {
         for line in self.offers.read(line) {
             self.tests.line(&line);
-            self.lacks |= self.command.names("forge") && line.contains(FORGE_LACKS);
+            self.lacks |= self.command.names("forge") && line.contains(FORGE_LACKS)
+                || self.command.names("cargo") && line.starts_with(CARGO_LACKS);
             if !line.trim().is_empty() {
                 self.told.truncate(TOLD - 1);
                 self.told.push_front(line.clone());
@@ -995,6 +1000,9 @@ impl Heeded<'_> {
             _ => 0,
         };
         if ran == 0 {
+            if code == NOT_FOUND {
+                return Err(Stays::here("the other machine lacks a program of it"));
+            }
             // A test may print the same words, once what it needs is there.
             if code != 0 && (self.lacks || self.tests.lacks) {
                 return Err(Stays::here(

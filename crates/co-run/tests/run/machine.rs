@@ -537,6 +537,16 @@ fn what_the_machine_cannot_answer_runs_here() -> Outcome {
         cargo.says(&[STARTED, offline, &ended(101)], 101)?.0,
         Ok(101)
     );
+    let unknown = "error: no such command: `deny`";
+    assert_eq!(
+        cargo.says(&[STARTED, unknown, &ended(101)], 101)?.0,
+        lacks()
+    );
+    let absent = ["just: No such file or directory", &ended(127)];
+    assert_eq!(
+        cargo.says(&[STARTED, absent[0], absent[1]], 127)?.0,
+        here("the other machine lacks a program of it")
+    );
     let red = tested("test result: FAILED. 41 passed; 1 failed");
     let red = [STARTED, &lacking, &red, &ended(101)];
     assert_eq!(cargo.says(&red, 101)?.0, Ok(101));
