@@ -176,6 +176,8 @@ pub struct Attendant<T, M> {
 enum Read {
     /// What it wants.
     Sorted(Ask),
+    /// Its author's files, looked through for a credential: each new try to hand them over takes these.
+    Cleaned(Vec<GivenFile>),
     /// What it is told.
     Ready(Utterance),
 }
@@ -205,8 +207,8 @@ struct Passing<'h> {
     heard: &'h Heard,
     /// What was said before it.
     before: Vec<Remark>,
-    /// The files with it and before it.
-    files: Files,
+    /// Its author's files, with it and before it.
+    files: Vec<GivenFile>,
 }
 
 impl Beside<'_> {
@@ -297,7 +299,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         let utterance = match read {
             Some(Read::Ready(utterance)) => Some(utterance),
             Some(Read::Sorted(ask)) => self.decide(heard, steps, Some(ask), now)?,
-            None => self.decide(heard, steps, None, now)?,
+            Some(Read::Cleaned(_)) | None => self.decide(heard, steps, None, now)?,
         };
         let Some(utterance) = utterance else {
             return Ok(None);
@@ -475,7 +477,10 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         }
         if has(&ChatStep::Passed) {
             let talk = beside.talk?;
-            let files = self.slack.files(&talk, &heard.from, &self.approvals);
+            let files = self.cleaned(&heard.message()).unwrap_or_else(|| {
+                let files = self.slack.files(&talk, &heard.from, &self.approvals);
+                files.theirs()
+            });
             let asked = Passing {
                 heard,
                 before: talk.before,
@@ -539,7 +544,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
                     let asked = Passing {
                         heard,
                         before,
-                        files,
+                        files: files.theirs(),
                     };
                     self.pass(asked, &room, &settings, now)
                 }
@@ -609,6 +614,29 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         }
     }
 
+    /// The files of `message` as an earlier try to hand it over cleaned them; none before the first.
+    fn cleaned(&self, message: &ChatMessage) -> Option<Vec<GivenFile>> {
+        match self.read.lock().whole().get(message) {
+            Some(Read::Cleaned(files)) => Some(files.clone()),
+            _ => None,
+        }
+    }
+
+    /// `files` of `message` without those that may show a credential. The look at them costs money, so it is made once.
+    fn clean(
+        &self,
+        message: &ChatMessage,
+        mut files: Vec<GivenFile>,
+        settings: &SlackSettings,
+    ) -> Vec<GivenFile> {
+        if self.cleaned(message).is_none() {
+            self.mind.clean(&mut files, settings);
+            let cleaned = Read::Cleaned(files.clone());
+            self.read.lock().whole().insert(message.clone(), cleaned);
+        }
+        files
+    }
+
     /// Hands the words and the files of the message to the team, and says what became of them; none where they were
     /// forgotten. Files that Slack does not show cost the task nothing else.
     fn hand(
@@ -627,9 +655,11 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             before: Vec::new(),
             ..beside.talk.unwrap_or_default()
         };
-        let files = self.slack.files(&own, &heard.from, &self.approvals);
-        let mut files = files.theirs();
-        self.mind.clean(&mut files, settings);
+        let files = self.cleaned(&message).unwrap_or_else(|| {
+            let files = self.slack.files(&own, &heard.from, &self.approvals);
+            files.theirs()
+        });
+        let files = self.clean(&message, files, settings);
         let handover = self.team.hand(&ChatTask {
             message: message.clone(),
             thread: heard.thread(),
@@ -740,7 +770,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         let Passing {
             heard,
             before,
-            files,
+            mut files,
         } = asked;
         let message = heard.message();
         if !self.step(&message, ChatStep::Passed, now)? {
@@ -748,7 +778,6 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         }
         let after: Vec<_> = before.iter().map(|remark| heard.at(remark.time)).collect();
         // Slack still shows a message that was forgotten here alone, and what was said after it may repeat it.
-        let mut files = files.theirs();
         let before = match after.iter().any(|message| self.book().forgot(message)) {
             true => {
                 files.retain(|file| !file.earlier);
@@ -756,7 +785,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             }
             false => before,
         };
-        self.mind.clean(&mut files, settings);
+        let files = self.clean(&message, files, settings);
         let said = before.into_iter().filter_map(|remark| {
             let by = match remark.by {
                 Speaker::Own => Before::Application,

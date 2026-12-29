@@ -58,7 +58,7 @@ pub struct Question {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Wording {
-    /// The question.
+    /// The question; empty once its words are let go and its files stay.
     pub words: ChatWords,
     /// What its asker and the application said before it, the oldest first.
     pub before: Vec<SaidBefore>,
@@ -158,6 +158,12 @@ impl Wording {
             before,
             files: Vec::new(),
         }
+    }
+
+    /// Lets go of every word. What its earlier files rest on stays, so that they go with it.
+    pub fn let_words_go(&mut self) {
+        self.words = ChatWords::from(String::new());
+        self.before.clear();
     }
 
     /// Lets go of what was said and posted before the question where that rests on `message`; whether it did.

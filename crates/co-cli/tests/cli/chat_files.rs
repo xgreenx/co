@@ -2,9 +2,14 @@
 
 use std::{
     fs,
-    os::unix::fs::PermissionsExt as _,
+    os::unix::{
+        fs::PermissionsExt as _,
+        net::UnixListener,
+    },
     path::PathBuf,
     sync::Arc,
+    thread,
+    time::Duration,
 };
 
 use co_cli::cmd::slack::{
@@ -13,13 +18,25 @@ use co_cli::cmd::slack::{
         ForgetRoute,
         Members,
     },
+    posted::DOOR,
+    tasks::TakesTasks,
 };
-use co_core::ChatTaskId;
+use co_core::{
+    ChatTaskId,
+    Clock as _,
+    daemon::{
+        Handler,
+        Socket,
+        ask,
+    },
+};
 use co_messages::{
     answer::Answer,
+    server::Server,
     word::Company as _,
 };
 use co_reader::{
+    Allowance,
     FileContent,
     GivenFile,
     LeftOut,
@@ -27,7 +44,9 @@ use co_reader::{
 use co_slack::{
     Asked,
     ChatTask,
+    HandRoute,
     Handover,
+    QuestionNewsKind,
 };
 use jiff::SignedDuration;
 
@@ -238,5 +257,64 @@ fn what_has_no_files_is_written_as_before() -> Outcome {
         serde_json::from_str::<Handed>(&kept)?,
         office.tasks.file.read()?
     );
+    Ok(())
+}
+
+/// Break: let the daemon take less in one request than one message may bring.
+#[test]
+fn files_of_the_full_size_reach_the_daemon() -> Outcome {
+    let office = Office::open()?;
+    let takes = Arc::new(TakesTasks(Arc::clone(&office.tasks))) as Arc<dyn Handler>;
+    let server = Arc::new(Server::of([takes], DOOR)?);
+    let path = office.folder.path().join("door");
+    let listener = UnixListener::bind(&path)?;
+    thread::spawn(move || server.serve(&listener));
+    let door = Socket::at(path)?.restarting_within(Duration::ZERO);
+    let full = Allowance::LETTERS / 4 * 3;
+    // The size that is allowed, or the last byte below it: base64 writes three bytes at a time.
+    let most = [full, full - 1, full - 2]
+        .into_iter()
+        .find(|&size| Allowance::default().take(size as u64).is_ok())
+        .ok_or("no size is allowed")?;
+    let log = b"It is stuck.\n".repeat(most / 13 + 1);
+    let handed = task(1, vec![file(1, &log[..most])]);
+    let taken = ask::<HandRoute>(&door, &handed, Duration::from_secs(60))?;
+    assert_eq!(taken, Handover::Taken);
+    assert_eq!(office.lies(&log[..most])?.len(), 1);
+    Ok(())
+}
+
+/// Breaks: keep the words of what is over for as long as its files; or let go of what the files are found by.
+#[test]
+fn after_a_month_the_words_go_and_the_files_stay() -> Outcome {
+    let office = Office::open()?;
+    office.tasks.hand(&task(1, vec![file(1, LOG)]))?;
+    office.opens(&message(1))?;
+    let mut asked = question(BEN, 3, "Why is it stuck?")?;
+    asked.thread = message(2);
+    asked.after = vec![message(2)];
+    let earlier = GivenFile {
+        earlier: true,
+        ..file(1, OTHER)
+    };
+    asked.files = vec![earlier];
+    office.tasks.ask(&asked)?;
+    let id = office.tasks.file.read()?.asked()[0].id;
+    let at = office.clock.now().into();
+    office
+        .tasks
+        .file
+        .change(|handed| handed.answer(id, QuestionNewsKind::Declined, at))??;
+    office.clock.on(SignedDuration::from_hours(31 * 24));
+    office.tasks.deliver()?;
+    let kept = fs::read_to_string(office.folder.path().join("slack.json"))?;
+    assert!(
+        !kept.contains("Mend the door") && !kept.contains("stuck"),
+        "{kept}"
+    );
+    assert_eq!(office.tasks.file.read()?.files().len(), 2);
+    office.forgets(1)?;
+    office.forgets(2)?;
+    assert_eq!((office.lies(LOG)?.len(), office.lies(OTHER)?.len()), (0, 0));
     Ok(())
 }

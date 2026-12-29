@@ -19,6 +19,7 @@ use co_messages::{
         Stored,
         Sum,
     },
+    server::Limits,
     word::Words,
 };
 use co_reader::{
@@ -30,6 +31,13 @@ use co_reader::{
 use serde::{
     Deserialize,
     Serialize,
+};
+
+/// What one connection of the application may take of the daemon: a request holds the files of a whole message beside its
+/// words.
+pub const DOOR: Limits = Limits {
+    line: Limits::DAEMON.line + Allowance::LETTERS,
+    ..Limits::DAEMON
 };
 
 /// A file somebody posted.

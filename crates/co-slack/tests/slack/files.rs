@@ -288,3 +288,37 @@ fn a_task_goes_on_without_files_that_slack_does_not_show() {
     let line = "Taken as a task, without its files: I can't read them here.";
     assert_eq!(came.said, [line]);
 }
+
+/// Break: load the files and have them looked through at each new try, and a store without room costs a session each time.
+#[test]
+fn files_are_loaded_and_looked_through_once_for_all_tries() {
+    let file = FileContent::Read(PICTURE.to_vec().into());
+    for (ask, words) in [(Ask::Task, "Task: mend this"), (Ask::Question, "Why?")] {
+        let slack = slack(&[(REPLIES, &[thread("U0ADA", &kept("a.png", PICTURE))])])
+            .holding("a.png", PICTURE);
+        let mut office = Office::that_reads(ask);
+        office.knows = false;
+        office.credentials = vec![2];
+        *office.full.get_mut().expect("the count") = 3;
+        let heard = first(words);
+        let attendant = slack.attendant(&office);
+        attendant.book().take(&heard, at(10)).expect("taken");
+        for _ in 0..3 {
+            assert!(attendant.settle(&heard, at(10)).is_err());
+        }
+        let loads = || {
+            let calls = slack.calls().into_iter();
+            calls.filter(|call| call.line.contains("/files/")).count()
+        };
+        let before = loads();
+        attendant.settle(&heard, at(10)).expect("settled");
+        assert_eq!((office.looks(), loads()), (1, before));
+        drop(attendant);
+        let handed = office.did().into_iter().find_map(|did| match did {
+            Did::Handed(task) => Some(task.files),
+            Did::Asked(question) => Some(question.files),
+            _ => None,
+        });
+        assert_eq!(handed.expect("handed")[0].content, file);
+    }
+}

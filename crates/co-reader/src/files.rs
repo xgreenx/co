@@ -46,12 +46,19 @@ pub struct Allowance {
     bytes: u64,
 }
 
+impl Allowance {
+    /// The most bytes of files that are read for one message.
+    const BYTES: usize = 7 * 1024 * 1024;
+    /// The letters that as many bytes are in base64, as [`FileBytes`] travel.
+    pub const LETTERS: usize = Allowance::BYTES.div_ceil(3) * 4;
+}
+
 impl Default for Allowance {
-    /// All that one message has. In base64 it stays below ten million letters.
+    /// All that one message has.
     fn default() -> Allowance {
         Allowance {
             files: 4,
-            bytes: 7 * 1024 * 1024,
+            bytes: Allowance::BYTES as u64,
         }
     }
 }
