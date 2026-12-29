@@ -1239,11 +1239,12 @@ fn a_merged_request_is_read_as_what_its_merge_brought() -> Outcome {
     clone.run(&["switch", "-q", "-"]);
     clone.run(&["merge", "-q", "--no-ff", "-m", "both", "side"]);
     let joined = clone.head();
-    let turns = "fn turns() {\n    1;\n    2;\n    1;\n    2;\n}\n";
+    let turns = "fn turns() {\n    1;\n    1;\n    2;\n    2;\n}\n";
     fs::write(clone.join("src/turns.rs"), turns)?;
     clone.commit_all("lines that repeat");
-    fs::write(clone.join("src/turns.rs"), turns.replacen("2", "1", 1))?;
-    let turned = clone.commit_all("one of them changed");
+    let moved = "fn turns() {\n    1;\n    2;\n    2;\n    1;\n}\n";
+    fs::write(clone.join("src/turns.rs"), moved)?;
+    let turned = clone.commit_all("one of them moved");
     // By it two lines differ there, not one.
     let settings = "[diff]\n    algorithm = histogram\n";
     fs::write(world.folder.path().join(".gitconfig"), settings)?;
