@@ -11,7 +11,7 @@ mod uncalled;
 
 use self::{
     asks::Asks,
-    copies::Copied,
+    copies::Copies,
     free::Values,
     stored::Changes as _,
     uncalled::Uncalled,
@@ -84,7 +84,7 @@ pub(crate) struct Lints {
     #[serde(default)]
     pub(crate) kept: Option<Kept>,
     /// The blocks that stand somewhere else too.
-    copies: Vec<Copied>,
+    copies: Copies,
     /// What nothing outside tests names.
     uncalled: Vec<Uncalled>,
     /// What they find in JavaScript and TypeScript; none where no compiler read it.
@@ -194,7 +194,7 @@ impl Lints {
         Lints {
             finds,
             stored: stored.into_iter().cloned().collect(),
-            copies: Copied::among(&runs.into_iter().collect::<Vec<_>>()),
+            copies: Copies::among(&runs.into_iter().collect::<Vec<_>>()),
             uncalled: Uncalled::among((items, served), &handed, named),
             built: compiled
                 .scripts
@@ -283,7 +283,7 @@ impl Lints {
             (&before.stored, before.kept.as_ref().unwrap_or(&none)),
             (&self.stored, self.kept.as_ref().unwrap_or(&none)),
         ));
-        new.extend(Copied::added(&before.copies, &self.copies, is_known));
+        new.extend(self.copies.added(&before.copies, is_known));
         new.retain(|find| touched.contains(find.file.as_str()));
         for (after, before) in [
             (&self.scripts, &before.scripts),

@@ -15,14 +15,15 @@ use serde::{
 use std::{
     collections::{
         BTreeMap,
-        BTreeSet,
         HashMap,
+        hash_map::Entry,
     },
     hash::{
         DefaultHasher,
         Hash as _,
         Hasher as _,
     },
+    ops::Range,
 };
 
 /// The lint's name.
@@ -41,11 +42,22 @@ pub(crate) struct Copied {
     first: u32,
     /// How many lines it has.
     lines: u32,
-    /// Each other place where it stands, those in other files first.
-    stands: Vec<Stands>,
+}
+
+/// Blocks of the same words. They share one list of their places.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Alike {
     /// What two blocks of the same words have in common.
     mark: u64,
+    /// Each place where one stands, in their order.
+    stands: Vec<Stands>,
+    /// Each of them that lies in no other copied block.
+    blocks: Vec<Copied>,
 }
+
+/// The blocks of a repository that stand in several places.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Copies(Vec<Alike>);
 
 /// A place in the runs: the number of the run, then that of the piece.
 type At = (usize, usize);
@@ -82,14 +94,12 @@ impl<'r> Runs<'r> {
 
     /// Whether the `count` pieces from `one` on stand at `other` too.
     fn begins(&self, one: At, other: At, count: usize) -> bool {
-        let same = self.marks(one).take(count).zip(self.marks(other));
-        same.filter(|(one, other)| one == other).count() == count
+        let marks = |at| self.marks(at).take(count);
+        marks(one).eq(marks(other))
     }
 
-    /// The block of `count` pieces that stands at the one of `places` with the number `nth`, and wherever else in them;
-    /// whatever begins alike stands side by side there. None where it is a short one.
-    fn copied(&self, places: &[At], nth: usize, count: usize) -> Option<Copied> {
-        let at = *places.get(nth)?;
+    /// The block of `count` pieces at `at`: its file, its first line and how many it has. None where it is a short one.
+    fn block(&self, at: At, count: usize) -> Option<(&'r str, u32, u32)> {
         let block = self.from(at).get(..count)?;
         let (first, last) = (block.first()?.first, block.last()?.last);
         let lines = last + 1 - first;
@@ -98,37 +108,70 @@ impl<'r> Runs<'r> {
         if lines.saturating_sub(given) < LINES || words < WORDS {
             return None;
         }
-        let file = &self.0.get(at.0)?.file;
-        let (before, behind) = (places.get(..nth)?, places.get(nth + 1..)?);
-        let alike = |other: &&At| self.begins(at, **other, count);
-        let others = before.iter().rev().take_while(alike);
-        let others = others.chain(behind.iter().take_while(alike));
-        // One that begins inside the block is no second one.
-        let others = others.filter(|other| self.same(at, **other) >= count);
-        let mut stands: Vec<Stands> = others
-            .filter_map(|other| {
-                Some(Stands {
-                    file: self.0.get(other.0)?.file.clone(),
-                    line: self.from(*other).first()?.first,
-                })
-            })
-            .collect();
-        Stands::sort(file, &mut stands);
+        Some((&self.0.get(at.0)?.file, first, lines))
+    }
+
+    /// Where among `places` those stand that begin with the `count` pieces of the one with the number `nth`: whatever begins
+    /// alike stands side by side there.
+    fn alike(&self, places: &[At], nth: usize, count: usize) -> Option<Range<usize>> {
+        let at = *places.get(nth)?;
+        let begins = |other: &At| self.begins(at, *other, count);
+        let start = places.get(..nth)?.partition_point(|other| !begins(other));
+        let behind = places.get(nth..)?.partition_point(begins);
+        Some(start..nth + behind)
+    }
+
+    /// The `count` pieces from each of `places` on, which are the same.
+    fn shared(&self, places: &[At], count: usize) -> Alike {
         let mut mark = DefaultHasher::new();
-        block.iter().for_each(|piece| piece.mark.hash(&mut mark));
-        Some(Copied {
-            file: file.clone(),
-            first,
-            lines,
-            stands,
+        let first = places.first().into_iter();
+        first
+            .flat_map(|at| self.marks(*at).take(count))
+            .for_each(|piece| piece.hash(&mut mark));
+        let mut places = places.to_vec();
+        places.sort_unstable();
+        // One that begins inside the one before it is no second one.
+        let mut taken = (0, 0);
+        places.retain(|at| {
+            let is_apart = *at >= taken;
+            if is_apart {
+                taken = (at.0, at.1 + count);
+            }
+            is_apart
+        });
+        let stands = places.iter().filter_map(|at| {
+            Some(Stands {
+                file: self.0.get(at.0)?.file.clone(),
+                line: self.from(*at).first()?.first,
+            })
+        });
+        let mut stands: Vec<Stands> = stands.collect();
+        stands.sort();
+        Alike {
             mark: mark.finish(),
-        })
+            stands,
+            blocks: Vec::new(),
+        }
     }
 }
 
-impl Copied {
+impl Alike {
+    /// Whether one of the file `one` and another one of the file `other` are among them.
+    fn joins(&self, one: &str, other: &str) -> bool {
+        let has = |file: &str, more: usize| {
+            let first = self
+                .stands
+                .partition_point(|place| place.file.as_str() < file);
+            let last = self.stands.get(first + more);
+            last.is_some_and(|place| place.file == file)
+        };
+        has(one, 0) && has(other, usize::from(one == other))
+    }
+}
+
+impl Copies {
     /// The longest block at each place of `runs` that stands somewhere else in them too, but for one inside another.
-    pub(crate) fn among(runs: &[&Run]) -> Vec<Copied> {
+    pub(crate) fn among(runs: &[&Run]) -> Copies {
         let runs = Runs(runs);
         let mut places: Vec<At> = (0..runs.0.len())
             .flat_map(|run| (0..runs.from((run, 0)).len()).map(move |piece| (run, piece)))
@@ -149,85 +192,113 @@ impl Copied {
                 *longest = count.max(*longest);
             }
         }
-        let mut found: Vec<Copied> = Vec::new();
+        let mut found = Vec::new();
         let mut covered = (0, 0);
         for (at, (nth, count)) in best {
             if at.0 == covered.0 && at.1 + count <= covered.1 {
                 continue;
             }
-            if let Some(copied) = runs.copied(&places, nth, count) {
+            if let Some(block) = runs.block(at, count) {
                 covered = (at.0, at.1 + count);
-                found.push(copied);
+                found.push((block, nth, count));
             }
         }
         // A block inside a copied one is no copy of its own.
-        found.sort_by(|one, other| {
-            (&one.file, one.first, other.lines).cmp(&(
-                &other.file,
-                other.first,
-                one.lines,
-            ))
+        found.sort_by(|((file, first, lines), ..), ((other, from, long), ..)| {
+            (file, first, long).cmp(&(other, from, lines))
         });
-        let mut outermost: Vec<Copied> = Vec::new();
-        for one in found {
-            let within = outermost.last().is_some_and(|last| {
-                last.file == one.file && one.first + one.lines <= last.first + last.lines
-            });
-            if !within {
-                outermost.push(one);
+        let mut all: Vec<Alike> = Vec::new();
+        let mut numbers: HashMap<(usize, usize), usize> = HashMap::new();
+        let mut outermost: Option<(&str, u32)> = None;
+        for ((file, first, lines), nth, count) in found {
+            let end = first + lines;
+            if outermost.is_some_and(|(of, last)| of == file && end <= last) {
+                continue;
+            }
+            let Some(range) = runs.alike(&places, nth, count) else {
+                continue;
+            };
+            let number = match numbers.entry((range.start, count)) {
+                Entry::Occupied(number) => *number.get(),
+                Entry::Vacant(number) => {
+                    let places = places.get(range).unwrap_or_default();
+                    let number = *number.insert(all.len());
+                    all.push(runs.shared(places, count));
+                    number
+                }
+            };
+            if let Some(alike) = all.get_mut(number) {
+                outermost = Some((file, end));
+                alike.blocks.push(Copied {
+                    file: file.to_owned(),
+                    first,
+                    lines,
+                });
             }
         }
-        outermost
+        Copies(all)
     }
 
-    /// The blocks that a change adds, where `before` stood without it and `after` with it: one find for those of a file that
+    /// Takes in those of other code, which was compared by itself.
+    pub(crate) fn extend(&mut self, more: Copies) {
+        self.0.extend(more.0);
+    }
+
+    /// Each block with those of the same words.
+    fn each(&self) -> impl Iterator<Item = (&Copied, &Alike)> {
+        let all = self.0.iter();
+        all.flat_map(|alike| alike.blocks.iter().map(move |one| (one, alike)))
+    }
+
+    /// How often each block stands, in all files and in each.
+    fn times(&self) -> HashMap<(Option<&str>, u64), u32> {
+        let mut times = HashMap::new();
+        for (one, alike) in self.each() {
+            for file in [None, Some(one.file.as_str())] {
+                *times.entry((file, alike.mark)).or_default() += 1;
+            }
+        }
+        times
+    }
+
+    /// Those of the blocks that a change adds, where `before` stood without it: one find for those of a file that
     /// stand in the same others. One between two files that shared a block before is an edit of that. Another file has to be
     /// one that `is_known`.
     pub(crate) fn added(
-        before: &[Copied],
-        after: &[Copied],
+        &self,
+        before: &Copies,
         is_known: &dyn Fn(&str) -> bool,
     ) -> Vec<Find> {
-        // How often each block stands, in all files and in each.
-        let times = |all: &[Copied]| {
-            let mut times: HashMap<(Option<String>, u64), u32> = HashMap::new();
-            for one in all {
-                for file in [None, Some(one.file.clone())] {
-                    *times.entry((file, one.mark)).or_default() += 1;
-                }
-            }
-            times
+        let (had, has) = (before.times(), self.times());
+        let grew = |file: Option<&str>, mark: u64| {
+            has.get(&(file, mark)) > had.get(&(file, mark))
         };
-        let (had, has) = (times(before), times(after));
-        let grew = |file: Option<String>, one: &Copied| {
-            let of = (file, one.mark);
-            has.get(&of) > had.get(&of)
+        let mut shared: HashMap<&str, Vec<&Alike>> = HashMap::new();
+        for (one, alike) in before.each() {
+            shared.entry(&one.file).or_default().push(alike);
+        }
+        let shares = |one: &str, other: &str| {
+            let mut alike = shared.get(one).into_iter().flatten();
+            alike.any(|alike| alike.joins(one, other))
         };
-        let shares = |one: &'_ Copied, of: &Stands| (one.file.clone(), of.file.clone());
-        let shared: BTreeSet<(String, String)> = before
-            .iter()
-            .flat_map(|one| one.stands.iter().map(move |of| shares(one, of)))
-            .collect();
-        let new = after.iter().filter(|one| {
-            let mut stands = one.stands.iter();
-            grew(None, one)
-                && grew(Some(one.file.clone()), one)
-                && stands
-                    .any(|of| is_known(&of.file) && !shared.contains(&shares(one, of)))
-        });
-        let blocks = new.map(|one| {
+        let new = self.each().filter_map(|(one, alike)| {
             let block = Block {
+                file: &one.file,
                 first: one.first,
                 lines: one.lines,
-                mark: one.mark,
-                stands: &one.stands,
+                stands: &alike.stands,
             };
-            (one.file.as_str(), block)
+            let is_new = grew(None, alike.mark)
+                && grew(Some(&one.file), alike.mark)
+                && block
+                    .elsewhere()
+                    .any(|of| is_known(&of.file) && !shares(&one.file, &of.file));
+            is_new.then_some(block)
         });
-        let finds = Blocks::by_files(blocks).into_iter();
+        let finds = Blocks::by_files(new).into_iter();
         finds
-            .map(|(file, blocks)| Find {
-                file: file.to_owned(),
+            .map(|blocks| Find {
+                file: blocks.file().to_owned(),
                 line: blocks.first(),
                 lint: LINT.to_owned(),
                 key: blocks.key(),

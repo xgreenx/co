@@ -12,6 +12,7 @@ use co_core::{
 use co_lints::{
     Answers,
     Edited,
+    Found,
     OverTree,
     Reader,
     Sides,
@@ -39,6 +40,12 @@ type File<'c> = (&'c str, Option<&'c str>, Option<&'c str>);
 
 /// What the lint `named` finds where the change edits `changed` beside the files `rest`: `file:line: what` of each.
 fn found(named: &str, changed: &[File<'_>], rest: &[(&str, &str)]) -> Vec<String> {
+    let finds = finds(named, changed, rest);
+    finds.iter().map(ToString::to_string).collect()
+}
+
+/// The same finds, each with what it is known by.
+fn finds(named: &str, changed: &[File<'_>], rest: &[(&str, &str)]) -> Vec<Found> {
     let edited: Vec<Edited<'_>> = changed
         .iter()
         .map(|&(path, before, after)| Edited {
@@ -59,8 +66,7 @@ fn found(named: &str, changed: &[File<'_>], rest: &[(&str, &str)]) -> Vec<String
         lints: [named.to_owned().try_into().expect("a lint's name")].into(),
     };
     let reader = Reader(Arc::new(Here));
-    let finds = reader.over_tree(&over, &edited, files).expect("it is read");
-    finds.iter().map(ToString::to_string).collect()
+    reader.over_tree(&over, &edited, files).expect("it is read")
 }
 
 const COPIED: &str = "copied-block";
@@ -168,6 +174,25 @@ fn two_files_that_share_several_blocks_are_one_question() {
         ],
         "one that stands in a third file too"
     );
+}
+
+/// Breaks: know a copy by its words, so that an edit of them in both places asks anew; or leave out one of the files, so that
+/// another one with the same block goes unasked.
+#[test]
+fn an_answer_to_a_copy_holds_while_the_same_files_have_it() {
+    let (block, edited) = (block("same {"), block("other {"));
+    let key = |text: &str, rest: &[&str]| {
+        let rest: Vec<(&str, &str)> = rest.iter().map(|file| (*file, text)).collect();
+        let found = finds(COPIED, &[("here.ts", None, Some(text))], &rest);
+        let keys: Vec<String> = found.into_iter().map(|one| one.find.key).collect();
+        keys.join(", ")
+    };
+    assert_eq!(key(&block, &["a.ts"]), "copy of a.ts");
+    assert_eq!(key(&edited, &["a.ts"]), key(&block, &["a.ts"]));
+    let both = key(&block, &["a.ts", "b.ts"]);
+    assert_eq!(key(&edited, &["a.ts", "b.ts"]), both);
+    assert_ne!(both, key(&block, &["a.ts"]));
+    assert_ne!(both, key(&block, &["a.ts", "c.ts"]));
 }
 
 /// Breaks: compare languages with each other; count the lines that name what a file uses; or read a generated file.

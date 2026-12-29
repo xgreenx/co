@@ -5,14 +5,16 @@ use serde::{
     Serialize,
 };
 use std::{
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
+    collections::BTreeMap,
     fmt::{
         self,
         Display,
         Formatter,
+    },
+    hash::{
+        DefaultHasher,
+        Hash as _,
+        Hasher as _,
     },
 };
 
@@ -38,37 +40,34 @@ impl Display for Stands {
 
 impl Stands {
     /// The texts of `places`, one after the other: `a.rs:1, b.rs:5 and c.rs:9`. Of many the last are counted.
-    pub fn listed(places: &[impl Display]) -> String {
-        let named = places.iter().take(PLACES).map(ToString::to_string);
-        let left = places.len().saturating_sub(PLACES);
+    pub fn listed(places: impl IntoIterator<Item = impl Display>) -> String {
+        let mut places = places.into_iter();
+        let named: Vec<String> = places
+            .by_ref()
+            .take(PLACES)
+            .map(|place| place.to_string())
+            .collect();
+        let left = places.count();
         let more = (left > 0).then(|| format!("{left} more"));
-        let places: Vec<String> = named.chain(more).collect();
+        let places: Vec<String> = named.into_iter().chain(more).collect();
         match places.split_last() {
             Some((last, [])) => last.clone(),
             Some((last, most)) => format!("{} and {last}", most.join(", ")),
             None => String::new(),
         }
     }
-
-    /// Brings `places`, where a block of `file` stands too, into the order in which they are told: those in other files
-    /// first.
-    pub fn sort(file: &str, places: &mut [Stands]) {
-        places.sort_by(|one, other| {
-            (one.file == file, one).cmp(&(other.file == file, other))
-        });
-    }
 }
 
 /// A block of a file that stands elsewhere too.
 #[derive(Clone, Copy, Debug)]
 pub struct Block<'b> {
+    /// Its file.
+    pub file: &'b str,
     /// Its first line, from 1.
     pub first: u32,
     /// How many lines it has.
     pub lines: u32,
-    /// What two blocks of the same words have in common.
-    pub mark: u64,
-    /// Each other place where it stands.
+    /// Each place where it stands, its own among them, in their order. Equal blocks share them.
     pub stands: &'b [Stands],
 }
 
@@ -90,34 +89,51 @@ impl<'b> Block<'b> {
     /// place.
     fn is_told_by(&self, outer: &Block<'_>) -> bool {
         self.is_in(outer)
-            && self.stands.iter().all(|one| {
-                let mut outers = outer.stands.iter();
-                outers.any(|of| {
+            && self.elsewhere().all(|one| {
+                outer.elsewhere().any(|of| {
                     of.file == one.file
                         && (of.line..of.line + outer.lines).contains(&one.line)
                 })
             })
     }
 
-    /// The files other than its own, `file`, in which it stands.
-    fn others(&self, file: &str) -> BTreeSet<&'b str> {
-        let files = self.stands.iter().map(|one| one.file.as_str());
-        files.filter(|other| *other != file).collect()
+    /// Each other place where it stands, those in other files first.
+    pub fn elsewhere(&self) -> impl Iterator<Item = &'b Stands> + use<'b> {
+        let Block {
+            file,
+            first,
+            stands,
+            ..
+        } = *self;
+        let others = stands.iter().filter(move |one| one.file != file);
+        let own = stands
+            .iter()
+            .filter(move |one| one.file == file && one.line != first);
+        others.chain(own)
+    }
+
+    /// The files other than its own in which it stands, each once.
+    fn others(&self) -> impl Iterator<Item = &'b str> + use<'b> {
+        let own = self.file;
+        let files = self.stands.chunk_by(|one, other| one.file == other.file);
+        files
+            .filter_map(|of_file| Some(of_file.first()?.file.as_str()))
+            .filter(move |file| *file != own)
     }
 }
 
 impl<'b> Blocks<'b> {
-    /// Those of `blocks`, each with its file, together where they are of one file and stand in the same others, or where
-    /// one lies in the other.
-    pub fn by_files<'f>(
-        blocks: impl IntoIterator<Item = (&'f str, Block<'b>)>,
-    ) -> Vec<(&'f str, Blocks<'b>)> {
+    /// Those of `blocks` that stand somewhere else, together where they are of one file and stand in the same others, or
+    /// where one lies in the other.
+    pub fn by_files(blocks: impl IntoIterator<Item = Block<'b>>) -> Vec<Blocks<'b>> {
         let mut by_file: BTreeMap<&str, Vec<Block<'b>>> = BTreeMap::new();
-        for (file, block) in blocks {
-            by_file.entry(file).or_default().push(block);
+        for block in blocks {
+            if block.elsewhere().next().is_some() {
+                by_file.entry(block.file).or_default().push(block);
+            }
         }
-        let mut all: Vec<(&str, Blocks<'b>)> = Vec::new();
-        for (file, mut blocks) in by_file {
+        let mut all: Vec<Blocks<'b>> = Vec::new();
+        for mut blocks in by_file.into_values() {
             blocks.sort_by(|one, other| {
                 (other.lines, one.first).cmp(&(one.lines, other.first))
             });
@@ -130,14 +146,13 @@ impl<'b> Blocks<'b> {
                 if is_told {
                     continue;
                 }
-                let others = block.others(file);
                 let around = of_file
                     .iter()
                     .position(|of| of.all().any(|outer| block.is_in(outer)));
                 let at = around.or_else(|| {
                     of_file
                         .iter()
-                        .position(|of| of.longest.others(file) == others)
+                        .position(|of| of.longest.others().eq(block.others()))
                 });
                 match at.and_then(|at| of_file.get_mut(at)) {
                     Some(of) => of.more.push(block),
@@ -147,7 +162,7 @@ impl<'b> Blocks<'b> {
                     }),
                 }
             }
-            all.extend(of_file.into_iter().map(|of| (file, of)));
+            all.append(&mut of_file);
         }
         all
     }
@@ -157,14 +172,31 @@ impl<'b> Blocks<'b> {
         [&self.longest].into_iter().chain(&self.more)
     }
 
+    /// Their file.
+    pub fn file(&self) -> &'b str {
+        self.longest.file
+    }
+
     /// The first line of the longest.
     pub fn first(&self) -> u32 {
         self.longest.first
     }
 
-    /// What they are known by: the words of the longest, wherever else those stand.
+    /// What they are known by: the other files in which the longest stands, so an edit of its words leaves an answer as it is.
     pub fn key(&self) -> String {
-        format!("copy {:016x}", self.longest.mark)
+        let Block { file, .. } = self.longest;
+        let mut others = self.longest.others();
+        match (others.next(), others.next()) {
+            (None, _) => format!("copy of {file}"),
+            (Some(other), None) => format!("copy of {other}"),
+            (Some(_), Some(_)) => {
+                let mut files = DefaultHasher::new();
+                self.longest
+                    .others()
+                    .for_each(|other| other.hash(&mut files));
+                format!("copy of {:016x}", files.finish())
+            }
+        }
     }
 }
 
@@ -175,7 +207,7 @@ impl Display for Blocks<'_> {
             f,
             "{} lines stand at {} too",
             longest.lines,
-            Stands::listed(longest.stands)
+            Stands::listed(longest.elsewhere())
         )?;
         for one in more.iter().take(NAMED - 1) {
             write!(
@@ -183,7 +215,7 @@ impl Display for Blocks<'_> {
                 "; {} from line {} at {}",
                 one.lines,
                 one.first,
-                Stands::listed(one.stands)
+                Stands::listed(one.elsewhere())
             )?;
         }
         match more.len().saturating_sub(NAMED - 1) {
