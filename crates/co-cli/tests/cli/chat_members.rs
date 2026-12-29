@@ -1,6 +1,7 @@
 //! What a member does in the chat: who may, what the thread then hears, and what is let go.
 
 use std::{
+    collections::BTreeSet,
     fs,
     sync::Arc,
     time::Instant,
@@ -9,6 +10,7 @@ use std::{
 use co_cli::cmd::slack::{
     members::{
         ChatTaskName,
+        DoneRoute,
         DropRoute,
         ForgetRoute,
         Members,
@@ -19,9 +21,11 @@ use co_cli::cmd::slack::{
 };
 use co_core::{
     ChatTaskId,
+    Clock as _,
     KeptBack,
     PrLinked,
     PullRequestRef,
+    Refusal,
     Released,
 };
 use co_fixtures::tasks::{
@@ -31,7 +35,10 @@ use co_fixtures::tasks::{
 use co_messages::{
     answer::Answer,
     envelope::Asking,
-    messages::room::Part,
+    messages::{
+        mailroom::Mailroom,
+        room::Part,
+    },
 };
 use co_slack::{
     Handover,
@@ -43,6 +50,7 @@ use co_slack::{
     TaskNewsKind,
 };
 use co_store::task::Step;
+use jiff::SignedDuration;
 
 use crate::chat_tasks::{
     ADA,
@@ -100,6 +108,12 @@ impl Desk {
     fn drops(&self, session: &str, task: &str) -> Outcome<Option<String>> {
         let answer =
             Answer::<DropRoute>::answer(&self.members, &member(session)?, task.parse()?);
+        Ok(answer.err().map(|refused| refused.to_string()))
+    }
+
+    fn ends_as_done(&self, session: &str, task: &str) -> Outcome<Option<String>> {
+        let answer =
+            Answer::<DoneRoute>::answer(&self.members, &member(session)?, task.parse()?);
         Ok(answer.err().map(|refused| refused.to_string()))
     }
 
@@ -236,13 +250,16 @@ fn what_waits_for_the_application_ends_with_a_keep_back_until_the_release() -> O
     Ok(())
 }
 
-/// Break: let the task open after it was dropped, or drop one that is open.
+/// Break: let the task open after it was dropped, drop one that is open, or leave its ask to the application's next call.
 #[test]
 fn a_task_the_manager_drops_ends_and_its_thread_hears_it() -> Outcome {
     let desk = Desk::open()?;
     let only = Some("only the manager drops what came from the chat.".to_owned());
     assert_eq!(desk.drops(LEAD, "S-0001")?, only);
+    let owed = || desk.tasks().now.room.read(Mailroom::chats_owed);
+    assert_eq!(owed(), BTreeSet::from(["S-0001".parse()?]));
     assert_eq!(desk.drops(MANAGER, "S-0001")?, None);
+    assert_eq!(owed(), BTreeSet::new(), "the drop itself ends the ask");
     let kinds = desk.hears()?;
     assert!(
         matches!(
@@ -254,7 +271,7 @@ fn a_task_the_manager_drops_ends_and_its_thread_hears_it() -> Outcome {
         ),
         "{kinds:?}"
     );
-    let dropped = "S-0001 was dropped.";
+    let dropped = "S-0001 has ended: the team closed it.";
     assert_eq!(desk.drops(MANAGER, "S-0001")?.as_deref(), Some(dropped));
     let refused = desk.office.opens(&message(1)).err().ok_or("it opened")?;
     assert_eq!(refused.to_string(), dropped);
@@ -269,6 +286,77 @@ fn a_task_the_manager_drops_ends_and_its_thread_hears_it() -> Outcome {
             "S-0001 is {id}: close that with a note that begins with `stopped:`."
         ))
     );
+    Ok(())
+}
+
+/// Breaks: let anybody but the manager end it; tell the thread that it was not done; leave its ask on the list; or end one
+/// that is open, or over.
+#[test]
+fn a_task_that_the_manager_did_at_once_ends_as_done() -> Outcome {
+    let desk = Desk::open()?;
+    let owed = || desk.tasks().now.room.read(Mailroom::chats_owed);
+    assert_eq!(owed(), BTreeSet::from(["S-0001".parse()?]));
+    let only = Some("only the manager ends what came from the chat.".to_owned());
+    assert_eq!(desk.ends_as_done(LEAD, "S-0001")?, only);
+    assert_eq!(desk.hears()?, []);
+    assert_eq!(desk.ends_as_done(MANAGER, "S-0001")?, None);
+    let kinds = desk.hears()?;
+    assert!(
+        matches!(
+            kinds.as_slice(),
+            [NewsKind::Task(TaskNews {
+                kind: TaskNewsKind::Done,
+                ..
+            })]
+        ),
+        "{kinds:?}"
+    );
+    assert_eq!(owed(), BTreeSet::new());
+    let over = Some("S-0001 has ended: the team closed it.".to_owned());
+    assert_eq!(desk.ends_as_done(MANAGER, "S-0001")?, over);
+    assert_eq!(desk.drops(MANAGER, "S-0001")?, over);
+
+    let open = Desk::open()?;
+    let id = open.office.opens(&message(1))?;
+    assert_eq!(
+        open.ends_as_done(MANAGER, "S-0001")?,
+        Some(format!(
+            "S-0001 is {id}: its thread reads that it is done once that is."
+        ))
+    );
+    Ok(())
+}
+
+/// Breaks: name an addition's own number alone, though its task came again with it; or name the task before that.
+#[test]
+fn a_forgotten_addition_names_its_task_once_that_brought_it() -> Outcome {
+    let quoted = |comes_again: bool| -> Outcome<Vec<ChatTaskId>> {
+        let desk = Desk::open()?;
+        desk.office.clock.on(SignedDuration::from_mins(1));
+        desk.tasks().hand(&words(ADA, 2, 1, "In blue"))?;
+        if comes_again {
+            let task = BTreeSet::from(["S-0001".parse()?]);
+            let at = desk.office.clock.now().into();
+            desk.tasks()
+                .now
+                .room
+                .append(
+                    |mailroom| Ok::<_, Refusal>((mailroom.marks_chats(&task, at), ())),
+                    |_, ()| (),
+                )
+                .map_err(|e| e.or(|e| Refusal::new(e.to_string())))?;
+            desk.tasks().deliver()?;
+        }
+        let link = "https://acme.slack.com/archives/C0TEAM/p1766000002000100".parse()?;
+        let manager = member(MANAGER)?;
+        Ok(Answer::<ForgetRoute>::answer(
+            &desk.members,
+            &manager,
+            link,
+        )?)
+    };
+    assert_eq!(quoted(false)?, ["S-0002".parse()?]);
+    assert_eq!(quoted(true)?, ["S-0001".parse()?, "S-0002".parse()?]);
     Ok(())
 }
 

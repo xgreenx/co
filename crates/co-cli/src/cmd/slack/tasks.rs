@@ -404,7 +404,8 @@ impl ChatTasks {
         let text = format!(
             "{from} gives a task, {id}:\n{words}{added}\n{NO_RIGHT} Open it with `co task new \"<title>\" --repo <owner/name> \
              --goal \"<what it is for>\" --slack {id}`, with `--into <T-…>` beside it where it belongs to an open task, or \
-             end it with `co slack drop {id}`. `co msg taken` does not end it: it comes again."
+             end it: `co slack done {id}` where it is done already, `co slack drop {id}` where nobody takes it on. `co msg \
+             taken` does not end it: it comes again."
         );
         self.to_managers(text, true)
     }
