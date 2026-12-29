@@ -82,7 +82,10 @@ use super::{
     },
     version::Tail,
 };
-use crate::unwound::Unwound;
+use crate::{
+    cmd::hook::Block,
+    unwound::Unwound,
+};
 
 /// Its folder under the home folder: short, for the address of the daemon's socket lies below it.
 const FOLDER: &str = ".cache/co-trial";
@@ -605,11 +608,13 @@ impl Place<'_> {
             "pr", "link", TASK, LINK, "--head", HEAD, "--branch", "trial",
         ];
         self.passes(Who::Second, &link, "")?;
-        let held =
-            self.passes(Who::Second, &["hook", "stop"], &self.read(Samples::TURN)?)?;
-        if !(held.contains("\"block\"") && held.contains(&asked)) {
+        let ended =
+            self.call(Who::Second, &["hook", "stop"], &self.read(Samples::TURN)?)?;
+        let held = Block::read(&ended.stdout);
+        if !ended.succeeded() || held.is_none_or(|held| !held.reason.contains(&asked)) {
             return Err(Refusal::new(format!(
-                "a turn ends with {asked} unanswered: {held}"
+                "a turn ends with {asked} unanswered: {}",
+                ended.told()
             )));
         }
         self.answers(Who::Second, &asked)
