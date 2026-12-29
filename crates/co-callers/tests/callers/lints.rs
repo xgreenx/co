@@ -22,7 +22,6 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
-    fs,
     sync::LazyLock,
 };
 use tracing::Level;
