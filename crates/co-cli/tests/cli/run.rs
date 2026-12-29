@@ -3126,8 +3126,8 @@ pub(crate) trait Engine {
     /// Commits it with its two tests; the commit.
     fn lays_the_engine(&self) -> String;
 
-    /// Commits another text of the test `reads_one`, with `more` behind the tests; the commit.
-    fn edits_a_test(&self, more: &str) -> String;
+    /// Commits another text of the test `reads_one`; the commit.
+    fn edits_a_test(&self) -> String;
 }
 
 impl Engine for PathBuf {
@@ -3148,11 +3148,11 @@ impl Engine for PathBuf {
         self.commit_all("the engine")
     }
 
-    fn edits_a_test(&self, more: &str) -> String {
+    fn edits_a_test(&self) -> String {
         let file = self.join("tests/engine.rs");
         let was = fs::read_to_string(&file).expect("the tests");
         let is = was.replace("engine::one();", "assert_eq!(engine::one(), 1);");
-        fs::write(file, is + more).expect("a file");
+        fs::write(file, is).expect("a file");
         self.commit_all("a test")
     }
 }
@@ -3653,7 +3653,7 @@ fn a_trial_that_no_list_tells_of_runs_every_test_of_the_named_files() {
                 .replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]");
             let index = Index::read(index.as_bytes()).expect("an index");
             shelf.keep(&index, None).expect("kept");
-            clone.edits_a_test("");
+            clone.edits_a_test();
         }
     }
 }
