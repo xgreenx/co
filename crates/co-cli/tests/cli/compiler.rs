@@ -33,7 +33,6 @@ use std::{
     thread,
     time::{
         Duration,
-        Instant,
         SystemTime,
     },
 };
