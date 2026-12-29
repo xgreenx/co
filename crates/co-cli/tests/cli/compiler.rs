@@ -1616,15 +1616,17 @@ fn a_cause_that_may_pass_is_told_alone() -> Outcome {
         let made = compiler.index(&"acme/station".parse()?, at, &copy, &commit);
         Ok(made.expect_err("no index"))
     };
+    let lock = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = []\nkept = [\"~/files\"]\n";
+    fs::write(compiler.build.path().join("shell.toml"), lock)?;
     let table = compiler.build.path().join("compiles.toml");
-    // A folder that others do not get, and one that is not there.
-    for folder in ["~/files", "~/gone"] {
+    for (folder, lacked) in [("~/files", "do not get"), ("~/gone", "is not there")] {
         fs::write(&table, format!("[reads]\nTOLD_FILES = \"{folder}\"\n"))?;
         let not_installed = made(r#"{"not-now":"no solc"}"#)?;
         assert_eq!(not_installed, Unmade::ForNow("no solc".to_owned()));
         let by_commit = made(r#"{"never":"it broke"}"#)?.to_string();
         assert!(
-            by_commit.starts_with("it broke.\nIt was built without "),
+            by_commit.starts_with("it broke.\nIt was built without ")
+                && by_commit.contains(lacked),
             "{folder}: {by_commit}"
         );
     }
