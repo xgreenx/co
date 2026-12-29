@@ -136,11 +136,12 @@ struct Said {
 }
 
 impl RunEnds {
-    /// What the output of a run that passed, failed or fell silent says; nothing of any other. Where it does not read, how
+    /// What the output of a run that passed, failed, fell silent or met a limit says; nothing of any other. Where it does not read, how
     /// many tests ran is told by the run's own file alone.
     fn said(&self, seen: &Seen) -> Said {
-        let State::Ended(end @ (End::Passed | End::Failed(_) | End::Silent(_))) =
-            &seen.state
+        let State::Ended(
+            end @ (End::Passed | End::Failed(_) | End::Silent(_) | End::Cut(_)),
+        ) = &seen.state
         else {
             return Said::default();
         };
@@ -162,7 +163,7 @@ impl RunEnds {
             ran: self.ran(&seen.entry, end, &log),
             failed: match end {
                 End::Failed(_) => self.failed(&seen.entry, &log),
-                End::Silent(_) => RunEnds::last(&seen.entry, &log),
+                End::Silent(_) | End::Cut(_) => RunEnds::last(&seen.entry, &log),
                 _ => None,
             },
         }

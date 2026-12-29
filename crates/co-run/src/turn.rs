@@ -472,7 +472,9 @@ impl Turn {
 
     /// What its output tells of its tests, once its command came to `end`.
     fn counted(&self, end: &End) -> Option<Tested> {
-        let (End::Passed | End::Failed(_) | End::Over(_) | End::Silent(_)) = end else {
+        let (End::Passed | End::Failed(_) | End::Over(_) | End::Silent(_) | End::Cut(_)) =
+            end
+        else {
             return None;
         };
         let output = self.runs.output(self.entry.id).inspect_err(|error| {
@@ -777,6 +779,7 @@ impl Turn {
             Err(why) => why,
         };
         let ends = match what.server {
+            _ if matches!(why, Stays::Cut(_)) => "over",
             Some(_) => "not run",
             None if what.github.is_some() => "at the other machine",
             None => "here",
@@ -807,6 +810,7 @@ impl Turn {
                     "the other machine began it {LOSSES} times and gave no end; {last}"
                 ))
             }
+            Stays::Cut(limit) => End::Cut(limit),
             Stays::Here(_) | Stays::Amiss(_) => End::Unstarted(
                 "the other machine does not take it, and its output says why".to_owned(),
             ),

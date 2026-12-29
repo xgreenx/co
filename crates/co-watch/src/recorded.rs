@@ -225,9 +225,9 @@ impl Recording {
                     Err(error) => Came::refused(&error),
                 }
             }
-            State::Ended(end @ (End::Failed(_) | End::Over(_) | End::Silent(_))) => {
-                Came::None(end.to_string())
-            }
+            State::Ended(
+                end @ (End::Failed(_) | End::Over(_) | End::Silent(_) | End::Cut(_)),
+            ) => Came::None(end.to_string()),
             state @ (State::Ended(_) | State::Out { .. } | State::Died { .. }) => {
                 Came::NotRun(state.to_string())
             }

@@ -999,7 +999,8 @@ impl Runs {
                     | End::Answered(_)
                     | End::Released
                     | End::Over(_)
-                    | End::Silent(_),
+                    | End::Silent(_)
+                    | End::Cut(_),
                 )
                 | None => continue,
             };

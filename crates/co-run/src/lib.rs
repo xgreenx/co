@@ -90,6 +90,7 @@ pub use entry::{
     Adder,
     End,
     Entry,
+    Limit,
     OURS,
     Out,
     Shut,

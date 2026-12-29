@@ -44,7 +44,6 @@ use co_core::{
     Exited,
     StartsAlone as _,
     Whole as _,
-    Wording,
     daemon::{
         RESTART,
         Restart,
@@ -72,6 +71,7 @@ use crate::{
         Ending,
         Mark,
     },
+    entry::Limit,
     report::{
         Report,
         Tested,
@@ -87,26 +87,15 @@ static WAITS: LazyLock<Regex> = pattern!(r"^waits ([0-9]{1,4})$");
 static STARTED: LazyLock<Regex> = pattern!(r"^started [0-9]+ ([0-9a-f]{32})$");
 /// Its word that it does not take a call, and why.
 static UNTAKEN: LazyLock<Regex> = pattern!(r"^refused: (?<why>.*)$");
-static ENDED: LazyLock<Regex> = pattern!(r"^ended ([0-9a-f]{32}) ([0-9]{1,3}) [0-9]+$");
+static ENDED: LazyLock<Regex> = pattern!(
+    r"^ended (?<word>[0-9a-f]{32}) (?:(?<code>[0-9]{1,3})|(?<limit>memory|time)) [0-9]+$"
+);
 
 /// The program that brings a job's files to the machine and has it run there.
 const SEND: &str = include_str!("../../../../server/send.sh");
 /// How the log begins once the machine works on the job; the commit follows.
 const BEGUN: &str = "away: on the other machine, commit ";
 
-/// What the machine says last where it gives a job up: its end says nothing of the code.
-const GIVEN_UP: [&str; 2] = [
-    "the build server's image lacks what these files need",
-    "the build server's machine ran out of memory",
-];
-
-/// How forge says that a compiler is not there. It ends with the same code as for a contract that does not compile.
-const FORGE_LACKS: &str = "error sending request for url";
-/// How cargo says that one of its commands is not there. It ends with the same code as for code that does not compile.
-const CARGO_LACKS: Wording = Wording::new(
-    "error: no such command: `",
-    "cargo ends with 101 for each failure",
-);
 /// The code of a command whose program is not there, as a shell and `env` give it.
 const NOT_FOUND: i32 = 127;
 
@@ -291,7 +280,6 @@ impl Opened<'_> {
                     log: Log::of(&mut *part.log, machine.kept),
                     offers: &mut *part.offers,
                     tests: Tests::of(part.command, &job.runners),
-                    lacks: false,
                     has_begun: false,
                     ending: None,
                     told: VecDeque::new(),
@@ -548,8 +536,6 @@ struct Heeded<'a> {
     log: Log<'a>,
     offers: &'a mut Offers,
     tests: Tests,
-    /// Whether forge says that a compiler is not there.
-    lacks: bool,
     /// Whether it began, in a job of several commands.
     has_begun: bool,
     /// How it ended, in a job of several commands; none before.
@@ -674,24 +660,34 @@ impl Heard<'_> {
                 }
             }
         };
-        let end = last.as_deref().and_then(|last| ENDED.captures(last));
+        let end = last
+            .as_deref()
+            .and_then(|last| ENDED.captures(last))
+            .filter(|end| end["word"] == *word);
         let code = end
-            .filter(|end| end[1] == *word)
-            .and_then(|end| end[2].parse::<u8>().ok())
+            .as_ref()
+            .and_then(|end| end.name("code")?.as_str().parse::<u8>().ok())
             .map(i32::from);
-        // It says so right behind what the job wrote last, which may be half a line.
-        let given_up = last.as_deref().filter(|_| code.is_none()).and_then(|last| {
-            let mut reasons = GIVEN_UP.into_iter();
-            reasons.find(|why| last.ends_with(why))
+        let limit = end.and_then(|end| match end.name("limit")?.as_str() {
+            "memory" => Some(Limit::Memory),
+            _ => Some(Limit::Time),
         });
         // The call ends with the job's code too.
         let ended = code.filter(|code| call.code() == Some(*code));
-        if let Some(last) = last.filter(|_| ended.is_none()) {
+        if let Some(last) = last.filter(|_| ended.is_none() && limit.is_none()) {
             self.keeps(&last, &begun);
         }
         self.log_ends();
-        if let Some(why) = given_up {
-            return Err(Stays::Here(why.to_owned()));
+        if let Some(limit) = limit {
+            let is_one = self.each.is_none();
+            let told = self.parts.into_iter().map(|part| match part.ending {
+                Some(end) => part.told(end.code, Some(end.took)),
+                None if is_one || part.has_begun => Err(Stays::Cut(limit)),
+                None => Err(Stays::Here(format!(
+                    "it was not reached: a command before it was {limit}"
+                ))),
+            });
+            return Ok(told.collect());
         }
         let code = ended.ok_or_else(|| self.lost())?;
         if self.each.is_none() {
@@ -742,8 +738,6 @@ impl Heeded<'_> {
     fn keeps(&mut self, line: &str) {
         for line in self.offers.read(line) {
             self.tests.line(&line);
-            self.lacks |= self.command.names("forge") && line.contains(FORGE_LACKS)
-                || self.command.names("cargo") && CARGO_LACKS.is_in(&line);
             if !line.trim().is_empty() {
                 self.told.truncate(TOLD - 1);
                 self.told.push_front(line.clone());
@@ -762,12 +756,6 @@ impl Heeded<'_> {
         if ran == 0 {
             if code == NOT_FOUND {
                 return Err(Stays::here("the other machine lacks a program of it"));
-            }
-            // A test may print the same words, once what it needs is there.
-            if code != 0 && (self.lacks || self.tests.lacks) {
-                return Err(Stays::here(
-                    "the other machine lacks a dependency of this commit",
-                ));
             }
             if code != 0 && self.tests.unstarted {
                 return Err(Stays::here(
