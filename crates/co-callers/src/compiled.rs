@@ -266,7 +266,7 @@ impl Network {
 
 /// What cargo says of a crate that it built or found built, among the lines of its messages.
 #[derive(Debug, Deserialize)]
-struct Message {
+pub(crate) struct Message {
     reason: String,
     package_id: Option<String>,
     manifest_path: Option<PathBuf>,
@@ -315,7 +315,7 @@ struct Span {
 
 impl Message {
     /// The crate in which the compiler finds an error, by its first file, and the error as it is shown.
-    fn error(&self) -> Option<(&Path, &str)> {
+    pub(crate) fn error(&self) -> Option<(&Path, &str)> {
         let remark = self.message.as_ref()?;
         let is_error = remark.level.starts_with("error");
         let shown = remark.rendered.as_deref().filter(|_| is_error)?;

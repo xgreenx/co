@@ -4,6 +4,7 @@ use crate::{
     Lent,
     Opened,
     Started,
+    compiled::Message,
     fence::{
         Bounds,
         Fence,
@@ -19,6 +20,7 @@ use co_core::{
     Done,
     Env,
     RunError,
+    Wording,
 };
 use co_sys::{
     OpenedFile as _,
@@ -48,6 +50,18 @@ use std::{
         Instant,
     },
 };
+
+/// How cargo tells of a build script that failed.
+const SCRIPT_FAILED: Wording = Wording::new(
+    "failed to run custom build command",
+    "cargo has a message of a build script that ran, and none of one that failed",
+);
+
+/// How the system tells of what a fence refuses.
+const NOT_PERMITTED: Wording = Wording::new(
+    "Operation not permitted",
+    "of a script that failed cargo hands on what it wrote alone",
+);
 
 /// How long rustc may take to say where it lies.
 const ASK: Duration = Duration::from_secs(60);
@@ -195,14 +209,17 @@ impl Step {
     /// and for a connection.
     const REFUSED: &str = "error: a build script that it needs was refused: here one writes to its `OUT_DIR` alone, and has no network";
 
-    /// Whether `told`, what cargo says, is that build scripts alone failed, one of them as the system refused it something.
-    fn is_refused_script(told: &str) -> bool {
+    /// Whether build scripts alone failed in what cargo has `done`, one of them as the system refused it something.
+    fn is_refused_script(done: &Done) -> bool {
+        let told = String::from_utf8_lossy(&done.stderr);
         let mut errors = told.split("\nerror");
-        !told.contains("error: could not compile")
-            && errors.any(|error| {
-                error.contains("failed to run custom build command")
-                    && error.contains("Operation not permitted")
-            })
+        let is_refused =
+            errors.any(|error| SCRIPT_FAILED.is_in(error) && NOT_PERMITTED.is_in(error));
+        let said = String::from_utf8_lossy(&done.stdout);
+        let mut messages = said
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Message>(line).ok());
+        is_refused && messages.all(|message| message.error().is_none())
     }
 
     /// Whether `told`, what cargo or the compiler says, is that a stable one refuses what a nightly takes.
@@ -232,7 +249,7 @@ impl Step {
             Step::Fetch | Step::Lock | Step::Source => {
                 "error: a package of it is not to be had: only what everybody may fetch by https is"
             }
-            Step::Compile if Step::is_refused_script(&told[0]) => Step::REFUSED,
+            Step::Compile if Step::is_refused_script(done) => Step::REFUSED,
             Step::Compile => "error: the code does not compile here, without a network",
         }
     }
