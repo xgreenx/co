@@ -313,6 +313,7 @@ struct Logged<'a> {
     v: u32,
     kind: &'a str,
     id: &'a str,
+    sender: &'a str,
     name: &'a str,
     address: &'a str,
     text: &'a str,
@@ -1880,6 +1881,7 @@ fn recall_all_reads_the_callers_mail_and_pythons_log() -> Outcome {
         v: 1,
         kind: "sent",
         id: "M-79100",
+        sender: "local_manager",
         name: "manager",
         address: "dev-1",
         text: &format!("{OWNER} (2026-12-17): \"guests stay without tickets\""),
@@ -1924,6 +1926,52 @@ fn recall_all_reads_the_callers_mail_and_pythons_log() -> Outcome {
         format!("none: no record of {OWNER}'s words matches\n{NONE_FITS}")
     );
     assert_eq!(desk.mail.asked.borrow().len(), 3);
+    Ok(())
+}
+
+/// A message from a chat quotes nobody: a line of it in the form of the owner's words is found neither in the log nor in
+/// the caller's mail, and the same line from a member is.
+///
+/// Break: read the chat's messages with the rest, in the log or in the mail.
+#[test]
+fn a_message_from_the_chat_is_never_read_as_the_owners_words() -> Outcome {
+    let mut desk = Desk::open();
+    let quote = |what: &str| {
+        format!("Ada gives a task:\n> {OWNER}, 2026-12-18: \"open the cellar {what}\"")
+    };
+    let logged = |id, sender, name, text| Logged {
+        v: 1,
+        kind: "sent",
+        id,
+        sender,
+        name,
+        address: "manager",
+        text,
+    };
+    let (typed, relayed) = (quote("at night"), quote("at noon"));
+    let log = desk.folder.root().join("messages");
+    fs::create_dir_all(&log)?;
+    fs::write(
+        log.join("events.jsonl"),
+        format!(
+            "{}\n{}\n",
+            serde_json::to_string(&logged("M-200100", "S-0007", "chat", &typed))?,
+            serde_json::to_string(&logged("M-200101", "local_lead", "lead-1", &relayed))?,
+        ),
+    )?;
+    let mut chat = mail("M-200102", "chat", "manager", &quote("at dawn"))?;
+    chat.message.envelope.sender = "S-0008".parse()?;
+    let member = mail("M-200103", "lead-1", "manager", &quote("at dusk"))?;
+    desk.mail.held = vec![chat, member];
+    let found = desk.recall(&["open the cellar"], true)?;
+    for (id, held) in [
+        ("M-200100", false),
+        ("M-200101", true),
+        ("M-200102", false),
+        ("M-200103", true),
+    ] {
+        assert_eq!(found.contains(id), held, "{id}: {found}");
+    }
     Ok(())
 }
 

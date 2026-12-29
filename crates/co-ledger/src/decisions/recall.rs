@@ -39,6 +39,7 @@ mod weigh;
 
 pub use unit::{
     Numbered,
+    Relay,
     Tier,
     Unit,
 };
