@@ -320,8 +320,9 @@ impl Compiles for OwnCompiler {
         }
         let ours = self.ours().map_err(for_now)?;
         // A task may name a repository of strangers, and its main branch is theirs too.
-        let is_others = matches!(place, Place::Stranger(_) | Place::Pointed { .. })
-            || !ours.holds(repo);
+        let is_main_ours = ours.holds(repo);
+        let is_others =
+            matches!(place, Place::Stranger(_) | Place::Pointed { .. }) || !is_main_ours;
         if !given.reads.is_empty() {
             // They may hold what is ours alone, and a stranger's build can carry it into its index.
             let withheld = match is_others {
@@ -370,6 +371,8 @@ impl Compiles for OwnCompiler {
             return made.map_err(|why| lacking.told(why));
         }
         let begins = match (is_others, given.reads.is_empty()) {
+            // What a build of theirs left in the folder of their main can take a test out of the list.
+            (true, _) if asked.lists && !is_main_ours => Begins::Empty,
             (true, _) => Begins::Others,
             (false, true) => Begins::Ours,
             (false, false) => Begins::Reading,
@@ -479,6 +482,8 @@ impl Compiles for OwnCompiler {
 /// Whose build begins in a folder, by what it may find there.
 #[derive(Clone, Copy)]
 enum Begins {
+    /// Code of others that finds nothing of a build before.
+    Empty,
     /// Code of others, which finds nothing that came from a folder of `[reads]`.
     Others,
     /// Ours, which gets no such folder now.
@@ -793,8 +798,11 @@ impl OwnCompiler {
         if folder.exists() {
             return Ok(());
         }
-        let is_closed =
-            matches!(build, Begins::Others) && had.try_exists().map_err(had.refused())?;
+        let is_closed = match build {
+            Begins::Empty => true,
+            Begins::Others => had.try_exists().map_err(had.refused())?,
+            Begins::Ours | Begins::Reading => false,
+        };
         if is_closed || !main.exists() {
             return fs::create_dir(folder).map_err(folder.refused());
         }

@@ -481,32 +481,40 @@ fn a_folder_that_does_not_go_keeps_no_other() -> Outcome {
 }
 
 /// Breaks: read what a command points at as our own code; begin it with what another change left there; have its last commit
-/// begin anew; or leave anything of it.
+/// begin anew; leave anything of it; or begin where main is other people's with what a build of that left, which can take a test
+/// out of the list.
 #[test]
 fn a_change_that_a_command_points_at_builds_as_other_people_s_and_goes() -> Outcome {
     let world = tempfile::tempdir()?;
-    let left = ["acme/station/main", "acme/station/pointed"];
+    let left = [
+        "acme/station/main",
+        "acme/station/pointed",
+        "nobody/station/main",
+    ];
     let compiler = compiler(world.path(), &left)?;
     let target = |of: &str| compiler.folder.join(of).join("target");
     fs::write(target(left[0]).join("main"), "")?;
     fs::write(target(left[1]).join("another"), "")?;
+    fs::write(target(left[2]).join("main"), "")?;
     let program = world.path().join("co");
-    let does = r#"finds=$(ls "$3/target"); touch "$3/target/one"; never $finds $6"#;
+    let does = r#"mkdir -p "$3/target"; finds=$(ls "$3/target"); touch "$3/target/one"; never $finds $6"#;
     fs::write(&program, script(does))?;
     fs::set_permissions(&program, Permissions::from_mode(0o755))?;
     let compiler = OwnCompiler {
         program,
         ..compiler
     };
-    let made = |digit: &str, first| -> Result<Unmade, Box<dyn Error>> {
+    let made = |repo: &str, digit: &str, first| -> Result<Unmade, Box<dyn Error>> {
         let at = (Place::Pointed { first }, Pace::Awaited);
         let commit = digit.repeat(40).parse()?;
-        let made = compiler.index(&"acme/station".parse()?, at, world.path(), &commit);
+        let made = compiler.index(&repo.parse()?, at, world.path(), &commit);
         Ok(made.expect_err("no commit"))
     };
     let says = |says: &str| Unmade::ByCommit(says.to_owned());
-    assert_eq!(made("a", true)?, says("main --others"));
-    assert_eq!(made("b", false)?, says("main one --others"));
+    assert_eq!(made("acme/station", "a", true)?, says("main --others"));
+    assert_eq!(made("acme/station", "b", false)?, says("main one --others"));
+    assert_eq!(made("nobody/station", "a", true)?, says("--others"));
+    assert_eq!(made("nobody/station", "b", false)?, says("one --others"));
     compiler.let_pointed_go(&"acme/station".parse()?);
     assert!(!compiler.folder.join(left[1]).exists());
     assert!(compiler.folder.join(left[0]).exists());
