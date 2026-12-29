@@ -221,16 +221,24 @@ impl MovedRepos {
             .or_else(|| pushed().then_some(Why::Branch))
     }
 
-    /// What may have moved the merge state of `pr`, whose checks are `ci`; none where no event did.
+    /// What may have moved `pr`, whose checks are `ci`; none where no event did.
     fn moves(&self, pr: &PullRequestRef, ci: Option<&Ci>) -> Option<Why> {
         let at = |ci: &Ci| self.heads.contains(&(pr.repo.clone(), ci.head.clone()));
-        self.shifts(pr, ci).or_else(|| self.speaks(pr)).or_else(|| {
-            if self.named.contains(pr) || ci.is_some_and(at) {
-                Some(Why::Check)
-            } else {
-                self.any.contains(&pr.repo).then_some(Why::Others)
-            }
-        })
+        let checked = self.named.contains(pr) || ci.is_some_and(at);
+        self.moves_by(pr, ci, checked)
+    }
+
+    /// The same, where `checked` says whether a check of it did.
+    fn moves_by(
+        &self,
+        pr: &PullRequestRef,
+        ci: Option<&Ci>,
+        checked: bool,
+    ) -> Option<Why> {
+        self.shifts(pr, ci)
+            .or_else(|| self.speaks(pr))
+            .or_else(|| checked.then_some(Why::Check))
+            .or_else(|| self.any.contains(&pr.repo).then_some(Why::Others))
     }
 
     /// What tells that `pr`, whose checks are `ci`, or the branch it merges into moved: any of its repository while `ci`
@@ -1070,17 +1078,24 @@ impl<'l> Look<'l> {
         kept
     }
 
-    /// Whether each of `prs` merges. It is asked again at another head, by `checks` or by the reviews `at_merge`.
+    /// Whether each of `prs` merges. It is asked again at another head, by `checks` or by the reviews `at_merge`, and once
+    /// those checks stand otherwise that GitHub goes by: the required ones, and all of them together. The end of any other
+    /// moves nothing.
     fn states<'m>(
         &mut self,
         prs: &BTreeSet<PullRequestRef>,
         checks: &ByPr<Ci>,
         at_merge: impl Iterator<Item = &'m AtMerge>,
     ) -> ByPr<Kept<MergeState>> {
-        let (outside, last, events) = (self.outside, self.last, self.events());
+        let (outside, last, heard) = (self.outside, self.last, self.heard);
+        let before =
+            |pr: &PullRequestRef| last.of(pr).and_then(|standing| standing.ci.as_ref());
         let pushed = |pr: &PullRequestRef| {
-            let before = last.of(pr).and_then(|standing| standing.ci.as_ref());
-            before.map(|ci| &ci.head) != checks.get(pr).map(|ci| &ci.head)
+            before(pr).map(|ci| &ci.head) != checks.get(pr).map(|ci| &ci.head)
+        };
+        let gate = |ci: &Ci| (ci.required_checks(), ci.outcome());
+        let checked = |pr: &PullRequestRef| {
+            !pushed(pr) && before(pr).map(gate) != checks.get(pr).map(gate)
         };
         let elsewhere = |one: &&AtMerge| {
             let merge = last
@@ -1105,10 +1120,12 @@ impl<'l> Look<'l> {
                             .then_some(Why::Working)
                     }
                 });
-                let moved = Look::moved(events, |moved| moved.moves(pr, checks.get(pr)));
+                let ci = checks.get(pr);
+                let owed = || last.owed.moves(pr, ci).map(|_| Why::Owed);
+                let moved = heard.moves_by(pr, ci, checked(pr)).or_else(owed);
                 if let Some(why) = moved.or(since) {
                     Heard::Moved(why)
-                } else if !working && checks.get(pr).is_some_and(Ci::ended) {
+                } else if !working && ci.is_some_and(Ci::ended) {
                     Heard::Same
                 } else {
                     Heard::Nothing
