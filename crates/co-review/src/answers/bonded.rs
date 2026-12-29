@@ -339,12 +339,13 @@ impl AnswerLog {
         left
     }
 
-    /// The reviewers that compared other sides, those that did so last first; whoever `is_author` tells is none of them.
-    fn compared_by(&self, is_author: impl Fn(&str) -> bool) -> IndexSet<&str> {
+    /// The reviewers that compared other sides, those that did so last first; whoever `has_written` a part of the change
+    /// is none of them.
+    fn compared_by(&self, has_written: impl Fn(&str) -> bool) -> IndexSet<&str> {
         let rows = self.0.iter().rev();
         rows.filter(|row| matches!(row.body, RowBody::SidesAnswered { .. }))
             .map(|row| row.session.as_str())
-            .filter(|session| !is_author(session))
+            .filter(|session| !has_written(session))
             .collect()
     }
 
@@ -534,12 +535,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 by: Compares::Author,
             });
         }
-        let task = store.load(at.task_id)?;
-        let author = task.prs.get(at.pr);
-        let is_author = |session: &str| {
-            author.is_some_and(|author| author == task.member_id(session))
+        // Read with all others, a task knows who wrote a part of the request by a row of theirs.
+        let tasks = store.tasks()?;
+        let task = tasks.iter().find(|task| task.id == at.task_id);
+        let has_written = |session: &str| {
+            let member = task.map_or(session, |task| task.member_id(session));
+            tasks.has_written(at.pr, member)
         };
-        let reviewers = log.compared_by(is_author);
+        let reviewers = log.compared_by(has_written);
         let of_each = reviewers.iter().map(|session| {
             let answers = log.sides_answered(session);
             AnswerLog::uncompared(&sides, |question| {
@@ -560,12 +563,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 told(&left),
                 at.pr
             );
-            let thread = task.thread(&at.pr.into());
+            let subject = at.pr.into();
+            let thread = task.map(|task| task.thread(&subject)).unwrap_or_default();
             let approved = thread.iter().rev().find(|entry| {
-                let verdict = entry.verdict();
-                verdict.is_some_and(|verdict| {
-                    verdict.decision == Decision::Approve && verdict.beside.is_none()
-                }) && !is_author(&entry.event.session)
+                let review = entry.review();
+                review.is_some_and(|review| review.decision == Decision::Approve)
             });
             let approved = approved.map(|entry| entry.event.session.as_str());
             let last = reviewers.first().copied().or(approved);

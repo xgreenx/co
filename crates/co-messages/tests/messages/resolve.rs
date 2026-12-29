@@ -2354,6 +2354,7 @@ fn an_ask_for_acts_keeps_them_when_handed_on_and_one_from_before_asks_for_words(
         id: desk.room.read(|mailroom| mailroom.next_id()),
         sender: "co-watch".to_owned(),
         text: format!("Your turn: {PR}."),
+        asks_back: true,
         acts: Vec::new(),
         ..desk.room.logged(sent.id)
     };

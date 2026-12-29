@@ -1452,8 +1452,44 @@ fn a_finding_the_lead_calls_no_fault_is_approved_over_in_the_lead_s_own_word() -
         .append(&bench.task, &member("team-lead"), linked.into(), None)?;
     assert_eq!(
         approve("peer", &lead).refused(),
-        "M-0007 is from the author of C-0001, who decides no finding on it"
+        "M-0007 is from the author of C-0001, or of a part of it, who decides no finding on it"
     );
+    Ok(())
+}
+
+/// Break: ask the request's own task alone for who wrote a part, and a team lead whose row of another task went in says that
+/// a finding there is no fault.
+#[test]
+fn a_lead_who_wrote_a_part_by_another_task_decides_no_finding() -> Outcome {
+    let bench = Bench::shipped()?;
+    let changes = bench.typed(&Doc::of("changes", &[KEPT]))?;
+    let given = Judgment {
+        typed: Some(&changes),
+        ..bench.ask()
+    };
+    bench.verdict("peer", given)?;
+    let no_fault = Judged {
+        wrong: Some("M-0007"),
+        ..OPEN
+    };
+    let typed = bench.typed(&Doc::of("approve", &[]).after(&[no_fault]))?;
+    let words = [Word {
+        id: "M-0007".to_owned(),
+        from: "local_team-lead".parse()?,
+        at: "2999-01-01T00:00:00+00:00".parse()?,
+        text: format!("Finding 1 of {URL} is no fault."),
+    }];
+    bench.joins_by_another_task("team-lead")?;
+    let refused = bench.verdict(
+        "peer",
+        Judgment {
+            typed: Some(&typed),
+            words: &words,
+            ..bench.ask()
+        },
+    );
+    let why = refused.refused();
+    assert!(why.contains("who decides no finding on it"), "{why}");
     Ok(())
 }
 
