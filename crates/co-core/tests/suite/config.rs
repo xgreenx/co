@@ -999,6 +999,82 @@ fn a_change_needs_its_paths_groups_then_its_tags_then_the_gate_s() {
     }
 }
 
+/// A change of texts alone needs no review that every other change needs, and still those of its other paths, its tags and
+/// the gate. Breaks: let one text among others do, take a list that is cut short, which names no file, for texts alone,
+/// read the rule for another repository, or leave it out of what a change needs whatever it changes.
+#[test]
+fn a_change_of_texts_alone_needs_none_of_what_every_change_needs() {
+    let company = Rewritten::new();
+    company.rewrite(
+        "routing.toml",
+        "[[review.path]]",
+        "[[review.texts]]\nrepo = \"Acme/App\"\nglobs = [\"docs/**\", \"build/*.toml\"]\n\n[[review.path]]",
+    );
+    let config = Config::load(&company.build()).expect("it loads");
+    let read = |repo: &str, files: &[&str], tags: &[&[&str]]| {
+        let repo: Repo = repo.parse().expect("a repo");
+        let files: Vec<String> = files.iter().map(|&file| file.to_owned()).collect();
+        let tags = groups(tags);
+        let every =
+            config.whatever_it_changes(&repo, &files, &tags.iter().collect::<Vec<_>>());
+        (
+            config.required(&repo, &files, GateName::Merge, &tags),
+            every.into_iter().cloned().collect::<Vec<_>>(),
+        )
+    };
+    let lead: &[&[&str]] = &[&["team-lead"]];
+    let both: &[&[&str]] = &[&["developer"], &["team-lead"]];
+    let texts = ["docs/menu.md", "build/oven.toml"];
+    assert_eq!(read("acme/app", &texts, &[]), (groups(lead), groups(lead)));
+    for (repo, files) in [
+        ("acme/app", &["docs/menu.md", "src/oven.rs"][..]),
+        ("acme/app", &[]),
+        ("acme/other", &texts),
+    ] {
+        assert_eq!(
+            read(repo, files, &[]),
+            (groups(both), groups(both)),
+            "{repo} {files:?}"
+        );
+    }
+    let designed = groups(&[&["architect"], &["team-lead"]]);
+    let design = ["docs/menu.md", "docs/design.md"];
+    assert_eq!(read("acme/app", &design, &[]).0, designed, "by a path");
+    assert_eq!(
+        read("acme/app", &texts, &[&["architect"]]).0,
+        designed,
+        "by a tag"
+    );
+}
+
+/// Where the gate asks for no review, a change of texts alone would merge unread. Breaks: load such a rule, or let one for
+/// every repository pass where the gate asks for none in one of them.
+#[test]
+fn texts_that_nobody_would_read_are_refused_when_the_tables_load() {
+    let gate = r#"requires = { "*" = [["team-lead"]], "acme/site" = [["code-owner"]] }"#;
+    let every = r#"requires = { "*" = [["team-lead"]] }"#;
+    let none_there = r#"requires = { "*" = [["team-lead"]], "acme/app" = [] }"#;
+    let load = |requires: &str, repo: &str| {
+        let company = Rewritten::new();
+        company.rewrite("approvals.toml", gate, requires);
+        let rule = format!(
+            "[[review.texts]]\nrepo = \"{repo}\"\nglobs = [\"docs/**\"]\n\n[[review.path]]"
+        );
+        company.rewrite("routing.toml", "[[review.path]]", &rule);
+        let refused = Config::load(&company.build()).err();
+        refused.map(|why| why.to_string())
+    };
+    for repo in ["acme/app", "*"] {
+        assert_eq!(load(every, repo), None, "{repo}");
+        let why = format!(
+            "review.texts of routing.toml, for docs/** in {repo}: gate.merge of approvals.toml asks for no review there, \
+             so nobody would read such a change"
+        );
+        assert_eq!(load(none_there, repo), Some(why));
+    }
+    assert_eq!(load(none_there, "acme/other"), None);
+}
+
 /// A review path glob matches as written, a leading `!` a literal character. Break: read the review globs with `!` as
 /// an exclusion, and the rule matches no path.
 #[test]
