@@ -179,7 +179,7 @@ pub struct VerdictArgs {
 }
 
 /// What a verdict says.
-#[derive(Clone, Debug, Args)]
+#[derive(Clone, Debug, Default, Args)]
 pub(crate) struct Said {
     /// approve or changes; none with --findings, which holds it. With neither, a pull request's reviewer reads the
     /// questions of its role, and no verdict is recorded.

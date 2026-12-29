@@ -3,7 +3,7 @@
 //!
 //! Each entry is read by itself, so that one refusal names every gap, and one that its reviewer filled in is kept as they
 //! wrote it. An entry that `co` writes names what it is about in full, and its judgement is empty: a forgotten one reads as a
-//! gap and never as judged.
+//! gap and never as judged. The form of a request, [`RequestForm`], is one too.
 
 use std::{
     collections::{
@@ -57,17 +57,28 @@ use crate::{
     outside::QuestionName,
 };
 
+mod request;
 mod writing;
 
+pub use request::{
+    Request,
+    RequestAt,
+    RequestForm,
+    ToMerge,
+};
 pub use writing::FormAt;
 
 /// The folder of a member's forms, in its work folder.
 const FOLDER: &str = "forms";
+/// What a review is called where a field of it is wrong.
+const FINDINGS: &str = "the findings";
 
 /// A field that is missing, unknown or of another type.
 #[derive(Debug, Error)]
-#[error("the findings{at}: {source}")]
+#[error("{of}{at}: {source}")]
 pub struct WrongField {
+    /// The document, as its writer knows it.
+    of: &'static str,
     /// The field, from the document's root: `.findings[0].fix`, or empty for the document.
     at: String,
     /// What reading it said.
@@ -87,14 +98,14 @@ impl fmt::Display for WrongFields {
 
 impl From<serde_path_to_error::Error<serde_json::Error>> for WrongFields {
     fn from(error: serde_path_to_error::Error<serde_json::Error>) -> WrongFields {
-        WrongFields(vec![WrongField::under("", error)])
+        WrongFields(vec![WrongField::under((FINDINGS, ""), error)])
     }
 }
 
 impl WrongField {
-    /// The field that `error` names below `root`.
+    /// The field that `error` names below `root` of the document `of`.
     fn under(
-        root: &str,
+        (of, root): (&'static str, &str),
         error: serde_path_to_error::Error<serde_json::Error>,
     ) -> WrongField {
         let below = error.path().to_string();
@@ -104,6 +115,7 @@ impl WrongField {
             field => format!("{root}.{field}"),
         };
         WrongField {
+            of,
             at,
             source: error.into_inner(),
         }
@@ -178,6 +190,45 @@ pub struct Filled {
     pub met: Vec<MetAnswer>,
 }
 
+impl Filled {
+    /// What `review` says, with the checks and the words on what was missed; each that is empty or wrong goes to `gaps`.
+    fn of(
+        gaps: &mut Gaps,
+        (checks, met): (&[Box<RawValue>], &[Box<RawValue>]),
+        critical: &Option<String>,
+        review: &Entries,
+    ) -> Option<Filled> {
+        let decision = review.decision();
+        let mut passed = Vec::new();
+        for (at, raw) in checks.iter().enumerate() {
+            let at = format!(".checks[{at}]");
+            // A `changes` merges nothing.
+            match gaps.one::<Check>(&at, raw) {
+                Some(check) if check.passed == Some(true) => passed.push(check.check),
+                Some(check)
+                    if check.passed.is_none() && decision != Some(Decision::Changes) =>
+                {
+                    gaps.empty(&format!("{at}.passed"), "true or false");
+                }
+                _ => {}
+            }
+        }
+        let met = met.iter().enumerate().filter_map(|(at, raw)| {
+            let at = format!(".met[{at}]");
+            let said: String = gaps.one(&at, raw)?;
+            said.parse().map_err(|why| gaps.wrong(&at, why)).ok()
+        });
+        let met = met.collect();
+        let findings = review.clone().settled().findings(gaps);
+        findings.map(|findings| Filled {
+            findings,
+            checks: passed,
+            critical: critical.clone(),
+            met,
+        })
+    }
+}
+
 /// Why a form does not read.
 #[derive(Debug, Error)]
 pub enum FormError {
@@ -219,24 +270,10 @@ struct Check {
     passed: Option<bool>,
 }
 
-impl ReviewForm {
-    /// Where the member whose work folder is `folder` has the form of its review of `request`, for `position` where it gives
-    /// it for one.
-    pub fn path(
-        folder: &Path,
-        request: &PullRequestRef,
-        position: Option<&str>,
-    ) -> PathBuf {
-        let repo = request.repo.as_str().replace('/', "-");
-        let position = position.map(|position| format!("-{position}"));
-        let position = position.unwrap_or_default();
-        folder
-            .join(FOLDER)
-            .join(format!("{repo}-{}{position}.json", request.number))
-    }
-
+/// A form in a file of its own.
+pub trait Form: Serialize + DeserializeOwned {
     /// The one at `path`.
-    pub fn read(path: &Path) -> Result<ReviewForm, FormError> {
+    fn read(path: &Path) -> Result<Self, FormError> {
         let bytes = fs::read(path).map_err(|source| match source.kind() {
             ErrorKind::NotFound => FormError::Absent(path.to_owned()),
             _ => FormError::Io {
@@ -252,7 +289,7 @@ impl ReviewForm {
     }
 
     /// Writes it to `path`, whole or not at all.
-    pub fn write(&self, path: &Path) -> Result<(), FormError> {
+    fn write(&self, path: &Path) -> Result<(), FormError> {
         let written = || {
             if let Some(folder) = path.parent() {
                 fs::create_dir_all(folder)?;
@@ -265,6 +302,25 @@ impl ReviewForm {
             path: path.to_owned(),
             source,
         })
+    }
+}
+
+impl Form for ReviewForm {}
+
+impl ReviewForm {
+    /// Where the member whose work folder is `folder` has the form of its review of `request`, for `position` where it gives
+    /// it for one.
+    pub fn path(
+        folder: &Path,
+        request: &PullRequestRef,
+        position: Option<&str>,
+    ) -> PathBuf {
+        let repo = request.repo.as_str().replace('/', "-");
+        let position = position.map(|position| format!("-{position}"));
+        let position = position.unwrap_or_default();
+        folder
+            .join(FOLDER)
+            .join(format!("{repo}-{}{position}.json", request.number))
     }
 
     /// This form, which nobody filled in and which asks `to_answer`, with what `old` holds of an earlier head and still stands
@@ -287,46 +343,19 @@ impl ReviewForm {
 
     /// The decision, once its reviewer wrote one.
     pub fn decision(&self) -> Option<Decision> {
-        serde_json::from_str(self.review.decision.get()).ok()
+        self.review.decision()
     }
 
     /// What its reviewer filled in; refused naming every gap.
     pub fn filled(&self) -> Result<Filled, WrongFields> {
         let mut gaps = Gaps::default();
-        let decision = self.decision();
-        let mut checks = Vec::new();
-        for (at, raw) in self.checks.iter().enumerate() {
-            let at = format!(".checks[{at}]");
-            // A `changes` merges nothing.
-            match gaps.one::<Check>(&at, raw) {
-                Some(check) if check.passed == Some(true) => checks.push(check.check),
-                Some(check)
-                    if check.passed.is_none() && decision != Some(Decision::Changes) =>
-                {
-                    gaps.empty(&format!("{at}.passed"), "true or false");
-                }
-                _ => {}
-            }
-        }
-        let met = self.met.iter().enumerate().filter_map(|(at, raw)| {
-            let at = format!(".met[{at}]");
-            let said: String = gaps.one(&at, raw)?;
-            match said.parse() {
-                Ok(met) => Some(met),
-                Err(why) => {
-                    gaps.wrong(&at, why);
-                    None
-                }
-            }
-        });
-        let met = met.collect();
-        let findings = self.review.clone().settled().findings(&mut gaps);
-        gaps.none_in(findings.map(|findings| Filled {
-            findings,
-            checks,
-            critical: self.critical.clone(),
-            met,
-        }))
+        let filled = Filled::of(
+            &mut gaps,
+            (&self.checks, &self.met),
+            &self.critical,
+            &self.review,
+        );
+        gaps.none_in(filled)
     }
 }
 
@@ -490,6 +519,11 @@ pub enum Moved {
 }
 
 impl Moved {
+    /// Where both heads are one.
+    fn nothing() -> Moved {
+        Moved::Files(BTreeSet::new())
+    }
+
     /// Whether it changed a file that `text` names.
     fn touches(&self, text: &str) -> bool {
         match self {
@@ -525,24 +559,26 @@ impl Known<'_> {
         position: Option<&str>,
         clone: Option<PathBuf>,
     ) -> Result<ReviewForm, serde_json::Error> {
-        let checks = self.checks.iter().map(|(check, files)| {
-            to_raw_value(&Check {
-                check: (*check).to_owned(),
-                files: files.iter().map(|file| (*file).to_owned()).collect(),
-                passed: None,
-            })
-        });
         Ok(ReviewForm {
             request: request.clone(),
             task,
             head: head.clone(),
             position: position.map(str::to_owned),
             clone,
-            checks: checks.collect::<Result<_, _>>()?,
+            checks: self.checks()?,
             critical: None,
             met: Vec::new(),
             review: self.review()?,
         })
+    }
+
+    /// The checks, of which nobody said yet whether they passed.
+    fn checks(&self) -> Result<Vec<Box<RawValue>>, serde_json::Error> {
+        raw(self.checks.iter().map(|(check, files)| Check {
+            check: (*check).to_owned(),
+            files: files.iter().map(|file| (*file).to_owned()).collect(),
+            passed: None,
+        }))
     }
 
     fn review(&self) -> Result<Entries, serde_json::Error> {
@@ -605,11 +641,16 @@ fn raw(
 }
 
 impl Entries {
+    /// The decision, once its reviewer wrote one.
+    fn decision(&self) -> Option<Decision> {
+        self.decision.says()
+    }
+
     /// Without the blank entries that its decision and what it read ask for no answer to: on a `changes`, the questions that
     /// wait for an approve; in a review of what changed since, the verdicts of others.
     fn settled(mut self) -> Entries {
-        let decision: Option<Decision> = serde_json::from_str(self.decision.get()).ok();
-        let read: Option<Scope> = serde_json::from_str(self.read.get()).ok();
+        let decision = self.decision();
+        let read: Option<Scope> = self.read.says();
         if decision == Some(Decision::Changes) {
             self.own.retain(|raw| {
                 let entry: Option<OwnAnswer> = raw.says();
@@ -753,10 +794,32 @@ impl Entry for RawValue {
 }
 
 /// Reads entries, and gathers what is wrong with them.
-#[derive(Debug, Default)]
-pub(crate) struct Gaps(Vec<WrongField>);
+#[derive(Debug)]
+pub(crate) struct Gaps {
+    of: &'static str,
+    wrong: Vec<WrongField>,
+}
+
+impl Default for Gaps {
+    fn default() -> Gaps {
+        Gaps::of(FINDINGS)
+    }
+}
 
 impl Gaps {
+    /// None yet, of the document that its writer knows as `of`.
+    fn of(of: &'static str) -> Gaps {
+        Gaps {
+            of,
+            wrong: Vec::new(),
+        }
+    }
+
+    /// Those of `more` after these.
+    fn join(&mut self, more: Gaps) {
+        self.wrong.extend(more.wrong);
+    }
+
     /// The entry `raw` at `at`; none where it is wrong.
     pub(crate) fn one<T: DeserializeOwned>(
         &mut self,
@@ -767,7 +830,7 @@ impl Gaps {
         match serde_path_to_error::deserialize(&mut json) {
             Ok(entry) => Some(entry),
             Err(error) => {
-                self.0.push(WrongField::under(at, error));
+                self.wrong.push(WrongField::under((self.of, at), error));
                 None
             }
         }
@@ -792,7 +855,8 @@ impl Gaps {
 
     /// The entry at `at` is wrong, as `why` says.
     fn wrong(&mut self, at: &str, why: impl fmt::Display) {
-        self.0.push(WrongField {
+        self.wrong.push(WrongField {
+            of: self.of,
             at: at.to_owned(),
             source: serde_json::Error::custom(why),
         });
@@ -800,9 +864,9 @@ impl Gaps {
 
     /// `whole`, where no entry is wrong.
     pub(crate) fn none_in<T>(self, whole: Option<T>) -> Result<T, WrongFields> {
-        match whole.filter(|_| self.0.is_empty()) {
+        match whole.filter(|_| self.wrong.is_empty()) {
             Some(whole) => Ok(whole),
-            None => Err(WrongFields(self.0)),
+            None => Err(WrongFields(self.wrong)),
         }
     }
 }

@@ -1,0 +1,220 @@
+//! The form of a request: what `co` writes into it, what reads as a gap, and what a push leaves of it.
+
+use std::{
+    collections::BTreeSet,
+    fs,
+};
+
+use co_core::PullRequestRef;
+use co_fixtures::tasks::{
+    URL,
+    pull,
+};
+use co_review::{
+    answers::{
+        AskedAt,
+        NoCallers,
+    },
+    form::{
+        Form as _,
+        Moved,
+        RequestAt,
+        RequestForm,
+    },
+};
+
+use crate::{
+    answers::Case,
+    fixture::{
+        LATER,
+        Outcome,
+    },
+};
+
+/// What the author writes in place of each blank.
+const SAID: &[(&str, &str)] = &[
+    (r#""look":"""#, r#""look":"co --version""#),
+    (r#""shows":"""#, r#""shows":"the new version""#),
+    (r#""decision": """#, r#""decision": "approve""#),
+    (r#""read": """#, r#""read": "whole""#),
+    (
+        r#""components": []"#,
+        r#""components": [{"name": "the call", "held": true, "why": "it has a limit", "shown": ["src/net.rs:3"]}]"#,
+    ),
+    (
+        r#""what":"""#,
+        r#""what":"A page that never answers no longer holds a reader up.""#,
+    ),
+    (r#""by_itself":null"#, r#""by_itself":true"#),
+];
+
+impl Case {
+    fn at<'a>(&'a self, pr: &'a PullRequestRef) -> AskedAt<'a> {
+        AskedAt {
+            task_id: &self.desk.task,
+            pr,
+            sha: &self.head,
+            callers: &NoCallers,
+            linted: None,
+        }
+    }
+
+    /// The form of the request that the developer gets, with nothing filled in.
+    fn request_form(&self) -> Outcome<RequestForm> {
+        let pr = pull(URL);
+        let co = self.desk.co("developer");
+        let asked = co.asks_of_author(&self.github, self.at(&pr))?;
+        let at = RequestAt {
+            request: &pr,
+            head: &self.head,
+            files: &["src/net.rs".to_owned()],
+            has_text: false,
+            rows: (&self.desk.task.parse()?, &["Core".to_owned()]),
+        };
+        Ok(co.request_form(&at, &asked)?)
+    }
+
+    /// `form` with each text of `said` in place of the blank before it, and each open question answered by a line.
+    fn filled_in(
+        &self,
+        form: &RequestForm,
+        said: &[(&str, &str)],
+    ) -> Outcome<RequestForm> {
+        let folder = self.desk.store().root().join("member");
+        let path = RequestForm::path(&folder, &form.request);
+        form.write(&path)?;
+        let mut text = fs::read_to_string(&path)?;
+        text = text.replace(r#""shown":"""#, r#""shown":"src/net.rs:3""#);
+        text = text.replace(r#""text": """#, r#""text": "Why it is there.""#);
+        for (blank, now) in said {
+            text = text.replace(blank, now);
+        }
+        fs::write(&path, text)?;
+        Ok(RequestForm::read(&path)?)
+    }
+
+    /// How many lines the task's logs hold.
+    fn logged(&self) -> Outcome<usize> {
+        Ok(self.record()?.lines().count())
+    }
+}
+
+/// Breaks: write a blank that reads as said; name the first gap alone; ask the author nothing before the link; record a
+/// question or an answer while the form is only written or checked.
+#[test]
+fn a_request_s_form_asks_all_at_once_and_writes_nothing() -> Outcome {
+    let case = Case::open("held")?;
+    let form = case.request_form()?;
+    let gaps = form
+        .filled()
+        .err()
+        .ok_or("a blank form is filled")?
+        .to_string();
+    for gap in [
+        "the form.text: is empty",
+        "the form.rows[0].look: ",
+        "the form.rows[0].shows: ",
+        "the form.answers[0]: is empty",
+        "the form.answers[1]: is empty",
+        "the form's review.decision: ",
+        "the form's review.read: ",
+        "the form.merge.what: is empty",
+        "the form.merge.by_itself: is empty",
+    ] {
+        assert!(gaps.contains(gap), "{gap}: {gaps}");
+    }
+
+    let filled = case.filled_in(&form, SAID)?.filled()?;
+    let answers = filled.answers.ok_or("no answer")?;
+    let pr = pull(URL);
+    let co = case.desk.co("developer");
+    co.may_answer(&case.github, case.at(&pr), &answers.given)?;
+    assert!(!fs::exists(case.record_path())?, "nothing is recorded");
+    assert_eq!(filled.rows, ["Core"]);
+    assert_eq!(filled.looks.len(), 1);
+    assert!(
+        filled
+            .merge
+            .by_itself
+            .is_some_and(|word| word.after.is_empty())
+    );
+    assert!(
+        filled
+            .merge
+            .text
+            .starts_with("What: A page that never answers")
+    );
+
+    let wrong = answers.text.replace("src/net.rs:3", "src/net.rs:99");
+    let refused = co.may_answer(&case.github, case.at(&pr), &wrong.parse()?);
+    assert!(refused.is_err(), "a line that is not there answers nothing");
+
+    let given = answers.given;
+    let answering = case.desk.answering(Some(&given));
+    co.ask_author(&case.github, case.at(&pr), answering, false)?;
+    let logged = case.logged()?;
+    let again = case.request_form()?;
+    let again = again.filled().err().ok_or("a blank form")?.to_string();
+    assert!(!again.contains(".answers["), "{again}");
+    assert_eq!(case.logged()?, logged);
+    Ok(())
+}
+
+/// Breaks: hand in a review that its author gave of an earlier head; lose what a push left as it was; or keep an answer
+/// about a file that it changed.
+#[test]
+fn a_push_leaves_the_text_and_the_merge_and_asks_the_review_again() -> Outcome {
+    let mut case = Case::open("held")?;
+    let old = case.filled_in(&case.request_form()?, SAID)?;
+    let same = case.request_form()?.keeping(old.clone(), None)?;
+    same.filled()?;
+
+    let lines = crate::answers::ONE;
+    case.push(LATER, lines);
+    let other = Moved::Files(BTreeSet::from(["src/other.rs".to_owned()]));
+    let kept = case.request_form()?.keeping(old.clone(), Some(&other))?;
+    assert_eq!(kept.head, case.head);
+    assert_ne!(kept.head, old.head);
+    let gaps = kept
+        .filled()
+        .err()
+        .ok_or("no review of this head")?
+        .to_string();
+    let lines: Vec<&str> = gaps.lines().collect();
+    assert_eq!(lines.len(), 2, "{gaps}");
+    assert!(
+        lines[0].starts_with("the form's review.decision: "),
+        "{gaps}"
+    );
+    assert!(lines[1].starts_with("the form's review.read: "), "{gaps}");
+
+    let own = Moved::Files(BTreeSet::from(["src/net.rs".to_owned()]));
+    let asked = case.request_form()?.keeping(old, Some(&own))?;
+    let gaps = asked.filled().err().ok_or("no answer stands")?.to_string();
+    assert!(gaps.contains("the form.answers[0]: is empty"), "{gaps}");
+    assert!(!gaps.contains(".merge"), "{gaps}");
+    Ok(())
+}
+
+/// Breaks: send a merge line that waits for its own request, or one that a person merges and that waits for others.
+#[test]
+fn a_merge_that_can_t_be_is_a_gap() -> Outcome {
+    let case = Case::open("held")?;
+    let form = case.filled_in(&case.request_form()?, SAID)?;
+    let own = format!(r#""after":["{URL}"]"#);
+    let gaps = case.filled_in(&form, &[(r#""after":[]"#, &own)])?.filled();
+    let gaps = gaps.err().ok_or("it waits for itself")?.to_string();
+    assert!(gaps.contains("the form.merge.after: "), "{gaps}");
+    let other = r#""after":["https://github.com/xgreenx/co/pull/1"]"#;
+    let person = [
+        (r#""after":[]"#, other),
+        (r#""by_itself":true"#, r#""by_itself":false"#),
+    ];
+    let gaps = case.filled_in(&form, &person)?.filled();
+    let gaps = gaps.err().ok_or("a person's merge waits")?.to_string();
+    assert!(
+        gaps.contains("only a request that merges by itself"),
+        "{gaps}"
+    );
+    Ok(())
+}

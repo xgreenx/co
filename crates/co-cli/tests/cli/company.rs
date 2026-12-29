@@ -6,6 +6,7 @@ mod changes;
 mod costs;
 mod design;
 mod finish;
+mod hand;
 mod leave;
 mod offers;
 mod plan;

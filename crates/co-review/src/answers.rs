@@ -64,15 +64,19 @@ mod traces;
 mod uses;
 mod ways;
 
-pub(crate) use asking::Picked;
 pub use asking::{
     AskedAt,
     AskedTask,
     ByContent,
     Ring,
+    ToAuthor,
     ToReview,
     ToldAuthor,
     Weighed,
+};
+pub(crate) use asking::{
+    AuthorPut,
+    Picked,
 };
 pub(crate) use bonded::Unfitting;
 pub use bonded::{

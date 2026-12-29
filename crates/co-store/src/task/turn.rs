@@ -585,6 +585,16 @@ impl Task {
         })
     }
 
+    /// Whether the last verdict of the PR's recorded author at `head` approves it.
+    pub fn self_approved(&self, pr: &impl NamesChange, head: &Sha) -> bool {
+        let thread = self.thread(&pr.subject());
+        let own = thread
+            .iter()
+            .filter(|entry| entry.own && entry.sha() == Some(head));
+        let last = own.filter_map(Entry::verdict).last();
+        last.is_some_and(|verdict| verdict.decision == Decision::Approve)
+    }
+
     /// The member and position that gave `entry`'s verdict; none for a message.
     fn seat<'t>(&'t self, entry: &Entry<'t>) -> Option<(&'t str, &'t str)> {
         let verdict = entry.verdict()?;

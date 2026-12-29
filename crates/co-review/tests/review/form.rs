@@ -16,6 +16,7 @@ use co_review::{
         NoCallers,
     },
     form::{
+        Form as _,
         FormAt,
         Moved,
         ReviewForm,
