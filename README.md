@@ -222,7 +222,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`questions.toml`](crates/co-fixtures/build/questions.toml) | the questions about a whole change |
 | [`scopes.toml`](crates/co-fixtures/build/scopes.toml) | what a change touches, such as SQL, a lock or a stored shape |
 | [`unreleased.toml`](crates/co-fixtures/build/unreleased.toml) | why each switch that is off is off, what it needs and who turns it on, and each trial's last day and lead |
-| [`fresh.toml`](crates/co-fixtures/build/fresh.toml) | after how many reviews a member's conversation begins anew |
+| [`fresh.toml`](crates/co-fixtures/build/fresh.toml) | after how many reviews a member's conversation begins anew, and from what length one at rest or a team lead's does |
 | [`page.toml`](crates/co-fixtures/build/page.toml) | what the owner's page shows and who gets in |
 | [`version.toml`](crates/co-fixtures/build/version.toml) | what `co version` tries before a version serves and looks at after it |
 | `web.toml` | the owner's page: `repository`, a public one on GitHub, and `commit`, on its `main` with the job `ci` of `.github/workflows/ci.yml` passed. `co update` lays the folder `page/` of that commit beside the program, starts the page's server again and asks it at `/commit` which commit it serves: where it does not answer with that one within a minute, the page before stands again until the file names another commit; [The owner's page](#the-owners-page) says what stands in the folder; without the file, a browser gets answers alone |
@@ -433,7 +433,7 @@ bin/co staff hire <its session id> reviewer --name rev-1
 
 ### Build server
 
-`[leaves]` in [`lanes.toml`](crates/co-fixtures/build/lanes.toml) names the folder with the address and the keys of another machine. The queue of `co run add` sends it the runs of every repository but those that `here` in that table names. A private repository goes there too, with a recipe on that machine: [`server/`](server/README.md) says how its files get there and who can read them. Where that machine has built a newer `main` than a commit stands on, it tests the merge of the two, as GitHub does, and the log says so.
+`[leaves]` in [`lanes.toml`](crates/co-fixtures/build/lanes.toml) names the folder with the address and the keys of another machine. The queue of `co run add` sends it the runs of every repository but those that `here` in that table names. Each branch has a folder there that stays, so a run compiles only what changed since the one before. A private repository goes there too, once a search found no key in its files: [`server/`](server/README.md) says how they get there and who can read them. Where that machine does not answer, the run starts here and says so. A commit of an open request from a stranger's fork starts nowhere before the manager starts it by hand.
 
 A `git push` of a member has its commit checked there first. It waits for the checks, says what it waits for, and prints all that they found, then whether the commit was pushed; it succeeds only then. A call that is cut off loses nothing: the checks go on, the push goes out once they pass, and a message tells its end to the member who started it. `push` in the repository's row says which commands check it, and `git push -o unchecked="<why>"` sends it without them. With `clippy = "here"` in that row the daemon says what Clippy finds, by the build of the commit's index on this machine, and that check waits for no other run; name it in the step before the tests, which are picked by the list that this build makes. The same answer has what `lints.toml` refuses, so that both are mended at once, with what the lints ask and which commands, routes and handlers lead to what the push changes. Where it runs Clippy, the manager alone starts that by hand. With `by_hand = "named"` in that row a member starts only tests by their names before the push.
 
@@ -523,6 +523,8 @@ The command gets a file of each version that may serve, the newest first, and fa
 ## Describe a change
 
 A change that somebody who uses `co` notices adds a file to `changes/`, so that two pull requests never meet in `CHANGELOG.md`. It holds one list item, as it is to stand there. Its name ends with the section: `faster-plan.changed.md`, or `.do.md` for what a company has to do and `.may.md` for what it may add.
+
+`co pr merge` prints each `.do.md` that a change brings and merges once `--done "<what you did>"` answers it: what was prepared, or who does what once the version serves. A version stops at each such note that has no answer yet, also where a change merged by itself or on GitHub, until `co version next --done` gives it.
 
 ```sh
 python3 -I changes/changes.py             # prints the next version's part

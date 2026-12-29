@@ -45,6 +45,7 @@ use co_review::{
         Leaving,
     },
     pr_row::RowOfPr,
+    summary::SummaryOf,
     wanted::Wanted,
 };
 use co_store::{
@@ -140,6 +141,28 @@ fn a_row_let_go_reads_free_again_and_keeps_its_summary() -> Outcome {
     let last = task.events.last().map(|event| &event.body);
     assert_alike!(last, Some(&Body::from(left)));
     assert!(!task.row_takes.contains_key("A"), "the take ended");
+    Ok(())
+}
+
+/// What a member says as it lets a row go is the row's newest summary; one that it gives back keeps the last. Breaks: leave
+/// the older summary standing; or put the let-go of a row given back, which says nothing of the work, in its place.
+#[test]
+fn a_let_go_is_the_newest_summary_of_its_row() -> Outcome {
+    let desk = desk()?;
+    let read = |row: &str| SummaryOf::read(&**desk.store(), desk.id(), row);
+    desk.co("dev-9").sum_up(desk.id(), "A", "Half of it.")?;
+    desk.co("dev-10").sum_up(desk.id(), "B", "The hinge.")?;
+    desk.co("dev-9").leave(desk.id(), "A", leaving()?)?;
+    let back = Leaving::back("It needs a locksmith.".to_owned(), None)?;
+    desk.co("dev-10").leave(desk.id(), "B", back)?;
+    let let_go = read("A")?.to_string();
+    let said = ":\nDone: the reader, on branch reader\nLeft: the writer\nTried and failed: one file a day\n\
+                Known from the work: the store locks\nWhat each answer changes: yes: one file; no: a file a task";
+    assert!(
+        let_go.contains(", dev-9 at ") && let_go.ends_with(said),
+        "{let_go}"
+    );
+    assert!(read("B")?.to_string().ends_with(":\nThe hinge."));
     Ok(())
 }
 

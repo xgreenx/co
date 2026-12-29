@@ -212,6 +212,7 @@ pub use event::{
     SplitWhy,
     Standing,
     StepTaken,
+    Summed,
     Tags,
     TakeSaid,
     Taken,

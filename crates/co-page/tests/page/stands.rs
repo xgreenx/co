@@ -10,7 +10,10 @@ use co_core::{
     StaffRow,
     daemon::Serves as _,
 };
-use co_fixtures::tasks::linked;
+use co_fixtures::tasks::{
+    linked,
+    pull,
+};
 use co_messages::traffic::{
     self,
     OpenAsk,
@@ -30,6 +33,12 @@ use co_page::{
         Tested,
         TestedRequest,
     },
+};
+use co_store::{
+    Comes,
+    Does,
+    LastMover,
+    Mover,
 };
 
 use crate::{
@@ -268,6 +277,28 @@ fn a_member_with_an_open_row_says_what_it_waits_for() {
         page.why(Now::default()),
         Some(Stands::Waits(waits(WaitsFor::Review, at(2)))),
         "nobody is there to review, and it is not itself whom it waits for"
+    );
+    page.movers
+        .finds(Some(Mover::Nobody(Comes::Other(pull(OPEN)))));
+    assert_eq!(
+        page.why(Now::default()),
+        Some(Stands::Waits(waits(WaitsFor::Merge, at(2)))),
+        "the last judgement goes before the log"
+    );
+    page.movers.finds(Some(Mover::Author(Does::Mend)));
+    assert_eq!(
+        page.why(Now::default()),
+        Some(Stands::Waits(Wait::default())),
+        "the move is its own"
+    );
+    page.movers.finds_last(Some(LastMover {
+        mover: Mover::Author(Does::Mend),
+        old: true,
+    }));
+    assert_eq!(
+        page.why(Now::default()),
+        Some(Stands::Waits(waits(WaitsFor::Review, at(2)))),
+        "something changed since, so the log goes first"
     );
 
     let page = busy();

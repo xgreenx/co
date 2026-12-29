@@ -7,6 +7,7 @@ use std::{
 };
 
 use co_core::{
+    Approvals,
     At,
     ChatPerson,
     ChatTaskId,
@@ -17,6 +18,7 @@ use co_core::{
     daemon::Serves,
 };
 use co_messages::{
+    files::Attached,
     members::{
         KeptStaff,
         Staff as _,
@@ -31,7 +33,10 @@ use co_messages::{
         },
         room::Part,
     },
-    word::Company as _,
+    word::{
+        Company as _,
+        Words,
+    },
 };
 use co_slack::{
     AskRoute,
@@ -69,6 +74,11 @@ use super::{
     },
     merged::Merged,
     news::Happened,
+    posted::{
+        Keeps,
+        Listing,
+        Posted,
+    },
     questions::Question,
 };
 use crate::cmd::daemon::now::Now;
@@ -81,7 +91,9 @@ const NO_RIGHT: &str = "It came over Slack and gives no right to merge, deploy, 
 /// The tasks people give in the chat, on their way to the team.
 pub struct ChatTasks {
     /// What was handed in.
-    pub file: HandedFile,
+    pub file: Arc<HandedFile>,
+    /// Where the files lie that came with it.
+    pub words: Arc<Words>,
     /// Who may give tasks.
     pub settings: Arc<Merged<SlackSettings>>,
     /// The company's tables, whose approvals hold the patterns of a credential, which no task may hold.
@@ -98,6 +110,15 @@ struct Letter {
     to: Vec<String>,
     text: String,
     asks: bool,
+    files: Vec<Attached>,
+}
+
+impl Letter {
+    /// It with `files`, which its text lists.
+    fn with<'f>(self, files: impl IntoIterator<Item = &'f Posted>) -> Letter {
+        let files = files.into_iter().filter_map(Posted::attached).collect();
+        Letter { files, ..self }
+    }
 }
 
 impl ChatTasks {
@@ -109,9 +130,9 @@ impl ChatTasks {
         let set = self.tables.now();
         let terms = Terms {
             settings: &settings,
-            approvals: &set.config.approvals,
+            keeps: self.keeps(&set.config.approvals),
         };
-        let answer = self.change(|handed| handed.take(task, terms, &opened, now))?;
+        let answer = self.change(|handed| handed.take(task, terms, &opened, now))??;
         self.tend();
         Ok(answer)
     }
@@ -123,9 +144,9 @@ impl ChatTasks {
         let set = self.tables.now();
         let terms = Terms {
             settings: &settings,
-            approvals: &set.config.approvals,
+            keeps: self.keeps(&set.config.approvals),
         };
-        let answer = self.change(|handed| handed.ask(ask, terms, now))?;
+        let answer = self.change(|handed| handed.ask(ask, terms, now))??;
         self.tend();
         Ok(answer)
     }
@@ -140,6 +161,23 @@ impl ChatTasks {
             self.change(|handed| handed.cancel(cancels, &settings, &opened, now))?;
         self.tend();
         Ok(cancelled)
+    }
+
+    /// What stores the files that come with words, by the patterns `approvals` of a credential.
+    fn keeps<'k>(&'k self, approvals: &'k Approvals) -> Keeps<'k> {
+        Keeps {
+            words: &self.words,
+            approvals,
+        }
+    }
+
+    /// `files`, which `by` posted, as a message lists them.
+    fn listing<'l>(&'l self, files: &'l [Posted], by: &'l str) -> Listing<'l> {
+        Listing {
+            files,
+            by,
+            words: &self.words,
+        }
     }
 
     /// The news after `after`; it waits for some until `deadline`.
@@ -315,10 +353,11 @@ impl ChatTasks {
              live yet, nothing of keys or money, nothing that somebody else asked, and none of the owner's words."
         );
         let text = format!(
-            "{from}, {right}, asks a question in {place}, {id}:\n{}{before}\n{frame}",
-            said.words
+            "{from}, {right}, asks a question in {place}, {id}:\n{}{before}{}\n{frame}",
+            said.words,
+            self.listing(&said.files, &from)
         );
-        Ok(vec![self.to_managers(text, true)?])
+        Ok(vec![self.to_managers(text, true)?.with(&said.files)])
     }
 
     /// Takes the asks of the tasks and the questions `ended` off the lists of whoever holds them.
@@ -352,10 +391,11 @@ impl ChatTasks {
             .as_ref()
             .map(ChatWords::to_string)
             .unwrap_or_default();
-        Ok(match &given.answer {
+        let files = self.listing(&given.files, &from);
+        let letters = match &given.answer {
             Handover::Added { id: Some(task) } => {
                 let text = format!(
-                    "{from} adds to {task}, a task from Slack:\n{words}\n{NO_RIGHT}"
+                    "{from} adds to {task}, a task from Slack:\n{words}{files}\n{NO_RIGHT}"
                 );
                 match self.to_lead(task, &text)? {
                     Some(letter) => vec![letter],
@@ -367,7 +407,7 @@ impl ChatTasks {
                     .task_of(given)
                     .map_or_else(String::new, |task| format!(" to {task}"));
                 let text = format!(
-                    "{from} adds{task}, which is not open yet:\n{words}\n{NO_RIGHT}"
+                    "{from} adds{task}, which is not open yet:\n{words}{files}\n{NO_RIGHT}"
                 );
                 vec![self.to_managers(text, true)?]
             }
@@ -384,7 +424,9 @@ impl ChatTasks {
             | Handover::NoRight
             | Handover::Credential
             | Handover::TooLong { .. } => Vec::new(),
-        })
+        };
+        let letters = letters.into_iter();
+        Ok(letters.map(|letter| letter.with(&given.files)).collect())
     }
 
     /// The message that brings the task `given` to the manager, with what was added to it so far and how it ends.
@@ -395,10 +437,12 @@ impl ChatTasks {
             || "(its words were forgotten)".to_owned(),
             ChatWords::to_string,
         );
-        let mut added = String::new();
+        let mut added = self.listing(&given.files, &from).to_string();
         for more in handed.added_to(given) {
             if let Some(words) = &more.words {
-                added += &format!("\n{} adds:\n{words}", self.name(&more.from)?);
+                let from = self.name(&more.from)?;
+                let files = self.listing(&more.files, &from);
+                added += &format!("\n{from} adds:\n{words}{files}");
             }
         }
         let text = format!(
@@ -407,7 +451,9 @@ impl ChatTasks {
              end it: `co slack done {id}` where it is done already, `co slack drop {id}` where nobody takes it on. `co msg \
              taken` does not end it: it comes again."
         );
-        self.to_managers(text, true)
+        let added = handed.added_to(given).flat_map(|more| &more.files);
+        let files = given.files.iter().chain(added);
+        Ok(self.to_managers(text, true)?.with(files))
     }
 
     /// The messages of `cancel`: whoever leads the open task closes it, and one that is not open yet has ended.
@@ -451,6 +497,7 @@ impl ChatTasks {
             to: self.now.staff.reach()?.directory.resolve(MANAGER)?,
             text,
             asks,
+            files: Vec::new(),
         })
     }
 
@@ -467,6 +514,7 @@ impl ChatTasks {
             to,
             text: text.to_owned(),
             asks: true,
+            files: Vec::new(),
         }))
     }
 
@@ -503,12 +551,14 @@ impl ChatTasks {
                     to,
                     text,
                     asks,
+                    files,
                 } in letters
                 {
                     records.push(Record::Sent(Sent {
                         sender: id.to_string(),
                         name: NAME.to_owned(),
                         notice: !asks,
+                        files,
                         ..WatcherNotice {
                             address,
                             to,

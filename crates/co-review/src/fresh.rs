@@ -1,26 +1,25 @@
-//! Members whose memory still holds work that is over, a row they ended or as many reviews as the company says: each
-//! begins an empty conversation before it takes something new.
+//! Members whose memory still holds work that is over: a row they ended, a piece that they left for the next one, or as
+//! many reviews as the company says; and team leads whose conversation grew too long. Each goes on in an empty
+//! conversation, and all but the leads write first how far they came with their rows.
 
 use std::{
     collections::BTreeMap,
     fmt,
-    fs,
-    path::{
-        Path,
-        PathBuf,
-    },
+    iter,
     sync::Arc,
 };
 
 use co_core::{
     At,
     Body,
+    ChangeName,
     Event,
     ForWhom,
     Left,
     MANAGER,
     PullRequestRef,
     TEAM_LEAD,
+    TaskId,
     daemon::Route,
 };
 use co_messages::messages::{
@@ -28,18 +27,22 @@ use co_messages::messages::{
     record::MessageId,
 };
 use co_store::{
+    order::Subtask,
     raised::TellsQuestions,
-    roster::Roster,
+    roster::{
+        Member,
+        Roster,
+    },
     store::{
         ReadStore,
         StoreError,
     },
     task::{
+        Of,
         Task,
         Tasks as _,
     },
 };
-use jiff::Timestamp;
 use serde::{
     Deserialize,
     Serialize,
@@ -51,7 +54,11 @@ use crate::{
         CompanyError,
         Named as _,
     },
-    fresh_reviews::FreshReviews,
+    fresh_reviews::{
+        FreshLeads,
+        FreshReviews,
+        LastCall,
+    },
     holds::TellsStages,
     last_row::{
         Board,
@@ -117,6 +124,155 @@ impl EndedRow {
     }
 }
 
+/// The next piece of a member, taken while its conversation held another.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TookRow {
+    /// The row.
+    pub row: Subtask,
+    /// When.
+    pub at: At,
+}
+
+impl fmt::Display for TookRow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "row `{}` of {}", self.row.row, self.row.task)
+    }
+}
+
+/// What a member did for rows in its conversation.
+#[derive(Debug, Default)]
+pub(crate) struct WorkedOn {
+    /// Each row that it wrote something for, with when it last did; none that it let go, whose account went with it.
+    pub(crate) rows: BTreeMap<Subtask, At>,
+    /// The last piece that it took after it had worked on another; none once it let that go.
+    pub(crate) next: Option<TookRow>,
+}
+
+impl WorkedOn {
+    /// What `events` tell, a member's own with their tasks, the oldest first, after its conversation began with the rows
+    /// `began`.
+    fn of(began: BTreeMap<Subtask, At>, events: &[(&Task, &Event)]) -> WorkedOn {
+        let mut worked = WorkedOn {
+            rows: began,
+            next: None,
+        };
+        for (task, event) in events {
+            let Ok(id) = task.id.parse() else {
+                continue;
+            };
+            let named = |row: &String| Subtask {
+                task: TaskId::clone(&id),
+                row: row.clone(),
+            };
+            let rows: Vec<String> = match &event.body {
+                Body::Taken(taken) => {
+                    let row = named(&taken.row);
+                    if taken.said.joins.is_none() && !worked.rows.is_empty() {
+                        worked.next = Some(TookRow { row, at: event.at });
+                        continue;
+                    }
+                    if worked.next.is_some() {
+                        continue;
+                    }
+                    vec![taken.row.clone()]
+                }
+                Body::Left(left) => {
+                    let row = named(&left.row);
+                    worked.next.take_if(|next| next.row == row);
+                    worked.rows.remove(&row);
+                    continue;
+                }
+                _ => WorkedOn::rows_of(task, event),
+            };
+            for row in &rows {
+                worked.rows.insert(named(row), event.at);
+            }
+        }
+        worked
+    }
+
+    /// The rows of `task` that a member worked on where the log has `event` of it, a take and a let-go aside. Its verdict on
+    /// its own request is the last that it writes of a round of mending.
+    fn rows_of(task: &Task, event: &Event) -> Vec<String> {
+        match &event.body {
+            Body::Finished(finished) => vec![finished.row.clone()],
+            Body::LookLater(later) => vec![later.row.clone()],
+            Body::PrRow(row) => {
+                iter::once(&row.row).chain(&row.beside).cloned().collect()
+            }
+            Body::PrLinked(linked) => {
+                let pr = linked.url.of(task).first();
+                task.rows_of(&*pr, Of::Any).to_vec()
+            }
+            Body::Verdict(verdict) => match verdict.subject.of(task).link() {
+                Some(pr) if Judged::is_own(task, event, pr) => {
+                    task.rows_of(pr, Of::Any).to_vec()
+                }
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        }
+    }
+
+    /// The piece that `session` took last before its conversation began, where nothing in the log of `tasks` says that it went
+    /// on with it before: the conversation began with it.
+    fn began_with(
+        tasks: &[Arc<Task>],
+        session: &str,
+        since: At,
+    ) -> BTreeMap<Subtask, At> {
+        let last = tasks.iter().filter_map(|task| {
+            let own = task.names.get(task.member_id(session))?;
+            let takes = task.row_takes.values();
+            let own = takes.filter(|take| take.name == *own && take.at <= since);
+            Some((own.map(|take| take.at).max()?, task))
+        });
+        let Some((_, task)) = last.max_by_key(|(at, _)| *at) else {
+            return BTreeMap::new();
+        };
+        let Ok(id) = task.id.parse::<TaskId>() else {
+            return BTreeMap::new();
+        };
+        let own = task
+            .events
+            .iter()
+            .rev()
+            .filter(|event| event.at <= since && event.session == session);
+        let mut after: Vec<&Event> = Vec::new();
+        for event in own {
+            after.push(event);
+            if matches!(&event.body, Body::Taken(taken) if taken.said.joins.is_none()) {
+                break;
+            }
+        }
+        let mut piece: Vec<&String> = Vec::new();
+        for event in after.into_iter().rev() {
+            match &event.body {
+                Body::Taken(taken) => match &taken.said.joins {
+                    Some(row) if !piece.contains(&row) => {}
+                    _ => piece.push(&taken.row),
+                },
+                Body::Left(left) => piece.retain(|row| **row != left.row),
+                Body::Summed(summed) if piece.contains(&&summed.row) => piece.clear(),
+                _ => {
+                    let rows = WorkedOn::rows_of(task, event);
+                    if rows.iter().any(|row| piece.contains(&row)) {
+                        piece.clear();
+                    }
+                }
+            }
+        }
+        let rows = piece.into_iter().map(|row| {
+            let row = Subtask {
+                task: id.clone(),
+                row: row.clone(),
+            };
+            (row, since)
+        });
+        rows.collect()
+    }
+}
+
 /// The requests of others that a member judged in one conversation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reviewed {
@@ -137,25 +293,39 @@ pub struct Rested {
     pub cold: bool,
 }
 
+/// A team lead's conversation that grew past what the company says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Long {
+    /// When it began.
+    pub since: At,
+    /// The tokens that its last call read.
+    pub tokens: u64,
+}
+
 /// Why nothing needs the memory of a member's conversation any more. It reads as what the member did in it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Over {
+    /// It worked on one piece and took the next, which goes into another request.
+    Took(TookRow),
     /// It ended a row of its own.
     Row(EndedRow),
     /// It judged as many requests as the company says.
     Reviews(Reviewed),
     /// It has nothing to go on with.
     Rested(Rested),
+    /// It leads, and each call reads too much.
+    Long(Long),
 }
 
 impl Over {
     /// When that was.
     pub fn at(&self) -> At {
         match self {
+            Over::Took(took) => took.at,
             Over::Row(ended) => ended.at,
             Over::Reviews(reviewed) => reviewed.at,
-            // Its note has to know all it wrote in the conversation.
             Over::Rested(rested) => rested.since,
+            Over::Long(long) => long.since,
         }
     }
 }
@@ -163,6 +333,7 @@ impl Over {
 impl fmt::Display for Over {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Over::Took(took) => write!(f, "took {took}"),
             Over::Row(ended) => write!(f, "ended {ended}"),
             Over::Reviews(Reviewed { requests: 1, .. }) => {
                 f.write_str("reviewed a request")
@@ -171,6 +342,9 @@ impl fmt::Display for Over {
                 write!(f, "reviewed {requests} requests")
             }
             Over::Rested(_) => f.write_str("came to rest"),
+            Over::Long(Long { tokens, .. }) => {
+                write!(f, "read {tokens} tokens at each call")
+            }
         }
     }
 }
@@ -189,13 +363,18 @@ impl<'t> Judged<'t> {
         let Some(pr) = verdict.subject.of(task).link() else {
             return;
         };
-        if task.self_reviewer(pr) == Some(task.member_id(&event.session)) {
+        if Judged::is_own(task, event, pr) {
             return;
         }
         let last = self.0.entry(pr).or_insert((task, event));
         if last.1.at < event.at {
             *last = (task, event);
         }
+    }
+
+    /// Whether whoever wrote `event` of `task` is the author of `pr`.
+    fn is_own(task: &Task, event: &Event, pr: &PullRequestRef) -> bool {
+        task.self_reviewer(pr) == Some(task.member_id(&event.session))
     }
 
     /// What they come to by `rule`. One that goes into another round is still in work, so its member keeps its memory for
@@ -234,28 +413,39 @@ impl<'t> Judged<'t> {
     }
 }
 
-/// The file in a member's work folder where it writes what its next conversation has to know.
-const NOTE: &str = "next.md";
-
-/// A member's note for its next conversation, which knows nothing but that and its card.
+/// An open row of a member, as its empty conversation reads of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HandOver(pub PathBuf);
+pub struct OpenRow {
+    /// The row.
+    pub row: Subtask,
+    /// What it waits for; none where its member can go on with it.
+    pub waits: Option<String>,
+    /// Its open requests.
+    pub requests: Vec<ChangeName>,
+    /// Whether somebody wrote how far it is.
+    pub summed: bool,
+}
 
-impl HandOver {
-    /// The note of `member`, whose folder is one of `work`.
-    pub fn of(work: &Path, member: &str) -> HandOver {
-        HandOver(work.join(member).join(NOTE))
-    }
-
-    /// When it was written; none where it says nothing.
-    pub fn written(&self) -> Option<Timestamp> {
-        let note = fs::metadata(&self.0).ok().filter(|note| note.len() > 0)?;
-        Timestamp::try_from(note.modified().ok()?).ok()
-    }
-
-    /// Whether it says something and was written after `at`.
-    pub fn written_since(&self, at: At) -> bool {
-        self.written().is_some_and(|written| written > at.into())
+impl fmt::Display for OpenRow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let OpenRow {
+            row,
+            waits,
+            requests,
+            summed,
+        } = self;
+        write!(f, "- {row}: ")?;
+        match waits {
+            Some(waits) => write!(f, "waits for {waits}")?,
+            None => f.write_str("you can go on with it")?,
+        }
+        for request in requests {
+            write!(f, ", {request}")?;
+        }
+        match summed {
+            true => write!(f, "; how far it is: `co summary {} {}`", row.task, row.row),
+            false => Ok(()),
+        }
     }
 }
 
@@ -264,88 +454,139 @@ impl HandOver {
 pub struct Due {
     /// What it did in its conversation, which is over.
     pub over: Over,
-    /// When it last wrote to a task's log, that included: an older note says nothing of it.
-    pub wrote: At,
-    /// Its note.
-    pub note: HandOver,
-    /// The messages it read since it wrote that: the note says nothing of them.
+    /// The rows it worked on in it without a summary of what it did last.
+    pub unsummed: Vec<Subtask>,
+    /// When it last wrote a summary in it; none where it wrote none.
+    pub summed: Option<At>,
+    /// Its open rows.
+    pub open: Vec<OpenRow>,
+    /// The messages it read since its last summary, or since the conversation was over: no summary says anything of them.
     pub read: Vec<MessageId>,
     /// What it left open by message.
     pub left_open: LeftOpen,
 }
 
 impl Due {
-    /// Whether its note is newer than all it wrote to a task's log, so that it can begin anew.
-    pub fn noted(&self) -> bool {
-        self.note.written_since(self.wrote)
+    /// Whether a summary stands for each row it worked on, so that it can begin anew. A team lead owes none.
+    pub fn is_summed(&self) -> bool {
+        self.unsummed.is_empty()
     }
 
     /// Whether it begins anew now: one at rest only once the cache holds its conversation no more.
     pub fn clears(&self) -> bool {
         let cached = matches!(self.over, Over::Rested(Rested { cold: false, .. }));
-        self.noted() && !cached
+        self.is_summed() && !cached
+    }
+
+    /// From when on the messages it read stand in no summary.
+    pub fn unsaid_since(&self) -> At {
+        self.summed.unwrap_or_else(|| self.over.at())
     }
 
     /// The same, knowing what the member left open by message; none while it is in the middle of a review, which it knows
-    /// from this conversation alone.
+    /// from this conversation alone. The next piece, a row's end and the latest number of reviews wait for none.
     pub fn leaving(self, left_open: LeftOpen) -> Option<Due> {
-        let reviews = matches!(self.over, Over::Reviews(Reviewed { full: false, .. }));
+        let reviews = matches!(
+            self.over,
+            Over::Reviews(Reviewed { full: false, .. }) | Over::Long(_)
+        );
         (!(reviews && left_open.reviews)).then_some(Due { left_open, ..self })
     }
 
-    /// What tells the member to write its note. One that only reviewed writes no account of that: the change, its task and
-    /// the decisions come with each review.
-    pub fn asks_note(&self) -> String {
-        let (over, note) = (&self.over, self.note.0.display());
-        let rows = "your open rows with their next step, and each open request with its link and what is left on it. Keep \
-                    it under 9 KB, so that one read shows it whole.";
-        let (next, holds) = match self.over {
-            Over::Row(_) => (
-                "so your next work begins in an empty conversation: `co` offers you nothing before, and clears this one",
-                rows,
-            ),
-            Over::Rested(_) => (
-                "and this conversation is long. Where the cache holds it no more when your next work comes, that begins in \
-                 an empty one: `co` clears this one",
-                rows,
-            ),
-            Over::Reviews(_) => (
-                "so your next review begins in an empty conversation: `co` clears this one",
-                "and your open rows with their next step. Write nothing about the reviews: what the next one needs comes \
-                 with it. Keep it under 3 KB.",
-            ),
+    /// What tells the member to write how far it came.
+    pub fn asks_summary(&self) -> String {
+        let over = &self.over;
+        if self.is_summed() {
+            return format!(
+                "You {over}, and a summary of each row stands. End your turn now: `co` clears this conversation by \
+                 itself."
+            );
+        }
+        let next = match over {
+            Over::Took(_) => {
+                "which begins in an empty conversation: do nothing for it in this one"
+            }
+            Over::Row(_) => "so your next work begins in an empty conversation",
+            Over::Reviews(_) => "so your next review begins in an empty conversation",
+            Over::Rested(_) | Over::Long(_) => {
+                "and this conversation is long, so your next work may begin in an empty one"
+            }
         };
+        let commands: Vec<String> = self
+            .unsummed
+            .iter()
+            .map(|row| format!("- `co summary {} {} --body-file -`", row.task, row.row))
+            .collect();
         format!(
-            "You {over}, {next} by itself once your note stands. Write {note} anew: the next conversation knows that file \
-             and your card, nothing else. Into it go your standing duties, every limit you were given, by whom and until \
-             when, such as a folder that stays closed, what you promised and to whom, {holds} The note is a plain file: \
-             of a finding told by message alone it names the message's id, never the finding: `co msg show <id>` prints \
-             it. Then end your turn."
+            "You {over}, {next}. First write how far you came with each of these rows. Whoever goes on with one, you \
+             included, knows its task, its talk and that text, nothing else:\n{}\nInto it go what is done and where, what \
+             is left with the next step first, what was tried and failed, what you promised and to whom, and every limit \
+             that holds for the row, by whom and until when. Everybody on the task reads it: of what was told by message \
+             alone it names the message's id, never the finding; one by which anybody takes funds stands there as `see my \
+             message to the team lead`. Then end your turn: `co` clears this conversation by itself.",
+            commands.join("\n")
         )
     }
 
-    /// What it says of the messages that its note does not know.
+    /// What it says of the messages that no summary knows.
     fn missed(&self) -> String {
         if self.read.is_empty() {
             return String::new();
         }
         let read: Vec<String> = self.read.iter().map(MessageId::to_string).collect();
         format!(
-            " It says nothing of {}, which you read after you wrote it: `co msg show <id>` prints each.",
+            " You read {} at its end, which no summary may know: `co msg show <id>` prints each.",
             read.join(", ")
         )
     }
 
     /// What the empty conversation reads first.
     pub fn begins(&self) -> String {
-        let (over, note) = (&self.over, self.note.0.display());
+        let over = &self.over;
+        if let Over::Long(_) = over {
+            return format!(
+                "This conversation is new: you {over} in the last one, whose memory is gone. Go on from the overview that \
+                 came as it started; `co staff overview` prints it anew.{}",
+                self.left_open
+            );
+        }
+        let next = match over {
+            Over::Took(took) => format!(
+                " Begin with row `{row}` of {task}: `co take {task} {row}` prints what it is, what was decided of it and its \
+                 steps.",
+                row = took.row.row,
+                task = took.row.task
+            ),
+            Over::Row(_) | Over::Reviews(_) | Over::Rested(_) | Over::Long(_) => {
+                String::new()
+            }
+        };
+        let open: String = self.open.iter().map(|row| format!("\n{row}")).collect();
+        let open = match open.is_empty() {
+            true => String::new(),
+            false => format!("\nYour open rows:{open}"),
+        };
         format!(
-            "This conversation is new: you {over} in the last one, whose memory is gone. Read {note} first, \
-             which you wrote for yourself there, with the Read tool, since `cat` cuts a long file, and go on from \
-             it.{}{}",
+            "This conversation is new: you {over} in the last one, whose memory is gone.{next}{}{}{open}",
             self.missed(),
             self.left_open
         )
+    }
+}
+
+impl FreshLeads {
+    /// `member` with the conversation that it runs since `since`, whose last call was `last`; none for one that is no team
+    /// lead, and while the conversation is short.
+    pub fn due(self, member: &Member, since: At, last: LastCall) -> Option<Due> {
+        let tokens = last.tokens;
+        (member.role == TEAM_LEAD && tokens > self.over).then(|| Due {
+            over: Over::Long(Long { since, tokens }),
+            unsummed: Vec::new(),
+            summed: None,
+            open: Vec::new(),
+            read: Vec::new(),
+            left_open: LeftOpen::default(),
+        })
     }
 }
 
@@ -377,7 +618,8 @@ pub struct Tells<'a> {
     pub stages: &'a dyn TellsStages,
 }
 
-/// Whose sessions begin an empty conversation once a row of their own has ended, or they gave enough reviews.
+/// Whose sessions begin an empty conversation once a row of their own has ended, they took their next piece, or they gave
+/// enough reviews.
 #[derive(Clone, Copy)]
 pub struct FreshStart<'a> {
     /// Whom the company names for it.
@@ -465,21 +707,53 @@ impl FreshStart<'_> {
         Ok(self.ended_in(&store.tasks()?.tasks, one))
     }
 
-    /// Those whose conversation is over, by session, and by what: the row they ended last, or enough reviews; of
-    /// `one` alone, where that names a session.
+    /// What each of them did for rows since its conversation began, by session, as `tasks` tell; of `one` alone, where that
+    /// names a session.
+    pub(crate) fn worked_in(
+        &self,
+        tasks: &[Arc<Task>],
+        one: Option<&str>,
+    ) -> BTreeMap<String, WorkedOn> {
+        let mut own: BTreeMap<&str, Vec<(&Task, &Event)>> = BTreeMap::new();
+        self.told(
+            (tasks, one),
+            |task, event| Some((event.session.as_str(), (task, event))),
+            |session, told| own.entry(session).or_default().push(told),
+        );
+        let mut since = self.since();
+        since.retain(|session, _| one.is_none_or(|one| one == *session));
+        let worked = since.into_iter().map(|(session, since)| {
+            let mut events = own.remove(session).unwrap_or_default();
+            // The newest first within a task: turned round, those of one moment stand as the log has them.
+            events.reverse();
+            events.sort_by_key(|(_, event)| event.at);
+            let began = WorkedOn::began_with(tasks, session, since);
+            (session.to_owned(), WorkedOn::of(began, &events))
+        });
+        worked.collect()
+    }
+
+    /// Those whose conversation is over, by session, and by what: the next piece they took, the row they ended last, or
+    /// enough reviews; of `one` alone, where that names a session.
     fn over(
         &self,
         store: &ReadStore,
         one: Option<&str>,
     ) -> Result<BTreeMap<String, Over>, StoreError> {
-        let rows = self.ended(store, one)?.into_iter();
+        let listing = store.tasks()?;
+        let rows = self.ended_in(&listing.tasks, one).into_iter();
         let mut over: BTreeMap<String, Over> = rows
             .map(|(session, ended)| (session, Over::Row(ended)))
             .collect();
+        let worked = self.worked_in(&listing.tasks, one).into_iter();
+        over.extend(
+            worked.filter_map(|(session, worked)| {
+                Some((session, Over::Took(worked.next?)))
+            }),
+        );
         let Some(rule) = self.reviews else {
             return Ok(over);
         };
-        let listing = store.tasks()?;
         let mut judged: BTreeMap<&str, Judged<'_>> = BTreeMap::new();
         self.told(
             (&listing.tasks, one),
@@ -515,58 +789,38 @@ impl FreshStart<'_> {
             .map(|(session, row)| (session, Over::Row(row)))
             .collect();
         let unneeded = self.unneeded(store, over, tells, allowance)?.into_iter();
-        let rows = unneeded.filter_map(|(session, (over, _))| match over {
+        let rows = unneeded.filter_map(|(session, due)| match due.over {
             Over::Row(row) => Some((session, row)),
-            Over::Reviews(_) | Over::Rested(_) => None,
+            Over::Took(_) | Over::Reviews(_) | Over::Rested(_) | Over::Long(_) => None,
         });
         Ok(rows.collect())
     }
 
-    /// The members whose conversation is over and whose memory nothing needs any more, each with its note; of `one` alone,
-    /// where that names a session. `allowance` is what a member may hold, and `work` holds the members' folders.
+    /// The members whose conversation is over and whose memory nothing needs any more; of `one` alone, where that names a
+    /// session. `allowance` is what a member may hold.
     pub fn due(
         &self,
         store: &ReadStore,
         tells: Tells<'_>,
-        (allowance, one): (u8, Option<&str>),
-        work: &Path,
+        allowance: u8,
+        one: Option<&str>,
     ) -> Result<BTreeMap<String, Due>, CompanyError> {
         let over = self.over(store, one)?;
-        let unneeded = self.unneeded(store, over, tells, allowance)?;
-        Ok(self.with_notes(unneeded, work))
+        self.unneeded(store, over, tells, allowance)
     }
 
-    /// Each of `unneeded` with its note below `work`.
-    fn with_notes(
-        &self,
-        unneeded: BTreeMap<String, (Over, At)>,
-        work: &Path,
-    ) -> BTreeMap<String, Due> {
-        let due = unneeded.into_iter().filter_map(|(session, (over, wrote))| {
-            let due = Due {
-                over,
-                wrote,
-                note: HandOver::of(work, &self.roster.by_session(&session)?.name),
-                read: Vec::new(),
-                left_open: LeftOpen::default(),
-            };
-            Some((session, due))
-        });
-        due.collect()
-    }
-
-    /// Those of `over` whose memory nothing needs any more, each with when it last wrote to a task's log: none that
-    /// still writes a row which it can work on now, or could without a hold of the owner's. At a row's end that is one
-    /// it took in the same conversation; reviews and a rest end none in the middle of any row. What waits for others needs
-    /// no memory. `tells` says what rows wait for and how far they are: a question it does not know would pass
-    /// for a wait, and a half-written row for nothing to remember.
+    /// Those of `over` whose memory nothing needs any more. The next piece ends it whatever stands of the one before. After
+    /// anything else it is none that still writes a row which it can work on now, or could without a hold of the owner's:
+    /// at a row's end that is one it took in the same conversation; reviews and a rest end none in the middle of any row.
+    /// What waits for others needs no memory. `tells` says what rows wait for and how far they are: a question it does not
+    /// know would pass for a wait, and a half-written row for nothing to remember.
     fn unneeded(
         &self,
         store: &ReadStore,
         over: BTreeMap<String, Over>,
         tells: Tells<'_>,
         allowance: u8,
-    ) -> Result<BTreeMap<String, (Over, At)>, CompanyError> {
+    ) -> Result<BTreeMap<String, Due>, CompanyError> {
         if over.is_empty() {
             return Ok(BTreeMap::new());
         }
@@ -574,31 +828,73 @@ impl FreshStart<'_> {
         let plan = |id: &str| store.plan(id);
         let open = Open::of(store)?;
         let told = tells.questions.named_in(store, open.tasks())?;
-        let wrote = |session: &str, ended: At| {
-            let last = open.tasks().iter().filter_map(|task| {
-                let since = task
-                    .events
-                    .iter()
-                    .rev()
-                    .take_while(|event| event.at > ended);
-                since
-                    .map(|event| (event.at, &event.session))
-                    .find(|(_, by)| *by == session)
-            });
-            last.map(|(at, _)| at).max().unwrap_or(ended)
-        };
-        let over: Vec<_> = over
-            .into_iter()
-            .map(|(session, over)| (wrote(&session, over.at()), session, over))
-            .collect();
         let board = Board::of(Crew::of(roster, allowance), open, plan, &told)?;
         let board = board.told(tells.stages.stages());
-        let unneeded = over.into_iter().filter_map(|(wrote, session, over)| {
-            let keeps =
-                self.keeps_memory(&board, &session, !matches!(over, Over::Row(_)));
-            (!keeps).then_some((session, (over, wrote)))
-        });
-        Ok(unneeded.collect())
+        let listing = store.tasks()?;
+        let mut due = BTreeMap::new();
+        for (session, over) in over {
+            let keeps = match &over {
+                Over::Took(_) => false,
+                Over::Row(_) => self.keeps_memory(&board, &session, false),
+                Over::Reviews(_) | Over::Rested(_) | Over::Long(_) => {
+                    self.keeps_memory(&board, &session, true)
+                }
+            };
+            let Some(member) = roster.by_session(&session).filter(|_| !keeps) else {
+                continue;
+            };
+            let (unsummed, summed) = self.summed_in(store, &listing.tasks, &session)?;
+            let open = board.open_rows(member);
+            let one = Due {
+                over,
+                unsummed,
+                summed,
+                open,
+                read: Vec::new(),
+                left_open: LeftOpen::default(),
+            };
+            due.insert(session, one);
+        }
+        Ok(due)
+    }
+
+    /// The rows that `session` worked on in its conversation and has still, without a summary of what it did last, and when it
+    /// wrote the newest of the others.
+    fn summed_in(
+        &self,
+        store: &ReadStore,
+        tasks: &[Arc<Task>],
+        session: &str,
+    ) -> Result<(Vec<Subtask>, Option<At>), CompanyError> {
+        let since = self
+            .roster
+            .running
+            .get(session)
+            .map(|running| running.since);
+        let worked = self.worked_in(tasks, Some(session)).remove(session);
+        let mut unsummed = Vec::new();
+        let mut summed = None;
+        for (row, wrote) in worked.unwrap_or_default().rows {
+            let Some(task) = tasks.iter().find(|task| task.id == row.task.as_str())
+            else {
+                continue;
+            };
+            let own = task.names.get(task.member_id(session));
+            let plan = store.plan(&task.id)?;
+            let rows = plan.rows();
+            let planned = rows.iter().find(|one| one.id() == row.row);
+            let take = planned.and_then(|one| task.take_of(one));
+            // Whoever has it now writes of it.
+            if !take.is_some_and(|take| own == Some(&take.name)) {
+                continue;
+            }
+            let last = task.summaries.get(&row.row).map(|summary| summary.at);
+            match last.filter(|at| *at >= wrote && Some(*at) >= since) {
+                Some(at) => summed = summed.max(Some(at)),
+                None => unsummed.push(row),
+            }
+        }
+        Ok((unsummed, summed))
     }
 
     /// Whether `session`, whose conversation ended by an ended row or else (`between_rows`), still writes a row on
@@ -637,11 +933,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// The members whose memory nothing needs any more, as [`FreshStart::due`] finds them; `one` alone, where that names a
-    /// session. `work` holds the members' folders.
+    /// session.
     pub fn due_fresh(
         &self,
         roster: &Roster,
-        work: &Path,
         one: Option<&str>,
     ) -> Result<BTreeMap<String, Due>, CompanyError> {
         let allowance = self.config.routing.allowance;
@@ -649,17 +944,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         self.fresh_start(roster, reviews.as_ref()).due(
             self.store.as_ref(),
             self.tells(),
-            (allowance, one),
-            work,
+            allowance,
+            one,
         )
     }
 
     /// The member with `session` of `roster`, whose long conversation came to rest, `cold` where the cache holds it no
-    /// more; none for one that never begins anew, and while it writes a row it took. `work` holds the members' folders.
+    /// more; none for one that never begins anew, and while it writes a row it took.
     pub fn due_at_rest(
         &self,
         roster: &Roster,
-        work: &Path,
         session: &str,
         cold: bool,
     ) -> Result<Option<Due>, CompanyError> {
@@ -670,8 +964,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let over = Over::Rested(Rested { since, cold });
         let over = BTreeMap::from([(session.to_owned(), over)]);
         let (store, allowance) = (self.store.as_ref(), self.config.routing.allowance);
-        let unneeded = fresh.unneeded(store, over, self.tells(), allowance)?;
-        Ok(fresh.with_notes(unneeded, work).remove(session))
+        let mut due = fresh.unneeded(store, over, self.tells(), allowance)?;
+        Ok(due.remove(session))
     }
 
     fn tells(&self) -> Tells<'_> {

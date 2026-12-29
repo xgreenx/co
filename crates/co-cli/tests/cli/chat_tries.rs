@@ -3,20 +3,24 @@
 use std::{
     error::Error,
     fs,
+    path::Path,
 };
 
 use co_cli::cmd::slack::try_answers::{
     Basis,
+    Beside,
     Questions,
     Tried,
 };
 use co_core::{
     Build,
     Config,
+    attached::FileKind,
 };
 use co_reader::{
     Ask,
     AskError,
+    GivenFile,
     Leaving,
     OwnSites,
     Page,
@@ -62,7 +66,15 @@ impl Mind for Model {
             (asked.level, asked.rules),
             (SlackLevel::Company, "Name the unit.")
         );
+        let files: Vec<_> = asked.files.iter().map(GivenFile::kind).collect();
         match asked.question {
+            "Files" => {
+                assert_eq!(files, [Some(FileKind::Text), None]);
+                Ok(Replied {
+                    reply: Reply::Unknown,
+                    spent,
+                })
+            }
             "Unproved" => Err(ReplyError::Unproved { spent }),
             "Unserved" => Err(ReplyError::Unserved { spent }),
             "Secret" => Ok(Replied {
@@ -106,6 +118,10 @@ impl Mind for Model {
             }
         }
     }
+
+    fn clean(&self, _: &mut [GivenFile], _: &SlackSettings) {
+        panic!("a trial hands nothing on")
+    }
 }
 
 fn basis() -> Basis {
@@ -124,9 +140,19 @@ fn basis() -> Basis {
     }
 }
 
+/// What becomes of the questions of `file`, whose own files lie in `folder`.
+fn tried_beside(folder: &Path, file: &str) -> Outcome<Vec<Tried>> {
+    let approvals = Config::load(&Build::compiled())?.approvals;
+    let beside = Beside {
+        folder,
+        approvals: &approvals,
+    };
+    Ok(basis().tried(file.parse()?, beside, &Model)?)
+}
+
 /// What becomes of the questions of `file`.
 fn tried(file: &str) -> Outcome<Vec<Tried>> {
-    Ok(basis().tried(file.parse::<Questions>()?, &Model)?)
+    tried_beside(Path::new("/"), file)
 }
 
 /// Break: leave the page of one question there for the next, or the thread out.
@@ -152,6 +178,20 @@ fn a_question_goes_with_its_own_thread_and_page_alone() -> Outcome {
     let tried = tried(file)?;
     assert_eq!(tried.len(), 2);
     assert!(tried.iter().all(Tried::is_tested));
+    Ok(())
+}
+
+/// Breaks: look for a file from the folder that the program runs in; or say nothing of one that is left out.
+#[test]
+fn a_question_goes_with_the_files_it_names() -> Outcome {
+    let folder = tempfile::tempdir()?;
+    fs::write(folder.path().join("log"), "It broke.")?;
+    fs::write(folder.path().join("film"), [0, 1, 2])?;
+    let file = "[[question]]\ntext = \"Files\"\nfiles = [\"log\", \"film\"]";
+    let told = tried_beside(folder.path(), file)?[0].to_string();
+    let files = "\nfiles: I read file 1, a text. I left out file 2: it is no picture, PDF or plain text. ";
+    assert!(told.contains(files), "{told}");
+    assert!(tried_beside(folder.path(), &file.replace("log", "gone")).is_err());
     Ok(())
 }
 

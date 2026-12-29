@@ -20,8 +20,10 @@ use std::{
 
 use clap::Args;
 use co_core::{
+    Approvals,
     Refusal,
     System,
+    attached::FileKind,
     daemon::{
         Route,
         Serves as _,
@@ -34,9 +36,13 @@ use co_messages::answer::{
     Asking,
 };
 use co_reader::{
+    Allowance,
     Ask,
     AskError,
     Earlier,
+    FileContent,
+    FilesTold,
+    GivenFile,
     Page,
     Payer,
     Replied,
@@ -85,7 +91,8 @@ const GIT: &str = "git";
 pub struct TriesAnswers {
     /// The questions, a TOML file: a `[[question]]` each with its `text`, the `thread` before it as a list of `{ by = "Ada",
     /// text = "…" }`, where `by = "you"` is the application's own earlier words, and a `page` with a `name` and a `text` that
-    /// this question alone finds beside the sources. `kind`, `says`, `never`, `source` and `line` say what a right answer
+    /// this question alone finds beside the sources. `files` are the paths of files that came with it, from the folder of
+    /// the TOML file. `kind`, `says`, `never`, `source` and `line` say what a right answer
     /// is, for whoever reads it: they are passed over, as `[commits]` is.
     #[arg(long, value_name = "TOML")]
     file: PathBuf,
@@ -156,6 +163,8 @@ struct Question {
     text: String,
     #[serde(default)]
     thread: Vec<Remark>,
+    #[serde(default)]
+    files: Vec<PathBuf>,
     page: Option<Sheet>,
     #[serde(default, rename = "kind")]
     _kind: IgnoredAny,
@@ -199,6 +208,38 @@ impl From<Sheet> for Page {
             text,
             level: SlackLevel::Company,
         }
+    }
+}
+
+/// Where the files that questions name lie, and what each is looked at for before anybody reads it.
+#[derive(Clone, Copy, Debug)]
+pub struct Beside<'b> {
+    /// The folder their paths start from.
+    pub folder: &'b Path,
+    /// The patterns of a credential.
+    pub approvals: &'b Approvals,
+}
+
+impl Beside<'_> {
+    /// The files at `paths`, as they would come from Slack with one question.
+    fn files(&self, paths: &[PathBuf]) -> Result<Vec<GivenFile>, Refusal> {
+        let mut left = Allowance::default();
+        let files = paths.iter().zip(1..).map(|(path, number)| {
+            let path = self.folder.join(path);
+            let bytes = fs::read(&path).map_err(|e| refused(&path, &e))?;
+            let name = path.file_name().unwrap_or_default();
+            let content = match left.take(bytes.len() as u64) {
+                Ok(()) => FileContent::of(bytes.into(), self.approvals),
+                Err(why) => FileContent::Left(why),
+            };
+            Ok(GivenFile {
+                number,
+                name: name.to_string_lossy().into_owned().into(),
+                earlier: false,
+                content,
+            })
+        });
+        files.collect()
     }
 }
 
@@ -272,17 +313,22 @@ impl Basis {
         told
     }
 
-    /// What `mind` makes of each of `questions`, asked by somebody in a channel. Each is sorted first, as in Slack, and
-    /// answered whatever it is sorted as.
+    /// What `mind` makes of each of `questions`, asked by somebody in a channel, with its files, which lie `beside` them.
+    /// Each is sorted first, as in Slack, and answered whatever it is sorted as.
     pub fn tried(
         &self,
         questions: Questions,
+        beside: Beside<'_>,
         mind: &impl Mind,
     ) -> Result<Vec<Tried>, Refusal> {
         let settings: SlackSettings = self.settings.parse().map_err(Refusal::of)?;
         let mut asked = Vec::new();
         for Question {
-            text, thread, page, ..
+            text,
+            thread,
+            files,
+            page,
+            ..
         } in questions.question
         {
             let mut basis = self.clone();
@@ -293,7 +339,7 @@ impl Basis {
             let thread: Vec<Earlier> = thread
                 .map(|Remark { by, text }| Earlier { by, text })
                 .collect();
-            asked.push((text, thread, basis.shelf));
+            asked.push((text, thread, beside.files(&files)?, basis.shelf));
         }
         let mut tried = Vec::with_capacity(asked.len());
         for some in asked.chunks(settings.limits.at_once.get()) {
@@ -301,19 +347,24 @@ impl Basis {
                 let settings = &settings;
                 let running: Vec<_> = some
                     .iter()
-                    .map(|(question, thread, shelf)| {
+                    .map(|(question, thread, files, shelf)| {
+                        let kinds: Vec<FileKind> =
+                            files.iter().filter_map(GivenFile::kind).collect();
                         scope.spawn(move || Tried {
                             question: question.clone(),
+                            files: files.clone(),
                             sorted: mind.sort(
                                 Written {
                                     message: question,
                                     in_task: false,
+                                    files: &kinds,
                                 },
                                 settings,
                             ),
                             replied: mind.reply(&ChatQuestion {
                                 question,
                                 thread,
+                                files,
                                 shelf,
                                 level: SlackLevel::Company,
                                 rules: &self.rules,
@@ -339,6 +390,7 @@ impl Basis {
 #[derive(Debug)]
 pub struct Tried {
     question: String,
+    files: Vec<GivenFile>,
     sorted: Result<Ask, AskError>,
     replied: Result<Replied, ReplyError>,
 }
@@ -365,6 +417,9 @@ impl Tried {
 impl fmt::Display for Tried {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "question:\n{}", Quoted(&self.question))?;
+        if !self.files.is_empty() {
+            writeln!(f, "files: {}", FilesTold(&self.files))?;
+        }
         match &self.sorted {
             Ok(ask) => {
                 let ask = match ask {
@@ -436,7 +491,11 @@ impl TriesAnswers {
             approvals: ctx.company.config()?.approvals.clone(),
         };
         ctx.out.print(basis.commits())?;
-        let tried = basis.tried(questions, &answers)?;
+        let beside = Beside {
+            folder: self.file.parent().unwrap_or(Path::new(".")),
+            approvals: &answers.approvals,
+        };
+        let tried = basis.tried(questions, beside, &answers)?;
         for one in &tried {
             ctx.out.print(format!("\n{one}"))?;
         }

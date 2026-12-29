@@ -37,27 +37,6 @@ pub trait KnowsYes: Send + Sync {
     fn pin(&self, repo: &Repo, files: &[FileDiff]) -> Result<Pin, GitHubError>;
 }
 
-/// The same without a question to GitHub: a move of a pinned line counts as unproven, and no decision waits for a word
-/// before the request's files are `listed`.
-pub(crate) struct Unasked<'a> {
-    pub(crate) yes: &'a dyn KnowsYes,
-    pub(crate) listed: bool,
-}
-
-impl KnowsYes for Unasked<'_> {
-    fn asks_covers(&self, pr: &PullRequestRef, id: DecisionId) -> Result<bool, Refusal> {
-        Ok(self.listed && self.yes.asks_covers(pr, id)?)
-    }
-
-    fn holds(&self, pr: &PullRequestRef, id: DecisionId) -> Result<bool, Refusal> {
-        self.yes.holds(pr, id)
-    }
-
-    fn pin(&self, _: &Repo, _: &[FileDiff]) -> Result<Pin, GitHubError> {
-        Ok(Pin::Not)
-    }
-}
-
 /// What tells whose merge a request is and whose word it lacks.
 pub(crate) struct Words<'a> {
     pub(crate) yes: &'a dyn KnowsYes,

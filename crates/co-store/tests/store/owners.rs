@@ -55,6 +55,9 @@ use co_github::{
     ReviewDecision,
 };
 use co_store::{
+    Comes,
+    Does,
+    Mover,
     Plan,
     Row,
     called::called,
@@ -200,11 +203,17 @@ fn task(bodies: impl IntoIterator<Item = (&'static str, Body)>) -> Task {
 struct AtMerge {
     owner: fn(&PullRequestRef, Option<&MergeState>) -> Merger,
     state: Option<MergeState>,
+    /// Whose move each request was judged to be.
+    mover: Option<Mover>,
 }
 
 impl AtMerge {
     fn by(owner: fn(&PullRequestRef, Option<&MergeState>) -> Merger) -> AtMerge {
-        AtMerge { owner, state: None }
+        AtMerge {
+            owner,
+            state: None,
+            mover: None,
+        }
     }
 
     fn lead() -> AtMerge {
@@ -230,6 +239,10 @@ impl Merges for AtMerge {
 
     fn state(&self, _: &PullRequestRef) -> Option<MergeState> {
         self.state.clone()
+    }
+
+    fn mover(&self, _: &PullRequestRef) -> Option<Mover> {
+        self.mover.clone()
     }
 }
 
@@ -499,6 +512,45 @@ fn an_open_pr_is_its_turns() {
     let reviewed_ = task(steps(&[Step::Execution]).into_iter().chain(reviewed(&[])));
     let why = format!("{URL}: your verdict (security-auditor, team-lead missing)");
     Around::new().owners(&reviewed_).is(&[(AUDIT, &why)], "");
+}
+
+/// Breaks: name by the thread alone who moves next, though the judge found a conflict, a hold or a merge; or name somebody
+/// where nobody can act.
+#[test]
+fn a_judged_pr_is_its_movers_whatever_its_thread_says() {
+    let open = approved([]);
+    let owners = |mover: Mover| {
+        let merges = AtMerge {
+            mover: Some(mover),
+            ..AtMerge::lead()
+        };
+        Around::merging(merges).owners(&open)
+    };
+    for (mover, who, why) in [
+        (
+            Mover::Author(Does::Solve),
+            DEV,
+            "take in the branch it goes into, with which it conflicts",
+        ),
+        (Mover::Author(Does::HandIn), DEV, "hand it in"),
+        (Mover::Lead, LEAD, "decide the round of reviews"),
+        (
+            Mover::Reviewers(groups(&[&["security-auditor"]])),
+            AUDIT,
+            "your verdict (security-auditor missing)",
+        ),
+        (Mover::Merger, LEAD, "your merge, by hand"),
+        (Mover::Manager, MGR, "your merge"),
+    ] {
+        owners(mover).is(&[(who, &format!("{URL}: {why}"))], "");
+    }
+    for (mover, rests) in [
+        (Mover::Holder, "is held"),
+        (Mover::Nobody(Comes::Checks), "waits for its checks"),
+        (Mover::Nobody(Comes::Merge), "merges by itself"),
+    ] {
+        owners(mover).is(&[], &format!("{URL} {rests}"));
+    }
 }
 
 /// With no developer bound to a PR's author, its turn names the author.

@@ -120,6 +120,7 @@ use serde_json::value::RawValue;
 use tempfile::TempDir;
 
 use crate::fixture::{
+    Answered,
     Desk,
     LATER,
     Outcome,
@@ -156,6 +157,7 @@ pub(crate) trait Merges: Sized {
             again: AT_ONCE,
             trunk: Trunk::default(),
             files: None,
+            asks: None,
         }
     }
 }
@@ -1547,6 +1549,48 @@ fn a_merge_is_started_once_and_then_read_until_github_tells() -> Outcome {
         why,
         format!("{URL} is not merged as asked: it goes into release now, not into main.")
     );
+    Ok(())
+}
+
+/// What a merge asks of the company is answered before it starts, and the answer kept once it is done. Breaks: start it
+/// without an answer; keep the answer to a merge that did not go through; or tell nothing of what became of it.
+#[test]
+fn a_merge_that_asks_something_starts_once_that_is_answered() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let request = MergeRequest {
+        pr: URL.parse()?,
+        sha: HEAD.parse()?,
+        unnamed: None,
+        read: None,
+        decision: None,
+        reverts: None,
+    };
+    let done = || Seen::Done {
+        link: None,
+        by: None,
+    };
+    let not = || Seen::NotDone {
+        why: "it moved".to_owned(),
+    };
+    for (said, seen, starts, kept) in [
+        (None, done(), 0, 0),
+        (Some("named it"), not(), 1, 0),
+        (Some("named it"), done(), 1, 1),
+    ] {
+        let asks = Answered::by(said);
+        let github = Answers::of([seen]);
+        let by = Merging {
+            asks: Some(&asks),
+            ..github.merging()
+        };
+        let mut co = desk.co("manager");
+        let attempt = co.merge(by, slice::from_ref(&request), |_, _| ()).next();
+        let merged = attempt.ok_or("the attempt")?.merged;
+        assert_eq!(github.starts.get(), starts, "{said:?}: {merged:?}");
+        assert_eq!(asks.kept.borrow().len(), kept, "{said:?}: {merged:?}");
+        let told = merged.ok().and_then(|merged| merged.answered);
+        assert_eq!(told.is_some(), kept == 1, "{said:?}: {told:?}");
+    }
     Ok(())
 }
 

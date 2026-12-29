@@ -31,6 +31,7 @@ use super::{
     Who,
 };
 use crate::{
+    Mover,
     Row,
     called::called,
     raised::TaskQuestions,
@@ -144,6 +145,11 @@ pub trait Merges {
 
     /// GitHub's merge state of `pr`; none where GitHub did not answer.
     fn state(&self, pr: &PullRequestRef) -> Option<MergeState>;
+
+    /// Whose move `pr` waits for, where that was judged and nothing changed since: then nothing else tells it.
+    fn mover(&self, _pr: &PullRequestRef) -> Option<Mover> {
+        None
+    }
 }
 
 /// What a task's owners are read against besides its events.
@@ -323,6 +329,48 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         Owners { unread, ..owners }
     }
 
+    /// The move on `pr` that `mover` names, or why it rests; none where its reviewers have it, since the thread that gave
+    /// `turn` tells who of them is asked, and for what.
+    fn judged_move(
+        &mut self,
+        pr: &ChangeName,
+        mover: &Mover,
+        turn: &Turn,
+        (developer, managers): (&[&str], &[&str]),
+    ) -> Result<Option<Result<Found, String>>, C::Error> {
+        let one = |members: &[&str], why: String| Ok(Found::new(members, why, Some(pr)));
+        Ok(Some(match mover {
+            Mover::Author(_) if self.task.outside.contains_key(pr) => {
+                Err(format!("{pr} waits on its outside author"))
+            }
+            Mover::Author(does) => one(developer, does.to_string()),
+            Mover::Merger => {
+                let leads = self.led_by(pr, turn.sha.as_ref())?;
+                one(&leads, "your merge, by hand".to_owned())
+            }
+            Mover::Manager => one(managers, "your merge".to_owned()),
+            Mover::Owner => Err(format!("{pr} waits on {OWNER}'s merge")),
+            Mover::Holder => Err(format!("{pr} is held")),
+            Mover::Nobody(comes) => Err(format!("{pr} {comes}")),
+            Mover::Reviewers(_) | Mover::Lead if turn.who == Who::Reviewers => {
+                return Ok(None);
+            }
+            Mover::Lead => {
+                let leads = self.led_by(pr, turn.sha.as_ref())?;
+                one(&leads, "decide the round of reviews".to_owned())
+            }
+            Mover::Reviewers(groups) => {
+                let why = match groups.is_empty() {
+                    true => "your verdict".to_owned(),
+                    false => {
+                        format!("your verdict ({} missing)", Turn::positions(groups))
+                    }
+                };
+                one(&self.task.reviewers(pr, groups), why)
+            }
+        }))
+    }
+
     /// The moves an open change's turn gives, and why it rests where it gives none.
     fn pr_moves(
         &mut self,
@@ -339,6 +387,25 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let developer: Vec<&str> = task.developer(pr, moves.gone).into_iter().collect();
         let notify: Vec<&str> = turn.notify.iter().map(String::as_str).collect();
         let outside = task.outside.contains_key(pr);
+        let judged = pr
+            .pull_request()
+            .filter(|_| !matches!(turn.who, Who::Settled(_)))
+            .and_then(|link| moves.merges.mover(link));
+        let judged = match judged {
+            Some(mover) => self.judged_move(pr, &mover, &turn, (&developer, managers))?,
+            None => None,
+        };
+        match judged {
+            Some(Ok(one)) => {
+                found.push(one);
+                return Ok((found, held));
+            }
+            Some(Err(rests)) => {
+                held.push(rests);
+                return Ok((found, held));
+            }
+            None => {}
+        }
         match turn.who {
             Who::Author if outside && !task.thread(&pr.subject()).is_empty() => {
                 held.push(format!("{pr} waits on its outside author"));

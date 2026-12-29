@@ -16,6 +16,7 @@ use std::{
     time::Duration,
 };
 
+use co_callers::Files;
 use co_core::{
     Ancestry,
     At,
@@ -59,6 +60,53 @@ const DIFF: [&str; 9] = [
     "--dst-prefix=b/",
     "--full-index",
 ];
+/// What git takes for the first line of a function, by the ending of a file, where each changed one is shown whole. Any other
+/// file has a line at a time in place of functions.
+const LANGUAGES: &str = "\
+* diff=line
+*.rs diff=crate
+*.go diff=golang
+*.py diff=python
+*.sh diff=bash
+*.ts diff=script
+*.tsx diff=script
+*.js diff=script
+*.mjs diff=script
+*.sol diff=contract
+";
+/// The first lines of the languages that git does not know, or by which it shows all that stands before a file's first
+/// function where one import changed.
+const FIRST_LINES: [&str; 8] = [
+    "-c",
+    "diff.line.xfuncname=^.",
+    "-c",
+    "diff.crate.xfuncname=^((pub(\\([^)]*\\))?[ \t]+)?(use|mod|const|static|type|extern)[ \t].*)$\n\
+     ^[ \t]*((pub(\\([^)]*\\))?[ \t]+)?((async|const|unsafe|extern([ \t]+\"[^\"]+\")?)[ \t]+)*(fn|struct|enum|union|mod|trait|impl|macro_rules!)[< \t].*)$",
+    "-c",
+    "diff.script.xfuncname=!^[ \t]*(if|for|while|switch|catch|return|else|await)[^A-Za-z]\n\
+     ^[ \t]*((import|export|default|async|function|class|interface|enum|namespace)[ \t].*)$\n\
+     ^[ \t]*((export[ \t]+)?const[ \t].*(=>|function).*)$\n\
+     ^[ \t]+((static|async|get|set|private|public|protected|readonly|override)[ \t]+)*([A-Za-z_$#][A-Za-z0-9_$]*[ \t]*\\(.*\\{)$",
+    "-c",
+    "diff.contract.xfuncname=^[ \t]*((import|function|modifier|constructor|fallback|receive|contract|library|interface|struct|enum|event|error)[ \t(].*)$",
+];
+
+/// Whether git knows where a function of the file at `path` begins.
+pub(crate) fn has_functions(path: &str) -> bool {
+    let ending = path.rsplit_once('.').map_or("", |(_, ending)| ending);
+    LANGUAGES.contains(&format!("\n*.{ending} "))
+}
+
+/// How much a patch shows around what changed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Around {
+    /// Three lines.
+    #[default]
+    Lines,
+    /// The whole function.
+    Function,
+}
+
 /// Pathspec switches git reads from the environment: `GIT_GLOB_PATHSPECS` or `GIT_ICASE_PATHSPECS` makes
 /// `--literal-pathspecs` exit 128.
 const PATHSPEC_SWITCHES: [&str; 4] = [
@@ -275,10 +323,10 @@ pub struct Measure {
     pub step: Step,
     /// The bytes of the tree diff from where the PR's head left its base to that head, without generated files.
     pub whole: usize,
+    /// The step as its reader sees it, where that is more than its lines.
+    pub shown: Option<Step>,
 }
 
-/// The attribute by which a repository says that a program writes a file; GitHub folds such a file in a request.
-const GENERATED: &str = "linguist-generated";
 /// A change of more generated files than this shows them all: git takes each that it leaves out as an argument.
 const MOST_LEFT_OUT: usize = 1000;
 
@@ -291,6 +339,8 @@ pub struct Checkout {
     path: PathBuf,
     /// The commit whose `.gitattributes` say which files are generated; without one, none is.
     marks: Option<Sha>,
+    /// How much its patches show around what changed.
+    around: Around,
 }
 
 impl Checkout {
@@ -299,12 +349,21 @@ impl Checkout {
         Checkout {
             path: path.into(),
             marks: None,
+            around: Around::default(),
         }
     }
 
     /// The clone, with the files that `marks`, a commit of the default branch, calls generated left out of each diff.
     pub fn marked(self, marks: Option<Sha>) -> Checkout {
         Checkout { marks, ..self }
+    }
+
+    /// The clone, with each changed function whole in what it shows.
+    pub fn by_function(self) -> Checkout {
+        Checkout {
+            around: Around::Function,
+            ..self
+        }
     }
 
     /// The clone for a request into the branch `base` of `repo`, which GitHub compared with `tip`: `tip` marks the
@@ -484,10 +543,15 @@ impl Checkout {
     /// The patch between two commits as [`Checkout::resolve`] names them.
     pub(crate) fn patch(&self, commits: &[String; 2]) -> Result<Patch, ChangeError> {
         self.bring(&commits[0], &commits[1])?.checked()?;
-        self.borrowed()?
-            .checkout()
-            .marked(self.marks.clone())
-            .copy_patch(commits)
+        self.over(&self.borrowed()?).copy_patch(commits)
+    }
+
+    /// `borrowed` read as this clone is.
+    fn over(&self, borrowed: &Borrowed) -> Checkout {
+        Checkout {
+            path: borrowed.path(),
+            ..self.clone()
+        }
     }
 
     /// Whether it holds each of `commits`, asked once for all.
@@ -618,7 +682,7 @@ impl Checkout {
                 && self.bring(start, head)?.succeeded()
                 && self.bring(since, head)?.succeeded()
             {
-                let repo = borrowed.checkout().marked(self.marks.clone());
+                let repo = self.over(&borrowed);
                 let files = repo.files(&tree, head)?;
                 let Patch { generated, diff } =
                     repo.copy_patch(&[tree, head.to_owned()])?;
@@ -707,14 +771,27 @@ impl Checkout {
                 base_sha: read.base_sha.clone(),
             });
         }
-        let step = self
-            .step(read.since.as_str(), &start, read.head.as_str())
+        // The share of a step is told by its lines, however much is shown around them.
+        let lines = Checkout {
+            around: Around::Lines,
+            ..self.clone()
+        };
+        let ends = (read.since.as_str(), read.head.as_str());
+        let step = lines
+            .step(ends.0, &start, ends.1)
             .map_err(SinceError::Change)?;
-        let whole = self
+        let whole = lines
             .tree_diff(&start, read.head.as_str())
             .map_err(SinceError::Change)?
             .len();
-        Ok(Measure { step, whole })
+        let shown = match self.around {
+            Around::Lines => None,
+            Around::Function => {
+                let shown = self.step(ends.0, &start, ends.1);
+                Some(shown.map_err(SinceError::Change)?)
+            }
+        };
+        Ok(Measure { step, whole, shown })
     }
 
     /// [`DIFF`] of `revs` here without the text of generated files.
@@ -727,8 +804,23 @@ impl Checkout {
             .iter()
             .map(|file| format!(":(top,exclude,literal){}", file.path))
             .collect();
-        let args: Vec<&str> = DIFF
-            .into_iter()
+        let (settings, wide): (&[&str], &[&str]) = match self.around {
+            Around::Lines => (&[], &[]),
+            Around::Function => {
+                let info = self.path.join("info");
+                fs::create_dir_all(&info)?;
+                fs::write(info.join("attributes"), LANGUAGES)?;
+                (
+                    &FIRST_LINES,
+                    &["--function-context", "--irreversible-delete"],
+                )
+            }
+        };
+        let args: Vec<&str> = settings
+            .iter()
+            .copied()
+            .chain(DIFF)
+            .chain(wide.iter().copied())
             .chain(revs.iter().map(String::as_str))
             .chain(["--"])
             .chain(left_out.iter().map(String::as_str))
@@ -772,22 +864,15 @@ impl Checkout {
                 Some((str::from_utf8(path).ok()?, blob))
             })
             .collect();
-        let paths: String = changed
-            .iter()
-            .map(|(path, _)| format!("{path}\0"))
-            .collect();
-        let source = format!("--source={marks}");
-        let told = self.plain(
-            &["check-attr", &source, "-z", "--stdin", GENERATED],
-            paths.into_bytes(),
-        )?;
-        let told: Vec<&[u8]> = told.split(|byte| *byte == 0).collect();
-        // Each file is three words, in the order asked: its path, the attribute and its value.
+        let written = Files {
+            clone: &self.path,
+            commit: marks,
+            runner: &System::default(),
+        }
+        .generated(changed.iter().map(|(path, _)| *path))?;
         let marked: Vec<(&str, &str)> = changed
             .into_iter()
-            .zip(told.as_chunks::<3>().0)
-            .filter(|(_, [_, _, value])| [&b"set"[..], b"true"].contains(value))
-            .map(|(file, _)| file)
+            .filter(|(path, _)| written.contains(path))
             .collect();
         if marked.is_empty() || marked.len() > MOST_LEFT_OUT {
             return Ok(Vec::new());
@@ -969,6 +1054,14 @@ impl AtHand {
     ) -> AtHand {
         AtHand {
             checkout: self.checkout.marked_for(github, repo, into),
+            ..self
+        }
+    }
+
+    /// The same, as [`Checkout::by_function`] shows a change.
+    pub fn by_function(self) -> AtHand {
+        AtHand {
+            checkout: self.checkout.by_function(),
             ..self
         }
     }

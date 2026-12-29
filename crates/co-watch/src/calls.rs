@@ -144,6 +144,7 @@ pub use board::{
     ReadingRoute,
     SeatTakes,
     TakeRoute,
+    Taken,
     WaitsForDesign,
 };
 

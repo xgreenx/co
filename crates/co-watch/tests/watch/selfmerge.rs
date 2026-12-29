@@ -738,10 +738,8 @@ fn a_word_against_it_while_it_is_judged_keeps_it_from_starting() {
             .says
             .insert(URL.to_owned(), left("its checks failed"));
     });
-    assert_eq!(
-        desk.passes(0),
-        [format!("- {URL} at {HEAD}: its checks failed")]
-    );
+    assert_eq!(desk.passes(0), Vec::<String>::new());
+    assert_eq!(desk.judged(), 2);
     assert_eq!(desk.started(), Vec::<String>::new());
 }
 
@@ -898,12 +896,8 @@ fn a_refused_merge_starts_once_more_where_nothing_is_missing() {
     desk.shows(not_done(), not_done());
     desk.passes(0);
     desk.says(URL, left("it conflicts with main"));
-    assert_eq!(
-        desk.passes(1).len(),
-        1,
-        "its sender hears what is in the way"
-    );
-    assert_eq!(desk.started(), [URL]);
+    desk.passes(1);
+    assert_eq!(desk.started(), [URL], "something is in the way by now");
 }
 
 /// Break: tell whoever's line is the oldest.
@@ -963,51 +957,83 @@ fn a_state_that_does_not_read_is_read_three_times_before_it_goes_off() {
 /// that is back; or forget what was told as the daemon starts anew.
 #[test]
 fn each_cause_is_told_once_while_it_stands() {
-    let told = |head: &str, why: &str| vec![format!("- {URL} at {head}: {why}")];
-    let mut desk = Desk::open();
-    desk.says(URL, left("its checks failed"));
-    assert_eq!(desk.passes(0), told(HEAD, "its checks failed"));
-    desk.hears_of(Some(9), None);
-    assert_eq!(desk.passes(1), Vec::<String>::new());
+    let told = |head: &str, why: &str| vec![format!("- {SECOND} at {head}: {why}")];
+    let nothing = Vec::<String>::new();
+    let mut desk = Desk::beside("M-900002");
+    desk.says(SECOND, left("its checks failed"));
+    assert_eq!(desk.peer_hears(0), told(HEAD, "its checks failed"));
+    assert_eq!(desk.peer_hears(1), nothing);
     desk.starts_anew();
-    assert_eq!(desk.passes(1), Vec::<String>::new());
+    assert_eq!(desk.peer_hears(1), nothing);
 
-    desk.says(URL, left("dry-architect holds it"));
-    desk.hears_of(Some(9), None);
-    assert_eq!(desk.passes(1), told(HEAD, "dry-architect holds it"));
+    desk.says(SECOND, left("dry-architect holds it"));
+    assert_eq!(desk.peer_hears(1), told(HEAD, "dry-architect holds it"));
 
-    desk.asks("M-900002", URL, LATER);
-    desk.says(URL, Ok(Standing::Runs));
-    assert_eq!(desk.passes(1), Vec::<String>::new());
-    desk.says(URL, left("dry-architect holds it"));
-    desk.hears_of(Some(9), None);
-    assert_eq!(desk.passes(1), Vec::<String>::new());
-    desk.says(URL, left("its checks failed"));
-    desk.hears_of(Some(9), None);
-    assert_eq!(desk.passes(1), told(LATER, "its checks failed"));
+    desk.peer_asks("M-900003", LATER);
+    desk.says(SECOND, Ok(Standing::Runs));
+    assert_eq!(desk.peer_hears(1), nothing);
+    desk.says(SECOND, left("dry-architect holds it"));
+    assert_eq!(desk.peer_hears(1), nothing);
+    desk.says(SECOND, left("its checks failed"));
+    assert_eq!(desk.peer_hears(1), told(LATER, "its checks failed"));
     assert_eq!(desk.started(), Vec::<String>::new());
 }
 
 /// Break: keep what was told past a start.
 #[test]
 fn a_cause_that_is_back_after_a_start_is_told_again() {
-    let mut desk = Desk::open();
-    let told = [format!("- {URL} at {HEAD}: its checks failed")];
-    desk.says(URL, left("its checks failed"));
-    assert_eq!(desk.passes(0), told);
+    let mut desk = Desk::beside("M-900002");
+    let told = [format!("- {SECOND} at {HEAD}: its checks failed")];
+    desk.says(SECOND, left("its checks failed"));
+    assert_eq!(desk.peer_hears(0), told);
 
-    let line = line("M-900001", URL, HEAD, true);
-    desk.says(URL, Ok(Standing::Merges(Box::new(complete(line)))));
+    let line = Desk::peers("M-900002", HEAD);
+    desk.says(SECOND, Ok(Standing::Merges(Box::new(complete(line)))));
     desk.shows(not_done(), not_done());
-    desk.hears_of(Some(9), None);
-    assert_eq!(desk.passes(1), Vec::<String>::new());
-    assert_eq!(desk.started(), [URL]);
+    assert_eq!(desk.peer_hears(1), Vec::<String>::new());
+    assert_eq!(desk.started(), [SECOND]);
 
-    desk.says(URL, left("its checks failed"));
-    desk.hears_of(Some(9), None);
-    assert_eq!(desk.passes(1), told);
-    desk.hears_of(Some(9), None);
-    assert_eq!(desk.passes(1), Vec::<String>::new());
+    desk.says(SECOND, left("its checks failed"));
+    assert_eq!(desk.peer_hears(1), told);
+    assert_eq!(desk.peer_hears(1), Vec::<String>::new());
+}
+
+/// Break: tell the author here too, who hears of each cause by the judgement of the open requests.
+#[test]
+fn the_author_of_a_linked_request_hears_nothing_of_it_from_here() {
+    for standing in [left("its checks failed"), Ok(Standing::ByHand)] {
+        let mut desk = Desk::open();
+        desk.says(URL, standing);
+        assert_eq!(desk.passes(0), Vec::<String>::new());
+        assert_eq!(desk.judge.rules().asked, [URL]);
+    }
+}
+
+impl Desk {
+    /// A line of a peer, `id`, on [`SECOND`], whose author has none.
+    fn beside(id: &str) -> Desk {
+        let desk = Desk::open();
+        desk.says(URL, Ok(Standing::Waits));
+        desk.peer_asks(id, HEAD);
+        desk
+    }
+
+    fn peers(id: &str, head: &str) -> MergeLine {
+        MergeLine {
+            by: "local_peer".to_owned(),
+            ..line(id, SECOND, head, true)
+        }
+    }
+
+    fn peer_asks(&self, id: &str, head: &str) {
+        self.add(Record::MergeLine(Desk::peers(id, head)));
+    }
+
+    /// What the peer hears after `minutes` and an event of the request.
+    fn peer_hears(&mut self, minutes: u64) -> Vec<String> {
+        self.hears_of(Some(pull(SECOND).number), None);
+        self.tells(minutes, "local_peer")
+    }
 }
 
 /// Breaks: tell of what only takes time; or judge a line without the word.
@@ -1075,7 +1101,7 @@ fn a_line_that_is_not_its_authors_is_told_where_the_author_has_none() {
     assert_eq!(desk.started(), Vec::<String>::new());
 }
 
-/// Breaks: tell the author alone; tell the reviewer of what is not theirs; or tell them again at each look.
+/// Breaks: tell the author alone; tell either of what the author compares; or tell them again at each look.
 #[test]
 fn the_reviewer_that_has_to_compare_again_hears_it_too() {
     let mut desk = Desk::open();
@@ -1094,7 +1120,7 @@ fn the_reviewer_that_has_to_compare_again_hears_it_too() {
         panic!("{tells:?}");
     };
     assert_eq!(author.address, "local_developer");
-    assert!(author.text.contains(its) && author.text.contains(theirs));
+    assert!(!author.text.contains(its) && author.text.contains(theirs));
     assert_eq!(reviewer.address, "local_peer");
     assert!(!reviewer.text.contains(its), "{}", reviewer.text);
     assert!(
@@ -1235,15 +1261,16 @@ fn a_line_is_judged_again_when_something_moved() {
 /// Its line rang nobody. Breaks: leave it untold, or tell it at each judgement.
 #[test]
 fn a_line_whose_repository_merges_none_by_itself_is_told_once() {
-    let mut desk = Desk::open();
-    desk.says(URL, Ok(Standing::ByHand));
+    let mut desk = Desk::beside("M-900002");
+    desk.says(SECOND, Ok(Standing::ByHand));
     let why = format!(
         "its repository is not in `[gate.merge.self]` (a {} merges it)",
         called("manager")
     );
-    assert_eq!(desk.passes(0), [format!("- {URL} at {HEAD}: {why}")]);
-    assert_eq!(desk.passes(360), Vec::<String>::new());
-    assert_eq!((desk.judged(), desk.started()), (2, vec![]));
+    let told = [format!("- {SECOND} at {HEAD}: {why}")];
+    assert_eq!(desk.peer_hears(0), told);
+    assert_eq!(desk.peer_hears(360), Vec::<String>::new());
+    assert_eq!(desk.started(), Vec::<String>::new());
 }
 
 /// Breaks: leave it on, where each line would ring nobody and wait for nobody; or tell the managers while it is off.
@@ -1280,14 +1307,18 @@ fn a_line_that_cannot_be_judged_is_tried_three_times_and_then_told() {
     assert_eq!(desk.judged(), 1);
     assert_eq!(desk.passes(1), Vec::<String>::new());
     desk.says(SECOND, left("its checks failed"));
-    desk.add(Record::MergeLine(line("M-900002", SECOND, LATER, true)));
+    desk.peer_asks("M-900002", LATER);
     let tells = {
         desk.now += Duration::from_secs(300);
         desk.duty.pass(&mut desk.told, desk.now).expect("a pass")
     };
-    assert_eq!((desk.judged(), tells.len()), (4, 1));
-    let text = &tells[0].text;
-    assert!(!text.contains("password"), "{text}");
+    assert_eq!(desk.judged(), 4);
+    let [author, peer] = &tells[..] else {
+        panic!("{tells:?}");
+    };
+    assert!(author.text.contains(&format!("- {URL} at {HEAD}: ")));
+    assert!(!author.text.contains("password"), "{}", author.text);
+    let text = &peer.text;
     assert!(
         text.contains(&format!("- {SECOND} at {LATER}: its checks failed")),
         "{text}"

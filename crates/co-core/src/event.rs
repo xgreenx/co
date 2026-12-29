@@ -382,6 +382,19 @@ pub struct TakeSaid {
     /// What of its own broke live, which it mends before the piece it has in work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mend: Option<String>,
+    /// The row of its own whose request these go into, itself where the request stands already; none for another piece of
+    /// work, which its member begins in an empty conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joins: Option<String>,
+}
+
+/// How far a member came with a plan row, for its next conversation and for whoever goes on with the row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Summed {
+    /// The row's id.
+    pub row: String,
+    /// The text.
+    pub text: String,
 }
 
 /// How a plan row builds a point of the owner: the newest answer of a row to a point holds.
@@ -658,6 +671,22 @@ pub struct Left {
     /// with the row to whoever takes it.
     #[serde(default, skip_serializing_if = "Stored::is_empty")]
     pub handed_on: Stored<BTreeMap<ChangeName, String>>,
+}
+
+impl Left {
+    /// What is said of the work, each part after its name; none that is empty.
+    pub fn parts(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        [
+            ("Done", &self.done),
+            ("Left", &self.left),
+            ("Tried and failed", &self.tried),
+            ("Known from the work", &self.known),
+            ("What each answer changes", &self.changes),
+        ]
+        .into_iter()
+        .map(|(part, said)| (part, said.as_str()))
+        .filter(|(_, said)| !said.is_empty())
+    }
 }
 
 /// The task's leads heard that a member has no row to start after these.
@@ -1880,6 +1909,7 @@ bodies! {
     LookOpened => "look-opened",
     Leftover => "leftover",
     LookLater => "look-later",
+    Summed => "summed",
     LookTaken => "look-taken",
     LookGiven => "look-given",
     LookWaits => "look-waits",

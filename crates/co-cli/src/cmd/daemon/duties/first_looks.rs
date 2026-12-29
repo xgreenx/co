@@ -14,8 +14,8 @@ impl Starting<'_> {
     pub(crate) fn first_looks(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon,
-            room,
             merge_looks,
+            staff,
             ..
         } = self.common;
         if matches!(daemon.serves, Serves::Rehearsal(_)) {
@@ -23,7 +23,8 @@ impl Starting<'_> {
         }
         self.start(FirstLooks {
             looks: merge_looks.clone(),
-            room: Arc::clone(room),
+            staff: Arc::clone(staff),
+            settings: daemon.settings.clone(),
         })
     }
 }

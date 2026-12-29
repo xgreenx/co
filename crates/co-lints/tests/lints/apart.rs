@@ -73,6 +73,7 @@ impl Answers for Scripted {
             files,
             below: Default::default(),
             tree: None,
+            made: Default::default(),
         };
         if end == Some(LONG) {
             return Err(RunError::Timeout {

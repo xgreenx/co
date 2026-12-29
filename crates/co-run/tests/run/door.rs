@@ -24,7 +24,6 @@ use co_run::{
     Job,
     Machine,
     Offers,
-    Parcel,
     Part,
     Reach,
     Relayed,
@@ -36,6 +35,8 @@ use nix::{
     unistd::mkfifo,
 };
 use tempfile::TempDir;
+
+use super::TAKES;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -56,7 +57,7 @@ impl Door {
             relayed,
         };
         let call = door.folder.path().join("call");
-        call.script(&format!("#!/bin/sh\n{script}"))?;
+        call.script(&format!("#!/bin/bash\n{script}"))?;
         let listener = UnixListener::bind(door.socket())?;
         let machine = Machine {
             call: Reach::Program(vec![call.display().to_string()]),
@@ -94,8 +95,8 @@ impl Door {
             repo: "ada/tool".parse()?,
             commit: "1".repeat(40).parse()?,
             command: ["cargo", "test"].map(str::to_owned).into(),
-            shown: None,
-            private: None,
+            tree: "2".repeat(40).parse()?,
+            branch: "work".to_owned(),
             hosted: None,
             runners: Runners::default(),
         };
@@ -107,7 +108,7 @@ impl Door {
         let waits = self.folder.path().join("waits");
         let ended = machine.run(
             &job,
-            |_| Ok(Parcel::Tar(files.to_vec())),
+            files,
             &waits,
             &mut [Part {
                 command: &job.command,
@@ -128,14 +129,14 @@ fn a_job_goes_through_the_door_whole_and_its_end_comes_back() -> Outcome {
     let long = "x".repeat(300_000);
     for code in [0, 101] {
         let door = Door::of(&format!(
-            "cat > \"$(dirname \"$0\")/sent\"\necho 'started 7 {WORD}'\necho 'test result: ok. 3 passed; 0 failed'\nhead -c \
+            "{TAKES}\nhead -c \"$size\" > \"$(dirname \"$0\")/sent\"\necho 'started 7 {WORD}'\necho 'test result: ok. 3 passed; 0 failed'\nhead -c \
              300000 /dev/zero | tr '\\0' y\necho\necho 'ended {WORD} {code} 9'\nexit {code}\n"
         ))?;
         let (ended, log) = door.run(long.as_bytes(), Duration::from_secs(20))?;
         assert_eq!(ended, Ok(code));
         assert!(log.contains("3 passed") && log.matches('y').count() >= 300_000);
         let sent = fs::read_to_string(door.folder.path().join("sent"))?;
-        assert!(sent.starts_with('{') && sent.ends_with(&long));
+        assert_eq!(sent.len(), long.len());
     }
     Ok(())
 }
@@ -144,7 +145,7 @@ fn a_job_goes_through_the_door_whole_and_its_end_comes_back() -> Outcome {
 #[test]
 fn an_end_that_the_call_does_not_confirm_is_a_lost_machine() -> Outcome {
     let door = Door::of(&format!(
-        "cat > /dev/null\necho 'started 7 {WORD}'\necho 'test result: ok. 3 passed; 0 failed'\necho 'ended {WORD} 0 9'\nexit 255\n"
+        "{TAKES}\necho 'started 7 {WORD}'\necho 'test result: ok. 3 passed; 0 failed'\necho 'ended {WORD} 0 9'\nexit 255\n"
     ))?;
     let (ended, _) = door.run(b"files", Duration::from_secs(20))?;
     assert!(matches!(ended, Err(Stays::Lost(_))), "{ended:?}");
@@ -157,7 +158,7 @@ fn an_end_that_the_call_does_not_confirm_is_a_lost_machine() -> Outcome {
 fn a_caller_that_is_gone_ends_the_call() -> Outcome {
     for output in ["", "exec >&-\n"] {
         let door = Door::of(&format!(
-            "exec 9> \"$(dirname \"$0\")/lives\"\ncat > /dev/null\necho 'started 7 {WORD}'\n{output}exec sleep 60\n"
+            "exec 9> \"$(dirname \"$0\")/lives\"\n{TAKES}\necho 'started 7 {WORD}'\n{output}exec sleep 60\n"
         ))?;
         let lives = door.folder.path().join("lives");
         mkfifo(&lives, Mode::S_IRWXU)?;
@@ -231,7 +232,7 @@ fn a_refused_sign_in_is_no_closed_machine() -> Outcome {
         assert_eq!(door.relays()?, relayed, "{says} {code}");
     }
     let door = Door::of(&format!(
-        "cat > /dev/null\necho 'started 7 {WORD}'\necho 'job: Permission denied (publickey).' >&2\nexit 255\n"
+        "{TAKES}\necho 'started 7 {WORD}'\necho 'job: Permission denied (publickey).' >&2\nexit 255\n"
     ))?;
     let (ended, _) = door.run(b"files", Duration::from_secs(20))?;
     assert_eq!(ended, Err(Stays::Lost(Vec::new())));
@@ -248,15 +249,15 @@ fn a_shut_door_is_no_reason_to_run_here() -> Outcome {
         repo: "ada/tool".parse()?,
         commit: "1".repeat(40).parse()?,
         command: vec!["cargo".to_owned()],
-        shown: None,
-        private: None,
+        tree: "2".repeat(40).parse()?,
+        branch: "work".to_owned(),
         hosted: None,
         runners: Runners::default(),
     };
     let waits = folder.path().join("waits");
     let ended = nowhere.run(
         &job,
-        |_| Ok(Parcel::Tar(Vec::new())),
+        &[],
         &waits,
         &mut [Part {
             command: &job.command,

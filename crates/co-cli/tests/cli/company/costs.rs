@@ -116,6 +116,11 @@ impl GitHubAnswers<'_> {
                 include_str!("costs/graphql.json"),
             ),
             (
+                "text",
+                "'api repos/'*/issues/100",
+                r#"{"created_at":"2026-12-17T10:00:00Z","body":"Why it is."}"#,
+            ),
+            (
                 "repository",
                 "'api repos/'*",
                 r#"{"default_branch":"main"}"#,
@@ -428,12 +433,14 @@ fn a_command_that_the_daemon_answers_asks_it_once_and_reads_nothing() {
     let asked = Arc::new(Mutex::new(Vec::new()));
     let routes = Arc::clone(&asked);
     let kept = Remembered {
+        next: None,
         text: "it is open\n".to_owned(),
         at: AT.parse().expect("a moment"),
         head: None,
     };
     let judged = MergeLook {
         text: "nothing keeps it\n".to_owned(),
+        mover: None,
         at: AT.parse().expect("a moment"),
         old: false,
         failed: None,

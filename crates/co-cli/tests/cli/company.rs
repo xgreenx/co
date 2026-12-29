@@ -6,6 +6,7 @@ mod changes;
 mod costs;
 mod design;
 mod finish;
+mod hand;
 mod leave;
 mod offers;
 mod plan;
@@ -53,6 +54,7 @@ use co_cli::{
     cmd::{
         company::{
             CompanyArgs,
+            Forms,
             VerdictReads,
         },
         daemon::{
@@ -74,6 +76,7 @@ use co_core::{
     Designs,
     Env,
     Home,
+    Left,
     Pid,
     PieceNamed,
     PrLinked,
@@ -1344,7 +1347,17 @@ impl Desk {
         args: &[&str],
     ) -> Result<(), Refusal> {
         let line = [&["verdict", self.case.task.as_str()], args].concat();
-        let CompanyArgs::Verdict(verdict) = action(&line) else {
+        self.verdict_by(out, key, &line)
+    }
+
+    /// `co <line>`, a verdict of the member `local_<key>`.
+    fn verdict_by(
+        &self,
+        out: &mut dyn Write,
+        key: &str,
+        line: &[&str],
+    ) -> Result<(), Refusal> {
+        let CompanyArgs::Verdict(verdict) = action(line) else {
             panic!("{line:?} is no verdict");
         };
         let env = self.env(key);
@@ -1358,17 +1371,35 @@ impl Desk {
                 Known::new(self.case.home.path().join("known")),
                 Carry::monotonic(),
             )),
-            source: Source {
-                address: format!(
-                    "file://{}/",
-                    self.case.home.path().join("github").display()
-                ),
-                protocol: "file",
-                login: FetchLogin::Nobody,
-                checkouts: Default::default(),
-            },
+            source: self.source(),
         };
-        verdict.record(&company, &store, reads, out)
+        verdict
+            .judged(&company, &store)?
+            .record(&company, &store, reads, out)
+    }
+
+    /// The path of the form that `key` gets of its review of PR 9 as its head stands.
+    fn form(&self, key: &str) -> Result<PathBuf, Refusal> {
+        let env = self.env(key);
+        let company = co_cli::Company::new(&env, Build::at(&self.build), SystemClock);
+        let store = Store::folder(self.case.folder.root());
+        let source = self.source();
+        let forms = Forms::of(&company, &store, None)?;
+        let written = forms.written(&pull(URL), (&self.github, &source))?;
+        Ok(written.path)
+    }
+
+    /// The folder that the commits come from in place of GitHub.
+    fn source(&self) -> Source {
+        Source {
+            address: format!(
+                "file://{}/",
+                self.case.home.path().join("github").display()
+            ),
+            protocol: "file",
+            login: FetchLogin::Nobody,
+            checkouts: Default::default(),
+        }
     }
 
     /// `key`'s verdict on PR 9 at [`HEAD`] with `args`, which must record.

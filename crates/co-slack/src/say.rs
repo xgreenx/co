@@ -11,6 +11,8 @@ use co_core::{
     SlackWorkspace,
 };
 use co_reader::{
+    FilesTold,
+    GivenFile,
     Layout,
     Leaving,
     Look,
@@ -57,6 +59,19 @@ impl Utterance {
     pub(crate) fn leaving(&self) -> &Leaving {
         match self {
             Utterance::Answer(leaving) | Utterance::Line(leaving) => leaving,
+        }
+    }
+
+    /// It, with what is told of `files` below it; the same where there are none.
+    pub(crate) fn with(self, files: &[GivenFile]) -> Utterance {
+        if files.is_empty() {
+            return self;
+        }
+        match self {
+            Utterance::Answer(leaving) => {
+                Utterance::Answer(leaving.and(FilesTold(files)))
+            }
+            Utterance::Line(leaving) => Utterance::Line(leaving.and(FilesTold(files))),
         }
     }
 }

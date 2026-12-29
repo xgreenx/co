@@ -133,9 +133,13 @@ fn what_a_dead_daemon_s_build_left_running_is_ended_first() -> Outcome {
     make.wait()?;
     assert!(!pid.is_empty(), "the build ended before its script ran");
     assert!(Cut::runs(&pid)?, "its watch is dead, and it goes on");
-    let at = (Place::Main, Pace::Awaited);
     let repo = "acme/station".parse()?;
-    let made = compiler.index(&repo, at, &endless.clone, (&endless.commit, &USUAL));
+    let made = compiler.index(
+        &repo,
+        Place::Main,
+        &endless.clone,
+        (&endless.commit, &USUAL),
+    );
     assert_eq!(
         made.expect_err("no commit"),
         Unmade::ByCommit("target".to_owned())
@@ -206,9 +210,12 @@ fn an_index_is_compiled_by_the_compiler_of_its_own_folder() -> Outcome {
         toolchains: Some(toolchains),
         ..compiler(world.path(), &[])?
     };
-    let at = (Place::Main, Pace::AtLeisure);
-    let index =
-        compiler.index(&"acme/station".parse()?, at, &clone, (&commit, &USUAL))?;
+    let index = compiler.index(
+        &"acme/station".parse()?,
+        Place::Main,
+        &clone,
+        (&commit, &USUAL),
+    )?;
     assert_eq!(index.commit(), &commit);
     let made = world.path().canonicalize()?.join("made");
     fs::create_dir(&made)?;
@@ -232,7 +239,7 @@ fn an_index_is_compiled_by_the_compiler_of_its_own_folder() -> Outcome {
 /// The daemon's own way, with the real compiler and by a link, as `co update` leaves one. Breaks: have cargo call the link,
 /// which the sandbox starts no program behind; have it call another program than this one; read the folder's
 /// files in place of the commit's; compile outside of the sandbox; hand a build script the
-/// daemon's tokens; leave out why a commit does not compile; or tell a stranger's own words.
+/// daemon's tokens; leave out why a commit does not compile; or tell other people's own words.
 #[test]
 fn this_program_compiles_the_index_of_a_commit() -> Outcome {
     let world = tempfile::tempdir()?;
@@ -274,20 +281,14 @@ fn this_program_compiles_the_index_of_a_commit() -> Outcome {
         ..compiler(world.path(), &[])?
     };
     let repo = "acme/station".parse()?;
-    let index = compiler.index(
-        &repo,
-        (Place::Main, Pace::AtLeisure),
-        &clone,
-        (&good, &USUAL),
-    )?;
+    let index = compiler.index(&repo, Place::Main, &clone, (&good, &USUAL))?;
     assert_eq!(index.commit(), &good);
     let written = String::from_utf8(index.written()?)?;
     assert!(written.contains("depart"), "{written}");
     let left = compiler.folder.join("acme/station/main");
     assert!(left.exists(), "the next build goes on from this one");
     let lacks = |place: Place| -> Result<String, Box<dyn Error>> {
-        let index =
-            compiler.index(&repo, (place, Pace::Awaited), &clone, (&bad, &USUAL))?;
+        let index = compiler.index(&repo, place, &clone, (&bad, &USUAL))?;
         let index = String::from_utf8(index.written()?)?;
         let why = index.split_once(r#""The code of the top folder was not read":""#);
         let (_, why) = why.ok_or("it compiled")?;
@@ -296,10 +297,10 @@ fn this_program_compiles_the_index_of_a_commit() -> Outcome {
     let own = lacks(Place::Request(7))?;
     let error = "cannot find function `arrive` in this scope, at src/main.rs:2:5";
     assert!(own.contains(error), "{own}");
-    let theirs = lacks(Place::Stranger(8))?;
+    let theirs = lacks(OTHERS)?;
     assert!(
         theirs.contains("does not compile here") && !theirs.contains("arrive"),
-        "a stranger's: {theirs}"
+        "of others: {theirs}"
     );
     let own = compiler.folder.join("acme/station/7/target");
     assert!(own.exists(), "it began as a copy of main's");
@@ -344,8 +345,12 @@ fn another_version_compiles_nothing_again_and_another_clippy_all() -> Outcome {
             clippy,
             ..compiler(world.path(), &[])?
         };
-        let at = (Place::Main, Pace::Awaited);
-        compiler.index(&"acme/station".parse()?, at, &clone, (&commit, &USUAL))?;
+        compiler.index(
+            &"acme/station".parse()?,
+            Place::Main,
+            &clone,
+            (&commit, &USUAL),
+        )?;
         let mut left = BTreeMap::new();
         let mut folders = vec![compiler.folder.join("acme/station/main/target")];
         while let Some(folder) = folders.pop() {

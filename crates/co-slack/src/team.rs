@@ -21,7 +21,10 @@ use co_core::{
     PullRequestRef,
     TaskId,
 };
-use co_reader::Shelf;
+use co_reader::{
+    GivenFile,
+    Shelf,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -67,6 +70,9 @@ pub struct ChatTask {
     pub by: ChatAsker,
     /// The words.
     pub words: ChatWords,
+    /// The files beside them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<GivenFile>,
 }
 
 /// Somebody's question that no source answers for sure, for whoever answers in the team's place.
@@ -86,6 +92,9 @@ pub struct TeamQuestion {
     /// Each message that stood before it in its thread, whoever wrote it. Once one of them is forgotten, `before` is too:
     /// what the application said there may repeat it.
     pub after: Vec<ChatMessage>,
+    /// The asker's files: those beside the question, and those of the thread before it, which go with `before`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<GivenFile>,
 }
 
 /// Something said before a question.

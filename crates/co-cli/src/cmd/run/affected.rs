@@ -121,7 +121,7 @@ impl Choice {
                 base: base.clone(),
                 head: base.clone(),
             };
-            company.point(pointed, &files.clone, false)
+            company.point((pointed, &files.clone), false, || false)
         });
         match stands {
             Err(why) => why,
@@ -131,7 +131,9 @@ impl Choice {
             Ok(Some(Pointing::Behind(before))) => {
                 Refusal::new(format!("{none}, and the daemon makes one {before}"))
             }
-            Ok(Some(Pointing::Soon | Pointing::Rests) | None) => Refusal::new(none),
+            Ok(Some(Pointing::Soon | Pointing::Rests | Pointing::Outside) | None) => {
+                Refusal::new(none)
+            }
         }
     }
 

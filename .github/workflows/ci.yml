@@ -153,12 +153,10 @@ jobs:
         # line, a name with its version among them, may change every crate.
         if: matrix.nextest
         run: |
-          tests='all()' server=yes
-          [[ $GITHUB_REF != refs/heads/linux/* ]] || server=no
+          tests='all()'
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && git rev-parse --verify --quiet 'HEAD^2' &&
             files=$(git diff --name-only --no-renames 'HEAD^1' HEAD) && [ -n "$files" ] &&
             lock=$(git diff --unified=0 'HEAD^1' HEAD -- Cargo.lock | sed '1,/^+++ /d'); then
-            grep -qE '^(server/|\.github/workflows/ci\.yml$)' <<< "$files" || server=no
             aside='README\.md|CHANGELOG\.md|changes/.*'
             if ! grep -qvE '^(@@ .*|[+-](dependencies = \[|\]| "[^" ]+",))?$' <<< "$lock"; then
               aside+='|Cargo\.lock'
@@ -172,7 +170,7 @@ jobs:
             fi
           fi
           echo "$tests"
-          printf '%s\n' "TESTS=$tests" "SERVER=$server" >> "$GITHUB_ENV"
+          echo "TESTS=$tests" >> "$GITHUB_ENV"
 
       - name: Restore the dependencies' build
         # Main alone saves it, once for the jobs of one name, without the workspace's own output: each run builds the
@@ -355,8 +353,8 @@ jobs:
               cargo test --locked --doc
               # Built with the tests. Fails where a sample is not what its route answers.
               target/debug/examples/samples --check
-              # What a job of the build server makes of its own end, with a stand-in for qemu: a minute of waits.
-              [ "$SERVER" = no ] || python3 -I server/end_test.py
+              # What the scripts of the build server make of a run, with stand-ins for ssh and rsync.
+              bash server/test.sh
               # What a project's own trial.toml makes of its versions, with a stand-in for GitHub.
               python3 -I trial/trial_test.py
     steps: *steps

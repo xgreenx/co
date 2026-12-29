@@ -1056,7 +1056,7 @@ fn a_reviewer_who_is_asked_again_is_shown_what_the_new_base_adds() -> Outcome {
         since: true,
         on_behalf: None,
     })?;
-    assert!(since.contains("+++ b/shop.txt"), "{since}");
+    assert!(since.diff.contains("+++ b/shop.txt"), "{since}");
     Ok(())
 }
 

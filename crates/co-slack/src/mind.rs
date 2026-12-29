@@ -4,6 +4,7 @@ use co_reader::{
     Ask,
     AskError,
     Earlier,
+    GivenFile,
     Replied,
     ReplyError,
     Shelf,
@@ -20,6 +21,8 @@ pub struct ChatQuestion<'q> {
     pub question: &'q str,
     /// What was said before in its thread, the oldest first.
     pub thread: &'q [Earlier],
+    /// The files that came with it and before it.
+    pub files: &'q [GivenFile],
     /// What the answer is drawn from.
     pub shelf: &'q Shelf,
     /// How much of it whoever asks may read.
@@ -40,4 +43,6 @@ pub trait Mind: Send + Sync {
     ) -> Result<Ask, AskError>;
     /// The answer to a question.
     fn reply(&self, asked: &ChatQuestion<'_>) -> Result<Replied, ReplyError>;
+    /// Leaves out each of `files` that may show a credential.
+    fn clean(&self, files: &mut [GivenFile], settings: &SlackSettings);
 }

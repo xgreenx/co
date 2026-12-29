@@ -210,6 +210,17 @@ impl<'a> Lifter<'a> {
         Ok(ended)
     }
 
+    /// Each verdict of another member in the role that a review of the whole change at `head` judges; none for a member
+    /// that may judge none.
+    pub(crate) fn to_judge(&self, head: &Sha) -> Vec<Asking<'a>> {
+        if self.barred().is_some() {
+            return Vec::new();
+        }
+        let mut others = Lifter::judged(self.task, self.pr, self.member, self.role);
+        others.retain(|one| Lifter::before(one, head));
+        others
+    }
+
     /// Whether `one` judges an earlier commit than `head`, so that what it asks for may be mended there.
     pub(crate) fn before(one: &Asking<'_>, head: &Sha) -> bool {
         one.verdict.sha.as_ref() != Some(head)

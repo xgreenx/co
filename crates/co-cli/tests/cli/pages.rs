@@ -29,29 +29,22 @@ use co_cli::cmd::{
 use co_core::{
     Body,
     Build,
-    DecisionId,
     Found,
     Home,
     LookEnded,
     LookOpened,
-    PullRequestRef,
-    Refusal,
-    Repo,
     StaffLimits,
     SystemClock,
     daemon::Serves as _,
 };
 use co_fixtures::{
     github::FakeGitHub,
+    movers::FoundLast,
     settings::settings,
     tasks::{
         TaskFolder,
         session,
     },
-};
-use co_github::{
-    FileDiff,
-    GitHubError,
 };
 use co_messages::{
     members::KeptStaff,
@@ -63,10 +56,7 @@ use co_messages::{
         room::Room,
     },
 };
-use co_store::task::{
-    Pin,
-    TaskFile,
-};
+use co_store::task::TaskFile;
 use co_sys::Used;
 use co_watch::{
     placeline::PlaceLine,
@@ -76,25 +66,7 @@ use co_watch::{
         StageReads,
     },
     standings::OpenRequests,
-    unsaid::KnowsYes,
 };
-
-/// An owner who decided nothing of any request.
-struct NothingDecided;
-
-impl KnowsYes for NothingDecided {
-    fn asks_covers(&self, _: &PullRequestRef, _: DecisionId) -> Result<bool, Refusal> {
-        Ok(false)
-    }
-
-    fn holds(&self, _: &PullRequestRef, _: DecisionId) -> Result<bool, Refusal> {
-        Ok(false)
-    }
-
-    fn pin(&self, _: &Repo, _: &[FileDiff]) -> Result<Pin, GitHubError> {
-        Ok(Pin::Not)
-    }
-}
 
 /// The tasks that a daemon answers about.
 trait KeptAnswers {
@@ -120,7 +92,7 @@ impl KeptAnswers for TaskFolder {
             store: Arc::clone(&store),
             standings: Arc::new(OpenRequests::of(Arc::clone(&room))),
             github: Arc::new(FakeGitHub::new()),
-            yes: Arc::new(NothingDecided),
+            movers: Arc::new(FoundLast::of(None)),
             settings: settings(StaffLimits::default()),
             build: build.clone(),
             room: Arc::clone(&room),

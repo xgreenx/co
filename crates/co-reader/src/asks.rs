@@ -12,6 +12,7 @@ use co_core::{
     CommandRunner,
     Env,
     RunError,
+    attached::FileKind,
 };
 use co_usage::{
     Headless,
@@ -85,6 +86,8 @@ pub struct Written<'m> {
     /// Whether it stands in the thread of a task and its writer gives tasks. Then a wish about a text is about the task's,
     /// else about an answer.
     pub in_task: bool,
+    /// What the files that came with it are, by the word of whoever stores them: nobody has opened them yet.
+    pub files: &'m [FileKind],
 }
 
 /// The session's question.
@@ -92,6 +95,7 @@ pub struct Written<'m> {
 struct Given {
     message: String,
     in_task: bool,
+    files: Vec<String>,
 }
 
 /// Why a message was not sorted. It quotes nothing of the message or of the session's answer.
@@ -139,6 +143,7 @@ impl Answerer {
         let given = Given {
             message: cut(written.message.trim()),
             in_task: written.in_task,
+            files: written.files.iter().map(FileKind::to_string).collect(),
         };
         let command = Command::new(self.sorting(prices)?, DEADLINE)
             .env(self.payer.session(&self.env))
@@ -157,6 +162,7 @@ impl Answerer {
             schema: SCHEMA,
             dollars: dollars.as_deref(),
             looks: None,
+            blocks: false,
         };
         Ok(self.paid(PROMPT, &bounds))
     }

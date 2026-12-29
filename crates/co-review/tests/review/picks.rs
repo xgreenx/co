@@ -153,7 +153,7 @@ impl Case {
             linted: None,
         };
         let asked = self.desk.co(key).ask_reviewer(&self.github, at, None)?;
-        Ok(asked.ok_or("nothing")?)
+        Ok(asked.ok_or("nothing")?.said)
     }
 
     /// The approve of `key` on PR 9 at `sha`, on record without an answer.

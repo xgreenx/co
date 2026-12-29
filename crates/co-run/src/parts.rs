@@ -2,7 +2,10 @@
 //! before whole suites on another machine.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     num::NonZeroUsize,
 };
 
@@ -160,7 +163,17 @@ impl Parts {
         places: NonZeroUsize,
     ) -> Vec<&'e Entry> {
         let free = places.get().saturating_sub(going.len());
+        let mut folders: BTreeSet<_> = going
+            .iter()
+            .filter_map(|run| run.what.folder_there())
+            .collect();
         let mut turns = self.fair(going.iter().copied(), waiting);
+        // One run at a time has a folder there: a second one would hold a place and wait for it.
+        turns.retain(|run| {
+            run.what
+                .folder_there()
+                .is_none_or(|own| folders.insert(own))
+        });
         turns.truncate(free);
         turns
     }

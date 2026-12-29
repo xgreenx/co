@@ -8,10 +8,16 @@ use co_core::{
     Sha,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     path::Path,
     time::Duration,
 };
+
+/// The attribute by which a repository says that a program writes a file; GitHub folds such a file in a request.
+const GENERATED: &str = "linguist-generated";
 
 /// How long git may take to read them.
 const GIT: Duration = Duration::from_secs(60);
@@ -135,6 +141,33 @@ impl Files<'_> {
         // Git sorts them by their bytes, and one that is no text reads as another.
         paths.sort_unstable();
         Ok(paths)
+    }
+
+    /// Those of `files` that a program writes, by the `.gitattributes` of the commit, which need not hold them.
+    pub fn generated<'f>(
+        &self,
+        files: impl IntoIterator<Item = &'f str>,
+    ) -> Result<BTreeSet<&'f str>, RunError> {
+        let files: Vec<&str> = files.into_iter().collect();
+        if files.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let asks: String = files.iter().map(|file| format!("{file}\0")).collect();
+        let source = format!("--source={}", self.commit);
+        let words = ["check-attr", &source, "-z", "--stdin", GENERATED];
+        // The user's own attributes say nothing of the repository's files.
+        let command = Command::git(words, GIT)
+            .cwd(self.clone)
+            .env(Env::current().real().own_git())
+            .input(asks);
+        let told = self.runner.run(&command)?.checked()?.stdout;
+        let told: Vec<&[u8]> = told.split(|byte| *byte == 0).collect();
+        // Each file is three words, in the order asked: its path, the attribute and its value.
+        let told = files.into_iter().zip(told.as_chunks::<3>().0);
+        Ok(told
+            .filter(|(_, [_, _, value])| [&b"set"[..], b"true"].contains(value))
+            .map(|(file, _)| file)
+            .collect())
     }
 
     /// The path of each that differs from the commit `from`, those that only one of the two has among them.

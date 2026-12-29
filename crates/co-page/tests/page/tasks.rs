@@ -108,6 +108,7 @@ impl Page {
             build: Build::at(self.home.path().join("build")),
             written: Arc::default(),
             ledger: self.ledger(),
+            movers: self.movers.clone(),
         }
     }
 }

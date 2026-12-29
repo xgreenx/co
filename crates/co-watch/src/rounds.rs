@@ -45,6 +45,8 @@ use co_store::{
     settings::Settings,
     task::{
         Entry,
+        Of,
+        ROUND,
         Task,
         Turn,
         Turns,
@@ -64,9 +66,6 @@ use crate::duty::{
     Tell,
     news::CountNews,
 };
-
-/// How long the first `changes` at a commit wait for the seats that are still open.
-pub const ROUND: Duration = Duration::from_secs(15 * 60);
 
 /// How often the requests are read with no change of a task, at least.
 const EVERY: Duration = Duration::from_secs(60 * 60);
@@ -270,9 +269,14 @@ impl Open {
         let thread = root
             .join(&self.task.id)
             .join(Task::thread_path(&self.change));
+        let id = &self.task.id;
+        let rows = self.task.rows_of(&self.change, Of::Any).iter();
+        let summed: String = rows
+            .filter(|row| self.task.summaries.contains_key(*row))
+            .map(|row| format!("\nHow far row {row} was: `co summary {id} {row}`"))
+            .collect();
         format!(
-            "{}: {} asked for changes on {} at {sha}. {next}\nFindings: {}",
-            self.task.id,
+            "{id}: {} asked for changes on {} at {sha}. {next}\nFindings: {}{summed}",
             by.join(", "),
             self.change,
             thread.display()

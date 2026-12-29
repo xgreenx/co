@@ -92,6 +92,7 @@ pub use lints::{
     IN_LOOP,
     NOT_KNOWN,
     STORED,
+    Touched,
 };
 pub use making::{
     MakeError,
@@ -124,6 +125,7 @@ pub use reaches::{
     Entry,
     EntryTraces,
     Kind,
+    Named,
     Place,
     Reaches,
     Source,

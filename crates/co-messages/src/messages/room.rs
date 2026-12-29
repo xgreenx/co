@@ -98,6 +98,8 @@ pub enum Part {
     Prs,
     /// What the daemon keeps of the open requests, which each look at GitHub renews.
     Looks,
+    /// Whose move an open request waits for.
+    Movers,
     /// Which merges this program holds, as the daemon learns it.
     Served,
     /// Whose finished change waits for a place among the ready requests.
@@ -131,6 +133,7 @@ struct Moves {
     staff: AtomicU64,
     prs: AtomicU64,
     looks: AtomicU64,
+    movers: AtomicU64,
     served: AtomicU64,
     line: AtomicU64,
     seats: AtomicU64,
@@ -152,6 +155,7 @@ impl Moves {
             Part::Staff => &self.staff,
             Part::Prs => &self.prs,
             Part::Looks => &self.looks,
+            Part::Movers => &self.movers,
             Part::Served => &self.served,
             Part::Line => &self.line,
             Part::Seats => &self.seats,

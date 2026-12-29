@@ -3,6 +3,8 @@
 //! is read with the mailroom's lock let go.
 
 use std::{
+    fs,
+    io::Write as _,
     sync::{
         Arc,
         Mutex,
@@ -51,6 +53,7 @@ use co_messages::{
         ShowRoute,
         Sort,
     },
+    files::Files,
     members::{
         Reach,
         Staff,
@@ -257,6 +260,7 @@ impl Desk {
                 folder.path().join(Deliveries::FILE),
                 folder.path().join("projects"),
             )),
+            files: Files::beside(folder.path()),
             clock: Arc::new(StoppedAt(at().into())),
         };
         Desk {
@@ -518,6 +522,40 @@ fn show_finds_the_caller_s_message_and_refuses_another_s_as_a_missing_one() {
         desk.ask::<ShowRoute>(&id(9)),
         Err("no message M-0009 of yours".to_owned())
     );
+}
+
+/// Break: show the words as they were sent alone, and a member looks for a file that a person had deleted.
+#[test]
+fn a_message_from_a_chat_says_which_of_its_files_is_deleted() {
+    let folder = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let kept = |bytes: &[u8], name: &str| {
+        let files = Files::beside(folder.path());
+        let mut incoming = files.receive().unwrap_or_else(|e| panic!("{e}"));
+        incoming.write_all(bytes).unwrap_or_else(|e| panic!("{e}"));
+        let stored = incoming.keep().unwrap_or_else(|e| panic!("{e}"));
+        stored.named(name.to_owned())
+    };
+    let (stays, goes) = (kept(b"one", "a.log"), kept(b"two!", "b.log"));
+    let mut desk = Desk::new(&[Sent {
+        files: vec![stays, goes.clone()],
+        ..sent(1, "S-0001", &[ME], "Mend it")
+    }]);
+    desk.reading.files = Files::beside(folder.path());
+    let shown = |desk: &Desk| {
+        let shown = desk.ask::<ShowRoute>(&id(1));
+        shown.unwrap_or_else(|e| panic!("{e}")).message.text
+    };
+    assert_eq!(shown(&desk), "Mend it");
+
+    let path = desk.reading.files.path(&goes.sum);
+    let path = path.unwrap_or_else(|e| panic!("{e}"));
+    fs::remove_file(path.expect("it lies there")).unwrap_or_else(|e| panic!("{e}"));
+    let told = "Mend it\nfile deleted: a text (b.log, 4 bytes)";
+    assert_eq!(shown(&desk), told);
+    let inbox = desk
+        .ask::<InboxRoute>(&InboxAsk::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(inbox[0].message.text, told);
 }
 
 /// The caller's open items are its unread messages, oldest first, a member's, the watcher's and the owner's

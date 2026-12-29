@@ -4,6 +4,7 @@ use std::{
     collections::{
         BTreeMap,
         HashMap,
+        HashSet,
     },
     sync::Arc,
 };
@@ -28,6 +29,8 @@ struct Constant {
     line: usize,
     /// Whether it is a number alone: two of the same may well mean two things.
     number: bool,
+    /// Whether its file gives it to others.
+    exported: bool,
 }
 
 /// What one file says.
@@ -41,23 +44,24 @@ impl Script<'_> {
     fn module(&self) -> Module {
         let mut module = Module::default();
         for node in self.statements() {
-            let node = match node.kind() {
-                "export_statement" => node.child_by_field_name("declaration"),
-                _ => Some(node),
+            let exported = node.kind() == "export_statement";
+            let node = match exported {
+                true => node.child_by_field_name("declaration"),
+                false => Some(node),
             };
             let constants = node.filter(|node| {
                 let kind = node.child_by_field_name("kind");
                 kind.is_some_and(|kind| self.text(kind) == "const")
             });
             for one in constants.iter().flat_map(|node| node.parts()) {
-                module.constants.extend(self.constant(one));
+                module.constants.extend(self.constant(one, exported));
             }
         }
         module
     }
 
-    /// The value that `node` gives a name, where the text holds all of it.
-    fn constant(&self, node: Node<'_>) -> Option<Constant> {
+    /// The value that `node`, which is `exported` or not, gives a name, where the text holds all of it.
+    fn constant(&self, node: Node<'_>, exported: bool) -> Option<Constant> {
         let name = node.child_by_field_name("name")?;
         let mut value = node.child_by_field_name("value")?;
         while [
@@ -81,6 +85,7 @@ impl Script<'_> {
             value,
             line: node.line(),
             number,
+            exported,
         })
     }
 
@@ -166,7 +171,8 @@ impl Project {
     }
 
     /// Each value that the change of `before` into this project writes down though it stands here already: in another
-    /// file, or under another name. A number counts where its name is the same too.
+    /// file, or under another name. A number counts where its name is the same too. Where files export one name with
+    /// different numbers, each file says its own by it, and two that are the same count for nothing.
     pub fn new_doubles(&self, before: &Project) -> Vec<(String, Find)> {
         let mut places: HashMap<&str, Vec<(&str, &Constant)>> = HashMap::new();
         for (path, module) in &self.modules {
@@ -175,6 +181,16 @@ impl Project {
                 places.push((path, constant));
             }
         }
+        let mut numbers: HashMap<String, HashSet<&str>> = HashMap::new();
+        let constants = self.modules.values().flat_map(|module| &module.constants);
+        for number in constants.filter(|one| one.number && one.exported) {
+            let values = numbers.entry(number.plain()).or_default();
+            values.insert(&number.value);
+        }
+        let says_its_own = |one: &Constant| {
+            let values = numbers.get(&one.plain());
+            one.number && one.exported && values.is_some_and(|values| values.len() > 1)
+        };
         let is_new = |path: &str, constant: &Constant| {
             let stood = before.modules.get(path);
             !stood.is_some_and(|module| {
@@ -193,7 +209,8 @@ impl Project {
                         // Of two that the change brings together the later one asks.
                         let first = !is_new(place, one)
                             || (*place, one.line) < (path, constant.line);
-                        first && (same || !constant.number)
+                        let apart = says_its_own(constant) && says_its_own(one);
+                        first && !apart && (same || !constant.number)
                     })
                     .min_by_key(|(place, one)| (one.plain() != constant.plain(), *place));
                 if let Some((place, one)) = other {

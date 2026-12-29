@@ -21,6 +21,7 @@ use co_core::{
     Env,
     RunError,
     System,
+    attached::FileKind,
 };
 use co_reader::{
     Answerer,
@@ -90,6 +91,7 @@ fn alone(message: &str) -> Written<'_> {
     Written {
         message,
         in_task: false,
+        files: &[],
     }
 }
 
@@ -165,14 +167,16 @@ fn a_message_that_begins_with_task_needs_no_session() {
 struct Given {
     message: String,
     in_task: bool,
+    files: Vec<String>,
 }
 
 /// Break: sort a wish in a task's thread as one about an answer.
 #[test]
-fn the_session_reads_whether_a_message_stands_in_a_tasks_thread() {
+fn the_session_reads_what_stands_around_a_message() {
     for in_task in [true, false] {
         let written = Written {
             in_task,
+            files: &[FileKind::Pdf],
             ..alone("Shorter, please")
         };
         let at = (MODEL, Prices::default());
@@ -182,6 +186,7 @@ fn the_session_reads_whether_a_message_stands_in_a_tasks_thread() {
             (given.message.as_str(), given.in_task),
             ("Shorter, please", in_task)
         );
+        assert_eq!(given.files, ["a PDF"]);
     }
 }
 

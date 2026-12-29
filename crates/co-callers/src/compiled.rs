@@ -1041,6 +1041,19 @@ impl Workspace {
         })
     }
 
+    /// The folders of the packages that each package names as its own dependencies, by its folder; none of one that lies
+    /// outside of the repository.
+    fn uses(&self) -> BTreeMap<String, BTreeSet<String>> {
+        let own = |folder: &Path| self.within(folder).map(str::to_owned);
+        let packages = self.packages.iter().filter_map(|package| {
+            let folder = own(package.manifest_path.parent()?)?;
+            let uses = package.dependencies.iter();
+            let uses = uses.filter_map(|one| own(one.path.as_deref()?));
+            Some((folder, uses.collect()))
+        });
+        packages.collect()
+    }
+
     /// Whether each library, program and test is among the ones `made`.
     fn is_all_but_beside(&self, made: &BTreeSet<(&Path, bool)>) -> bool {
         let parts = [Part::Code, Part::Tests];
@@ -1161,6 +1174,8 @@ pub struct Compiled {
     /// The crates of other people that lead to a socket, by what the `Cargo.lock` of each workspace says, under the
     /// workspace's folder.
     pub(crate) leads: BTreeMap<String, BTreeSet<String>>,
+    /// The folders of the packages that each package names as its own dependencies, by its folder.
+    pub(crate) uses: BTreeMap<String, BTreeSet<String>>,
     /// The functions that a build script writes, by their paths: they stand in no file of the repository.
     pub(crate) written: BTreeSet<String>,
     /// Why no test was read, by the folder of each package or workspace whose tests do not compile, or by the first file of
@@ -1254,6 +1269,7 @@ impl Compiled {
         self.packages.extend(more.packages);
         self.outside.extend(more.outside);
         self.leads.extend(more.leads);
+        self.uses.extend(more.uses);
         self.written.extend(more.written);
         self.no_tests.extend(more.no_tests);
         self.unread.extend(more.unread);
@@ -1853,6 +1869,7 @@ impl Build<'_> {
         read.compiled
             .leads
             .extend(leads.map(|leads| (own.to_owned(), leads)));
+        read.compiled.uses = workspace.uses();
         Ok(Some(read))
     }
 

@@ -537,7 +537,7 @@ impl Mailroom {
         &self.index.traffic
     }
 
-    /// The files that messages name.
+    /// The files that messages name, but for those of a chat: its own record names them, until they are forgotten.
     pub fn files(&self) -> &BTreeSet<Sum> {
         &self.index.files
     }
@@ -1644,7 +1644,7 @@ struct Index {
     highest: Option<MessageId>,
     /// Every message's moment and id by its sender and its recipients.
     traffic: Traffic,
-    /// The files that messages name.
+    /// The files that messages name, but for those of a chat.
     files: BTreeSet<Sum>,
     /// How far each member was shown the owner's decisions the last time, by its session.
     decisions_shown: HashMap<String, DecisionsShown>,
@@ -1672,8 +1672,10 @@ impl Index {
                 if named.any(|name| name.parse::<WordId>().is_ok()) {
                     self.word_changes += 1;
                 }
-                self.files
-                    .extend(sent.files.iter().map(|file| file.sum.clone()));
+                if !sent.is_from_chat() {
+                    self.files
+                        .extend(sent.files.iter().map(|file| file.sum.clone()));
+                }
                 if let Some(reply) = sent.reply {
                     self.keeps_first(sent, reply);
                     let holder = sent.moved_from.as_ref().unwrap_or(&sent.sender);

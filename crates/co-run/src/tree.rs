@@ -1,6 +1,7 @@
 //! The files a run tests, fixed as one tree of git when it is asked for: the clone may change while the run waits.
 
 use std::{
+    collections::BTreeSet,
     ffi::OsStr,
     fs::{
         self,
@@ -191,6 +192,26 @@ impl Files {
             clone,
             tree: String::from_utf8_lossy(&tree.stdout).trim().parse()?,
         })
+    }
+
+    /// The branch that the clone stands on; none on a bare commit.
+    pub fn branch(&self) -> Option<String> {
+        let named = ["symbolic-ref", "--quiet", "--short", "HEAD"];
+        let branch = Files::git(&self.clone, None, &named).ok()?;
+        Some(branch.trim().to_owned())
+    }
+
+    /// `commit` and those before it that origin's default branch, as last fetched, lacks; the last thousand.
+    pub fn beyond_main(&self, commit: &Sha) -> Result<BTreeSet<Sha>, TreeError> {
+        let main = GitDir::of(&self.clone).and_then(|clone| clone.origin_main());
+        let without = main.map(|main| format!("^{}", main.in_clone()));
+        let all = ["rev-list", "--max-count=1000", commit.as_str()];
+        let own = [&all[..], &[without.as_deref().unwrap_or("--")]].concat();
+        // A clone may never have fetched that branch.
+        let own = Files::asked(&self.clone, &own)?.checked();
+        let own = own.or_else(|_| Files::asked(&self.clone, &all)?.checked())?;
+        let own = String::from_utf8_lossy(&own.stdout);
+        Ok(own.lines().map(str::parse).collect::<Result<_, _>>()?)
     }
 
     /// The path from the clone's top of each file that origin's default branch, as last fetched, holds otherwise or not at

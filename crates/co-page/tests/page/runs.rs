@@ -166,6 +166,7 @@ fn run(
         finds: None,
         shut: None,
         losses: 0,
+        unsigned: 0,
         ended,
         end,
     };

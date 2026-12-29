@@ -5,6 +5,7 @@
 
 use std::{
     collections::VecDeque,
+    fmt::Display,
     sync::Arc,
 };
 
@@ -37,6 +38,10 @@ use crate::{
         ReadRoute,
         Received,
         ShowRoute,
+    },
+    files::{
+        Described,
+        Files,
     },
     members::{
         Reach,
@@ -78,6 +83,8 @@ pub struct Reading {
     pub owing: Arc<dyn Owing>,
     /// What each calling session was delivered and may have read since.
     pub deliveries: Arc<Deliveries>,
+    /// The files that messages from a chat name.
+    pub files: Files,
     /// The daemon's clock.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
@@ -91,23 +98,36 @@ impl Reading {
     pub(crate) fn now(&self) -> At {
         self.clock.now().into()
     }
+}
 
+impl Files {
     /// `messages` as their recipients receive them, each recipient labelled as `reach` names it.
     pub(crate) fn received(
+        &self,
         reach: &Reach,
         messages: &[Sent],
     ) -> Result<Vec<Received>, Refusal> {
         messages
             .iter()
-            .map(|sent| Self::shown(reach, sent))
+            .map(|sent| self.shown(reach, sent))
             .collect()
     }
 
-    /// `sent` as its recipients receive it, each labelled as `reach` names it.
-    fn shown(reach: &Reach, sent: &Sent) -> Result<Received, Refusal> {
-        Received::of(sent, &reach.directory).map_err(|e| {
-            Refusal::new(format!("message {} cannot be shown: {e}", sent.id))
-        })
+    /// `sent` as its recipients receive it, each labelled as `reach` names it. Below one from a chat stands which of its
+    /// files is deleted: its words are those it was sent with.
+    fn shown(&self, reach: &Reach, sent: &Sent) -> Result<Received, Refusal> {
+        let unshown = |why: &dyn Display| {
+            Refusal::new(format!("message {} cannot be shown: {why}", sent.id))
+        };
+        let mut received =
+            Received::of(sent, &reach.directory).map_err(|e| unshown(&e))?;
+        for file in sent.files.iter().filter(|_| sent.is_from_chat()) {
+            if self.path(&file.sum).map_err(|e| unshown(&e))?.is_none() {
+                let deleted = format!("\nfile deleted: {}", Described(file));
+                received.message.text.push_str(&deleted);
+            }
+        }
+        Ok(received)
     }
 }
 
@@ -157,7 +177,7 @@ impl Answer<FindRoute> for Reading {
                 if ask.ends_at(&sent) {
                     return false;
                 }
-                match Self::shown(&reach, &sent) {
+                match self.files.shown(&reach, &sent) {
                     Ok(message) if ask.describes(&message) => {
                         mail.more = mail.newest.len() == ask.limit;
                         if !mail.more {
@@ -207,7 +227,7 @@ impl Answer<InboxRoute> for Reading {
         if let Some(after) = ask.after {
             messages.retain(|sent| sent.id > after);
         }
-        Self::received(&reach, &messages)
+        self.files.received(&reach, &messages)
     }
 }
 
@@ -222,8 +242,7 @@ impl Answer<ShowRoute> for Reading {
             .message(id)?
             .filter(|sent| sent.opens_to(member))
             .ok_or_else(|| Refusal::new(format!("no message {id} of yours")))?;
-        Received::of(&found, &reach.directory)
-            .map_err(|e| Refusal::new(format!("message {id} cannot be shown: {e}")))
+        self.files.shown(&reach, &found)
     }
 }
 
