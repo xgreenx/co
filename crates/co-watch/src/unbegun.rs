@@ -38,6 +38,7 @@ use co_messages::{
     messages::{
         mailroom::Mailroom,
         record::{
+            Matter,
             Sent,
             Wake,
         },
@@ -447,6 +448,7 @@ impl<A: Attendance> Unbegun<A> {
         staff: &Staffed<'_>,
     ) -> Vec<Tell> {
         let (first, doing, asked) = (&reader.name, Doing(reader.state), over.ask.id);
+        let of = Matter::Message(asked);
         let Some(Review { pr, .. }) = review else {
             let able = staff.by_hand(&self.sends, over, None, reader);
             let moving = staff.moving(over, None, reader, &able);
@@ -459,7 +461,7 @@ impl<A: Attendance> Unbegun<A> {
                 "{first} has not answered {asked} after ten minutes and is {doing}.{}",
                 way.unwrap_or_default()
             );
-            return vec![Tell::notice(&asker.session, text, Wake::Ride)];
+            return vec![Tell::notice(&asker.session, text, Wake::Ride).of(of)];
         };
         let load = self
             .sends
@@ -473,8 +475,8 @@ impl<A: Attendance> Unbegun<A> {
         let stands =
             format!("{first} has not begun {pr} after ten minutes and is {doing}.");
         vec![
-            Tell::notice(&reader.session, waits, Wake::Now),
-            Tell::notice(&asker.session, stands, Wake::Ride),
+            Tell::notice(&reader.session, waits, Wake::Now).of(of.clone()),
+            Tell::notice(&asker.session, stands, Wake::Ride).of(of),
         ]
     }
 }

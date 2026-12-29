@@ -813,6 +813,7 @@ impl Questioning {
             offer: false,
             wake: None,
             about: None,
+            teller: None,
         }
     }
 
