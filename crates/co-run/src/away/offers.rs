@@ -74,7 +74,7 @@ impl Offers {
     /// Those of the run `what`, before it said anything.
     pub fn of(what: &What) -> Offers {
         Offers {
-            asked: what.in_turn.is_none() && Offers::asks(&what.typed()),
+            asked: what.in_turn.is_none() && Offers::asks(&what.command),
             ..Offers::default()
         }
     }
@@ -125,7 +125,7 @@ impl Offers {
     ) -> Option<String> {
         let commit = what.commit.as_ref().filter(|_| !told.is_empty())?;
         let clone = &what.clone;
-        let git = Git { clone, runner };
+        let git = Git::of(clone, runner);
         let patches = git.plain_files(commit).and_then(|files| {
             let patches = told.iter().map(|(top, remarks)| {
                 Offers::told(remarks).over(&git, &files, top, &BTreeSet::new())
@@ -174,8 +174,8 @@ impl Offers {
 
     /// The folder of the package that `what` is about, from the top of its repository; none where it lies beyond that.
     fn package(what: &What) -> Option<PathBuf> {
-        let command = what.typed();
-        let mut words = Offers::own(&command).iter();
+        let command = &what.command;
+        let mut words = Offers::own(command).iter();
         let named = words.find_map(|word| match word.strip_prefix(PACKAGE)? {
             "" => Some(None),
             value => value.strip_prefix('=').map(Some),

@@ -371,6 +371,42 @@ impl Here {
         }
     }
 
+    /// The commit before the one that `pull` merged as, `landed`. Refused where that one is no merge and changes fewer files
+    /// than the request: its other commits may stand on the branch below it, or what it lacks came there another way.
+    fn before_merge(&self, pull: &PullRequest, landed: &Sha) -> Result<Sha, Refusal> {
+        let before = self.named(&format!("{landed}^"))?;
+        let second = format!("{landed}^2");
+        if self
+            .commit(&["rev-parse", "--verify", "--quiet", &second])?
+            .is_some()
+        {
+            return Ok(before);
+        }
+        let list = [
+            "diff",
+            "--name-only",
+            "-M",
+            "-z",
+            before.as_str(),
+            landed.as_str(),
+        ];
+        let changed = self.ran(&list)?.checked()?.stdout;
+        let changed = changed
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty())
+            .count();
+        match u64::try_from(changed).is_ok_and(|files| files < pull.changed_count) {
+            true => Err(Refusal::new(format!(
+                "co callers: {} merged as {}, which changes {changed} of its {} files; its other commits may stand below that \
+                 one. `--since {before}` reads that commit alone, and `--since` with the one before its first reads them all",
+                pull.reference,
+                landed.short_sha(),
+                pull.changed_count
+            ))),
+            false => Ok(before),
+        }
+    }
+
     /// The commit that `name` stands for here.
     fn named(&self, name: &str) -> Result<Sha, Refusal> {
         let commit = format!("{name}^{{commit}}");

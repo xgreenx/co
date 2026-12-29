@@ -195,7 +195,7 @@ impl Step {
 
     /// What is said of code of others whose build script did what a fence refuses. The system has the same words for a file
     /// and for a connection.
-    const REFUSED: &str = "error: a build script that it needs was refused: here one writes to its `OUT_DIR` alone, and has no network";
+    const REFUSED: &str = "error: a build script that it needs was refused: here one writes to its `OUT_DIR` and beside its sources alone, and has no network";
 
     /// What is said of a step that failed over code of others as `done` tells, in the form in which cargo tells an error.
     /// Their code writes what cargo says, so none of that is told.
@@ -243,6 +243,8 @@ pub(crate) struct Fencing<'b> {
     pub(crate) wraps: Option<[&'b Path; 2]>,
     /// Whether other people write what the programs say, so that none of it is told.
     pub(crate) others: bool,
+    /// Whether `code` is a copy that goes after the compile, so that build scripts may write beside their sources.
+    pub(crate) in_a_copy: bool,
     /// What else of this machine it starts and reads.
     pub(crate) opened: Opened<'b>,
     /// How much it may take.
@@ -266,6 +268,7 @@ pub(crate) struct Fenced {
     /// The one that cargo starts in the compiler's place, and the clippy that it hands over to.
     programs: Option<[PathBuf; 2]>,
     others: bool,
+    in_a_copy: bool,
     variables: Variables,
     starts: Vec<Started>,
     reads: Vec<Lent>,
@@ -316,6 +319,7 @@ impl Fencing<'_> {
                 None => None,
             },
             others: self.others,
+            in_a_copy: self.in_a_copy,
             variables,
             starts: self.opened.starts.to_vec(),
             reads: self.opened.reads.to_vec(),
@@ -403,7 +407,10 @@ impl Fenced {
                 reads: self.reads.iter().map(|one| one.folder.clone()).collect(),
                 system: true,
                 // The build script of a package that git serves may write beside its own code.
-                writes: vec![self.built.clone(), self.store.join("git/checkouts")],
+                writes: [self.built.clone(), self.store.join("git/checkouts")]
+                    .into_iter()
+                    .chain(self.in_a_copy.then(|| self.code.clone()))
+                    .collect(),
                 ..May::default()
             },
         };
@@ -459,25 +466,25 @@ impl CommandRunner for Steps<'_> {
 pub(crate) struct Left(BTreeMap<PathBuf, Option<String>>);
 
 impl Left {
-    /// The variables that the settings of the workspace in `code`, and of the folders above it there, name. What they say of
-    /// cargo and of the compiler leaves the checkout, and is read as text.
+    /// The variables that the settings of the workspace in `checkout`, and of the folders above it there, name, for its copy in
+    /// `code`. What they say of cargo and of the compiler leaves the checkout, and is read as text.
     pub(crate) fn variables(
         &mut self,
+        checkout: &Path,
         code: &Path,
         workspace: &str,
     ) -> Result<Variables, FencedError> {
-        let code = code.canonicalize().map_err(io_at(code))?;
+        let checkout = checkout.canonicalize().map_err(io_at(checkout))?;
         // Git keeps a folder `A` beside a link `a`. A disk that takes both for one name has the link in the folder's place,
         // and what is taken away below would go elsewhere.
-        let at = code.join(workspace);
+        let at = checkout.join(workspace);
         if !at.canonicalize().is_ok_and(|real| real == at) {
             return Err(FencedError::Linked);
         }
         let mut variables = Variables::default();
         for above in Path::new(workspace).ancestors() {
-            let above = code.join(above);
-            if let Some(text) = self.of(&above)? {
-                variables.take(text, &above);
+            if let Some(text) = self.of(&checkout.join(above))? {
+                variables.take(text, &code.join(above));
             }
         }
         Ok(variables)

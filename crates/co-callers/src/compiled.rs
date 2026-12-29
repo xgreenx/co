@@ -8,6 +8,11 @@ use crate::{
     NoPart,
     Opened,
     checkout::CheckoutError,
+    copy::{
+        CODE,
+        Copy,
+        Differing,
+    },
     facts::{
         Made,
         Role,
@@ -16,6 +21,7 @@ use crate::{
     fence::{
         Bounds,
         Fence,
+        LeftIn,
     },
     fenced::{
         Fenced,
@@ -63,10 +69,7 @@ use co_facts::{
     Kind,
     Parsed,
 };
-use serde::{
-    Deserialize,
-    de::IgnoredAny,
-};
+use serde::Deserialize;
 use serde_json::value::RawValue;
 use std::{
     collections::{
@@ -121,6 +124,9 @@ const LOCK: &str = "Cargo.lock";
 const MOST_LOCK: u64 = 16 * 1024 * 1024;
 /// What is said of one of ours that lacks what a `Cargo.toml` asks for.
 const BEHIND: &str = "error: its Cargo.lock is behind its Cargo.toml";
+/// The file in a build's folder that stands while what is built there may come of files that a build script wrote into a copy
+/// that is gone: cargo takes such a script for done, so all are to run again.
+const AGAIN: &str = "again";
 
 /// Why a repository gave no facts.
 #[derive(Debug, thiserror::Error)]
@@ -424,10 +430,10 @@ struct Remark {
     message: String,
     /// The lint or the error that it is of.
     code: Option<Code>,
-    /// The places that it speaks of; of an error in the code there is one.
-    #[serde(default)]
-    spans: Vec<IgnoredAny>,
     rendered: Option<String>,
+    /// The places that it is about; an error in the code has one.
+    #[serde(default)]
+    spans: Vec<Span>,
     /// What it adds to that, a rewrite too.
     #[serde(default)]
     children: Vec<Beside>,
@@ -469,6 +475,8 @@ struct Beside {
 /// A place that it speaks of.
 #[derive(Debug, Deserialize)]
 struct Span {
+    /// Its file.
+    file_name: String,
     /// How sure the compiler is of the rewrite that it offers there.
     suggestion_applicability: Option<String>,
 }
@@ -518,6 +526,12 @@ impl Message {
             .any(|level| remark.level.starts_with(level));
         let is_told = is_told && !remark.is_count();
         remark.rendered.as_deref().filter(|_| is_told)
+    }
+
+    /// Whether it is about a place in a file that `is` so.
+    fn is_of_any(&self, is: impl Fn(&str) -> bool) -> bool {
+        let mut spans = self.message.iter().flat_map(|remark| &remark.spans);
+        spans.any(|span| is(&span.file_name))
     }
 
     /// The crate that it tells the end of, by its first file, and whether that was compiled with its tests.
@@ -649,6 +663,22 @@ struct Package {
 struct Dependency {
     /// Its folder, where it lies on this machine.
     path: Option<PathBuf>,
+}
+
+impl Metadata {
+    /// What cargo says of the workspace of the folder `at`, asked with `words` too.
+    fn of(
+        at: &Path,
+        words: &[&str],
+        env: &Env,
+        runner: &dyn CommandRunner,
+    ) -> Result<Metadata, CompileError> {
+        let asked = ["cargo", "metadata", "--format-version=1"];
+        let words = asked.iter().chain(words).map(|word| (*word).to_owned());
+        let command = Command::new(words, ASK).cwd(at).env(env.clone());
+        let told = runner.run(&command)?.checked()?.stdout;
+        Ok(serde_json::from_slice(&told)?)
+    }
 }
 
 impl Package {
@@ -818,6 +848,8 @@ struct Workspace {
     members: Vec<String>,
     /// The same, with their crates.
     packages: Vec<Package>,
+    /// What its build scripts wrote beside the sources.
+    differing: Differing,
 }
 
 impl Workspace {
@@ -826,11 +858,44 @@ impl Workspace {
         file.strip_prefix(&self.code).ok()?.to_str()
     }
 
-    /// Whether `file` stands in the repository, and then names it from there on: the compiler names files from the
-    /// workspace's folder on.
+    /// Whether `file` stands in the repository as it was compiled, and then names it from there on: the compiler names files
+    /// from the workspace's folder on.
     fn is_ours(&self, file: &mut String) -> bool {
         let ours = self.within(&self.folder.join(&*file)).map(str::to_owned);
+        let ours = ours.filter(|ours| !self.differing.holds(ours));
         ours.map(|ours| *file = ours).is_some()
+    }
+
+    /// The files of the build scripts that a compile here may run and that stand in the repository, those of packages outside
+    /// the workspace too.
+    fn scripts(
+        &self,
+        env: &Env,
+        runner: &dyn CommandRunner,
+    ) -> Result<Vec<String>, CompileError> {
+        let told = Metadata::of(&self.folder, &["--locked"], env, runner)?;
+        let built = told.packages.iter().flat_map(|package| &package.targets);
+        let scripts = built.filter(|built| built.is("custom-build"));
+        Ok(scripts
+            .filter_map(|script| self.within(&script.src_path).map(str::to_owned))
+            .collect())
+    }
+
+    /// Whether a build script wrote `file` anew, which the compiler names from the workspace's folder on.
+    fn is_changed(&self, file: &str) -> bool {
+        self.within(&self.folder.join(file))
+            .is_some_and(|file| self.differing.holds(file))
+    }
+
+    /// A file of the commit that a build script wrote anew and of which `facts` tell; none where they tell of the commit's
+    /// own text alone.
+    fn changed_in(&self, facts: &Facts) -> Option<&str> {
+        let mut files = facts.files.iter().filter_map(|file| {
+            self.differing
+                .changed
+                .get(self.within(&self.folder.join(file))?)
+        });
+        files.next().map(String::as_str)
     }
 
     /// The build script of our package with cargo's `id`, with the package's folder, as if nothing were known of what it
@@ -1153,6 +1218,14 @@ pub(crate) struct SoFar {
     room: u64,
     /// The incremental folders that the next build takes up.
     kept: Kept,
+    /// The copy in which it compiles.
+    copy: Copy,
+    /// Whether all build scripts are to run again.
+    again: bool,
+    /// Whether one wrote beside its sources in this build.
+    differed: bool,
+    /// Whether a workspace was passed over, whose scripts may not have run.
+    passed_over: bool,
     /// What they gave.
     compiled: Compiled,
 }
@@ -1189,6 +1262,7 @@ impl SoFar {
             false => &mut self.compiled.apart,
         };
         into.insert(folder, why);
+        self.passed_over = true;
     }
 }
 
@@ -1252,6 +1326,19 @@ impl Build<'_> {
         commit: &Sha,
         runner: &dyn CommandRunner,
     ) -> Result<Compiled, CompileError> {
+        let compiled = self.run_in_copies(commit, runner);
+        // The next build lays none before this one is away.
+        if let Err(error) = Copy::of(self.folder).leave() {
+            tracing::warn!(%error, "the copy that was compiled stays");
+        }
+        compiled
+    }
+
+    fn run_in_copies(
+        &self,
+        commit: &Sha,
+        runner: &dyn CommandRunner,
+    ) -> Result<Compiled, CompileError> {
         let Workspaces { each, linked } = Workspaces::of(self.clone, commit, runner)?;
         let began = Instant::now();
         let files = Files {
@@ -1263,13 +1350,28 @@ impl Build<'_> {
             true => self.brought(&files, began)?,
             false => Brought::default(),
         };
-        files.lay_with(&self.code(), self.whose, &brought.held)?;
+        let copy = Copy::of(self.folder);
+        if self.whose.bounds().is_some() {
+            // What a build left running that was cut would write on in its copy.
+            let folder = self.folder.canonicalize().map_err(io_at(self.folder))?;
+            LeftIn(&folder).end().map_err(FencedError::from)?;
+        }
+        // Before git lays the next commit: that copy came from what the checkout holds now.
+        copy.renew_changed(&copy.differing()?)?;
+        files.lay_with(copy.checkout(), self.whose, &brought.held)?;
+        let again = self.folder.join(AGAIN);
+        let was_cut = again.try_exists().map_err(io_at(&again))?;
+        fs::write(&again, "").map_err(io_at(&again))?;
         let mut so_far = SoFar {
             began,
             done: BTreeSet::new(),
             left: Left::default(),
             room: MOST_FACTS,
             kept: Kept::default(),
+            copy,
+            again: was_cut,
+            differed: false,
+            passed_over: false,
             compiled: Compiled {
                 others: self.whose.is_others(),
                 ..Compiled::default()
@@ -1329,6 +1431,10 @@ impl Build<'_> {
                 Some(unread) => so_far.compiled.unparsed = Some(unread),
                 None => return Err(why),
             },
+        }
+        // Where a script writes beside its sources, or has not run since a build was cut, all run again the next time.
+        if !so_far.again || was_cut && !so_far.differed && !so_far.passed_over {
+            fs::remove_file(&again).map_err(io_at(&again))?;
         }
         let mut compiled = so_far.compiled;
         // Of a workspace that may be read at another time it is not known which folders are its own. Where none was read, the
@@ -1491,6 +1597,7 @@ impl Build<'_> {
         runner: &dyn CommandRunner,
     ) -> Result<Option<Read>, CompileError> {
         let at = self.code().join(folder);
+        // Cargo writes a lock file here, and no script ran yet.
         let fenced = self.fenced(folder, so_far, runner)?;
         let outer = runner;
         let compiles = fenced
@@ -1509,7 +1616,7 @@ impl Build<'_> {
             }
             other => other,
         };
-        let workspace = self.workspace(&at, &env, nightly, runner).map_err(theirs)?;
+        let mut workspace = self.workspace(&at, &env, nightly, runner).map_err(theirs)?;
         if so_far.done.contains(&workspace.folder) {
             return Ok(None);
         }
@@ -1540,6 +1647,7 @@ impl Build<'_> {
             };
             return Err(CompileError::Run(Refused::of(refused, Fault::Commit)));
         }
+        so_far.copy.hand_on(folder, LOCK, MOST_LOCK)?;
         let others = self.whose.is_others();
         let mut read = Read {
             folder: workspace.folder.clone(),
@@ -1557,13 +1665,15 @@ impl Build<'_> {
         let mut targets = TARGETS.to_vec();
         let mut built = workspace.packages.iter().flat_map(|one| &one.targets);
         targets.extend(built.any(Built::is_library).then_some(LIBRARY));
-        let mut done = match workspace.check(&targets, &env, runner) {
+        let checked = self.check(&mut workspace, &targets, (&env, runner), so_far);
+        let mut done = match checked.map_err(theirs)? {
             Ok(done) => done,
             // Without the tests the time may do.
             Err(refused) => {
-                let done = workspace
-                    .check(&[], &env, runner)
-                    .map_err(|refused| theirs(refused.into()))?;
+                let done = self
+                    .check(&mut workspace, &[], (&env, runner), so_far)
+                    .and_then(|done| Ok(done?))
+                    .map_err(theirs)?;
                 let why = Refused::from(refused);
                 let why = match others {
                     true => why.of_others(),
@@ -1628,6 +1738,7 @@ impl Build<'_> {
             let id = message.package_id.as_ref();
             if id.is_some_and(|id| workspace.members.contains(id))
                 && let Some(text) = message.remark()
+                && !message.is_of_any(|file| workspace.is_changed(file))
             {
                 let said = &mut read.compiled.said;
                 said.hear(text);
@@ -1645,8 +1756,38 @@ impl Build<'_> {
         // The next build compiles it both ways again, whichever is taken.
         so_far.kept.folders.append(&mut read.kept.folders);
         so_far.kept.untold.append(&mut read.kept.untold);
-        read.compiled.leads = self.leads(&at);
+        read.compiled.leads = self.leads(&so_far.copy.checkout().join(folder));
         Ok(Some(read))
+    }
+
+    /// What `cargo check` of the `targets` says in a copy where no script ran yet. What the scripts wrote there beside the
+    /// sources is noted before anything else happens: the files of the commit that they changed are new to the next compile,
+    /// and all of them run again before it, since their files go with the copy.
+    fn check(
+        &self,
+        workspace: &mut Workspace,
+        targets: &[&str],
+        (env, runner): (&Env, &dyn CommandRunner),
+        so_far: &mut SoFar,
+    ) -> Result<Result<Done, RunError>, CompileError> {
+        let copy = &mut so_far.copy;
+        if copy.has_run() {
+            copy.fresh()?;
+        }
+        if so_far.again {
+            for script in workspace.scripts(env, runner)? {
+                copy.renew(&script)?;
+            }
+            copy.fresh()?;
+        }
+        copy.runs();
+        let done = workspace.check(targets, env, runner);
+        let differing = copy.differing()?;
+        copy.renew_changed(&differing)?;
+        so_far.differed |= !differing.is_empty();
+        so_far.again |= so_far.differed;
+        workspace.differing.join(differing);
+        Ok(done)
     }
 
     /// Takes in the crate that `message` tells of.
@@ -1722,6 +1863,12 @@ impl Build<'_> {
                 false => file,
             }));
         };
+        if let Some(changed) = workspace.changed_in(&facts) {
+            let why = format!("a build script writes its file `{changed}` anew");
+            let why = NoPart::InCommit(why);
+            read.compiled.unread.insert(root.to_owned(), why);
+            return Ok(());
+        }
         workspace.keeps_ours(&mut facts);
         // What a build script writes stands in no file of the repository.
         let items = mem::take(&mut facts.items);
@@ -1829,27 +1976,30 @@ impl Build<'_> {
         Lock::read(&text).ok()
     }
 
-    /// The checkout.
+    /// The copy of the checkout in which cargo compiles.
     fn code(&self) -> PathBuf {
-        self.folder.join("code")
+        self.folder.join(CODE)
     }
 
     fn target(&self) -> PathBuf {
         self.folder.join("target")
     }
 
-    /// The fence around the build of the workspace in `folder`; none where it needs none.
+    /// The fence around the build of the workspace in `folder`, with a new copy of the checkout; none where it needs none.
     fn fenced(
         &self,
         folder: &str,
         so_far: &mut SoFar,
         runner: &dyn CommandRunner,
-    ) -> Result<Option<Fenced>, FencedError> {
+    ) -> Result<Option<Fenced>, CompileError> {
         let code = self.code();
         let Some(bounds) = self.whose.bounds() else {
+            so_far.copy.fresh()?;
             return Ok(None);
         };
-        let variables = so_far.left.variables(&code, folder)?;
+        let checkout = so_far.copy.checkout();
+        let variables = so_far.left.variables(checkout, &code, folder)?;
+        so_far.copy.fresh()?;
         let fencing = Fencing {
             folder: self.folder,
             code: &code,
@@ -1859,11 +2009,12 @@ impl Build<'_> {
             toolchain: self.toolchain,
             wraps: Some([self.program, self.clippy]),
             others: self.whose.is_others(),
+            in_a_copy: true,
             opened: self.opened,
             bounds,
             began: so_far.began,
         };
-        fencing.stand(variables, runner).map(Some)
+        Ok(Some(fencing.stand(variables, runner)?))
     }
 
     /// The environment of a build, by our compiler whatever the project names.
@@ -1919,27 +2070,30 @@ impl Build<'_> {
         nightly: bool,
         runner: &dyn CommandRunner,
     ) -> Result<Workspace, CompileError> {
-        let ask = |env: Env| {
-            let words = ["cargo", "metadata", "--no-deps", "--format-version=1"];
-            let asked = Command::new(words.map(str::to_owned), ASK).cwd(at).env(env);
-            runner.run(&asked).and_then(Done::checked)
-        };
-        let told = ask(env.clone()).map_err(|refused| {
+        let told = Metadata::of(at, &["--no-deps"], env, runner).or_else(|refused| {
+            let CompileError::Run(Refused {
+                error: error @ RunError::Failed { .. },
+                ..
+            }) = refused
+            else {
+                return Err(refused);
+            };
             let mut unstable = env.clone();
             unstable.0.insert(UNSTABLE.into(), "1".into());
-            let is_failed = matches!(refused, RunError::Failed { .. });
-            let fault = match !nightly && is_failed && ask(unstable).is_ok() {
+            let is_nightly =
+                !nightly && Metadata::of(at, &["--no-deps"], &unstable, runner).is_ok();
+            let fault = match is_nightly {
                 true => Fault::Nightly,
                 false => Fault::Commit,
             };
-            CompileError::Run(Refused::of(refused, fault))
+            Err(CompileError::Run(Refused::of(error, fault)))
         })?;
-        let told: Metadata = serde_json::from_slice(&told.stdout)?;
         Ok(Workspace {
             folder: told.workspace_root,
             code: self.code().canonicalize().map_err(io_at(&self.code()))?,
             members: told.workspace_members,
             packages: told.packages,
+            differing: Differing::default(),
         })
     }
 }

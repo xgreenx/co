@@ -129,10 +129,7 @@ impl Sends<'_> {
             &job.commit,
         )?;
         let push = || {
-            let git = Git {
-                clone: &what.clone,
-                runner: &*self.runner,
-            };
+            let git = Git::of(&what.clone, &*self.runner);
             // The lease says that no such branch is there yet.
             let lease = format!("--force-with-lease={name}:");
             let to = format!("{}:{name}", job.commit);
@@ -224,7 +221,7 @@ impl Sends<'_> {
         };
         let opened = opened.unwrap_or_else(|| machine.call())?;
         let runner = &*self.runner;
-        let git = Git { clone, runner };
+        let git = Git::of(clone, runner);
         let objects = Objects::of(&git)?;
         // The commit, or the tree of its merge, whose files went over.
         let ran = RefCell::new(job.commit.clone());

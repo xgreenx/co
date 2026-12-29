@@ -14,6 +14,7 @@ use std::{
 use clap::Args;
 use co_core::{
     Ancestry as _,
+    PrState,
     PullRequestRef,
     Refusal,
     System,
@@ -129,8 +130,11 @@ impl LintsArgs {
             return Ok("No lint is on: `build/lints.toml` turns them on.\n".to_owned());
         }
         let linted = match &self.of {
-            Change::Commit(_) => self.in_clone(&rules, ctx)?,
-            Change::Request(pr) => self.of_request(pr, ctx)?,
+            Change::Commit(_) => {
+                let followed = self.of.followed(self.since.as_deref(), ctx)?;
+                LintsArgs::between(&followed, &rules, ctx)?
+            }
+            Change::Request(pr) => self.of_request(pr, &rules, ctx)?,
         };
         if linted.looks.is_empty() && linted.by_hand.is_empty() {
             return Ok("No lint reads a file that it changes.\n".to_owned());
@@ -144,10 +148,12 @@ impl LintsArgs {
         })
     }
 
-    /// What the daemon says of `pr`, whose texts it reads itself. One from outside it reads from its own base alone.
+    /// What the daemon says of `pr`, whose texts it reads itself. One from outside it reads from its own base alone, and one
+    /// that is open no more as a change of a clone.
     fn of_request(
         &self,
         pr: &PullRequestRef,
+        rules: &LintRules,
         ctx: &Context<'_>,
     ) -> Result<Linted, Refusal> {
         let from = Change::since(self.since.as_deref(), pr)?;
@@ -155,6 +161,10 @@ impl LintsArgs {
             .map_err(|error| Refusal::new(format!("co callers: {error}")))?;
         let github = ctx.company.github()?.with_reserve();
         let pull = github.pull_request(Some(&pr.to_string()), None, &cwd)?;
+        if pull.state != PrState::Open {
+            let followed = Followed::pulled(&pull, self.since.as_deref(), ctx)?;
+            return LintsArgs::between(&followed, rules, ctx);
+        }
         let base = from.clone().or_else(|| pull.base_sha.clone());
         let linted = ctx.company.linted_at(&LintAsk {
             repo: pr.repo.clone(),
@@ -171,9 +181,12 @@ impl LintsArgs {
         Ok(linted)
     }
 
-    /// What the compiler's lints of `rules` find in the change of the reader's clone.
-    fn in_clone(&self, rules: &LintRules, ctx: &Context<'_>) -> Result<Linted, Refusal> {
-        let followed = self.of.followed(self.since.as_deref(), ctx)?;
+    /// What the lints of `rules` find in the change `followed`, which is no open request's.
+    fn between(
+        followed: &Followed,
+        rules: &LintRules,
+        ctx: &Context<'_>,
+    ) -> Result<Linted, Refusal> {
         let ends = [followed.base.as_str(), followed.head.as_str()];
         let list = [
             "diff",
@@ -193,7 +206,7 @@ impl LintsArgs {
         let at_daemon = touched
             .iter()
             .any(|path| rules.read(path))
-            .then(|| AtDaemon::of(&followed, &ctx.company).map_err(AtDaemon::gap));
+            .then(|| AtDaemon::of(followed, &ctx.company).map_err(AtDaemon::gap));
         let (compared, texts) = thread::scope(|both| {
             // Each may take over a minute, and a harness ends a command that says nothing for two.
             let texts = at_daemon.map(|at| both.spawn(|| at?.said()));

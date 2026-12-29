@@ -6,6 +6,7 @@ use std::{
     fmt,
     iter,
     path::Path,
+    slice,
     str::FromStr,
 };
 
@@ -15,6 +16,7 @@ use co_callers::{
     Why,
 };
 use co_core::{
+    PrState,
     PullRequestRef,
     Refusal,
     Sha,
@@ -26,7 +28,8 @@ use co_core::{
     },
 };
 use co_github::{
-    GitHub as _,
+    GitHub,
+    PullRequest,
     Source,
 };
 use co_review::change::{
@@ -118,7 +121,7 @@ impl Change {
                     None => here.base(&head)?,
                 };
                 let daemon = Shelf::of(&ctx.company.state_dir()?, &here.repo);
-                Ok(Followed::by(here, (base, head), daemon, None, ctx))
+                Ok(Followed::by(here, (base, head), daemon, (None, false), ctx))
             }
             Change::Request(pr) => Followed::request(pr, since, ctx),
         }
@@ -136,8 +139,10 @@ pub(crate) struct Followed {
     pointed: Shelf,
     /// The ones that this session made; none without a session.
     own: Option<Shelf>,
+    /// Whether its last commit is the head of an open request, which the daemon reads by itself.
+    is_open: bool,
     /// Holds what the daemon's copy lacks for as long as it is read; none for a change in the reader's clone.
-    at_hand: Option<AtHand>,
+    _at_hand: Option<AtHand>,
 }
 
 /// What is asked of a change, and which indexes tell it, the daemon's first.
@@ -237,7 +242,7 @@ impl Followed {
         here: Here,
         (base, head): (Sha, Sha),
         daemon: Shelf,
-        at_hand: Option<AtHand>,
+        (at_hand, is_open): (Option<AtHand>, bool),
         ctx: &Context<'_>,
     ) -> Followed {
         Followed {
@@ -247,16 +252,48 @@ impl Followed {
             base,
             head,
             daemon,
-            at_hand,
+            is_open,
+            _at_hand: at_hand,
         }
     }
 
-    /// The change of `pr` by the daemon's copy of its repository. What that lacks is fetched beside it.
+    /// The change of `pr`.
     fn request(
         pr: &PullRequestRef,
         since: Option<&str>,
         ctx: &Context<'_>,
     ) -> Result<Followed, Refusal> {
+        let cwd = env::current_dir()
+            .map_err(|error| Refusal::new(format!("co callers: {error}")))?;
+        let github = ctx.company.github()?.with_reserve();
+        let pull = github.pull_request(Some(&pr.to_string()), None, &cwd)?;
+        Followed::pulled(&pull, since, ctx)
+    }
+
+    /// The commit that `pull` merged as; none where it did not merge.
+    fn landed(pull: &PullRequest, github: &impl GitHub) -> Result<Option<Sha>, Refusal> {
+        if pull.state != PrState::Merged {
+            return Ok(None);
+        }
+        let pr = &pull.reference;
+        let settled = github.settlements(slice::from_ref(pr))?.whole()?;
+        let landed = settled.get(pr).and_then(|settled| settled.commit.clone());
+        landed.map(Some).ok_or_else(|| {
+            Refusal::new(format!(
+                "co callers: GitHub does not say which commit {pr} merged as: in a clone of it name that one, `co callers of \
+                 <commit> --since <commit>^`"
+            ))
+        })
+    }
+
+    /// The change of `pull` by the daemon's copy of its repository: a merged one as what its merge brought to the branch. What
+    /// the copy lacks is fetched beside it.
+    pub(crate) fn pulled(
+        pull: &PullRequest,
+        since: Option<&str>,
+        ctx: &Context<'_>,
+    ) -> Result<Followed, Refusal> {
+        let pr = &pull.reference;
         let place = &ctx.company;
         let state = place.state_dir()?;
         let Some(copy) = StateCopies::of(state.clone()).read_by(&pr.repo) else {
@@ -267,14 +304,10 @@ impl Followed {
             )));
         };
         let from = Change::since(since, pr)?;
-        let cwd = env::current_dir()
-            .map_err(|error| Refusal::new(format!("co callers: {error}")))?;
-        let github = place.github()?.with_reserve();
-        let pull = github.pull_request(Some(&pr.to_string()), None, &cwd)?;
-        let commits: Vec<&Sha> = iter::once(&pull.head_sha)
-            .chain(&pull.base_sha)
-            .chain(&from)
-            .collect();
+        let landed = Followed::landed(pull, &place.github()?.with_reserve())?;
+        let head = landed.as_ref().unwrap_or(&pull.head_sha);
+        let start = pull.base_sha.as_ref().filter(|_| landed.is_none());
+        let commits: Vec<&Sha> = iter::once(head).chain(start).chain(&from).collect();
         let source = Source::github(place.build().fetches_as());
         let at_hand = AtHand::of_copy(Checkout::at(copy), &source, &pr.repo, &commits)
             .map_err(|error| {
@@ -284,7 +317,7 @@ impl Followed {
                      fetched from GitHub: ask again, or run `git fetch origin pull/{}/head` in a clone of it and there `co \
                      callers of FETCH_HEAD`",
                     pr.repo,
-                    pull.head_sha.short_sha(),
+                    head.short_sha(),
                     pr.number
                 ))
             })?;
@@ -292,14 +325,16 @@ impl Followed {
             clone: at_hand.checkout().path().to_owned(),
             repo: pr.repo.clone(),
         };
-        let base = match (from, &pull.base_sha) {
-            (Some(from), _) => from,
-            (None, Some(base)) => here.shared(base, &pull.head_sha)?,
-            (None, None) => return Err(Change::no_start(pr)),
+        let base = match (from, &landed, start) {
+            (Some(from), _, _) => from,
+            (None, Some(landed), _) => here.before_merge(pull, landed)?,
+            (None, None, Some(base)) => here.shared(base, head)?,
+            (None, None, None) => return Err(Change::no_start(pr)),
         };
-        let daemon = Shelf::of(&state, &pr.repo).telling(pr.number, &pull.head_sha)?;
-        let ends = (base, pull.head_sha);
-        Ok(Followed::by(here, ends, daemon, Some(at_hand), ctx))
+        let daemon = Shelf::of(&state, &pr.repo).telling(pr.number, head)?;
+        let ends = (base, head.clone());
+        let held = (Some(at_hand), pull.state == PrState::Open);
+        Ok(Followed::by(here, ends, daemon, held, ctx))
     }
 
     /// What the indexes are asked.
@@ -311,8 +346,8 @@ impl Followed {
         }
     }
 
-    /// What `answer` finds on the first of the shelves that tell what it `needs`. Where none has it, a change in the reader's
-    /// clone is handed to the daemon, whose build answers, unless git finds no code in it.
+    /// What `answer` finds on the first of the shelves that tell what it `needs`. Where none has it, the change
+    /// is handed to the daemon, whose build answers, unless git finds no code in it or its last commit is an open request's.
     pub(crate) fn told<T>(
         &self,
         needs: Needs,
@@ -338,7 +373,7 @@ impl Followed {
                 ..self.asked()
             },
         };
-        if self.at_hand.is_some() || self.is_settled(&asked)? {
+        if self.is_open || self.is_settled(&asked)? {
             let why = self.none_of(&asked)?;
             return Ok(Answered::Waits(why.map_or(Waits::Soon, Waits::Ended)));
         }
@@ -376,8 +411,7 @@ impl Followed {
             Answered::Waits(waits) => waits,
         };
         // In a clone the build of its own answers, not the word on a request that it was the head of.
-        let is_of_request =
-            self.at_hand.is_some() || self.daemon.passed_over(&asked)?.is_none();
+        let is_of_request = self.is_open || self.daemon.passed_over(&asked)?.is_none();
         let shelf = match is_of_request {
             true => self.knowing(&self.head)?,
             false => &self.pointed,

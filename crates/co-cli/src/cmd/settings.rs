@@ -131,7 +131,7 @@ use thiserror::Error;
 use self::{
     check::Found,
     own_main::OWN,
-    project::RustProject,
+    project::Project,
     staff::StaffRoll,
 };
 use crate::{
@@ -195,8 +195,8 @@ enum Alone {
         #[arg(long, conflicts_with = "hooks")]
         lock: bool,
     },
-    /// Say what a Rust repository has of the checks, the traces and the questions; it changes no file, and ends with 3 where
-    /// something is missing.
+    /// Say what a repository of Rust, TypeScript or Solidity has of the lints, the call paths and the questions, and the
+    /// command that brings what this machine lacks; it changes no file, and ends with 3 where something is missing.
     Project {
         /// A clone of the repository; without it the one it is run in.
         #[arg(default_value = ".")]
@@ -387,10 +387,14 @@ impl Command for SettingsArgs {
                 let refused =
                     |e: &dyn Error| Refusal::new(format!("co settings project: {e}"));
                 let home = ctx.company.records_home()?;
-                let set_up = RustProject::at((&folder, &home), &System::default())
-                    .map_err(|e| refused(&e))?
-                    .set_up(&build)
-                    .map_err(|e| refused(&e))?;
+                let set_up = Project::at(
+                    &folder,
+                    (&home, ctx.company.home()?),
+                    &System::default(),
+                )
+                .map_err(|e| refused(&e))?
+                .set_up(&build)
+                .map_err(|e| refused(&e))?;
                 ctx.out.print(&set_up)?;
                 return Ok(match set_up.whole() {
                     true => ExitCode::SUCCESS,

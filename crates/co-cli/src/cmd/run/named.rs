@@ -15,8 +15,8 @@ use super::{
 
 impl Queue<'_, '_> {
     /// Refuses `asked` over `files` where a push of them makes that run by itself: Clippy always, and another one where the
-    /// settings leave a member the tests that they name. The manager starts any. Whoever measures, takes a line out for a
-    /// trial or has tests that this machine alone answers starts all but Clippy.
+    /// settings leave a member the tests that they name. The manager starts any. Whoever measures or has tests that
+    /// this machine alone answers starts all but Clippy.
     pub(crate) fn leaves_to_push(
         &self,
         asked: &AddArgs,
@@ -44,7 +44,7 @@ impl Queue<'_, '_> {
     }
 
     /// Whether `asked` over `files` may be a whole run of tests: the settings do not leave a member the named ones alone, or
-    /// it measures, is a trial or stays on this machine.
+    /// it measures or stays on this machine.
     fn is_free(
         &self,
         asked: &AddArgs,
@@ -55,6 +55,6 @@ impl Queue<'_, '_> {
         let measures = front.transpose()?.is_some_and(|front| front.alone);
         let repo = files.repo.as_ref();
         let is_named_only = repo.is_some_and(|repo| lanes.names_by_hand(repo));
-        Ok(!is_named_only || asked.tries() || asked.mac.is_some() || measures)
+        Ok(!is_named_only || asked.mac.is_some() || measures)
     }
 }

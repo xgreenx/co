@@ -258,15 +258,19 @@ impl Names {
         let listed =
             self.git
                 .told(clone, &[&["rev-list", "--objects"], range].concat(), "")?;
+        let mut commits = String::new();
         for entry in String::from_utf8_lossy(&listed).lines() {
-            let (sha, path) = entry.split_once(' ').unwrap_or((entry, ""));
+            // Behind each object but a commit stands a space, and its path where it has one.
+            let (sha, path) = entry.split_once(' ').unwrap_or_else(|| {
+                commits.extend([entry, "\n"]);
+                (entry, "")
+            });
             paths
                 .entry(sha.to_owned())
                 .or_default()
                 .insert(path.to_owned());
         }
-        let commits = self.git.told(clone, &[&["rev-list"], range].concat(), "")?;
-        for (path, sha) in self.placed(clone, commits)? {
+        for (path, sha) in self.placed(clone, commits.into_bytes())? {
             self.read_path(&path, finds);
             if let Some(sha) = sha {
                 paths.entry(sha).or_default().insert(path);

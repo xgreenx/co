@@ -52,18 +52,16 @@ impl QueueRuns {
         })
     }
 
-    /// `entry` as a red run; none where it passed, picks tests by name, or is a trial: a member breaks its code on
-    /// purpose to see a test red.
+    /// `entry` as a red run; none where it passed or picks tests by name.
     fn red_whole(entry: &Entry) -> Option<RedRun> {
         let command = &entry.what.command;
-        let is_trial = entry.what.trial;
         let whole = NamedTests::of(command).is_none_or(|tests| tests.names.is_empty());
         let red = entry.end.as_ref().is_some_and(End::failed);
         let (started, ended) = (
             Timestamp::from(entry.started?),
             Timestamp::from(entry.ended?),
         );
-        (whole && red && !is_trial).then(|| RedRun {
+        (whole && red).then(|| RedRun {
             command: command.join(" "),
             took: ended.duration_since(started).max(SignedDuration::ZERO),
         })

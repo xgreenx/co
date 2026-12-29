@@ -43,10 +43,7 @@ use co_github::{
     WorkflowRun,
     github::GitHub,
 };
-use co_run::{
-    NamedTests,
-    Runners,
-};
+use co_run::NamedTests;
 use co_store::called::called;
 use jiff::Timestamp;
 use regex::{
@@ -124,10 +121,6 @@ const LAST_LINE: Wording = Wording::new(
 const UNDER: usize = 8;
 /// How many of its last lines stand for a log that names no place.
 const LAST: usize = 5;
-/// How many tests ended, as cargo's own runner, nextest and Playwright sum them up.
-static TALLY: LazyLock<Regex> = pattern!(
-    r"^test result: \w+\. (\d+) passed; (\d+) failed;|^\s+Summary \[ *[\d.]+s\] (\d+) tests? run:|^  (\d+) (?:passed|failed|flaky)(?: \([\d.]+\w+\))?$"
-);
 /// The longest name or line taken from a log, in bytes.
 const NAME: usize = 200;
 /// The colour codes a step printed.
@@ -563,7 +556,7 @@ pub struct Results {
 }
 
 impl fmt::Display for Results {
-    /// As cargo's own runner ends a log, by which [`JobLog`] counts the tests and names the failed ones.
+    /// As cargo's own runner ends a log, by which [`Runners`](co_run::Runners) counts the tests and [`JobLog`] names the failed ones.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for test in &self.failed {
             let name = test.split_once(' ').map_or(test.as_str(), |(_, name)| name);
@@ -676,24 +669,6 @@ impl JobLog<'_> {
         line.retain(|c| !c.is_control());
         line.truncate(line.floor_char_boundary(NAME));
         line
-    }
-
-    /// How many tests ended, as cargo, nextest and Playwright tell it, or else one of `runners`; none where none does.
-    pub fn tests_run(&self, runners: &Runners) -> Option<u64> {
-        let lines = self.lines();
-        let tallies = lines.filter_map(|line| {
-            let found = TALLY.captures(&line)?;
-            let counts = found.iter().skip(1).flatten();
-            Some(
-                counts
-                    .filter_map(|count| count.as_str().parse::<u64>().ok())
-                    .sum::<u64>(),
-            )
-        });
-        let told = || self.lines().filter_map(|line| runners.told(&line));
-        tallies
-            .reduce(u64::saturating_add)
-            .or_else(|| told().reduce(u64::saturating_add))
     }
 
     /// The failures, each of a page's tests named by `page` from what [`PAGE_FAILURE`] captured.

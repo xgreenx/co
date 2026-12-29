@@ -86,10 +86,11 @@ use crate::{
         Lane,
         Places,
     },
-    picked::PickedTests,
     programs::NAMED,
     push::Cleared,
     quiet::Quiet,
+    report::Tested,
+    runners::Runners,
     runs::{
         GRACE,
         Over,
@@ -240,6 +241,8 @@ pub struct Turn {
     quiet: Quiet,
     /// How long its command may say nothing.
     silence: Option<SignedDuration>,
+    /// Tell how many tests ran, by its output.
+    runners: Runners,
     /// The runs that its job does too.
     carried: Vec<Carried>,
 }
@@ -274,6 +277,7 @@ impl Turn {
             build: None,
             quiet: Quiet::default(),
             silence: None,
+            runners: Runners::default(),
             carried: Vec::new(),
         };
         turn.runs.write(&turn.entry)?;
@@ -306,6 +310,11 @@ impl Turn {
     /// The same, ended once its command says nothing for `silence`. A quiet run is not: it works slowly.
     pub fn ended_after(self, silence: Option<SignedDuration>) -> Turn {
         Turn { silence, ..self }
+    }
+
+    /// The same, whose tests `runners` count too, beside cargo, nextest and Playwright.
+    pub fn counted_by(self, runners: Runners) -> Turn {
+        Turn { runners, ..self }
     }
 
     /// The lane it takes its turn in.
@@ -444,6 +453,7 @@ impl Turn {
             return Ok(None);
         }
         let forced = matches!(end, End::Over(_) | End::Silent(_)) && !self.cut();
+        self.entry.tested = self.entry.tested.or_else(|| self.counted(&end));
         self.end(end, clock)?;
         if forced {
             // It ends this process too, so nothing comes after it.
@@ -451,6 +461,17 @@ impl Turn {
                 .map_err(|error| TurnError::Left(error.into()))?;
         }
         Ok(None)
+    }
+
+    /// What its output tells of its tests, once its command came to `end`.
+    fn counted(&self, end: &End) -> Option<Tested> {
+        let (End::Passed | End::Failed(_) | End::Over(_) | End::Silent(_)) = end else {
+            return None;
+        };
+        let output = self.runs.output(self.entry.id).inspect_err(|error| {
+            tracing::warn!(%error, "co run: how many tests ran is not read from the output");
+        });
+        self.runners.tested(&self.entry.what.command, &output.ok()?)
     }
 
     fn back(mut self) -> Result<Turn, TurnError> {
@@ -652,43 +673,13 @@ impl Turn {
         }
     }
 
-    /// Runs the command on another machine: once, or in as many jobs as its trials take.
+    /// Runs the command on another machine, with those that its job carries.
     fn there(&mut self, sends: &Sends<'_>) -> End {
         if !self.carried.is_empty() {
             return self.together(sends);
         }
-        let what = &self.entry.what.clone();
-        let Some(trials) = what.picked.as_ref().filter(|picked| picked.tries()) else {
-            return self.sent(sends, what);
-        };
-        let (runs, id) = (self.runs.clone(), self.entry.id);
-        let log = || runs.output(id).unwrap_or_default();
-        let mut left = trials.untold(&log());
-        while let Some(picked) = left {
-            let job = What {
-                picked: Some(picked.clone()),
-                ..what.clone()
-            };
-            let end = self.sent(sends, &job);
-            left = trials.untold(&log());
-            if end != End::Passed {
-                return end;
-            }
-            // A job that answered none would go round for ever.
-            let answered = |left: &PickedTests| left.trials.len() < picked.trials.len();
-            left = left.filter(answered);
-        }
-        let log = log();
-        let Some(tried) = trials.tried(&log) else {
-            return End::Passed;
-        };
-        if let Err(error) = writeln!(io::stdout(), "\n{tried}") {
-            tracing::warn!(%error, "co run: what became of the trials is not written");
-        }
-        match tried.hold() {
-            true => End::Passed,
-            false => End::Failed(Some(1)),
-        }
+        let what = self.entry.what.clone();
+        self.sent(sends, &what)
     }
 
     /// One job of `what` on another machine. The call is of this process's group: whoever ends the run ends it too.
@@ -766,11 +757,7 @@ impl Turn {
         }
         let what = &self.entry.what;
         let why = match came {
-            Ok(Came { code: 0, .. }) => {
-                // Its trials may take more jobs.
-                self.entry.losses = 0;
-                return End::Passed;
-            }
+            Ok(Came { code: 0, .. }) => return End::Passed,
             Ok(Came { code, patch, .. }) => {
                 self.offers(patch, log);
                 return End::Failed(Some(code));

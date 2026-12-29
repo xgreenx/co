@@ -493,6 +493,10 @@ const UNMEASURED: &[(&str, &str)] = &[
     ("fence-tests", "it reads one file and starts a program"),
     ("whole-suite", "it reads one file and starts a program"),
     (
+        "first-looks",
+        "its judge stands in `co-cli`, out of reach of the tests that count; it judges each request once",
+    ),
+    (
         "follow-main",
         "it asks git in the main checkout, and GitHub once for all new commits",
     ),
