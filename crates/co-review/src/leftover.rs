@@ -1,6 +1,7 @@
 //! The row for what a merged request left open: each finding that no later review judged goes into the task's plan, so
-//! somebody mends it. With a medium or a high one, which a person merged over, the row stands first in its task. The row and the line that says which findings it holds are one write, so a
-//! finding stands in one row alone, however often this runs. A finding that comes after it makes a row of its own.
+//! somebody mends it. With a medium or a high one, which a person merged over, the row stands first in its task. The row and
+//! the line that says which findings it holds are one write, so a finding stands in one row alone, however often this runs. A
+//! finding that comes after it makes a row of its own.
 
 use std::{
     cmp::Reverse,

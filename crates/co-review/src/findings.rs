@@ -3,13 +3,14 @@
 //! verdicts, its judgement of each finding still open there (`given` names the verdict where it is not the last of them):
 //! `fixed`, `withdrawn` by who raised it, `wrong` by the team lead's word, left by the owner's `decision`, or, with none of
 //! these, still open: one from before findings said a severity is then written as a finding of this review too, at the same
-//! file. An approve holds findings of a low severity alone. `lifts` judges the findings of other members of its role the same way, and ends their `changes`
-//! ([`crate::lifts`]). The change's author answers each finding of the others in `answered` ([`crate::answered`]). co checks
-//! the fields, renders the thread text and keeps the tags on the verdict. `read` is the reviewer's own word on what it read: the whole change, or only the change since its
-//! own last verdict. `answers` judges the author's answers to the questions its change was asked, `own` answers those
-//! of the reviewer's role, `traces` those about the traces of the change, and `bonds` says what the reviewer compared of
-//! the other sides of its bonds ([`crate::answers`]). An approve names in
-//! `back` the files whose change after it brings the request back to its reviewer.
+//! file. An approve holds findings of a low severity alone. `lifts` judges the findings of other members of its role the
+//! same way, and ends their `changes` ([`crate::lifts`]). The change's author answers each finding of the others in
+//! `answered` ([`crate::answered`]). co checks the fields, renders the thread text and keeps the tags on the verdict.
+//! `read` is the reviewer's own word on what it read: the whole change, or only the change since its own last verdict.
+//! `answers` judges the author's answers to the questions its change was asked, `own` answers those of the reviewer's
+//! role, `traces` those about the traces of the change, and `bonds` says what the reviewer compared of the other sides of
+//! its bonds ([`crate::answers`]). An approve names in `back` the files whose change after it brings the request back to
+//! its reviewer.
 //!
 //! The file is one JSON object:
 //!
