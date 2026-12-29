@@ -335,11 +335,8 @@ impl Alone {
             assert_eq!(self.head(), before);
         };
         refuses("manager", self.merge("local_dev"));
-        refuses("the approve of", self.merge("local_boss"));
-        fs::write(&edited, &rules)?;
-
+        refuses("value-written-twice, b.ts:1", self.merge("local_boss"));
         self.read(&task, &head)?;
-        refuses("manager", self.merge("local_dev"));
         refuses("value-written-twice, b.ts:1", self.merge("local_boss"));
 
         fs::write(
@@ -347,8 +344,12 @@ impl Alone {
             "export { lamp as ink } from './a';\n",
         )?;
         let mended = self.opens(&task, "One value")?;
+        // The lints are asked before the reviews.
+        refuses("the approve of", self.merge_looked());
+        fs::write(&edited, &rules)?;
         self.read(&task, &mended)?;
-        let merged = self.merge_looked();
+        refuses("manager", self.merge("local_dev"));
+        let merged = self.merge("local_boss");
         assert_eq!(merged.code, Some(0), "{}{}", merged.out, merged.err);
         assert_eq!(self.head(), mended);
         assert_eq!(fs::read_to_string(&edited)?, wider);
