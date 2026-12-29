@@ -185,7 +185,7 @@ impl Choice {
         }
         let (_, commit) = Choice::place(files)?;
         let system = System::default();
-        let affected = match (asks.since, asks.trial) {
+        let mut affected = match (asks.since, asks.trial) {
             (Some(since), _) => since.picked(&files.tree, &system)?,
             (None, true) => {
                 Choice::since(files, company)?.picked(&files.tree, &system)?
