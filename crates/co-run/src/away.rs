@@ -36,10 +36,8 @@ use crate::{
         NamedTests,
         Program,
     },
-    report::{
-        Report,
-        Reports,
-    },
+    report::Report,
+    runners::Runners,
 };
 
 mod door;
@@ -273,7 +271,7 @@ impl Stays {
 }
 
 /// What another machine is asked for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Job {
     /// The repository.
     pub repo: Repo,
@@ -286,8 +284,8 @@ pub struct Job {
     pub command: Vec<String>,
     /// Which of GitHub's machines run it, once the commit is pushed to a branch of its own; none for the other machine.
     pub hosted: Option<Host>,
-    /// The test programs that the settings name and that write a report.
-    pub reports: Reports,
+    /// By which its tests are counted.
+    pub runners: Runners,
 }
 
 impl Job {
@@ -303,7 +301,7 @@ impl Job {
         let report = Report::of(&first.commit);
         let told = jobs
             .iter()
-            .map(|job| report.command(job.command.clone(), &job.reports));
+            .map(|job| report.command(job.command.clone(), &job.runners));
         let mut told: Vec<Vec<String>> = told.collect();
         let command = match told.len() {
             1 => told.remove(0),
@@ -380,8 +378,8 @@ struct Files<'a> {
 pub struct Away<'a> {
     /// The settings.
     pub leaves: &'a Leaves,
-    /// The test programs that the settings name and that write a report.
-    pub reports: &'a Reports,
+    /// By which the tests of a run are counted.
+    pub runners: &'a Runners,
     /// Where strangers read the repositories: [`GITHUB`].
     pub github: &'a str,
     /// The search before a push.
@@ -457,7 +455,7 @@ impl Away<'_> {
                 shown: None,
                 command,
                 hosted: what.github,
-                reports: self.reports.clone(),
+                runners: self.runners.clone(),
             });
         }
         let readers = match what.public {
@@ -508,7 +506,7 @@ impl Away<'_> {
             shown: what.in_turn.is_none().then_some(files.shown.main),
             command,
             hosted: None,
-            reports: self.reports.clone(),
+            runners: self.runners.clone(),
         })
     }
 

@@ -741,7 +741,8 @@ fn a_run_that_fell_silent_is_told_with_its_last_line() {
     );
 }
 
-/// Break: leave out a count of nothing, and a name that no test has reads as a pass.
+/// Breaks: leave out a count of nothing, and a name that no test has reads as a pass; or add the line of another runner,
+/// which a test may have printed, to cargo's.
 #[test]
 fn a_passed_run_says_how_many_tests_ran() {
     let case = Case::new();
@@ -757,6 +758,16 @@ fn a_passed_run_says_how_many_tests_ran() {
         (
             "     Summary [   0.018s] 5 tests run: 5 passed, 0 skipped\n".to_owned(),
             ", 5 tests ran",
+        ),
+        (
+            "     Summary [   0.018s] 2/9 tests run: 1 passed, 1 failed, 0 skipped\n    \
+             test result: FAILED. 0 passed; 1 failed; 0 ignored\n"
+                .to_owned(),
+            ", 2 tests ran",
+        ),
+        (
+            "Ran 7 tests in 0.1s\n".to_owned() + &result(1),
+            ", 1 test ran",
         ),
         (
             "  1 flaky\n  49 passed (52.9s)\n".to_owned(),
@@ -869,6 +880,16 @@ fn the_settings_tell_how_other_runners_count() {
             ", 42 tests ran",
         ),
         (
+            "npm test",
+            "door:       Tests  no tests\noven:       Tests  2 passed (2)\n",
+            ", 2 tests ran",
+        ),
+        (
+            "forge test",
+            "No tests found in project! Forge looks for functions\n",
+            ", no test ran",
+        ),
+        (
             "forge test",
             include_str!("logs/forge.log"),
             ", 3 tests ran",
@@ -908,6 +929,10 @@ fn a_runner_says_one_way_in_which_it_counts() {
         ("summary = 'a'\nnumber = '(b)'\neach = 'c'", "needs either"),
         ("summary = 'a'\nnumber = 'b'", "has no group"),
         ("each = '('", "regex parse error"),
+        (
+            "report = { form = 'junit', words = ['{report}'] }",
+            "needs either",
+        ),
         (
             "each = 'c'\nreport = { form = 'junit', words = ['--xml'] }",
             "holds `{report}`",

@@ -2734,7 +2734,7 @@ fn co_cargo_queues_what_the_queue_starts_runs_light_commands_and_refuses_the_res
         ("cargo", &["install", "x", "--version", "1.0.0"]),
         ("cargo", &["--locked", "rustc"]),
         ("cargo", &["fix"]),
-        ("forge", &["t"]),
+        ("forge", &["build"]),
     ];
     for (program, words) in heavy {
         let refused = start(program, words);

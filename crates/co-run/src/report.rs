@@ -25,23 +25,18 @@ use serde::{
     de::IgnoredAny,
 };
 
-use crate::in_turn::Turns;
+use crate::{
+    in_turn::Turns,
+    runners::{
+        Runners,
+        Tally,
+    },
+};
 
 /// What the machine runs around a command.
 const SCRIPT: &str = include_str!("report.sh");
 /// The largest report that is read, in bytes; `report.sh` sends no larger one either. That of 10,000 tests has 2 MB.
 const LARGEST: u64 = 16_000_000;
-
-/// How cargo's own runner tells what it ran, as every pattern below: each number of a match counts. It has no stable report.
-static CARGO: LazyLock<Regex> =
-    pattern!(r"test result: .* ([0-9]+) passed; ([0-9]+) failed");
-/// How vitest tells it, which starts behind a script of a package that takes no option for a report.
-static VITEST: LazyLock<Regex> =
-    pattern!(r"\bTests +(?:([0-9]+) failed(?: \| ([0-9]+) passed)?|([0-9]+) passed)");
-/// How forge tells it: with its report it prints neither its text nor a trace.
-static FORGE: LazyLock<Regex> = pattern!(
-    r"^Ran .*: ([0-9]+) tests passed, ([0-9]+) failed|^No tests (?:found|match)"
-);
 
 /// The first tag of nextest's report, in the form of JUnit, which sums the tests up. No parser of XML reads it: that would be
 /// a new package for one tag, and another machine builds no commit that brings a package.
@@ -175,23 +170,15 @@ impl Reporter {
     }
 }
 
-/// The test programs that the settings name and that write a report.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Reports(Vec<Reporter>);
-
-impl Reports {
-    pub(crate) fn of(reporters: impl Iterator<Item = Reporter>) -> Reports {
-        Reports(reporters.collect())
-    }
-
+impl Runners {
     /// The one that `command` starts by itself; none for a program that is known without the settings, or for a
     /// script, which may start it several times.
     fn started(&self, command: &[String]) -> Option<&Reporter> {
         if Program::of(command).is_some() || Report::is_script(command) {
             return None;
         }
-        let mut reporters = self.0.iter();
-        reporters.find(|reporter| reporter.is_started_by(command))
+        self.reporters()
+            .find(|reporter| reporter.is_started_by(command))
     }
 
     /// The program that `command` starts by itself and that tells its tests.
@@ -257,11 +244,11 @@ impl Program {
         }
     }
 
-    /// How its text tells what it ran; none where its report does.
-    fn text(self) -> Option<&'static Regex> {
+    /// The runner by whose lines its tests are counted; none where its report tells them.
+    fn runner(self) -> Option<&'static str> {
         match self {
-            Program::Cargo => Some(&CARGO),
-            Program::Forge => Some(&FORGE),
+            Program::Cargo => Some("cargo test"),
+            Program::Forge => Some("forge test"),
             Program::Nextest
             | Program::Playwright
             | Program::Turn
@@ -311,27 +298,27 @@ impl Report {
         own.first().is_some_and(|word| word == "bash")
     }
 
-    /// Whether the script stands around `command`, so that each test program it starts is told, one of `reports` too.
-    fn covers(command: &[String], reports: &Reports) -> bool {
+    /// Whether the script stands around `command`, so that each test program it starts is told, one of `runners` too.
+    fn covers(command: &[String], runners: &Runners) -> bool {
         let own = &command[Report::own(command)..];
         let first = own.first().map(String::as_str);
         matches!(first, Some("bash" | "cargo" | "forge"))
-            || reports.program(own).is_some()
+            || runners.program(own).is_some()
     }
 
-    /// Whether `command` starts a program that is known or one of `reports`, or none at all.
-    fn is_told(command: &[String], reports: &Reports) -> bool {
+    /// Whether `command` starts a program that is known or one of `runners`, or none at all.
+    fn is_told(command: &[String], runners: &Runners) -> bool {
         let own = &command[Report::own(command)..];
         let mut words = own.iter().skip(1).map(String::as_str);
         let does = words.find(|word| !word.starts_with('+'));
-        reports.program(own).is_some()
+        runners.program(own).is_some()
             || does.is_some_and(|word| UNTESTED.contains(&word))
     }
 
-    /// The call that runs `command` and tells of its tests, by `reports` where they name its program; `command` itself where it
+    /// The call that runs `command` and tells of its tests, by `runners` where they name its program; `command` itself where it
     /// may start a program of another kind.
-    pub fn command(&self, mut command: Vec<String>, reports: &Reports) -> Vec<String> {
-        if !Report::covers(&command, reports) {
+    pub fn command(&self, mut command: Vec<String>, runners: &Runners) -> Vec<String> {
+        if !Report::covers(&command, runners) {
             return command;
         }
         let mut own = command.split_off(Report::own(&command));
@@ -341,10 +328,10 @@ impl Report {
             ["bash", "-c", SCRIPT, "report", &self.0, kind].map(str::to_owned)
         };
         command.extend(call(kind));
-        if let Some(program) = reports.program(&own) {
+        if let Some(program) = runners.program(&own) {
             command.extend(call(program.name()));
         }
-        if let Some(reporter) = reports.started(&own) {
+        if let Some(reporter) = runners.started(&own) {
             // The script puts the file's place there.
             reporter.asked_of(&mut own, &format!("{}file", self.0));
         }
@@ -459,6 +446,9 @@ pub(crate) struct Tests {
     /// Whether each test program of it is told by the script.
     covered: bool,
     now: Option<Started>,
+    runners: Runners,
+    /// By the lines of a command that the script does not tell.
+    tally: Tally,
     /// Of the programs that ended; none where the command says nothing of any.
     tested: Option<Tested>,
     turns: Option<Turns>,
@@ -471,16 +461,18 @@ pub(crate) struct Tests {
 }
 
 impl Tests {
-    pub(crate) fn of(command: &[String], reports: &Reports) -> Tests {
-        let covered = Report::covers(command, reports);
+    pub(crate) fn of(command: &[String], runners: &Runners) -> Tests {
+        let covered = Report::covers(command, runners);
         // A program that is known tells of itself once it starts.
-        let begins = match Report::is_told(command, reports) {
+        let begins = match Report::is_told(command, runners) {
             true => Tested::Nothing,
             false => Tested::Unknown,
         };
         Tests {
             covered,
             now: None,
+            runners: runners.clone(),
+            tally: Tally::default(),
             // A script may start a program that nobody told of here, whose words alone tell it.
             tested: (covered && !Report::is_script(command)).then_some(begins),
             turns: None,
@@ -493,30 +485,19 @@ impl Tests {
     /// What is known of its tests; none where no program is told and no line tells of any.
     pub(crate) fn tested(&self) -> Option<Tested> {
         let cut = self.now.as_ref().map(|_| Tested::Unknown);
-        self.tested.into_iter().chain(cut).reduce(Tested::and)
+        let told = self.tally.ran().map(Tested::Ran);
+        let known = self.tested.into_iter().chain(told).chain(cut);
+        known.reduce(Tested::and)
     }
 
     /// Reads a line of the command itself.
     pub(crate) fn line(&mut self, line: &str) {
-        let count = |pattern: &Regex| {
-            let numbers = pattern.captures_iter(line).map(|found| {
-                let numbers = found.iter().skip(1).flatten();
-                let numbers =
-                    numbers.filter_map(|number| number.as_str().parse::<u64>().ok());
-                numbers.fold(0, u64::saturating_add)
-            });
-            numbers.reduce(u64::saturating_add)
-        };
         if let Some(now) = &mut self.now {
-            let told = now.program.text().and_then(count);
+            let runner = now.program.runner();
+            let told = runner.and_then(|name| self.runners.told_by(name, line));
             now.told = now.told.into_iter().chain(told).reduce(u64::saturating_add);
         } else if !self.covered {
-            let told = [&*CARGO, &*VITEST].into_iter().filter_map(count);
-            self.tested = self
-                .tested
-                .into_iter()
-                .chain(told.map(Tested::Ran))
-                .reduce(Tested::and);
+            self.tally.read(&self.runners, line);
         }
     }
 
