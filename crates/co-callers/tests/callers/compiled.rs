@@ -2386,6 +2386,32 @@ fn a_repository_without_a_lock_file_is_read() -> Outcome {
     Ok(())
 }
 
+/// Break: look for the lock file that cargo wrote beside the package that was asked for, though that one names a workspace
+/// elsewhere: each later copy would have cargo choose the versions anew.
+#[test]
+fn the_lock_file_of_a_workspace_that_a_package_names_is_handed_on() -> Outcome {
+    let program = Program::below(
+        "root",
+        &[
+            (
+                "root/Cargo.toml",
+                "[workspace]\nmembers = [\"../one\"]\nresolver = \"3\"\n",
+            ),
+            (
+                "one/Cargo.toml",
+                "[package]\nname = \"one\"\nversion = \"0.1.0\"\nedition = \"2024\"\nworkspace = \"../root\"\n",
+            ),
+            ("one/src/lib.rs", "pub fn told() {}\n"),
+        ],
+    )?;
+    fs::remove_file(program.path().join("root/Cargo.lock"))?;
+    let index = String::from_utf8(program.indexed()?.written()?)?;
+    assert!(index.contains(r#""name":"told""#), "{index}");
+    let handed_on = program.kept().join("checkout/root/Cargo.lock");
+    assert!(fs::read_to_string(handed_on)?.contains("name = \"one\""));
+    Ok(())
+}
+
 /// Breaks: take a package below another one for a workspace of its own, though it has no lock file; read the first folder
 /// alone; or leave out those without a lock file where one has it.
 #[test]

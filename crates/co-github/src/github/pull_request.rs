@@ -37,7 +37,10 @@ use serde::{
 use crate::github::{
     Result,
     company_approval::CompanyApproval,
-    copied::DIFF,
+    copied::{
+        AS_GITHUB_DIFFS,
+        DIFF,
+    },
     error::GitHubError,
     graphql::Author,
     login::{
@@ -438,7 +441,8 @@ impl Compare {
         runner: &dyn CommandRunner,
     ) -> Result<Compare> {
         let what = format!("git diff-tree {start} {head}");
-        let words = [&DIFF[..], &[start.as_str(), head.as_str()]].concat();
+        let ends = [start.as_str(), head.as_str()];
+        let words = [&DIFF[..], &AS_GITHUB_DIFFS, &ends].concat();
         let done = runner
             .run(&Command::git(&words, Compare::LISTS).cwd(clone))
             .and_then(Done::checked);

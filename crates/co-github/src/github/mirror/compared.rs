@@ -12,6 +12,7 @@ use super::Mirror;
 use crate::github::{
     Result,
     copied::{
+        AS_GITHUB_DIFFS,
         DIFF,
         PATCHES,
     },
@@ -54,8 +55,8 @@ impl Mirror<'_> {
         let odd = |answer: &str| self.odd(base, head, answer);
         let patched = lines && self.weight(&start, head)? <= COMPARED;
         let patches: &[&str] = if patched { &PATCHES } else { &[] };
-        let done =
-            self.ran(&[&DIFF[..], patches, &[start.as_str(), head.as_str()]].concat());
+        let ends = [start.as_str(), head.as_str()];
+        let done = self.ran(&[&DIFF[..], &AS_GITHUB_DIFFS, patches, &ends].concat());
         let done = done
             .and_then(Done::checked)
             .map_err(failed(format!("git diff-tree {start} {head}")))?;
