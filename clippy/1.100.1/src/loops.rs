@@ -223,26 +223,19 @@ impl<'tcx> Repeats<'tcx> for &'tcx Expr<'tcx> {
         let ExprKind::Ret(value) = &self.kind else {
             return false;
         };
-        let is_error = value.is_some_and(|value| {
-            matches!(
-                &value.kind,
-                ExprKind::Call(made, _) if matches!(
-                    &made.kind,
-                    ExprKind::Path(QPath::Resolved(_, path))
-                        if path.segments.last().is_some_and(|last| last.ident.name == sym::Err)
-                )
-            )
+        let is_error = value.is_some_and(|value| match &value.kind {
+            ExprKind::Call(made, _) => {
+                matches!(&made.kind, ExprKind::Path(path) if path.is_err())
+            }
+            _ => false,
         });
         self.span.desugaring_kind().is_none() && !is_error
     }
 
     fn on_errors(self) -> Vec<&'tcx Expr<'tcx>> {
-        let is_error = |pat: &Pat<'_>| {
-            matches!(
-                &pat.kind,
-                PatKind::TupleStruct(QPath::Resolved(_, path), ..)
-                    if path.segments.last().is_some_and(|last| last.ident.name == sym::Err)
-            )
+        let is_error = |pat: &Pat<'_>| match &pat.kind {
+            PatKind::TupleStruct(path, ..) => path.is_err(),
+            _ => false,
         };
         match &self.kind {
             ExprKind::Match(_, arms, MatchSource::Normal) => arms
@@ -419,6 +412,22 @@ impl<'tcx> Visitor<'tcx> for Round<'tcx> {
             });
         }
         intravisit::walk_expr(self, expr);
+    }
+}
+
+/// A path as the code writes it.
+trait Written {
+    /// Whether it is `Err`.
+    fn is_err(&self) -> bool;
+}
+
+impl Written for QPath<'_> {
+    fn is_err(&self) -> bool {
+        matches!(
+            self,
+            QPath::Resolved(_, path)
+                if path.segments.last().is_some_and(|last| last.ident.name == sym::Err)
+        )
     }
 }
 

@@ -19,6 +19,12 @@ pub fn ask(_: u8) {}
 
 pub fn write(_: u8) {}
 
+pub trait Asks {
+    fn asks(&self) {}
+}
+
+impl<T> Asks for T {}
+
 #[macro_export]
 macro_rules! lay {
     ($egg:expr) => {
@@ -205,6 +211,12 @@ pub fn calls_nobody(all: &[u8]) -> Result<Vec<tern::Egg>, Fault> {
     }
     Ok(eggs)
 }
+
+pub fn by_a_trait_of_every_type(all: &[u8]) {
+    for one in all {
+        tern::Asks::asks(one);
+    }
+}
 ";
 
 /// What the change of a program with `rules` as its `callers.toml` to `LOOPS` brings by the lint of loops that ask: the
@@ -331,7 +343,8 @@ fn a_project_says_which_of_its_packages_ask() -> Outcome {
 
 /// Breaks: name a loop of writes, or a read of an item that the same turn writes; or leave out a function that reads and
 /// writes where no read stands above it, a read of what no turn changes, or a second write. Then: name a pause between two
-/// tries, a struct, a macro or what `?` does with an error; or leave out what `block_on` waits for, or a function by its name.
+/// tries, a struct, a macro or what `?` does with an error; or leave out what `block_on` waits for, a function by its name, or
+/// one of a package's trait that every type has.
 #[test]
 fn a_loop_that_has_to_ask_in_turn_is_no_find() -> Outcome {
     let rules = "[[package]]\nname = \"gull\"\ncalls = [\"ask\"]\nsends = [\"write\"]\n";
@@ -355,6 +368,7 @@ fn a_loop_that_has_to_ask_in_turn_is_no_find() -> Outcome {
             itself(92, "tells_of_an_error"),
             through(107, "blocks", "soon"),
             itself(112, "by_its_name"),
+            (NOT_KNOWN.to_owned(), 135, "`asks` of `tern`".to_owned()),
         ]
     );
     Ok(())

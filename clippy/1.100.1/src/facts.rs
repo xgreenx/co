@@ -186,7 +186,7 @@ pub(crate) trait Reads<'tcx> {
 pub(crate) struct Used {
     path: String,
     line: u32,
-    pub(crate) how: How,
+    how: How,
     /// The last two, so that all of one place stand together.
     sure: bool,
     called: bool,
