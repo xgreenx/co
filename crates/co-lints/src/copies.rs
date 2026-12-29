@@ -4,6 +4,7 @@ use std::{
     collections::{
         BTreeMap,
         BTreeSet,
+        HashMap,
         HashSet,
     },
     hash::{
@@ -225,16 +226,14 @@ impl Texts<'_> {
         own.hashes.0.get(first..=last)
     }
 
-    /// Each other place where `block`, the words of `side`, stands, those in other files first.
+    /// Each place where `block`, the words of `side`, stands, in their order.
     fn stands(&self, side: Side<'_>, block: &[u64]) -> Vec<Stands> {
-        let (first, _) = side.words;
         let mut stands = Vec::new();
         for text in self.alike(side) {
-            // One that begins inside of the block, or of one before it, is no other one.
+            // One that begins inside of the one before it is no other one.
             let mut taken = 0;
             for at in text.hashes.places(block) {
-                let is_own = text.file == side.file && at.abs_diff(first) < block.len();
-                if is_own || at < taken {
+                if at < taken {
                     continue;
                 }
                 taken = at + block.len();
@@ -244,7 +243,7 @@ impl Texts<'_> {
                 }));
             }
         }
-        Stands::sort(side.file, &mut stands);
+        stands.sort();
         stands
     }
 }
@@ -292,33 +291,32 @@ impl Tree<'_> {
                 [other, one].into_iter().find(|side| touched.adds(*side))
             })
             .collect();
-        let new: Vec<(Side<'_>, u64, Vec<Stands>)> = new
-            .into_iter()
-            .filter_map(|side| {
-                let words = texts.words(side)?;
-                let mut mark = DefaultHasher::new();
-                words.hash(&mut mark);
-                Some((side, mark.finish(), texts.stands(side, words)))
-            })
-            .collect();
-        let blocks = new.iter().map(|(side, mark, stands)| {
-            let block = Block {
+        // Blocks of the same words share their places.
+        let mut stands: HashMap<&[u64], Vec<Stands>> = HashMap::new();
+        for side in &new {
+            if let Some(words) = texts.words(*side) {
+                stands
+                    .entry(words)
+                    .or_insert_with(|| texts.stands(*side, words));
+            }
+        }
+        let blocks = new.iter().filter_map(|side| {
+            Some(Block {
+                file: side.file,
                 first: side.lines.0.told(),
                 lines: side.length().told(),
-                mark: *mark,
-                stands,
-            };
-            (side.file, block)
+                stands: stands.get(texts.words(*side)?)?,
+            })
         });
         let finds = Blocks::by_files(blocks).into_iter();
         finds
-            .map(|(file, blocks)| {
+            .map(|blocks| {
                 let find = Find {
                     line: blocks.first() as usize,
                     key: blocks.key(),
                     says: blocks.to_string(),
                 };
-                (file.to_owned(), find)
+                (blocks.file().to_owned(), find)
             })
             .collect()
     }

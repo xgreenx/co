@@ -1278,6 +1278,46 @@ fn manifests_that_take_too_much_leave_what_compiles() -> Outcome {
     Ok(())
 }
 
+/// The function `name`, of twelve lines.
+fn long(name: &str) -> String {
+    let lines = (0..10)
+        .map(|n| format!("    let part{n} = price(rows[{n}], {n}) * share({n});\n"));
+    format!("fn {name}() {{\n{}}}\n", lines.collect::<String>())
+}
+
+/// Breaks: give each of many equal blocks a list of the others; or leave out how many more there are.
+#[test]
+fn equal_blocks_share_one_list_of_their_places() -> Outcome {
+    const TIMES: usize = 300;
+    let manifest = "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n";
+    let program = Program::of(&[
+        ("Cargo.toml", manifest),
+        ("src/lib.rs", ""),
+        ("src/apart.rs", ""),
+    ])?;
+    let before = program.indexed()?;
+    program.write("src/apart.rs", &long("same").repeat(TIMES))?;
+    let after = program.indexed()?;
+    let written = String::from_utf8(after.written()?)?;
+    let copies = written.split_once(r#""copies":"#).ok_or("no copies")?.1;
+    let places = copies.matches(r#""file":"src/apart.rs""#).count();
+    assert_eq!(places, 2 * TIMES, "each block, and its place in the list");
+    let finds = after.brings(&before, &BTreeSet::from(["src/apart.rs"]));
+    let finds = finds.ok_or("our clippy made both")?.into_iter();
+    let says: Vec<String> = finds
+        .filter(|find| find.lint == "copied-block")
+        .map(|find| find.says)
+        .collect();
+    let [says] = says.as_slice() else {
+        return Err(format!("one question: {says:?}").into());
+    };
+    let first = "12 lines stand at src/apart.rs:13, src/apart.rs:25, ";
+    assert!(says.starts_with(first), "{says}");
+    let told = says.split(';').next().unwrap_or_default();
+    assert!(told.ends_with(" and 287 more too"), "{says}");
+    Ok(())
+}
+
 /// Breaks: take a block for a new copy where the other file stood before the change, and nobody had read it then; or miss a
 /// copy of one that was read.
 #[test]
@@ -1290,7 +1330,8 @@ fn a_copy_of_what_nobody_had_read_is_none() -> Outcome {
         );
         Index::read(text.as_bytes())
     };
-    let copy = r#"{"file":"src/lib.rs","first":1,"lines":12,"stands":[{"file":"src/apart.rs","line":3}],"mark":7}"#;
+    let copy = r#"{"mark":7,"stands":[{"file":"src/apart.rs","line":3},{"file":"src/lib.rs","line":1}],
+        "blocks":[{"file":"src/lib.rs","first":1,"lines":12}]}"#;
     let after = index("", copy)?;
     let touched = BTreeSet::from(["src/lib.rs"]);
     let count = |before: &Index| after.brings(before, &touched).map(|finds| finds.len());
