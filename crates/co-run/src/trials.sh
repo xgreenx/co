@@ -17,6 +17,8 @@ if [ "$first" = first ]; then
   # No line of a test reads as an answer.
   "${before[@]}" "$(cat "$laid/tests")" "${after[@]}" 2>&1 | sed 's/^trials: / &/' || exit
 fi
+# What is told of the tests is that of the change as it is.
+unset CO_REPORT
 echo "trials: $many"
 limit=()
 # Without one of its rules a program may never end. macOS has no such program.

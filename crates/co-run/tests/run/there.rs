@@ -27,6 +27,7 @@ use co_run::{
     Lanes,
     Out,
     State,
+    Tested,
     What,
 };
 use nix::{
@@ -50,7 +51,8 @@ use super::{
 };
 
 pub(crate) const STARTED: &str = "echo 'started 7 0123456789abcdef0123456789abcdef'";
-const PASSED: &str = "echo 'test result: ok. 3 passed; 0 failed; 0 ignored'";
+const PASSED: &str = "report=$(printf '%s' \"$order\" | grep -o 'report on [0-9a-f]*:' | head -n 1)\necho \"$report starts cargo\"\n\
+                      echo 'test result: ok. 3 passed; 0 failed; 0 ignored'\necho \"$report ended 0\"";
 
 impl Bench {
     /// What keeps the call's order in `sent`, tells a job of a public commit that the machine holds `base`, and keeps what
@@ -252,6 +254,7 @@ fn the_files_go_as_they_were_when_the_run_was_added() -> Outcome {
         "{}",
         queue.output(id)
     );
+    assert_eq!(queue.runs.one(id)?.entry.tested, Some(Tested::Ran(3)));
     Ok(())
 }
 

@@ -55,6 +55,7 @@ use co_run::{
     Search,
     Sends,
     Stays,
+    Tested,
     Tests,
     What,
 };
@@ -75,6 +76,9 @@ pins = ["pnpm-lock.yaml"]
 "#;
 pub(crate) const TEST: [&str; 6] =
     ["cargo", "test", "--workspace", "--test", "cli", "layers"];
+
+use crate::report::Programs;
+
 /// A line over code that macOS alone compiles.
 const MAC: &str = "#[cfg(target_os = \"macos\")]\n";
 const LONG_AGO: &str = "2000-01-01T00:00:00+00:00";
@@ -1372,18 +1376,28 @@ fn a_run_of_a_folder_goes_with_it() -> Outcome {
     Ok(())
 }
 
-/// The forge of a project with one test that fails anyway: guard 1 has a test, guard 2 none, and without guard 3 nothing
-/// ends as it should.
+/// The forge of a project with one test that fails anyway: guard 1 has a test, whose name another contract's failing one has
+/// too, guard 2 none, and without guard 3 nothing ends as it should.
 const FORGE: &str = r#"#!/bin/sh
-for last in "$@"; do :; done
-case $last in
-  0 | 2) echo '[PASS] pays() (gas: 1)' ;;
-  1) echo '[FAIL: went [so] far] pays() (gas: 1)' ;;
+pays=Success word= before=
+for next in "$@"; do
+  [ "$before" != --word ] || word=$next
+  [ "$next" != --fail-fast ] || exit 1
+  before=$next
+done
+case $word in
+  0 | 2) ;;
+  1) pays=Failure ;;
   *) echo 'error: broke'; exit 1 ;;
 esac
-echo '[FAIL: known] old() (gas: 2)'
-echo '1 tests passed, 1 failed, 0 skipped'
-echo 'in turn: 9'
+[ "$before" = --json ] || exit 1
+cat <<END
+{"test/a.t.sol:A": {"test_results": {
+  "old()": {"status": "Failure", "reason": "known\\nin turn: 9"},
+  "pays(uint256)": {"status": "Success", "reason": null}}},
+"test/b.t.sol:B": {"test_results": {"far()": {"status": "Skipped", "reason": null}}},
+"test/c.t.sol:C": {"test_results": {"old()": {"status": "$pays", "reason": null}}}}
+END
 exit 1
 "#;
 
@@ -1434,21 +1448,23 @@ fn a_run_in_turn_lays_its_files_and_tells_which_words_no_test_noticed() -> Outco
     };
     assert_eq!(bench.job(&there)?.command, job.command);
 
-    let folder = tempfile::tempdir()?;
-    let forge = folder.path().join("forge");
-    fs::write(&forge, FORGE)?;
-    fs::set_permissions(&forge, fs::Permissions::from_mode(0o755))?;
-    let (program, words) = job.command.split_first().ok_or("a command")?;
-    let path = format!("{}:/usr/bin:/bin", folder.path().display());
+    let there = Programs::of(&[("forge", FORGE)])?;
     // For how long the script runs already, as bash reads it.
     let heard = |seconds: &str| -> Outcome<_> {
-        let mut command = Command::new(program);
-        command
-            .args(words)
-            .env("PATH", &path)
-            .env("SECONDS", seconds);
-        let log = String::from_utf8(command.output()?.stdout)?;
+        let command = ["forge", "test"];
+        let (end, log) = there.runs_after(seconds, &command, job.command.clone())?;
+        assert_eq!(
+            end.map(|end| (end.code, end.tested)),
+            Ok((0, Some(Tested::Ran(3))))
+        );
         assert_eq!(InTurn::left_out(&log), ["old"]);
+        assert!(
+            log.contains("\ntest/a.t.sol:A old() failed: known in turn: 9\n"),
+            "{log}"
+        );
+        let ran = ["test/a.t.sol", "test/b.t.sol", "test/c.t.sol"]
+            .map(|file| InTurn::may_have_run(&log, file));
+        assert_eq!(ran, [true, false, true]);
         Ok(turn.heard(&log))
     };
     assert_eq!(
@@ -1457,14 +1473,31 @@ fn a_run_in_turn_lays_its_files_and_tells_which_words_no_test_noticed() -> Outco
     );
     let log = "\nin turn: 9\nleft out mine\n\nin turn: 2\nleft out old|setUp\n1 missed\n";
     assert_eq!(InTurn::left_out(log), ["old", "setUp"]);
-    let ran = "\nRan 1 test for test/a.t.sol:A\n[SKIP: no node] old() (gas: 0)\nRan 2 tests for test/b.t.sol:B\n\
-               [SKIP] one() (gas: 0)\n[PASS] two() (gas: 1)\n\nin turn: 2\n1 missed\n";
-    let ran = ["test/a.t.sol", "test/b.t.sol", "test/c.t.sol"]
-        .map(|file| InTurn::may_have_run(ran, file));
-    assert_eq!(ran, [false, true, true]);
+    let ran = "\nran test/a.t.sol\n\nin turn: 2\nran test/b.t.sol\n1 missed\n";
+    let ran =
+        ["test/a.t.sol", "test/b.t.sol"].map(|file| InTurn::may_have_run(ran, file));
+    assert_eq!(ran, [false, true]);
+    // A version before told no file.
+    assert!(InTurn::may_have_run(
+        "\nin turn: 2\n1 missed\n",
+        "test/a.t.sol"
+    ));
     assert!(InTurn::left_out("\nleft out it\nin turn: 1\n1 missed\n").is_empty());
     assert_eq!(heard("1500")?, Some(vec![Heard::Unsure; 3]));
     assert_eq!(turn.heard("error: it does not build"), None);
+    let broken = Programs::of(&[("forge", "echo 'error: it does not build'; exit 1")])?;
+    let (end, log) = broken.runs(&["forge", "test"], job.command.clone())?;
+    assert_eq!(
+        (end.map(|end| end.code), turn.heard(&log)),
+        (Ok(1), None),
+        "{log}"
+    );
+    // Where nothing fails anyway, the first failure tells.
+    let passes = r#"case "$*" in *'--word 0 --json') status=Success ;; *--fail-fast*) status=Failure ;; *) exit 1 ;; esac
+        echo "{\"a.t.sol:A\": {\"test_results\": {\"one()\": {\"status\": \"$status\"}}}}""#;
+    let passes = Programs::of(&[("forge", passes)])?;
+    let (_, log) = passes.runs(&["forge", "test"], job.command.clone())?;
+    assert_eq!(turn.heard(&log), Some(vec![Heard::Noticed; 3]), "{log}");
 
     let within = What {
         folder: "solidity".into(),

@@ -44,6 +44,7 @@ use crate::{
         Cleared,
         OfPush,
     },
+    report::Tested,
 };
 
 /// The version of the file.
@@ -312,6 +313,9 @@ pub struct Entry {
     pub ended: Option<At>,
     /// How it ended.
     pub end: Option<End>,
+    /// What another machine told of its tests; none for a run on this one, whose output alone tells of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tested: Option<Tested>,
     /// What its owner reads of its end, where the run says that itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tells: Option<String>,
