@@ -21,6 +21,7 @@ use co_fixtures::{
         FakeGitHub,
         OWNER_LOGIN,
     },
+    pr,
     tasks::{
         HEAD,
         URL,
@@ -73,6 +74,7 @@ use crate::{
         Told,
     },
     merge::{
+        Joining as _,
         github,
         with,
     },
@@ -86,7 +88,6 @@ fn line() -> Outcome<MergeLine> {
         pr: URL.parse()?,
         sha: HEAD.to_owned(),
         tested_on: None,
-        joint: false,
         unnamed: None,
         by_itself: None,
         what: What::said("What: Parcels arrive on Sundays too."),
@@ -320,13 +321,6 @@ fn a_merge_that_waits_for_something_else_is_not_offered() -> Outcome {
     let github = titled(github())?;
     let lines = [
         (
-            "a joint one",
-            MergeLine {
-                joint: true,
-                ..line()?
-            },
-        ),
-        (
             "a run not named",
             MergeLine {
                 unnamed: Some(vec!["cargo test".into()]),
@@ -358,6 +352,9 @@ fn a_merge_that_waits_for_something_else_is_not_offered() -> Outcome {
     for (why, line) in lines {
         assert_eq!(desk.whose(&github, &line)?, Whose::NotYet, "{why}");
     }
+    let mut joint = titled(self::github())?;
+    joint.joins(URL, &[pr!(10)])?;
+    assert_eq!(desk.whose(&joint, &line()?)?, Whose::NotYet, "a joint one");
     Ok(())
 }
 
@@ -368,11 +365,9 @@ fn a_merge_that_the_lints_alone_keep_is_told_whoever_merges_it() -> Outcome {
     let company = Desk::open()?.approved(URL)?;
     let owner = Desk::asking()?;
     let unread = || Some(Gap::NotYet("its build waits".to_owned()));
-    let joint = MergeLine {
-        joint: true,
-        ..line()?
-    };
     let github = titled(github())?;
+    let mut joint = titled(self::github())?;
+    joint.joins(URL, &[pr!(10)])?;
     // The check `tests`, which is required, passed or not; another one still runs.
     let runs = |passed: bool| -> Outcome<FakeGitHub> {
         let mut github = titled(with(|ci, _, _| ci.state = Some(RollupState::Pending))?)?;
@@ -393,8 +388,8 @@ fn a_merge_that_the_lints_alone_keep_is_told_whoever_merges_it() -> Outcome {
     })?)?;
     for desk in [&company, &owner] {
         desk.lints.0.replace(unread());
-        for line in [&line()?, &joint] {
-            assert_eq!(desk.whose(&github, line)?, Whose::Unread);
+        for github in [&github, &joint] {
+            assert_eq!(desk.whose(github, &line()?)?, Whose::Unread);
         }
         assert_eq!(desk.whose(&approval, &line()?)?, Whose::Unread);
         assert_eq!(desk.whose(&runs(true)?, &line()?)?, Whose::Unread);
@@ -413,7 +408,7 @@ fn a_merge_that_the_lints_alone_keep_is_told_whoever_merges_it() -> Outcome {
     assert_eq!(company.whose(&github, &line()?)?, Whose::Company);
     company.lints.0.replace(None);
     assert_eq!(company.whose(&github, &line()?)?, Whose::Company);
-    assert_eq!(company.whose(&github, &joint)?, Whose::NotYet);
+    assert_eq!(company.whose(&joint, &line()?)?, Whose::NotYet);
     Ok(())
 }
 

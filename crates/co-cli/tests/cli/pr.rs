@@ -469,7 +469,7 @@ impl Case {
         let repository = r#"{"default_branch":"main"}"#;
         // Where a request stands: its checks and its look in one answer, as each asks for its part.
         let stands = format!(
-            r#"{{"data":{{"p0":{{"pullRequest":{{"title":"One","headRefName":"{BRANCH}","baseRefName":"main","isCrossRepository":false,"author":{{"login":"ada","__typename":"User"}},"authorAssociation":"MEMBER","isDraft":false,"head":{{"nodes":[{{"commit":{{"oid":"{head}","checkSuites":{{"nodes":[]}},"statusCheckRollup":null}}}}]}},"opinions":{{"nodes":[]}},"mergeStateStatus":"UNKNOWN","reviewDecision":null,"canBeRebased":true,"state":"OPEN","baseRepository":{{"defaultBranchRef":{{"name":"main"}},"rebaseMergeAllowed":true,"mergeCommitAllowed":true,"squashMergeAllowed":true}},"commits":{{"nodes":[]}},"comments":{{"nodes":[]}},"reviews":{{"nodes":[]}},"baseRefOid":"{base}","newest":{{"nodes":[{{"commit":{{"oid":"{head}","parents":{{"nodes":[]}}}}}}]}}}}}}}}}}"#
+            r#"{{"data":{{"p0":{{"pullRequest":{{"title":"One","headRefName":"{BRANCH}","baseRefName":"main","isCrossRepository":false,"author":{{"login":"ada","__typename":"User"}},"authorAssociation":"MEMBER","isDraft":false,"head":{{"nodes":[{{"commit":{{"oid":"{head}","checkSuites":{{"nodes":[]}},"statusCheckRollup":null}}}}]}},"opinions":{{"nodes":[]}},"mergeStateStatus":"UNKNOWN","reviewDecision":null,"canBeRebased":true,"state":"OPEN","baseRepository":{{"defaultBranchRef":{{"name":"main"}},"rebaseMergeAllowed":true,"mergeCommitAllowed":true,"squashMergeAllowed":true}},"commits":{{"nodes":[]}},"comments":{{"nodes":[]}},"reviews":{{"nodes":[]}},"body":"","baseRefOid":"{base}","newest":{{"nodes":[{{"commit":{{"oid":"{head}","parents":{{"nodes":[]}}}}}}]}}}}}}}}}}"#
         );
         let script = [
             "#!/bin/sh".to_owned(),
@@ -1779,14 +1779,13 @@ impl Merging {
 }
 
 /// The merge line `id` for `url` at `sha`.
-fn line(id: &str, url: &str, sha: &str, joint: bool) -> MergeLine {
+fn line(id: &str, url: &str, sha: &str) -> MergeLine {
     MergeLine {
         id: id.parse().expect("an id"),
         by: "local_developer".to_owned(),
         pr: url.parse().expect("a PR"),
         sha: sha.to_owned(),
         tested_on: None,
-        joint,
         unnamed: None,
         by_itself: None,
         what: None,
@@ -1796,27 +1795,26 @@ fn line(id: &str, url: &str, sha: &str, joint: bool) -> MergeLine {
 /// Break: end at the first id that is no merge line, and the good ones do not merge; take a short sha, and the head
 /// that merges is not the one its author named; keep a PR two lines name twice, and its second merge fails.
 #[test]
-fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
+fn each_merge_line_gives_its_link_and_its_head() {
     let head = "a".repeat(40);
-    let request = |url: &str, joint| MergeRequest {
+    let request = |url: &str| MergeRequest {
         pr: url.parse().expect("a PR"),
         sha: head.parse().expect("a sha"),
-        joint,
         unnamed: None,
         read: None,
         decision: None,
         reverts: None,
     };
     let lines = [
-        line("M-0001", URL, &head, false),
-        line("M-0002", FIRST, &head, true),
-        line("M-0003", URL, &head, false),
-        line("M-0004", NEW, "abc1234", false),
+        line("M-0001", URL, &head),
+        line("M-0002", FIRST, &head),
+        line("M-0003", URL, &head),
+        line("M-0004", NEW, "abc1234"),
     ];
     let args = Merging::of(&["--re", "M-0009", "M-0001", "M-0002", "M-0003", "M-0004"])
         .expect("merge lines");
     let (requests, refused) = args.requests(&lines);
-    assert_eq!(requests, [request(URL, false), request(FIRST, true)]);
+    assert_eq!(requests, [request(URL), request(FIRST)]);
     let refused: Vec<String> = refused.iter().map(ToString::to_string).collect();
     let [unknown, short] = refused.as_slice() else {
         panic!("{refused:?}");
@@ -1824,16 +1822,15 @@ fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
     assert!(unknown.starts_with("M-0009 is no merge line"), "{unknown}");
     assert!(short.starts_with("M-0004 names no full commit"), "{short}");
 
-    let args =
-        Merging::of(&[URL, "--at", &head, "--joint"]).expect("a PR without a line");
-    assert_eq!(args.requests(&[]).0, [request(URL, true)]);
+    let args = Merging::of(&[URL, "--at", &head]).expect("a PR without a line");
+    assert_eq!(args.requests(&[]).0, [request(URL)]);
 
     let decision = "P-0003".parse().ok();
     let args =
         Merging::of(&["--re", "M-0001", "--decision", "P-0003"]).expect("a merge line");
     let said = MergeRequest {
         decision,
-        ..request(URL, false)
+        ..request(URL)
     };
     assert_eq!(args.requests(&lines).0, slice::from_ref(&said));
     let args = Merging::of(&[URL, "--at", &head, "--decision", "P-0003"])
@@ -1851,32 +1848,13 @@ fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
     );
 }
 
-/// Breaks: merge a joint request named by its link as the repository's method has it; take the mark of a line at another
-/// head, or of another request.
-#[test]
-fn a_link_merges_as_the_line_at_its_head_says() {
-    let (head, other) = ("a".repeat(40), "b".repeat(40));
-    let args = Merging::of(&[URL, "--at", &head]).expect("a link");
-    for (line, joint) in [
-        (line("M-0001", URL, &head, true), true),
-        (line("M-0001", URL, &head, false), false),
-        (line("M-0001", URL, &other, true), false),
-        (line("M-0001", FIRST, &head, true), false),
-    ] {
-        let (requests, refused) = args.requests(slice::from_ref(&line));
-        assert!(refused.is_empty(), "{refused:?}");
-        assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].joint, joint, "{line:?}");
-    }
-}
-
 /// Break: compare what two lines of one merge leave out, and the pull request merges twice.
 #[test]
 fn two_lines_of_one_merge_leave_out_only_the_run_neither_names() {
     let head = "a".repeat(40);
     let leaving = |id: &str, runs: Option<&[&str]>| MergeLine {
         unnamed: runs.map(|runs| runs.iter().map(|&run| run.to_owned()).collect()),
-        ..line(id, URL, &head, false)
+        ..line(id, URL, &head)
     };
     let lines = [
         leaving("M-0001", None),
@@ -1892,28 +1870,6 @@ fn two_lines_of_one_merge_leave_out_only_the_run_neither_names() {
     assert_eq!(request.unnamed, Some(vec!["npm test".to_owned()]));
 }
 
-/// Break: take the flag beside a line, and a line sent without the mark merges by the repository's method.
-#[test]
-fn a_joint_flag_beside_a_merge_line_is_refused_with_where_the_mark_goes() {
-    let lines = [line("M-0001", URL, &"a".repeat(40), false)];
-    let args =
-        Merging::of(&["--re", "M-0001", "--joint"]).expect("a merge line and the flag");
-    let (requests, refused) = args.requests(&lines);
-    assert_eq!(requests, []);
-    let [refusal] = refused.as_slice() else {
-        panic!("{refused:?}");
-    };
-    let refusal = refusal.to_string();
-    assert!(
-        refusal.contains("a merge line carries the mark itself"),
-        "{refusal}"
-    );
-    assert!(
-        refusal.contains("`co pr merge <PR link> --at <head> --joint`"),
-        "{refusal}"
-    );
-}
-
 /// Break: leave it to the parser, and it names two arguments that don't go together but not which of them to leave out.
 #[test]
 fn a_link_beside_a_merge_line_is_refused_with_what_to_leave_out() {
@@ -1925,7 +1881,7 @@ fn a_link_beside_a_merge_line_is_refused_with_what_to_leave_out() {
         &["--re", "M-0001", "--at", &head],
     ] {
         let args = Merging::of(words).expect("words that parse");
-        let (requests, refused) = args.requests(&[line("M-0001", URL, &head, false)]);
+        let (requests, refused) = args.requests(&[line("M-0001", URL, &head)]);
         assert_eq!(requests, [], "{words:?}");
         let refused: Vec<String> = refused.iter().map(ToString::to_string).collect();
         assert!(
@@ -1941,13 +1897,7 @@ fn a_link_beside_a_merge_line_is_refused_with_what_to_leave_out() {
 #[test]
 fn a_merge_names_its_lines_or_one_pr_at_its_head() {
     let head = "a".repeat(40);
-    for words in [
-        &[][..],
-        &[URL],
-        &["--at", &head],
-        &["--joint"],
-        &["--re", "no-line"],
-    ] {
+    for words in [&[][..], &[URL], &["--at", &head], &["--re", "no-line"]] {
         assert!(Merging::of(words).is_err(), "{words:?}");
     }
 }

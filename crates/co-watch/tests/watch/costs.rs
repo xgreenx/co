@@ -844,7 +844,6 @@ impl Company {
                 pr: pull(url),
                 sha: self.github.head_states[url].sha.to_string(),
                 tested_on: None,
-                joint: false,
                 unnamed: None,
                 by_itself: None,
                 what: None,

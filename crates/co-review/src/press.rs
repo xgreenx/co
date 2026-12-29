@@ -110,14 +110,13 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
         let request = MergeRequest {
             pr: pr.clone(),
             sha: standing.ci.head.clone(),
-            joint: false,
             unnamed: None,
             read: None,
             decision: None,
             reverts: None,
         };
         Ok(Act::Merge {
-            how: self.method(&request, &state)?,
+            how: self.method(github, &request, &state)?,
             pr: request.pr,
             head: request.sha,
             approves: approves && !standing.ci.opener.is_owner(),
@@ -143,9 +142,10 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
         &self,
         github: &impl GitHub,
         request: &MergeRequest,
+        state: &State,
     ) -> Result<Parts, CompanyError> {
         let mut parts = Parts::default();
-        for stop in self.stopped_parts(github, request)? {
+        for stop in self.stopped_parts(github, request, &state.joins, state.asks_owner)? {
             match stop {
                 PartStop::Held(hold) => parts.held.push(hold),
                 // The stop is the owner's own, and the press is too.
@@ -357,7 +357,7 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
             held,
             asking,
             stopped,
-        } = self.parts(github, &request)?;
+        } = self.parts(github, &request, &state)?;
         if merges.is_some() && !held.is_empty() {
             return Ok(Some(Look::Held { by: held, why }));
         }

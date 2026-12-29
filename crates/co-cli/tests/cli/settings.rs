@@ -2347,7 +2347,6 @@ impl Origin {
         let request = MergeRequest {
             pr: pr.parse()?,
             sha: sha.parse()?,
-            joint: false,
             unnamed: None,
             read: None,
             decision: None,

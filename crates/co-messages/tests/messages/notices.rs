@@ -845,7 +845,6 @@ fn the_watchers_own_merge_line_stands_once_for_each_head() {
         pr: pull(URL),
         sha: sha.to_owned(),
         tested_on: HEAD.to_owned(),
-        joint: false,
         unnamed: None,
         by_itself: Some(ByItself { after: Vec::new() }),
     };
