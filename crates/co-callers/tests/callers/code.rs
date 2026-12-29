@@ -592,6 +592,13 @@ impl Post {
         self.commit()
     }
 
+    /// The index of a commit whose `callers.toml` is `rules`.
+    pub(crate) fn with_rules(&self, rules: &str) -> Result<Index, BuildError> {
+        write(self.folder.path(), "callers.toml", rules);
+        let commit = self.commit();
+        self.known.borrow().index(self.folder.path(), &commit)
+    }
+
     /// What the index of `commit` is, if the indexer wrote `scip` of it.
     pub(crate) fn indexed(&self, commit: &Sha, scip: &[u8]) -> Result<Index, BuildError> {
         Index::of(self.folder.path(), commit.clone(), scip, &System::default())

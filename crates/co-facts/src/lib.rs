@@ -148,13 +148,31 @@ pub struct Opens {
     pub path: Option<String>,
 }
 
+/// A function of another crate that is handed one of ours.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Taker {
+    /// Its crate, as code writes it.
+    pub package: String,
+    /// Its name.
+    pub name: String,
+    /// The text that it is given first, where the compiler knows it.
+    pub first: Option<String>,
+}
+
+impl Taker {
+    /// The crates of the language itself, whose functions run at once what they are handed.
+    pub const LANGUAGE: [&str; 3] = ["alloc", "core", "std"];
+    /// The functions of `std::thread` that do not. They alone are told of those crates.
+    pub const OF_THREADS: [&str; 2] = ["spawn", "spawn_scoped"];
+}
+
 /// What starts a function.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Opened {
     /// A server, for a request.
     Route,
-    /// The program itself, beside the rest.
-    Task,
+    /// A function that it is handed to: whoever knows that one tells what it does with it.
+    Taker(Taker),
     /// Another program or language, by its name.
     Export,
     /// A person who gives an option, which the function hands to clap.

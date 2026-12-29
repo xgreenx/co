@@ -3,6 +3,12 @@
 # off: nothing. told: `co pr link` asks the author, and nothing waits for the answer. ask: an approve waits for the
 # answer and for a reviewer's judgement of it. refuse: the author is asked, and the request stays a draft until it is mended.
 # `question` words the question otherwise.
+# Two lints count, and a number moves where they begin:
+# `lines` below `[lint.growing-function]`: a function of JavaScript or TypeScript that a change makes 10 or more lines
+# longer is asked about once it has more lines than these. 200 where nothing is said.
+# `words` below `[lint.copied-block]`: a block that stands twice is asked about where it has 10 or more lines and at least
+# so many words. 50 where nothing is said, and that is the least. A function of a contract that does what another one does
+# is asked about at any length.
 # `[solc]` names, for each version, the sha256 of each file that may be it, one for each kind of machine, such as
 # `"0.8.33" = ["<64 hex digits>"]`. The lints that read contracts start no other solc.
 # With `asked = false` nobody is asked, and no lint runs. Without this file each does what it starts with.
