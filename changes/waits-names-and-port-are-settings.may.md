@@ -1,4 +1,5 @@
-- **More of a company's values are settings.** Each is today's where its line is left out:
+- **More of a company's values are settings.** Each is today's where its line is left out. Write a line
+  once this version serves: the one before refuses settings with it.
   - `[waits]` of `times.toml` says how long a call for a review waits: `seat` for who took it, `next` until more members
     hear of it, `alone` until the team lead hears of the last one, and `draft` for the drafts of a design. The daemon takes a
     change as it runs.
