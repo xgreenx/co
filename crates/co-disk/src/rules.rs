@@ -15,6 +15,7 @@ use co_core::{
     Positions,
     Refusal,
     Repo,
+    SwitchPosition,
     Switches,
 };
 use serde::Deserialize;
@@ -62,10 +63,14 @@ impl Switches for DiskRules {
             images: _,
             keep: _,
         } = self;
-        let finished = finished.as_ref().is_some_and(|rules| !rules.only_names);
+        let finished = match finished {
+            None => SwitchPosition::Off,
+            Some(rules) if rules.only_names => SwitchPosition::Told,
+            Some(_) => SwitchPosition::On,
+        };
         vec![
             ("by_itself".to_owned(), by_itself.is_some().into()),
-            ("finished".to_owned(), finished.into()),
+            ("finished".to_owned(), finished),
         ]
     }
 }
