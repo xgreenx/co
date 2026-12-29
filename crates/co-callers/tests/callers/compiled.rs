@@ -2339,7 +2339,7 @@ fn a_folder_that_git_ignores_is_no_fault_of_a_change() -> Outcome {
 }
 
 /// Breaks: let a change off that itself makes a workspace need a folder which git ignores, where the commit before it was read;
-/// or read nothing of the change that mends the settings alone.
+/// read nothing of the change that mends the settings alone; or take an index that lacks all code for one that names callers.
 #[test]
 fn a_change_that_first_needs_an_ignored_folder_is_at_fault() -> Outcome {
     const TOP: &str = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\nexclude = [\"tool\"]\n";
@@ -2374,6 +2374,9 @@ fn a_change_that_first_needs_an_ignored_folder_is_at_fault() -> Outcome {
     );
     // The next change finds the folder unread.
     assert_eq!(shelf.fault(later.commit(), None)?, None);
+    let with_callers =
+        shelf.last_with_callers(program.path(), later.commit(), &System::default())?;
+    assert_eq!(with_callers.as_ref(), Some(whole.commit()));
     program.write("tool/Cargo.toml", TOOL)?;
     let mended = program.indexed()?;
     let asked = Asked {

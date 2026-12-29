@@ -664,7 +664,8 @@ impl Shelf {
             again,
             absent: index.absent.clone(),
             lacks: index.lacks_now(),
-            bare: index.items.is_empty() && !index.unread.is_empty(),
+            bare: index.items.is_empty()
+                && !(index.unread.is_empty() && index.ignored.is_empty()),
         };
         self.folder.make_own().map_err(failed(&self.folder))?;
         if let Some(tests) = &index.tests {
