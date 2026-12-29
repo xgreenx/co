@@ -6,10 +6,7 @@ use std::{
     collections::BTreeMap,
     ffi::OsString,
     fs,
-    path::{
-        Path,
-        PathBuf,
-    },
+    path::Path,
     process::ExitCode,
     sync::{
         Arc,
@@ -272,7 +269,6 @@ impl Case {
             allowance: 5,
             questions: Box::new(Untold),
             stages: Box::new(Untold),
-            work: PathBuf::new(),
         }
         .read()
         .held()

@@ -314,6 +314,7 @@ impl Hands {
             | Body::Finished(_)
             | Body::ReviewsJudged(_)
             | Body::LookLater(_)
+            | Body::Summed(_)
             | Body::LookTaken(_)
             | Body::LookEnded(_)
             | Body::PrHelped(_)
@@ -447,6 +448,7 @@ impl Giver<'_> {
                 }
                 may => may?,
             },
+            Body::Summed(summed) => self.may_end(task, path, &summed.row)?,
             Body::LookOpened(look) => self.may_fail(handed, (task, path), &look.row)?,
             Body::LookTaken(look) => self.may_fail(handed, (task, path), &look.row)?,
             Body::LookEnded(look) => self.may_fail(handed, (task, path), &look.row)?,

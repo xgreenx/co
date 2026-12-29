@@ -36,6 +36,7 @@ use co_core::{
     Joined,
     MANAGER,
     Refusal,
+    TEAM_LEAD,
     TaskId,
     company::{
         OWNER,
@@ -699,42 +700,42 @@ fn a_member_whose_daemon_does_not_answer_reads_that_a_stop_cannot_be_told() -> O
     Ok(())
 }
 
-/// A member that keeps a list of its open work reads where it stands after its card, and one that keeps none, or
+/// A team lead that keeps a list of its open work reads where it stands after its card, and one that keeps none, or
 /// an empty one, reads the card alone. Break: name the list without a look at the file.
 #[test]
-fn a_member_reads_where_its_own_open_work_stands() -> Outcome {
+fn a_team_lead_reads_where_its_own_open_work_stands() -> Outcome {
     let hall = Hall::open();
-    hall.hire("2026-12-17T10:00:00+00:00".parse()?)?;
-    let bare = hall.card("developer", true)?.text;
-    let list = hall.home.work().join("dev-1").join("open.md");
+    hall.hire_as("lead-1", TEAM_LEAD, "2026-12-17T10:00:00+00:00".parse()?)?;
+    let bare = hall.card(TEAM_LEAD, true)?.text;
+    let list = hall.home.work().join("lead-1").join("open.md");
     fs::create_dir_all(list.parent().ok_or("a folder")?)?;
     fs::write(&list, "")?;
-    assert_eq!(hall.card("developer", true)?.text, bare, "an empty list");
+    assert_eq!(hall.card(TEAM_LEAD, true)?.text, bare, "an empty list");
     fs::write(&list, "- a watch to start again\n")?;
-    let card = hall.card("developer", true)?.text;
+    let card = hall.card(TEAM_LEAD, true)?.text;
     let line = card.strip_prefix(&bare).ok_or("the card comes first")?;
     assert!(line.contains(&format!("`{}`", list.display())), "{line}");
     assert!(!line.contains("cut it"), "{line}");
 
     fs::write(&list, "a line\n".repeat(3_000))?;
-    let card = hall.card("developer", true)?.text;
+    let card = hall.card(TEAM_LEAD, true)?.text;
     assert!(card.contains("It holds 21 KB"), "{card}");
     assert!(card.contains("cut it to 16 KB"), "{card}");
     Ok(())
 }
 
-/// Of its list of open work and its note, a member reads the newer one alone. Breaks: name the list beside a newer note;
+/// Of its list of open work and its note, a team lead reads the newer one alone. Breaks: name the list beside a newer note;
 /// name a note older than the list; or name a note where no list is kept.
 #[test]
-fn a_member_reads_the_newer_of_its_list_and_its_note() -> Outcome {
+fn a_team_lead_reads_the_newer_of_its_list_and_its_note() -> Outcome {
     let hall = Hall::open();
-    hall.hire("2026-12-17T10:00:00+00:00".parse()?)?;
-    let work = hall.home.work().join("dev-1");
+    hall.hire_as("lead-1", TEAM_LEAD, "2026-12-17T10:00:00+00:00".parse()?)?;
+    let work = hall.home.work().join("lead-1");
     fs::create_dir_all(&work)?;
     let (list, note) = (work.join("open.md"), work.join("next.md"));
-    let bare = hall.card("developer", true)?.text;
+    let bare = hall.card(TEAM_LEAD, true)?.text;
     fs::write(&note, "a row goes on\n")?;
-    assert_eq!(hall.card("developer", true)?.text, bare, "no list");
+    assert_eq!(hall.card(TEAM_LEAD, true)?.text, bare, "no list");
     fs::write(&list, "- a watch to start again\n")?;
     let written = |file: &Path, seconds| {
         let at = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
@@ -744,7 +745,7 @@ fn a_member_reads_the_newer_of_its_list_and_its_note() -> Outcome {
     {
         written(&list, listed)?;
         written(&note, noted)?;
-        let card = hall.card("developer", true)?.text;
+        let card = hall.card(TEAM_LEAD, true)?.text;
         assert!(
             card.contains(&format!("read `{}` next", named.display())),
             "{card}"
@@ -754,7 +755,7 @@ fn a_member_reads_the_newer_of_its_list_and_its_note() -> Outcome {
     Ok(())
 }
 
-/// A member whose conversation began empty reads its note from the last one, in place of an older list of open work; and one whose
+/// A team lead whose conversation began empty reads its note from the last one, in place of an older list of open work; and one whose
 /// new conversation the staff log does not hold hears it, or nobody would know why no row reaches it.
 /// A team lead that goes on from an empty conversation reads what goes on, within one hook's output: a short part gives
 /// its room to the long ones, each of which counts what it leaves out, and the decisions keep theirs.
@@ -831,15 +832,15 @@ fn a_lead_s_empty_conversation_begins_with_what_goes_on() -> Outcome {
 
 /// Breaks: call the note the last conversation's at every start, or one written before that; leave the failed write out.
 #[test]
-fn a_card_names_the_note_of_the_last_conversation_and_a_start_that_was_not_written()
+fn a_team_lead_s_card_names_the_note_of_the_last_conversation_and_a_start_that_was_not_written()
 -> Outcome {
     let hall = Hall::open();
-    hall.hire("2026-12-17T10:00:00+00:00".parse()?)?;
-    let member = session("local_developer");
-    let work = hall.home.work().join("dev-1");
+    hall.hire_as("lead-1", TEAM_LEAD, "2026-12-17T10:00:00+00:00".parse()?)?;
+    let member = session("local_team-lead");
+    let work = hall.home.work().join("lead-1");
     fs::create_dir_all(&work)?;
     fs::write(work.join("open.md"), "- a watch to start again\n")?;
-    let bare = hall.card("developer", true)?.text;
+    let bare = hall.card(TEAM_LEAD, true)?.text;
     let since: At = "2026-12-17T11:00:00+00:00".parse()?;
     let empty = |since| hall.started(&member, true, Start::Empty(since));
     assert_eq!(empty(since)?.text, bare, "no note");
@@ -872,6 +873,32 @@ fn a_card_names_the_note_of_the_last_conversation_and_a_start_that_was_not_writt
         "{}",
         failed.text
     );
+    Ok(())
+}
+
+/// A member of another role hears in an empty conversation where its work stands, and of no file of its own.
+/// Breaks: name its note or its list; or say so at a start that is not empty.
+#[test]
+fn a_member_s_empty_conversation_is_told_of_no_file() -> Outcome {
+    let hall = Hall::open();
+    hall.hire("2026-12-17T10:00:00+00:00".parse()?)?;
+    let bare = hall.card("developer", true)?.text;
+    let work = hall.home.work().join("dev-1");
+    fs::create_dir_all(&work)?;
+    for file in ["open.md", "next.md"] {
+        fs::write(work.join(file), "of before\n")?;
+    }
+    assert_eq!(hall.card("developer", true)?.text, bare);
+    let since: At = "2026-12-17T11:00:00+00:00".parse()?;
+    let member = session("local_developer");
+    let card = hall.started(&member, true, Start::Empty(since))?.text;
+    let told = card.strip_prefix(&bare).ok_or("the card comes first")?;
+    assert!(told.contains(&format!("`{CO} next`")), "{told}");
+    assert!(
+        told.contains(&format!("`{CO} summary <task> <row>`")),
+        "{told}"
+    );
+    assert!(!told.contains(".md"), "{told}");
     Ok(())
 }
 

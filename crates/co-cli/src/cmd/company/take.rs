@@ -39,6 +39,7 @@ use co_review::{
     decided::WholeTask,
     design::Behind,
     free::FreeRoute,
+    fresh::Over,
     wanted::Wanted,
 };
 use co_store::{
@@ -103,12 +104,16 @@ pub struct TakeArgs {
     /// What of your own broke live: its mend goes before the piece you have in work.
     #[arg(long, value_name = "what", requires = "row")]
     mend: Option<String>,
+    /// The open row of yours whose request these go into. Without it they are your next piece of work, which begins in an
+    /// empty conversation where this one held another.
+    #[arg(long, value_name = "row", requires = "row")]
+    joins: Option<String>,
     /// How you build a point of the owner that a row names, once for each: `P-0001.2=as asked`,
     /// `P-0001.2=changed: <what>; why: <why>` or `P-0001.2=in <row>: <why>`.
     #[arg(long = "point", value_name = "point=answer", requires = "row")]
     points: Vec<AnsweredPoint>,
     /// Why you leave the free row to others, which the task's team lead reads where nobody takes it: takes nothing.
-    #[arg(long, value_name = "why", requires = "row", conflicts_with_all = ["with", "alone", "because", "whole", "mend", "points"])]
+    #[arg(long, value_name = "why", requires = "row", conflicts_with_all = ["with", "alone", "because", "whole", "mend", "joins", "points"])]
     not: Option<String>,
 }
 
@@ -137,6 +142,7 @@ impl Command for TakeArgs {
             because,
             whole,
             mend,
+            joins,
             points,
             not,
         } = self;
@@ -170,6 +176,7 @@ impl Command for TakeArgs {
                 because,
                 whole,
                 mend,
+                joins,
             },
             points,
             moves: ask::<MovesRoute>(place.daemon()?, &(), ANSWER)?,
@@ -251,6 +258,16 @@ impl Command for TakeArgs {
             ))?;
             for row in &took.joined {
                 out.print(format_args!("{}\n", called::row(&row.line)))?;
+            }
+        }
+        let session = &co.session.id;
+        let due = co.due_fresh(&roster, Some(session))?.remove(session);
+        if let Some(due) = due.filter(|due| matches!(due.over, Over::Took(_))) {
+            match due.is_summed() {
+                true => out.print(format_args!(
+                    "It begins in an empty conversation: end your turn now, and `co` clears this one.\n"
+                ))?,
+                false => out.print(format_args!("{}\n", due.asks_summary()))?,
             }
         }
         let begun = NamedFiles::of(task, [row].into_iter().chain(&took.joined), taker);

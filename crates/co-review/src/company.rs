@@ -1067,8 +1067,9 @@ impl Company<'_> {
             because,
             whole,
             mend,
+            joins,
         } = &wanted.said;
-        for said in [alone, because, whole, mend].into_iter().flatten() {
+        for said in [alone, because, whole, mend, joins].into_iter().flatten() {
             if said.trim().is_empty() {
                 return Err(Refusal::new(
                     "say why in a few words: it is kept with the take.",
@@ -1098,6 +1099,17 @@ impl Company<'_> {
                 stages: stages.clone(),
             };
             let board = co.board_of(write, open, &roster, known)?;
+            let took = co
+                .fresh_start(&roster, None)
+                .took_in(&write.tasks()?.tasks, Some(&member.session))
+                .remove(&member.session)
+                .filter(|_| wanted.said.joins.is_none());
+            if let Some(took) = took {
+                return Err(Refusal::new(format!(
+                    "you took {took} and begin it in an empty conversation: take the next row there."
+                ))
+                .into());
+            }
             if let Some(ended) = ended {
                 let fresh = co.fresh_start(&roster, None);
                 if !fresh.keeps_memory(&board, &member.session, false) {
@@ -1175,6 +1187,20 @@ impl Company<'_> {
         let plan = TaskFile::Plan;
         let last = LastPlanned::of(self.store, task_id.as_str())?;
         let now = write.now();
+        let joins = match &wanted.said.joins {
+            Some(joins) => {
+                let row = one_named(&*write.plan(task_id.as_str())?, joins)?;
+                if row.ended() || !row.owned_by(&name) {
+                    return Err(Refusal::new(format!(
+                        "row {} of {task_id} is no open row of yours, so nothing joins its request.",
+                        row.id()
+                    ))
+                    .into());
+                }
+                Some(row.id().to_owned())
+            }
+            None => None,
+        };
         let mut answered = Vec::new();
         let mut given: Vec<(&str, Row)> = Vec::new();
         let (mut joined, mut gone, mut said) =
@@ -1339,6 +1365,11 @@ impl Company<'_> {
                     because: said.because.take(),
                     whole: said.whole.clone().filter(|_| InWork::big(row)),
                     mend: said.mend.take(),
+                    // What one take gives is one piece.
+                    joins: match row.id() == rows[0].id() {
+                        true => joins.clone(),
+                        false => Some(rows[0].id().to_owned()),
+                    },
                 },
             };
             now = self.append(write, task_id.as_str(), taken.into(), None)?;

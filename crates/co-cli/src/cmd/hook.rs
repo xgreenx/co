@@ -440,7 +440,7 @@ impl StopHook {
 impl StopInput {
     /// What a turn that ends goes on with: what the caller left with nobody, and its next piece, unless that names a
     /// row, which comes first; then the news of the tasks it runs that the owner has not been told. A member that is
-    /// `due` an empty conversation gets no piece: it is asked for its note, once a turn. One at rest is where no piece
+    /// `due` an empty conversation gets no piece: it is asked how far its rows are, once a turn. One at rest is where no piece
     /// is left for it.
     fn goes_on(
         &self,
@@ -454,14 +454,14 @@ impl StopInput {
             .flatten();
         let begun = rest.as_ref().is_some_and(|rest| !rest.rows.is_empty());
         let piece = match due {
-            Some(due) if !matches!(due.over, Over::Rested(_)) => Some(due)
-                .filter(|due| !due.noted())
-                .and_then(Due::asks_note),
+            Some(due) if !matches!(due.over, Over::Rested(_)) => {
+                (!due.is_summed()).then(|| due.asks_summary())
+            }
             _ if begun => None,
             // One with a next piece does not rest.
             due => self
                 .next_piece(ctx, daemon)
-                .or_else(|| due.filter(|due| !due.noted()).and_then(Due::asks_note)),
+                .or_else(|| due.filter(|due| !due.is_summed()).map(Due::asks_summary)),
         };
         let news = ask::<NewsRoute>(daemon, &(), DEADLINE)
             .inspect_err(|error| tracing::warn!(%error, "co hook stop: the news of the caller's tasks was not read"))

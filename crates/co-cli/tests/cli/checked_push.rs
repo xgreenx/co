@@ -539,7 +539,11 @@ fn a_join_leaves_a_request_alone_that_moved_on_during_its_checks() {
         assert_eq!(joins.pushes.tip(Joins::THEIRS), tip);
         assert_eq!(joins.held(), "");
         let listed = joins.pushes.case.passes("ada", &["list", "1"]);
-        assert!(listed.contains("its request takes it no more"), "{listed}");
+        assert!(
+            listed.starts_with("1 refused after its checks ("),
+            "{listed}"
+        );
+        assert!(listed.contains(why), "{listed}");
     }
 }
 
@@ -968,6 +972,27 @@ fn a_push_answers_with_the_lints_and_the_ways_to_what_it_changes() {
     let tells = pushes.tells(9);
     assert!(tells.contains("  command `dim`: dim\n"), "{tells}");
     assert!(!tells.contains("command `lit`"), "{tells}");
+}
+
+/// Breaks: list a push that the lints alone refuse as one whose check did not start; or name the lints where a check failed
+/// too.
+#[test]
+fn the_list_names_the_lints_where_they_alone_refuse_a_push() {
+    for (found, listed_as) in [(0, "1 refused by the lints "), (1, "1 refused by `")] {
+        let pushes = Pushes::with(&format!("{CHECKS}\nclippy = \"here\""));
+        let modes = "[lint.free-function]\nmode = \"refuse\"\n";
+        fs::write(pushes.company.at("build/lints.toml"), modes).expect("the settings");
+        pushes.keeps(&pushes.clone().run(&["rev-parse", "main"]), "");
+        pushes.finds_in(found);
+        let refused = r#"{"file":"src/lamp.rs","line":1,"lint":"free-function","key":"lit","says":"fn lit belongs on Lamp"}"#;
+        pushes.builds("fn lit() {\n    1;\n}\nfn dim() {\n    1;\n}\n", refused);
+        pushes.waits(&["push", "origin", "lights"]);
+        let tells = pushes.tells(1);
+        assert!(tells.contains("fn lit belongs on Lamp"), "{tells}");
+        assert_eq!(pushes.tip(LIGHTS), "");
+        let listed = pushes.case.passes("ada", &["list", "1"]);
+        assert!(listed.starts_with(listed_as), "{listed}");
+    }
 }
 
 /// Breaks: say nothing where the other machine ran Clippy, so that its author takes the silence for a clean answer; hold the push

@@ -382,6 +382,19 @@ pub struct TakeSaid {
     /// What of its own broke live, which it mends before the piece it has in work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mend: Option<String>,
+    /// The row of its own whose request these go into; none for another piece of work, which its member begins in an
+    /// empty conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joins: Option<String>,
+}
+
+/// How far a member came with a plan row, for its next conversation and for whoever goes on with the row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Summed {
+    /// The row's id.
+    pub row: String,
+    /// The text.
+    pub text: String,
 }
 
 /// How a plan row builds a point of the owner: the newest answer of a row to a point holds.
@@ -1880,6 +1893,7 @@ bodies! {
     LookOpened => "look-opened",
     Leftover => "leftover",
     LookLater => "look-later",
+    Summed => "summed",
     LookTaken => "look-taken",
     LookGiven => "look-given",
     LookWaits => "look-waits",

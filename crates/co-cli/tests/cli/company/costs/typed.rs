@@ -310,6 +310,7 @@ pub(super) const TYPED: &[Typed] = &[
     )
     .may(&[PLANS])
     .then(&[NAMED]),
+    typed("developer", "summary T-0003 Bar --body-file -").may(&[PLANS]),
     typed("manager", "task keep-back $TASK").may(&[NAMED, VERDICTS]),
     typed("manager", "task merges $TASK off").may(&[NAMED]),
     typed("manager", "staff quiet on").may(&[LOGS, STAMPS]),

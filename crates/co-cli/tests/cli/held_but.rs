@@ -3,7 +3,6 @@
 
 use std::{
     fs,
-    path::PathBuf,
     sync::Arc,
 };
 
@@ -353,7 +352,6 @@ fn a_hold_that_leaves_rows_out_stops_no_turn() {
             fresh_start: ForWhom::default(),
             fresh_reviews: None,
             allowance: 5,
-            work: PathBuf::new(),
             questions: Box::new(Untold),
             stages: Box::new(Untold),
         };
