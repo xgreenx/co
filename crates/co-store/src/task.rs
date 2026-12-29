@@ -35,6 +35,7 @@ use std::{
 };
 
 use crate::{
+    Plan,
     Row,
     roster::Absent,
     steps::Mark,
@@ -1387,6 +1388,17 @@ impl Task {
     /// What `pr`, linked or joined, is of; none where nothing names a row of it.
     pub fn request(&self, pr: &impl NamesChange) -> Option<&LinkedRequest> {
         self.requests.get(pr)
+    }
+
+    /// The names of the members who took an open row of `plan`, this task's, that `pr` is for.
+    pub fn takers(&self, pr: &impl NamesChange, plan: &Plan) -> BTreeSet<String> {
+        let rows = self
+            .request(pr)
+            .map_or(&[][..], LinkedRequest::last_rows)
+            .iter()
+            .filter_map(|id| plan.open_row(id));
+        rows.filter_map(|row| row.taker().map(str::to_owned))
+            .collect()
     }
 
     /// The ids of the plan rows that `pr` is for, where it is one of those kinds; none where its link names no row.

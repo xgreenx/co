@@ -2247,43 +2247,79 @@ fn changes_recorded_while_one_merges_stop_the_next() -> Outcome {
     Ok(())
 }
 
-/// Break: merge it by the repo's method, a squash, and the heads it joins never count as merged; fall back to one where
-/// the repo allows no merge commit, and the same happens unsaid.
-#[test]
-fn a_joint_request_merges_by_a_merge_commit_or_not_at_all() -> Outcome {
-    let desk = Desk::open()?.approved(URL)?;
-    let request = MergeRequest {
-        pr: URL.parse()?,
-        sha: HEAD.parse()?,
-        joint: true,
-        unnamed: None,
-        read: None,
-        decision: None,
-        reverts: None,
-    };
-    let methods = |merge| MergeMethods {
-        rebase: true,
-        merge,
-        squash: true,
-    };
-    let tried = |merge| -> Outcome<Result<MergeMethod, String>> {
+impl Desk {
+    /// How the manager's merge of [`URL`] lands, joint where `joint` says so, in a repo that allows a merge commit where `merge`
+    /// does; or why it does not.
+    fn lands(&self, joint: bool, merge: bool) -> Outcome<Result<MergeMethod, String>> {
+        let request = MergeRequest {
+            pr: URL.parse()?,
+            sha: HEAD.parse()?,
+            joint,
+            unnamed: None,
+            read: None,
+            decision: None,
+            reverts: None,
+        };
         let mut github = joining(&[])?;
         github
             .merge_state
             .get_mut(URL)
             .ok_or("the merge state")?
-            .methods = methods(merge);
-        let mut co = desk.co("manager");
+            .methods = MergeMethods {
+            rebase: true,
+            merge,
+            squash: true,
+        };
+        let mut co = self.co("manager");
         let attempt = co
             .merge(github.merging(), slice::from_ref(&request), |_, _| ())
             .next()
             .ok_or("the attempt")?;
         let method = attempt.merged.map(|merged| merged.method);
         Ok(method.map_err(|refused| refused.to_string()))
-    };
-    assert_eq!(tried(true)?, Ok(MergeMethod::Merge));
-    let why = tried(false)?.unwrap_err();
+    }
+}
+
+/// Break: merge it by the repo's method, a squash, and the heads it joins never count as merged; fall back to one where
+/// the repo allows no merge commit, and the same happens unsaid.
+#[test]
+fn a_joint_request_merges_by_a_merge_commit_or_not_at_all() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    assert_eq!(desk.lands(true, true)?, Ok(MergeMethod::Merge));
+    let why = desk.lands(true, false)?.unwrap_err();
     assert!(why.contains("allows no merge commit"), "{why}");
+    Ok(())
+}
+
+/// Breaks: squash the parts of several members where nobody said that the request is a joint one; take one member's rows, or a
+/// row that nobody took, for those of several; or refuse the merge where the repo allows no merge commit.
+#[test]
+fn a_request_with_rows_of_several_members_merges_by_a_merge_commit() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let theirs = |role: &str| format!("dry-{role} (took; was free (developer))");
+    let [one, other] = ["developer", "peer"].map(theirs);
+    desk.plan(&[
+        ("A", &one, "", "open"),
+        ("B", &one, "", "open"),
+        ("C", &other, "", "open"),
+        ("D", "free (developer)", "", "open"),
+    ])?;
+    let lands = |rows: [&str; 2], merge| -> Outcome<Result<MergeMethod, String>> {
+        let [row, beside] = rows.map(str::to_owned);
+        let row = PrRow {
+            url: pull(URL).into(),
+            row,
+            beside: vec![beside],
+        };
+        desk.write_as("developer", row)?;
+        desk.lands(false, merge)
+    };
+    assert_eq!(lands(["A", "C"], true)?, Ok(MergeMethod::Merge));
+    let by_the_settings = lands(["A", "B"], true)?;
+    assert_ne!(by_the_settings, Ok(MergeMethod::Merge));
+    assert_eq!(lands(["A", "D"], true)?, by_the_settings);
+    assert_eq!(lands(["A", "C"], false)?, by_the_settings);
+    assert!(by_the_settings.is_ok(), "{by_the_settings:?}");
     Ok(())
 }
 
