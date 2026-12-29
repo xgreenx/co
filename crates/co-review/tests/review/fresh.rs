@@ -521,6 +521,8 @@ fn the_next_piece_begins_in_an_empty_conversation() -> Outcome {
                 said: TakeSaid {
                     alone: Some("one at a time".to_owned()),
                     joins: joins.map(str::to_owned),
+                    // The rows before are in work, and what broke goes ahead of them.
+                    mend: joins.is_none().then(|| "the bell".to_owned()),
                     ..TakeSaid::default()
                 },
                 ..Wanted::from(row)
@@ -549,18 +551,28 @@ fn a_summary_of_each_row_worked_on_ends_the_conversation() -> Outcome {
     desk.plan(&[("A", "free (developer)", "any", "open")])?;
     desk.begins("dev-row", "c-1", HEARD, false)?;
     let start: Timestamp = LATER.parse()?;
+    let row = desk
+        .file("plan.md")
+        .lines()
+        .last()
+        .ok_or("row A")?
+        .replacen('A', "F", 1);
     desk.go_to(start);
     desk.co("dev-row").take(desk.id(), "A")?;
     let plan = desk.file("plan.md");
     fs::write(
         desk.path("plan.md"),
-        format!(
-            "{}\n| F | free (developer) | any | open |\n",
-            plan.trim_end()
-        ),
+        format!("{}\n{row}\n", plan.trim_end()),
     )?;
     desk.go_to(start + Duration::from_secs(60));
-    let took = desk.co("dev-row").take(desk.id(), "F")?;
+    let next = Wanted {
+        said: TakeSaid {
+            mend: Some("the bell".to_owned()),
+            ..TakeSaid::default()
+        },
+        ..Wanted::from("F")
+    };
+    let took = desk.co("dev-row").take(desk.id(), next)?;
     assert!(took.anew);
     let again = desk.co("dev-row").has_taken(desk.id(), "F")?;
     assert_eq!(
