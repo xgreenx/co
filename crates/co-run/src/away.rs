@@ -629,23 +629,29 @@ impl Away<'_> {
                     "the clone lacks the commit of its submodule {path}: git submodule update --init --recursive"
                 )));
             }
-            if !self.searched.join(commit.as_str()).exists() {
-                if self.shows(&within, &commit)? {
-                    self.keeps(&commit);
-                } else {
-                    let (nothing, whole) = within.by_itself(&commit)?;
-                    self.searched_once(&within, (&nothing, &whole), &commit)
-                        .map_err(|why| match why {
-                            Stays::Here(why) => {
-                                Stays::Here(format!("{why}, in its submodule {path}"))
-                            }
-                            why => why,
-                        })?;
-                }
-            }
+            self.passes_whole(&within, &commit)
+                .map_err(|why| match why {
+                    Stays::Here(why) => {
+                        Stays::Here(format!("{why}, in its submodule {path}"))
+                    }
+                    why => why,
+                })?;
             self.submodules(&within, &within.tree_of(&commit)?)?;
         }
         Ok(())
+    }
+
+    /// Passes `commit` of the submodule at `git`, once for all runs.
+    fn passes_whole(&self, git: &Git<'_>, commit: &Sha) -> Result<(), Stays> {
+        if self.searched.join(commit.as_str()).exists() {
+            return Ok(());
+        }
+        if self.shows(git, commit)? {
+            self.keeps(commit);
+            return Ok(());
+        }
+        let (nothing, whole) = git.by_itself(commit)?;
+        self.searched_once(git, (&nothing, &whole), commit)
     }
 
     /// Whether GitHub shows `commit` of the submodule at `git` to strangers.
