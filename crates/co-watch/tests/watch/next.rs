@@ -2256,7 +2256,7 @@ fn merge_times_that_do_not_read_fail_the_duty_until_they_do() {
 fn a_list_of_open_requests_that_does_not_read_fails_the_duty_until_it_does() {
     let mut round = Round::of(ci(HEAD, RollupState::Success, &[]));
     let build = TempDir::new().expect("a folder");
-    let projects = "[yard]\nrepos = [\"acme-yard/*\"]\n";
+    let projects = "yard = [\"acme-yard/*\"]\n";
     fs::write(build.path().join("projects.toml"), projects).expect("written");
     round.looks.settings = Settings::from(SettingsSet {
         build: Build::at(build.path()),
@@ -2292,12 +2292,13 @@ fn a_list_of_open_requests_that_does_not_read_fails_the_duty_until_it_does() {
         let fails = [failed["acme-yard"], failed[&repo.to_string()]];
         (fails, round.standings.looked() > looks)
     };
-    assert_eq!(after(false, true, true), ([false; 2], true), "the first");
-    assert_eq!(after(false, true, false), ([false; 2], false));
+    // An account whose list read once is not asked for it again.
+    assert_eq!(after(false, false, true), ([false; 2], true), "a limit");
     assert_eq!(after(true, false, false), ([true; 2], true));
-    assert_eq!(after(false, true, true), ([true; 2], false), "a limit");
+    assert_eq!(after(false, false, true), ([true; 2], false), "a limit");
     assert_eq!(after(true, true, false), ([false, true], true));
     assert_eq!(after(false, true, false), ([false; 2], true));
+    assert_eq!(after(false, true, false), ([false; 2], false));
 }
 
 /// A read may tell of some requests and leave others out, each for its own reason. Breaks: pass over those left out; take
