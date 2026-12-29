@@ -249,7 +249,8 @@ impl<'a> Post<'a> {
         let is_answer = matches!(utterance, Utterance::Answer(_));
         let notes = [(is_answer, NOTICE), (in_channel, NAMED)]
             .into_iter()
-            .filter_map(|(is_due, note)| is_due.then(|| Text::plain(note.to_owned())))
+            .filter(|(is_due, _)| *is_due)
+            .map(|(_, note)| Text::plain(note.to_owned()))
             .collect();
         let below = [links, notes].into_iter();
         let below = below.filter(|elements: &Vec<Text>| !elements.is_empty());
