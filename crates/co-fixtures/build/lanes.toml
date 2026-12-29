@@ -55,5 +55,5 @@ ci = { check = "ci", covers = ["cargo test"] }
 # The manager starts any, and so does a run with a reason that goes `alone`; tests with `--mac` start too.
 # by_hand = "named"
 # With this line the daemon says what Clippy finds in the commit of a push, by the build of its index on this machine: that
-# check waits for no other run. In one step with the tests, neither waits for the other.
+# check waits for no other run. It stands in the step before the tests, which are picked by the list that this build makes.
 # clippy = "here"

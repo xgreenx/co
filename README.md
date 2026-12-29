@@ -435,7 +435,7 @@ bin/co staff hire <its session id> reviewer --name rev-1
 
 `[leaves]` in [`lanes.toml`](crates/co-fixtures/build/lanes.toml) names the folder with the address and the keys of another machine, and which runs may go there. The queue of `co run add` sends them.
 
-A `git push` of a member has its commit checked there first and ends with code 75. The push goes out once the checks pass, and a message tells its end or each place that failed. `push` in the repository's row says which commands check it, and `git push -o unchecked="<why>"` sends it without them. With `clippy = "here"` in that row the daemon says what Clippy finds, by the build of the commit's index on this machine, and that check waits for no other run; name it in one step with the tests, since each step begins once the one before it passed. Where it runs Clippy, the manager alone starts that by hand. With `by_hand = "named"` in that row a member starts only tests by their names before the push.
+A `git push` of a member has its commit checked there first and ends with code 75. The push goes out once the checks pass, and a message tells its end or each place that failed. `push` in the repository's row says which commands check it, and `git push -o unchecked="<why>"` sends it without them. With `clippy = "here"` in that row the daemon says what Clippy finds, by the build of the commit's index on this machine, and that check waits for no other run; name it in the step before the tests, which are picked by the list that this build makes. Where it runs Clippy, the manager alone starts that by hand. With `by_hand = "named"` in that row a member starts only tests by their names before the push.
 
 ### Page
 
