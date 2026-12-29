@@ -160,6 +160,23 @@ fn an_address_of_our_own_site_leaves() {
     assert_eq!(leaving.expect("it leaves").text(), text);
 }
 
+/// Break: take the name before a host for a part of the site after it.
+#[test]
+fn a_site_under_another_leaves_once_it_is_listed() {
+    let both = ["https://shop.test", "https://beta.shop.test"].map(String::from);
+    let both = OwnSites::try_from(BTreeSet::from(both)).expect("two sites");
+    for text in [
+        "Try it on https://beta.shop.test first.",
+        "Try it on beta.shop.test first, then on shop.test.",
+    ] {
+        let leaving = Leaving::of(text, Vec::new(), [], &both, &approvals());
+        assert!(leaving.is_ok(), "{text}: {leaving:?}");
+    }
+    let other = "Try it on gamma.shop.test first.";
+    let leaving = Leaving::of(other, Vec::new(), [], &both, &approvals());
+    assert_eq!(leaving, Err(Stays::Unshown));
+}
+
 /// Break: list what is more than a site, and whatever stands behind its host leaves with it.
 #[test]
 fn a_site_is_a_host_and_nothing_behind_it() {
