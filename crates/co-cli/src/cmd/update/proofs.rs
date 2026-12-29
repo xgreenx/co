@@ -202,9 +202,13 @@ impl Proofs<'_> {
         let changed = self.main.git(&[
             "diff",
             "--name-only",
+            "-z",
             &format!("{ORIGIN_MAIN}...{head}"),
         ])?;
-        if let Some(other) = changed.lines().find(|path| ![PIN, LOCKED].contains(path)) {
+        if let Some(other) = changed
+            .split_terminator('\0')
+            .find(|path| ![PIN, LOCKED].contains(path))
+        {
             return Err(Refusal::new(format!(
                 "{head} changes {other}, which is no part of the pin"
             )));

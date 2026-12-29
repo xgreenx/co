@@ -638,7 +638,7 @@ impl Tree<'_> {
             "--no-edit",
             own,
         ]) {
-            let files = here.git(&["diff", "--name-only", "--diff-filter=U"])?;
+            let files = here.git(&["diff", "--name-only", "-z", "--diff-filter=U"])?;
             if files.is_empty() {
                 return Err(why.into());
             }
@@ -647,7 +647,7 @@ impl Tree<'_> {
                 "nothing is pushed: your commits and those of {} change the same lines of {}. Merge origin/{branch} into \
                  your branch, solve them there and run this again",
                 into.pr,
-                files.lines().collect::<Vec<_>>().join(", ")
+                files.split_terminator('\0').collect::<Vec<_>>().join(", ")
             )));
         }
         Ok(here.git(&["rev-parse", "HEAD"])?)

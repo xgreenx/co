@@ -3007,18 +3007,18 @@ fn a_join_that_broke_off_after_its_push_is_ended_by_the_next_one() {
     );
 }
 
-/// Breaks: push what conflicts, or leave the folder it was tried in behind.
+/// Breaks: push what conflicts, leave the folder it was tried in behind, or name a file as git puts it in quotes.
 #[test]
 fn a_join_that_conflicts_pushes_nothing_and_names_the_files() {
     let joining = Joining::of(
-        "b.txt",
-        "b.txt",
-        &[Listed::of(9, Joining::THEIRS, "b.txt")],
+        "clé.txt",
+        "clé.txt",
+        &[Listed::of(9, Joining::THEIRS, "clé.txt")],
         "OPEN",
     );
     let ran = joining.joins();
     assert_ne!(ran.code, Some(0), "{}", ran.out);
-    assert!(ran.err.contains("the same lines of b.txt"), "{}", ran.err);
+    assert!(ran.err.contains("the same lines of clé.txt"), "{}", ran.err);
     assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
     assert!(joining.case.inbox("developer").is_empty());
     let trees = joining.checkout.path().run(&["worktree", "list"]);
