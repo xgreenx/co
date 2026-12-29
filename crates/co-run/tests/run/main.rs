@@ -1471,7 +1471,7 @@ fn a_run_that_a_mac_of_github_had_still_reads() {
     assert_eq!(github(), Some(Host::Linux));
     let file = machine.path("runs").join(format!("{id}.json"));
     let text = fs::read_to_string(&file).expect("its file");
-    let older = text.replace(r#""github":"linux""#, r#""github":"mac""#);
+    let older = text.replace(r#""linux""#, r#""mac""#);
     assert_ne!(older, text);
     fs::write(&file, older).expect("its file");
     assert_eq!(github(), None);
