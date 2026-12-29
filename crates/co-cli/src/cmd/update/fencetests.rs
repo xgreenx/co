@@ -20,7 +20,6 @@ use co_core::{
     Sha,
 };
 use co_github::Commit;
-use co_sys::FileLock;
 use co_watch::fencetests::{
     End,
     LastCall,
@@ -63,10 +62,10 @@ impl Way<'_> {
     /// Runs the tests of the newest commit whose checks passed and writes what came of them, unless no change
     /// since they ran touches them, or another call goes on.
     pub fn tests_fence(&self, out: &mut dyn Write) -> Result<(), Refusal> {
-        let lock = self.folder().join(LOCK);
-        let unlocked = |e| Refusal::new(format!("{}: {e}", lock.display()));
-        fs::create_dir_all(self.folder()).map_err(unlocked)?;
-        let Some(_lock) = FileLock::try_open(&lock).map_err(unlocked)? else {
+        let folder = self.folder();
+        let unmade = |e| Refusal::new(format!("{}: {e}", folder.display()));
+        fs::create_dir_all(&folder).map_err(unmade)?;
+        let Some(_lock) = self.locks_free(LOCK)? else {
             return Ok(());
         };
         let file = Way::fence_tests_end(&self.update.builds);

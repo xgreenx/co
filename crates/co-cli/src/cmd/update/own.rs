@@ -532,8 +532,13 @@ impl Way<'_> {
     }
 
     /// What a build holds, none while one goes on.
-    fn locks_build(&self) -> Result<Option<FileLock>, Refusal> {
-        let lock = self.folder().join(LOCK);
+    pub(crate) fn locks_build(&self) -> Result<Option<FileLock>, Refusal> {
+        self.locks_free(LOCK)
+    }
+
+    /// The lock `name` of the folder, none while another holds it.
+    pub(crate) fn locks_free(&self, name: &str) -> Result<Option<FileLock>, Refusal> {
+        let lock = self.folder().join(name);
         FileLock::try_open(&lock)
             .map_err(|e| Refusal::new(format!("{}: {e}", lock.display())))
     }

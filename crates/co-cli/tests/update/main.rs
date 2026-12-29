@@ -259,7 +259,10 @@ use co_store::{
     origin::NAMED,
     store::Store,
 };
-use co_sys::Behind;
+use co_sys::{
+    Behind,
+    FileLock,
+};
 use co_watch::{
     duty::Records,
     fencetests,
@@ -7918,7 +7921,7 @@ fn a_program_that_this_machine_built_goes_once_nothing_leads_to_it() {
 }
 
 /// Breaks: keep each folder for good; count from a version that is not on main; or remove one of the last ten, that of the
-/// version before, that of an open request, or a compiler that one of them names.
+/// version before, that of an open request, or a compiler that one of them names or that a build or the tests may use.
 #[test]
 fn what_old_versions_left_goes_once_ten_newer_ones_are_there() {
     let mut versions = Versions::open("");
@@ -7978,6 +7981,13 @@ fn what_old_versions_left_goes_once_ten_newer_ones_are_there() {
     assert_eq!(gone(&versions), [1, 2]);
 
     fs::remove_dir_all(of(&versions.commits[3])).expect("a folder");
+    for lock in ["build.lock", "fence-tests.lock"] {
+        let lock = folder.join("co-update/versions").join(lock);
+        let held = FileLock::try_open(&lock).expect("a lock").expect("free");
+        versions.go("0.5.0").expect("a look at the one that serves");
+        assert!(toolchains.join("1.100.1").exists(), "{}", lock.display());
+        drop(held);
+    }
     versions.go("0.5.0").expect("a look at the one that serves");
     assert_eq!(gone(&versions), [1, 2, 3]);
     let mut left: Vec<_> = fs::read_dir(&toolchains)

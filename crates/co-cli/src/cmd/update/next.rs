@@ -52,6 +52,7 @@ use serde::{
 };
 
 use super::{
+    fencetests,
     fetch::Version,
     notes::{
         Kept,
@@ -818,9 +819,15 @@ impl Way<'_> {
         self.drops_compilers(&history)
     }
 
-    /// Removes each compiler that no version with a folder names in its commit, by `history`.
+    /// Removes each compiler that no version with a folder names in its commit, by `history`. All stay while a build or the
+    /// tests for macOS go on: the commit of these may have no folder yet.
     fn drops_compilers(&self, history: &GitIn<'_>) -> Result<(), Refusal> {
         let Some(toolchains) = &self.update.toolchains else {
+            return Ok(());
+        };
+        let (Some(build), Some(tests)) =
+            (self.locks_build()?, self.locks_free(fencetests::LOCK)?)
+        else {
             return Ok(());
         };
         let kept = self.proofs().versions().commits()?;
@@ -838,7 +845,9 @@ impl Way<'_> {
             // This program brings no other, so it left none either.
             named.extend(Compiler::named_in(&text).ok());
         }
-        toolchains.keep(&named).map_err(Refusal::of)
+        toolchains.keep(&named).map_err(Refusal::of)?;
+        drop((build, tests));
+        Ok(())
     }
 
     /// [`Kept::history`] of the company whose update this is.
