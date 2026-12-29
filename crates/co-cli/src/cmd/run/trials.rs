@@ -68,10 +68,7 @@ impl Patches<'_> {
         }
         let patches = self.files()?;
         let Some(named) = NamedTests::by_files(command) else {
-            return Err(Refusal::new(
-                "`--trials` picks the tests itself: `co run add --trials <folder> -- cargo test --workspace`, with \
-                 `--test <file>` for those of one file. A test that you name runs without it",
-            ));
+            return Err(Choice::picks_itself());
         };
         // The tests that the commit brings are the first to notice, and its own list alone has them all.
         let since = match Choice::since(files, company) {

@@ -64,10 +64,7 @@ impl Choice {
                     "`--all` is for a run of every test, `cargo test --workspace`, or of whole test files and crates, `--test <file>` and `-p <crate>`: this command says \
                      itself which it runs",
                 )),
-                (None, true) => Err(Refusal::new(
-                    "`--trial` picks the tests itself: `co run add --trial -- cargo test --workspace`, with `--test <file>` for \
-                     those of one file. A test that you name runs without it",
-                )),
+                (None, true) => Err(Choice::picks_itself()),
             };
         };
         if let Some(why) = asks.all {
@@ -97,6 +94,14 @@ impl Choice {
             let of = if is_every { "" } else { " that it names" };
             Ok(Choice::All(format!("all tests{of} run: {why}\n")))
         })
+    }
+
+    /// Why a command that names its tests is no trial.
+    pub(crate) fn picks_itself() -> Refusal {
+        Refusal::new(
+            "`--trial` and `--trials` pick the tests themselves: they go before `-- cargo test --workspace`, with \
+             `--test <file>` for those of one file. A test that you name runs without them",
+        )
     }
 
     /// The repository and the commit of `files`.

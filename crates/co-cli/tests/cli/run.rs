@@ -2988,7 +2988,10 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     );
     let one = ["add", "--trial", "--", "cargo", "test", "reads_one"];
     let said = case.refused("ada", &one);
-    assert!(said.contains("`--trial` picks the tests itself"), "{said}");
+    assert!(
+        said.contains("`--trial` and `--trials` pick the tests themselves"),
+        "{said}"
+    );
     clone.commit_all("one is one");
 
     fs::write(clone.join("src/lib.rs"), lib).expect("a file");
@@ -3055,7 +3058,10 @@ fn a_trial_that_no_list_tells_of_runs_every_test_of_the_named_files() {
     let words = trials("reads_one");
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let said = case.refused("ada", &words);
-    assert!(said.contains("`--trials` picks the tests itself"), "{said}");
+    assert!(
+        said.contains("`--trial` and `--trials` pick the tests themselves"),
+        "{said}"
+    );
 
     let runs = Runs::home(&Home::at(case.home.path())).expect("the queue");
     let store = StoreId::of(case.folder.root()).expect("a store");
