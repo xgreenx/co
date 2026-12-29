@@ -427,36 +427,24 @@ fn a_push_on_top_of_open_requests_answers_for_its_own_change() {
     let first = grows(215);
     let second = grows(230);
     let elsewhere = "e".repeat(40).parse::<Sha>().expect("a commit");
-    let mut runs = 1;
-    let mut goes = |stands: Option<Vec<&Sha>>| {
+    let goes = |stands: Option<Vec<&Sha>>| {
         *below.lock().expect("the requests") =
             stands.map(|all| all.into_iter().cloned().collect());
-        pushes.waits(&["push", "origin", "lights"]);
-        let tells = pushes.tells(runs);
-        // One that goes runs all the tests too.
-        runs += if tells.starts_with("**Pushed: ") {
-            4
-        } else {
-            3
-        };
-        tells
+        pushes.ends(&["push", "origin", "lights"])
     };
-    let refused = goes(Some(vec![&elsewhere]));
-    assert!(
-        refused.contains("- growing-function, page.js:1"),
-        "{refused}"
-    );
+    let refuses = |stands: Vec<&Sha>| {
+        let (is_pushed, said) = goes(Some(stands));
+        assert!(!is_pushed, "{said}");
+        assert!(said.contains("- growing-function, page.js:1"), "{said}");
+    };
+    refuses(vec![&elsewhere]);
     let head = grows(233);
-    let refused = goes(Some(vec![&first]));
-    assert!(
-        refused.contains("- growing-function, page.js:1"),
-        "{refused}"
-    );
-    let passed = goes(Some(vec![&first, &second]));
-    assert!(passed.starts_with("**Pushed: "), "{passed}");
+    refuses(vec![&first]);
+    let (is_pushed, said) = goes(Some(vec![&first, &second]));
+    assert!(is_pushed, "{said}");
     assert_eq!(pushes.tip(LIGHTS), head.to_string());
     grows(236);
-    let untold = goes(None);
+    let (_, untold) = goes(None);
     assert!(untold.contains("The lints did not look"), "{untold}");
     assert!(untold.contains("did not read them yet"), "{untold}");
 }
