@@ -64,10 +64,7 @@ use crate::{
             Api,
         },
         beside::Beside as _,
-        commit::{
-            Commit,
-            MAIN,
-        },
+        commit::Commit,
         connection::Connections,
         counts::{
             Counts,
@@ -931,6 +928,31 @@ impl GitHub for Gh {
             .collect())
     }
 
+    fn queued_runs(
+        &self,
+        repo: &Repo,
+        workflow: &str,
+        branch: &str,
+    ) -> Result<Vec<WorkflowRun>> {
+        // GitHub names the branch of a group `gh-readonly-queue/main/pr-7-<the commit below it>`, and filters by whole
+        // names alone: a page holds the groups of all branches.
+        let route = format!(
+            "repos/{repo}/actions/workflows/{}/runs?event=merge_group&per_page=100",
+            UrlWord(workflow)
+        );
+        let groups = format!("gh-readonly-queue/{branch}/pr-");
+        let page: Runs = self.api.of(repo).rest(&route)?;
+        Ok(page
+            .workflow_runs
+            .into_iter()
+            .filter(|run| {
+                let from = run.head_branch.as_deref();
+                from.is_some_and(|from| from.starts_with(&groups))
+            })
+            .map(|run| run.of(workflow))
+            .collect())
+    }
+
     fn workflow_run(&self, run: &RunRef, workflow: &str) -> Result<WorkflowRun> {
         let route = format!("repos/{}/actions/runs/{}", run.repo, run.id);
         Ok(self
@@ -999,14 +1021,13 @@ impl GitHub for Gh {
     fn merged(
         &self,
         repo: &Repo,
-        head: &Sha,
+        head: &str,
         after: Option<&Sha>,
     ) -> Result<Vec<Landed>> {
-        let head = head.to_string();
-        let found: HistoryAt = self.api.repository(repo, MERGED, &[("head", &head)])?;
+        let found: HistoryAt = self.api.repository(repo, MERGED, &[("head", head)])?;
         let commits = found.object.ok_or_else(|| GitHubError::NoRef {
             repo: repo.to_owned(),
-            refs: head.clone(),
+            refs: head.to_owned(),
         })?;
         let merged = commits
             .history
@@ -1076,7 +1097,7 @@ impl GitHub for Gh {
 
     /// The signer is named whole: `--signer-workflow` also takes a file whose name begins as `workflow` does.
     fn built(&self, file: &Path, commit: &Commit, workflow: &str) -> Result<()> {
-        let branch = format!("refs/heads/{MAIN}");
+        let branch = format!("refs/heads/{}", Commit::MAIN);
         let signer = format!("{}/{workflow}@{branch}", commit.url());
         let file = file.to_string_lossy();
         self.api.of(&commit.repo).run(&[

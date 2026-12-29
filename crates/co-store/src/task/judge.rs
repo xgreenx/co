@@ -334,7 +334,9 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
         from: &Sha,
         approvals: &dyn Approvals,
     ) -> Result<Option<String>, GitHubError> {
-        let landed = self.github.merged(&commit.repo, &commit.rev, Some(from))?;
+        let landed = self
+            .github
+            .merged(&commit.repo, commit.rev.as_str(), Some(from))?;
         if landed.len() >= MERGED_MOST {
             return Ok(Some(format!(
                 "{} holds {MERGED_MOST} commits or more after {from}, too many to read their reviews",

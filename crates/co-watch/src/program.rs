@@ -20,12 +20,10 @@ use co_core::{
 };
 use co_github::{
     Arrived,
+    Commit,
     GitHubError,
     Mirrors,
 };
-
-/// The branch that a program is built from.
-pub(crate) const MAIN: &str = "main";
 
 /// Tells whether a program that serves holds a commit of its repository.
 pub trait Program: Send + Sync {
@@ -77,7 +75,7 @@ impl Built {
     fn read(&self) -> Result<HashSet<Sha>, GitHubError> {
         let copy = self.copies.of(&self.repo);
         copy.history(&self.commit).or_else(|_| {
-            copy.fetch(&BTreeSet::from([MAIN.to_owned()]), &BTreeSet::new())?;
+            copy.fetch(&BTreeSet::from([Commit::MAIN.to_owned()]), &BTreeSet::new())?;
             copy.history(&self.commit)
         })
     }

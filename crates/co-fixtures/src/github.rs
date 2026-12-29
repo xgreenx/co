@@ -1565,6 +1565,15 @@ impl GitHub for FakeGitHub {
         Ok(runs.get(&asked).cloned().unwrap_or_default())
     }
 
+    fn queued_runs(
+        &self,
+        repo: &RepoName,
+        workflow: &str,
+        branch: &str,
+    ) -> Result<Vec<WorkflowRun>> {
+        self.runs(repo, workflow, "merge_group", Some(branch))
+    }
+
     fn workflow_run(&self, run: &RunRef, workflow: &str) -> Result<WorkflowRun> {
         self.called("workflow_run", 1);
         let kept = self.followed_runs.lock().whole();
@@ -1636,7 +1645,7 @@ impl GitHub for FakeGitHub {
     fn merged(
         &self,
         repo: &RepoName,
-        head: &Sha,
+        head: &str,
         after: Option<&Sha>,
     ) -> Result<Vec<Landed>> {
         self.called("merged", 1);
@@ -1647,7 +1656,9 @@ impl GitHub for FakeGitHub {
             .unwrap_or_default();
         Ok(commits
             .into_iter()
-            .skip_while(|merged| merged.commit != *head)
+            .skip_while(|one| {
+                !head.starts_with("refs/heads/") && one.commit.as_str() != head
+            })
             .take_while(|merged| Some(&merged.commit) != after)
             .collect())
     }

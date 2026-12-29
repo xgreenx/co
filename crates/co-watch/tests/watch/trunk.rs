@@ -32,6 +32,7 @@ use co_github::{
     JobAttempt,
     Landed,
     MainRow,
+    RunEvent,
     RunStatus,
     WorkflowRun,
 };
@@ -49,6 +50,7 @@ use crate::notices::{
     Staffs as _,
     Worker,
     managing,
+    pushed,
     run_ended,
 };
 
@@ -246,10 +248,22 @@ impl Branch {
 
     /// Has GitHub list `runs`, newest first, each at `attempt`.
     fn list_at(&self, attempt: u64, runs: &[(u64, Jobs)]) {
-        let run = |(n, jobs): &(u64, Jobs)| WorkflowRun {
+        let runs: Vec<_> = runs.iter().map(|(n, jobs)| (*n, *n, *jobs)).collect();
+        self.list_of(("push", RunEvent::Other), attempt, &runs);
+    }
+
+    /// Has GitHub list `runs` of the event `named`, each by its number and that of its commit, at `attempt`.
+    fn list_of(
+        &self,
+        (named, event): (&str, RunEvent),
+        attempt: u64,
+        runs: &[(u64, u64, Jobs)],
+    ) {
+        let run = |(n, of, jobs): &(u64, u64, Jobs)| WorkflowRun {
             id: *n,
             workflow: "ci.yml".into(),
-            head: commit(*n),
+            event,
+            head: commit(*of),
             head_repo: REPO.to_owned(),
             url: link(*n),
             started: "2026-12-23T18:03:00+00:00".parse().expect("a time"),
@@ -264,7 +278,7 @@ impl Branch {
             .workflow_runs
             .lock()
             .expect("unpoisoned runs");
-        listing.insert([REPO, "ci.yml", "push", TRUNK].map(str::to_owned), listed);
+        listing.insert([REPO, "ci.yml", named, TRUNK].map(str::to_owned), listed);
     }
 
     /// A daemon over it.
@@ -320,6 +334,62 @@ impl Worker {
 fn told(members: &[&str], text: &str, wake: Wake) -> BTreeMap<String, (String, Wake)> {
     let member = |key: &&str| (format!("local_{key}"), (text.to_owned(), wake));
     members.iter().map(member).collect()
+}
+
+/// A nightly tested whatever merged since the last pass: one merge, several, or none where a push passed at that commit.
+/// Breaks: blame the newest of several, or a merge where none came; or read the runs of pushes alone.
+#[test]
+fn a_red_run_by_the_clock_blames_a_merge_only_where_one_came() {
+    let heard = |passed: u64, of: u64, told: usize| {
+        let runs = [
+            (8, Jobs::Passed),
+            (9, Jobs::Passed),
+            (20, Jobs::Red(&["tides"])),
+        ];
+        let mut branch = Branch::of(&runs, REPAIR);
+        branch.holds(&[(commit(9), 9), (commit(8), 8), (commit(7), 7)]);
+        branch.folder.log_staff(&[managing("local_manager")]);
+        branch.list_of(("push", RunEvent::Other), 1, &[(8, passed, Jobs::Passed)]);
+        let red = (20, of, Jobs::Red(&["tides"]));
+        branch.list_of(("schedule", RunEvent::Schedule), 1, &[red]);
+        branch.daemon().next_to(told)
+    };
+    let one = heard(8, 9, 2);
+    let brought = format!("{} brought it.", pr(9));
+    assert!(one["local_developer"].0.contains(&brought), "{one:?}");
+    let several = heard(7, 9, 1);
+    let text = &several["local_team-lead"].0;
+    assert!(
+        text.contains("It is not known which merge brought it")
+            && text.contains(&format!("The newest is {}", pr(9)))
+            && text.contains(&format!("Also merged since the last pass: {}", pr(8))),
+        "{text}"
+    );
+    let none = heard(9, 9, 1);
+    let text = &none["local_manager"].0;
+    assert!(
+        text.contains("Nothing was merged since the last pass"),
+        "{text}"
+    );
+}
+
+/// A queue's run ended before its commit came to the branch, and no other follows. Breaks: read the branch at the end of a
+/// run alone; or at a push to any branch.
+#[test]
+fn a_push_to_the_main_branch_has_its_checks_read() {
+    let branch = Branch::of(&[(8, Jobs::Passed), (9, Jobs::Red(&["tides"]))], REPAIR);
+    branch.list(&[(8, Jobs::Passed)]);
+    let daemon = branch.daemon();
+    daemon.quiet();
+    let red = (9, 9, Jobs::Red(&["tides"]));
+    branch.list_of(("merge_group", RunEvent::Other), 1, &[red]);
+    let pushed = |to: &str| {
+        assert_eq!(daemon.notices.asked(&pushed(to)), Reply::Answer(()));
+    };
+    pushed("side");
+    daemon.quiet();
+    pushed(TRUNK);
+    assert!(daemon.next_to(2)["local_developer"].0.contains(&link(9)));
 }
 
 /// Break: leave the way back out; or tell it of a test that is likely flaky, for which nothing goes back.

@@ -5830,6 +5830,7 @@ impl ByMachine {
                 .map(|(place, (rev, passed))| WorkflowRun {
                     id: 7,
                     workflow: "ci.yml".to_owned(),
+                    event: RunEvent::Other,
                     head: sha(rev),
                     head_repo: PROGRAM_REPOSITORY.to_owned(),
                     url: String::new(),

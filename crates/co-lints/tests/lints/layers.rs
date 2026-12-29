@@ -51,15 +51,7 @@ const NAMES_MAIN: [(&str, &[&str]); 6] = [
     ),
     (
         "the branch that `co` itself is built from",
-        &[
-            "co-cli/src/cmd/unreleased.rs",
-            "co-cli/src/cmd/update/live.rs",
-            "co-cli/src/cmd/update/next.rs",
-            "co-cli/src/provenance.rs",
-            "co-github/src/github/commit.rs",
-            "co-watch/src/fencetests.rs",
-            "co-watch/src/program.rs",
-        ],
+        &["co-cli/src/provenance.rs", "co-github/src/github/commit.rs"],
     ),
     (
         "Rust's own `main`",

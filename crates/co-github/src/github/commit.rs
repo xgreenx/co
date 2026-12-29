@@ -32,8 +32,6 @@ use super::{
     },
 };
 
-/// The branch the commit is on.
-pub(crate) const MAIN: &str = "main";
 /// The checks that prove a commit.
 const CHECKS: Checks = Checks {
     path: ".github/workflows/ci.yml",
@@ -139,8 +137,14 @@ enum Outcome {
 }
 
 impl Commit {
+    /// The main branch of co's own repositories.
+    pub const MAIN: &'static str = "main";
+
     /// The file of the workflow whose run checks a commit, as GitHub's events name it.
-    pub const CHECKS: &'static str = "ci.yml";
+    pub fn checks() -> &'static str {
+        let path = CHECKS.path;
+        path.rsplit_once('/').map_or(path, |(_, file)| file)
+    }
 
     /// How the checks of the newest commits of `repo`'s main stand. [`Commit::prove`] says of one for sure that it passed.
     pub fn checked_on_main(
@@ -148,7 +152,7 @@ impl Commit {
         github: &(impl GitHub + ?Sized),
     ) -> Result<Checked, GitHubError> {
         let mut checked = Checked::default();
-        for run in github.runs(repo, Commit::CHECKS, "push", Some(MAIN))? {
+        for run in github.runs(repo, Commit::checks(), "push", Some(Commit::MAIN))? {
             match run.conclusion {
                 Some(Conclusion::Success) => checked.passed.insert(run.head),
                 None => checked.under_way.insert(run.head),
@@ -181,7 +185,7 @@ impl Commit {
             error: Box::new(error),
         };
         if !github
-            .contains(&self.repo, &self.rev, MAIN)
+            .contains(&self.repo, &self.rev, Commit::MAIN)
             .map_err(unread)?
         {
             return Err(CommitError::OffMain(self.clone()));
@@ -211,7 +215,9 @@ impl Commit {
             error: Box::new(error),
         };
         let landed = |rev: &Sha| -> Result<Option<Landed>, CommitError> {
-            let merged = github.merged(&self.repo, rev, None).map_err(unread)?;
+            let merged = github
+                .merged(&self.repo, rev.as_str(), None)
+                .map_err(unread)?;
             Ok(merged.into_iter().next().filter(|one| one.commit == *rev))
         };
         let Some(Landed {
@@ -285,7 +291,9 @@ impl Checks {
                     && run.head_repo == commit.repo.as_str()
                     && run.head_sha == commit.rev
             })
-            .filter(|run| run.head_branch == MAIN && run.event != RunEvent::PullRequest)
+            .filter(|run| {
+                run.head_branch == Commit::MAIN && run.event != RunEvent::PullRequest
+            })
             .collect();
         found.sort_by_key(|run| Reverse(run.id));
         found

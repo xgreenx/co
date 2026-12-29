@@ -11,6 +11,7 @@ use std::{
     fmt,
 };
 
+use co_github::crowd::JoinLimits;
 use co_store::{
     order::Subtask,
     spec::FeatureName,
@@ -20,15 +21,8 @@ use serde::{
     Serialize,
 };
 
-/// How many changes of several features go into one request at most: more of them, and a finding on one holds too many
-/// others.
-pub(crate) const MOST: usize = 3;
-
 /// The folder of the workflows, whose files no join pushes.
 const WORKFLOWS: &str = ".github/workflows/";
-
-/// How many lines a change without points has at most to go in with others.
-const SMALL: u64 = 1500;
 
 /// A row of a plan that a change is for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,11 +118,11 @@ impl Piece {
         }
     }
 
-    /// Whether `pieces` go together into one request, of `most` points where they serve no feature in common. A row that
+    /// Whether `pieces` go together into one request, within `limits` where they serve no feature in common. A row that
     /// several are for counts once.
     pub(crate) fn together<'p>(
         pieces: impl IntoIterator<Item = &'p Piece>,
-        most: u32,
+        limits: JoinLimits,
     ) -> Result<(), Misfit> {
         let pieces: Vec<&Piece> = pieces.into_iter().collect();
         Piece::in_a_draft(pieces.iter().copied())?;
@@ -139,12 +133,12 @@ impl Piece {
         let changes: usize = pieces.iter().map(|one| one.changes).sum();
         if Piece::share_a_feature(&pieces) {
             Ok(())
-        } else if changes > MOST {
-            Err(Misfit::Many)
-        } else if points.values().sum::<u32>() > most
-            || pieces.iter().any(|one| one.is_long())
+        } else if changes > limits.changes {
+            Err(Misfit::Many(limits.changes))
+        } else if points.values().sum::<u32>() > limits.points
+            || pieces.iter().any(|one| one.is_long(limits.lines))
         {
-            Err(Misfit::Large(most))
+            Err(Misfit::Large(limits.points))
         } else {
             Ok(())
         }
@@ -163,10 +157,10 @@ impl Piece {
             && first.features.iter().any(|name| shared(&name))
     }
 
-    /// Whether it is long and no row of it has points.
-    fn is_long(&self) -> bool {
+    /// Whether it has more than `most` lines and no row of it has points.
+    fn is_long(&self, most: u64) -> bool {
         let points = self.rows.iter().any(|one| one.points.is_some());
-        !points && self.lines.is_some_and(|lines| lines > SMALL)
+        !points && self.lines.is_some_and(|lines| lines > most)
     }
 }
 
@@ -177,8 +171,8 @@ pub(crate) enum Misfit {
     Alone,
     /// One changes a workflow.
     Workflow,
-    /// They are more changes than [`MOST`].
-    Many,
+    /// They are more than so many changes.
+    Many(usize),
     /// They have more than so many points, or one of them is long.
     Large(u32),
 }
@@ -190,10 +184,10 @@ impl fmt::Display for Misfit {
             Misfit::Workflow => {
                 f.write_str("one of both changes a workflow, whose files no join pushes")
             }
-            Misfit::Many => {
+            Misfit::Many(most) => {
                 write!(
                     f,
-                    "with it one request would hold more than {MOST} changes, not all of one feature"
+                    "with it one request would hold more than {most} changes, not all of one feature"
                 )
             }
             Misfit::Large(most) => write!(

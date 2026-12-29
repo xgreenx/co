@@ -140,7 +140,7 @@ impl<G: GitHub> Crowd<G> {
         Ok(self.staff.read(|index, roster| {
             let plans = RowPlans { crowd: self, index };
             let look = Look::of((index, roster), &self.board, open)
-                .with_pieces(&plans, few.most_points, ask.branch());
+                .with_pieces(&plans, few.limits, ask.branch());
             let asker = asking.name.as_str();
             let row = look.row(asker, &ask.repo, |task| self.open_rows(task));
             let rows = Vec::from_iter(row.map(|row| (row.task.to_string(), row.row)));
@@ -297,7 +297,7 @@ impl<G: GitHub> Crowd<G> {
             let plans = RowPlans { crowd: self, index };
             let look = Look::of((index, roster), &self.board, &open)
                 .with_tested(tested)
-                .with_pieces(&plans, few.most_points, ask.branch());
+                .with_pieces(&plans, few.limits, ask.branch());
             let rows = match &ask.own {
                 Some(own) => plans.rows(Some(own), &[]),
                 None => {

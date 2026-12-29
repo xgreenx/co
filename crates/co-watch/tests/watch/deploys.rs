@@ -35,6 +35,7 @@ use co_fixtures::{
 use co_github::{
     JobAttempt,
     Landed,
+    RunEvent,
     RunStatus,
     WorkflowRun,
 };
@@ -211,6 +212,7 @@ impl Desk {
         let run = WorkflowRun {
             id,
             workflow: "deploy.yml".to_owned(),
+            event: RunEvent::Other,
             head: head.repeat(40).parse().expect("a commit"),
             head_repo: REPO.to_owned(),
             url: link(id).to_string(),

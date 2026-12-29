@@ -1,7 +1,7 @@
-# The newest commits of a branch at one of them, each with the pull request that brought it.
-query Merged($owner: String!, $name: String!, $head: GitObjectID!) {
+# The newest commits of a branch at its name or at one of them, each with the pull request that brought it.
+query Merged($owner: String!, $name: String!, $head: String!) {
   repository(owner: $owner, name: $name) {
-    object(oid: $head) {
+    object(expression: $head) {
       ... on Commit {
         history(first: 100) { nodes { oid tree { oid } parents(first: 1) { nodes { oid } } associatedPullRequests(first: 1) { nodes { number } } } }
       }

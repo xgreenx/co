@@ -14,7 +14,10 @@ use co_core::{
     Refusal,
     company::PROGRAM_REPOSITORY,
 };
-use co_github::GitHub;
+use co_github::{
+    Commit,
+    GitHub,
+};
 use co_messages::queue::QueueCheck;
 use co_watch::unreleased::{
     Merged,
@@ -32,9 +35,6 @@ use crate::{
         update::version::Trials,
     },
 };
-
-/// The branch that the versions are built from.
-const MAIN: &str = "main";
 
 /// `co unreleased`.
 #[derive(Debug, Args)]
@@ -92,7 +92,9 @@ impl UnreleasedArgs {
         build: &Build,
     ) -> Result<String, Refusal> {
         let repo = PROGRAM_REPOSITORY.parse().map_err(Refusal::of)?;
-        let compare = github.compare(&repo, serves, MAIN).map_err(Refusal::of)?;
+        let compare = github
+            .compare(&repo, serves, Commit::MAIN)
+            .map_err(Refusal::of)?;
         let Merged { titles, untold } = Merged::of(&compare);
         let brings = match Trials::of(build)?.next {
             Some(_) => "the daemon brings it by itself",
