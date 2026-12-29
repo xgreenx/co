@@ -42,6 +42,7 @@ pub use away::{
     Hosted,
     JOB,
     Job,
+    Joins,
     Leaves,
     Look,
     Machine,

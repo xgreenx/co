@@ -2,6 +2,7 @@
 
 use std::{
     collections::VecDeque,
+    fmt,
     fs,
     io::{
         self,
@@ -97,10 +98,33 @@ const AHEAD: usize = 256;
 
 /// The files of a job, as they go over.
 pub enum Parcel {
-    /// The difference from a commit that the machine holds, as `git apply` takes it.
-    Difference(Vec<u8>),
+    /// The difference from the `main` that the machine holds, as `git apply` takes it, and what it makes of that.
+    Difference(Vec<u8>, Joins),
     /// All of them, as a tar.
     Tar(Vec<u8>),
+}
+
+/// What the files are that a difference makes of the machine's `main`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Joins {
+    /// The commit's: it holds all of that `main`.
+    Nothing,
+    /// Those of a merge with that `main`, which holds more than the commit's own.
+    With(Sha),
+    /// The commit's, although that `main` holds more: the two do not merge by themselves, that `main` has the whole change
+    /// already, or a trial changes what it changed.
+    Not(Sha),
+}
+
+/// The commit of a run, as its log names it.
+impl fmt::Display for Joins {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Joins::Nothing => Ok(()),
+            Joins::With(main) => write!(f, ", merged with main at {main}"),
+            Joins::Not(main) => write!(f, ", not merged with main at {main}"),
+        }
+    }
 }
 
 /// The first line of a call, which asks for the job; the files follow it.
@@ -282,6 +306,7 @@ impl Machine {
                 silent: self.silent,
             },
             log: Log::of(log, self.kept),
+            joins: Joins::Nothing,
         };
         // A machine that is closed ends the call before it read all, and says so by its silence.
         let told = to.write_all(&sent);
@@ -299,9 +324,12 @@ impl Machine {
             }
             false => files(None)?,
         };
+        if let Parcel::Difference(_, joins) = &parcel {
+            heard.joins = joins.clone();
+        }
         thread::spawn(move || {
             let (kind, bytes) = match &parcel {
-                Parcel::Difference(bytes) => ("diff\n", bytes),
+                Parcel::Difference(bytes, _) => ("diff\n", bytes),
                 Parcel::Tar(bytes) => ("tar\n", bytes),
             };
             if difference {
@@ -535,6 +563,7 @@ struct Heard<'a, W: Write> {
     job: &'a Job,
     said: Said,
     log: Log<'a, W>,
+    joins: Joins,
 }
 
 impl<W: Write> Heard<'_, W> {
@@ -569,8 +598,8 @@ impl<W: Write> Heard<'_, W> {
             .ok_or_else(|| Machine::untaken(&first))?;
         let word = &started[1];
         self.log.say(&format!(
-            "away: on the other machine, commit {}",
-            self.job.commit
+            "away: on the other machine, commit {}{}",
+            self.job.commit, self.joins
         ));
         let mut ran = Ran::default();
         // The machine's own end is its last line, which is no part of the log.

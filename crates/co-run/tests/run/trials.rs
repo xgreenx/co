@@ -370,3 +370,40 @@ fn a_trial_goes_only_where_a_change_may() -> Outcome {
     bench.stays("our-secret-name", &what)?;
     Ok(())
 }
+
+/// Break: merge whatever the trials change, and a patch made for the commit's file meets the one of `main`.
+#[test]
+fn a_change_goes_as_merged_where_its_trials_leave_alone_what_main_changed() -> Outcome {
+    let bench = Bench::open()?;
+    let lines =
+        |first: &str, last: &str| format!("{first}\n2\n3\n4\n5\n6\n7\n8\n{last}\n");
+    let base = bench.commit(&[("long.txt", &lines("1", "9"))])?.to_string();
+    let main = bench
+        .commit(&[("long.txt", &lines("1", "of main"))])?
+        .to_string();
+    bench.push("trunk")?;
+    bench.git(&["reset", "-q", "--hard", &base])?;
+    bench.commit(&[(SETTINGS, ""), ("kept.txt", "changed\n")])?;
+    bench.push("work")?;
+    for (file, text, joins) in [
+        ("kept.txt", "without\n".to_owned(), ", merged with"),
+        ("long.txt", lines("without", "9"), ", not merged with"),
+    ] {
+        let tree = bench.edited(file, &text)?;
+        bench.git(&["reset", "-q", "--hard"])?;
+        let mut what = bench.run(&EVERY)?;
+        let trial = Trial {
+            name: "it does it".to_owned(),
+            tree,
+            tests: BTreeSet::from(["tests::one".to_owned()]),
+        };
+        what.picked = PickedTests::trying(vec![trial], 9);
+        let queue = Queue::new();
+        let call = format!("{}\n{STARTED}\n{}", bench.hears(&main), ends(1));
+        let id = queue.sent_by(&bench, what, &call)?;
+        queue.ended(id);
+        let log = queue.output(id);
+        assert!(log.contains(&format!("{joins} main at {main}")), "{log}");
+    }
+    Ok(())
+}

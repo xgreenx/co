@@ -54,7 +54,7 @@ const PASSED: &str = "echo 'test result: ok. 3 passed; 0 failed; 0 ignored'";
 impl Bench {
     /// What keeps the call's order in `sent`, tells a job of a public commit that the machine holds `base`, and keeps what
     /// follows.
-    fn hears(&self, base: &str) -> String {
+    pub(crate) fn hears(&self, base: &str) -> String {
         let sent = self.folder().join("sent");
         let sent = sent.display();
         format!(
@@ -304,6 +304,68 @@ fn files_go_as_their_difference_from_what_the_machine_holds() -> Outcome {
     let text = bench.of(bench.edited("picture.bin", "text\n")?)?;
     let sent = ran(text, picture.as_str())?;
     assert!(sent.starts_with(b"tar\n"), "a picture that went");
+    Ok(())
+}
+
+/// Breaks: send what `main` gained since the commit as if the commit took it back, which builds anew all that stands on it;
+/// give the run up where the two do not merge; send no difference at all where `main` has the change already; or leave out
+/// of the log which of them ran.
+#[test]
+fn a_commit_on_an_older_main_goes_as_merged_with_the_one_that_is_built() -> Outcome {
+    let bench = Bench::open()?;
+    let base = bench.head()?.to_string();
+    let main = bench
+        .commit(&[("beside.txt", "of main\n"), ("more.txt", "of main\n")])?
+        .to_string();
+    bench.push("trunk")?;
+    for (branch, file, text, joins, goes) in [
+        (
+            "one",
+            "kept.txt",
+            "changed\n",
+            ", merged with",
+            &["kept.txt"][..],
+        ),
+        (
+            "two",
+            "beside.txt",
+            "of the change\n",
+            ", not merged with",
+            &["beside.txt", "more.txt"],
+        ),
+        (
+            "three",
+            "beside.txt",
+            "of main\n",
+            ", not merged with",
+            &["more.txt"],
+        ),
+    ] {
+        bench.git(&["reset", "-q", "--hard", &base])?;
+        let commit = bench.commit(&[(file, text)])?;
+        bench.push(branch)?;
+        let queue = Queue::new();
+        let call = format!("{}\n{STARTED}\n{PASSED}\n{}", bench.hears(&main), ends(0));
+        let id = queue.sent_by(&bench, bench.run(&TEST)?, &call)?;
+        assert_eq!(
+            queue.ended(id),
+            State::Ended(End::Passed),
+            "{}",
+            queue.output(id)
+        );
+        let sent = fs::read_to_string(bench.folder().join("sent"))?;
+        let (_, sent) = sent.split_once("\ndiff\n").ok_or("no difference went")?;
+        let touched: Vec<&str> = sent
+            .lines()
+            .filter_map(|line| line.strip_prefix("diff --git a/"))
+            .filter_map(|names| names.split(' ').next())
+            .collect();
+        assert_eq!(touched, goes);
+        let log = queue.output(id);
+        let first =
+            format!("away: on the other machine, commit {commit}{joins} main at {main}");
+        assert!(log.lines().any(|line| line == first), "{log}");
+    }
     Ok(())
 }
 

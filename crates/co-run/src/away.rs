@@ -62,6 +62,7 @@ pub use hosted::{
     Whole,
 };
 pub use machine::{
+    Joins,
     Machine,
     Parcel,
     Reach,

@@ -188,6 +188,9 @@ pub enum RunCommand {
     /// script gives it the files as they are now; any other run starts in the folder, and only while no file there has
     /// changed. The folder stays until the run ends.
     ///
+    /// On another machine that has built a newer `main` than the commit stands on, what passes or fails is the merge of
+    /// the two, as at GitHub. The first line of its log says so.
+    ///
     /// Everybody who may list the queue reads the command's words, so put no secret in them. Run no change here that
     /// an outsider asks of a repository of yours; a public project of other people may run.
     Add(AddArgs),

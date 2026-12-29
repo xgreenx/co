@@ -29,7 +29,7 @@ use crate::{
 /// What the machine runs around the command.
 const SCRIPT: &str = include_str!("trials.sh");
 /// The folder of the sent files where the trials lie. The script takes it away before a test starts.
-const LAID: &str = ".co-trials";
+pub(crate) const LAID: &str = ".co-trials";
 /// How the line begins that stands before what became of the trials.
 const HEAD: &str = "trials: ";
 /// Where the digests of the tests stand among the words that [`Nextest`](crate::away) gives.
