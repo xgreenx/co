@@ -3,6 +3,7 @@
 
 mod act;
 mod activity;
+mod apart;
 mod by_daemon;
 mod carry;
 mod carry_warnings;

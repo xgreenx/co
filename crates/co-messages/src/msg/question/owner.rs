@@ -541,14 +541,16 @@ impl Questioning {
     ) -> Result<Answered, Refusal> {
         // Written anew since the owner answered, the item no longer says what they read; their sentence does.
         let read = item.mark().is_ok_and(|stands| stands == *mark);
+        let pressed = read && said.typed().is_some();
+        let chose = item.chosen(text).filter(|_| pressed).cloned();
         let choices = item
             .details
             .map(|details| details.choices)
             .unwrap_or_default();
         let settled = Settled::of(&choices, text);
-        let settles = said.typed().map(|typed| match settled.then {
+        let settles = said.typed().map(|typed| match settled.choice {
             _ if !read => said.sentence.one_line(),
-            Some(then) => then.to_owned(),
+            Some(choice) => choice.then.clone(),
             None => format!(
                 "{} {OWNER}: {}",
                 item.what,
@@ -572,7 +574,8 @@ impl Questioning {
             how: How::Owner {
                 word: said.id,
                 settles,
-                replaces: settled.replaces.filter(|_| read && said.typed().is_some()),
+                replaces: settled.replaces().filter(|_| pressed),
+                chose,
                 words: said.typed().map(|_| text.clone()),
             },
         };

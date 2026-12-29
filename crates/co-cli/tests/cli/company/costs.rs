@@ -107,6 +107,7 @@ impl GitHubAnswers<'_> {
         );
         let answers = [
             ("view", "'pr view '*", viewed.as_str()),
+            ("edit", "'pr edit '*", ""),
             ("compare", "'api repos/'*/compare/*", &compared),
             ("files", "'api '*/pulls/*/files*", files),
             (

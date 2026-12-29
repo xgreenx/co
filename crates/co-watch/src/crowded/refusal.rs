@@ -155,7 +155,7 @@ impl<G: GitHub> Crowd<G> {
         if let Some(tip) = &ask.tip {
             let mends = || {
                 let named = change.mends()?;
-                self.stopped_by(&ask.repo, named)
+                self.stopped_by(&ask.repo, &named)
             };
             if let Some(opener) = self.line.taken_in_by(&ask.repo, &tip.branch)
                 && mends().is_none()
@@ -340,7 +340,7 @@ impl<G: GitHub> Crowd<G> {
             Some((text, Next::Place)) => {
                 let mends = change
                     .mends()
-                    .and_then(|named| self.stopped_by(&ask.repo, named));
+                    .and_then(|named| self.stopped_by(&ask.repo, &named));
                 let mend = mends.as_ref().map_or_else(String::new, |run| {
                     format!(
                         ". The main branch is red, {run}, and yours mends that, so it goes before all that does not, and a \

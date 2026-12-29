@@ -423,7 +423,8 @@ impl<G: GitHub> Trunk<G> {
         }
         let hearers = self.hearers(landed.first().and_then(|own| own.pr.as_ref()))?;
         let opening = check.red(&run.url);
-        let text = format!("{opening}: {}", red.told(check.branch, &landed));
+        let back = check.row.back.as_deref();
+        let text = format!("{opening}: {}", red.told(check.branch, &landed, back));
         let told = log.told_opening(&opening)?;
         for Hearers { author, lead, .. } in &hearers {
             let asked = red.brought().next().map(|_| author);
@@ -561,7 +562,7 @@ impl Red<'_> {
     }
 
     /// What its notice says after the opening, where `landed` came to `branch` since the last pass, its own change first.
-    fn told(&self, branch: &str, landed: &[Landed]) -> String {
+    fn told(&self, branch: &str, landed: &[Landed], back: Option<&str>) -> String {
         let flaky = FirstFew::<NAMED>::of(
             self.seen
                 .iter()
@@ -594,10 +595,14 @@ impl Red<'_> {
         if !flaky.shown.is_empty() {
             told += &format!(" Likely flaky, for {branch} passed between: {flaky}.");
         }
-        told + &format!(
+        told += &format!(
             " Repair it, or tell your {:#} whose it is.",
             called(TEAM_LEAD)
-        )
+        );
+        if let Some(back) = back {
+            told += &format!(" {back}");
+        }
+        told
     }
 }
 

@@ -116,6 +116,25 @@ fn a_question_holds_the_row_until_the_answer_it_names() {
         own.wait_by(&otherwise, "Yes"),
         "waits for `Q-0013 yes` (answered otherwise)"
     );
+    // What follows the choice may be worded in any way.
+    let chosen = |say: &str| {
+        Some(Answer::Chosen {
+            say: say.parse().expect("a choice"),
+            words: "The menu goes live.".to_owned(),
+        })
+    };
+    for (say, waits) in [
+        ("yes", ""),
+        (
+            "yes, for a week",
+            "waits for `Q-0013 yes` (answered otherwise)",
+        ),
+    ] {
+        let told = told(&[("Q-0012", chosen("no")), ("Q-0013", chosen(say))]);
+        let outside = Outside::default().told(&told);
+        assert_eq!(own.wait_by(&outside, "Any"), "");
+        assert_eq!(own.wait_by(&outside, "Yes"), waits, "{say}");
+    }
     let wordless = Outside::default().told(&told(&[
         ("Q-0012", Some(Answer::Wordless)),
         ("Q-0013", Some(Answer::Wordless)),
