@@ -47,7 +47,8 @@ impl Words {
         }
     }
 
-    /// Takes in those of `text`.
+    /// Takes in those of `text`: also the ones in its comments and strings, and the names it declares, so a function that
+    /// shares its name with one there counts as called.
     fn read(&mut self, text: &str) {
         if let Words::Known(words) = self {
             let is_none = |letter: char| !letter.is_alphanumeric() && letter != '_';

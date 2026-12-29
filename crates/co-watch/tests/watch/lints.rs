@@ -342,7 +342,7 @@ impl Case {
         self.root().join("origin").join(format!("{REPO}.git"))
     }
 
-    fn write(&self, path: &str, text: &str) {
+    pub(crate) fn write(&self, path: &str, text: &str) {
         let at = self.origin().join(path);
         fs::create_dir_all(at.parent().expect("a parent")).expect("a folder");
         fs::write(at, text).expect("a file");
@@ -1221,7 +1221,7 @@ fn a_change_without_code_says_nothing() {
 }
 
 /// A contract `name` with the lines that each other one has.
-fn contract(name: &str) -> String {
+pub(crate) fn contract(name: &str) -> String {
     let lines = (0..9).map(|n| format!("    total += price(rows[{n}], {n}) * 2;\n"));
     format!(
         "abstract contract {name} {{ function f() {{\n{}}} }}\n",

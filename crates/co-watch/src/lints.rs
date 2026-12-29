@@ -578,7 +578,8 @@ impl Linter {
     }
 
     /// What the lints that parse texts say of the change between two commits of `clone`, a copy of what a member handed over:
-    /// nobody knows who wrote it, so it is parsed in the fence.
+    /// nobody knows who wrote it, so it is parsed in the fence. Whoever joins it to the rest of the answer says of a copy when
+    /// the change's own mark counts.
     pub(crate) fn of_copy(
         &self,
         clone: &Path,
@@ -586,12 +587,14 @@ impl Linter {
     ) -> Result<Linted, LintError> {
         let rules = LintRules::of(&self.build)?;
         let compare = Compare::listed(clone, ends, &System::default())?;
-        let mut linted = self.read_fenced(
-            &rules,
+        let asked = Asked {
             clone,
-            ends,
-            (compare.sides(), &Written::default()),
-        )?;
+            base: ends.0.clone(),
+            head: ends.1.clone(),
+        };
+        let made = Written::of(&asked, compare.sides())?;
+        let mut linted =
+            self.read_fenced(&rules, clone, ends, (compare.sides(), &made))?;
         linted.origin = Origin::NotKnown;
         Ok(linted.cut())
     }
@@ -855,7 +858,8 @@ impl Written {
             let made = at.generated(files.iter().copied())?;
             Ok(made.into_iter().map(str::to_owned).collect())
         };
-        let (by_base, by_change) = (by(&asked.base)?, by(&asked.head)?);
+        let (by_base, mut by_change) = (by(&asked.base)?, by(&asked.head)?);
+        by_change.retain(|file| !by_base.contains(file));
         Ok(Written { by_base, by_change })
     }
 
