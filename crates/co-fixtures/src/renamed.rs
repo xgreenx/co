@@ -56,7 +56,6 @@ const QUESTIONS: &str = r#"
 author = "Show it."
 reviewer = "Before your verdict."
 asked_at_once = { small = 1, large = 1, lines = 100 }
-closing = { name = "claim", text = "Which claim did you check?", card = "cards/developer.md:9" }
 [[set]]
 name = "text"
 scopes = ["text"]
