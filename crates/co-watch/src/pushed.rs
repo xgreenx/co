@@ -2,7 +2,10 @@
 //! in the folder of their branch. That one build gives the index of the request's head too.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     fs,
     io,
@@ -18,6 +21,7 @@ use std::{
         Arc,
         Condvar,
         Mutex,
+        OnceLock,
         atomic::AtomicUsize,
     },
     thread,
@@ -65,6 +69,7 @@ use crate::{
         IndexNews,
         Pace,
         Place,
+        Reviewed,
         Unmade,
     },
     pointed::{
@@ -113,6 +118,8 @@ pub struct Pushed {
     pub change: Pointed,
     /// The branch that it goes to.
     pub branch: String,
+    /// Each commit of it that the main branch lacks, itself among them.
+    pub commits: BTreeSet<Sha>,
 }
 
 impl Pushed {
@@ -151,6 +158,12 @@ pub enum Looked {
     NotHere(String),
 }
 
+impl Looked {
+    fn replaced() -> Looked {
+        Looked::NotHere("a newer commit of its branch took its place".to_owned())
+    }
+}
+
 /// `callers.clippy`: what clippy says of a commit that is about to be pushed. Where it was handed over, the answer comes with
 /// the end of its build, or after a while.
 pub struct ClippyRoute;
@@ -166,12 +179,22 @@ impl Route for ClippyRoute {
 type Branch = (Repo, BranchFolder);
 
 /// The last commit of a branch that was handed over.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct Job {
     head: Sha,
-    /// How its build ended; none while it goes on or waits.
-    ended: Option<Looked>,
+    /// How its build ended.
+    ended: OnceLock<Looked>,
 }
+
+impl Job {
+    /// Whether it is still the last of `branch` among `jobs`.
+    fn is_last(self: &Arc<Self>, branch: &Branch, jobs: &Jobs) -> bool {
+        jobs.get(branch).is_some_and(|last| Arc::ptr_eq(last, self))
+    }
+}
+
+/// Those whose build goes on or waits.
+type Jobs = BTreeMap<Branch, Arc<Job>>;
 
 /// The builds of what is about to be pushed: one at a time for each repository, whose pushes go before all else there.
 pub struct PushBuilds {
@@ -182,7 +205,7 @@ pub struct PushBuilds {
     compiler: Arc<dyn Compiles>,
     /// Has the duty go on with what gave way.
     news: Arc<IndexNews>,
-    jobs: Mutex<BTreeMap<Branch, Job>>,
+    jobs: Mutex<Jobs>,
     ended: Condvar,
     /// Held by whoever builds a push of the repository.
     turns: Mutex<BTreeMap<Repo, Arc<Mutex<()>>>>,
@@ -229,54 +252,39 @@ impl PushBuilds {
         })
     }
 
-    /// Has `pushed` be the last commit of its branch, and builds it on a thread of its own where it was handed over; false
+    /// Has `pushed` be the last commit of its branch, and builds it on a thread of its own where it was handed over; none
     /// where it was not.
-    fn begin(self: &Arc<Self>, branch: &Branch, pushed: &Pushed) -> io::Result<bool> {
+    fn begin(
+        self: &Arc<Self>,
+        branch: &Branch,
+        pushed: &Pushed,
+    ) -> io::Result<Option<Arc<Job>>> {
         let head = &pushed.change.head;
         let mut jobs = self.jobs.lock().whole();
-        if jobs
-            .get(branch)
-            .is_some_and(|job| job.head == *head && job.ended.is_none())
-        {
-            return Ok(true);
+        if let Some(job) = jobs.get(branch).filter(|job| job.head == *head) {
+            return Ok(Some(Arc::clone(job)));
         }
         if !pushed.handed().waits(&self.members) {
-            return Ok(false);
+            return Ok(None);
         }
+        let job = Arc::new(Job {
+            head: head.clone(),
+            ended: OnceLock::new(),
+        });
         let (builds, of, what) = (Arc::clone(self), branch.clone(), pushed.clone());
         let named = thread::Builder::new().name("co push's build".to_owned());
-        named.spawn(move || builds.build(&of, &what))?;
-        let job = Job {
-            head: head.clone(),
-            ended: None,
-        };
-        jobs.insert(branch.clone(), job);
+        let built = Arc::clone(&job);
+        named.spawn(move || builds.build((&of, &built), &what))?;
+        jobs.insert(branch.clone(), Arc::clone(&job));
         // Whoever waits for the one before hears that this one took its place.
         drop(jobs);
         self.ended.notify_all();
-        Ok(true)
+        Ok(Some(job))
     }
 
-    /// Whether `head` is still the last commit of `branch`.
-    fn is_last(&self, branch: &Branch, head: &Sha) -> bool {
-        let jobs = self.jobs.lock().whole();
-        jobs.get(branch).is_some_and(|job| job.head == *head)
-    }
-
-    /// Builds `pushed`, and then the commit where its branch began where that has no list of tests: what a change reaches is
-    /// told by the two.
-    fn build(&self, branch: &Branch, pushed: &Pushed) {
-        let Pushed { change, .. } = pushed;
-        let git_dir = self
-            .state
-            .join(PUSHED)
-            .join(format!("{}-{}.git", branch.1, change.head));
-        let runner = System::default();
-        let copied = pushed.handed().copied(&self.members, git_dir, &runner);
-        let built = AssertUnwindSafe(|| match &copied {
-            Ok(copy) => self.head(branch, change, &copy.git_dir),
-            Err(error) => Ok(Looked::NotHere(error.to_string())),
-        });
+    /// Builds `pushed`, which is `job` of `branch`, and lets go what was handed over of it.
+    fn build(&self, (branch, job): (&Branch, &Arc<Job>), pushed: &Pushed) {
+        let built = AssertUnwindSafe(|| self.head((branch, job), pushed));
         let looked = match panic::catch_unwind(built) {
             Ok(Ok(looked)) => looked,
             Ok(Err(error)) => Looked::NotHere(error.to_string()),
@@ -286,39 +294,36 @@ impl PushBuilds {
             tracing::warn!(%error, "what a push handed over stays");
         }
         let mut jobs = self.jobs.lock().whole();
-        if let Some(job) = jobs.get_mut(branch).filter(|job| job.head == change.head) {
-            job.ended = Some(looked);
+        job.ended.get_or_init(|| looked);
+        if job.is_last(branch, &jobs) {
+            jobs.remove(branch);
         }
         drop(jobs);
         self.ended.notify_all();
-        if let Ok(copy) = &copied
-            && let Err(error) = self.base(change, &copy.git_dir)
-        {
-            let (repo, base) = (&change.repo, &change.base);
-            tracing::warn!(%repo, %base, %error, "the commit before a pushed branch was not built");
-        }
         self.news.point();
     }
 
-    /// Builds the commit of `change`, which the repository at `copy` holds, once no other push of the repository is built. A
-    /// newer commit of the branch that came meanwhile takes its place.
+    /// Builds the commit of `pushed`, once no other push of the repository is built: the copy of its files is made then too, so
+    /// that those that wait take no room. A newer commit of the branch that came meanwhile takes its place.
     fn head(
         &self,
-        branch: &Branch,
-        change: &Pointed,
-        copy: &Path,
-    ) -> Result<Looked, CallersIndexError> {
-        let Pointed { repo, base, head } = change;
+        (branch, job): (&Branch, &Arc<Job>),
+        pushed: &Pushed,
+    ) -> Result<Looked, ClippyError> {
+        let Pointed { repo, base, head } = &pushed.change;
         let turn = Arc::clone(self.turns.lock().whole().entry(repo.clone()).or_default());
         let turn = turn.lock().whole();
-        if !self.is_last(branch, head) {
-            return Ok(Looked::NotHere(
-                "a newer commit of its branch took its place".to_owned(),
-            ));
+        if !job.is_last(branch, &self.jobs.lock().whole()) {
+            return Ok(Looked::replaced());
         }
+        let git_dir = self.state.join(PUSHED).join(format!("{}.git", branch.1));
+        let copy = pushed
+            .handed()
+            .copied(&self.members, git_dir, &System::default())?;
         self.compiler.yields(repo);
         let at = (Place::Branch(branch.1), Pace::Awaited);
-        let made = self.compiler.index(repo, at, copy, head);
+        let made = self.compiler.index(repo, at, &copy.git_dir, head);
+        drop(copy);
         drop(turn);
         // What may pass is not kept: the head of the request is tried again at once.
         if let Err(why @ (Unmade::ForNow(_) | Unmade::Stopped)) = &made {
@@ -331,23 +336,9 @@ impl PushBuilds {
             now: Timestamp::now(),
         };
         built.keep(made, (head, base))?;
-        Ok(self.kept(change)?.unwrap_or_else(|| {
+        Ok(self.kept(&pushed.change)?.unwrap_or_else(|| {
             Looked::NotHere("a part of it was not looked at".to_owned())
         }))
-    }
-
-    /// Builds the commit where the branch of `change` began, where it has no list of tests. The next push stops it.
-    fn base(&self, change: &Pointed, copy: &Path) -> Result<(), CallersIndexError> {
-        let Pointed { repo, base, head } = change;
-        let shelf = Shelf::of(&self.state, repo);
-        let now = Timestamp::now();
-        if base == head || !shelf.is_due(base, None, now)? && !shelf.lacks_tests(base)? {
-            return Ok(());
-        }
-        let at = (Place::Main, Pace::Awaited);
-        let made = self.compiler.index(repo, at, copy, base);
-        let built = Built { shelf: &shelf, now };
-        built.keep(made, (base, None)).map(drop)
     }
 }
 
@@ -355,6 +346,8 @@ impl PushBuilds {
 pub struct ClippyServed {
     /// The settings, which name the repositories whose commits it builds.
     pub build: Build,
+    /// The open requests, which name the commits of strangers.
+    pub reviewed: Arc<dyn Reviewed>,
     /// The builds.
     pub builds: Arc<PushBuilds>,
     /// How many wait for the end of one now.
@@ -367,6 +360,9 @@ pub enum ClippyError {
     /// The indexes gave none, or what was handed over did not read.
     #[error(transparent)]
     Pointed(#[from] PointedError),
+    /// The index was not kept.
+    #[error(transparent)]
+    Kept(#[from] CallersIndexError),
     /// No thread began for the build.
     #[error("no thread for the build of a push: {0}")]
     Thread(io::Error),
@@ -375,52 +371,65 @@ pub enum ClippyError {
     Settings(#[from] ConfigError),
 }
 
+impl ClippyServed {
+    /// Why `pushed` is not built as our own code, where it is not.
+    fn refuses(&self, pushed: &Pushed) -> Result<Option<String>, ClippyError> {
+        let repo = &pushed.change.repo;
+        let lanes = Lanes::if_there(&self.build)?;
+        if !lanes.is_some_and(|lanes| lanes.has_clippy_here(repo)) {
+            return Ok(Some(format!(
+                "`clippy` in the row of {repo} in lanes.toml does not say `here`"
+            )));
+        }
+        let Some(requests) = self.reviewed.under_review(repo) else {
+            return Ok(Some(format!(
+                "the open requests of {repo} are not known yet"
+            )));
+        };
+        let held =
+            |head: &Sha| *head == pushed.change.head || pushed.commits.contains(head);
+        let stranger_s = requests.iter().find(|one| !one.ours && held(&one.head));
+        Ok(stranger_s
+            .map(|one| format!("it holds the commit of a stranger, {}", one.name)))
+    }
+}
+
 impl Serves for ClippyServed {
     type Route = ClippyRoute;
     type Error = ClippyError;
 
     fn serve(&self, pushed: Pushed) -> Result<Looked, ClippyError> {
         let builds = &self.builds;
-        let (repo, head) = (&pushed.change.repo, &pushed.change.head);
-        // The build reads the commit as our own code, so nobody but the settings says which repositories are ours.
-        let lanes = Lanes::if_there(&self.build)?;
-        if !lanes.is_some_and(|lanes| lanes.has_clippy_here(repo)) {
-            return Ok(Looked::NotHere(format!(
-                "`clippy` in the row of {repo} in lanes.toml does not say `here`"
-            )));
+        if let Some(why) = self.refuses(&pushed)? {
+            return Ok(Looked::NotHere(why));
         }
         if let Some(kept) = builds.kept(&pushed.change)? {
             return Ok(kept);
         }
-        let branch = (repo.clone(), BranchFolder::of(&pushed.branch));
-        if !builds
+        let branch = (pushed.change.repo.clone(), BranchFolder::of(&pushed.branch));
+        let begun = builds
             .begin(&branch, &pushed)
-            .map_err(ClippyError::Thread)?
-        {
+            .map_err(ClippyError::Thread)?;
+        let Some(job) = begun else {
             return Ok(Looked::Unknown);
-        }
+        };
         // Each that waits holds a thread of the daemon: one too many is told at once that the build goes on.
         let held = HeldAsk::of(&self.waiting, MOST_WAIT).ok();
         let longest = match held {
             Some(_) => WAITS,
             None => Duration::ZERO,
         };
-        let goes_on = |jobs: &mut BTreeMap<Branch, Job>| {
-            jobs.get(&branch)
-                .is_some_and(|job| job.head == *head && job.ended.is_none())
-        };
+        let goes_on =
+            |jobs: &mut Jobs| job.ended.get().is_none() && job.is_last(&branch, jobs);
         let waited =
             builds
                 .ended
                 .wait_timeout_while(builds.jobs.lock().whole(), longest, goes_on);
         let (jobs, _) = waited.whole();
-        Ok(match jobs.get(&branch) {
-            Some(job) if job.head == *head => {
-                job.ended.clone().unwrap_or(Looked::UnderWay)
-            }
-            _ => {
-                Looked::NotHere("a newer commit of its branch took its place".to_owned())
-            }
+        Ok(match job.ended.get() {
+            Some(looked) => looked.clone(),
+            None if job.is_last(&branch, &jobs) => Looked::UnderWay,
+            None => Looked::replaced(),
         })
     }
 }

@@ -81,7 +81,6 @@ use co_github::{
 };
 use co_ledger::Projects;
 use co_run::{
-    Lane,
     Lanes,
     PastBuilds as _,
     Runs,
@@ -285,7 +284,7 @@ impl Compiles for OwnCompiler {
         match seen {
             Ok(seen) => seen
                 .iter()
-                .any(|run| run.entry.what.lane != Lane::Away && run.state.open()),
+                .any(|run| run.entry.what.lane.is_here() && run.state.open()),
             Err(error) => {
                 tracing::warn!(%error, "the queue of runs does not read, so no build waits for it");
                 false

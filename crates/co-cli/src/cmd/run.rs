@@ -143,9 +143,12 @@ use jiff::{
     Timestamp,
 };
 
-use self::affected::{
-    Asks,
-    Choice,
+use self::{
+    affected::{
+        Asks,
+        Choice,
+    },
+    clippy::AsksDaemon,
 };
 use super::daemon::compiler::Carried;
 use crate::{
@@ -157,6 +160,7 @@ use crate::{
 };
 
 mod affected;
+mod clippy;
 pub mod hand;
 mod macos;
 mod named;
@@ -591,7 +595,9 @@ impl<'c, 'e> Queue<'c, 'e> {
             Starts::There(sends) => sends
                 .hosts(what)
                 .map_err(|why| Refusal::new(format!("not queued: {why}"))),
-            Starts::Folder | Starts::Copy(_) | Starts::Script(_) => Ok(false),
+            Starts::Folder | Starts::Copy(_) | Starts::Script(_) | Starts::Said(_) => {
+                Ok(false)
+            }
         }
     }
 
@@ -714,7 +720,9 @@ impl<'c, 'e> Queue<'c, 'e> {
         };
         Ok(match self.starts(Some(&repo), Lane::Away, lanes)? {
             Starts::There(sends) => sends.look(git.checkout(), &repo),
-            Starts::Folder | Starts::Copy(_) | Starts::Script(_) => None,
+            Starts::Folder | Starts::Copy(_) | Starts::Script(_) | Starts::Said(_) => {
+                None
+            }
         })
     }
 
@@ -746,6 +754,9 @@ impl<'c, 'e> Queue<'c, 'e> {
                 machine,
                 tests: self,
             })));
+        }
+        if lane == Lane::Clippy {
+            return Ok(Starts::Said(Box::new(AsksDaemon(self))));
         }
         if let Some(copies) = repo.and_then(|repo| lanes.copies(repo, lane, &self.runs)) {
             // Tests of co itself read code with its clippy. A program that was built without one carries none.
@@ -1215,6 +1226,9 @@ impl AddArgs {
         }
         if lanes.leaves(&what) {
             what.lane = Lane::Away;
+            if lanes.says_here(&what) {
+                what.lane = Lane::Clippy;
+            }
         } else if let Some(why) = &what.server {
             return Err(Refusal::new(format!(
                 "not queued: it runs on another machine alone ({why}), and none takes it: its repository needs an \
@@ -1227,7 +1241,7 @@ impl AddArgs {
         // A repository's own script says where its runs start: at the top of the tree.
         let starts = match first {
             Starts::Script(_) => what.clone.clone(),
-            Starts::Folder | Starts::Copy(_) | Starts::There(_) => {
+            Starts::Folder | Starts::Copy(_) | Starts::There(_) | Starts::Said(_) => {
                 what.clone.join(&what.folder)
             }
         };
@@ -1723,7 +1737,7 @@ impl TurnArgs {
                     }
                 }
             }
-            if let Some(least) = least.filter(|_| turn.lane() != Lane::Away)
+            if let Some(least) = least.filter(|_| turn.lane().is_here())
                 && let Err(error) =
                     queue.runs.spare_programs(SystemClock.now().into(), || {
                         queue.runs.short_of(least)

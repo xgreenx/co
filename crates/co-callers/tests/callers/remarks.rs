@@ -164,3 +164,20 @@ fn what_stands_behind_a_broken_crate_is_no_clean_one() -> Outcome {
     assert_eq!(unread, ["`cup`:", "`shop`"], "{told:?}");
     Ok(())
 }
+
+/// Breaks: tell a warning that refuses a push as one; or leave out what was not looked at, or how many more there are.
+#[test]
+fn the_log_of_a_check_refuses_each_warning() {
+    let told = |remarks: &Remarks| remarks.refused().to_string();
+    assert_eq!(told(&Remarks::default()), "");
+    let remarks = Remarks {
+        said: ["error[E0425]: no `cup`\n", "warning: unused `lamp`\n"]
+            .map(str::to_owned)
+            .into(),
+        more: 2,
+        unread: ["`shop`: no time".to_owned()].into(),
+    };
+    let lines = "error[E0425]: no `cup`\n\nerror: unused `lamp`\n\nerror: not looked at: `shop`: no time\nerror: 2 more \
+                 are not shown\n";
+    assert_eq!(told(&remarks), lines);
+}

@@ -1,6 +1,7 @@
 //! What clippy says of a commit that a member is about to push.
 
 use std::{
+    collections::BTreeSet,
     fs,
     path::PathBuf,
     sync::{
@@ -16,6 +17,7 @@ use co_callers::{
 };
 use co_core::{
     Build,
+    Repo,
     Sha,
     System,
     daemon::Serves as _,
@@ -25,7 +27,11 @@ use co_watch::{
         IndexHeard,
         Pace,
         Place,
+        ReviewBase,
+        Reviewed,
+        UnderReview,
     },
+    openchanges::ReviewName,
     pointed::Pointed,
     pushed::{
         BranchFolder,
@@ -50,8 +56,26 @@ struct Clone {
     _heard: IndexHeard,
 }
 
+/// The open requests of a repository; none where they are not known yet.
+struct Requests(Option<Vec<UnderReview>>);
+
+impl Reviewed for Requests {
+    fn repositories(&self) -> BTreeSet<Repo> {
+        BTreeSet::new()
+    }
+
+    fn under_review(&self, _: &Repo) -> Option<Vec<UnderReview>> {
+        self.0.clone()
+    }
+}
+
 impl Clone {
     fn new() -> Clone {
+        Clone::among(|_| Some(Vec::new()))
+    }
+
+    /// One whose daemon knows the open requests that `open` gives of the clone's commit.
+    fn among(open: impl FnOnce(&Sha) -> Option<Vec<UnderReview>>) -> Clone {
         let desk = Desk::new();
         let (path, base) = desk.main_of("o/r");
         let head = Desk::head(&path, 2);
@@ -65,7 +89,14 @@ impl Clone {
         let compiler = Arc::new(desk.compiler.clone());
         let builds = PushBuilds::of((state, members), compiler, Arc::new(news));
         Clone {
+            served: Arc::new(ClippyServed {
+                build: Build::at(settings),
+                reviewed: Arc::new(Requests(open(&head))),
+                builds: Arc::new(builds),
+                waiting: AtomicUsize::new(0),
+            }),
             pushed: Pushed {
+                commits: [head.clone()].into(),
                 change: Pointed {
                     repo: "o/r".parse().expect("a repository"),
                     base,
@@ -74,11 +105,6 @@ impl Clone {
                 branch: "mend".to_owned(),
             },
             path,
-            served: Arc::new(ClippyServed {
-                build: Build::at(settings),
-                builds: Arc::new(builds),
-                waiting: AtomicUsize::new(0),
-            }),
             _heard: heard,
             desk,
         }
@@ -88,6 +114,7 @@ impl Clone {
     fn at(&self, head: &Sha) -> Pushed {
         let mut pushed = self.pushed.clone();
         pushed.change.head = head.clone();
+        pushed.commits.insert(head.clone());
         pushed
     }
 
@@ -140,17 +167,58 @@ fn a_commit_is_built_once_in_the_folder_of_its_branch() {
     assert_eq!(of_head.count(), 1);
 }
 
-/// Break: leave the commit where a branch began without an index, by which a change is compared.
+/// Break: build the commit that a caller names as the start of the branch, in the folder that each other begins as a copy of.
 #[test]
-fn the_commit_where_the_branch_began_is_built_after_it() {
+fn a_push_has_nothing_built_in_the_folder_of_main() {
     let clone = Clone::new();
     clone.desk.compiler.remarks(NOTHING);
     clone.pushes(&clone.pushed);
-    clone.desk.compiler.begun(|places| places.len() == 2);
-    let Pointed { base, head, .. } = &clone.pushed.change;
-    let made = |commit: &Sha| ("o/r".to_owned(), commit.to_string());
-    assert_eq!(clone.desk.compiler.asked(), [made(head), made(base)]);
-    assert_eq!(clone.places()[1], Place::Main);
+    let next = clone.at(&Desk::head(&clone.path, 3));
+    clone.pushes(&next);
+    let of_branch = Place::Branch(BranchFolder::of("mend"));
+    assert_eq!(clone.places(), [of_branch, of_branch]);
+}
+
+/// An open request of a stranger, or of ours, whose last commit is `head`.
+fn request(head: &Sha, ours: bool) -> UnderReview {
+    let name = "https://github.com/o/r/pull/7".parse().expect("a request");
+    UnderReview {
+        name: ReviewName::Request(name),
+        head: head.clone(),
+        base: ReviewBase::Branch("trunk".to_owned()),
+        ours,
+        branch: None,
+        below: None,
+        draft: false,
+        pushed: None,
+    }
+}
+
+/// Breaks: build a stranger's commit that a member's clone holds as our own code, itself or below a commit of the member's;
+/// or build one before it is known whose the open requests are.
+#[test]
+fn a_stranger_s_commit_is_not_built_as_ours() {
+    let refused = |clone: &Clone, pushed: &Pushed| {
+        clone.desk.compiler.remarks(NOTHING);
+        clone.hands_over(pushed);
+        let Looked::NotHere(why) = clone.asks(pushed) else {
+            panic!("it was looked at");
+        };
+        assert!(clone.desk.compiler.asked().is_empty());
+        why
+    };
+    let clone = Clone::among(|head| Some(vec![request(head, false)]));
+    let above = clone.at(&Desk::head(&clone.path, 3));
+    for pushed in [&clone.pushed, &above] {
+        let why = refused(&clone, pushed);
+        assert!(why.contains("of a stranger"), "{why}");
+    }
+    let clone = Clone::among(|_| None);
+    let why = refused(&clone, &clone.pushed);
+    assert!(why.contains("not known yet"), "{why}");
+    let clone = Clone::among(|head| Some(vec![request(head, true)]));
+    clone.desk.compiler.remarks(NOTHING);
+    assert!(matches!(clone.pushes(&clone.pushed), Looked::Said(_)));
 }
 
 /// Break: answer that nothing was found where clippy found something.

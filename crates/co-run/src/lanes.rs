@@ -32,6 +32,7 @@ use crate::{
     },
     entry::What,
     picked::GOES_ON,
+    push::OfPush,
     quiet::{
         Quiet,
         Quietly,
@@ -174,6 +175,7 @@ impl Places {
             Lane::Short => NonZeroUsize::MIN,
             Lane::Main => self.main,
             Lane::Away => self.away,
+            Lane::Clippy => NonZeroUsize::MAX,
         }
     }
 }
@@ -297,6 +299,16 @@ pub enum Lane {
     Main,
     /// A run on another machine, which takes nothing from those here. One that it does not take goes back to its lane.
     Away,
+    /// What Clippy finds in a commit, by the build of its index: the run starts nothing itself and waits for no place. One
+    /// that this machine does not answer goes to [`Lane::Away`].
+    Clippy,
+}
+
+impl Lane {
+    /// Whether its runs start their commands on this machine.
+    pub fn is_here(self) -> bool {
+        matches!(self, Lane::Short | Lane::Main)
+    }
 }
 
 co_core::named!(Lane);
@@ -859,12 +871,13 @@ impl Lanes {
         match lane {
             Lane::Short | Lane::Main => scripts.run.as_ref().filter(|_| !scripts.copy),
             Lane::Away => scripts.away.as_ref(),
+            Lane::Clippy => None,
         }
     }
 
     /// The copies that the runs of `repo` go over in `lane`, beside the queue `runs`; none where they go elsewhere.
     pub fn copies(&self, repo: &Repo, lane: Lane, runs: &Runs) -> Option<Copies> {
-        let copied = lane != Lane::Away && self.repo.get(repo)?.copy;
+        let copied = lane.is_here() && self.repo.get(repo)?.copy;
         copied.then(|| Copies::of(runs, repo, self.copies.clone()))
     }
 
@@ -910,6 +923,20 @@ impl Lanes {
     pub fn names_by_hand(&self, repo: &Repo) -> bool {
         let row = self.repo.get(repo);
         row.is_some_and(|row| row.by_hand == Some(ByHand::Named))
+    }
+
+    /// Whether this machine says of `what`, a check of a push that goes to another one otherwise, what Clippy finds.
+    pub fn says_here(&self, what: &What) -> bool {
+        let is_clippy = what
+            .command
+            .starts_with(&["cargo", "clippy"].map(str::to_owned));
+        is_clippy
+            && what.lane == Lane::Away
+            && matches!(what.push, Some(OfPush::Checks(_)))
+            && what
+                .repo
+                .as_ref()
+                .is_some_and(|repo| self.has_clippy_here(repo))
     }
 
     /// Whether this machine says what Clippy finds in a commit of `repo` that is about to be pushed.

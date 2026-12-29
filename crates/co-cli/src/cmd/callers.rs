@@ -351,6 +351,18 @@ impl Here {
         self.shared(&main, head)
     }
 
+    /// Each commit of `head` that `base` lacks.
+    pub(crate) fn since(&self, base: &Sha, head: &Sha) -> Result<BTreeSet<Sha>, Refusal> {
+        let range = format!("{base}..{head}");
+        let listed = self.ran(&["rev-list", &range]).and_then(Done::checked);
+        let listed = listed.map_err(Refusal::of)?.stdout;
+        let listed = String::from_utf8_lossy(&listed);
+        listed
+            .lines()
+            .map(|commit| commit.parse().map_err(Refusal::of))
+            .collect()
+    }
+
     /// The last commit that `main` and `head` share.
     fn shared(&self, main: &Sha, head: &Sha) -> Result<Sha, Refusal> {
         match self.fork(main.as_str(), head.as_str())? {

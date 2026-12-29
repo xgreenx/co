@@ -225,6 +225,7 @@ impl Common<'_> {
             }),
             Arc::new(ClippyServed {
                 build: self.daemon.build.clone(),
+                reviewed: Arc::clone(&self.open_changes) as Arc<dyn Reviewed>,
                 builds: Arc::new(PushBuilds::of(
                     (
                         self.daemon.linter.state.clone(),

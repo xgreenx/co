@@ -108,7 +108,7 @@ const FULL: u64 = 1_000_000_000;
 
 /// A company with a manager, a team lead and two developers, a clone, and a `cargo` that notes its words.
 pub(crate) struct Case {
-    folder: TaskFolder,
+    pub(crate) folder: TaskFolder,
     pub(crate) home: TempDir,
     program: PathBuf,
     /// The task the company works on.

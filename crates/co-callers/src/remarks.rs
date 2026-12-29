@@ -1,6 +1,9 @@
 //! What clippy says of a commit, as it answers for a push: each warning is refused there, as each error is.
 
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    fmt,
+};
 
 use serde::{
     Deserialize,
@@ -34,6 +37,25 @@ impl Remarks {
     /// Whether clippy looked at all of the commit and has nothing against it.
     pub fn is_clean(&self) -> bool {
         self.said.is_empty() && self.more == 0 && self.unread.is_empty()
+    }
+
+    /// Its lines in the log of a check that refuses each warning.
+    pub fn refused(&self) -> impl fmt::Display {
+        fmt::from_fn(|f| {
+            for text in &self.said {
+                match text.strip_prefix("warning") {
+                    Some(rest) => writeln!(f, "error{rest}")?,
+                    None => writeln!(f, "{text}")?,
+                }
+            }
+            for text in &self.unread {
+                writeln!(f, "error: not looked at: {text}")?;
+            }
+            match self.more {
+                0 => Ok(()),
+                more => writeln!(f, "error: {more} more are not shown"),
+            }
+        })
     }
 
     /// Takes in `text`, which another crate may have given too: a library is compiled with its tests and without them.
