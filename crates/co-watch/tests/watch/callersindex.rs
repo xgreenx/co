@@ -1975,6 +1975,29 @@ fn ours_that_waits_for_a_stranger_s_build_is_looked_at_once_its_twenty_minutes_a
     yard.frees(2);
 }
 
+/// Break: take a main branch that stood aside for one that waits, though its repository left the project and the stranger's
+/// build is of another.
+#[test]
+fn a_main_branch_whose_repository_left_waits_for_no_build_of_another() {
+    let (mut yard, mut open) = Yard::busy_with(&[(2, 2)]);
+    let beside = UnderReview {
+        ours: false,
+        ..yard.ours_beside(8)
+    };
+    open.push(beside.clone());
+    assert_eq!(yard.pass(120, &open), [Place::Stranger(2)]);
+    Desk::merged(&yard.origin, 5);
+    yard.duty.looked.clear();
+    yard.duty.fetched.clear();
+    assert_eq!(yard.pass(125, &open), []);
+    assert_eq!(yard.duty.next(Desk::at(126)), Some(Desk::at(140)));
+    yard.desk.project(&["a/b"]);
+    yard.frees(2);
+    assert_eq!(yard.pass(240, &[beside]), [Place::Stranger(8)]);
+    assert_eq!(yard.duty.next(Desk::at(241)), None);
+    yard.frees(8);
+}
+
 /// Break: name a moment for a build that keeps its place alone, and a main branch that asked for the place before the twenty
 /// minutes were over waits for the next look.
 #[test]
