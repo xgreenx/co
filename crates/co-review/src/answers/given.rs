@@ -102,7 +102,13 @@ impl Entry {
         from: D,
     ) -> Result<Vec<Given>, D::Error> {
         let entries = Vec::<Entry>::deserialize(from)?;
-        Ok(entries.into_iter().flat_map(|Entry(given)| given).collect())
+        Ok(entries.into_iter().flat_map(Entry::given).collect())
+    }
+
+    /// What it says, place by place.
+    pub(crate) fn given(self) -> Vec<Given> {
+        let Entry(given) = self;
+        given
     }
 }
 
