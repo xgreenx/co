@@ -1125,7 +1125,6 @@ impl Desk {
                 pr: pr.parse().expect("a pull request"),
                 sha: "1".repeat(40),
                 tested_on: "2".repeat(40),
-                joint: false,
                 unnamed: None,
                 by_itself: None,
             }),

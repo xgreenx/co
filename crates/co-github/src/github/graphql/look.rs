@@ -26,6 +26,7 @@ pub(crate) struct LookRaw {
     merge: MergeStateRaw,
     #[serde(flatten)]
     activity: ActivityRaw,
+    body: String,
     #[serde(rename = "baseRefOid")]
     base_tip: Sha,
     newest: Nodes<Newest>,
@@ -56,6 +57,7 @@ impl Look {
             tips: Tips::of(base, raw.newest)?,
             merge: raw.merge.into(),
             activity: raw.activity.into(),
+            text: Some(raw.body),
         })
     }
 }

@@ -5,7 +5,6 @@ use co_store::store::ReadStore;
 use std::{
     borrow::Borrow,
     cell::RefCell,
-    collections::BTreeSet,
     fmt,
     slice,
     sync::OnceLock,
@@ -95,6 +94,7 @@ use crate::{
     },
     decided::Word,
     holds::Held,
+    parts::Joins,
     tested::{
         Tested,
         UncheckedHead,
@@ -168,6 +168,7 @@ struct Recorded {
     covers: Option<String>,
     /// Whether several members took open rows that it is for.
     is_of_several: bool,
+    asks_owner: bool,
 }
 
 /// What `co pr state` prints.
@@ -185,6 +186,10 @@ pub struct State {
     covers: Option<String>,
     /// Whether several members took open rows that it is for: each one's part has commits of its own.
     pub(crate) is_of_several: bool,
+    /// Whether any task asks the owner about its merges.
+    pub(crate) asks_owner: bool,
+    /// The requests that its head joins, once somebody asked.
+    pub(crate) joins: Joins,
     /// What is told of its tags: those it has for what its change holds, and those taken back.
     tags: Vec<String>,
     /// What the approves that count at the head come to, given there or carried to it.
@@ -442,13 +447,13 @@ impl Standing {
     /// The most characters of a note's first line a line quotes; its link holds the rest.
     const QUOTED: usize = 200;
 
-    /// `pr` as `github` answers it now, with where its two ends stood in that answer. Its checks and all else are asked
-    /// together, so a push can fall between the two answers: where they name two heads both are asked once more, and
-    /// refused if they still do.
-    pub fn read(
+    /// `pr` as `github` answers it now, with the requests it joins and where its two ends stood in that answer. Its
+    /// checks and all else are asked together, so a push can fall between the two answers: where they name two heads
+    /// both are asked once more, and refused if they still do.
+    pub(crate) fn read(
         github: &impl GitHub,
         pr: &PullRequestRef,
-    ) -> Result<(Standing, Tips), CompanyError> {
+    ) -> Result<(Standing, Joins, Tips), CompanyError> {
         let (mut ci, mut look) = Self::ask(github, pr)?;
         if ci.head != look.tips.head {
             (ci, look) = Self::ask(github, pr)?;
@@ -463,10 +468,11 @@ impl Standing {
     }
 
     /// `pr` by the two answers, which tell of one head.
-    fn told(pr: &PullRequestRef, ci: Ci, look: Look) -> (Standing, Tips) {
+    fn told(pr: &PullRequestRef, ci: Ci, look: Look) -> (Standing, Joins, Tips) {
         let Look {
             merge,
             activity,
+            text,
             tips,
         } = look;
         let standing = Standing {
@@ -475,7 +481,7 @@ impl Standing {
             merge,
             activity,
         };
-        (standing, tips)
+        (standing, Joins::told(text), tips)
     }
 
     /// The checks of `pr` and the rest of it, asked together.
@@ -681,7 +687,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         stood: Option<Stood>,
         files: impl FnOnce() -> Option<Option<Vec<FileDiff>>>,
     ) -> Result<State, CompanyError> {
-        let ((at, asked), (standing, tips)) = match stood {
+        let ((at, asked), (standing, joins, tips)) = match stood {
             Some(Stood { asked, ci, look }) => (asked, Standing::told(pr, ci, look)),
             None => {
                 let asked = (At::from(self.store.as_ref().now()), Instant::now());
@@ -695,6 +701,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             tags,
             covers,
             is_of_several,
+            asks_owner,
         } = self.recorded(pr, &standing.ci.head)?;
         let base = &tips.base.tip;
         let task = reviews.as_ref().map(|(task, _)| task.as_str());
@@ -705,6 +712,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             reviews,
             covers,
             is_of_several,
+            asks_owner,
+            joins,
             helps,
             tags,
             holds: self.holds.on(pr),
@@ -882,6 +891,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             tags,
             covers,
             is_of_several,
+            asks_owner,
         } = self.recorded(pr, &kept.ci.head)?;
         Ok(Some(State {
             at: kept.at,
@@ -894,6 +904,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             reviews,
             covers,
             is_of_several,
+            asks_owner,
+            joins: Joins::default(),
             helps,
             tags,
             approved,
@@ -1064,26 +1076,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             tags: tags.collect(),
             covers: covers.flatten(),
             is_of_several: self.is_of_several(&listing, pr)?,
+            asks_owner: listing.asks_owner(),
         })
-    }
-
-    /// Whether several members took open rows that `pr` is for, whichever of the tasks they are of.
-    pub(crate) fn is_of_several(
-        &self,
-        listing: &Listing,
-        pr: &PullRequestRef,
-    ) -> Result<bool, CompanyError> {
-        let rows = |task: &&Task| task.request(pr).map_or(0, |one| one.last_rows().len());
-        let tasks: Vec<&Task> = listing.iter().filter(|task| rows(task) > 0).collect();
-        if tasks.iter().map(rows).sum::<usize>() < 2 {
-            return Ok(false);
-        }
-        let mut takers = BTreeSet::new();
-        for task in tasks {
-            let plan = self.store.as_ref().plan(task.id.as_str())?;
-            takers.extend(task.takers(pr, &plan));
-        }
-        Ok(takers.len() > 1)
     }
 }
 

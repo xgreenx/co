@@ -87,6 +87,18 @@ fn a_line_of_each_kind_comes_out_byte_equal() {
     assert_eq!(kinds.len(), 23, "a line of each kind");
 }
 
+/// Break: refuse a merge line that says of itself whether its request is a joint one, and the log does not read.
+#[test]
+fn a_merge_line_that_says_joint_reads_as_one_that_does_not() {
+    let line = |joint: &str| -> Record {
+        let line = format!(
+            r#"{{"v": 1, "kind": "merge_line", "id": "M-200000", "by": "local_a", "pr": "https://github.com/o/r/pull/7", "sha": "9a8b7c"{joint}}}"#
+        );
+        serde_json::from_str(&line).unwrap_or_else(|e| panic!("{line}: {e}"))
+    };
+    assert_eq!(line(r#", "joint": true"#), line(""));
+}
+
 #[test]
 fn a_sent_line_keeps_python_spacing_and_its_characters_past_ascii() {
     let line = "{\"v\": 1, \"kind\": \"sent\", \"id\": \"M-0007\", \"at\": \"2026-12-17T10:35:20+00:00\", \"sender\": \

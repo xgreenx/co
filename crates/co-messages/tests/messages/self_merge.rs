@@ -84,7 +84,6 @@ impl Desk {
                 pr: pull(number),
                 sha: HEAD.to_owned(),
                 tested_on: COMMIT.to_owned(),
-                joint: false,
                 unnamed: None,
                 by_itself: by_itself.then(|| ByItself { after: Vec::new() }),
             }),

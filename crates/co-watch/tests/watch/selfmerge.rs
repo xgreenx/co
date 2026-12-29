@@ -271,7 +271,6 @@ fn line(id: &str, url: &str, head: &str, by_itself: bool) -> MergeLine {
         pr: url.parse().expect("a pull request"),
         sha: head.to_owned(),
         tested_on: None,
-        joint: false,
         unnamed: None,
         by_itself: by_itself.then(|| ByItself { after: Vec::new() }),
         what: None,

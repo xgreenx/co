@@ -57,7 +57,6 @@ use co_cli::{
             Mail,
             MarkRead,
             MergeFolder,
-            Methods,
             Msg,
             Opener,
             Prompt,
@@ -68,6 +67,7 @@ use co_cli::{
             Timeout,
             Unread,
             Wait,
+            Ways,
             outbox::Outbox,
         },
     },
@@ -159,7 +159,10 @@ use co_messages::{
         Resolved,
     },
 };
-use co_review::asked_row::AskedRow;
+use co_review::{
+    asked_row::AskedRow,
+    merge::MergeWay,
+};
 use co_roles::knowledge::Checkout;
 use co_staff::doorbell::INBOX;
 use co_store::order::Subtask;
@@ -269,8 +272,8 @@ struct Member {
     session: CompanySession,
     github: Box<Opener<'static>>,
     places: Box<EmptyPlaces<'static>>,
-    /// The method that a merge asks for.
-    method: Box<Methods<'static>>,
+    /// How a request merges.
+    way: Box<Ways<'static>>,
     /// The rows it holds.
     rows: Vec<Subtask>,
     outbox: Box<dyn Fn() -> Result<Outbox, Refusal>>,
@@ -307,7 +310,12 @@ impl Member {
                 Err(Refusal::new("this member reads no GitHub"))
             }),
             places: Box::new(|_, _| Ok(Some(Vec::new()))),
-            method: Box::new(|_, _| Ok(AskedMethod::Squash)),
+            way: Box::new(|_, _| {
+                Ok(MergeWay {
+                    method: AskedMethod::Squash,
+                    joint: false,
+                })
+            }),
             conversation: None,
             rows: Vec::new(),
             outbox: Box::new(|| Err(Refusal::new("this member sends no files"))),
@@ -373,7 +381,7 @@ impl Member {
             daemon,
             github: &*self.github,
             merges: &merges,
-            method: &*self.method,
+            way: &*self.way,
             from: &self.from,
             places: &*self.places,
             rows,
@@ -474,7 +482,6 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_ran
         ask: false,
         merge: None,
         sha: None,
-        joint: false,
         by_itself: false,
         after: Vec::new(),
         file: Vec::new(),
@@ -527,7 +534,6 @@ fn a_sender_is_told_that_the_request_is_a_draft() {
         ask: false,
         merge: None,
         sha: None,
-        joint: false,
         by_itself: false,
         after: Vec::new(),
         file: Vec::new(),
@@ -566,7 +572,6 @@ fn a_send_citing_messages_a_recipient_cannot_open_names_them() {
         ask: false,
         merge: None,
         sha: None,
-        joint: false,
         by_itself: false,
         after: Vec::new(),
         file: Vec::new(),
@@ -649,7 +654,6 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
         ask: false,
         merge: Some(pr.clone()),
         sha: Some(head.clone()),
-        joint: false,
         by_itself: false,
         after: Vec::new(),
         file: Vec::new(),
@@ -675,7 +679,6 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
             pr,
             sha: head,
             tested_on: x,
-            joint: false,
             unnamed: Some(Vec::new()),
             by_itself: None,
         }),
@@ -692,7 +695,6 @@ struct Merging<'a> {
     text: &'a str,
     /// How many digits of the head it names.
     digits: usize,
-    joint: bool,
     /// What merges before it, where its author lets it merge by itself.
     by_itself: Option<Vec<PullRequestRef>>,
 }
@@ -704,7 +706,6 @@ impl<'a> Merging<'a> {
             name,
             text,
             digits: 40,
-            joint: false,
             by_itself: None,
         }
     }
@@ -721,7 +722,6 @@ impl<'a> Merging<'a> {
             ask: false,
             merge: Some(pr),
             sha: Some(head[..self.digits].to_owned()),
-            joint: self.joint,
             by_itself: self.by_itself.is_some(),
             after: self.by_itself.clone().unwrap_or_default(),
             row: None,
@@ -931,7 +931,6 @@ fn a_line_that_waits_for_its_own_merge_is_not_sent() {
         ask: false,
         merge: Some(part(7)),
         sha: Some("1".repeat(40)),
-        joint: false,
         by_itself: true,
         after: vec![part(8), part(7)],
         row: None,
@@ -1005,7 +1004,6 @@ fn a_joint_line_names_what_the_joint_request_lacks() {
     let text = format!("Joins {} and {}.\n", part(3), part(4));
     let (_, author) = Merging {
         digits: 12,
-        joint: true,
         ..Merging::of("places-joint", &text)
     }
     .places_told(|pr, _| {
@@ -1086,28 +1084,48 @@ fn a_merge_line_says_how_the_required_checks_stand() {
     assert!(author.ends_with(HELD), "{author}");
 }
 
-/// A merge line names the method that its merge asks for, as the merge itself tells it of this request. Break: quote the one
-/// that the merge table gives its repository.
+/// A merge line says how its request merges, as the merge itself tells it of the commit that the line names. Breaks: quote the
+/// method that the merge table gives its repository; leave out that a person merges a joint request; or ask about a commit that
+/// nobody can tell from a short name.
 #[test]
-fn a_merge_line_names_the_method_that_its_merge_asks_for() {
-    let line = Merging {
-        joint: true,
-        ..Merging::of("asked-method", "Reviewed.\n")
+fn a_merge_line_says_how_its_request_merges() {
+    let sent = |digits, seen: bool| {
+        let line = Merging {
+            digits,
+            ..Merging::of("asked-way", "Reviewed.\n")
+        };
+        line.sent_by(
+            |member| Member {
+                way: Box::new(|pr, sha| {
+                    assert_eq!((pr, sha.as_str().len()), (&part(7), 40));
+                    Ok(MergeWay {
+                        method: AskedMethod::Merge,
+                        joint: true,
+                    })
+                }),
+                ..member
+            },
+            move |github, url, head| {
+                github.add(url, "", &["src/main.rs"]);
+                if seen {
+                    let ci = ci_at(head, Some(RollupState::Success), "feature", "main");
+                    github.ci.insert(url.to_owned(), ci);
+                }
+            },
+        )
     };
-    let (outgoing, out) = line.sent_by(
-        |member| Member {
-            method: Box::new(|pr, joint| {
-                assert_eq!((pr, joint), (&part(7), true));
-                Ok(AskedMethod::Merge)
-            }),
-            ..member
-        },
-        |github, url, _| {
-            github.add(url, "", &["src/main.rs"]);
-        },
-    );
-    for told in [&outgoing.text, &out] {
-        assert!(told.contains("\nmerges by merge commit\n"), "{told}");
+    let joint = "\nmerges by merge commit, by hand: it is a joint request\n";
+    let unread = "\nhow it merges is not read: it names no whole commit\n";
+    for (digits, seen, says) in [
+        (40, true, joint),
+        (12, true, joint),
+        (40, false, joint),
+        (12, false, unread),
+    ] {
+        let (outgoing, out) = sent(digits, seen);
+        for told in [&outgoing.text, &out] {
+            assert!(told.contains(says), "{digits}, {seen}: {told}");
+        }
     }
 }
 
@@ -1276,7 +1294,6 @@ fn a_merge_line_whose_head_github_does_not_hold_is_refused_unsent() {
                 .expect("a PR"),
         ),
         sha: Some("1234567890123456789012345678901234567890".to_owned()),
-        joint: false,
         by_itself: false,
         after: Vec::new(),
         file: Vec::new(),
@@ -1323,7 +1340,6 @@ fn a_send_names_each_recipient_that_cannot_hear_it_after_the_rang_session() {
         ask: false,
         merge: None,
         sha: None,
-        joint: false,
         by_itself: false,
         after: Vec::new(),
         file: Vec::new(),
@@ -1355,7 +1371,6 @@ fn a_send_whose_body_file_is_missing_refuses_before_asking() {
         ask: false,
         merge: None,
         sha: None,
-        joint: false,
         by_itself: false,
         after: Vec::new(),
         file: Vec::new(),
@@ -2094,7 +2109,6 @@ fn a_refusal_of_the_daemon_is_the_command_s() {
         ask: false,
         merge: None,
         sha: None,
-        joint: false,
         by_itself: false,
         after: Vec::new(),
         file: Vec::new(),
@@ -2131,7 +2145,6 @@ fn a_send_with_no_deadline_asks_with_it() {
         ask: false,
         merge: None,
         sha: None,
-        joint: false,
         by_itself: false,
         after: Vec::new(),
         file: Vec::new(),
@@ -2171,7 +2184,6 @@ fn a_text_that_opens_as_a_merge_line_without_the_flag_is_told_to_its_writer_and_
             ask: false,
             merge: None,
             sha: None,
-            joint: false,
             by_itself: false,
             after: Vec::new(),
             file: Vec::new(),
@@ -2246,7 +2258,6 @@ fn an_ask_that_names_nothing_is_told_to_its_writer() {
             ask,
             merge: None,
             sha: None,
-            joint: false,
             by_itself: false,
             after: Vec::new(),
             file: Vec::new(),
@@ -2371,7 +2382,6 @@ fn an_answer_that_asks_without_the_flag_is_told_to_its_writer() {
             ask,
             merge: None,
             sha: None,
-            joint: false,
             by_itself: false,
             after: Vec::new(),
             file: Vec::new(),
@@ -2472,7 +2482,6 @@ fn an_answer_or_a_mark_that_ends_no_question_names_the_command_that_does() {
         ask: false,
         merge: None,
         sha: None,
-        joint: false,
         by_itself: false,
         after: Vec::new(),
         file: Vec::new(),
@@ -2515,7 +2524,6 @@ fn an_answer_to_the_owner_names_no_member_and_no_flag() {
         ask: false,
         merge: None,
         sha: None,
-        joint: false,
         by_itself: false,
         after: Vec::new(),
         file: Vec::new(),
@@ -2618,7 +2626,6 @@ fn a_file_goes_to_the_owner_from_the_member_s_own_folder_alone() {
             ask: false,
             merge: None,
             sha: None,
-            joint: false,
             by_itself: false,
             after: Vec::new(),
             file,
