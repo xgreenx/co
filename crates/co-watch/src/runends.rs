@@ -4,7 +4,7 @@
 //! member is one message, and so are ends that come within a minute while another run of the member is open. A passed
 //! run is told with the last end of its member's runs in the same clone, or with the first that did not pass. A message
 //! wakes the member, but for passed runs while another run of its own is not over: that one's end wakes it. A team lead
-//! hears once of a compiler's cache on the slow cores.
+//! hears once of a compiler's cache on the slow cores. A run whose record did not read is looked at again by the next pass.
 
 use std::{
     collections::{
@@ -43,10 +43,10 @@ use co_run::{
     Heard,
     Joins,
     Lane,
+    Looked,
     Reading,
     Runners,
     Runs,
-    RunsError,
     Seen,
     State,
     Tested,
@@ -108,7 +108,8 @@ pub struct RunEndsTold {
     /// The highest number the last pass saw; none before the first, which tells of no run that is over.
     #[serde(default)]
     pub last: Option<u64>,
-    /// The runs that were not over then, and the passed ones whose owner has still to hear of them.
+    /// The runs that were not over then, those whose record did not read, and the passed ones whose owner has still to hear
+    /// of them.
     #[serde(default)]
     pub open: BTreeSet<u64>,
     /// Those of them that are holds whose owner heard that their turn came.
@@ -135,7 +136,8 @@ struct Said {
 }
 
 impl RunEnds {
-    /// What the output of a run that passed, failed or fell silent says; nothing of any other, or where it does not read.
+    /// What the output of a run that passed, failed or fell silent says; nothing of any other. Where it does not read, how
+    /// many tests ran is told by the run's own file alone.
     fn said(&self, seen: &Seen) -> Said {
         let State::Ended(end @ (End::Passed | End::Failed(_) | End::Silent(_))) =
             &seen.state
@@ -147,7 +149,12 @@ impl RunEnds {
             Ok(log) => log,
             Err(error) => {
                 tracing::warn!(id, %error, "co_watch::runends::RunEnds::said: a run's output does not read");
-                return Said::default();
+                let told = seen.entry.tested.and_then(Tested::told);
+                let told = told.unwrap_or_else(|| "its output does not read".to_owned());
+                return Said {
+                    ran: format!(", {told}"),
+                    failed: None,
+                };
             }
         };
         let main = Joins::main_of(&log);
@@ -158,7 +165,7 @@ impl RunEnds {
                 End::Failed(_) => {
                     let main =
                         main.map(|main| format!("tested as merged with main at {main}"));
-                    let said = RunEnds::failed(&seen.entry, &log).into_iter().chain(main);
+                    let said = self.failed(&seen.entry, &log).into_iter().chain(main);
                     Some(said.collect::<Vec<_>>().join("; "))
                         .filter(|said| !said.is_empty())
                 }
@@ -199,23 +206,26 @@ impl RunEnds {
         entry.what.front.is_some() || entry.what.mac.is_some()
     }
 
-    /// Of the ended `pushes`, those whose end a command waits to print, and those that a message has to tell.
-    fn read_there<'s>(
-        &self,
-        pushes: Vec<&'s Seen>,
-    ) -> Result<(Vec<&'s Seen>, Vec<&'s Seen>), RunsError> {
+    /// Of the ended `pushes`, those whose end a command waits to print, and those that a message has to tell. One of which
+    /// nothing tells this now is among the first, so the next pass asks again.
+    fn read_there<'s>(&self, pushes: Vec<&'s Seen>) -> (Vec<&'s Seen>, Vec<&'s Seen>) {
         let (mut reads, mut tells) = (Vec::new(), Vec::new());
         for seen in pushes {
             if seen.entry.check_of().is_some() {
                 continue;
             }
-            match self.runs.reading(seen.entry.id)? {
+            let id = seen.entry.id;
+            let reading = self.runs.reading(id).unwrap_or_else(|error| {
+                tracing::warn!(id, %error, "co_watch::runends::RunEnds::read_there: who reads a push's end is not known");
+                Reading::Waits
+            });
+            match reading {
                 Reading::Waits => reads.push(seen),
                 Reading::Nobody => tells.push(seen),
                 Reading::Printed => {}
             }
         }
-        Ok((reads, tells))
+        (reads, tells)
     }
 
     /// Whose run it is, and in which clone: a member goes on there once the last of them ended.
@@ -225,8 +235,9 @@ impl RunEnds {
 
     /// What failed in a run: its tests, else the compiler's first error. A run that has a reason to go ahead or to stay
     /// here may read what is private, so of its output only names are told.
-    fn failed(entry: &Entry, log: &JobLog<'_>) -> Option<String> {
-        let mut names: Vec<String> = log.failed_tests().into_iter().collect();
+    fn failed(&self, entry: &Entry, log: &JobLog<'_>) -> Option<String> {
+        let runners = Runners::readable(&self.build);
+        let mut names: Vec<String> = log.failed_tests(&runners).into_iter().collect();
         if names.is_empty()
             && !RunEnds::private(entry)
             && let Some(error) = log.first_error()
@@ -234,7 +245,7 @@ impl RunEnds {
             return Some(format!("its first error: {error}"));
         }
         if names.is_empty() {
-            names.extend(log.failures().iter().map(ToString::to_string));
+            names.extend(log.failures(&runners).iter().map(ToString::to_string));
         }
         (!names.is_empty()).then(|| format!("failed: {}", FirstFew::<NAMED>::of(names)))
     }
@@ -293,11 +304,13 @@ impl RunEnds {
     fn slow<'s>(
         &self,
         open: &'s [Seen],
+        unread: &BTreeSet<u64>,
         told: &mut RunEndsTold,
         now: Timestamp,
     ) -> Vec<(&'s String, String)> {
-        told.usual
-            .retain(|id, _| open.iter().any(|seen| seen.entry.id == *id));
+        told.usual.retain(|id, _| {
+            unread.contains(id) || open.iter().any(|seen| seen.entry.id == *id)
+        });
         let mut slow = Vec::new();
         for seen in open {
             let Some(had) = RunEnds::goes_on(seen, now) else {
@@ -514,11 +527,9 @@ impl Duty for RunEnds {
         let news = |id| told.open.contains(&id) || told.last.is_none_or(|last| id > last);
         let next = told.last.map_or(0, |last| last + 1);
         let from = told.open.first().map_or(next, |open| next.min(*open));
-        let (open, over): (Vec<_>, Vec<_>) = self
-            .runs
-            .only(from, news)?
-            .into_iter()
-            .partition(|seen| seen.state.open());
+        let Looked { seen, unread } = self.runs.look(from, news)?;
+        let (open, over): (Vec<_>, Vec<_>) =
+            seen.into_iter().partition(|seen| seen.state.open());
         // Nobody waits for a push or for its checks to hear of another run, and the push tells of its checks.
         let is_own = |seen: &&Seen| seen.entry.what.push.is_none();
         // The first pass tells of nothing: what is over then ended before anybody asked.
@@ -575,7 +586,7 @@ impl Duty for RunEnds {
             .partition(|seen| due.contains_key(&seen.entry.what.owner));
         later.extend(joined);
         self.due = due.into_values().min();
-        let (reads, pushes) = self.read_there(pushes)?;
+        let (reads, pushes) = self.read_there(pushes);
         later.extend(reads);
         let long: BTreeMap<u64, (&Entry, i64)> = open
             .iter()
@@ -587,7 +598,7 @@ impl Duty for RunEnds {
             .iter()
             .filter(|seen| seen.entry.what.lane == Lane::Short);
         let behind = short.filter(|seen| seen.entry.started.is_none()).count();
-        let slow = self.slow(&open, told, now);
+        let slow = self.slow(&open, &unread, told, now);
         let server = RunEnds::slow_server(open.iter().chain(&over), told);
         // A session that a task names and the staff never hired, such as the first one of a new company, hears at its
         // session, which no name of the staff stands for.
@@ -652,8 +663,11 @@ impl Duty for RunEnds {
                 .collect()
         })?;
         tells.extend(server);
-        told.begun = begun.into_keys().collect();
-        told.long = long.into_keys().collect();
+        // What was told of a run that did not read now is told no second time.
+        told.begun.retain(|id| unread.contains(id));
+        told.begun.extend(begun.into_keys());
+        told.long.retain(|id| unread.contains(id));
+        told.long.extend(long.into_keys());
         told.last = open
             .iter()
             .chain(&over)
@@ -661,7 +675,12 @@ impl Duty for RunEnds {
             .chain(told.last)
             .max()
             .or(Some(0));
-        told.open = open.iter().chain(later).map(|seen| seen.entry.id).collect();
+        told.open = open
+            .iter()
+            .chain(later)
+            .map(|seen| seen.entry.id)
+            .chain(unread)
+            .collect();
         Ok(tells)
     }
 }

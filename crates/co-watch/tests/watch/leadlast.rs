@@ -57,6 +57,7 @@ use co_messages::{
         Record,
         Wake,
     },
+    msg::acted::AskedAct,
 };
 use co_store::settings::Settings;
 use co_watch::{
@@ -229,6 +230,11 @@ impl Asks {
             .map(|id| self.desk.room.logged(id))
             .map(|sent| {
                 assert_eq!((sent.notice, sent.wake), (false, Some(Wake::Now)));
+                assert!(
+                    matches!(sent.acts[..], [AskedAct::Verdict(_)]),
+                    "it says what ends it: {:?}",
+                    sent.acts
+                );
                 (sent.to.join(" "), sent.text)
             })
             .collect()
@@ -366,7 +372,9 @@ fn an_authors_ask_beside_the_older_one_is_enough_at_the_next_commit() {
     let mut asks = Asks::waiting();
     assert_eq!(asks.told().len(), 1);
     let text = format!("{URL} has a new commit for you to read.");
-    asks.desk.duties.sends.ask(LEAD, &text, Wake::Now).unwrap();
+    let acts = [AskedAct::Verdict(pull(URL).into())];
+    let sends = &asks.desk.duties.sends;
+    sends.ask(LEAD, &text, &acts, Wake::Now).unwrap();
     asks.moves_on();
     assert_eq!(asks.told(), []);
     assert_eq!(asks.open(LEAD), (1, 1), "the author's ask stands alone");
@@ -531,7 +539,8 @@ fn a_lead_whose_queue_has_an_ask_about_it_gets_no_second() {
     let mut asks = Asks::waiting();
     let text = format!("{URL} is ready for your read.");
     let sends = &asks.desk.duties.sends;
-    sends.ask(LEAD, &text, Wake::Now).unwrap();
+    let acts = [AskedAct::Verdict(pull(URL).into())];
+    sends.ask(LEAD, &text, &acts, Wake::Now).unwrap();
     assert_eq!(asks.told(), []);
 }
 

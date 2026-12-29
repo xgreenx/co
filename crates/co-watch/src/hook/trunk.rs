@@ -324,17 +324,15 @@ impl<G: GitHub> Trunk<G> {
     }
 
     /// Which tests of `names` were red in one of `before` too, the runs up to the last that passed, each with the newest
-    /// that has it.
+    /// that has it. A file's name is left out: another of its tests may have failed there.
     fn seen<'r>(
         &mut self,
         check: &Check<'_>,
         before: &'r [WorkflowRun],
         names: &BTreeSet<Failure>,
     ) -> Result<BTreeMap<Failure, &'r WorkflowRun>, GitHubError> {
-        let mut unseen: BTreeSet<&Failure> = names
-            .iter()
-            .filter(|name| matches!(name, Failure::Test(_)))
-            .collect();
+        let mut unseen: BTreeSet<&Failure> =
+            names.iter().filter(|name| name.is_one_test()).collect();
         let mut seen = BTreeMap::new();
         for run in before.iter().rev() {
             if unseen.is_empty() {
@@ -383,10 +381,11 @@ impl<G: GitHub> Trunk<G> {
         repo: &Repo,
         jobs: &[JobAttempt],
     ) -> Result<BTreeSet<Failure>, GitHubError> {
+        let rows = self.rows.now();
         let mut failures = BTreeSet::new();
         for job in jobs {
             let named = match self.github.job_log(repo, job.id) {
-                Ok(log) => JobLog(&log).failures(),
+                Ok(log) => JobLog(&log).failures(&rows.runners),
                 Err(e) if e.answered() => BTreeSet::new(),
                 Err(e) => return Err(e),
             };

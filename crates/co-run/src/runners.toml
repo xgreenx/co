@@ -4,6 +4,8 @@
 # name     the program as a command names it, with its word for tests where it does other things too
 # summary  a line that sums a run up, with `number`, each count of tests in that line
 # each     a line that stands for one test, in place of these two
+# failed   a line that names a failed test, whose first group is the name. It holds what a path or an identifier may, since a
+#          test's title is free text, and the name goes into a message: a title leaves the file alone
 
 # A failed test's own output is indented by nextest, so the line begins the row.
 [[runner]]
@@ -26,29 +28,42 @@ number = '^  (\d+)'
 name = "forge test"
 summary = '^Ran \d+ test suites? in .+ \(\d+ total tests\)$|^(?:Warning: no tests match the provided pattern|No tests (?:found in project!|match))'
 number = '(\d+) (?:tests passed|failed)\b'
+failed = '^\[FAIL.*\] (\w+\([\w,\[\]()]*\)) \('
 
 # A script of several packages puts the package before each line.
 [[runner]]
 name = "vitest"
 summary = '^(?:(?:\S+ )?\S+: )? *Tests +(?:no tests|\d+ \w+(?: \| \d+ \w+)* \(\d+\))$|^(?:(?:\S+ )?\S+: )?No test files found, exiting with code \d+$'
 number = '(\d+) (?:passed|failed)\b'
+failed = '^(?:(?:\S+ )?\S+: )? *FAIL +(?:\|[^|]+\| )?([\w@./\[\]()+$-]+\.[cm]?[jt]sx?)(?: [>\[] .*)?$'
 
 [[runner]]
 name = "jest"
 summary = '^Tests: +.*\d+ total$|^No tests found, exiting with code \d+$'
 number = '(\d+) (?:passed|failed)\b'
+failed = '^FAIL +(?:\S+ +)?([\w@./\[\]()+$-]+\.[cm]?[jt]sx?)(?: \([\d.]+ m?s\))?$'
+
+# Of a failed test it tells the title and the place. The line there is one of compiled code where a loader compiles the file.
+[[runner]]
+name = "node --test"
+summary = '^(?:\x{2139}|#) tests \d+$'
+number = '(\d+)$'
+failed = '^(?:test at | *location: \x27)([\w@./\[\]()+$-]+\.[cm]?[jt]sx?):\d+:\d+\x27?$'
 
 [[runner]]
 name = "pytest"
 summary = '^=*\s*(?:\d+ \w+(?:, \d+ \w+)*|no tests ran) in [\d.]+s(?: \([\d:]+\))?\s*=*$'
 number = '(\d+) (?:passed|failed|xfailed|xpassed)\b'
+failed = '^(?:FAILED|ERROR) ([\w./-]+\.py(?:::\w+)*)(?:\[.*\])?(?: - .*)?$'
 
 [[runner]]
 name = "unittest"
 summary = '^Ran \d+ tests? in [\d.]+s$'
 number = '^Ran (\d+)'
+failed = '^(?:FAIL|ERROR): (\w+ \([\w.]+\))'
 
 # It tells its tests with `-v` alone.
 [[runner]]
 name = "go test"
 each = '^=== RUN   [^/\s]+$'
+failed = '^\s*--- FAIL: ([\w/.=#,:+-]+) \([\d.]+s\)$'

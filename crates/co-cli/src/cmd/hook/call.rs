@@ -6,6 +6,7 @@ use std::{
     ffi::OsStr,
     fs,
     iter,
+    mem,
     path::{
         Path,
         PathBuf,
@@ -123,6 +124,9 @@ pub struct ToolResponse {
 /// A pull request as a link or a ref's path names it.
 static REQUEST: LazyLock<Regex> = pattern!(r"\b(?:pull|pr)/(\d+)\b");
 
+/// The options of `gh pr` whose value is a number and names no pull request.
+const COUNTS: [&str; 4] = ["-L", "--limit", "-i", "--interval"];
+
 /// The tools that write a file whole or in part.
 const WRITES: [&str; 3] = ["Write", "Edit", "MultiEdit"];
 
@@ -131,13 +135,15 @@ const CREATED: &str = "File created successfully at";
 
 impl ToolCall {
     /// The numbers of the pull requests Bash's command line names: each in a link, a `pull/<n>` or `pr/<n>` path, and
-    /// each number a command that says `pr` or `verdict` takes, or a loop before it. A message that names one is no
-    /// work on it, and neither is a heredoc's text.
+    /// each number that `gh pr`, `co pr` or `co verdict` takes, itself or from a loop around it. A message that names one is
+    /// no work on it, and neither is a heredoc's text.
     pub fn requests(&self) -> BTreeSet<u64> {
         let Some(line) = self.tool_input.command.as_deref() else {
             return BTreeSet::new();
         };
-        let commands: Vec<Ran> = Ran::all(&Ran::with_variables(line, ""))
+        let line = Ran::with_variables(line, "");
+        let line = Ran::with_loops(&line).unwrap_or(line);
+        let commands: Vec<Ran> = Ran::all(&line)
             .into_iter()
             .filter(|ran| !(ran.program == "co" && ran.verb() == Some("msg")))
             .collect();
@@ -153,10 +159,38 @@ impl ToolCall {
             numbers.collect::<Vec<u64>>()
         };
         let mut requests: BTreeSet<u64> = words().flat_map(named).collect();
-        if words().any(|word| word == "pr" || word == "verdict") {
-            requests.extend(words().filter_map(|word| word.parse::<u64>().ok()));
-        }
+        requests.extend(commands.iter().flat_map(ToolCall::taken_by));
         requests
+    }
+
+    /// The numbers of pull requests that `ran` takes: those behind the `pr` of `gh` or `co`, or the `verdict` of `co`, that
+    /// are no value of an option which takes a count.
+    fn taken_by(ran: &Ran) -> Vec<u64> {
+        let on_requests: &[&str] = match ran.program.as_str() {
+            "gh" => &["pr"],
+            "co" => &["pr", "verdict"],
+            _ => return Vec::new(),
+        };
+        let mut args = ran.args.iter().map(String::as_str);
+        let mut before = None;
+        let mut command = args.by_ref().filter(|arg| {
+            // `-R` may stand before the command, with the repository behind it.
+            let value = matches!(before.replace(*arg), Some("-R" | "--repo"));
+            !value && !arg.starts_with('-')
+        });
+        if !command
+            .next()
+            .is_some_and(|word| on_requests.contains(&word))
+        {
+            return Vec::new();
+        }
+        let mut counts = false;
+        let taken = args.filter(|arg| !mem::replace(&mut counts, COUNTS.contains(arg)));
+        // A loop's words stand as a list in braces.
+        taken
+            .flat_map(|arg| arg.trim_matches(['{', '}']).split(','))
+            .filter_map(|number| number.parse().ok())
+            .collect()
     }
 
     /// The workflow runs that a call which ran `gh workflow run` started, by the links it printed. Each link counts, also one

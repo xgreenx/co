@@ -1,8 +1,9 @@
 # How a runner of tests tells how many ran, so that the end of a run says it. `co` knows cargo, nextest, Playwright, forge,
-# vitest, jest, pytest, unittest and `go test`; a row here names another, or takes the place of the one of its name.
+# vitest, jest, node, pytest, unittest and `go test`; a row here names another, or takes the place of the one of its name.
 # `name` is the program as a command names it, with its word for tests where it does other things too. Then either
 # `summary`, the line that sums a run up, with `number`, each count of tests in that line, or `each`, a line that stands for
 # one test. A row that has neither counts as `co` knows it. Where no line fits, the end of the run says so.
+# `failed` is a line that names a test that failed: its first group is the name. A row without it names them as `co` knows.
 # `report` is for a program that writes its tests into a file: the file's `form`, `junit` or `jest`, and the `words` that ask
 # for it, with `{report}` for its place. A run on another machine whose command starts the program itself and once, also behind
 # `npx`, `-m`, or `exec` of pnpm or yarn, is counted by it and by no line.

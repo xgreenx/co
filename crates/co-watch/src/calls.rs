@@ -84,7 +84,10 @@ use co_messages::{
         record::Wake,
         room::Part,
     },
-    msg::notices::WatcherSends,
+    msg::{
+        acted::AskedAct,
+        notices::WatcherSends,
+    },
 };
 use co_store::{
     OwnerCell,
@@ -721,6 +724,8 @@ pub(crate) struct Words {
     offer: String,
     /// The word that nobody can fill it.
     nobody: String,
+    /// What answers the ask; none for a design, which is no write on the request.
+    pub(crate) acts: Vec<AskedAct>,
 }
 
 impl Words {
@@ -787,6 +792,7 @@ impl Words {
                     "Nobody can write the design of {rows} as {positions}, {pr}: each of them opened it, has the row or is \
                      off. Say who does. {whose}"
                 ),
+                acts: Vec::new(),
             };
         }
         let beside: String = sides
@@ -862,8 +868,9 @@ impl Words {
             ),
             nobody: format!(
                 "Nobody can review {pr} as {positions}: each of them wrote it, works on it, is off or takes no such review. \
-                 Say who does. {whose}"
+                 Say who does, by `co msg send <member> --verdict {pr} --body-file -`. {whose}"
             ),
+            acts: vec![AskedAct::Verdict((*pr).clone())],
         }
     }
 }
@@ -1536,7 +1543,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             // An open seat is only taken.
             late.extend(had);
             call.text = words.ask(vacant.last.as_ref().is_some_and(|last| last.by == to));
-            tells.push(Tell::owed(&to, &call.text, Wake::Now));
+            let ask = Tell::owed(&to, &call.text, Wake::Now);
+            tells.push(ask.answered_by(&words.acts));
             call.to = Some(to);
         } else if sitters.nobody {
             let told = last.filter(|last| last.nobody);

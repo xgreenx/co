@@ -413,11 +413,11 @@ impl Sent {
         self.asks_back && self.sender != WATCHER
     }
 
-    /// The pull request whose verdict alone answers it. The daemon's own asks and those from before an ask said its acts
-    /// name none, so the only link of their text tells it.
+    /// The pull request whose verdict alone answers it, by its acts. A member's ask from before an ask said its acts names
+    /// none, so the only link of its text tells it.
     pub fn sole_verdict(&self) -> Option<PullRequestRef> {
         match self.acts.is_empty() {
-            true if self.wants_words() => None,
+            true if self.asks_back || self.sender == WATCHER => None,
             true => PullRequestRef::sole_link(&self.text),
             false => AskedAct::sole_verdict(&self.acts).cloned(),
         }

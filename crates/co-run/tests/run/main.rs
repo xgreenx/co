@@ -776,7 +776,8 @@ fn what_a_killed_run_started_keeps_its_place() {
     machine.ended(third);
 }
 
-/// Breaks: leave out the last number given, and the last run is not found; take an empty order for no runs, and none is.
+/// Breaks: leave out the last number given, and the last run is not found; take an empty order for no runs, and none is; or
+/// name a record that holds no run, or not the one that did not open, among those that the next look may read.
 #[test]
 fn only_the_runs_asked_for_are_read() {
     let machine = Machine::new();
@@ -796,7 +797,15 @@ fn only_the_runs_asked_for_are_read() {
         [only(0), only(second), only(third + 1)],
         [vec![first, third], vec![third], vec![]]
     );
-    fs::remove_file(machine.path(&format!("runs/{first}.json"))).expect("no file");
+    let record = machine.path(&format!("runs/{first}.json"));
+    let unread = || machine.runs.look(0, |_| true).expect("the runs").unread;
+    // What holds no run is none at the next look either.
+    fs::write(&record, "{").expect("a file");
+    assert!(unread().is_empty());
+    fs::remove_file(&record).expect("no file");
+    fs::create_dir(&record).expect("a folder");
+    assert_eq!(unread(), [first].into());
+    fs::remove_dir(&record).expect("no folder");
     assert_eq!(only(0), [third]);
     // Whoever gives a number empties the file before they write the next.
     fs::write(machine.path("runs/order"), "").expect("a file");

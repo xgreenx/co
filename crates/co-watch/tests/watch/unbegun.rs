@@ -52,6 +52,7 @@ use co_messages::{
         },
     },
     msg::{
+        acted::AskedAct,
         begun::Begun,
         notices::WatcherSends,
     },
@@ -243,7 +244,11 @@ impl Asks {
             reply: None,
             moved_from: None,
             asks_back: in_words,
-            acts: Vec::new(),
+            // A call of the watcher's names the verdict that ends it.
+            acts: match sender == WATCHER {
+                true => vec![AskedAct::Verdict(pull(URL).into())],
+                false => Vec::new(),
+            },
             files: Vec::new(),
             follows: None,
             offer: false,

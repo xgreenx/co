@@ -67,9 +67,12 @@ use co_messages::{
             Wake,
         },
     },
-    msg::notices::{
-        NoticeError,
-        WatcherSends,
+    msg::{
+        acted::AskedAct,
+        notices::{
+            NoticeError,
+            WatcherSends,
+        },
     },
 };
 use co_run::RunsError;
@@ -141,6 +144,8 @@ pub struct Tell {
     pub wake: Wake,
     /// The one thing that it is of.
     pub of: Option<Matter>,
+    /// The writes of its reader's that the duty waits for.
+    pub acts: Vec<AskedAct>,
 }
 
 impl Tell {
@@ -157,6 +162,7 @@ impl Tell {
             owed: false,
             wake,
             of: None,
+            acts: Vec::new(),
         }
     }
 
@@ -175,6 +181,7 @@ impl Tell {
             owed: false,
             wake,
             of: None,
+            acts: Vec::new(),
         }
     }
 
@@ -187,6 +194,14 @@ impl Tell {
         Tell {
             owed: true,
             ..Tell::act(address, text, wake)
+        }
+    }
+
+    /// This message, which `acts` of its reader's answer.
+    pub(crate) fn answered_by(self, acts: &[AskedAct]) -> Tell {
+        Tell {
+            acts: acts.to_vec(),
+            ..self
         }
     }
 
@@ -212,6 +227,7 @@ impl Tell {
         sends.tell(address, text, self.wake, |sent| Sent {
             notice: self.notice,
             asks_back: self.owed,
+            acts: self.acts.clone(),
             teller: Some(teller.clone()),
             ..sent
         })

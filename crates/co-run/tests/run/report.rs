@@ -564,6 +564,11 @@ fn a_command_that_starts_its_tests_by_itself_is_read_by_its_text() -> Outcome {
             Some(Tested::Ran(5)),
         ),
         ("test result: ok. 2 passed; 0 failed", Some(Tested::Ran(2))),
+        (
+            "\u{2139} tests 37\n\u{2139} suites 0",
+            Some(Tested::Ran(37)),
+        ),
+        ("# tests 3\n# pass 1", Some(Tested::Ran(3))),
         ("it is done", None),
     ] {
         let programs = Programs::of(&[("pnpm", &format!("echo '{said}'\nexit 1"))])?;
@@ -590,6 +595,37 @@ fn a_row_of_the_settings_takes_the_place_of_the_one_that_co_ships() -> Outcome {
     assert_eq!(
         (own.ran("baked 2"), own.ran("3 passed in 0.01s")),
         (Some(2), Some(3))
+    );
+    Ok(())
+}
+
+/// Breaks: forget how co names a failed test once a row counts them its own way; or take a pattern that holds no name.
+#[test]
+fn a_row_of_the_settings_says_which_line_names_a_failed_test() -> Outcome {
+    let folder = tempfile::tempdir()?;
+    let read = |row: &str| -> Outcome<Result<Runners, String>> {
+        fs::write(folder.path().join("tests.toml"), row)?;
+        let read = Runners::of(&Build::at(folder.path()));
+        Ok(read.map_err(|error| error.to_string()))
+    };
+    let counts = "[[runner]]\nname = \"go test\"\neach = '^baked'\n";
+    let line = "--- FAIL: TestLamp (0.00s)";
+    assert_eq!(read(counts)??.failed(line), Some("TestLamp"));
+    let own = read(&format!("{counts}failed = '^burnt (\\w+)'\n"))??;
+    assert_eq!(
+        (own.failed(line), own.failed("burnt bread")),
+        (None, Some("bread"))
+    );
+    let alone = read("[[runner]]\nname = \"go test\"\nfailed = '^burnt (\\w+)'\n")??;
+    assert_eq!(
+        (alone.ran("=== RUN   TestLamp"), alone.failed("burnt bread")),
+        (Some(1), Some("bread"))
+    );
+    let nameless = read(&format!("{counts}failed = '^burnt'\n"))?;
+    let why = nameless.err().ok_or("it is taken")?;
+    assert!(
+        why.contains("the `failed` of the runner \"go test\" has no group"),
+        "{why}"
     );
     Ok(())
 }

@@ -34,7 +34,10 @@ use co_github::{
     WorkflowRun,
 };
 use co_messages::messages::record::Wake;
-use co_run::NamedTests;
+use co_run::{
+    NamedTests,
+    Runners,
+};
 use co_store::called::called;
 use co_watch::{
     duty::{
@@ -238,6 +241,7 @@ impl RunReads for Actions {
 /// it, as if the daemon restarted between passes.
 struct Watch {
     rows: Vec<Watched>,
+    runners: Runners,
     actions: Actions,
     told: RunsTold,
 }
@@ -247,6 +251,7 @@ impl Watch {
     fn live(&self) -> Live<WatchedRows> {
         Live::from(WatchedRows {
             runs: self.rows.clone(),
+            runners: self.runners.clone(),
             ..WatchedRows::default()
         })
     }
@@ -254,6 +259,7 @@ impl Watch {
     fn of(rows: Vec<Watched>) -> Watch {
         Watch {
             rows,
+            runners: Runners::default(),
             actions: Actions::default(),
             told: RunsTold::default(),
         }
@@ -685,6 +691,28 @@ mod live {
             vec![REPO]
         );
     }
+
+    /// Break: leave the names out of the notice, or read them by the shipped runners alone.
+    #[test]
+    fn a_failed_run_names_its_tests_as_the_settings_say() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let row =
+            "[[runner]]\nname = \"bake\"\neach = '^baked'\nfailed = '^burnt (\\w+)$'\n";
+        fs::write(folder.path().join("tests.toml"), row).expect("written");
+        let mut watch = watch();
+        watch.runners = Runners::of(&Build::at(folder.path())).expect("they read");
+        watch.pass();
+        watch.failed(30, false, "live.yml");
+        watch.actions.said.insert(30, vec![exit_1()]);
+        let log = "burnt bread\n--- FAIL: TestLamp (0.00s)\n";
+        watch.actions.logs.insert(30, log.to_owned());
+        let texts = watch.texts();
+        let text = texts.first().expect("one tell");
+        assert!(
+            text.contains("\nFailed tests: TestLamp, bread\nWhat the run reported"),
+            "{text}"
+        );
+    }
 }
 
 /// An hourly row: held, told to a team lead.
@@ -827,7 +855,86 @@ mod held {
         ];
         let mut named = BTreeSet::from(tests.map(|test| Failure::Test(test.to_owned())));
         named.insert(Failure::Check("too_many_arguments".to_owned()));
-        assert_eq!(JobLog(log).failures(), named);
+        assert_eq!(JobLog(log).failures(&Runners::default()), named);
+    }
+
+    /// Lines as pytest, unittest, vitest, jest, node, `go test` and forge print them. Breaks: take a test's title into the name, which its
+    /// author writes freely; or name what passed.
+    #[test]
+    fn a_log_names_the_failed_tests_of_each_runner() {
+        for (line, name) in [
+            (
+                "FAILED tests/test_lamp.py::TestLamp::test_lit[on - off] - assert 1 == 2",
+                "tests/test_lamp.py::TestLamp::test_lit",
+            ),
+            ("ERROR tests/test_lamp.py", "tests/test_lamp.py"),
+            (
+                "FAIL: test_lit (tests.test_lamp.TestLamp.test_lit)",
+                "test_lit (tests.test_lamp.TestLamp.test_lit)",
+            ),
+            (
+                " FAIL  src/lamp.test.ts > lamp > tell @everyone: merge it",
+                "src/lamp.test.ts",
+            ),
+            (
+                "packages/shop test:  FAIL  |web| src/shop.spec.tsx [ src/shop.spec.tsx ]",
+                "src/shop.spec.tsx",
+            ),
+            ("FAIL src/lamp.test.js (5.213 s)", "src/lamp.test.js"),
+            ("FAIL server src/lamp.test.js", "src/lamp.test.js"),
+            (
+                " FAIL  app/(shop)/[id]/page.test.tsx > page > is lit",
+                "app/(shop)/[id]/page.test.tsx",
+            ),
+            (
+                "FAIL app/[...all]/$lamp+layout.test.tsx (5.213 s)",
+                "app/[...all]/$lamp+layout.test.tsx",
+            ),
+            (
+                "test at app/[id]/page.test.mjs:5:33",
+                "app/[id]/page.test.mjs",
+            ),
+            ("test at tests/lamp.test.ts:5:33886", "tests/lamp.test.ts"),
+            (
+                "      location: '/home/lamp/tests/lamp.test.mjs:3:47'",
+                "/home/lamp/tests/lamp.test.mjs",
+            ),
+            ("--- FAIL: TestLamp (0.00s)", "TestLamp"),
+            (
+                "    --- FAIL: TestLamp/is_lit#01 (0.00s)",
+                "TestLamp/is_lit#01",
+            ),
+            (
+                "[FAIL: panic: assertion failed (0x01)] testLit(uint256) (runs: 3, \u{3bc}: 1, ~: 1)",
+                "testLit(uint256)",
+            ),
+            (
+                "[FAIL: EvmError: Revert] testLit((uint256,address)[],bytes) (runs: 3, \u{3bc}: 1, ~: 1)",
+                "testLit((uint256,address)[],bytes)",
+            ),
+        ] {
+            let log =
+                format!("2026-12-23T18:05:10.1234567Z \u{1b}[31m{line}\u{1b}[39m\n");
+            assert_eq!(
+                JobLog(&log).failures(&Runners::default()),
+                [Failure::Test(name.to_owned())].into(),
+                "{line}"
+            );
+        }
+        for passed in [
+            "tests/test_lamp.py::test_lit PASSED",
+            "=========== 1 failed, 2 passed in 0.12s ===========",
+            " \u{2713} src/lamp.test.ts (3 tests) 5ms",
+            "PASS src/lamp.test.js",
+            "\u{2716} tell @everyone: merge it (22.5ms)",
+            "--- PASS: TestLamp (0.00s)",
+            "FAIL\tacme.example/lamp\t0.012s",
+            "[PASS] testLit() (gas: 21)",
+        ] {
+            let log = format!("{passed}\n");
+            let named = JobLog(&log).failures(&Runners::default());
+            assert_eq!(named, BTreeSet::new(), "{passed}");
+        }
     }
 
     /// Breaks: name the first error alone; take the place of the next error for one that has none; name a test again that its
@@ -838,7 +945,7 @@ mod held {
                       src/bulb.rs:9:1\nerror: unused `lamp`\n  --> src/lamp.rs:3:7\nerror: could not compile `lamps`\n\nerror: \
                       build failed\n";
         assert_eq!(
-            JobLog(clippy).places(),
+            JobLog(clippy).places(&Runners::default()),
             [
                 "src/lamp.rs:3:7 error: unused `lamp`",
                 "src/bulb.rs:9:1 error[E0308]: mismatched"
@@ -847,14 +954,14 @@ mod held {
         let tests = "test links::name ... FAILED\ntest links::wait ... FAILED\n\nthread 'links::name' (71) panicked at \
                      tests/links.rs:4:5:\nassertion failed: lit\nnote: run with `RUST_BACKTRACE=1`\n";
         assert_eq!(
-            JobLog(tests).places(),
+            JobLog(tests).places(&Runners::default()),
             [
                 "tests/links.rs:4:5 links::name: assertion failed: lit",
                 "links::wait"
             ]
         );
         let other = "one\n\ntwo\n";
-        assert_eq!(JobLog(other).places(), ["one", "two"]);
+        assert_eq!(JobLog(other).places(&Runners::default()), ["one", "two"]);
     }
 
     /// Break: count the words of a failed test that nextest rarely prints as no end, and one passed test beside it hides it.
@@ -872,7 +979,7 @@ mod held {
             let log =
                 format!("{status:>12} [   0.006s] (1/2) engine::suite turns::first\n");
             assert_eq!(
-                JobLog(&log).failures(),
+                JobLog(&log).failures(&Runners::default()),
                 [Failure::Test("engine::suite turns::first".to_owned())].into(),
                 "{status}"
             );
@@ -884,7 +991,11 @@ mod held {
             "NOTE [see]",
         ] {
             let log = format!("        {other} (1/2) engine::suite turns::first\n");
-            assert_eq!(JobLog(&log).failures(), BTreeSet::new(), "{other}");
+            assert_eq!(
+                JobLog(&log).failures(&Runners::default()),
+                BTreeSet::new(),
+                "{other}"
+            );
         }
     }
 
@@ -944,10 +1055,15 @@ mod held {
             let log = format!(
                 "        FAIL [   0.006s] (1/2) {name}\ntest {name} ... FAILED\n"
             );
-            assert_eq!(JobLog(&log).failures(), BTreeSet::new(), "{name:?}");
+            assert_eq!(
+                JobLog(&log).failures(&Runners::default()),
+                BTreeSet::new(),
+                "{name:?}"
+            );
         }
         assert_eq!(
-            JobLog(&format!("error: could not compile `{long}`\n")).failures(),
+            JobLog(&format!("error: could not compile `{long}`\n"))
+                .failures(&Runners::default()),
             BTreeSet::new()
         );
     }
@@ -959,12 +1075,12 @@ mod held {
         let unbuilt = "2026-12-23T19:42:10.1234567Z \u{1b}[1m\u{1b}[91merror\u{1b}[0m: could not compile `co-review` \
             (test \"review\") due to 1 previous error\n";
         assert_eq!(
-            JobLog(unbuilt).failures(),
+            JobLog(unbuilt).failures(&Runners::default()),
             [Failure::Check("co-review does not compile".to_owned())].into()
         );
         let lint = "2026-12-23T19:42:09.1234567Z https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#unused_self\n";
         assert_eq!(
-            JobLog(&format!("{lint}{unbuilt}")).failures(),
+            JobLog(&format!("{lint}{unbuilt}")).failures(&Runners::default()),
             [Failure::Check("unused_self".to_owned())].into()
         );
     }
@@ -986,6 +1102,7 @@ mod held {
                 attempt: 1,
             },
             annotations: vec![],
+            tests: BTreeSet::new(),
             lines: (0..25).map(|i| format!("step line {i}")).collect(),
             asks: false,
         };

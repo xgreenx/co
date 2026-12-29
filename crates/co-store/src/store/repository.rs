@@ -5,8 +5,15 @@
 //! commit.
 
 use std::{
-    fs,
-    io,
+    fs::{
+        self,
+        File,
+    },
+    io::{
+        self,
+        ErrorKind,
+        Write as _,
+    },
     path::{
         Path,
         PathBuf,
@@ -65,6 +72,8 @@ pub(crate) const MOVED: &str = "refs/co/tasks-moved";
 const REFS: [&str; 3] = [HEADS, MARK, SEEN];
 /// The folder in the checkout's git folder where the repository stands that does not serve.
 const ASIDE: &str = "co-tasks";
+/// How old a lock on the note is when a program that died left it: git keeps one for the time of a write.
+const LEFT_OVER: Duration = Duration::from_secs(300);
 /// What keeps the checkout's fetches from the store's branch.
 const PASSED_OVER: &str = "^refs/heads/tasks";
 /// The setting with what a fetch brings.
@@ -110,6 +119,7 @@ impl Store {
         // A store that never moved left nothing there: a branch of the same name is another's.
         if self.moved()? {
             self.leave_checkout(&shared)?;
+            self.note_apart()?;
         }
         moved.commit = self.tip()?;
         Ok(moved)
@@ -341,7 +351,7 @@ impl Store {
         self.same(&own, &main)?;
         let entry = aside.entry(shared)?.ok_or_else(|| {
             aside.io(io::Error::new(
-                io::ErrorKind::NotFound,
+                ErrorKind::NotFound,
                 "git made no entry of a work tree",
             ))
         })?;
@@ -504,6 +514,46 @@ impl ReadStore {
     /// Whether the store had a repository of its own, by the checkout's note of it.
     pub(crate) fn moved(&self) -> Result<bool, StoreError> {
         self.has(MOVED)
+    }
+
+    /// Lays the checkout's note of a move as a file of its own again where git packed it among the other refs, whose one
+    /// file every deletion of a branch writes anew. git reads a ref's own file first. It goes by git's own lock on the ref,
+    /// so a move back that takes the note out meanwhile is not undone; where another holds that, the next call lays it.
+    pub fn note_apart(&self) -> Result<(), StoreError> {
+        if !self.root.join(".git").is_dir() {
+            return Ok(());
+        }
+        let checkout = self.checkout();
+        let note = GitDir::shared(&checkout, &*self.process)?.join(MOVED);
+        if note.is_file() {
+            return Ok(());
+        }
+        let refs = note.parent().unwrap_or(&checkout);
+        fs::create_dir_all(refs).map_err(|e| StoreError::io_at(refs, e))?;
+        let lock = note.with_extension("lock");
+        let mut held = match File::create_new(&lock) {
+            Ok(held) => held,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                let laid = fs::metadata(&lock).and_then(|lock| lock.modified()).ok();
+                let age = laid.and_then(|laid| laid.elapsed().ok());
+                if age.is_some_and(|age| age > LEFT_OVER) {
+                    tracing::warn!(lock = %lock.display(), "co_store::store::ReadStore::note_apart: a lock left over keeps the note of the store's move from its file");
+                }
+                return Ok(());
+            }
+            Err(error) => return Err(StoreError::io_at(&lock, error)),
+        };
+        let laid = match GitDir::of(&checkout).and_then(|git| git.commit(MOVED)) {
+            Some(commit) => writeln!(held, "{commit}")
+                .and_then(|()| held.sync_all())
+                .and_then(|()| fs::rename(&lock, &note)),
+            None => fs::remove_file(&lock),
+        };
+        laid.map_err(|error| {
+            // The error that is told is the one above it.
+            fs::remove_file(&lock).ok();
+            StoreError::io_at(&note, error)
+        })
     }
 
     /// The folder whose git holds what the store committed. The checkout's note of a move says it, never the store's

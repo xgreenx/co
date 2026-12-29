@@ -10,6 +10,7 @@ use std::{
     fs,
     num::NonZeroUsize,
     ops::RangeInclusive,
+    slice,
     sync::{
         Arc,
         Mutex,
@@ -114,6 +115,7 @@ use co_messages::{
     },
     members::KeptStaff,
     messages::{
+        mailroom::Mailroom,
         record::{
             PrHold,
             Record,
@@ -1663,6 +1665,13 @@ fn a_seat_that_nobody_can_fill_is_the_leads_once() {
         1,
         "{calls:?}"
     );
+    let names = format!("`co msg send <member> --verdict {URL} --body-file -`");
+    assert!(
+        calls
+            .iter()
+            .any(|(_, text)| text.starts_with(&nobody) && text.contains(&names)),
+        "{calls:?}"
+    );
     assert_eq!(seats.stands("developer"), ReviewStands::NobodyCan);
     let told = seats.desk.room.moves(Part::Seats);
     for _ in 0..2 {
@@ -1711,6 +1720,7 @@ fn the_last_seat_that_nobody_takes_is_the_leads_once_until_a_take() {
         format!("{URL} lacks one review alone, as developer"),
         "**Called:** dry-peer, dry-second.".to_owned(),
         "**Takes such reviews now:** dry-peer.".to_owned(),
+        format!("`co msg send <member> --verdict {URL} --body-file -`"),
     ];
     for says in says {
         assert!(text.contains(&says), "{says}: {text}");
@@ -1949,6 +1959,33 @@ fn a_seat_without_a_verdict_goes_back_to_the_role_after_a_quarter_of_an_hour() {
     }
 }
 
+/// Breaks: leave out of a call, or of a taken seat's ask, that the verdict ends it; or say so of a design, which no verdict
+/// ends.
+#[test]
+fn a_call_says_that_the_verdict_ends_it_and_a_design_s_does_not() {
+    let acts = |seats: &Seats, member: &str| -> Vec<Vec<AskedAct>> {
+        let asks = |mailroom: &Mailroom| {
+            let inbox = mailroom.inbox(member);
+            inbox.queue().map(|ask| ask.acts.clone()).collect()
+        };
+        seats.desk.room.read(asks)
+    };
+    let verdict = vec![AskedAct::Verdict(pull(URL).into())];
+    let mut seats = Seats::of(READY);
+    seats.verdict(FIRST, "developer", Decision::Approve);
+    seats.github(Told { sha: NEXT, ..READY });
+    seats.called();
+    assert_eq!(acts(&seats, FIRST), slice::from_ref(&verdict), "called");
+    seats.take(LEAD, Some(URL)).unwrap();
+    assert_eq!(acts(&seats, LEAD), [verdict], "taken");
+
+    let mut seats = Seats::of(DRAFT);
+    seats.calls_designers();
+    seats.called();
+    seats.take(FIRST, Some(URL)).unwrap();
+    assert_eq!(acts(&seats, FIRST), [Vec::new()]);
+}
+
 /// Breaks: leave the seat its reader's until the time ends; hand it to the one who gave it back, as its last reader; tell them
 /// of it again at that commit, or never after a push; or keep their ask.
 #[test]
@@ -2028,7 +2065,7 @@ fn who_had_a_seat_before_its_ask_moved_gives_nothing_back() {
     let text = seats.take(FIRST, None).unwrap();
     seats.close(FIRST);
     let sends = &seats.desk.duties.sends;
-    sends.ask(SECOND, &text, Wake::Now).unwrap();
+    sends.ask(SECOND, &text, &[], Wake::Now).unwrap();
     assert!(seats.leave(FIRST, URL).unwrap_err().contains("no review"));
     assert_eq!(seats.open(SECOND), 1);
 }
@@ -2239,7 +2276,7 @@ fn a_seat_whose_call_stands_already_gets_no_second() {
         .desk
         .duties
         .sends
-        .ask(SECOND, &text, Wake::Now)
+        .ask(SECOND, &text, &[], Wake::Now)
         .unwrap();
     assert_eq!(seats.called(), [LEAD]);
     assert_eq!((seats.open(FIRST), seats.open(SECOND)), (0, 1));
@@ -2259,7 +2296,7 @@ fn a_question_about_a_request_is_no_call_for_it() {
         .desk
         .duties
         .sends
-        .ask(LEAD, &conflict, Wake::Now)
+        .ask(LEAD, &conflict, &[], Wake::Now)
         .unwrap();
     seats.github(READY);
     assert_eq!(seats.called(), [FIRST, LEAD]);

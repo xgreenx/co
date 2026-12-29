@@ -173,7 +173,8 @@ impl Round<'_> {
         format!(
             "{change} lacks one review alone, as {positions}, at `{}`: {checks}every other review is in, and nobody \
              has taken it for {} minutes since the last call. {}\n- **Called:** {}.\n- **Takes such reviews now:** {}.\nAsk one \
-             of them by name, or say who else reads it. A take, a verdict or a new commit ends this ask.",
+             of them by name, with `co msg send <member> --verdict {change} --body-file -`, or say who else reads it. A take, \
+             a verdict or a new commit ends this ask.",
             self.sha.short_sha(),
             self.times.alone.0,
             self.whose(),
