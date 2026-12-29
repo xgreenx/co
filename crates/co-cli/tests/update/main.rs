@@ -111,6 +111,7 @@ use co_cli::{
             Update,
             UpdateArgs,
             faults::{
+                Fault,
                 Faults,
                 Grown,
             },
@@ -8039,7 +8040,8 @@ fn panicked(file: &str, duty: Option<&str>) -> What {
 }
 
 /// A new fault stops each look until somebody says why it is no reason to go back, and what it says plays no part. Breaks: pass
-/// over an error, a panic or a state that did not read which the time before has not; stop on one that came before in other
+/// over an error, a panic or a state that did not read which the time before has not, or over an error whose module had one with
+/// other fields; stop on one that came before in other
 /// words; take what came longer ago than a look reads; read no fault for a version that serves already; forget the reason, or
 /// take one before a look named a fault; stop on a warning; pass over a panic or a state of a duty's turn, or take one for new
 /// that came outside a turn before; count what the daemon before wrote as it ended.
@@ -8052,6 +8054,8 @@ fn a_new_fault_stops_each_look_until_it_is_seen() {
     };
     let warning = What::Warning(words("co_door", "slow", "a late answer"));
     let known = error("in the words of the version before");
+    let mut shut = words("co_door", "no door", "a broken pipe");
+    shut.fields.insert("slack_door".to_owned());
     for (name, before, since, stops) in [
         ("an error", None, error("no door"), true),
         (
@@ -8059,6 +8063,12 @@ fn a_new_fault_stops_each_look_until_it_is_seen() {
             Some(("-30m", known.clone())),
             error("no door"),
             false,
+        ),
+        (
+            "another error of the module",
+            Some(("-30m", known.clone())),
+            What::Error(shut),
+            true,
         ),
         ("an old error", Some(("-2h", known)), error("no door"), true),
         ("a warning", None, warning, false),
@@ -8143,7 +8153,7 @@ fn a_warning_of_a_version_is_printed_and_stops_nothing() {
 
 /// A version whose daemon wrote nothing down is judged by its log, and so is the time before the first that did. Breaks: take a
 /// version without the file for one without faults; or its old errors for new ones; read the log where the file tells all, of
-/// the time before too.
+/// the time before too, or up to the file's first start alone, where an older one is gone from it.
 #[test]
 fn the_log_tells_of_a_version_that_wrote_nothing_down() {
     let error = "ERROR co_door: in other words error=a broken pipe";
@@ -8165,9 +8175,20 @@ fn the_log_tells_of_a_version_that_wrote_nothing_down() {
     assert!(said.contains("told"), "{said}");
 
     looked.logs(&[("-30m", error)]);
-    looked.happened(&[("-3h", What::Begins), ("0s", What::Begins), ("1ms", new)]);
+    looked.happened(&[
+        ("-3h", What::Begins),
+        ("0s", What::Begins),
+        ("1ms", new.clone()),
+    ]);
     let said = looked.again().expect_err("the file did not tell it before");
     assert!(said.contains("1 times: "), "{said}");
+
+    let mut happened = vec![("-30m", new.clone()), ("0s", What::Begins)];
+    happened.extend(vec![("1ms", new); 4]);
+    looked.happened(&happened);
+    let said = looked.again().expect("known");
+    let once = "known, but 4 times, where as long a time before had 1 at most: ";
+    assert!(said.contains(once), "{said}");
 }
 
 /// A duty that fails since the version serves stops it, and nothing else does that a duty can't do. Breaks: stop on what failed
@@ -8255,6 +8276,58 @@ fn a_panic_is_written_down() -> Result<(), Box<dyn Error>> {
         _ => false,
     });
     assert!(panicked, "{happened:?}");
+    Ok(())
+}
+
+/// A look at what a version read asks the daemon that it started alone. Breaks: take what one before it wrote for its own, one
+/// that began just as late too; or take a version that wrote nothing for one without faults.
+#[test]
+fn what_the_last_daemon_wrote_is_told_from_what_stood_there() -> Result<(), Box<dyn Error>>
+{
+    let state = TempDir::new()?;
+    let from: Timestamp = "2026-12-25T18:00:00Z".parse()?;
+    assert_eq!(Happened::of_last(state.path(), from)?, None);
+    let unread = |path: &str| What::Unread {
+        path: path.into(),
+        duty: Some("mail".to_owned()),
+    };
+    let all: Vec<Happened> = [
+        (-2, What::Begins),
+        (-1, unread("/s/before.json")),
+        (1, What::Begins),
+        (2, unread("/s/a.json")),
+        (3, What::Begins),
+        (4, unread("/s/b.json")),
+    ]
+    .map(|(second, what)| Happened {
+        at: from + SignedDuration::from_secs(second),
+        what,
+    })
+    .into();
+    let writes = |lines: &[Happened]| -> Result<(), Box<dyn Error>> {
+        let lines: Result<Vec<_>, _> = lines.iter().map(serde_json::to_string).collect();
+        fs::write(
+            state.path().join("happened.jsonl"),
+            lines?.join("\n") + "\n",
+        )?;
+        Ok(())
+    };
+    writes(&all[..2])?;
+    assert_eq!(Happened::of_last(state.path(), from)?, None);
+    writes(&all)?;
+    let told = Happened::of_last(state.path(), from)?;
+    assert_eq!(told.as_deref(), Some(&all[4..]));
+    Ok(())
+}
+
+/// Break: fail on the faults that a look before this version named, which hold no fields of an error.
+#[test]
+fn an_error_that_was_named_before_its_fields_were_kept_reads()
+-> Result<(), Box<dyn Error>> {
+    let fault: Fault = serde_json::from_str(r#"{"error":{"module":"co_door"}}"#)?;
+    let module = "co_door".to_owned();
+    let fields = BTreeSet::new();
+    assert_eq!(fault, Fault::Error { module, fields });
     Ok(())
 }
 

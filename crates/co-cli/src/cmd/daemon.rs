@@ -290,7 +290,6 @@ use reads::{
 };
 use serves::{
     GitHubParts,
-    Rehearsal,
     Serves,
 };
 use sessions::{
@@ -388,11 +387,16 @@ impl CliCommand for DaemonArgs {
             Job::Daemon.begin(ctx.company.build());
         }
         let build = ctx.company.build();
+        let home = Daemon::home_of_env()?;
+        // One that may not serve this store takes no lock of its daemon and writes nothing beside it.
+        let serves = match self.tasks.clone() {
+            Some(tasks) if self.rehearse => Serves::rehearsal(build, &home, tasks)?,
+            tasks => Serves::of(tasks)?,
+        };
         let store = match &self.tasks {
             Some(tasks) => tasks.clone(),
             None => Store::company_folder(&crate::Company::main_checkout_of(build)?),
         };
-        let home = Daemon::home_of_env()?;
         let kind = match &self.tasks {
             None => StoreKind::Company,
             Some(_) => StoreKind::Copy(&home),
@@ -405,10 +409,7 @@ impl CliCommand for DaemonArgs {
         if let Err(error) = Happened::begin(&state) {
             tracing::warn!(%error, "co daemon: a look at this version reads its log, not what happened");
         }
-        let daemon = match self.tasks {
-            Some(tasks) if self.rehearse => Daemon::rehearsing(build, home, tasks)?,
-            tasks => Daemon::of(build, tasks)?,
-        };
+        let daemon = Daemon::serving(build, home, serves)?;
         if daemon.lacks_app() {
             ctx.out.print(format_args!("{NO_APP}\n"))?;
         }
@@ -600,9 +601,11 @@ impl Started {
             thread::Builder::new()
                 .name("co calls".to_owned())
                 .spawn(move || {
-                    if let Err(e) = calls.serve(&listener) {
+                    if let Err(error) = calls.serve(&listener) {
                         tracing::error!(
-                            "co daemon: the door to the other machine is shut: {e}"
+                            %error,
+                            machine_door = "shut",
+                            "co daemon: the other machine reaches nothing here"
                         );
                     }
                 })
@@ -623,9 +626,11 @@ impl Started {
                 .spawn(move || {
                     // What the last daemon took and did not send.
                     tasks.tend();
-                    if let Err(e) = server.serve(&listener) {
+                    if let Err(error) = server.serve(&listener) {
                         tracing::error!(
-                            "co daemon: the door of the application in Slack is shut: {e}"
+                            %error,
+                            slack_door = "shut",
+                            "co daemon: the application in Slack reaches nothing here"
                         );
                     }
                 })
@@ -731,10 +736,7 @@ impl Daemon {
         home: Home,
         tasks: Option<PathBuf>,
     ) -> Result<Daemon, Refusal> {
-        if tasks.is_none() {
-            crate::Company::serves_one()?;
-        }
-        Daemon::over(build, home, tasks)
+        Daemon::serving(build, home, Serves::of(tasks)?)
     }
 
     /// [`Daemon::at`] without asking whether this binary may open a company's own store.
@@ -752,9 +754,8 @@ impl Daemon {
         home: Home,
         tasks: PathBuf,
     ) -> Result<Daemon, Refusal> {
-        let rehearsal =
-            Rehearsal::of(tasks, &home, &crate::Company::main_checkout_of(build)?)?;
-        Daemon::serving(build, home, Serves::Rehearsal(rehearsal))
+        let rehearsal = Serves::rehearsal(build, &home, tasks)?;
+        Daemon::serving(build, home, rehearsal)
     }
 
     fn serving(build: &Build, home: Home, serves: Serves) -> Result<Daemon, Refusal> {

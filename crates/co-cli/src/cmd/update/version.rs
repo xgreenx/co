@@ -1396,7 +1396,7 @@ impl Log {
         let logged = Happened::of_log(&String::from_utf8_lossy(&log));
         let told = Happened::all(state).map_err(|e| unread(state, e))?;
         let begins = |one: &&Happened| one.what == What::Begins;
-        let covered = told.iter().find(begins).map(|one| one.at);
+        let covered = told.first().map(|one| one.at);
         let uncovered = |one: &&Happened| covered.is_none_or(|from| one.at < from);
         let earlier = logged.iter().filter(uncovered).chain(&told);
         let before = Faults::between(earlier, began - self.before, began);
