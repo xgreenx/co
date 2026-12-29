@@ -94,6 +94,8 @@ static BASE: LazyLock<Regex> =
     pattern!(r"^base (?:([0-9a-f]{40})|none)(?: main ([0-9a-f]{40}|none))?$");
 /// Its answer to a `main` that it took.
 static KEPT: LazyLock<Regex> = pattern!(r"^kept ([0-9a-f]{40})$");
+/// Its word that it does not take a call, ever or for now, and why.
+static REFUSED: LazyLock<Regex> = pattern!(r"^refused(?<now> for now)?: (?<why>.*)$");
 static ENDED: LazyLock<Regex> = pattern!(r"^ended ([0-9a-f]{32}) ([0-9]{1,3}) [0-9]+$");
 
 /// How the log begins once the machine works on the job; the commit follows.
@@ -367,18 +369,13 @@ impl Machine {
     /// Why `line` in the place of a job's start sends the run elsewhere: a job that is refused is refused again, but for one
     /// that waits for its image.
     fn untaken(line: &str) -> Stays {
-        if let Some(why) = line.strip_prefix("refused for now: ") {
-            return Stays::Shut(format!(
-                "the other machine is not ready: {}",
-                why.shown()
-            ));
-        }
-        match line.strip_prefix("refused: ") {
-            Some(why) => Stays::Here(format!(
-                "the other machine refuses the job: {}",
-                why.shown()
-            )),
-            None => Machine::closed(),
+        let Some(refused) = REFUSED.captures(line) else {
+            return Machine::closed();
+        };
+        let why = refused["why"].shown();
+        match refused.name("now") {
+            Some(_) => Stays::Shut(format!("the other machine is not ready: {why}")),
+            None => Stays::Here(format!("the other machine refuses the job: {why}")),
         }
     }
 }
