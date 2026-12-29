@@ -484,7 +484,7 @@ impl Due {
     }
 
     /// The same, knowing what the member left open by message; none while it is in the middle of a review, which it knows
-    /// from this conversation alone. A row's end and the latest number of reviews wait for none.
+    /// from this conversation alone. The next piece, a row's end and the latest number of reviews wait for none.
     pub fn leaving(self, left_open: LeftOpen) -> Option<Due> {
         let reviews = matches!(
             self.over,
