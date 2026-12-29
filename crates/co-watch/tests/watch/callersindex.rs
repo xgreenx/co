@@ -285,6 +285,17 @@ impl Noted {
         drop(self.1.wait_while(given, more).expect("it"));
     }
 
+    /// Waits until it was asked for a build of `commit`.
+    pub(crate) fn begins(&self, commit: &Sha) {
+        let given = self.0.lock().expect("it");
+        let is_to_come =
+            |given: &mut Given| given.asked.iter().all(|(_, one)| one != commit.as_str());
+        let long = Duration::from_secs(10);
+        let waited = self.1.wait_timeout_while(given, long, is_to_come);
+        let (_given, waited) = waited.expect("it");
+        assert!(!waited.timed_out(), "no build of {commit}");
+    }
+
     pub(crate) fn asked(&self) -> Vec<(String, String)> {
         self.0.lock().expect("it").asked.clone()
     }
@@ -480,7 +491,7 @@ impl Desk {
     }
 
     /// The project `o/r`, whose main branch has an index, and a head that begins from there.
-    fn head_beside_main(&self) -> (PathBuf, Sha) {
+    pub(crate) fn head_beside_main(&self) -> (PathBuf, Sha) {
         let (origin, main) = self.main_of("o/r");
         self.project(&["o/r"]);
         let index = Index::read(Desk::index(&main, "").as_bytes()).expect("an index");
@@ -498,7 +509,7 @@ impl Desk {
     }
 
     /// Makes `repos` those of a project.
-    fn project(&self, repos: &[&str]) {
+    pub(crate) fn project(&self, repos: &[&str]) {
         let build = self.state.path().join("build");
         fs::create_dir_all(&build).expect("a folder");
         fs::write(build.join("projects.toml"), format!("shop = {repos:?}\n"))
@@ -1127,7 +1138,7 @@ fn a_head_without_an_index_has_no_traces_and_is_not_fetched() {
 }
 
 /// Requests that nobody read yet, as after the start of the daemon.
-struct Unread(Option<Repo>);
+pub(crate) struct Unread(pub(crate) Option<Repo>);
 
 impl Reviewed for Unread {
     /// The one that it is told of.
