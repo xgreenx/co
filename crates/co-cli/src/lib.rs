@@ -726,6 +726,9 @@ impl Cli {
 
     /// Whether the command lasts as long as what it waits for, starts or serves, so that its time tells nothing of co.
     pub fn waits(&self) -> bool {
+        if let Area::Msg(MsgArgs::Msg(MsgCommand::Mail(msg))) = &self.command {
+            return matches!(**msg, Msg::Wait(_));
+        }
         matches!(
             self.command,
             Area::Timeout(_)
@@ -746,9 +749,7 @@ impl Cli {
                 | Area::Agent(_)
                 | Area::Research(ResearchCommand::Run { .. })
                 | Area::Watch(WatchArgs::Webhook)
-                | Area::Msg(MsgArgs::Msg(
-                    MsgCommand::Ring(_) | MsgCommand::Mail(Msg::Wait(_))
-                ))
+                | Area::Msg(MsgArgs::Msg(MsgCommand::Ring(_)))
         )
     }
 

@@ -808,6 +808,7 @@ impl Questioning {
             wake: None,
             about: None,
             teller: None,
+            acts: Vec::new(),
         }
     }
 

@@ -388,6 +388,7 @@ impl Said {
             reply: Some(item),
             moved_from: None,
             asks_back: false,
+            acts: Vec::new(),
             files: Vec::new(),
             follows: None,
             offer: false,

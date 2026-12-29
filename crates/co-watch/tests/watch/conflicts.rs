@@ -322,7 +322,7 @@ fn conflict(since: &str) -> Tell {
     let text = format!(
         "T-0001: {URL} conflicts with `main` since {since}. Take `main` in and solve:\n- {FILE}"
     );
-    Tell::ask(AUTHOR, text, Wake::Now)
+    Tell::act(AUTHOR, text, Wake::Now)
 }
 
 /// Break: tell at each push to the base, name the newest commit, or keep the mark once the two merge again.

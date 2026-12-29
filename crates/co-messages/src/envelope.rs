@@ -7,7 +7,6 @@ use std::{
         VecDeque,
     },
     fmt,
-    ops::Not,
     path::PathBuf,
     str::FromStr,
     sync::Mutex,
@@ -54,6 +53,7 @@ use crate::{
         Sent,
     },
     msg::{
+        acted::AskedAct,
         decisions::LogEnd,
         shown::Shown,
     },
@@ -130,7 +130,10 @@ pub struct Envelope {
     /// The address the sender wrote: a name, a role or a session.
     pub address: String,
     /// What it asks of its recipients.
-    pub kind: Kind,
+    pub kind: Sort,
+    /// The acts that answer it; none where words or its merge do, and of an ask that says none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acts: Vec<AskedAct>,
     /// `--no-deadline`: a review for `reviewer` may go to a free performance engineer when no reviewer is free.
     pub no_deadline: bool,
     /// The message it replies to.
@@ -141,14 +144,24 @@ pub struct Envelope {
     pub meeting: Option<MeetingId>,
 }
 
+/// What answers an ask.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnsweredBy {
+    /// Its reader's words: no act does.
+    Words,
+    /// Each of these acts; at least one.
+    Acts(Vec<AskedAct>),
+    /// The merge of its pull request.
+    Merge(MergeAsk),
+}
+
 /// What a message asks of its recipients.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
-    /// It wakes each recipient and waits in its queue until answered, handed on or parked.
-    Ask,
-    /// An ask whose sender waits for words: no other write of its reader's answers it.
-    Question,
+    /// It wakes each recipient and waits in its queue until answered so, handed on or parked.
+    Ask(AnsweredBy),
     /// It answers a message of its recipient's and asks nothing back: it wakes the recipient and enters no queue. One
     /// that names no such message is an ask.
     Answer,
@@ -166,9 +179,34 @@ pub enum Kind {
 
 impl Kind {
     /// Whether it waits in its recipient's queue.
-    pub fn asks(self) -> bool {
-        matches!(self, Kind::Ask | Kind::Question)
+    pub fn asks(&self) -> bool {
+        matches!(self, Kind::Ask(_))
     }
+
+    /// Each pull request whose verdict it asks for.
+    pub fn verdicts(&self) -> impl Iterator<Item = &PullRequestRef> {
+        let acts = match self {
+            Kind::Ask(AnsweredBy::Acts(acts)) => acts.as_slice(),
+            _ => &[],
+        };
+        acts.iter().filter_map(AskedAct::judged)
+    }
+}
+
+/// What a logged message is to who reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sort {
+    /// An ask, which waits in its reader's queue.
+    Ask,
+    /// An ask that words alone answer.
+    Question,
+    /// An answer that asks nothing back.
+    Answer,
+    /// A notice.
+    Notice,
+    /// The offer of a free plan row.
+    Offer,
 }
 
 /// A message: its envelope and its text.
@@ -226,15 +264,15 @@ impl Received {
             })
             .unzip();
         let kind = if sent.notice {
-            Kind::Notice
+            Sort::Notice
         } else if sent.offer {
-            Kind::Offer
+            Sort::Offer
         } else if sent.closes() {
-            Kind::Answer
+            Sort::Answer
         } else if sent.wants_words() {
-            Kind::Question
+            Sort::Question
         } else {
-            Kind::Ask
+            Sort::Ask
         };
         Ok(Received {
             moved_from: sent
@@ -252,6 +290,7 @@ impl Received {
                     to,
                     address: sent.address.clone(),
                     kind,
+                    acts: sent.acts.clone(),
                     no_deadline: sent.no_deadline,
                     re: sent.reply.or(sent.follows),
                     answer: sent.answer,
@@ -274,13 +313,10 @@ pub struct Outgoing {
     pub address: String,
     /// What it says.
     pub text: String,
-    /// What it asks of its recipients: `--notice` sends a notice.
+    /// What it asks of its recipients.
     pub kind: Kind,
     /// `--no-deadline`: a review for `reviewer` may go to a free performance engineer when no reviewer is free.
     pub no_deadline: bool,
-    /// `--merge` with `--sha`: the ask is a merge line, which that pull request's merge answers.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub merge: Option<MergeAsk>,
     /// The row of its sender's that waits for the answer to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub about: Option<Subtask>,
@@ -294,7 +330,6 @@ impl Outgoing {
             text,
             kind: Kind::Notice,
             no_deadline: false,
-            merge: None,
             about: None,
         }
     }
@@ -312,9 +347,6 @@ pub struct MergeAsk {
     /// The main commit the head last merged in, where its author's checks ran: the merge base of the head and the
     /// repository's main when the line was sent.
     pub tested_on: String,
-    /// `--joint`: a joint request, which merges by a merge commit whatever the repository's method.
-    #[serde(default, skip_serializing_if = "Not::not")]
-    pub joint: bool,
     /// The test runs `build/approvals.toml` asks for the files it changes that its author's words leave out; none where
     /// the table asks none of the repository, or GitHub did not list the files.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -35,7 +35,10 @@ use crate::{
         taken::Taken,
     },
     msg::{
-        acted::Act,
+        acted::{
+            Act,
+            Missed,
+        },
         notices::{
             NoticeError,
             WatcherSends,
@@ -93,6 +96,7 @@ impl Answer<TakenRoute> for Sending {
             to: to.to_owned(),
             at: self.now(),
             acts: Vec::new(),
+            missed: Vec::new(),
         };
         self.room
             .append(
@@ -124,6 +128,7 @@ impl WatcherSends {
                 to: WATCHER.to_owned(),
                 at,
                 acts: Vec::new(),
+                missed: Vec::new(),
             };
             ids.into_iter().map(|id| Record::Taken(taken(id))).collect()
         };
@@ -148,9 +153,12 @@ pub struct TakenBy {
     pub by: String,
     /// Since when.
     pub at: At,
-    /// The member's writes that took it; none for a mark the member gave itself.
+    /// The writes that ended it; none for a mark the member gave itself.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub acts: Vec<Act>,
+    /// What it waited for that can't come any more.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missed: Vec<Missed>,
 }
 
 impl fmt::Display for TakenBy {
@@ -159,7 +167,9 @@ impl fmt::Display for TakenBy {
         for (n, act) in self.acts.iter().enumerate() {
             write!(f, " {} {act}", if n == 0 { "by" } else { "and" })?;
         }
-        Ok(())
+        self.missed
+            .iter()
+            .try_for_each(|missed| write!(f, " {missed}"))
     }
 }
 
@@ -203,6 +213,7 @@ impl Takers for Reading {
             by: directory.label(&mark.by).to_owned(),
             at: mark.at,
             acts: mark.acts,
+            missed: mark.missed,
         };
         Ok(marks.into_iter().map(named).collect())
     }

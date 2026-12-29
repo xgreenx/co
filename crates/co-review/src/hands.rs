@@ -298,6 +298,7 @@ impl Hands {
             | Body::PrMends(_)
             | Body::PrDecided(_)
             | Body::PrJoined(_)
+            | Body::PrWentInto(_)
             | Body::PushCounts(_)
             | Body::PrLook(_)
             // Of a change that no pull request shows it is refused beside this table.

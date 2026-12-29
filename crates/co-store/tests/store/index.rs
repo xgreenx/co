@@ -168,6 +168,7 @@ fn approve(url: &str) -> Body {
         beside: None,
         lifts: BTreeMap::new(),
         judged: Vec::new(),
+        answered: Vec::new(),
         back: Vec::new(),
         taken: None,
         findings: Vec::new(),

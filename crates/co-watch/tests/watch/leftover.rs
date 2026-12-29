@@ -1,4 +1,4 @@
-//! The duty that has a merged request's small findings written down as a row: which requests it hands over, and a write
+//! The duty that has a merged request's open findings written down as a row: which requests it hands over, and a write
 //! that fails.
 
 use std::sync::{
@@ -62,7 +62,7 @@ impl WritesLeftover for Asked {
             .push(format!("{task} {change}"));
         match self.refuses {
             true => Err(Refusal::new("the plan is locked")),
-            false => Ok(Some("Small31".to_owned())),
+            false => Ok(Some("Left31".to_owned())),
         }
     }
 }
@@ -118,15 +118,16 @@ impl Desk {
     }
 }
 
-/// Breaks: hand over a request that is open yet, or one that left nothing small.
+/// Breaks: hand over a request that is open yet; or pass over one whose merge left a medium finding.
 #[test]
-fn a_merged_request_with_a_small_finding_left_is_handed_over() {
+fn each_merged_request_with_a_finding_left_is_handed_over() {
     let desk = desk();
     let asked = Asked::default();
     desk.at(NOW);
     desk.duties.turn(&mut desk.hands_over(asked.clone()));
-    let change = ChangeName::from(pull(SMALL));
-    assert_eq!(*asked.changes.lock().unwrap(), [format!("{TASK} {change}")]);
+    let handed =
+        [SMALL, LARGE].map(|url| format!("{TASK} {}", ChangeName::from(pull(url))));
+    assert_eq!(*asked.changes.lock().unwrap(), handed);
 }
 
 /// Break: drop the error of a write, and nobody hears that the findings stand nowhere.
@@ -140,7 +141,7 @@ fn a_write_that_fails_is_kept_as_tried() {
     let mut duty = desk.hands_over(refusing);
     desk.at(NOW);
     desk.duties.turn(&mut duty);
-    assert_eq!(duty.tried.len(), 1);
+    assert_eq!(duty.tried.len(), 2);
     let error = duty.tried[0].failed.as_deref();
     assert_eq!(error, Some("the plan is locked"));
 }

@@ -131,7 +131,6 @@ impl Drives for LiveDrives {
             pr: pr.clone(),
             sha: head.to_string(),
             tested_on: tested_on.map_err(Refusal::of)?.to_string(),
-            joint: false,
             unnamed: Some(unnamed),
             // The pin is all that such a request changes, or it does not merge by itself.
             by_itself: laid.is_empty().then(|| ByItself { after: Vec::new() }),

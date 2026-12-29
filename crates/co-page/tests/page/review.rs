@@ -198,6 +198,7 @@ impl Desk {
             moved_from: None,
             about: None,
             asks_back: false,
+            acts: Vec::new(),
             files: Vec::new(),
             follows: None,
             offer: false,

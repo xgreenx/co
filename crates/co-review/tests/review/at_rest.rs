@@ -21,7 +21,6 @@ use co_review::{
         AtRest,
         Heard,
         Moves,
-        Unheld,
     },
     free::FreeRow,
 };
@@ -83,18 +82,12 @@ fn a_row_its_member_took_stands_still_until_a_request_a_wait_or_a_run_moves_it()
     desk.co("dev-two").take(&task, "C")?;
     assert_eq!(still(&none)?, ["A"]);
     let rest = AtRest {
-        unheld: Some(Unheld {
-            id: "M-0012".parse()?,
-            to: "lead-1".to_owned(),
-        }),
         rows: desk.standing("dev-row", &none)?,
     };
     assert_eq!(
         rest.to_string(),
         format!(
-            "M-0012 asks lead-1 something, and nothing holds them to it. If you wait for it, send it again as an ask: \
-             `co msg send lead-1 --ask --body-file -`.\n\
-             {task} A, which you took, has no open request, no run and nothing it waits for: Work. Go on with it, or say \
+            "{task} A, which you took, has no open request, no run and nothing it waits for: Work. Go on with it, or say \
              what holds it: send that with `--ask`, or let the row go with `co leave {task}/A \"<question>\"`. If \
              you can't get to it, give it back: `co leave {task}/A --back \"<why>\"`.\n\
              If neither fits, or a command of yours still works on it, end your turn: it ends then."
@@ -231,7 +224,7 @@ fn a_taken_row_that_waits_for_a_release_stands_still_once_that_is_out() -> Outco
     Ok(())
 }
 
-/// Breaks: let an answer that reached its member count as unsaid; name a message a second time; name a row again before
+/// Breaks: let an answer that reached its member count as unsaid; name a row again before
 /// its hour is over, or never again.
 #[test]
 fn what_a_member_left_is_said_until_it_reached_the_member() -> Outcome {
@@ -242,10 +235,6 @@ fn what_a_member_left_is_said_until_it_reached_the_member() -> Outcome {
     let roster = Roster::of(desk.store())?;
     let member = roster.by_session("local_dev-row").ok_or("no member")?;
     let rest = AtRest {
-        unheld: Some(Unheld {
-            id: "M-0012".parse()?,
-            to: "lead-1".to_owned(),
-        }),
         rows: desk.standing("dev-row", &BTreeSet::new())?,
     };
     let (mut heard, now) = (Heard::default(), desk.store().now());
@@ -256,6 +245,6 @@ fn what_a_member_left_is_said_until_it_reached_the_member() -> Outcome {
     heard.reached(again.given(member).ok_or("nothing to give")?, now);
     assert_eq!(heard.new_to(member, rest.clone(), now), AtRest::default());
     let later = heard.new_to(member, rest.clone(), now + SignedDuration::from_mins(61));
-    assert_eq!((later.unheld, later.rows), (None, rest.rows));
+    assert_eq!(later.rows, rest.rows);
     Ok(())
 }

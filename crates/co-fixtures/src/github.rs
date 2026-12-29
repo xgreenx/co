@@ -1071,9 +1071,11 @@ impl FakeGitHub {
             head,
             parents,
         };
+        let issue = self.issue_texts.get(&url).cloned();
         Ok(Some(Look {
             merge,
             activity,
+            text: Some(issue.and_then(|issue| issue.body).unwrap_or_default()),
             tips,
         }))
     }

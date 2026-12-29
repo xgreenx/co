@@ -958,6 +958,7 @@ fn who_asks_about_its_row_takes_another_one_before_the_answer() {
         answer: false,
         reply: None,
         asks_back: false,
+        acts: Vec::new(),
         moved_from: None,
         follows: None,
         offer: false,

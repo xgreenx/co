@@ -630,7 +630,6 @@ impl Case {
         let request = MergeRequest {
             pr: URL.parse()?,
             sha: HEAD.parse()?,
-            joint: false,
             unnamed: None,
             read: None,
             decision: None,

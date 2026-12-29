@@ -41,11 +41,16 @@ const NPM: &str = "npm test";
 /// What the script says that `npm init` writes in place of tests.
 const PLACEHOLDER: &str = "no test specified";
 
+/// What names packages of Python alone: a builder of documentation has one too, without a test.
+const REQUIREMENTS: &str = "requirements.txt";
+/// The language of the tests beside it.
+const PYTHON: &str = "Python";
+
 /// The files that describe a project whose tests nobody runs by one known command, each with its language.
 const UNKNOWN: [(&str, &str); 10] = [
-    ("pyproject.toml", "Python"),
-    ("setup.py", "Python"),
-    ("requirements.txt", "Python"),
+    ("pyproject.toml", PYTHON),
+    ("setup.py", PYTHON),
+    (REQUIREMENTS, PYTHON),
     ("go.mod", "Go"),
     ("Gemfile", "Ruby"),
     ("pom.xml", "Java"),
@@ -62,6 +67,8 @@ pub struct FoundTests {
     pub own: Vec<OwnTests>,
     /// The folders of the projects that have none, as [`OwnTests::folder`] has one, each with the file that describes it.
     pub unknown: BTreeMap<String, String>,
+    /// The files that name packages of Python in a folder without a test of Python, below no other project of that language.
+    pub untested: BTreeSet<String>,
     /// The folders of the projects below one of tests or of what others wrote.
     pub beside: BTreeSet<String>,
 }
@@ -175,11 +182,17 @@ impl OwnTests {
             command: OwnTests::runner(folder, &paths).to_owned(),
         }));
         let mut unknown = BTreeMap::new();
+        let mut untested = BTreeSet::new();
         for path in &paths {
             let at = path.rfind('/').map_or(0, |at| at + 1);
             let (folder, name) = path.split_at(at);
             let language = UNKNOWN.iter().find(|(file, _)| *file == name);
             match language {
+                Some((REQUIREMENTS, _))
+                    if is_own(folder) && !OwnTests::has_python(folder, &paths) =>
+                {
+                    untested.insert(path.clone());
+                }
                 Some((_, language)) if is_own(folder) => {
                     unknown.insert((*language, folder.to_owned()), name.to_owned());
                 }
@@ -198,6 +211,10 @@ impl OwnTests {
         unknown.retain(|(language, folder), _| {
             OwnTests::is_top(folder, above.entry(*language).or_default())
         });
+        untested.retain(|path| {
+            let mut python = unknown.keys().filter(|(language, _)| *language == PYTHON);
+            !python.any(|(_, folder)| path.starts_with(folder))
+        });
         let unknown = unknown.into_iter();
         let unknown = unknown.map(|((_, folder), file)| (folder, file)).collect();
         let mut above = None;
@@ -205,7 +222,24 @@ impl OwnTests {
         Ok(FoundTests {
             own,
             unknown,
+            untested,
             beside,
+        })
+    }
+
+    /// Whether a test of Python stands in `folder` or below it, by the names that its runners look for. What was installed
+    /// there counts for nothing.
+    fn has_python(folder: &str, paths: &[String]) -> bool {
+        paths.iter().any(|path| {
+            let within = path.strip_prefix(folder).unwrap_or_default();
+            let (above, name) = within.rsplit_once('/').unwrap_or(("", within));
+            let test = name.strip_suffix(".py");
+            let is_test = test
+                .is_some_and(|name| name.starts_with("test") || name.ends_with("_test"));
+            is_test
+                && !above
+                    .split('/')
+                    .any(|part| [INSTALLED, "vendor"].contains(&part))
         })
     }
 

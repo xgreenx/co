@@ -111,7 +111,10 @@ fn a_plan_edit_briefs_only_the_members_its_changed_rows_name() {
     );
     assert_eq!(
         post.mail("developer"),
-        [(Kind::Ask, case.brief("developer", &format!("{ROW_A}\n")))]
+        [(
+            Kind::Ask(AnsweredBy::Words),
+            case.brief("developer", &format!("{ROW_A}\n"))
+        )]
     );
     case.hire("dev-ring", "developer");
     let row = "| C. watcher | dry-peer | `build/co/turnwatch.py` | open |";
@@ -123,7 +126,10 @@ fn a_plan_edit_briefs_only_the_members_its_changed_rows_name() {
     assert!(out.contains("to local_peer: dry-peer"), "{out}");
     assert_eq!(
         post.mail("peer"),
-        [(Kind::Ask, case.brief("developer", &format!("{row}\n")))]
+        [(
+            Kind::Ask(AnsweredBy::Words),
+            case.brief("developer", &format!("{row}\n"))
+        )]
     );
     assert_eq!(
         post.waiting(),
@@ -294,7 +300,7 @@ fn an_assigned_team_lead_hears_its_brief_and_writes_the_plan() {
     let mail = post.mail("lead2");
     let opening = format!("{} Gate dry run: you are its team-lead.", case.task);
     assert!(
-        matches!(&mail[..], [(Kind::Ask, brief)] if brief.starts_with(&opening)),
+        matches!(&mail[..], [(Kind::Ask(AnsweredBy::Words), brief)] if brief.starts_with(&opening)),
         "{mail:?}"
     );
     assert_eq!(

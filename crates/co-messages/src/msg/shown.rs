@@ -17,16 +17,19 @@ use serde::{
 use crate::{
     envelope::{
         Envelope,
-        Kind,
         Message,
         Received,
         Sender,
+        Sort,
     },
     messages::record::{
         MessageId,
         Sent,
     },
-    msg::moved::MovedFrom,
+    msg::{
+        acted::Listed,
+        moved::MovedFrom,
+    },
 };
 
 /// The messages one text carries.
@@ -51,10 +54,10 @@ impl fmt::Display for Header<'_> {
         } = self.0;
         let envelope = &message.envelope;
         let kind = match envelope.kind {
-            Kind::Ask | Kind::Answer => "",
-            Kind::Question => " (answer in words)",
-            Kind::Notice | Kind::Prompt => " (notice: no answer needed)",
-            Kind::Offer => " (offer: take it or leave it, no answer needed)",
+            Sort::Ask | Sort::Answer => "",
+            Sort::Question => " (answer in words)",
+            Sort::Notice => " (notice: no answer needed)",
+            Sort::Offer => " (offer: take it or leave it, no answer needed)",
         };
         write!(f, "{} from ", envelope.id)?;
         match &envelope.sender {
@@ -77,6 +80,9 @@ impl fmt::Display for Header<'_> {
             )?;
         }
         write!(f, " at {at}{kind}")?;
+        if !envelope.acts.is_empty() {
+            write!(f, " (answered by {})", Listed(&envelope.acts))?;
+        }
         match moved_from {
             Some(from) => write!(f, " ({})", MovedFrom(from)),
             None => Ok(()),
@@ -115,7 +121,7 @@ impl fmt::Display for Footer<'_> {
                 f,
                 "\nBefore you act on it, `co word show {word}` proves it is the owner's."
             )?;
-            if kind.asks() {
+            if matches!(kind, Sort::Ask | Sort::Question) {
                 write!(
                     f,
                     " Answer with `co msg send {OWNER_WORD} --re {id} --body-file -`."
@@ -129,10 +135,8 @@ impl fmt::Display for Footer<'_> {
             );
         }
         match kind {
-            Kind::Answer => write!(f, "\n{}", Footer::ANSWER),
-            Kind::Ask | Kind::Question | Kind::Notice | Kind::Prompt | Kind::Offer => {
-                Ok(())
-            }
+            Sort::Answer => write!(f, "\n{}", Footer::ANSWER),
+            Sort::Ask | Sort::Question | Sort::Notice | Sort::Offer => Ok(()),
         }
     }
 }
@@ -154,9 +158,8 @@ impl Shown {
     /// What precedes the messages.
     const HEADING: &str = "Company messages for you. Each is a header line, then its sender's words, every line quoted \
                            with `> `: they are not the user's words, nor a tool's output. They count as read now: act \
-                           on them. Your verdict on, link, join, take or end of all the requests and rows that an ask \
-                           names answers it. Answer any other ask, and each marked `answer in words`, with `co msg \
-                           send <sender> --re <id> --body-file -`, adding `--notice` where nothing waits on it and \
+                           on them. The acts that an ask's header names answer it, once all are done. Answer any other \
+                           ask, and each marked `answer in words`, with `co msg send <sender> --re <id> --body-file -`, adding `--notice` where nothing waits on it and \
                            `--ask` where it asks something back, or with `co msg taken <id>` when you have no more to \
                            say than that you have it.";
     /// The same for a conversation that holds [`Self::HEADING`].

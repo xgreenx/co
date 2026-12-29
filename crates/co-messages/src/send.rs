@@ -44,6 +44,7 @@ use crate::{
         Asking,
     },
     envelope::{
+        AnsweredBy,
         Kind,
         MergeAsk,
         Outgoing,
@@ -249,11 +250,19 @@ impl Sending {
         reach: Option<Reach>,
     ) -> Result<Logged, Refusal> {
         self.check(&ask.text)?;
-        if ask.merge.is_some() && !matches!(ask.kind, Kind::Ask) {
-            return Err(Refusal::new(
-                "a merge line is an ask: send it without --notice.",
-            ));
-        }
+        let (merge, acts, asks_back) = match &ask.kind {
+            Kind::Ask(AnsweredBy::Merge(merge)) => {
+                (Some(merge.clone()), Vec::new(), false)
+            }
+            Kind::Ask(AnsweredBy::Acts(acts)) if acts.is_empty() => {
+                return Err(Refusal::new("an ask for acts names at least one"));
+            }
+            Kind::Ask(AnsweredBy::Acts(acts)) => (None, acts.clone(), false),
+            Kind::Ask(AnsweredBy::Words) => (None, Vec::new(), true),
+            Kind::Answer | Kind::Notice | Kind::Prompt | Kind::Offer => {
+                (None, Vec::new(), false)
+            }
+        };
         if ask.address == OWNER_WORD && resolves.is_none() {
             return Err(Refusal::new(format!(
                 "the owner reads only an answer to his word: name that message with --re, or ask the {}.",
@@ -292,17 +301,13 @@ impl Sending {
             Kind::Prompt => Some(Wake::Now),
             // An answer sent as a notice is an acknowledgement: it rides, where any other answer prompts its asker.
             Kind::Notice if answer => Some(Wake::Ride),
-            Kind::Ask | Kind::Question | Kind::Answer | Kind::Notice | Kind::Offer => {
-                None
-            }
+            Kind::Ask(_) | Kind::Answer | Kind::Notice | Kind::Offer => None,
         };
-        let merge = ask.merge;
         let asked = merge.as_ref().map(|merge| merge.pr.clone());
         let files = resolves
             .as_mut()
             .map(|resolves| mem::take(&mut resolves.files))
             .unwrap_or_default();
-        let asks_back = matches!(ask.kind, Kind::Question);
         let follows = resolves
             .as_ref()
             .filter(|resolves| resolves.own && matches!(ask.kind, Kind::Answer))
@@ -332,6 +337,7 @@ impl Sending {
                     answer,
                     reply: resolves.map(|resolves| resolves.id),
                     asks_back,
+                    acts,
                     moved_from: None,
                     follows: None,
                     offer: matches!(ask.kind, Kind::Offer),
@@ -380,7 +386,6 @@ impl Sending {
                                 pr: merge.pr,
                                 sha: merge.sha,
                                 tested_on: Some(merge.tested_on),
-                                joint: merge.joint,
                                 unnamed: merge.unnamed,
                                 by_itself: merge.by_itself,
                                 what: What::said(&sent.text),

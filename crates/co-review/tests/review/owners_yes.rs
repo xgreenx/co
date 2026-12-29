@@ -81,6 +81,38 @@ fn a_change_of_the_only_member_merges_by_the_owners_yes() -> Outcome {
     Ok(())
 }
 
+/// Breaks: leave a file with the owner after their yes; let a reviewer's approve stand for it; or carry the yes over to the next
+/// commit.
+#[test]
+fn the_owners_yes_is_their_decision_on_a_file_that_the_table_leaves_to_them() -> Outcome {
+    let held = "[[gate.merge.asked]]\nrepos = [\"this.computer/shop\"]\nglobs = [\"brakes.txt\"]\nrole = \"security-auditor\"\ncheck = \"not-critical\"\n";
+    let desk = || Desk::open()?.with_merge_table(held);
+    let several = Shop::over(desk()?, SHOP)?;
+    let change = several.opens()?;
+    several.approves(change)?;
+    let why = several.clears("team-lead", change).refused();
+    assert!(
+        why.contains("decides on it") && !why.contains("co yes"),
+        "{why}"
+    );
+
+    let shop = Shop::over(desk()?, SHOP)?;
+    shop.desk.hire("developer", "developer", "claude")?;
+    let change = shop.opens()?;
+    shop.yes(change, &shop.head())??;
+    shop.clears("team-lead", change)?;
+    let next = shop.pushes("brakes.txt", "wider\n")?;
+    shop.opens()?;
+    assert!(
+        shop.clears("team-lead", change)
+            .refused()
+            .contains("co yes")
+    );
+    shop.yes(change, &next)??;
+    assert_eq!(shop.merges("team-lead", change)?.head.as_str(), next);
+    Ok(())
+}
+
 /// Breaks: let developers alone open a change where the manager is the whole staff; or ask for a team lead or a developer
 /// there, where the settings name no team lead.
 #[test]

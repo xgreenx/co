@@ -437,6 +437,19 @@ impl Checkout {
         Ok(self.holds(newer, older)? == Holds::Yes)
     }
 
+    /// Whether a file of `commit` holds the last word of the path `name`, such as a test's.
+    pub(crate) fn has_word(&self, commit: &str, name: &str) -> Result<bool, ChangeError> {
+        let word = name.rsplit("::").next().unwrap_or(name);
+        let args = ["grep", "-qwF", "-e", word, commit, "--"];
+        let done = self.git(&args, Env::current().real().for_repo())?;
+        // Nothing found is no failure, and git writes nothing then.
+        if done.code == Some(1) && done.stderr.is_empty() {
+            return Ok(false);
+        }
+        done.checked()?;
+        Ok(true)
+    }
+
     /// What `pr` changed from `since` to its head, without what it only merged from its base, for a reviewer that read the
     /// change up to there.
     pub fn since(&self, since: &Sha, pr: &PullRequest) -> Result<String, ChangeError> {
