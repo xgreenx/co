@@ -165,6 +165,8 @@ struct Recorded {
     tags: Vec<String>,
     /// What it lacks by the owner's decision that it names, in words.
     covers: Option<String>,
+    /// Whether several members took open rows that it is for.
+    is_of_several: bool,
 }
 
 /// What `co pr state` prints.
@@ -180,6 +182,8 @@ pub struct State {
     pub helps: Vec<HelpGiven>,
     /// What its merge lacks by the owner's decision that it names, in words; none where it names none.
     covers: Option<String>,
+    /// Whether several members took open rows that it is for: each one's part has commits of its own.
+    pub(crate) is_of_several: bool,
     /// What is told of its tags: those it has for what its change holds, and those taken back.
     tags: Vec<String>,
     /// What the approves that count at the head come to, given there or carried to it.
@@ -689,6 +693,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             helps,
             tags,
             covers,
+            is_of_several,
         } = self.recorded(pr, &standing.ci.head)?;
         let base = &tips.base.tip;
         let task = reviews.as_ref().map(|(task, _)| task.as_str());
@@ -698,6 +703,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             approved: self.approved(github, pr, &standing.ci.head)?,
             reviews,
             covers,
+            is_of_several,
             helps,
             tags,
             holds: self.holds.on(pr),
@@ -874,6 +880,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             helps,
             tags,
             covers,
+            is_of_several,
         } = self.recorded(pr, &kept.ci.head)?;
         Ok(Some(State {
             at: kept.at,
@@ -885,6 +892,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             },
             reviews,
             covers,
+            is_of_several,
             helps,
             tags,
             approved,
@@ -1054,7 +1062,22 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             helps: helps.map(|help| help.body.help.clone()).collect(),
             tags: tags.collect(),
             covers: covers.flatten(),
+            is_of_several: self.is_of_several(task, pr)?,
         })
+    }
+
+    /// Whether several members took open rows of `task` that `pr` is for.
+    fn is_of_several(
+        &self,
+        task: Option<&Task>,
+        pr: &PullRequestRef,
+    ) -> Result<bool, CompanyError> {
+        let last = |task: &Task| task.request(pr).map_or(0, |one| one.last_rows().len());
+        let Some(task) = task.filter(|task| last(task) > 1) else {
+            return Ok(false);
+        };
+        let plan = self.store.as_ref().plan(task.id.as_str())?;
+        Ok(task.takers(pr, &plan).len() > 1)
     }
 }
 

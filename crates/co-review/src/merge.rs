@@ -47,7 +47,6 @@ use co_github::{
     GitHub,
     GitHubReview,
     MergeMethod,
-    MergeState,
     MergeStatus,
     Note,
     RequiredChecks,
@@ -1079,7 +1078,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if let Some(refusal) = Stop::refusal(&stops, &request.pr, looked) {
             return Err(refusal.into());
         }
-        let method = self.method(request, &state.standing.merge)?;
+        let method = self.method(request, state)?;
         let told = stops
             .into_iter()
             .filter(|stop| matches!(stop.kind, StopKind::Run | StopKind::Beside));
@@ -1334,14 +1333,21 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(runs.into_iter().map(line).collect())
     }
 
-    /// How `request`'s PR merges: by a merge commit for a joint request, else as `build/approvals.toml` asks. Refused
-    /// where its repo allows no such merge.
+    /// How `request`'s PR merges: by a merge commit for a joint request, and for one with rows of several members where its repo
+    /// allows it; else as `build/approvals.toml` asks. Refused where its repo allows no such merge.
     pub(crate) fn method(
         &self,
         request: &MergeRequest,
-        merge: &MergeState,
+        state: &State,
     ) -> Result<MergeMethod, Refusal> {
-        let repo = &request.pr.repo;
+        let (repo, merge) = (&request.pr.repo, &state.standing.merge);
+        let chosen = |asked| merge.methods.choose(asked, merge.rebaseable);
+        if !request.joint
+            && state.is_of_several
+            && let Some(method) = chosen(AskedMethod::Merge)
+        {
+            return Ok(method);
+        }
         let (asked, by) = match request.joint {
             true => (AskedMethod::Merge, "a joint request"),
             false => (
@@ -1349,8 +1355,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 "build/approvals.toml",
             ),
         };
-        let method = merge.methods.choose(asked, merge.rebaseable);
-        method.ok_or_else(|| {
+        chosen(asked).ok_or_else(|| {
             Refusal::new(format!("{repo} allows no {asked}; {by} asks for one."))
         })
     }

@@ -144,6 +144,21 @@ impl Rules {
         Rules::among(&texts.ok_or(BuildError::TooMuch)?)
     }
 
+    /// Those of the commit of `files`. Where `others` wrote it and they do not read, the usual ones, and that they do not.
+    pub(crate) fn or_usual(
+        files: &Files<'_>,
+        others: bool,
+    ) -> Result<(Rules, Option<String>), BuildError> {
+        match Rules::at(files) {
+            // The error quotes the file.
+            Err(BuildError::Rules(_)) if others => Ok((
+                Rules::default(),
+                Some(format!("Its {RULES} does not read.")),
+            )),
+            rules => Ok((rules?, None)),
+        }
+    }
+
     /// Those that `texts` of a commit hold, each by its path; the usual ones where they hold none.
     fn among(texts: &Texts) -> Result<Rules, BuildError> {
         let rules = texts.get(RULES).map(|rules| toml::from_str(rules));
@@ -193,6 +208,7 @@ impl Index {
         let code = Code::of(documents, None, &texts, &test_files);
         let items = Items::of(&code).with_entries(&rules);
         let mut index = Index::new(commit, items.items);
+        index.test_files = test_files;
         let gaps = [
             (
                 scripts,
@@ -224,15 +240,7 @@ impl Index {
             commit: &at,
             runner,
         };
-        let mut unruled = None;
-        let rules = match Rules::at(&files) {
-            // The error quotes the file.
-            Err(BuildError::Rules(_)) if compiled.others => {
-                unruled = Some(format!("Its {RULES} does not read."));
-                Rules::default()
-            }
-            rules => rules?,
-        };
+        let (rules, unruled) = Rules::or_usual(&files, compiled.others)?;
         let crates = Crates::of(&compiled.facts, &compiled.packages);
         let joined = Joined::of(&compiled.facts, &crates);
         let known = Known::of(compiled, &crates);
@@ -893,7 +901,7 @@ impl<'c, 's> Items<'c, 's> {
                     })
                 });
                 let name = match words {
-                    "" => program(&known.at.file, symbol.package),
+                    "" => self.program(item).unwrap_or(symbol.package),
                     words => words,
                 };
                 entries.push((item, kind, name.to_owned(), tested));
@@ -906,7 +914,7 @@ impl<'c, 's> Items<'c, 's> {
                 let name = own.map_or(of.1, String::as_str).to_owned();
                 entries.push((item, kind, name, started.contains(&of)));
             } else if self.is_main(item) {
-                let name = program(&known.at.file, symbol.package).to_owned();
+                let name = self.program(item).unwrap_or(symbol.package).to_owned();
                 entries.push((item, Kind::Command, name, true));
             }
         }
@@ -955,6 +963,17 @@ impl<'c, 's> Items<'c, 's> {
             item.entry = Some((kind, name));
             item.tested = tested;
         }
+    }
+
+    /// The program that holds `item`, as cargo names it; none for code of a library. Where the code was read, not compiled,
+    /// the folder in which cargo looks for programs tells it.
+    pub(crate) fn program(&self, item: u32) -> Option<&str> {
+        if let Some(known) = self.code.known {
+            return known.program(self.symbols.get(item as usize)?);
+        }
+        let file = &self.items.get(item as usize)?.at.file;
+        let (_, below) = file.split_once("src/bin/")?;
+        below.split(['/', '.']).next()
     }
 
     /// Whether a program begins at the item.
@@ -1196,14 +1215,6 @@ impl<'c, 's> Items<'c, 's> {
         }
         started
     }
-}
-
-/// The program that the file `file` of `package` belongs to, as cargo names it.
-pub(crate) fn program<'f>(file: &'f str, package: &'f str) -> &'f str {
-    let own = file
-        .split_once("src/bin/")
-        .and_then(|(_, rest)| rest.split(['/', '.']).next());
-    own.unwrap_or(package)
 }
 
 /// Whether `file` is a package's build script, or a module of that name.

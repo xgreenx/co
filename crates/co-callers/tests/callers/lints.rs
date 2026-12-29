@@ -904,9 +904,12 @@ fn a_change_of_a_stored_form_is_named_by_its_type() {
             "`Spelled` needs `userId`, which a stored one may lack, and reads what stood as `user_id` no more",
             "`Tagged` tells its kinds apart in another way",
             "`Fielded` reads what stood as `One.two_words` no more",
-            "`Beside` needs `must`, which a stored one may lack",
         ]
     );
+    let unprovable = brings("stored-unprovable");
+    assert_eq!(unprovable.len(), 1, "{unprovable:?}");
+    let beside = "`Beside` needs `must`, which a stored one may lack: ";
+    assert!(unprovable[0].starts_with(beside), "{unprovable:?}");
     assert_eq!(
         brought[2],
         "`Needs` needs `may`, which a stored one may lack: give `may` `#[serde(default)]`, or lay a `Needs` of the version \

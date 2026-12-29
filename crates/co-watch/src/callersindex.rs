@@ -23,7 +23,6 @@ use std::{
         Mutex,
         OnceLock,
         atomic::{
-            AtomicBool,
             AtomicU64,
             Ordering,
         },
@@ -180,6 +179,23 @@ impl UnderReview {
         }
     }
 
+    /// The last commits of those among the `open` that the change of another one may stand on, which `is_own` tells: requests of
+    /// ours. A ready one was let go by the lints, and a merge of the change would bring what they still ask of a draft, so only
+    /// a change that `is_draft` itself leaves that to it.
+    pub(crate) fn below(
+        open: &[UnderReview],
+        is_own: impl Fn(&UnderReview) -> bool,
+        is_draft: bool,
+    ) -> BTreeSet<Sha> {
+        let others = open.iter().filter(|one| {
+            one.ours
+                && one.name.pull_request().is_some()
+                && !is_own(one)
+                && (is_draft || !one.draft)
+        });
+        others.map(|one| one.head.clone()).collect()
+    }
+
     /// The folder that its head is built in.
     fn place(&self) -> Place {
         match &self.branch {
@@ -204,6 +220,10 @@ pub trait Reviewed: Send + Sync {
     /// Each repository that may have one.
     fn repositories(&self) -> BTreeSet<Repo>;
 
+    /// Hears in which repositories of ours at GitHub somebody works, all of them each time: a request there counts, though no
+    /// task links it and no project names the repository. Who has a fixed list of requests has no use for it.
+    fn work_goes_on_in(&self, _: BTreeSet<Repo>) {}
+
     /// Each open request of `repo`; none while they are not known.
     fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>>;
 }
@@ -213,8 +233,12 @@ impl Reviewed for OpenRequests {
         self.told().repositories()
     }
 
+    fn work_goes_on_in(&self, repos: BTreeSet<Repo>) {
+        OpenRequests::work_goes_on_in(self, repos);
+    }
+
     fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>> {
-        self.told().under_review(repo)
+        self.open_in(repo)
     }
 }
 
@@ -457,7 +481,7 @@ pub struct Building {
     /// What it does as one of ours is to begin.
     pub stand: Stand,
     /// Whether one of ours waits for its place.
-    pub is_awaited: Arc<AtomicBool>,
+    pub is_awaited: Arc<Mutex<bool>>,
 }
 
 /// What the build of a stranger's head does as one of ours is to begin.
@@ -772,6 +796,12 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         let mut turns = Turns::of(&self.state)?;
         let pushed = mem::take(&mut *self.heard.pushed.lock().whole());
         let mut kept = self.note_work(&mut turns, &pushed, now);
+        let ours = turns
+            .lines
+            .worked
+            .repositories()
+            .filter(|repo| named.ours.holds(repo) && self.here.place(repo).is_none());
+        self.reviewed.work_goes_on_in(ours.cloned().collect());
         let repos = self.in_work(&turns, &named);
         kept = kept.and(self.fetch_beside(&named.ours.projects, &pushed, now));
         for repo in &repos {
@@ -1001,6 +1031,13 @@ impl<G: GitHub> CallersIndex<G> {
             let now = time.now();
             let mut due = self.waiting().ours(&turns.lines, now)?;
             kept = kept.and(mem::replace(&mut due.read, Ok(())));
+            // After a start the requests are known only once the pass goes on.
+            for one in &due.requests {
+                let repo = one.name.repo();
+                if self.mains.last(repo).is_none() {
+                    kept = kept.and(self.main_of(repo, now).map(drop));
+                }
+            }
             if due.known {
                 let waiting: Vec<_> = due.requests.iter().map(Head::of).collect();
                 turns.lines.keep_only(&waiting);
@@ -1024,9 +1061,9 @@ impl<G: GitHub> CallersIndex<G> {
             kept = kept.and(self.build_stranger_s(turns, theirs));
             let (waiting, free): (Vec<_>, Vec<_>) = left
                 .into_iter()
-                .partition(|one| self.is_taken(one.name.repo()) && !merges(one));
+                .partition(|one| !merges(one) && self.awaits(one.name.repo()));
             for one in waiting {
-                self.stand_aside(UnderWay {
+                self.aside.insert(UnderWay {
                     repo: one.name.repo().clone(),
                     head: Some(Head::of(one)),
                 });
@@ -1093,8 +1130,8 @@ impl<G: GitHub> CallersIndex<G> {
             self.waits.remove(repo);
             return Ok(());
         };
-        if self.is_taken(repo) {
-            self.stand_aside(own);
+        if self.awaits(repo) {
+            self.aside.insert(own);
             return Ok(());
         }
         let since = *self.waits.entry(repo.clone()).or_insert(now);
@@ -1202,25 +1239,18 @@ impl<G: GitHub> CallersIndex<G> {
             .then(|| self.watched(repo).copy().base(main).ok())?
     }
 
-    /// Has `build`, one of ours, wait for the stranger's which keeps its place. The end of that one brings the next pass.
-    fn stand_aside(&mut self, build: UnderWay) {
-        if let Some(building) = &self.building {
-            building.is_awaited.store(true, Ordering::SeqCst);
-            // One that ended just before this rang for nobody.
-            if building.ended.get().is_some() {
-                self.heard.ring();
-            }
-        }
-        self.aside.insert(build);
-    }
-
-    /// Whether a stranger's build that keeps its place goes on in the folder of `repo`.
-    fn is_taken(&self, repo: &Repo) -> bool {
-        self.building.as_ref().is_some_and(|building| {
-            building.stand.keeps_place()
-                && building.ended.get().is_none()
-                && building.name.repo() == repo
-        })
+    /// Has one of ours in `repo` wait for the stranger's build that keeps its place there, whose end then brings the next pass;
+    /// `false` where none goes on.
+    fn awaits(&self, repo: &Repo) -> bool {
+        let keeps = |one: &&Building| one.stand.keeps_place() && one.name.repo() == repo;
+        self.building
+            .as_ref()
+            .filter(keeps)
+            .is_some_and(|building| {
+                // Said before the end is looked for: one that comes in between rings.
+                *building.is_awaited.lock().whole() = true;
+                building.ended.get().is_none()
+            })
     }
 
     /// Ends the build of a stranger's head that goes on, since one of ours is to begin in `repo`. One that keeps its place
@@ -1318,7 +1348,7 @@ impl<G: GitHub> CallersIndex<G> {
         let part = Part::here();
         let ended = Arc::new(OnceLock::new());
         let (end, heard) = (Arc::clone(&ended), self.heard.clone());
-        let is_awaited = Arc::<AtomicBool>::default();
+        let is_awaited = Arc::<Mutex<bool>>::default();
         let awaited = Arc::clone(&is_awaited);
         let run = move || {
             let ran = AssertUnwindSafe(|| part.does(|| build.run(now)));
@@ -1328,7 +1358,7 @@ impl<G: GitHub> CallersIndex<G> {
             };
             let ended = end.get_or_init(|| ran.unwrap_or_else(Ended::Unkept));
             // One whose answer was not kept is due again at once: where none of ours waits, the next look tries it.
-            if !matches!(ended, Ended::Unkept(_)) || awaited.load(Ordering::SeqCst) {
+            if !matches!(ended, Ended::Unkept(_)) || *awaited.lock().whole() {
                 heard.ring();
             }
         };

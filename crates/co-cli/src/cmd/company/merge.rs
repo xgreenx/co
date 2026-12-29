@@ -90,7 +90,7 @@ use crate::{
 
 /// Merge PRs of a task (an owner of the merge gate): those the merge lines you name ask for, each on its own, or
 /// one at the head you name. Each merges by its repo's method in build/approvals.toml as origin/main has it now, a
-/// joint request by a merge commit, and its merge answers its line. It stops on what the repo's people wrote since
+/// joint request, or one with rows of several members, by a merge commit, and its merge answers its line. It stops on what the repo's people wrote since
 /// the last approval, a reviewer's changes and a failed or running check, until --read names the moment it printed:
 /// what came since stops it again. It stops always at a moved head, a conflict, a person's changes request, a base
 /// that is not the default branch, while that file or build/routing.toml does not read there, or for a change it

@@ -185,6 +185,10 @@ impl Reviewed for OpenChanges {
         repos
     }
 
+    fn work_goes_on_in(&self, repos: BTreeSet<Repo>) {
+        self.requests.work_goes_on_in(repos);
+    }
+
     fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>> {
         let Some(place) = self.here.place(repo) else {
             return self.requests.under_review(repo);

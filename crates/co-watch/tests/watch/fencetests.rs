@@ -1,4 +1,4 @@
-//! The duty that has the tests of the fence run for each new commit.
+//! The duties that have the tests of the fence run for each new commit, and the whole suite for each numbered version.
 
 use std::{
     io,
@@ -25,15 +25,21 @@ use co_watch::{
     fencetests::{
         ChecksNews,
         End,
-        FenceTests,
-        FenceTestsTold,
+        Fenced,
         LastCall,
         RunsTests,
+        SuiteTests,
+        SuiteTestsTold,
+        Tests,
+        Whole,
     },
     hook::Kind,
     prs::Hears as _,
 };
-use jiff::Timestamp;
+use jiff::{
+    Timestamp,
+    civil::time,
+};
 use tempfile::TempDir;
 
 use crate::deploys::event;
@@ -79,39 +85,50 @@ fn not_run() -> End {
 }
 
 /// The duty, and the file of the last call.
-struct Case {
+struct Case<T> {
     _folder: TempDir,
     file: PathBuf,
     starts: Starts,
-    news: ChecksNews,
-    duty: FenceTests<Starts>,
-    told: FenceTestsTold,
+    duty: SuiteTests<T, Starts>,
+    told: SuiteTestsTold,
     ended: i64,
 }
 
-impl Case {
-    fn open() -> Case {
-        let folder = TempDir::new().expect("a folder");
-        let file = folder.path().join("builds/fence-tests.json");
+impl Case<Fenced> {
+    fn open() -> Case<Fenced> {
+        Case::rung().0
+    }
+
+    /// One with what it hears of commits by.
+    fn rung() -> (Case<Fenced>, ChecksNews) {
         let (news, bell) = ChecksNews::of(repo("acme/co"), "ci.yml");
+        (Case::of(Fenced(bell)), news)
+    }
+}
+
+impl<T: Tests> Case<T> {
+    fn of(tests: T) -> Case<T> {
+        let folder = TempDir::new().expect("a folder");
+        let file = folder.path().join("builds/tests.json");
         let starts = Starts::default();
         Case {
-            duty: FenceTests::of(starts.clone(), file.clone(), bell).expect("the duty"),
+            duty: SuiteTests::of(tests, starts.clone(), file.clone()).expect("the duty"),
             _folder: folder,
             file,
             starts,
-            news,
-            told: FenceTestsTold::default(),
+            told: SuiteTestsTold::default(),
             ended: 0,
         }
     }
 
     /// Whether a pass starts the program, and what it tells.
     fn pass(&mut self) -> (bool, Vec<Tell>) {
-        let tells = self
-            .duty
-            .pass(&mut self.told, Timestamp::UNIX_EPOCH)
-            .expect("a pass");
+        self.pass_at(Timestamp::UNIX_EPOCH)
+    }
+
+    /// The same at `now`.
+    fn pass_at(&mut self, now: Timestamp) -> (bool, Vec<Tell>) {
+        let tells = self.duty.pass(&mut self.told, now).expect("a pass");
         (self.starts.0.swap(0, Ordering::Relaxed) == 1, tells)
     }
 
@@ -200,6 +217,59 @@ fn a_run_is_followed_by_a_look_for_the_next_commit() {
     assert!(case.after(ran('a', &[])).0);
 }
 
+/// Breaks: start the whole suite at the daemon's start, or at each pass of its window; start it long after its time; or leave
+/// out the day after, or a window that goes on past midnight.
+#[test]
+fn the_whole_suite_is_tried_once_a_day_from_its_time_on() {
+    let at = |text: &str| text.parse::<Timestamp>().expect("a time");
+    for (from, passes) in [
+        (
+            time(2, 0, 0, 0),
+            [
+                ("2026-12-27T23:30:00Z", false),
+                ("2026-12-28T01:59:00Z", false),
+                ("2026-12-28T02:40:00Z", true),
+                ("2026-12-28T03:40:00Z", false),
+                ("2026-12-28T12:00:00Z", false),
+                ("2026-12-29T02:10:00Z", true),
+            ],
+        ),
+        (
+            time(23, 30, 0, 0),
+            [
+                ("2026-12-27T01:31:00Z", false),
+                ("2026-12-27T23:29:00Z", false),
+                ("2026-12-28T00:20:00Z", true),
+                ("2026-12-28T01:20:00Z", false),
+                ("2026-12-28T23:29:00Z", false),
+                ("2026-12-28T23:31:00Z", true),
+            ],
+        ),
+    ] {
+        let mut case = Case::of(Whole(from));
+        for (now, starts) in passes {
+            assert_eq!(case.pass_at(at(now)), (starts, vec![]), "{from} {now}");
+        }
+    }
+}
+
+/// Break: name the tests of the sandbox where the whole suite failed.
+#[test]
+fn a_lead_hears_which_tests_of_a_numbered_version_fail() {
+    let mut case = Case::of(Whole(time(2, 0, 0, 0)));
+    let (started, told) = case.after(ran('a', &["one"]));
+    assert!(!started, "its end starts no other");
+    let [told] = <[Tell; 1]>::try_from(told).expect("a word");
+    let says = format!(
+        "**Tests of a numbered version fail on this Mac, at {}:**",
+        commit('a')
+    );
+    assert!(
+        told.text.starts_with(&says) && told.text.contains("- `one`"),
+        "{told:?}"
+    );
+}
+
 /// Breaks: hear of a run that goes on, of a member's branch, or of another workflow or repository.
 #[test]
 fn the_checks_of_a_commit_on_main_ring() {
@@ -235,7 +305,7 @@ fn the_checks_of_a_commit_on_main_ring() {
         .into_iter()
         .chain(other.into_iter().map(|event| (event, false)))
     {
-        let Case { duty, news, .. } = Case::open();
+        let (Case { duty, .. }, news) = Case::rung();
         let mut bell = duty.news().expect("the news").expect("a bell");
         news.hear(&heard);
         // Nobody rings from here on, so a wait ends.

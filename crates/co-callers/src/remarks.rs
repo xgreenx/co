@@ -31,6 +31,9 @@ pub struct Remarks {
     /// What it did not look at for a fault of the commit, a clause each with why. Behind a crate that does not compile stand
     /// those that need it.
     pub unread: BTreeSet<String>,
+    /// The same of what the check of a push does not look at: a warning, an error or a gap in another workspace of the commit.
+    #[serde(default)]
+    pub beside: BTreeSet<String>,
     /// The compiler's remarks, as data, that offer a rewrite which is right as it is, by the folder of their workspace in the
     /// repository: from there they name each file.
     #[serde(default)]
@@ -46,9 +49,18 @@ impl Remarks {
         }
     }
 
-    /// Whether clippy looked at all of the commit and has nothing against it.
+    /// Whether clippy looked at all that the check of a push does, and has nothing against it.
     pub fn is_clean(&self) -> bool {
         self.said.is_empty() && self.more == 0 && self.unread.is_empty()
+    }
+
+    /// These, and beside them what `all`, of which they are a part, has more.
+    pub(crate) fn with_beside(mut self, all: Remarks) -> Remarks {
+        let texts = all.said.into_iter().chain(all.unread);
+        self.beside = texts
+            .filter(|text| !self.said.contains(text) && !self.unread.contains(text))
+            .collect();
+        self
     }
 
     /// Its lines in the log of a check that refuses each warning.
@@ -64,9 +76,16 @@ impl Remarks {
                 writeln!(f, "error: not looked at: {text}")?;
             }
             match self.more {
-                0 => Ok(()),
-                more => writeln!(f, "error: {more} more are not shown"),
+                0 => {}
+                more => writeln!(f, "error: {more} more are not shown")?,
             }
+            for text in &self.beside {
+                writeln!(
+                    f,
+                    "note: in another workspace, which refuses nothing: {text}"
+                )?;
+            }
+            Ok(())
         })
     }
 

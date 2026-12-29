@@ -306,10 +306,10 @@ impl Mark {
             };
             let packages = tests.links.packages.iter();
             let own = packages.filter(|(folder, _)| within(folder));
-            let (home, package) = own.max_by_key(|(folder, _)| folder.len())?;
-            let read = tests.scripts.get(package)?.iter().map(|read| &read.path);
+            let (folder, home) = own.max_by_key(|(folder, _)| folder.len())?;
+            let read = tests.scripts.get(&home.name)?.iter().map(|read| &read.path);
             // Its whole package stands there for a script that names no file.
-            let named = read.filter(|path| *path != home && !path.is_empty());
+            let named = read.filter(|path| *path != folder && !path.is_empty());
             Some(named.cloned().collect())
         };
         Mark {

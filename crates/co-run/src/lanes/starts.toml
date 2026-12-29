@@ -1,0 +1,49 @@
+# The programs that `co <name>` starts with the words behind the name. `[start.<name>]` of `lanes.toml` takes the place of
+# the whole row of its name, and a new name adds a program.
+#
+# start          what the queue starts, before the program's own words; `cargo` and `forge` alone start the daemon's copy
+# here           what stands in place of `start` for what starts at once
+# light          its commands, and options without a command, that start at once
+# options_after  it reads its own options behind a command as it does before one
+# instead        the way on for a command that is refused
+# aliases        its short names of commands
+# valued         its options before a command that take the next word, besides cargo's
+
+[start.cargo]
+start = ["cargo"]
+light = [
+  "add", "remove", "update", "generate-lockfile", "fetch", "clean", "info", "search", "metadata", "tree", "pkgid",
+  "locate-project", "read-manifest", "version", "help",
+]
+options_after = true
+instead = { install = "the queue builds a program by `co run add`, or ask the lead" }
+aliases = { b = "build", c = "check", d = "doc", r = "run", t = "test" }
+
+[start.forge]
+start = ["forge"]
+light = ["config", "remappings", "tree", "fmt", "help"]
+options_after = true
+instead = { install = "a new dependency goes into a pull request: ask the lead" }
+aliases = { b = "build", t = "test" }
+valued = ["--root", "--config-path"]
+
+# Playwright lies in the project's own folder of programs, which npx finds. Without `--yes=false` npx would fetch the
+# registry's newest where the project has none, past any lockfile, and run it.
+[start.playwright]
+start = ["npx", "playwright"]
+here = ["npx", "--yes=false", "playwright"]
+light = ["show-report", "show-trace", "help"]
+options_after = true
+
+# What a program may not do, by the file name of any word that starts it, whatever its row is called. `[guard.<program>]` of
+# `lanes.toml` adds to these.
+#
+# owners      its commands that act on a registry in the owner's name
+# past_clone  the options that point a command past the clone it starts in
+
+[guard.cargo]
+owners = ["login", "logout", "owner", "publish", "yank"]
+past_clone = { clean = ["--target-dir", "--manifest-path", "--config", "-C"] }
+
+[guard.forge]
+past_clone = { fmt = ["--root", "--config-path"] }

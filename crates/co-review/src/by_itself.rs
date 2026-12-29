@@ -839,7 +839,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if standing.merge.status == MergeStatus::Unknown {
             leaves.push(Leaves::Unsettled);
         }
-        let merge = match self.method(request, &standing.merge) {
+        let merge = match self.method(request, state) {
             Ok(how) => Some(Act::Merge {
                 pr: pr.clone(),
                 head: request.sha.clone(),

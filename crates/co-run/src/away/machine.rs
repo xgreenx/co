@@ -68,10 +68,13 @@ use super::{
         Side,
     },
 };
-use crate::each::{
-    Each,
-    Ending,
-    Mark,
+use crate::{
+    each::{
+        Each,
+        Ending,
+        Mark,
+    },
+    turn::NOT_NOW,
 };
 
 /// What the machine says while every place is taken: how many calls came earlier.
@@ -639,12 +642,17 @@ impl Heard<'_> {
         }
     }
 
-    /// That the job has no end of its own, with the last lines of the part whose output came then.
-    fn lost(&self) -> Stays {
+    /// The last lines of the part whose output came last.
+    fn told(&self) -> Vec<String> {
         let told = self.parts.get(self.at).into_iter();
         let told = told.flat_map(|part| part.told.iter().rev());
-        let told = told.map(|line| line.plain().chars().take(TOLD_LINE).collect());
-        Stays::Lost(told.collect())
+        told.map(|line| line.plain().chars().take(TOLD_LINE).collect())
+            .collect()
+    }
+
+    /// That the job has no end of its own, with its last lines.
+    fn lost(&self) -> Stays {
+        Stays::Lost(self.told())
     }
 
     /// Writes a line of this process into the log of the part whose output comes now.
@@ -764,21 +772,30 @@ impl Heard<'_> {
         let is_whole = self.parts.iter().all(|part| part.ending.is_some());
         let mut endings = self.parts.iter().filter_map(|part| part.ending);
         let all_passed = endings.all(|end| end.code == 0);
-        // A script that failed otherwise than by a command's end tells nothing of them.
+        // Its script may fail before a command or after the last one: the next time it would again. One that says "not now", or
+        // that calls passed what did not pass, tells nothing of them.
         let is_known = match code {
             0 => is_whole && all_passed,
-            _ => is_cut || is_whole && !all_passed,
+            NOT_NOW => is_cut || is_whole,
+            _ => true,
         };
         if !is_known {
             return Err(self.lost());
         }
-        let told = self.parts.into_iter().map(|part| match part.ending {
+        let last = self.told().join(" / ");
+        let told = self.parts.into_iter().map(|mut part| match part.ending {
             Some(end) => part.told(end.code, Some(end.took)),
             // The machine ended the job in it, as it does past its time.
             None if part.has_begun => part.told(code, None),
-            None => Err(Stays::Here(format!(
+            None if is_cut => Err(Stays::Here(format!(
                 "it was not reached: the machine ended the job with {code} in a command before it"
             ))),
+            None => {
+                part.log.say(&format!(
+                    "away: ended with {code} before it began, in the script of the other machine; its last lines: {last}"
+                ));
+                Ok(code)
+            }
         });
         Ok(Some(told.collect()))
     }

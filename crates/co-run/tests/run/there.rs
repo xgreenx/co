@@ -1281,6 +1281,32 @@ fn a_job_ended_past_its_time_fails_in_the_command_under_way() -> Outcome {
     Ok(())
 }
 
+/// Break: count the job as lost. It then begins anew until its push has waited long enough, and the commit goes out unchecked.
+#[test]
+fn a_job_whose_own_script_fails_is_a_failed_run_for_each() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let (what, _) = bench.carrying()?;
+    let call = format!(
+        "{}\n{STARTED}\necho 'no space is left'\n{}",
+        bench.hears("none"),
+        ends(1)
+    );
+    let id = queue.sent_by(&bench, what, &call)?;
+    let failed = State::Ended(End::Failed(Some(1)));
+    assert_eq!(queue.ended(id), failed, "{}", queue.output(id));
+    let first = queue.runs.one(id)?.entry;
+    let [second] = &queue.runs.carried(&first)?[..] else {
+        return Err(queue.output(id).into());
+    };
+    assert_eq!(second.state, failed);
+    for run in [id, second.entry.id] {
+        let said = queue.output(run);
+        assert!(said.contains("its last lines: no space is left"), "{said}");
+    }
+    assert_eq!(first.losses, 0);
+    Ok(())
+}
+
 /// Breaks: end the runs of a job that nobody took; or start only the first of them when the machine answers.
 #[test]
 fn runs_that_go_together_wait_together_for_a_closed_machine() -> Outcome {

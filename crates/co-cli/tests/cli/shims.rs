@@ -1004,7 +1004,8 @@ fn a_member_s_pull_request_starts_as_a_draft() -> Result<(), Box<dyn Error>> {
         "{said}"
     );
     // The daemon is asked with the changed files in hand, and none answers here.
-    let asked = "the other open requests were not looked at: co daemon not answering";
+    let asked =
+        "no draft is opened: how many there are was not read: co daemon not answering";
     assert!(said.contains(asked), "{said}");
     let ready = "query=mutation { markPullRequestReadyForReview(input: {pullRequestId: 1}) { clientMutationId } }";
     let said = open(&["api", "graphql", "-f", ready])?;
@@ -1012,6 +1013,64 @@ fn a_member_s_pull_request_starts_as_a_draft() -> Result<(), Box<dyn Error>> {
         said.starts_with("gh-app: nothing is sent: a pull request"),
         "{said}"
     );
+    Ok(())
+}
+
+/// Where nobody tells how many drafts there are, no call makes one more, and what the API opens is sent for no member, one
+/// without a task too. gh does not start. Breaks: let a draft go on where the daemon does not answer; or send an API call
+/// of a member without a task, or one that names its repository by number.
+#[test]
+fn a_draft_that_nobody_counts_is_not_opened() -> Result<(), Box<dyn Error>> {
+    let folder = TaskFolder::open();
+    let task = folder.staffed();
+    let repo = task.repos.first().ok_or("a repository")?.to_string();
+    let company = Copied::new()?;
+    company.asks()?;
+    company.checkout.init("main");
+    let bin = short_home();
+    let ran = bin.path().join("ran");
+    bin.path().join("gh").script(&format!(
+        "#!/bin/sh\ncase \"$1 $2\" in \"alias \"*|\"pr view\") ;; *) echo \"$@\" >> '{}' ;; esac\n",
+        ran.display()
+    ))?;
+    let said = |session: &str, args: &[&str]| -> Result<String, Box<dyn Error>> {
+        let done = Command::new(company.checkout.join("bin/co-test"))
+            .args(["gh-app", "gh"])
+            .args(args)
+            .current_dir(bin.path())
+            .env_clear()
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.path().display()))
+            .env("HOME", bin.path())
+            .env("CO_STORE", folder.root())
+            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{session}"))
+            .env("CLAUDE_CODE_SESSION_ID", format!("claude-{session}"))
+            .output()?;
+        assert!(!done.status.success(), "{args:?}");
+        Ok(String::from_utf8(done.stderr)?)
+    };
+    for args in [
+        &["pr", "create", "--draft", "--title", "x", "--body", "y"][..],
+        &["pr", "revert", URL, "--draft"],
+        &["pr", "ready", URL, "--undo=1"],
+        &["pr", "reopen", URL],
+    ] {
+        let said = said("developer", &[args, &["-R", &repo]].concat())?;
+        let held = "gh-app: no draft is opened: how many there are was not read: ";
+        assert!(said.contains(held), "{args:?}: {said}");
+    }
+    let back = "query=mutation { convertPullRequestToDraft(input: {pullRequestId: 1}) { clientMutationId } }";
+    for args in [
+        &["api", "graphql", "-f", back][..],
+        &["api", "repos/other/shop/pulls", "-F", "draft=true"],
+        &["api", "repositories/7/pulls", "-F", "draft=true"],
+    ] {
+        for session in ["developer", "stranger"] {
+            let said = said(session, args)?;
+            let held = "gh-app: nothing is sent: a pull request";
+            assert!(said.starts_with(held), "{session}, {args:?}: {said}");
+        }
+    }
+    assert!(!ran.exists(), "{}", fs::read_to_string(&ran)?);
     Ok(())
 }
 

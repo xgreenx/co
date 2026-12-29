@@ -34,9 +34,6 @@ use co_watch::{
 use super::Queue;
 use crate::cmd::callers::Here;
 
-/// How long a push waits for the build of its commit: past the longest that one takes, with one before it.
-const LONGEST: Duration = Duration::from_secs(15 * 60);
-
 /// The least time between two asks for one build.
 const PAUSE: Duration = Duration::from_secs(2);
 
@@ -95,10 +92,10 @@ impl AsksDaemon<'_, '_, '_> {
                         .map_err(Refusal::of)?;
                     is_handed = true;
                 }
-                Looked::UnderWay if began.elapsed() > LONGEST => {
+                Looked::UnderWay if began.elapsed() > Pushed::LONGEST => {
                     return Err(Refusal::new(format!(
                         "its build did not end in {} minutes",
-                        LONGEST.as_secs() / 60
+                        Pushed::LONGEST.as_secs() / 60
                     )));
                 }
                 Looked::UnderWay => thread::sleep(PAUSE.saturating_sub(asked.elapsed())),

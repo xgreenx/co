@@ -463,8 +463,7 @@ impl Tools<'_> {
     fn changed(&self, base: &str) -> Result<Changed, RunError> {
         let since = Changed::since(base);
         let told = self.git(&[&Changed::ARGS[..], &[&since]].concat())?;
-        let lines: Vec<String> = told.lines().map(str::to_owned).collect();
-        Ok(Changed::from(lines.as_slice()))
+        Ok(Changed::from(told.as_str()))
     }
 
     /// Puts this folder's commits onto the branch of `into` by a merge, made in a folder of its own. Where they stand there

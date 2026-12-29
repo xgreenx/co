@@ -1,5 +1,5 @@
-# Which values that serde writes no other version of this program reads: `stored-form` does not ask about them. A line counts
-# for a change once it stands in the commit that the change begins at.
+# Which values that serde writes no other version of this program reads: `stored-form` and `stored-unprovable` do not ask about
+# them. A line counts for a change once it stands in the commit that the change begins at.
 
 # What goes over a socket. A daemon refuses a command of another build.
 [[socket]]

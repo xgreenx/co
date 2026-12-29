@@ -46,9 +46,11 @@ use co_store::{
     roster::Roster,
     store::{
         ReadStore,
+        StoreError,
         Write,
     },
     task::{
+        Listing,
         Named as _,
         SinceSize,
         Task,
@@ -123,6 +125,8 @@ pub struct Judgment<'a> {
     pub taken: Option<At>,
     /// Who has a seat of the change now.
     pub reading: &'a [HasSeat],
+    /// Every task, where the caller has read them; with none the write reads them.
+    pub tasks: Option<&'a Listing>,
 }
 
 /// A message a typed review names, as the messages log holds it.
@@ -414,7 +418,8 @@ impl Company<'_> {
     /// On a PR, the member that linked it records its self-review and every other member a review. A standing
     /// member reviews a PR or a push of any task in its role's position, under its staff name. The text is
     /// the verdict's thread message, written in the same commit; without it the note is. An approve of a PR names its
-    /// live head. A typed review (`co verdict --findings`), at the live head, gives the decision and the message: a
+    /// live head and, plain or typed, leaves no finding of its role above a low severity open. A typed review
+    /// (`co verdict --findings`), at the live head, gives the decision and the message: a
     /// review in a role `reviews.toml` lists as a seat, by a member in Claude Code, is one, but for an approve that
     /// agrees with the team lead's decision over its `changes`. A typed read of the change since its reviewer's own
     /// last verdict is measured from the git objects of the clone and capped
@@ -620,26 +625,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             None => task,
         };
         let member = task.member_id(&self.session.id).to_owned();
-        if let Some(on_pr) = &pr
-            && asked.on_behalf.is_none()
-            && task.self_reviewer(on_pr.change) != Some(&member)
-            && task.has_written(on_pr.change, &member)
-        {
-            return Err(Refusal::new(format!(
-                "you wrote a part of {}, so another member reviews it. Tell its author by message what you see.",
-                on_pr.change
-            ))
-            .into());
-        }
-        let seated = match pr {
-            Some(on_pr) => self.seated(&task, on_pr.change, role.as_str())?,
-            None => false,
+        let staff = self.store.as_ref().roster()?;
+        let writer = self.member_of(&task, &staff).unwrap_or(&self.session.id);
+        let wrote = match (pr, asked.tasks) {
+            (Some(on_pr), _) if task.has_written(on_pr.change, writer) => true,
+            (Some(on_pr), Some(tasks)) => tasks.has_written(on_pr.change, writer),
+            (Some(on_pr), None) => write.tasks()?.has_written(on_pr.change, writer),
+            (None, _) => false,
         };
         let beside = match pr {
-            Some(on_pr) => self.beside(&task, on_pr.change)?,
+            Some(on_pr) => self.beside(&task, on_pr.change, (writer, wrote))?,
             None => None,
         };
-        let staff = self.store.as_ref().roster()?;
         let second = pr.zip(sha).filter(|_| beside.is_none());
         let second = second.map(|(on_pr, sha)| Second {
             task: &task,
@@ -654,18 +651,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if let Some(why) = second.as_ref().and_then(Second::refusal) {
             return Err(why.into());
         }
-        let is_typed = match pr {
-            Some(on_pr) => {
-                seated
-                    || self.reviews_own(
-                        &task,
-                        on_pr.change,
-                        role.as_str(),
-                        asked.on_behalf,
-                    )?
-            }
-            None => false,
-        };
+        // Whoever wrote a part of it gives typed fields as a seat does, so a fault that they know is a finding too. What the
+        // manager records for its subagent is not the writer's own.
+        let is_typed = pr.is_some()
+            && !(wrote && asked.on_behalf.is_some())
+            && self.is_typed_in(role.as_str(), &staff)?;
         let mut text = asked.text.map(str::to_owned);
         let mut back = Vec::new();
         let mut lifts = BTreeMap::new();
@@ -787,7 +777,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 role: &role,
                 files: &head.files,
             };
-            if seated
+            if is_typed
+                && !wrote
                 && decision == Decision::Approve
                 && typed.back().is_none()
                 && approver.asked()
@@ -802,12 +793,6 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let own = found.into_iter().flat_map(|at| typed.kept(&member, at));
             let of_others = ended.iter().flat_map(|(lift, one)| lift.kept(one.member));
             judged = own.chain(of_others).collect();
-            if decision == Decision::Approve
-                && let Some(why) =
-                    Self::still_open(&task, (on_pr.change, &member, &role), &judged)
-            {
-                return Err(why.into());
-            }
             lifts = ended
                 .iter()
                 .filter(|(_, one)| one.verdict.decision == Decision::Changes)
@@ -819,6 +804,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let rendered = typed.text(since.as_ref().map(|base| &base.sha), &said);
             self.clean(&rendered)?;
             text = Some(rendered);
+        }
+        if let Some(on_pr) = pr
+            && decision == Decision::Approve
+            && let Some(why) =
+                Self::still_open(&task, (on_pr.change, &member, &role), &judged)
+        {
+            return Err(why.into());
         }
         let judges = |by: &str| lifts.contains_key(by);
         if let Some(why) = second.and_then(|second| second.unjudged(judges)) {
@@ -898,18 +890,32 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         })
     }
 
+    /// Whether `member` wrote a part of `pr`, which `task` links: a row of another task that went into it counts too.
+    fn has_part_in(
+        tasks: &impl Tasks,
+        task: &Task,
+        pr: &impl NamesChange,
+        member: &str,
+    ) -> Result<bool, StoreError> {
+        if task.has_written(pr, member) {
+            return Ok(true);
+        }
+        Ok(tasks.tasks()?.has_written(pr, member))
+    }
+
     /// Whether this review of a PR is a seat's, recorded as typed fields: a role `reviews.toml` lists, reviewed in
-    /// Claude Code, and not the author's self-review. A standing session that is no member of the task writes as
-    /// itself, as the author of a PR it took from a member that left.
+    /// Claude Code, and not the review of one who wrote a part of it. A standing session that is no member of the task
+    /// writes as itself, as the author of a PR it took from a member that left.
     pub(crate) fn seated(
         &self,
+        tasks: &impl Tasks,
         task: &Task,
         pr: &impl NamesChange,
         role: &str,
     ) -> Result<bool, CompanyError> {
         let staff = self.store.as_ref().roster()?;
         let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
-        if task.self_reviewer(pr) == Some(writer) {
+        if Self::has_part_in(tasks, task, pr, writer)? {
             return Ok(false);
         }
         self.is_typed_in(role, &staff)
@@ -959,31 +965,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .collect();
         Some(Refusal::new(format!(
             "approve with open finding(s) of a medium or high severity: {}. They are mended in this request, so the \
-             decision is changes, unless your review says for each what ended it, under `prior`, or under `lifts` for another's",
+             decision is changes, unless your review in `--findings <file.json>` says for each what ended it, under `prior`, or \
+             under `lifts` for another's",
             open.join("; ")
         )))
     }
 
-    /// Whether this session's verdict on a change is its author's own review of it, given in Claude Code in a role that reviews: that is typed fields as a
-    /// seat's is, so a fault that its author knows is a finding too.
-    fn reviews_own(
-        &self,
-        task: &Task,
-        change: &ChangeName,
-        role: &str,
-        on_behalf: Option<&str>,
-    ) -> Result<bool, CompanyError> {
-        if on_behalf.is_some() {
-            return Ok(false);
-        }
-        let staff = self.store.as_ref().roster()?;
-        let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
-        Ok(task.self_reviewer(change) == Some(writer)
-            && self.is_typed_in(role, &staff)?)
-    }
-
-    /// Why this session's review of `pr`, a draft, is not recorded; none for its author, whose self-review comes before
-    /// it is ready. A review `on_behalf` of another position is never the author's.
+    /// Why this session's review of `pr`, a draft, is not recorded; none for whoever wrote a part of it, whose own
+    /// review comes before it is ready. A review `on_behalf` of another position is never the author's.
     pub fn too_early(
         &self,
         task_id: &str,
@@ -993,7 +982,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let task = self.store.as_ref().load(task_id)?;
         let staff = self.store.as_ref().roster()?;
         let writer = self.member_of(&task, &staff).unwrap_or(&self.session.id);
-        if on_behalf.is_none() && task.self_reviewer(pr) == Some(writer) {
+        if on_behalf.is_none()
+            && Self::has_part_in(self.store.as_ref(), &task, pr, writer)?
+        {
             return Ok(None);
         }
         Ok(Some(Refusal::new(format!(
@@ -1001,18 +992,21 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         ))))
     }
 
-    /// The limit that keeps this session from a review seat on a PR, in words; none for a member without one and for the
-    /// author, whose self-review takes no seat.
+    /// What keeps this session from a review seat on a PR, in words: a part of it that it wrote, or a limit. None for a
+    /// member without either and for the author, whose self-review takes no seat.
     fn beside(
         &self,
         task: &Task,
         pr: &impl NamesChange,
+        (writer, wrote): (&str, bool),
     ) -> Result<Option<String>, CompanyError> {
-        let staff = self.store.as_ref().roster()?;
-        let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
         if task.self_reviewer(pr) == Some(writer) {
             return Ok(None);
         }
+        if wrote {
+            return Ok(Some("wrote a part of it".to_owned()));
+        }
+        let staff = self.store.as_ref().roster()?;
         let Some(member) = staff.by_session(writer) else {
             return Ok(None);
         };

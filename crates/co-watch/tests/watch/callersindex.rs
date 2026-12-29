@@ -74,6 +74,7 @@ use co_github::{
     Known,
     Mirror,
     Mirrors,
+    OpenPull,
     Source,
 };
 use co_messages::msg::traffic::Works;
@@ -157,6 +158,23 @@ impl Reviewed for Comes {
             open.retain(|request| *request == self.open.0[0]);
         }
         Some(open)
+    }
+}
+
+/// None of a repository until a build began, as after a start of the daemon.
+struct NotYetTold(Comes);
+
+impl Reviewed for NotYetTold {
+    fn repositories(&self) -> BTreeSet<Repo> {
+        match self.0.compiler.asked().is_empty() {
+            true => BTreeSet::new(),
+            false => self.0.repositories(),
+        }
+    }
+
+    fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>> {
+        let is_told = !self.0.compiler.asked().is_empty();
+        is_told.then(|| self.0.under_review(repo)).flatten()
     }
 }
 
@@ -1975,6 +1993,29 @@ fn ours_that_waits_for_a_stranger_s_build_is_looked_at_once_its_twenty_minutes_a
     yard.frees(2);
 }
 
+/// Break: take a main branch that stood aside for one that waits, though its repository left the project and the stranger's
+/// build is of another.
+#[test]
+fn a_main_branch_whose_repository_left_waits_for_no_build_of_another() {
+    let (mut yard, mut open) = Yard::busy_with(&[(2, 2)]);
+    let beside = UnderReview {
+        ours: false,
+        ..yard.ours_beside(8)
+    };
+    open.push(beside.clone());
+    assert_eq!(yard.pass(120, &open), [Place::Stranger(2)]);
+    Desk::merged(&yard.origin, 5);
+    yard.duty.looked.clear();
+    yard.duty.fetched.clear();
+    assert_eq!(yard.pass(125, &open), []);
+    assert_eq!(yard.duty.next(Desk::at(126)), Some(Desk::at(140)));
+    yard.desk.project(&["a/b"]);
+    yard.frees(2);
+    assert_eq!(yard.pass(240, &[beside]), [Place::Stranger(8)]);
+    assert_eq!(yard.duty.next(Desk::at(241)), None);
+    yard.frees(8);
+}
+
 /// Break: name a moment for a build that keeps its place alone, and a main branch that asked for the place before the twenty
 /// minutes were over waits for the next look.
 #[test]
@@ -2050,6 +2091,27 @@ fn a_change_that_a_command_points_at_goes_before_a_stranger_s_build_that_keeps_i
     let pointed = [true, false].map(|first| Place::Pointed { first });
     assert_eq!(built[..2], pointed);
     assert_eq!(built[2..], [Place::Stranger(2)]);
+}
+
+/// Break: ask for the name of a main branch only as a pass begins, and a head of ours waits for the end of all that commands
+/// pointed at.
+#[test]
+fn a_head_of_ours_that_is_known_once_the_first_pass_goes_on_is_built_in_it() {
+    let mut yard = Yard::new();
+    let open = Open(vec![yard.ours(5, 3)]);
+    yard.points_at("o/r", &yard.origin);
+    let (elsewhere, _) = yard.desk.main_of("z/z");
+    yard.points_at("z/z", &elsewhere);
+    let compiler = yard.desk.compiler.clone();
+    yard.duty.reviewed = Arc::new(NotYetTold(Comes { open, compiler }));
+    yard.duty
+        .pass(&mut KeepsNothing, Desk::at(0))
+        .expect("a pass");
+    let places = yard.desk.compiler.places();
+    let places: Vec<_> = places.iter().map(|(place, _)| *place).collect();
+    let [first, second] = [true, false].map(|first| Place::Pointed { first });
+    let ours = Place::Request(5);
+    assert_eq!(places, [first, second, ours, first, second]);
 }
 
 /// Break: stop it for a change of another repository, beside which it can go on.
@@ -3059,6 +3121,85 @@ fn a_repository_of_ours_comes_in_by_itself() {
     // Long after the last run and push.
     let days = 5 * 24 * 60;
     assert_eq!(pass(&taken, days), ["far/held".to_owned()].into());
+}
+
+/// Breaks, each in turn: list the open requests of the projects alone; ask GitHub for those of a repository that somebody ran
+/// something in and that is not ours, or of one of this computer; go on asking where nobody works any more; tell that a
+/// repository has none before GitHub listed them; or wake nobody once it told that there is none.
+#[test]
+fn an_open_request_is_read_wherever_somebody_works() {
+    let (desk, shop) = (Desk::new(), Shop::new());
+    let ran: Repo = "our/ran".parse().expect("a repository");
+    let (origin, _) = desk.main_of("our/ran");
+    let head = Desk::head(&origin, 2);
+    for repo in ["their/ran", "this.computer/shop"] {
+        desk.main_of(repo);
+    }
+    for repo in ["our/ran", "their/ran", "this.computer/shop"] {
+        desk.run(repo, 1);
+    }
+    let request = |repo: &str| {
+        let link = format!("https://github.com/{repo}/pull/7");
+        OpenPull {
+            pr: link.parse().expect("a link"),
+            title: String::new(),
+            body: String::new(),
+            draft: false,
+            opened: Desk::at(0).into(),
+            branch: "patch".to_owned(),
+            base: "trunk".to_owned(),
+            fork: true,
+            ours: false,
+            lines: 1,
+            files: Vec::new(),
+            commits: vec![head.clone()],
+        }
+    };
+    let mut github = FakeGitHub::new();
+    for repo in ["our/ran", "their/ran"] {
+        github.open_in.insert(repo.to_owned(), vec![request(repo)]);
+    }
+    let github = Arc::new(github);
+    let looks = shop.looks_at(Arc::clone(&github));
+    let lists = || {
+        github.take_calls();
+        shop.requests.list_open(&looks);
+        let calls = github.take_calls();
+        calls.get("open_pulls").map_or(0, |called| called.calls)
+    };
+    let told = || {
+        let open = shop.open.under_review(&ran);
+        open.map(|open| open.into_iter().map(|one| one.name).collect::<Vec<_>>())
+    };
+    let pass = |minutes| {
+        let mut duty = CallersIndex {
+            hooks: Hooks::of(&["our".to_owned()]),
+            reviewed: shop.open.clone(),
+            here: shop.open.here.clone(),
+            ..desk.duty(FakeGitHub::new(), &[])
+        };
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+    };
+    // Those of the projects, which stand from then on.
+    lists();
+    assert_eq!(told(), Some(Vec::new()), "nobody is known to work there");
+    pass(2);
+    assert_eq!(told(), None, "not listed yet");
+    assert_eq!(lists(), 1, "that repository alone");
+    assert_eq!(told(), Some(vec![request("our/ran").pr.into()]));
+    assert_eq!(lists(), 0, "nothing moved");
+
+    desk.main_of("our/quiet");
+    desk.run("our/quiet", 3);
+    pass(4);
+    let looked = shop.requests.looked();
+    assert_eq!(lists(), 1, "the new one alone");
+    assert_ne!(shop.requests.looked(), looked, "its index waits for that");
+
+    pass(5 * 24 * 60);
+    assert_eq!(lists(), 0);
+    assert_eq!(told(), Some(Vec::new()), "nobody works there any more");
 }
 
 /// Break: look for requests at the start of a pass alone.

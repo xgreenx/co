@@ -1,7 +1,10 @@
 //! What clippy says of a commit that a member is about to push.
 
 use std::{
-    fs,
+    fs::{
+        self,
+        File,
+    },
     path::PathBuf,
     sync::{
         Arc,
@@ -9,6 +12,7 @@ use std::{
         atomic::AtomicUsize,
     },
     thread,
+    time::SystemTime,
 };
 
 use co_callers::{
@@ -66,15 +70,11 @@ impl Clone {
         let desk = Desk::new();
         let (path, base) = desk.main_of("o/r");
         let head = Desk::head(&path, 2);
-        let (news, heard) = desk.hears();
-        let state = desk.state.path().to_owned();
-        let members = state.join("members");
-        let settings = state.join("settings");
+        let (builds, heard) = Clone::starts(&desk);
+        let settings = desk.state.path().join("settings");
         fs::create_dir(&settings).expect("a folder");
         let here = "programs = [\"cargo\"]\n[repo.\"o/r\"]\nclippy = \"here\"\n";
         fs::write(settings.join("lanes.toml"), here).expect("written");
-        let compiler = Arc::new(desk.compiler.clone());
-        let builds = PushBuilds::of((state, members), compiler, Arc::new(news));
         Clone {
             served: Arc::new(ClippyServed {
                 build: Build::at(settings),
@@ -100,6 +100,23 @@ impl Clone {
             _heard: heard,
             desk,
         }
+    }
+
+    /// The builds of a daemon that starts at `desk`, and what hears of them.
+    fn starts(desk: &Desk) -> (PushBuilds, IndexHeard) {
+        let (news, heard) = desk.hears();
+        let state = desk.state.path().to_owned();
+        let members = state.join("members");
+        let compiler = Arc::new(desk.compiler.clone());
+        let builds = PushBuilds::of((state, members), compiler, Arc::new(news));
+        (builds, heard)
+    }
+
+    /// Where the files of its commit lie once it handed them over.
+    fn pack(&self) -> PathBuf {
+        let Pointed { base, head, .. } = &self.pushed.change;
+        let folder = self.desk.state.path().join("members/pushed/o/r");
+        folder.join(format!("{base}-{head}.pack"))
     }
 
     /// The same with `head` in place of its commit.
@@ -211,7 +228,7 @@ fn a_base_that_main_lacks_is_refused() {
     assert!(clone.desk.compiler.asked().is_empty());
 }
 
-/// Break: build a commit though GitHub does not tell whether it holds it.
+/// Break: build a commit though GitHub does not tell whether it holds it, or keep what was handed over of it.
 #[test]
 fn a_commit_that_github_does_not_tell_of_is_not_built() {
     let clone = Clone::beside(|_| FakeGitHub {
@@ -221,6 +238,47 @@ fn a_commit_that_github_does_not_tell_of_is_not_built() {
     clone.hands_over(&clone.pushed);
     assert!(clone.served.serve(clone.pushed.clone()).is_err());
     assert!(clone.desk.compiler.asked().is_empty());
+    assert!(!clone.pack().exists());
+}
+
+/// Breaks: keep what was handed over of a commit whose index is there by now, or whose repository is built elsewhere.
+#[test]
+fn what_needs_no_build_is_let_go() {
+    let clone = Clone::new();
+    clone.desk.compiler.remarks(NOTHING);
+    assert!(matches!(clone.pushes(&clone.pushed), Looked::Said(_)));
+    clone.hands_over(&clone.pushed);
+    assert!(matches!(clone.asks(&clone.pushed), Looked::Said(_)));
+    assert!(!clone.pack().exists());
+
+    clone.hands_over(&clone.pushed);
+    let settings = clone.desk.state.path().join("settings/lanes.toml");
+    fs::write(settings, "programs = [\"cargo\"]\n").expect("written");
+    assert!(matches!(clone.asks(&clone.pushed), Looked::NotHere(_)));
+    assert!(!clone.pack().exists());
+}
+
+/// Breaks: have a daemon that starts keep what no push waits for any more, or take away what one waits for.
+#[test]
+fn a_start_takes_away_what_no_push_waits_for() {
+    let clone = Clone::new();
+    clone.desk.compiler.remarks(NOTHING);
+    let above = clone.at(&Desk::head(&clone.path, 3));
+    for pushed in [&clone.pushed, &above] {
+        clone.hands_over(pushed);
+    }
+    let old = clone.pack();
+    let folder = old.parent().expect("a folder");
+    let laid = folder.join("laid-Xy12");
+    fs::create_dir(&laid).expect("a folder");
+    let long_ago = SystemTime::now() - 2 * Pushed::LONGEST;
+    for made in [&old, &laid] {
+        let made = File::open(made).expect("it opens");
+        made.set_modified(long_ago).expect("its time");
+    }
+    let (_builds, _heard) = Clone::starts(&clone.desk);
+    assert!(!old.exists() && !laid.exists());
+    assert!(matches!(clone.asks(&above), Looked::Said(_)));
 }
 
 /// Break: answer that nothing was found where clippy found something.
@@ -311,9 +369,7 @@ fn a_link_in_place_of_the_files_is_not_followed() {
     let clone = Clone::new();
     clone.desk.compiler.remarks(NOTHING);
     clone.hands_over(&clone.pushed);
-    let Pointed { base, head, .. } = &clone.pushed.change;
-    let folder = clone.desk.state.path().join("members/pushed/o/r");
-    let pack = folder.join(format!("{base}-{head}.pack"));
+    let pack = clone.pack();
     let elsewhere = clone.desk.state.path().join("elsewhere");
     fs::rename(&pack, &elsewhere).expect("moved");
     std::os::unix::fs::symlink(&elsewhere, &pack).expect("a link");
