@@ -131,7 +131,10 @@ use std::{
         IsTerminal,
         Read as _,
     },
-    path::Path,
+    path::{
+        Path,
+        PathBuf,
+    },
     process::ExitCode,
     sync::Arc,
 };

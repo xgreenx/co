@@ -60,6 +60,12 @@ impl Mailroom {
             && !self.inbox(member).unread().any(|sent| sent.answer)
     }
 
+    /// Whether `member` has done all that reached it: no message rings it, and it read no ask that it neither answered nor
+    /// parked. Its own asks may wait for others.
+    pub fn has_done(&self, member: &str) -> bool {
+        self.inbox(member).load() == 0
+    }
+
     /// What `member`, by its session, left open.
     pub fn left_open(&self, member: &str) -> LeftOpen {
         let asks = self.open_asks();

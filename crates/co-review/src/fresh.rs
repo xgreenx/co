@@ -1,5 +1,6 @@
 //! Members whose memory still holds work that is over: a row they ended, a piece that they left for the next one, or as
-//! many reviews as the company says. Each writes how far it came with its rows and goes on in an empty conversation.
+//! many reviews as the company says; and team leads whose conversation grew too long. Each goes on in an empty
+//! conversation, and all but the leads write first how far they came with their rows.
 
 use std::{
     collections::BTreeMap,
@@ -28,7 +29,10 @@ use co_messages::messages::{
 use co_store::{
     order::Subtask,
     raised::TellsQuestions,
-    roster::Roster,
+    roster::{
+        Member,
+        Roster,
+    },
     store::{
         ReadStore,
         StoreError,
@@ -50,7 +54,11 @@ use crate::{
         CompanyError,
         Named as _,
     },
-    fresh_reviews::FreshReviews,
+    fresh_reviews::{
+        FreshLeads,
+        FreshReviews,
+        LastCall,
+    },
     holds::TellsStages,
     last_row::{
         Board,
@@ -207,6 +215,15 @@ pub struct Rested {
     pub cold: bool,
 }
 
+/// A team lead's conversation that grew past what the company says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Long {
+    /// When it began.
+    pub since: At,
+    /// The tokens that its last call read.
+    pub tokens: u64,
+}
+
 /// Why nothing needs the memory of a member's conversation any more. It reads as what the member did in it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Over {
@@ -218,6 +235,8 @@ pub enum Over {
     Reviews(Reviewed),
     /// It has nothing to go on with.
     Rested(Rested),
+    /// It leads, and each call reads too much.
+    Long(Long),
 }
 
 impl Over {
@@ -228,6 +247,7 @@ impl Over {
             Over::Row(ended) => ended.at,
             Over::Reviews(reviewed) => reviewed.at,
             Over::Rested(rested) => rested.since,
+            Over::Long(long) => long.since,
         }
     }
 }
@@ -244,6 +264,9 @@ impl fmt::Display for Over {
                 write!(f, "reviewed {requests} requests")
             }
             Over::Rested(_) => f.write_str("came to rest"),
+            Over::Long(Long { tokens, .. }) => {
+                write!(f, "read {tokens} tokens at each call")
+            }
         }
     }
 }
@@ -361,7 +384,7 @@ pub struct Due {
 }
 
 impl Due {
-    /// Whether a summary stands for each row it worked on, so that it can begin anew.
+    /// Whether a summary stands for each row it worked on, so that it can begin anew. A team lead owes none.
     pub fn is_summed(&self) -> bool {
         self.unsummed.is_empty()
     }
@@ -378,9 +401,12 @@ impl Due {
     }
 
     /// The same, knowing what the member left open by message; none while it is in the middle of a review, which it knows
-    /// from this conversation alone.
+    /// from this conversation alone. A row's end and the latest number of reviews wait for none.
     pub fn leaving(self, left_open: LeftOpen) -> Option<Due> {
-        let reviews = matches!(self.over, Over::Reviews(Reviewed { full: false, .. }));
+        let reviews = matches!(
+            self.over,
+            Over::Reviews(Reviewed { full: false, .. }) | Over::Long(_)
+        );
         (!(reviews && left_open.reviews)).then_some(Due { left_open, ..self })
     }
 
@@ -393,7 +419,7 @@ impl Due {
             }
             Over::Row(_) => "so your next work begins in an empty conversation",
             Over::Reviews(_) => "so your next review begins in an empty conversation",
-            Over::Rested(_) => {
+            Over::Rested(_) | Over::Long(_) => {
                 "and this conversation is long, so your next work may begin in an empty one"
             }
         };
@@ -428,6 +454,13 @@ impl Due {
     /// What the empty conversation reads first.
     pub fn begins(&self) -> String {
         let over = &self.over;
+        if let Over::Long(_) = over {
+            return format!(
+                "This conversation is new: you {over} in the last one, whose memory is gone. Go on from the overview that \
+                 came as it started; `co staff overview` prints it anew.{}",
+                self.left_open
+            );
+        }
         let next = match over {
             Over::Took(took) => format!(
                 " Begin with row `{row}` of {task}: `co plan steps {task}/{row}` prints its steps, `co decision list {task} \
@@ -435,7 +468,9 @@ impl Due {
                 row = took.row.row,
                 task = took.row.task
             ),
-            Over::Row(_) | Over::Reviews(_) | Over::Rested(_) => String::new(),
+            Over::Row(_) | Over::Reviews(_) | Over::Rested(_) | Over::Long(_) => {
+                String::new()
+            }
         };
         let open: String = self.open.iter().map(|row| format!("\n{row}")).collect();
         let open = match open.is_empty() {
@@ -447,6 +482,22 @@ impl Due {
             self.missed(),
             self.left_open
         )
+    }
+}
+
+impl FreshLeads {
+    /// `member` with the conversation that it runs since `since`, whose last call was `last`; none for one that is no team
+    /// lead, and while the conversation is short.
+    pub fn due(self, member: &Member, since: At, last: LastCall) -> Option<Due> {
+        let tokens = last.tokens;
+        (member.role == TEAM_LEAD && tokens > self.over).then(|| Due {
+            over: Over::Long(Long { since, tokens }),
+            unsummed: Vec::new(),
+            summed: None,
+            open: Vec::new(),
+            read: Vec::new(),
+            left_open: LeftOpen::default(),
+        })
     }
 }
 
@@ -655,7 +706,7 @@ impl FreshStart<'_> {
         let unneeded = self.unneeded(store, over, tells, allowance)?.into_iter();
         let rows = unneeded.filter_map(|(session, due)| match due.over {
             Over::Row(row) => Some((session, row)),
-            Over::Took(_) | Over::Reviews(_) | Over::Rested(_) => None,
+            Over::Took(_) | Over::Reviews(_) | Over::Rested(_) | Over::Long(_) => None,
         });
         Ok(rows.collect())
     }
@@ -700,7 +751,7 @@ impl FreshStart<'_> {
             let keeps = match &over {
                 Over::Took(_) => false,
                 Over::Row(_) => self.keeps_memory(&board, &session, false),
-                Over::Reviews(_) | Over::Rested(_) => {
+                Over::Reviews(_) | Over::Rested(_) | Over::Long(_) => {
                     self.keeps_memory(&board, &session, true)
                 }
             };
