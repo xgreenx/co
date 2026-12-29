@@ -75,7 +75,6 @@ fn request(decision: Option<DecisionId>) -> Outcome<MergeRequest> {
     Ok(MergeRequest {
         pr: URL.parse()?,
         sha: HEAD.parse()?,
-        joint: false,
         unnamed: None,
         read: Some(Reading {
             at: LATER.parse()?,
@@ -683,12 +682,7 @@ fn a_joint_request_merges_by_a_yes_that_holds_for_the_part_of_the_owners() -> Ou
         rows: Vec::new(),
     };
     let yes = desk.both_name(URL, desk.decision(TODAY, level, Ends::Task)?)?;
-    let asked = |decision| -> Outcome<MergeRequest> {
-        Ok(MergeRequest {
-            joint: true,
-            ..request(decision)?
-        })
-    };
+    let asked = |decision| -> Outcome<MergeRequest> { request(decision) };
     let refused = desk
         .merge_with("manager", &github, &asked(None)?)?
         .unwrap_err();

@@ -317,7 +317,7 @@ echo '{"data": {}}'
 fn a_look_reads_a_pr_from_one_answer() {
     let look = |newest: &str| {
         let one = format!(
-            r#"{{"pullRequest": {{"opinions": {{"nodes": []}}, "mergeStateStatus": "CLEAN", "reviewDecision": null, "canBeRebased": true, "state": "OPEN", "baseRefName": "main", "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}, "author": {{"login": "ada", "__typename": "User"}}, "authorAssociation": "MEMBER", "commits": {{"nodes": [{{"commit": {{"committedDate": "2026-12-03T08:00:00Z", "url": "https://github.com/acme/tools/commit/1", "message": "one", "author": null, "parents": {{"totalCount": 1}}}}}}]}}, "comments": {{"nodes": []}}, "reviews": {{"nodes": []}}, "baseRefOid": "{OLD}", "newest": {{"nodes": [{newest}]}}}}}}"#
+            r#"{{"pullRequest": {{"opinions": {{"nodes": []}}, "mergeStateStatus": "CLEAN", "reviewDecision": null, "canBeRebased": true, "state": "OPEN", "baseRefName": "main", "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}, "author": {{"login": "ada", "__typename": "User"}}, "authorAssociation": "MEMBER", "commits": {{"nodes": [{{"commit": {{"committedDate": "2026-12-03T08:00:00Z", "url": "https://github.com/acme/tools/commit/1", "message": "one", "author": null, "parents": {{"totalCount": 1}}}}}}]}}, "comments": {{"nodes": []}}, "reviews": {{"nodes": []}}, "body": "Sundays too", "baseRefOid": "{OLD}", "newest": {{"nodes": [{newest}]}}}}}}"#
         );
         let raw = format!(r#"{{"data": {{"p0": {one}, "p1": {one}}}}}"#);
         let script = ScriptedGh::new(&[Answer::ok(raw)]);
@@ -338,6 +338,7 @@ fn a_look_reads_a_pr_from_one_answer() {
     let shown = look(&merged).expect("a PR with a commit");
     assert_eq!(shown.merge.status, MergeStatus::Clean);
     assert!(shown.activity.pushed.is_some());
+    assert_eq!(shown.text.as_deref(), Some("Sundays too"));
     let base = Base {
         branch: "main".to_owned(),
         tip: sha(OLD),

@@ -1,0 +1,152 @@
+//! The parts of a request: the rows of members that it carries, and the other requests that its head holds. One with parts of
+//! several members, or that joins another request, is a joint one: a person merges it, by a merge commit.
+
+use std::{
+    collections::BTreeSet,
+    sync::OnceLock,
+};
+
+use co_core::{
+    PrState,
+    PullRequestRef,
+    Sha,
+};
+use co_github::GitHub;
+use co_store::{
+    store::ReadStore,
+    task::{
+        Listing,
+        Task,
+        Tasks as _,
+    },
+};
+
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    state::State,
+};
+
+/// The other requests of its repository that a description links.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Linked {
+    /// Those that the head joins: it holds a commit of each, the newest or not, and none of them merged.
+    pub(crate) joined: Vec<PullRequestRef>,
+    /// Those that GitHub does not show.
+    pub(crate) unseen: Vec<PullRequestRef>,
+}
+
+/// The requests that one joins at one head, read from GitHub when somebody first asks and kept from then on.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Joins {
+    /// The description of the one that joins, where an answer on it told it.
+    text: Option<String>,
+    linked: OnceLock<Linked>,
+}
+
+impl Joins {
+    /// Those of a request with the description `text`.
+    pub(crate) fn told(text: Option<String>) -> Joins {
+        Joins {
+            text,
+            linked: OnceLock::new(),
+        }
+    }
+
+    /// Those of `pr` at `sha`. A description that nobody told takes one call, and the requests that it links take more.
+    pub(crate) fn of(
+        &self,
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+        sha: &Sha,
+    ) -> Result<&Linked, CompanyError> {
+        if let Some(linked) = self.linked.get() {
+            return Ok(linked);
+        }
+        let linked = match &self.text {
+            Some(text) => Linked::read(github, text, pr, sha)?,
+            None => {
+                let text = github.issue_text(pr)?.body.unwrap_or_default();
+                Linked::read(github, &text, pr, sha)?
+            }
+        };
+        Ok(self.linked.get_or_init(|| linked))
+    }
+}
+
+impl Linked {
+    fn read(
+        github: &impl GitHub,
+        text: &str,
+        pr: &PullRequestRef,
+        sha: &Sha,
+    ) -> Result<Linked, CompanyError> {
+        let others: BTreeSet<PullRequestRef> = PullRequestRef::linked(text)
+            .filter(|other| other.repo == pr.repo && other != pr)
+            .collect();
+        let mut linked = Linked::default();
+        if others.is_empty() {
+            return Ok(linked);
+        }
+        let others: Vec<PullRequestRef> = others.into_iter().collect();
+        let mut heads = github.heads(&others)?.whole()?;
+        for other in others {
+            let Some(head) = heads.remove(&other) else {
+                linked.unseen.push(other);
+                continue;
+            };
+            // The commits of a merged one come in with the main branch.
+            if head.state == PrState::Merged {
+                continue;
+            }
+            // A head that holds any commit of a request holds its oldest.
+            let oldest = github.pr_commits(&other)?.into_iter().next();
+            if let Some(oldest) = oldest
+                && github.contains(&other.repo, &oldest, sha.as_str())?
+            {
+                linked.joined.push(other);
+            }
+        }
+        Ok(linked)
+    }
+}
+
+impl State {
+    /// Whether it is a joint request. GitHub is asked only of one without rows of several members.
+    pub(crate) fn is_joint(&self, github: &impl GitHub) -> Result<bool, CompanyError> {
+        Ok(self.is_of_several || self.joins_others(github)?)
+    }
+
+    /// Whether its head joins another request.
+    pub(crate) fn joins_others(
+        &self,
+        github: &impl GitHub,
+    ) -> Result<bool, CompanyError> {
+        let standing = &self.standing;
+        let linked = self.joins.of(github, &standing.pr, &standing.ci.head)?;
+        Ok(!linked.joined.is_empty())
+    }
+}
+
+impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// Whether several members took open rows that `pr` is for, whichever of the tasks they are of.
+    pub(crate) fn is_of_several(
+        &self,
+        listing: &Listing,
+        pr: &PullRequestRef,
+    ) -> Result<bool, CompanyError> {
+        let rows = |task: &&Task| task.request(pr).map_or(0, |one| one.last_rows().len());
+        let tasks: Vec<&Task> = listing.iter().filter(|task| rows(task) > 0).collect();
+        if tasks.iter().map(rows).sum::<usize>() < 2 {
+            return Ok(false);
+        }
+        let mut takers = BTreeSet::new();
+        for task in tasks {
+            let plan = self.store.as_ref().plan(task.id.as_str())?;
+            takers.extend(task.takers(pr, &plan));
+        }
+        Ok(takers.len() > 1)
+    }
+}

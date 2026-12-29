@@ -670,9 +670,6 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             }
             None => leaves.push(Leaves::NoWord),
         }
-        if line.joint {
-            leaves.push(Leaves::Joint);
-        }
         leaves.extend(self.all_stopped(&listing, pr)?);
         let Ok(sha) = line.sha.parse::<Sha>() else {
             leaves.push(Leaves::NoCommit(line.sha.clone()));
@@ -738,7 +735,6 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let request = MergeRequest {
             pr: pr.clone(),
             sha: state.standing.ci.head.clone(),
-            joint: false,
             unnamed: None,
             read: None,
             decision: None,
@@ -794,7 +790,6 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         MergeRequest {
             pr: line.pr.clone(),
             sha,
-            joint: line.joint,
             unnamed: line.unnamed.clone(),
             read: None,
             decision: None,
@@ -815,6 +810,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let pr = &request.pr;
         state.holds.as_ref().map_err(Refusal::clone)?;
         let mut leaves: Vec<Leaves> = Vec::new();
+        if state.is_joint(github)? {
+            leaves.push(Leaves::Joint);
+        }
         let owners = self.owner_merges(github, request, state)?;
         if let Some(why) = owners {
             let listing = self.store.as_ref().tasks()?;
@@ -839,7 +837,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if standing.merge.status == MergeStatus::Unknown {
             leaves.push(Leaves::Unsettled);
         }
-        let merge = match self.method(request, state) {
+        let merge = match self.method(github, request, state) {
             Ok(how) => Some(Act::Merge {
                 pr: pr.clone(),
                 head: request.sha.clone(),
@@ -847,10 +845,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 how,
                 approves: false,
             }),
-            Err(why) => {
+            Err(CompanyError::Refused(why)) => {
                 leaves.push(Leaves::Method(why));
                 None
             }
+            Err(why) => return Err(why),
         };
         // GitHub starts no run for a head in conflict, so a check that is missing there does not come.
         let comes = standing.merge.status != MergeStatus::Dirty;

@@ -84,7 +84,6 @@ impl Main {
         let request = MergeRequest {
             pr: URL.parse()?,
             sha: HEAD.parse()?,
-            joint: false,
             unnamed: Some(Vec::new()),
             read: None,
             decision: None,

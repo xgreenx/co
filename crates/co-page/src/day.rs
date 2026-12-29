@@ -356,6 +356,7 @@ impl Reader {
                     beside: _,
                     lifts: _,
                     judged: _,
+                    answered: _,
                     taken: _,
                 } = &**verdict;
                 let pr = subject.of(&**task).link();
@@ -454,6 +455,7 @@ impl Reader {
             | Body::PrRow(_)
             | Body::PrRowLeft(_)
             | Body::PrJoined(_)
+            | Body::PrWentInto(_)
             | Body::PrHolds(_)
             | Body::PrMends(_)
             | Body::PrDecided(_)

@@ -105,7 +105,6 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let request = MergeRequest {
             pr: pr.clone(),
             sha: sha.clone(),
-            joint: line.joint,
             unnamed: line.unnamed.clone(),
             read: None,
             decision: named,
@@ -118,7 +117,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Some(Unlinted::Beside) => return Ok(Whose::Untold),
             None => {}
         }
-        if line.joint {
+        if state.is_joint(github)? {
             return Ok(Whose::NotYet);
         }
         let Ruling::Owner(why) = self.ruling(github, pr, &state)? else {

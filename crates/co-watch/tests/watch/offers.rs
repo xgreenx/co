@@ -286,7 +286,6 @@ impl Desk {
             pr: URL.parse().expect("a pull request"),
             sha: sha.to_owned(),
             tested_on: None,
-            joint: false,
             unnamed: None,
             by_itself,
             what: None,

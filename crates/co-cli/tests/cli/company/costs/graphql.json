@@ -73,6 +73,7 @@
             }
           ]
         },
+        "body": "",
         "newest": { "nodes": [{ "commit": { "oid": "$HEAD", "parents": { "nodes": [{ "oid": "$BASE" }] } } }] },
         "head": {
           "nodes": [{ "commit": { "oid": "$HEAD", "checkSuites": { "nodes": [] }, "statusCheckRollup": null } }]

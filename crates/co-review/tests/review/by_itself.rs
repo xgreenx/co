@@ -101,6 +101,7 @@ use crate::{
     },
     merge::{
         Down,
+        Joining as _,
         github,
         review,
     },
@@ -134,7 +135,6 @@ fn line(url: &str, after: &[&str]) -> Outcome<MergeLine> {
         pr: url.parse()?,
         sha: HEAD.to_owned(),
         tested_on: None,
-        joint: false,
         unnamed: None,
         by_itself: Some(ByItself {
             after: after
@@ -651,10 +651,6 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
             request.line()?.sha = OLDER.to_owned();
             Ok(())
         }),
-        ("a joint request", |request| {
-            request.line()?.joint = true;
-            Ok(())
-        }),
     ];
     let others: &[(&str, Edit)] = &[
         ("build/runs.toml: unknown field `later`", |request| {
@@ -663,6 +659,9 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
             Ok(())
         }),
         ("all work is held by", Complete::stop_all_work),
+        ("a joint request", |request| {
+            request.github.joins(URL, &[SECOND])
+        }),
         ("is a draft", |request| {
             request.github.ci.get_mut(URL).ok_or("PR 9's checks")?.draft = true;
             Ok(())

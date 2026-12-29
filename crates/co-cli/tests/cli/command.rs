@@ -1573,7 +1573,6 @@ fn the_merges_a_person_is_handed_are_commands_that_parse()
             pr: format!("https://github.com/ada/company/pull/{n}").parse()?,
             sha: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             tested_on: None,
-            joint: false,
             unnamed: None,
             by_itself: None,
             what: None,

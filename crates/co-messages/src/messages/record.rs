@@ -476,9 +476,6 @@ pub struct MergeLine {
     /// The main commit that head was tested on; none in a line written before co named one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tested_on: Option<String>,
-    /// Whether it is a joint request, which merges by a merge commit whatever the repository's method.
-    #[serde(default, skip_serializing_if = "Not::not")]
-    pub joint: bool,
     /// The test runs `build/approvals.toml` asks for the files it changes that its author's words leave out; none where
     /// the table asks none of the repository, or GitHub did not list the files, or in a line that does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]

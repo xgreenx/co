@@ -4846,7 +4846,6 @@ fn lined(id: &str, pr: &str, sha: &str) -> [Record; 2] {
         pr: pr.parse().expect("a PR"),
         sha: sha.into(),
         tested_on: None,
-        joint: false,
         unnamed: None,
         by_itself: None,
         what: None,

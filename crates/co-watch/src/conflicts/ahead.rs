@@ -40,6 +40,10 @@ pub struct Met {
     pub files: Vec<String>,
     /// How many more there are.
     pub more: usize,
+    /// Whether the request, once it takes the ready one in, shows its own lines alone on that one's branch: this holds each
+    /// commit of the base that the request holds. Never where they merge.
+    #[serde(default)]
+    pub stands: bool,
 }
 
 /// A ready request, and one that merges after it.
@@ -52,6 +56,17 @@ impl Request {
     /// Whether it merges into its base as far as it was tried.
     fn merges(&self) -> bool {
         self.clean.is_some() && self.conflict.is_none()
+    }
+
+    /// Whether `ready` holds each commit of its base that it holds itself.
+    fn stands_on(&self, ready: &Sha, mirror: &Mirror<'_>) -> Result<bool, GitHubError> {
+        let Some(tried) = &self.tried else {
+            return Ok(false);
+        };
+        let Some(fork) = mirror.fork(&tried.base, &self.head)? else {
+            return Ok(false);
+        };
+        Ok(mirror.holds(ready, &fork)? == Some(true))
     }
 }
 
@@ -73,9 +88,17 @@ impl ConflictsTold {
         let merges = mirror.merges(&heads)?;
         let mut tried = Vec::new();
         for ((pair, (ready, own)), merging) in pairs.into_iter().zip(heads).zip(merges) {
-            let files = match merging {
-                Ok(Merging::Clean(_)) => Vec::new(),
-                Ok(Merging::Conflicts { files, .. }) => files,
+            let later = &self.0[&pair.1];
+            let met = merging.map_err(GitHubError::from).and_then(|merging| {
+                Ok(match merging {
+                    Merging::Clean(_) => (Vec::new(), false),
+                    Merging::Conflicts { files, .. } => {
+                        (files, later.stands_on(ready, mirror)?)
+                    }
+                })
+            });
+            let (files, stands) = match met {
+                Ok(met) => met,
                 Err(error) => {
                     tracing::warn!(%error, ready = %pair.0, later = %pair.1, "co daemon: two requests were not tried");
                     continue;
@@ -87,6 +110,7 @@ impl ConflictsTold {
                 own: own.clone(),
                 files,
                 more,
+                stands,
             };
             tried.push((pair, met));
         }
@@ -138,7 +162,7 @@ pub(crate) struct Ahead<'r> {
     pub(crate) base: &'r str,
     /// Whether it is a draft, and so merges after those that are ready.
     pub(crate) draft: bool,
-    /// The branch of the first ready one, where its author may solve it on top of that: a draft, where branches stack. One that is ready too has reviews, which a push would ask for again.
+    /// The branch of the first ready one, where its author may solve it on top of that: a draft that stands on it, where branches stack. One that is ready too has reviews, which a push would ask for again.
     pub(crate) on_top: Option<&'r str>,
     /// Each ready one with who goes on with it, by name.
     pub(crate) meets: Vec<(&'r PullRequestRef, &'r str, &'r Met)>,

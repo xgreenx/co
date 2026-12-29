@@ -1397,36 +1397,11 @@ impl Desk {
         self.sent.inbox(key)
     }
 
-    /// `key`, staffed as `local_<key>`, fired.
-    fn fire(&self, key: &str) {
-        self.case.hire(key, "developer");
-        let fired = Change::Fired {
-            at: "2026-12-17T11:00:00+00:00".parse::<At>().expect("a moment"),
-            name: key.to_owned(),
-        };
-        let line = fired.line().expect("a roster line");
-        self.case
-            .folder
-            .store()
-            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
-            .expect("fired");
-    }
-
     /// PR 9's thread in the task's folder.
     fn thread(&self) -> PathBuf {
         self.case
             .path("threads")
             .join(format!("{}-9.md", REPO.replace('/', "-")))
-    }
-
-    /// The message the PR's developer gets once every seat answered the head, naming `by` as asking for changes.
-    fn fold(&self, by: &str) -> String {
-        format!(
-            "{}: {by} asked for changes on {URL} at {HEAD}; every seat has answered it, so fold them into one push.\n\
-             Findings: {}",
-            self.case.task,
-            self.thread().display()
-        )
     }
 }
 

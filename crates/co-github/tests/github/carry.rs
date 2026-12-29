@@ -239,6 +239,7 @@ fn verdict(sha: &str, base_sha: Option<&str>) -> Verdict {
         beside: None,
         lifts: BTreeMap::new(),
         judged: Vec::new(),
+        answered: Vec::new(),
         back: Vec::new(),
         taken: None,
         since_base: None,

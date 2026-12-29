@@ -12,7 +12,6 @@ use super::{
 };
 use clap::Args;
 use co_core::{
-    AskedMethod,
     ChangeName,
     Group,
     LONGEST_TEXT,
@@ -61,7 +60,10 @@ use co_messages::{
         Resolved,
     },
 };
-use co_review::asked_row::AskedRow;
+use co_review::{
+    asked_row::AskedRow,
+    merge::MergeWay,
+};
 use co_store::{
     called::called,
     order::Subtask,
@@ -178,9 +180,10 @@ pub struct Send {
     pub file: Vec<PathBuf>,
     /// A merge line: the pull request to merge, sent as `merge <link> at <sha>`, `tested on <commit>`, `merges by
     /// <method>` and `checks: <how they stand>` above the body: the main commit the head last merged in, read from
-    /// GitHub, the method that the merge asks for, and the head's required checks. A line more names each test run
-    /// approvals.toml asks for the files the pull request changes and the body does not name, and, sent from the
-    /// branch's folder, each changed settings file of the company that does not read.
+    /// GitHub, the method that the merge asks for, and the head's required checks. A joint request merges by hand, and
+    /// the line says so: its head holds rows of several members, or another request that its description links. A line
+    /// more names each test run approvals.toml asks for the files the pull request changes and the body does not
+    /// name, and, sent from the branch's folder, each changed settings file of the company that does not read.
     /// You alone read which reviews it still needs, your own approve left out: a joint request's are read at its own
     /// head, and what it joins needs none. Its merge answers it and tells you with a notice that rides, or prompts when
     /// another head was merged.
@@ -189,14 +192,9 @@ pub struct Send {
     /// With `--merge`: the head to merge.
     #[arg(long, requires = "merge")]
     pub sha: Option<String>,
-    /// With `--merge`: it is a joint request, which merges by a merge commit whatever the repository's method, so the
-    /// pull requests it joins count as merged. One with rows of several members merges so without this word, where the
-    /// repository allows a merge commit.
-    #[arg(long, requires = "merge")]
-    pub joint: bool,
     /// With `--merge`: nothing else has to happen before the merge, but for each `--after`. The line says so above the
-    /// body.
-    #[arg(long, requires = "merge", conflicts_with = "joint")]
+    /// body. A joint request merges by hand all the same.
+    #[arg(long, requires = "merge")]
     pub by_itself: bool,
     /// With `--by-itself`: a pull request that has to merge first; name each one.
     #[arg(long, requires = "by_itself")]
@@ -274,9 +272,10 @@ impl Send {
                 };
                 let unnamed = Unnamed::of(&table, &merge.pr.repo, files, &text);
                 merge.unnamed = unnamed.asked().map(<[String]>::to_vec);
+                let head = checks.head().cloned().or_else(|| merge.sha.parse().ok());
                 Some(Landing {
                     tested_on: merge.tested_on.clone(),
-                    method: (mail.method)(&merge.pr, merge.joint)?,
+                    way: head.map(|head| (mail.way)(&merge.pr, &head)).transpose()?,
                     by_itself: merge.by_itself.clone(),
                     checks,
                     unnamed,
@@ -436,7 +435,6 @@ impl Send {
             pr,
             sha,
             tested_on,
-            joint: self.joint,
             unnamed: None,
             by_itself: self.by_itself.then(|| ByItself {
                 after: self.after.clone(),
@@ -521,8 +519,8 @@ impl fmt::Display for Unasked<'_> {
 struct Landing {
     /// The main commit the head's checks ran on.
     tested_on: String,
-    /// The method its merge asks for.
-    method: AskedMethod,
+    /// How it merges; none where nobody tells which whole commit the line names.
+    way: Option<MergeWay>,
     /// Its author's word that nothing else has to happen first.
     by_itself: Option<ByItself>,
     /// How the head's required checks stand.
@@ -535,7 +533,15 @@ struct Landing {
 
 impl fmt::Display for Landing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "tested on {}\nmerges by {}", self.tested_on, self.method)?;
+        writeln!(f, "tested on {}", self.tested_on)?;
+        match self.way {
+            Some(MergeWay {
+                method,
+                joint: true,
+            }) => writeln!(f, "merges by {method}, by hand: it is a joint request"),
+            Some(MergeWay { method, .. }) => writeln!(f, "merges by {method}"),
+            None => writeln!(f, "how it merges is not read: it names no whole commit"),
+        }?;
         if let Some(by_itself) = &self.by_itself {
             writeln!(f, "{by_itself}")?;
         }

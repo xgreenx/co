@@ -479,7 +479,6 @@ impl WatcherSends {
                 pr,
                 sha,
                 tested_on,
-                joint,
                 unnamed,
                 by_itself,
             } = merge.clone();
@@ -489,7 +488,6 @@ impl WatcherSends {
                 pr,
                 sha,
                 tested_on: Some(tested_on),
-                joint,
                 unnamed,
                 by_itself,
                 what: What::said(&sent.text),

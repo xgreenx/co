@@ -168,6 +168,8 @@ struct Owes {
     runs: Vec<OwnTests>,
     /// The commands that `co` found and a row stands in place of.
     replaced: Vec<OwnTests>,
+    /// The files that name packages of Python where no test of Python stands.
+    untested: BTreeSet<String>,
     /// The projects below a folder of tests.
     beside: BTreeSet<String>,
 }
@@ -186,6 +188,15 @@ impl Owes {
             left.push(format!(
                 "A row of build/approvals.toml stands in place of {}; a row of its own with `folder` asks for each again.",
                 replaced.join(" and of ")
+            ));
+        }
+        if !self.untested.is_empty() {
+            let untested = self.untested.iter();
+            let untested: Vec<String> =
+                untested.map(|file| format!("`{file}`")).collect();
+            left.push(format!(
+                "No test of Python stands in the folder of {}, so none is asked for; a row with `folder` asks for one.",
+                untested.join(" or of ")
             ));
         }
         if !self.beside.is_empty() {
@@ -291,6 +302,10 @@ impl Untested<'_> {
         let speaks = |folder: &str| table.speaks_of(self.repo, folder);
         let mut beside = found.beside;
         beside.retain(|folder| !speaks(folder));
+        let mut untested = found.untested;
+        untested.retain(|file| {
+            is_every && !speaks(&file[..file.rfind('/').map_or(0, |at| at + 1)])
+        });
         if is_every {
             let mut unknown = found.unknown;
             unknown.retain(|folder, _| !speaks(folder));
@@ -317,6 +332,7 @@ impl Untested<'_> {
         Ok(Owes {
             runs,
             replaced,
+            untested,
             beside,
         })
     }

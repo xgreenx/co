@@ -7,7 +7,6 @@ use std::{
         VecDeque,
     },
     fmt,
-    ops::Not,
     path::PathBuf,
     str::FromStr,
     sync::Mutex,
@@ -348,9 +347,6 @@ pub struct MergeAsk {
     /// The main commit the head last merged in, where its author's checks ran: the merge base of the head and the
     /// repository's main when the line was sent.
     pub tested_on: String,
-    /// `--joint`: a joint request, which merges by a merge commit whatever the repository's method.
-    #[serde(default, skip_serializing_if = "Not::not")]
-    pub joint: bool,
     /// The test runs `build/approvals.toml` asks for the files it changes that its author's words leave out; none where
     /// the table asks none of the repository, or GitHub did not list the files.
     #[serde(default, skip_serializing_if = "Option::is_none")]

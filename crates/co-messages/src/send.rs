@@ -386,7 +386,6 @@ impl Sending {
                                 pr: merge.pr,
                                 sha: merge.sha,
                                 tested_on: Some(merge.tested_on),
-                                joint: merge.joint,
                                 unnamed: merge.unnamed,
                                 by_itself: merge.by_itself,
                                 what: What::said(&sent.text),

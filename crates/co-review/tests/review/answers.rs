@@ -1207,7 +1207,6 @@ fn a_merge_waits_for_a_call_nobody_judged() -> Outcome {
     let request = MergeRequest {
         pr: pull(URL),
         sha: case.head.clone(),
-        joint: false,
         unnamed: None,
         read: Some(LATER.parse()?),
         decision: None,
@@ -1428,7 +1427,6 @@ fn a_change_from_outside_the_staff_waits_for_no_answer() -> Outcome {
     let request = MergeRequest {
         pr: pull(URL),
         sha: case.head.clone(),
-        joint: false,
         unnamed: None,
         read: Some(LATER.parse()?),
         decision: None,
@@ -1522,7 +1520,6 @@ fn sets_that_do_not_read_are_told_of_and_the_calls_still_hold() -> Outcome {
     let request = MergeRequest {
         pr: pull(URL),
         sha: case.head.clone(),
-        joint: false,
         unnamed: None,
         read: Some(LATER.parse()?),
         decision: None,

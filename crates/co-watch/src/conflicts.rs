@@ -762,7 +762,7 @@ impl<G: GitHub> Conflicts<G> {
             }
             let approvals = &self.staff.settings.now().config.approvals;
             let is_on_top = request.draft && approvals.merge.stacks(&pr.repo);
-            let first = meets.first().filter(|_| is_on_top);
+            let first = meets.first().filter(|(.., met)| is_on_top && met.stands);
             let text = Ahead {
                 pr,
                 task: &own.task,

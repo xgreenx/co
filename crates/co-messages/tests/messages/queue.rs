@@ -371,7 +371,6 @@ fn a_settle_that_ends_a_parked_merge_line_names_only_what_is_back() {
         pr: pr.clone(),
         sha: "abc".to_owned(),
         tested_on: None,
-        joint: false,
         unnamed: None,
         by_itself: None,
         what: None,

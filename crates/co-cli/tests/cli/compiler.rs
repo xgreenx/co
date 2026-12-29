@@ -80,6 +80,7 @@ use co_sys::{
 use co_watch::{
     callersindex::{
         Compiles as _,
+        Left,
         Pace,
         Place,
         Unmade,
@@ -504,17 +505,21 @@ fn a_change_that_a_command_points_at_builds_as_other_people_s_and_goes() -> Outc
         program,
         ..compiler
     };
-    let made = |repo: &str, digit: &str, first| -> Result<Unmade, Box<dyn Error>> {
-        let at = (Place::Pointed { first }, Pace::Awaited);
+    let made = |repo: &str, digit: &str, left| -> Result<Unmade, Box<dyn Error>> {
+        let at = (Place::Pointed { left }, Pace::Awaited);
         let commit = digit.repeat(40).parse()?;
         let made = compiler.index(&repo.parse()?, at, world.path(), &commit);
         Ok(made.expect_err("no commit"))
     };
     let says = |says: &str| Unmade::ByCommit(says.to_owned());
-    assert_eq!(made("acme/station", "a", true)?, says("main --others"));
-    assert_eq!(made("acme/station", "b", false)?, says("main one --others"));
-    assert_eq!(made("nobody/station", "a", true)?, says("--others"));
-    assert_eq!(made("nobody/station", "b", false)?, says("one --others"));
+    let (station, theirs) = ("acme/station", "nobody/station");
+    assert_eq!(made(station, "a", Left::ByOthers)?, says("main --others"));
+    let on_its_start = made(station, "b", Left::ByItsStart)?;
+    assert_eq!(on_its_start, says("main one --others"));
+    let by_itself = made(station, "b", Left::ByItself)?;
+    assert_eq!(by_itself, says("main one --others"));
+    assert_eq!(made(theirs, "a", Left::ByOthers)?, says("--others"));
+    assert_eq!(made(theirs, "b", Left::ByItsStart)?, says("one --others"));
     compiler.let_pointed_go(&"acme/station".parse()?);
     assert!(!compiler.folder.join(left[1]).exists());
     assert!(compiler.folder.join(left[0]).exists());
@@ -589,8 +594,20 @@ fn only_the_first_build_of_others_in_a_folder_gives_a_list_of_tests() -> Outcome
         ("acme/station", Place::Main, true),
         ("nobody/station", Place::Main, false),
         ("acme/station", Place::Stranger(8), false),
-        ("nobody/station", Place::Pointed { first: true }, true),
-        ("nobody/station", Place::Pointed { first: false }, false),
+        (
+            "nobody/station",
+            Place::Pointed {
+                left: Left::ByOthers,
+            },
+            true,
+        ),
+        (
+            "nobody/station",
+            Place::Pointed {
+                left: Left::ByItsStart,
+            },
+            false,
+        ),
     ] {
         let at = (place, Pace::Awaited);
         let index = compiler.index(&repo.parse()?, at, world.path(), &commit)?;
@@ -904,14 +921,19 @@ fn a_stranger_s_build_of_a_dead_daemon_gives_way_to_ours() -> Outcome {
     Ok(())
 }
 
-/// Breaks: have a push wait for the build of the main branch or of a stranger's head; or stop that of a request of ours.
+/// Breaks: have a push wait for the build of the main branch, of a stranger's head or of what a command points at; or stop
+/// that of a request of ours.
 #[test]
-fn a_push_stops_the_build_of_main_and_of_a_stranger_alone() -> Outcome {
-    let name = "compiler::a_push_stops_the_build_of_main_and_of_a_stranger_alone";
+fn a_push_stops_each_build_but_that_of_a_request_of_ours() -> Outcome {
+    let name = "compiler::a_push_stops_each_build_but_that_of_a_request_of_ours";
+    let pointed = Place::Pointed {
+        left: Left::ByOthers,
+    };
     let branch = Place::Branch(BranchFolder::of("mend"));
     for (place, stops) in [
         (Place::Main, true),
         (Place::Stranger(8), true),
+        (pointed, true),
         (Place::Request(7), false),
     ] {
         let Some(cut) = Cut::of(name, place)? else {
@@ -938,6 +960,30 @@ fn a_push_stops_the_build_of_main_and_of_a_stranger_alone() -> Outcome {
         assert_eq!(pids.len(), 2, "{place:?}");
         assert_eq!(made, Some(Unmade::ByCommit(pids[1].clone())), "{place:?}");
     }
+    Ok(())
+}
+
+/// Breaks: stop the build that a daemon before began for a command, as the next daemon asks for the same; or begin it again.
+#[test]
+fn what_a_command_asked_a_dead_daemon_for_goes_on() -> Outcome {
+    let name = "compiler::what_a_command_asked_a_dead_daemon_for_goes_on";
+    let pointed = Place::Pointed {
+        left: Left::ByOthers,
+    };
+    let Some(cut) = Cut::of(name, pointed)? else {
+        return Ok(());
+    };
+    let world = cut.world.path();
+    let made = thread::scope(|scope| {
+        let next = scope.spawn(|| Cut::asks(world, pointed, "a").ok());
+        cut.ends()?;
+        next.join().map_err(|_| io::Error::other("it panicked"))
+    })?;
+    let pids = cut.pids()?;
+    assert_eq!(
+        (pids.len(), made),
+        (1, Some(Unmade::ByCommit(pids[0].clone())))
+    );
     Ok(())
 }
 

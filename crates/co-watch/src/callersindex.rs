@@ -122,6 +122,8 @@ const EVERY: Duration = Duration::from_secs(10 * 60);
 const AGAIN: Duration = Duration::from_secs(60 * 60);
 /// How long a build waits for the runs of the queue before it goes beside them.
 const WAITS: Duration = Duration::from_secs(60 * 60);
+/// How long what a command asked for waits until GitHub tells the head of a request of ours that was pushed.
+const COMES: Duration = Duration::from_secs(60);
 /// How long a stranger's head waits behind ours before its build keeps its place.
 const LATE: Duration = Duration::from_secs(2 * 60 * 60);
 /// How long the build of a stranger's head keeps its place, so that who sends slow ones holds ours up for no longer.
@@ -273,9 +275,30 @@ pub enum Place {
     StrangersBase(u64),
     /// That of what commands point at, whose code is read as other people's.
     Pointed {
-        /// Whether it is made anew: it is for the first build of a change.
-        first: bool,
+        /// What stands there as the build begins.
+        left: Left,
     },
+}
+
+/// What stands in the folder of what commands point at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Left {
+    /// What the builds of another change left, which goes first.
+    ByOthers,
+    /// What the build of the same commit left as it was stopped, which goes on there.
+    ByItself,
+    /// What the build of the other commit of the change left.
+    ByItsStart,
+}
+
+impl Left {
+    /// What the build of the same commit finds once this one was stopped.
+    fn stopped(self) -> Left {
+        match self {
+            Left::ByOthers | Left::ByItself => Left::ByItself,
+            Left::ByItsStart => Left::ByItsStart,
+        }
+    }
 }
 
 /// Who waits for a build.
@@ -309,8 +332,8 @@ pub trait Compiles: Send + Sync {
     /// Ends the build of the stranger's request `number` of `repo` within a few seconds, with [`Unmade::Stopped`].
     fn stop(&self, repo: &Repo, number: u64);
 
-    /// Ends the build of the main branch of `repo`, or of a stranger's head there, within a few seconds, with
-    /// [`Unmade::Stopped`]: a push waits for the place. Nothing where another goes on.
+    /// Ends the build of the main branch of `repo`, of a stranger's head there or of what a command points at, within a few
+    /// seconds, with [`Unmade::Stopped`]: a head of ours waits for the place. Nothing where another goes on.
     fn yields(&self, repo: &Repo);
 
     /// Removes what the builds left of each repository that `open` does not name, and in the others each folder but main's and
@@ -320,26 +343,97 @@ pub trait Compiles: Send + Sync {
 }
 
 /// The folder that the commits of one change are built in which a command pointed at: what the first build finds there of
-/// another change goes, and all of it with this value.
+/// another change goes, and all of it with this value, but for that of a build which was stopped.
 struct PointedFolder<'c> {
     compiler: &'c dyn Compiles,
     repo: &'c Repo,
-    /// Whether a commit of the change was built there.
-    is_used: bool,
+    left: Left,
+    /// Whether a commit of the change was built there and none is to go on.
+    is_done: bool,
 }
 
-impl PointedFolder<'_> {
-    /// Where the next commit of the change is built.
-    fn place(&mut self) -> Place {
-        Place::Pointed {
-            first: !mem::replace(&mut self.is_used, true),
+/// What a command points at whose build was stopped for one of ours, and what stands in its folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct StoppedChange {
+    change: Pointed,
+    left: Left,
+}
+
+/// The builds that made way for one of ours.
+#[derive(Debug, Default)]
+pub struct MadeWay {
+    /// The change of each repository whose build goes on later.
+    stopped: BTreeMap<Repo, StoppedChange>,
+    /// The head that the last of them made way for, until GitHub tells it of a request.
+    awaited: Option<AwaitedHead>,
+}
+
+/// A head that was pushed to an open request of ours: the event of a push comes before the look that tells it.
+#[derive(Debug)]
+struct AwaitedHead {
+    repo: Repo,
+    head: Sha,
+    /// When what a command asked for goes on without it.
+    until: Timestamp,
+}
+
+impl MadeWay {
+    /// What stands in the folder of `change`.
+    fn left_of(&self, change: &Pointed) -> Left {
+        let stopped = self.stopped.get(&change.repo);
+        let stopped = stopped.filter(|stopped| stopped.change == *change);
+        stopped.map_or(Left::ByOthers, |stopped| stopped.left)
+    }
+
+    /// Whether the head that a build made way for is still to come at `now`, by the open requests that `reviewed` tells.
+    fn awaits(&mut self, reviewed: &dyn Reviewed, now: Timestamp) -> bool {
+        self.awaited.take_if(|awaited| {
+            let open = reviewed.under_review(&awaited.repo).unwrap_or_default();
+            awaited.until <= now || open.iter().any(|one| one.head == awaited.head)
+        });
+        self.awaited.is_some()
+    }
+}
+
+/// The build of what a command points at, while it goes on.
+struct PointedBuild {
+    repo: Repo,
+    compiler: Arc<dyn Compiles>,
+    reviewed: Arc<dyn Reviewed>,
+    state: PathBuf,
+    /// The head of ours that it was stopped for, with its repository.
+    stopped_for: Option<(Repo, Sha)>,
+}
+
+impl PointedBuild {
+    /// Has it stop where `event`, a push to `branch`, brings the head of an open request of ours that is not built.
+    fn makes_way(&mut self, event: &GitHubEvent, branch: &str) {
+        let is_ours = |open: Vec<UnderReview>| {
+            open.iter()
+                .any(|one| one.ours && one.branch.as_deref() == Some(branch))
+        };
+        let Some(head) = &event.head else { return };
+        if !self.reviewed.under_review(&event.repo).is_some_and(is_ours) {
+            return;
+        }
+        let shelf = Shelf::of(&self.state, &event.repo);
+        match shelf.is_due(head, None, Timestamp::now()) {
+            Ok(false) => {}
+            Ok(true) => {
+                tracing::info!(repo = %self.repo, %head, "the build that a command asked for is stopped for a head of ours");
+                self.stopped_for = Some((event.repo.clone(), head.clone()));
+                self.compiler.yields(&self.repo);
+            }
+            Err(error) => {
+                tracing::warn!(repo = %self.repo, %head, %error, "a head of ours waits for the build that a command asked for");
+            }
         }
     }
 }
 
 impl Drop for PointedFolder<'_> {
     fn drop(&mut self) {
-        if self.is_used {
+        if self.is_done {
             self.compiler.let_pointed_go(self.repo);
         }
     }
@@ -365,9 +459,36 @@ pub struct IndexHeard {
     /// The branches pushed to since the last look.
     pushed: Arc<Mutex<BTreeSet<(Repo, String)>>>,
     ends: Arc<BuildEnds>,
+    /// What a command asked for that is built now.
+    pointed: Arc<Mutex<Option<PointedBuild>>>,
+    /// How many pushes are built or wait for it, by their repository.
+    wanted: Arc<Mutex<BTreeMap<Repo, usize>>>,
+}
+
+/// A push that is built or waits for it: until this goes, the duty begins nothing in the place of its repository.
+pub(crate) struct Wanted {
+    wanted: Arc<Mutex<BTreeMap<Repo, usize>>>,
+    repo: Repo,
+}
+
+impl Drop for Wanted {
+    fn drop(&mut self) {
+        let mut wanted = self.wanted.lock().whole();
+        if let Some(pushes) = wanted.get_mut(&self.repo) {
+            *pushes -= 1;
+            if *pushes == 0 {
+                wanted.remove(&self.repo);
+            }
+        }
+    }
 }
 
 impl IndexHeard {
+    /// Whether a push of `repo` is built or waits for it.
+    fn is_wanted(&self, repo: &Repo) -> bool {
+        self.wanted.lock().whole().contains_key(repo)
+    }
+
     /// Has the duty look again.
     fn ring(&self) {
         self.count.fetch_add(1, Ordering::SeqCst);
@@ -383,8 +504,20 @@ impl IndexNews {
             count: Arc::default(),
             pushed: Arc::default(),
             ends: Arc::default(),
+            pointed: Arc::default(),
+            wanted: Arc::default(),
         };
         (IndexNews(heard.clone()), heard)
+    }
+
+    /// Keeps the place of `repo` for a push. Once it goes, [`IndexNews::point`] has the duty look at what waited.
+    pub(crate) fn wants(&self, repo: &Repo) -> Wanted {
+        let wanted = Arc::clone(&self.0.wanted);
+        *wanted.lock().whole().entry(repo.clone()).or_default() += 1;
+        Wanted {
+            wanted,
+            repo: repo.clone(),
+        }
     }
 
     /// Has the duty look for what a command handed over.
@@ -413,6 +546,9 @@ impl Hears for IndexNews {
             let pushed = (event.repo.clone(), branch.clone());
             self.0.pushed.lock().whole().insert(pushed);
             self.0.ring();
+            if let Some(build) = &mut *self.0.pointed.lock().whole() {
+                build.makes_way(event, branch);
+            }
         }
     }
 }
@@ -464,6 +600,8 @@ pub struct CallersIndex<G> {
     /// The builds of ours that waited for a stranger's which kept its place: they go before the next such one of their
     /// repository, so that each waits for one at most.
     pub aside: BTreeSet<UnderWay>,
+    /// The builds that one of ours stopped.
+    pub made_way: MadeWay,
     /// The build of one, which goes on beside the passes.
     pub building: Option<Building>,
     /// The request whose head was built last of the strangers': those behind it are next.
@@ -764,17 +902,10 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
 
     /// The moment the place is free that one of ours waits for: no event tells of it.
     fn next(&self, now: Timestamp) -> Option<Timestamp> {
-        let building = self.building.as_ref()?;
-        let repo = building.name.repo();
-        if !self.aside.iter().any(|build| build.repo == *repo) {
-            return None;
-        }
-        match building.stand {
-            Stand::Yields => None,
-            Stand::Keeps { until } => Some(until),
-            // The time ran out after this pass had asked for the place.
-            Stand::Kept => Some(now),
-        }
+        let awaited = self.made_way.awaited.as_ref().map(|awaited| awaited.until);
+        // A pass that failed before it looked leaves one that is over.
+        let awaited = awaited.filter(|until| *until > now);
+        self.place_ends(now).into_iter().chain(awaited).min()
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
@@ -862,6 +993,21 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
 }
 
 impl<G: GitHub> CallersIndex<G> {
+    /// When the stranger's build that keeps the place of one of ours has kept it for long enough.
+    fn place_ends(&self, now: Timestamp) -> Option<Timestamp> {
+        let building = self.building.as_ref()?;
+        let repo = building.name.repo();
+        if !self.aside.iter().any(|build| build.repo == *repo) {
+            return None;
+        }
+        match building.stand {
+            Stand::Yields => None,
+            Stand::Keeps { until } => Some(until),
+            // The time ran out after this pass had asked for the place.
+            Stand::Kept => Some(now),
+        }
+    }
+
     /// Keeps in `turns` that somebody worked in each repository of `pushed`, in each that a run was added for, and in each of a
     /// row that a member holds.
     fn note_work(
@@ -920,7 +1066,7 @@ impl<G: GitHub> CallersIndex<G> {
     fn let_ended_go(&self, turns: &Turns, named: &Named) {
         let mut repos = self.reviewed.repositories();
         repos.extend(CallersIndex::<G>::worked_in(turns, named).cloned());
-        let open: BTreeMap<_, Option<BTreeSet<Place>>> = repos
+        let mut open: BTreeMap<_, Option<BTreeSet<Place>>> = repos
             .into_iter()
             .map(|repo| {
                 let requests = self.reviewed.under_review(&repo);
@@ -931,6 +1077,12 @@ impl<G: GitHub> CallersIndex<G> {
             .collect();
         // After a start the requests of none are known, and so neither is which repository is out of work.
         if open.values().any(Option::is_some) {
+            for (repo, StoppedChange { left, .. }) in &self.made_way.stopped {
+                let places = open.entry(repo.clone());
+                if let Some(places) = places.or_insert_with(|| Some(BTreeSet::new())) {
+                    places.insert(Place::Pointed { left: *left });
+                }
+            }
             self.compiler.keep_only(&open);
         }
     }
@@ -1068,20 +1220,27 @@ impl<G: GitHub> CallersIndex<G> {
                     head: Some(Head::of(one)),
                 });
             }
-            let Some(next) = free.first() else {
+            // The end of the push's build brings the next look.
+            let mut free = free
+                .iter()
+                .filter(|one| !self.heard.is_wanted(one.name.repo()));
+            let Some(next) = free.next() else {
                 return kept.and(turns.save().map_err(CallersIndexError::from));
             };
             let (repo, head) = (next.name.repo(), Head::of(next));
-            tried.insert(head.clone());
             let tells_time = turns.lines.tells_time(&head);
             turns.lines.under_way = Some(UnderWay {
                 repo: repo.clone(),
-                head: Some(head),
+                head: Some(head.clone()),
             });
             kept = kept.and(turns.save().map_err(CallersIndexError::from));
             let watched = self.watched(repo);
             let began = Instant::now();
-            kept = kept.and(watched.build_request(next, now));
+            let built = watched.build_request(next, now);
+            if !matches!(built, Ok(Ended::Stopped)) {
+                tried.insert(head);
+            }
+            kept = kept.and(built.map(drop));
             let took = SignedDuration::try_from(began.elapsed());
             turns.lines.under_way = None;
             // One that fails ends early, and says nothing of the next.
@@ -1102,7 +1261,9 @@ impl<G: GitHub> CallersIndex<G> {
         turns: &mut Turns,
         now: Timestamp,
     ) -> Result<(), CallersIndexError> {
-        if self.looked.get(repo).is_some_and(|at| *at + EVERY > now) {
+        if self.looked.get(repo).is_some_and(|at| *at + EVERY > now)
+            || self.heard.is_wanted(repo)
+        {
             return Ok(());
         }
         let own = UnderWay {
@@ -1158,7 +1319,9 @@ impl<G: GitHub> CallersIndex<G> {
     }
 
     /// Builds each change that a command handed over: whoever typed it waits, so no run of the queue goes first. A request of
-    /// ours that came meanwhile waits for one of them alone. One that fails keeps none of the others back.
+    /// ours that came meanwhile waits for none of them. One that was stopped goes on before the others of its repository, once
+    /// no push is built there. Where it made way for a head of ours, each waits until that is known. One that fails keeps none
+    /// of the others back.
     fn build_pointed(
         &mut self,
         (turns, tried): (&mut Turns, &mut BTreeSet<Head>),
@@ -1166,9 +1329,28 @@ impl<G: GitHub> CallersIndex<G> {
         time: &Passing,
     ) -> Result<(), CallersIndexError> {
         let mut kept = Ok(());
-        for pointed in Pointed::all(&self.members, time.now()) {
+        let mut changes = Pointed::all(&self.members, time.now());
+        loop {
             let now = time.now();
-            let built = self.build_one_pointed(&pointed, now).or_else(|error| {
+            if self.made_way.awaits(&*self.reviewed, now) || changes.is_empty() {
+                return kept;
+            }
+            kept = kept.and(self.build_ours(
+                (&mut *turns, &mut *tried),
+                Round::First,
+                named,
+                time,
+            ));
+            let is_free = |one: &Pointed| !self.heard.is_wanted(&one.repo);
+            let Some(next) = changes.iter().position(is_free) else {
+                return kept;
+            };
+            let built = self.build_one_pointed(&changes[next], time);
+            if matches!(built, Ok(Ended::Stopped)) {
+                continue;
+            }
+            let pointed = changes.remove(next);
+            let built = built.map(drop).or_else(|error| {
                 let (repo, head) = (&pointed.repo, &pointed.head);
                 tracing::warn!(%repo, %head, %error, "a change that a command pointed at was not built");
                 let why = NoIndex::NotNow {
@@ -1189,32 +1371,34 @@ impl<G: GitHub> CallersIndex<G> {
             self.heard.ends.ended.notify_all();
             kept = kept.and(built.map_err(Into::into));
             kept = kept.and(gone.map_err(Into::into));
-            kept = kept.and(self.build_ours(
-                (&mut *turns, &mut *tried),
-                Round::First,
-                named,
-                time,
-            ));
         }
-        kept
     }
 
     fn build_one_pointed(
-        &self,
+        &mut self,
         pointed: &Pointed,
-        now: Timestamp,
-    ) -> Result<(), CallersIndexError> {
+        time: &Passing,
+    ) -> Result<Ended, CallersIndexError> {
+        let now = time.now();
         let git = System::default();
+        let left = self.made_way.left_of(pointed);
+        self.made_way.stopped.remove(&pointed.repo);
         let copied = pointed.copied(&self.members, &self.state, &git)?;
-        let shelf = Shelf::of(&self.state, &pointed.repo).pointed();
+        let own = Shelf::of(&self.state, &pointed.repo);
+        let shelf = own.pointed();
+        let compiler = Arc::clone(&self.compiler);
         let mut folder = PointedFolder {
-            compiler: &*self.compiler,
+            compiler: &*compiler,
             repo: &pointed.repo,
-            is_used: false,
+            left,
+            is_done: left != Left::ByOthers,
         };
         for commit in shelf.due((&pointed.base, &pointed.head), now)? {
             if let Some(nothing) = Readers::nothing_at(&copied.git_dir, commit, &git) {
                 shelf.keep_none(commit, None, NoIndex::Never(nothing))?;
+                continue;
+            }
+            if shelf.takes(&own, commit, now)? {
                 continue;
             }
             self.stop_stranger_s(&pointed.repo);
@@ -1223,11 +1407,38 @@ impl<G: GitHub> CallersIndex<G> {
                 repo: pointed.repo.clone(),
                 copy: copied.git_dir.clone(),
             };
-            let made = builder.index((folder.place(), Pace::Awaited), commit);
+            *self.heard.pointed.lock().whole() = Some(PointedBuild {
+                repo: pointed.repo.clone(),
+                compiler: Arc::clone(&self.compiler),
+                reviewed: Arc::clone(&self.reviewed),
+                state: self.state.clone(),
+                stopped_for: None,
+            });
+            folder.is_done = true;
+            let place = Place::Pointed { left: folder.left };
+            let made = builder.index((place, Pace::Awaited), commit);
+            let build = self.heard.pointed.lock().whole().take();
+            if made == Err(Unmade::Stopped) {
+                folder.is_done = false;
+                let stopped = StoppedChange {
+                    change: pointed.clone(),
+                    left: folder.left.stopped(),
+                };
+                self.made_way.stopped.insert(pointed.repo.clone(), stopped);
+                let stopped_for = build.and_then(|build| build.stopped_for);
+                self.made_way.awaited = stopped_for.map(|(repo, head)| AwaitedHead {
+                    repo,
+                    head,
+                    until: time.now() + COMES,
+                });
+                return Ok(Ended::Stopped);
+            }
+            folder.left = Left::ByItsStart;
             // Others may ask for the same commit from another base: its note names none.
             Built { shelf: &shelf, now }.keep(made, (commit, None))?;
         }
-        Ok(shelf.keep_only(&BTreeSet::new(), &BTreeMap::new())?)
+        shelf.keep_only(&BTreeSet::new(), &BTreeMap::new())?;
+        Ok(Ended::Answered)
     }
 
     /// The newest commit of the branch `main` of `repo` in its copy, where no push moved the branch since it was fetched; none
@@ -1522,16 +1733,17 @@ impl<G: GitHub> Watched<'_, G> {
     }
 
     /// Reads the head of `request`, one of ours, and before it the commit of main where its branch began: what the head
-    /// brings is told by the two. The author waits for it, so no run of the queue goes first.
+    /// brings is told by the two. The author waits for it, so no run of the queue goes first. Where a push stops the first of
+    /// them, the head waits too: the push wants the place.
     fn build_request(
         &self,
         request: &UnderReview,
         now: Timestamp,
-    ) -> Result<(), CallersIndexError> {
+    ) -> Result<Ended, CallersIndexError> {
         let copy = self.copy();
         match self.fetched(&copy, request)? {
             Some(ends) => self.build_head((&copy, &ends), request, now),
-            None => Ok(()),
+            None => Ok(Ended::Answered),
         }
     }
 
@@ -1623,13 +1835,14 @@ impl<G: GitHub> Watched<'_, G> {
         (copy, ends): (&Mirror<'_>, &Ends),
         request: &UnderReview,
         now: Timestamp,
-    ) -> Result<(), CallersIndexError> {
+    ) -> Result<Ended, CallersIndexError> {
         let head = &request.head;
         let base = Watched::<G>::compared((copy, ends), request)?;
         let shelf = self.shelf();
         if let Some(why) = Watched::<G>::spared(copy, &shelf, head, base.as_ref())? {
             let by = base.as_ref().filter(|_| why.is_untouched());
-            return Ok(shelf.keep_none(head, by, why.clone())?);
+            shelf.keep_none(head, by, why.clone())?;
+            return Ok(Ended::Answered);
         }
         if let Some(base) = &base
             && shelf.is_due(base, None, now)?
@@ -1638,15 +1851,18 @@ impl<G: GitHub> Watched<'_, G> {
                 Some(nothing) => shelf.keep_none(base, None, nothing)?,
                 None => {
                     let at = (Place::Main, Pace::Awaited);
-                    self.build(at, &shelf, (base, None), now)?;
+                    let built = self.build(at, &shelf, (base, None), now)?;
+                    if built == Ended::Stopped {
+                        return Ok(built);
+                    }
                 }
             }
         }
         if !shelf.is_due(head, base.as_ref(), now)? {
-            return Ok(());
+            return Ok(Ended::Answered);
         }
         let at = (request.place(), Pace::Awaited);
-        self.build(at, &shelf, (head, base.as_ref()), now).map(drop)
+        self.build(at, &shelf, (head, base.as_ref()), now)
     }
 
     /// Keeps the traces of each request under review whose head has an index. One that gets none keeps none of the others
