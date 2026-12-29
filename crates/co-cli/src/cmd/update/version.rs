@@ -88,6 +88,7 @@ use super::{
     SETTINGS,
     Tree,
     Update,
+    Waits,
     beside::ACTS,
     faults::{
         Fault,
@@ -551,6 +552,7 @@ impl CliCommand for VersionArgs {
                 min_free: Room::for_update(ctx.company.build(), &mut io::stderr())
                     .update(),
                 takes: Takes::Served,
+                waits: Waits::default(),
             },
             requests: &CompanyRequests { main: &main, env },
             trial: &trial,

@@ -110,6 +110,7 @@ use co_cli::{
             Tree,
             Update,
             UpdateArgs,
+            Waits,
             faults::{
                 Faults,
                 Grown,
@@ -292,7 +293,7 @@ mod sandbox;
 /// before it reads its settings; its `install` writes the binary into cargo's install root, and as cargo does for two
 /// commits of one repository, installs again what its target folder already holds. The binary prints the tree it was
 /// built from, lists `msg`, `msg send` and `msg wait` as its commands, and like clap refuses an unknown flag; its
-/// --help fails when BROKEN is set, and the --help of the words LACKS names fails. Its `settings` lists `acts/acts.toml`,
+/// --help fails when BROKEN is set, the --help of the words LACKS names fails, and the words LATE names take three seconds. Its `settings` lists `acts/acts.toml`,
 /// `limits.toml` and `roles.toml`, refuses with UNREAD's words when set, and is not among its commands when OLD is set. Its `settings
 /// acts` and `settings web` refuse a folder whose list holds the word `unread`, and are not among its commands when
 /// UNCHECKED is set.
@@ -304,7 +305,7 @@ sh -c "$TELLS_LEVEL" > "$SETTINGS.level"
 out="${CARGO_TARGET_DIR:-target}/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release"
 [ "$1" != install ] || out=$CARGO_INSTALL_ROOT/bin
 mkdir -p "$out"
-printf '#!/bin/sh\n[ "$*" != "$LACKS --help" ] || exit 2\ncase "$1" in --help) [ -z "$BROKEN" ] || exit 1 ;; commands) printf "msg\\nmsg send\\nmsg wait\\n"; [ -n "$OLD" ] || echo settings; [ -n "$OLD$UNCHECKED" ] || printf "settings acts\\nsettings lay\\nsettings web\\n"; exit ;; settings) [ "$2" != lay ] || { [ "$3" = --help ] || echo "$0 $*" >> "$LAID"; exit; }; [ "$2" != acts ] || { ! grep -qs unread "$3/acts.toml"; exit; }; [ "$2" != web ] || { ! grep -qs unread "$3/page.json"; exit; }; [ -z "$2" ] || exit 0; [ -z "$UNREAD" ] || { echo "$UNREAD" >&2; exit 1; }; printf "acts/acts.toml\\nlimits.toml\\nroles.toml\\n"; exit ;; -*) exit 2 ;; esac\necho "built %s"\n' \
+printf '#!/bin/sh\n[ "$*" != "$LACKS --help" ] || exit 2\n[ -z "$LATE" ] || [ "$*" != "$LATE" ] || sleep 3\ncase "$1" in --help) [ -z "$BROKEN" ] || exit 1 ;; commands) printf "msg\\nmsg send\\nmsg wait\\n"; [ -n "$OLD" ] || echo settings; [ -n "$OLD$UNCHECKED" ] || printf "settings acts\\nsettings lay\\nsettings web\\n"; exit ;; settings) [ "$2" != lay ] || { [ "$3" = --help ] || echo "$0 $*" >> "$LAID"; exit; }; [ "$2" != acts ] || { ! grep -qs unread "$3/acts.toml"; exit; }; [ "$2" != web ] || { ! grep -qs unread "$3/page.json"; exit; }; [ -z "$2" ] || exit 0; [ -z "$UNREAD" ] || { echo "$UNREAD" >&2; exit 1; }; printf "acts/acts.toml\\nlimits.toml\\nroles.toml\\n"; exit ;; -*) exit 2 ;; esac\necho "built %s"\n' \
   "$CO_TREE" > "$out/co"
 [ -z "$EDIT" ] || echo edited > ../company.toml
 cp "$CO_SETTINGS" "$SETTINGS"
@@ -519,6 +520,8 @@ struct Checkout {
     toolchains: Option<OwnToolchains>,
     /// Which program an update installs once the checkout pins none.
     takes: Takes,
+    /// How long an update waits for the answers of a new program.
+    waits: Waits,
     /// What the page's server says; none has it serve what it is asked for.
     says: Mutex<Option<Served>>,
     /// Whether the update ends where it asks the page's server.
@@ -597,6 +600,7 @@ impl Checkout {
             env,
             toolchains: None,
             takes: Takes::default(),
+            waits: Waits::default(),
             says: Mutex::new(None),
             ends: AtomicBool::new(false),
             reads: Mutex::new(BTreeMap::new()),
@@ -981,6 +985,7 @@ impl Checkout {
             page: self,
             min_free,
             takes: self.takes.clone(),
+            waits: self.waits,
         };
         let launched = self.launches().len();
         let result = update.run(&mut out, &mut err);
@@ -2479,6 +2484,7 @@ fn an_update_waits_for_the_running_one_then_builds_the_tree_it_left() {
                 page: checkout,
                 min_free: 0,
                 takes: Takes::default(),
+                waits: Waits::default(),
             };
             let mut err = Vec::new();
             let result = update.run(&mut Handed(says), &mut err);
@@ -2755,6 +2761,33 @@ fn a_binary_that_does_not_start_never_becomes_current() {
         BTreeSet::new(),
         "no job restarts onto a binary that never served"
     );
+}
+
+/// Breaks: give up on a new program whose first start is slow; or wait as long for each answer after it.
+#[test]
+fn a_new_program_may_take_long_for_its_first_answer_alone() {
+    let waits = Waits {
+        first: Duration::from_secs(60),
+        later: Duration::from_secs(2),
+    };
+    let slow = |words: &str| {
+        let checkout = Checkout {
+            waits,
+            ..Checkout::open()
+        };
+        checkout.update(&[("LATE", words)])
+    };
+    let first = slow("--help");
+    assert_eq!(first.stopped(), None, "{}", first.err);
+    let later = slow("msg wait --help");
+    assert_eq!(later.stopped(), Some(Step::Serve));
+    assert!(
+        later.err.contains("does not serve `co msg wait --help`"),
+        "{}",
+        later.err
+    );
+    let ours = Waits::default();
+    assert!(ours.first > ours.later);
 }
 
 #[test]
@@ -5653,6 +5686,7 @@ impl Versions {
                 page: &self.checkout,
                 min_free: 0,
                 takes: Takes::default(),
+                waits: Waits::default(),
             },
             requests: self,
             trial: self,

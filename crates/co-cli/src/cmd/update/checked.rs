@@ -4,6 +4,7 @@ use std::{
     fs,
     io::Write,
     path::Path,
+    time::Duration,
 };
 
 use co_core::{
@@ -22,7 +23,6 @@ use super::{
     CHECK,
     CURRENT,
     CommandPath,
-    START,
     Sources,
     Step,
     Stop,
@@ -134,7 +134,7 @@ impl Update<'_> {
     /// The first of `binary`'s `--help`, `commands` and each listed command's `--help` that it does not answer, as
     /// "does not serve `co msg send --help` (exit 2)".
     fn answers(&self, binary: &Path) -> Result<(), Unfit> {
-        self.asked(binary, CommandPath::default().help())?;
+        self.asked_within(self.waits.first, binary, CommandPath::default().help())?;
         let listed = self.asked(binary, vec!["commands".to_owned()])?;
         for line in String::from_utf8_lossy(&listed.stdout).lines() {
             let Ok(path) = line.parse::<CommandPath>();
@@ -154,10 +154,20 @@ impl Update<'_> {
 
     /// What `binary` answers to `args`; its failure in words, as "does not serve `co commands` (exit 2)".
     pub(crate) fn asked(&self, binary: &Path, args: Vec<String>) -> Result<Done, Unfit> {
+        self.asked_within(self.waits.later, binary, args)
+    }
+
+    /// The same, given up on after `time`.
+    fn asked_within(
+        &self,
+        time: Duration,
+        binary: &Path,
+        args: Vec<String>,
+    ) -> Result<Done, Unfit> {
         let asked = format!("`co {}`", args.join(" "));
         let argv = [binary.display().to_string()].into_iter().chain(args);
         let why = match System::default()
-            .run(&Command::new(argv, START).env(self.env.clone()))
+            .run(&Command::new(argv, time).env(self.env.clone()))
         {
             Ok(done) if done.succeeded() => return Ok(done),
             Ok(done) => {
