@@ -404,8 +404,13 @@ fn a_long_log_is_given_by_its_beginning_and_its_end() {
     let mut desk = Desk::open();
     let log = format!("begun\n{}é failed", "still running é\n".repeat(20_000));
     let read = || FileContent::Read(log.clone().into_bytes().into());
+    /// A text as the session is given it.
+    #[derive(Deserialize)]
+    struct Shown {
+        text: String,
+    }
     let answer = r#"{"kind":"unknown","text":"","proof":[]}"#;
-    for (count, most) in [(1, 42_000), (2, 21_500)] {
+    for (count, most) in [(1, 41_000), (2, 20_520)] {
         desk.files = (1..=count).map(|n| file(n, "log", read())).collect();
         let (_, seen) = desk.asks(stream(answer));
         let (blocks, given) = seen.given();
@@ -416,6 +421,7 @@ fn a_long_log_is_given_by_its_beginning_and_its_end() {
             let Block::Text { text } = block else {
                 panic!("{}", seen.input)
             };
+            let Shown { text } = serde_json::from_str(text).expect("a text");
             assert!(text.len() < most, "{}", text.len());
             assert!(!text.contains(char::REPLACEMENT_CHARACTER));
             for part in ["begun", "bytes are left out here", "é failed"] {
