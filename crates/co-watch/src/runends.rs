@@ -158,7 +158,7 @@ impl RunEnds {
                 End::Failed(_) => {
                     let main =
                         main.map(|main| format!("tested as merged with main at {main}"));
-                    let said = RunEnds::failed(&seen.entry, &log).into_iter().chain(main);
+                    let said = self.failed(&seen.entry, &log).into_iter().chain(main);
                     Some(said.collect::<Vec<_>>().join("; "))
                         .filter(|said| !said.is_empty())
                 }
@@ -225,8 +225,9 @@ impl RunEnds {
 
     /// What failed in a run: its tests, else the compiler's first error. A run that has a reason to go ahead or to stay
     /// here may read what is private, so of its output only names are told.
-    fn failed(entry: &Entry, log: &JobLog<'_>) -> Option<String> {
-        let mut names: Vec<String> = log.failed_tests().into_iter().collect();
+    fn failed(&self, entry: &Entry, log: &JobLog<'_>) -> Option<String> {
+        let runners = Runners::readable(&self.build);
+        let mut names: Vec<String> = log.failed_tests(&runners).into_iter().collect();
         if names.is_empty()
             && !RunEnds::private(entry)
             && let Some(error) = log.first_error()
@@ -234,7 +235,7 @@ impl RunEnds {
             return Some(format!("its first error: {error}"));
         }
         if names.is_empty() {
-            names.extend(log.failures().iter().map(ToString::to_string));
+            names.extend(log.failures(&runners).iter().map(ToString::to_string));
         }
         (!names.is_empty()).then(|| format!("failed: {}", FirstFew::<NAMED>::of(names)))
     }
