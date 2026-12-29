@@ -277,6 +277,13 @@ impl What {
             && !waits_alone
     }
 
+    /// The repository and the branch whose folder on the other machine it runs in; none where GitHub first says which branch its
+    /// commit is of.
+    pub(crate) fn folder_there(&self) -> Option<(&Repo, &str)> {
+        let branch = self.branch.as_deref().filter(|_| !self.of_commit)?;
+        Some((self.repo.as_ref()?, branch))
+    }
+
     /// Whether it builds programs to be started.
     pub(crate) fn builds(&self) -> bool {
         self.command

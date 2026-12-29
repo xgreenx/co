@@ -1173,6 +1173,15 @@ pub struct Title {
     pub outside: bool,
 }
 
+/// A PR that a commit belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Carrier {
+    /// The PR.
+    pub pr: PullRequestRef,
+    /// Whether it is no stranger's: its branch is of the repository, or it was opened by us.
+    pub ours: bool,
+}
+
 /// How a PR settled on GitHub.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settlement {

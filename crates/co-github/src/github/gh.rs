@@ -4,6 +4,7 @@
 use std::time::Duration;
 use std::{
     collections::{
+        BTreeMap,
         BTreeSet,
         HashMap,
         HashSet,
@@ -113,6 +114,7 @@ use crate::{
         pull_request::{
             Activity,
             BranchChecks,
+            Carrier,
             Ci,
             Compare,
             FileDiff,
@@ -689,6 +691,14 @@ impl GitHub for Gh {
 
     fn known(&self, repo: &Repo, commits: &BTreeSet<Sha>) -> Result<BTreeSet<Sha>> {
         self.api.of(repo).known(repo, commits)
+    }
+
+    fn carriers(
+        &self,
+        repo: &Repo,
+        commits: &BTreeSet<Sha>,
+    ) -> Result<BTreeMap<Sha, Vec<Carrier>>> {
+        self.api.of(repo).carriers(repo, commits)
     }
 
     fn contains(&self, repo: &Repo, ancestor: &Sha, head: &str) -> Result<bool> {
