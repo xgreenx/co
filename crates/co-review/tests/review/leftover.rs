@@ -23,9 +23,15 @@ use co_fixtures::{
     },
 };
 use co_review::step::Seen;
-use co_store::task::{
-    Step,
-    Tasks as _,
+use co_store::{
+    order::{
+        End,
+        Subtask,
+    },
+    task::{
+        Step,
+        Tasks as _,
+    },
 };
 
 use crate::fixture::{
@@ -95,6 +101,23 @@ impl Desk {
         Ok(self.co("manager").leave_over(self.id(), &change)?)
     }
 
+    /// The manager puts row B first, so that a row nobody placed stands behind it.
+    fn orders(&self) -> Outcome {
+        let row = Subtask {
+            task: self.id().clone(),
+            row: "B".to_owned(),
+        };
+        self.co("manager").place_row(&row, End::First)?;
+        Ok(())
+    }
+
+    /// The open rows of the task, in the order they are offered in.
+    fn order(&self) -> Outcome<Vec<String>> {
+        let order = self.co("manager").row_order(self.id())?;
+        let row = |key: String| key.rsplit('/').next().unwrap_or_default().to_owned();
+        Ok(order.lines.into_iter().map(|(key, ..)| row(key)).collect())
+    }
+
     /// Writes that the row `id` is done.
     fn row_done(&self, id: &str) -> Outcome {
         let line = self.row_line(id);
@@ -113,23 +136,24 @@ impl Desk {
     }
 }
 
-/// Breaks, each in turn: write the row before the merge; put a finding of another severity into it; or write no line that
-/// names the findings, and the second pass makes a second row.
+/// Breaks, each in turn: write the row before the merge; put it before the task's other rows; or write no line that names
+/// the findings, and the second pass makes a second row.
 #[test]
 fn the_small_findings_of_a_merged_request_become_one_row() -> Outcome {
     let desk = desk("")?;
+    desk.orders()?;
     desk.leaves(vec![
         finding(Severity::Low, "src/gate.rs:3"),
-        finding(Severity::Medium, "src/wall.rs:1"),
         finding(Severity::Low, "src/lock.rs:9"),
     ])?;
     assert_eq!(desk.left_over()?, None);
     assert_eq!(desk.file("plan.md"), PLAN);
 
     desk.merges()?;
-    assert_eq!(desk.left_over()?.as_deref(), Some("Small21"));
-    let line = desk.row_line("Small21");
+    assert_eq!(desk.left_over()?.as_deref(), Some("Left21"));
+    let line = desk.row_line("Left21");
     for part in [
+        "small findings",
         "(1) the text of src/gate.rs:3 is wrong. At `src/gate.rs:3`",
         "(2) the text of src/lock.rs:9 is wrong. At `src/lock.rs:9`",
         "| dev-9 |",
@@ -138,10 +162,68 @@ fn the_small_findings_of_a_merged_request_become_one_row() -> Outcome {
     ] {
         assert!(line.contains(part), "no {part:?} in {line}");
     }
-    assert!(!line.contains("src/wall.rs"), "{line}");
+    assert_eq!(desk.order()?, ["B", "Left21"]);
     let plan = desk.file("plan.md");
     assert_eq!(desk.left_over()?, None);
     assert_eq!(desk.file("plan.md"), plan);
+    Ok(())
+}
+
+/// Breaks, each in turn: leave out a finding that a person merged over; name it like a small one, or for anybody; or leave
+/// the row behind the task's others.
+#[test]
+fn what_a_person_merged_over_becomes_one_row_before_the_others() -> Outcome {
+    let desk = desk("")?;
+    desk.orders()?;
+    desk.leaves(vec![
+        finding(Severity::Low, "src/gate.rs:3"),
+        finding(Severity::Medium, "src/wall.rs:1"),
+        finding(Severity::High, "src/lock.rs:9"),
+    ])?;
+    desk.merges()?;
+    assert_eq!(desk.left_over()?.as_deref(), Some("Left21"));
+    let line = desk.row_line("Left21");
+    for part in [
+        &format!("findings on {ONE} left open at a merge by hand."),
+        "(1) high: the text of src/lock.rs:9 is wrong.",
+        "(2) medium: the text of src/wall.rs:1 is wrong.",
+        "(3) the text of src/gate.rs:3 is wrong.",
+        "| dev-9 |",
+    ] {
+        assert!(line.contains(part), "no {part:?} in {line}");
+    }
+    assert_eq!(desk.order()?, ["Left21", "B"]);
+    assert_eq!(desk.left_over()?, None);
+    Ok(())
+}
+
+/// Breaks: leave out what the reviews of a request found that went into the merged one; or write it once more for itself.
+#[test]
+fn the_findings_of_a_request_that_went_into_another_go_with_it() -> Outcome {
+    let desk = desk("")?;
+    let own = pull(pr!(20));
+    let linked = PrLinked {
+        url: own.clone().into(),
+        author: String::new(),
+    };
+    desk.write_as("dev-9", linked)?;
+    let left = Verdict {
+        findings: vec![finding(Severity::Low, "src/lock.rs:9")],
+        ..approve(pr!(20), "developer", &["developer"])
+    };
+    desk.write_as("peer", left)?;
+    desk.co("dev-9").goes_into(&own, &pull(ONE))?;
+    desk.leaves(vec![finding(Severity::Low, "src/gate.rs:3")])?;
+    desk.merges()?;
+    let task = desk.store().load(&desk.task)?;
+    assert_eq!(task.left_open(), [ChangeName::from(pull(ONE))]);
+    assert_eq!(desk.left_over()?.as_deref(), Some("Left21"));
+    let line = desk.row_line("Left21");
+    assert!(
+        line.contains("`src/gate.rs:3`") && line.contains("`src/lock.rs:9`"),
+        "{line}"
+    );
+    assert!(desk.store().load(&desk.task)?.left_open().is_empty());
     Ok(())
 }
 
@@ -152,15 +234,15 @@ fn a_finding_after_the_row_goes_into_a_row_of_its_own() -> Outcome {
     let desk = desk("")?;
     desk.leaves(vec![finding(Severity::Low, "src/gate.rs:3")])?;
     desk.merges()?;
-    assert_eq!(desk.left_over()?.as_deref(), Some("Small21"));
+    assert_eq!(desk.left_over()?.as_deref(), Some("Left21"));
     let late = |line: usize| finding(Severity::Low, &format!("src/lock.rs:{line}"));
     let left = Verdict {
         findings: (1..=4).map(late).collect(),
         ..approve(ONE, "team-lead", &["team-lead"])
     };
     desk.write_as("team-lead", left)?;
-    assert_eq!(desk.left_over()?.as_deref(), Some("Small21n2"));
-    let line = desk.row_line("Small21n2");
+    assert_eq!(desk.left_over()?.as_deref(), Some("Left21n2"));
+    let line = desk.row_line("Left21n2");
     assert!(line.contains("| open | 2 | none |"), "{line}");
     assert!(!line.contains("src/gate.rs"), "{line}");
     Ok(())
@@ -173,7 +255,7 @@ fn the_row_of_an_outside_author_s_request_is_for_any_developer() -> Outcome {
     desk.leaves(vec![finding(Severity::Low, "src/gate.rs:3")])?;
     desk.merges()?;
     desk.left_over()?;
-    let line = desk.row_line("Small21");
+    let line = desk.row_line("Left21");
     assert!(line.contains("| free (developer) |"), "{line}");
     Ok(())
 }
@@ -192,15 +274,15 @@ fn a_task_closes_once_the_rows_of_its_small_findings_are_over() -> Outcome {
     let plan = desk.file("plan.md");
     let refused = closes().refused();
     assert!(
-        refused.contains(&format!("the reviews of {ONE} left small findings")),
+        refused.contains(&format!("the reviews of {ONE} left findings open")),
         "{refused}"
     );
     assert_eq!(desk.file("plan.md"), plan);
 
     desk.left_over()?;
     let refused = closes().refused();
-    assert!(refused.contains("rows of its plan: Small21."), "{refused}");
-    desk.row_done("Small21")?;
+    assert!(refused.contains("rows of its plan: Left21."), "{refused}");
+    desk.row_done("Left21")?;
     assert!(!closes()?.open());
     Ok(())
 }
@@ -218,9 +300,9 @@ fn a_task_that_closes_by_itself_waits_for_its_small_findings() -> Outcome {
     let step =
         || -> Outcome<Step> { Ok(desk.co("manager").advance(&desk.task, &seen)?.step()) };
     assert_eq!(step()?, Step::Learning);
-    assert_eq!(desk.left_over()?.as_deref(), Some("Small21"));
+    assert_eq!(desk.left_over()?.as_deref(), Some("Left21"));
     assert_eq!(step()?, Step::Learning);
-    desk.row_done("Small21")?;
+    desk.row_done("Left21")?;
     assert_eq!(step()?, Step::Done);
     Ok(())
 }
@@ -255,10 +337,7 @@ fn the_row_comes_with_its_steps() -> Outcome {
     let steps = desk
         .store()
         .text_at(&format!("{}/steps.jsonl", desk.task))?;
-    let its: Vec<&str> = steps
-        .lines()
-        .filter(|one| one.contains("Small21"))
-        .collect();
+    let its: Vec<&str> = steps.lines().filter(|one| one.contains("Left21")).collect();
     assert!(
         matches!(its[..], [one] if one.contains("live: what each finding named")),
         "{steps}"

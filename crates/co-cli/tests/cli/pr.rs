@@ -2415,6 +2415,8 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
     );
     let task = joining.case.task();
     assert_eq!(task.rows_of(&pull(URL), Of::Any), ["Bread"]);
+    let went = task.went_into.get(&pull(NEW));
+    assert_eq!(went, Some(&pull(URL).into()));
     let closed = format!("pr close {NEW} --comment Joined into {URL}.");
     assert!(
         joining.case.gh_calls().contains(&closed),

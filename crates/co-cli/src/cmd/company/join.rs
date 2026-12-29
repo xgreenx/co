@@ -314,6 +314,12 @@ impl Command for JoinArgs {
                 format!("the notice to the author of {url}"),
             );
         }
+        if let Some(own) = &own {
+            Post::landed(
+                co.goes_into(&own.pr, &url).map_err(Refusal::from),
+                format!("the record that {} went into {url}", own.pr),
+            );
+        }
         match co.rows_go_along(&along, (&url, state)) {
             Ok(rows) if rows.is_empty() => {}
             Ok(rows) => post

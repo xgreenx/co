@@ -12,6 +12,8 @@ use std::{
 };
 
 use co_core::{
+    Answer,
+    Answered,
     Assigned,
     At,
     Became,
@@ -161,6 +163,7 @@ impl On<'_> {
             beside: None,
             lifts: BTreeMap::new(),
             judged: Vec::new(),
+            answered: Vec::new(),
             back: Vec::new(),
             taken: None,
         }
@@ -363,6 +366,7 @@ impl Case {
             beside: None,
             lifts: BTreeMap::new(),
             judged: Vec::new(),
+            answered: Vec::new(),
             back: Vec::new(),
             taken: None,
         }
@@ -467,6 +471,30 @@ impl Case {
 
 fn ids(keys: &[&str]) -> Vec<String> {
     keys.iter().map(|key| id(key)).collect()
+}
+
+/// Break: leave it with the author whose own review answers each finding and changes nothing, and nobody moves.
+#[test]
+fn an_answer_at_the_same_commit_makes_it_the_leads_turn() {
+    let mut case = Case::new();
+    let on = On::pr(HEAD, DEVELOPER_AND_AUDITOR);
+    for who in ["developer", "security-auditor", "peer"] {
+        case.verdict(who, Decision::Approve, on);
+    }
+    case.verdict("team-lead", Decision::Changes, on);
+    let raised = Raised {
+        by: id("team-lead"),
+        at: case.at,
+        finding: 1,
+    };
+    let answer = Answer::Stays("nobody calls it".to_owned());
+    let answers = Verdict {
+        answered: vec![Answered { raised, answer }],
+        ..on.ballot("developer", Decision::Approve)
+    };
+    assert_eq!(case.who(), (Who::Author, ids(&["developer"])));
+    case.by("developer", answers);
+    assert_eq!(case.who(), (Who::Reviewers, ids(&["team-lead"])));
 }
 
 #[test]

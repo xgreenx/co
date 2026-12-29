@@ -20,6 +20,8 @@ use std::{
 };
 
 use co_core::{
+    Answer as AuthorSays,
+    Answered,
     At,
     Body,
     Build,
@@ -43,6 +45,7 @@ use co_core::{
     PrTagged,
     Presence,
     PullRequestRef,
+    Raised,
     Refusal,
     ScopePlaces,
     Sha,
@@ -1156,6 +1159,30 @@ fn a_push_that_answers_a_reviewer_calls_them_back_though_no_path_needs_them() {
     assert!(!seats.called().contains(&ARCHITECT.to_owned()));
     seats.github(Told { sha: NEXT, ..READY });
     assert!(seats.called().contains(&ARCHITECT.to_owned()));
+}
+
+/// Breaks: leave a request still whose author has nothing to push, since each answer is why the finding stays; call its
+/// reader for a review of the author's that answers nothing; or call again after the reader's next `changes` there.
+#[test]
+fn an_answer_with_nothing_to_push_calls_the_reader_back() {
+    let mut seats = Seats::of(READY);
+    seats.found(FIRST, "developer", Decision::Changes, vec![found()]);
+    seats.is(FIRST, "developer", Presence::Idle);
+    seats.called();
+    let own = verdict_of("developer", Decision::Approve);
+    seats.write(AUTHOR, own.clone());
+    assert_eq!(seats.called(), Vec::<String>::new());
+    let raised = Raised {
+        by: FIRST.to_owned(),
+        at: NOW.parse::<jiff::Timestamp>().unwrap().into(),
+        finding: 1,
+    };
+    let answer = AuthorSays::Stays("nobody calls it".to_owned());
+    let answered = vec![Answered { raised, answer }];
+    seats.write(AUTHOR, Verdict { answered, ..own });
+    assert_eq!(seats.called(), [FIRST]);
+    seats.found(FIRST, "developer", Decision::Changes, vec![found()]);
+    assert_eq!(seats.called(), Vec::<String>::new());
 }
 
 /// Breaks: leave a call with a member that went off; or leave its ask open beside the one that takes its place.

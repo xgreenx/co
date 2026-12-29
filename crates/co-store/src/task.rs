@@ -1,6 +1,7 @@
 //! A task: its log of events, its turns and who moves next.
 
 mod ahead;
+mod answered;
 mod back;
 mod by_change;
 mod clock;
@@ -523,6 +524,8 @@ pub struct Task {
     pub tag_notes: ByChange<IndexMap<String, TagNote>>,
     /// The files of each linked PR that its merge waits for no lint at, with these lints.
     pub lints_passed: ByChange<PassedFiles>,
+    /// The change whose branch each change went onto.
+    pub went_into: ByChange<ChangeName>,
     /// The findings of each merged change that a row of the plan holds.
     pub left_over: ByChange<Vec<Raised>>,
     /// Where in `events` the verdicts stand, in order.
@@ -808,6 +811,11 @@ impl Task {
                     });
                 }
                 self.request_becomes(&url, |request| request.names(joined.rows.clone()));
+            }
+            Body::PrWentInto(went) => {
+                let url = went.url.of(&*self).first().into_owned();
+                let into = went.into.of(&*self).first().into_owned();
+                self.went_into.insert(url, into);
             }
             Body::PrHolds(holds) => {
                 let url = holds.url.of(&*self).first().into_owned();
@@ -1100,6 +1108,7 @@ impl Task {
         self.tagged.shows(link, number);
         self.tag_notes.shows(link, number);
         self.lints_passed.shows(link, number);
+        self.went_into.shows(link, number);
         self.left_over.shows(link, number);
         if let Some(request) = request {
             self.holds_request(&change, request);
