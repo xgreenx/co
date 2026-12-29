@@ -10,6 +10,15 @@ use co_cli::cmd::{
         StartLine,
         StartLines,
     },
+    hook::{
+        call::{
+            ToolCall,
+            ToolInput,
+            ToolResponse,
+        },
+        lines::Lines,
+        post::Conversation,
+    },
     shims::{
         Checkout,
         OPENS,
@@ -55,7 +64,10 @@ use rustix::process::{
     kill_process,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     env,
     error::Error,
     fs,
@@ -867,6 +879,84 @@ fn gh_runs_with_the_user_s_own_home() -> Result<(), Box<dyn Error>> {
     let stderr = String::from_utf8(done.stderr)?;
     let own = format!("{}\n", Home::of_user()?.path().display());
     assert_eq!(String::from_utf8(done.stdout)?, own, "{stderr}");
+    Ok(())
+}
+
+/// Our gh tells the hook of a call that it started a workflow, whatever line it was started by. Breaks: note another call of
+/// gh; tell a call twice; or let a call that names no workflow take what one beside it started.
+#[test]
+fn a_call_that_starts_a_workflow_names_its_run_by_the_link_it_printed()
+-> Result<(), Box<dyn Error>> {
+    let link = "https://github.com/acme/site/actions/runs/7";
+    let folder = tempfile::tempdir()?;
+    let shims = folder.path().join("shims");
+    let real = folder.path().join("real");
+    for (at, text) in [
+        (&real, format!("#!/bin/sh\necho {link}\n")),
+        (
+            &shims,
+            format!(
+                "#!/bin/sh\n# co shim: the test's gh shim\nexec '{}' gh-app gh \"$@\"\n",
+                env!("CARGO_BIN_EXE_co")
+            ),
+        ),
+    ] {
+        fs::create_dir(at)?;
+        at.join("gh").script(&text)?;
+    }
+    let conversation: Conversation = "c-1".parse()?;
+    let lines = Lines::of(&Home::at(folder.path()));
+    let path = format!("{}:{}:/usr/bin:/bin", shims.display(), real.display());
+    let call = |line: &str| -> Result<ToolCall, Box<dyn Error>> {
+        let done = Command::new("/bin/sh")
+            .args(["-c", line])
+            .env("PATH", &path)
+            .env("HOME", folder.path())
+            .env("CLAUDE_CODE_SESSION_ID", conversation.as_str())
+            .env_remove(NESTED)
+            .output()?;
+        let stderr = String::from_utf8(done.stderr)?;
+        assert!(done.status.success(), "{line}: {stderr}");
+        Ok(ToolCall {
+            tool_name: "Bash".to_owned(),
+            tool_input: ToolInput {
+                command: Some(line.to_owned()),
+                ..ToolInput::default()
+            },
+            tool_response: Some(ToolResponse {
+                stdout: Some(String::from_utf8(done.stdout)?),
+                ..ToolResponse::default()
+            }),
+            error: None,
+        })
+    };
+    let run = BTreeSet::from([link.parse()?]);
+    let start = "gh workflow run deploy.yml -R acme/site -f stage=test";
+    let beside = call("gh run list -R acme/site")?;
+    for line in [
+        start.to_owned(),
+        format!("url=\"$({start})\"; echo \"$url\""),
+        format!("sh -c '{start}'"),
+        format!("sh <<'E'\n{start}\nE"),
+        "gh workflow -R acme/site run deploy.yml".to_owned(),
+    ] {
+        let started = call(&line)?;
+        assert_eq!(lines.started(&conversation, &beside), BTreeSet::new());
+        assert_eq!(lines.started(&conversation, &started), run, "{line}");
+        let again = lines.started(&conversation, &started);
+        assert_eq!(again, BTreeSet::new(), "told once: {line}");
+    }
+    for line in [
+        "gh workflow view deploy.yml -R acme/site",
+        "echo 'gh workflow run deploy.yml'; gh run list -R acme/site",
+    ] {
+        let other = call(line)?;
+        assert_eq!(
+            lines.started(&conversation, &other),
+            BTreeSet::new(),
+            "{line}"
+        );
+    }
     Ok(())
 }
 

@@ -80,7 +80,7 @@ pub struct ToolInput {
 
 impl ToolInput {
     /// The words of `line`, split at blanks, quotes and shell operators.
-    fn split(line: &str) -> impl Iterator<Item = &str> {
+    pub(crate) fn split(line: &str) -> impl Iterator<Item = &str> {
         line.split(|c: char| c.is_whitespace() || ";|&()<>'\"`".contains(c))
     }
 
@@ -166,16 +166,18 @@ impl ToolCall {
         requests
     }
 
-    /// The workflow runs that a call with `gh workflow run` in its command line started, by the links it printed. Each link counts, also one
-    /// that another command of the call printed: the output does not tell whose it is.
-    pub fn started(&self) -> BTreeSet<RunRef> {
-        let line = self.tool_input.command.as_deref();
+    /// Whether the command line speaks of a workflow.
+    pub fn names_workflow(&self) -> bool {
+        self.tool_input.words().any(|word| word == "workflow")
+    }
+
+    /// The workflow runs whose links the call printed.
+    pub fn runs(&self) -> BTreeSet<RunRef> {
         let printed = self
             .tool_response
             .as_ref()
             .and_then(|answer| answer.stdout.as_deref());
         printed
-            .filter(|_| line.is_some_and(|line| line.contains("gh workflow run")))
             .into_iter()
             .flat_map(str::split_whitespace)
             .filter_map(|word| word.parse().ok())

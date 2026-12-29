@@ -55,11 +55,12 @@ impl SolidityCheck {
         })
     }
 
-    /// Whether a command of `script` begins with `forge fmt` and has `--check`.
+    /// Whether a command of `script` begins with `forge fmt`, behind its variables or not, and has `--check`.
     fn is_run_by(script: &str) -> bool {
         let script = script.replace("\\\n", " ");
         script.split(['\n', ';', '&', '|']).any(|command| {
-            let mut words = command.split_whitespace();
+            let words = command.split_whitespace();
+            let mut words = words.skip_while(|word| word.contains('='));
             words.next() == Some("forge")
                 && words.next() == Some("fmt")
                 && words.any(|word| word == "--check")

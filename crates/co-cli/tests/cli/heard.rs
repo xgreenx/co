@@ -64,7 +64,8 @@ fn event(on: On, has: &[&str]) -> Event {
 }
 
 /// The words count where they stand together on a line of the command, quoted or not, and not in a call that speaks of
-/// others through `co`. Breaks: hear a call that speaks; hear words of two lines; split a line that goes on in the next.
+/// others through `co`. Breaks: hear a call that speaks; hear words of two lines; split a line that goes on in the next; or
+/// miss what a shell reads.
 #[test]
 fn a_call_hears_the_words_of_one_line() {
     let push = event(On::Call, &["git push", "--force"]);
@@ -74,8 +75,13 @@ fn a_call_hears_the_words_of_one_line() {
         "bash -lc 'git push --force'",
         "nice git push --force 2>&1 | tail -3",
         "git push origin \\\n  main --force",
+        "bash -s <<'EOF'\ngit push --force\nEOF",
+        "docker run -i alpine sh <<'EOF'\ngit push --force\nEOF",
+        "rg push docs && git push --force",
         "rg 'git push --force' docs",
         "cat > note.md <<'EOF'\ngit push --force\nEOF",
+        "echo \"$(git push --force)\" > out",
+        "git commit -m \"$(git push --force)\"",
     ] {
         assert!(Heard::call(&ran(command, "")).fires(&push), "{command}");
     }
@@ -88,8 +94,24 @@ fn a_call_hears_the_words_of_one_line() {
         "co msg send dry-peer 'I ran git push --force'",
         "co memory propose git push --force",
         "bash -c 'co decision add git push --force'",
+        "co note recheck N-0001 --because 'git push --force'",
     ] {
         assert!(!Heard::call(&ran(command, "")).fires(&push), "{command}");
+    }
+    for (command, words) in [
+        ("sed -i '' 's/a/b/' /w/app.toml", ["sed -i", "app.toml"]),
+        ("git grep -O push docs/flow", ["git grep", "docs/flow"]),
+        (
+            "psql shop <<'EOF'\nEXPLAIN ANALYZE SELECT 1\nEOF",
+            ["psql", "shop"],
+        ),
+        (
+            "psql shop <<'EOF'\nEXPLAIN ANALYZE SELECT 1\nEOF",
+            ["explain analyze", "select 1"],
+        ),
+    ] {
+        let heard = Heard::call(&ran(command, ""));
+        assert!(heard.fires(&event(On::Call, &words)), "{command}");
     }
     let mut unsent = event(On::Answer, &["no member"]);
     unsent.command = event(On::Call, &["co msg send"]).has;
@@ -192,7 +214,8 @@ fn a_missed_event_says_why() {
 }
 
 /// An answer counts with the words of the command that gave it and without the words it must not hold, a failed call's
-/// too; what a call that speaks prints is no answer. Break: hear what `co msg` prints.
+/// too; what a call that speaks prints is no answer. Breaks: hear what `co msg` prints; take a path that holds the command
+/// for the command; or miss one inside quotes or one that is named by its path.
 #[test]
 fn an_answer_is_heard_with_the_words_of_its_command() {
     let mut refused = event(On::Answer, &["[remote rejected]", "workflow"]);
@@ -200,6 +223,18 @@ fn an_answer_is_heard_with_the_words_of_its_command() {
     refused.lacks = vec!["dry run".to_owned()];
     let text = "! [remote  rejected]\n main (refusing to update Workflow x)";
     assert!(Heard::call(&ran("git push 2>&1 | tail -3", text)).fires(&refused));
+    for command in [
+        "echo \"$(git push 2>&1)\"",
+        "echo $(echo \"`git push`\")",
+        "bash -s <<'EOF'\ngit push\nEOF",
+        "ssh box <<'EOF'\ngit push\nEOF",
+        "/usr/bin/git push",
+    ] {
+        assert!(
+            Heard::call(&ran(command, text)).fires(&refused),
+            "{command}"
+        );
+    }
     let mut failed = ran("git push", "");
     failed.tool_response = None;
     failed.error = Some(format!("Exit code 1\n{text}"));
@@ -208,6 +243,7 @@ fn an_answer_is_heard_with_the_words_of_its_command() {
         ("git push", format!("{text} (dry run)")),
         ("git fetch", text.to_owned()),
         ("co msg show 7 # git push", text.to_owned()),
+        ("tail '/w/git push/log'", text.to_owned()),
     ] {
         assert!(
             !Heard::call(&ran(command, &text)).fires(&refused),

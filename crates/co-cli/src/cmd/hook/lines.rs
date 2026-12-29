@@ -6,6 +6,7 @@
 //! result, each time.
 
 use std::{
+    collections::BTreeSet,
     fs::{
         self,
         OpenOptions,
@@ -29,6 +30,7 @@ use co_core::{
     IfThere as _,
     MANAGER,
     Refuses,
+    RunRef,
 };
 use co_messages::{
     envelope::MessageId,
@@ -81,6 +83,8 @@ const HEADED: &str = "messages.headed";
 /// The folder of the messages that `co msg` marked read in the conversation's calls, an empty file each until the hook of a
 /// call takes it.
 const READ_MAIL: &str = "messages.read";
+/// The mark that a call of the conversation started a workflow by our gh, until the hook of a call takes it.
+const STARTS: &str = "workflow.started";
 /// The folder in the home's cache where the lines added to each conversation are marked: a folder per conversation.
 const TOLD: &str = "co/lines";
 
@@ -436,6 +440,33 @@ impl Lines {
             fs::remove_file(&path).map_err(LinesError::at(&path))?;
         }
         Ok(text)
+    }
+
+    /// Notes that a call of `conversation` starts a workflow, for the hook that hears of the call's end.
+    pub fn note_start(&self, conversation: &Conversation) -> Result<(), LinesError> {
+        self.mark(conversation, STARTS).map(drop)
+    }
+
+    /// The runs that `call` of `conversation` started: those whose links it printed, where our gh started a workflow in it. Each
+    /// link counts, also one that another command of the call printed: the output does not tell whose it is. A mark that does not
+    /// read or go tells of none, logged.
+    pub fn started(
+        &self,
+        conversation: &Conversation,
+        call: &ToolCall,
+    ) -> BTreeSet<RunRef> {
+        // A call beside the one that started it does not take its mark.
+        if !call.names_workflow() {
+            return BTreeSet::new();
+        }
+        let is_start = self.clear(conversation, STARTS).unwrap_or_else(|error| {
+            tracing::warn!(%error, "co hook: whether the call started a workflow is not known");
+            false
+        });
+        match is_start {
+            true => call.runs(),
+            false => BTreeSet::new(),
+        }
     }
 
     /// Notes that a call of `conversation` marked `ids` read, for the hook that hears of the call's end.
