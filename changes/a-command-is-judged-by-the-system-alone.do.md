@@ -1,6 +1,7 @@
 - **`co hook write` reads no command any more:** the system's lock closes files to a member's commands, by `[lock]` in
-  `build/shell.toml`, and the stand-ins of `cargo`, `forge` and `playwright` queue builds. Every other command, such as
-  `npm test`, `pnpm test` or `npx playwright test`, gets into the queue by `co run add` alone. Before the update, lay the lock
+  `build/shell.toml`, and the stand-ins of `cargo`, `forge` and `playwright` queue builds. With the links of
+  `pnpm` and `npx` beside them, `pnpm test` queues too. Every other command, such as `npm test`, gets into the queue by
+  `co run add` alone. Before the update, lay the lock
   for all who shall not read a closed file, and take `closed`, `refuse_crashed` and `[instead]` out of `build/shell.toml`:
   `co` refuses a file that still holds them. Go through the `Read` rules of `permissions.deny` too: from now on they hold
   Claude's own tools alone, so name in `places` of `[lock]` each path that no command shall read. And put
