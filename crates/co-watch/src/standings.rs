@@ -768,7 +768,7 @@ impl Look<'_> {
         if let Err(error) = &answer {
             tracing::warn!(%error, "co_watch::standings::Look::ask: GitHub did not tell how the requests stand");
             self.whole = false;
-            self.fails(Some(error).filter(|error| !error.limited()));
+            self.fails(Some(error));
         }
         answer.ok()
     }
