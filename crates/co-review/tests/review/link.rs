@@ -14,6 +14,7 @@ use co_core::{
     GateName,
     NamesChange as _,
     Paused,
+    PrJoined,
     PrLinked,
     PrRow,
     PrSettled,
@@ -23,6 +24,8 @@ use co_core::{
     ReposAdded,
     Scope,
     Subject,
+    TakeSaid,
+    Taken,
     TaskId,
     Verdict,
     WATCHER,
@@ -91,6 +94,7 @@ use crate::fixture::{
     Outcome,
     Refused,
     SECOND_REPO,
+    member,
 };
 
 /// The second PR the cases link.
@@ -1364,6 +1368,41 @@ fn a_push_s_reviews_count_on_the_request_of_its_branch_at_that_commit() -> Outco
         heading.ends_with(&format!("given on push:{REPO}@feature")),
         "{heading}"
     );
+    Ok(())
+}
+
+/// Break: ask the request's own task alone for who wrote a part, and a verdict on the push stands though its giver took a row
+/// of another task that went into the request.
+#[test]
+fn a_push_s_verdict_goes_once_its_member_s_row_of_another_task_went_in() -> Outcome {
+    let desk = let_go(&[("team-lead", Decision::Approve)])?;
+    let link = Pr::on(OTHER, "feature", &[WORKFLOW])?;
+    desk.linked_after(link, &github(LEFT, &[]))?;
+    let verdicts = || -> Outcome<usize> {
+        let listing = desk.store().tasks()?;
+        let task = listing.tasks.iter().find(|task| task.id == desk.task);
+        let task = task.ok_or("the request's task")?;
+        Ok(task.thread(&subject(OTHER)).len())
+    };
+    assert_eq!(verdicts()?, 1, "before the row went in");
+
+    let beside = desk.staffed_beside()?;
+    let taken = Taken {
+        role: "team-lead".to_owned(),
+        member: member("team-lead").id,
+        name: "dry-team-lead".to_owned(),
+        row: "Roof".to_owned(),
+        repos: vec![REPO.to_owned()],
+        word: None,
+        said: TakeSaid::default(),
+    };
+    let joined = PrJoined {
+        url: pull(OTHER).into(),
+        rows: vec!["Roof".to_owned()],
+    };
+    desk.write_to(&beside, "team-lead", taken)?;
+    desk.write_to(&beside, "team-lead", joined)?;
+    assert_eq!(verdicts()?, 0);
     Ok(())
 }
 

@@ -461,6 +461,7 @@ fn finished(own: Option<&str>, head: &str) -> Finished {
         room: false,
         first: None,
         works: None,
+        before: None,
         moved: None,
         warned: false,
         ran_out: false,

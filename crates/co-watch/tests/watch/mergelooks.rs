@@ -3,6 +3,7 @@
 
 use std::{
     cell::Cell,
+    fs,
     slice,
     sync::{
         Arc,
@@ -21,6 +22,8 @@ use std::{
 use co_core::{
     Decision,
     LintsPassed,
+    PrSettled,
+    PrState,
     PullRequestRef,
     Refusal,
     UnreadFiles,
@@ -141,6 +144,16 @@ impl Desk {
     fn open() -> Desk {
         let tasks = TaskFolder::open();
         tasks.staffed();
+        let room = room(&tasks.suite().root().join("messages"));
+        Desk::over(tasks, room)
+    }
+
+    /// The same as the next daemon opens it.
+    fn anew(self) -> Desk {
+        Desk::over(self.tasks, self.room)
+    }
+
+    fn over(tasks: TaskFolder, room: Arc<Room>) -> Desk {
         let clock = Hands::at(NOW.parse().expect("a moment"));
         let (began, heard) = mpsc::channel();
         let (says, said) = mpsc::channel();
@@ -148,10 +161,16 @@ impl Desk {
             began: Mutex::new(began),
             says: Mutex::new(said),
         };
-        let room = room(&tasks.suite().root().join("messages"));
         let staff = Arc::new(KeptStaff::of(Arc::clone(tasks.shared().reading())));
-        let looks =
-            MergeLooks::of(judge, Arc::clone(&room), staff, Arc::new(clock.clone()));
+        let path = tasks.suite().root().join("merge-looks.json");
+        let looks = MergeLooks::of(
+            path,
+            judge,
+            Arc::clone(&room),
+            staff,
+            Arc::new(clock.clone()),
+        )
+        .expect("the looks");
         Desk {
             room,
             tasks,
@@ -514,6 +533,50 @@ fn a_look_that_failed_is_made_again_and_the_duty_s_words_are_kept() {
     assert_eq!(desk.looked(), 1);
     assert_eq!(desk.told(), ("first".to_owned(), false));
     assert_eq!(desk.looked(), 0);
+}
+
+/// Breaks: have the first who asks after a start wait for GitHub; tell the words of the daemon before as new ones; or keep
+/// those of a request that merged.
+#[test]
+fn the_next_daemon_answers_the_first_ask_from_the_words_of_the_one_before() {
+    let desk = Desk::judged().anew();
+    desk.is_judged_anew();
+
+    let desk = desk.anew();
+    let merged = PrSettled {
+        url: pull(URL).into(),
+        state: PrState::Merged,
+    };
+    desk.tasks
+        .append("T-0001", &session("local_developer"), merged.into(), None)
+        .expect("a merge");
+    let kept = desk.tasks.suite().root().join("merge-looks.json");
+    let kept = || fs::read_to_string(&kept).expect("the kept words");
+    assert!(kept().contains("second"));
+    desk.says("third");
+    assert_eq!(desk.told(), ("second".to_owned(), true));
+    desk.began.recv().expect("a look beside").ends();
+    assert_eq!(kept(), "{}");
+}
+
+/// Breaks: have whoever asks first of a request that the daemon never judged wait for GitHub; judge it at each event; or
+/// judge one that ended.
+#[test]
+fn a_request_that_was_never_judged_is_judged_at_its_first_event() {
+    let of = |change| event(Kind::PullRequest, Some(pull(URL).number), Some(change));
+    let desk = Desk::open();
+    desk.looks.hear(&of(PrChange::State));
+    desk.looks.hear(&of(PrChange::Aside));
+    let look = desk.began.recv().expect("a look");
+    assert_eq!(look.pr, pull(URL));
+    desk.says("first");
+    look.ends();
+    // An event during a look makes its words old, so none had begun at the end.
+    assert_eq!(desk.told(), ("first".to_owned(), false));
+    // Nor had one begun at the first of these two.
+    desk.looks.hear(&of(PrChange::Aside));
+    desk.looks.hear(&of(PrChange::Aside));
+    desk.is_judged_anew();
 }
 
 /// Breaks: wait for the first who asks; or judge a reviewed request again at each event that changes nothing of it.
