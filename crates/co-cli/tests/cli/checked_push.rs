@@ -247,7 +247,8 @@ fn a_push_sends_the_commit_it_checked_once_each_check_passed() {
     assert_eq!([follows("remote"), follows("merge")], ["origin", LIGHTS]);
 }
 
-/// Breaks: start a test though Clippy failed; push all the same; or name one place alone.
+/// Breaks: start a test though Clippy failed; push all the same; name one place alone; or list the push without the check
+/// that refused it.
 #[test]
 fn a_red_check_starts_no_later_one_and_pushes_nothing() {
     let pushes = Pushes::new();
@@ -271,6 +272,11 @@ fn a_red_check_starts_no_later_one_and_pushes_nothing() {
         pushes.checked(),
         ["cargo clippy --locked", "cargo test layers"]
     );
+    let listed = pushes.case.passes("ada", &["list", "1"]);
+    let refused = "1 refused by `cargo clippy --locked`, run 2 ";
+    assert!(listed.starts_with(refused), "{listed}");
+    let all = pushes.case.passes("ada", &["list", "--all"]);
+    assert!(all.lines().any(|line| line.starts_with(refused)), "{all}");
 }
 
 /// Breaks: check the older commit to its end; leave one of its checks in the queue; or check the same commit twice.
@@ -416,6 +422,48 @@ fn a_commit_made_by_a_clock_ahead_of_this_one_is_sent_once() {
     pushes.goes(&["push", "origin", "lights:lamps"]);
 }
 
+/// The folder of a push may go while its run reads it: the manifest that names the checks is then found no more. Break: take
+/// that for a commit that has nothing to check, and its next push goes at once.
+#[test]
+fn a_push_whose_folder_goes_leaves_its_commit_unchecked() {
+    let pushes = Pushes::with("away = \"away\"");
+    let clone = pushes.clone();
+    let tree = pushes.case.path("tree");
+    clone.run(&[
+        "worktree",
+        "add",
+        "-q",
+        "--detach",
+        &tree.to_string_lossy(),
+        "lights",
+    ]);
+    // The last that a run asks git of the folder before it looks for the manifest.
+    let git = format!(
+        "#!/bin/sh\nPATH='{path}'\ngit \"$@\"\nended=$?\n\
+         case \"$*\" in *--show-prefix*) [ -e '{run}' ] && rm -rf '{tree}';; esac\nexit $ended\n",
+        path = env::var("PATH").expect("a PATH"),
+        run = pushes.runs().folder().join("1.json").display(),
+        tree = tree.display(),
+    );
+    let bin = pushes.case.path("bin");
+    fs::create_dir_all(&bin).expect("a folder");
+    bin.join("git").script(&git).expect("a script");
+    let mut co = pushes.case.co(&tree, "ada");
+    let ran = co
+        .args(["git", "--", "push", "origin", "HEAD:refs/heads/lights"])
+        .output()
+        .expect("co runs");
+    assert_eq!(ran.status.code(), Some(QUEUED.into()));
+    let tells = pushes.tells(1);
+    assert!(
+        tells.starts_with("**Not pushed: ")
+            && tells.contains("none of its checks is known any more"),
+        "{tells}"
+    );
+    fs::remove_file(bin.join("git")).expect("git again");
+    pushes.waits(&["push", "origin", "lights"]);
+}
+
 /// Breaks: say that each check passed where none ran; or have the next push of the commit look again.
 #[test]
 fn a_push_whose_checks_have_nothing_to_run_says_so() {
@@ -539,7 +587,7 @@ fn a_stop_that_comes_during_the_checks_holds_the_push() {
     assert_eq!(pushes.tip(LIGHTS), "");
 }
 
-/// Break: send the commit past the clone's hook.
+/// Breaks: send the commit past the clone's hook; or list the push as one that a check refused.
 #[test]
 fn a_hook_that_refuses_after_the_checks_holds_the_push() {
     let pushes = Pushes::new();
@@ -555,6 +603,9 @@ fn a_hook_that_refuses_after_the_checks_holds_the_push() {
     let tells = pushes.tells(1);
     assert!(tells.starts_with("**Not pushed: "), "{tells}");
     assert!(tells.contains("a word of ours"), "{tells}");
+    let listed = pushes.case.passes("ada", &["list", "1"]);
+    let kept = "1 refused by git or a rule after its checks ";
+    assert!(listed.starts_with(kept), "{listed}");
     assert_eq!(pushes.tip(LIGHTS), "");
 }
 
