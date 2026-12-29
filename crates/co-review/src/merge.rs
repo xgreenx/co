@@ -102,6 +102,10 @@ use crate::{
     verdict::Writer,
 };
 
+pub use asks::{
+    Asked,
+    Asks,
+};
 pub use files::{
     Files,
     FilesRoute,
@@ -110,6 +114,7 @@ pub use files::{
 pub use trunk::Trunk;
 
 mod approval;
+mod asks;
 mod files;
 pub mod local;
 mod trunk;
@@ -181,9 +186,16 @@ pub struct Merging<'a, G, A> {
     pub trunk: Trunk<'a>,
     /// The check of the files each request's merge makes; none where nothing checks them.
     pub files: Option<&'a dyn HeadFiles>,
+    /// What asks something of the company at a merge; none where nothing does.
+    pub asks: Option<&'a dyn Asks>,
 }
 
 impl<G, A: Acting> Merging<'_, G, A> {
+    /// What the merge of `request` asks of the company, answered; none where it asks nothing. Refused without an answer.
+    fn asked(&self, request: &MergeRequest) -> Result<Option<Asked>, Refusal> {
+        self.asks.map_or(Ok(None), |asks| asks.lets(request))
+    }
+
     /// What became of `act` once `doer` started it, asked again while GitHub may still tell; with what the start itself
     /// met, where GitHub didn't tell at once.
     fn started(&self, act: &Act, doer: &Doer, before: &Before) -> (Seen, Option<String>) {
@@ -573,6 +585,7 @@ impl Mergeable<'_> {
                 approved: false,
                 trunk: None,
                 files: None,
+                answered: None,
             }),
             Seen::NotDone { why } | Seen::Waits { why, .. } => {
                 Err(Refusal::new(format!("{pr} is not merged as asked: {why}.")))
@@ -611,6 +624,8 @@ pub struct Merged {
     pub trunk: Option<String>,
     /// What [`HeadFiles`] tells of the files it made, where that did not stop it.
     pub files: Option<String>,
+    /// What became of the answer to what it asked of the company; none where it asked nothing.
+    pub answered: Option<String>,
 }
 
 /// What became of one request.
@@ -808,9 +823,9 @@ impl Company<'_, Store> {
         })
     }
 
-    /// Merges what `mergeable` holds once the files its merge makes pass, or their faults have the owner's yes: `before`
-    /// hears how as it is about to start, then the store is read last for a stop, and a pinned line that moves on its
-    /// facts has them written into its thread.
+    /// Merges what `mergeable` holds once the files its merge makes pass, or their faults have the owner's yes, and what it
+    /// asks of the company is answered: `before` hears how as it is about to start, then the store is read last for a stop,
+    /// and a pinned line that moves on its facts has them written into its thread. The answer is kept after the merge.
     fn land<G: GitHub, A: Acting>(
         &mut self,
         by: &Merging<'_, G, A>,
@@ -819,6 +834,7 @@ impl Company<'_, Store> {
     ) -> Result<Merged, Refusal> {
         let request = mergeable.request;
         let (files, over) = self.files_pass(by, request)?;
+        let asked = by.asked(request)?;
         let pinned = mergeable.pinned.clone();
         let merged = mergeable.merge(by, |method, yes| {
             // It may take seconds, in which a stop can come.
@@ -830,9 +846,12 @@ impl Company<'_, Store> {
             Ok(yes)
         })?;
         let yes = merged.yes.or(over);
+        let kept = by.asks.zip(asked);
+        let answered = kept.map(|(asks, asked)| asks.keeps(request, &asked));
         Ok(Merged {
             files,
             yes,
+            answered,
             ..merged
         })
     }
