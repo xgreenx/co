@@ -1,5 +1,5 @@
-//! Members whose memory still holds work that is over, a row they ended or as many reviews as the company says: each
-//! begins an empty conversation before it takes something new.
+//! Members whose memory still holds work that is over, a row they ended or as many reviews as the company says, and team
+//! leads whose conversation grew too long: each begins an empty conversation before it takes something new.
 
 use std::{
     collections::BTreeMap,
@@ -29,7 +29,10 @@ use co_messages::messages::{
 };
 use co_store::{
     raised::TellsQuestions,
-    roster::Roster,
+    roster::{
+        Member,
+        Roster,
+    },
     store::{
         ReadStore,
         StoreError,
@@ -51,7 +54,11 @@ use crate::{
         CompanyError,
         Named as _,
     },
-    fresh_reviews::FreshReviews,
+    fresh_reviews::{
+        FreshLeads,
+        FreshReviews,
+        LastCall,
+    },
     holds::TellsStages,
     last_row::{
         Board,
@@ -137,6 +144,15 @@ pub struct Rested {
     pub cold: bool,
 }
 
+/// A team lead's conversation that grew past what the company says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Long {
+    /// When it began.
+    pub since: At,
+    /// The tokens that its last call read.
+    pub tokens: u64,
+}
+
 /// Why nothing needs the memory of a member's conversation any more. It reads as what the member did in it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Over {
@@ -146,6 +162,8 @@ pub enum Over {
     Reviews(Reviewed),
     /// It has nothing to go on with.
     Rested(Rested),
+    /// It leads, and each call reads too much.
+    Long(Long),
 }
 
 impl Over {
@@ -156,6 +174,7 @@ impl Over {
             Over::Reviews(reviewed) => reviewed.at,
             // Its note has to know all it wrote in the conversation.
             Over::Rested(rested) => rested.since,
+            Over::Long(long) => long.since,
         }
     }
 }
@@ -171,6 +190,9 @@ impl fmt::Display for Over {
                 write!(f, "reviewed {requests} requests")
             }
             Over::Rested(_) => f.write_str("came to rest"),
+            Over::Long(Long { tokens, .. }) => {
+                write!(f, "read {tokens} tokens at each call")
+            }
         }
     }
 }
@@ -275,9 +297,9 @@ pub struct Due {
 }
 
 impl Due {
-    /// Whether its note is newer than all it wrote to a task's log, so that it can begin anew.
+    /// Whether its note is newer than all it wrote to a task's log, so that it can begin anew. A team lead writes none.
     pub fn noted(&self) -> bool {
-        self.note.written_since(self.wrote)
+        matches!(self.over, Over::Long(_)) || self.note.written_since(self.wrote)
     }
 
     /// Whether it begins anew now: one at rest only once the cache holds its conversation no more.
@@ -287,15 +309,18 @@ impl Due {
     }
 
     /// The same, knowing what the member left open by message; none while it is in the middle of a review, which it knows
-    /// from this conversation alone.
+    /// from this conversation alone. A row's end and the latest number of reviews wait for none.
     pub fn leaving(self, left_open: LeftOpen) -> Option<Due> {
-        let reviews = matches!(self.over, Over::Reviews(Reviewed { full: false, .. }));
+        let reviews = matches!(
+            self.over,
+            Over::Reviews(Reviewed { full: false, .. }) | Over::Long(_)
+        );
         (!(reviews && left_open.reviews)).then_some(Due { left_open, ..self })
     }
 
-    /// What tells the member to write its note. One that only reviewed writes no account of that: the change, its task and
-    /// the decisions come with each review.
-    pub fn asks_note(&self) -> String {
+    /// What tells the member to write its note; none for a team lead, who writes none. One that only reviewed writes no
+    /// account of that: the change, its task and the decisions come with each review.
+    pub fn asks_note(&self) -> Option<String> {
         let (over, note) = (&self.over, self.note.0.display());
         let rows = "your open rows with their next step, and each open request with its link and what is left on it. Keep \
                     it under 9 KB, so that one read shows it whole.";
@@ -314,14 +339,15 @@ impl Due {
                 "and your open rows with their next step. Write nothing about the reviews: what the next one needs comes \
                  with it. Keep it under 3 KB.",
             ),
+            Over::Long(_) => return None,
         };
-        format!(
+        Some(format!(
             "You {over}, {next} by itself once your note stands. Write {note} anew: the next conversation knows that file \
              and your card, nothing else. Into it go your standing duties, every limit you were given, by whom and until \
              when, such as a folder that stays closed, what you promised and to whom, {holds} The note is a plain file: \
              of a finding told by message alone it names the message's id, never the finding: `co msg show <id>` prints \
              it. Then end your turn."
-        )
+        ))
     }
 
     /// What it says of the messages that its note does not know.
@@ -339,6 +365,13 @@ impl Due {
     /// What the empty conversation reads first.
     pub fn begins(&self) -> String {
         let (over, note) = (&self.over, self.note.0.display());
+        if let Over::Long(_) = over {
+            return format!(
+                "This conversation is new: you {over} in the last one, whose memory is gone. Go on from the overview that \
+                 came as it started; `co staff overview` prints it anew.{}",
+                self.left_open
+            );
+        }
         format!(
             "This conversation is new: you {over} in the last one, whose memory is gone. Read {note} first, \
              which you wrote for yourself there, with the Read tool, since `cat` cuts a long file, and go on from \
@@ -346,6 +379,27 @@ impl Due {
             self.missed(),
             self.left_open
         )
+    }
+}
+
+impl FreshLeads {
+    /// `member` with the conversation that it runs since `since`, whose last call was `last`; none for one that is no team
+    /// lead, and while the conversation is short. `work` holds the members' folders.
+    pub fn due(
+        self,
+        member: &Member,
+        since: At,
+        last: LastCall,
+        work: &Path,
+    ) -> Option<Due> {
+        let tokens = last.tokens;
+        (member.role == TEAM_LEAD && tokens > self.over).then(|| Due {
+            over: Over::Long(Long { since, tokens }),
+            wrote: since,
+            note: HandOver::of(work, &member.name),
+            read: Vec::new(),
+            left_open: LeftOpen::default(),
+        })
     }
 }
 
@@ -517,7 +571,7 @@ impl FreshStart<'_> {
         let unneeded = self.unneeded(store, over, tells, allowance)?.into_iter();
         let rows = unneeded.filter_map(|(session, (over, _))| match over {
             Over::Row(row) => Some((session, row)),
-            Over::Reviews(_) | Over::Rested(_) => None,
+            Over::Reviews(_) | Over::Rested(_) | Over::Long(_) => None,
         });
         Ok(rows.collect())
     }

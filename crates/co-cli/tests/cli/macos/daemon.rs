@@ -93,6 +93,7 @@ use co_core::{
     StaffList,
     StaffRow,
     SystemClock,
+    TEAM_LEAD,
     Way,
     company::OWNER,
     daemon::{
@@ -2857,6 +2858,53 @@ impl Lab {
             .write(|write| write.add_rows(slice::from_ref(&change), "staff"))?)
     }
 
+    /// The last call of dev-2's conversation read `tokens`, `minutes` ago.
+    fn called(&self, tokens: u64, minutes: i64) -> Result<(), Box<dyn Error>> {
+        let project = Home::at(self.home.path()).claude_projects().join("project");
+        fs::create_dir_all(&project)?;
+        let at = Timestamp::now() - SignedDuration::from_mins(minutes);
+        let line = format!(
+            r#"{{"type": "assistant", "timestamp": "{at}", "message": {{"usage": {{"cache_read_input_tokens": {tokens}}}}}}}"#
+        );
+        Ok(fs::write(
+            project.join(format!("{LAST}.jsonl")),
+            format!("{line}\n"),
+        )?)
+    }
+
+    /// dev-2 ends a turn in its conversation: what the hook prints.
+    fn stops(&self) -> String {
+        let input = format!(
+            r#"{{"session_id": "{LAST}", "hook_event_name": "Stop", "stop_hook_active": false}}"#
+        );
+        let ran = self.run_fed(&input, &["hook", "stop"]);
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+        ran.out
+    }
+
+    /// dev-2 reads an ask of dev-1, which keeps its conversation, and answers it.
+    fn answers_an_ask(&self) -> Result<(), Box<dyn Error>> {
+        let file = self.home.path().join("words.md");
+        fs::write(&file, "Which bolts?\n")?;
+        let file = file.to_str().ok_or("a path in UTF-8")?;
+        let asked = ["msg", "send", "dev-2", "--ask", "--body-file", file];
+        let asked = self.run_as("local_dev", &asked).sent();
+        assert_eq!(self.run(&["msg", "read", &asked]).code, Some(0));
+        assert_eq!(self.prompted(LAST).clear, None, "it owes an answer");
+        let answer = [
+            "msg",
+            "send",
+            "dev-1",
+            "--re",
+            &asked,
+            "--notice",
+            "--body-file",
+            file,
+        ];
+        self.run(&answer).sent();
+        Ok(())
+    }
+
     /// dev-2 ends the row `Cart` of a task of its own; the task.
     fn ends_a_row(&self) -> Result<String, Box<dyn Error>> {
         let (store, build) = (self.store.store(), Build::compiled());
@@ -2949,27 +2997,10 @@ fn a_long_conversation_at_rest_ends_with_its_cache() -> Result<(), Box<dyn Error
         conversation: LAST.to_owned(),
         empty: false,
     }))?;
-    let project = home.claude_projects().join("project");
-    fs::create_dir_all(&project)?;
-    let called = |tokens: u64, minutes: i64| {
-        let at = Timestamp::now() - SignedDuration::from_mins(minutes);
-        let line = format!(
-            r#"{{"type": "assistant", "timestamp": "{at}", "message": {{"usage": {{"cache_read_input_tokens": {tokens}}}}}}}"#
-        );
-        fs::write(project.join(format!("{LAST}.jsonl")), format!("{line}\n"))
-    };
-    let stop = || {
-        let input = format!(
-            r#"{{"session_id": "{LAST}", "hook_event_name": "Stop", "stop_hook_active": false}}"#
-        );
-        let ran = lab.run_fed(&input, &["hook", "stop"]);
-        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
-        ran.out
-    };
-    called(100_000, 0)?;
-    assert_eq!(stop(), "", "it is short");
-    called(100_001, 0)?;
-    let block: Block = serde_json::from_str(&stop())?;
+    lab.called(100_000, 0)?;
+    assert_eq!(lab.stops(), "", "it is short");
+    lab.called(100_001, 0)?;
+    let block: Block = serde_json::from_str(&lab.stops())?;
     let HandOver(note) = HandOver::of(&home.work(), "dev-2");
     let named = note.display().to_string();
     assert!(
@@ -2979,27 +3010,10 @@ fn a_long_conversation_at_rest_ends_with_its_cache() -> Result<(), Box<dyn Error
     );
     fs::create_dir_all(note.parent().ok_or("the member's folder")?)?;
     fs::write(&note, "Wait for the review.\n")?;
-    assert_eq!(stop(), "", "its note stands");
+    assert_eq!(lab.stops(), "", "its note stands");
     assert_eq!(lab.prompted(LAST).clear, None, "the cache holds it");
-    called(100_001, 61)?;
-    let file = lab.home.path().join("words.md");
-    fs::write(&file, "Which bolts?\n")?;
-    let file = file.to_str().ok_or("a path in UTF-8")?;
-    let asked = ["msg", "send", "dev-2", "--ask", "--body-file", file];
-    let asked = lab.run_as("local_dev", &asked).sent();
-    assert_eq!(lab.run(&["msg", "read", &asked]).code, Some(0));
-    assert_eq!(lab.prompted(LAST).clear, None, "it owes an answer");
-    let answer = [
-        "msg",
-        "send",
-        "dev-1",
-        "--re",
-        &asked,
-        "--notice",
-        "--body-file",
-        file,
-    ];
-    lab.run(&answer).sent();
+    lab.called(100_001, 61)?;
+    lab.answers_an_ask()?;
     let first = lab.prompted(LAST).clear.ok_or("it clears")?;
     assert!(
         first.contains("you came to rest in the last one") && first.contains(&named),
@@ -3119,6 +3133,42 @@ fn a_member_that_ended_a_row_begins_an_empty_conversation_and_loses_no_message()
     assert!(
         !begun.ids.is_empty() || begun.wait_s > 0,
         "the message waits for it: {begun:?}"
+    );
+    serving.crash();
+    Ok(())
+}
+
+/// A team lead's long conversation ends between two pieces of work, with no note, whatever the cache holds.
+/// Breaks: hold a lead to the rule of a member at rest; clear while it owes an answer; or ask it for a note.
+#[test]
+fn a_team_leads_long_conversation_ends_between_two_pieces_of_work()
+-> Result<(), Box<dyn Error>> {
+    let rule = "for = []\nafter = 13\nlatest = 15\n[leads]\nover = 200000\n";
+    let lab = Lab::installed_with(|build| fs::write(build.join("fresh.toml"), rule))?;
+    let serving = lab.serving_build(OWN_BUILD, &lab.home.path().join("main/build"));
+    let since: At = "2026-12-18T09:00:00+00:00".parse()?;
+    lab.staff(Change::Hired {
+        at: since,
+        session: "local_peer".to_owned(),
+        name: "dev-2".to_owned(),
+        role: TEAM_LEAD.to_owned(),
+        harness: "claude".to_owned(),
+    })?;
+    lab.staff(Change::Began(Began {
+        at: since,
+        session: "local_peer".to_owned(),
+        conversation: LAST.to_owned(),
+        empty: false,
+    }))?;
+    lab.called(200_000, 0)?;
+    assert_eq!(lab.prompted(LAST).clear, None, "it is short");
+    lab.called(200_001, 0)?;
+    lab.answers_an_ask()?;
+    assert_eq!(lab.stops(), "", "it writes no note");
+    let first = lab.prompted(LAST).clear.ok_or("it clears")?;
+    assert!(
+        first.contains("you read 200001 tokens at each call"),
+        "{first}"
     );
     serving.crash();
     Ok(())
