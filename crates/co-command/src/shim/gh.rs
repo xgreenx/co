@@ -448,6 +448,11 @@ impl<'a> GhCall<'a> {
         })
     }
 
+    /// Whether it starts a workflow: `gh workflow run`.
+    pub fn starts_workflow(self) -> bool {
+        (self.command(), self.verb()) == (Some("workflow"), Some("run"))
+    }
+
     /// Whether the call goes on asking until a run ends, with the token it starts with: `gh run watch`.
     pub(crate) fn watches(self) -> bool {
         self.command() == Some("run") && self.verb() == Some("watch")

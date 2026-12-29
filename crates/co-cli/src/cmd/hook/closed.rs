@@ -54,7 +54,7 @@ mod kinds;
 mod places;
 mod reach;
 
-use deeds::Deeds as _;
+pub(crate) use deeds::Deeds;
 use find::{
     Find,
     NAMES,
