@@ -1479,6 +1479,7 @@ impl Http for &Deliveries {
                 let _ = told.try_send(());
             }
             let takes = self.takes.borrow_mut().pop_front();
+            #[expect(clippy::disallowed_methods, reason = "GitHub takes long to answer")]
             thread::sleep(takes.unwrap_or_default());
         }
         let end = self.listed.len().min(start + 2);
