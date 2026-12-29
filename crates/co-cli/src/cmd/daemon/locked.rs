@@ -30,10 +30,7 @@ use co_watch::{
 };
 use jiff::Timestamp;
 
-use crate::cmd::hook::shelltoml::{
-    FILE,
-    ShellToml,
-};
+use crate::cmd::hook::shelltoml::ShellToml;
 
 /// How long after a look the next one is, where neither the table nor a session's record changed: a member hired
 /// into a session that runs already changes neither.
@@ -125,13 +122,10 @@ impl Duty for LockedSessions {
 
     /// A company without the table has its folder followed, so that the table is read as soon as it is there.
     fn follows(&self) -> Vec<PathBuf> {
-        let table = self.build.join(FILE);
-        let table = if table.exists() {
-            table
-        } else {
-            self.build.clone()
-        };
-        vec![table, self.home.claude_sessions()]
+        vec![
+            ShellToml::followed(&self.build),
+            self.home.claude_sessions(),
+        ]
     }
 
     /// Writes each list whole. Where a source does not read, the last one stands: nobody's lock comes off by a fault.

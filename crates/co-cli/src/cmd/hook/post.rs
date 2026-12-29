@@ -66,7 +66,6 @@ use crate::{
     cmd::{
         hook::{
             call::ToolCall,
-            closed::SETTINGS,
             lines::Lines,
             longrun::{
                 Ended,
@@ -78,6 +77,7 @@ use crate::{
                 Showable,
             },
             refused::Gained,
+            settings::SETTINGS,
         },
         msg::Desk,
     },
@@ -532,7 +532,10 @@ impl PostHook {
                     conversation: conversation.0.parse().ok(),
                     room,
                     requests,
-                    runs: call.as_ref().map(ToolCall::started).unwrap_or_default(),
+                    runs: call
+                        .as_ref()
+                        .map(|call| lines.started(&conversation, call))
+                        .unwrap_or_default(),
                     settings: SettingsStamp::in_env(ctx.company.env()),
                 };
                 match self.post(ctx, &conversation, &home, &asked) {

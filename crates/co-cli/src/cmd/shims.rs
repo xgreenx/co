@@ -41,6 +41,8 @@ use co_command::{
     shim::{
         Advice,
         Approving,
+        Expanded,
+        GhCall,
         Opening,
         OpeningKind,
         Public,
@@ -81,6 +83,7 @@ use co_review::answers::{
     Callers,
     NoCallers,
 };
+use co_store::roster::Session;
 use co_watch::{
     crowded::{
         CrowdAsk,
@@ -103,6 +106,7 @@ use crate::{
             EnvFile,
             StartLine,
         },
+        hook::lines::Lines,
         run::Queue,
     },
 };
@@ -523,6 +527,7 @@ impl RealGh<'_> {
             }
             ByDaemon::Not(why) => Err(why),
             ByDaemon::Own => {
+                self.note_start(&shim);
                 let app = handed::ByDaemon {
                     call: shim.asked(&self.args),
                     ..self.company.app()
@@ -531,6 +536,26 @@ impl RealGh<'_> {
                     .exec_gh(&self.args, input, &mut io::stdin(), &app)
                     .to_string())
             }
+        }
+    }
+
+    /// Notes a call that starts a workflow for the hook of the conversation that made it. gh starts all the same where that
+    /// fails: it is logged.
+    fn note_start(&self, shim: &Shim<'_>) {
+        // An error here is one that gh's own start tells.
+        let Ok(Expanded::Args(args)) = shim.expand_gh(&self.args) else {
+            return;
+        };
+        if !GhCall::of(&args).is_ok_and(GhCall::starts_workflow) {
+            return;
+        }
+        let session = Session::from_env(self.company.env(), None).ok();
+        let conversation = session.and_then(|session| session.claude?.parse().ok());
+        // The hook looks under the home that its session has, whatever home gh runs with.
+        if let (Some(conversation), Ok(home)) = (conversation, Home::of_env())
+            && let Err(error) = Lines::of(&home).note_start(&conversation)
+        {
+            tracing::warn!(%error, "gh-app: that this call starts a workflow is not noted");
         }
     }
 

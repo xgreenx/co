@@ -42,7 +42,7 @@ use std::{
 
 use co_cli::{
     cmd::{
-        hook::closed::Closed,
+        daemon::closedplaces::Walk,
         settings::{
             Setting,
             check::Found,
@@ -61,6 +61,7 @@ use co_cli::{
     },
     provenance::Provenance,
 };
+use co_command::lock::LockedPath;
 use co_core::{
     Acts,
     Build,
@@ -420,11 +421,6 @@ fn each_kind_of_line_is_asked_of_the_checkout() -> Outcome {
             "has = [\"Approve",
             "has = [\"Refuse",
             "agents/reviewer.md has no \"Refuse the exact commit you read\"",
-        ),
-        (
-            "gives = \"runs\"",
-            "gives = { refused-by = [\"work\"] }",
-            "\"ls ~/your-company-work\": it runs",
         ),
         (
             "secret = true",
@@ -2949,7 +2945,7 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
     assert_eq!(faults()?, Vec::<String>::new());
 
     let shell = build.join("shell.toml");
-    fs::write(&shell, "closed = false\n")?;
+    fs::write(&shell, "")?;
     let lints = build.join("lints.toml");
     fs::write(&lints, "asked = false\n")?;
     let entries = build.join("unreleased.toml");
@@ -2973,8 +2969,6 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
         "`follow` of version.toml",
         "`fresh_start` of routing.toml",
         "`asked` of lints.toml",
-        "`closed` of shell.toml",
-        "`refuse_crashed` of shell.toml",
         "`lock.on` of shell.toml",
         "`programs_need_gb` of lanes.toml",
         "`silent` of lanes.toml",
@@ -3010,8 +3004,6 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
         ("version.toml", "follow"),
         ("routing.toml", "fresh_start"),
         ("lints.toml", "asked"),
-        ("shell.toml", "closed"),
-        ("shell.toml", "refuse_crashed"),
         ("shell.toml", "lock.on"),
     ];
     let all = all.map(|(file, key)| entry(file, key)).concat();
@@ -3023,14 +3015,15 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
     assert!(found.to_string().contains(gone), "{found}");
     fs::write(&entries, all)?;
     assert_eq!(faults()?, Vec::<String>::new());
-    fs::write(&shell, "closed = true\n")?;
+    let lock = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = []\n";
+    fs::write(&shell, lock)?;
     assert_eq!(
         faults()?,
         [
-            "build/unreleased.toml: closed is on, by `closed` of shell.toml: take its entry out"
+            "build/unreleased.toml: lock.on is on, by `lock.on` of shell.toml: take its entry out"
         ]
     );
-    fs::write(&shell, "closed = false\n")?;
+    fs::write(&shell, "")?;
     // The lints ask where the file says nothing of it, and one of them starts as off.
     fs::write(&lints, "")?;
     assert_eq!(
@@ -3742,20 +3735,19 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
             "enforce_reviews = false\n",
             SwitchPosition::Off,
         ),
-        ("shell.toml", "closed", "", SwitchPosition::Off),
+        ("shell.toml", "lock.on", "", SwitchPosition::Off),
         (
             "shell.toml",
-            "closed",
-            "closed = false\n",
+            "lock.on",
+            "[lock]\non = false\nwho = { only = [\"one\"] }\nplaces = []\n",
             SwitchPosition::Off,
         ),
         (
             "shell.toml",
-            "closed",
-            "closed = true\n",
+            "lock.on",
+            "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = []\n",
             SwitchPosition::On,
         ),
-        ("shell.toml", "lock.on", "", SwitchPosition::Off),
         ("outside.toml", "mode", &left_out, SwitchPosition::Off),
         ("outside.toml", "mode", &outside, SwitchPosition::Off),
         ("outside.toml", "mode", &told, SwitchPosition::Told),

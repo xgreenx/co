@@ -430,7 +430,15 @@ fn a_conversation_that_read_the_file_itself_gets_no_second_copy() {
         },
         ..ToolCall::default()
     };
-    for (conversation, itself) in [("b", &cat), ("c", &read), ("d", &skill)] {
+    let quiet = shell("cat ~/skills/rust/SKILL.md 2>/dev/null", "");
+    let beside = shell("cat ~/skills/rust/SKILL.md; ls | head", "");
+    for (conversation, itself) in [
+        ("b", &cat),
+        ("c", &read),
+        ("d", &skill),
+        ("e", &quiet),
+        ("f", &beside),
+    ] {
         assert!(desk.take(conversation, itself).is_empty(), "{itself:?}");
         assert!(
             desk.take(conversation, &cargo).is_empty(),
@@ -450,6 +458,8 @@ fn a_command_that_names_the_file_without_showing_it_is_no_read() {
         "ls -l ~/skills/rust/SKILL.md",
         "cat ~/skills/rust/SKILL.md | head -3",
         "cat ~/skills/rust/SKILL.md > copy.md",
+        "cat ~/skills/rust/SKILL.md 2>&1 | head -3",
+        "cat ~/skills/other/SKILL.md; wc ~/skills/rust/SKILL.md",
     ]
     .into_iter()
     .enumerate()

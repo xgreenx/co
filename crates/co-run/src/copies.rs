@@ -42,7 +42,6 @@ use co_core::{
     Sha,
     SteadyGit,
 };
-use co_sys::Behind;
 use flate2::read::GzDecoder;
 use serde::Deserialize;
 use sha2::{
@@ -86,8 +85,6 @@ use crate::{
 pub(crate) const FOLDER: &str = "copies";
 /// How the name of the copy of a run of a commit ends.
 pub(crate) const OF_COMMIT: &str = "-commit";
-/// How much further than the first run of its lane one beside it steps back.
-const FURTHER: u8 = 10;
 /// What cargo starts in the compiler's place: empty, it starts the compiler itself, whatever its settings name.
 const WRAPPER: &str = "RUSTC_WRAPPER";
 /// Where cargo keeps the packages that it fetched.
@@ -217,27 +214,6 @@ struct Carried {
     packed: &'static [u8],
 }
 
-/// A run's command, started behind the work of people.
-pub(crate) trait StepsBack: Sized {
-    /// The command of `words` for a run at `place` of its lane: one beside the first steps back further.
-    fn stepping_back(words: &[String], place: usize) -> Self;
-}
-
-impl StepsBack for process::Command {
-    fn stepping_back(words: &[String], place: usize) -> process::Command {
-        let further = if place > 1 { FURTHER } else { 0 }.to_string();
-        // `nice` stands last: where the program is not there, it ends as a shell does.
-        let mut starts = Behind::Awaited
-            .words()
-            .iter()
-            .copied()
-            .chain(["nice", "-n", &further]);
-        let mut command = process::Command::new(starts.next().unwrap_or("nice"));
-        command.args(starts).args(words);
-        command
-    }
-}
-
 /// The copy at one place of a lane. The run whose turn it is there has it for itself.
 #[derive(Debug)]
 pub(crate) struct Copy {
@@ -245,8 +221,6 @@ pub(crate) struct Copy {
     place: PathBuf,
     files: PathBuf,
     jobs: Option<NonZeroUsize>,
-    /// Its place in the lane, from 1.
-    at: usize,
     building: Building,
     carried: Option<Carried>,
     output: Output,
@@ -329,7 +303,6 @@ impl Copies {
                 .building
                 .jobs
                 .map(|jobs| if beside { half(jobs) } else { jobs }),
-            at: place,
             building: self.building.clone(),
             carried: self.carried.filter(|_| commit.is_some()),
             own: self.own.clone(),
@@ -406,7 +379,8 @@ impl Copy {
             None => self.lay(&what.clone, tree),
         }?;
         self.set_cargo()?;
-        let mut command = process::Command::stepping_back(words, self.at);
+        let mut command = process::Command::new(&words[0]);
+        command.args(&words[1..]);
         let env = env
             .0
             .into_iter()
