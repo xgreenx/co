@@ -96,6 +96,7 @@ use co_sys::{
 use co_watch::{
     callersindex::{
         Compiles,
+        Left,
         Ours,
         Pace,
         Place,
@@ -292,7 +293,7 @@ impl Compiles for OwnCompiler {
         let for_now = |error: Refusal| Unmade::ForNow(error.to_string());
         let site = Site::of(self.folder.join(repo.to_string()));
         let theirs = matches!(place, Place::Stranger(_) | Place::StrangersBase(_));
-        let turn = site.wait(!theirs).map_err(for_now)?;
+        let turn = site.wait(place).map_err(for_now)?;
         site.leave().map_err(for_now)?;
         let main = site.of_repo.join(MAIN);
         let folder = site.of_repo.join(OwnCompiler::name(place));
@@ -320,8 +321,9 @@ impl Compiles for OwnCompiler {
         }
         let ours = self.ours().map_err(for_now)?;
         // A task may name a repository of strangers, and its main branch is theirs too.
-        let is_others = matches!(place, Place::Stranger(_) | Place::Pointed { .. })
-            || !ours.holds(repo);
+        let is_main_ours = ours.holds(repo);
+        let is_others =
+            matches!(place, Place::Stranger(_) | Place::Pointed { .. }) || !is_main_ours;
         if !given.reads.is_empty() {
             // They may hold what is ours alone, and a stranger's build can carry it into its index.
             let withheld = match is_others {
@@ -347,8 +349,14 @@ impl Compiles for OwnCompiler {
             commit: commit.clone(),
             others: is_others,
             // What the build of another commit left there may change what is read of this one.
-            lists: !is_others || place == Place::Pointed { first: true },
-            gives_way: theirs,
+            lists: !is_others
+                || matches!(
+                    place,
+                    Place::Pointed {
+                        left: Left::ByOthers | Left::ByItself
+                    }
+                ),
+            gives_way: theirs || matches!(place, Place::Pointed { .. }),
             clippy: laid.clippy,
             maker: MAKER.to_owned(),
             lent: given.words(),
@@ -370,6 +378,8 @@ impl Compiles for OwnCompiler {
             return made.map_err(|why| lacking.told(why));
         }
         let begins = match (is_others, given.reads.is_empty()) {
+            // What a build of theirs left in the folder of their main can take a test out of the list.
+            (true, _) if asked.lists && !is_main_ours => Begins::Empty,
             (true, _) => Begins::Others,
             (false, true) => Begins::Ours,
             (false, false) => Begins::Reading,
@@ -395,7 +405,10 @@ impl Compiles for OwnCompiler {
         }
         // What the last build left may be what the disk lacks for this one.
         give_back(0);
-        if let Place::Pointed { first: true } = place {
+        if let Place::Pointed {
+            left: Left::ByOthers,
+        } = place
+        {
             // Another change may have left something of its own there.
             folder.vacate().map_err(for_now)?;
         }
@@ -454,7 +467,10 @@ impl Compiles for OwnCompiler {
 
     fn let_pointed_go(&self, repo: &Repo) {
         let site = Site::of(self.folder.join(repo.to_string()));
-        match site.wait(true) {
+        let place = Place::Pointed {
+            left: Left::ByItsStart,
+        };
+        match site.wait(place) {
             Ok(_turn) => site.of_repo.join(POINTED).let_go(),
             Err(error) => {
                 tracing::warn!(%repo, %error, "what the builds of a change left that a command pointed at stays");
@@ -479,6 +495,8 @@ impl Compiles for OwnCompiler {
 /// Whose build begins in a folder, by what it may find there.
 #[derive(Clone, Copy)]
 enum Begins {
+    /// Code of others that finds nothing of a build before.
+    Empty,
     /// Code of others, which finds nothing that came from a folder of `[reads]`.
     Others,
     /// Ours, which gets no such folder now.
@@ -519,22 +537,26 @@ impl Site {
         File::create(&beside).map_err(beside.refused())
     }
 
-    /// The same once it is this daemon's. One of `ours` has the build of a stranger's head stop that a daemon before began: no
-    /// thread of this one knows of it.
-    fn wait(&self, ours: bool) -> Result<File, Refusal> {
+    /// The same once it is this daemon's, for a build at `place`. One of ours has a build that gives way stop which a daemon
+    /// before began: no thread of this one knows of it. What a command points at waits for that of its own folder, which it
+    /// may take.
+    fn wait(&self, place: Place) -> Result<File, Refusal> {
         let turn = self.turn()?;
         if turn.try_lock().is_ok() {
             return Ok(turn);
         }
+        let own = self.whose().map_err(self.link.refused())?;
+        let is_same = own.is_some_and(|own| own.ends_with(OwnCompiler::name(place)));
         let begun = self.asked().filter(|asked| asked.daemon != process::id());
-        if ours && begun.is_some_and(|asked| asked.gives_way) {
+        let ours = !matches!(place, Place::Stranger(_) | Place::StrangersBase(_));
+        if ours && !is_same && begun.is_some_and(|asked| asked.gives_way) {
             File::create(&self.link).map_err(self.link.refused())?;
         }
         turn.lock().map_err(self.of_repo.refused())?;
         Ok(turn)
     }
 
-    /// Has the build that goes on there stop where it is main's or a stranger's, whichever daemon began it.
+    /// Has the build that goes on there stop where it is main's or one that gives way, whichever daemon began it.
     fn yields(&self) -> Result<(), Refusal> {
         if self.free()?.is_some() {
             return Ok(());
@@ -793,8 +815,11 @@ impl OwnCompiler {
         if folder.exists() {
             return Ok(());
         }
-        let is_closed =
-            matches!(build, Begins::Others) && had.try_exists().map_err(had.refused())?;
+        let is_closed = match build {
+            Begins::Empty => true,
+            Begins::Others => had.try_exists().map_err(had.refused())?,
+            Begins::Ours | Begins::Reading => false,
+        };
         if is_closed || !main.exists() {
             return fs::create_dir(folder).map_err(folder.refused());
         }

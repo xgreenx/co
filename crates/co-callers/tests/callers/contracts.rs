@@ -954,6 +954,53 @@ fn a_contract_outside_of_the_folder_of_the_contracts_is_named() {
     assert!(text.contains("Shop::pay") && text.contains(said), "{text}");
 }
 
+/// Breaks: go by the usual places of tests alone, and what a contract in a folder that the settings name calls is untested,
+/// and the contract itself is told as not read.
+#[test]
+fn a_contract_that_the_settings_name_for_a_test_is_one() {
+    let clone = Clone::new();
+    let folder = clone.folder.path();
+    write(
+        folder,
+        "callers.toml",
+        "[tests]\nfiles = [\"chain/checks/**\"]\n",
+    );
+    write(
+        folder,
+        "chain/checks/Late.sol",
+        "contract Late {\n    function run(Shop shop) external {\n        shop.late(1);\n    }\n}\n",
+    );
+    let grace = ("src/Shop.sol", "3 days", "4 days");
+    let base = clone.commit(&[grace]);
+    write(
+        folder,
+        "chain/checks/Late.sol",
+        "contract Late {\n    function run(Shop shop) external {\n        shop.late(2);\n    }\n}\n",
+    );
+    let reaches = clone.reaches_from(base, clone.commit(&[]));
+    let ways = reaches.changed.iter().flat_map(|one| &one.ways);
+    let ways: Vec<String> = ways.map(|way| way.told()).collect();
+    assert!(
+        ways.contains(&"Route Shop::late: Shop::late".to_owned()),
+        "{ways:?}"
+    );
+    let gaps = reaches.gaps.join("\n");
+    assert!(!gaps.contains("Late.sol"), "{gaps}");
+}
+
+/// Break: read the contracts by the usual rules where the project's own settings do not read, without a word.
+#[test]
+fn settings_that_do_not_read_are_told_for_contracts_too() {
+    let clone = Clone::new();
+    write(clone.folder.path(), "callers.toml", "[tests\n");
+    let refused = clone.read(&clone.commit(&[])).expect_err("no index");
+    let refused = refused.to_string();
+    assert!(
+        refused.starts_with("`callers.toml` does not read: "),
+        "{refused}"
+    );
+}
+
 /// What solc answers with.
 #[derive(Serialize)]
 struct Answered {

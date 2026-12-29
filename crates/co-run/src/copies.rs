@@ -212,8 +212,8 @@ impl Copies {
         }
     }
 
-    /// The same, where a run of a commit takes no variable of its caller that names a program or its settings: its home is
-    /// `home`, and it looks for its programs in `programs` and the folders of macOS alone. Its log names those `left_out`.
+    /// The same for a run of a commit, which takes no variable of its caller that names a program or its settings: its home
+    /// is `home`, and it looks for its programs in `programs` and the folders of macOS alone. Its log names those `left_out`.
     pub fn standing_alone(
         self,
         home: PathBuf,
@@ -274,7 +274,7 @@ impl Copies {
             further: if beside { FURTHER } else { 0 },
             building: self.building.clone(),
             carried: self.carried.filter(|_| commit.is_some()),
-            own: self.own.clone().filter(|_| commit.is_some()),
+            own: self.own.clone(),
             commit,
         }
     }

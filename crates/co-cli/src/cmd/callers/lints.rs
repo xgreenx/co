@@ -3,6 +3,12 @@
 use std::{
     collections::BTreeSet,
     env,
+    fmt,
+    path::{
+        Path,
+        PathBuf,
+    },
+    thread,
 };
 
 use clap::Args;
@@ -10,24 +16,43 @@ use co_core::{
     Ancestry as _,
     PullRequestRef,
     Refusal,
+    System,
+    daemon::{
+        Socket,
+        Unanswered,
+        ask,
+    },
 };
 use co_github::GitHub as _;
 use co_lints::{
+    Gap,
     Lint,
     LintRules,
     Linted,
 };
-use co_watch::lints::{
-    HeadBuild,
-    LintAsk,
-    Linter,
+use co_watch::{
+    clonetexts::{
+        CloneTexts,
+        TextsRead,
+        TextsRoute,
+    },
+    lints::{
+        HeadBuild,
+        LintAsk,
+        Linter,
+    },
+    pointed::Pointed,
 };
 
 use super::followed::{
     Change,
+    Followed,
     Waits,
 };
-use crate::Context;
+use crate::{
+    Company,
+    Context,
+};
 
 /// `co callers lints [<head or link>] [--since <base>]`
 #[derive(Debug, Args)]
@@ -38,6 +63,63 @@ pub struct LintsArgs {
     /// The commit it starts from, in place of where it left origin's main, or the base of the request.
     #[arg(long)]
     since: Option<String>,
+}
+
+/// A change of a clone whose texts the daemon parses.
+struct AtDaemon<'c> {
+    daemon: &'c Socket,
+    /// The folder of the members' own files.
+    members: PathBuf,
+    clone: &'c Path,
+    texts: CloneTexts,
+}
+
+impl<'c> AtDaemon<'c> {
+    fn of(followed: &'c Followed, company: &'c Company<'_>) -> Result<Self, Refusal> {
+        Ok(AtDaemon {
+            daemon: company.socket()?,
+            members: company.members_dir()?,
+            clone: &followed.here.clone,
+            texts: CloneTexts(Pointed {
+                repo: followed.here.repo.clone(),
+                base: followed.base.clone(),
+                head: followed.head.clone(),
+            }),
+        })
+    }
+
+    fn gap(why: impl fmt::Display) -> Gap {
+        Gap::Tool(format!(
+            "a clone's texts are parsed by the daemon alone, in a sandbox: {why}"
+        ))
+    }
+
+    fn read(&self) -> Result<TextsRead, Gap> {
+        ask::<TextsRoute>(self.daemon, &self.texts, CloneTexts::DEADLINE).map_err(
+            |error| match error {
+                Unanswered::NotRunning => {
+                    AtDaemon::gap("none runs. `co daemon` starts one")
+                }
+                error => AtDaemon::gap(error),
+            },
+        )
+    }
+
+    /// What the lints that parse texts say of it; else why nobody parsed them.
+    fn said(&self) -> Result<Linted, Gap> {
+        if let TextsRead::Said(linted) = self.read()? {
+            return Ok(linted);
+        }
+        self.texts
+            .hand_over(self.clone, &self.members, &System::default())
+            .map_err(AtDaemon::gap)?;
+        match self.read()? {
+            TextsRead::Said(linted) => Ok(linted),
+            TextsRead::Unknown => Err(AtDaemon::gap(
+                "another command had the same change read meanwhile. Ask again",
+            )),
+        }
+    }
 }
 
 impl LintsArgs {
@@ -108,10 +190,27 @@ impl LintsArgs {
         let touched: BTreeSet<&str> = paths.collect();
         let reads = |lint: &Lint| touched.iter().any(|path| lint.reads_compiled(path));
         let is_built = rules.compiled().any(reads);
-        let (shelf, waits) = match is_built {
-            true => followed.compared(ctx)?,
-            false => (followed.knowing(&followed.head)?.clone(), None),
-        };
+        let at_daemon = touched
+            .iter()
+            .any(|path| rules.read(path))
+            .then(|| AtDaemon::of(&followed, &ctx.company).map_err(AtDaemon::gap));
+        let (compared, texts) = thread::scope(|both| {
+            // Each may take over a minute, and a harness ends a command that says nothing for two.
+            let texts = at_daemon.map(|at| both.spawn(|| at?.said()));
+            let compared = match is_built {
+                true => followed.compared(ctx),
+                false => followed
+                    .knowing(&followed.head)
+                    .map(|shelf| (shelf.clone(), None)),
+            };
+            let panicked = |_| Err(AtDaemon::gap("the ask panicked"));
+            let texts = texts.map_or_else(
+                || Ok(Linted::default()),
+                |said| said.join().unwrap_or_else(panicked),
+            );
+            (compared, texts)
+        });
+        let (shelf, waits) = compared?;
         let built = match waits {
             None => HeadBuild::Never,
             Some(Waits::Soon) => HeadBuild::Soon,
@@ -121,6 +220,6 @@ impl LintsArgs {
             }
         };
         let of = (&shelf, rules, &built);
-        Ok(Linter::in_clone(of, &followed.asked(), &touched))
+        Ok(Linter::in_clone(of, &followed.asked(), &touched, texts))
     }
 }

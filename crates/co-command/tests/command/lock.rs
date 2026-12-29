@@ -66,6 +66,7 @@ outside = ["/usr/bin/ssh"]
 free_programs = ["/bin/ps"]
 steered = ["org.example.Browser"]
 vars = { OWN_CONFIG = "~/work/a word" }
+kept_vars = { OWN_STORE = "~/work/own/{member}/a store", OWN_LIMIT = "0", OWN_FOLDER = "~/work/for all" }
 readers = { open = ["~/keys/shut/login"], outside = ["/usr/bin/security"], free_programs = ["/usr/bin/sandbox-exec"] }
 "#;
 
@@ -81,7 +82,7 @@ impl Home {
         fs::write(folder.join("keys/shut/login"), "signed in")?;
         let lock = LockFolder::of(&HomeFolder::at(&folder))?;
         lock.lay(&toml::from_str::<Lock>(TABLE)?)?;
-        lock.sessions(["member", "both"])?;
+        lock.sessions(["a-talk", "b-talk", "both", "member", "second"])?;
         lock.readers(["lead", "both"])?;
         Ok(Home {
             folder,
@@ -93,11 +94,21 @@ impl Home {
     /// What `line` prints in the home, started by the script for `session`, and whether it went well.
     #[cfg(target_os = "macos")]
     fn runs(&self, session: &str, line: &str) -> Result<(bool, String), Box<dyn Error>> {
+        self.runs_in([session, ""], line)
+    }
+
+    /// As [`Home::runs`], for the app's session and the conversation `ids`; an empty one is none.
+    #[cfg(target_os = "macos")]
+    fn runs_in(
+        &self,
+        ids: [&str; 2],
+        line: &str,
+    ) -> Result<(bool, String), Box<dyn Error>> {
         let done = Command::new(self.lock.script())
             .arg(line)
             .current_dir(&self.folder)
-            .env("CLAUDE_CODE_HOST_SESSION_ID", session)
-            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env("CLAUDE_CODE_HOST_SESSION_ID", ids[0])
+            .env("CLAUDE_CODE_SESSION_ID", ids[1])
             .env("SHELL", "/bin/zsh")
             .output()?;
         let said = [done.stdout, done.stderr].concat();
@@ -696,6 +707,66 @@ fn a_locked_command_alone_starts_with_the_variables_of_the_table() -> Outcome {
     assert_eq!(home.runs("member", line)?, (true, path.clone()));
     assert_eq!(home.runs("lead", line)?, (true, path));
     assert_eq!(home.runs("owner", line)?, (true, "\n".to_owned()));
+    Ok(())
+}
+
+/// Breaks: set them under either lock, or for every session, and a lead's or the owner's programs use a member's folder;
+/// or look at `readers` first, and a session on both lists has none.
+#[test]
+#[cfg(target_os = "macos")]
+fn the_whole_lock_alone_sets_its_own_variables() -> Outcome {
+    let home = Home::open()?;
+    let line = "echo \"$OWN_STORE $OWN_LIMIT $OWN_FOLDER\"";
+    let work = format!("{}/work", home.folder.display());
+    for session in ["member", "second", "both"] {
+        let own = format!("{work}/own/{session}/a store 0 {work}/for all\n");
+        assert_eq!(home.runs(session, line)?, (true, own), "{session}");
+    }
+    for session in ["lead", "owner"] {
+        assert_eq!(
+            home.runs(session, line)?,
+            (true, "  \n".to_owned()),
+            "{session}"
+        );
+    }
+    Ok(())
+}
+
+/// The conversations stand before the app's session in the list. Breaks: take the first line that fits, and each new
+/// conversation of a member has a new folder; take the app's id unseen, and a session known by its conversation alone
+/// has the folder of nobody.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_member_s_folder_stays_when_a_conversation_starts_anew() -> Outcome {
+    let home = Home::open()?;
+    for (ids, folder) in [
+        (["member", "a-talk"], "member"),
+        (["member", "b-talk"], "member"),
+        (["", "a-talk"], "a-talk"),
+        (["unlisted", "b-talk"], "b-talk"),
+    ] {
+        let own = format!("{}/work/own/{folder}/a store\n", home.folder.display());
+        let said = home.runs_in(ids, "echo \"$OWN_STORE\"")?;
+        assert_eq!(said, (true, own), "{ids:?}");
+    }
+    Ok(())
+}
+
+/// Break: leave the mark in the script of a table without such variables, and each command of a member says that there is
+/// no such program.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_lock_without_variables_of_its_own_starts_a_command_as_before() -> Outcome {
+    let home = Home::open()?;
+    let own = |line: &&str| !line.starts_with("kept_vars");
+    let table: Vec<&str> = TABLE.lines().filter(own).collect();
+    home.lock.lay(&toml::from_str(&table.join("\n"))?)?;
+    for session in ["member", "lead"] {
+        assert_eq!(
+            home.runs(session, "echo \"$OWN_STORE\"")?,
+            (true, "\n".to_owned())
+        );
+    }
     Ok(())
 }
 

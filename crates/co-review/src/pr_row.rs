@@ -1,9 +1,6 @@
 //! Which plan row a change is for: what tells the row that waits for a review from those left to start.
 
-use std::{
-    collections::BTreeSet,
-    fmt,
-};
+use std::fmt;
 
 use co_core::{
     AnsweredPoint,
@@ -781,8 +778,7 @@ impl Company<'_> {
                 let row = open.iter().find(|row| row.id() == *id)?;
                 row.taker()
             };
-            let takers: BTreeSet<&str> = last.iter().filter_map(taker).collect();
-            let is_joint = !held.is_empty() || takers.len() > 1;
+            let is_joint = !held.is_empty() || task.takers(pr, &plan).len() > 1;
             let mut beside = beside;
             let joined = last.iter().filter(|id| {
                 is_joint && **id != row.id() && taker(id).is_some_and(|by| by != own)

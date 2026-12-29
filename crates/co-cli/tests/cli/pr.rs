@@ -27,10 +27,17 @@ use std::{
             Ordering,
         },
     },
+    time::Duration,
 };
 
 use clap::Parser;
-use co_cli::cmd::company::MergeArgs;
+use co_cli::cmd::{
+    company::{
+        MergeArgs,
+        Reached,
+    },
+    run::start::QUEUED,
+};
 use co_command::ghapp::handed::{
     Handed,
     Secret,
@@ -50,6 +57,7 @@ use co_core::{
     PrSettled,
     PrState,
     PullRequestRef,
+    RunError,
     UnreadFiles,
     company::OWNER,
     daemon::{
@@ -1955,7 +1963,7 @@ fn a_merge_names_its_lines_or_one_pr_at_its_head() {
 /// A request as GitHub lists it among the open ones of its repository.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Listed<'a> {
+pub(crate) struct Listed<'a> {
     number: u64,
     title: &'a str,
     body: &'a str,
@@ -2011,7 +2019,7 @@ struct Changed<'a> {
 
 impl<'a> Listed<'a> {
     /// The request `number` from `branch`, which changes `path`.
-    fn of(number: u64, branch: &'a str, path: &'a str) -> Listed<'a> {
+    pub(crate) fn of(number: u64, branch: &'a str, path: &'a str) -> Listed<'a> {
         Listed {
             number,
             title: "Keep the order",
@@ -2042,6 +2050,56 @@ impl<'a> Listed<'a> {
                 }],
             },
         }
+    }
+
+    /// Puts a `gh` into `tools` that notes its calls in `calls`, lists the open requests `listed`, tells [`URL`] with the
+    /// commit and the state given, and keeps the text of each it edits.
+    pub(crate) fn told_by_gh(
+        tools: &Path,
+        calls: &Path,
+        listed: &[Listed<'_>],
+        (head, state): (&str, &str),
+    ) {
+        let open = tools.join("open.json");
+        let nodes = serde_json::to_string(listed).expect("the requests");
+        let answer = format!(
+            r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":{nodes}}}}}}}}}"#
+        );
+        fs::write(&open, answer).expect("the open requests");
+        let viewed = Viewed {
+            url: URL,
+            head_ref_oid: head,
+            base_ref_name: "main",
+            base_ref_oid: head,
+            author: Author {
+                login: APP_LOGIN,
+                is_bot: true,
+            },
+            changed_files: 1,
+            state,
+            head_ref_name: Joining::THEIRS,
+            is_cross_repository: false,
+            is_draft: false,
+            maintainer_can_modify: false,
+        };
+        let script = [
+            "#!/bin/sh".to_owned(),
+            format!("printf '%s\\n' \"$*\" | head -1 >> '{}'", calls.display()),
+            "case \"$*\" in".to_owned(),
+            format!(
+                "\"pr view \"*) echo '{}' ;;",
+                serde_json::to_string(&viewed).expect("a PR")
+            ),
+            format!("*headRefName*) cat '{}' ;;", open.display()),
+            format!("\"pr edit \"*) cat > '{}' ;;", tools.join("body").display()),
+            "\"pr close \"*|\"pr create \"*) ;;".to_owned(),
+            "*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;".to_owned(),
+            "esac\n".to_owned(),
+        ];
+        tools
+            .join("gh")
+            .script(&script.join("\n"))
+            .expect("the stand-in gh");
     }
 }
 
@@ -2081,54 +2139,12 @@ impl Joining {
         folder.run(&["checkout", "--quiet", "-b", BRANCH, "main"]);
         checkout.commit(own_file, "own\n");
         folder.run(&["push", "--quiet", "origin", "main", Self::THEIRS]);
-        let open = case.tools.path().join("open.json");
-        let nodes = serde_json::to_string(listed).expect("the requests");
-        let answer = format!(
-            r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":{nodes}}}}}}}}}"#
+        Listed::told_by_gh(
+            case.tools.path(),
+            &case.calls(),
+            listed,
+            (&folder.head(), state),
         );
-        fs::write(&open, answer).expect("the open requests");
-        let head = folder.head();
-        let viewed = Viewed {
-            url: URL,
-            head_ref_oid: &head,
-            base_ref_name: "main",
-            base_ref_oid: &head,
-            author: Author {
-                login: APP_LOGIN,
-                is_bot: true,
-            },
-            changed_files: 1,
-            state,
-            head_ref_name: Self::THEIRS,
-            is_cross_repository: false,
-            is_draft: false,
-            maintainer_can_modify: false,
-        };
-        let script = [
-            "#!/bin/sh".to_owned(),
-            format!(
-                "printf '%s\\n' \"$*\" | head -1 >> '{}'",
-                case.calls().display()
-            ),
-            "case \"$*\" in".to_owned(),
-            format!(
-                "\"pr view \"*) echo '{}' ;;",
-                serde_json::to_string(&viewed).expect("a PR")
-            ),
-            format!("*headRefName*) cat '{}' ;;", open.display()),
-            format!(
-                "\"pr edit \"*) cat > '{}' ;;",
-                case.tools.path().join("body").display()
-            ),
-            "\"pr close \"*|\"pr create \"*) ;;".to_owned(),
-            "*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;".to_owned(),
-            "esac\n".to_owned(),
-        ];
-        case.tools
-            .path()
-            .join("gh")
-            .script(&script.join("\n"))
-            .expect("the stand-in gh");
         Joining {
             case,
             origin,
@@ -2184,6 +2200,19 @@ impl Joining {
             plan,
         )
         .expect("the plan");
+    }
+
+    /// Has `git push` say what its checks ended with, and `change` the list of open requests right after it.
+    fn once_pushed(&self, change: &str) {
+        let tools = self.case.tools.path();
+        let path = std::env::var("PATH").expect("a PATH");
+        let script = format!(
+            "#!/bin/sh\nPATH='{path}' git \"$@\" || exit\nif [ \"$1\" = push ]; then echo '**Pushed: all of it**' >&2; {change} \
+             '{open}'; fi\n",
+            open = tools.join("open.json").display()
+        );
+        let git = tools.join("git");
+        git.script(&script).expect("the stand-in git");
     }
 
     fn joins(&self) -> Ran {
@@ -2840,6 +2869,116 @@ fn a_join_whose_push_is_checked_first_is_ended_by_the_next_one() {
     assert!(body.ends_with(&line), "{body}");
 }
 
+/// Breaks: hide what the push said of its checks; leave out how a call that is cut off is ended; or write over what the author
+/// wrote in the text during the checks.
+#[test]
+fn a_join_waits_for_the_checks_of_its_push_and_ends_in_the_same_call() {
+    let listed = [Listed {
+        body: "An old text",
+        ..Listed::of(9, Joining::THEIRS, "b.txt")
+    }];
+    let joining = Joining::of("b.txt", "Cargo.toml", &listed, "OPEN");
+    joining.plans();
+    joining.once_pushed("sed -i.old 's/An old text/A newer text/'");
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let again = format!("co pr join {URL} --row Bread");
+    let parts = [
+        &again,
+        "**Pushed: all of it**",
+        "1 commit put onto the branch of",
+    ];
+    let places = parts.map(|part| ran.out.find(part));
+    assert!(places.is_sorted() && places[0].is_some(), "{}", ran.out);
+    let body = fs::read_to_string(joining.case.tools.path().join("body"));
+    let body = body.expect("the text");
+    assert!(body.starts_with("A newer text\n"), "{body}");
+    assert_eq!(joining.theirs().lines().count(), 3, "{}", joining.theirs());
+}
+
+/// Break: remove the branch of a join whose push still waits for its checks, which read the commit from there.
+#[test]
+fn a_join_whose_push_waits_keeps_its_branch() {
+    let listed = [
+        Listed::of(9, Joining::THEIRS, "b.txt"),
+        Listed::of(31, BRANCH, "c.txt"),
+    ];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    let path = std::env::var("PATH").expect("a PATH");
+    let git = format!(
+        "#!/bin/sh\n[ \"$1\" = push ] && exit {QUEUED}\nPATH='{path}' exec git \"$@\"\n"
+    );
+    let stands_in = joining.case.tools.path().join("git");
+    stands_in.script(&git).expect("the stand-in git");
+    let ran = joining.joins();
+    assert_eq!(ran.code, Some(QUEUED.into()), "{}", ran.err);
+    let held = format!("refs/heads/co-join/{}", pull(URL).number);
+    let head = joining.checkout.path().run(&["rev-parse", &held]);
+    assert!(ran.out.contains(head.trim()), "{}", ran.out);
+}
+
+/// Breaks: leave the branch of a join whose push is over; or remove that of another join whose push goes on.
+#[test]
+fn a_join_that_goes_on_removes_the_branch_of_what_was_pushed() {
+    let listed = [
+        Listed::of(9, Joining::THEIRS, "b.txt"),
+        Listed::of(31, BRANCH, "c.txt"),
+    ];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    let folder = joining.checkout.path();
+    let held = format!("refs/heads/co-join/{}", pull(URL).number);
+    let goes_on_with = |commit: &str| {
+        folder.run(&["update-ref", &held, commit]);
+        let ran = joining.joins();
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+        folder.run(&["for-each-ref", "--format=%(refname)", &held])
+    };
+    goes_on_with("main");
+    let pushed = joining.origin.path().run(&["rev-parse", Joining::THEIRS]);
+    assert_eq!(goes_on_with(pushed.trim()).trim(), "");
+    folder.run(&["checkout", "--quiet", "-b", "other"]);
+    joining.checkout.commit("d.txt", "other\n");
+    let other = folder.head();
+    folder.run(&["checkout", "--quiet", BRANCH]);
+    assert_eq!(goes_on_with(&other).trim(), held);
+}
+
+/// Break: end a join with an error of git while the checks of its push go on, or wait for a message about one without checks.
+#[test]
+fn a_join_that_waited_too_long_for_checks_is_ended_by_the_next_one() {
+    let late = || {
+        Err(RunError::Timeout {
+            program: "git".to_owned(),
+            deadline: Duration::from_secs(9),
+        })
+    };
+    let waits = Reached::of(late(), true).expect("the checks go on");
+    let Reached::Waits(said) = waits else {
+        panic!("{waits:?}");
+    };
+    assert!(said.contains("waited 9s"), "{said}");
+    Reached::of(late(), false).expect_err("nothing goes on");
+}
+
+/// Break: write the text as it was read before the checks into a request that the list has no more.
+#[test]
+fn a_join_whose_request_left_the_list_during_the_checks_writes_nothing() {
+    let listed = [
+        Listed::of(9, Joining::THEIRS, "b.txt"),
+        Listed::of(31, BRANCH, "Cargo.toml"),
+    ];
+    let joining = Joining::of("b.txt", "Cargo.toml", &listed, "OPEN");
+    joining
+        .once_pushed(r#"echo '{"data":{"repository":{"pullRequests":{"nodes":[]}}}}' >"#);
+    let ran = joining.joins();
+    assert_ne!(ran.code, Some(0), "{}", ran.out);
+    assert!(ran.err.contains("is open no more"), "{}", ran.err);
+    let calls = joining.case.gh_calls();
+    let writes =
+        |call: &String| call.starts_with("pr edit") || call.starts_with("pr close");
+    assert!(!calls.iter().any(writes), "{calls:?}");
+}
+
 /// Breaks: put a join in the place of a push to that branch which is still being checked; or let one to another branch hold
 /// it.
 #[test]
@@ -2967,7 +3106,7 @@ fn a_ready_request_goes_back_to_a_draft_only_where_one_more_may_be() {
         home,
         ..joining.case
     };
-    let undo = ["gh-app", "gh", "pr", "ready", "--undo", URL];
+    let undo = ["gh-app", "gh", "pr", "ready", "--undo=1", URL];
     let ran = case.co("developer", &undo, &joining.checkout.path());
     assert!(ran.err.contains("There are three."), "{}", ran.err);
     assert_ne!(ran.code, Some(0));
@@ -2978,12 +3117,21 @@ fn a_ready_request_goes_back_to_a_draft_only_where_one_more_may_be() {
 }
 
 /// The stand-in for `gh` asks the daemon before it opens one. Breaks: ask about a draft not at all; leave out the text; or
-/// read the changed files or the branch from another folder than the call's.
+/// read the changed files or the branch from another folder than the call's; name a file as git quotes it, or a renamed one by its
+/// old name; or count the lines of some files alone.
 #[test]
 fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
     let joining = Joining::of("b.txt", "c.txt", &[], "OPEN");
     joining.checkout.path().run(&["fetch", "--quiet", "origin"]);
     joining.checkout.path().holds_origins("main", "main");
+    let odd = "gr\u{fc}n \"1\".txt";
+    joining.checkout.commit(odd, "one\ntwo\n");
+    for renames in [
+        &["mv", "a.txt", "moved.txt"][..],
+        &["commit", "--quiet", "-m", "a name"],
+    ] {
+        joining.checkout.path().run(renames);
+    }
     let at = |name: &str| {
         joining
             .checkout
@@ -3010,8 +3158,9 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
             draft,
             ..
         } = asked.ask;
-        assert_eq!((own, files), (None, vec!["c.txt".to_owned()]));
-        assert_eq!(lines, Some(1));
+        let changed = ["c.txt", odd, "moved.txt"].map(str::to_owned);
+        assert_eq!((own, files), (None, changed.to_vec()));
+        assert_eq!(lines, Some(3));
         assert_eq!(
             tip.map(|tip| (tip.branch, tip.head.to_string())),
             Some(stands.clone())
@@ -3047,7 +3196,7 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
 }
 
 /// The open requests are counted from any folder, and a closed one that is opened again is one more. Breaks: let a call go on
-/// from a folder that is no clone; let `gh pr reopen` go on; or count what was closed as a draft for one that is ready, or
+/// from a folder that is no clone; let `gh pr reopen` or `gh pr revert` go on; or count what was closed as a draft for one that is ready, or
 /// leave out its text or its branch.
 #[test]
 fn one_more_is_counted_outside_a_clone_and_when_it_is_opened_again() {
@@ -3092,6 +3241,7 @@ fn one_more_is_counted_outside_a_clone_and_when_it_is_opened_again() {
         "Why it is",
     ];
     let reopen = ["gh-app", "gh", "pr", "reopen", URL, "-R", REPO];
+    let revert = ["gh-app", "gh", "pr", "revert", URL, "--draft", "-R", REPO];
     for (call, says) in [
         (
             &create[..],
@@ -3101,6 +3251,7 @@ fn one_more_is_counted_outside_a_clone_and_when_it_is_opened_again() {
             &reopen,
             "There are three. A draft: false. On Some(\"theirs\"): Why it was closed.",
         ),
+        (&revert, "There are three. A draft: true. On None: ."),
     ] {
         let ran = case.co("developer", call, nowhere.path());
         assert!(ran.err.contains(says), "{call:?}: {}", ran.err);

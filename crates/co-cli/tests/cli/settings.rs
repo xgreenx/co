@@ -1739,7 +1739,8 @@ fn the_tests_app_is_the_one_the_sample_names() {
 }
 
 /// One that anyone downloaded, under the name they gave it, and one `co update` installed. Break: refuse the sample to a
-/// program `co update` named alone, and one called `co` serves it.
+/// program `co update` named alone, and one called `co` serves it; or look for a mistyped command in the tables of a company
+/// that is not there.
 #[test]
 fn a_program_without_settings_says_what_is_missing_and_what_comes_next() -> Outcome {
     for name in ["co", "company-tool", &format!("co-{BUILD}")] {
@@ -1758,6 +1759,8 @@ fn a_program_without_settings_says_what_is_missing_and_what_comes_next() -> Outc
             let ran = Command::new(installed.program()?).arg(asked).output()?;
             assert!(ran.status.success() && !ran.stdout.is_empty(), "{asked}");
         }
+        let mistyped = Command::new(installed.program()?).arg("tsak").output()?;
+        assert_eq!(mistyped.status.code(), Some(2), "{mistyped:?}");
     }
     Ok(())
 }
@@ -3079,6 +3082,70 @@ fn a_word_of_a_routing_list_is_a_role_or_a_member() -> Outcome {
             format!("build/routing.toml: {key} names dev-2, who has left the staff");
         assert!(found.to_string().contains(&left), "{found}");
     }
+    Ok(())
+}
+
+/// Breaks: take a row whose name is a command of co, which never starts; or a `here` that is never read; or don't tell
+/// that a program lacks its stand-in.
+#[test]
+fn a_started_program_that_cannot_start_is_told() -> Outcome {
+    let checkout = Checkout::open()?;
+    let root = checkout.0.path();
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    let lanes = root.join("build/lanes.toml");
+    let text = fs::read_to_string(&lanes)?;
+    let rows = r#"
+[start.run]
+start = ["run"]
+[start.crates]
+start = ["cargo"]
+here = ["cargo", "-q"]
+[start.just]
+start = ["just"]
+"#;
+    fs::write(&lanes, format!("{text}{rows}"))?;
+    let builds = root.join("bin/builds");
+    fs::create_dir_all(&builds)?;
+    for name in ["run", "crates"] {
+        fs::write(builds.join(name), "")?;
+    }
+    let found = Found::at(root, &home, &env, &StaffRoll::Unread)?;
+    let starts = |line: &&String| line.contains("[start.");
+    assert_eq!(
+        found.wrong().iter().filter(starts).collect::<Vec<_>>(),
+        [
+            "build/lanes.toml: `[start.crates]`: `here` is never read, since co starts its own copy of that program",
+            "build/lanes.toml: `[start.run]` is never read: `co run` is a command of co",
+        ]
+    );
+    let said = found.to_string();
+    assert_eq!(said.matches("has no stand-in").count(), 1, "{said}");
+    assert!(said.contains("`[start.just]` has no stand-in"), "{said}");
+    Ok(())
+}
+
+/// Breaks: pass over a guard whose name no started program goes by; or refuse one that a row's name, a word that starts it or
+/// a shipped row meets.
+#[test]
+fn a_guard_that_no_started_program_meets_is_told() -> Outcome {
+    let checkout = Checkout::open()?;
+    let root = checkout.0.path();
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    let lanes = root.join("build/lanes.toml");
+    let text = fs::read_to_string(&lanes)?;
+    let guards = ["just", "make", "env", "forge", "Just", "mkae"];
+    let guards = guards.map(|name| format!("[guard.{name}]\nowners = [\"publish\"]\n"));
+    let rows = "[start.just]\nstart = [\"env\", \"/opt/Make\"]\n";
+    fs::write(&lanes, format!("{text}\n{rows}{}", guards.concat()))?;
+    let found = Found::at(root, &home, &env, &StaffRoll::Unread)?;
+    let named = |name| {
+        format!(
+            "build/lanes.toml: `[guard.{name}]` guards nothing: no program that co starts has this file name in small letters"
+        )
+    };
+    let wrong = found.wrong().iter();
+    let idle: Vec<&String> = wrong.filter(|line| line.contains("[guard.")).collect();
+    assert_eq!(idle, [&named("Just"), &named("mkae")]);
     Ok(())
 }
 

@@ -168,6 +168,36 @@ fn the_settings_of_a_repository_say_whether_and_what_its_authors_hear() {
     }
 }
 
+/// Breaks: advise a branch on top of one that lacks commits of main which the request holds, so that it shows those as its
+/// own; or none on top of one that holds more of main.
+#[test]
+fn a_draft_that_holds_more_of_main_than_the_ready_one_is_told_to_leave_the_lines() {
+    let ahead = ahead();
+    let on_top = ahead.text.lines().last();
+    for (newer, heard) in [(9, Some(ALONE)), (10, on_top)] {
+        let mut desk = Desk::ahead();
+        let work = desk.work();
+        work.run(&["checkout", "-q", "--detach", "origin/main"]);
+        let start = work.head();
+        desk.put("beside.txt", "main goes on\n");
+        desk.lands("Beside both (#11)");
+        let from = |n| {
+            if n == newer {
+                "origin/main"
+            } else {
+                start.as_str()
+            }
+        };
+        let head = desk.commits(9, from(9), "the request\ntwo\n");
+        desk.head().sha = head.sha;
+        let head = desk.commits(10, from(10), "the ready one\ntwo\n");
+        desk.links_as(OTHER.0, 10, head);
+        let told = desk.look();
+        let last = told.first().and_then(|tell| tell.text.lines().last());
+        assert_eq!(last, heard, "{newer} holds the newer main");
+    }
+}
+
 /// Breaks: tell of two that merge; or of two by one author, who knows both.
 #[test]
 fn two_that_merge_and_two_of_one_author_are_told_to_nobody() {

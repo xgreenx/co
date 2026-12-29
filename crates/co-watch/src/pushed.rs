@@ -9,6 +9,7 @@ use std::{
     fmt,
     fs,
     io,
+    ops::ControlFlow,
     panic::{
         self,
         AssertUnwindSafe,
@@ -151,6 +152,9 @@ impl Pushed {
 
     /// How long the caller waits for the answer: past the longest that the daemon holds it back.
     pub const DEADLINE: Duration = WAITS.saturating_add(REACHES);
+
+    /// How long a push waits for the build of its commit: past the longest that one takes, with one before it.
+    pub const LONGEST: Duration = Duration::from_secs(15 * 60);
 }
 
 /// What the daemon answers of it.
@@ -221,7 +225,8 @@ pub struct PushBuilds {
 }
 
 impl PushBuilds {
-    /// Those below `state`, of what stands below `members`. What an earlier daemon copied goes.
+    /// Those below `state`, of what stands below `members`. What an earlier daemon copied goes, and so does what was handed over
+    /// before any push that still waits.
     pub fn of(
         (state, members): (PathBuf, PathBuf),
         compiler: Arc<dyn Compiles>,
@@ -232,6 +237,7 @@ impl PushBuilds {
             let copies = copies.display();
             tracing::warn!(%copies, %error, "the copies of earlier pushes stay");
         }
+        Pointed::let_old_go(&members, PUSHED, (Pushed::LONGEST, Timestamp::now()));
         PushBuilds {
             state,
             members,
@@ -292,15 +298,16 @@ impl PushBuilds {
 
     /// Builds `pushed`, which is `job` of `branch`, and lets go what was handed over of it.
     fn build(&self, (branch, job): (&Branch, &Arc<Job>), pushed: &Pushed) {
+        // Until its index is kept, so that the duty does not build the commit too.
+        let wanted = self.news.wants(&pushed.change.repo);
         let built = AssertUnwindSafe(|| self.head((branch, job), pushed));
         let looked = match panic::catch_unwind(built) {
             Ok(Ok(looked)) => looked,
             Ok(Err(error)) => Looked::NotHere(error.to_string()),
             Err(_) => Looked::NotHere("its build panicked".to_owned()),
         };
-        if let Err(error) = pushed.handed().let_go(&self.members) {
-            tracing::warn!(%error, "what a push handed over stays");
-        }
+        drop(wanted);
+        self.let_go(pushed);
         let mut jobs = self.jobs.lock().whole();
         job.ended.get_or_init(|| looked);
         if job.is_last(branch, &jobs) {
@@ -309,6 +316,13 @@ impl PushBuilds {
         drop(jobs);
         self.ended.notify_all();
         self.news.point();
+    }
+
+    /// Lets go what was handed over of `pushed`.
+    fn let_go(&self, pushed: &Pushed) {
+        if let Err(error) = pushed.handed().let_go(&self.members) {
+            tracing::warn!(%error, "what a push handed over stays");
+        }
     }
 
     /// Builds the commit of `pushed`, once no other push of the repository is built: the copy of its files is made then too, so
@@ -410,6 +424,37 @@ impl ClippyServed {
         copy.fetch_branches()?;
         Ok(foreign()?)
     }
+
+    /// The build of `pushed`, the last commit of `branch`, which begins where none goes on; or the answer where none is needed or
+    /// can be.
+    fn job(
+        &self,
+        branch: &Branch,
+        pushed: &Pushed,
+    ) -> Result<ControlFlow<Looked, Arc<Job>>, ClippyError> {
+        let (builds, change) = (&self.builds, &pushed.change);
+        let repo = &change.repo;
+        let lanes = Lanes::if_there(&self.build)?;
+        if !lanes.is_some_and(|lanes| lanes.has_clippy_here(repo)) {
+            return Ok(ControlFlow::Break(Looked::NotHere(format!(
+                "`clippy` in the row of {repo} in lanes.toml does not say `here`"
+            ))));
+        }
+        if let Some(kept) = builds.kept(change)? {
+            return Ok(ControlFlow::Break(kept));
+        }
+        if let Some(job) = builds.under_way(branch, &change.head) {
+            return Ok(ControlFlow::Continue(job));
+        }
+        if !pushed.handed().waits(&builds.members) {
+            return Ok(ControlFlow::Break(Looked::Unknown));
+        }
+        if let Some(why) = self.foreign(pushed)? {
+            return Ok(ControlFlow::Break(Looked::NotHere(why)));
+        }
+        let begun = builds.begin(branch, pushed).map_err(ClippyError::Thread)?;
+        Ok(ControlFlow::Continue(begun))
+    }
 }
 
 impl Serves for ClippyServed {
@@ -419,30 +464,19 @@ impl Serves for ClippyServed {
     fn serve(&self, pushed: Pushed) -> Result<Looked, ClippyError> {
         let began = Instant::now();
         let builds = &self.builds;
-        let repo = &pushed.change.repo;
-        let lanes = Lanes::if_there(&self.build)?;
-        if !lanes.is_some_and(|lanes| lanes.has_clippy_here(repo)) {
-            return Ok(Looked::NotHere(format!(
-                "`clippy` in the row of {repo} in lanes.toml does not say `here`"
-            )));
-        }
-        if let Some(kept) = builds.kept(&pushed.change)? {
-            return Ok(kept);
-        }
-        let branch = (repo.clone(), BranchFolder::of(&pushed.branch));
-        let job = match builds.under_way(&branch, &pushed.change.head) {
-            Some(job) => job,
-            None if !pushed.handed().waits(&builds.members) => {
-                return Ok(Looked::Unknown);
-            }
-            None => {
-                if let Some(why) = self.foreign(&pushed)? {
-                    pushed.handed().let_go(&builds.members)?;
-                    return Ok(Looked::NotHere(why));
+        let branch = (pushed.change.repo.clone(), BranchFolder::of(&pushed.branch));
+        // Only the end of a build lets go of what it was built of.
+        let job = match self.job(&branch, &pushed) {
+            Ok(ControlFlow::Continue(job)) => job,
+            Ok(ControlFlow::Break(looked)) => {
+                if looked != Looked::Unknown {
+                    builds.let_go(&pushed);
                 }
-                builds
-                    .begin(&branch, &pushed)
-                    .map_err(ClippyError::Thread)?
+                return Ok(looked);
+            }
+            Err(error) => {
+                builds.let_go(&pushed);
+                return Err(error);
             }
         };
         // Each that waits holds a thread of the daemon: one too many is told at once that the build goes on.

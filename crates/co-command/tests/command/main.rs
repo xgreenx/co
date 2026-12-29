@@ -11,6 +11,7 @@ mod git;
 mod handed;
 mod laid;
 mod lock;
+mod lock_vars;
 mod names;
 mod packages;
 mod public;

@@ -211,7 +211,10 @@ impl PlanStepsArgs {
 pub struct PlanRowArgs {
     /// the row, such as T-0001/Menu
     pub row: Subtask,
-    /// a cell by its column, once for each: state=open, points=3, "after=Fee, T-0002 Page"; an empty text empties it
+    /// a cell by its column, once for each: state=open, points=3, "after=Fee, T-0002 Page"; an empty text empties it.
+    /// "shares=T-0002/Marks: the marks of the page" names a row of another repository that does one thing with this one,
+    /// and what both hold to: whoever writes, reviews or merges one side is asked for the other. `shares=none` where there
+    /// is none. `co` adds that column to a table without it
     #[arg(long = "set", value_name = "column=text", group = "what")]
     pub cells: Vec<NewCell>,
     /// more text at the end of the row's first cell; of a new row, all of its text behind its name, which `co`

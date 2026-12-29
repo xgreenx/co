@@ -47,10 +47,13 @@ use crate::{
 };
 
 /// The version of the file.
-pub(crate) const VERSION: u32 = 2;
+pub(crate) const VERSION: u32 = 3;
 
 /// The first version whose runs put short ones before long ones on another machine.
 const BY_LENGTH: u32 = 2;
+
+/// The first version whose runs put the checks of a push before those by hand on another machine.
+const BY_PUSH: u32 = 3;
 
 /// Who asks for the runs that `co` adds by itself. No session has this name.
 pub const OURS: &str = "co";
@@ -312,9 +315,26 @@ pub struct Entry {
     /// What its owner reads of its end, where the run says that itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tells: Option<String>,
+    /// What the checks of a push found, beside what it tells of its end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finds: Option<String>,
 }
 
 impl Entry {
+    /// What a message says of its end, where the run says that itself: how it ended, then what was found.
+    pub fn message(&self) -> Option<String> {
+        let tells = self.tells.as_deref()?;
+        let parts = [Some(tells), self.finds.as_deref()];
+        Some(parts.into_iter().flatten().collect::<Vec<_>>().join("\n\n"))
+    }
+
+    /// The same as a terminal shows it, whose last line is read first.
+    pub fn printed(&self) -> Option<String> {
+        let tells = self.tells.as_deref()?;
+        let parts = [self.finds.as_deref(), Some(tells)];
+        Some(parts.into_iter().flatten().collect::<Vec<_>>().join("\n\n"))
+    }
+
     /// Whether its process puts short runs before long ones. A process keeps the program that it began with, so one of an
     /// earlier version may wait beside it. While one does, no short run lets a long one go first: that one would wait for it
     /// while it waits for that one.
@@ -322,9 +342,15 @@ impl Entry {
         self.v >= BY_LENGTH
     }
 
+    /// Whether it takes the next free place on another machine: a push waits for it. One whose process is of an earlier version
+    /// may wait for a run by hand, which would wait for it, so it keeps the order of that version.
+    pub(crate) fn takes_next_place(&self) -> bool {
+        self.v >= BY_PUSH && self.check_of().is_some()
+    }
+
     /// Whether short runs go before it on another machine.
     pub(crate) fn is_long(&self) -> bool {
-        self.passes.is_none() && self.what.is_awaited()
+        self.passes.is_none() && self.what.is_awaited() && !self.takes_next_place()
     }
 
     /// How long it took, where it is one of `what` that went its usual way to an end of its own.

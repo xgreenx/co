@@ -1,8 +1,15 @@
 //! The repositories that stand on this computer alone, whose reviewed changes co merges itself.
 
-use std::path::PathBuf;
+use std::{
+    os::unix::ffi::OsStrExt as _,
+    path::PathBuf,
+};
 
 use serde::Deserialize;
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 use thiserror::Error;
 
 use super::Text;
@@ -98,6 +105,15 @@ impl GitDir {
         place
             .map(|place| place.repo.clone())
             .or_else(|| self.github_origin())
+    }
+
+    /// The name of this clone alone, by the path of its git folder: each of its work trees has it, no other clone does, and one
+    /// that moves gets another.
+    pub fn own_name(&self) -> Repo {
+        let common = self.common.canonicalize();
+        let common = common.as_deref().unwrap_or(&self.common);
+        let digest = hex::encode(Sha256::digest(common.as_os_str().as_bytes()));
+        Repo::of_clone(&digest[..16])
     }
 }
 

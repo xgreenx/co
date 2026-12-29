@@ -1,7 +1,10 @@
 //! The order of the runs that wait, in which the parts of one measurement let others go between them, and a few named tests go
-//! before whole suites on another machine.
+//! before whole suites on another machine, where the trials of changes leave places free.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    num::NonZeroUsize,
+};
 
 use co_core::At;
 use jiff::{
@@ -14,6 +17,7 @@ use crate::{
         Entry,
         State,
     },
+    picked::PickedTests,
     runs::Seen,
 };
 
@@ -30,6 +34,8 @@ pub struct Parts(Vec<Alone>);
 /// Which runs go first on another machine, in this order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Pace {
+    /// The check of a push.
+    Push,
     /// A short one whose turn is before the next long one.
     Short,
     Long,
@@ -93,16 +99,18 @@ impl Parts {
     }
 
     /// Those of `waiting` in the order of their turns on another machine, whose places are apart from each other: a free one
-    /// goes to a run with a reason to go in front, then to a short one, then to the member with the fewest runs `going` there,
-    /// then by number. A short one lets long ones go first while more of those added before it wait than [`Parts::passes`] told
-    /// it. One that nobody waits for goes behind all others and counts for no member.
+    /// goes to a run with a reason to go in front, then to the check of a push, then to a short one, then to the member with the
+    /// fewest runs `going` there, then by number. A short one lets long ones go first while more of those added before it wait
+    /// than [`Parts::passes`] told it. One that nobody waits for goes behind all others. Neither that one nor the check of a
+    /// push counts for a member, and the checks go by number among themselves.
     pub fn fair<'e>(
         &self,
         going: impl IntoIterator<Item = &'e Entry>,
         waiting: impl IntoIterator<Item = &'e Entry>,
     ) -> Vec<&'e Entry> {
         let mut has: BTreeMap<&str, usize> = BTreeMap::new();
-        for entry in going.into_iter().filter(|run| run.what.is_awaited()) {
+        let counts = |run: &Entry| run.what.is_awaited() && !run.takes_next_place();
+        for entry in going.into_iter().filter(|run| counts(run)) {
             *has.entry(&entry.what.owner).or_default() += 1;
         }
         let mut waiting: Vec<_> = waiting.into_iter().collect();
@@ -117,11 +125,13 @@ impl Parts {
             let turn = |entry: &Entry| {
                 let before = long.iter().filter(|id| **id < entry.id).count();
                 let pace = match entry.passes {
+                    _ if entry.takes_next_place() => Pace::Push,
                     None => Pace::Long,
                     Some(passes) if before <= passes => Pace::Short,
                     Some(_) => Pace::Yields,
                 };
-                let has = has.get(entry.what.owner.as_str()).copied();
+                let has = has.get(entry.what.owner.as_str());
+                let has = has.filter(|_| pace != Pace::Push).copied();
                 let (is_behind, id) = self.place(entry);
                 (
                     is_behind,
@@ -136,9 +146,38 @@ impl Parts {
                 return turns;
             };
             let entry = waiting.swap_remove(next);
-            *has.entry(&entry.what.owner).or_default() += 1;
+            if counts(entry) {
+                *has.entry(&entry.what.owner).or_default() += 1;
+            }
             turns.push(entry);
         }
+    }
+
+    /// Those of `waiting` that start now on another machine with so many `places`, in the order of their turns. The runs of
+    /// trials hold fewer than half of the places, one at least, but for those with a reason to go in front: they go on for
+    /// an hour, and what others wait for finds a free place beside them.
+    pub(crate) fn next<'e>(
+        &self,
+        going: &[&'e Entry],
+        waiting: impl IntoIterator<Item = &'e Entry>,
+        places: NonZeroUsize,
+    ) -> Vec<&'e Entry> {
+        let free = places.get().saturating_sub(going.len());
+        let tries =
+            |run: &Entry| run.what.picked.as_ref().is_some_and(PickedTests::tries);
+        let mut trying = going.iter().filter(|run| tries(run)).count();
+        let mut turns = self.fair(going.iter().copied(), waiting);
+        turns.retain(|entry| {
+            if !tries(entry) {
+                return true;
+            }
+            let (is_behind, _) = self.place(entry);
+            let goes = !is_behind || trying == 0 || (trying + 1) * 2 < places.get();
+            trying += usize::from(goes);
+            goes
+        });
+        turns.truncate(free);
+        turns
     }
 
     /// How many of the long runs that wait on another machine among `seen` may still wait when a short one added now has its

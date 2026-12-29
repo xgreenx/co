@@ -165,7 +165,53 @@ fn what_stands_behind_a_broken_crate_is_no_clean_one() -> Outcome {
     Ok(())
 }
 
-/// Breaks: tell a warning that refuses a push as one; or leave out what was not looked at, or how many more there are.
+/// Breaks: refuse a commit for what a check at its root never looks at, or leave that out; or hold it for clean where the
+/// workspace at its root has a warning, or was not read and another one was.
+#[test]
+fn another_workspace_of_a_commit_refuses_nothing() -> Outcome {
+    let program = Program::of(&FILES)?;
+    let tool = |needs: &str| {
+        format!(
+            "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n{needs}"
+        )
+    };
+    let warned = "pub fn turns() -> u32 {\n    return 1;\n}\n";
+    let brought = "exclude = [\"source\"]\n\n[dependencies]\nbrought = { path = \"source/brought\" }\n";
+    program.write("tool/Cargo.toml", &tool(brought))?;
+    program.write("tool/src/lib.rs", warned)?;
+    program.write("tool/Cargo.lock", "version = 4\n")?;
+    let beside = |told: &Remarks, text: &str| {
+        let of_tool = told.beside.iter().filter(|beside| beside.contains(text));
+        told.beside.len() == 1 && of_tool.count() == 1
+    };
+    let told = program.told()?;
+    assert!(told.is_clean() && beside(&told, "`tool/`: "), "{told:?}");
+
+    program.write("tool/Cargo.toml", &tool(""))?;
+    program.write(
+        "tool/Cargo.lock",
+        "version = 4\n\n[[package]]\nname = \"tool\"\nversion = \"0.1.0\"\n",
+    )?;
+    let told = program.told()?;
+    let is_told = beside(&told, "needless_return");
+    assert!(told.is_clean() && is_told, "{told:?}");
+
+    program.write("cup/src/lib.rs", &warned.replace("turns", "fills"))?;
+    let told = program.told()?;
+    assert_eq!((told.said.len(), told.unread.len()), (1, 0), "{told:?}");
+    assert!(
+        !told.is_clean() && beside(&told, "--> src/lib.rs"),
+        "{told:?}"
+    );
+
+    program.write("Cargo.toml", &FILES[0].1.replace("\"cup\"", "\"none\""))?;
+    let told = program.told()?;
+    assert!(!told.unread.is_empty() && !told.is_clean(), "{told:?}");
+    Ok(())
+}
+
+/// Breaks: tell a warning that refuses a push as one; or leave out what was not looked at, or how many more there are;
+/// or tell what stands in another workspace as what refuses it.
 #[test]
 fn the_log_of_a_check_refuses_each_warning() {
     let told = |remarks: &Remarks| remarks.refused().to_string();
@@ -176,8 +222,9 @@ fn the_log_of_a_check_refuses_each_warning() {
             .into(),
         more: 2,
         unread: ["`shop`: no time".to_owned()].into(),
+        beside: ["`tool/`: no `source`".to_owned()].into(),
     };
     let lines = "error[E0425]: no `cup`\n\nerror: unused `lamp`\n\nerror: not looked at: `shop`: no time\nerror: 2 more \
-                 are not shown\n";
+                 are not shown\nnote: in another workspace, which refuses nothing: `tool/`: no `source`\n";
     assert_eq!(told(&remarks), lines);
 }

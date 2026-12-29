@@ -5,6 +5,7 @@ use std::{
     fs,
     path::PathBuf,
     process::Command,
+    slice,
     time::{
         Duration,
         Instant,
@@ -195,18 +196,73 @@ fn a_command_of_a_job_that_ran_no_test_did_not_pass() -> Outcome {
     Ok(())
 }
 
-/// Breaks: call a command passed that never ended; or take the script's own failure for a job whose commands all passed.
+/// Break: call a command passed that never ended.
 #[test]
 fn a_job_without_the_end_of_each_command_is_lost() -> Outcome {
     let bench = Bench::cargo()?;
-    let first = [marks("1 begins"), PASSED.to_owned(), marks("1 ended 0 2")];
-    let second = [marks("2 begins"), marks("2 ended 0 2")];
-    let told = [vec![PASSED.to_owned()], vec![]];
-    for ((rest, code), told) in [(&[][..], 0), (&second[..], 1)].into_iter().zip(told) {
-        let lines = [&[STARTED.to_owned()], &first[..], rest, &[ended(code)]].concat();
-        let (ends, _) = bench.both(&lines, code)?;
-        assert_eq!(ends, Err(Stays::Lost(told)));
+    let lines = [
+        STARTED.to_owned(),
+        marks("1 begins"),
+        PASSED.to_owned(),
+        marks("1 ended 0 2"),
+        ended(0),
+    ];
+    let (ends, _) = bench.both(&lines, 0)?;
+    assert_eq!(ends, Err(Stays::Lost(vec![PASSED.to_owned()])));
+    Ok(())
+}
+
+/// Break: call a job lost whose script failed once each command had passed, and all of them run again.
+#[test]
+fn commands_that_ended_keep_their_ends_though_the_script_fails_after_them() -> Outcome {
+    let bench = Bench::cargo()?;
+    let lines = [
+        STARTED.to_owned(),
+        marks("1 begins"),
+        PASSED.to_owned(),
+        marks("1 ended 0 2"),
+        marks("2 begins"),
+        marks("2 ended 0 2"),
+        ended(1),
+    ];
+    let (ends, _) = bench.both(&lines, 1)?;
+    assert_eq!(ends, Ok(vec![Ok(0), Ok(0)]));
+    Ok(())
+}
+
+/// Breaks: call such a job lost, and a push goes out unchecked; leave the script's words out of the log of a command; give a
+/// command that passed the script's code; or take a machine that says "not now", or a call that broke off, for a failure.
+#[test]
+fn a_job_whose_own_script_fails_fails_each_command_that_never_began() -> Outcome {
+    let bench = Bench::cargo()?;
+    let started = STARTED.to_owned();
+    let said = ["cp: no space".to_owned(), "no folder for it".to_owned()];
+    let passed = [marks("1 begins"), PASSED.to_owned(), marks("1 ended 0 2")];
+    let fault = "away: ended with 2 before it began, in the script of the other machine; its last lines: ";
+    let before = [slice::from_ref(&started), &said[..], &[ended(2)]].concat();
+    let (ends, logs) = bench.both(&before, 2)?;
+    assert_eq!(ends, Ok(vec![Ok(2), Ok(2)]));
+    for log in &logs {
+        let why = format!("{fault}{} / {}\n", said[0], said[1]);
+        assert!(log.ends_with(&why), "{log}");
     }
+    let between = [
+        slice::from_ref(&started),
+        &passed[..],
+        &said[..],
+        &[ended(2)],
+    ]
+    .concat();
+    let (ends, [first, second]) = bench.both(&between, 2)?;
+    assert_eq!(ends, Ok(vec![Ok(0), Ok(2)]));
+    assert!(!first.contains(fault), "{first}");
+    assert!(second.contains(fault), "{second}");
+    let not_now = [slice::from_ref(&started), &said[..], &[ended(75)]].concat();
+    let (ends, _) = bench.both(&not_now, 75)?;
+    assert_eq!(ends, Err(Stays::Lost(said.to_vec())));
+    let broken = [&[started], &said[..]].concat();
+    let (ends, _) = bench.both(&broken, 2)?;
+    assert_eq!(ends, Err(Stays::Lost(said.to_vec())));
     Ok(())
 }
 

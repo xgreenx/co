@@ -3,8 +3,8 @@
   code. A long build goes on, and the same command answers after it. `co run add` of every test has the list of tests made the
   same way and does not wait for it.
 - **`co callers lints` prints what the lints find in what a change adds.** For a link it is the daemon's own answer. In a clone
-  the compiler's lints answer, and each file that another lint would read is named as not read: a clone's texts are parsed
-  nowhere.
+  the command hands the change to the daemon, which parses its texts in the sandbox that reads requests from outside, so the
+  lints that read a text answer there as the compiler's do. Without a sandbox or a daemon each file is named as not read.
 - **The daemon takes a repository in by itself as soon as a member works there.** An open pull request, a push, a run in a clone
   and a held row are each enough, on every account that your App is installed on. Elsewhere a task names the repository, whose
   code is then read as other people's unless a project has it. Neither needs a line in `projects.toml`, and a company needs no

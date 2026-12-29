@@ -37,7 +37,7 @@ impl Queue<'_, '_> {
             return Ok(());
         }
         Err(Refusal::new(format!(
-            "not queued: `git push` runs {whole} by itself, on the commit that it sends. Commit and push: a message names each \
+            "not queued: `git push` runs {whole} by itself, on the commit that it sends. Commit and push: that call names each \
              place that fails, and nothing is sent before it passed. {}",
             whole.by_name()
         )))

@@ -50,6 +50,7 @@ use crate::{
 use clap::Subcommand;
 use co_core::{
     ARCHITECT,
+    AskedMethod,
     Build,
     CLAUDE_CHILD,
     CompanySession,
@@ -170,6 +171,10 @@ impl Command for MsgArgs {
                     let mut co = company.reviewing()?;
                     Ok(co.empty_places(&github, pr, head)?)
                 };
+                let method = |pr: &PullRequestRef, joint: bool| {
+                    let github = company.github()?;
+                    Ok(company.reviewing()?.asked_method(&github, pr, joint)?)
+                };
                 let rows = |said: Option<Subtask>, text: &str| {
                     Ok(company.reviewing()?.asked_row(said, text)?)
                 };
@@ -189,6 +194,7 @@ impl Command for MsgArgs {
                     daemon: &daemon,
                     github: &github,
                     merges: &merges,
+                    method: &method,
                     from: &from,
                     places: &places,
                     rows: &rows,
@@ -361,8 +367,11 @@ pub enum Msg {
 /// Opens GitHub for a command that reads it.
 pub type Opener<'a> = dyn Fn() -> Result<Box<dyn GitHub>, Refusal> + 'a;
 
-/// Reads how each repository merges from approvals.toml, only where a subcommand needs it.
+/// Reads the merge table of approvals.toml, only where a subcommand needs it.
 pub type Merges<'a> = dyn Fn() -> Result<MergeTable, Refusal> + 'a;
+
+/// Reads the method that a pull request's merge asks for, given whether its merge line says that it is a joint request.
+pub type Methods<'a> = dyn Fn(&PullRequestRef, bool) -> Result<AskedMethod, Refusal> + 'a;
 
 /// Reads the review groups a pull request still needs at a commit, its author's own approve left out; none while no
 /// approve counts there.
@@ -378,8 +387,10 @@ pub struct Mail<'a> {
     pub daemon: &'a dyn Daemon,
     /// Opens GitHub, which a merge line reads for the main commit its head was tested on and the files it changes.
     pub github: &'a Opener<'a>,
-    /// Reads the merge method a merge line quotes and the test runs it should name.
+    /// Reads the test runs a merge line should name.
     pub merges: &'a Merges<'a>,
+    /// Reads the merge method a merge line quotes.
+    pub method: &'a Methods<'a>,
     /// Reads the settings files a merge line's pull request changes.
     pub from: &'a MergeFolder,
     /// Reads the reviews a merge line's pull request lacks.

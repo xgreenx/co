@@ -95,10 +95,10 @@ impl<'a> Flags<'a> {
         given.collect::<Vec<_>>().into_iter()
     }
 
-    /// Whether the flag without a value `long`, or `short`, is on.
+    /// Whether the flag without a value `long`, or `short`, is on: the last counts where it is given twice, as gh takes it.
     pub(crate) fn has(self, long: &str, short: Option<char>) -> bool {
-        self.values(long, short)
-            .any(|value| value.is_none_or(|value| !Flags::OFF.contains(&value)))
+        let last = self.values(long, short).next_back();
+        last.is_some_and(|value| value.is_none_or(|value| !Flags::OFF.contains(&value)))
     }
 
     /// The value of `long` or `short`, the last where it is given twice, as gh takes it.

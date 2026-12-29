@@ -110,6 +110,11 @@ impl Listing {
         self.tasks.iter().map(|task| &**task)
     }
 
+    /// Whether `member` wrote a part of `pr`, by a row of any of them.
+    pub fn has_written(&self, pr: &impl NamesChange, member: &str) -> bool {
+        self.iter().any(|task| task.has_written(pr, member))
+    }
+
     /// The task that links a PR or holds verdicts on `subject`: the first open one, else the first closed one, since a
     /// PR only closed tasks hold may link to a new task.
     pub fn task_of(&self, subject: &Subject) -> Option<&Task> {

@@ -487,9 +487,10 @@ impl Turn {
         Ok(self.runs.write(&self.entry)?)
     }
 
-    /// The same, whose owner reads `text` of its end.
-    pub fn telling(mut self, text: String) -> Turn {
+    /// The same, whose owner reads `text` of its end, and what its checks found.
+    pub fn telling(mut self, text: String, finds: Option<String>) -> Turn {
         self.entry.tells = Some(text);
+        self.entry.finds = finds;
         self
     }
 

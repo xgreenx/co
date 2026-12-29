@@ -184,6 +184,7 @@ impl TryFrom<String> for Service {
 /// A cluster by its kubectl context, and the deployment it runs, as messages name it. Its monitoring is found by the
 /// names that the kube-prometheus-stack chart gives, but where the file says others.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Cluster {
     /// The kubectl context.
     pub context: String,
@@ -222,6 +223,7 @@ impl Cluster {
 
 /// `build/alerts.toml` as written.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AlertsFile {
     cluster: Vec<Cluster>,
     names: Vec<String>,

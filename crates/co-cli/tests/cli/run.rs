@@ -113,7 +113,7 @@ pub(crate) struct Case {
     pub(crate) home: TempDir,
     program: PathBuf,
     /// The task the company works on.
-    task: String,
+    pub(crate) task: String,
 }
 
 /// The toolchain rustup names for each folder in these cases.
@@ -2519,6 +2519,68 @@ fn co_playwright_queues_its_tests_and_opens_its_report_at_once() {
     );
 }
 
+/// A program that `[start]` of the settings names starts as cargo does: a light option at once, the rest through the queue
+/// with its words in their order, and what the row's own help is not, too. Without its real program a light command ends
+/// with 127, and its stand-in is not called again. Breaks: know the shipped programs alone; start `just build` at once; or
+/// leave the stand-ins on PATH.
+#[test]
+fn a_program_of_the_settings_starts_at_once_or_through_the_queue() {
+    let (company, case) = Case::scripted("");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let programs = "programs = [\"cargo test\", \"cargo check\", \"cargo clippy\"]";
+    assert!(settings.contains(programs), "{settings}");
+    let row = "[start.just]\nstart = [\"just\"]\nlight = [\"--list\"]\n";
+    let settings =
+        settings.replacen(programs, "programs = [\"cargo test\", \"just\"]", 1);
+    fs::write(&lanes, format!("{settings}\n{row}")).expect("the settings");
+    let journal = case.path("journal").display().to_string();
+    for name in ["cargo", "just"] {
+        let stand_in =
+            format!("#!/bin/sh\n# co shim\necho \"stand-in $*\" >> '{journal}'\n");
+        case.path(&format!("builds/{name}"))
+            .script(&stand_in)
+            .expect("a stand-in");
+    }
+    let gone = case.stand_in("just", &["--list"]);
+    assert_eq!(gone.status.code(), Some(127));
+    assert_eq!(case.journal(), "");
+    case.path("bin/just")
+        .script(&format!("#!/bin/sh\necho \"just $*\" >> '{journal}'\n"))
+        .expect("a program");
+    let listed = case.stand_in("just", &["--list"]);
+    assert!(
+        listed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    assert_eq!(case.journal(), "just --list\n");
+    let queued = case.stand_in("just", &["-q", "build", "--help"]);
+    assert_eq!(queued.status.code(), Some(i32::from(QUEUED)));
+    case.ended(1);
+    assert_eq!(case.journal(), "just --list\njust -q build --help\n");
+}
+
+/// A mistyped command gets clap's hint, also where the settings don't read, which is said beside it. Breaks: answer with
+/// a list of programs, or stop at the settings.
+#[test]
+fn a_mistyped_command_gets_a_hint_whatever_the_settings_say() {
+    let (company, case) = Case::scripted("");
+    let mistyped = || {
+        let mut command = case.co(&case.path("clone"), "ada");
+        let ran = command.args(["qeue", "list"]).output().expect("co runs");
+        assert_eq!(ran.status.code(), Some(2));
+        String::from_utf8_lossy(&ran.stderr).into_owned()
+    };
+    let said = mistyped();
+    assert!(said.contains("unrecognized subcommand 'qeue'"), "{said}");
+    assert!(said.contains("'queue'"), "{said}");
+    fs::write(company.at("build/lanes.toml"), "programs = 1\n").expect("the settings");
+    let said = mistyped();
+    assert!(said.contains("unrecognized subcommand 'qeue'"), "{said}");
+    assert!(said.contains("lanes.toml"), "{said}");
+}
+
 /// `co cargo` puts what the queue starts into it, its command read behind options and by its short name, and the run
 /// finds the real cargo behind its stand-in; a light command starts at once, past the stand-in too; what acts in the
 /// owner's name, and all else, is refused. Breaks: leave the stand-ins' folder on the PATH of a run, or of what starts at
@@ -3041,7 +3103,8 @@ fn add_reads_no_task_logs_and_reads_the_staff_once() {
 
 /// The index of a commit whose `one` and `two` each have a test.
 pub(crate) const TWO_TESTS: &str = r#"{"commit":"COMMIT","items":[],"tests":{"commit":"COMMIT","files":[],"left_out":[["src/mac.rs","it_wakes"]],"lacks":[],
-  "scripts":{},"links":{"packages":{"":"engine"},"pieces":[
+  "scripts":{},"links":{"packages":{"":{"name":"engine","workspace":"",
+  "targets":{"src/lib.rs":"Library","tests/engine.rs":{"Test":"engine"}}}},"pieces":[
     {"package":"engine","name":"engine one().","file":"src/lib.rs","first":1,"last":3,"test":null,"for_tests":false,
      "uses":[],"by_trait":[],"means":0,"stands_for":null,"reads":[]},
     {"package":"engine","name":"engine two().","file":"src/lib.rs","first":5,"last":7,"test":null,"for_tests":false,
@@ -3181,8 +3244,103 @@ fn the_names_in_a_commit_are_read_by_no_program_of_the_clone() {
     let read = clone.run(&["rev-parse", "HEAD:read.rs"]);
     let (folder, rest) = read.split_at(2);
     fs::remove_file(clone.join(".git/objects").join(folder).join(rest)).expect("it goes");
-    let _ = case.run("ada", &of_commit.concat());
+    let said = case.refused("ada", &of_commit.concat());
+    assert!(said.contains("nothing was searched: "), "{said}");
     assert!(!started.exists(), "a program of the clone's settings ran");
+}
+
+/// Breaks: start a test that cargo does not run in the folder; say nothing of it; or say of a trial that no test notices it.
+#[test]
+fn a_run_keeps_to_the_tests_of_the_workspace_that_its_folder_lies_in() {
+    let (_company, case) = Case::scripted("");
+    let clone = case.path("clone");
+    let own = "pub fn one() -> u8 {\n    1\n}\n";
+    for folder in ["src", "tests", "rust/src", "rust/tests"] {
+        fs::create_dir_all(clone.join(folder)).expect("a folder");
+    }
+    let test = |name: &str| format!("#[test]\nfn {name}() {{\n    one();\n}}\n");
+    for (file, text) in [
+        ("src/lib.rs", own.to_owned()),
+        ("tests/engine.rs", test("reads_one")),
+        ("rust/src/lib.rs", own.to_owned()),
+        ("rust/tests/wheel.rs", test("it_turns")),
+    ] {
+        fs::write(clone.join(file), text).expect("a file");
+    }
+    let main = clone.commit_all("two workspaces");
+    clone.holds_origins("main", &main);
+    let index = [
+        ("COMMIT", main.as_str()),
+        (r#"[["src/mac.rs","it_wakes"]]"#, "[]"),
+        (
+            r#""packages":{"#,
+            r#""packages":{"rust":{"name":"wheel","workspace":"rust",
+              "targets":{"rust/src/lib.rs":"Library","rust/tests/wheel.rs":{"Test":"wheel"}}},"#,
+        ),
+        (
+            r#""package":"engine","name":"engine two().","file":"src/lib.rs","first":5,"last":7"#,
+            r#""package":"wheel","name":"wheel one().","file":"rust/src/lib.rs","first":1,"last":3"#,
+        ),
+        (
+            r#""package":"engine","name":"engine reads_two().","file":"tests/engine.rs","first":6,"last":9,
+     "test":"engine::engine""#,
+            r#""package":"wheel","name":"wheel it_turns().","file":"rust/tests/wheel.rs","first":1,"last":4,
+     "test":"wheel::wheel""#,
+        ),
+    ];
+    let index = index.iter().fold(TWO_TESTS.to_owned(), |text, (old, new)| {
+        assert!(text.contains(old), "{old}");
+        text.replace(old, new)
+    });
+    let store = StoreId::of(case.folder.root()).expect("a store");
+    let state = Home::at(case.home.path()).state_dir(&store);
+    let repo = "ada/engine".parse().expect("a repository");
+    let index = Index::read(index.as_bytes()).expect("an index");
+    Shelf::of(&state, &repo).keep(&index, None).expect("kept");
+
+    let other = own.replace("    1", "    3");
+    fs::write(clone.join("rust/src/lib.rs"), &other).expect("a file");
+    let said = |folder: &str, words: &[&str]| {
+        let ran = case
+            .co(&clone.join(folder), "ada")
+            .args(
+                [
+                    &["run", "add"],
+                    words,
+                    &["--", "cargo", "test", "--workspace"],
+                ]
+                .concat(),
+            )
+            .output()
+            .expect("co runs");
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        String::from_utf8(ran.stdout).expect("text")
+    };
+    let there =
+        "1 that it can affect lies in the workspace in `rust/`: run it from there";
+    for words in [&[][..], &["--trial"]] {
+        let top = said("", words);
+        assert!(top.contains("none of the 1 tests"), "{top}");
+        assert!(top.contains(there), "{top}");
+        assert!(!top.contains("No test notices it"), "{top}");
+    }
+    let below = said("rust/src", &[]);
+    assert!(below.contains("1 of 1 tests run"), "{below}");
+    assert!(!below.contains("workspace in"), "{below}");
+    case.ended(1);
+    fs::write(clone.join("src/lib.rs"), &other).expect("a file");
+    let both = said("", &[]);
+    assert!(
+        both.contains("1 of 1 tests run") && both.contains(there),
+        "{both}"
+    );
+    let below = said("rust", &[]);
+    let there = "1 that it can affect lies in the workspace at the top of the clone";
+    assert!(below.contains(there), "{below}");
 }
 
 /// Breaks: run all of a test file, or start one that the change does not reach; say that no test notices a trial where one of another file can; hold a trial against main, let it go on past the first
