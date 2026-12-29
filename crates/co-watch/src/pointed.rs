@@ -3,7 +3,10 @@
 //! learns nothing of it here.
 
 use std::{
-    ffi::OsString,
+    ffi::{
+        OsStr,
+        OsString,
+    },
     fs::{
         self,
         File,
@@ -178,13 +181,54 @@ impl Pointed {
     }
 
     /// Each that was handed over below `members`, by its repository's name and its own. A folder that does not read keeps none
-    /// of the others back. The folder of a command that ended as it packed goes, once no packing at `now` can be as old.
+    /// of the others back.
     pub(crate) fn all(members: &Path, now: Timestamp) -> Vec<Pointed> {
-        let mut all = Vec::new();
-        for (repo, folder) in Pointed::repos(members) {
+        Pointed::all_in((members, POINTED), now)
+    }
+
+    /// The same of those in the folder `top`, which holds what is handed over for one purpose.
+    pub(crate) fn all_in(
+        (members, top): (&Path, &'static str),
+        now: Timestamp,
+    ) -> Vec<Pointed> {
+        let files = Pointed::files(members, top, now).into_iter();
+        files
+            .filter_map(|(repo, _, file)| Pointed::of_file(&repo, &file))
+            .collect()
+    }
+
+    /// Takes away each file below `top` of the `members` that was handed over longer than `waits` before `now`: whoever asked
+    /// for its build waits no more.
+    pub(crate) fn let_old_go(
+        members: &Path,
+        top: &str,
+        (waits, now): (Duration, Timestamp),
+    ) {
+        for (repo, below, file) in Pointed::files(members, top, now) {
+            let gone = || -> io::Result<()> {
+                let (folder, name) =
+                    (PlainFolder::below(members, &below)?, OsStr::new(&file));
+                match folder.written(name)? {
+                    Some(written) if written + waits < SystemTime::from(now) => {
+                        folder.remove(name)
+                    }
+                    _ => Ok(()),
+                }
+            };
+            if let Err(error) = gone() {
+                tracing::warn!(%repo, %file, %error, "what was handed over stays until the next start");
+            }
+        }
+    }
+
+    /// The files below `top` of the `members`, each with its repository and its folder. The folder of a command that ended as it
+    /// packed goes, once no packing at `now` can be as old.
+    fn files(members: &Path, top: &str, now: Timestamp) -> Vec<(Repo, PathBuf, String)> {
+        let mut files = Vec::new();
+        for (repo, folder) in Pointed::repos(members, top) {
             for file in Pointed::names(members, &folder) {
                 if !file.starts_with(LAID) {
-                    all.extend(Pointed::of_file(&repo, &file));
+                    files.push((repo.clone(), folder.clone(), file));
                 } else if let Err(error) =
                     Pointed::let_laid_go(members, (&folder, &file), now)
                 {
@@ -192,12 +236,12 @@ impl Pointed {
                 }
             }
         }
-        all
+        files
     }
 
-    /// The repositories with a folder below `members`, each with it.
-    fn repos(members: &Path) -> Vec<(Repo, PathBuf)> {
-        let folder = Path::new(POINTED);
+    /// The repositories with a folder below `top` of the `members`, each with it.
+    fn repos(members: &Path, top: &str) -> Vec<(Repo, PathBuf)> {
+        let folder = Path::new(top);
         let owners = Pointed::names(members, folder).into_iter();
         let named = owners.flat_map(|owner| {
             let names = Pointed::names(members, &folder.join(&owner)).into_iter();

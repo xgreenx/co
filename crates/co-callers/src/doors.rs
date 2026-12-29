@@ -5,10 +5,7 @@
 use crate::{
     Kind,
     arguments::Arguments,
-    build::{
-        Items,
-        program,
-    },
+    build::Items,
     known::Known,
     lines::{
         indent,
@@ -476,12 +473,12 @@ impl<'s> Doors<'_, '_, 's> {
     /// The functions that build `options`.
     fn with_options(&self, options: BTreeMap<u32, Vec<&str>>) -> Vec<Door> {
         let doors = options.into_iter().filter_map(|(number, options)| {
-            let item = self
-                .items
+            self.items
                 .items
                 .get(number as usize)
                 .filter(|item| !item.test)?;
-            let program = program(&item.at.file, self.items.symbol(number)?.package);
+            let package = self.items.symbol(number)?.package;
+            let program = self.items.program(number).unwrap_or(package);
             let words = Words::of(options.iter().copied());
             Some(Door {
                 item: number,

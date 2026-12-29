@@ -30,8 +30,6 @@ use co_fixtures::{
     pr,
     store::git,
     tasks::{
-        HEAD,
-        commit_id,
         pull,
         verdict_of,
     },
@@ -47,7 +45,6 @@ use co_review::{
         Leaving,
     },
     pr_row::RowOfPr,
-    verdict::Judgment,
     wanted::Wanted,
 };
 use co_store::{
@@ -820,31 +817,11 @@ fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
     assert_eq!(task.self_reviewer(&url), Some("local_dev-12"));
     assert_eq!(task.rows_of(&url, Of::Any), ["A"]);
     assert!(!task.self_reviewed(&url), "the new author has not read it");
-    let head = commit_id(HEAD);
-    let subject = Subject::from(&url);
-    let judgment = Judgment {
-        task_id: &desk.task,
-        subject: &subject,
-        decision: Some(Decision::Approve),
-        sha: Some(&head),
-        checks: &[],
-        note: "It holds.",
-        on_behalf: None,
-        name: "",
-        text: None,
-        live: None,
-        typed: None,
-        words: &[],
-        judged: &[],
-        clone: None,
-        taken: None,
-        reading: &[],
-    };
-    let part = desk.co("dev-9").verdict(&judgment).refused();
     assert!(
-        part.contains(&format!("you wrote a part of {url}")),
-        "{part}"
+        task.has_written(&url, "local_dev-9"),
+        "it let another go on"
     );
+    assert!(!task.has_written(&url, "local_dev-11"), "it only read");
     Ok(())
 }
 

@@ -49,7 +49,7 @@ caseless = "0.2.2"
 candle-core = "0.11.1"
 candle-nn = "0.11.1"
 candle-transformers = "0.11.1"
-clap = { version = "4.6.7", features = ["derive"] }
+clap = { version = "4.6.7", features = ["derive", "string"] }
 command-fds = "0.3.4"
 # cpd-core: how jscpd finds copies among words that co-lints cuts itself, so its JavaScript parser stays out.
 cpd-core = "0.1.24"

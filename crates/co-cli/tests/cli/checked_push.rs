@@ -3,6 +3,7 @@
 
 use std::{
     cell::RefCell,
+    collections::BTreeSet,
     env,
     fs,
     io::{
@@ -16,7 +17,16 @@ use std::{
         Output,
         Stdio,
     },
-    sync::mpsc,
+    sync::{
+        Arc,
+        Mutex,
+        mpsc::{
+            self,
+            RecvTimeoutError,
+        },
+    },
+    thread,
+    time::Duration,
 };
 
 use co_callers::{
@@ -44,6 +54,7 @@ use co_fixtures::{
     github::Repo as _,
     renamed::Renamed,
 };
+use co_lints::Lint;
 use co_run::{
     Cleared,
     Entry,
@@ -55,6 +66,10 @@ use co_run::{
     What,
 };
 use co_watch::{
+    lints::{
+        BelowRoute,
+        PushedTo,
+    },
     pointed::Pointed,
     pushed::{
         ClippyRoute,
@@ -79,6 +94,7 @@ use nix::{
         mkfifo,
     },
 };
+use serde::Deserialize;
 
 use crate::{
     run::{
@@ -358,6 +374,81 @@ fn a_push_sends_the_commit_it_checked_once_each_check_passed() {
     assert_eq!([follows("remote"), follows("merge")], ["origin", LIGHTS]);
 }
 
+/// What the daemon is asked during a push.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum DuringPush {
+    Clippy(Pushed),
+    Below(PushedTo),
+}
+
+/// Breaks: refuse a push for what another open request brought that its branch stands on, one below or two; pass over what the
+/// branch adds itself; leave out a request whose commit it does not hold; or let it go unseen where the open ones are not known.
+#[test]
+fn a_push_on_top_of_open_requests_answers_for_its_own_change() {
+    let pushes = Pushes::with(&format!("{CHECKS}\nclippy = \"here\""));
+    let modes = Lint::ALL.iter().map(|lint| {
+        let mode = match lint.name {
+            "growing-function" => "refuse",
+            _ => "off",
+        };
+        format!("[lint.{}]\nmode = \"{mode}\"\n", lint.name)
+    });
+    let modes = modes.collect::<String>();
+    fs::write(pushes.company.at("build/lints.toml"), modes).expect("the settings");
+    let below = Arc::new(Mutex::new(Some(BTreeSet::new())));
+    let told = Arc::clone(&below);
+    let stand_in = StandIn {
+        home: pushes.case.home.path(),
+        tasks: pushes.case.folder.root(),
+    };
+    stand_in.serve(move |asked: Request<DuringPush>| match asked.ask {
+        DuringPush::Clippy(pushed) => {
+            assert_eq!(pushed.branch, "lights");
+            Answer::of(&Looked::Said(Remarks::default()))
+        }
+        DuringPush::Below(to) => {
+            assert_eq!(asked.route, BelowRoute::NAME);
+            assert_eq!(to.refs, [LIGHTS.to_owned()].into());
+            Answer::of(&*told.lock().expect("the requests"))
+        }
+    });
+    let grows = |lines: usize| {
+        let text = format!("function page() {{\n{}}}\n", "  go();\n".repeat(lines));
+        fs::write(pushes.clone().join("page.js"), text).expect("the code");
+        pushes.clone().commit_paths(&["page.js"], "a page");
+        let head = pushes.clone().head();
+        pushes.keeps(&head, "");
+        head.parse::<Sha>().expect("a commit")
+    };
+    // The main branch holds the page, and only a function that stood before can grow.
+    let main = grows(195);
+    pushes.clone().holds_origins("main", main.as_str());
+    let first = grows(215);
+    let second = grows(230);
+    let elsewhere = "e".repeat(40).parse::<Sha>().expect("a commit");
+    let goes = |stands: Option<Vec<&Sha>>| {
+        *below.lock().expect("the requests") =
+            stands.map(|all| all.into_iter().cloned().collect());
+        pushes.ends(&["push", "origin", "lights"])
+    };
+    let refuses = |stands: Vec<&Sha>| {
+        let (is_pushed, said) = goes(Some(stands));
+        assert!(!is_pushed, "{said}");
+        assert!(said.contains("- growing-function, page.js:1"), "{said}");
+    };
+    refuses(vec![&elsewhere]);
+    let head = grows(233);
+    refuses(vec![&first]);
+    let (is_pushed, said) = goes(Some(vec![&first, &second]));
+    assert!(is_pushed, "{said}");
+    assert_eq!(pushes.tip(LIGHTS), head.to_string());
+    grows(236);
+    let (_, untold) = goes(None);
+    assert!(untold.contains("The lints did not look"), "{untold}");
+    assert!(untold.contains("did not read them yet"), "{untold}");
+}
+
 /// Breaks: have the other machine run the Clippy that this one answers; ask it once alone while the build goes on; hand the
 /// commit over twice, or not at all; name another commit, branch or start; or push what it finds something in.
 #[test]
@@ -459,6 +550,42 @@ fn what_failed_holds_a_push_whose_other_checks_no_machine_takes() {
     let tells = pushes.tells(4);
     assert!(tells.contains("took none of its checks for 1s"), "{tells}");
     assert_eq!(pushes.tip(LIGHTS), clean);
+}
+
+/// Every newer run has the checks ask the silent machine once more. Break: count its silence from the last try, and the push
+/// waits as long as others add runs.
+#[test]
+fn a_push_waits_no_longer_for_a_silent_machine_while_newer_runs_come() {
+    const NEWER: usize = 100;
+    let pushes = Pushes::new();
+    let lanes = pushes.company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    fs::write(&lanes, format!("push_waits = \"1s\"\n{settings}")).expect("the settings");
+    pushes.checks("sleep 0.3; exit 75");
+    let head = pushes.clone().head();
+    pushes.waits(&["push", "origin", "lights"]);
+    let runs = pushes.runs();
+    let newer = What {
+        push: None,
+        ..runs.one(1).expect("the push").entry.what
+    };
+    let (is_over, over) = mpsc::channel::<()>();
+    let adds = thread::spawn(move || {
+        // They come by the clock, as those of other members do.
+        let pause = Duration::from_millis(100);
+        let more = |_: &usize| over.recv_timeout(pause) == Err(RecvTimeoutError::Timeout);
+        let added = (0..NEWER).take_while(more).map(|_| {
+            let place = runs.add(newer.clone(), SystemClock.now().into());
+            drop(place.expect("a place"));
+        });
+        added.count()
+    });
+    let tells = pushes.tells(1);
+    is_over.send(()).ok();
+    let added = adds.join().expect("the newer runs");
+    assert!(tells.contains("took none of its checks for 1s"), "{tells}");
+    assert!((1..NEWER).contains(&added), "{added} newer runs");
+    assert_eq!(pushes.tip(LIGHTS), head);
 }
 
 /// The daemon builds with a toolchain of its own. Breaks: ask for the repository's as the check is queued, or as its turn comes.

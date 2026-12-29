@@ -94,6 +94,7 @@ pub mod wake;
 
 use std::{
     cell::OnceCell,
+    collections::BTreeSet,
     env,
     ffi::{
         OsStr,
@@ -116,7 +117,9 @@ use std::{
 
 use about::About;
 use clap::{
+    Args as _,
     CommandFactory as _,
+    Error as ClapError,
     FromArgMatches as _,
     Parser,
     Subcommand,
@@ -160,7 +163,10 @@ use cmd::{
     roles::RolesArgs,
     run::{
         RunCommand,
-        start::StartCommand,
+        start::{
+            StartArgs as ProgramArgs,
+            StartCommand,
+        },
     },
     self_merge::SelfMergeCommand,
     settings::SettingsArgs,
@@ -217,6 +223,7 @@ use co_messages::{
         QueueCheck,
     },
 };
+use co_run::Lanes;
 use co_staff::profile::Profile;
 use co_store::{
     publish::{
@@ -622,17 +629,99 @@ impl Cli {
     /// The command line of this process, or its exit as clap says what is wrong with it.
     pub fn timed() -> (Cli, Timed) {
         let began = Instant::now();
-        let matches = Cli::command().get_matches();
-        let cli = Cli::from_arg_matches(&matches)
-            .unwrap_or_else(|error| error.format(&mut Cli::command()).exit());
-        let mut name = Vec::new();
+        let args = env::args_os().collect();
+        // Without settings that read there is no company whose table could name a program.
+        let build = Settings::check().is_ok().then(Build::compiled);
+        let (cli, words) =
+            Cli::of(args, build.as_ref()).unwrap_or_else(|error| error.exit());
+        let name = (!cli.waits()).then(|| words.join(" "));
+        (cli, Timed { name, began })
+    }
+
+    /// The command line `args`, this program's name first, and the words that name its command. `lanes.toml` of `build` is
+    /// read only where the command is neither co's own nor a program that co ships a row of; without `build` co knows those
+    /// two alone.
+    pub fn of(
+        args: Vec<OsString>,
+        build: Option<&Build>,
+    ) -> Result<(Cli, Vec<String>), ClapError> {
+        let mut programs = Cli::shipped();
+        let mut command = Cli::with(&programs);
+        let first = args.get(1).and_then(|word| word.to_str());
+        let is_unknown = |word: &str| {
+            !word.starts_with('-') && !Cli::has(word) && !programs.contains(word)
+        };
+        if let Some(build) = build
+            && first.is_some_and(is_unknown)
+        {
+            programs = Cli::programs(build);
+            command = Cli::with(&programs);
+        }
+        let matches = command.try_get_matches_from_mut(args)?;
+        let cli = match matches.subcommand() {
+            Some((name, words)) if programs.contains(name) => {
+                ProgramArgs::from_arg_matches(words).map(|args| Cli {
+                    command: Area::Start(StartCommand {
+                        name: name.to_owned(),
+                        args,
+                    }),
+                })
+            }
+            _ => Cli::from_arg_matches(&matches),
+        }
+        .map_err(|error| error.format(&mut command))?;
+        let mut words = Vec::new();
         let mut at = &matches;
         while let Some((word, below)) = at.subcommand() {
-            name.push(word);
+            words.push(word.to_owned());
             at = below;
         }
-        let name = (!cli.waits()).then(|| name.join(" "));
-        (cli, Timed { name, began })
+        Ok((cli, words))
+    }
+
+    /// Whether `name` is a command of co, which goes before a program of that name.
+    pub fn has(name: &str) -> bool {
+        name == "help" || Cli::command().find_subcommand(name).is_some()
+    }
+
+    /// The command line with each program that `co` starts for the company of `build`.
+    pub fn of_company(build: &Build) -> clap::Command {
+        Cli::with(&Cli::programs(build))
+    }
+
+    fn shipped() -> BTreeSet<String> {
+        Lanes::shipped_programs().map(str::to_owned).collect()
+    }
+
+    /// The names of the programs that co starts by its own rows and by `lanes.toml` of `build`.
+    fn programs(build: &Build) -> BTreeSet<String> {
+        let mut programs = Cli::shipped();
+        match Lanes::if_there(build) {
+            Ok(lanes) => {
+                let own = lanes.iter().flat_map(Lanes::own_programs);
+                let own = own.map(|(name, _)| name.to_string());
+                programs.extend(own.filter(|name| !Cli::has(name)));
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the programs that lanes.toml names are not known");
+            }
+        }
+        programs
+    }
+
+    /// The command line with a command for each of `programs`, whose words behind the name are its own.
+    fn with(programs: &BTreeSet<String>) -> clap::Command {
+        let started = programs.iter().map(|name| {
+            let program = clap::Command::new(name.clone())
+                .about(format!(
+                    "{name} with its own words, read by no shell: what the queue starts goes into it, a light command starts \
+                     at once, and the rest is refused"
+                ))
+                .disable_help_flag(true)
+                .disable_version_flag(true);
+            ProgramArgs::augment_args(program)
+        });
+        Cli::command().subcommands(started)
     }
 
     /// Whether the command lasts as long as what it waits for, starts or serves, so that its time tells nothing of co.
@@ -843,8 +932,8 @@ pub enum Area {
     /// The machine's one queue of builds and tests.
     #[command(subcommand)]
     Run(RunCommand),
-    /// `cargo` and `forge`: each with its own words, queued where they compile.
-    #[command(flatten)]
+    /// A program with its own words, as [`Cli::of`] reads its name from the table of started programs.
+    #[command(skip)]
     Start(StartCommand),
     /// One narrow job, read on standard input, handed to a small agent with only the tools it needs; prints only
     /// the agent's answer.

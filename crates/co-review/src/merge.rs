@@ -29,6 +29,7 @@ use co_core::{
     PrState,
     PullRequestRef,
     Refusal,
+    Repo,
     RowIdError,
     Ruling,
     Sha,
@@ -47,7 +48,7 @@ use co_github::{
     GitHub,
     GitHubReview,
     MergeMethod,
-    MergeState,
+    MergeMethods,
     MergeStatus,
     Note,
     RequiredChecks,
@@ -1079,7 +1080,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if let Some(refusal) = Stop::refusal(&stops, &request.pr, looked) {
             return Err(refusal.into());
         }
-        let method = self.method(request, &state.standing.merge)?;
+        let method = self.method(request, state)?;
         let told = stops
             .into_iter()
             .filter(|stop| matches!(stop.kind, StopKind::Run | StopKind::Beside));
@@ -1334,25 +1335,56 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(runs.into_iter().map(line).collect())
     }
 
-    /// How `request`'s PR merges: by a merge commit for a joint request, else as `build/approvals.toml` asks. Refused
-    /// where its repo allows no such merge.
+    /// How `request`'s PR merges: by a merge commit for a joint request, and for one with rows of several members where its repo
+    /// allows it; else as `build/approvals.toml` asks. Refused where its repo allows no such merge.
     pub(crate) fn method(
         &self,
         request: &MergeRequest,
-        merge: &MergeState,
+        state: &State,
     ) -> Result<MergeMethod, Refusal> {
-        let repo = &request.pr.repo;
-        let (asked, by) = match request.joint {
-            true => (AskedMethod::Merge, "a joint request"),
-            false => (
-                self.config.approvals.merge.method_of(repo),
-                "build/approvals.toml",
-            ),
-        };
-        let method = merge.methods.choose(asked, merge.rebaseable);
-        method.ok_or_else(|| {
-            Refusal::new(format!("{repo} allows no {asked}; {by} asks for one."))
-        })
+        let (repo, merge) = (&request.pr.repo, &state.standing.merge);
+        let several = state.is_of_several.then_some(merge.methods);
+        let asked = self.method_for(repo, request.joint, several);
+        merge
+            .methods
+            .choose(asked, merge.rebaseable)
+            .ok_or_else(|| {
+                let by = match request.joint {
+                    true => "a joint request",
+                    false => "build/approvals.toml",
+                };
+                Refusal::new(format!("{repo} allows no {asked}; {by} asks for one."))
+            })
+    }
+
+    /// The method that a request of `repo` asks for, `joint` where its merge line says that it is a joint one; `several` are
+    /// the methods that the repo allows, for one with rows of several members.
+    fn method_for(
+        &self,
+        repo: &Repo,
+        joint: bool,
+        several: Option<MergeMethods>,
+    ) -> AskedMethod {
+        match joint || several.is_some_and(|allowed| allowed.merge) {
+            true => AskedMethod::Merge,
+            false => self.config.approvals.merge.method_of(repo),
+        }
+    }
+
+    /// The method that the merge of `pr` asks for, as its merge line tells it; `joint` where the line says that it is a joint
+    /// request. GitHub is read only for one with rows of several members.
+    pub fn asked_method(
+        &self,
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+        joint: bool,
+    ) -> Result<AskedMethod, CompanyError> {
+        let mut several = None;
+        if !joint && self.is_of_several(&self.store.as_ref().tasks()?, pr)? {
+            let states = github.merge_states(slice::from_ref(pr))?.whole()?;
+            several = states.get(pr).map(|merge| merge.methods);
+        }
+        Ok(self.method_for(&pr.repo, joint, several))
     }
 
     /// Why the merge table leaves `request`'s PR to the owner: for a file it changes, unless `state` holds the check an

@@ -591,7 +591,7 @@ impl Program {
     }
 
     /// Writes the `Cargo.lock` of the workspace in `folder`.
-    fn lock_in(&self, folder: &str) -> Outcome {
+    pub(crate) fn lock_in(&self, folder: &str) -> Outcome {
         self.clone.path().join(folder).lock()
     }
 
@@ -2080,7 +2080,7 @@ fn a_crate_outside_the_workspace_is_told_as_missing_to_a_change_in_it() -> Outco
     Ok(())
 }
 
-/// Breaks: read the top's workspace alone; give no index where one below it does not compile; or tell nothing of that one.
+/// Breaks: read the top's workspace alone; name a program by its package or its file; give no index where one below it does not compile; or tell nothing of that one.
 #[test]
 fn each_workspace_of_a_repository_is_read_wherever_it_lies() -> Outcome {
     let program = Program::new()?;
@@ -2101,6 +2101,8 @@ fn each_workspace_of_a_repository_is_read_wherever_it_lies() -> Outcome {
         program.write(&format!("{folder}/src/main.rs"), code)?;
         program.lock_in(folder)?;
     }
+    let named = "[[bin]]\nname = \"hammer\"\npath = \"src/main.rs\"\n";
+    program.write("onchain/tool/Cargo.toml", &(alone("tool") + named))?;
     let base = program.clone.path().commit_all("the program").parse()?;
     program.write(
         "onchain/tool/src/main.rs",
@@ -2118,7 +2120,7 @@ fn each_workspace_of_a_repository_is_read_wherever_it_lies() -> Outcome {
         .flat_map(|one| &one.ways)
         .map(|way| way.told())
         .collect();
-    assert_eq!(ways, ["Command tool: main"]);
+    assert_eq!(ways, ["Command hammer: main"]);
     let gaps = String::from_utf8(index.written()?)?;
     assert!(
         gaps.contains("The code below `broken/` was not read: error[E0425]"),

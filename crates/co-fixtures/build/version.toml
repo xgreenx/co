@@ -16,6 +16,10 @@
 # push may let it go on. It links each request to the row in its own name, opens it to the reviewers, and merges it once
 # every review is in. Its merge line names the commands of `trial`, so the test runs that `approvals.toml` asks of a
 # change to the pin stand there. A team lead hears what stops it.
+# With `here = true` in it this machine builds the newest commit whose checks passed where GitHub has no program of it, and
+# runs its tests that start a fence. `whole_suite = "02:00"` beside it: from that time of the day in UTC on it also runs all
+# tests of the newest numbered version, once, in its turn of the queue. That takes an hour or more and 12 GB of disk. A team
+# lead hears which tests fail.
 # `follow = true`: the daemon moves the main checkout to main at each merge there, forward alone. It waits while a version
 # is on its way. It stays where it is, and a team lead hears why, where a new commit is not a merge with passed checks and
 # every review in, where `co settings check` finds a fault that the checkout does not have, where a file was changed by

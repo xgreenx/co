@@ -16,6 +16,7 @@ use co_callers::{
     Index,
     SHOWN,
     STORED,
+    UNPROVABLE,
 };
 use co_fixtures::github::Repo as _;
 use std::{
@@ -246,7 +247,8 @@ impl Changed for Index {
     fn changed(&self, before: &Index) -> Outcome<Vec<Find>> {
         let touched = BTreeSet::from([TYPES, "src/digested.rs"]);
         let finds = self.brings(before, &touched).ok_or("no lints")?;
-        let ours = |find: &Find| [SHOWN, STORED].contains(&find.lint.as_str());
+        let ours =
+            |find: &Find| [SHOWN, STORED, UNPROVABLE].contains(&find.lint.as_str());
         Ok(finds.into_iter().filter(ours).collect())
     }
 }
@@ -562,12 +564,15 @@ fn shows() -> Outcome<Vec<(String, String)>> {
 
 /// What the lint asks about the type `of`, and what it says that a test shows of it.
 fn told(of: &str) -> [Vec<&'static str>; 2] {
+    [STORED, SHOWN].map(|lint| told_by(lint, of))
+}
+
+/// What `lint` says of the type `of`.
+fn told_by(lint: &str, of: &str) -> Vec<&'static str> {
     let begins = format!("`{of}` ");
-    [STORED, SHOWN].map(|lint| {
-        let own = SHOWS.iter().filter(|(by, _)| by == lint);
-        let says = own.map(|(_, says)| says.as_str());
-        says.filter(|says| says.starts_with(&begins)).collect()
-    })
+    let own = SHOWS.iter().filter(|(by, _)| by == lint);
+    let says = own.map(|(_, says)| says.as_str());
+    says.filter(|says| says.starts_with(&begins)).collect()
 }
 
 /// Breaks: ask about it all the same; say nothing of it; or name the last of the tests that read its text.
@@ -689,15 +694,17 @@ fn a_text_shows_what_it_holds_of_its_own_kind_alone() {
     assert!(shown[0].starts_with("`Retold` tells its kinds apart in another way: "));
 }
 
-/// Break: take any text for one of a type that nobody can hold it against.
+/// Breaks: take any text for one of a type that nobody can hold it against; or ask by the lint that a test ends, which may
+/// refuse the change for good.
 #[test]
-fn a_type_that_no_text_tells_stays_and_says_why() {
+fn a_type_that_no_text_tells_is_asked_about_by_a_lint_of_its_own() {
     for (of, why) in [
         ("Loose", "its kinds are told apart without their names"),
         ("Flat", "the fields of another type stand among its own"),
     ] {
-        let [asked, shown] = told(of);
+        assert_eq!(told(of), [vec![], vec![]] as [Vec<&str>; 2]);
+        let asked = told_by(UNPROVABLE, of);
+        assert_eq!(asked.len(), 1, "{asked:?}");
         assert!(asked[0].ends_with(why), "{asked:?}");
-        assert_eq!(shown, Vec::<&str>::new());
     }
 }

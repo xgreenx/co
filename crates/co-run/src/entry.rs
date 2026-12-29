@@ -47,10 +47,13 @@ use crate::{
 };
 
 /// The version of the file.
-pub(crate) const VERSION: u32 = 2;
+pub(crate) const VERSION: u32 = 3;
 
 /// The first version whose runs put short ones before long ones on another machine.
 const BY_LENGTH: u32 = 2;
+
+/// The first version whose runs put the checks of a push before those by hand on another machine.
+const BY_PUSH: u32 = 3;
 
 /// Who asks for the runs that `co` adds by itself. No session has this name.
 pub const OURS: &str = "co";
@@ -339,9 +342,15 @@ impl Entry {
         self.v >= BY_LENGTH
     }
 
+    /// Whether it takes the next free place on another machine: a push waits for it. One whose process is of an earlier version
+    /// may wait for a run by hand, which would wait for it, so it keeps the order of that version.
+    pub(crate) fn takes_next_place(&self) -> bool {
+        self.v >= BY_PUSH && self.check_of().is_some()
+    }
+
     /// Whether short runs go before it on another machine.
     pub(crate) fn is_long(&self) -> bool {
-        self.passes.is_none() && self.what.is_awaited()
+        self.passes.is_none() && self.what.is_awaited() && !self.takes_next_place()
     }
 
     /// How long it took, where it is one of `what` that went its usual way to an end of its own.

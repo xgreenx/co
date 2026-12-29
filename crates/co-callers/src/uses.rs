@@ -39,10 +39,14 @@ use crate::{
         Name,
         NameKind,
         Names,
+        Programs,
         TooMany,
     },
     testcode::TestFiles,
-    texts::MOST_TEXT,
+    texts::{
+        Files,
+        MOST_TEXT,
+    },
 };
 
 /// How long one git may take.
@@ -283,7 +287,12 @@ impl Uses<'_> {
             folder: self.clone,
             runner,
         };
-        let (changed, unread) = self.changed(own)?;
+        let usual = TestFiles::default();
+        let tests = match read {
+            Read::Compiled { after, .. } => &after.test_files,
+            Read::Not(_) => &usual,
+        };
+        let (changed, unread) = self.changed(own, tests)?;
         let is_unseen = |one: &Touched| match read {
             Read::Compiled { before, after } => {
                 one.stood && before.lacks(&one.file)
@@ -306,11 +315,12 @@ impl Uses<'_> {
         }
         let known = match read {
             Read::Compiled { before, after } => {
-                before.shapes.as_ref().zip(after.shapes.as_ref())
+                let shapes = before.shapes.as_ref().zip(after.shapes.as_ref());
+                shapes.zip(Some((&before.commit, &after.commit)))
             }
             Read::Not(_) => None,
         };
-        let Some((before, after)) = known else {
+        let Some(((before, after), (base, head))) = known else {
             let why = match read {
                 Read::Not(why) => why,
                 Read::Compiled { .. } => READ_BY_HAND,
@@ -323,7 +333,8 @@ impl Uses<'_> {
         let touched: BTreeSet<&str> = changed.iter().map(String::as_str).collect();
         let of_change = |shapes: &[Shape]| {
             let shapes = shapes.iter();
-            Names::of(shapes.filter(|shape| touched.contains(shape.file.as_str())))
+            let shapes = shapes.filter(|shape| touched.contains(shape.file.as_str()));
+            Names::of(shapes, &Programs::default())
         };
         let (old, new) = (of_change(before), of_change(after));
         let newcomers = new.newcomers(&old);
@@ -339,9 +350,17 @@ impl Uses<'_> {
         });
         let altered: Vec<_> = altered.collect();
         let of_commands = |kind| matches!(kind, NameKind::Command | NameKind::Option);
+        let all = |shapes: &[Shape], commit: &Sha| {
+            let programs = Programs::of(&Files {
+                clone: self.clone,
+                commit,
+                runner,
+            })?;
+            Ok::<_, RunError>(Names::of(shapes, &programs))
+        };
         let (before, after) =
             match altered.iter().any(|(name, ..)| of_commands(name.kind)) {
-                true => (Names::of(before), Names::of(after)),
+                true => (all(before, base)?, all(after, head)?),
                 false => Default::default(),
             };
         let (commands, plain): (Vec<_>, Vec<_>) = altered
@@ -375,10 +394,11 @@ impl Uses<'_> {
         })))
     }
 
-    /// The files of code that the change touches, tests aside: those in Rust, then those in another language.
+    /// The files of code that the change touches, `tests` aside: those in Rust, then those in another language.
     fn changed(
         &self,
         own: Repository<'_>,
+        tests: &TestFiles,
     ) -> Result<(Vec<Touched>, Vec<String>), RunError> {
         let (base, head) = (self.base.as_str(), self.head.as_str());
         let args = ["diff", "--name-status", "--no-renames", "-z", base, head];
@@ -386,7 +406,6 @@ impl Uses<'_> {
         // A letter for what became of a file, then its name.
         let mut parts = told.split_terminator('\0');
         let files = iter::from_fn(|| parts.next().zip(parts.next()));
-        let tests = TestFiles::default();
         let ending = |file: &str| {
             Path::new(file)
                 .extension()

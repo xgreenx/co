@@ -35,6 +35,7 @@ use std::{
 };
 
 use crate::{
+    Plan,
     Row,
     roster::Absent,
     steps::Mark,
@@ -490,7 +491,7 @@ pub struct Task {
     pub shown: BTreeMap<PullRequestRef, ChangeId>,
     /// Each linked PR and each numbered change, with the member that linked or opened it.
     pub prs: ByChange<String>,
-    /// The members that wrote a part of a linked PR and let another go on with it.
+    /// The members that wrote a part of a linked or joined PR and let another go on with it, or let go of a row it carries.
     pub wrote: ByChange<BTreeSet<String>>,
     /// Each PR someone outside the company opened that the task links or a review row of its plan names, with the
     /// opener's GitHub login: no member self-reviews it.
@@ -705,16 +706,22 @@ impl Task {
             }
             Body::Left(left) => {
                 let row = Row::id_of(&left.row).to_owned();
-                self.row_takes.shift_remove(&row);
                 let member = self.member_id(&session).to_owned();
-                let handed: Vec<ChangeName> = left
-                    .handed_on
-                    .of(&*self)
-                    .map(|(pr, _)| pr.first().into_owned())
-                    .collect();
-                for pr in handed {
-                    self.wrote.entry(pr).or_default().insert(member.clone());
+                let handed = left.handed_on.of(&*self);
+                let handed =
+                    handed.map(|(pr, _)| (pr.first().into_owned(), member.clone()));
+                // `co` gives a row back too, so the take names who worked on it, not the session that wrote the line.
+                let taker = self.row_takes.get(&row).map(|take| &take.name);
+                let took = |member: &&str| self.names.get(*member) == taker;
+                let carried = self.requests_of(&row, Of::Any).flat_map(|pr| {
+                    let wrote = self.writers(pr).filter(took);
+                    wrote.map(|member| (pr.clone(), member.to_owned()))
+                });
+                let wrote: Vec<(ChangeName, String)> = handed.chain(carried).collect();
+                for (pr, member) in wrote {
+                    self.wrote.entry(pr).or_default().insert(member);
                 }
+                self.row_takes.shift_remove(&row);
                 self.row_lefts.insert(row, (**left).clone());
             }
             Body::Unassigned(unassigned) => {
@@ -1389,6 +1396,17 @@ impl Task {
         self.requests.get(pr)
     }
 
+    /// The names of the members who took an open row of `plan`, this task's, that `pr` is for.
+    pub fn takers(&self, pr: &impl NamesChange, plan: &Plan) -> BTreeSet<String> {
+        let rows = self
+            .request(pr)
+            .map_or(&[][..], LinkedRequest::last_rows)
+            .iter()
+            .filter_map(|id| plan.open_row(id));
+        rows.filter_map(|row| row.taker().map(str::to_owned))
+            .collect()
+    }
+
     /// The ids of the plan rows that `pr` is for, where it is one of those kinds; none where its link names no row.
     pub fn rows_of(&self, pr: &impl NamesChange, of: Of) -> &[String] {
         self.request(pr).map_or(&[], |request| request.rows_of(of))
@@ -1930,13 +1948,34 @@ impl Task {
                 .is_some_and(|holders| holders.contains(member))
     }
 
-    /// Whether `member` wrote a part of a PR: its author, or one that let another go on with it.
+    /// Whether `member` wrote a part of a PR: its author, one that let another go on with it, or the last that took a row it
+    /// carries, also once they let go of it. A take after the PR ended is of what comes next.
     pub fn has_written(&self, pr: &impl NamesChange, member: &str) -> bool {
+        let ended = self.settled.get(pr).map(|end| end.at);
+        let took = |row: &String| {
+            self.row_takes.get(row).is_some_and(|take| {
+                self.names.get(member) == Some(&take.name)
+                    && ended.is_none_or(|ended| take.at < ended)
+            })
+        };
         self.self_reviewer(pr) == Some(member)
             || self
                 .wrote
                 .get(pr)
                 .is_some_and(|wrote| wrote.contains(member))
+            || self.rows_of(pr, Of::Any).iter().any(took)
+    }
+
+    /// Each member that this task's log knows to have written a part of a PR, as [`Task::has_written`] tells it; none where
+    /// it neither links nor joined that.
+    pub fn writers<'t>(
+        &'t self,
+        pr: &'t impl NamesChange,
+    ) -> impl Iterator<Item = &'t str> {
+        let left = self.wrote.get(pr).into_iter().flatten();
+        let known = self.names.keys().chain(left).map(String::as_str);
+        let known = self.request(pr).map(|_| known).into_iter().flatten();
+        known.filter(move |member| self.has_written(pr, member))
     }
 
     /// Every verdict, in the order given.

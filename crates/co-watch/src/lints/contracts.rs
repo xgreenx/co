@@ -167,8 +167,9 @@ impl Contracts<'_> {
     ) -> Result<Option<Given>, RunError> {
         let head = &change.head;
         let (from, to) = (start.to_string(), head.to_string());
-        let changed = self.git(&["diff", "--name-only", "--no-renames", &from, &to])?;
-        let changed = changed.lines().filter(|path| path.ends_with(CONTRACT));
+        let changed =
+            self.git(&["diff", "--name-only", "-z", "--no-renames", &from, &to])?;
+        let changed = changed.split('\0').filter(|path| path.ends_with(CONTRACT));
         let changed: Vec<String> = changed.map(str::to_owned).collect();
         if changed.is_empty() {
             return Ok(None);

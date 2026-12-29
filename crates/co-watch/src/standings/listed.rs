@@ -1,4 +1,5 @@
-//! The open requests that GitHub lists in each repository of a project, for those that no open task links.
+//! The open requests that GitHub lists in each repository of a project, and in each other one of ours that somebody works in,
+//! for those that no open task links.
 
 use std::{
     collections::{
@@ -78,6 +79,13 @@ impl Listed {
         self.open.is_some()
     }
 
+    /// Whether `repo` was asked for.
+    pub(crate) fn knows(&self, repo: &Repo) -> bool {
+        self.open
+            .as_ref()
+            .is_some_and(|repos| repos.contains_key(repo))
+    }
+
     /// Those of each repository, by it.
     pub(crate) fn all(&self) -> impl Iterator<Item = (&Repo, &UnderReview)> {
         let repos = self.open.iter().flatten();
@@ -152,23 +160,25 @@ impl Listed {
         repos
     }
 
-    /// Asks `github` at `now` for each repository of `projects` whose list does not stand, by `follows` as [`super::Outside::follows`]
-    /// has it, and gives whether that told anything new. What it told before stays where it does not answer, and is asked
-    /// for again after [`PERIOD`] or a change.
+    /// Asks `github` at `now` for each repository of `projects` and of `worked` whose list does not stand, by `follows` as
+    /// [`super::Outside::follows`] has it, and gives whether that told anything new, as that a repository has no request. What
+    /// it told before stays where it does not answer, and is asked for again after [`PERIOD`] or a change.
     pub(crate) fn ask(
         &mut self,
         github: &dyn GitHub,
-        projects: &Projects,
+        (projects, worked): (&Projects, BTreeSet<Repo>),
         follows: impl Fn(&Repo, Duration) -> bool,
         now: Timestamp,
     ) -> bool {
-        let repos = self.repos(github, projects, now);
+        let mut repos = self.repos(github, projects, now);
+        repos.extend(worked);
         let is_first = self.open.is_none();
         let mut kept = self.open.take().unwrap_or_default();
         let had = kept.len();
         kept.retain(|repo, _| repos.contains(repo));
         let mut is_new = is_first || kept.len() < had;
         for repo in repos {
+            is_new |= !kept.contains_key(&repo);
             let of = kept.entry(repo.clone()).or_default();
             let stands = of.asked.is_some_and(|asked| {
                 let age = now.duration_since(asked).unsigned_abs();

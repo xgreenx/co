@@ -19,6 +19,8 @@ use std::collections::{
 
 /// The lint of a change that a reader of older data does not survive.
 pub const STORED: &str = "stored-form";
+/// The lint of such a change that no test can show, by the form of the type.
+pub const UNPROVABLE: &str = "stored-unprovable";
 /// The name of a find that tells of a change which a test shows on a value of the version before.
 pub const SHOWN: &str = "stored-shown";
 
@@ -26,14 +28,15 @@ pub const SHOWN: &str = "stored-shown";
 pub(crate) trait Changes: Sized {
     /// The types of `before` that stand in `after` in a form that breaks a reader, each named with what breaks, by what their
     /// commits tell of them: whoever stores such a type has to read what the version before wrote. A type that no other version
-    /// reads is passed over. What a test shows is told by itself.
+    /// reads is passed over. What a test shows is told by itself, and what none can show is asked by [`UNPROVABLE`].
     fn changed(before: (&[Self], &Kept), after: (&[Self], &Kept)) -> Vec<Find>;
 
     /// What it does to a reader of `stood`, the same type before.
     fn breaks(&self, stood: &Self) -> Vec<Broken>;
 
-    /// The find of each `broken` thing together, with what mends it, beside the text that would show it.
-    fn asks(&self, broken: &[(Broken, String)]) -> Option<Find>;
+    /// The find of `lint` about each `broken` thing together, with what mends it, beside the text that would show it or why
+    /// none does.
+    fn asks(&self, lint: &str, broken: &[(Broken, String)]) -> Option<Find>;
 
     /// The find of what is `shown`, each by a test.
     fn shown(&self, shown: &[(Broken, String)]) -> Option<Find>;
@@ -58,7 +61,8 @@ impl Changes for Stored {
             if breaks.is_empty() || kept.is_apart(keeps, stood) {
                 continue;
             }
-            let (mut open, mut shown) = (Vec::new(), Vec::new());
+            let (mut open, mut unprovable, mut shown) =
+                (Vec::new(), Vec::new(), Vec::new());
             let older = keeps.older(stood);
             for broken in breaks {
                 match older.shows(&broken) {
@@ -70,11 +74,12 @@ impl Changes for Stored {
                     Proof::Beyond(why) => {
                         let none =
                             format!(". No text of the version before shows it: {why}");
-                        open.push((broken, none));
+                        unprovable.push((broken, none));
                     }
                 }
             }
-            finds.extend(one.asks(&open));
+            finds.extend(one.asks(STORED, &open));
+            finds.extend(one.asks(UNPROVABLE, &unprovable));
             finds.extend(one.shown(&shown));
         }
         finds
@@ -103,7 +108,7 @@ impl Changes for Stored {
         breaks
     }
 
-    fn asks(&self, broken: &[(Broken, String)]) -> Option<Find> {
+    fn asks(&self, lint: &str, broken: &[(Broken, String)]) -> Option<Find> {
         let all: Vec<&Broken> = broken.iter().map(|(broken, _)| broken).collect();
         let same = |one: &&Broken, next: &&Broken| one.how == next.how;
         let mends: Vec<String> = all
@@ -113,7 +118,7 @@ impl Changes for Stored {
         let ways: BTreeSet<&str> = broken.iter().map(|(_, way)| way.as_str()).collect();
         let ways: Vec<&str> = ways.into_iter().collect();
         let says = format!("{}: {}{}", self.told(&all), mends.join(", "), ways.concat());
-        self.find(STORED, &all, says)
+        self.find(lint, &all, says)
     }
 
     fn shown(&self, shown: &[(Broken, String)]) -> Option<Find> {

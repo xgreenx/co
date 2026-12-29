@@ -109,16 +109,20 @@ pub use kept::{
     WithoutToolchain,
 };
 pub use lanes::{
+    Asked,
     Ci,
-    CommandLine,
     Front,
     Lane,
     Lanes,
     NamedTests,
     Places,
+    ProgramName,
     ProgramRun,
     RECORDER,
     Renewal,
+    Source,
+    Start,
+    Started,
     WholeRun,
 };
 pub use lent::{
