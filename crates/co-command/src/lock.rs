@@ -80,6 +80,8 @@ pub struct Lock {
     #[serde(default)]
     pub kept_vars: BTreeMap<Variable, OwnValue>,
     /// The lock of those that `who` leaves out: it closes reading alone, so they can still switch the lock off.
+    /// Those whom its own `who` leaves out too stand under none. Where it has one, a session that is no member's stands
+    /// under it.
     pub readers: Option<Readers>,
     /// The ports of this machine that no locked command calls, beside 22, which none calls ever.
     #[serde(default)]
@@ -945,7 +947,7 @@ impl Lock {
     }
 }
 
-/// Why a lock that the table wants holds nobody.
+/// Why a lock that the table wants does not hold each member as the table says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum Idle {
     /// Somebody switched it off, or an earlier table did.
@@ -955,7 +957,7 @@ pub enum Idle {
     Off,
     /// The daemon has written no list of sessions, or none of the readers where the table has them.
     #[error(
-        "no list of locked sessions stands yet, so the lock holds nobody: co's daemon writes it within a minute"
+        "a list of sessions is missing, so a member may not be under the lock meant for it: co's daemon writes it within a minute"
     )]
     Unlisted,
 }
@@ -1089,7 +1091,7 @@ impl LockFolder {
         Ok(gone)
     }
 
-    /// Why `lock` holds nobody though its table says it is on; none where it holds, or is meant to be off.
+    /// Why `lock` may not hold each member as its table says; none where it does, or is meant to be off.
     pub fn idle(&self, lock: &Lock) -> io::Result<Option<Idle>> {
         let stands = |name: &str| self.folder.join(name).try_exists();
         Ok(match lock.on {
