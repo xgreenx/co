@@ -24,7 +24,10 @@ use co_github::{
     MainRow,
     OpenPull,
     Untold,
-    crowd::Few,
+    crowd::{
+        Few,
+        JoinLimits,
+    },
     github::GitHub,
 };
 use co_messages::messages::record::Wake;
@@ -265,7 +268,7 @@ impl<G: GitHub> Crowd<G> {
                 let places = Places {
                     repo: &repo,
                     most: few.most,
-                    most_points: few.most_points,
+                    limits: few.limits,
                     done: &look.done,
                     now,
                 };
@@ -373,7 +376,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Crowded<G> {
                 if is_full {
                     look = look.with_pieces(
                         &RowPlans { crowd, index },
-                        row.most_points,
+                        JoinLimits::from(&row),
                         None,
                     );
                 }

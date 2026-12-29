@@ -42,6 +42,7 @@ use co_github::{
     crowd::{
         Change,
         Few,
+        JoinLimits,
     },
     github::GitHub,
 };
@@ -452,8 +453,8 @@ struct Look<'l> {
     tested: BTreeMap<PullRequestRef, Tested>,
     /// What each has and is to take in by the line, where that is told.
     pieces: BTreeMap<PullRequestRef, Vec<Piece>>,
-    /// How many points one of them has at most, where several changes go into it.
-    most_points: u32,
+    /// What one of them may hold.
+    limits: JoinLimits,
 }
 
 impl<'l> Look<'l> {
@@ -476,16 +477,16 @@ impl<'l> Look<'l> {
             drafts: drafts.collect(),
             tested: BTreeMap::new(),
             pieces: BTreeMap::new(),
-            most_points: MainRow::most_points(),
+            limits: JoinLimits::default(),
         }
     }
 
     /// The same where `plans` tells what each has and is to take in, but for the change on `branch`, and one that takes others
-    /// in has `most` points.
+    /// in keeps `limits`.
     fn with_pieces<G: GitHub>(
         self,
         plans: &RowPlans<'_, G>,
-        most: u32,
+        limits: JoinLimits,
         branch: Option<&str>,
     ) -> Look<'l> {
         let all = self.done.iter().chain(&self.drafts);
@@ -500,7 +501,7 @@ impl<'l> Look<'l> {
         });
         Look {
             pieces: pieces.collect(),
-            most_points: most,
+            limits,
             ..self
         }
     }
@@ -511,7 +512,7 @@ impl<'l> Look<'l> {
         let all = own.chain(pieces);
         match one.draft {
             true => Piece::in_a_draft(all),
-            false => Piece::together(all, self.most_points),
+            false => Piece::together(all, self.limits),
         }
     }
 
@@ -878,7 +879,7 @@ impl<G: GitHub> Crowd<G> {
         let places = Places {
             repo: &ask.repo,
             most,
-            most_points: look.most_points,
+            limits: look.limits,
             done: &look.done,
             now,
         };
@@ -938,7 +939,7 @@ impl<G: GitHub> Crowd<G> {
             let plans = RowPlans { crowd: self, index };
             let look = Look::of((index, roster), &self.board, &open).with_pieces(
                 &plans,
-                few.most_points,
+                few.limits,
                 Some(&ask.branch),
             );
             let rows = ask.rows.iter();

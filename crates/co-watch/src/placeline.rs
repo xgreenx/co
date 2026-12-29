@@ -24,7 +24,10 @@ use co_core::{
 };
 use co_github::{
     OpenPull,
-    crowd::Change,
+    crowd::{
+        Change,
+        JoinLimits,
+    },
 };
 use co_messages::messages::{
     record::Wake,
@@ -645,8 +648,8 @@ pub(crate) struct Places<'p> {
     pub(crate) repo: &'p Repo,
     /// How many requests may be ready.
     pub(crate) most: usize,
-    /// How many points the rows of one request have together, where several changes go into it.
-    pub(crate) most_points: u32,
+    /// What one request may hold.
+    pub(crate) limits: JoinLimits,
     /// Those that are ready.
     pub(crate) done: &'p [&'p OpenPull],
     pub(crate) now: Timestamp,
@@ -1263,7 +1266,7 @@ impl PlaceLine {
                 }
             }
             // Whoever has a place needs no other to go with.
-            let into = (places.repo, places.most_points);
+            let into = (places.repo, places.limits);
             tells.extend(Finished::group(line, into, parted, plans));
             Called { tells, ready }
         })

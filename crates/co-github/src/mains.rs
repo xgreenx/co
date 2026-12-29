@@ -55,6 +55,12 @@ pub struct MainRow {
     /// How many points the rows of one request have together at most, where several finished changes go into it.
     #[serde(default = "MainRow::most_points")]
     pub most_points: u32,
+    /// How many finished changes go into one request at most, where they serve no feature in common.
+    #[serde(default = "MainRow::most_joined")]
+    pub most_joined: usize,
+    /// How many lines a change has at most to go in with others, where its rows have no points: with points these count.
+    #[serde(default = "MainRow::most_lines")]
+    pub most_lines: u64,
     /// Whether a member hears ahead of a conflict: the author of a request that it conflicts with a ready one, and whoever takes
     /// a row which ready one to begin on top of. One that another stands on merges by a merge commit where it may.
     #[serde(default)]
@@ -126,6 +132,17 @@ impl MainRow {
     /// Where a row names no number of points, and for a repository without a row.
     pub const fn most_points() -> u32 {
         8
+    }
+
+    /// Where a row names no number of changes, and for a repository without a row: with more of them, a finding on one holds
+    /// too many others.
+    pub const fn most_joined() -> usize {
+        3
+    }
+
+    /// Where a row names no number of lines, and for a repository without a row.
+    pub const fn most_lines() -> u64 {
+        1500
     }
 
     /// The rows of `runs.toml` in `build`; none where there is no such file.

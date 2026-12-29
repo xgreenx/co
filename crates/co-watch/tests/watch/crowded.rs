@@ -434,6 +434,13 @@ impl Crowding {
         sent.map(|sent| (sent.to.join(" "), sent.text)).collect()
     }
 
+    /// Has the row of [`REPO`], the last of the settings, say `line` too.
+    fn sets(&self, line: &str) {
+        let runs = self.judge.0.build.path().join("runs.toml");
+        let rows = fs::read_to_string(&runs).expect("the rows");
+        fs::write(runs, format!("{rows}{line}\n")).expect("the row");
+    }
+
     /// The main branch is red by the run at `url`.
     fn reddens(&self, url: &str) -> WorkflowRun {
         let runs = [REPO, "ci.yml", "push", TRUNK].map(str::to_owned);
@@ -2396,6 +2403,9 @@ fn the_parts_of_one_feature_go_together_however_many_they_are() {
         let why = fits(other).expect("no part of it");
         assert!(why.contains("more than 3 changes"), "{other:?}: {why}");
     }
+    crowding.sets("most_joined = 4");
+    let why = fits(Some("Sale")).expect("too many points");
+    assert!(why.contains("more than 8 points"), "{why}");
 }
 
 /// Breaks: leave out the length of a draft as it waits in line; or as it asks for its place.
@@ -2423,6 +2433,9 @@ fn a_long_draft_without_points_goes_in_by_itself() {
         let asks = crowding.judge.refused(Some(&own), &["c.rs"], "");
         let why = asks.expect("both places are taken");
         assert_eq!(why.contains(large), lines == 1501, "{lines}: {why}");
+        crowding.sets("most_lines = 1499");
+        let why = crowding.judge.refused(Some(&own), &["c.rs"], "");
+        assert!(why.is_some_and(|why| why.contains(large)), "{lines}");
     }
 }
 
@@ -4109,7 +4122,7 @@ fn a_repository_s_row_says_how_many_may_be_ready() {
         &[
             row(
                 "acme/shop",
-                "most_ready = 9\nmost_drafts = 2\nmost_points = 13",
+                "most_ready = 9\nmost_drafts = 2\nmost_points = 13\nmost_joined = 5\nmost_lines = 700",
             ),
             row("acme/bank", ""),
         ]
@@ -4120,13 +4133,19 @@ fn a_repository_s_row_says_how_many_may_be_ready() {
         let Few {
             most,
             most_drafts,
-            most_points,
+            limits,
         } = Few::of(&rows, &repo.parse().expect("a repository"));
-        (most, most_drafts, most_points)
+        (
+            most,
+            most_drafts,
+            limits.points,
+            limits.changes,
+            limits.lines,
+        )
     };
-    assert_eq!(few("Acme/shop"), (9, 2, 13));
-    assert_eq!(few("acme/bank"), (5, 3, 8));
-    assert_eq!(few("acme/elsewhere"), (5, 3, 8));
+    assert_eq!(few("Acme/shop"), (9, 2, 13, 5, 700));
+    assert_eq!(few("acme/bank"), (5, 3, 8, 3, 1500));
+    assert_eq!(few("acme/elsewhere"), (5, 3, 8, 3, 1500));
 }
 
 /// Breaks: tell the author of the oldest; name a younger one to join; leave its author out; tell at each pass; or end the
