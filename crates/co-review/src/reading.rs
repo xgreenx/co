@@ -464,10 +464,8 @@ impl<'a> Code<'a> {
         let mut text = String::new();
         for one in named {
             let _ = writeln!(text, "\n### `{}` {}", one.name, one.at);
-            let (Ok(first), Ok(lines)) = (
-                usize::try_from(one.body.start),
-                usize::try_from(one.body.len()),
-            ) else {
+            let lines = one.body.len();
+            let Ok(first) = usize::try_from(one.body.start) else {
                 continue;
             };
             let code = self.lines(&one.at, first, lines.min(DEFINITION));
