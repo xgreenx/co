@@ -431,8 +431,8 @@ jobs:
     env: *env
     steps: *steps
 
-  # It fails where a program did not go the stranger's way to its end, and passes else, in a run that built none too. A run is
-  # red after each try without a machine as well, so who watches main goes by this job.
+  # It fails where a program did not go the stranger's way to its end, and passes else, with a notice where none began it. A run
+  # is red after each try without a machine as well, so who watches main goes by this job.
   stranger:
     name: A stranger's way
     needs: [build, build-second, build-third]
@@ -450,8 +450,10 @@ jobs:
               echo "::error::the program did not go from an empty folder to a merged change: the log of its build says why"
               exit 1
               ;;
+            *success*) echo "a program went from an empty folder to a merged change" ;;
+            # Empty where no program was built, `skipped` where its build ended before the way.
+            *) echo "::notice::nothing was tried: no program was built, or its build ended before the stranger's way" ;;
           esac
-          echo "it ended with: ${ENDED:-no program}"
 
   # The one job that may write and sign. It checks nothing out and starts no file of the build.
   # GitHub answers it 404 where a workflow file changed on main while a version waited for its machine. No second attempt

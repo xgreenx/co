@@ -86,7 +86,13 @@ class Proof(unittest.TestCase):
         self.stops("once it is reviewed", "merge-base", merge='[ -e "$home/approved" ]')
 
     def test_a_daemon_that_ends_is_found(self) -> None:
-        self.stops("once it is reviewed", "the daemon ended", daemon='touch "$home/serves"; echo gone')
+        # It ends once it answered, so that the proof is past the step that asks it first.
+        self.stops(
+            "once it is reviewed",
+            "the daemon ended",
+            daemon='touch "$home/serves"; until [ -e "$home/answered" ]; do sleep 0.1; done; echo gone',
+            task=PARTS["task"] + ' && touch "$home/answered"',
+        )
 
     def test_a_first_task_that_is_missing_is_found(self) -> None:
         self.stops("serves the first task", "names no T-0001", task="echo none")
