@@ -19,6 +19,7 @@ use std::{
 use co_core::{
     At,
     Build,
+    MANAGER,
     Refusal,
     TEAM_LEAD,
 };
@@ -379,6 +380,29 @@ impl RunEnds {
         Some(Tell::notice(TEAM_LEAD, text, Wake::Now))
     }
 
+    /// What the manager reads of each of `ended` that compiled packages again without a cause.
+    fn compiled_anew<'s>(ended: impl Iterator<Item = &'s Seen>) -> Option<Tell> {
+        let texts = ended
+            .map(|seen| &seen.entry)
+            .filter(|entry| !entry.compiled_anew.is_empty());
+        let texts = texts.map(|entry| {
+            let packages = &entry.compiled_anew;
+            format!(
+                "**Run {} compiled {} {} of others again** though its lock file, compiler and settings are those of a build \
+                 before at its place: {}. That is a fault of the build, whose cause is to be found.",
+                entry.id,
+                packages.len(),
+                match packages.len() {
+                    1 => "package",
+                    _ => "packages",
+                },
+                FirstFew::<NAMED>::of(packages.iter().map(|package| format!("`{package}`")))
+            )
+        });
+        let texts = texts.collect::<Vec<_>>();
+        (!texts.is_empty()).then(|| Tell::notice(MANAGER, texts.join("\n\n"), Wake::Ride))
+    }
+
     /// The path of each program that a run which passed built, as the message says it.
     fn built(&self, seen: &Seen) -> String {
         if seen.state != State::Ended(End::Passed) {
@@ -599,6 +623,7 @@ impl Duty for RunEnds {
             .filter(|seen| seen.entry.what.lane == Lane::Short);
         let behind = short.filter(|seen| seen.entry.started.is_none()).count();
         let slow = self.slow(&open, &unread, told, now);
+        let anew = RunEnds::compiled_anew(ended.iter().copied());
         let server = RunEnds::slow_server(open.iter().chain(&over), told);
         // A session that a task names and the staff never hired, such as the first one of a new company, hears at its
         // session, which no name of the staff stands for.
@@ -663,6 +688,7 @@ impl Duty for RunEnds {
                 .collect()
         })?;
         tells.extend(server);
+        tells.extend(anew);
         // What was told of a run that did not read now is told no second time.
         told.begun.retain(|id| unread.contains(id));
         told.begun.extend(begun.into_keys());

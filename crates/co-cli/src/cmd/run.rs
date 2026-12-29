@@ -60,6 +60,7 @@ use co_core::{
     Sha,
     ShortSha as _,
     StartsAlone as _,
+    SteadyGit,
     System,
     SystemClock,
     TEAM_LEAD,
@@ -98,6 +99,7 @@ use co_run::{
     Lane,
     Lanes,
     LeftOut,
+    Line,
     Look,
     Machine,
     OfPush,
@@ -175,6 +177,10 @@ use crate::{
     cmd::{
         hook::shelltoml::ShellToml,
         lock::LockArgs,
+        update::{
+            BUILDS,
+            version::Way,
+        },
     },
 };
 
@@ -194,6 +200,7 @@ use hand::HandArgs;
 use macos::{
     AskedFor as _,
     MACOS,
+    Managers,
 };
 use names::NameSearch;
 use order::OrderArgs;
@@ -233,6 +240,10 @@ pub enum RunCommand {
     Mend(MendArgs),
     /// Let nothing start for a time, or until the hold is taken out (manager, team lead).
     Hold(HoldArgs),
+    /// Have the next run of a commit of a pull request compile all from nothing (manager): what its runs compiled goes.
+    /// Without a request that of the main branch goes, and that of each request with it, which began as its copy; of `co`'s
+    /// own repository also what its versions and their tests for macOS were built from.
+    Anew(AnewArgs),
     /// Start a GitHub workflow run once more after it ended (manager), by the login that merges: never for a fork, a
     /// deployment, a run started by hand, or one with a workflow, action or script that names who started the run, a
     /// workflow or action that hands on the whole context, or a workflow that calls another repository's.
@@ -338,6 +349,16 @@ pub struct HoldArgs {
     /// a second one while the first runs, and others run between them.
     #[arg(long = "for")]
     span: Option<SignedDuration>,
+}
+
+/// `co run anew`.
+#[derive(Debug, Args)]
+pub struct AnewArgs {
+    /// The repository.
+    repo: Repo,
+    /// The number of the pull request.
+    #[arg(long)]
+    request: Option<u64>,
 }
 
 /// `co run turn`.
@@ -1287,6 +1308,9 @@ impl AddArgs {
             }
         };
         let store = queue.company.reader()?;
+        // What another compiled there is of commits that the manager read, so nobody else's run meets it.
+        let mut line = None;
+        let mut is_managers = false;
         let owner = match &self.push {
             Some(push) => push.owner.clone(),
             None => {
@@ -1297,7 +1321,13 @@ impl AddArgs {
                     false => None,
                 };
                 match manager {
-                    Some(manager) => manager,
+                    Some(manager) => {
+                        is_managers = true;
+                        line = files.repo.as_ref().zip(files.commit.as_ref()).map(
+                            |ground| Line::of(ground, GITHUB, &SteadyGit::default()),
+                        );
+                        manager
+                    }
                     None => queue.company.caller(store)?,
                 }
             }
@@ -1315,6 +1345,7 @@ impl AddArgs {
             folder: files.folder,
             commit: files.commit,
             of_commit: self.commit.is_some(),
+            line,
             tree: Some(files.tree),
             lane,
             command: self.command,
@@ -1341,8 +1372,16 @@ impl AddArgs {
         {
             tracing::debug!(%error, "co run: GitHub's jobs are not asked for yet");
         }
+        // Where no other machine takes the rest, a member runs it here as any other.
+        let is_macos = what.mac.as_deref() == Some(MACOS) && what.push.is_none();
+        if is_macos && !is_managers {
+            let away = queue.starts(what.repo.as_ref(), Lane::Away, lanes)?;
+            if matches!(away, Starts::There(_)) {
+                return Err(what.asked_for(Managers::Macos)?);
+            }
+        }
         if queue.hosted(&what, lanes)? {
-            return Err(what.asked_for()?);
+            return Err(what.asked_for(Managers::Sandbox)?);
         }
         if lanes.leaves(&what) {
             what.lane = Lane::Away;
@@ -1829,6 +1868,33 @@ impl HoldArgs {
     }
 }
 
+impl AnewArgs {
+    fn run(self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
+        let company = queue.company;
+        if company.typed_for()?.is_none() && company.manager(company.reader()?)?.is_none()
+        {
+            return Err(Refusal::new(format!(
+                "the {} alone says what is compiled from nothing",
+                called(MANAGER)
+            )));
+        }
+        let line = self.request.map_or(Line::Main, Line::Request);
+        let of_versions = self.repo.as_str() == PROGRAM_REPOSITORY && line == Line::Main;
+        let beside = match of_versions {
+            true => Way::kept_builds(&company.home()?.work().join(BUILDS)).into(),
+            false => Vec::new(),
+        };
+        let went = queue.runs.compile_anew(&self.repo, line, &beside)?;
+        Ok(match went.as_slice() {
+            [] => "no run left anything compiled there\n".to_owned(),
+            went => went
+                .iter()
+                .map(|folder| format!("gone: {}\n", folder.display()))
+                .collect(),
+        })
+    }
+}
+
 impl TurnArgs {
     /// Hands the place, which this process has as its input, on to one that outlives it.
     fn starts(&self) -> Result<ExitCode, Refusal> {
@@ -1954,6 +2020,7 @@ impl CliCommand for RunCommand {
             RunCommand::Out(args) => args.run(&queue()?)?,
             RunCommand::Mend(args) => args.run(&queue()?)?,
             RunCommand::Hold(args) => args.run(&queue()?)?,
+            RunCommand::Anew(args) => args.run(&queue()?)?,
             RunCommand::Again(args) => args.run(ctx.company.daemon()?, OnRun::Again)?,
             RunCommand::Stop(args) => args.run(ctx.company.daemon()?, OnRun::Stop)?,
             RunCommand::Hand(args) => return args.run(&ctx.company),

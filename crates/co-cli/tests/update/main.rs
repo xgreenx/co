@@ -5259,7 +5259,7 @@ struct Versions {
     /// The company's repository.
     origin: PathBuf,
     /// The first version's commit, whose program was built here, and those of 0.3.0 and 0.4.0, whose programs GitHub built.
-    commits: [String; 3],
+    commits: Vec<String>,
     server: Releases,
     /// The branch and the text of each request; one that merged has no branch any more.
     requests: Mutex<Vec<(String, String)>>,
@@ -5438,7 +5438,7 @@ impl Versions {
         Versions {
             checkout,
             origin,
-            commits,
+            commits: commits.into(),
             server: Releases::open(vec![Releases::holds(RELEASED); 12]),
             requests: Mutex::default(),
             approved: false,
@@ -5959,7 +5959,7 @@ impl Builds for Versions {
 }
 
 /// Without a release the newest commit that passed its checks is built here, tried, merged and served as any version is.
-/// Breaks: build the oldest; merge only what has a tag; leave the build's files.
+/// Breaks: build the oldest; merge only what has a tag.
 #[test]
 fn a_version_without_a_release_is_built_here_and_serves() {
     let mut versions = Versions::without_releases([true; 3]);
@@ -5976,7 +5976,7 @@ fn a_version_without_a_release_is_built_here_and_serves() {
     assert!(body.contains("no signed record"), "{body}");
     let own = versions.checkout._folder.path().join("co-update/versions");
     let own = own.join(&versions.commits[2]);
-    assert!(own.join("program").exists() && !own.join("build").exists());
+    assert!(own.join("program").exists());
 
     let head = versions.origin.run(&["rev-parse", &branch]);
     versions.merges(&head).expect("it is sound");
@@ -6043,7 +6043,7 @@ fn a_build_waits_for_the_checks_of_the_newer_commits_that_are_there() {
 }
 
 /// Breaks: test a commit that did not pass its checks; the one of a call that waited, once main moved on; the same one
-/// again; or one of a member's choice; or leave the files of the build.
+/// again; or one of a member's choice; or remove what the build compiled.
 #[test]
 fn the_tests_of_a_fence_run_once_at_the_newest_commit_that_passed() {
     let mut versions = Versions::without_releases([true; 3]);
@@ -6075,7 +6075,10 @@ fn the_tests_of_a_fence_run_once_at_the_newest_commit_that_passed() {
     ] {
         assert!(said.contains(line), "{said}");
     }
-    assert!(!folder.join("fence-tests").exists());
+    assert!(
+        folder.join("fence-tests/left").exists(),
+        "the next run takes what this one built"
+    );
 
     versions.fences();
     assert_eq!(
@@ -6093,6 +6096,51 @@ fn the_tests_of_a_fence_run_once_at_the_newest_commit_that_passed() {
         versions.commits[1],
         "the later ones did not pass"
     );
+}
+
+/// Each commit passes its checks and changes one file. Breaks: run them for each commit; pass by a change of a test for macOS
+/// alone, of the code that they answer for, or of a file that says how a sandbox starts, also where the change takes that out;
+/// pass by the commit after one at which a test failed; or run them again at one commit.
+#[test]
+fn the_tests_of_a_fence_run_only_where_a_change_touches_them() {
+    let mut versions = Versions::without_releases([true; 3]);
+    let program = versions.checkout._folder.path().join("program");
+    versions.fences();
+    versions.here.taken();
+    for (file, text, runs) in [
+        ("crates/engine/src/lib.rs", "// nothing of theirs", false),
+        ("crates/engine/tests/engine/plain.rs", "// a test", false),
+        ("crates/engine/tests/engine/macos/one.rs", "// a test", true),
+        ("crates/engine/src/lib.rs", "// (version 1)", true),
+        ("crates/engine/src/lib.rs", "// nothing any more", true),
+        ("crates/co-callers/src/fenced.rs", "// a fence", true),
+        ("crates/co-callers/src/fenced", "no file of theirs", false),
+        ("crates/co-sys/src/other/one.rs", "// below a folder", true),
+        ("crates/engine/src/lib.rs", "// a test fails here", false),
+    ] {
+        let path = program.join(file);
+        fs::create_dir_all(path.parent().expect("its folder")).expect("a folder");
+        fs::write(&path, text).expect("a file");
+        let commit = program.commit_all("a change");
+        versions.commits.push(commit.clone());
+        versions.here.passed.push(true);
+        versions.fences();
+        let taken = versions.here.taken();
+        assert_eq!(taken == [commit], runs, "{file}: {text}: {taken:?}");
+        assert_eq!(taken.is_empty(), !runs, "{file}: {text}");
+    }
+    versions.here.results.red =
+        ["co-callers callers sandbox::fence::closes".into()].into();
+    for (file, runs) in [("crates/co-sys/src/lib.rs", 1), ("a.md", 1), ("b.md", 1)] {
+        let path = program.join(file);
+        fs::create_dir_all(path.parent().expect("its folder")).expect("a folder");
+        fs::write(&path, "// another").expect("a file");
+        versions.commits.push(program.commit_all("a change"));
+        versions.here.passed.push(true);
+        versions.fences();
+        versions.fences();
+        assert_eq!(versions.here.taken().len(), runs, "{file}");
+    }
 }
 
 /// Breaks: take a build that did not come for tests that passed, or for ones that ran; or leave the commit for good.
@@ -6186,38 +6234,20 @@ fn a_build_that_failed_is_not_repeated_and_one_that_was_cut_is() {
     assert_eq!(versions.here.taken(), [""; 0]);
 }
 
-/// The programs that such a build left are ended where a fence is: this shows that its folder is found.
-/// Breaks: look in the folder of the next version alone; or remove what else is kept of a version.
+/// All versions build at one path, where cargo finds what the one before compiled. Breaks: remove it before a build or after
+/// it, one that was cut included; or give no program where a folder there does not read.
 #[test]
-fn the_next_build_removes_what_one_of_another_version_left_that_was_cut() {
+fn the_next_build_finds_what_the_one_before_compiled() {
     let versions = Versions::without_releases([true; 3]);
     let kept = versions.checkout._folder.path().join("co-update/versions");
-    let cut = kept.join(&versions.commits[0]);
-    fs::create_dir_all(cut.join("build/program/target")).expect("a folder");
-    fs::write(cut.join("trial.json"), "").expect("written");
+    let build = kept.join("build");
+    fs::create_dir_all(build.join("program/target")).expect("a folder");
+    symlink("nowhere", build.join("clippy")).expect("a link");
 
     assert_eq!(versions.once(), End::Newest);
     assert!(versions.built(), "a program");
-    assert!(!cut.join("build").exists(), "its process was ended");
-    assert!(cut.join("trial.json").exists());
-}
-
-/// A disk lists the two in an order of its own, so each is once the one that stays. Break: end at the first that does.
-#[test]
-fn a_cut_build_that_can_not_be_removed_keeps_no_other_one() {
-    for stays in [0, 1] {
-        let versions = Versions::without_releases([true; 3]);
-        let kept = versions.checkout._folder.path().join("co-update/versions");
-        let cut = [0, 1].map(|at| kept.join(&versions.commits[at]).join("build"));
-        for build in &cut {
-            fs::create_dir_all(build).expect("a folder");
-        }
-        symlink("nowhere", cut[stays].join("program")).expect("a link");
-
-        assert_eq!(versions.once(), End::Newest);
-        assert!(versions.built(), "a program");
-        assert_eq!(cut.map(|build| build.exists()), [stays == 0, stays == 1]);
-    }
+    assert!(build.join("program/target").exists());
+    assert!(build.join("left").exists(), "what this one built");
 }
 
 /// Breaks: tell of the first build that was put off; tell of the second to a call alone, which another one takes back while
