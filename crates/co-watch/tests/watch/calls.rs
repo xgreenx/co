@@ -2008,6 +2008,17 @@ fn a_seat_given_back_can_be_taken_before_the_next_pass() {
     );
 }
 
+/// Break: give who heard of a seat, took it and gave it back the time to take it, and the next one hears later.
+#[test]
+fn a_seat_given_back_before_a_pass_saw_it_taken_waits_for_nobody() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Idle);
+    assert_eq!(seats.called(), [FIRST, LEAD]);
+    seats.take(FIRST, None).unwrap();
+    seats.leave(FIRST, URL).unwrap();
+    assert_eq!(seats.called(), [SECOND]);
+}
+
 /// Break: open the seat for its earlier reader, whose ask moved on, and who reads now loses theirs.
 #[test]
 fn who_had_a_seat_before_its_ask_moved_gives_nothing_back() {

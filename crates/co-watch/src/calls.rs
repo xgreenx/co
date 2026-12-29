@@ -1563,11 +1563,12 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             }
             call.heard.retain(|member| !pushed.contains_key(member));
             call.heard.extend(left.keys().cloned());
-            // Who went off or left takes it no more, so nobody waits for them.
-            let may_take = call
-                .heard
-                .union(&call.rode)
-                .any(|member| sitters.able.contains(member) && !round.off(member));
+            // Who went off, left or gave it back is not waited for.
+            let may_take = call.heard.union(&call.rode).any(|member| {
+                sitters.able.contains(member)
+                    && !round.off(member)
+                    && !left.contains_key(member)
+            });
             let waits = call
                 .asked
                 .is_some_and(|asked| now < Timestamp::from(asked) + next);
