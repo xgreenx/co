@@ -456,17 +456,8 @@ fn a_step_shows_a_line_the_merge_commit_added() -> Outcome {
     Ok(())
 }
 
-/// Break: take the tree git writes with conflict markers.
-#[test]
-fn a_merge_that_conflicts_leaves_the_step_whole() -> Outcome {
-    let c = Clone::new()?;
-    let tip = c.trunk("a.txt", "one\nfrom the base\n")?;
-    let head = c.merge(&tip, "a.txt", "two\nfrom the base\n")?;
-    assert_eq!(c.step(&head, &tip)?, c.unmerged(&head)?);
-    Ok(())
-}
-
-/// A PR's own attributes could settle a conflict without a word. Break: drop `merge` from `Merging::ATTRIBUTES`.
+/// A merge that conflicts leaves the step whole, and a PR's own attributes could settle the conflict without a word.
+/// Breaks: take the tree git writes with conflict markers; or drop `merge` from `Merging::ATTRIBUTES`.
 #[test]
 fn no_attribute_settles_a_conflict() -> Outcome {
     let c = Clone::new()?;

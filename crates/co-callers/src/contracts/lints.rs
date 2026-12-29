@@ -8,7 +8,6 @@ mod flags;
 mod guards;
 mod holes;
 mod loops;
-mod stored;
 mod tree;
 mod twins;
 mod unused;
@@ -19,7 +18,6 @@ use self::{
     code::Code,
     holes::Hole,
     loops::Open,
-    stored::Loosened,
     walk::Walk,
 };
 pub(crate) use self::{
@@ -305,10 +303,10 @@ impl<'l, 't> Look<'l, 't> {
         Some((format!("{}{file}", project.folder), line))
     }
 
-    /// What is found by following each call from outside: holes, loosened checks, and what a loop does.
+    /// What is found by following each call from outside: holes, and what a loop does.
     fn followed(&self, units: &BTreeMap<String, Unit>) -> Result<Vec<Place>, NoPart> {
         let code = Code::of(units, &self.laid.project.own);
-        let (mut calls, mut loosened) = (Vec::new(), BTreeSet::new());
+        let mut calls = Vec::new();
         let mut open = BTreeSet::new();
         let limits = &self.laid.code.limits;
         for contract in code.deployed() {
@@ -316,43 +314,10 @@ impl<'l, 't> Look<'l, 't> {
             let seen = entries
                 .map(|entry| Walk::of(&code, &contract, entry, limits))
                 .collect::<Result<Vec<_>, _>>()?;
-            loosened.extend(Loosened::among(&code, &contract, &seen, limits)?);
             open.extend(Open::among(&code, &contract, &seen, limits)?);
             calls.extend(seen);
         }
         let mut places = Vec::new();
-        let mut asked = BTreeSet::new();
-        for one in loosened {
-            self.has_time()?;
-            let Loosened {
-                setter,
-                changes,
-                checker,
-                stores,
-                ..
-            } = &one;
-            // A setter that a library or a base gives stands there; its check is the project's.
-            let at = match code.file(one.setter_at) {
-                Some(_) => one.setter_at,
-                None => one.check_at,
-            };
-            let key = format!("{}: {setter} {changes} {checker}", code.around(at));
-            if !asked.insert(key.clone()) {
-                continue;
-            }
-            let Some((file, line)) = self.line(one.check_at.into()) else {
-                continue;
-            };
-            let asks = Asks {
-                lint: "loosened-check",
-                of: vec![key],
-                size: None,
-                says: format!(
-                    "`{setter}` changes {changes}, which `{checker}` checks at {file}:{line} before it stores {stores}"
-                ),
-            };
-            places.extend(self.place(at.into(), asks));
-        }
         for (at, hole, function) in Hole::among(&code, &calls, limits)? {
             let asks = Asks {
                 lint: "contract-hole",

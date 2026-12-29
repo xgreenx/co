@@ -65,9 +65,9 @@ use crate::{
 
 /// How many since-reads in a row from a reviewer's last read of the whole change it may give before it reads the whole
 /// change again.
-const SINCE_LINKS: usize = 3;
+pub const SINCE_LINKS: usize = 3;
 /// The share of a PR's whole patch that run of since-reads may reach before the reviewer reads the whole change again.
-const SINCE_SHARE: f64 = 0.3;
+pub const SINCE_SHARE: f64 = 0.3;
 
 /// An entry of a PR's thread: a message or a verdict on it, with the event that wrote it.
 #[derive(Clone, Copy, Debug)]

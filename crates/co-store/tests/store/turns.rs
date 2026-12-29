@@ -1449,16 +1449,6 @@ fn two_since_reads_in_a_row_leave_room_for_a_third() {
     assert_eq!(case.since_refusal(1), None);
 }
 
-/// Counted from verdict events. Break: drop the count, and the fourth since-read stands.
-#[test]
-fn three_since_reads_in_a_row_need_the_whole_change() {
-    let mut case = Case::since();
-    case.chain(3, 1);
-    let refused =
-        "3 since-reads since your last read of the whole change: read the whole change";
-    assert_eq!(case.since_refusal(1).as_deref(), Some(refused));
-}
-
 #[test]
 fn a_read_of_the_whole_change_resets_the_count() {
     let mut case = Case::since();
@@ -1467,8 +1457,9 @@ fn a_read_of_the_whole_change_resets_the_count() {
     assert_eq!(case.since_refusal(1), None);
 }
 
-/// An approve agreeing with the lead read nothing. Break: count every verdict in
-/// `Task::since_refusal`, and the agreement breaks the run, so a fourth since-read in a row stands.
+/// Three since-reads in a row need the whole change, and an approve agreeing with the lead read nothing. Breaks: drop the
+/// count; or count every verdict in `Task::since_refusal`, and the agreement breaks the run, so a fourth since-read in a
+/// row stands.
 #[test]
 fn a_verdict_that_read_nothing_neither_breaks_nor_starts_a_run_of_since_reads() {
     let mut case = Case::since();

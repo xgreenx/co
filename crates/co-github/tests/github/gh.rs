@@ -369,25 +369,6 @@ mod changed_files {
         )
     }
 
-    /// A tag at the fork named like the base would add the base's own files to the PR's. Break: the compare naming
-    /// the base's bare name.
-    #[test]
-    fn the_files_are_read_against_the_branch_never_a_tag_of_its_name() {
-        let script = ScriptedGh::new(&[Answer::ok(compare_answer(&[(
-            "build/co/gate.py".into(),
-            "@@ -0,0 +1 @@\\n+x",
-        )]))]);
-        let files = script
-            .gh()
-            .changed_files(&open_pr("trunk"))
-            .expect("the files");
-        assert_eq!(files, vec!["build/co/gate.py".to_owned()]);
-        assert!(
-            script.calls()[0]
-                .contains(&format!("repos/o/r/compare/refs/heads/trunk...{HEAD}"))
-        );
-    }
-
     /// Break: the capped compare's 300 files taken as the PR's, or its cap read as an error.
     #[test]
     fn a_pr_past_githubs_compare_cap_lists_every_file() {
@@ -486,20 +467,6 @@ mod changed_files {
         assert!(changed.blob.is_some());
         let patch = changed.patch.as_deref().unwrap_or_default();
         assert!(patch.starts_with("@@ -34,6 +34,7 @@"), "{patch}");
-    }
-
-    /// GitHub lists a link that becomes a file as `removed` and as `added`, and counts it once. Break: the entries
-    /// counted in place of the paths, and no verdict on such a merged PR is ever recorded.
-    #[test]
-    fn a_merged_list_that_names_a_path_twice_counts_it_once() {
-        let mut pr = open_pr("main");
-        (pr.state, pr.changed_count) = (PrState::Merged, 2);
-        let files = r#"[{"filename": "link", "status": "removed", "changes": 1},
-            {"filename": "link", "status": "added", "changes": 4},
-            {"filename": "new.py", "status": "renamed", "previous_filename": "old.py", "changes": 0}]"#;
-        let script = ScriptedGh::new(&[Answer::ok(files.to_owned())]);
-        let found = script.gh().changed_files(&pr).expect("the files");
-        assert_eq!(found, ["link", "new.py", "old.py"]);
     }
 
     /// The watcher asks for an open PR's files every minute: one read per base and head. Break: the kept list

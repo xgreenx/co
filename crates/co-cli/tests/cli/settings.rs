@@ -1364,100 +1364,176 @@ fn a_line_reads_no_file_outside_the_checkout() -> Outcome {
     Ok(())
 }
 
-/// The long texts and the short ones beside them. Breaks, each in turn: compare no steps, no decisions, no length of a
-/// rule, no length of them all, and no place of `recall.toml`.
-#[test]
-fn a_short_text_lists_what_the_long_one_has_and_stays_short() -> Outcome {
-    let with = |file: &str, text: &str| -> Result<Vec<String>, Box<dyn Error>> {
+/// The lines of a company whose short texts follow long ones.
+const SHORT_TEXTS: &str = r#"
+[[size]]
+why = "each session reads them at its start"
+of = "named-by-templates"
+together = 60
+
+[[size]]
+why = "a rule is short"
+of = { file = ["docs/rules.md"] }
+each = { like = '(?m)^- \*\*(D-\d{3}) .*$', most = 17 }
+
+[[same]]
+why = "the short flow has each step"
+long = { file = "docs/flow.md", like = '(?m)^\| (\d+) \| \*\*([^*]+)\*\*' }
+short = { file = "docs/steps.md", like = '(?m)^(\d+)\. \*\*([^*]+)\*\*' }
+"#;
+
+impl Checkout {
+    /// The sample with [`SHORT_TEXTS`], and texts that agree with them to the last byte.
+    fn with_short_texts() -> Result<Checkout, Box<dyn Error>> {
         let checkout = Checkout::open()?;
+        let root = checkout.0.path();
+        let expected = root.join("build/expected.toml");
+        let lines = fs::read_to_string(&expected)? + SHORT_TEXTS;
+        fs::write(expected, lines)?;
         for (name, text) in [
             (
                 "docs/flow.md",
                 "| 1 | **Intake** | a |\n| 2 | **Plan** | b |\n",
             ),
-            ("docs/flow-steps.md", "1. **Intake** a\n2. **Plan** b\n"),
-            (
-                "docs/decisions.md",
-                "- **D-001 One** a\n- **D-002 Two** b\n",
-            ),
+            ("docs/steps.md", "1. **Intake** a\n2. **Plan** b\n"),
             ("docs/rules.md", "- **D-001 One** a\n- **D-002 Two** b\n"),
-            ("build/recall.toml", "guides = [\"docs\"]\n"),
-            (file, text),
+            (
+                "build/templates/agent.md",
+                "Read `docs/rules.md` and `docs/start.md`.",
+            ),
+            ("docs/start.md", "The page loads fast now\n"),
         ] {
-            fs::write(checkout.0.path().join(name), text)?;
+            fs::write(root.join(name), text)?;
         }
-        checkout.faults()
-    };
-    assert!(
-        with("docs/other.md", "")?.is_empty(),
-        "{:#?}",
-        with("docs/other.md", "")?
-    );
-    let long = format!("- **D-001 One** {}\n- **D-002 Two** b\n", "a".repeat(420));
-    let agent = "Read `docs/org.md` and `docs/other.md`.";
+        Ok(checkout)
+    }
+
+    /// Its faults once `file` holds `text`.
+    fn faults_with(&self, file: &str, text: &str) -> Result<Vec<String>, Box<dyn Error>> {
+        fs::write(self.0.path().join(file), text)?;
+        self.faults()
+    }
+}
+
+/// Breaks, each in turn: compare no parts, or not their order; ask no length of a part, or none of the texts together; pass
+/// over a pattern that finds nothing, or a document that is not there; or take the limit itself for too much.
+#[test]
+fn a_short_text_lists_what_the_long_one_has_and_stays_short() -> Outcome {
+    assert_eq!(Checkout::with_short_texts()?.faults()?, [""; 0]);
     for (file, text, told) in [
         (
-            "docs/flow-steps.md",
+            "docs/steps.md",
             "1. **Intake** a\n2. **Planning** b\n",
-            "differs from docs/flow.md in 2 Plan, 2 Planning",
+            "docs/steps.md: it differs from docs/flow.md in 2 Plan, 2 Planning",
         ),
         (
-            "docs/flow-steps.md",
+            "docs/steps.md",
             "2. **Plan** b\n1. **Intake** a\n",
-            "differs from docs/flow.md in the order, or one twice",
+            "docs/steps.md: it differs from docs/flow.md in the order, or one twice",
         ),
         (
             "docs/flow.md",
             "No table.\n",
-            "docs/flow.md: nothing in it reads as docs/flow-steps.md lists it",
+            "nothing in docs/flow.md is like",
         ),
         (
             "docs/rules.md",
-            "- **D-001 One** a\n",
-            "docs/rules.md: it differs from docs/decisions.md in D-002",
+            "- **D-001 One** ab\n",
+            "docs/rules.md: D-001 has 18 bytes, 17 at the most",
         ),
         (
-            "docs/rules.md",
-            &long,
-            "docs/rules.md: D-001 has 420 bytes or more",
+            "docs/start.md",
+            "The page loads fast now!!\n",
+            "docs/rules.md, docs/start.md: 62 bytes together, 60 at the most",
+        ),
+        (
+            "build/templates/agent.md",
+            "Read `docs/gone.md`.",
+            "docs/gone.md: No such file",
         ),
         (
             "build/recall.toml",
             "guides = [\"docs\", \"notes\"]\n",
             "build/recall.toml: notes holds no text",
         ),
-        (
-            "build/templates/agent.md",
-            agent,
-            "docs/other.md: No such file",
-        ),
     ] {
-        let faults = with(file, text)?;
+        let faults = Checkout::with_short_texts()?.faults_with(file, text)?;
         assert!(
             faults.iter().any(|fault| fault.contains(told)),
             "{told}: {faults:#?}"
         );
     }
+    Ok(())
+}
+
+/// A document that a card names is there in a company that measures none. Break: look for it in a `[[size]]` alone.
+#[test]
+fn a_document_that_a_template_names_is_there_without_a_size() -> Outcome {
     let checkout = Checkout::open()?;
-    fs::write(
-        checkout.0.path().join("build/templates/agent.md"),
-        "Read `docs/org.md`.",
-    )?;
-    fs::write(
-        checkout.0.path().join("docs/org.md"),
-        format!(
-            "{}{}",
-            fs::read_to_string(checkout.0.path().join("docs/org.md"))?,
-            "a".repeat(19_000)
+    let faults =
+        checkout.faults_with("build/templates/agent.md", "Read `docs/gone.md`.")?;
+    let gone = |fault: &String| fault.contains("docs/gone.md: No such file");
+    assert!(faults.iter().any(gone), "{faults:#?}");
+    Ok(())
+}
+
+/// Breaks: leave out a kind that is missing; or look for a changed text in the folders of the settings alone.
+#[test]
+fn a_company_is_told_what_is_not_measured_and_checks_the_texts_it_names() -> Outcome {
+    let checkout = Checkout::with_short_texts()?;
+    let build = Build::at(checkout.0.path().join("build"));
+    let reads = |path: &str| Found::reads(&build, &[path.to_owned()]);
+    assert!(!reads("handbook/start.md"));
+    let expected = checkout.0.path().join("build/expected.toml");
+    let text = fs::read_to_string(&expected)?;
+    let elsewhere = text.replace(r#""docs/rules.md""#, r#""handbook/start.md""#);
+    fs::write(&expected, elsewhere)?;
+    assert!(reads("handbook/start.md"));
+
+    let kinds = ["size", "same"];
+    let untold = |said: &str, kind: &str| {
+        said.contains(&format!(
+            "build/expected.toml: it has no `[[{kind}]]`, so nobody asks "
+        ))
+    };
+    fs::write(&expected, &text)?;
+    let said = checkout.said()?;
+    assert!(!kinds.iter().any(|kind| untold(&said, kind)), "{said}");
+    let lines = text.split_inclusive("\n\n");
+    let bare: String = lines
+        .filter(|part| !part.contains("[[size]]") && !part.contains("[[same]]"))
+        .collect();
+    fs::write(&expected, bare)?;
+    let said = checkout.said()?;
+    assert!(kinds.iter().all(|kind| untold(&said, kind)), "{said}");
+    assert_eq!(checkout.faults()?, [""; 0]);
+    Ok(())
+}
+
+/// Breaks, each in turn: take a size with both limits or with none, a pattern without a group, or two patterns that name
+/// their parts by another number of groups.
+#[test]
+fn a_size_or_a_pair_that_asks_nothing_is_refused() -> Outcome {
+    let each = "each = { like = '(?m)^- \\*\\*(D-\\d{3}) .*$', most = 17 }";
+    let short = "like = '(?m)^(\\d+)\\. \\*\\*([^*]+)\\*\\*'";
+    for (from, to, told) in [
+        ("together = 60", "", "either `together`"),
+        (each, &format!("together = 9\n{each}"), "either `together`"),
+        (
+            each,
+            "each = { like = '^- .*$', most = 17 }",
+            "has no group",
         ),
-    )?;
-    let faults = checkout.faults()?;
-    assert!(
-        faults
-            .iter()
-            .any(|fault| fault.contains("19000 are too many")),
-        "{faults:#?}"
-    );
+        (short, "like = '(?m)^(\\d+)'", "as many groups"),
+    ] {
+        let checkout =
+            Checkout::with_short_texts()?.turned("build/expected.toml", from, to)?;
+        let faults = checkout.faults()?;
+        assert!(
+            faults.iter().any(|fault| fault.contains(told)),
+            "{told}: {faults:#?}"
+        );
+    }
     Ok(())
 }
 

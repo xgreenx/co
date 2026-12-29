@@ -10,6 +10,8 @@ fn a_file_of_solidity_tells_by_its_path_whether_it_is_deployed() {
         "src/Gate.sol",
         "src/test.sol",
         "src/latest/Gate.sol",
+        "src/fixtures.sol",
+        "crates/gate/contracts/Gate.sol",
     ] {
         assert!(deployed.is_deployed(), "{deployed}");
         assert!(!deployed.is_beside_deployed(), "{deployed}");
@@ -17,6 +19,9 @@ fn a_file_of_solidity_tells_by_its_path_whether_it_is_deployed() {
     for beside in [
         "e2e/Gate.sol",
         "src/mocks/Gate.sol",
+        "src/fixtures/Gate.sol",
+        "crates/gate-fixtures/contracts/Token.sol",
+        "crates/gate_fixtures/contracts/Token.sol",
         "script/Gate.sol",
         "src/scripts/Gate.sol",
         "test/Gate.sol",

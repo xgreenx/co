@@ -17,6 +17,7 @@ mod cache;
 mod copies;
 mod each;
 mod entry;
+mod first;
 mod folders;
 mod in_turn;
 mod kept;
@@ -92,6 +93,7 @@ pub use entry::{
     State,
     What,
 };
+pub use first::Programs;
 pub use folders::{
     NoFolder,
     ProgramFolders,
@@ -106,6 +108,7 @@ pub use kept::{
     KeptPrograms,
     LayRoute,
     NoToolchain,
+    RUSTUP,
     SessionsCargo,
     Toolchain,
     WithoutToolchain,
