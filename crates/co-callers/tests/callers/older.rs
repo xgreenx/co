@@ -244,27 +244,27 @@ fn an_older_index_that_does_not_read_is_none() {
     assert!(case.answers());
 
     let head = |form: u32| folder.join(format!("{}.{form}-second.gz", case.head));
-    let index = fs::read(head(8)).expect("an index");
+    let index = fs::read(head(9)).expect("an index");
     let note = r#"{"v1":{"base":null,"reading":{"index":{"unread":{}}}}}"#;
     for text in [
         "{\"v2\":[]}\n{}".to_owned(),
         format!("{note}\n{{\"v2\":[]}}"),
     ] {
-        write(&head(8), &text);
+        write(&head(9), &text);
         assert!(!case.answers(), "{text}");
     }
     for length in [0, index.len() / 2] {
-        fs::write(head(8), &index[..length]).expect("written");
+        fs::write(head(9), &index[..length]).expect("written");
         case.drop_rest();
         assert!(!case.answers(), "{length} bytes, as a power cut leaves it");
     }
-    fs::write(head(8), &index).expect("written");
+    fs::write(head(9), &index).expect("written");
     write(
         &folder.join(format!("{}.9-second.gz", case.base)),
         "{\"v2\":[]}\n{}",
     );
     assert!(case.answers(), "the head reads, and its base does not");
-    fs::remove_file(head(8)).expect("gone");
+    fs::remove_file(head(9)).expect("gone");
     fs::write(head(6), index).expect("written");
     assert!(!case.answers());
     case.drop_rest();
