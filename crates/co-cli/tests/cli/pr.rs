@@ -3408,6 +3408,7 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
         },
         missed(Gap::NotYet("its build has not come".to_owned())),
         missed(Gap::Tool("a crate can't be fetched".to_owned())),
+        missed(Gap::Base("a type is missing there".to_owned())),
         missed(Gap::Author("it does not read".to_owned())),
     ]
     .into_iter();
@@ -3455,13 +3456,16 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
             && said.contains("not come; 2 builds stand before its own and take about 8 minutes. Send the command again once"),
         "{said}"
     );
-    let said = ready();
-    assert!(
-        said.contains("the lints did not read `a/c.rs`: a crate can't be fetched")
-            && said.contains("`co pr pass")
-            && said.contains("Then run `gh pr ready"),
-        "{said}"
-    );
+    for why in ["a crate can't be fetched", "a type is missing there"] {
+        let said = ready();
+        assert!(
+            said.contains("stays a draft: the lints did not read `a/c.rs`: ")
+                && said.contains(why)
+                && said.contains("`co pr pass")
+                && said.contains("Then run `gh pr ready"),
+            "{said}"
+        );
+    }
     let said = ready();
     assert!(
         said.contains("the lints did not read `a/c.rs`: it does not read")
