@@ -1282,6 +1282,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "gh-app git-credential get",
                 "gh-app gh pr comment 1 --body b",
                 "git -- -C clone push origin main",
+                "git-ssh -- git@host git-upload-pack",
                 "timeout 30 gh pr merge 1",
                 "claude -p hi",
                 "shims",
