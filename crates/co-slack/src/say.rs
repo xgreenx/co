@@ -29,11 +29,14 @@ use crate::{
         SlackCallError,
     },
     event::Mark,
+    place::SlackPlace,
     settings::SlackStanding,
 };
 
 /// What stands under each answer a model wrote.
 const NOTICE: &str = "Written by an AI. Please check it before you rely on it.";
+/// What stands under each post in a channel: Slack brings the application no other message from there.
+const NAMED: &str = "In a channel I read only messages that name me.";
 /// What a place with somebody from outside reads.
 const OUTSIDE: &str = "I answer only in the company's own channels.";
 /// The most links beside a text: a block of Slack's holds ten parts.
@@ -231,6 +234,7 @@ impl<'a> Post<'a> {
         thread: Option<SlackTime>,
         mark: &str,
         utterance: &Utterance,
+        in_channel: bool,
     ) -> Post<'a> {
         let leaving = utterance.leaving();
         let said = Block::RichText {
@@ -242,10 +246,13 @@ impl<'a> Post<'a> {
             .filter_map(Text::proof)
             .take(LINKS)
             .collect();
-        let notice = matches!(utterance, Utterance::Answer(_))
-            .then(|| vec![Text::plain(NOTICE.to_owned())]);
-        let below = [Some(links), notice].into_iter().flatten();
-        let below = below.filter(|elements| !elements.is_empty());
+        let is_answer = matches!(utterance, Utterance::Answer(_));
+        let notes = [(is_answer, NOTICE), (in_channel, NAMED)]
+            .into_iter()
+            .filter_map(|(is_due, note)| is_due.then(|| Text::plain(note.to_owned())))
+            .collect();
+        let below = [links, notes].into_iter();
+        let below = below.filter(|elements: &Vec<Text>| !elements.is_empty());
         Post {
             channel,
             thread_ts: thread,
@@ -276,15 +283,17 @@ impl<'a> Post<'a> {
 impl Slack {
     /// Says `utterance` at `spot`, where only the company reads along at this moment.
     pub fn say(&self, spot: &Spot, utterance: &Utterance) -> Result<ChatMessage, Unsaid> {
-        match self.room(&spot.conversation)?.is_closed() {
-            true => Ok(self.post_at(spot, utterance)?),
+        let room = self.room(&spot.conversation)?;
+        let in_channel = matches!(room.place(), SlackPlace::Channel(_));
+        match room.is_closed() {
+            true => Ok(self.post_at(spot, utterance, in_channel)?),
             false => Err(Unsaid::Overheard),
         }
     }
 
     /// Says at `spot`, whoever reads along, that the application answers in the company's own channels alone.
     pub fn turn_away(&self, spot: &Spot) -> Result<ChatMessage, SlackCallError> {
-        self.post_at(spot, &Utterance::Line(Leaving::from(OUTSIDE)))
+        self.post_at(spot, &Utterance::Line(Leaving::from(OUTSIDE)), false)
     }
 
     /// Says `utterance` to `person` alone, while they are a full member. `mark` names it.
@@ -297,7 +306,7 @@ impl Slack {
         match self.standing(person)? {
             SlackStanding::Member => Ok(self.post(
                 person.workspace(),
-                Post::of(person.user(), None, mark, utterance),
+                Post::of(person.user(), None, mark, utterance, false),
                 utterance,
             )?),
             SlackStanding::Outside => Err(Unsaid::Overheard),
@@ -333,9 +342,11 @@ impl Slack {
         &self,
         spot: &Spot,
         utterance: &Utterance,
+        in_channel: bool,
     ) -> Result<ChatMessage, SlackCallError> {
         let conversation = &spot.conversation;
-        let post = Post::of(conversation.id(), Some(spot.thread), &spot.mark, utterance);
+        let thread = Some(spot.thread);
+        let post = Post::of(conversation.id(), thread, &spot.mark, utterance, in_channel);
         self.post(conversation.workspace(), post, utterance)
     }
 
