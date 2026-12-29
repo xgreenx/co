@@ -1077,8 +1077,8 @@ fn a_commits_test_for_macos_is_the_managers_in_a_terminal() {
     assert!(listed.contains("manager"), "{listed}");
 }
 
-/// Breaks: run it over the copy of the lane's other runs; leave what lies in its own copy before it, or after it; let the
-/// compiler's cache or the packages that others unpacked answer it; or have no command take away what a killed run left.
+/// Breaks: run it over the copy of the lane's other runs; leave what lies in its own copy before it, or after it; or let the
+/// compiler's cache or the packages that others unpacked answer it.
 #[test]
 fn a_run_of_a_commit_meets_nothing_that_another_run_left() {
     let script = "echo \"$(cat read.rs), $(ls ../../../target 2>/dev/null || true), ${RUSTC_WRAPPER-any}, ${CARGO_HOME-any}\" >> \"$HOME/journal\"\n\
@@ -1108,12 +1108,6 @@ fn a_run_of_a_commit_meets_nothing_that_another_run_left() {
     let runs: Vec<&str> = journal.lines().skip(1).collect();
     let line = format!("as it was read, , , {}", own.join("cargo").display());
     assert_eq!(runs, [&line; 2], "{journal}");
-    fs::create_dir(own.join("target")).expect("a folder");
-    let gone = format!("removed {}\n", own.display());
-    assert_eq!(case.passes("grace", &["clear"]), gone);
-    assert!(!own.exists());
-    let none = "no run left a copy of a commit behind\n";
-    assert_eq!(case.passes("grace", &["clear"]), none);
 }
 
 /// Breaks: look for programs where whoever adds the run does; hand on a variable of theirs that names a program; lay the

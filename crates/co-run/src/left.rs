@@ -12,6 +12,7 @@ use std::{
 };
 
 use co_core::IfThere as _;
+use co_sys::OwnFolder as _;
 
 use crate::{
     copies::{
@@ -31,7 +32,8 @@ impl Runs {
     /// Removes the copies of runs of a commit that no run uses, and gives their folders.
     ///
     /// Each is renamed while the caller holds the queue's order, in which alone a run gets its place, and removed after it:
-    /// gigabytes go without a run that waits for them, and one that starts meanwhile lays its copy anew.
+    /// gigabytes go without a run that waits for them, and one that starts meanwhile lays its copy anew. A folder that does not
+    /// go is an error once all others went.
     pub fn clear_left_copies(&self) -> Result<Vec<PathBuf>, RunsError> {
         let copies = self.folder().with_file_name(FOLDER);
         if Runs::filled(&copies)?.is_empty() {
@@ -59,23 +61,23 @@ impl Runs {
             leaving.push(gone);
         }
         drop(order);
+        // One that stays keeps no other.
+        let mut stays = Ok(());
         for folder in leaving {
-            fs::remove_dir_all(&folder)
-                .if_there()
-                .map_err(RunsError::io(&folder))?;
+            stays = stays.and(folder.remove_own().map_err(RunsError::io(&folder)));
         }
-        Ok(left)
+        stays.map(|()| left)
     }
 
     /// The names of the copies of runs of a commit in `copies` that hold anything.
-    fn filled(copies: &Path) -> Result<Vec<String>, RunsError> {
+    fn filled(copies: &Path) -> Result<BTreeSet<String>, RunsError> {
         let Some(listed) = fs::read_dir(copies)
             .if_there()
             .map_err(RunsError::io(copies))?
         else {
-            return Ok(Vec::new());
+            return Ok(BTreeSet::new());
         };
-        let mut filled = Vec::new();
+        let mut filled = BTreeSet::new();
         for entry in listed {
             let entry = entry.map_err(RunsError::io(copies))?;
             let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
@@ -91,7 +93,7 @@ impl Runs {
                 && (name.starts_with(LEAVING)
                     || holds(&path).map_err(RunsError::io(&path))?)
             {
-                filled.push(name);
+                filled.insert(name);
             }
         }
         Ok(filled)
