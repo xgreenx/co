@@ -55,6 +55,7 @@ use co_core::{
     Repo,
     RunError,
     Sha,
+    System,
     UnreadFiles,
     company::Place,
     daemon::Serves as _,
@@ -94,6 +95,7 @@ use co_messages::{
     members::KeptStaff,
     msg::self_merge::Standing,
 };
+use co_sys::Used;
 use co_watch::{
     callersindex::{
         ReviewBase,
@@ -543,6 +545,16 @@ impl Case {
         }
     }
 
+    /// Has the compiler have read no code of `commit`: `why`. By a fault of that one, or for now, where `later` it may.
+    pub(crate) fn lacks_its_code(&self, commit: &Sha, why: &str, later: bool) {
+        let part = "The code of the top folder was not read";
+        let lacks =
+            format!(r#""items":[],"later":{later},"unread":{{"{part}":"{why}"}}"#);
+        let index = Case::written(commit, &[], "[]").replacen(r#""items":[]"#, &lacks, 1);
+        let index = Index::read(index.as_bytes()).expect("an index");
+        self.shelf().keep(&index, None).expect("kept");
+    }
+
     /// The files of its request that the tool keeps from a lint.
     pub(crate) fn unread(&self) -> UnreadFiles {
         let rules = LintRules::of(&self.build).expect("the settings");
@@ -574,7 +586,7 @@ impl Case {
     }
 
     /// Its request was opened by somebody outside the company, or from a fork.
-    fn opened_outside(&self) {
+    pub(crate) fn opened_outside(&self) {
         let mut open = self.open.0.lock().expect("the requests");
         for request in open.iter_mut().flatten() {
             request.ours = false;
@@ -1059,6 +1071,8 @@ fn what_a_request_below_adds_is_asked_about_there_alone() {
     let below = case.push("page.js", &text(215));
     let head = case.push("page.js", &text(218));
     let beyond = case.push("page.js", &text(230));
+    // The copy holds a commit beyond the head too, so its text would count.
+    assert_eq!(case.says(&beyond).finds.len(), 1, "it was read");
     let other = |number: u64, head: &Sha, ours: bool| {
         let link = URL.replace("/9", &format!("/{number}"));
         let request = UnderReview {
@@ -1105,6 +1119,58 @@ fn what_a_request_below_adds_is_asked_about_there_alone() {
     let both = [own, other(7, &below, true)].map(draft);
     *case.open.0.lock().expect("the requests") = Some(both.to_vec());
     assert_eq!(case.says(&head).finds, [], "both are drafts");
+}
+
+/// Breaks: ask git about each other open request by itself.
+#[test]
+fn many_open_requests_cost_a_look_no_more_than_one() {
+    let text =
+        |lines: usize| format!("function page() {{\n{}}}\n", "  go();\n".repeat(lines));
+    let mut case = Case::new();
+    case.build = case.asks().build;
+    let refuse = "[lint.growing-function]\nmode = \"refuse\"\n";
+    fs::write(case.root().join("build/lints.toml"), refuse).expect("the settings");
+    case.base = case.push("a.ts", &text(195));
+    let heads = [215, 216, 217].map(|lines| case.push("a.ts", &text(lines)));
+    let later: Vec<Sha> = (0..20)
+        .map(|n| case.push("b.ts", &format!("export const b = {n}\n")))
+        .collect();
+    let request = |number: usize, head: &Sha| UnderReview {
+        name: URL
+            .replace("/9", &format!("/{number}"))
+            .parse()
+            .expect("a pull request"),
+        head: head.clone(),
+        base: ReviewBase::Branch(TRUNK.to_owned()),
+        branch: None,
+        below: None,
+        ours: true,
+        draft: false,
+        pushed: None,
+    };
+    let starts = |head: &Sha, others: &[Sha]| {
+        let others = others.iter().enumerate();
+        let others = others.map(|(n, other)| request(100 + n, other));
+        let open = [request(9, head)].into_iter().chain(others).collect();
+        *case.open.0.lock().expect("the requests") = Some(open);
+        let before = Used::so_far().programs;
+        let finds = case.says(head).finds;
+        let spent = Used::so_far().programs - before;
+        // Without one of a lint that reads one file at a time, no other request is asked about.
+        assert!(
+            finds
+                .iter()
+                .any(|find| find.lint.as_str() == "growing-function"),
+            "{finds:?}"
+        );
+        spent
+    };
+    System::tell_ended(Used::ended);
+    // The first look fetches the repository.
+    starts(&heads[0], &later[..1]);
+    let one = starts(&heads[1], &later[..1]);
+    assert!(one > 0, "the starts are counted");
+    assert_eq!(starts(&heads[2], &later), one);
 }
 
 /// Breaks: take the last push of the branch itself, or a stranger's request for one below; take a draft for
@@ -2197,6 +2263,23 @@ fn a_stranger_s_unread_files_are_kept_up_to_a_number() {
     let pr = URL.parse().expect("a pull request");
     let stop = case.looks.stops(&pr, &head, &named);
     assert!(stop.is_some(), "no pass lets the rest go");
+}
+
+/// Break: have a pass for the name that is left of a path once that is cut, where another file may stand, let a stranger's file
+/// go that the commit before the change kept from the compiler.
+#[test]
+fn a_fault_before_a_stranger_s_change_lets_no_cut_name_pass() {
+    let mut case = Case::new();
+    let hidden = "onchain/program/src/ne\u{200b}xt.rs";
+    case.base = case.push(hidden, "pub const SPEED: u8 = 1;\n");
+    let head = case.push(hidden, "pub const SPEED: u8 = 2;\n");
+    case.opened_outside();
+    case.lacks_its_code(&case.base, "error: no `rail` beside it", false);
+    case.built(&head, &[]);
+    case.pass(&head);
+    let pr = URL.parse().expect("a pull request");
+    let stop = case.looks.stops(&pr, &head, &UnreadFiles::default());
+    assert!(matches!(stop, Some(Gap::Author(_))), "{stop:?}");
 }
 
 /// Breaks: tell a find at the name that is left of its path once that is cut, where another file may stand, and say nothing of

@@ -45,7 +45,7 @@ use crate::{
 };
 
 /// The folder of what is handed over for its texts, below that of the members, and of the daemon's copy, below its own.
-const TEXTS: &str = "texts";
+pub(crate) const TEXTS: &str = "texts";
 /// How many commands wait for their texts at once: each holds a thread of the daemon.
 const MOST_WAIT: usize = 4;
 
@@ -156,10 +156,10 @@ impl Serves for TextsServed {
         if !self.holds(&texts) {
             return Ok(TextsRead::Unknown);
         }
-        let git_dir = self.linter.state.join(TEXTS).join("copy.git");
-        let copied = texts
-            .handed()
-            .copied(&self.members, git_dir, &System::default());
+        let copied =
+            texts
+                .handed()
+                .copied(&self.members, &self.linter.state, &System::default());
         // The copy alone is read from here on, and one that does not read comes no second time.
         texts.handed().let_go(&self.members)?;
         let copy = copied?;

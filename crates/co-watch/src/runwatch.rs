@@ -1208,7 +1208,7 @@ impl<R: RunReads + Send + 'static> Duty for Runs<R> {
                     Due::Failed(failed) => {
                         tells.push(Tell::notice(&watched.to, failed.text(), Wake::Now));
                         if failed.asks {
-                            tells.push(Tell::ask(MANAGER, failed.ask(), Wake::Now));
+                            tells.push(Tell::act(MANAGER, failed.ask(), Wake::Now));
                         }
                     }
                     Due::Untested(run) => tells.push(Tell::notice(

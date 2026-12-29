@@ -22,6 +22,7 @@ use co_core::{
 
 use super::{
     Away,
+    Ended,
     Goes,
     Job,
     Leaves,
@@ -40,7 +41,10 @@ use super::{
     hosted::Branch,
     machine::Opened,
 };
-use crate::entry::What;
+use crate::{
+    entry::What,
+    report::Tested,
+};
 
 /// All it takes to send a run: what may leave is asked again at the turn, since a branch can be hidden, or what was public
 /// taken back, while the run waits.
@@ -166,7 +170,11 @@ impl Sends<'_> {
             if let Some(branch) = self.leaves.branch(&job) {
                 let name = branch.of(&job.commit);
                 let code = self.hosted((run.id, run.what), name, &job, &mut run.log);
-                ends.push(Some(code.map(|code| Came { code, patch: None })));
+                ends.push(Some(code.map(|code| Came {
+                    code,
+                    tested: None,
+                    patch: None,
+                })));
                 continue;
             }
             if jobs.first().is_some_and(|first| !job.goes_with(first)) {
@@ -196,7 +204,7 @@ impl Sends<'_> {
     /// The one call for `jobs`, `opened` where there was a machine, each that of the run of `runs` at its place.
     fn together(
         &self,
-        opened: Option<Result<Opened, Stays>>,
+        opened: Option<Result<Opened<'_>, Stays>>,
         jobs: &[Job],
         runs: &mut [&mut Sent<'_>],
         waits: &Path,
@@ -251,7 +259,7 @@ impl Sends<'_> {
                     offers,
                 })
                 .collect();
-            let ends = machine.run_by(opened, &job, files, waits, &mut parts)?;
+            let ends = opened.run(&job, files, waits, &mut parts)?;
             let unbuilt = unbuilt.join().unwrap_or_else(|_| {
                 "away: whether code for macOS alone changed is not known".to_owned()
             });
@@ -265,7 +273,7 @@ impl Sends<'_> {
             let told = ends.into_iter().zip(runs).zip(offers).zip(left_out);
             Ok(told
                 .map(|(((end, run), offers), left_out)| {
-                    let code = end?;
+                    let Ended { code, tested } = end?;
                     let failed = code != 0;
                     let patch = failed.then(|| {
                         offers.patch_if_kept(&git, (&job.commit, &differs), run.what)
@@ -273,6 +281,7 @@ impl Sends<'_> {
                     run.tell([&left_out, &unbuilt]);
                     Ok(Came {
                         code,
+                        tested,
                         patch: patch.flatten(),
                     })
                 })
@@ -306,6 +315,8 @@ impl Sent<'_> {
 pub(crate) struct Came {
     /// Its exit code.
     pub(crate) code: i32,
+    /// What is known of its tests; none where the machine does not tell it.
+    pub(crate) tested: Option<Tested>,
     /// Where that is a failure, the patch of what the compiler offers to rewrite by itself.
     pub(crate) patch: Option<String>,
 }

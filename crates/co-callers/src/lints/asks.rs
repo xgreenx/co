@@ -34,7 +34,7 @@ pub const NOT_KNOWN: &str = "ask-not-known";
 /// The name of the lint for a program that is started by itself.
 const START: &str = "program-start";
 /// What starts a program in the standard library.
-const STARTS: [&str; 3] = [
+pub(crate) const STARTS: [&str; 3] = [
     "std::process::Command::output",
     "std::process::Command::spawn",
     "std::process::Command::status",

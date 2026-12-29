@@ -146,6 +146,7 @@ fn sent(n: u32, sender: &str, to: &str) -> Sent {
         answer: false,
         reply: None,
         asks_back: false,
+        acts: Vec::new(),
         files: Vec::new(),
         moved_from: None,
         follows: None,

@@ -176,10 +176,10 @@ struct Review {
 }
 
 impl Review {
-    /// The review `ask` asks; none where it links no pull request, more than one, or one that neither its author nor the
+    /// The review `ask` asks; none where it asks for more or for none, or for one of a pull request that neither its author nor the
     /// watcher asks about.
     fn of(index: &Index, ask: &Sent) -> Option<Review> {
-        let pr = PullRequestRef::sole_link(&ask.text)?;
+        let pr = ask.sole_verdict()?;
         let subject = (&pr).into();
         let task = index.task_of(&subject).ok().flatten()?;
         let author = task.member_id(task.prs.get(&pr)?).to_owned();

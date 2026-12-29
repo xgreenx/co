@@ -7,6 +7,7 @@ use crate::{
         Role,
         Target,
     },
+    lints::asks::STARTS,
     manifests::{
         LOCK,
         MANIFEST,
@@ -27,10 +28,14 @@ use sha2::{
     Digest as _,
     Sha256,
 };
-use std::collections::{
-    BTreeMap,
-    BTreeSet,
-    HashMap,
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+        HashSet,
+    },
+    ops::Not,
 };
 
 /// What cargo and nextest read at the root of a workspace alone.
@@ -41,8 +46,10 @@ const OF_ALL_BELOW: [&str; 2] = ["rust-toolchain", "rust-toolchain.toml"];
 const CARGO_S: &str = ".cargo/";
 /// By this name a test finds a program of its package: cargo sets it as the test is compiled.
 const PROGRAM: &str = "CARGO_BIN_EXE_";
-/// The functions of the standard library that start another program.
-const STARTS: &str = "std::process::Command::";
+/// The function of the standard library that says which program to start: another function may start it.
+const NAMES_A_PROGRAM: &str = "std::process::Command::new";
+/// The one that names the program that runs.
+const OWN_PROGRAM: &str = "std::env::current_exe";
 
 /// The code of a commit by its pieces, each known by its number.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +100,10 @@ pub(crate) struct Piece {
     pub(crate) stands_for: Option<StandsFor>,
     /// The files that it may read, by the texts in it.
     pub(crate) reads: BTreeSet<Reads>,
+    /// Whether it is a test that starts its own program, and no text on its way there names a test of that: what the
+    /// started one runs is not known.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub(crate) starts_unnamed: bool,
 }
 
 /// A file that code reads, or all below a folder.
@@ -136,6 +147,8 @@ struct Making {
     spoken: Vec<Spoken>,
     /// What each piece means by its names, a digest each.
     means: HashMap<u32, BTreeSet<u64>>,
+    /// The pieces that start the program that they run in.
+    start_own: BTreeSet<u32>,
 }
 
 /// What code says of the files that it reads.
@@ -208,6 +221,7 @@ impl Links {
                 making.join((known, number), target, facts, item);
             }
         }
+        making.join_started_tests();
         for (number, means) in &making.means {
             let all: Vec<u8> = means.iter().flat_map(|one| one.to_le_bytes()).collect();
             if let Some(piece) = making.links.pieces.get_mut(*number as usize) {
@@ -344,7 +358,7 @@ impl Making {
             return;
         };
         let (mut uses, mut by_trait) = (BTreeSet::new(), BTreeSet::new());
-        let mut starts = false;
+        let (mut starts, mut names_one, mut is_own) = (false, false, false);
         let mut means = BTreeSet::from([item.standard]);
         let of_trait = item.implements.and_then(|of| facts.path(of));
         means.extend(of_trait.map(|of| format!("for {of}").as_bytes().digested()));
@@ -353,7 +367,9 @@ impl Making {
                 continue;
             };
             means.insert(format!("{:?} {path}", used.how).as_bytes().digested());
-            starts |= path.starts_with(STARTS);
+            starts |= STARTS.contains(&path);
+            names_one |= path == NAMES_A_PROGRAM;
+            is_own |= path == OWN_PROGRAM;
             match used.how {
                 How::Trait => by_trait.extend(number_of(path, used.how)),
                 _ => uses.extend(number_of(path, used.how)),
@@ -374,6 +390,9 @@ impl Making {
             uses.extend(self.started(item, starts));
         }
         uses.remove(&own);
+        if is_own && (starts || names_one) {
+            self.start_own.insert(own);
+        }
         self.means.entry(own).or_default().extend(means);
         if let Some(piece) = self.links.pieces.get_mut(own as usize) {
             piece.uses.extend(uses);
@@ -388,6 +407,70 @@ impl Making {
                 piece.test = Some(target.made.tested_as(&target.package));
             }
         }
+    }
+
+    /// Leads each piece of a test program to the tests of that program which its texts name, since it may start the program
+    /// with one, and marks the tests that start it with none.
+    fn join_started_tests(&mut self) {
+        let mut tests: HashMap<_, HashMap<String, u32>> = HashMap::new();
+        for (number, piece) in self.links.numbered() {
+            if piece.test.is_some() {
+                let own = tests.entry(piece.built_in()).or_default();
+                own.insert(piece.called(), number);
+            }
+        }
+        let mut named = BTreeMap::new();
+        for ((number, piece), spoken) in self.links.numbered().zip(&self.spoken) {
+            let Some(own) = tests.get(&piece.built_in()).filter(|_| piece.for_tests)
+            else {
+                continue;
+            };
+            let of = spoken.texts.iter().filter_map(|text| own.get(text));
+            let of: BTreeSet<u32> = of.copied().collect();
+            if !of.is_empty() {
+                named.insert(number, of);
+            }
+        }
+        let unnamed: Vec<u32> = tests
+            .values()
+            .flat_map(HashMap::values)
+            .copied()
+            .filter(|test| self.starts_unnamed(*test, &named))
+            .collect();
+        for (number, mut of) in named {
+            // One that names itself starts itself again.
+            of.remove(&number);
+            if let Some(piece) = self.links.pieces.get_mut(number as usize) {
+                piece.uses.extend(of);
+            }
+        }
+        for number in unnamed {
+            if let Some(piece) = self.links.pieces.get_mut(number as usize) {
+                piece.starts_unnamed = true;
+            }
+        }
+    }
+
+    /// Whether `test` starts its own program, by the code of tests or by what that calls, and meets none of those with
+    /// `named` tests.
+    fn starts_unnamed(&self, test: u32, named: &BTreeMap<u32, BTreeSet<u32>>) -> bool {
+        let (mut open, mut seen) = (vec![test], HashSet::from([test]));
+        let mut starts = false;
+        while let Some(number) = open.pop() {
+            if named.contains_key(&number) {
+                return false;
+            }
+            starts |= self.start_own.contains(&number);
+            let piece = self.links.piece(number);
+            let uses = piece.into_iter().flat_map(|piece| &piece.uses);
+            let uses = uses.filter(|used| {
+                let of_tests =
+                    self.links.piece(**used).is_some_and(|used| used.for_tests);
+                of_tests || self.start_own.contains(used)
+            });
+            open.extend(uses.filter(|used| seen.insert(**used)));
+        }
+        starts
     }
 
     /// The programs of the repository that `item` of a test program starts: those that its texts name; all where it
@@ -433,6 +516,12 @@ impl Piece {
     /// Whether it is a function or a method.
     pub(crate) fn is_function(&self) -> bool {
         self.name.ends_with("().")
+    }
+
+    /// The package and the crate that it is part of.
+    fn built_in(&self) -> (&str, &str) {
+        let made = self.name.split_once(' ').map_or("", |(made, _)| made);
+        (self.package.as_str(), made)
     }
 
     /// The name of a test, as its program calls it: `shims::a_link_stands`.

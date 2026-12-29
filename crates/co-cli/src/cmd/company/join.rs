@@ -149,7 +149,7 @@ impl Command for JoinArgs {
             ))?;
             return Ok(ExitCode::SUCCESS);
         };
-        let mut into = open.swap_remove(at);
+        let into = open.swap_remove(at);
         if into.fork {
             return Err(Refusal::new(format!(
                 "{url} comes from a fork, whose branch is not ours"
@@ -325,11 +325,12 @@ impl Command for JoinArgs {
             return Err(open_no_more());
         }
         if again.is_some() {
-            // Its author may have written in the text during the checks.
+            // The checks took minutes, in which it may have left the list.
             let open = github.open_pulls(&url.repo);
             let open = open.map_err(|why| piece.unread(&url, &why))?;
-            let fresh = open.into_iter().find(|one| one.pr == url);
-            into = fresh.ok_or_else(open_no_more)?;
+            if !open.iter().any(|one| one.pr == url) {
+                return Err(open_no_more());
+            }
         }
         // The commits stand there now: what fails from here on is said, and the rest still runs.
         let mut post = Post {
@@ -355,6 +356,12 @@ impl Command for JoinArgs {
             Post::landed(
                 post.tell(&author, piece.told(&url), Kind::Notice),
                 format!("the notice to the author of {url}"),
+            );
+        }
+        if let Some(own) = &own {
+            Post::landed(
+                co.goes_into(&own.pr, &url).map_err(Refusal::from),
+                format!("the record that {} went into {url}", own.pr),
             );
         }
         match co.rows_go_along(&along, (&url, state)) {
@@ -559,6 +566,7 @@ impl Tools<'_> {
         if self.git(&["rev-list", "--count", &range])? == "0" {
             let subjects = brought(&own)?;
             if goes_on(&subjects) {
+                self.drops_branch(into, &theirs);
                 return Ok(Joined {
                     subjects,
                     head: theirs,
@@ -594,12 +602,40 @@ impl Tools<'_> {
             format!("the end of the tree {}", tree.named()),
         );
         let head = head?;
-        let reached = self.pushes(into, &head, is_checked)?;
+        // The run that checks a commit takes none that no branch holds.
+        self.git(&["update-ref", &Self::branch_for(into), &head])?;
+        let reached = self.pushes(into, &head, is_checked);
+        if !matches!(reached, Ok(Reached::Waits(_))) {
+            self.drops_branch(into, &head);
+        }
+        let reached = reached?;
         Ok(Joined {
             subjects,
             head,
             reached,
         })
+    }
+
+    /// The branch of the clone that holds a join into `into` until its push is over.
+    fn branch_for(into: &OpenPull) -> String {
+        format!("refs/heads/co-join/{}", into.pr.number)
+    }
+
+    /// Removes the branch that held a join into `into`, where `pushed` has its commit: another work tree of the clone may
+    /// have a join there whose push goes on.
+    fn drops_branch(&self, into: &OpenPull, pushed: &str) {
+        let branch = Self::branch_for(into);
+        let merged = format!("--merged={pushed}");
+        let dropped = self
+            .git(&["for-each-ref", "--format=%(objectname)", &merged, &branch])
+            .and_then(|held| match held.as_str() {
+                "" => Ok(()),
+                held => self.git(&["update-ref", "-d", &branch, held]).map(drop),
+            });
+        Post::landed(
+            dropped.map_err(Refusal::from),
+            format!("the end of the branch {branch}"),
+        );
     }
 
     /// Pushes `head` to the branch of `into`, once it passed its checks where it has some. The run that checks it reads
@@ -648,7 +684,7 @@ impl Tree<'_> {
             "--no-edit",
             own,
         ]) {
-            let files = here.git(&["diff", "--name-only", "--diff-filter=U"])?;
+            let files = here.git(&["diff", "--name-only", "-z", "--diff-filter=U"])?;
             if files.is_empty() {
                 return Err(why.into());
             }
@@ -657,7 +693,7 @@ impl Tree<'_> {
                 "nothing is pushed: your commits and those of {} change the same lines of {}. Merge origin/{branch} into \
                  your branch, solve them there and run this again",
                 into.pr,
-                files.lines().collect::<Vec<_>>().join(", ")
+                files.split_terminator('\0').collect::<Vec<_>>().join(", ")
             )));
         }
         Ok(here.git(&["rev-parse", "HEAD"])?)

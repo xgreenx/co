@@ -173,6 +173,9 @@ pub struct Finished {
     /// the next time that they ask. None once they heard of a place.
     #[serde(default)]
     pub works: Option<At>,
+    /// The commit of its draft that it waited with before a push of which nobody knows yet whether it only took the base in.
+    #[serde(default)]
+    pub before: Option<Sha>,
     /// When its branch last moved since its author heard of a place: a push, which a join is too, or a run at its commit.
     #[serde(default)]
     pub moved: Option<At>,
@@ -320,6 +323,7 @@ impl Finished {
             room: false,
             first: None,
             works: None,
+            before: None,
             moved: None,
             warned: false,
             ran_out: false,
@@ -380,6 +384,7 @@ impl Finished {
             self.warned = false;
         }
         self.works = None;
+        self.before = None;
         self.ran_out = false;
     }
 
@@ -451,11 +456,31 @@ impl Finished {
         self.unbuilt = false;
     }
 
-    /// A push at `now` made it work again, but for one whose author has a place.
-    fn pushed(&mut self, now: At) {
+    /// A push of `head` at `now` made it work again, but for one whose author has a place.
+    fn pushed(&mut self, head: &Sha, now: At) {
+        let before = mem::replace(&mut self.tip.head, head.clone());
+        if self.waits() && self.own.is_some() {
+            self.before = Some(before);
+        }
         self.unbuilt = false;
         self.works = self.told.is_none().then_some(now);
         self.moves(now);
+    }
+
+    /// The push since `before` only took the base in: it waits as it did, once its last commit is built.
+    fn waits_on(&mut self) {
+        self.before = None;
+        self.works = None;
+        self.unbuilt = true;
+    }
+
+    /// Whether it keeps its place in line for when its author asks again, after a push that brought more than the base.
+    fn stays(&self) -> bool {
+        self.told.is_some()
+            || self.first.is_some()
+            || self.apart.is_some()
+            || self.ran_out
+            || self.leads() && self.own.is_some()
     }
 
     fn rank(&self) -> Rank {
@@ -558,7 +583,7 @@ impl Finished {
              when a place is free.\n- {} hears of the place by itself.",
             self.repo, self.name, self.name
         );
-        Some(Tell::ask(TEAM_LEAD, text, Wake::Now))
+        Some(Tell::act(TEAM_LEAD, text, Wake::Now))
     }
 
     /// What goes in, and how its author does it.
@@ -588,7 +613,7 @@ impl Finished {
         let text = format!(
             "**{what} stays a draft:** {why}\n\nIt keeps its place in line. Mend that, then ask once more: {how}."
         );
-        Tell::ask(self.member.clone(), text, Wake::Now)
+        Tell::act(self.member.clone(), text, Wake::Now)
     }
 
     /// What its author hears where `why` kept the daemon from reading how it stands.
@@ -611,7 +636,7 @@ impl Finished {
             KEPT.as_mins(),
             KEPT.as_mins()
         );
-        Tell::ask(self.member.clone(), text, Wake::Now)
+        Tell::act(self.member.clone(), text, Wake::Now)
     }
 }
 
@@ -901,6 +926,7 @@ impl PlaceLine {
                     one.own = change.own;
                     one.told = told;
                     one.works = None;
+                    one.before = None;
                     one.unbuilt = false;
                 }
                 None => line.push(Finished { told, ..change }),
@@ -1067,6 +1093,31 @@ impl PlaceLine {
         unbuilt.cloned().collect()
     }
 
+    /// Those of `repo` that were pushed to, each with the commit that it waited with before.
+    pub(crate) fn pushed(&self, repo: &Repo) -> Vec<(Finished, Sha)> {
+        let line = self.line.lock().whole();
+        let own = line.state().iter().filter(|one| one.repo == *repo);
+        own.filter_map(|one| Some((one.clone(), one.before.clone()?)))
+            .collect()
+    }
+
+    /// The push to `change` `only_took` the base in, and it waits on where it stands; or it brought more.
+    pub(crate) fn settle(&self, change: &Finished, only_took: bool) {
+        self.change(|line| {
+            line.retain_mut(|one| {
+                if one.repo != change.repo || one.tip != change.tip {
+                    return true;
+                }
+                if only_took {
+                    one.waits_on();
+                    return true;
+                }
+                one.before = None;
+                one.stays()
+            });
+        });
+    }
+
     /// The last commit of `change` is built, so it waits for a place alone.
     pub(crate) fn built(&self, change: &Finished) {
         self.of_same_head(change, |one| one.unbuilt = false);
@@ -1225,13 +1276,14 @@ impl PlaceLine {
 }
 
 impl Hears for PlaceLine {
-    /// A push to a branch makes it work again. One whose author heard of a place keeps that, one that a team lead put first
-    /// or says goes in by itself, whose place ran out, or whose request others go into, keeps its place in line for when its
-    /// author asks again, and one that is deleted leaves the line. A request that is ready or
-    /// closed has left the line, and one that merged, closed or went back to a draft frees a place. The end of a run on a
-    /// branch may be that of the red main one.
+    /// A push to a branch makes it work again, but for a draft whose push only took the base in, as the next look finds. One
+    /// whose author heard of a place keeps that, one that a team lead put first or says goes in by itself, whose place ran
+    /// out, or whose request others go into, keeps its place in line for when its author asks again, and one that is deleted
+    /// leaves the line. A request that is ready or closed has left the line, and one that merged, closed or went back to a
+    /// draft frees a place. The end of a run on a branch may be that of the red main one.
     fn hear(&self, event: &GitHubEvent) {
         let mut gone = false;
+        let mut asks = false;
         if let (Kind::Push, Some(branch), Some(head)) =
             (event.kind, &event.branch, &event.head)
         {
@@ -1249,15 +1301,11 @@ impl Hears for PlaceLine {
                         if deleted {
                             return false;
                         }
-                        one.tip.head = head.clone();
-                        one.pushed(now);
+                        one.pushed(head, now);
+                        asks |= one.before.is_some();
                         // Those that were to go into it wait for places of their own again.
                         gone |= one.leads() && one.own.is_none();
-                        one.told.is_some()
-                            || one.first.is_some()
-                            || one.apart.is_some()
-                            || one.ran_out
-                            || one.leads() && one.own.is_some()
+                        one.before.is_some() || one.stays()
                     });
                 });
             }
@@ -1279,8 +1327,9 @@ impl Hears for PlaceLine {
         );
         let ends =
             event.kind == Kind::WorkflowRun && !event.going && event.number.is_none();
-        if (frees || gone || ends && self.mends(&event.repo))
-            && self.waiting().iter().any(|one| one.repo == event.repo)
+        if asks
+            || (frees || gone || ends && self.mends(&event.repo))
+                && self.waiting().iter().any(|one| one.repo == event.repo)
         {
             self.bell.ring();
         }

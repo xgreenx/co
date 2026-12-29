@@ -185,6 +185,7 @@ fn sent(n: u32, sender: &str, to: &str, at: At) -> Sent {
         answer: false,
         reply: None,
         asks_back: false,
+        acts: Vec::new(),
         files: Vec::new(),
         moved_from: None,
         follows: None,
@@ -845,7 +846,6 @@ fn the_watchers_own_merge_line_stands_once_for_each_head() {
         pr: pull(URL),
         sha: sha.to_owned(),
         tested_on: HEAD.to_owned(),
-        joint: false,
         unnamed: None,
         by_itself: Some(ByItself { after: Vec::new() }),
     };

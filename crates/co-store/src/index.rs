@@ -113,6 +113,7 @@ impl Index {
                 index.renew(id, stamp, store)?;
             }
         }
+        Task::tell_writers(index.tasks.values_mut());
         Ok(())
     }
 
@@ -127,7 +128,9 @@ impl Index {
             return Ok(None);
         };
         if index.stamps.get(id) != Some(&stamp) {
-            Arc::make_mut(index).renew(id.to_owned(), stamp, store)?;
+            let index = Arc::make_mut(index);
+            index.renew(id.to_owned(), stamp, store)?;
+            Task::tell_writers(index.tasks.values_mut());
         }
         Ok(index.tasks.get(id).map(Arc::clone))
     }

@@ -71,7 +71,10 @@ use crate::{
         CachePort,
         PORT,
     },
-    copies::Copies,
+    copies::{
+        Copies,
+        StepsBack as _,
+    },
     entry::{
         End,
         Entry,
@@ -496,6 +499,15 @@ impl Turn {
         Ok(self.runs.write(&self.entry)?)
     }
 
+    /// Writes what the checks of this push found up to now: who waits for it prints that before the next ones end.
+    pub fn found(&mut self, finds: Option<String>) -> Result<(), TurnError> {
+        if self.entry.finds == finds {
+            return Ok(());
+        }
+        self.entry.finds = finds;
+        Ok(self.runs.write(&self.entry)?)
+    }
+
     /// The same, whose owner reads `text` of its end, and what its checks found.
     pub fn telling(mut self, text: String, finds: Option<String>) -> Turn {
         self.entry.tells = Some(text);
@@ -747,6 +759,10 @@ impl Turn {
         began: Instant,
         log: &mut dyn Write,
     ) -> End {
+        if let Ok(came) = &came {
+            // Of the jobs that its trials take, the first tests the change as it is.
+            self.entry.tested = self.entry.tested.or(came.tested);
+        }
         let what = &self.entry.what;
         let why = match came {
             Ok(Came { code: 0, .. }) => {
@@ -754,7 +770,7 @@ impl Turn {
                 self.entry.losses = 0;
                 return End::Passed;
             }
-            Ok(Came { code, patch }) => {
+            Ok(Came { code, patch, .. }) => {
                 self.offers(patch, log);
                 return End::Failed(Some(code));
             }
@@ -870,11 +886,26 @@ impl Turn {
                     Ok(_) => return End::Moved,
                     Err(error) => return End::Unstarted(error.to_string()),
                 }
-                let mut command = Command::new(&words[0]);
-                command
-                    .args(&words[1..])
-                    .envs(Env::current().without_builds().with_programs(folders).0)
-                    .current_dir(what.clone.join(&what.folder));
+                let env = Env::current().without_builds().with_programs(folders);
+                let folder = what.clone.join(&what.folder);
+                // What puts it behind is there, so its start says nothing of a program that is not.
+                if let Some(program) = what.command.first() {
+                    let found = match program.contains('/') {
+                        true => folder.join(program).exists(),
+                        false => env.which_real(program, &folder).is_some(),
+                    };
+                    if !found {
+                        let path = env.0.get(OsStr::new("PATH")).cloned();
+                        return End::not_there(
+                            program,
+                            Some(&folder),
+                            &path.unwrap_or_default(),
+                        );
+                    }
+                }
+                let place = self.entry.place.unwrap_or(1);
+                let mut command = Command::stepping_back(&words, place);
+                command.envs(env.0).current_dir(folder);
                 command
             }
         };
@@ -903,19 +934,7 @@ impl Turn {
         let mut child = match started {
             Ok(child) => child,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return End::Unstarted(match folder {
-                    Some(folder) if !folder.is_dir() => {
-                        format!(
-                            "the folder it runs in, {}, is not there",
-                            folder.display()
-                        )
-                    }
-                    _ if program.contains('/') => format!("`{program}` is not there"),
-                    _ => format!(
-                        "`{program}` is not on the daemon's PATH, {}",
-                        path.to_string_lossy()
-                    ),
-                });
+                return End::not_there(&program, folder.as_deref(), &path);
             }
             Err(error) => {
                 return End::Unstarted(format!("`{program}` did not start: {error}"))

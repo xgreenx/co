@@ -629,7 +629,7 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
                         rows.join(", "),
                         self.co.display()
                     );
-                    Tell::ask(to, text, Wake::Now)
+                    Tell::act(to, text, Wake::Now)
                 }));
             }
             told.stuck.insert(member.name.clone(), question);

@@ -339,7 +339,6 @@ impl Case {
         let request = MergeRequest {
             pr: pull(URL),
             sha: self.head.clone(),
-            joint: false,
             unnamed: None,
             read: Some(LATER.parse()?),
             decision: None,

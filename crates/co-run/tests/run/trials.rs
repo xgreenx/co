@@ -16,6 +16,7 @@ use co_run::{
     Files,
     PickedTests,
     State,
+    Tested,
     Trial,
     What,
 };
@@ -95,6 +96,7 @@ impl Bench {
                 name: (*name).to_owned(),
                 tree,
                 tests: Some(tests.clone()),
+                untold: BTreeSet::new(),
             });
         }
         let mut what = self.run(&EVERY)?;
@@ -216,6 +218,35 @@ fn each_trial_is_tested_on_the_change_without_its_own_rule_alone() -> Outcome {
     Ok(())
 }
 
+/// Breaks: call a rule one that no test notices where a test that starts its own program may; name those tests where one
+/// fell; or name none, or each of many.
+#[test]
+fn a_trial_names_the_tests_of_which_nothing_tells() -> Outcome {
+    let bench = Bench::open()?;
+    let mut what = bench.tries(&[])?;
+    let tree = bench.edited("src/rules.rs", "rule two\n")?;
+    let trials = [("one", 1), ("two", 1), ("three", 7)].map(|(name, many)| Trial {
+        name: name.to_owned(),
+        tree: tree.clone(),
+        tests: Some(["tests::one".to_owned()].into()),
+        untold: (1..=many).map(|at| format!("again_{at}")).collect(),
+    });
+    what.picked = PickedTests::trying(trials.into(), 9);
+    let (lines, hold) =
+        what.told("trials: 3\n1 held 0\n2 fell tests::one\n3 held 0\n")?;
+    assert_eq!(
+        lines,
+        [
+            "| one | not known: `again_1` starts its own program, and nothing tells what that runs; no test fell |",
+            "| two | `tests::one` fell |",
+            "| three | not known: `again_1`, `again_2`, `again_3`, `again_4`, `again_5` and 2 more start their own program, \
+             and nothing tells what that runs; no test fell |",
+        ]
+    );
+    assert!(!hold);
+    Ok(())
+}
+
 /// Breaks: keep the change to the tests of the other trials, or a trial to none, where no list tells those of one; or call
 /// it a trial that no test reaches.
 #[test]
@@ -231,6 +262,7 @@ fn a_trial_without_a_list_runs_every_test_of_the_command() -> Outcome {
         name: name.to_owned(),
         tree,
         tests,
+        untold: BTreeSet::new(),
     };
     let one = ["tests::one".to_owned()].into();
     let trials = vec![
@@ -258,7 +290,7 @@ fn a_trial_without_a_list_runs_every_test_of_the_command() -> Outcome {
     Ok(())
 }
 
-/// Breaks: begin a trial that the machine cuts off; test the change again in the second job; or give it a trial that has
+/// Breaks: tell the number of tests of a later job, which ran none on the change as it is; begin a trial that the machine cuts off; test the change again in the second job; or give it a trial that has
 /// its answer.
 #[test]
 fn what_the_first_job_leaves_goes_on_in_the_next() -> Outcome {
@@ -283,6 +315,8 @@ fn what_the_first_job_leaves_goes_on_in_the_next() -> Outcome {
         let sent = bench.folder().join("orders");
         format!(
             "{TAKES}\nprintf '%s\\n' \"$order\" >> '{}'\n{STARTED}\necho >> '{count}'\n\
+             report=$(printf '%s' \"$order\" | grep -o 'report on [0-9a-f]*:' | head -n 1)\necho \"$report starts cargo\"\n\
+             echo \"test result: ok. $(wc -l < '{count}' | tr -d ' ') passed; 0 failed\"\necho \"$report ended 0\"\n\
              echo 'trials: 1'\ncase $(wc -l < '{count}' | tr -d ' ') in {answers} esac\n{}",
             sent.display(),
             ends(0),
@@ -309,6 +343,8 @@ fn what_the_first_job_leaves_goes_on_in_the_next() -> Outcome {
         let output = queue.output(id);
         assert_eq!(state, State::Ended(end), "{output}");
         assert!(output.contains(table), "{output}");
+        let first = queue.runs.one(id)?.entry.tested;
+        assert_eq!(first, Some(Tested::Ran(1)), "that of the change");
         let sent = fs::read_to_string(bench.folder().join("orders"))?;
         let sent: Vec<&str> = sent.lines().collect();
         assert_eq!(sent.len(), orders);
@@ -385,6 +421,7 @@ fn a_change_that_fails_its_tests_is_not_tried_and_a_rule_out_of_reach_is_told() 
         name: "one".to_owned(),
         tree: trees,
         tests: Some(["tests::one".to_owned()].into()),
+        untold: BTreeSet::new(),
     };
     untried.picked = PickedTests::trying(vec![trial], 9);
     let (code, log, saw) = red.did(&untried, "0")?;
@@ -416,6 +453,7 @@ fn a_change_that_fails_its_tests_is_not_tried_and_a_rule_out_of_reach_is_told() 
         name: name.to_owned(),
         tree,
         tests: Some(tests.iter().map(|test| (*test).to_owned()).collect()),
+        untold: BTreeSet::new(),
     };
     let trials = vec![trial("far", far, &[]), trial("near", near, &["tests::one"])];
     what.picked = PickedTests::trying(trials, 9);
@@ -494,6 +532,7 @@ fn a_change_goes_as_merged_where_its_trials_leave_alone_what_main_changed() -> O
             name: "it does it".to_owned(),
             tree,
             tests: Some(BTreeSet::from(["tests::one".to_owned()])),
+            untold: BTreeSet::new(),
         };
         what.picked = PickedTests::trying(vec![trial], 9);
         let queue = Queue::new();

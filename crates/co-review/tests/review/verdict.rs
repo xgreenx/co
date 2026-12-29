@@ -144,6 +144,7 @@ use co_ledger::{
 use crate::{
     decided::Decided as _,
     findings::{
+        AnswerDoc,
         Doc,
         FIXED,
         Found,
@@ -163,6 +164,7 @@ use crate::{
     },
 };
 
+mod answered;
 mod back;
 mod handed;
 mod lifts;
@@ -406,9 +408,33 @@ impl Bench {
         Ok(reviews.keys().map(|role| (*role).to_owned()).collect())
     }
 
-    /// The decision standing at `sha` for `member` in `role`.
+    /// `who` takes a row of a new task, which then goes into PR 9.
+    fn joins_by_another_task(&self, who: &str) -> Outcome {
+        let by = member(who);
+        let other = self.folder.create("Roofs", &member("manager")).id;
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: by.id.clone(),
+            name: who.to_owned(),
+            row: "Roof".to_owned(),
+            repos: vec![REPO.to_owned()],
+            word: None,
+            said: TakeSaid::default(),
+        };
+        let joined = PrJoined {
+            url: pull(URL).into(),
+            rows: vec!["Roof".to_owned()],
+        };
+        for body in [Body::from(taken), joined.into()] {
+            self.folder.append(&other, &by, body, None)?;
+        }
+        Ok(())
+    }
+
+    /// The decision standing at `sha` for `member` in `role`, as the merge reads it: among all tasks.
     fn ballot(&self, sha: &str, member: &str, role: &str) -> Outcome<Option<Decision>> {
-        let task = self.load()?;
+        let listing = self.folder.store().tasks()?;
+        let task = listing.task_of(&subject(URL)).ok_or("no task links it")?;
         let mut carry = NoCarry;
         let mut turns = task.turns(&mut carry);
         let Ok(ballots) = turns.ballots(&subject(URL), Some(&commit_id(sha)), None);
@@ -583,28 +609,39 @@ fn who_joined_a_row_of_another_task_fills_no_review_seat() -> Outcome {
     let bench = Bench::seated(&[])?;
     bench.limits("")?;
     bench.hire("local_dev-7", "dev-7", "developer", CLAUDE)?;
-    let by = member("dev-7");
-    let other = bench.folder.create("Roofs", &member("manager")).id;
-    let taken = Taken {
-        role: "developer".to_owned(),
-        member: by.id.clone(),
-        name: "dev-7".to_owned(),
-        row: "Roof".to_owned(),
-        repos: vec![REPO.to_owned()],
-        word: None,
-        said: TakeSaid::default(),
-    };
-    let joined = PrJoined {
-        url: pull(URL).into(),
-        rows: vec!["Roof".to_owned()],
-    };
-    for body in [Body::from(taken), joined.into()] {
-        bench.folder.append(&other, &by, body, None)?;
-    }
+    bench.joins_by_another_task("dev-7")?;
     let task = bench.verdict("dev-7", bench.approve())?;
     let given = task.on_pr().pop().ok_or("no verdict")?;
     assert_eq!(given.beside.as_deref(), Some("wrote a part of it"));
     assert_eq!(bench.ballot(HEAD, "local_dev-7", "developer")?, None);
+    Ok(())
+}
+
+/// Break: ask the request's own task alone for who wrote a part, and a verdict given before the row of another task went in
+/// stands: an approve fills the seat, and a `changes` holds the merge though its giver approves later.
+#[test]
+fn a_verdict_before_a_row_of_another_task_went_in_counts_no_more() -> Outcome {
+    let mut stand = Vec::new();
+    for decision in [Decision::Approve, Decision::Changes] {
+        let bench = Bench::seated(&[])?;
+        bench.limits("")?;
+        bench.hire("local_dev-7", "dev-7", "developer", CLAUDE)?;
+        let given = Judgment {
+            decision: Some(decision),
+            ..bench.approve()
+        };
+        bench.verdict("dev-7", given)?;
+        let stands = || bench.ballot(HEAD, "local_dev-7", "developer");
+        assert_eq!(stands()?, Some(decision), "before the row went in");
+        bench.joins_by_another_task("dev-7")?;
+        if decision == Decision::Changes {
+            let task = bench.verdict("dev-7", bench.approve())?;
+            let last = task.on_pr().pop().ok_or("no verdict")?;
+            assert_eq!(last.beside.as_deref(), Some("wrote a part of it"));
+        }
+        stand.push(stands()?);
+    }
+    assert_eq!(stand, [None, None], "an approve, a `changes`");
     Ok(())
 }
 
@@ -853,7 +890,20 @@ fn the_author_and_a_reviewer_of_its_position_answer_each_for_their_own_findings(
             Ok(bench.verdict(key, asked).refused())
         };
         assert_eq!(gives(raises, &Doc::of("changes", &[KEPT]))?, "");
-        assert_eq!(gives(approves, &Doc::of("approve", &[]))?, "", "{raises}");
+        let mut approve = Doc::of("approve", &[]);
+        let given = bench.load()?.verdicts().next_back().ok_or("a verdict")?.at;
+        let given = given.to_string();
+        if approves == "developer" {
+            approve.answered.push(AnswerDoc {
+                by: "dry-peer",
+                given: &given,
+                finding: 1,
+                commit: None,
+                test: None,
+                stays: Some("the row is written again at the next start"),
+            });
+        }
+        assert_eq!(gives(approves, &approve)?, "", "{raises}");
         assert_eq!(bench.load()?.open_findings(&pull(URL)).len(), 1);
     }
     Ok(())

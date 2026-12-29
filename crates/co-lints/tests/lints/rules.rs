@@ -20,6 +20,7 @@ use co_lints::{
     LintName,
     LintRules,
     Linted,
+    Origin,
 };
 
 fn rules(text: &str) -> Result<LintRules, String> {
@@ -225,7 +226,8 @@ fn only_what_asks_or_refuses_is_held_against_a_request() {
 
 /// Breaks: let a lint that only tells keep a merge; tell of the wait before what the author mends; hold what a team lead let
 /// pass; let that pass cover another file, another lint or a fault of the change; or tell one of two faults of the tool alone,
-/// or some of their files; or take a file for unread that only such a lint missed.
+/// or some of their files; let a request go, one from outside too, for a fault of the commit before it; or take a file
+/// for unread that only such a lint missed.
 #[test]
 fn only_a_lint_that_refuses_keeps_a_merge_by_what_it_did_not_read() {
     let modes = "[lint.nested-deep]\nmode = \"told\"\n[lint.free-function]\nmode = \"refuse\"\n\
@@ -269,6 +271,22 @@ fn only_a_lint_that_refuses_keeps_a_merge_by_what_it_did_not_read() {
     };
     for part in ["`a.rs`: no such crate", "`b.ts`", "`g.ts`: no compiler"] {
         assert!(why.contains(part), "{part}: {why}");
+    }
+    let mut before = linted.clone();
+    let base = Gap::Base("the commit before does not compile".to_owned());
+    before.miss(name("free-function"), "c.rs", base);
+    // A stranger chooses the commit that they branch from.
+    for origin in [Origin::Ours, Origin::Outside] {
+        before.origin = origin;
+        let Some(Gap::Tool(why)) = before.stops(&rules, &nothing) else {
+            panic!("the tool keeps it")
+        };
+        for part in ["`a.rs`: no such crate", "`c.rs`: the commit before"] {
+            assert!(why.contains(part), "{part}: {why}");
+        }
+        let stop = before.stops(&rules, &passed);
+        assert!(matches!(stop, Some(Gap::Base(_))), "{stop:?}");
+        assert_eq!(before.stops(&rules, &before.unread_by_tool(&rules)), None);
     }
     linted.miss(
         name("free-function"),

@@ -509,7 +509,7 @@ fn an_answer_by_message_and_a_mark_both_say_that_the_question_stays_open() {
             to: "dry-developer".to_owned(),
             text: "Yes.".to_owned(),
             notice: false,
-            ask: false,
+            ask: None,
             files: Vec::new(),
             about: None,
         };

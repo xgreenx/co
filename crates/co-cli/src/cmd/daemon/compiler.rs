@@ -96,6 +96,7 @@ use co_sys::{
 use co_watch::{
     callersindex::{
         Compiles,
+        Left,
         Ours,
         Pace,
         Place,
@@ -231,7 +232,8 @@ impl Carried {
         if laid.exists() {
             return Ok(Some(laid));
         }
-        let builds = Site::under_way(folder).map_err(folder.refused())?;
+        let builds = Site::in_use(folder).map_err(folder.refused())?;
+        let builds: Vec<Asked> = builds.iter().filter_map(Site::asked).collect();
         for entry in fs::read_dir(folder).map_err(folder.refused())? {
             let entry = entry.map_err(folder.refused())?;
             let clippy = entry.path().with_extension("");
@@ -292,7 +294,7 @@ impl Compiles for OwnCompiler {
         let for_now = |error: Refusal| Unmade::ForNow(error.to_string());
         let site = Site::of(self.folder.join(repo.to_string()));
         let theirs = matches!(place, Place::Stranger(_) | Place::StrangersBase(_));
-        let turn = site.wait(!theirs).map_err(for_now)?;
+        let turn = site.wait(place).map_err(for_now)?;
         site.leave().map_err(for_now)?;
         let main = site.of_repo.join(MAIN);
         let folder = site.of_repo.join(OwnCompiler::name(place));
@@ -348,8 +350,14 @@ impl Compiles for OwnCompiler {
             commit: commit.clone(),
             others: is_others,
             // What the build of another commit left there may change what is read of this one.
-            lists: !is_others || place == Place::Pointed { first: true },
-            gives_way: theirs,
+            lists: !is_others
+                || matches!(
+                    place,
+                    Place::Pointed {
+                        left: Left::ByOthers | Left::ByItself
+                    }
+                ),
+            gives_way: theirs || matches!(place, Place::Pointed { .. }),
             clippy: laid.clippy,
             maker: MAKER.to_owned(),
             lent: given.words(),
@@ -398,7 +406,10 @@ impl Compiles for OwnCompiler {
         }
         // What the last build left may be what the disk lacks for this one.
         give_back(0);
-        if let Place::Pointed { first: true } = place {
+        if let Place::Pointed {
+            left: Left::ByOthers,
+        } = place
+        {
             // Another change may have left something of its own there.
             folder.vacate().map_err(for_now)?;
         }
@@ -455,9 +466,26 @@ impl Compiles for OwnCompiler {
         }
     }
 
+    fn builds_for_one_before(&self) -> bool {
+        let is_of_one_before = |site: &Site| {
+            site.asked()
+                .is_none_or(|asked| asked.daemon != process::id())
+        };
+        match Site::in_use(&self.folder) {
+            Ok(sites) => sites.iter().any(is_of_one_before),
+            Err(error) => {
+                tracing::warn!(%error, "whether a build of a daemon before goes on is not known");
+                true
+            }
+        }
+    }
+
     fn let_pointed_go(&self, repo: &Repo) {
         let site = Site::of(self.folder.join(repo.to_string()));
-        match site.wait(true) {
+        let place = Place::Pointed {
+            left: Left::ByItsStart,
+        };
+        match site.wait(place) {
             Ok(_turn) => site.of_repo.join(POINTED).let_go(),
             Err(error) => {
                 tracing::warn!(%repo, %error, "what the builds of a change left that a command pointed at stays");
@@ -524,22 +552,26 @@ impl Site {
         File::create(&beside).map_err(beside.refused())
     }
 
-    /// The same once it is this daemon's. One of `ours` has the build of a stranger's head stop that a daemon before began: no
-    /// thread of this one knows of it.
-    fn wait(&self, ours: bool) -> Result<File, Refusal> {
+    /// The same once it is this daemon's, for a build at `place`. One of ours has a build that gives way stop which a daemon
+    /// before began: no thread of this one knows of it. What a command points at waits for that of its own folder, which it
+    /// may take.
+    fn wait(&self, place: Place) -> Result<File, Refusal> {
         let turn = self.turn()?;
         if turn.try_lock().is_ok() {
             return Ok(turn);
         }
+        let own = self.whose().map_err(self.link.refused())?;
+        let is_same = own.is_some_and(|own| own.ends_with(OwnCompiler::name(place)));
         let begun = self.asked().filter(|asked| asked.daemon != process::id());
-        if ours && begun.is_some_and(|asked| asked.gives_way) {
+        let ours = !matches!(place, Place::Stranger(_) | Place::StrangersBase(_));
+        if ours && !is_same && begun.is_some_and(|asked| asked.gives_way) {
             File::create(&self.link).map_err(self.link.refused())?;
         }
         turn.lock().map_err(self.of_repo.refused())?;
         Ok(turn)
     }
 
-    /// Has the build that goes on there stop where it is main's or a stranger's, whichever daemon began it.
+    /// Has the build that goes on there stop where it is main's or one that gives way, whichever daemon began it.
     fn yields(&self) -> Result<(), Refusal> {
         if self.free()?.is_some() {
             return Ok(());
@@ -565,18 +597,18 @@ impl Site {
         Beside::of(&own).asked()
     }
 
-    /// What each build below `folder` that goes on was asked for.
-    fn under_way(folder: &Path) -> io::Result<Vec<Asked>> {
-        let mut under_way = Vec::new();
+    /// Each below `folder` where a build goes on, or where that is not known.
+    fn in_use(folder: &Path) -> io::Result<Vec<Site>> {
+        let mut in_use = Vec::new();
         for owner in Folders::of(folder)? {
             for of_repo in Folders::of(&owner)? {
                 let site = Site::of(of_repo);
-                if site.free().is_ok_and(|turn| turn.is_none()) {
-                    under_way.extend(site.asked());
+                if !matches!(site.free(), Ok(Some(_))) {
+                    in_use.push(site);
                 }
             }
         }
-        Ok(under_way)
+        Ok(in_use)
     }
 
     /// What `build` makes in `folder` while that stands there.

@@ -152,6 +152,7 @@ impl Desk {
             .map(|at| format!("line {at} {} end-{at}\n", "x".repeat(400)))
             .collect();
         fs::write(clone.join("long.txt"), long).expect("a long file");
+        fs::write(clone.join("the clé.txt"), "turn it\n").expect("a file");
         clone.commit_paths(&["."], "run waits half a minute");
         clone.holds_origins("trunk", "HEAD");
         // The working tree is not what a member reads as the default branch.
@@ -294,6 +295,8 @@ fn a_search_and_a_read_show_main_and_not_the_clone_s_working_tree() {
 
     let found = desk.answer(r#"{"name": "search", "arguments": {"text": "wait("}}"#);
     assert_eq!(found, "#1\no/tool:src/run.rs:2:    wait(30);\n");
+    let found = desk.answer(r#"{"name": "search", "arguments": {"text": "turn it"}}"#);
+    assert_eq!(found, "#1\no/tool:the clé.txt:1:turn it\n");
     let read =
         desk.answer(r#"{"name": "read", "arguments": {"repository": "tool", "path": "src/run.rs", "start": 2}}"#);
     assert!(
@@ -302,7 +305,7 @@ fn a_search_and_a_read_show_main_and_not_the_clone_s_working_tree() {
     );
     let folder = desk
         .answer(r#"{"name": "read", "arguments": {"repository": "o/tool", "path": ""}}"#);
-    assert_eq!(folder, "#1\nlong.txt\nsrc\n");
+    assert_eq!(folder, "#1\nlong.txt\nsrc\nthe clé.txt\n");
     let history = desk.answer(r#"{"name": "history", "arguments": {"repository": "tool", "changed": "wait(30)"}}"#);
     assert!(history.contains("run waits half a minute"), "{history}");
     assert!(!history.contains("not on main"), "{history}");
@@ -606,7 +609,8 @@ fn gh_s_help_is_read_while_its_login_is_closed() {
     let home = desk.at("home");
     fs::create_dir(&home).expect("a home");
     let gh = home.join("gh");
-    gh.script("#!/bin/sh\necho \"help of $*\"\n").expect("a gh");
+    gh.stand_in("#!/bin/sh\necho \"help of $*\"\n")
+        .expect("a gh");
     gh.login_closes(&home).expect("it closes");
     for (name, value) in [
         ("HOME", home.display().to_string()),

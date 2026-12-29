@@ -45,7 +45,10 @@ use co_core::{
     RunRef,
     Sha,
     company::OWNER,
-    daemon::StoreId,
+    daemon::{
+        Request,
+        StoreId,
+    },
 };
 use co_fixtures::{
     Program as _,
@@ -91,13 +94,25 @@ use co_store::{
     },
     task::TaskFile,
 };
+use co_watch::pointed::{
+    Before,
+    PointAsk,
+    Pointing,
+};
 use nix::{
     sys::stat::Mode,
     unistd::mkfifo,
 };
 use tempfile::TempDir;
 
-use crate::msg::Scripted;
+use crate::{
+    msg::Scripted,
+    ran::short_home,
+    stand_in::{
+        Answer,
+        StandIn,
+    },
+};
 
 #[cfg(target_os = "macos")]
 mod sandbox;
@@ -113,7 +128,7 @@ pub(crate) struct Case {
     pub(crate) home: TempDir,
     program: PathBuf,
     /// The task the company works on.
-    task: String,
+    pub(crate) task: String,
 }
 
 /// The toolchain rustup names for each folder in these cases.
@@ -131,7 +146,7 @@ impl Case {
         let task = folder.create("Engine", &session("local_manager")).id;
         let case = Case {
             folder,
-            home: tempfile::tempdir().expect("a home"),
+            home: short_home(),
             program: env!("CARGO_BIN_EXE_co").into(),
             task,
         };
@@ -536,7 +551,7 @@ impl Case {
         ]
         .join("\n");
         self.path("bin/gh")
-            .script(&script)
+            .stand_in(&script)
             .expect("the stand-in gh");
     }
 
@@ -1257,13 +1272,13 @@ fn a_whole_run_that_github_does_not_take_says_why() {
 
     case.tested("success", None);
     let gh = case.path("bin/gh");
-    let over = fs::read_to_string(&gh).expect("the stand-in gh");
+    let over = gh.text().expect("the stand-in gh");
     let going = over.replace(
         r#""status":"completed","conclusion":"success""#,
         r#""status":"in_progress","conclusion":null"#,
     );
     assert_ne!(going, over);
-    gh.script(&going).expect("the stand-in gh");
+    gh.stand_in(&going).expect("the stand-in gh");
     let whole = [
         "add",
         "--front",
@@ -1446,10 +1461,10 @@ fn one_call_asks_github_for_the_jobs_of_a_commit_once() {
     let (_company, case) = Case::scripted("");
     case.tested("success", None);
     let (gh, asked) = (case.path("bin/gh"), case.path("asked"));
-    let script = fs::read_to_string(&gh).expect("the stand-in gh");
+    let script = gh.text().expect("the stand-in gh");
     // A run's own process asks again at its turn, so each line names the process that asks.
     let notes = format!("#!/bin/sh\necho \"$PPID $*\" >> '{}'\n", asked.display());
-    gh.script(&script.replacen("#!/bin/sh\n", &notes, 1))
+    gh.stand_in(&script.replacen("#!/bin/sh\n", &notes, 1))
         .expect("the stand-in gh");
     let said = case.passes(
         "ada",
@@ -1539,7 +1554,7 @@ fn a_run_taken_out_says_what_goes_on_at_github() {
     let case = Case::new();
     case.checked("success");
     let gh = case.path("bin/gh");
-    let over = fs::read_to_string(&gh).expect("the stand-in gh");
+    let over = gh.text().expect("the stand-in gh");
     let going = over.replace(
         r#""status":"completed","conclusion":"success""#,
         r#""status":"in_progress","conclusion":null"#,
@@ -1572,7 +1587,7 @@ fn a_run_taken_out_says_what_goes_on_at_github() {
         // As the process of a run lays it before it pushes.
         fs::write(runs.join(format!("{commit}.github")), format!("{id}\n"))
             .expect("a file");
-        gh.script(script).expect("the stand-in gh");
+        gh.stand_in(script).expect("the stand-in gh");
         let id = id.to_string();
         let said = case.passes("ada", &["out", &id, "--because", "answered"]);
         let rest = said.strip_prefix(&format!("run {id} is out\n"));
@@ -1581,7 +1596,7 @@ fn a_run_taken_out_says_what_goes_on_at_github() {
         assert_eq!(rest.is_empty(), says.is_empty(), "{said}");
     }
 
-    gh.script(&going).expect("the stand-in gh");
+    gh.stand_in(&going).expect("the stand-in gh");
     case.passes("ada", &["add", "--", "cargo", "check"]);
     let here = case.passes("ada", &["out", "6", "--because", "answered"]);
     assert_eq!(here, "run 6 is out\n");
@@ -3143,6 +3158,31 @@ impl Engine for PathBuf {
     }
 }
 
+/// Break: say of a run without a list no more than that, or that the daemon makes one now, while that build waits.
+#[test]
+fn a_run_without_a_list_says_what_goes_before_the_build_of_one() {
+    let (_company, case) = Case::scripted("");
+    let clone = case.path("clone");
+    let main = clone.lays_the_engine();
+    clone.holds_origins("main", &main);
+    fs::write(clone.join("src/lib.rs"), ENGINE.replace("    1", "    3"))
+        .expect("a file");
+    let stand_in = StandIn {
+        home: case.home.path(),
+        tasks: case.folder.root(),
+    };
+    stand_in.serve(|_: Request<PointAsk>| {
+        Answer::of(&Pointing::Behind(Before {
+            own: true,
+            others: 1,
+        }))
+    });
+    let trial = ["add", "--trial", "--", "cargo", "test", "--workspace"];
+    let said = case.refused("ada", &trial);
+    let when = "the daemon makes one after builds of its own and 1 other build";
+    assert!(said.contains(when), "{said}");
+}
+
 /// Breaks: read the lists of the daemon's own look alone, for a run or for a trial; or take one that no commit of main has.
 #[test]
 fn a_run_picks_its_tests_by_a_list_that_a_command_had_made() {
@@ -3683,6 +3723,54 @@ fn a_run_of_more_tests_than_an_argument_holds_starts() {
     );
     assert!(said.contains("then 1 trial"), "{said}");
     case.ended(1);
+}
+
+/// Breaks: say nothing of a test that starts its own program where nothing tells what that runs, in the answer to a run or
+/// in the table of its trials.
+#[test]
+fn a_run_names_the_tests_that_start_their_own_program() {
+    let (company, case) = Case::scripted("away = \"away\"");
+    company
+        .at("away")
+        .script("#!/bin/sh\nexit 0\n")
+        .expect("a script");
+    let clone = case.path("clone");
+    let commit = clone.lays_the_engine();
+    clone.holds_origins("main", &commit);
+    let of_two = r#""uses":[1],"by_trait":[],"means":0,"stands_for":null,"reads":[]"#;
+    let unnamed = format!(r#"{of_two},"starts_unnamed":true"#);
+    let index = TWO_TESTS
+        .replace("COMMIT", &commit)
+        .replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]")
+        .replace(of_two, &unnamed);
+    case.keeps(&index);
+
+    let less = ENGINE.replace("    1", "    3");
+    fs::write(clone.join("src/lib.rs"), less).expect("a file");
+    let patch = clone.run(&["diff"]) + "\n";
+    let every = ["add", "--", "cargo", "test", "--workspace"];
+    let said = case.passes("ada", &every);
+    let starts = "`reads_two` starts its own program, and nothing tells what that runs";
+    let line = format!("not known, and not run: {starts}\n");
+    assert!(said.contains(&line), "{said}");
+    case.ended(1);
+    clone.run(&["checkout", "--quiet", "--", "src/lib.rs"]);
+
+    let folder = case.path("trials");
+    fs::create_dir(&folder).expect("a folder");
+    fs::write(folder.join("one is one.patch"), patch).expect("a file");
+    let folder = folder.display().to_string();
+    let trials = [&["add", "--trials", &folder][..], &every[1..]].concat();
+    case.passes("ada", &trials);
+    case.ended(2);
+    let runs = Runs::home(&Home::at(case.home.path())).expect("the queue");
+    let picked = runs.one(2).expect("the run").entry.what.picked;
+    let tried = picked
+        .as_ref()
+        .and_then(|picked| picked.tried("trials: 1\n1 held 0\n"));
+    let table = tried.expect("trials").to_string();
+    let row = format!("| one is one | not known: {starts}; no test fell |\n");
+    assert!(table.ends_with(&row), "{table}");
 }
 
 /// Breaks: try every test at a commit without a list; read a trial of files that nobody committed, or against another commit; take one that does not apply for a

@@ -276,19 +276,20 @@ impl Standing {
             .filter(|run| run.is_long() && run.id < mine.id);
         let long: Vec<_> = long.filter(|_| mine.passes.is_some()).copied().collect();
         waiting.push(mine);
-        let free = places.get().saturating_sub(going.len());
-        let turns = parts.fair(going.iter().copied(), waiting);
-        let next = turns.iter().take(free);
+        let next = parts.next(&going, waiting, places);
         let taken: BTreeSet<_> =
             going.iter().map(|entry| entry.place.unwrap_or(1)).collect();
         if unread.is_empty()
-            && next.clone().any(|entry| entry.id == mine.id)
+            && next.iter().any(|entry| entry.id == mine.id)
             && let Some(place) = (1..=places.get()).find(|place| !taken.contains(place))
         {
             return Standing::First(place);
         }
         // Those that go too: with one of them gone a member has fewer, so the order may be another.
-        let before = going.iter().chain(next).filter(|entry| entry.id != mine.id);
+        let before = going
+            .iter()
+            .chain(&next)
+            .filter(|entry| entry.id != mine.id);
         let mut behind = unread;
         behind.extend(before.map(|entry| (entry.id, entry.what.lane)));
         for run in long {
@@ -585,6 +586,7 @@ impl Runs {
             cleared: None,
             ended: None,
             end: None,
+            tested: None,
             tells: None,
             finds: None,
         };

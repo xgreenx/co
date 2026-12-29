@@ -857,7 +857,7 @@ fn gh_runs_with_the_user_s_own_home() -> Result<(), Box<dyn Error>> {
     folder
         .path()
         .join("gh")
-        .script("#!/bin/sh\necho \"$HOME\"\n")?;
+        .stand_in("#!/bin/sh\necho \"$HOME\"\n")?;
     let done = Command::new(env!("CARGO_BIN_EXE_co"))
         .args(["gh-app", "gh", "pr", "view", "9", "-R", "someone/x"])
         .env("PATH", format!("{}:/usr/bin:/bin", folder.path().display()))
@@ -876,7 +876,7 @@ fn gh_runs_with_the_user_s_own_home() -> Result<(), Box<dyn Error>> {
 fn a_comment_s_bare_number_is_named_on_standard_error() -> Result<(), Box<dyn Error>> {
     let folder = tempfile::tempdir()?;
     let gh = folder.path().join("gh");
-    gh.script("#!/bin/sh\n")?;
+    gh.stand_in("#!/bin/sh\n")?;
     let done = Command::new(env!("CARGO_BIN_EXE_co"))
         .args([
             "gh-app",
@@ -942,7 +942,7 @@ fn a_read_waits_for_a_place_and_shows_the_daemon_s_answer() -> Result<(), Box<dy
     let bin = tempfile::tempdir()?;
     bin.path()
         .join("gh")
-        .script("#!/bin/sh\necho its own gh\n")?;
+        .stand_in("#!/bin/sh\necho its own gh\n")?;
     let done = Command::new(company.checkout.join("bin/co-test"))
         .args(["gh-app", "gh", "pr", "view", "9", "-R", "o/r"])
         .env_clear()
@@ -975,7 +975,7 @@ fn a_member_s_pull_request_starts_as_a_draft() -> Result<(), Box<dyn Error>> {
     let none_open = r#"{"data":{"repository":{"pullRequests":{"nodes":[]}}}}"#;
     bin.path()
         .join("gh")
-        .script(&format!("#!/bin/sh\necho '{none_open}'\n"))?;
+        .stand_in(&format!("#!/bin/sh\necho '{none_open}'\n"))?;
     let open = |more: &[&str]| -> Result<String, Box<dyn Error>> {
         let done = Command::new(company.checkout.join("bin/co-test"))
             .args(["gh-app", "gh"])
@@ -1017,8 +1017,9 @@ fn a_member_s_pull_request_starts_as_a_draft() -> Result<(), Box<dyn Error>> {
 }
 
 /// Where nobody tells how many drafts there are, no call makes one more, and what the API opens is sent for no member, one
-/// without a task too. gh does not start. Breaks: let a draft go on where the daemon does not answer; or send an API call
-/// of a member without a task, or one that names its repository by number.
+/// without a task too. gh does not start. Breaks: let a draft go on where the daemon does not answer, in a repository that
+/// nobody here works on, or in one that is not on GitHub; or send an API call of a member without a task, or one that names
+/// its repository by number.
 #[test]
 fn a_draft_that_nobody_counts_is_not_opened() -> Result<(), Box<dyn Error>> {
     let folder = TaskFolder::open();
@@ -1029,7 +1030,7 @@ fn a_draft_that_nobody_counts_is_not_opened() -> Result<(), Box<dyn Error>> {
     company.checkout.init("main");
     let bin = short_home();
     let ran = bin.path().join("ran");
-    bin.path().join("gh").script(&format!(
+    bin.path().join("gh").stand_in(&format!(
         "#!/bin/sh\ncase \"$1 $2\" in \"alias \"*|\"pr view\") ;; *) echo \"$@\" >> '{}' ;; esac\n",
         ran.display()
     ))?;
@@ -1054,9 +1055,11 @@ fn a_draft_that_nobody_counts_is_not_opened() -> Result<(), Box<dyn Error>> {
         &["pr", "ready", URL, "--undo=1"],
         &["pr", "reopen", URL],
     ] {
-        let said = said("developer", &[args, &["-R", &repo]].concat())?;
-        let held = "gh-app: no draft is opened: how many there are was not read: ";
-        assert!(said.contains(held), "{args:?}: {said}");
+        for at in [&repo[..], "other/shop", "git.example.com/other/shop"] {
+            let said = said("developer", &[args, &["-R", at]].concat())?;
+            let held = "gh-app: no draft is opened: how many there are was not read: ";
+            assert!(said.contains(held), "{args:?} {at:?}: {said}");
+        }
     }
     let back = "query=mutation { convertPullRequestToDraft(input: {pullRequestId: 1}) { clientMutationId } }";
     for args in [
@@ -1086,7 +1089,7 @@ fn a_member_who_reviewed_nothing_approves_no_pull_request() -> Result<(), Box<dy
     company.checkout.init("main");
     let bin = tempfile::tempdir()?;
     let ran = bin.path().join("ran");
-    bin.path().join("gh").script(&format!(
+    bin.path().join("gh").stand_in(&format!(
         "#!/bin/sh\n[ \"$1\" = alias ] || echo \"$@\" >> '{}'\n",
         ran.display()
     ))?;

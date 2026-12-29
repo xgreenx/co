@@ -23,6 +23,7 @@ use co_core::{
     Clock as _,
     PrState,
     PullRequestRef,
+    Sha,
     SystemClock,
 };
 use co_fixtures::{
@@ -289,7 +290,7 @@ fn a_pr_stacks_on_the_open_pr_that_heads_its_base() {
 fn the_queries_for_many_prs_go_out_together() {
     let dir = TempDir::new().expect("a temporary folder");
     let gh = dir.path().join("gh");
-    gh.script(
+    gh.stand_in(
         r#"#!/bin/sh
 met=$(dirname "$0")/met
 mkfifo "$met" 2>/dev/null
@@ -317,7 +318,7 @@ echo '{"data": {}}'
 fn a_look_reads_a_pr_from_one_answer() {
     let look = |newest: &str| {
         let one = format!(
-            r#"{{"pullRequest": {{"opinions": {{"nodes": []}}, "mergeStateStatus": "CLEAN", "reviewDecision": null, "canBeRebased": true, "state": "OPEN", "baseRefName": "main", "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}, "author": {{"login": "ada", "__typename": "User"}}, "authorAssociation": "MEMBER", "commits": {{"nodes": [{{"commit": {{"committedDate": "2026-12-03T08:00:00Z", "url": "https://github.com/acme/tools/commit/1", "message": "one", "author": null, "parents": {{"totalCount": 1}}}}}}]}}, "comments": {{"nodes": []}}, "reviews": {{"nodes": []}}, "baseRefOid": "{OLD}", "newest": {{"nodes": [{newest}]}}}}}}"#
+            r#"{{"pullRequest": {{"opinions": {{"nodes": []}}, "mergeStateStatus": "CLEAN", "reviewDecision": null, "canBeRebased": true, "state": "OPEN", "baseRefName": "main", "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}, "author": {{"login": "ada", "__typename": "User"}}, "authorAssociation": "MEMBER", "commits": {{"nodes": [{{"commit": {{"committedDate": "2026-12-03T08:00:00Z", "url": "https://github.com/acme/tools/commit/1", "message": "one", "author": null, "parents": {{"totalCount": 1}}}}}}]}}, "comments": {{"nodes": []}}, "reviews": {{"nodes": []}}, "body": "Sundays too", "baseRefOid": "{OLD}", "newest": {{"nodes": [{newest}]}}}}}}"#
         );
         let raw = format!(r#"{{"data": {{"p0": {one}, "p1": {one}}}}}"#);
         let script = ScriptedGh::new(&[Answer::ok(raw)]);
@@ -338,6 +339,7 @@ fn a_look_reads_a_pr_from_one_answer() {
     let shown = look(&merged).expect("a PR with a commit");
     assert_eq!(shown.merge.status, MergeStatus::Clean);
     assert!(shown.activity.pushed.is_some());
+    assert_eq!(shown.text.as_deref(), Some("Sundays too"));
     let base = Base {
         branch: "main".to_owned(),
         tip: sha(OLD),
@@ -352,6 +354,25 @@ fn a_look_reads_a_pr_from_one_answer() {
         }
     );
     assert_eq!(look(""), None);
+}
+
+/// The answer is one that GitHub gave. Break: ask for or read a field by another name than GitHub's.
+#[test]
+fn a_merge_state_reads_as_github_gives_it() {
+    let given = include_str!("fixtures/merge-state.json");
+    let states = ScriptedGh::new(&[Answer::ok(given)])
+        .gh()
+        .merge_states(&[reference(READABLE)])
+        .and_then(Answers::whole)
+        .expect("the merge states");
+    let state = &states[&reference(READABLE)];
+    assert_eq!(state.status, MergeStatus::Blocked);
+    assert!(!state.rebaseable);
+    let methods = state.methods;
+    assert_eq!(
+        [methods.rebase, methods.merge, methods.squash],
+        [true, true, true]
+    );
 }
 
 /// Each setting on alone. Break: read one of the three from another's field.
@@ -775,8 +796,8 @@ fn the_merged_prs_a_pr_stands_on_come_from_its_commits() {
     assert_eq!(script.gh().merged_below(&pr).expect("the PRs"), [merged]);
 }
 
-/// Breaks: tell a commit as one that GitHub lacks where the answer refuses a part or leaves the commit out; or ask for more
-/// than one question takes, or for none.
+/// Breaks: tell a commit as one that GitHub lacks where the answer refuses a part or leaves the commit out; or ask
+/// about none.
 #[test]
 fn the_commits_that_github_knows_are_those_it_names() {
     let repo = repo("acme/tools");
@@ -797,9 +818,39 @@ fn the_commits_that_github_knows_are_those_it_names() {
     let script = ScriptedGh::new(&[]);
     let none = script.gh().known(&repo, &BTreeSet::new());
     assert_eq!(none.expect("nothing is asked"), BTreeSet::new());
-    let many = (0..=MOST_KNOWN).map(|n| sha(&format!("{n:040x}")));
-    let many = script.gh().known(&repo, &many.collect());
-    assert!(matches!(many, Err(GitHubError::TooMany { .. })), "{many:?}");
+}
+
+/// Breaks: ask about more commits in one query than it takes, drop what an earlier query told, or pass over a commit that a
+/// later one leaves out.
+#[test]
+fn more_commits_than_one_query_takes_are_asked_about_in_several() {
+    let repo = repo("acme/tools");
+    let many: Vec<Sha> = (0..=MOST_KNOWN)
+        .map(|n| sha(&format!("{n:040x}")))
+        .collect();
+    let (first, last) = many.split_at(MOST_KNOWN);
+    let all = BTreeSet::from_iter(many.iter().cloned());
+    let told = |of: &[Sha]| {
+        let held: Vec<String> = of
+            .iter()
+            .map(|commit| format!(r#""c{commit}": {{"oid": "{commit}"}}"#))
+            .collect();
+        let held = held.join(", ");
+        Answer::ok(format!(r#"{{"data": {{"repository": {{{held}}}}}}}"#))
+    };
+    let script = ScriptedGh::new(&[told(first), told(last)]);
+    assert_eq!(script.gh().known(&repo, &all).expect("each"), all);
+    let asked: Vec<usize> = script
+        .calls()
+        .iter()
+        .map(|call| call.join(" ").matches("object(oid:").count())
+        .collect();
+    assert_eq!(asked, [MOST_KNOWN, 1]);
+    for (one, two) in [(&first[1..], last), (first, &[][..])] {
+        let script = ScriptedGh::new(&[told(one), told(two)]);
+        let cut = script.gh().known(&repo, &all);
+        cut.expect_err("one is left out");
+    }
 }
 
 /// GitHub sends a null commit once a force-push dropped it, and a null user for a deleted account. Break: the fields

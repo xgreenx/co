@@ -31,6 +31,7 @@ mod programs;
 mod push;
 mod quiet;
 mod reader;
+mod report;
 mod room;
 mod runs;
 mod silent;
@@ -41,6 +42,7 @@ mod turn;
 pub use away::{
     Away,
     Branches,
+    Ended,
     GITHUB,
     Goes,
     Host,
@@ -150,6 +152,10 @@ pub use reader::{
     Reader,
     Reading,
 };
+pub use report::{
+    Report,
+    Tested,
+};
 pub use room::RoomError;
 pub use runs::{
     GRACE,
@@ -168,6 +174,7 @@ pub use tree::{
     TreeError,
 };
 pub use trials::{
+    OwnStarts,
     Trial,
     Trials,
     Tried,

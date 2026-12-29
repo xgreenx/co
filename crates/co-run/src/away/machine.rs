@@ -74,6 +74,11 @@ use crate::{
         Ending,
         Mark,
     },
+    report::{
+        Report,
+        Tested,
+        Tests,
+    },
     turn::NOT_NOW,
 };
 
@@ -95,15 +100,8 @@ const MERGED: &str = ", merged with main at ";
 const UNAPPLIED: &str =
     "the difference does not apply to the main of the build server's image";
 
-/// How each test runner tells what it ran: every number of a match counts.
-static RESULTS: [LazyLock<Regex>; 6] = [
-    pattern!(r"test result: .* ([0-9]+) passed; ([0-9]+) failed"),
-    pattern!(r"^ *Summary .* ([0-9]+) tests? run:"),
-    pattern!(r"^ +([0-9]+) (?:passed|failed|flaky)\b"),
-    pattern!(r"^Ran .*: ([0-9]+) tests passed, ([0-9]+) failed"),
-    pattern!(r"\bTests +(?:([0-9]+) failed(?: \| ([0-9]+) passed)?|([0-9]+) passed)"),
-    pattern!(r"^No tests (?:found|match)"),
-];
+/// How forge says that a compiler is not there. It ends with the same code as for a contract that does not compile.
+const FORGE_LACKS: &str = "error sending request for url";
 
 /// The longest piece of a line that is read at once.
 const LONGEST_LINE: u64 = 200_000;
@@ -288,49 +286,80 @@ impl Machine {
         files: impl Fn(Option<&Sha>) -> Result<Parcel, Stays>,
         waits: &Path,
         parts: &mut [Part<'_>],
-    ) -> Result<Vec<Result<i32, Stays>>, Stays> {
-        self.run_by(self.call()?, job, files, waits, parts)
+    ) -> Result<Vec<Result<Ended, Stays>>, Stays> {
+        self.call()?.run(job, files, waits, parts)
     }
 
     /// A call that has asked for nothing yet. It takes a second to get there, in which its caller finds out what to ask.
-    pub(crate) fn call(&self) -> Result<Opened, Stays> {
-        self.call
-            .start()
-            .map_err(|error| self.call.unstarted(&error))
+    pub(crate) fn call(&self) -> Result<Opened<'_>, Stays> {
+        let started = self.call.start();
+        let (call, to, lines) = started.map_err(|error| self.call.unstarted(&error))?;
+        Ok(Opened {
+            machine: self,
+            call,
+            to,
+            lines,
+        })
     }
 
-    /// [`run`](Self::run) by a call that was `opened` before.
-    pub(crate) fn run_by(
-        &self,
-        opened: Opened,
+    fn closed() -> Stays {
+        Stays::Shut("the other machine is closed or silent".to_owned())
+    }
+
+    /// Why `line` in the place of a job's start sends the run elsewhere: a job that is refused is refused again.
+    fn untaken(line: &str) -> Stays {
+        match line.strip_prefix("refused: ") {
+            Some(why) => Stays::Here(format!(
+                "the other machine refuses the job: {}",
+                why.shown()
+            )),
+            None => Machine::closed(),
+        }
+    }
+}
+
+/// A call that has begun, before anything went over.
+pub(crate) struct Opened<'m> {
+    machine: &'m Machine,
+    call: Call,
+    /// Where the job goes in.
+    to: Input,
+    /// What it says.
+    lines: Receiver<String>,
+}
+
+impl Opened<'_> {
+    /// [`Machine::run`] by this call.
+    pub(crate) fn run(
+        self,
         job: &Job,
         files: impl Fn(Option<&Sha>) -> Result<Parcel, Stays>,
         waits: &Path,
         parts: &mut [Part<'_>],
-    ) -> Result<Vec<Result<i32, Stays>>, Stays> {
-        if let Some(ends) = self.once(opened, job, &files, waits, parts)? {
+    ) -> Result<Vec<Result<Ended, Stays>>, Stays> {
+        let machine = self.machine;
+        if let Some(ends) = self.once(job, &files, waits, parts)? {
             return Ok(ends);
         }
         for part in parts.iter_mut() {
-            Log::of(&mut *part.log, self.kept).say("away: the other machine did not take the difference; the files go again, whole");
+            Log::of(&mut *part.log, machine.kept).say("away: the other machine did not take the difference; the files go again, whole");
         }
         let whole = Job {
             shown: None,
             ..job.clone()
         };
-        let ends = self.once(self.call()?, &whole, &files, waits, parts)?;
+        let ends = machine.call()?.once(&whole, &files, waits, parts)?;
         ends.ok_or_else(|| Stays::Lost(vec![UNAPPLIED.to_owned()]))
     }
 
     /// One call for `job`. None where its files went as a difference that the machine did not take.
     fn once(
-        &self,
-        opened: Opened,
+        self,
         job: &Job,
         files: &impl Fn(Option<&Sha>) -> Result<Parcel, Stays>,
         waits: &Path,
         parts: &mut [Part<'_>],
-    ) -> Result<Option<Vec<Result<i32, Stays>>>, Stays> {
+    ) -> Result<Option<Vec<Result<Ended, Stays>>>, Stays> {
         let difference = job.shown.is_some();
         let asked = Asked {
             repository: &job.repo,
@@ -345,27 +374,30 @@ impl Machine {
             .map_err(|error| Stays::Here(format!("the job is not written: {error}")))?;
         sent.push(b'\n');
         let Opened {
+            machine,
             mut call,
             mut to,
             lines,
-        } = opened;
+        } = self;
         let mut heard = Heard {
             job,
             said: Said {
                 lines,
-                patience: self.opens,
-                silent: self.silent,
+                patience: machine.opens,
+                silent: machine.silent,
             },
             joins: Joins::Nothing,
             each: (parts.len() > 1).then(|| Each::of(&job.commit)),
+            report: Report::of(&job.commit),
             at: 0,
             parts: parts
                 .iter_mut()
                 .map(|part| Heeded {
                     command: part.command,
-                    log: Log::of(&mut *part.log, self.kept),
+                    log: Log::of(&mut *part.log, machine.kept),
                     offers: &mut *part.offers,
-                    ran: Ran::default(),
+                    tests: Tests::of(part.command),
+                    lacks: false,
                     has_begun: false,
                     ending: None,
                     told: VecDeque::new(),
@@ -404,21 +436,6 @@ impl Machine {
         });
         heard.end(&mut call, waits)
     }
-
-    fn closed() -> Stays {
-        Stays::Shut("the other machine is closed or silent".to_owned())
-    }
-
-    /// Why `line` in the place of a job's start sends the run elsewhere: a job that is refused is refused again.
-    fn untaken(line: &str) -> Stays {
-        match line.strip_prefix("refused: ") {
-            Some(why) => Stays::Here(format!(
-                "the other machine refuses the job: {}",
-                why.shown()
-            )),
-            None => Machine::closed(),
-        }
-    }
 }
 
 impl Reach {
@@ -455,8 +472,8 @@ impl Reach {
         }
     }
 
-    /// Starts a call.
-    fn start(&self) -> io::Result<Opened> {
+    /// The call, its input and the lines it says.
+    fn start(&self) -> io::Result<(Call, Input, Receiver<String>)> {
         match self {
             Reach::Program(call) => {
                 let mut command = Machine::command(call)?;
@@ -470,11 +487,8 @@ impl Reach {
                 else {
                     return Err(io::Error::other("the call has no input or output"));
                 };
-                Ok(Opened {
-                    call: Call::Child(child),
-                    to: Input::Child(input),
-                    lines: Call::lines(output),
-                })
+                let lines = Call::lines(output);
+                Ok((Call::Child(child), Input::Child(input), lines))
             }
             Reach::Door(socket) => {
                 let mut stream = Reach::knock(socket)?;
@@ -482,23 +496,10 @@ impl Reach {
                 let side = Side::of(stream.try_clone()?);
                 let input = Input::Door(Pieces(stream.try_clone()?));
                 let code = side.code();
-                Ok(Opened {
-                    call: Call::Door { stream, code },
-                    to: input,
-                    lines: Call::lines(side),
-                })
+                Ok((Call::Door { stream, code }, input, Call::lines(side)))
             }
         }
     }
-}
-
-/// A call that has begun, before anything went over.
-pub(crate) struct Opened {
-    call: Call,
-    /// Where the job goes in.
-    to: Input,
-    /// What it says.
-    lines: Receiver<String>,
 }
 
 /// Where a job goes in.
@@ -652,6 +653,8 @@ struct Heard<'a> {
     joins: Joins,
     /// How the lines are told by which the output goes from one part to the next; none for a job of one command.
     each: Option<Each>,
+    /// How the lines are told by which a program's report comes.
+    report: Report,
     /// Whose output comes now.
     at: usize,
     parts: Vec<Heeded<'a>>,
@@ -662,7 +665,9 @@ struct Heeded<'a> {
     command: &'a [String],
     log: Log<'a>,
     offers: &'a mut Offers,
-    ran: Ran,
+    tests: Tests,
+    /// Whether forge says that a compiler is not there.
+    lacks: bool,
     /// Whether it began, in a job of several commands.
     has_begun: bool,
     /// How it ended, in a job of several commands; none before.
@@ -742,8 +747,15 @@ impl Heard<'_> {
             }
             None => self.parts.get_mut(self.at),
         };
-        if let Some(part) = part {
-            part.keeps(line);
+        let mark = self.report.read(line);
+        let Some(part) = part else {
+            return;
+        };
+        let Some(mark) = mark else {
+            return part.keeps(line);
+        };
+        for line in part.tests.mark(mark) {
+            part.log.add(line);
         }
     }
 
@@ -752,7 +764,7 @@ impl Heard<'_> {
         mut self,
         call: &mut Call,
         waits: &Path,
-    ) -> Result<Option<Vec<Result<i32, Stays>>>, Stays> {
+    ) -> Result<Option<Vec<Result<Ended, Stays>>>, Stays> {
         let first = self.place(waits).ok_or_else(|| call.closed())?;
         let started = STARTED
             .captures(&first)
@@ -831,7 +843,10 @@ impl Heard<'_> {
                 part.log.say(&format!(
                     "away: ended with {code} before it began, in the script of the other machine; its last lines: {last}"
                 ));
-                Ok(code)
+                Ok(Ended {
+                    code,
+                    tested: Some(Tested::Nothing),
+                })
             }
         });
         Ok(Some(told.collect()))
@@ -842,7 +857,8 @@ impl Heeded<'_> {
     /// Puts what a reader gets of `line` into the log, and counts its tests.
     fn keeps(&mut self, line: &str) {
         for line in self.offers.read(line) {
-            self.ran.read(&line, self.command);
+            self.tests.line(&line);
+            self.lacks |= self.command.names("forge") && line.contains(FORGE_LACKS);
             if !line.trim().is_empty() {
                 self.told.truncate(TOLD - 1);
                 self.told.push_front(line.clone());
@@ -851,25 +867,36 @@ impl Heeded<'_> {
         }
     }
 
-    /// Its exit code, which is `code`, once its log says so. `took` is its own time in a job of several commands.
-    fn told(mut self, code: i32, took: Option<Duration>) -> Result<i32, Stays> {
-        let tests = self.ran.tests.unwrap_or(0);
-        if tests == 0 {
+    /// Its end with `code`, once its log says so. `took` is its own time in a job of several commands.
+    fn told(mut self, code: i32, took: Option<Duration>) -> Result<Ended, Stays> {
+        let tested = self.tests.tested();
+        let ran = match tested {
+            Some(Tested::Ran(ran)) => ran,
+            _ => 0,
+        };
+        if ran == 0 {
             // A test may print the same words, once what it needs is there.
-            if code != 0 && self.ran.lacks {
+            if code != 0 && (self.lacks || self.tests.lacks) {
                 return Err(Stays::here(
                     "the other machine lacks a dependency of this commit",
                 ));
             }
-            if code != 0 && self.command.names("playwright") {
+            if code != 0 && self.tests.unstarted {
                 return Err(Stays::here(
                     "the browser tests did not start on the other machine",
                 ));
             }
-            if self.ran.tests.is_some() {
+            if tested == Some(Tested::Ran(0)) && !self.tests.broke {
                 return Err(Stays::here("no test ran on the other machine's Linux"));
             }
         }
+        let tests = match tested {
+            Some(Tested::Ran(ran)) => format!("; {ran} tests ran"),
+            Some(Tested::Nothing) => String::new(),
+            Some(Tested::Unknown) | None => {
+                "; how many tests ran is not known".to_owned()
+            }
+        };
         let unbuilt = match self.command.names("cargo") {
             true => ": code for macOS alone was not built",
             false => "",
@@ -878,37 +905,19 @@ impl Heeded<'_> {
             format!("; it took {} s", took.as_secs())
         });
         self.log.say(&format!(
-            "away: ended with {code}; {tests} tests ran, on Linux{unbuilt}{took}"
+            "away: ended with {code}{tests}, on Linux{unbuilt}{took}"
         ));
-        Ok(code)
+        Ok(Ended { code, tested })
     }
 }
 
-/// What the lines of a log tell of the tests.
-#[derive(Default)]
-struct Ran {
-    /// How many ran; none where no line tells of any.
-    tests: Option<u64>,
-    /// Whether something the build needs is missing there.
-    lacks: bool,
-}
-
-impl Ran {
-    fn read(&mut self, line: &str, command: &[String]) {
-        for found in RESULTS.iter().flat_map(|result| result.captures_iter(line)) {
-            let numbers = found.iter().skip(1).flatten();
-            let ran: u64 = numbers
-                .filter_map(|number| number.as_str().parse::<u64>().ok())
-                .sum();
-            self.tests = Some(self.tests.unwrap_or(0).saturating_add(ran));
-        }
-        let missing = match command.names("cargo") {
-            true => "offline",
-            false if command.names("forge") => "error sending request for url",
-            false => return,
-        };
-        self.lacks |= line.contains(missing);
-    }
+/// How a command ended on the machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ended {
+    /// Its exit code.
+    pub code: i32,
+    /// What is known of its tests; none where neither the machine nor a line of the output tells of any.
+    pub tested: Option<Tested>,
 }
 
 /// The words of a command.

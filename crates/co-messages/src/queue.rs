@@ -35,6 +35,7 @@ use serde::{
 
 use crate::{
     envelope::{
+        AnsweredBy,
         MessageId,
         SentTo,
     },
@@ -51,6 +52,7 @@ use crate::{
     msg::acted::{
         Acts,
         Named,
+        OwedAct,
     },
 };
 
@@ -137,8 +139,8 @@ pub trait Owing: Send + Sync {
     /// answer on what it learned, not given since.
     fn learned(&self, member: &str) -> Result<Vec<TaskId>, Refusal>;
 
-    /// What all members wrote at `since` or later on what an ask can name.
-    fn acts(&self, since: At) -> Result<Acts, Refusal>;
+    /// What came of what `owed` wait for.
+    fn acts(&self, owed: &[OwedAct]) -> Result<Acts, Refusal>;
 }
 
 /// How the caller resolves one ask of its own queue. The daemon refuses to hand on or park an ask that is not the
@@ -157,9 +159,9 @@ pub enum Resolve {
         /// An acknowledgement: it closes the ask and rides with the asker's next wake instead of prompting it.
         #[serde(default)]
         notice: bool,
-        /// The answer asks one back, so it waits in the asker's queue; any other closes as it is read.
-        #[serde(default)]
-        ask: bool,
+        /// What answers what it asks back, so it waits in the asker's queue; any other closes as it is read.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ask: Option<AnsweredBy>,
         /// The files that go with it, stored before; only an answer to the owner carries any.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         files: Vec<Picked>,

@@ -63,6 +63,7 @@ use crate::{
         shown::DecisionsShown,
         taken::Taken,
     },
+    msg::acted::AskedAct,
 };
 
 /// The format version each line carries as `v`.
@@ -205,6 +206,11 @@ pub struct Sent {
     /// any ask.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub asks_back: bool,
+    /// The acts that end it, once each is done or can't come any more. An ask with none waits for words where it asks
+    /// back, for its merge where it is a merge line, for its duty where the watcher sent it, and else, from before an ask
+    /// said its acts, for any act on each thing its text names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acts: Vec<AskedAct>,
     /// The recipient's own message it answers, which was no open ask of the sender's, or a merge line that a notice
     /// leaves open: it asks nothing back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -470,9 +476,6 @@ pub struct MergeLine {
     /// The main commit that head was tested on; none in a line written before co named one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tested_on: Option<String>,
-    /// Whether it is a joint request, which merges by a merge commit whatever the repository's method.
-    #[serde(default, skip_serializing_if = "Not::not")]
-    pub joint: bool,
     /// The test runs `build/approvals.toml` asks for the files it changes that its author's words leave out; none where
     /// the table asks none of the repository, or GitHub did not list the files, or in a line that does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
