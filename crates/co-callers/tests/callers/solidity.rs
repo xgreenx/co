@@ -2,6 +2,7 @@
 //! printed of `solidity/`.
 
 use crate::{
+    code::write,
     compiled::Outcome,
     contracts::Clone,
     scriptlints::Place,
@@ -283,6 +284,36 @@ fn the_first_contracts_beside_scripts_are_judged() -> Outcome {
     };
     let switched = shelf.switched(&asked, &System::default())?;
     assert_eq!(switched.ok_or("a side was not read")?.len(), 1);
+    Ok(())
+}
+
+/// Break: lose, where scripts are read before the contracts, which files the settings name for tests, and a change of a test
+/// contract is told as not read.
+#[test]
+fn a_test_contract_beside_scripts_is_not_told_as_unread() -> Outcome {
+    let clone = Clone::printing(TREES);
+    let facts =
+        r#"{"symbols": [], "files": [], "finds": [], "unread": [], "broken": []}"#;
+    let place = Place::that_writes(facts)?;
+    let settings = "[tests]\nfiles = [\"chain/checks/**\"]\n";
+    write(clone.folder.path(), "callers.toml", settings);
+    let holding = |late: &str| {
+        clone.holding(&[
+            ("package.json", "{}"),
+            ("page.js", "export {}\n"),
+            ("src/Unused.sol", include_str!("solidity/src/Unused.sol")),
+            ("checks/Late.sol", late),
+        ])
+    };
+    let asked = Asked {
+        clone: clone.folder.path(),
+        base: holding("contract Late {}\n"),
+        head: holding("contract Later {}\n"),
+    };
+    let machine = System::default();
+    let index = clone.read_with(place.path(), Whose::Ours, &machine, &asked.head)?;
+    let gaps = index.reaches(&asked, None, &machine)?.gaps;
+    assert!(!gaps.iter().any(|gap| gap.contains("Late.sol")), "{gaps:?}");
     Ok(())
 }
 

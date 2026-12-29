@@ -993,7 +993,11 @@ impl Shelf {
         {
             return Ok(None);
         }
-        Ok(Some(Switched::all(added, lints, &of(&asked.head))?))
+        Ok(Some(Switched::all(
+            added,
+            (lints, &head.test_files),
+            &of(&asked.head),
+        )?))
     }
 
     /// The nearest commit that has an index: `commit` of the repository at `clone`, or one before it.

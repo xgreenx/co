@@ -271,7 +271,12 @@ impl Uses<'_> {
             folder: self.clone,
             runner,
         };
-        let (changed, unread) = self.changed(own)?;
+        let usual = TestFiles::default();
+        let tests = match read {
+            Read::Compiled { after, .. } => &after.test_files,
+            Read::Not(_) => &usual,
+        };
+        let (changed, unread) = self.changed(own, tests)?;
         let (unseen, changed): (Vec<_>, Vec<_>) = match read {
             Read::Compiled { before, after } => changed
                 .into_iter()
@@ -358,16 +363,16 @@ impl Uses<'_> {
         })))
     }
 
-    /// The files of code that the change touches, tests aside: those in Rust, then those in another language.
+    /// The files of code that the change touches, `tests` aside: those in Rust, then those in another language.
     fn changed(
         &self,
         own: Repository<'_>,
+        tests: &TestFiles,
     ) -> Result<(Vec<String>, Vec<String>), RunError> {
         let (base, head) = (self.base.as_str(), self.head.as_str());
         let args = ["diff", "--name-only", "--no-renames", "-z", base, head];
         let told = own.git("the changed files", &args)?;
         let files = told.split('\0').filter(|file| !file.is_empty());
-        let tests = TestFiles::default();
         let ending = |file: &str| {
             Path::new(file)
                 .extension()

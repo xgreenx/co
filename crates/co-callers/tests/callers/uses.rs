@@ -860,3 +860,22 @@ fn a_change_in_another_language_is_named_as_not_read() {
     let found = shop.all(&commit(shop.own.path()));
     assert_eq!(found.read, [ARGS]);
 }
+
+/// Break: go by the usual places of tests alone, and a script that the project's settings name for one is told as not read.
+#[test]
+fn a_script_that_the_settings_name_for_a_test_is_none_of_the_unread() {
+    let shop = Shop::new();
+    let own = shop.own.path();
+    write(own, "callers.toml", "[tests]\nfiles = [\"checks/**\"]\n");
+    write(own, "checks/shelf.py", "top = 1\n");
+    write(own, "tools/shelf.py", "top = 1\n");
+    let shop = Shop {
+        base: commit(own),
+        ..shop
+    };
+    let own = shop.own.path();
+    write(own, "checks/shelf.py", "top = 2\n");
+    write(own, "tools/shelf.py", "top = 2\n");
+    let found = shop.all(&commit(own));
+    assert_eq!(found.unread, ["tools/shelf.py"]);
+}

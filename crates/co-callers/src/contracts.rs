@@ -65,6 +65,7 @@ use crate::{
         Whole,
     },
     missing::Missing,
+    rules::Rules,
     testcode::TestFiles,
     texts::Texts,
 };
@@ -252,11 +253,17 @@ impl Reader for Contracts<'_> {
             }
         };
         let paths = files.paths()?;
-        let tests = paths.iter().filter(|path| path.is_beside_deployed());
+        let (rules, unruled) = Rules::or_usual(files, self.whose.is_others())?;
+        let test_files = TestFiles::of(&rules);
+        let tests = paths
+            .iter()
+            .filter(|path| path.is_solidity() && test_files.hold(path));
         let store = Store::in_folder(&folder, fence.as_ref(), files.runner)?;
         let mut whole = Whole::of(files, store)?;
         let tests = whole.texts(tests.map(String::as_str))?;
-        let folders = Folders::of(&paths).with_sources(&paths, &mut whole)?;
+        let folders = Folders::of(&paths)
+            .with_tests(&test_files)
+            .with_sources(&paths, &mut whole)?;
         let mut commit = Commit {
             paths: &paths,
             folders: &folders,
@@ -272,12 +279,12 @@ impl Reader for Contracts<'_> {
             commit: files.commit.clone(),
             items: Vec::new(),
             files: Some(BTreeSet::new()),
-            gaps: Vec::new(),
+            gaps: unruled.into_iter().collect(),
             unread: BTreeMap::new(),
             absent: BTreeSet::new(),
             later: false,
             outside: None,
-            test_files: TestFiles::default(),
+            test_files: test_files.clone(),
             lints: None,
             shapes: None,
             tests: None,

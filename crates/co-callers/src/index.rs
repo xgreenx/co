@@ -328,7 +328,7 @@ impl Index {
     }
 
     /// Takes in `part`, what the reader of another language found in the same commit.
-    pub(crate) fn join(&mut self, part: Index) {
+    pub(crate) fn join(&mut self, mut part: Index) {
         let before = u32::try_from(self.items.len()).unwrap_or(u32::MAX);
         self.items.extend(part.items.into_iter().map(|mut item| {
             for call in &mut item.callers {
@@ -341,9 +341,9 @@ impl Index {
         }
         if let Some(outside) = part.outside {
             self.outside.get_or_insert_default().extend(outside);
-            // Whoever asked cargo read the settings too.
-            self.test_files = part.test_files;
         }
+        // Each reader tells of the settings that do not read.
+        part.gaps.retain(|gap| !self.gaps.contains(gap));
         self.gaps.extend(part.gaps);
         self.unread.extend(part.unread);
         self.lack(part.absent);
