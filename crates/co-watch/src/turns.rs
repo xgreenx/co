@@ -360,7 +360,7 @@ impl Waiting<'_> {
         Ok(due)
     }
 
-    /// The open requests of `repo`, `ours` or those of strangers, whose head is to be read. A stranger's draft is none.
+    /// The open requests of `repo`, `ours` or those of strangers, whose head is to be read.
     pub(crate) fn heads(
         &self,
         repo: &Repo,
@@ -371,7 +371,7 @@ impl Waiting<'_> {
         let requests = self.reviewed.under_review(repo);
         let mut due = Vec::new();
         for request in requests.unwrap_or_default() {
-            if request.ours != ours || (request.draft && !ours) {
+            if request.ours != ours {
                 continue;
             }
             let is_due = match request.shelf(self.state).note(&request.head)? {

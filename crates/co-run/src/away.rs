@@ -141,7 +141,7 @@ pub struct Leaves {
     /// The names of the files that say which packages a run needs: that machine holds those of `main` alone.
     #[serde(default)]
     pins: BTreeSet<String>,
-    /// The tests of each repository that GitHub's macOS machines run.
+    /// How the tests of each repository that start a sandbox are known.
     #[serde(default)]
     hosted: BTreeMap<Repo, Hosted>,
     /// The repositories every test of which GitHub's Linux machines run at once.
@@ -168,7 +168,7 @@ impl Leaves {
         unknown.chain(idle).collect()
     }
 
-    /// The tests of `repo` that GitHub's macOS machines run.
+    /// How the tests of `repo` that start a sandbox are known.
     pub fn hosted(&self, repo: &Repo) -> Option<&Hosted> {
         self.hosted.get(repo)
     }
@@ -514,7 +514,7 @@ impl Away<'_> {
         Ok((self.changes(files, &public, readers)?, false))
     }
 
-    /// Whether a test that `what` picks starts a sandbox, so that GitHub's macOS machines run it.
+    /// Whether a test that `what` picks starts a sandbox, so that no run that a session holds can pass it.
     pub fn hosts(&self, what: &What) -> Result<bool, Stays> {
         let (Some(repo), Some(tree)) = (&what.repo, &what.tree) else {
             return Ok(false);

@@ -16,6 +16,7 @@ use co_core::{
     SessionRecords,
     System,
     WATCHER,
+    company::OWNER_WORD,
 };
 use thiserror::Error;
 
@@ -51,6 +52,9 @@ pub enum SessionError {
 impl Refuses for SessionError {}
 
 impl Session {
+    /// The variables that name a session.
+    pub const VARIABLES: [&str; 2] = [HOST_SESSION, CLAUDE];
+
     /// The forms [`Session::is_id`] takes, for a refusal to name.
     pub const ID_FORMS: &str =
         "a local_… id from the desktop app or a headless Claude session's id";
@@ -59,6 +63,14 @@ impl Session {
     pub fn watcher() -> Session {
         Session {
             id: WATCHER.to_owned(),
+            claude: None,
+        }
+    }
+
+    /// The one under which the daemon writes what the owner did in a terminal of their own.
+    pub fn owner() -> Session {
+        Session {
+            id: OWNER_WORD.to_owned(),
             claude: None,
         }
     }

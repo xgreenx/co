@@ -199,3 +199,36 @@ fn no_program_is_started_in_a_role_that_the_lock_leaves_out() -> Result<(), Box<
     assert!(started.status.success(), "{why}");
     Ok(())
 }
+
+/// Breaks: hear a member's own program, or one that a sandbox holds, as the owner.
+#[test]
+fn the_owners_yes_comes_from_a_terminal_and_from_no_member() {
+    let lab = Lab::open();
+    let _serving = lab.serving_by_home();
+    let sha = "a".repeat(40);
+    let yes = ["yes", "C-0001", "--sha", &sha];
+    let co = env!("CARGO_BIN_EXE_co");
+
+    let heard = Lab::printed(&mut lab.typed("local_dev", &yes));
+    assert!(heard.contains("are on the staff"), "{heard}");
+    let member = ["start", "developer", "--name", "cook-1", "--", co];
+    let refused =
+        Lab::printed(&mut lab.typed("local_cook-1", &[&member[..], &yes].concat()));
+    assert!(
+        refused.contains("a member's session runs this program"),
+        "{refused}"
+    );
+    let typed = lab.typed("local_cook-1", &[]);
+    let mut boxed = Command::new("/usr/bin/sandbox-exec");
+    boxed
+        .args(["-p", "(version 1)(allow default)", co])
+        .args(yes);
+    for (name, value) in typed.get_envs() {
+        boxed.envs(value.map(|value| (name, value)));
+    }
+    let refused = Lab::printed(&mut boxed);
+    assert!(
+        refused.contains("a sandbox of macOS holds this program"),
+        "{refused}"
+    );
+}

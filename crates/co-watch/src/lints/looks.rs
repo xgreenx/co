@@ -6,6 +6,7 @@ use std::{
         BTreeSet,
     },
     fmt,
+    path::Path,
     sync::{
         Arc,
         Mutex,
@@ -68,9 +69,15 @@ pub(crate) struct Builds {
 }
 
 impl Builds {
-    /// Those of `head` on `shelf`.
-    pub(crate) fn of(shelf: &Shelf, head: &Sha) -> Result<Builds, ShelfError> {
-        let head = shelf.note(head)?;
+    /// Those of the head of `request`, below `state`.
+    pub(crate) fn of(state: &Path, request: &UnderReview) -> Result<Builds, ShelfError> {
+        let shelf = Shelf::of(state, request.name.repo());
+        // One of a repository on this computer is ours, and has no other shelf.
+        let told = match request.name.pull_request() {
+            Some(pr) => shelf.clone().telling(pr.number, &request.head)?,
+            None => shelf.clone(),
+        };
+        let head = told.note(&request.head)?;
         let base = head.as_ref().and_then(|note| note.base.as_ref());
         let base = base.map(|base| shelf.note(base)).transpose()?;
         Ok(Builds {
@@ -116,6 +123,25 @@ struct Look {
     said: Option<Said>,
     /// Why the last try to look failed; none once one did not.
     fault: Option<String>,
+    /// When the last try to look at any of its commits was; none before the first.
+    tried: Option<Timestamp>,
+}
+
+impl Look {
+    /// What they said of `head`, with the settings they went by; else why they have not looked at it.
+    fn at(&self, head: &Sha) -> Result<&Said, String> {
+        let not_yet = || NO_LOOK.to_owned();
+        if self.request.head != *head {
+            return Err(not_yet());
+        }
+        self.said.as_ref().ok_or_else(|| {
+            self.fault.as_ref().map_or_else(not_yet, |fault| {
+                format!(
+                    "the lints could not look at its last commit, and try again: {fault}"
+                )
+            })
+        })
+    }
 }
 
 /// The looks at the open requests of the repositories that are watched.
@@ -153,6 +179,7 @@ impl HeadLooks {
             let same = |look: &Look| {
                 look.request.head == request.head && look.request.base == request.base
             };
+            let tried = stood.as_ref().and_then(|look| look.tried);
             let (said, fault) = stood
                 .filter(same)
                 .map_or((None, None), |look| (look.said, look.fault));
@@ -163,6 +190,7 @@ impl HeadLooks {
                     ..said
                 }),
                 fault,
+                tried,
             };
             (name, look)
         });
@@ -206,6 +234,7 @@ impl HeadLooks {
             };
             let look = Look {
                 request: request.clone(),
+                tried: Some(said.at),
                 said: Some(said),
                 fault: None,
             };
@@ -214,20 +243,41 @@ impl HeadLooks {
         before != self.stops(&name, &request.head, &none)
     }
 
-    /// Keeps why the lints could not look at `name`, which waits for the next try.
-    pub(crate) fn failed(&self, name: &ReviewName, why: &impl fmt::Display) {
+    /// Keeps why the lints could not look at `name` at `now`, which waits for the next try.
+    pub(crate) fn failed(
+        &self,
+        name: &ReviewName,
+        why: &impl fmt::Display,
+        now: Timestamp,
+    ) {
         if let Some(look) = self
             .looks()
             .as_mut()
             .and_then(|looks| looks.of.get_mut(&name.change()))
         {
             look.fault = Some(why.to_string());
+            look.tried = Some(now);
         }
     }
 
+    /// When they last tried to look at `name`, at any of its commits.
+    pub(crate) fn tried(&self, name: &ReviewName) -> Option<Timestamp> {
+        self.looks().as_ref()?.of.get(&name.change())?.tried
+    }
+
+    /// What they said of `head`, the last commit of `name`; else why they have not looked at it.
+    pub(crate) fn told(&self, name: &ReviewName, head: &Sha) -> Result<Linted, String> {
+        let looks = self.looks();
+        let look = looks
+            .as_ref()
+            .and_then(|looks| looks.of.get(&name.change()));
+        let look = look.ok_or_else(|| NO_LOOK.to_owned())?;
+        Ok(look.at(head)?.linted.clone())
+    }
+
     /// Why `name` does not merge at `head` by what they said, where `passed` are the files let pass; none where they keep
-    /// nothing, which is all that is said of a stranger's request and of a repository that nobody watches. One that opened
-    /// since their last pass waits, and so does each change without a look: whoever merges it asks here alone.
+    /// nothing, which is all that is said of a repository that nobody watches. One that opened since their last pass waits,
+    /// and so does each change without a look: whoever merges it asks here alone.
     pub fn stops(
         &self,
         name: &ChangeName,
@@ -245,23 +295,9 @@ impl HeadLooks {
                 .is_none_or(|pr| looks.repos.contains(&pr.repo));
             return not_yet().filter(|_| watched);
         };
-        let Look {
-            request,
-            said,
-            fault,
-        } = look;
-        if !request.ours {
-            return None;
-        }
-        match said {
-            Some(said) if request.head == *head => said.linted.stops(&said.rules, passed),
-            None if request.head == *head => match fault {
-                Some(fault) => Some(Gap::NotYet(format!(
-                    "the lints could not look at its last commit, and try again: {fault}"
-                ))),
-                None => not_yet(),
-            },
-            _ => not_yet(),
+        match look.at(head) {
+            Ok(said) => said.linted.stops(&said.rules, passed),
+            Err(why) => Some(Gap::NotYet(why)),
         }
     }
 }

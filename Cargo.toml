@@ -101,6 +101,7 @@ thiserror = "2.0.21"
 # roles keep the order they are written in.
 tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"] }
 toml = { version = "0.9.12", features = ["preserve_order"] }
+toml_edit = "0.25.22"
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 # tree-sitter: the syntax of TypeScript and JavaScript, read without Node and without a level of the call stack for each

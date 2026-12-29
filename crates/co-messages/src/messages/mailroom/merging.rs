@@ -9,8 +9,10 @@ use co_core::{
 use jiff::civil::Date;
 
 use super::{
+    FirstAsk,
     Index,
     Mailroom,
+    OpenAsk,
 };
 use crate::messages::{
     record::{
@@ -164,6 +166,26 @@ impl Index {
         self.unmerged(pr);
     }
 
+    /// Keeps the ask that a chain of hands began with, where `sent` passes `reply` on; forgets it at the answer. It is read
+    /// before `reply` leaves the inbox of who passes it on.
+    pub(crate) fn keeps_first(&mut self, sent: &Sent, reply: MessageId) {
+        let first = self.firsts.remove(&reply);
+        if sent.answer {
+            return;
+        }
+        let handed = || {
+            let inbox = self.inboxes.get(&sent.sender);
+            let ask = inbox.filter(|_| sent.moved_from.is_none())?.ask(reply)?;
+            Some(FirstAsk {
+                asker: ask.sender.clone(),
+                ask: OpenAsk::of(ask),
+            })
+        };
+        if let Some(first) = first.or_else(handed) {
+            self.firsts.insert(sent.id, first);
+        }
+    }
+
     /// Folds in what `sent` answers, and which ask it hands on.
     pub(crate) fn answers(&mut self, sent: &Sent) {
         if sent.notice {
@@ -192,6 +214,7 @@ impl Index {
         if !self.answered.insert(held) {
             return;
         }
+        self.firsts.remove(&held);
         for inbox in self.inboxes.values_mut() {
             inbox.resolved(held);
         }

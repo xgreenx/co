@@ -10,7 +10,10 @@ use std::{
         BufRead as _,
         BufReader,
     },
-    os::unix::fs::MetadataExt as _,
+    os::unix::fs::{
+        MetadataExt as _,
+        symlink,
+    },
     path::{
         Path,
         PathBuf,
@@ -94,6 +97,9 @@ use nix::{
 use tempfile::TempDir;
 
 use crate::msg::Scripted;
+
+#[cfg(target_os = "macos")]
+mod sandbox;
 
 /// The moment of each line of the staff log.
 const AT: &str = "2026-12-17T10:00:00+00:00";
@@ -259,11 +265,45 @@ impl Case {
         (company, case)
     }
 
+    /// The case whose clone has a test that starts a sandbox, `a_door_stays_shut`.
+    fn with_a_door() -> (Renamed, Case) {
+        let (company, case) = Case::scripted("");
+        let lanes = company.at("build/lanes.toml");
+        let settings = fs::read_to_string(&lanes).expect("the settings");
+        let of = "[repo.\"ada/engine\"]";
+        let leaves = "[leaves]\nrepositories = [\"ada/engine\"]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
+                      [leaves.hosted.\"ada/engine\"]\nstarts = [\"sandbox-exec\"]\nbranch = \"macos/\"\njobs = [\"Tests\"]\n";
+        fs::write(&lanes, settings.replacen(of, &format!("{leaves}\n{of}"), 1))
+            .expect("the settings");
+        let clone = case.path("clone");
+        fs::create_dir(clone.join("tests")).expect("a folder");
+        let test = "#[cfg(target_os = \"macos\")]\n#[test]\nfn a_door_stays_shut() {\n    starts(\"sandbox-exec\");\n}\n";
+        fs::write(clone.join("tests/door.rs"), test).expect("a file");
+        clone.commit_paths(&["tests/door.rs"], "a door");
+        (company, case)
+    }
+
     /// Adds `more` to the settings of the queue.
     fn settings(&self, company: &Renamed, more: &str) {
         let lanes = company.at("build/lanes.toml");
         let settings = fs::read_to_string(&lanes).expect("the settings");
         fs::write(&lanes, format!("{settings}\n{more}")).expect("the settings");
+    }
+
+    /// Has `clone` name `program` for the fetch of what it lacks; gives the file that stands once that started.
+    fn names_a_fetcher(&self, clone: &Path) -> PathBuf {
+        let started = self.path("started");
+        let program = self.path("program");
+        let script = format!("#!/bin/sh\necho up >> '{}'\nexec cat\n", started.display());
+        program.script(&script).expect("a script");
+        for (key, value) in [
+            ("remote.near.promisor", "true"),
+            ("remote.near.uploadpack", &program.display().to_string()),
+            ("remote.near.url", &clone.display().to_string()),
+        ] {
+            clone.run(&["config", key, value]);
+        }
+        started
     }
 
     /// The folder of a lane's copy, `lane` with its place.
@@ -478,31 +518,6 @@ impl Case {
             .args(args)
             .output()
             .expect("co runs")
-    }
-}
-
-/// A command that a test starts in a sandbox.
-#[cfg(target_os = "macos")]
-trait Sandboxed {
-    /// It under the sandbox `profile`.
-    fn in_sandbox(&self, profile: &str) -> Command;
-}
-
-#[cfg(target_os = "macos")]
-impl Sandboxed for Command {
-    fn in_sandbox(&self, profile: &str) -> Command {
-        let mut command = Command::new("/usr/bin/sandbox-exec");
-        command
-            .args(["-p", profile])
-            .arg(self.get_program())
-            .args(self.get_args());
-        command.env_clear();
-        command.envs(
-            self.get_envs()
-                .filter_map(|(name, value)| Some((name, value?))),
-        );
-        command.current_dir(self.get_current_dir().expect("its folder"));
-        command
     }
 }
 
@@ -766,39 +781,218 @@ fn a_run_for_another_machine_alone_goes_there_once_another_run_did() {
     );
 }
 
-/// A test that starts a sandbox is for GitHub's macOS machines alone, though its adder named no machine: words that no
-/// other machine takes are refused, not run here. Break: leave the run without that word, and it is queued for this one.
+/// A test that starts a sandbox runs in no member's session. Breaks: queue it all the same; ask for files that no commit
+/// holds; leave the row or a word of the command out of the ask; or have it ask for what may never run on this machine.
 #[test]
-fn a_test_that_starts_a_sandbox_is_for_another_machine_alone() {
-    let (company, case) = Case::scripted("");
-    let lanes = company.at("build/lanes.toml");
-    let settings = fs::read_to_string(&lanes).expect("the settings");
-    let of = "[repo.\"ada/engine\"]";
-    let leaves = "[leaves]\nrepositories = [\"ada/engine\"]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
-                  [leaves.hosted.\"ada/engine\"]\nstarts = [\"sandbox-exec\"]\nbranch = \"macos/\"\njobs = [\"Tests\"]\n";
-    fs::write(&lanes, settings.replacen(of, &format!("{leaves}\n{of}"), 1))
-        .expect("the settings");
+fn a_test_that_starts_a_sandbox_is_asked_of_the_manager() {
+    let (_company, case) = Case::with_a_door();
     let clone = case.path("clone");
-    fs::create_dir(clone.join("tests")).expect("a folder");
-    let test = "#[cfg(target_os = \"macos\")]\n#[test]\nfn a_door_stays_shut() {\n    starts(\"sandbox-exec\");\n}\n";
-    fs::write(clone.join("tests/door.rs"), test).expect("a file");
-    clone.commit_paths(&["tests/door.rs"], "a door");
+    let commit = clone.head();
 
-    let words = ["add", "--", "cargo", "test", "stays_shut", "--", "$name"];
+    let words = [
+        "add",
+        "--task",
+        "T-0001",
+        "--",
+        "cargo",
+        "test",
+        "stays_shut",
+        "--",
+        "$name",
+    ];
     let said = case.refused("ada", &words);
+    let place = clone.canonicalize().expect("the clone");
+    let run = format!(
+        "- In a terminal outside any sandbox, since a run starts in the sandbox of whoever adds it: cd {} && co run add --task T-0001 --commit {} --mac macos -- cargo test stays_shut -- '$name'\n",
+        place.display(),
+        commit.trim()
+    );
+    for part in [
+        "co msg send manager --body-file - <<'ASK'\n",
+        commit.trim(),
+        &run,
+    ] {
+        assert!(said.contains(part), "{part} in {said}");
+    }
+
+    let never = [
+        "add",
+        "--server",
+        "an outsider's code",
+        "--",
+        "cargo",
+        "test",
+        "stays_shut",
+    ];
+    let said = case.refused("ada", &never);
     assert!(
-        said.contains("not queued: the other machine takes plain words alone"),
+        said.contains("it may never run on this machine (an outsider's code)"),
         "{said}"
     );
-    assert!(
-        said.contains("it runs on another machine alone (a test of it starts a sandbox"),
-        "{said}"
+    assert!(!said.contains("co msg send"), "{said}");
+
+    let door = clone.join("tests/door.rs");
+    let test = fs::read_to_string(&door).expect("the test");
+    fs::write(&door, format!("{test}\n")).expect("a file");
+    let said = case.refused("ada", &words);
+    assert!(said.contains("commit your files first"), "{said}");
+    assert!(!said.contains("co msg send"), "{said}");
+    assert_eq!(
+        case.passes("ada", &["list"]).matches("cargo test").count(),
+        0
     );
 }
 
-/// Break: let GitHub's Linux jobs answer a test that only a Mac of GitHub's runs, where the words pick one of Linux too.
+/// Whoever read a commit starts it and nothing else. Breaks: run the files that lie in the clone; start a program that the
+/// clone's own settings or attributes name; run what the clone puts in the commit's place; take another commit for one that the clone lacks; or start in the clone's
+/// folder.
 #[test]
-fn a_test_for_a_mac_of_github_s_takes_no_answer_of_linux() {
+fn a_run_of_a_commit_takes_nothing_from_the_folder_it_is_added_in() {
+    let (company, case) = Case::copied("cat read.rs >> \"$HOME/journal\"");
+    let clone = case.path("clone");
+    fs::write(clone.join("read.rs"), "as it was read\n").expect("a file");
+    let commit = clone.commit_all("a change");
+    let commit = commit.trim();
+
+    fs::write(clone.join("read.rs"), "as it is now\n").expect("a file");
+    fs::write(clone.join("more.rs"), "as it is now\n").expect("a file");
+    let other = clone.commit_all("another change");
+    clone.run(&["replace", commit, other.trim()]);
+    let started = case.names_a_fetcher(&clone);
+    let program = case.path("program").display().to_string();
+    for (key, value) in [
+        ("core.fsmonitor", program.as_str()),
+        ("filter.odd.clean", &program),
+        ("filter.odd.smudge", &program),
+        ("diff.external", &program),
+    ] {
+        clone.run(&["config", key, value]);
+    }
+    fs::write(clone.join(".git/info/attributes"), "* filter=odd\n").expect("a file");
+
+    let test = [
+        "--mac", "macos", "--", "cargo", "test", "-p", "engine", "a_name",
+    ];
+    let said = case.passes("ada", &[&["add", "--commit", commit], &test[..]].concat());
+    assert!(
+        said.contains(&format!("on the files of the commit {commit}")),
+        "{said}"
+    );
+    case.ended(1);
+    assert_eq!(case.journal(), "as it was read\n");
+    assert!(!started.exists(), "a program of the clone's settings ran");
+
+    let lacks = "a".repeat(40);
+    let said = case.refused("ada", &[&["add", "--commit", &lacks], &test[..]].concat());
+    assert!(said.contains(&format!("holds no commit {lacks}")), "{said}");
+    assert!(!started.exists(), "a program of the clone's settings ran");
+
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let settings = settings.replace("copy = true", "");
+    fs::write(&lanes, settings).expect("the settings");
+    let said = case.refused("ada", &[&["add", "--commit", commit], &test[..]].concat());
+    assert!(said.contains("starts over a copy"), "{said}");
+}
+
+/// Breaks: run it over the copy of the lane's other runs; leave what lies in its own copy before it, or after it; or let the
+/// compiler's cache or the packages that others unpacked answer it.
+#[test]
+fn a_run_of_a_commit_meets_nothing_that_another_run_left() {
+    let script = "echo \"$(cat read.rs), $(ls ../../../target 2>/dev/null || true), ${RUSTC_WRAPPER-any}, ${CARGO_HOME-any}\" >> \"$HOME/journal\"\n\
+                  git update-index --skip-worktree read.rs\necho changed > read.rs\n\
+                  mkdir -p ../../../target\necho left > ../../../target/left";
+    let (_company, case) = Case::copied(script);
+    let clone = case.path("clone");
+    fs::write(clone.join("read.rs"), "as it was read\n").expect("a file");
+    let commit = clone.commit_all("a change");
+    let test = [
+        "--mac", "macos", "--", "cargo", "test", "-p", "engine", "a_name",
+    ];
+    case.passes("ada", &[&["add"], &test[..]].concat());
+    case.ended(1);
+    let of_commit = [&["add", "--commit", commit.trim()], &test[..]].concat();
+    case.passes("ada", &of_commit);
+    case.ended(2);
+    let own = case.copy("short-commit");
+    let left = |folder: &Path| fs::read_dir(folder).expect("a folder").count();
+    assert_eq!(left(&own), 0);
+    // A run that was killed clears nothing.
+    fs::create_dir(own.join("target")).expect("a folder");
+    fs::write(own.join("target/left"), "left\n").expect("a file");
+    case.passes("ada", &of_commit);
+    case.ended(3);
+    let journal = case.journal();
+    let runs: Vec<&str> = journal.lines().skip(1).collect();
+    let line = format!("as it was read, , , {}", own.join("cargo").display());
+    assert_eq!(runs, [&line; 2], "{journal}");
+}
+
+/// Breaks: borrow the objects of the clone, by which a file under the id of another is laid as it stands; or let git
+/// fetch what the clone lacks, by the program that its settings name.
+#[test]
+fn a_run_of_a_commit_starts_on_no_file_that_is_not_the_commit_s() {
+    for is_forged in [true, false] {
+        let (_company, case) = Case::copied("cat read.rs >> \"$HOME/journal\"");
+        let clone = case.path("clone");
+        fs::write(clone.join("read.rs"), "as it was read\n").expect("a file");
+        let commit = clone.commit_all("a change");
+        let started = case.names_a_fetcher(&clone);
+        let object = |id: &str| {
+            let (folder, rest) = id.trim().split_at(2);
+            clone.join(".git/objects").join(folder).join(rest)
+        };
+        let read = object(&clone.run(&["rev-parse", "HEAD:read.rs"]));
+        fs::remove_file(&read).expect("it goes");
+        if is_forged {
+            fs::write(case.path("other"), "another file\n").expect("a file");
+            let other = case.path("other").display().to_string();
+            let other = object(&clone.run(&["hash-object", "-w", &other]));
+            fs::copy(other, &read).expect("under its id");
+        }
+        let test = [
+            "--mac", "macos", "--", "cargo", "test", "-p", "engine", "a_name",
+        ];
+        let of_commit = [&["add", "--commit", commit.trim()], &test[..]].concat();
+        case.passes("ada", &of_commit);
+        case.ended(1);
+        assert_eq!(case.journal(), "", "{is_forged}");
+        assert!(!started.exists(), "a program of the clone's settings ran");
+    }
+}
+
+/// Break: let git fetch what the clone lacks by now, by the program that its settings name.
+#[test]
+fn a_tree_that_went_while_its_run_waited_is_fetched_by_no_program_of_the_clone() {
+    let (_company, case) =
+        Case::copied("echo up > \"$HOME/up\"\nread line < \"$HOME/go\"");
+    let [up, go] = ["up", "go"].map(|name| case.path(name));
+    for pipe in [&up, &go] {
+        mkfifo(pipe, Mode::S_IRWXU).expect("a pipe");
+    }
+    let (clone, other) = (case.path("clone"), case.path("other"));
+    clone.copy_to(&other);
+    fs::write(other.join("read.rs"), "one more\n").expect("a file");
+    other.commit_all("a change");
+    let started = case.names_a_fetcher(&other);
+    let test = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
+    case.passes("ada", &test);
+    fs::read(&up).expect("the first goes");
+    assert!(case.run_in(&other, "ada", &test).status.success());
+
+    // What the call that added it asked of the clone is not looked at here.
+    let _ = fs::remove_file(&started);
+    let tree = other.run(&["rev-parse", "HEAD^{tree}"]);
+    let (folder, rest) = tree.trim().split_at(2);
+    fs::remove_file(other.join(".git/objects").join(folder).join(rest)).expect("it goes");
+    fs::write(&go, "go\n").expect("the first ends");
+    case.ended(2);
+    assert!(!started.exists(), "a program of the clone's settings ran");
+}
+
+/// Break: let GitHub's Linux jobs answer a test that macOS alone runs, where the words pick one of Linux too.
+#[test]
+fn a_test_for_macos_alone_takes_no_answer_of_linux() {
     let (company, case) = Case::scripted("");
     let lanes = company.at("build/lanes.toml");
     let settings = fs::read_to_string(&lanes).expect("the settings");
@@ -819,11 +1013,9 @@ fn a_test_for_a_mac_of_github_s_takes_no_answer_of_linux() {
     let log = "2026-12-17T10:00:00.0000000Z         PASS [   0.004s] (1/1) engine::suite a_lid::stays_shut\n";
     case.tested("success", Some(log));
 
-    // In front for a pin it is refused before GitHub is asked what it shows, so no answer of the network counts here.
     let words = ["add", "--front", "pin", "--", "cargo", "test", "stays_shut"];
     let said = case.refused("ada", &words);
-    let why = "it runs on another machine alone (a test of it starts a sandbox";
-    assert!(said.contains(why), "{said}");
+    assert!(said.contains("a test of it starts a sandbox"), "{said}");
 }
 
 /// Breaks: queue a run of every test as before, though the settings share it out; say nothing where GitHub does not take
@@ -1415,11 +1607,15 @@ fn a_run_goes_over_a_copy_that_holds_the_clone_s_files_and_no_other() {
     );
 }
 
-/// A session's PATH holds no folder with the real cargo or forge. Breaks: give a run in the clone, a run over a copy or a
+/// A session's PATH holds no folder with the real cargo or forge; its git is the machine's, since the one of the system may be
+/// older than co needs. Breaks: give a run in the clone, a run over a copy or a
 /// script by hand the PATH of whoever adds it.
 #[test]
 fn what_co_starts_finds_cargo_and_forge_where_the_caller_has_neither_on_path() {
     let script = "echo \"cargo $*\" >> \"$HOME/journal\"";
+    let own = tempfile::tempdir().expect("a folder");
+    let git = Env::current().real_tool("git", own.path());
+    symlink(git, own.path().join("git")).expect("its git");
     for (company, case) in [Case::scripted(""), Case::copied(script)] {
         let real = case.path(".cargo/bin/cargo");
         fs::rename(case.path("bin/cargo"), real).expect("the real cargo");
@@ -1434,7 +1630,7 @@ fn what_co_starts_finds_cargo_and_forge_where_the_caller_has_neither_on_path() {
         for words in [&test[..], &["hand", "./vendor.sh"]] {
             let ran = case
                 .command(&case.path("clone"), "ada", words)
-                .env("PATH", "/usr/bin:/bin")
+                .env("PATH", format!("{}:/usr/bin:/bin", own.path().display()))
                 .output()
                 .expect("co runs");
             let said = String::from_utf8_lossy(&ran.stderr);
@@ -1481,41 +1677,6 @@ fn a_program_that_a_command_named_in_its_copy_s_git_starts_in_no_later_run() {
                 .expect("its copy");
         assert_eq!(laid, "[workspace]\nmembers = []\n");
         assert!(!case.path("marked").exists(), "{elsewhere}");
-    }
-}
-
-/// One that the other machine gave back stays under it too.
-/// Break: start a run from a process that whoever adds one did not start.
-#[cfg(target_os = "macos")]
-#[test]
-fn a_run_reads_no_file_that_the_sandbox_of_whoever_adds_it_closes() {
-    let (_company, case) = Case::strange();
-    let (closed, seen) = (case.path("closed"), case.path("seen"));
-    fs::write(&closed, "a made-up word\n").expect("a file");
-    let script = format!(
-        "#!/bin/sh\ncat '{}' > '{}'\n",
-        closed.display(),
-        seen.display()
-    );
-    case.path("bin/cargo").script(&script).expect("a program");
-    let real = fs::canonicalize(&closed).expect("its path");
-    let profile =
-        format!("(version 1)(allow default)(deny file-read* (literal {real:?}))");
-    for (id, sandboxed, reads) in [(1, true, ""), (2, false, "a made-up word\n")] {
-        let add =
-            case.command(&case.path("clone"), "ada", &["add", "--", "cargo", "test"]);
-        let mut add = if sandboxed {
-            add.in_sandbox(&profile)
-        } else {
-            add
-        };
-        assert!(add.status().expect("co runs").success());
-        case.ended(id);
-        assert_eq!(
-            fs::read_to_string(&seen).expect("it ran"),
-            reads,
-            "run {id}"
-        );
     }
 }
 
@@ -2589,6 +2750,88 @@ impl Engine for PathBuf {
         }
         self.commit_all("the engine")
     }
+}
+
+/// Break: have git fetch nothing for the member's own clone, and a function that it lacks as main has it picks no test.
+#[test]
+fn a_clone_that_fetches_on_demand_has_the_tests_of_its_change_picked() {
+    let (_company, case) = Case::scripted("");
+    let main = case.path("clone").lays_the_engine();
+    case.path("clone").holds_origins("main", &main);
+    case.keeps(&TWO_TESTS.replace("COMMIT", &main));
+    let (clone, partial) = (case.path("clone"), case.path("partial"));
+    fs::write(clone.join("src/lib.rs"), ENGINE.replace("    1", "    3"))
+        .expect("a file");
+    clone.commit_all("one is three");
+    for key in ["uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"] {
+        clone.run(&["config", key, "true"]);
+    }
+    let from = format!("file://{}", clone.display());
+    let to = partial.display().to_string();
+    clone.run(&[
+        "clone",
+        "-q",
+        "-o",
+        "near",
+        "--filter=blob:none",
+        &from,
+        &to,
+    ]);
+    let origin = clone.run(&["remote", "get-url", "origin"]);
+    partial.run(&["remote", "add", "origin", &origin]);
+    partial.holds_origins("main", &main);
+    let lacks = partial.run(&["rev-list", "--objects", "--missing=print", &main]);
+    assert!(lacks.contains("\n?"), "it holds all: {lacks}");
+
+    let every = ["add", "--", "cargo", "test", "--workspace"];
+    let ran = case.run_in(&partial, "ada", &every);
+    let said = String::from_utf8_lossy(&ran.stdout);
+    assert!(said.contains("1 of 2 tests run, those that"), "{said}");
+    case.ended(1);
+}
+
+/// Break: pick the tests of a commit over its clone, where a file that git may not fetch leaves some out.
+#[test]
+fn a_run_of_a_commit_runs_every_test_that_it_names() {
+    let (_company, case) = Case::copied("");
+    let main = case.path("clone").lays_the_engine();
+    case.path("clone").holds_origins("main", &main);
+    case.keeps(&TWO_TESTS.replace("COMMIT", &main));
+    let clone = case.path("clone");
+    fs::write(clone.join("src/lib.rs"), ENGINE.replace("    1", "    3"))
+        .expect("a file");
+    let commit = clone.commit_all("one is three");
+    let every = ["--", "cargo", "test", "--workspace"];
+    let of_commit = [&["add", "--mac", "macos", "--commit", &commit], &every[..]];
+    let said = case.passes("ada", &of_commit.concat());
+    assert!(said.contains("all tests run: which of them a"), "{said}");
+    case.ended(1);
+}
+
+/// Breaks: leave the names in a commit unread, or let git fetch what the clone lacks for that, by the program that its
+/// settings name.
+#[test]
+fn the_names_in_a_commit_are_read_by_no_program_of_the_clone() {
+    let (company, case) = Case::copied("");
+    let settings = company.at("bin/co.toml");
+    let text = fs::read_to_string(&settings).expect("the settings");
+    let public = text.replacen("public = [", "public = [\"ada/engine\", ", 1);
+    assert_ne!(public, text);
+    fs::write(&settings, public).expect("the settings");
+    let clone = case.path("clone");
+    fs::write(clone.join("read.rs"), "// Lovelace\n").expect("a file");
+    let commit = clone.commit_all("a change");
+    let every = ["--", "cargo", "test", "--workspace"];
+    let of_commit = [&["add", "--mac", "macos", "--commit", &commit], &every[..]];
+    let said = case.refused("ada", &of_commit.concat());
+    assert!(said.contains("not queued: "), "{said}");
+
+    let started = case.names_a_fetcher(&clone);
+    let read = clone.run(&["rev-parse", "HEAD:read.rs"]);
+    let (folder, rest) = read.split_at(2);
+    fs::remove_file(clone.join(".git/objects").join(folder).join(rest)).expect("it goes");
+    let _ = case.run("ada", &of_commit.concat());
+    assert!(!started.exists(), "a program of the clone's settings ran");
 }
 
 /// Breaks: run all of a test file, or start one that the change does not reach; say that no test notices a trial where one of another file can; hold a trial against main, let it go on past the first

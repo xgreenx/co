@@ -124,7 +124,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let merge = &self.config.approvals.merge;
         let only_settings = matches!(checks, RequiredChecks::Absent(_))
             && !merge.asks_runs(&pr.repo)
-            && !matches!(state.tests, Some(Tested::Passed(_)));
+            && !matches!(state.tests, Some(Tested::Passed { .. }));
         let unchecked = match &checks {
             RequiredChecks::Absent(required) => {
                 !required.is_empty() || only_settings && !merge.takes_settings_check()

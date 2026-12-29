@@ -24,6 +24,7 @@ use co_core::{
     Build,
     Config,
     Event,
+    Home,
     Left,
     Paused,
     PrLinked,
@@ -365,6 +366,7 @@ impl Case {
             clone: PathBuf::from("/work/menu"),
             folder: PathBuf::new(),
             commit: None,
+            of_commit: false,
             tree: None,
             command: vec!["cargo".to_owned(), "test".to_owned()],
             lane: Lane::Main,
@@ -467,6 +469,7 @@ impl Case {
             },
             runs: Runs::at(self.queue.path()).unwrap(),
             work: self.clones.dir().join("work"),
+            home: Home::at(self.clones.dir()),
             runner: Arc::new(AnySystem),
             co: PathBuf::from("bin/co"),
         };

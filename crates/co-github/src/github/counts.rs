@@ -22,7 +22,10 @@ use crate::github::{
     Result,
     api::Api,
     asks::Asks,
-    error::GitHubError,
+    error::{
+        GitHubError,
+        RATE_LIMIT,
+    },
     gh::Gh,
     pause::Quota,
     process::Run as _,
@@ -56,7 +59,7 @@ impl Counts {
         self.adds(
             Payer::Holder,
             args,
-            printed.to_lowercase().contains("rate limit"),
+            RATE_LIMIT.is_in(&printed.to_lowercase()),
         );
     }
 

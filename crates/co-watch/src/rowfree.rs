@@ -25,6 +25,7 @@ use co_core::{
     Body,
     CommandRunner,
     Event,
+    Home,
     Left,
     MANAGER,
     Presence,
@@ -129,6 +130,8 @@ pub struct Rowfree<A, B> {
     pub runs: Runs,
     /// The folder of the members' work folders.
     pub work: PathBuf,
+    /// The home that the checkouts of local projects stand below.
+    pub home: Home,
     /// Asks git about the clones there.
     pub runner: Arc<dyn CommandRunner + Send + Sync>,
     /// The `co` a take line names.
@@ -499,7 +502,7 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         mut asked: Option<Asked>,
     ) -> Result<Found, Refusal> {
         let now = taken.look.now;
-        let clones = Clones::of(&self.work, taken.by, &*self.runner);
+        let clones = Clones::of(&self.work, taken.by, &self.home, &*self.runner);
         let take = taken.task.row_takes.get(taken.row.id());
         let repos = take.map_or(&[][..], |take| &take.repos);
         let over = |because: &str| {

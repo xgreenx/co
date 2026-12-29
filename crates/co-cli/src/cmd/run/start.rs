@@ -29,9 +29,11 @@ use co_command::lock::packages::PackageCache;
 use co_core::{
     Env,
     GitDir,
+    Home,
     Refusal,
     StartsAlone as _,
     TaskId,
+    company::places,
     daemon::ask,
 };
 use co_messages::queue::QueueCheck;
@@ -293,11 +295,11 @@ impl Asked {
     }
 
     /// The toolchain which formats the repository of `folder`, by `lanes`, for `cargo fmt`.
-    fn formatter(&self, folder: &Path, lanes: &Lanes) -> Option<String> {
+    fn formatter(&self, (folder, home): (&Path, &Home), lanes: &Lanes) -> Option<String> {
         if self.verb.as_deref() != Some("fmt") {
             return None;
         }
-        let repo = GitDir::of(folder).and_then(|git| git.origin())?;
+        let repo = GitDir::of(folder).and_then(|git| git.repository(places(), home))?;
         lanes.formatter(&repo).map(str::to_owned)
     }
 
@@ -459,7 +461,7 @@ impl StartCommand {
         let folder = env::current_dir()
             .map_err(|error| Refusal::new(format!("no folder: {error}")))?;
         let rustup = home.path().join(".cargo").join("bin").join("rustup");
-        let named = asked.formatter(&folder, lanes);
+        let named = asked.formatter((&folder, home), lanes);
         let toolchain = kept.toolchain(&rustup, &folder, named.as_deref())?;
         let copy = Self::copy(ctx, &kept, &Kept::Cargo(toolchain.clone()))?;
         let programs = kept.programs(&toolchain)?;

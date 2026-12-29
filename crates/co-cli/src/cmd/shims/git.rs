@@ -65,7 +65,7 @@ impl GitArgs {
             checkout: &checkout,
         };
         let call = git.judged(GitCall::of(self.words))?;
-        if let Some(refusal) = Held::by_the_stop(company, &call)? {
+        if let Some(refusal) = Held::by_the_stop(company, (&call, &cwd), None)? {
             return Err(refusal);
         }
         let pushing = Pushing {
@@ -81,7 +81,11 @@ impl GitArgs {
             // Standard error may be closed; git still runs.
             writeln!(io::stderr(), "co: {advice}").ok();
         }
-        let format = Format::before(git, &call, &cwd, || Ok(Lanes::of(company.build())?));
+        let format = {
+            let lanes = || Ok(Lanes::of(company.build())?);
+            let home = company.records_home();
+            home.and_then(|home| Format::before(git, &call, (&cwd, &home), lanes))
+        };
         let said = match format {
             Ok(Some(format)) => format.run(),
             Ok(None) => Ok(None),

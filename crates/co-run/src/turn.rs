@@ -645,7 +645,7 @@ impl Turn {
                 command
             }
             (Starts::Copy(copies), Some(tree)) => {
-                let copy = copies.at(what.lane, self.entry.place.unwrap_or(1));
+                let copy = copies.at(what, self.entry.place.unwrap_or(1));
                 match copy.command(what, tree, &words) {
                     Ok(command) => {
                         output = Some(copy.into_output());
@@ -655,8 +655,8 @@ impl Turn {
                 }
             }
             _ => {
-                match Files::of(&what.clone) {
-                    Ok(now) if Some(&now.tree) == what.tree.as_ref() => {}
+                match Files::tree_in(&what.clone) {
+                    Ok(now) if Some(&now) == what.tree.as_ref() => {}
                     Ok(_) => return End::Moved,
                     Err(error) => return End::Unstarted(error.to_string()),
                 }

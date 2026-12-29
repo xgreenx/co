@@ -35,6 +35,7 @@ use clap::{
     Args,
     Subcommand,
 };
+use co_callers::TESTED_CLIPPY;
 use co_command::names::{
     Going,
     Names,
@@ -44,6 +45,7 @@ use co_core::{
     Clock,
     GitDir,
     MANAGER,
+    Pid,
     Refusal,
     Repo,
     RoleKey,
@@ -54,7 +56,11 @@ use co_core::{
     SystemClock,
     TEAM_LEAD,
     TaskId,
-    company::PUBLIC_REPOSITORIES,
+    company::{
+        PROGRAM_REPOSITORY,
+        PUBLIC_REPOSITORIES,
+        places,
+    },
 };
 use co_github::{
     ActionsRun,
@@ -111,10 +117,12 @@ use co_store::{
         Directory,
         FOLDER,
         Roster,
+        Session,
     },
     store::ReadStore,
     task::Tasks as _,
 };
+use co_sys::Process;
 use co_watch::{
     hostedends::{
         Awaited,
@@ -137,6 +145,7 @@ use self::affected::{
     Asks,
     Choice,
 };
+use super::daemon::compiler::Carried;
 use crate::{
     Checked,
     Command as CliCommand,
@@ -146,6 +155,7 @@ use crate::{
 
 mod affected;
 pub mod hand;
+mod macos;
 mod named;
 pub mod names;
 pub mod order;
@@ -155,14 +165,12 @@ pub(crate) mod stopped;
 mod trials;
 
 use hand::HandArgs;
+use macos::AskedFor as _;
 use names::NameSearch;
 use order::OrderArgs;
 use stopped::Stopped;
 use trials::Patches;
 
-/// Why a run waits for GitHub's macOS machines alone.
-const SANDBOXED: &str =
-    "a test of it starts a sandbox, which macOS refuses inside a member's";
 /// Why a run of trials waits for the other machine alone.
 const TRIES: &str = "it tests the change without each of its rules";
 /// How long GitHub's machines have for a run. Three jobs wait 15 minutes each for a machine.
@@ -230,8 +238,8 @@ pub struct AddArgs {
     /// A clone in the work folder of a member of another harness than Claude Code has this by itself.
     #[arg(long, value_name = "WHY", conflicts_with = "mac")]
     server: Option<String>,
-    /// Everybody may read its files while it runs: for a test that starts a sandbox, which GitHub's Mac runs from a public
-    /// branch, on files that GitHub does not show yet.
+    /// Everybody may read its files while it runs: GitHub's machines then run every test of them from a public branch,
+    /// though GitHub does not show them yet.
     #[arg(long, conflicts_with = "mac")]
     public: bool,
     /// Why every test runs, in one line: else `cargo test --workspace`, `--test <file>` and `-p <crate>` keep to those that
@@ -243,6 +251,10 @@ pub struct AddArgs {
     /// differs from that commit can affect, until the first one fails; where there are none, nothing starts.
     #[arg(long, conflicts_with = "all")]
     trial: bool,
+    /// Runs the files of this commit of the clone, by its full id, whatever lies in the folder: for a commit that you read. It
+    /// starts over a copy or not at all.
+    #[arg(long, value_name = "SHA", requires = "mac", conflicts_with = "trial")]
+    commit: Option<Sha>,
     /// A folder with a patch for each rule of the commit that is checked out, `<what the rule does>.patch`, which takes it
     /// out: one run tests the commit as it is, then without each rule, and answers with a table of which test fell. It
     /// runs what each patch can affect, on the other machine alone.
@@ -251,9 +263,17 @@ pub struct AddArgs {
     /// The command, after `--`: its program and words, read by no shell.
     #[arg(last = true, required = true)]
     command: Vec<String>,
-    /// The run whose push it is a check of.
+    /// The push that it is a check of.
     #[arg(skip)]
-    push: Option<u64>,
+    push: Option<PushOf>,
+}
+
+/// The run of a push, for a check of it.
+#[derive(Clone, Debug)]
+struct PushOf {
+    run: u64,
+    /// Whose push it is: its run is a process of its own, which no session starts a command from.
+    owner: String,
 }
 
 /// `co run list`.
@@ -497,6 +517,12 @@ impl<'c, 'e> Queue<'c, 'e> {
     pub(crate) fn process(place: Place) -> io::Result<Child> {
         let entry = serde_json::to_string(place.entry())?;
         let mut command = Command::new(std::env::current_exe()?);
+        // It outlives the session that a push came from, so it speaks for the owner that its file names.
+        if place.entry().target().is_some() {
+            for name in Session::VARIABLES {
+                command.env_remove(name);
+            }
+        }
         place.hand_to(command.args(["run", TURN]).arg(entry))
     }
 
@@ -547,10 +573,15 @@ impl<'c, 'e> Queue<'c, 'e> {
         }
     }
 
-    /// Whether GitHub's macOS machines run it, since a test that it picks starts a sandbox.
+    /// Whether a test that it picks starts a sandbox, so that the manager runs it. With `--mac` it is queued only where no
+    /// sandbox holds whoever adds it, since the run would start in the same one.
     fn hosted(&self, what: &What, lanes: &Lanes) -> Result<bool, Refusal> {
-        // A push waits for no machine of GitHub.
-        if what.mac.is_some() || what.push.is_some() || what.github == Some(Host::Linux) {
+        // The check of a push goes to another machine, which leaves such a test out.
+        let is_held = || Process(Pid::own().0).sandboxed();
+        if what.push.is_some()
+            || what.mac.is_some() && !is_held()
+            || what.github == Some(Host::Linux)
+        {
             return Ok(false);
         }
         match self.starts(what.repo.as_ref(), Lane::Away, lanes)? {
@@ -624,7 +655,12 @@ impl<'c, 'e> Queue<'c, 'e> {
     /// Refuses a run over files of a public repository that name this company: the push would refuse them after the wait.
     /// What its `main` holds as it is here went through a push.
     /// Tests called by name, the step between two changes, go all the same.
-    fn unnamed(&self, files: &Files, command: &[String]) -> Result<(), Refusal> {
+    fn unnamed(
+        &self,
+        files: &Files,
+        command: &[String],
+        commit: Option<&Sha>,
+    ) -> Result<(), Refusal> {
         let public = |repo: &Repo| {
             PUBLIC_REPOSITORIES
                 .iter()
@@ -639,7 +675,19 @@ impl<'c, 'e> Queue<'c, 'e> {
             self.company.home()?,
             self.company.env().clone(),
         )?;
-        let finds = names.files(&files.clone, files.changed()?)?;
+        let names = match commit {
+            Some(_) => names.steady(),
+            None => names,
+        };
+        let finds = match commit {
+            // Its folder may hold other files by now.
+            Some(commit) => {
+                let nothing = "0".repeat(commit.as_str().len());
+                let push = format!("refs/heads/run {commit} refs/heads/run {nothing}\n");
+                names.push(&files.clone, "origin", &push)?
+            }
+            None => names.files(&files.clone, files.changed()?)?,
+        };
         if finds.is_empty() {
             return Ok(());
         }
@@ -655,7 +703,10 @@ impl<'c, 'e> Queue<'c, 'e> {
         let Some(git) = GitDir::of(folder) else {
             return Ok(None)
         };
-        let Some(repo) = git.origin().filter(|repo| lanes.sends(repo).is_some()) else {
+        let Some(repo) = git
+            .repository(places(), &self.company.records_home()?)
+            .filter(|repo| lanes.sends(repo).is_some())
+        else {
             return Ok(None);
         };
         Ok(match self.starts(Some(&repo), Lane::Away, lanes)? {
@@ -694,7 +745,15 @@ impl<'c, 'e> Queue<'c, 'e> {
             })));
         }
         if let Some(copies) = repo.and_then(|repo| lanes.copies(repo, lane, &self.runs)) {
-            return Ok(Starts::Copy(Box::new(copies)));
+            // Tests of co itself read code with its clippy. A program that was built without one carries none.
+            let clippy = Some(Carried::OURS.packed).filter(|packed| {
+                !packed.is_empty()
+                    && repo.is_some_and(|repo| repo.to_string() == *PROGRAM_REPOSITORY)
+            });
+            return Ok(Starts::Copy(Box::new(match clippy {
+                Some(packed) => copies.carrying(TESTED_CLIPPY, packed),
+                None => copies,
+            })));
         }
         Ok(self
             .script(repo, lane, lanes)?
@@ -911,6 +970,7 @@ impl AddArgs {
             public: false,
             all: None,
             trial: false,
+            commit: None,
             trials: None,
             command,
             push: None,
@@ -948,8 +1008,16 @@ impl AddArgs {
             None => queue.look(&folder, lanes)?,
             Some(_) => None,
         };
+        let home = queue.company.records_home()?;
         Ok(Ground {
-            files: Files::of(&folder)?,
+            files: match &self.commit {
+                Some(commit) => {
+                    let repo = GitDir::of(&folder)
+                        .and_then(|git| git.repository(places(), &home));
+                    Files::at(&folder, repo, commit)
+                }
+                None => Files::of(&folder, &home),
+            }?,
             look,
             heads: HeadAsk::default(),
         })
@@ -979,7 +1047,7 @@ impl AddArgs {
             files.builds(&self.command)?;
             // The hook of a push has searched its commits, and the folder may hold other files by now.
             if self.push.is_none() {
-                queue.unnamed(&files, &self.command)?;
+                queue.unnamed(&files, &self.command, self.commit.as_ref())?;
             }
         }
         let sends = self.server.is_some() && self.push.is_none();
@@ -996,6 +1064,7 @@ impl AddArgs {
             command: &self.command,
             all: self.all.as_deref(),
             trial: self.trial,
+            of_commit: self.commit.is_some(),
             since: None,
         };
         let choice = match &self.trials {
@@ -1009,7 +1078,10 @@ impl AddArgs {
             Choice::Nothing(said) => return Ok((files.repo, Added::Nothing(said))),
         };
         let store = queue.company.reader()?;
-        let owner = queue.company.caller(store)?;
+        let owner = match &self.push {
+            Some(push) => push.owner.clone(),
+            None => queue.company.caller(store)?,
+        };
         let role = store
             .roster()?
             .member(&owner)
@@ -1022,6 +1094,7 @@ impl AddArgs {
             clone: files.clone,
             folder: files.folder,
             commit: files.commit,
+            of_commit: self.commit.is_some(),
             tree: Some(files.tree),
             lane,
             command: self.command,
@@ -1037,7 +1110,7 @@ impl AddArgs {
             in_turn: None,
             picked,
             trial: self.trial,
-            push: self.push.map(OfPush::Checks),
+            push: self.push.map(|push| OfPush::Checks(push.run)),
             adder: Adder { role, sends },
         };
         // Its answer takes the longest, so all else goes on beside it. What fails here is told where the answer is read.
@@ -1047,8 +1120,7 @@ impl AddArgs {
             tracing::debug!(%error, "co run: GitHub's jobs are not asked for yet");
         }
         if queue.hosted(&what, lanes)? {
-            what.github = Some(Host::Mac);
-            what.server.get_or_insert_with(|| SANDBOXED.to_owned());
+            return Err(what.asked_for()?);
         }
         if lanes.leaves(&what) {
             what.lane = Lane::Away;
@@ -1068,14 +1140,27 @@ impl AddArgs {
                 what.clone.join(&what.folder)
             }
         };
-        let copied = ![&first, &back]
-            .iter()
-            .any(|starts| matches!(starts, Starts::Folder));
-        let keep = if copied {
-            "on the files as they are now; keep the folder until it ends"
-        } else {
-            "in the folder itself: change no file there before it starts, or it may not start, and keep the folder until \
-             it ends"
+        let both = [&first, &back];
+        let copied = match &self.commit {
+            Some(_) => both.iter().all(|starts| matches!(starts, Starts::Copy(_))),
+            None => !both.iter().any(|starts| matches!(starts, Starts::Folder)),
+        };
+        let keep = match (&self.commit, copied) {
+            (Some(commit), true) => {
+                format!("on the files of the commit {commit}; keep the clone until it ends")
+            }
+            (Some(_), false) => {
+                return Err(Refusal::new(
+                    "not queued: a run of `--commit` starts over a copy, and one of this repository would start in the clone's \
+                     own folder, on the files that lie there",
+                ))
+            }
+            (None, true) => {
+                "on the files as they are now; keep the folder until it ends".to_owned()
+            }
+            (None, false) => "in the folder itself: change no file there before it starts, or it may not start, and keep the \
+                              folder until it ends"
+                .to_owned(),
         };
         let new = match (&what.repo, lanes.leaving()) {
             (Some(repo), Some(leaves))
@@ -1451,6 +1536,7 @@ impl HoldArgs {
             clone: queue.company.main_checkout()?,
             folder: PathBuf::new(),
             commit: None,
+            of_commit: false,
             tree: None,
             command: Vec::new(),
             lane: Lane::Main,

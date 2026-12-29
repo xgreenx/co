@@ -5,6 +5,7 @@ use co_core::{
     LintsPassed,
     NamesChange,
     Refusal,
+    Sha,
     UnreadFiles,
 };
 
@@ -23,6 +24,8 @@ use crate::company::{
 pub struct LintsPass {
     /// Which.
     pub change: ChangeName,
+    /// The commit that they pass at alone; none where they pass at each.
+    pub sha: Option<Sha>,
     /// The files.
     pub files: Vec<String>,
     /// Why they can't wait for the mend.
@@ -53,12 +56,13 @@ impl LintsPass {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// The files of `change` that its merge waits for no lint at, with these lints.
+    /// The files of `change` that its merge at `head` waits for no lint at, with these lints.
     pub fn lints_passed(
         &self,
         change: &impl NamesChange,
+        head: &Sha,
     ) -> Result<UnreadFiles, CompanyError> {
-        Ok(self.store.as_ref().tasks()?.lints_passed(change))
+        Ok(self.store.as_ref().tasks()?.lints_passed(change, head))
     }
 }
 
@@ -83,6 +87,7 @@ impl Company<'_> {
             }
             let passed = LintsPassed {
                 url: pass.change.clone().into(),
+                sha: pass.sha.clone(),
                 files: files.clone(),
                 because: words.join(" "),
             };

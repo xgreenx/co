@@ -39,6 +39,7 @@ use co_store::{
 
 use crate::{
     allowance::InWork,
+    at_rest::EachMoves,
     company::{
         Company,
         CompanyError,
@@ -91,12 +92,14 @@ pub struct Ready {
 }
 
 impl Split {
-    /// The split of `task`, whose plan `board` holds, among `members` by what `limits` lets each take.
+    /// The split of `task`, whose plan `board` holds, among `members` by what `limits` lets each take
+    /// and what `moves` goes on with beside them.
     pub(crate) fn of(
         board: &Board<'_>,
         task: &TaskId,
         members: &[Member],
         limits: &StaffLimits,
+        moves: &EachMoves,
     ) -> Split {
         let Some((task, rows)) = board.planned(task.as_str()) else {
             return Split::default();
@@ -116,7 +119,7 @@ impl Split {
                 .filter(|(_, points)| *points > u32::from(board.allowance))
                 .collect(),
             shared: order.shared(task),
-            ready: Ready::of(board, task, members, limits),
+            ready: Ready::of(board, task, members, limits, moves),
             ring: ids(order.ring()),
         }
     }
@@ -124,12 +127,13 @@ impl Split {
 
 impl Ready {
     /// Those of `task` by the role each row is free for: the rows that [`Board::vacant`] has offered, and those of
-    /// `members` that can take one of them and have nothing in work.
+    /// `members` that can take one of them and have nothing in work beside what `moves` goes on with.
     fn of(
         board: &Board<'_>,
         task: &Task,
         members: &[Member],
         limits: &StaffLimits,
+        moves: &EachMoves,
     ) -> BTreeMap<String, Ready> {
         let mut free: BTreeMap<&str, Vec<Row>> = BTreeMap::new();
         for (_, row) in board.vacant().filter(|(of, _)| of.id == task.id) {
@@ -142,7 +146,7 @@ impl Ready {
                 let takes = FreeRow::among(member, &rows, task, limits, None)
                     .next()
                     .is_some();
-                takes && board.now(member).in_work().rows.is_empty()
+                takes && board.in_hand(member, &moves.of(member)).rows.is_empty()
             });
             let members = able.map(|member| member.name.clone()).collect();
             let rows = rows.iter().map(|row| row.id().to_owned()).collect();
@@ -593,6 +597,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             task,
             roster.members(),
             &self.build.limits_by(&self.config.routing)?,
+            &self.moves.moves(),
         ))
     }
 

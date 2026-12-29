@@ -182,14 +182,27 @@ struct Tested {
 #[derive(Clone, Debug)]
 struct TestedRule {
     repo: Repo,
+    /// The folder of the project that it speaks of, as [`TestedRun::folder`] has it; none for the whole repository.
+    folder: Option<String>,
     globs: Globs,
-    run: String,
+    /// None for a folder without tests.
+    run: Option<String>,
+}
+
+/// A run that a row asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TestedRun<'t> {
+    /// Where it starts: `""` for the top of the repository, else a folder that ends with `/`.
+    pub folder: &'t str,
+    /// The command.
+    pub run: &'t str,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TestedRow {
     repo: String,
+    folder: Option<String>,
     globs: Option<Vec<String>>,
     run: Option<String>,
 }
@@ -205,7 +218,7 @@ enum TestedError {
     NoGlobs(Repo),
     /// One command fits no two projects.
     #[error(
-        "the tested row of \"*\" asks for every test, so it names no globs and no run"
+        "the tested row of \"*\" asks for every test, so it names no folder, no globs and no run"
     )]
     Every,
     /// Its repository does not read.
@@ -220,17 +233,31 @@ impl TryFrom<TestedRow> for TestedRule {
     type Error = TestedError;
 
     fn try_from(
-        TestedRow { repo, globs, run }: TestedRow,
+        TestedRow {
+            repo,
+            folder,
+            globs,
+            run,
+        }: TestedRow,
     ) -> Result<TestedRule, TestedError> {
         let repo: Repo = repo.parse()?;
-        let Some(run) = run.filter(|run| !run.trim().is_empty()) else {
+        let run = run.filter(|run| !run.trim().is_empty());
+        if run.is_none() && folder.is_none() {
             return Err(TestedError::NoRun(repo));
+        }
+        let globs = match (globs, &folder) {
+            (Some(globs), _) => globs,
+            // The project of a folder is tested at each change.
+            (None, Some(_)) => vec!["**".to_owned()],
+            (None, None) => return Err(TestedError::NoGlobs(repo)),
         };
-        let Some(globs) = globs else {
-            return Err(TestedError::NoGlobs(repo));
-        };
+        let folder = folder.map(|folder| match folder.trim_matches('/') {
+            "" | "." => String::new(),
+            folder => format!("{}/", folder.trim_start_matches("./")),
+        });
         Ok(TestedRule {
             repo,
+            folder,
             globs: Globs::new(globs)?,
             run,
         })
@@ -243,8 +270,8 @@ impl TryFrom<Vec<TestedRow>> for Tested {
     fn try_from(rows: Vec<TestedRow>) -> Result<Tested, TestedError> {
         let mut tested = Tested::default();
         for row in rows {
-            match (row.repo.as_str(), &row.globs, &row.run) {
-                ("*", None, None) => tested.every_test = true,
+            match (row.repo.as_str(), &row.folder, &row.globs, &row.run) {
+                ("*", None, None, None) => tested.every_test = true,
                 ("*", ..) => return Err(TestedError::Every),
                 _ => tested.rules.push(row.try_into()?),
             }
@@ -337,25 +364,57 @@ impl MergeTable {
             .is_some_and(|tasks| tasks.iter().any(|named| named == task))
     }
 
+    fn tested_rules(&self, repo: &Repo) -> impl Iterator<Item = &TestedRule> {
+        let rules = self.tested.rules.iter();
+        rules.filter(move |rule| rule.repo == *repo)
+    }
+
     /// Whether some paths of the repo ask a test run of a pull request that changes them.
     pub fn asks_runs(&self, repo: &Repo) -> bool {
-        self.tested.rules.iter().any(|rule| rule.repo == *repo)
+        self.tested_rules(repo).any(|rule| rule.run.is_some())
     }
 
     /// Whether a merge in the repo that no server checks asks for a run of all its tests: the row of `*` does, for each repo
-    /// that no other row names.
+    /// of which no other row speaks as a whole.
     pub fn asks_every_test(&self, repo: &Repo) -> bool {
-        self.tested.every_test && !self.asks_runs(repo)
+        self.tested.every_test && !self.speaks_of_whole(repo)
     }
 
-    /// The test runs a change of `paths` in the repo asks for that `text` does not name, in the table's order.
-    pub fn unnamed_runs(&self, repo: &Repo, paths: &[&str], text: &str) -> Vec<String> {
-        self.tested
-            .rules
-            .iter()
-            .filter(|rule| rule.repo == *repo && !text.contains(&rule.run))
+    /// Whether a row of the repo names no folder: it stands in place of every command that is found there.
+    pub fn speaks_of_whole(&self, repo: &Repo) -> bool {
+        self.tested_rules(repo).any(|rule| rule.folder.is_none())
+    }
+
+    /// Whether a row names the repo.
+    pub fn names(&self, repo: &Repo) -> bool {
+        self.tested_rules(repo).next().is_some()
+    }
+
+    /// Whether a row of the repo says how the project in `folder` is tested, or that it has no tests.
+    pub fn speaks_of(&self, repo: &Repo, folder: &str) -> bool {
+        self.tested_rules(repo)
+            .any(|rule| rule.folder.as_deref() == Some(folder))
+    }
+
+    /// The test runs that the rows of the repo ask for of a change of `paths`, in the table's order.
+    pub fn asked_runs(&self, repo: &Repo, paths: &[&str]) -> Vec<TestedRun<'_>> {
+        self.tested_rules(repo)
             .filter(|rule| paths.iter().any(|path| rule.globs.holds(path)))
-            .map(|rule| rule.run.clone())
+            .filter_map(|rule| {
+                Some(TestedRun {
+                    folder: rule.folder.as_deref().unwrap_or_default(),
+                    run: rule.run.as_deref()?,
+                })
+            })
+            .collect()
+    }
+
+    /// Those of [`MergeTable::asked_runs`] that `text` does not name.
+    pub fn unnamed_runs(&self, repo: &Repo, paths: &[&str], text: &str) -> Vec<String> {
+        let asked = self.asked_runs(repo, paths).into_iter();
+        asked
+            .filter(|asked| !text.contains(asked.run))
+            .map(|asked| asked.run.to_owned())
             .collect()
     }
 }

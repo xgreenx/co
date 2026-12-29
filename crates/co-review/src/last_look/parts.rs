@@ -1,9 +1,6 @@
 //! What a look saw of each part of its row, by the numbers that the parts are shown with.
 
-use std::{
-    fmt,
-    str::FromStr,
-};
+use std::str::FromStr;
 
 use co_core::{
     Found,
@@ -121,17 +118,15 @@ impl Parts {
         Ok(Parts { all, told: now })
     }
 
-    /// The parts that nobody saw yet, by number.
-    pub(crate) fn unseen(&self) -> impl Iterator<Item = (usize, &str)> {
-        let all = (1..).zip(&self.all);
-        all.filter(|(_, (_, saw))| saw.is_none())
-            .map(|(number, (says, _))| (number, says.as_str()))
+    /// How many parts nobody saw yet.
+    pub(crate) fn unseen(&self) -> usize {
+        self.all.iter().filter(|(_, saw)| saw.is_none()).count()
     }
 
     /// What each part showed, and those that nothing is said of. Where one alone is left and nothing is told of it, what the
     /// member `said` of the row is of that one; a row of one part has no more to say than that.
     pub(crate) fn ends(self, said: &str) -> (Vec<PartSeen>, Vec<String>) {
-        let unseen = self.unseen().count();
+        let unseen = self.unseen();
         if self.all.len() == 1 && unseen == 1 {
             return (Vec::new(), Vec::new());
         }
@@ -144,18 +139,5 @@ impl Parts {
             }
         }
         (shown, unsaid)
-    }
-}
-
-/// The unseen ones with their numbers, a line each; nothing of a row of one part.
-impl fmt::Display for Parts {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.all.len() < 2 {
-            return Ok(());
-        }
-        for (number, says) in self.unseen() {
-            writeln!(f, "{number}. {says}")?;
-        }
-        Ok(())
     }
 }

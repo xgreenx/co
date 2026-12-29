@@ -49,6 +49,7 @@ mod refusal;
 pub mod replace;
 mod role;
 mod row_id;
+mod sandbox_tests;
 mod scope;
 mod scoped;
 mod seen;
@@ -64,6 +65,7 @@ mod tool_use;
 mod url_path;
 mod way;
 mod whole;
+mod wording;
 mod written;
 
 pub use ancestry::{
@@ -212,7 +214,11 @@ pub use file_stamp::{
     FileStamp,
     LastChange,
 };
-pub use git_dir::GitDir;
+pub use git_dir::{
+    GitDir,
+    Origin,
+    RefFiles,
+};
 pub use globs::Globs;
 pub use heard::{
     Seen,
@@ -287,6 +293,7 @@ pub use process::{
     Sessions,
     SessionsError,
     StartsAlone,
+    SteadyGit,
     System,
     UNSTARTED,
     Wakes,
@@ -330,6 +337,7 @@ pub use row_id::{
     RowIdError,
     WordId,
 };
+pub use sandbox_tests::SANDBOX_TESTS;
 pub use scope::{
     InScope,
     ScopeName,
@@ -398,4 +406,5 @@ pub use way::{
     Way,
 };
 pub use whole::Whole;
+pub use wording::Wording;
 pub use written::named;
