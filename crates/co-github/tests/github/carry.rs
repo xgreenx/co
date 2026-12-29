@@ -261,17 +261,8 @@ mod carries {
         (case, a)
     }
 
-    /// Break: `contains` false, or the chain carrying nothing.
-    #[test]
-    fn a_clean_merge_of_the_base_carries_every_verdict() {
-        let (mut case, a) = case("a_clean_merge_of_the_base_carries_every_verdict");
-        case.main_moves("main moved");
-        let b = case.merge_base(&[]);
-        case.head(&b);
-        assert_eq!(case.carried(&b), vec![a]);
-    }
-
-    /// Break: ask for the merge's lines once the branch has answered that it holds the commit merged in.
+    /// A clean merge of the base carries every verdict. Breaks: ask for the merge's lines once the branch has answered
+    /// that it holds the commit merged in; `contains` false; or the chain carrying nothing.
     #[test]
     fn a_merge_s_base_and_its_lines_are_asked_for_together() {
         let (mut case, a) = case("a_merge_s_base_and_its_lines_are_asked_for_together");
@@ -330,21 +321,9 @@ mod carries {
         assert_eq!(case.carried(&c), Vec::<String>::new());
     }
 
-    /// Two merges carry link by link, nearest first, so the latest verdict of a member reads first. Break: the chain
-    /// stopping after its first link.
-    #[test]
-    fn two_merges_carry_link_by_link() {
-        let (mut case, a) = case("two_merges_carry_link_by_link");
-        case.main_moves("main moved 1");
-        let b1 = case.merge_base(&[]);
-        case.main_moves("main moved 2");
-        let b2 = case.merge_base(&[]);
-        case.head(&b2);
-        assert_eq!(case.carried(&b2), vec![b1, a]);
-    }
-
-    /// The verdicts sit at the first merge, and a read for the second link fails. Break: the chain returning the heads
-    /// found before the failure.
+    /// The verdicts sit at the first merge, and a read for the second link fails. Without that
+    /// failure two merges carry link by link, nearest first, so the latest verdict of a member reads first. Breaks: the
+    /// chain stopping after its first link; or returning the heads found before the failure.
     #[test]
     fn a_read_that_fails_voids_the_whole_chain() {
         let (mut case, a) = case("a_read_that_fails_voids_the_whole_chain");

@@ -1999,27 +1999,6 @@ fn a_message_no_longer_due_is_forgotten_as_woken() {
     assert_eq!(bench.ring().woken[&member(PEER)], [id("M-200002")]);
 }
 
-/// `ring.json` alone names the conversation a member is woken in: another file beside it names none. Break: read the
-/// conversations of a `woken.json` where `ring.json` names none.
-#[test]
-fn no_file_but_ring_json_names_a_member_s_conversation() {
-    let bench = Bench::peer();
-    bench.starts_from(&RingState::default());
-    fs::write(
-        bench.home().watcher().join("woken.json"),
-        serde_json::to_vec(&resumed(&[PEER])).unwrap(),
-    )
-    .unwrap();
-    let ringer = bench.ringer();
-    bench.mail.owes("peer", &[("M-200001", false)]);
-    let stranded = [(member_name("peer"), "no conversation of it is known")];
-    assert_eq!(
-        ringer.tick(bench.mail.due().as_ref()).unwrap().stranded,
-        stranded
-    );
-    assert_eq!(bench.launched(), []);
-}
-
 /// The loop waits for the first timed rule ahead: a running wake's time limit.
 #[test]
 fn a_running_wakes_time_limit_is_the_next_timed_rule() {

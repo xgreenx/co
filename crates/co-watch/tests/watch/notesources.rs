@@ -187,15 +187,6 @@ fn a_note_goes_back_once_its_words_left_the_file() -> Outcome {
     Ok(())
 }
 
-/// Break: a file that is gone taken for one that does not read.
-#[test]
-fn a_note_goes_back_once_its_file_is_gone() -> Outcome {
-    let mut desk = Desk::open()?;
-    desk.file(None);
-    assert_eq!(desk.pass()?, State::Waiting);
-    Ok(())
-}
-
 /// Break: a read that failed taken for a file that is gone, and a GitHub outage sends every note back.
 #[test]
 fn a_file_that_does_not_read_moves_nothing() -> Outcome {
@@ -207,7 +198,7 @@ fn a_file_that_does_not_read_moves_nothing() -> Outcome {
 }
 
 /// Breaks: send a note back at every pass, and it never stays with the members its reader shows it to; never forget
-/// it, and the next loss goes unseen.
+/// it, and the next loss goes unseen; or take a file that is gone for one that does not read.
 #[test]
 fn a_note_its_reader_kept_goes_back_only_at_the_next_loss() -> Outcome {
     let mut desk = Desk::open()?;
