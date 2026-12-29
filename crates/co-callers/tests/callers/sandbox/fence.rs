@@ -227,6 +227,12 @@ impl Project {
             .transpose()?)
     }
 
+    /// The pid that the project left in `pid`.
+    fn pid(&self) -> Outcome<Option<Process>> {
+        let pid = self.word("pid")?.map(|pid| pid.trim().parse());
+        Ok(pid.transpose()?.map(Process))
+    }
+
     /// Why its build gave nothing, whatever ended it: no other try is worth its time.
     fn refused(&self, bounds: Bounds) -> Outcome<String> {
         self.refused_by(bounds, &System::default())
@@ -257,18 +263,86 @@ impl Project {
         Ok((index.lacks()?, true))
     }
 
-    /// What ended the build of our own code in the fence, and whether each other try ends so too.
-    fn ended(&self, bounds: Bounds) -> Outcome<(String, bool)> {
+    /// What ended the build of our own code in the fence, and whether each other try ends so too; `runner` starts each command.
+    fn ended(
+        &self,
+        bounds: Bounds,
+        runner: &dyn CommandRunner,
+    ) -> Outcome<(String, bool)> {
         let commit = self.clone.path().commit_all("the project");
-        self.lacks(&commit, Whose::Fenced(bounds), &System::default())
+        self.lacks(&commit, Whose::Fenced(bounds), runner)
     }
 
-    /// That the process whose pid the project left in `name` is gone.
-    fn is_gone(&self, name: &str) -> Outcome {
-        let pid = self.word(name)?.ok_or("it left no pid")?;
-        let entry = Process(pid.trim().parse()?).entry();
-        assert!(entry.is_none_or(|entry| entry.exited), "{pid} still runs");
+    /// That the process whose pid the project left in `pid` is gone.
+    fn is_gone(&self) -> Outcome {
+        let pid = self.pid()?.ok_or("it left no pid")?;
+        assert!(!pid.runs(), "{pid:?} still runs");
         Ok(())
+    }
+}
+
+/// Whether a process goes on.
+trait Lives {
+    fn runs(&self) -> bool;
+}
+
+impl Lives for Process {
+    fn runs(&self) -> bool {
+        self.entry().is_some_and(|entry| !entry.exited)
+    }
+}
+
+/// Runs what the system runs, and looks before each command at what the build script of a project left. What does not compile
+/// is parsed in a second fence, which ends whatever an earlier one left and empties the folder for a moment.
+struct Looks<'p> {
+    project: &'p Project,
+    seen: Mutex<Option<Seen>>,
+}
+
+/// What a build script had left as the first command after it began.
+#[derive(Clone, Debug)]
+struct Seen {
+    /// How many programs it says that it started.
+    started: Option<String>,
+    /// Whether the one that left its group went on.
+    runs: bool,
+}
+
+impl<'p> Looks<'p> {
+    fn at(project: &'p Project) -> Looks<'p> {
+        Looks {
+            project,
+            seen: Mutex::default(),
+        }
+    }
+
+    fn look(&self) -> Outcome {
+        let mut seen = self.seen.lock().expect("no test panics with it");
+        if seen.is_none()
+            && let Some(pid) = self.project.pid()?
+        {
+            *seen = Some(Seen {
+                started: self.project.word("started")?,
+                runs: pid.runs(),
+            });
+        }
+        Ok(())
+    }
+
+    /// What the script left, whose program was gone before anything else began.
+    fn ended(&self) -> Outcome<Seen> {
+        self.look()?;
+        let seen = self.seen.lock().expect("no test panics with it").clone();
+        let seen = seen.ok_or("it left no pid")?;
+        assert!(!seen.runs, "what it started still runs");
+        Ok(seen)
+    }
+}
+
+impl CommandRunner for Looks<'_> {
+    fn run(&self, command: &Told) -> Result<Done, RunError> {
+        self.look().expect("what it left is read");
+        System::default().run(command)
     }
 }
 
@@ -1014,7 +1088,7 @@ fn main() {{
 fn what_a_build_leaves_running_is_ended() -> Outcome {
     let project = Project::of(&[("build.rs", &leaves_one(""))])?;
     project.compiled(Bounds::default())??;
-    project.is_gone("pid")
+    project.is_gone()
 }
 
 /// Breaks: tell what the compiler says of other people's code, which their macros and build scripts write; or try it again.
@@ -1039,10 +1113,12 @@ fn code_of_others_that_does_not_compile_is_told_in_our_words() -> Outcome {
 fn a_build_that_never_ends_is_ended() -> Outcome {
     let project = Project::whose_script_is_compiled("loop {}")?;
     let began = Instant::now();
-    let (ended, is_final) = project.ended(Bounds {
+    let looks = Looks::at(&project);
+    let bounds = Bounds {
         time: Duration::from_secs(20),
         ..Bounds::default()
-    })?;
+    };
+    let (ended, is_final) = project.ended(bounds, &looks)?;
     assert!(
         !is_final && ended.contains("it took longer than 20s"),
         "{ended}"
@@ -1052,7 +1128,8 @@ fn a_build_that_never_ends_is_ended() -> Outcome {
         "{:?}",
         began.elapsed()
     );
-    project.is_gone("pid")
+    looks.ended()?;
+    Ok(())
 }
 
 /// Break: end the first process alone, or none before the time is over.
@@ -1061,7 +1138,7 @@ fn a_build_that_is_told_to_stop_ends_with_all_it_started() -> Outcome {
     let project = Project::whose_script_is_compiled("loop {}")?;
     let (kept, began) = (project.kept()?, Instant::now());
     let pid = kept.join("moment/pid");
-    let stop = kept.with_extension(STOP);
+    let (stop, looks) = (kept.with_extension(STOP), Looks::at(&project));
     let refused = thread::scope(|scope| {
         scope.spawn(|| {
             // It is there once the build script runs; without one the build ends by its time.
@@ -1074,12 +1151,13 @@ fn a_build_that_is_told_to_stop_ends_with_all_it_started() -> Outcome {
             }
             fs::write(&stop, "").expect("written");
         });
-        project.refused(Bounds::default())
+        project.refused_by(Bounds::default(), &looks)
     });
     fs::remove_file(&stop)?;
     let refused = refused?;
     assert!(refused.contains("it was stopped"), "{refused}");
-    project.is_gone("pid")
+    looks.ended()?;
+    Ok(())
 }
 
 /// Breaks: count the memory of the first process alone; tell nobody that the next build ends so too.
@@ -1091,15 +1169,18 @@ fn a_build_that_takes_too_much_memory_is_ended() -> Outcome {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }";
     let project = Project::of(&[("build.rs", &leaves_one(then))])?;
-    let (ended, is_final) = project.ended(Bounds {
+    let looks = Looks::at(&project);
+    let bounds = Bounds {
         memory: Bytes(2 * Bytes::GB),
         ..Bounds::default()
-    })?;
+    };
+    let (ended, is_final) = project.ended(bounds, &looks)?;
     assert!(
         is_final && ended.contains("it took more than 2.0 GB of memory"),
         "{ended}"
     );
-    project.is_gone("pid")
+    looks.ended()?;
+    Ok(())
 }
 
 /// Breaks: count the folder once; tell nobody that the next build ends so too.
@@ -1111,15 +1192,18 @@ fn a_build_that_writes_too_much_is_ended() -> Outcome {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }";
     let project = Project::of(&[("build.rs", &leaves_one(then))])?;
-    let (ended, is_final) = project.ended(Bounds {
+    let looks = Looks::at(&project);
+    let bounds = Bounds {
         folder: Bytes(Bytes::GB / 2),
         ..Bounds::default()
-    })?;
+    };
+    let (ended, is_final) = project.ended(bounds, &looks)?;
     assert!(
         is_final && ended.contains("it wrote more than 500 MB"),
         "{ended}"
     );
-    project.is_gone("pid")
+    looks.ended()?;
+    Ok(())
 }
 
 /// Break: leave out the limit that the system holds.
@@ -1133,15 +1217,17 @@ fn a_build_that_starts_program_after_program_is_ended() -> Outcome {
     }
     loop {}";
     let project = Project::whose_script_is_compiled(then)?;
-    let refused = project.refused(Bounds {
+    let looks = Looks::at(&project);
+    let bounds = Bounds {
         time: Duration::from_secs(60),
         processes: 60,
         ..Bounds::default()
-    })?;
+    };
+    let refused = project.refused_by(bounds, &looks)?;
     assert!(refused.contains("error: it "), "{refused}");
-    let started: u32 = project.word("started")?.ok_or("none")?.parse()?;
+    let started: u32 = looks.ended()?.started.ok_or("none")?.parse()?;
     assert!(started < 300, "{started}");
-    project.is_gone("pid")
+    Ok(())
 }
 
 /// A folder of this user beside the build, with what `stand` takes away in a checkout.
