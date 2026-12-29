@@ -1593,6 +1593,38 @@ fn a_merge_that_asks_something_starts_once_that_is_answered() -> Outcome {
     Ok(())
 }
 
+/// Break: start the merge all the same, or don't say that nothing merged.
+#[test]
+fn a_merge_whose_answer_is_not_kept_does_not_start() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let request = MergeRequest {
+        pr: URL.parse()?,
+        sha: HEAD.parse()?,
+        unnamed: None,
+        read: None,
+        decision: None,
+        reverts: None,
+    };
+    let asks = Answered {
+        full: true,
+        ..Answered::by(Some("named it"))
+    };
+    let github = Answers::of([]);
+    let by = Merging {
+        asks: Some(&asks),
+        ..github.merging()
+    };
+    let mut co = desk.co("manager");
+    let attempt = co.merge(by, slice::from_ref(&request), |_, _| ()).next();
+    let why = attempt.ok_or("the attempt")?.merged.expect_err("no answer");
+    assert_eq!(
+        why.to_string(),
+        format!("{URL} is not merged: its answer is not kept: the disk is full")
+    );
+    assert_eq!(github.starts.get(), 0);
+    Ok(())
+}
+
 /// The doer's own look comes later than the read of the stops, and an account marks a draft ready to merge it. Break:
 /// leave the draft of that look out, and a member merges what its author holds back.
 #[test]

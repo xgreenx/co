@@ -884,7 +884,12 @@ impl Company<'_, Store> {
             // It may take seconds, in which a stop can come.
             before(request, method);
             if let Some((asks, asked)) = by.asks.zip(asked) {
-                asks.keeps(&asked)?;
+                asks.keeps(&asked).map_err(|why| {
+                    let pr = &request.pr;
+                    Refusal::new(format!(
+                        "{pr} is not merged: its answer is not kept: {why}"
+                    ))
+                })?;
             }
             let yes = self.unstopped(by.github, request, yes)?;
             if let Some((task_id, proven)) = pinned {
