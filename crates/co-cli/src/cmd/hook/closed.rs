@@ -1878,40 +1878,7 @@ impl Look<'_> {
             // A wildcard prints the names of files.
             return args.filter(|arg| arg.contains(WILDCARDS)).collect();
         }
-        if let Some((_, valued)) = SEARCHERS.iter().find(|(name, _)| *name == program) {
-            return searched(args, valued);
-        }
-        if program == "co" && ran.verb() == Some("recall") {
-            // Its words are a question.
-            return Vec::new();
-        }
-        if program == "find" {
-            let runs = ran.args.iter().any(|arg| RUNNERS.contains(&arg.as_str()));
-            let words: Vec<&str> = args.collect();
-            return kept_in(&words, runs);
-        }
-        let speaks = SPEAKERS.contains(&program);
-        let digs =
-            program == "git" && matches!(ran.verb(), Some("diff" | "log" | "show"));
-        let packs = matches!(program, "bsdtar" | "gtar" | "rsync" | "tar" | "zip");
-        let text = |option: &str| {
-            let left_out = option == "--exclude" || program == "zip" && option == "-x";
-            speaks && SAYS.contains(&option)
-                || digs && SEARCHES.contains(&option)
-                || packs && left_out
-        };
-        let mut before = "";
-        args.filter(|arg| {
-            let said = text(before);
-            // `zip -x` takes each name up to the next option.
-            if !(said && program == "zip" && !arg.starts_with('-')) {
-                before = arg;
-            }
-            let joined = digs && arg.starts_with("--grep=")
-                || packs && arg.starts_with("--exclude=");
-            !said && !joined
-        })
-        .collect()
+        ran.unsaid()
     }
 
     /// The closed path in the text of a program.
@@ -2550,8 +2517,56 @@ fn kept_in<'r>(args: &[&'r str], runs: bool) -> Vec<&'r str> {
     .collect()
 }
 
+/// A command whose arguments hold text beside what it works on.
+pub(crate) trait Unsaid {
+    /// Its arguments without that text: the pattern of a search, the names that `find` looks for, a message, a question to
+    /// `co recall`, and what a packer leaves out.
+    fn unsaid(&self) -> Vec<&str>;
+}
+
+impl Unsaid for Ran {
+    fn unsaid(&self) -> Vec<&str> {
+        let args = self.args.iter().map(String::as_str);
+        let program = self.program.as_str();
+        if let Some((_, valued)) = SEARCHERS.iter().find(|(name, _)| *name == program) {
+            return searched(args, valued);
+        }
+        if program == "co" && self.verb() == Some("recall") {
+            // Its words are a question.
+            return Vec::new();
+        }
+        if program == "find" {
+            let runs = self.args.iter().any(|arg| RUNNERS.contains(&arg.as_str()));
+            let words: Vec<&str> = args.collect();
+            return kept_in(&words, runs);
+        }
+        let speaks = SPEAKERS.contains(&program);
+        let digs =
+            program == "git" && matches!(self.verb(), Some("diff" | "log" | "show"));
+        let packs = matches!(program, "bsdtar" | "gtar" | "rsync" | "tar" | "zip");
+        let text = |option: &str| {
+            let left_out = option == "--exclude" || program == "zip" && option == "-x";
+            speaks && SAYS.contains(&option)
+                || digs && SEARCHES.contains(&option)
+                || packs && left_out
+        };
+        let mut before = "";
+        args.filter(|arg| {
+            let said = text(before);
+            // `zip -x` takes each name up to the next option.
+            if !(said && program == "zip" && !arg.starts_with('-')) {
+                before = arg;
+            }
+            let joined = digs && arg.starts_with("--grep=")
+                || packs && arg.starts_with("--exclude=");
+            !said && !joined
+        })
+        .collect()
+    }
+}
+
 /// The arguments of a searcher that name a file: all but its pattern. `valued` are its short options that take a value.
-fn searched<'r>(
+pub(crate) fn searched<'r>(
     mut args: impl Iterator<Item = &'r str> + Clone,
     valued: &str,
 ) -> Vec<&'r str> {

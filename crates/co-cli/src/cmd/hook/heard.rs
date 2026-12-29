@@ -1,8 +1,8 @@
 //! What one step of a session says to a note's event: the lines of its command, the file its tool wrote, what it
 //! answered, or a message that came. The hook asks it at each call, and `co memory propose` over the members' last days.
 //!
-//! Words are looked for as they stand: a line that quotes a command holds its words too. A call that speaks, one with
-//! `co msg` or another of [`SPEAKS`], says nothing of its own.
+//! A command says its words, without the text it carries: the pattern of a search, a message, and what it writes into a
+//! file. A call that speaks, one with `co msg` or another of [`SPEAKS`], says nothing of its own.
 
 use std::{
     collections::BTreeSet,
@@ -49,6 +49,10 @@ use crate::{
     Company,
     cmd::hook::{
         call::ToolCall,
+        closed::{
+            Unsaid as _,
+            searched,
+        },
         triggers::{
             EXITED,
             Telling,
@@ -57,7 +61,11 @@ use crate::{
         },
     },
 };
-use co_usage::shell::Ran;
+use co_usage::shell::{
+    Heredoc,
+    Ran,
+    Script,
+};
 
 /// The shells whose `-c` runs a line of commands.
 pub(crate) const SHELLS: [&str; 3] = ["sh", "bash", "zsh"];
@@ -77,17 +85,14 @@ pub(crate) const SAYS: [&str; 11] = [
     "--subject",
     "--description",
 ];
-/// The words of a call that speaks of other calls: a question, a message, a note, a decision.
-const SPEAKS: [&str; 8] = [
-    "co recall",
-    "co msg",
-    "co memory",
-    "co decision",
-    "co-current recall",
-    "co-current msg",
-    "co-current memory",
-    "co-current decision",
-];
+/// The names of our own program.
+const OURS: [&str; 2] = ["co", "co-current"];
+/// What our own program does where it speaks of other calls: a question, a message, a note, a decision.
+const SPEAKS: [&str; 5] = ["recall", "msg", "memory", "note", "decision"];
+/// The programs that print what they are given: sent into a file, it is a text being written.
+const WRITERS: [&str; 2] = ["echo", "printf"];
+/// The options of `git grep` that take a value.
+const GIT_GREP: &str = "ABCOefm";
 /// What ends a line that goes on in the next.
 const GOES_ON: &str = "\\\n";
 /// How far back [`Firings`] looks.
@@ -140,6 +145,11 @@ impl Plain {
                 !(first.is_alphanumeric() && before.is_some_and(joins)
                     || last.is_alphanumeric() && after.is_some_and(joins))
             })
+    }
+
+    /// Where `words` stand in it, each a word of a command as a whole: `claude` stands not in `~/.claude/x`.
+    fn ran(&self, words: &Plain) -> Option<usize> {
+        format!(" {} ", self.0).find(&format!(" {} ", words.0))
     }
 
     /// Where the first of `has` stands, when one form of each stands in it, found by `at`, and none of `lacks`.
@@ -216,10 +226,11 @@ pub enum Missed {
 /// What one step of a session lets words be heard in.
 #[derive(Debug, Default)]
 pub struct Heard {
-    /// Each line of its command, none of one that speaks; or the tool's name and what it was given.
+    /// Each line of its command without the text it carries, none of one that speaks; or the tool's name and what it was
+    /// given.
     calls: Vec<Plain>,
-    /// The whole call, which was answered.
-    asked: Plain,
+    /// Each command that ran, its variables filled in, or the tool as in `calls`: they were answered.
+    ran: Vec<Plain>,
     /// The path of the file its tool wrote.
     written: Option<Plain>,
     /// That path where the file was not there before.
@@ -234,31 +245,36 @@ impl Heard {
     /// What `call` lets be heard, once it answered.
     pub fn call(call: &ToolCall) -> Heard {
         let given = &call.tool_input;
-        let whole = match &given.command {
-            Some(command) => command.clone(),
+        let (calls, ran, speaks) = match &given.command {
+            Some(command) => {
+                let filled = Ran::with_known_variables(command, "~");
+                let inner = commands(&filled);
+                let speaks = inner.iter().any(|inner| inner.ran.speaks());
+                let ran = inner.iter().map(Inner::plain).collect();
+                let calls = if speaks {
+                    Vec::new()
+                } else {
+                    said(command).lines().map(Plain::of).collect()
+                };
+                (calls, ran, speaks)
+            }
             None => {
                 let named = [&given.file_path, &given.path, &given.skill];
                 let named = named.into_iter().flatten().map(String::as_str);
                 let words: Vec<&str> =
                     iter::once(call.tool_name.as_str()).chain(named).collect();
-                words.join(" ")
+                let tool = Plain::of(&words.join(" "));
+                (vec![tool.clone()], vec![tool], false)
             }
         };
-        let asked = Plain::of(&whole);
-        let speaks = given.command.is_some()
-            && SPEAKS
-                .iter()
-                .any(|words| asked.at(&Plain::of(words)).is_some());
-        let lines = whole.replace(GOES_ON, " ");
-        let lines = lines.lines().filter(|_| !speaks);
         // A refused call showed nothing, so its refusal counts whatever it would have shown.
         let refused = call
             .error
             .as_deref()
             .is_some_and(|error| !error.starts_with(EXITED));
         Heard {
-            calls: lines.map(Plain::of).collect(),
-            asked,
+            calls,
+            ran,
             written: call
                 .written()
                 .map(|path| Plain::of(&path.to_string_lossy())),
@@ -299,7 +315,7 @@ impl Heard {
         let (texts, at) = self.texts(wanted.on);
         if texts.is_empty() {
             return Some(match wanted.on {
-                On::Answer if !self.asked.0.is_empty() => Missed::OnlySpoke,
+                On::Answer if !self.ran.is_empty() => Missed::OnlySpoke,
                 on => Missed::Kind(on),
             });
         }
@@ -350,7 +366,10 @@ impl Heard {
         });
         let asked = wanted.on != On::Answer
             || wanted.command.is_empty()
-            || self.asked.holds(&wanted.command, &[], Plain::at).is_some();
+            || self
+                .ran
+                .iter()
+                .any(|ran| ran.holds(&wanted.command, &[], Plain::ran).is_some());
         found.next().filter(|_| asked)
     }
 }
@@ -414,6 +433,51 @@ pub(crate) struct Inner {
     pub ran: Ran,
 }
 
+impl Inner {
+    /// Its words, the program by its name alone, without the text it carries.
+    fn plain(&self) -> Plain {
+        let words = iter::once(self.ran.program.as_str()).chain(self.ran.works_on());
+        Plain::of(&format!(
+            "{}{}",
+            self.within,
+            words.collect::<Vec<_>>().join(" ")
+        ))
+    }
+}
+
+/// `command` without the text it carries, and with each script that a shell reads from it.
+fn said(command: &str) -> String {
+    let script = Script::from(command);
+    let mut said = script.commands.replace(GOES_ON, " ");
+    let mut from = 0;
+    for inner in commands(command) {
+        let mut kept = inner.ran.works_on().into_iter().peekable();
+        for arg in inner.ran.args.iter().filter(|arg| !arg.is_empty()) {
+            let is_kept = kept.next_if(|kept| kept == arg).is_some();
+            // One that the shell reads otherwise than it is written is passed over.
+            let Some(at) = said[from..].find(arg.as_str()).map(|at| from + at) else {
+                continue;
+            };
+            from = at + arg.len();
+            if !is_kept {
+                said.replace_range(at..from, " ");
+                from = at + 1;
+            }
+        }
+    }
+    let runs = |heredoc: &&Heredoc| {
+        heredoc.readers().iter().any(|reader| {
+            let mut words = iter::once(&reader.program).chain(&reader.args);
+            words.any(|word| word == "ssh" || SHELLS.contains(&word.as_str()))
+        })
+    };
+    for heredoc in script.heredocs.iter().filter(runs) {
+        said.push('\n');
+        said.push_str(&heredoc.body);
+    }
+    said
+}
+
 /// Each command `line` runs, those a shell's `-c` or `ssh` runs among them.
 pub(crate) fn commands(line: &str) -> Vec<Inner> {
     let mut all = Vec::new();
@@ -463,6 +527,12 @@ pub(crate) trait Asked {
 
     /// The file `sed` or `perl` edits in place.
     fn edited(&self) -> Option<&str>;
+
+    /// Whether our own program speaks of other calls in it.
+    fn speaks(&self) -> bool;
+
+    /// Its arguments without the text it carries.
+    fn works_on(&self) -> Vec<&str>;
 }
 
 /// Whether `program`, by its name alone, runs programs in a language of their own.
@@ -503,6 +573,26 @@ impl Asked for Ran {
         named
             .rfind(|arg| !arg.starts_with(['-', '>']))
             .filter(|_| edits)
+    }
+
+    fn speaks(&self) -> bool {
+        OURS.contains(&self.program.as_str())
+            && self.verb().is_some_and(|verb| SPEAKS.contains(&verb))
+    }
+
+    fn works_on(&self) -> Vec<&str> {
+        let args = || self.args.iter().map(String::as_str);
+        if WRITERS.contains(&self.program.as_str()) && !self.into.is_empty() {
+            return Vec::new();
+        }
+        let greps = args().position(|arg| arg == "grep");
+        match greps.filter(|_| self.program == "git" && self.verb() == Some("grep")) {
+            Some(at) => args()
+                .take(at + 1)
+                .chain(searched(args().skip(at + 1), GIT_GREP))
+                .collect(),
+            None => self.unsaid(),
+        }
     }
 }
 
