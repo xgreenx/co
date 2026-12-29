@@ -301,22 +301,26 @@ impl Index {
             .extend(compiled.off.iter().map(|(file, features)| {
                 format!("`{file}` was not read: cargo compiles it only with {features}.")
             }));
+        if let Some(why) = &compiled.unparsed {
+            let what = "The files that no crate names were not read".to_owned();
+            index.gaps.push(format!("{what}: {why}."));
+            index.miss(what, why.clone());
+        }
         let other_rust = compiled.other_rust.iter();
         index
             .gaps
             .extend(other_rust.map(|other| format!("Where code was not read: {other}.")));
         index.gaps.extend(unruled);
-        if !compiled.others {
-            let (links, spoken) = Links::of(&compiled.facts, &crates);
-            let mut tests = Tests::of(links, &spoken, &compiled.builds, &files)?;
-            tests.lacks.extend(lacks);
-            tests.files = index.files.iter().flatten().cloned().collect();
-            let left_out = compiled.left_out().into_iter().filter(|(_, test)| *test);
-            tests.left_out = left_out
-                .map(|(item, _)| (item.file.clone(), item.name.clone()))
-                .collect();
-            index.tests = Some(tests);
-        }
+        let (links, spoken) = Links::of(&compiled.facts, &crates);
+        let code = index.files.iter().flatten().cloned().collect();
+        let mut tests = Tests::of(links, &spoken, &compiled.builds, code, &files)?;
+        tests.lacks.extend(lacks);
+        let left_out = compiled.left_out().into_iter().filter(|(_, test)| *test);
+        tests.left_out = left_out
+            .map(|(item, _)| (item.file.clone(), item.name.clone()))
+            .collect();
+        index.tests = Some(tests);
+        index.remarks = compiled.remarks();
         let kept = match Kept::of(compiled, &files, index.tests.as_ref()) {
             Err(BuildError::Marks(_)) if compiled.others => {
                 index.gaps.push(format!("Its {MARKS} does not read."));
@@ -351,6 +355,7 @@ impl Index {
             lints: None,
             shapes: None,
             tests: None,
+            remarks: None,
             source: Source::Run,
         }
     }

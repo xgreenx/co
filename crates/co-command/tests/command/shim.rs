@@ -314,12 +314,19 @@ fn a_call_opens_a_pull_request_to_its_reviewers() {
     ] {
         assert_eq!(kind(line), Some(OpeningKind::Drafted), "{line}");
     }
+    for (line, named) in [
+        ("pr ready 9 --undo", Some("9")),
+        ("pr ready --undo=true 9", Some("9")),
+        ("pr ready --undo", None),
+    ] {
+        let back = OpeningKind::BackToDraft(named.map(str::to_owned));
+        assert_eq!(kind(line), Some(back), "{line}");
+    }
     for line in [
         "pr create --dry-run",
         "pr create --dry-run --draft",
         "pr create -w",
         "pr create --help",
-        "pr ready 9 --undo",
         "pr edit 9 --title x",
         "issue create --title x",
     ] {

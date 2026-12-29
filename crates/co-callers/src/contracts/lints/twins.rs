@@ -14,6 +14,7 @@ use crate::{
     },
     lints::Place,
 };
+use co_facts::Stands;
 use std::collections::{
     BTreeMap,
     HashMap,
@@ -67,25 +68,38 @@ impl Look<'_, '_> {
             .within()
             .filter(|node| node.is("VariableDeclaration"));
         let own: Vec<&Node> = own.collect();
-        let numbers = own.iter().enumerate();
-        let numbers: HashMap<Id, usize> =
-            numbers.map(|(nth, node)| (node.id, nth)).collect();
+        // By their names, since a tree that was only parsed does not say what a name stands for.
+        let mut numbers: HashMap<&str, Vec<(usize, usize)>> = HashMap::new();
+        for (nth, node) in own.iter().enumerate() {
+            let named = numbers.entry(&node.name).or_default();
+            named.push((node.src.start, nth));
+        }
+        let number = |node: &Node| {
+            let is_name = node.is("Identifier") || node.is("VariableDeclaration");
+            let named = numbers.get(node.name.as_str()).filter(|_| is_name)?;
+            let before = named.iter().filter(|(start, _)| *start <= node.src.start);
+            before.max().map(|(_, nth)| *nth)
+        };
         let takes = own
             .iter()
-            .map(|node| format!("{} {}", node.type_text, node.lies));
+            .map(|node| format!("{} {}", self.written_type(node), node.lies));
         let parts = body.within().filter(|node| !node.kind.is_empty());
         let parts = parts.map(|node| {
-            let own = node.names.or(Some(node.id)).and_then(|id| numbers.get(&id));
-            let name = own.map_or_else(|| node.name.clone(), |nth| format!("#{nth}"));
+            let name =
+                number(node).map_or_else(|| node.name.clone(), |nth| format!("#{nth}"));
             // Bytes that are no text stand in the code alone.
             let text = match &node.text {
                 None if node.is("Literal") => self.text(node),
                 text => text.clone().unwrap_or_default(),
             };
             let (kind, member) = (&node.kind, &node.member);
+            // Whether a call makes a type of its value is said by its name too, and only a compiled tree says it here.
+            let sort = match node.is("FunctionCall") {
+                true => "",
+                false => &node.sort,
+            };
             format!(
-                "{kind} {} {} {} {:?} {name} {member} {text}",
-                node.sort,
+                "{kind} {sort} {} {} {:?} {name} {member} {text}",
                 node.operator,
                 node.is_behind(),
                 self.gaps(node)
@@ -110,19 +124,23 @@ impl Look<'_, '_> {
         for all in alike.into_values().filter(|all| all.len() > 1) {
             for (nth, (id, node)) in all.iter().enumerate() {
                 self.has_time()?;
-                let Some((other, twin)) = all.get(usize::from(nth == 0)) else {
-                    continue;
-                };
-                let (Some(name), Some(other), Some((file, line))) = (
-                    self.laid.name(*id),
-                    self.laid.name(*other),
-                    self.line(twin.src),
-                ) else {
+                let others = all.iter().enumerate().filter(|(at, _)| *at != nth);
+                let others: Vec<String> = others
+                    .filter_map(|(_, (other, twin))| {
+                        let (file, line) = self.line(twin.src)?;
+                        Some(format!(
+                            "`{}` does at {file}:{line}",
+                            self.laid.name(*other)?
+                        ))
+                    })
+                    .collect();
+                let Some(name) = self.laid.name(*id).filter(|_| !others.is_empty())
+                else {
                     continue;
                 };
                 let asks = Asks {
                     lint: "copied-block",
-                    says: format!("`{name}` does what `{other}` does at {file}:{line}"),
+                    says: format!("`{name}` does what {}", Stands::listed(&others)),
                     of: vec![name],
                     size: None,
                 };

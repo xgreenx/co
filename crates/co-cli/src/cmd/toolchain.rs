@@ -25,6 +25,7 @@ use co_core::{
 };
 use co_run::{
     PastBuilds as _,
+    ProgramFolders,
     WithoutToolchain as _,
 };
 use co_sys::FileLock;
@@ -236,10 +237,11 @@ impl OwnToolchain {
         self.root.join("bin").join("cargo")
     }
 
-    /// `env` for a program that may start cargo: this compiler and no other, whatever the caller's settings name.
-    pub fn env(&self, env: Env) -> Env {
+    /// `env` for a program that may start cargo: this compiler and no other, whatever the caller's settings name, and the
+    /// programs of `folders` but rustup's.
+    pub fn env(&self, env: Env, folders: &ProgramFolders) -> Env {
         let bin = self.root.join("bin");
-        let mut env = env.with_compiler(&bin).without_toolchain();
+        let mut env = env.with_compiler(&bin, folders).without_toolchain();
         for flags in ["RUSTFLAGS", "RUSTDOCFLAGS"] {
             env.0.remove(OsStr::new(flags));
         }

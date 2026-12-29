@@ -21,7 +21,6 @@ use co_github::{
     GitHubError,
 };
 use co_run::{
-    Host,
     HostedEnd,
     Lanes,
     Runs,
@@ -112,20 +111,14 @@ impl<G: GitHub> HostedEnds<G> {
         lanes: &Lanes,
         (commit, what): &(Sha, What),
     ) -> Result<(), HostedEndsError> {
-        let (Some(repo), Some(leaves)) = (&what.repo, lanes.leaving()) else {
+        let (Some(repo), Some(host)) = (&what.repo, what.github) else {
             return Ok(());
         };
-        let (at, command, github) = ((repo, commit), &what.command, &*self.github);
-        let end = if what.github == Some(Host::Linux) {
-            let whole = leaves.whole(repo);
-            let said = whole.map(|whole| Said::of_whole(whole, at, command, github));
-            said.transpose()?.and_then(|said| said.ends(Host::Linux))
-        } else {
-            let hosted = leaves.hosted(repo);
-            let said = hosted.map(|hosted| Said::of_pushed(hosted, at, command, github));
-            said.transpose()?.and_then(|said| said.ends(Host::Mac))
+        let Some(whole) = lanes.leaving().and_then(|leaves| leaves.whole(repo)) else {
+            return Ok(());
         };
-        if let Some(end) = end {
+        let said = Said::of_whole(whole, (repo, commit), &what.command, &*self.github)?;
+        if let Some(end) = said.ends(host) {
             self.runs.ended_on_github(commit, &end)?;
         }
         Ok(())

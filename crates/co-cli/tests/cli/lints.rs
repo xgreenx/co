@@ -40,6 +40,7 @@ fn a_text_that_nests_deep_ends_no_caller() {
         path,
         before: Some("function f() {}\n"),
         after: Some(after),
+        below: &[],
     });
     let told = reader
         .added(

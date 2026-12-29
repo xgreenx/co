@@ -370,7 +370,7 @@ impl Company<'_, Store> {
 
 impl State {
     /// Whether an approval is what GitHub says it lacks.
-    fn asks_approval(&self) -> bool {
+    pub(crate) fn asks_approval(&self) -> bool {
         self.standing.merge.button() == Some(Blocked::NeedsApproval)
     }
 

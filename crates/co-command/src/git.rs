@@ -5,6 +5,7 @@
 mod call;
 mod push;
 mod shim;
+mod ssh;
 
 use std::{
     collections::BTreeMap,
@@ -38,6 +39,14 @@ pub use push::{
 pub use shim::{
     GitShim,
     GitShimError,
+};
+pub use ssh::{
+    Places,
+    Projects,
+    SshAddress,
+    SshCheck,
+    SshError,
+    SshOrigins,
 };
 
 /// The variable that stops git asking at a terminal.

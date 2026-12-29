@@ -10,10 +10,7 @@ use std::{
     ops::RangeInclusive,
     slice,
     str::FromStr,
-    sync::{
-        Arc,
-        LazyLock,
-    },
+    sync::Arc,
 };
 
 use co_core::{
@@ -24,9 +21,7 @@ use co_core::{
     PrState,
     PullRequestRef,
     checked_text,
-    pattern,
 };
-use regex::Regex;
 use serde::{
     Deserialize,
     Serialize,
@@ -49,24 +44,6 @@ use crate::{
 
 /// How many characters a step has at most where it is written: one line of a list. A stored one reads at any length.
 const LONGEST: usize = 200;
-
-/// A length of time in the words of a step, such as `a full hour`, `the same ten minutes` or `the day's`.
-static SPAN: LazyLock<Regex> = pattern!(
-    r"(?ix)\b (?:
-        (?: half\ an | an? | one | two | three | four | five | six | seven | ten | twelve | \d+ )
-            (?: \s+ (?: same | first | full | busy | whole | half | live | next ) )* \s+ (?: hour | day | night | week )s?
-      | (?: (?: the | its | a ) \s+ )? (?: (?: same | first | full | busy | whole | half | live | next ) \s+ )+
-            (?: hour | day | night | week )s?
-      | the \s+ day's
-      | (?: (?: the | its ) \s+ )? (?: (?: same | first | next ) \s+ )*
-            (?: two | three | five | ten | fifteen | twenty | thirty | \d+ ) \s+ (?P<minutes> minutes )
-    ) \b"
-);
-/// The words before a length of time that make it a limit or a rate: `within an hour`, `under a second an hour`.
-const LIMIT_OR_RATE: [&str; 13] = [
-    "within", "under", "below", "against", "than", "by", "every", "second", "seconds",
-    "minute", "minutes", "once", "times",
-];
 
 /// What one step does, in a line.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -221,26 +198,6 @@ impl StepText {
             .into_iter()
             .find(|sight| word.eq_ignore_ascii_case(sight.word()))
     }
-
-    /// The length of time, in its own words, that has to pass while it is done: `an hour` in `live: the calls of an hour`.
-    /// Of a step that also builds something only the part behind `live:` counts.
-    pub fn lasts(&self) -> Option<&str> {
-        let look = self.0.to_ascii_lowercase().rfind("live:");
-        let look = &self.0[look.unwrap_or(0)..];
-        SPAN.captures_iter(look).find_map(|found| {
-            let span = found.get(0)?;
-            let before = look[..span.start()].split_whitespace().next_back();
-            let before = before.unwrap_or_default().to_ascii_lowercase();
-            // Minutes from one event to the next, or an answer's time, are read in one look.
-            let rest = &look[span.end()..];
-            let between = found.name("minutes").is_some()
-                && (before == "in"
-                    || rest.starts_with(" after")
-                    || rest.starts_with(" before"));
-            (!between && !LIMIT_OR_RATE.contains(&before.as_str()))
-                .then_some(span.as_str())
-        })
-    }
 }
 
 /// The steps of one row as their writer gives them, in the order they are done.
@@ -379,11 +336,6 @@ impl StepList {
     /// Each step.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &StepText> {
         self.0.iter()
-    }
-
-    /// The last step, which says how one sees that the row works.
-    pub fn look(&self) -> Option<&StepText> {
-        self.0.last()
     }
 }
 

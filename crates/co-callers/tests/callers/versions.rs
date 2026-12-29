@@ -62,7 +62,7 @@ struct Location<'r> {
 }
 
 /// The answer of a solc that finds a fault in `file`, or in none.
-fn fault(file: Option<&str>, message: &str) -> String {
+pub(crate) fn fault(file: Option<&str>, message: &str) -> String {
     let refused = Refused {
         errors: [Fault {
             message,
@@ -308,8 +308,11 @@ fn what_solc_refuses_leaves_the_others() {
         let each = format!(r#""The contracts in `{file}` were not read":"#);
         assert!(index.contains(&each), "{each}: {index}");
     }
-    let why = clone.read(&clone.alone(&faulty)).expect_err("no index");
-    assert!(why.to_string().contains("Undeclared"), "{why}");
+    let alone = clone.index(&faulty).text();
+    assert!(
+        alone.contains(said) && !alone.contains("New::sell"),
+        "{alone}"
+    );
 }
 
 /// Breaks: say of what a newer solc refuses nothing of an older one; or say it where the pragma or the settings allow none.
@@ -401,7 +404,7 @@ fn a_compiler_that_is_installed_later_brings_another_try() {
         shelf.keep(&index, None).expect("kept");
     };
     let is_due = || {
-        let due = shelf.is_due(&commit, Timestamp::UNIX_EPOCH);
+        let due = shelf.is_due(&commit, None, Timestamp::UNIX_EPOCH);
         due.expect("an answer")
     };
     keep();
@@ -432,7 +435,7 @@ fn a_compiler_that_is_installed_later_brings_another_try() {
     let index = Index::read(index.as_bytes()).expect("an index");
     less.keep_until(&index, None, Some(next)).expect("kept");
     for shelf in [none, less] {
-        let is_due = |now| shelf.is_due(&commit, now).expect("an answer");
+        let is_due = |now| shelf.is_due(&commit, None, now).expect("an answer");
         assert!(!is_due(Timestamp::UNIX_EPOCH));
         assert!(is_due(next));
         // By these the traces that are made of it are known for a part.
@@ -458,9 +461,10 @@ fn contracts_that_all_import_each_other_are_not_held_for_each() {
         .map(|name| (name.as_str(), "import \"./Hub.sol\";\n"))
         .collect();
     files.push(("contracts/Hub.sol", &hub));
-    let refused = clone.read(&clone.alone(&files)).expect_err("too many");
-    let said = "the contracts lead to each other in more than 2000000 ways";
-    assert_eq!(refused.to_string(), said);
+    let index = clone.index(&files);
+    let said =
+        "were not read: the contracts lead to each other in more than 2000000 ways.";
+    assert!(index.text().contains(said));
 }
 
 /// Breaks: blame a change for what was missing before it: for some of the contracts or crates of which more were, or for the
@@ -515,7 +519,7 @@ fn a_change_is_blamed_only_for_what_it_takes_away() {
     ] {
         keep(&base, before, &[], None);
         keep(&head, after, &[], Some(&base));
-        let fault = shelf.fault(&head).expect("an answer");
+        let fault = shelf.fault(&head, None).expect("an answer");
         assert_eq!(fault.is_some(), blamed, "{before:?} {after:?}: {fault:?}");
     }
     let top = "The code of the top folder was not read";
@@ -551,7 +555,7 @@ fn a_change_is_blamed_only_for_what_it_takes_away() {
     ] {
         keep(&base, &[before], read, None);
         keep(&head, &[before, broken], &[], Some(&base));
-        let fault = shelf.fault(&head).expect("an answer");
+        let fault = shelf.fault(&head, None).expect("an answer");
         let told = blamed.then(|| format!("- {broken}: a fault"));
         assert_eq!(fault, told, "{before} {read:?}");
     }
@@ -564,7 +568,10 @@ fn a_change_is_blamed_only_for_what_it_takes_away() {
         &[],
         Some(&base),
     );
-    let fault = shelf.fault(&head).expect("an answer").expect("a fault");
+    let fault = shelf
+        .fault(&head, None)
+        .expect("an answer")
+        .expect("a fault");
     assert_eq!(fault.lines().count(), 4, "{fault}");
     assert!(fault.ends_with("- 2 more: a fault"), "{fault}");
 }

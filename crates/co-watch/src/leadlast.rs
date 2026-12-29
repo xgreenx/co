@@ -190,9 +190,7 @@ impl Wait {
                 .unwrap_or(since),
             findings: contested
                 .values()
-                .flat_map(|verdict| {
-                    verdict.findings.iter().filter(|finding| finding.kept())
-                })
+                .flat_map(|verdict| &verdict.findings)
                 .map(|finding| {
                     format!(
                         "`{}`: {}",

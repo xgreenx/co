@@ -44,7 +44,11 @@ use co_fixtures::{
         Read,
         Together,
     },
-    settings::without,
+    settings::{
+        COMPANY_TABLE,
+        with,
+        without,
+    },
     tasks::{
         AT as STOPPED,
         HEAD,
@@ -347,7 +351,8 @@ impl Case {
             rebaseable: true,
             state: PrState::Open,
             stacked_on: stacked_on.map(|base| base.parse().expect("a PR link")),
-            into_default: stacked_on.is_none(),
+            base: stacked_on.as_ref().map_or("main", |_| "next").to_owned(),
+            default_branch: "main".to_owned(),
             methods: ALL_METHODS,
             by_itself: false,
             landed: None,
@@ -578,6 +583,33 @@ fn each_search_lands_in_its_section_p0_first_then_oldest() -> Outcome {
         .map(|i| (i.url.as_str(), i.draft))
         .collect();
     assert_eq!(stale, [(STALE_PR, true)]);
+    Ok(())
+}
+
+/// Breaks: search for the owner's and the App's alone; or name an app as the REST API does, which a search finds nothing by.
+#[test]
+fn the_requests_of_a_listed_account_are_the_company_s() {
+    with(
+        COMPANY_TABLE,
+        "[company]\nlogins = [\"grace\", \"acme[bot]\"]\n",
+        "needs::the_child_with_two_more_accounts",
+    );
+}
+
+/// The child that the case above runs with settings that list two more accounts.
+#[test]
+#[ignore = "the child that a company with more accounts runs"]
+fn the_child_with_two_more_accounts() -> Outcome {
+    let mut case = Case::new();
+    for (login, url, days) in [("grace", STALE_PR, 28.0), ("app/acme", OTHER_PR, 20.0)] {
+        case.found(
+            SearchKind::Prs,
+            &format!("--author={login}"),
+            hits([hit(url, 30.0, days)]),
+        );
+    }
+    let needs = case.needs()?;
+    assert_eq!(urls(&needs.stale), [STALE_PR, OTHER_PR]);
     Ok(())
 }
 

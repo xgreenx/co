@@ -86,7 +86,7 @@ pub(crate) struct Piece {
     pub(crate) lines: Option<u64>,
     /// Whether it changes a file of a workflow.
     pub(crate) workflow: bool,
-    /// Whether it goes in by itself: its text or a team lead says so, it brings a version, or it mends the red main branch.
+    /// Whether it goes in by itself: a team lead says so, it brings a version, or it mends the red main branch.
     pub(crate) alone: bool,
 }
 

@@ -14,10 +14,11 @@ use super::{
 };
 use crate::args::GhArgs;
 
-/// What GraphQL calls opening a pull request, ending its draft and opening it again.
-const OPENINGS: [&str; 3] = [
+/// What GraphQL calls opening a pull request, ending its draft, making it one and opening it again.
+const OPENINGS: [&str; 4] = [
     "createPullRequest",
     "markPullRequestReadyForReview",
+    "convertPullRequestToDraft",
     "reopenPullRequest",
 ];
 
@@ -56,6 +57,8 @@ pub enum OpeningKind {
     Drafted,
     /// `gh pr ready` of the pull request that a link, a number or a branch names; none for that of the folder's branch.
     Ready(Option<String>),
+    /// `gh pr ready --undo` of such a one, which makes it a draft: one more is open then.
+    BackToDraft(Option<String>),
     /// `gh pr reopen` of the pull request that a link, a number or a branch names.
     Reopened(String),
     /// A `gh api` call that does any of these.
@@ -93,9 +96,12 @@ impl GhCall<'_> {
                 };
                 (!prints).then_some(kind)
             }
-            "ready" if !has(&["--undo", "--undo=true"]) => {
-                let named = words.iter().find(|word| !word.starts_with('-'));
-                Some(OpeningKind::Ready(named.cloned()))
+            "ready" => {
+                let named = words.iter().find(|word| !word.starts_with('-')).cloned();
+                Some(match has(&["--undo", "--undo=true"]) {
+                    true => OpeningKind::BackToDraft(named),
+                    false => OpeningKind::Ready(named),
+                })
             }
             "reopen" => {
                 // A comment's text is no name of one.

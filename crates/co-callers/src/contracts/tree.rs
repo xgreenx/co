@@ -90,6 +90,8 @@ pub(crate) enum Role {
     Right,
     /// The first value of a variable.
     Value,
+    /// The type that a variable is written with.
+    Type,
     Other,
 }
 
@@ -109,6 +111,7 @@ impl From<&str> for Role {
             "leftExpression" | "leftHandSide" => Role::Left,
             "rightExpression" | "rightHandSide" => Role::Right,
             "value" => Role::Value,
+            "typeName" => Role::Type,
             _ => Role::Other,
         }
     }
@@ -179,6 +182,14 @@ impl Node {
             left.extend(below.map(|(_, node)| node));
             Some(node)
         })
+    }
+
+    /// Its last name, as it is written: that of `Fault` in `Lock.Fault`.
+    pub(crate) fn last_name(&self) -> &str {
+        match self.member.as_str() {
+            "" => &self.name,
+            member => member,
+        }
     }
 
     /// Whether something in it reads the word of the block, by either name.

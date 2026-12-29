@@ -32,6 +32,7 @@ use co_core::{
     Fix,
     Group,
     Left,
+    Live,
     Message,
     PrLinked,
     PrMends,
@@ -83,9 +84,12 @@ use co_github::{
     OpenPull,
     RollupState,
 };
-use co_ledger::reviews::{
-    ReviewStands,
-    TellsReviews as _,
+use co_ledger::{
+    reviews::{
+        ReviewStands,
+        TellsReviews as _,
+    },
+    times::Waits,
 };
 use co_messages::{
     answer::Answer,
@@ -160,6 +164,7 @@ use crate::{
 fn found() -> Tags {
     Tags {
         place: "a.txt:3".into(),
+        severity: None,
         trigger: Trigger::Realistic,
         fix: Fix::Small,
         rule: "none".into(),
@@ -338,7 +343,10 @@ impl Seats {
         let rows = Rows::default();
         let github: Arc<FakeGitHub> = Arc::new(told.into());
         let staff = Arc::new(KeptStaff::of(Arc::clone(desk.store.reading())));
-        let (news, board) = (CallNews::of(Arc::clone(&desk.room)), CallBoard::default());
+        let (news, board) = (
+            CallNews::of(Arc::clone(&desk.room)),
+            CallBoard::of(Live::default()),
+        );
         let drafts = Arc::new(Seats::drafts(&desk, &staff, &board, &news));
         let duty = Calls {
             staff,
@@ -368,6 +376,20 @@ impl Seats {
             seats.desk.hire(member, &name(member), role);
             seats.is(member, role, Presence::Idle);
         }
+        seats
+    }
+
+    /// [`Seats::of`], whose calls wait as `waits` says in `times.toml`.
+    pub(crate) fn waiting(told: Told, waits: &str) -> Seats {
+        let mut seats = Seats::of(told);
+        let build = tempfile::tempdir().unwrap();
+        let text = format!("[waits]\n{waits}\n");
+        fs::write(build.path().join("times.toml"), text).unwrap();
+        let waits = Waits::of(&Build::at(build.path())).unwrap();
+        seats.duty.board = CallBoard::of(waits.into());
+        let (desk, duty) = (&seats.desk, &seats.duty);
+        let drafts = Seats::drafts(desk, &duty.staff, &duty.board, &duty.news);
+        seats.duty.drafts = Arc::new(drafts);
         seats
     }
 
@@ -1124,6 +1146,18 @@ fn a_reader_asked_again_hears_whose_changes_stand_beside_its_own() {
     );
 }
 
+/// Breaks: leave a reviewer whom no path of the change needs out of the calls, though their `changes` stand; or call them
+/// again at the commit that they judged.
+#[test]
+fn a_push_that_answers_a_reviewer_calls_them_back_though_no_path_needs_them() {
+    let mut seats = Seats::of(READY);
+    seats.found(ARCHITECT, "architect", Decision::Changes, vec![found()]);
+    seats.is(ARCHITECT, "architect", Presence::Idle);
+    assert!(!seats.called().contains(&ARCHITECT.to_owned()));
+    seats.github(Told { sha: NEXT, ..READY });
+    assert!(seats.called().contains(&ARCHITECT.to_owned()));
+}
+
 /// Breaks: leave a call with a member that went off; or leave its ask open beside the one that takes its place.
 #[test]
 fn a_member_that_goes_off_leaves_its_call_to_another_and_keeps_no_ask() {
@@ -1246,6 +1280,61 @@ fn the_settings_say_how_many_hear_at_a_time() {
     config.routing.calls_at_once = NonZeroUsize::new(2).unwrap();
     seats.duty.settings = configured(config, StaffLimits::default());
     assert_eq!(seats.called(), [FIRST, SECOND, LEAD]);
+}
+
+/// Break: go by today's three minutes where the settings say another time, in the calls, in what they say, or at the end of a
+/// turn.
+#[test]
+fn the_settings_say_when_the_next_ones_hear() {
+    let mut seats = Seats::waiting(READY, "next = \"6m\"");
+    seats.second("dry-second", Presence::Working);
+    let told = seats.turn();
+    let (_, ask) = told.iter().find(|(to, _)| to == FIRST).unwrap();
+    assert!(ask.contains("Without a take in 6 minutes"), "{ask}");
+    seats.desk.at("2026-12-17T10:10:00Z");
+    assert_eq!(seats.hears(SECOND), None, "FIRST has time to take it");
+    seats.is(SECOND, "developer", Presence::Idle);
+    assert_eq!(seats.called(), [""; 0]);
+    let due = "2026-12-17T10:11:00Z".parse().unwrap();
+    assert_eq!(
+        seats.duty.next("2026-12-17T10:10:00Z".parse().unwrap()),
+        Some(due)
+    );
+    seats.desk.at("2026-12-17T10:11:00Z");
+    assert_eq!(seats.called(), [SECOND]);
+}
+
+/// Break: go by today's quarter of an hour where the settings say another time, in the calls or in what they say.
+#[test]
+fn the_settings_say_how_long_a_seat_is_one_s_alone() {
+    let mut seats = Seats::waiting(READY, "seat = \"40m\"");
+    seats.second("dry-second", Presence::Working);
+    seats.called();
+    let mut said = seats.take(FIRST, None).unwrap();
+    said.extend(seats.turn().into_iter().map(|(_, text)| text));
+    assert!(said.contains("In 40 minutes without one"), "{said}");
+    seats.is(SECOND, "developer", Presence::Idle);
+    seats.desk.at("2026-12-17T10:44:00Z");
+    assert_eq!(seats.called(), [""; 0]);
+    seats.desk.at("2026-12-17T10:45:00Z");
+    assert_eq!(seats.called(), [SECOND]);
+}
+
+/// Break: go by today's twenty minutes where the settings say another time, in the ask or in what it says.
+#[test]
+fn the_settings_say_when_the_lead_hears_of_the_last_seat() {
+    let mut seats = Seats::waiting(PASSED, "alone = \"7m\"");
+    seats.verdict(LEAD, "team-lead", Decision::Approve);
+    assert_eq!(seats.called(), [FIRST]);
+    seats.desk.at("2026-12-17T10:11:00Z");
+    assert_eq!(seats.called(), [""; 0]);
+    seats.desk.at("2026-12-17T10:12:00Z");
+    let told = seats.turn();
+    let [(to, text)] = told.as_slice() else {
+        panic!("{told:?}")
+    };
+    assert_eq!(to, LEAD);
+    assert!(text.contains("7 minutes"), "{text}");
 }
 
 /// Breaks: tell one whose turn ends while another has time to take the seat; tell it twice, or of a seat that is not for

@@ -22,11 +22,15 @@ use co_core::{
     Refusal,
     Repo,
     Routing,
+    RunRef,
     Sha,
     TEAM_LEAD,
     TaskId,
     Whole as _,
-    daemon::Route,
+    daemon::{
+        Route,
+        Serves,
+    },
 };
 use co_github::{
     AsTold,
@@ -219,6 +223,30 @@ impl Route for CrowdRoute {
     const WRITES: bool = false;
 }
 
+/// `pr.no-draft`: why there may be no draft more; none where there may be. The daemon's own calls ask it too, which no member
+/// makes.
+pub struct NoDraftRoute;
+
+impl Route for NoDraftRoute {
+    const NAME: &'static str = "pr.no-draft";
+    type Ask = NewDraft;
+    type Answer = Option<String>;
+    const WRITES: bool = false;
+}
+
+/// What answers [`NoDraftRoute`].
+pub type DraftPlaces = dyn Serves<Route = NoDraftRoute, Error = PassError>;
+
+/// A draft that is to be, and that no other takes in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NewDraft {
+    /// One that brings a version, in this repository.
+    Version(Repo),
+    /// This ready request, which goes back to a draft.
+    Back(PullRequestRef),
+}
+
 /// A change that is to have a pull request before its reviewers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CrowdAsk {
@@ -307,7 +335,7 @@ impl AsPiece for Change<'_> {
             rows,
             lines,
             workflow: Piece::has_workflow(self.files),
-            alone: self.alone(),
+            alone: self.closed(),
         }
     }
 }
@@ -719,17 +747,14 @@ impl<G: GitHub> RowPlans<'_, G> {
         counted.collect()
     }
 
-    /// The open request `one` as a part of one request, with the points that it has in line and the word that it takes no other
-    /// in.
+    /// The open request `one` as a part of one request, with the points that it has in line.
     fn request(&self, one: &OpenPull) -> Piece {
         let (change, line) = (one.change(), &self.crowd.line);
         let in_line = line.piece(&one.pr.repo, &one.branch);
         let rows = self.counted(&self.rows(Some(&one.pr), &[]));
-        let piece = Piece {
-            alone: !one.takes_in(),
-            ..change.piece(rows, Some(one.lines))
-        };
-        piece.keeping(in_line.as_ref())
+        change
+            .piece(rows, Some(one.lines))
+            .keeping(in_line.as_ref())
     }
 
     /// Whether the `row` of `task` waits for one of `others`, each a task with its row. A plan that does not read counts as
@@ -803,6 +828,24 @@ impl<G: GitHub> Crowd<G> {
         let open = self.pulls.at(&ask.repo, now)?;
         let own = open.iter().find(|one| one.pr == *own);
         Ok(own.is_some_and(|own| designs.hold(&ask.repo, &own.files)))
+    }
+
+    /// The drafts of `repo`, whatever they are for: each that the App or the owner opened, and each that a member goes
+    /// on with.
+    fn drafts(
+        &self,
+        repo: &Repo,
+        now: Timestamp,
+    ) -> Result<Vec<PullRequestRef>, PassError> {
+        let open = self.pulls.at(repo, now)?;
+        Ok(self.staff.read(|index, roster| {
+            let goes_on = |pr| roster.goes_on(index.open(), pr).is_some();
+            let drafts = open.iter().filter(|one| one.draft && !one.fork);
+            drafts
+                .filter(|one| one.ours || goes_on(&one.pr))
+                .map(|one| one.pr.clone())
+                .collect()
+        })?)
     }
 
     /// What takes the `most` places of its repository before the change of `ask`.
@@ -887,7 +930,7 @@ impl<G: GitHub> Crowd<G> {
                 rows,
                 lines: ask.lines,
                 workflow: Piece::has_workflow(&ask.files),
-                // Its author joins it, whatever its text says; a team lead's word, a version and a repair stand in line.
+                // A team lead's word, a version and a repair stand in line.
                 alone: in_line.as_ref().map_or_else(
                     || own.is_some_and(|own| own.change().closed()),
                     |one| one.alone,
@@ -898,14 +941,11 @@ impl<G: GitHub> Crowd<G> {
         })?)
     }
 
-    /// The red run that stops the merges in `repo`, where `named` is its link or that of a part of it, such as a job; none
-    /// where that does not read.
-    fn stopped_by(&self, repo: &Repo, named: &str) -> Option<String> {
+    /// The red run that stops the merges in `repo`, where it is `named`; none where that does not read.
+    fn stopped_by(&self, repo: &Repo, named: &RunRef) -> Option<String> {
         let rows = MainRow::all(&self.build).ok()?;
-        let part = |run: &String| named.strip_prefix(run.as_str());
-        self.red_run(&rows, repo)?.filter(|run| {
-            part(run).is_some_and(|part| part.is_empty() || part.starts_with('/'))
-        })
+        let same = |run: &String| run.parse().is_ok_and(|run: RunRef| run == *named);
+        self.red_run(&rows, repo)?.filter(same)
     }
 
     /// The red run that stops the merges in `repo` now, if one does; none where that does not read.
@@ -960,6 +1000,15 @@ impl<G: GitHub> Crowd<G> {
 impl<G: GitHub + Send + Sync + 'static> Answer<CrowdRoute> for Arc<Crowd<G>> {
     fn answer(&self, asking: &Asking, ask: CrowdAsk) -> Result<Option<String>, Refusal> {
         self.refusal(asking, &ask).map_err(Refusal::of)
+    }
+}
+
+impl<G: GitHub + Send + Sync + 'static> Serves for Crowd<G> {
+    type Route = NoDraftRoute;
+    type Error = PassError;
+
+    fn serve(&self, draft: NewDraft) -> Result<Option<String>, PassError> {
+        self.no_draft(&draft)
     }
 }
 

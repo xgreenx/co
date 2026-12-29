@@ -28,6 +28,7 @@ impl Starting<'_> {
             merges,
             merge_looks,
             turns,
+            crowd,
             ..
         } = self.common;
         self.start(Lints {
@@ -42,6 +43,7 @@ impl Starting<'_> {
                 co: CompanyRequests::own()?,
                 main: daemon.main.clone(),
                 acts: daemon.serves == Serves::Company,
+                places: Arc::clone(crowd) as _,
             }),
             merges: merges.clone(),
             judged: Arc::new(merge_looks.clone()),

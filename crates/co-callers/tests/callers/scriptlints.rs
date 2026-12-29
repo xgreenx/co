@@ -15,9 +15,9 @@ use co_callers::{
     Find,
     Index,
     MAKER,
-    MainBranch,
     NoPart,
     Shelf,
+    Unseen,
 };
 use co_core::{
     Sha,
@@ -388,7 +388,8 @@ fn a_script_that_was_not_read_is_named() -> Outcome {
         return Err(format!("{brought:?}").into());
     };
     assert_eq!(finds, []);
-    assert_eq!(unread, ["a.ts", "b.ts"]);
+    let all = ["a.ts", "b.ts"].map(|file| (file.to_owned(), Unseen::ByAll));
+    assert_eq!(unread, all.into());
     Ok(())
 }
 
@@ -424,7 +425,7 @@ fn of_the_contracts_not_read_only_a_deployed_one_is_named() -> Outcome {
     let brought = |file: &str| -> Outcome<Vec<String>> {
         let touched = BTreeSet::from([file]);
         match shelf.brings(&asked, &touched, &System::default())? {
-            Brought::Looked { unread, .. } => Ok(unread),
+            Brought::Looked { unread, .. } => Ok(unread.into_keys().collect()),
             other => Err(format!("{other:?}").into()),
         }
     };
@@ -462,7 +463,7 @@ fn a_lint_that_came_with_an_update_is_no_fault_of_the_change() -> Outcome {
     let brought = || shelf.brings(&asked, &["a.ts"].into(), &System::default());
     let nothing = Brought::Looked {
         finds: Vec::new(),
-        unread: Vec::new(),
+        unread: BTreeMap::new(),
         fault: None,
     };
     shelf.keep(&index(&head, "")?, Some(&base))?;
@@ -482,7 +483,7 @@ fn a_lint_that_came_with_an_update_is_no_fault_of_the_change() -> Outcome {
     assert_eq!(brought()?, nothing, "the base is read again");
     shelf.keep(&index(&head, &find)?, Some(&base))?;
     assert_eq!(brought()?, nothing, "both are");
-    fs::remove_file(folder.join(format!("{base}.5-{MAKER}.gz")))?;
+    fs::remove_file(folder.join(format!("{base}.6-{MAKER}.gz")))?;
     assert_eq!(brought()?, nothing, "the head is");
     Ok(())
 }
@@ -573,7 +574,7 @@ fn a_pair_that_answers_stays_after_a_second_update() -> Outcome {
     };
     let state = tempfile::tempdir()?;
     let shelf = Shelf::of(state.path(), &"a/post".parse()?);
-    shelf.keep_main(&MainBranch::At(main))?;
+    shelf.keep_main(&main)?;
     let asked = Asked {
         clone: station.code(),
         base: base.clone(),
@@ -583,7 +584,7 @@ fn a_pair_that_answers_stays_after_a_second_update() -> Outcome {
     let drop = || shelf.keep_only(&[head.clone()].into(), &BTreeMap::new());
     let nothing = Brought::Looked {
         finds: Vec::new(),
-        unread: Vec::new(),
+        unread: BTreeMap::new(),
         fault: None,
     };
     let folder = state.path().join("indexes/a/post");

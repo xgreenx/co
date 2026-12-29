@@ -1,0 +1,20 @@
+{
+  "workflow_runs": [
+    {
+      "id": 52397343991,
+      "html_url": "https://github.com/xgreenx/co/actions/runs/52397343991",
+      "path": ".github/workflows/ci.yml",
+      "head_repository": {
+        "full_name": "xgreenx/co"
+      },
+      "head_branch": "lints-read-every-request",
+      "head_sha": "08de0ca4df0dae5347de37a1dd98373f901d1918",
+      "event": "pull_request",
+      "status": "in_progress",
+      "conclusion": null,
+      "run_attempt": 1,
+      "run_started_at": "2026-12-28T22:16:53Z",
+      "updated_at": "2026-12-28T22:17:22Z"
+    }
+  ]
+}

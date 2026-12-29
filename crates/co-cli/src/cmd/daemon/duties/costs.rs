@@ -20,6 +20,7 @@ impl Starting<'_> {
     pub(crate) fn costs(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon,
+            github,
             program,
             staff,
             clock,
@@ -27,6 +28,7 @@ impl Starting<'_> {
         } = self.common;
         let here = Provenance::here();
         self.start(Costs::of(
+            Arc::clone(github),
             &daemon.home,
             Serving {
                 version: here.to_string(),

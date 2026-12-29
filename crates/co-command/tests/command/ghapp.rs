@@ -22,6 +22,7 @@ use std::{
         Write,
     },
     net::TcpListener,
+    num::NonZeroU16,
     os::unix::{
         fs::{
             DirBuilderExt,
@@ -608,6 +609,25 @@ fn this_checkout_s_app_toml_loads() {
     let config =
         AppConfig::load(&Build::compiled()).expect("this checkout's app.toml loads");
     assert!(!config.installations.is_empty());
+}
+
+/// Breaks: take the port of today for the one the file says; ask an `app.toml` of a company without an App; or let the system
+/// choose the port, which no tunnel would find.
+#[test]
+fn the_webhook_s_port_is_the_one_of_the_settings() {
+    let build = tempfile::tempdir().expect("a build folder");
+    let port = || AppConfig::port(&Build::at(build.path()));
+    assert_eq!(port().expect("no file").get(), 18795);
+    let app = "id = 7\nkey = \"/none/app.pem\"\n";
+    for (line, says) in [
+        ("", Some(18795)),
+        ("port = 18801\n", Some(18801)),
+        ("port = 0\n", None),
+    ] {
+        let text = format!("{app}{line}[installations]\n");
+        fs::write(build.path().join("app.toml"), text).expect("the App's settings");
+        assert_eq!(port().ok().map(NonZeroU16::get), says, "{line}");
+    }
 }
 
 /// TestToken.test_a_repository_is_owner_slash_name_of_an_account_the_app_is_installed_on

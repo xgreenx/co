@@ -12,6 +12,7 @@ pub mod blocked;
 pub mod by_daemon;
 pub mod checkout;
 pub mod commit;
+pub(crate) mod company_approval;
 pub mod connection;
 mod copied;
 pub mod counts;
@@ -42,6 +43,7 @@ pub mod work;
 use std::{
     collections::{
         BTreeMap,
+        BTreeSet,
         HashMap,
     },
     path::Path,
@@ -102,6 +104,9 @@ pub type Result<T, E = GitHubError> = std::result::Result<T, E>;
 
 /// Each PR's answer.
 pub type ByPr<T> = BTreeMap<PullRequestRef, T>;
+
+/// How many commits [`GitHub::known`] takes at once.
+pub const MOST_KNOWN: usize = 100;
 
 /// GitHub's pull requests, repositories, checks and runs. Each read answers now; an
 /// open PR's file list may be kept for its last base and head. A read of many PRs fails where none of them was read.
@@ -167,6 +172,9 @@ pub trait GitHub: Sync {
     fn whole_compare(&self, repo: &Repo, base: &Sha, head: &Sha) -> Result<Compare> {
         self.compare(repo, base.as_str(), head.as_str())
     }
+    /// Those of `commits` that GitHub holds for `repo`: also what stands in a fork alone, and what a later push or a closed
+    /// PR left behind. Of more than [`MOST_KNOWN`], and of one that it does not tell, this is an error.
+    fn known(&self, repo: &Repo, commits: &BTreeSet<Sha>) -> Result<BTreeSet<Sha>>;
     /// Whether `head`'s history holds commit `ancestor`.
     fn contains(&self, repo: &Repo, ancestor: &Sha, head: &str) -> Result<bool>;
     /// How many commits `head` has that `base` lacks.
@@ -223,6 +231,8 @@ pub trait GitHub: Sync {
     fn branch_checks(&self, repo: &Repo, branch: &str) -> Result<BranchChecks>;
     /// The open and merged pull requests of `repo` that changed last, up to a hundred.
     fn newest(&self, repo: &Repo) -> Result<Vec<Headline>>;
+    /// The repositories of the account `owner` that are not archived, up to a hundred, the one pushed to last first.
+    fn repositories(&self, owner: &str) -> Result<Vec<Repo>>;
     /// The open pull requests of `repo`, up to a hundred, the one that changed last first.
     fn open_pulls(&self, repo: &Repo) -> Result<Vec<OpenPull>>;
     /// The annotations of a check run.

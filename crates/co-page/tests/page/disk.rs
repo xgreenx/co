@@ -6,6 +6,7 @@ use std::{
         File,
     },
     os::unix::fs::MetadataExt as _,
+    path::PathBuf,
     slice,
     sync::{
         Arc,
@@ -405,6 +406,7 @@ fn a_run_that_found_nothing_is_not_told_as_the_one_before_it() {
 "#;
     fs::write(page.home.path().join("runs"), earlier).expect("the log");
     let run = page.ask().facts.run.expect("the earlier run");
+    assert!(run.lost.is_empty());
     assert_eq!((run.went.len(), page.freed()), (1, CameTo::Nothing));
 }
 
@@ -774,4 +776,29 @@ fn no_run_without_a_press_begins_beside_a_look() {
     assert_eq!(page.looks.begin().expect("an answer"), None);
     page.go.send(()).expect("a machine");
     assert!(page.settled().facts.freeing.is_none() && page.has_package());
+}
+
+/// Break: skip the run when nothing can go, or discard its report when nothing went.
+#[test]
+fn missing_keep_paths_are_reported_even_when_nothing_goes() {
+    let settings = format!("keep = [\"old\", \"renamed\", \"company\"]\n{BY_ITSELF}");
+    let page = Page::itself(&settings, SignedDuration::from_hours(1));
+    let CameTo::Went(ran) = page.freed() else {
+        panic!("no report of the missing folders");
+    };
+    assert!(ran.went.is_empty() && page.has_package());
+    assert!(ran.docker.is_none());
+    assert_eq!(ran.lost, ["old", "renamed"].map(PathBuf::from));
+}
+
+/// Break: stop the clean-up at a missing keep path.
+#[test]
+fn a_missing_keep_path_does_not_stop_the_run() {
+    let settings = format!("keep = [\"old\"]\n{BY_ITSELF}");
+    let page = Page::itself(&settings, LATER);
+    let CameTo::Went(ran) = page.freed() else {
+        panic!("no clean-up report");
+    };
+    assert_eq!(ran.lost, [PathBuf::from("old")]);
+    assert!(!page.has_package());
 }

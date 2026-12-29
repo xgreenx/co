@@ -20,13 +20,13 @@ use co_core::{
 };
 use co_fixtures::{
     github::{
-        ALL_METHODS,
         Batch,
         FakeGitHub,
         Read,
         Together,
         app,
         ci_at,
+        open_state,
     },
     pr,
     tasks::{
@@ -94,18 +94,7 @@ impl Answers {
         ci.passed = vec!["tests".to_owned()];
         Answers {
             ci,
-            merge: MergeState {
-                status: MergeStatus::Clean,
-                decision: None,
-                rebaseable: true,
-                state: PrState::Open,
-                stacked_on: None,
-                into_default: true,
-                by_itself: false,
-                landed: None,
-                vetoers: Vec::new(),
-                methods: ALL_METHODS,
-            },
+            merge: open_state(MergeStatus::Clean),
             notes: Vec::new(),
         }
     }
@@ -632,7 +621,7 @@ fn a_pr_on_another_branch_than_the_default_one_does_not_merge_now() -> Outcome {
         let mut answers = Answers::passing();
         answers.merge.status = status;
         answers.merge.stacked_on = stacked_on.map(str::parse).transpose()?;
-        answers.merge.into_default = false;
+        answers.merge.base = "next".to_owned();
         let printed = answers.state(&desk, URL)?;
         assert!(
             printed.contains(&format!("\nmergeable: {says}\n")),
@@ -715,20 +704,23 @@ fn a_merged_pr_says_nothing_of_merging() -> Outcome {
 }
 
 #[test]
-fn checks_name_each_failure_and_what_billing_kept_from_starting() -> Outcome {
+fn checks_name_each_failure_and_what_never_started() -> Outcome {
     let desk = Desk::open()?;
     let mut answers = Answers::passing();
     answers.ci.draft = true;
     answers.ci.state = Some(RollupState::Failure);
-    answers.ci.failing = vec!["lint".to_owned(), "e2e".to_owned()];
+    answers.ci.failing = ["lint", "e2e", "deploy"].map(str::to_owned).into();
     answers.ci.refused = vec!["e2e".to_owned()];
+    answers.ci.unstarted = vec!["deploy".to_owned()];
     let printed = answers.state(&desk, URL)?;
     assert!(
         printed.starts_with(&format!("{URL}: open, draft\n")),
         "{printed}"
     );
     assert!(
-        printed.contains("\nchecks: failed: lint; never started, billing: e2e\n"),
+        printed.contains(
+            "\nchecks: failed: lint; never started: deploy; never started, billing: e2e\n"
+        ),
         "{printed}"
     );
     let mut answers = Answers::passing();

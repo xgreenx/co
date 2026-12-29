@@ -84,6 +84,8 @@ use co_watch::{
     crowded::{
         CrowdAsk,
         CrowdRoute,
+        NewDraft,
+        NoDraftRoute,
     },
     placeline::Tip,
 };
@@ -104,13 +106,18 @@ use crate::{
 };
 
 mod format;
-mod git;
+mod formatters;
+pub(crate) mod git;
 pub(crate) mod push_stop;
 mod tools;
+mod workflow;
 
 pub use tools::Tools;
 
-use git::GitArgs;
+use git::{
+    GitArgs,
+    GitSshArgs,
+};
 
 /// `shims` and `gh-app`: the gh and git shims and the GitHub App token.
 #[derive(Debug, Subcommand)]
@@ -123,10 +130,14 @@ pub enum ShimsArgs {
     /// The GitHub App's logins: gh's, and git's credential helper.
     #[command(subcommand)]
     GhApp(GhAppArgs),
-    /// Runs the real git, as `bin/shims/git` hands it over: with the https and file transports alone and traces that hide
-    /// credentials. Refused: a push that skips its search or that the owner's stop holds, and, in the company's checkout,
+    /// Runs the real git, as `bin/shims/git` hands it over: with the https and file transports, ssh to the hosts of the
+    /// company's projects, and traces that hide credentials. Refused: a push that skips its search or that the owner's stop holds, and, in the company's checkout,
     /// what would change its settings or push past the check of its address.
     Git(GitArgs),
+    /// Starts ssh for git, which runs it in ssh's place: for a fetch from a host that a project of the company has as its
+    /// origin, and for a push to where that project pushes. Any other call is refused.
+    #[command(hide = true)]
+    GitSsh(GitSshArgs),
 }
 
 impl Command for ShimsArgs {
@@ -134,9 +145,10 @@ impl Command for ShimsArgs {
         match self {
             // git and gh run it on every call, and they run with no gate or refusal; a session's start runs
             // `shims` before it reads anything.
-            ShimsArgs::Shims | ShimsArgs::GhApp(_) | ShimsArgs::Git(_) => {
-                QueueCheck::Read
-            }
+            ShimsArgs::Shims
+            | ShimsArgs::GhApp(_)
+            | ShimsArgs::Git(_)
+            | ShimsArgs::GitSsh(_) => QueueCheck::Read,
         }
     }
 
@@ -196,6 +208,7 @@ impl Command for ShimsArgs {
             }
             ShimsArgs::GhApp(call) => Ok(call.run(&ctx.company)),
             ShimsArgs::Git(call) => call.run(&ctx.company),
+            ShimsArgs::GitSsh(call) => call.run(&ctx.company),
         }
     }
 }
@@ -243,16 +256,19 @@ impl Checkout {
             first.extend_from_slice(&folder.quoted());
             first.push(b':');
         }
-        let [cargo, foundry] = &tools.hidden;
         let mut line = b"case \":$PATH:\" in :".to_vec();
         line.extend_from_slice(&first);
         line.extend_from_slice(
-            b"*) ;; *) PATH=$(printf %s \"$PATH\" | awk -v RS=: -v ORS=: -v a=",
+            b"*) ;; *) PATH=$(printf %s \"$PATH\" | awk -v RS=: -v ORS=:",
         );
-        line.extend_from_slice(&cargo.quoted());
-        line.extend_from_slice(b" -v b=");
-        line.extend_from_slice(&foundry.quoted());
-        line.extend_from_slice(b" '$0 != a && $0 != b'); export PATH=");
+        let mut stays = vec!["1".to_owned()];
+        for (at, hidden) in tools.hidden.iter().enumerate() {
+            line.extend_from_slice(format!(" -v f{at}=").as_bytes());
+            line.extend_from_slice(&hidden.quoted());
+            stays.push(format!("$0 != f{at}"));
+        }
+        let stays = format!(" '{}'); export PATH=", stays.join(" && "));
+        line.extend_from_slice(stays.as_bytes());
         line.extend_from_slice(&first);
         line.extend_from_slice(b"\"${PATH%:}\" ;; esac\n");
         line
@@ -351,7 +367,8 @@ impl GhAppArgs {
     }
 }
 
-/// The program of `co` that opens a pull request itself, which has no author to ask.
+/// The program of `co` that opens a pull request itself, which has no author to ask. It is counted among the open ones all
+/// the same.
 pub const OPENS: CoCommand = CoCommand(&["page", "live"]);
 
 /// A command of `co`, by its words.
@@ -469,11 +486,12 @@ impl RealGh<'_> {
             Ok(advice) => advice,
             Err(e) => return Err(format!("standard input could not be kept for gh: {e}")),
         };
-        if self.is_a_members() {
+        if self.company.session().is_ok() {
+            let has_author = !OPENS.started(&Pid::own().ancestors());
             let (approving, kept) = shim
                 .approving(&self.args, input, &mut io::stdin())
                 .map_err(|e| e.to_string())?;
-            if let Some(approving) = approving {
+            if let Some(approving) = approving.filter(|_| has_author) {
                 self.may_approve(&approving)
                     .map_err(|why| why.to_string())?;
             }
@@ -484,10 +502,8 @@ impl RealGh<'_> {
             input = kept;
             if let Some(opening) = opening {
                 let text = text.unwrap_or_default();
-                if let Some(why) = self
-                    .stays_draft(&opening)
-                    .or_else(|| self.goes_into(&opening, &text))
-                {
+                let unasked = has_author.then(|| self.stays_draft(&opening)).flatten();
+                if let Some(why) = unasked.or_else(|| self.goes_into(&opening, &text)) {
                     return Err(why);
                 }
             }
@@ -549,11 +565,6 @@ impl RealGh<'_> {
     fn asked(&self, read: &OwnersRead) -> Result<Answered, String> {
         let daemon = self.company.socket().map_err(|why| why.to_string())?;
         ask::<ReadRoute>(daemon, read, ANSWER).map_err(|why| why.to_string())
-    }
-
-    /// Whether a member's session makes the call: no person does, and not [`OPENS`].
-    fn is_a_members(&self) -> bool {
-        self.company.session().is_ok() && !OPENS.started(&Pid::own().ancestors())
     }
 
     /// Refuses a member's call that approves a pull request where it is not theirs to approve, and where the call does not
@@ -650,6 +661,12 @@ impl RealGh<'_> {
                     head: own.head_sha,
                 };
                 (Some(own.reference), Some(tip), Changed::default())
+            }
+            OpeningKind::BackToDraft(named) => {
+                let github = self.company.github()?;
+                let own = self.opened(&github, opening, named.as_deref(), &cwd)?;
+                let back = NewDraft::Back(own.reference);
+                return Ok(ask::<NoDraftRoute>(self.company.daemon()?, &back, JUDGED)?);
             }
             // It is not among the open ones, so it counts as one more.
             OpeningKind::Reopened(named) => {
@@ -799,10 +816,12 @@ impl RealGh<'_> {
             OpeningKind::Api => Ok(Some(
                 "nothing is sent: a pull request of a task is opened by `gh pr create --draft` and `gh pr ready <link>`, \
                  which ask its author the questions on it first, and opened again by `gh pr reopen <link>`, which counts \
-                 the open ones"
+                 the open ones. `gh pr ready --undo <link>` makes it a draft again"
                     .to_owned(),
             )),
-            OpeningKind::Drafted | OpeningKind::Reopened(_) => Ok(None),
+            OpeningKind::Drafted
+            | OpeningKind::BackToDraft(_)
+            | OpeningKind::Reopened(_) => Ok(None),
             OpeningKind::Ready(named) => {
                 let cwd = env::current_dir().map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
                 let github = self.company.github()?;

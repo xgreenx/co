@@ -276,9 +276,21 @@ impl Task {
     }
 
     /// Whether `member`, called `name`, ever took `row`, so it does not look at it: by its id, or by its name where it was
-    /// hired anew since.
+    /// hired anew since. Or it said that its requests built the row beside its own, or wrote one that the open look there is
+    /// about.
     pub fn built_by(&self, row: &Row, member: &str, name: &str) -> bool {
-        self.has_held(row, member) || self.took(row.id(), member, Some(name))
+        let look = self.open_look(row.id());
+        let wrote = |look: &LastLook| {
+            let mut requests = look.requests.iter();
+            requests.any(|request| self.has_written(request, member))
+        };
+        self.has_held(row, member)
+            || self.took(row.id(), member, Some(name))
+            || self
+                .built_beside
+                .get(row.id())
+                .is_some_and(|members| members.contains(member))
+            || look.is_some_and(wrote)
     }
 
     /// The rows with an open look, by id.
@@ -435,6 +447,12 @@ impl Task {
                     waits: None,
                 };
                 self.row_looks.insert(row, RowLook::Open(look));
+            }
+            Body::Finished(end) if end.beside.is_some() => {
+                self.built_beside
+                    .entry(Row::id_of(&end.row).to_owned())
+                    .or_default()
+                    .insert(member.to_owned());
             }
             Body::LookLater(later) => {
                 let said = Later {

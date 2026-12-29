@@ -15,7 +15,8 @@ use serde::{
 
 use crate::github::stamp::Stamp;
 
-/// What GitHub's annotation says on a job it did not start because of the account's billing.
+/// What GitHub notes on a job that it did not start because of the account's billing. No field tells it from a job whose
+/// deployment a person refused, so these words alone decide whether managers are asked to pay and whether it holds a merge.
 const BILLING: [&str; 2] = ["spending limit", "account payments have failed"];
 
 /// A workflow run.
@@ -121,16 +122,6 @@ pub struct JobAttempt {
     pub ended: Option<At>,
 }
 
-impl JobAttempt {
-    /// Whether it is the job that its workflow names `job`. Once a job with a matrix runs, GitHub writes the matrix's
-    /// values after the name, `<job> (<a>, <b>, ...`, and cuts it at a hundred characters; a skipped one has the name alone.
-    pub fn is(&self, job: &str) -> bool {
-        self.name
-            .strip_prefix(job)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(" ("))
-    }
-}
-
 /// One run of a workflow file as its runs list gives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkflowRun {
@@ -187,7 +178,8 @@ pub struct Annotation {
     pub message: String,
 }
 
-/// How GitHub notes on a job that its time limit cut it off. The job's conclusion says `cancelled` then too.
+/// How GitHub notes on a job that its time limit cut it off. No field tells it: the job's conclusion says `cancelled`, as for
+/// one that a person stopped, and its limit stands in the workflow, behind expressions.
 const OVER_TIME: &str = "exceeded the maximum execution time";
 
 impl Annotation {

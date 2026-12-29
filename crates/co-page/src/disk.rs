@@ -415,7 +415,7 @@ impl FreesItself for DiskLooks {
             .into_iter()
             .find(|ran| ran.by_itself && ran.began >= began);
         Ok(ran
-            .filter(|ran| !ran.went.is_empty())
+            .filter(|ran| !ran.went.is_empty() || !ran.lost.is_empty())
             .map_or(CameTo::Nothing, CameTo::Went))
     }
 
@@ -564,11 +564,7 @@ impl DiskLooker {
         };
         let disk = self.disk(&rules, Some(unpressed));
         let look = disk.look(now, &self.users()).map_err(DiskLooker::unread)?;
-        let goes = look.kinds.iter().any(|kind| !kind.goes.is_empty());
-        if goes || self.log().is_unfinished().map_err(DiskLooker::unlogged)? {
-            self.run(&disk, &look.kinds, None)?;
-        }
-        Ok(())
+        self.run(&disk, &look.kinds, None)
     }
 
     fn run(

@@ -158,3 +158,86 @@ contract Tides {
         if (day == 3) sum += 113;
     }
 }
+
+library Signs {
+    uint256 internal constant RED = 1;
+    uint256 internal constant AMBER = 2;
+    uint256 internal constant WHITE = 3;
+}
+
+/// The cases are constants of a library.
+contract Lights {
+    function range(uint256 sign) external pure returns (uint256) {
+        if (sign == Signs.RED) return 121;
+        if (sign == Signs.AMBER) return 122;
+        if (sign == Signs.WHITE) return 123;
+        return 0;
+    }
+
+    function period(uint256 sign) external pure returns (uint256) {
+        if (sign == Signs.WHITE) return 131;
+        if (sign == Signs.AMBER) return 132;
+        if (sign == Signs.RED) return 133;
+        return 0;
+    }
+}
+
+/// What it compares with is set from outside: only elsewhere do these names stand for constants.
+contract Fleet {
+    uint256 internal RED;
+    uint256 internal AMBER;
+    uint256 internal WHITE;
+
+    function paint(uint256 red, uint256 amber, uint256 white) external {
+        (RED, AMBER, WHITE) = (red, amber, white);
+    }
+
+    function crew(uint256 hull) external view returns (uint256) {
+        if (hull == RED) return 141;
+        if (hull == AMBER) return 142;
+        if (hull == WHITE) return 143;
+        return 0;
+    }
+
+    function load(uint256 hull) external view returns (uint256) {
+        if (hull == RED) return 151;
+        if (hull == AMBER) return 152;
+        if (hull == WHITE) return 153;
+        return 0;
+    }
+
+    function speed(uint256 hull, uint256 BUOY, uint256 QUAY, uint256 CRANE) external pure returns (uint256) {
+        if (hull == BUOY) return 161;
+        if (hull == QUAY) return 162;
+        if (hull == CRANE) return 163;
+        return 0;
+    }
+
+    function depth(uint256 hull, uint256 BUOY, uint256 QUAY, uint256 CRANE) external pure returns (uint256) {
+        if (hull == BUOY) return 171;
+        if (hull == QUAY) return 172;
+        if (hull == CRANE) return 173;
+        return 0;
+    }
+}
+
+/// Its own constants have the names of a library's, and they are what it compares with.
+contract Pennants {
+    uint256 internal constant RED = 7;
+    uint256 internal constant AMBER = 8;
+    uint256 internal constant WHITE = 9;
+
+    function height(uint256 hue) external pure returns (uint256) {
+        if (hue == RED) return 181;
+        if (hue == AMBER) return 182;
+        if (hue == WHITE) return 183;
+        return 0;
+    }
+
+    function width(uint256 hue) external pure returns (uint256) {
+        if (hue == RED) return 191;
+        if (hue == AMBER) return 192;
+        if (hue == WHITE) return 193;
+        return 0;
+    }
+}

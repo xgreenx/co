@@ -772,6 +772,38 @@ fn a_list_that_lacks_something_picks_every_test() -> Outcome {
     Ok(())
 }
 
+/// Breaks: list each file for each piece of code that names it, or for each build script that is built again for it, however many
+/// that are.
+#[test]
+fn a_list_that_would_take_too_much_picks_every_test() -> Outcome {
+    let manifest =
+        "[package]\nname = \"wide\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    let names = (0..1_001)
+        .map(|n| format!("#[test]\nfn t{n}() {{\n    let _ = \"a.txt\";\n}}\n"));
+    let names: String = names.collect();
+    let named: Vec<String> = (0..1_001).map(|n| format!("of/{n}/a.txt")).collect();
+    let named: Vec<(&str, &str)> = named.iter().map(|file| (file.as_str(), "")).collect();
+    let prints = "fn main() {\n    for n in 0..1_000_001 {\n        println!(\"cargo::rerun-if-changed={n}\");\n    }\n}\n";
+    let script = [("build.rs", prints)];
+    let one = "#[test]\nfn it_stands() {}\n".to_owned();
+    let why = "its code names files more than 1000000 times";
+    for (code, more) in [(&names, &named[..]), (&one, &script)] {
+        let files = [
+            ("Cargo.toml", manifest),
+            ("src/lib.rs", code),
+            ("README.md", "A kit\n"),
+        ];
+        let base = Base::of(&[&files, more].concat())?;
+        let found = base.affected(&Change("README.md", "A kit", "One kit"))?;
+        assert!(
+            matches!(&found.picked, Picked::All(all) if all.contains(why)),
+            "{:?}",
+            found.picked
+        );
+    }
+    Ok(())
+}
+
 /// The `Cargo.lock` by which a package `tool` below another workspace is one of its own.
 const TOOL_LOCK: (&str, &str) = (
     "tool/Cargo.lock",
@@ -1242,7 +1274,7 @@ fn code_of_any_depth_is_read_or_asks_for_its_list() -> Outcome {
 }
 
 /// Breaks: hold a change against its own base alone; take a list that is not there for one without a change; ask for an
-/// index of the change; take the farther of two lists, or the nearer one where only the other has a record; or let go of the
+/// index of the change; take the farther of two lists, also where it alone has a record and tells no fewer tests; or let go of the
 /// lists that open requests need, a stranger's among them; or fail for a record or a list that is damaged, also where it may
 /// not be removed.
 #[test]
@@ -1293,7 +1325,7 @@ fn a_shelf_holds_a_change_against_the_nearest_commit_that_has_a_list() -> Outcom
         skipped: BTreeSet::new(),
     })?;
     let recorded = picked(&shelf)?.ok_or("no list")?;
-    assert_eq!(recorded.since, *first.commit(), "it alone has a record");
+    assert_eq!(recorded.since, base, "an older record tells no fewer");
 
     let folder = state.path().join("indexes/a/shop");
     let record = folder.join(format!("{}.ran-1.gz", first.commit()));
@@ -1307,7 +1339,6 @@ fn a_shelf_holds_a_change_against_the_nearest_commit_that_has_a_list() -> Outcom
     let list = folder.join(format!("{base}.tests-4.gz"));
     assert!(list.is_file(), "{}", list.display());
     fs::write(&list, [])?;
-    assert_eq!(picked(&shelf)?, None);
     let farther = picked(&shelf)?.ok_or("no list")?;
     assert_eq!(farther.since, *first.commit(), "a damaged list is let go");
     Ok(())
@@ -1504,6 +1535,45 @@ fn a_trial_picks_what_it_changes_of_its_commit() -> Outcome {
     let own = "a_macro_brings_it";
     base.lists_as(&commit, &[(both[0], own)])?;
     assert!(picked(&taken)?.contains(&own.to_owned()));
+    Ok(())
+}
+
+/// Breaks: hold a change against the last commit with a record, and so run the tests of all that main brought since; or
+/// leave a record aside for a newer list that tells more tests.
+#[test]
+fn an_older_record_decides_where_it_tells_fewer_tests() -> Outcome {
+    let mut base = Base::of(&FILES)?;
+    let recorded = base.commit.clone();
+    let change = Change(KIT_LIB, "        3\n", "        23\n");
+    let by_code = base.picked(&change)?;
+    assert_eq!(by_code, ["a_disk_is_written", "a_fake_is_written"]);
+    base.record(&[
+        ("a_disk_is_written", &["pub fn writes("]),
+        ("a_fake_is_written", &[]),
+        ("a_step_is_gone", &["pub fn steps("]),
+        ("one_is_chosen", &["pub fn chooses(", "    pub fn go("]),
+        ("a_type_is_made", &[]),
+        ("it_stands_alone", &[]),
+    ])?;
+
+    let goes_on = |base: &mut Base, file: &str, text: &str| -> Outcome {
+        base.program.write(file, text)?;
+        base.commit = base.program.path().commit_all("main goes on").parse()?;
+        base.lists(&base.commit)
+    };
+    goes_on(&mut base, "README.md", "A kit.\n")?;
+    let affected = base.affected(&change)?;
+    assert_eq!(affected.since, recorded);
+    assert_eq!(base.picked(&change)?, ["a_disk_is_written"]);
+
+    let lib = fs::read_to_string(base.program.path().join(KIT_LIB))?;
+    let more = lib.replacen("    10\n", "    30\n", 1);
+    goes_on(&mut base, KIT_LIB, &more)?;
+    let near = fs::read_to_string(base.program.path().join("kit/src/near.rs"))?;
+    goes_on(&mut base, "kit/src/near.rs", &near.replace("11", "31"))?;
+    let affected = base.affected(&change)?;
+    assert_eq!(affected.since, base.commit);
+    assert_eq!(base.picked(&change)?, by_code);
     Ok(())
 }
 

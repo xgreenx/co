@@ -6,11 +6,7 @@ use co_cli::cmd::daemon::designs::{
     FreshAsks,
     ToldDesigns,
 };
-use co_core::{
-    Sha,
-    TakeSaid,
-    Taken,
-};
+use co_core::Sha;
 use co_fixtures::{
     Program as _,
     github::{

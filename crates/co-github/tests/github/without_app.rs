@@ -12,13 +12,16 @@ use co_core::{
 use co_fixtures::{
     github::{
         APP_LOGIN as TESTS_APP,
+        Answer,
         BOT_LOGIN as TESTS_BOT,
         OWNER_LOGIN,
+        ScriptedGh,
     },
     settings::without,
 };
 use co_github::{
     Association,
+    GitHub as _,
     GitHubReview,
     Login,
     Note,
@@ -70,6 +73,21 @@ fn the_child_without_an_app() {
         let signed = note(OWNER_LOGIN, at, true);
         assert!(signed.ours() && !signed.asks(), "{at}");
     }
+    // Agents post under the owner's login there, and their line alone tells them apart.
+    let line = |body: &str| {
+        format!(
+            r#"{{"user": {{"login": "{OWNER_LOGIN}", "type": "User"}}, "author_association": "OWNER", "created_at": "2026-12-18T04:47:44Z", "html_url": "https://github.com/acme/tools/pull/114#issuecomment-1", "body": "{body}"}}"#
+        )
+    };
+    let signed = line("Answered by the developer agent: see the diff.");
+    let own = line("The developer agent answered this.");
+    let script = ScriptedGh::new(&[Answer::ok(format!("[{signed}, {own}]"))]);
+    let pr = "https://github.com/acme/tools/pull/114"
+        .parse()
+        .expect("a PR");
+    let notes = script.gh().conversation(&pr).expect("the comments");
+    let asks: Vec<bool> = notes.iter().map(Note::asks).collect();
+    assert_eq!(asks, [false, true]);
 }
 
 /// In a company that names no login of its owner no account is the owner's: a comment by the login that the sample names is

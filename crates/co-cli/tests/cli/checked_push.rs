@@ -9,14 +9,26 @@ use std::{
         Command,
         Output,
     },
+    sync::mpsc,
 };
 
+use co_callers::{
+    Index,
+    Remarks,
+    Shelf,
+};
 use co_cli::cmd::run::start::QUEUED;
 use co_core::{
+    At,
     Clock as _,
     Home,
     Sha,
     SystemClock,
+    daemon::{
+        Request,
+        Route as _,
+        StoreId,
+    },
 };
 use co_fixtures::{
     Program as _,
@@ -29,18 +41,37 @@ use co_run::{
     Files,
     Runs,
     State,
+    What,
 };
-use jiff::SignedDuration;
+use co_watch::{
+    pointed::Pointed,
+    pushed::{
+        ClippyRoute,
+        Looked,
+        Pushed,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use nix::{
     sys::stat::Mode,
     unistd::mkfifo,
 };
 
-use crate::run::{
-    Case,
-    ENGINE,
-    Engine as _,
-    TWO_TESTS,
+use crate::{
+    run::{
+        Case,
+        ENGINE,
+        Engine as _,
+        TOOLCHAINS,
+        TWO_TESTS,
+    },
+    stand_in::{
+        Answer,
+        StandIn,
+    },
 };
 
 /// The checks of a push in these tests: two side by side, then the tests.
@@ -249,13 +280,239 @@ fn a_push_sends_the_commit_it_checked_once_each_check_passed() {
     assert_eq!([follows("remote"), follows("merge")], ["origin", LIGHTS]);
 }
 
-/// Breaks: start a test though Clippy failed; push all the same; name one place alone; or list the push without the check
-/// that refused it.
+/// Breaks: have the other machine run the Clippy that this one answers; ask it once alone while the build goes on; hand the
+/// commit over twice, or not at all; name another commit, branch or start; or push what it finds something in.
+#[test]
+fn a_push_asks_this_machine_for_its_clippy() {
+    let pushes = Pushes::with(&format!("{CHECKS}\nclippy = \"here\""));
+    let clone = pushes.clone();
+    let base = clone.run(&["rev-parse", "main"]);
+    let store = StoreId::of(pushes.case.folder.root()).expect("a store");
+    let members = Home::at(pushes.case.home.path()).members_dir(&store);
+    let (heard, asks) = mpsc::channel();
+    let mut told = 0;
+    let stand_in = StandIn {
+        home: pushes.case.home.path(),
+        tasks: pushes.case.folder.root(),
+    };
+    stand_in.serve(move |asked: Request<Pushed>| {
+        assert_eq!(asked.route, ClippyRoute::NAME);
+        let Pointed { repo, base, head } = &asked.ask.change;
+        let pack = format!("pushed/{repo}/{base}-{head}.pack");
+        let is_handed = members.join(pack).exists();
+        heard.send((asked.ask, is_handed)).expect("the test hears");
+        told += 1;
+        Answer::of(&match told {
+            1 => Looked::Unknown,
+            2 => Looked::UnderWay,
+            3 => Looked::Said(Remarks::default()),
+            4 => Looked::Said(Remarks {
+                said: ["warning: unused `bulb`\n  --> src/bulb.rs:9:1\n".to_owned()]
+                    .into(),
+                ..Remarks::default()
+            }),
+            _ => Looked::NotHere("no room".to_owned()),
+        })
+    });
+    let first = clone.head();
+    pushes.waits(&["push", "origin", "lights"]);
+    let tells = pushes.tells(1);
+    assert!(tells.starts_with("**Pushed: "), "{tells}");
+    // Those of the first two lines stand sorted.
+    let tests = ["cargo test --workspace", "cargo test layers"];
+    assert_eq!(pushes.checked(), tests);
+    let asked: Vec<(Pushed, bool)> = asks.try_iter().collect();
+    let handed: Vec<bool> = asked.iter().map(|(_, is_handed)| *is_handed).collect();
+    assert_eq!(handed, [false, true, true]);
+    for (pushed, _) in &asked {
+        let change = &pushed.change;
+        assert_eq!(
+            [change.base.as_str(), change.head.as_str()],
+            [&base, &first]
+        );
+        assert_eq!(pushed.branch, "lights");
+        assert_eq!(pushed.commits, [change.head.clone()].into());
+    }
+
+    pushes.commits("bulb");
+    pushes.waits(&["push", "origin", "lights"]);
+    let tells = pushes.tells(5);
+    assert!(tells.starts_with("**Not pushed: "), "{tells}");
+    let place = "src/bulb.rs:9:1 error: unused `bulb`";
+    assert!(tells.contains(place), "{tells}");
+    assert_eq!(pushes.tip(LIGHTS), first);
+
+    let third = pushes.commits("candle");
+    pushes.waits(&["push", "origin", "lights"]);
+    pushes.tells(8);
+    assert_eq!(pushes.tip(LIGHTS), third);
+    let clippy = pushes.checked();
+    assert!(
+        clippy.contains(&"cargo clippy --locked".to_owned()),
+        "{clippy:?}"
+    );
+}
+
+/// Breaks: drop what one machine found where the other one is silent, or what the lints refuse; or hold the push where nothing
+/// that ended failed.
+#[test]
+fn what_failed_holds_a_push_whose_other_checks_no_machine_takes() {
+    let pushes = Pushes::with(&format!("{CHECKS}\nclippy = \"here\""));
+    let lanes = pushes.company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    fs::write(&lanes, format!("push_waits = \"1s\"\n{settings}")).expect("the settings");
+    pushes.checks("exit 75");
+    pushes.finds_in(1);
+    pushes.waits(&["push", "origin", "lights"]);
+    let tells = pushes.tells(1);
+    assert!(tells.starts_with("**Not pushed: "), "{tells}");
+    assert!(
+        tells.contains("src/bulb.rs:9:1 error: unused `bulb`"),
+        "{tells}"
+    );
+    assert_eq!(pushes.tip(LIGHTS), "");
+
+    let clean = pushes.commits("bulb");
+    pushes.waits(&["push", "origin", "lights"]);
+    let tells = pushes.tells(4);
+    assert!(tells.contains("took none of its checks for 1s"), "{tells}");
+    assert_eq!(pushes.tip(LIGHTS), clean);
+}
+
+/// The daemon builds with a toolchain of its own. Breaks: ask for the repository's as the check is queued, or as its turn comes.
+#[test]
+fn a_push_asks_for_its_clippy_whose_toolchain_is_not_here() {
+    let pushes = Pushes::with(&format!("{CHECKS}\nclippy = \"here\""));
+    pushes.case.locks(&pushes.company, true, TOOLCHAINS);
+    let names = "[toolchain]\nchannel = \"1.2.3\"\n";
+    fs::write(pushes.clone().join("rust-toolchain.toml"), names).expect("a file");
+    let clone = pushes.clone();
+    clone.commit_paths(&["rust-toolchain.toml"], "another toolchain");
+    pushes.finds_in(0);
+    pushes.waits(&["push", "origin", "lights"]);
+    let tells = pushes.tells(1);
+    assert!(tells.starts_with("**Pushed: "), "{tells}");
+    assert_eq!(pushes.tip(LIGHTS), clone.head());
+}
+
+impl Pushes {
+    /// This machine's Clippy finds an unused `bulb` in the first `count` commits that it is asked for, and nothing in the later.
+    fn finds_in(&self, count: usize) {
+        let unused = "warning: unused `bulb`\n  --> src/bulb.rs:9:1\n";
+        let mut left = count;
+        let stand_in = StandIn {
+            home: self.case.home.path(),
+            tasks: self.case.folder.root(),
+        };
+        stand_in.serve(move |_: Request<Pushed>| {
+            let said = (left > 0).then(|| unused.to_owned());
+            left = left.saturating_sub(1);
+            Answer::of(&Looked::Said(Remarks {
+                said: said.into_iter().collect(),
+                ..Remarks::default()
+            }))
+        });
+    }
+
+    /// Commits `text` as `src/lamp.rs`, whose second and fifth line hold the functions `lit` and `dim`, and keeps the index
+    /// that this machine built of it, in which `lints` find what stands there. Its commit.
+    fn builds(&self, text: &str, lints: &str) -> String {
+        let file = self.clone().join("src/lamp.rs");
+        fs::create_dir_all(self.clone().join("src")).expect("a folder");
+        fs::write(file, text).expect("the code");
+        self.clone().commit_paths(&["src/lamp.rs"], "a lamp");
+        let head = self.clone().head();
+        self.keeps(&head, lints);
+        head
+    }
+
+    /// Keeps the index of `commit` with what the `lints` find in it.
+    fn keeps(&self, commit: &str, lints: &str) {
+        let item = |name: &str, line: u32| {
+            format!(
+                r#"{{"name":"{name}","at":{{"file":"src/lamp.rs","line":{line}}},"first":{line},"last":{},"is_type":false,
+                    "test":false,"entry":["command","{name}"],"tested":false,"callers":[]}}"#,
+                line + 2
+            )
+        };
+        let index = format!(
+            r#"{{"commit":"{commit}","items":[{},{}],"files":["src/lamp.rs"],
+                "lints":{{"finds":[{lints}],"stored":[],"copies":[],"uncalled":[]}},
+                "remarks":{{"said":[],"more":0,"unread":[]}}}}"#,
+            item("lit", 1),
+            item("dim", 4)
+        );
+        let index = Index::read(index.as_bytes()).expect("an index");
+        let store = StoreId::of(self.case.folder.root()).expect("a store");
+        let state = Home::at(self.case.home.path()).state_dir(&store);
+        let shelf = Shelf::of(&state, &"ada/engine".parse().expect("a repository"));
+        shelf.keep(&index, None).expect("kept");
+    }
+}
+
+/// Breaks: push what a lint refuses; tell it apart from what Clippy finds, so that the author mends twice; hold a push for what
+/// a lint only asks; leave out the ways to what the push changes, or the question; or tell those of an earlier push again.
+#[test]
+fn a_push_answers_with_the_lints_and_the_ways_to_what_it_changes() {
+    let pushes = Pushes::with(&format!("{CHECKS}\nclippy = \"here\""));
+    let modes =
+        "[lint.free-function]\nmode = \"refuse\"\n[lint.ask-in-loop]\nmode = \"told\"\n";
+    fs::write(pushes.company.at("build/lints.toml"), modes).expect("the settings");
+    pushes.keeps(&pushes.clone().run(&["rev-parse", "main"]), "");
+    pushes.finds_in(1);
+    let find = |lint: &str, says: &str| {
+        format!(
+            r#"{{"file":"src/lamp.rs","line":1,"lint":"{lint}","key":"{says}","says":"{says}"}}"#
+        )
+    };
+    let code = "fn lit() {\n    1;\n}\nfn dim() {\n    1;\n}\n";
+    let asks = find("ask-in-loop", "a loop asks for each lamp");
+    let refused = find("free-function", "fn lit belongs on Lamp");
+    pushes.builds(code, &format!("{refused},{asks}"));
+    pushes.waits(&["push", "origin", "lights"]);
+    let tells = pushes.tells(1);
+    assert!(tells.starts_with("**Not pushed: "), "{tells}");
+    for place in [
+        "src/bulb.rs:9:1 error: unused `bulb`",
+        "- free-function, src/lamp.rs:1: fn lit belongs on Lamp",
+    ] {
+        assert!(tells.contains(place), "{place}: {tells}");
+    }
+    assert!(!tells.contains("Is all done"), "{tells}");
+    assert_eq!(pushes.tip(LIGHTS), "");
+
+    let second = pushes.builds(&code.replacen('1', "2", 1), &asks);
+    pushes.waits(&["push", "origin", "lights"]);
+    let tells = pushes.tells(4);
+    assert!(tells.starts_with("**Pushed: "), "{tells}");
+    assert!(
+        tells.contains("  - src/lamp.rs:1: a loop asks for each lamp"),
+        "{tells}"
+    );
+    assert!(
+        tells.contains("**Is all done that hangs on this change?**"),
+        "{tells}"
+    );
+    for way in ["  command `lit`: lit\n", "  command `dim`: dim\n"] {
+        assert!(tells.contains(way), "{way}: {tells}");
+    }
+    assert_eq!(pushes.tip(LIGHTS), second);
+
+    pushes.builds(&code.replace('1', "2"), &asks);
+    pushes.waits(&["push", "origin", "lights"]);
+    let tells = pushes.tells(8);
+    assert!(tells.contains("  command `dim`: dim\n"), "{tells}");
+    assert!(!tells.contains("command `lit`"), "{tells}");
+}
+
+/// Breaks: start a test though Clippy failed; push all the same; name one place alone; leave out the `main` that the check
+/// was merged with; or list the push without the check that refused it.
 #[test]
 fn a_red_check_starts_no_later_one_and_pushes_nothing() {
     let pushes = Pushes::new();
     pushes.checks(
-        "case \"$*\" in *clippy*) printf 'error: unused `lamp`\\n  --> src/lamp.rs:3:7\\n   |\\n\\nerror: unused \
+        "case \"$*\" in *clippy*) printf 'away: on the other machine, commit 0, merged with main at \
+         b0b1b2b3b4b5b6b7b8b9b0b1b2b3b4b5b6b7b8b9\\nerror: unused `lamp`\\n  --> src/lamp.rs:3:7\\n   |\\n\\nerror: unused \
          `bulb`\\n  --> src/bulb.rs:9:1\\n'; exit 101;; esac",
     );
     pushes.waits(&["push", "origin", "lights"]);
@@ -265,6 +522,7 @@ fn a_red_check_starts_no_later_one_and_pushes_nothing() {
         "src/lamp.rs:3:7 error: unused `lamp`",
         "src/bulb.rs:9:1 error: unused `bulb`",
         "`cargo clippy --locked`: run ",
+        "tested as merged with main at b0b1b2b3b4b5b6b7b8b9b0b1b2b3b4b5b6b7b8b9",
     ] {
         assert!(tells.contains(place), "{place}: {tells}");
     }
@@ -347,6 +605,50 @@ fn a_newer_commit_takes_the_place_of_the_one_under_way() {
     assert!(tells.starts_with("**Pushed: "), "{tells}");
     assert_eq!(pushes.tip(LIGHTS), newer);
     drop(goes_on);
+}
+
+/// Breaks: have each check of a step be a job; or list one that another's job does as if it had its own.
+#[test]
+fn the_checks_of_a_step_are_one_job_and_the_list_says_so() {
+    let pushes = Pushes::new();
+    let runs = pushes.runs();
+    let repo = "ada/engine".parse().expect("a repository");
+    let clone = pushes.clone();
+    let commit = clone.head().parse().expect("a commit");
+    let check = |words: &str| What {
+        owner: "ada".to_owned(),
+        ..What::by_itself(
+            (&repo, &clone, &commit),
+            words.split(' ').map(str::to_owned).collect(),
+        )
+    };
+    assert!(What::one_job(Vec::new()).is_none());
+    let job = What::one_job(vec![check("cargo clippy"), check("cargo test layers")]);
+    let job = job.expect("a job");
+    let [carried] = &job.carries[..] else {
+        panic!("{job:?}");
+    };
+    let carried = carried.clone();
+    assert_eq!(
+        (job.said(), carried.said()),
+        ("cargo clippy".to_owned(), "cargo test layers".to_owned())
+    );
+    let now = At::from(Timestamp::now());
+    let first = runs.add(job, now).expect("it is queued");
+    let second = What {
+        carried_by: Some(first.id()),
+        ..carried
+    };
+    assert!(!second.takes_place_there());
+    let second = runs.add(second, now).expect("it is queued");
+    let listed = pushes.case.passes("ada", &["list"]);
+    let told: Vec<&str> = listed
+        .lines()
+        .filter(|line| line.contains(", in the job of run 1"))
+        .collect();
+    assert_eq!(told.len(), 1, "{listed}");
+    assert!(told[0].contains("cargo test layers"), "{listed}");
+    drop((first, second));
 }
 
 /// Break: take out the push alone, and its checks go on.
@@ -592,6 +894,26 @@ fn a_forced_push_over_another_commit_than_git_compared_leaves_the_one_under_way(
     pushes.over(2);
 }
 
+/// Breaks: say nothing of the signal that ended git; or add to git's own words.
+#[test]
+fn a_push_whose_git_a_signal_ended_says_so() {
+    let pushes = Pushes::new();
+    let hook = pushes.clone().join(".git/hooks/pre-push");
+    let mine = "co: nothing was sent: ";
+    hook.script("#!/bin/sh\nkill -KILL $PPID\n")
+        .expect("a hook");
+    let said = pushes.refused(&["push", "origin", "lights"]);
+    assert!(
+        said.ends_with(&format!("{mine}a signal ended git, 9\n")),
+        "{said}"
+    );
+    hook.script("#!/bin/sh\necho too dark >&2\nexit 1\n")
+        .expect("a hook");
+    let said = pushes.refused(&["push", "origin", "lights"]);
+    assert!(said.contains("too dark") && !said.contains(mine), "{said}");
+    assert_eq!(pushes.tip(LIGHTS), "");
+}
+
 /// Break: have the branch that the clone stands on follow what another one is pushed to.
 #[test]
 fn the_branch_that_is_pushed_follows_and_no_other() {
@@ -631,15 +953,30 @@ fn a_stop_that_comes_during_the_checks_holds_the_push() {
     assert_eq!(pushes.tip(LIGHTS), "");
 }
 
-/// Breaks: send the commit past the clone's hook; or list the push as one that a check refused.
+/// Breaks: send the commit past the clone's hook; judge or run the push where the member stood; ask the stop once
+/// more, of a session that is none, and say so; or list the push as one that a check refused.
 #[test]
 fn a_hook_that_refuses_after_the_checks_holds_the_push() {
     let pushes = Pushes::new();
     let goes_on = pushes.halts("--workspace");
-    pushes.waits(&["push", "origin", "lights"]);
+    let clone = pushes.clone();
+    let elsewhere = pushes
+        .case
+        .co(&pushes.there(), "ada")
+        .args([
+            "git",
+            "--",
+            "-C",
+            &clone.to_string_lossy(),
+            "push",
+            "origin",
+            "lights",
+        ])
+        .status();
+    let code = elsewhere.expect("co runs").code();
+    assert_eq!(code, Some(QUEUED.into()));
     pushes.halted();
-    pushes
-        .clone()
+    clone
         .join(".git/hooks/pre-push")
         .script("#!/bin/sh\necho 'a word of ours' >&2\nexit 1\n")
         .expect("a hook");
@@ -647,6 +984,7 @@ fn a_hook_that_refuses_after_the_checks_holds_the_push() {
     let tells = pushes.tells(1);
     assert!(tells.starts_with("**Not pushed: "), "{tells}");
     assert!(tells.contains("a word of ours"), "{tells}");
+    assert!(!tells.contains("the stop"), "{tells}");
     let listed = pushes.case.passes("ada", &["list", "1"]);
     let kept = "1 refused by git or a rule after its checks ";
     assert!(listed.starts_with(kept), "{listed}");

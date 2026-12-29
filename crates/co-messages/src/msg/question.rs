@@ -37,7 +37,6 @@ use co_core::{
         Say,
     },
 };
-use co_ledger::decisions::Settles as _;
 use co_store::{
     Plan,
     called::called,
@@ -611,25 +610,27 @@ struct Closing {
 /// What an answer settles: its words, and what follows the choice they name.
 struct Settled<'q> {
     words: &'q str,
-    then: Option<&'q str>,
-    replaces: Option<DecisionId>,
+    choice: Option<&'q Choice>,
 }
 
 impl<'q> Settled<'q> {
     fn of(choices: &'q [Choice], words: &'q str) -> Settled<'q> {
-        let chosen = choices.iter().find(|choice| choice.say.is_given_by(words));
         Settled {
             words,
-            then: chosen.map(|choice| choice.then.as_str()),
-            replaces: chosen.and_then(|choice| choice.replaces),
+            choice: choices.iter().find(|choice| choice.say.is_given_by(words)),
         }
+    }
+
+    /// The decision that the choice replaces.
+    fn replaces(&self) -> Option<DecisionId> {
+        self.choice.and_then(|choice| choice.replaces)
     }
 }
 
 impl fmt::Display for Settled<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.then {
-            Some(then) => write!(f, "{}: {then}", self.words),
+        match self.choice {
+            Some(Choice { then, .. }) => write!(f, "{}: {then}", self.words),
             None => f.write_str(self.words),
         }
     }
@@ -674,11 +675,6 @@ impl Asking {
         let first = self.choices.first().map(|choice| &choice.say);
         if let Some(say) = self.recommend.as_ref().or(first) {
             Choice::offered(&self.choices, say)?;
-        }
-        for Choice { say, then, .. } in &self.choices {
-            then.as_str().decided().map_err(|error| {
-                Refusal::new(format!("what follows {say:?}: {error}", say = say.as_str()))
-            })?;
         }
         Ok(())
     }
@@ -1400,7 +1396,7 @@ impl Answer<AnswerRoute> for Questioning {
                 let words = words.trim().to_owned();
                 self.sending.check(&words)?;
                 let settled = Settled::of(&open.question.choices, &words);
-                if let Some(ends) = settled.replaces {
+                if let Some(ends) = settled.replaces() {
                     return Err(QuestionError::Ends { id, ends }.into());
                 }
                 let given = Given {

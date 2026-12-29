@@ -243,7 +243,7 @@ impl Hall {
                     .parse()
                     .expect("a place"),
             ),
-            settles: format!("{said} settles it"),
+            settles: Some(format!("{said} settles it")),
             task: self.task.parse().ok(),
             reach: ReachFlags {
                 whom: Some("company".parse().expect("a level")),
@@ -465,7 +465,7 @@ fn a_manager_s_hook_card_fits_one_hook_s_output_and_counts_the_rest() -> Outcome
     }
     for n in 0..DECISIONS {
         hall.record(DecisionAdd {
-            settles: "settled ".repeat(30),
+            settles: Some("settled ".repeat(30)),
             ..hall.decision(&format!("2026-12-{:02}", n + 1), "said")
         })?;
     }
@@ -517,7 +517,12 @@ fn a_manager_s_hook_card_fits_one_hook_s_output_and_counts_the_rest() -> Outcome
 /// A member's card asks for a wait until its mod listens on the socket under its home. Break: print it as if none did.
 #[test]
 fn a_member_s_card_leaves_the_wait_to_a_mod_that_listens() -> Outcome {
-    let hall = Hall::open();
+    // The path of a socket has room for about 100 characters, and the folder for temporary files takes most of them.
+    let short = tempfile::Builder::new().prefix("co").tempdir_in("/tmp")?;
+    let hall = Hall {
+        home: Home::at(short.path()),
+        ..Hall::open()
+    };
     hall.hire("2026-12-17T10:00:00+00:00".parse()?)?;
     let wait = format!("`{CO} msg wait`");
     let card = hall.card("developer", true)?.text;

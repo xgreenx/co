@@ -95,13 +95,19 @@ use crate::{
 };
 
 mod followed;
+mod lints;
 mod tests;
 mod traces;
 mod uses;
 
-use followed::Change;
+use followed::{
+    Answered,
+    Change,
+    Needs,
+};
+use lints::LintsArgs;
 use tests::TestsArgs;
-use traces::TracesArgs;
+pub(crate) use traces::TracesArgs;
 use uses::{
     Neighbours,
     UsesArgs,
@@ -120,6 +126,8 @@ pub enum CallersArgs {
     /// Print each name that a change takes away or alters and that scripts, workflows or texts use, here and in the project's
     /// other repositories: a command, an option, a field or a word that is read.
     Uses(UsesArgs),
+    /// Print what the lints find in what a change adds, by its text and by its compiler.
+    Lints(LintsArgs),
     /// Print the tests that a change can affect, how many of how many first, and why where that is all of them. What a test
     /// has another machine or a container run is not known.
     Tests(TestsArgs),
@@ -281,7 +289,7 @@ impl Callers for InClone {
             let neighbours =
                 Neighbours::of(self.state.clone(), &self.build, &self.here.repo)?;
             let shelf = self.shelf.clone().telling(pr.number, head)?;
-            neighbours.uses(&shelf, &self.here.clone, (&base, head), past)
+            neighbours.uses((&shelf, None), &self.here.clone, (&base, head), past)
         });
         used.inspect_err(|error| tracing::warn!(%pr, %error, "co callers: who uses its names is not looked for"))
             .ok()
@@ -343,6 +351,18 @@ impl Here {
         self.shared(&main, head)
     }
 
+    /// Each commit of `head` that `base` lacks.
+    pub(crate) fn since(&self, base: &Sha, head: &Sha) -> Result<BTreeSet<Sha>, Refusal> {
+        let range = format!("{base}..{head}");
+        let listed = self.ran(&["rev-list", &range]).and_then(Done::checked);
+        let listed = listed.map_err(Refusal::of)?.stdout;
+        let listed = String::from_utf8_lossy(&listed);
+        listed
+            .lines()
+            .map(|commit| commit.parse().map_err(Refusal::of))
+            .collect()
+    }
+
     /// The last commit that `main` and `head` share.
     fn shared(&self, main: &Sha, head: &Sha) -> Result<Sha, Refusal> {
         match self.fork(main.as_str(), head.as_str())? {
@@ -378,7 +398,7 @@ impl Here {
     }
 
     /// The commit that git answers `args` with; none where it finds none.
-    fn commit(&self, args: &[&str]) -> Result<Option<Sha>, Refusal> {
+    pub(crate) fn commit(&self, args: &[&str]) -> Result<Option<Sha>, Refusal> {
         let done = self.ran(args)?;
         if !done.succeeded() {
             tracing::debug!(
@@ -406,35 +426,42 @@ impl Ancestry for Here {
 impl OfArgs {
     fn text(&self, ctx: &Context<'_>) -> Result<String, Refusal> {
         let followed = self.of.followed(self.since.as_deref(), ctx)?;
-        for shelf in &followed.shelves {
-            let Answer::Reaches(reaches) =
-                shelf.reaches(&followed.asked(), &System::default())?
-            else {
-                continue;
-            };
-            Named {
-                names: self
-                    .name
-                    .iter()
-                    .chain(&self.stricter)
-                    .map(String::as_str)
-                    .collect(),
-                of: &self.of,
-                since: self.since.as_deref(),
+        let reaches = followed.told(Needs::Calls, ctx, |shelf| {
+            Ok(
+                match shelf.reaches(&followed.asked(), &System::default())? {
+                    Answer::Reaches(reaches) => Some(reaches),
+                    Answer::NoIndex { .. } => None,
+                },
+            )
+        })?;
+        let reaches = match reaches {
+            Answered::Now(reaches) => reaches,
+            Answered::Waits(waits) => {
+                let again = format!("co callers of {}", self.of);
+                return Err(followed.no_index(&waits, &again)?);
             }
-            .among(&followed.head, || {
-                reaches.changed.iter().map(|changed| changed.name.as_str())
-            })?;
-            return Ok(Told {
-                reaches: &reaches,
-                names: self.names || !self.name.is_empty(),
-                only: &self.name,
-                stricter: &self.stricter,
-                most: self.most,
-            }
-            .to_string());
+        };
+        Named {
+            names: self
+                .name
+                .iter()
+                .chain(&self.stricter)
+                .map(String::as_str)
+                .collect(),
+            of: &self.of,
+            since: self.since.as_deref(),
         }
-        Err(followed.no_index(&format!("co callers of {}", self.of))?)
+        .among(&followed.head, || {
+            reaches.changed.iter().map(|changed| changed.name.as_str())
+        })?;
+        Ok(Told {
+            reaches: &reaches,
+            names: self.names || !self.name.is_empty(),
+            only: &self.name,
+            stricter: &self.stricter,
+            most: self.most,
+        }
+        .to_string())
     }
 }
 
@@ -600,6 +627,7 @@ impl Command for CallersArgs {
                 return traces.tell(ctx).map(|()| ExitCode::SUCCESS)
             }
             CallersArgs::Uses(uses) => uses.text(ctx)?,
+            CallersArgs::Lints(lints) => lints.text(ctx)?,
             CallersArgs::Tests(tests) => tests.text(ctx)?,
             CallersArgs::Keep(keep) => keep.keep(ctx)?,
             CallersArgs::Make(make) => return make.make(ctx),

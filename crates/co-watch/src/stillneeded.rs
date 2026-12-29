@@ -308,7 +308,7 @@ impl Kept<'_> {
             ),
             false => (
                 "Its lead gave no answer in a day.",
-                "yes",
+                Answer::YES,
                 "Its lead did not answer, and going on closes nothing.",
             ),
         };
@@ -451,8 +451,8 @@ impl<O: Owner> StillNeeded<O> {
             }
             let id: Vec<TaskId> = task.parse().into_iter().collect();
             let questions = self.sends.room.of(&id)?;
-            let words = questions.answer(&question).and_then(Answer::words);
-            if words.is_some_and(|words| words.starts_with("yes")) {
+            let answer = questions.answer(&question);
+            if answer.is_some_and(|answer| answer.says(Answer::YES)) {
                 let session = Session::watcher();
                 let set = self.settings.now();
                 let writer = Writer {

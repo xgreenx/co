@@ -17,11 +17,10 @@ use co_core::{
     Program as _,
 };
 
+use crate::ProgramFolders;
+
 /// The programs whose company shim stands in a folder of its own.
 const BUILDS: [&str; 3] = ["cargo", "forge", "docker"];
-
-/// The folders where rustup and Foundry put their programs, below the home. A session's PATH holds neither.
-pub const PROGRAMS: [&str; 2] = [".cargo/bin", ".foundry/bin"];
 
 /// The folders of macOS's own programs.
 const SYSTEM: [&str; 4] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
@@ -44,13 +43,13 @@ pub trait PastBuilds {
     /// This environment with PATH past the folders of the shims of cargo, forge and docker; the shims of gh and git stay.
     fn without_builds(self) -> Env;
 
-    /// This environment with the folders of rustup's and Foundry's programs behind the others on PATH, whoever set it: a
-    /// member's session and a launchd job have neither there.
-    fn with_programs(self) -> Env;
+    /// This environment with `folders` behind the others on PATH, whoever set it: a member's session and a launchd job
+    /// lack them there.
+    fn with_programs(self, folders: &ProgramFolders) -> Env;
 
-    /// This environment with `bin`, the programs of a compiler, before the others on PATH, the folder of Foundry's behind
-    /// them, and rustup's nowhere there.
-    fn with_compiler(self, bin: &Path) -> Env;
+    /// This environment with `bin`, the programs of a compiler, before the others on PATH, `folders` behind them, and one
+    /// that holds rustup nowhere there.
+    fn with_compiler(self, bin: &Path, folders: &ProgramFolders) -> Env;
 
     /// The environment of a run of a commit in `home`: of this one the plain variables alone, and `folders`, Apple's compilers
     /// and the folders of macOS on PATH.
@@ -69,16 +68,14 @@ impl PastBuilds for Env {
         self
     }
 
-    fn with_programs(mut self) -> Env {
+    fn with_programs(mut self, folders: &ProgramFolders) -> Env {
         let named = |name: &str| {
             let value = self.0.get(OsStr::new(name));
             value.filter(|value| !value.is_empty())
         };
         let cargo = named("CARGO_HOME").map(|home| Path::new(home).join("bin"));
         let home = named("HOME").map(Path::new);
-        let programs = home
-            .into_iter()
-            .flat_map(|home| PROGRAMS.map(|below| home.join(below)));
+        let programs = home.into_iter().flat_map(|home| folders.within(home));
         let path = named("PATH").into_iter().flat_map(env::split_paths);
         // A folder with a `:` in its name can't stand on PATH.
         if let Ok(path) = env::join_paths(path.chain(cargo).chain(programs)) {
@@ -87,22 +84,25 @@ impl PastBuilds for Env {
         self
     }
 
-    fn with_compiler(mut self, bin: &Path) -> Env {
+    fn with_compiler(mut self, bin: &Path, folders: &ProgramFolders) -> Env {
         let named = |name: &str| {
             let value = self.0.get(OsStr::new(name));
             value.filter(|value| !value.is_empty()).map(Path::new)
         };
-        let [cargo, foundry] =
-            PROGRAMS.map(|below| named("HOME").map(|home| home.join(below)));
-        let rustups = [cargo, named("CARGO_HOME").map(|home| home.join("bin"))];
+        let home = named("HOME");
+        let mut rustups: Vec<PathBuf> = home
+            .into_iter()
+            .flat_map(|home| folders.holding("rustup", home))
+            .collect();
+        rustups.extend(named("CARGO_HOME").map(|home| home.join("bin")));
+        let programs = home.into_iter().flat_map(|home| folders.within(home));
         let path = self.0.get(OsStr::new("PATH")).into_iter();
         let path = path
             .flat_map(env::split_paths)
-            .filter(|dir| !rustups.iter().flatten().any(|rustup| rustup == dir));
+            .chain(programs)
+            .filter(|dir| !rustups.contains(dir));
         // A folder with a `:` in its name can't stand on PATH.
-        if let Ok(path) =
-            env::join_paths([bin.to_owned()].into_iter().chain(path).chain(foundry))
-        {
+        if let Ok(path) = env::join_paths([bin.to_owned()].into_iter().chain(path)) {
             self.0.insert("PATH".into(), path);
         }
         self

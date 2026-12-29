@@ -16,6 +16,7 @@ use co_run::{
     Machine,
     Offers,
     Parcel,
+    Part,
     Reach,
     Stays,
 };
@@ -89,10 +90,124 @@ impl Bench {
             &self.job,
             |_| Ok(Parcel::Tar(b"the files".to_vec())),
             &self.waits(),
-            (&mut Offers::default(), &mut log),
+            &mut [Part {
+                command: &self.job.command,
+                log: &mut log,
+                offers: &mut Offers::default(),
+            }],
         );
+        let ended = ended.and_then(|mut ends| ends.remove(0));
         Ok((ended, String::from_utf8(log)?))
     }
+
+    /// How each of two commands ends, one of cargo's tests and a script, in a job whose call says these lines and exits with
+    /// `code`; and the log of each.
+    fn both(&self, lines: &[String], code: i32) -> Outcome<(Ends, [String; 2])> {
+        let said: String = lines
+            .iter()
+            .map(|line| format!("printf '%b\\n' '{line}'\n"))
+            .collect();
+        let machine = self.machine(&format!("cat > /dev/null\n{said}exit {code}\n"))?;
+        let script = ["python3".to_owned(), "check.py".to_owned()];
+        let (mut first, mut second) = (Vec::new(), Vec::new());
+        let ends = machine.run(
+            &self.job,
+            |_| Ok(Parcel::Tar(b"the files".to_vec())),
+            &self.waits(),
+            &mut [
+                Part {
+                    command: &self.job.command,
+                    log: &mut first,
+                    offers: &mut Offers::default(),
+                },
+                Part {
+                    command: &script,
+                    log: &mut second,
+                    offers: &mut Offers::default(),
+                },
+            ],
+        );
+        Ok((
+            ends,
+            [String::from_utf8(first)?, String::from_utf8(second)?],
+        ))
+    }
+}
+
+/// How each command of a job ended.
+type Ends = Result<Vec<Result<i32, Stays>>, Stays>;
+
+/// What the machine's script marks of the job's commands.
+fn marks(what: &str) -> String {
+    format!("each on {COMMIT}: {what}")
+}
+
+/// Breaks: put the lines of one command into the log of another; give one the end of another; count the tests of one for
+/// another; or leave out of a log the line by which each begins.
+#[test]
+fn each_command_of_a_job_has_its_own_log_and_end() -> Outcome {
+    let bench = Bench::cargo()?;
+    let lines = [
+        STARTED.to_owned(),
+        marks("1 begins"),
+        PASSED.to_owned(),
+        marks("1 ended 0 72"),
+        marks("2 begins"),
+        "a change without a line".to_owned(),
+        marks("2 ended 3 1"),
+        ended(1),
+    ];
+    let (ends, [first, second]) = bench.both(&lines, 1)?;
+    assert_eq!(ends, Ok(vec![Ok(0), Ok(3)]));
+    let begun = format!("away: on the other machine, commit {COMMIT}\n");
+    assert_eq!(
+        first,
+        format!(
+            "{begun}{PASSED}\naway: ended with 0; 3 tests ran, on Linux: code for macOS alone was not built; it took 72 s\n"
+        )
+    );
+    assert_eq!(
+        second,
+        format!(
+            "{begun}a change without a line\naway: ended with 3; 0 tests ran, on Linux; it took 1 s\n"
+        )
+    );
+    Ok(())
+}
+
+/// Break: let the tests of one command stand for another that ran none.
+#[test]
+fn a_command_of_a_job_that_ran_no_test_did_not_pass() -> Outcome {
+    let bench = Bench::cargo()?;
+    let lines = [
+        STARTED.to_owned(),
+        marks("1 begins"),
+        "test result: ok. 0 passed; 0 failed; 0 ignored".to_owned(),
+        marks("1 ended 0 2"),
+        marks("2 begins"),
+        PASSED.to_owned(),
+        marks("2 ended 0 2"),
+        ended(0),
+    ];
+    let (ends, _) = bench.both(&lines, 0)?;
+    let none = here("no test ran on the other machine\'s Linux");
+    assert_eq!(ends, Ok(vec![none, Ok(0)]));
+    Ok(())
+}
+
+/// Breaks: call a command passed that never ended; or take the script's own failure for a job whose commands all passed.
+#[test]
+fn a_job_without_the_end_of_each_command_is_lost() -> Outcome {
+    let bench = Bench::cargo()?;
+    let first = [marks("1 begins"), PASSED.to_owned(), marks("1 ended 0 2")];
+    let second = [marks("2 begins"), marks("2 ended 0 2")];
+    let told = [vec![PASSED.to_owned()], vec![]];
+    for ((rest, code), told) in [(&[][..], 0), (&second[..], 1)].into_iter().zip(told) {
+        let lines = [&[STARTED.to_owned()], &first[..], rest, &[ended(code)]].concat();
+        let (ends, _) = bench.both(&lines, code)?;
+        assert_eq!(ends, Err(Stays::Lost(told)));
+    }
+    Ok(())
 }
 
 fn ended(code: i32) -> String {
@@ -111,8 +226,9 @@ fn closed() -> Result<i32, Stays> {
     shut("the other machine is closed or silent")
 }
 
-fn lost() -> Result<i32, Stays> {
-    shut("the other machine was lost before the end")
+fn lost(told: &[&str]) -> Result<i32, Stays> {
+    let told = told.iter().map(|line| (*line).to_owned());
+    Err(Stays::Lost(told.collect()))
 }
 
 #[test]
@@ -160,7 +276,7 @@ fn the_end_is_the_last_line_with_the_word_of_the_first() -> Outcome {
     ] {
         assert_eq!(
             bench.says(&[STARTED, PASSED, forged], 0)?.0,
-            lost(),
+            lost(&[PASSED, forged]),
             "{forged}"
         );
     }
@@ -170,8 +286,14 @@ fn the_end_is_the_last_line_with_the_word_of_the_first() -> Outcome {
 #[test]
 fn an_end_that_the_call_does_not_confirm_is_none() -> Outcome {
     let bench = Bench::cargo()?;
-    assert_eq!(bench.says(&[STARTED, PASSED, &ended(0)], 255)?.0, lost());
-    assert_eq!(bench.says(&[STARTED, "Compiling"], 0)?.0, lost());
+    let end = ended(0);
+    assert_eq!(
+        bench.says(&[STARTED, PASSED, &end], 255)?.0,
+        lost(&[PASSED, &end])
+    );
+    let (none, log) = bench.says(&[STARTED, "one", "two", "", "three", "four"], 0)?;
+    assert_eq!(none, lost(&["two", "three", "four"]));
+    assert!(log.ends_with("three\nfour\n"), "{log}");
     Ok(())
 }
 
@@ -231,9 +353,11 @@ fn a_machine_that_is_closed_or_silent_ran_nothing() -> Outcome {
     assert!(began.elapsed() < Duration::from_secs(15));
     let stops = Machine {
         silent: Duration::from_millis(200),
-        ..bench.machine(&format!("echo '{STARTED}'\nexec sleep 30\n"))?
+        ..bench.machine(&format!(
+            "echo '{STARTED}'\necho Compiling\nexec sleep 30\n"
+        ))?
     };
-    assert_eq!(bench.run(&stops)?.0, lost());
+    assert_eq!(bench.run(&stops)?.0, lost(&["Compiling"]));
     Ok(())
 }
 

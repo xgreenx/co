@@ -42,6 +42,8 @@ const TASK: &str = "T-0001";
 const THEIRS: &str = "https://github.com/ada/engine/pull/7";
 const OURS: &str = "https://github.com/ada/engine/pull/8";
 const UNREAD: &str = "https://github.com/ada/engine/pull/9";
+/// The files cell of a row that reviews its own link.
+const READS: &str = "review";
 
 /// Breaks: record a request of our own, and the stop lets its review go on; take a row that changes files for a review;
 /// ask again for an opener that is known; end the pass at a request that GitHub does not show; or ask for that one at
@@ -51,9 +53,9 @@ fn the_opener_of_a_reviewed_request_is_recorded_once_where_it_is_from_outside() 
     let tasks = TaskFolder::open();
     tasks.create("a tool", &session("local_lead"));
     let rows = [
-        ("Unread", UNREAD, "ada/engine: none, a review", "open"),
-        ("Theirs", THEIRS, "ada/engine: none, a review", "open"),
-        ("Ours", OURS, "ada/engine: none, a review", "open"),
+        ("Unread", UNREAD, READS, "open"),
+        ("Theirs", THEIRS, READS, "open"),
+        ("Ours", OURS, READS, "open"),
         (
             "Builds",
             "https://github.com/ada/engine/pull/10",
@@ -63,11 +65,12 @@ fn the_opener_of_a_reviewed_request_is_recorded_once_where_it_is_from_outside() 
         (
             "Ended",
             "https://github.com/ada/engine/pull/11",
-            "none, a review",
+            READS,
             "done",
         ),
     ];
     let rows = rows.map(|(row, link, files, state)| {
+        let files = files.replace(READS, &format!("review {link}"));
         format!("| {row}: the review of {link}, beside {OURS} | free (developer) | {files} | {state} |\n")
     });
     let text = format!(

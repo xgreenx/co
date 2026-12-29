@@ -184,7 +184,7 @@ impl Case {
     fn verdict(&self, key: &str, rest: &str) -> Outcome<Result<String, String>> {
         let path = self.desk.path("review.json");
         let review = format!(
-            r#"{{"decision": "approve", "read": "whole", "findings": [], "components": [{{"name": "the marks", "held": true, "why": "read"}}]{rest}}}"#
+            r#"{{"decision": "approve", "read": "whole", "findings": [], "components": [{{"name": "the marks", "held": true, "why": "read", "shown": ["a.txt:1"]}}]{rest}}}"#
         );
         std::fs::write(&path, review)?;
         let weighed = self.weighed(key, &path, &[])?;

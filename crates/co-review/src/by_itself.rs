@@ -10,6 +10,7 @@ use co_core::{
     At,
     ByHand,
     Changed,
+    DecisionId,
     PrState,
     PullRequestRef,
     Refusal,
@@ -59,6 +60,7 @@ use crate::{
         Company,
         CompanyError,
     },
+    decided::Word,
     merge::{
         Files,
         HeadFiles,
@@ -135,6 +137,9 @@ pub enum Leaves {
     /// The owner merges it.
     #[error("{0}")]
     Owner(Refusal),
+    /// The owner decided it already, by the decision named here: a manager merges it by that.
+    #[error("it merges by the owner's decision {0}")]
+    Decided(DecisionId),
     /// Its repository allows no merge of the kind it asks for.
     #[error("{0}")]
     Method(Refusal),
@@ -300,6 +305,7 @@ impl Leaves {
             | Leaves::UnsaidChecks(_)
             | Leaves::CutChecks { .. }
             | Leaves::CutCommits { .. } => true,
+            Leaves::Decided(_) => true,
             Leaves::Stop(stop) => {
                 matches!(stop.kind, StopKind::ToRead | StopKind::Checks)
             }
@@ -358,6 +364,7 @@ impl Leaves {
                 StopKind::Approval => "the approval clears it",
             },
             Leaves::Owner(_) => "the owner merges it",
+            Leaves::Decided(_) => "a manager merges it by that",
             Leaves::Faulty(_) => {
                 "its author clears it, or a version of co that takes it, which merges it as it starts"
             }
@@ -480,10 +487,10 @@ impl Leaves {
 
     /// What is not the company's own among those who `touched` a request whose head is `head`.
     fn touched(touched: &Touched, head: &Sha) -> Vec<Leaves> {
-        let foreign = touched.commits.iter().filter(|commit| {
-            let ours = |by: &Login| by.is_app() || by.is_owner();
-            !commit.by.as_ref().is_some_and(ours)
-        });
+        let foreign = touched
+            .commits
+            .iter()
+            .filter(|commit| !commit.by.as_ref().is_some_and(Login::opened_by_us));
         let mut leaves: Vec<Leaves> = foreign
             .map(|Committed { sha, by, .. }| Leaves::Commit {
                 sha: sha.clone(),
@@ -527,6 +534,8 @@ pub enum Hand {
     Ready(Vec<String>),
     /// Only a person's merge is missing, once they read what stops it: it merges in a call of its own with `--read`.
     Read(Vec<String>),
+    /// Only a manager's merge by this decision of the owner is missing: why it is left to one, a line each.
+    Decided(DecisionId, Vec<String>),
     /// Something else is missing first, with who clears it.
     Missing(String),
 }
@@ -565,6 +574,13 @@ impl Found {
         }
         let why = self.leaves.iter().map(ToString::to_string).collect();
         let read = |why: &Leaves| matches!(why, Leaves::Stop(stop) if matches!(stop.kind, StopKind::ToRead | StopKind::Checks));
+        let decided = self.leaves.iter().find_map(|why| match why {
+            Leaves::Decided(id) => Some(*id),
+            _ => None,
+        });
+        if let Some(id) = decided {
+            return Some(Hand::Decided(id, why));
+        }
         Some(match self.leaves.iter().any(read) {
             true => Hand::Read(why),
             false => Hand::Ready(why),
@@ -800,7 +816,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         state.holds.as_ref().map_err(Refusal::clone)?;
         let mut leaves: Vec<Leaves> = Vec::new();
         let owners = self.owner_merges(github, request, state)?;
-        leaves.extend(owners.map(|why| Leaves::Owner(Refusal::new(why))));
+        if let Some(why) = owners {
+            let listing = self.store.as_ref().tasks()?;
+            let task = self.linking(&listing, pr)?;
+            leaves.push(match self.named_word(task, pr, &request.sha)? {
+                Some((id, Word::Covers(_))) => Leaves::Decided(id),
+                _ => Leaves::Owner(Refusal::new(why)),
+            });
+        }
         let State { standing, .. } = state;
         let moved =
             standing.merge.state == PrState::Open && standing.ci.head != request.sha;

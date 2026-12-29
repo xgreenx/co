@@ -1300,6 +1300,52 @@ fn its_asker_ends_a_question_with_what_the_owner_wrote_to_it() {
     );
 }
 
+/// Breaks: keep no choice of an answer that the question offers; or one of words that begin like it.
+#[test]
+fn an_answer_is_kept_as_the_choice_it_is_and_other_words_as_none() {
+    let office = Office::new();
+    let task = office.kitchen.task.clone();
+    let answer = |id| {
+        TellsQuestions::of(&*office.kitchen.desk.room, slice::from_ref(&task))
+            .expect("the questions")
+            .answer(&id)
+            .cloned()
+            .expect("an answer")
+    };
+    let question = Asking {
+        choices: ["yes: The menu goes live.", "no: The menu waits."]
+            .iter()
+            .map(|choice| choice.parse().expect("a choice"))
+            .collect(),
+        owner: Some(Box::new(beside())),
+        ..office.kitchen.question()
+    };
+    let asked = || {
+        let id = office
+            .kitchen
+            .ask(MANAGER, &question)
+            .expect("a question")
+            .id;
+        (id, office.items().pop().expect("an item"))
+    };
+    let (id, item) = asked();
+    office.answers(1, &item, "No.");
+    let pressed = raised::Answer::Chosen {
+        say: "no".parse().expect("a choice"),
+        words: "No.: The menu waits.".to_owned(),
+    };
+    assert_eq!(answer(id), pressed);
+
+    let (id, item) = asked();
+    let said = office.answers(2, &item, "Yes, once the printer is here");
+    office
+        .kitchen
+        .act(MANAGER, id, Reply::Word { word: said.id })
+        .expect("the words decide it");
+    let own = raised::Answer::Words("Yes, once the printer is here".to_owned());
+    assert_eq!(answer(id), own);
+}
+
 /// Breaks: end the question, or put the owner's words on record as its answer; send them to the managers alone; say
 /// nothing of how the item ends where the words decide it.
 #[test]
@@ -2012,7 +2058,7 @@ fn what_waits_for_a_question_waits_for_the_item_that_it_ended_with() {
     assert!(over.open(task.as_str()).is_empty(), "{over:?}");
     let answered = over.answer(&first).cloned();
     assert!(
-        matches!(&answered, Some(raised::Answer::Words(words)) if words.starts_with("yes")),
+        matches!(&answered, Some(raised::Answer::Chosen { say, .. }) if say.as_str() == "yes"),
         "{answered:?}"
     );
     assert_eq!(

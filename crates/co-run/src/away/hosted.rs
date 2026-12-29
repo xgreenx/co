@@ -1,6 +1,6 @@
-//! A run that GitHub's machines test. Its files go to a branch of the run's own, which ends with the run. On macOS those are
-//! the tests that start a sandbox: macOS starts none inside another, so they fail in a locked session. On Linux it is a run
-//! of every test, which several machines share.
+//! A run of every test that GitHub's Linux machines share. Its files go to a branch of the run's own, which ends with the
+//! run. Beside it, how the tests that start a sandbox are known: macOS starts none inside another, so they fail in a locked
+//! session.
 
 use std::{
     collections::BTreeSet,
@@ -23,6 +23,7 @@ use co_core::{
 };
 use serde::{
     Deserialize,
+    Deserializer,
     Serialize,
 };
 use signal_hook::{
@@ -49,24 +50,18 @@ use crate::{
     },
 };
 
-/// The file of a pushed commit that lists the tests to run, a line each: `suite <name>` or `name <part of a name>`.
-const LIST: &str = "macos-tests.txt";
 /// How many digits of its commit name the branch of a run.
 const DIGITS: usize = 12;
 /// The folder that says what GitHub's machines do.
 const WORKFLOWS: &str = ".github/";
 
-/// `[leaves.hosted."<owner>/<repository>"]` of `lanes.toml`: the tests of a repository that start a sandbox.
+/// `[leaves.hosted."<owner>/<repository>"]` of `lanes.toml`: the tests of a repository that start a sandbox. Any other key is
+/// passed over: a table written for an earlier version has `branch` and `jobs` too.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Hosted {
     /// The words by which a file shows that its tests start a sandbox, where it lies in no module [`co_core::SANDBOX_TESTS`]. Only its
     /// tests for macOS alone count.
     starts: BTreeSet<String>,
-    /// Where its runs go.
-    pub(crate) branch: RunBranch,
-    /// The jobs whose log lists each test, in the order in which one stands in for another.
-    pub jobs: Vec<String>,
 }
 
 /// `[leaves.whole."<owner>/<repository>"]` of `lanes.toml`: how GitHub's Linux machines run every test of a repository.
@@ -96,20 +91,35 @@ impl RunBranch {
     }
 }
 
-/// Which of GitHub's machines run a job.
+/// Which of GitHub's machines run a job, as the file of a waiting run names them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Host {
-    /// Those of macOS, for a test that starts a sandbox.
-    Mac,
     /// Those of Linux, for every test there is.
     Linux,
+}
+
+impl Host {
+    /// The machines that a run's file names; none where it names those of macOS, which take no run.
+    pub(crate) fn named<'de, D: Deserializer<'de>>(
+        file: D,
+    ) -> Result<Option<Host>, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "lowercase")]
+        enum Named {
+            Linux,
+            Mac,
+        }
+        Ok(match Option::<Named>::deserialize(file)? {
+            Some(Named::Linux) => Some(Host::Linux),
+            Some(Named::Mac) | None => None,
+        })
+    }
 }
 
 impl fmt::Display for Host {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Host::Mac => "GitHub's Mac",
             Host::Linux => "GitHub's Linux machines",
         })
     }
@@ -158,7 +168,9 @@ impl Hosted {
     fn holds(&self, text: &str) -> bool {
         self.starts.iter().any(|word| text.contains(word))
     }
+}
 
+impl Whole {
     /// Refuses the run's files `on` where what they have GitHub's machines do is not what `main` has: a change of that has
     /// reviews of its own, and an older copy may lack a mend.
     pub(crate) fn acts_as_main(git: &Git<'_>, main: &Sha, on: &Sha) -> Result<(), Stays> {
@@ -174,30 +186,6 @@ impl Hosted {
             )));
         }
         Ok(())
-    }
-
-    /// The commit of the run's files `on`, with the list of `tests` beside them.
-    pub(crate) fn commit(
-        git: &Git<'_>,
-        on: &Sha,
-        tests: &NamedTests,
-    ) -> Result<Sha, Stays> {
-        let suites = tests.suites.iter().map(|suite| format!("suite {suite}\n"));
-        let names = tests.names.iter().map(|name| format!("name {name}\n"));
-        let list: String = suites.chain(names).collect();
-        let tree = git.with(&git.tree_of(on)?, &[(LIST.to_owned(), list)].into())?;
-        git.commit(on, &tree)
-    }
-
-    /// Why a run of `why` waits for GitHub alone.
-    pub(crate) fn held(why: &Stays) -> Stays {
-        match why {
-            Stays::Here(why) => Stays::Amiss(format!(
-                "a test of it starts a sandbox, which GitHub's Mac runs from a public branch, and {why}. Where it may not \
-                 be public yet, ask a team lead, who runs it with `--mac unpublished`"
-            )),
-            other => other.clone(),
-        }
     }
 }
 

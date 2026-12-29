@@ -104,7 +104,7 @@ const NEXT: &str = "1a7e4b63-9b6f-4d4a-8b22-7e2a3c8d5f12";
 /// What a ringer logs once it holds its lock and rings.
 const RINGING: &str = "co msg ring: ringing for the store's daemon";
 /// How long a child may take to start: a loaded machine starts the debug binary in seconds.
-const STARTS_WITHIN: Duration = Duration::from_secs(60);
+pub(crate) const STARTS_WITHIN: Duration = Duration::from_secs(60);
 
 /// A store whose staff log holds `lines`, and the company over it.
 fn company(lines: &[&str]) -> (GitStore, Company) {
@@ -571,11 +571,11 @@ impl Ringer {
 }
 
 /// A child's output, line by line as it writes it, until the last process holding the pipe ends.
-struct Said(Receiver<String>);
+pub(crate) struct Said(Receiver<String>);
 
 impl Said {
     /// What comes through `pipe`, read on a thread of its own.
-    fn of(pipe: impl Read + Send + 'static) -> Said {
+    pub(crate) fn of(pipe: impl Read + Send + 'static) -> Said {
         let (says, said) = mpsc::channel();
         thread::spawn(move || {
             BufReader::new(pipe)
@@ -587,7 +587,7 @@ impl Said {
     }
 
     /// Waits for a line holding `words`; what was said without it, when the output ends or `within` passes first.
-    fn until(&self, words: &str, within: Duration) -> Result<(), String> {
+    pub(crate) fn until(&self, words: &str, within: Duration) -> Result<(), String> {
         let deadline = Instant::now() + within;
         let mut said = String::new();
         while let Ok(line) = self

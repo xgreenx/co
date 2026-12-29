@@ -36,7 +36,7 @@ use co_callers::{
     Asked,
     Count,
     Index,
-    MainBranch,
+    MAKER,
     NoIndex,
     Shelf,
     TraceShelf,
@@ -48,13 +48,19 @@ use co_core::{
     ChangeId,
     Home,
     PullRequestRef,
+    Refusal,
     Repo,
     Sha,
     System,
+    TaskId,
     company,
     daemon::Serves as _,
 };
 use co_fixtures::{
+    clock::{
+        Hands,
+        StoppedAt,
+    },
     github::{
         FakeGitHub,
         Repo as _,
@@ -63,14 +69,15 @@ use co_fixtures::{
 };
 use co_github::{
     FetchLogin,
+    Hooks,
     KeptCarry,
     Known,
     Mirror,
     Mirrors,
     Source,
 };
+use co_messages::msg::traffic::Works;
 use co_run::{
-    Adder,
     Lane,
     Runs,
     What,
@@ -98,7 +105,9 @@ use co_watch::{
         Here,
         ReviewName,
     },
+    pointed::Pointed,
     prs::Hears,
+    pushed::BranchFolder,
     turns::{
         Head,
         MergeTurnServed,
@@ -115,7 +124,7 @@ use crate::{
 };
 
 /// The requests under review.
-struct Open(Vec<UnderReview>);
+pub(crate) struct Open(pub(crate) Vec<UnderReview>);
 
 impl Reviewed for Open {
     fn repositories(&self) -> BTreeSet<Repo> {
@@ -132,9 +141,9 @@ impl Reviewed for Open {
 }
 
 /// The same once a build began, and until then the first alone.
-struct Comes {
-    open: Open,
-    compiler: Noted,
+pub(crate) struct Comes {
+    pub(crate) open: Open,
+    pub(crate) compiler: Noted,
 }
 
 impl Reviewed for Comes {
@@ -153,7 +162,7 @@ impl Reviewed for Comes {
 
 /// A compiler that notes what it is asked for.
 #[derive(Clone, Default)]
-struct Noted(Arc<Mutex<Given>>, Arc<Condvar>);
+pub(crate) struct Noted(Arc<Mutex<Given>>, Arc<Condvar>);
 
 #[derive(Default)]
 struct Given {
@@ -166,6 +175,8 @@ struct Given {
     may_pass: bool,
     /// Whether each index lacks a part that another try may give.
     lacks: bool,
+    /// Whether each index is of compiled code, with a list of its tests where the build may keep one.
+    is_compiled: bool,
     /// Whether the daemon dies as a build begins.
     dies: bool,
     /// The commit whose build it dies at.
@@ -178,22 +189,56 @@ struct Given {
     places: Vec<(Place, Pace)>,
     /// Whether the build of a stranger's head goes on until it is stopped.
     holds_strangers: bool,
+    /// The commit whose build goes on until it is let go, and what it gives.
+    halts: Option<Sha>,
+    /// What clippy says of each commit that it compiles, as a file holds it.
+    remarks: Option<String>,
+    /// Whether the next build of a main branch is stopped.
+    stops_main: bool,
+    /// How often a push wanted the place.
+    yielded: usize,
     /// The stranger's request whose build is to stop.
     stops: Option<u64>,
+    /// The one whose build is to end with its index.
+    frees: Option<u64>,
+    /// A clock, and how far each build of ours moves it on.
+    moves: Option<(Hands, Duration)>,
+    /// The repositories of which the folder of a change went that a command pointed at.
+    let_go: Vec<String>,
     /// The repositories whose builds alone it was last told to keep, with their requests.
-    kept: Option<BTreeMap<Repo, Option<BTreeSet<u64>>>>,
+    kept: Option<BTreeMap<Repo, Option<BTreeSet<Place>>>>,
     /// The same, as it was when each build began.
-    kept_at: Vec<Option<BTreeMap<Repo, Option<BTreeSet<u64>>>>>,
+    kept_at: Vec<Option<BTreeMap<Repo, Option<BTreeSet<Place>>>>>,
 }
 
 impl Noted {
+    /// Has each index be of compiled code from now on.
+    pub(crate) fn compiles_code(&self) {
+        self.set(|given| given.is_compiled = true);
+    }
+
     fn set(&self, change: impl FnOnce(&mut Given)) {
         change(&mut self.0.lock().expect("it"));
         self.1.notify_all();
     }
 
+    /// Has each index hold that clippy says `remarks`, as a file holds them.
+    pub(crate) fn remarks(&self, remarks: &str) {
+        self.set(|given| given.remarks = Some(remarks.to_owned()));
+    }
+
+    /// Has the build of `commit` go on until it is asked for none.
+    pub(crate) fn halts(&self, commit: Option<&Sha>) {
+        self.set(|given| given.halts = commit.cloned());
+    }
+
+    /// How often a push wanted the place of what is built.
+    pub(crate) fn yielded(&self) -> usize {
+        self.0.lock().expect("it").yielded
+    }
+
     /// Waits until the builds that it was asked for are `enough`, by their places.
-    fn begun(&self, enough: impl Fn(&[Place]) -> bool) {
+    pub(crate) fn begun(&self, enough: impl Fn(&[Place]) -> bool) {
         let given = self.0.lock().expect("it");
         let more = |given: &mut Given| {
             let places: Vec<_> = given.places.iter().map(|(place, _)| *place).collect();
@@ -202,8 +247,29 @@ impl Noted {
         drop(self.1.wait_while(given, more).expect("it"));
     }
 
-    fn asked(&self) -> Vec<(String, String)> {
+    pub(crate) fn asked(&self) -> Vec<(String, String)> {
         self.0.lock().expect("it").asked.clone()
+    }
+
+    /// The folder of each build, and who waited for it.
+    pub(crate) fn places(&self) -> Vec<(Place, Pace)> {
+        self.0.lock().expect("it").places.clone()
+    }
+
+    pub(crate) fn let_go(&self) -> Vec<String> {
+        self.0.lock().expect("it").let_go.clone()
+    }
+
+    /// Has each build fail for something in the commit.
+    pub(crate) fn refuses(&self, why: &str) {
+        self.set(|given| given.refuses = Some(why.to_owned()));
+    }
+
+    /// Has each build fail for something that may pass.
+    pub(crate) fn lacks(&self, why: &str) {
+        self.set(|given| {
+            (given.refuses, given.may_pass) = (Some(why.to_owned()), true);
+        });
     }
 }
 
@@ -231,18 +297,41 @@ impl Compiles for Noted {
             drop(given);
             panic!("the daemon dies");
         }
+        let halted = |given: &mut Given| given.halts.as_ref() == Some(commit);
+        let long = Duration::from_secs(10);
+        let (mut given, waited) =
+            self.1.wait_timeout_while(given, long, halted).expect("it");
+        assert!(!waited.timed_out(), "nobody let it go");
+        if at.0 == Place::Main && mem::take(&mut given.stops_main) {
+            return Err(Unmade::Stopped);
+        }
+        if let Some(remarks) = &given.remarks {
+            let text = Desk::index(commit, "");
+            let text = format!("{},\"remarks\":{remarks}}}", &text[..text.len() - 1]);
+            return Ok(Index::read(text.as_bytes()).expect("an index"));
+        }
         if let Place::Stranger(number) = at.0
             && given.holds_strangers
         {
-            let goes_on = |given: &mut Given| given.stops != Some(number);
+            let goes_on = |given: &mut Given| {
+                given.stops != Some(number) && given.frees != Some(number)
+            };
             let long = Duration::from_secs(10);
             let (mut given, waited) =
                 self.1.wait_timeout_while(given, long, goes_on).expect("it");
+            if given.frees.take() == Some(number) {
+                return Ok(
+                    Index::read(Desk::index(commit, "").as_bytes()).expect("an index")
+                );
+            }
             given.stops = None;
             return Err(match waited.timed_out() {
                 true => Unmade::ByCommit("nobody stopped it".to_owned()),
                 false => Unmade::Stopped,
             });
+        }
+        if let (Place::Request(_), Some((clock, long))) = (at.0, &given.moves) {
+            clock.pass(*long);
         }
         let gives_none = given.refused.as_ref().is_none_or(|one| one == commit);
         match given.refuses.as_ref().filter(|_| gives_none) {
@@ -250,6 +339,13 @@ impl Compiles for Noted {
                 true => Unmade::ForNow(why.clone()),
                 false => Unmade::ByCommit(why.clone()),
             }),
+            None if given.is_compiled => {
+                let index = Desk::index_with_tests(commit);
+                Ok(match at.0 {
+                    Place::Pointed { first: true } => index,
+                    _ => index.without_tests(),
+                })
+            }
             None => Ok(match given.lacks {
                 true => Desk::index_of_part(commit),
                 false => Index::read(Desk::index(commit, &given.items).as_bytes())
@@ -258,37 +354,64 @@ impl Compiles for Noted {
         }
     }
 
+    fn yields(&self, _: &Repo) {
+        self.set(|given| given.yielded += 1);
+    }
+
     fn stop(&self, _: &Repo, number: u64) {
         self.set(|given| given.stops = Some(number));
     }
 
-    fn keep_only(&self, open: &BTreeMap<Repo, Option<BTreeSet<u64>>>) {
+    fn let_pointed_go(&self, repo: &Repo) {
+        self.set(|given| given.let_go.push(repo.to_string()));
+    }
+
+    fn keep_only(&self, open: &BTreeMap<Repo, Option<BTreeSet<Place>>>) {
         self.set(|given| given.kept = Some(open.clone()));
     }
 }
 
+/// The repositories of one task, and those of its rows that members hold.
+#[derive(Clone, Default)]
+struct Tasks {
+    named: Vec<Repo>,
+    held: BTreeSet<Repo>,
+}
+
+impl Works for Tasks {
+    fn repos(&self) -> Result<BTreeMap<TaskId, Vec<Repo>>, Refusal> {
+        Ok([("T-0001".parse().expect("an id"), self.named.clone())].into())
+    }
+
+    fn held(&self) -> Result<BTreeSet<Repo>, Refusal> {
+        Ok(self.held.clone())
+    }
+}
+
 /// A folder of indexes, and the repositories they are made of.
-struct Desk {
-    compiler: Noted,
-    state: TempDir,
+pub(crate) struct Desk {
+    pub(crate) compiler: Noted,
+    pub(crate) state: TempDir,
     repo: Repo,
+    tasks: Tasks,
 }
 
 impl Desk {
-    fn new() -> Desk {
+    pub(crate) fn new() -> Desk {
         Desk {
+            tasks: Tasks::default(),
             compiler: Noted::default(),
             state: tempfile::tempdir().expect("a folder"),
             repo: "o/r".parse().expect("a repository"),
         }
     }
 
-    fn commit(name: &str) -> Sha {
+    pub(crate) fn commit(name: &str) -> Sha {
         name.repeat(40).parse().expect("a commit")
     }
 
     /// The repository `repo` at GitHub, with one commit on its main branch.
-    fn main_of(&self, repo: &str) -> (PathBuf, Sha) {
+    pub(crate) fn main_of(&self, repo: &str) -> (PathBuf, Sha) {
         let origin = self.state.path().join(format!("origin/{repo}.git"));
         fs::create_dir_all(origin.join("src")).expect("a folder");
         origin.init("trunk");
@@ -324,7 +447,7 @@ impl Desk {
             .expect("written");
     }
 
-    fn at(minutes: u64) -> Timestamp {
+    pub(crate) fn at(minutes: u64) -> Timestamp {
         Timestamp::UNIX_EPOCH + Duration::from_secs(minutes * 60)
     }
 
@@ -335,14 +458,12 @@ impl Desk {
     /// Why the newest commit has no index.
     fn missing(&self) -> Option<String> {
         let shelf = self.shelf();
-        match shelf.main().expect("a look")? {
-            MainBranch::At(newest) => shelf.why(&newest).expect("a look"),
-            MainBranch::Unread(why) => Some(Why::Hindered(why)),
-        }
-        .map(|why| why.to_string())
+        let newest = shelf.main().expect("a look")?;
+        let why = shelf.why(&newest).expect("a look");
+        why.map(|why| why.to_string())
     }
 
-    fn origin(&self) -> Source {
+    pub(crate) fn origin(&self) -> Source {
         Source {
             address: format!("file://{}/", self.state.path().join("origin").display()),
             protocol: "file",
@@ -352,7 +473,7 @@ impl Desk {
     }
 
     /// What hears a push, and what the duty takes from it.
-    fn hears(&self) -> (IndexNews, IndexHeard) {
+    pub(crate) fn hears(&self) -> (IndexNews, IndexHeard) {
         // A daemon that starts anew has a room of its own.
         let folder = tempfile::tempdir_in(&self.state).expect("a folder");
         IndexNews::of(room(&folder.keep()))
@@ -377,6 +498,7 @@ impl Desk {
             base: ReviewBase::Commit(base.clone()),
             below: None,
             ours: true,
+            branch: None,
             draft: false,
             pushed: None,
         }
@@ -417,17 +539,21 @@ impl Desk {
         duty
     }
 
-    fn duty(&self, github: FakeGitHub, heads: &[Sha]) -> CallersIndex<FakeGitHub> {
+    pub(crate) fn duty(
+        &self,
+        github: FakeGitHub,
+        heads: &[Sha],
+    ) -> CallersIndex<FakeGitHub> {
         let open = heads.iter().map(|head| self.request(head));
         let (_, heard) = self.hears();
         let build = self.state.path().join("build");
         if !build.exists() {
             fs::create_dir(&build).expect("a folder");
-            fs::write(build.join("projects.toml"), "").expect("written");
         }
         CallersIndex {
             github: Arc::new(github),
             state: self.state.path().to_owned(),
+            members: self.state.path().join("members"),
             mirrors: Mirrors {
                 folder: self.state.path().join("copies"),
                 source: self.origin(),
@@ -440,6 +566,8 @@ impl Desk {
             },
             newest: BTreeMap::new(),
             build: Build::at(build),
+            works: Arc::new(self.tasks.clone()),
+            hooks: Hooks::default(),
             reviewed: Arc::new(Open(open.collect())),
             here: Here { places: Vec::new() },
             runs: self.runs(),
@@ -450,7 +578,8 @@ impl Desk {
             fetched: BTreeMap::new(),
             looked: BTreeMap::new(),
             waits: BTreeMap::new(),
-            stranger_waits: None,
+            clock: Arc::new(StoppedAt(Desk::at(0))),
+            aside: BTreeSet::new(),
             building: None,
             last_stranger: None,
         }
@@ -464,29 +593,9 @@ impl Desk {
     /// Adds a run in a clone of `repo` to it.
     fn run(&self, repo: &str, minutes: u64) {
         let what = What {
-            owner: "ada".to_owned(),
-            task: None,
-            row: None,
             repo: Some(repo.parse().expect("a repository")),
-            clone: PathBuf::from("/work/clone"),
-            folder: PathBuf::new(),
-            commit: None,
-            of_commit: false,
-            tree: None,
-            command: vec!["cargo".to_owned(), "test".to_owned()],
             lane: Lane::Away,
-            front: None,
-            alone: false,
-            mac: None,
-            server: None,
-            public: false,
-            part: None,
-            in_turn: None,
-            picked: None,
-            push: None,
-            trial: false,
-            adder: Adder::default(),
-            github: None,
+            ..What::of("ada", "/work/clone", ["cargo", "test"])
         };
         drop(
             self.runs()
@@ -496,13 +605,14 @@ impl Desk {
     }
 
     /// Request 7 of ours at `head`.
-    fn request(&self, head: &Sha) -> UnderReview {
+    pub(crate) fn request(&self, head: &Sha) -> UnderReview {
         UnderReview {
             name: self.pr().into(),
             head: head.clone(),
             base: ReviewBase::Branch("trunk".to_owned()),
             below: None,
             ours: true,
+            branch: None,
             draft: false,
             pushed: None,
         }
@@ -568,6 +678,15 @@ impl Desk {
         format!(r#"{{"commit":"{commit}","items":[{items}]}}"#)
     }
 
+    /// The index of `commit`, whose code was compiled, with a list of its tests that holds none.
+    fn index_with_tests(commit: &Sha) -> Index {
+        let text = format!(
+            r#"{{"commit":"{commit}","items":[],"files":[],"tests":{{"commit":"{commit}","files":[],"left_out":[],"lacks":[],
+                "scripts":{{}},"links":{{"packages":{{}},"pieces":[]}}}}}}"#
+        );
+        Index::read(text.as_bytes()).expect("an index")
+    }
+
     /// The index of `commit` without its Rust, which another try may give.
     fn index_of_part(commit: &Sha) -> Index {
         let text = format!(
@@ -584,7 +703,7 @@ impl Desk {
     }
 
     /// The commit of request 7, whose branch leaves the main one of `origin` where that stands, and that gives `n`.
-    fn head(origin: &Path, n: u32) -> Sha {
+    pub(crate) fn head(origin: &Path, n: u32) -> Sha {
         let origin = origin.to_owned();
         origin.run(&["checkout", "--quiet", "-B", "wider"]);
         let head = Desk::merged(&origin, n);
@@ -708,10 +827,8 @@ impl Told {
         self.duty
             .pass(&mut KeepsNothing, Desk::at(began))
             .expect("a pass");
-        match self.desk.shelf().main().expect("a look") {
-            Some(MainBranch::At(newest)) => newest,
-            other => panic!("no newest commit: {other:?}"),
-        }
+        let newest = self.desk.shelf().main().expect("a look");
+        newest.expect("a newest commit")
     }
 }
 
@@ -801,7 +918,7 @@ fn the_main_branch_of_a_repository_on_this_computer_is_fetched_at_each_look() {
     duty.pass(&mut KeepsNothing, Desk::at(10)).expect("a pass");
     let shelf = Shelf::of(desk.state.path(), &place.repo);
     let newest = shelf.main().expect("a look");
-    assert_eq!(newest, Some(MainBranch::At(second)));
+    assert_eq!(newest, Some(second));
 }
 
 /// Breaks: end each pass at an index that was cut short or altered, so that its commit is never read again; or answer whoever
@@ -882,6 +999,7 @@ fn a_build_waits_an_hour_for_the_queue() {
     desk.main_of("o/r");
     desk.project(&["o/r"]);
     desk.compiler.set(|given| given.busy = true);
+    desk.settle(&Desk::commit("c"));
     let mut duty = desk.duty(FakeGitHub::new(), &[Desk::commit("b")]);
     for (minutes, asked) in [(0, 0), (30, 0), (59, 0), (60, 1)] {
         // The request's own head is at no repository, so its traces fail.
@@ -950,11 +1068,12 @@ fn a_head_without_an_index_has_no_traces_and_is_not_fetched() {
 }
 
 /// Requests that nobody read yet, as after the start of the daemon.
-struct Unread;
+struct Unread(Option<Repo>);
 
 impl Reviewed for Unread {
+    /// The one that it is told of.
     fn repositories(&self) -> BTreeSet<Repo> {
-        ["o/r".parse().expect("a repository")].into()
+        self.0.iter().cloned().collect()
     }
 
     fn under_review(&self, _: &Repo) -> Option<Vec<UnderReview>> {
@@ -988,12 +1107,15 @@ fn builds_are_kept_for_the_repositories_in_work_alone() {
     let known = mem::replace(&mut duty.reviewed, Arc::new(Open(Vec::new())));
     duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
     assert_eq!(kept(), None);
-    duty.reviewed = Arc::new(Unread);
+    duty.reviewed = Arc::new(Unread(Some(desk.repo.clone())));
     duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
     assert_eq!(kept(), None);
     duty.reviewed = known;
     duty.pass(&mut KeepsNothing, Desk::at(1)).expect("a pass");
-    assert_eq!(kept(), Some([(desk.repo.clone(), Some([7].into()))].into()));
+    assert_eq!(
+        kept(),
+        Some([(desk.repo.clone(), Some([Place::Request(7)].into()))].into())
+    );
 }
 
 /// The requests of `o/r` are read, and those of `o/unread` not.
@@ -1021,12 +1143,17 @@ fn a_repository_whose_requests_are_not_known_keeps_no_other_s_builds() {
     let head = Desk::commit("b");
     desk.settle(&head);
     let mut duty = desk.duty(FakeGitHub::new(), &[]);
-    duty.reviewed = Arc::new(UnreadBeside(Open(vec![desk.request(&head)])));
+    let ours = UnderReview {
+        branch: Some("mend".to_owned()),
+        ..desk.request(&head)
+    };
+    duty.reviewed = Arc::new(UnreadBeside(Open(vec![ours])));
     // The other one's main branch is at no repository.
     let _ = duty.pass(&mut KeepsNothing, Desk::at(0));
     let kept = desk.compiler.0.lock().expect("it").kept.clone();
     let unread = "o/unread".parse().expect("a repository");
-    let known = (desk.repo, Some([7].into()));
+    let folder = Place::Branch(BranchFolder::of("mend"));
+    let known = (desk.repo, Some([folder].into()));
     assert_eq!(kept, Some([known, (unread, None)].into()));
 }
 
@@ -1357,19 +1484,16 @@ fn a_repository_of_scripts_is_read_with_rust_beside_them_or_not() {
     );
 }
 
-/// Break: compile what anybody links: its build scripts run here.
+/// Breaks: ask for a project of the settings before a request is built, or before main is; or fail without the file of them.
 #[test]
-fn the_code_of_a_repository_of_no_project_is_never_compiled() {
+fn an_open_request_is_built_in_a_repository_that_no_setting_names() {
     let desk = Desk::new();
-    desk.main_of("o/r");
-    desk.project(&["o/other"]);
-    let mut duty = desk.duty(FakeGitHub::new(), &[Desk::commit("b")]);
+    let (origin, main) = desk.main_of("o/r");
+    let head = Desk::head(&origin, 2);
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
     duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
-    assert_eq!(desk.compiler.asked(), []);
-    assert_eq!(
-        desk.missing().as_deref(),
-        Some("the repository stands in no project of `projects.toml`")
-    );
+    let made = |commit: &Sha| ("o/r".to_owned(), commit.to_string());
+    assert_eq!(desk.compiler.asked(), [made(&main), made(&head)]);
 }
 
 /// Breaks: trace it by the index of main; or leave it to the pass after that of its build.
@@ -1414,7 +1538,7 @@ fn a_head_is_built_once_in_the_folder_of_its_request() {
     }
     let made = |commit: &Sha| ("o/r".to_owned(), commit.to_string());
     assert_eq!(desk.compiler.asked(), [made(&first), made(&head)]);
-    let places = desk.compiler.0.lock().expect("it").places.clone();
+    let places = desk.compiler.places();
     assert_eq!(
         places,
         [
@@ -1430,6 +1554,41 @@ fn a_head_is_built_once_in_the_folder_of_its_request() {
     assert!(shelf.holds(&next).expect("a look"));
     let note = shelf.note(&next).expect("a look").expect("it is read");
     assert_eq!(note.base, Some(main), "what it is compared with");
+}
+
+/// Break: build the head of a request in another folder than the push of its branch did, which compiles all of it again.
+#[test]
+fn a_request_of_ours_is_built_in_the_folder_of_its_branch() {
+    let desk = Desk::new();
+    let (_, head) = desk.head_beside_main();
+    let request = UnderReview {
+        branch: Some("mend".to_owned()),
+        ..desk.request(&head)
+    };
+    let mut duty = desk.duty(FakeGitHub::new(), &[]);
+    duty.reviewed = Arc::new(Open(vec![request]));
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    let place = Place::Branch(BranchFolder::of("mend"));
+    assert_eq!(desk.compiler.places(), [(place, Pace::Awaited)]);
+}
+
+/// Break: take a build of the main branch that a push stopped for one that was made, and leave the commit without an index
+/// until the next look at the branch.
+#[test]
+fn a_build_of_main_that_a_push_stopped_begins_again_at_the_next_pass() {
+    let desk = Desk::new();
+    let (_, main) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    desk.compiler.set(|given| given.stops_main = true);
+    let head = Desk::commit("b");
+    desk.settle(&head);
+    let mut duty = desk.duty(FakeGitHub::new(), &[head]);
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    assert_eq!(desk.compiler.asked().len(), 1);
+    assert!(!desk.shelf().holds(&main).expect("a look"));
+    duty.pass(&mut KeepsNothing, Desk::at(1)).expect("a pass");
+    assert!(desk.shelf().holds(&main).expect("a look"));
+    assert_eq!(desk.compiler.asked().len(), 2);
 }
 
 /// Breaks: forget what the compiler said of it; try it again; or take it for a fault of main.
@@ -1502,7 +1661,7 @@ fn a_stranger_s_head_is_built_as_other_people_s() {
     }
     let made = |commit: &Sha| ("o/r".to_owned(), commit.to_string());
     assert_eq!(desk.compiler.asked(), [made(&first), made(&head)]);
-    let places = desk.compiler.0.lock().expect("it").places.clone();
+    let places = desk.compiler.places();
     assert_eq!(
         places,
         [
@@ -1551,7 +1710,7 @@ impl Yard {
 
     /// The places of the builds that begin while a pass goes on with `open`. It does not wait for a stranger's.
     fn pass(&mut self, minutes: u64, open: &[UnderReview]) -> Vec<Place> {
-        let places = || self.desk.compiler.0.lock().expect("it").places.clone();
+        let places = || self.desk.compiler.places();
         let before = places().len();
         let earlier = self
             .duty
@@ -1645,6 +1804,269 @@ fn a_head_of_ours_stops_the_build_of_a_stranger_s() {
     assert!(strangers.holds(&open[0].head).expect("a look"));
 }
 
+impl Yard {
+    /// A day on which the queue is busy as `strangers` come, whose builds then go on until they are told to end.
+    fn busy_with(strangers: &[(u64, u32)]) -> (Yard, Vec<UnderReview>) {
+        let mut yard = Yard::new();
+        let open: Vec<_> = strangers
+            .iter()
+            .map(|(n, k)| yard.request(*n, *k))
+            .collect();
+        yard.desk.compiler.set(|given| {
+            given.busy = true;
+            given.holds_strangers = true;
+        });
+        assert_eq!(yard.pass(0, &open), []);
+        yard.desk.compiler.set(|given| given.busy = false);
+        (yard, open)
+    }
+
+    /// The request `number` of ours, at a new head that gives `n`.
+    fn ours(&self, number: u64, n: u32) -> UnderReview {
+        UnderReview {
+            ours: true,
+            ..self.request(number, n)
+        }
+    }
+
+    /// The request `number` of ours in the repository `a/b`, whose main branch is read.
+    fn ours_beside(&self, number: u64) -> UnderReview {
+        let (origin, first) = self.desk.main_of("a/b");
+        self.desk.project(&["o/r", "a/b"]);
+        let repo: Repo = "a/b".parse().expect("a repository");
+        let index = Index::read(Desk::index(&first, "").as_bytes()).expect("an index");
+        let shelf = Shelf::of(self.desk.state.path(), &repo);
+        shelf.keep(&index, None).expect("kept");
+        let head = Desk::head(&origin, 9);
+        let at = format!("refs/pull/{number}/head");
+        origin.run(&["update-ref", &at, head.as_str()]);
+        UnderReview {
+            name: format!("https://github.com/a/b/pull/{number}")
+                .parse()
+                .expect("a request"),
+            ours: true,
+            ..self.desk.stranger_s(&head)
+        }
+    }
+
+    /// Has the build of the stranger's request `number` end.
+    fn frees(&self, number: u64) {
+        self.desk.compiler.set(|given| given.frees = Some(number));
+        self.settle();
+    }
+
+    /// Has a command point at a change of `repo` in the clone at `path`.
+    fn points_at(&self, repo: &str, path: &Path) {
+        let pointed = Pointed {
+            repo: repo.parse().expect("a repository"),
+            base: Desk::head(path, 7),
+            head: Desk::head(path, 8),
+        };
+        let members = self.desk.state.path().join("members");
+        pointed
+            .hand_over(path, &members, &System::default())
+            .expect("handed over");
+    }
+
+    /// What answers the authors of `open`, and who merges them.
+    fn served(&self, open: &[UnderReview]) -> TurnServed {
+        TurnServed {
+            state: self.desk.state.path().to_owned(),
+            reviewed: Arc::new(Open(open.to_vec())),
+            here: Here { places: Vec::new() },
+            writes: Mutex::default(),
+        }
+    }
+}
+
+/// Breaks, each in turn: build it behind ours still; forget since when it waits as the daemon starts anew, or at a push; build
+/// one of ours in its folder, or stop it for one; hold the other repositories back; or tell the author that theirs is next.
+#[test]
+fn a_stranger_s_head_that_waited_for_two_hours_goes_before_ours() {
+    let (mut yard, _) = Yard::busy_with(&[(2, 2)]);
+    yard.duty = yard.desk.duty(FakeGitHub::new(), &[]);
+    let ours = yard.ours(5, 4);
+    let open = [yard.request(2, 3), ours.clone(), yard.ours_beside(8)];
+    let mut built = yard.pass(120, &open);
+    built.sort_by_key(|place| *place != Place::Stranger(2));
+    assert_eq!(built, [Place::Stranger(2), Place::Request(8)]);
+    let wait = yard.served(&open).serve(Head::of(&ours));
+    assert_eq!(
+        wait.expect("an answer").expect("it waits").to_string(),
+        "1 build stands before its own, for a time that is not known yet"
+    );
+    yard.frees(2);
+    assert_eq!(yard.pass(121, &open), [Place::Request(5)]);
+    let theirs = yard.desk.shelf().stranger_s(2);
+    assert!(theirs.holds(&open[0].head).expect("a look"));
+}
+
+/// Breaks: have it go before ours earlier; or let ours stop a build that began before the two hours were over.
+#[test]
+fn a_stranger_s_build_keeps_its_place_once_it_waited_for_two_hours() {
+    let (mut yard, mut open) = Yard::busy_with(&[(2, 2)]);
+    open.push(yard.ours(5, 3));
+    let both = [Place::Request(5), Place::Stranger(2)];
+    assert_eq!(yard.pass(119, &open), both);
+    open.push(yard.ours(8, 4));
+    assert_eq!(yard.pass(120, &open), []);
+    yard.frees(2);
+    assert_eq!(yard.pass(121, &open), [Place::Request(8)]);
+}
+
+/// Breaks: count the twenty minutes from the build's begin though it was not late yet; or from the end of the two hours though
+/// it began later.
+#[test]
+fn a_stranger_s_build_keeps_its_place_for_twenty_minutes() {
+    for (begins, last) in [(110, 139), (130, 149)] {
+        let (mut yard, mut open) = Yard::busy_with(&[(2, 2)]);
+        assert_eq!(yard.pass(begins, &open), [Place::Stranger(2)]);
+        open.push(yard.ours(5, 3));
+        assert_eq!(yard.pass(last, &open), [], "begun at {begins}");
+        yard.frees(2);
+        assert_eq!(yard.pass(last + 1, &open), [Place::Request(5)]);
+        let theirs = yard.desk.shelf().stranger_s(2);
+        assert!(theirs.holds(&open[0].head).expect("a look"));
+    }
+}
+
+/// Breaks: let it hold ours up until it ends; or have its request go before the next of ours again, since it waited for so
+/// long.
+#[test]
+fn a_stranger_s_build_that_kept_its_place_for_twenty_minutes_is_stopped_for_ours() {
+    let (mut yard, mut open) = Yard::busy_with(&[(2, 2)]);
+    assert_eq!(yard.pass(120, &open), [Place::Stranger(2)]);
+    open.push(yard.ours(5, 3));
+    // Behind the queue a request that waits anew does not begin at once.
+    yard.desk.compiler.set(|given| given.busy = true);
+    assert_eq!(yard.pass(140, &open), [Place::Request(5)]);
+    yard.settle();
+    open.push(yard.ours(8, 4));
+    assert_eq!(yard.pass(141, &open), [Place::Request(8)]);
+    yard.desk.compiler.set(|given| {
+        given.busy = false;
+        given.holds_strangers = false;
+    });
+    assert_eq!(yard.pass(142, &open), [Place::Stranger(2)]);
+    yard.settle();
+}
+
+/// Breaks, each in turn: begin a stranger's head before the merge; have the merge wait for the one that goes on; or let that go
+/// on again before the head of ours that waited for it.
+#[test]
+fn a_merge_goes_before_a_stranger_s_head_that_waited_for_two_hours() {
+    let (mut yard, mut open) = Yard::busy_with(&[(2, 2)]);
+    open.extend([yard.ours(5, 3), yard.ours(8, 4)]);
+    let merge = |yard: &Yard, open: &[UnderReview]| {
+        let head = Head::of(open.last().expect("one"));
+        let served = yard.served(open);
+        served.merge_waits(&head, Desk::at(120)).expect("kept");
+    };
+    merge(&yard, &open);
+    let both = [Place::Request(8), Place::Stranger(2)];
+    assert_eq!(yard.pass(120, &open), both);
+    open.push(yard.ours(9, 5));
+    merge(&yard, &open);
+    yard.desk
+        .compiler
+        .set(|given| given.holds_strangers = false);
+    let mut built = yard.pass(121, &open);
+    yard.settle();
+    built.extend(yard.pass(122, &open));
+    yard.settle();
+    let all = [Place::Request(9), Place::Request(5), Place::Stranger(2)];
+    assert_eq!(built, all);
+}
+
+/// Breaks: let the build of a stranger's head go on in the repository that a command points at, whose user waits; or take its
+/// turn from it as it stops.
+#[test]
+fn a_change_that_a_command_points_at_goes_before_a_stranger_s_build_that_keeps_its_place()
+{
+    let (mut yard, open) = Yard::busy_with(&[(2, 2)]);
+    assert_eq!(yard.pass(120, &open), [Place::Stranger(2)]);
+    yard.points_at("o/r", &yard.origin);
+    yard.desk
+        .compiler
+        .set(|given| given.holds_strangers = false);
+    let mut built = yard.pass(121, &open);
+    yard.settle();
+    built.extend(yard.pass(122, &open));
+    yard.settle();
+    let pointed = [true, false].map(|first| Place::Pointed { first });
+    assert_eq!(built[..2], pointed);
+    assert_eq!(built[2..], [Place::Stranger(2)]);
+}
+
+/// Break: stop it for a change of another repository, beside which it can go on.
+#[test]
+fn a_stranger_s_build_that_keeps_its_place_goes_on_beside_a_change_pointed_at_elsewhere()
+{
+    let (mut yard, open) = Yard::busy_with(&[(2, 2)]);
+    assert_eq!(yard.pass(120, &open), [Place::Stranger(2)]);
+    let (elsewhere, _) = yard.desk.main_of("far/away");
+    yard.points_at("far/away", &elsewhere);
+    let pointed = [true, false].map(|first| Place::Pointed { first });
+    assert_eq!(yard.pass(121, &open), pointed);
+    yard.frees(2);
+    let theirs = yard.desk.shelf().stranger_s(2);
+    assert!(theirs.holds(&open[0].head).expect("a look"));
+}
+
+/// Break: begin the next stranger's head before the one of ours that waited for the last.
+#[test]
+fn a_head_of_ours_waits_for_one_stranger_s_at_most() {
+    let (mut yard, mut open) = Yard::busy_with(&[(2, 2), (3, 3)]);
+    open.push(yard.ours(5, 4));
+    assert_eq!(yard.pass(120, &open), [Place::Stranger(2)]);
+    yard.frees(2);
+    let next = [Place::Request(5), Place::Stranger(3)];
+    assert_eq!(yard.pass(121, &open), next);
+    yard.frees(3);
+}
+
+/// Break: keep since when a request waited though its head was built, so that who pushes on and on goes first each time.
+#[test]
+fn a_stranger_s_request_waits_anew_after_its_turn() {
+    let (mut yard, mut open) = Yard::busy_with(&[(2, 2)]);
+    assert_eq!(yard.pass(120, &open), [Place::Stranger(2)]);
+    open[0] = yard.request(2, 3);
+    open.push(yard.ours(5, 4));
+    yard.frees(2);
+    let next = [Place::Request(5), Place::Stranger(2)];
+    assert_eq!(yard.pass(121, &open), next);
+    yard.frees(2);
+}
+
+/// Breaks: build main in the folder where a stranger's build keeps its place; or begin the next of theirs before main.
+#[test]
+fn a_main_branch_waits_for_one_stranger_s_head_at_most() {
+    let (mut yard, open) = Yard::busy_with(&[(2, 2), (3, 3)]);
+    let main = Desk::merged(&yard.origin, 5);
+    yard.duty = yard.desk.duty(FakeGitHub::new(), &[]);
+    assert_eq!(yard.pass(120, &open), [Place::Stranger(2)]);
+    yard.frees(2);
+    assert_eq!(yard.pass(121, &open), [Place::Main, Place::Stranger(3)]);
+    assert!(yard.desk.shelf().holds(&main).expect("a look"));
+    yard.frees(3);
+}
+
+/// Break: tell the time by the beginning of the pass, which goes on as long as heads of ours come.
+#[test]
+fn two_hours_go_by_within_a_pass_too() {
+    let mut yard = Yard::new();
+    let clock = Hands::at(Desk::at(0));
+    yard.duty.clock = Arc::new(clock.clone());
+    yard.desk.compiler.set(|given| {
+        given.holds_strangers = true;
+        given.moves = Some((clock, Duration::from_secs(2 * 60 * 60)));
+    });
+    let open = [yard.request(2, 2), yard.ours(6, 3), yard.ours(5, 4)];
+    let both = [Place::Request(6), Place::Stranger(2)];
+    assert_eq!(yard.pass(0, &open), both);
+    yard.frees(2);
+}
+
 /// Breaks: build the commit of main that a stranger's head is compared with as other people's code, or leave it out; or keep
 /// what it gives for that request alone.
 #[test]
@@ -1659,7 +2081,7 @@ fn the_base_of_a_stranger_s_head_is_built_as_main_s() {
     shelf.keep(&index, None).expect("kept");
     yard.pass(0, slice::from_ref(&theirs));
     yard.settle();
-    let places = yard.desk.compiler.0.lock().expect("it").places.clone();
+    let places = yard.desk.compiler.places();
     let places: Vec<_> = places.iter().map(|(place, _)| *place).collect();
     assert_eq!(places, [Place::StrangersBase(2), Place::Stranger(2)]);
     assert!(shelf.holds(&base).expect("a look"));
@@ -1758,6 +2180,31 @@ fn no_commit_of_another_branch_is_built_in_main_s_folder() {
     );
 }
 
+/// Break: compare a request that stands on another one with that one's branch. A text on top of code then has no index, also once
+/// the other is merged and the request goes into main.
+#[test]
+fn a_text_on_a_branch_with_code_is_built_and_stays_read_when_it_goes_into_main() {
+    let desk = Desk::new();
+    let (origin, first) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let below = Desk::head(&origin, 2);
+    origin.run(&["branch", "below", below.as_str()]);
+    origin.run(&["checkout", "--quiet", "below"]);
+    let head = Desk::texts(&origin, "wider");
+    let mut duty = desk.duty(FakeGitHub::new(), &[]);
+    for (minutes, into) in [(0, "below"), (1, "trunk")] {
+        duty.reviewed = Arc::new(Open(vec![UnderReview {
+            base: ReviewBase::Branch(into.to_owned()),
+            ..desk.request(&head)
+        }]));
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        assert!(desk.shelf().holds(&head).expect("a look"), "{into}");
+    }
+    let made = |commit: &Sha| ("o/r".to_owned(), commit.to_string());
+    assert_eq!(desk.compiler.asked(), [made(&first), made(&head)]);
+}
+
 /// Break: end the pass at the first repository that does not answer.
 #[test]
 fn a_repository_that_does_not_come_keeps_no_other_back() {
@@ -1772,6 +2219,7 @@ fn a_repository_that_does_not_come_keeps_no_other_back() {
         base: ReviewBase::Branch("trunk".to_owned()),
         below: None,
         ours: true,
+        branch: None,
         draft: false,
         pushed: None,
     };
@@ -1877,6 +2325,117 @@ fn a_request_goes_before_every_main_branch() {
     );
 }
 
+/// The main branch of `a/b` that was never read, the head of ours at `p/q` whose index the version before made, and one there
+/// that has none.
+struct NewVersion {
+    queue: Queue,
+    open: Vec<UnderReview>,
+    fresh: Sha,
+}
+
+impl NewVersion {
+    fn new() -> NewVersion {
+        let mut queue = Queue::new();
+        let fresh = queue.draft("p/q", 8, None);
+        // The two main branches begin with the same commit.
+        let new = queue.two.desk.state.path().join("origin/a/b.git");
+        queue.two.mains[0] = Desk::merged(&new, 9);
+        let Queue { two, .. } = &queue;
+        let shelf = Shelf::of(two.desk.state.path(), two.ours.name.repo());
+        let [_, main] = &two.mains;
+        for (commit, base) in [(main, None), (&two.ours.head, Some(main))] {
+            let index = Index::read(Desk::index(commit, "").as_bytes());
+            shelf.keep(&index.expect("an index"), base).expect("kept");
+        }
+        // The new head took the ref of request 7.
+        let origin = two.desk.state.path().join("origin/p/q.git");
+        origin.run(&["update-ref", "refs/pull/7/head", two.ours.head.as_str()]);
+        let folder = two.desk.state.path().join("indexes/p/q");
+        for file in fs::read_dir(&folder).expect("the folder") {
+            let name = file.expect("a file").file_name();
+            let name = name.to_str().expect("a name");
+            fs::rename(
+                folder.join(name),
+                folder.join(name.replace(MAKER, "before")),
+            )
+            .expect("renamed");
+        }
+        NewVersion {
+            open: vec![two.draft.clone(), two.ours.clone(), fresh.clone()],
+            fresh: fresh.head,
+            queue,
+        }
+    }
+
+    /// What a daemon that starts anew builds: each by its name.
+    fn pass(&self) -> Vec<&'static str> {
+        let two = &self.queue.two;
+        let before = two.asked().len();
+        let mut duty = two.desk.duty(FakeGitHub::new(), &[]);
+        duty.reviewed = Arc::new(Open(self.open.clone()));
+        let pass = || duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+        drop(panic::catch_unwind(AssertUnwindSafe(pass)));
+        let [new, main] = &two.mains;
+        let named = [
+            (new, "new"),
+            (main, "main"),
+            (&two.ours.head, "again"),
+            (&self.fresh, "fresh"),
+        ];
+        let asked = two.asked().split_off(before).into_iter();
+        asked
+            .map(|(_, commit)| {
+                let mut of = named.iter().filter(|(sha, _)| sha.as_str() == commit);
+                of.next().expect("one of them").1
+            })
+            .collect()
+    }
+}
+
+/// Breaks: build each head again for a new version before a main branch that was never read; that branch before a head without
+/// any index; have it wait for the queue, whose hour each start of the daemon begins anew; or take it for read since no
+/// project named it before.
+#[test]
+fn a_main_branch_never_read_goes_before_what_is_only_built_again() {
+    for refused in [false, true] {
+        let version = NewVersion::new();
+        let two = &version.queue.two;
+        two.desk.compiler.set(|given| given.busy = true);
+        if refused {
+            let repo = two.draft.name.repo();
+            let folder = two.desk.state.path().join(format!("indexes/{repo}"));
+            fs::create_dir_all(&folder).expect("a folder");
+            let unread = r#"{"v1":{"unread":"in no project"}}"#;
+            fs::write(folder.join("main.json"), unread).expect("written");
+        }
+        assert_eq!(version.pass(), ["main", "fresh", "new", "again"]);
+    }
+}
+
+/// Break: build a main branch first at each start that ends the daemon each time, and nothing is built again.
+#[test]
+fn a_main_branch_never_read_whose_build_was_cut_goes_behind() {
+    let version = NewVersion::new();
+    let compiler = &version.queue.two.desk.compiler;
+    let new = version.queue.two.mains[0].clone();
+    compiler.set(|given| given.dies_at = Some(new));
+    assert_eq!(version.pass(), ["main", "fresh", "new"]);
+    assert_eq!(version.pass(), ["again", "new"]);
+}
+
+/// Break: have a merge that waits for its index alone wait for a main branch, since an older version read its head.
+#[test]
+fn a_head_that_is_asked_for_goes_before_a_main_branch_never_read() {
+    let version = NewVersion::new();
+    let ours = Head::of(&version.queue.two.ours);
+    version
+        .queue
+        .served(&version.open)
+        .merge_waits(&ours, Desk::at(0))
+        .expect("kept");
+    assert_eq!(version.pass(), ["main", "again", "fresh", "new"]);
+}
+
 /// Requests of ours at `p/q`, each at a head of its own, and one at `a/b`.
 struct Queue {
     two: Two,
@@ -1918,7 +2477,6 @@ impl Queue {
     fn served(&self, open: &[UnderReview]) -> TurnServed {
         TurnServed {
             state: self.two.desk.state.path().to_owned(),
-            build: Build::at(self.two.desk.state.path().join("build")),
             reviewed: Arc::new(Open(open.to_vec())),
             here: Here { places: Vec::new() },
             writes: Mutex::default(),
@@ -2257,7 +2815,7 @@ fn a_build_that_a_daemon_before_began_tells_no_time() {
             OrderlyEnd::below(desk.state.path()).mark().expect("left");
         }
         let mut duty = desk.duty(FakeGitHub::new(), &[]);
-        duty.reviewed = Arc::new(Unread);
+        duty.reviewed = Arc::new(Unread(None));
         duty.pass(&mut KeepsNothing, Desk::at(50)).expect("a pass");
         assert_eq!(queue.pass(slice::from_ref(&first)), [1]);
         assert_eq!(own(), None, "orderly: {orderly}");
@@ -2338,10 +2896,11 @@ fn main_branches_go_by_the_last_push_to_a_request() {
 /// or follow it for good.
 #[test]
 fn a_repository_is_in_work_for_days_after_a_run_or_a_push_without_a_request() {
-    let desk = Desk::new();
+    let mut desk = Desk::new();
     let mains =
         ["a/ran", "b/pushed", "c/rests", "d/theirs"].map(|repo| desk.main_of(repo));
-    desk.project(&["a/ran", "b/pushed", "c/rests"]);
+    desk.project(&["b/pushed", "c/rests"]);
+    desk.tasks.named = vec!["a/ran".parse().expect("a repository")];
     let (news, heard) = desk.hears();
     let anew = || CallersIndex {
         heard: heard.clone(),
@@ -2371,7 +2930,7 @@ fn a_repository_is_in_work_for_days_after_a_run_or_a_push_without_a_request() {
     assert!(panic::catch_unwind(pass).is_err(), "it heard the push");
     // The requests are not read yet, as after a start.
     let mut unread = anew();
-    unread.reviewed = Arc::new(Unread);
+    unread.reviewed = Arc::new(Unread(None));
     unread.pass(&mut KeepsNothing, Desk::at(2)).expect("a pass");
     assert_eq!((asked(), kept()), (vec![], None));
     anew().pass(&mut KeepsNothing, Desk::at(3)).expect("a pass");
@@ -2401,6 +2960,51 @@ fn a_repository_is_in_work_for_days_after_a_run_or_a_push_without_a_request() {
         .expect("a pass");
     assert_eq!(asked().len(), 5);
     assert_eq!(kept(), Some(vec!["b/pushed".to_owned()]), "the run is over");
+}
+
+/// Breaks, each in turn: want a name in a file for a repository on an account of the App; take each repository that a member
+/// ran something in for our own; or wait for a run or a push in one that a member holds a row in.
+#[test]
+fn a_repository_of_ours_comes_in_by_itself() {
+    let mut desk = Desk::new();
+    for repo in [
+        "our/pushed",
+        "our/ran",
+        "our/rests",
+        "their/ran",
+        "far/held",
+    ] {
+        desk.main_of(repo);
+    }
+    let held: Repo = "far/held".parse().expect("a repository");
+    desk.tasks.named = vec![held.clone()];
+    desk.run("our/ran", 1);
+    desk.run("their/ran", 1);
+    let (news, heard) = desk.hears();
+    news.hear(&Desk::push("our/pushed", "topic"));
+    let pass = |tasks: &Tasks, minutes| {
+        let before = desk.compiler.asked().len();
+        let mut duty = CallersIndex {
+            heard: heard.clone(),
+            hooks: Hooks::of(&["our".to_owned()]),
+            works: Arc::new(tasks.clone()),
+            ..desk.duty(FakeGitHub::new(), &[])
+        };
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        let asked = desk.compiler.asked().into_iter().skip(before);
+        asked.map(|(repo, _)| repo).collect::<BTreeSet<_>>()
+    };
+    let ours = ["our/pushed", "our/ran"].map(str::to_owned);
+    assert_eq!(pass(&desk.tasks, 2), ours.into());
+
+    let taken = Tasks {
+        held: [held].into(),
+        ..desk.tasks.clone()
+    };
+    // Long after the last run and push.
+    let days = 5 * 24 * 60;
+    assert_eq!(pass(&taken, days), ["far/held".to_owned()].into());
 }
 
 /// Break: look for requests at the start of a pass alone.
@@ -2476,7 +3080,8 @@ fn what_a_request_left_that_ends_during_a_build_goes_before_the_next_one() {
         Some(open.iter().copied().collect::<Vec<_>>())
     });
     // Its main branch and its head are one build, and the main branch of the other the next.
-    let expected = [vec![7, 8], vec![7, 8], vec![7]].map(Some);
+    let (ours, ended) = (Place::Request(7), Place::Stranger(8));
+    let expected = [vec![ours, ended], vec![ours, ended], vec![ours]].map(Some);
     assert_eq!(open.collect::<Vec<_>>(), expected);
 }
 
@@ -2494,7 +3099,7 @@ fn a_request_whose_build_was_cut_goes_behind_the_others() {
     assert!(died.is_err());
     yard.desk.compiler.set(|given| given.dies = false);
     yard.duty = yard.desk.duty(FakeGitHub::new(), &[]);
-    yard.duty.reviewed = Arc::new(Unread);
+    yard.duty.reviewed = Arc::new(Unread(Some(yard.desk.repo.clone())));
     yard.duty
         .pass(&mut KeepsNothing, Desk::at(1))
         .expect("a pass");
@@ -2684,6 +3289,33 @@ fn a_push_brings_the_next_pass() {
     news.hear(&Desk::push("o/r", "topic"));
     rings.recv_timeout(RINGS).expect("the push");
     assert!(rings.recv_timeout(QUIET).is_err(), "it rang once");
+}
+
+/// Break: ring for a push alone, and a head of ours that waited for the build stands until the next look.
+#[test]
+fn the_end_of_a_stranger_s_build_brings_the_next_pass() {
+    let (mut yard, open) = Yard::busy_with(&[(2, 2)]);
+    let rings = Desk::rings(&yard.duty);
+    assert_eq!(yard.pass(120, &open), [Place::Stranger(2)]);
+    assert!(rings.recv_timeout(QUIET).is_err(), "it goes on");
+    yard.frees(2);
+    rings.recv_timeout(RINGS).expect("the end");
+}
+
+/// Break: ring for each end, and one whose answer is never kept is built again and again without a pause.
+#[test]
+fn a_stranger_s_build_whose_answer_was_not_kept_waits_for_the_next_look() {
+    let (mut yard, open) = Yard::busy_with(&[(2, 2)]);
+    let head = open[0].head.clone();
+    yard.desk.compiler.set(|given| given.dies_at = Some(head));
+    let rings = Desk::rings(&yard.duty);
+    yard.duty.reviewed = Arc::new(Open(open));
+    let passed = yard.duty.pass(&mut KeepsNothing, Desk::at(120));
+    yard.settle();
+    // The build may end within the pass, which then tells why.
+    assert!(matches!(passed, Ok(_) | Err(CallersIndexError::Unkept(_))));
+    assert!(!yard.desk.compiler.asked().is_empty());
+    assert!(rings.recv_timeout(QUIET).is_err(), "it rang");
 }
 
 /// No server tells of it. Breaks: ring for a push alone; for whatever is written in the tasks; not for its next head; or
