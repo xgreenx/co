@@ -525,8 +525,8 @@ fn files_go_as_their_difference_from_what_the_machine_holds() -> Outcome {
 }
 
 /// Breaks: send what `main` gained since the commit as if the commit took it back, which builds anew all that stands on it;
-/// give the run up where the two do not merge; send no difference at all where `main` has the change already; or leave out
-/// of the log which of them ran.
+/// give the run up where the two do not merge; send no difference at all where `main` has the change already; leave out
+/// of the log which of them ran; or name a merge there for a commit that holds the one that is built.
 #[test]
 fn a_commit_on_an_older_main_goes_as_merged_with_the_one_that_is_built() -> Outcome {
     let bench = Bench::open()?;
@@ -535,30 +535,34 @@ fn a_commit_on_an_older_main_goes_as_merged_with_the_one_that_is_built() -> Outc
         .commit(&[("beside.txt", "of main\n"), ("more.txt", "of main\n")])?
         .to_string();
     bench.push("trunk")?;
-    for (branch, file, text, joins, goes) in [
+    for (start, branch, file, text, joins, goes) in [
         (
+            &base,
             "one",
             "kept.txt",
             "changed\n",
-            ", merged with",
+            ", merged with main at ",
             &["kept.txt"][..],
         ),
         (
+            &base,
             "two",
             "beside.txt",
             "of the change\n",
-            ", not merged with",
+            ", not merged with main at ",
             &["beside.txt", "more.txt"],
         ),
         (
+            &base,
             "three",
             "beside.txt",
             "of main\n",
-            ", not merged with",
+            ", not merged with main at ",
             &["more.txt"],
         ),
+        (&main, "four", "kept.txt", "changed\n", "", &["kept.txt"]),
     ] {
-        bench.git(&["reset", "-q", "--hard", &base])?;
+        bench.git(&["reset", "-q", "--hard", start])?;
         let commit = bench.commit(&[(file, text)])?;
         bench.push(branch)?;
         let queue = Queue::new();
@@ -579,8 +583,11 @@ fn a_commit_on_an_older_main_goes_as_merged_with_the_one_that_is_built() -> Outc
             .collect();
         assert_eq!(touched, goes);
         let log = queue.output(id);
-        let first =
-            format!("away: on the other machine, commit {commit}{joins} main at {main}");
+        let joined = match joins {
+            "" => String::new(),
+            joins => format!("{joins}{main}"),
+        };
+        let first = format!("away: on the other machine, commit {commit}{joined}");
         assert!(log.lines().any(|line| line == first), "{log}");
     }
     Ok(())
