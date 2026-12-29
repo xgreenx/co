@@ -1,5 +1,7 @@
 //! Which changes of stored data a program is asked about: none that no other version reads, and none that a test shows.
 
+mod moved;
+
 use crate::{
     compiled::{
         Outcome,
@@ -207,24 +209,30 @@ impl Program {
     fn storing(files: &[(&str, &str)]) -> Outcome<Program> {
         let package = |name: &str, more: &str| MANIFEST.replace("NAME", name) + more;
         let serde = format!(
-            "{SERDE}pub fn write<T: Serialize>(_: &T) {{}}\nimpl<T: Serialize> Serialize for Option<T> {{}}\nimpl<T: Serialize> Serialize for Vec<T> {{}}\nimpl<T: Deserialize> Deserialize for Vec<T> {{}}\nimpl<T: Serialize> Serialize for &T {{}}\n"
+            "{SERDE}pub fn write<T: Serialize>(_: &T) {{}}\nimpl<T: Serialize> Serialize for Option<T> {{}}\nimpl<T: Serialize> Serialize for Vec<T> {{}}\nimpl<T: Deserialize> Deserialize for Vec<T> {{}}\nimpl<T: Serialize> Serialize for &T {{}}\npub use serde_core::de;\n"
         );
         let own = [
             (
                 "Cargo.toml",
                 package(
                     "shop",
-                    "[dependencies]\nserde = { path = \"serde\" }\n[workspace]\nexclude = [\"serde\", \"serde_derive\"]\n",
+                    "[dependencies]\nserde = { path = \"serde\" }\n[workspace]\nexclude = [\"serde\", \"serde_core\", \"serde_derive\"]\n",
                 ),
             ),
             (
                 "serde/Cargo.toml",
                 package(
                     "serde",
-                    "[dependencies]\nserde_derive = { path = \"../serde_derive\" }\n",
+                    "[dependencies]\nserde_core = { path = \"../serde_core\" }\nserde_derive = { path = \"../serde_derive\" }\n",
                 ),
             ),
             ("serde/src/lib.rs", serde),
+            ("serde_core/Cargo.toml", package("serde_core", "")),
+            (
+                "serde_core/src/lib.rs",
+                "pub mod de { pub mod ignored_any { pub struct IgnoredAny; } }\n"
+                    .to_owned(),
+            ),
             (
                 "serde_derive/Cargo.toml",
                 package("serde_derive", "[lib]\nproc-macro = true\n"),

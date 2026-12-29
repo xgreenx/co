@@ -464,6 +464,7 @@ fn a_lint_that_came_with_an_update_is_no_fault_of_the_change() -> Outcome {
     let nothing = Brought::Looked {
         finds: Vec::new(),
         unread: BTreeMap::new(),
+        before: BTreeMap::new(),
         fault: None,
     };
     shelf.keep(&index(&head, "")?, Some(&base))?;
@@ -484,7 +485,7 @@ fn a_lint_that_came_with_an_update_is_no_fault_of_the_change() -> Outcome {
     assert_eq!(brought()?, nothing, "the base is read again");
     shelf.keep(&index(&head, &find)?, Some(&base))?;
     assert_eq!(brought()?, nothing, "both are");
-    fs::remove_file(folder.join(format!("{base}.6-{MAKER}.gz")))?;
+    fs::remove_file(folder.join(format!("{base}.7-{MAKER}.gz")))?;
     assert_eq!(brought()?, nothing, "the head is");
     Ok(())
 }
@@ -586,6 +587,7 @@ fn a_pair_that_answers_stays_after_a_second_update() -> Outcome {
     let nothing = Brought::Looked {
         finds: Vec::new(),
         unread: BTreeMap::new(),
+        before: BTreeMap::new(),
         fault: None,
     };
     let folder = state.path().join("indexes/a/post");

@@ -159,6 +159,7 @@ fn run(
         quiet: false,
         slow_server: None,
         cleared: None,
+        tested: None,
         tells: None,
         finds: None,
         shut: None,

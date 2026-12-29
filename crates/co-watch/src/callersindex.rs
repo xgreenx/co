@@ -101,6 +101,7 @@ use crate::{
     },
     pointed::{
         Copied,
+        Line,
         Pointed,
         PointedError,
     },
@@ -470,8 +471,8 @@ pub struct IndexNews(IndexHeard);
 /// Tells each end of a build that a command pointed at.
 #[derive(Default)]
 struct BuildEnds {
-    /// Held while one ends.
-    ending: Mutex<()>,
+    /// Those that wait and the one that goes on. Held while one ends.
+    line: Mutex<Line>,
     ended: Condvar,
 }
 
@@ -491,7 +492,7 @@ pub struct IndexHeard {
 }
 
 /// A push that is built or waits for it: until this goes, the duty begins nothing in the place of its repository.
-pub(crate) struct Wanted {
+pub struct Wanted {
     wanted: Arc<Mutex<BTreeMap<Repo, usize>>>,
     repo: Repo,
 }
@@ -536,7 +537,7 @@ impl IndexNews {
     }
 
     /// Keeps the place of `repo` for a push. Once it goes, [`IndexNews::point`] has the duty look at what waited.
-    pub(crate) fn wants(&self, repo: &Repo) -> Wanted {
+    pub fn wants(&self, repo: &Repo) -> Wanted {
         let wanted = Arc::clone(&self.0.wanted);
         *wanted.lock().whole().entry(repo.clone()).or_default() += 1;
         Wanted {
@@ -556,12 +557,17 @@ impl IndexNews {
         longest: Duration,
         waits: impl Fn() -> bool,
     ) -> bool {
-        let BuildEnds { ending, ended } = &*self.0.ends;
-        let guard = ending.lock().whole();
-        let waited = ended.wait_timeout_while(guard, longest, |()| waits());
+        let BuildEnds { line, ended } = &*self.0.ends;
+        let guard = line.lock().whole();
+        let waited = ended.wait_timeout_while(guard, longest, |_| waits());
         let (guard, passed) = waited.whole();
         drop(guard);
         !passed.timed_out()
+    }
+
+    /// What the daemon builds of what commands pointed at, now and next.
+    pub(crate) fn line(&self) -> Line {
+        self.0.ends.line.lock().whole().clone()
     }
 }
 
@@ -1355,10 +1361,12 @@ impl<G: GitHub> CallersIndex<G> {
         time: &Passing,
     ) -> Result<(), CallersIndexError> {
         let mut kept = Ok(());
-        let mut changes = Pointed::all(&self.members, time.now());
+        let ends = Arc::clone(&self.heard.ends);
+        *ends.line.lock().whole() = Line::of(Pointed::all(&self.members, time.now()));
         loop {
             let now = time.now();
-            if self.made_way.awaits(&*self.reviewed, now) || changes.is_empty() {
+            let is_done = ends.line.lock().whole().is_empty();
+            if is_done || self.made_way.awaits(&*self.reviewed, now) {
                 return kept;
             }
             kept = kept.and(self.build_ours(
@@ -1368,14 +1376,15 @@ impl<G: GitHub> CallersIndex<G> {
                 time,
             ));
             let is_free = |one: &Pointed| !self.heard.is_wanted(&one.repo);
-            let Some(next) = changes.iter().position(is_free) else {
+            let begun = ends.line.lock().whole().begin(is_free);
+            let Some(pointed) = begun else {
                 return kept;
             };
-            let built = self.build_one_pointed(&changes[next], time);
+            let built = self.build_one_pointed(&pointed, time);
             if matches!(built, Ok(Ended::Stopped)) {
+                ends.line.lock().whole().stop();
                 continue;
             }
-            let pointed = changes.remove(next);
             let built = built.map(drop).or_else(|error| {
                 let (repo, head) = (&pointed.repo, &pointed.head);
                 tracing::warn!(%repo, %head, %error, "a change that a command pointed at was not built");
@@ -1391,10 +1400,11 @@ impl<G: GitHub> CallersIndex<G> {
                     false => shelf.keep_none(head, None, why),
                 }
             });
-            let ending = self.heard.ends.ending.lock().whole();
+            let mut line = ends.line.lock().whole();
             let gone = pointed.let_go(&self.members);
-            drop(ending);
-            self.heard.ends.ended.notify_all();
+            line.end();
+            drop(line);
+            ends.ended.notify_all();
             kept = kept.and(built.map_err(Into::into));
             kept = kept.and(gone.map_err(Into::into));
         }

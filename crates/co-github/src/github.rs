@@ -105,7 +105,7 @@ pub type Result<T, E = GitHubError> = std::result::Result<T, E>;
 /// Each PR's answer.
 pub type ByPr<T> = BTreeMap<PullRequestRef, T>;
 
-/// How many commits [`GitHub::known`] takes at once.
+/// How many commits one query of [`GitHub::known`] asks about.
 pub const MOST_KNOWN: usize = 100;
 
 /// GitHub's pull requests, repositories, checks and runs. Each read answers now; an
@@ -173,7 +173,7 @@ pub trait GitHub: Sync {
         self.compare(repo, base.as_str(), head.as_str())
     }
     /// Those of `commits` that GitHub holds for `repo`: also what stands in a fork alone, and what a later push or a closed
-    /// PR left behind. Of more than [`MOST_KNOWN`], and of one that it does not tell, this is an error.
+    /// PR left behind. [`MOST_KNOWN`] are asked about at a time; one that it does not tell is an error.
     fn known(&self, repo: &Repo, commits: &BTreeSet<Sha>) -> Result<BTreeSet<Sha>>;
     /// Whether `head`'s history holds commit `ancestor`.
     fn contains(&self, repo: &Repo, ancestor: &Sha, head: &str) -> Result<bool>;

@@ -35,6 +35,7 @@ use co_run::{
     Runs,
     SlowServer,
     Target,
+    Tested,
     Trial,
     USUAL_BACK,
     What,
@@ -119,7 +120,17 @@ impl Case {
 
     /// Ends a run at `when` as its process does: its file says how, then its lock goes.
     fn end_at(&self, when: &str, place: Place, end: End) {
+        self.end_told((when, None), place, end);
+    }
+
+    /// The same, a minute ago, of a run whose tests another machine told.
+    fn end_as(&self, place: Place, end: End, tested: Option<Tested>) {
+        self.end_told(("2026-12-17T23:59:00+00:00", tested), place, end);
+    }
+
+    fn end_told(&self, (when, tested): (&str, Option<Tested>), place: Place, end: End) {
         let mut entry: Entry = place.entry().clone();
+        entry.tested = tested;
         entry.ended = Some(when.parse().expect("a moment"));
         entry.end = Some(end);
         let file = self.folder.path().join(format!("{}.json", entry.id));
@@ -766,6 +777,37 @@ fn a_passed_run_says_how_many_tests_ran() {
     }
 }
 
+/// Breaks: count again from the output what the other machine told, where a test may have printed a runner's words; take a
+/// number that is not known for none; or ask for one where no test program started.
+#[test]
+fn a_run_says_the_number_of_tests_that_the_other_machine_told() {
+    let case = Case::new();
+    let output = "test result: ok. 25 passed; 0 failed\n";
+    let failed = || End::Failed(Some(1));
+    for (tested, end, ran) in [
+        (Tested::Ran(1), End::Passed, "passed, 1 test ran:**"),
+        (
+            Tested::Ran(1),
+            failed(),
+            "failed, exit code 1, 1 test ran:**",
+        ),
+        (
+            Tested::Unknown,
+            End::Passed,
+            "passed, how many tests ran is not known:**",
+        ),
+        (Tested::Unknown, failed(), "failed, exit code 1:**"),
+        (Tested::Nothing, End::Passed, "passed:**"),
+    ] {
+        let place = case.add(ADA);
+        case.told();
+        fs::write(case.runs.log(place.id()), output).expect("its output");
+        case.end_as(place, end, Some(tested));
+        let [(_, text)] = case.told().try_into().expect("one notice");
+        assert!(text.contains(ran), "{tested:?}: {text}");
+    }
+}
+
 /// The logs are what each program printed over a few small tests, or over none. Breaks: count a skipped test or a test's own
 /// parts; read a run of none as one that tells nothing; or let a run pass without a word that its tests are not counted.
 #[test]
@@ -910,14 +952,14 @@ fn a_run_that_switched_guards_off_names_those_that_no_test_missed() {
     };
     let own = "Ran 9 tests for test/A.t.sol:ATest\n[PASS] test_a()\n\
                Ran 1 test for test/Block.t.sol:BlockTest\n[SKIP] test_b()\n";
-    let turn = "in turn: 4\n1 noticed\n2 missed\n3 unsure\n";
+    let turn = "in turn: 4\nran test/A.t.sol\n1 noticed\n2 missed\n3 unsure\n";
     let text = case.told_of(what.clone(), &format!("{own}{turn}"), End::Passed);
     let says = "with this guard off, every test still passes:** `A.sol:2 b`.";
     assert!(text.contains(says), "{text}");
     assert!(text.contains("1 of the 3 guards were not tried"), "{text}");
     assert!(!text.contains("co pr link"), "{text}");
-    let ran = own.replace("SKIP", "PASS");
-    let text = case.told_of(what.clone(), &format!("{ran}{turn}"), End::Passed);
+    let ran = turn.replace("A.t.sol", "Block.t.sol");
+    let text = case.told_of(what.clone(), &format!("{own}{ran}"), End::Passed);
     let says = "no test misses 1 of the 3 guards that it switched off, but test/Block.t.sol set the block";
     assert!(text.contains(says), "{text}");
     assert!(!text.contains("every test still passes"), "{text}");

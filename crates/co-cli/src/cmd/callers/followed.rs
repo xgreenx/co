@@ -34,6 +34,7 @@ use co_review::change::{
     Checkout,
 };
 use co_watch::pointed::{
+    Before,
     PointAsk,
     PointRoute,
     Pointed,
@@ -164,8 +165,10 @@ pub(crate) enum Answered<T> {
 pub(crate) enum Waits {
     /// Its last commit is the head of an open request, whose build the daemon begins by itself.
     Soon,
-    /// Its build goes on, or waits for the one before it.
+    /// Its build goes on.
     UnderWay,
+    /// Its build begins after these.
+    Behind(Before),
     /// No build tells more of it: why.
     Ended(Why),
     /// It would be built, and no daemon runs.
@@ -179,6 +182,7 @@ impl fmt::Display for Waits {
                 "it is not built: the head of an open request of ours is, within minutes of its push, a draft's too",
             ),
             Waits::UnderWay => f.write_str("the daemon builds it now, which takes minutes"),
+            Waits::Behind(before) => write!(f, "the daemon builds it {before}"),
             Waits::Ended(why) => why.fmt(f),
             Waits::NoDaemon => f.write_str(
                 "it is not built: the daemon builds it, and none runs. `co daemon` starts one",
@@ -222,7 +226,7 @@ impl Company<'_> {
                 stands(waits)
             }
             // Somebody else handed it over: the end of that build answers too.
-            Some(Pointing::UnderWay) if waits => stands(true),
+            Some(Pointing::UnderWay | Pointing::Behind(_)) if waits => stands(true),
             before => Ok(before),
         }
     }
@@ -350,6 +354,7 @@ impl Followed {
             },
             Some(Pointing::Soon) => Waits::Soon,
             Some(Pointing::UnderWay) => Waits::UnderWay,
+            Some(Pointing::Behind(before)) => Waits::Behind(before),
             None => Waits::NoDaemon,
         };
         Ok(Answered::Waits(waits))
@@ -444,7 +449,7 @@ impl Followed {
                 return Ok(Refusal::new(format!("co callers: {why}")));
             }
             Waits::Ended(why @ Why::Hindered(_)) => why.to_string(),
-            Waits::Soon | Waits::UnderWay | Waits::NoDaemon => {
+            Waits::Soon | Waits::UnderWay | Waits::Behind(_) | Waits::NoDaemon => {
                 format!("{waits}: ask again then, `{again}`")
             }
         };

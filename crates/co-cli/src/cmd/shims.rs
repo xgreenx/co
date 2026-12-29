@@ -616,7 +616,8 @@ impl RealGh<'_> {
         })
     }
 
-    /// The same for `opening`, in a repository whose main branch is watched or in which the caller works on a task.
+    /// The same for `opening`: drafts are counted in every repository, ready ones where the main branch is watched or the
+    /// caller works on a task.
     fn crowded(&self, opening: &Opening, text: &str) -> Result<Option<String>, Refusal> {
         let named = opening.repo.as_deref().map(str::parse::<Repo>);
         let repo = match named {
@@ -627,10 +628,12 @@ impl RealGh<'_> {
             _ => return Ok(None),
         };
         let co = self.company.looking()?;
-        let rows = MainRow::all(self.build)?;
-        let watched = rows.iter().any(|row| row.repo == repo);
-        if !watched && !co.works_in(&repo)? {
-            return Ok(None);
+        if !opening.kind.may_draft() {
+            let rows = MainRow::all(self.build)?;
+            let watched = rows.iter().any(|row| row.repo == repo);
+            if !watched && !co.works_in(&repo)? {
+                return Ok(None);
+            }
         }
         let cwd = env::current_dir()
             .map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;

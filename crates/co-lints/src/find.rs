@@ -117,6 +117,8 @@ impl fmt::Display for Found {
 pub enum Gap {
     /// Nothing hindered it so far: it waits for a build or a look.
     NotYet(String),
+    /// The commit before the change does, as what does not compile there: no try and no push of the author ends it.
+    Base(String),
     /// Something beside the change keeps it from being read.
     Tool(String),
     /// The change itself does, as what does not compile.
@@ -124,10 +126,15 @@ pub enum Gap {
 }
 
 impl Gap {
+    /// Whether a team lead lets a file pass that it keeps: neither time nor the author ends it.
+    fn is_for_a_lead(&self) -> bool {
+        matches!(self, Gap::Base(_) | Gap::Tool(_))
+    }
+
     /// Why, in one sentence.
     pub fn why(&self) -> &str {
         match self {
-            Gap::NotYet(why) | Gap::Author(why) | Gap::Tool(why) => why,
+            Gap::NotYet(why) | Gap::Base(why) | Gap::Author(why) | Gap::Tool(why) => why,
         }
     }
 
@@ -135,6 +142,10 @@ impl Gap {
     pub fn told(&self, change: &impl NamesChange) -> String {
         match self {
             Gap::NotYet(why) | Gap::Author(why) => why.clone(),
+            Gap::Base(why) => format!(
+                "{why}\nOnly a commit without that fault ends it. A team lead of its task lets a file pass that can't wait for \
+                 one: `co pr pass {change} --file <file> --because \"<why>\"`."
+            ),
             Gap::Tool(why) => format!(
                 "{why}\nIt is tried again by itself. A team lead of its task lets a file pass that can't wait for the mend: \
                  `co pr pass {change} --file <file> --because \"<why>\"`."
@@ -239,11 +250,11 @@ impl Linted {
         gaps
     }
 
-    /// The files that a lint which refuses by `rules` can't read for a fault of the tool.
+    /// The files that a lint which refuses by `rules` can't read, where that is for a team lead to let pass.
     pub fn unread_by_tool(&self, rules: &LintRules) -> UnreadFiles {
         let mut files = UnreadFiles::default();
         for (lint, file, gap) in self.unread_files() {
-            if matches!(gap, Gap::Tool(_)) && rules.refuses(lint) {
+            if gap.is_for_a_lead() && rules.refuses(lint) {
                 let lints = files.0.entry(file.to_owned()).or_default();
                 lints.insert(lint.to_string());
             }
@@ -265,15 +276,15 @@ impl Linted {
     }
 
     /// Why the change stays a draft, or does not merge yet, by `rules`: it has a place that a lint refuses, or such a lint can't read it for a
-    /// fault of its own, or of the tool, or has not looked so far. A lint that refuses nothing keeps nothing. The tool's
-    /// fault keeps nothing where `passed` has the file, and is told with all its causes and files.
+    /// fault of its own, of the commit before it or of the tool, or has not looked so far. A lint that refuses nothing keeps
+    /// nothing. A fault of the last two keeps nothing where `passed` has the file, and is told with all its causes and files.
     pub fn stops(&self, rules: &LintRules, passed: &UnreadFiles) -> Option<Gap> {
         if let Some(refused) = self.refused(rules) {
             return Some(Gap::Author(format!("the lints refuse:\n{refused}")));
         }
         // What the author mends is told first.
         let counts = |lint: &LintName, file: &str, gap: &Gap| {
-            let passes = matches!(gap, Gap::Tool(_)) && passed.has(file, lint.as_str());
+            let passes = gap.is_for_a_lead() && passed.has(file, lint.as_str());
             rules.refuses(lint) && !passes
         };
         let gaps = self.gaps(counts);
@@ -284,12 +295,16 @@ impl Linted {
             Gap::Author(_) => Gap::Author(one()),
             Gap::NotYet(_) => Gap::NotYet(one()),
             // A team lead lets each file pass by its name.
-            Gap::Tool(_) => {
-                let of_tool = gaps.iter().filter(|(gap, _)| matches!(gap, Gap::Tool(_)));
-                let all: Vec<String> = of_tool
+            Gap::Tool(_) | Gap::Base(_) => {
+                let of_lead = gaps.iter().filter(|(gap, _)| gap.is_for_a_lead());
+                let all: Vec<String> = of_lead
                     .map(|(gap, files)| Linted::told(gap, files, usize::MAX))
                     .collect();
-                Gap::Tool(told(&all.join("\nnor ")))
+                let all = told(&all.join("\nnor "));
+                match last {
+                    Gap::Base(_) => Gap::Base(all),
+                    _ => Gap::Tool(all),
+                }
             }
         })
     }
