@@ -457,6 +457,15 @@ impl LockedPath {
             .is_some_and(|reach| reach.is_match(&path.to_string_lossy()))
     }
 
+    /// Whether a profile that closes it closes `path` too, as [`LockedPath::filter`] writes it.
+    fn closes(&self, path: &Path, home: &Path) -> bool {
+        let Some(names) = self.anywhere() else {
+            return self.holds(path, home);
+        };
+        Regex::new(&format!("(?i){}(/|$)", LockedPath::names(&names)))
+            .is_ok_and(|names| names.is_match(&path.to_string_lossy()))
+    }
+
     /// What it and each path below it matches: in any case, as macOS closes it.
     fn reach(&self, home: &Path) -> Option<Regex> {
         let (fixed, names) = self.split(home);
@@ -859,7 +868,7 @@ impl Lock {
             let holds = |one: &LockedPath| {
                 switches
                     .iter()
-                    .any(|switch| one.holds(&switch.spelled(home), home))
+                    .any(|switch| one.closes(&switch.spelled(home), home))
             };
             if holds(path) || real.iter().any(holds) {
                 let why = format!(
