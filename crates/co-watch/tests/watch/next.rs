@@ -86,11 +86,14 @@ use co_fixtures::{
 use co_github::{
     Act,
     Activity,
+    Answers,
+    ByPr,
     Carry,
     CheckStands,
     Ci,
     Compare,
     GitHub,
+    GitHubError,
     HeadCheck,
     KeptCarry,
     Known,
@@ -101,6 +104,7 @@ use co_github::{
     Outcome,
     RollupState,
     Tips,
+    Unread as LeftOut,
     carry::FRESH,
 };
 use co_ledger::decisions::{
@@ -173,7 +177,10 @@ use co_watch::{
         ConflictsTold,
         Request,
     },
-    duty::Records,
+    duty::{
+        Duty as _,
+        Records,
+    },
     event::{
         GitHubEvent,
         PrChange,
@@ -209,6 +216,7 @@ use co_watch::{
         Outside,
         RequestSources,
         Told,
+        reads::RequestReads,
     },
 };
 use jiff::{
@@ -2096,7 +2104,7 @@ struct Round {
     desk: Desk,
     github: Arc<FakeGitHub>,
     looks: RequestSources,
-    standings: OpenRequests,
+    standings: Arc<OpenRequests>,
     /// The time of the carry, which the store's clock goes along with.
     elapsed: Arc<Mutex<Duration>>,
     _known: TempDir,
@@ -2125,7 +2133,7 @@ impl Round {
             checks: Box::new(move |prs| reading.checks(prs)),
         };
         Round {
-            standings: OpenRequests::of(room(known.path())),
+            standings: Arc::new(OpenRequests::of(room(known.path()))),
             desk,
             github,
             looks,
@@ -2164,6 +2172,18 @@ impl Round {
         let calls = self.github.take_calls();
         ["merge_states", "activity"]
             .map(|read| calls.get(read).map_or(0, |called| called.calls))
+    }
+
+    /// What came of the last look, as the duty tells it: nothing before one, then why it failed, where it did.
+    fn reads(&self) -> Vec<Option<String>> {
+        let mut duty = RequestReads {
+            requests: Arc::clone(&self.standings),
+            tried: Vec::new(),
+        };
+        let Ok(tells) = duty.pass(&mut (), self.looks.store.now());
+        assert_eq!(tells, Vec::new());
+        let tried = duty.tried().iter();
+        tried.map(|one| one.failed.clone()).collect()
     }
 
     /// Whether the request is told as of now.
@@ -2205,6 +2225,60 @@ fn an_unmoved_request_is_asked_about_after_an_hour_where_events_come() {
         });
         assert_eq!(asked, asks, "{what}");
     }
+}
+
+/// Breaks: log the failed read alone; or take a look that asked nothing, a moment after a failed one, for one that was
+/// told all.
+#[test]
+fn merge_times_that_do_not_read_fail_the_duty_until_they_do() {
+    let round = Round::of(ci(HEAD, RollupState::Success, &[]));
+    assert_eq!(round.reads(), []);
+    let mut failing = round.github.failing_once.lock().expect("no panic");
+    failing.insert(Batch::MergeStates);
+    drop(failing);
+    let failed = "`gh api graphql (MergeStates)` failed: HTTP 502".to_owned();
+    round.asks_at(0);
+    assert_eq!(round.reads(), [Some(failed.clone())]);
+    assert_eq!(round.asks_at(0), [0, 0], "too soon");
+    assert_eq!(round.reads(), [Some(failed)]);
+    round.asks_at(1);
+    assert_eq!(round.reads(), [None]);
+}
+
+/// A read may tell of some requests and leave others out, each for its own reason. Breaks: pass over those left out; take
+/// a used-up limit, or a request that is asked about later, for a failure; or have one of these end a failure.
+#[test]
+fn a_request_left_out_for_its_answer_fails_the_duty_and_one_for_a_limit_does_not() {
+    let mut round = Round::of(ci(HEAD, RollupState::Success, &[]));
+    let left_out: Arc<Mutex<Option<GitHubError>>> = Arc::default();
+    let (leaves, github) = (Arc::clone(&left_out), Arc::clone(&round.github));
+    round.looks.checks =
+        Box::new(move |prs| match leaves.lock().expect("no panic").take() {
+            Some(error) => Ok(Answers::new(ByPr::new(), LeftOut::all(prs, error))),
+            None => github.checks(prs),
+        });
+    let mut minute = 0;
+    let mut after = |error: Option<GitHubError>| {
+        *left_out.lock().expect("no panic") = error;
+        minute += 6;
+        round.asks_at(minute);
+        assert!(left_out.lock().expect("no panic").is_none(), "it was asked");
+        round.reads()
+    };
+    let limit = || GitHubError::Paused {
+        left: Duration::from_secs(60),
+    };
+    let broken = GitHubError::Shape {
+        what: "a time".to_owned(),
+        answer: "soon".to_owned(),
+    };
+    let failed = [Some(broken.to_string())];
+    assert_eq!(after(Some(limit())), [None]);
+    assert_eq!(after(Some(GitHubError::Unasked)), [None]);
+    assert_eq!(after(Some(broken)), failed);
+    assert_eq!(after(Some(limit())), failed);
+    assert_eq!(after(Some(GitHubError::Unasked)), failed);
+    assert_eq!(after(None), [None]);
 }
 
 /// Break: let what was told stand on though an event may not have come.
