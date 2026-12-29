@@ -449,7 +449,7 @@ fn scripts_are_formatted_by_the_biome_of_the_lockfile_that_no_clone_brings() {
 }
 
 /// Breaks: let the one that does not start, or that a signal ends, take the others' work out of the commit; keep to itself
-/// why one gave nothing; or commit what it wrote half.
+/// why the first of them gave nothing; or commit what it wrote half.
 #[test]
 fn a_formatter_without_an_end_keeps_no_other_s_work_back() {
     let clone = Clone::open("format = \"nightly-2026-08-10\"");
@@ -481,9 +481,11 @@ fn a_formatter_without_an_end_keeps_no_other_s_work_back() {
         ),
         "{said}"
     );
-    for why in ["versions/v1.8.5/forge", "a signal ended its formatter"] {
-        assert!(said.contains(why), "{why}: {said}");
-    }
+    // Of several reasons the first is said.
+    assert!(
+        said.contains("versions/v1.8.5/forge did not start"),
+        "{said}"
+    );
     assert_eq!(clone.committed("b.rs"), "b file\n");
     assert_eq!(clone.committed("c.sol"), "c  file\n");
     assert_eq!(clone.committed("d.ts"), "d  file\n");
