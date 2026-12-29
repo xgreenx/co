@@ -200,6 +200,15 @@ struct Beside<'h> {
     talk: Result<Talk, SlackCallError>,
 }
 
+/// A question that no source answers.
+struct Passing<'h> {
+    heard: &'h Heard,
+    /// What was said before it.
+    before: Vec<Remark>,
+    /// The files with it and before it.
+    files: Files,
+}
+
 impl Beside<'_> {
     /// The kinds of its own files, as Slack names them.
     fn kinds(&self) -> Vec<FileKind> {
@@ -467,7 +476,12 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         if has(&ChatStep::Passed) {
             let talk = beside.talk?;
             let files = self.slack.files(&talk, &heard.from, &self.approvals);
-            return self.pass(heard, &room, (talk.before, files), &settings, now);
+            let asked = Passing {
+                heard,
+                before: talk.before,
+                files,
+            };
+            return self.pass(asked, &room, &settings, now);
         }
         let in_task = grant.tasks && self.book().task_in(&heard.thread()).is_some();
         let ask = match sorted.or_else(|| Ask::plain(&heard.words)) {
@@ -522,7 +536,12 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             Ask::Question | Ask::Unclear => match self.reply(beside, grant, &settings)? {
                 Answered::Here(utterance) => Ok(Some(utterance)),
                 Answered::Nowhere { before, files } if ask == Ask::Question => {
-                    self.pass(heard, &room, (before, files), &settings, now)
+                    let asked = Passing {
+                        heard,
+                        before,
+                        files,
+                    };
+                    self.pass(asked, &room, &settings, now)
                 }
                 // What may be a task goes to nobody as a question.
                 Answered::Nowhere { files, .. } => {
@@ -709,16 +728,20 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         })
     }
 
-    /// Asks the team what `heard` asks, and says what became of that; none where the question was forgotten. Of what was
+    /// Asks the team what `asked` holds, and says what became of that; none where the question was forgotten. Of what was
     /// said `before` it, the words of the asker and of the application go along alone, and of the `files` the asker's.
     fn pass(
         &self,
-        heard: &Heard,
+        asked: Passing<'_>,
         room: &Room,
-        (before, files): (Vec<Remark>, Files),
         settings: &SlackSettings,
         now: At,
     ) -> Result<Option<Utterance>, Unsettled> {
+        let Passing {
+            heard,
+            before,
+            files,
+        } = asked;
         let message = heard.message();
         if !self.step(&message, ChatStep::Passed, now)? {
             return Ok(None);
