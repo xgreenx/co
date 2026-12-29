@@ -1049,8 +1049,15 @@ impl Way<'_> {
             .within(CHECKED)
             .git(&["push", "--quiet", &main.address()?, &to])
             .at(Stage::Request)?;
-        let unpassed = next.unpassed(self.update.github);
-        let body = next.body(&trials, &laid, took, ours.is_some(), &unpassed);
+        let body = next.body(
+            &trials,
+            &Shown {
+                laid: &laid,
+                took,
+                ours: ours.is_some(),
+                unpassed: next.unpassed(self.update.github),
+            },
+        );
         let offer = Offer {
             repo: &main.repository()?,
             branch: &next.branch,
@@ -1412,6 +1419,18 @@ enum Made {
     Merge(Sha),
 }
 
+/// What the request of a version tells of it beside its commit.
+struct Shown<'a> {
+    /// The texts that it lays, which come with the request.
+    laid: &'a [String],
+    /// How long the program's own trial ran.
+    took: Option<Duration>,
+    /// Whether this machine built it.
+    ours: bool,
+    /// The lines on the checks that did not pass at its commit.
+    unpassed: String,
+}
+
 /// The version to go to.
 pub(crate) struct Next {
     /// The commit of origin's main that its request stands on.
@@ -1536,16 +1555,14 @@ impl Next {
         }
     }
 
-    /// The text of its request, which brings the texts `laid` too; `took` is how long the program's own trial
-    /// ran, `ours` whether this machine built it, and `unpassed` the lines on the checks that did not pass.
-    fn body(
-        &self,
-        trials: &Trials,
-        laid: &[String],
-        took: Option<Duration>,
-        ours: bool,
-        unpassed: &str,
-    ) -> String {
+    /// The text of its request.
+    fn body(&self, trials: &Trials, shown: &Shown<'_>) -> String {
+        let Shown {
+            laid,
+            took,
+            ours,
+            unpassed,
+        } = shown;
         let (why, changes) = match &self.made {
             Made::Release(version) => (
                 format!("The company's `co` moves to version {version}."),
@@ -1569,7 +1586,7 @@ impl Next {
             let took = took.as_secs();
             format!("- The program served a manager and two members on a store of its own, in {took} s.\n")
         });
-        let unsigned = match (&self.made, ours) {
+        let unsigned = match (&self.made, *ours) {
             (Made::Release(_), true) => {
                 "- What built the program: this company's own machine did, and GitHub has no signed record of it.\n"
             }
