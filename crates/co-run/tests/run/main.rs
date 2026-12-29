@@ -1351,8 +1351,9 @@ fn on_another_machine_the_checks_of_a_push_go_before_every_run_by_hand() {
     let waiting = [&by_hand, &short, &named, &long, &front];
     let order = [&front, &long, &named, &by_hand, &short].map(Place::id);
     assert_eq!(turns(&[], &waiting), order);
-    let order = [&front, &long, &named, &short].map(Place::id);
-    assert_eq!(turns(&[&by_hand], &waiting[1..]), order);
+    // Ada has a run there and Ben none, and hers was added first.
+    let order = [&long, &named, &short].map(Place::id);
+    assert_eq!(turns(&[&by_hand], &[&short, &named, &long]), order);
     // Neither one that goes nor one that waits is a run of Ada's.
     let own = [&by_hand, &short].map(Place::id);
     assert_eq!(turns(&[&long], &[&by_hand, &short]), own);
