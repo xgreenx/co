@@ -47,12 +47,13 @@ pub struct ToAuthor {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// What the author of the change at `at` has yet to answer, whether or not a task links it already. Nothing is recorded.
+    /// What the author of the change at `at` has yet to answer once its task links it for `rows`. Nothing is recorded.
     /// Empty where no questions are on, and where nobody of the staff wrote it.
     pub fn asks_of_author(
         &self,
         github: &impl GitHub,
         at: AskedAt<'_>,
+        rows: &[String],
     ) -> Result<ToAuthor, CompanyError> {
         let Some(questions) = self.questions_asked()? else {
             return Ok(ToAuthor::default());
@@ -60,7 +61,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if self.by_outsider(at)? {
             return Ok(ToAuthor::default());
         }
-        let mut texts = HeadTexts::new(github, at);
+        let mut texts = HeadTexts::new(github, at).linking(rows);
         let head = match self.head_now(&mut texts, &questions, Sides::Newest) {
             Ok(head) => head,
             Err(why) if !questions.held() => {
@@ -102,18 +103,20 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         })
     }
 
-    /// Refused where [`Company::ask_author`] would refuse `given` at `at`, whoever is its author. Nothing is recorded, and the
+    /// Refused where [`Company::ask_author`] would refuse `given` at `at` once its task links it for `rows`, whoever is its
+    /// author. Nothing is recorded, and the
     /// owner is asked nothing.
     pub fn may_answer(
         &self,
         github: &impl GitHub,
         at: AskedAt<'_>,
+        rows: &[String],
         given: &GivenAnswers,
     ) -> Result<(), CompanyError> {
         let Some(questions) = self.questions_asked()? else {
             return Ok(());
         };
-        let mut texts = HeadTexts::new(github, at);
+        let mut texts = HeadTexts::new(github, at).linking(rows);
         match self.head_now(&mut texts, &questions, Sides::Newest)? {
             Some(head) => self.answers_of(&mut texts, &head, given).map(drop),
             None => Ok(()),

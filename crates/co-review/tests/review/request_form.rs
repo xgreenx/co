@@ -47,6 +47,11 @@ const SAID: &[(&str, &str)] = &[
     (r#""by_itself":null"#, r#""by_itself":true"#),
 ];
 
+/// The one row `name`.
+fn rows(name: &str) -> [String; 1] {
+    [name.to_owned()]
+}
+
 impl Case {
     fn at<'a>(&'a self, pr: &'a PullRequestRef) -> AskedAt<'a> {
         AskedAt {
@@ -60,15 +65,20 @@ impl Case {
 
     /// The form of the request that the developer gets, with nothing filled in.
     fn request_form(&self) -> Outcome<RequestForm> {
+        self.form_for(&rows("Core"))
+    }
+
+    /// The same for `rows`.
+    fn form_for(&self, rows: &[String]) -> Outcome<RequestForm> {
         let pr = pull(URL);
         let co = self.desk.co("developer");
-        let asked = co.asks_of_author(&self.github, self.at(&pr))?;
+        let asked = co.asks_of_author(&self.github, self.at(&pr), rows)?;
         let at = RequestAt {
             request: &pr,
             head: &self.head,
             files: &["src/net.rs".to_owned()],
             has_text: false,
-            rows: (&self.desk.task.parse()?, &["Core".to_owned()]),
+            rows: (&self.desk.task.parse()?, rows),
         };
         Ok(co.request_form(&at, &asked)?)
     }
@@ -127,7 +137,7 @@ fn a_request_s_form_asks_all_at_once_and_writes_nothing() -> Outcome {
     let answers = filled.answers.ok_or("no answer")?;
     let pr = pull(URL);
     let co = case.desk.co("developer");
-    co.may_answer(&case.github, case.at(&pr), &answers.given)?;
+    co.may_answer(&case.github, case.at(&pr), &filled.rows, &answers.given)?;
     assert!(!fs::exists(case.record_path())?, "nothing is recorded");
     assert_eq!(filled.rows, ["Core"]);
     assert_eq!(filled.looks.len(), 1);
@@ -145,7 +155,8 @@ fn a_request_s_form_asks_all_at_once_and_writes_nothing() -> Outcome {
     );
 
     let wrong = answers.text.replace("src/net.rs:3", "src/net.rs:99");
-    let refused = co.may_answer(&case.github, case.at(&pr), &wrong.parse()?);
+    let refused =
+        co.may_answer(&case.github, case.at(&pr), &filled.rows, &wrong.parse()?);
     assert!(refused.is_err(), "a line that is not there answers nothing");
 
     let given = answers.given;
@@ -156,6 +167,26 @@ fn a_request_s_form_asks_all_at_once_and_writes_nothing() -> Outcome {
     let again = again.filled().err().ok_or("a blank form")?.to_string();
     assert!(!again.contains(".answers["), "{again}");
     assert_eq!(case.logged()?, logged);
+    Ok(())
+}
+
+/// Breaks: ask about the owner's points only once the request is linked for the row that builds them; or refuse the answers
+/// before that link.
+#[test]
+fn a_request_s_form_asks_about_the_points_of_a_row_before_its_link() -> Outcome {
+    let case = Case::unnamed("off")?;
+    let stream = rows("Stream");
+    let form = case.form_for(&stream)?;
+    let gaps = form.filled().err().ok_or("a blank form")?.to_string();
+    assert_eq!(gaps.matches("the form.answers[").count(), 2, "{gaps}");
+
+    let answers = case.filled_in(&form, SAID)?.filled()?.answers;
+    let given = answers.ok_or("no answer")?.given;
+    let pr = pull(URL);
+    let co = case.desk.co("developer");
+    co.may_answer(&case.github, case.at(&pr), &stream, &given)?;
+    let unasked = co.may_answer(&case.github, case.at(&pr), &[], &given);
+    assert!(unasked.is_err(), "no other row asks about these points");
     Ok(())
 }
 

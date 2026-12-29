@@ -222,6 +222,8 @@ pub(crate) struct HeadTexts<'a, G> {
     unindexed: Option<Unindexed>,
     /// What the change reaches, once it is followed.
     followed: Option<Option<Reaches>>,
+    /// The rows of its task that the change is about to be linked for.
+    to_link: &'a [String],
 }
 
 impl<'a, G: GitHub> HeadTexts<'a, G> {
@@ -233,6 +235,15 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             read: HashMap::new(),
             unindexed: None,
             followed: None,
+            to_link: &[],
+        }
+    }
+
+    /// It, whose change is asked about the points of `rows` too, before its task links it for them.
+    fn linking(self, rows: &'a [String]) -> HeadTexts<'a, G> {
+        HeadTexts {
+            to_link: rows,
+            ..self
         }
     }
 
@@ -512,7 +523,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let asked = AskedHere::bonded(asked, here, bonds, sides);
         let asked = match questions.owner_points() {
             Some(question) => {
-                let points = self.points_of(pr, &question.name)?;
+                let points =
+                    self.points_of(pr, (task_id, texts.to_link), &question.name)?;
                 AskedHere::placed(asked, here, &SetName::points(), points, true)
             }
             None => asked,

@@ -301,7 +301,7 @@ impl Command for HandArgs {
             has_text: !opened.body.trim().is_empty(),
             rows: (&task, &rows),
         };
-        let blank = co.request_form(&request, &co.asks_of_author(&github, at)?)?;
+        let blank = co.request_form(&request, &co.asks_of_author(&github, at, &rows)?)?;
         let is_new = old.is_none();
         let form = match old {
             Some(old) => {
@@ -346,7 +346,7 @@ impl Command for HandArgs {
             return Err(why.into());
         }
         if let Some(answers) = &filled.answers {
-            co.may_answer(&github, at, &answers.given)?;
+            co.may_answer(&github, at, &rows, &answers.given)?;
         }
         drop(co);
 
