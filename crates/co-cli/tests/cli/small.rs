@@ -563,6 +563,7 @@ impl Office {
             },
             trunk: Trunk::default(),
             files: None,
+            asks: None,
         };
         let mut manager = self.member(key);
         let attempt = manager
