@@ -358,7 +358,7 @@ pub trait Compiles: Send + Sync {
     fn yields(&self, repo: &Repo);
 
     /// Removes what the builds left of each repository that `open` does not name, and in the others each folder but main's and
-    /// those of the open requests, which it names. That of a branch of ours without a request rests a while first. All of a
+    /// those of the open requests, which it names. That of a branch of ours that had none yet rests a while first. All of a
     /// repository stays whose open requests are not known, which it names with none.
     fn keep_only(&self, open: &BTreeMap<Repo, Option<BTreeSet<Place>>>);
 }

@@ -143,9 +143,10 @@ const COPY: &[&str] = if cfg!(target_os = "macos") {
 };
 /// How long that may take.
 const COPYING: Duration = Duration::from_secs(5 * 60);
-/// The ending of the file beside the folder of a branch that is written as a build begins there.
+/// The ending of the file beside the folder of a branch that is written as a build begins there and goes once its request is
+/// seen open.
 const USED: &str = "used";
-/// How long the folder of a branch without an open request stays that nothing is built in.
+/// How long the folder of a branch that had no open request yet stays while nothing is built in it.
 const RESTS: Duration = Duration::from_secs(2 * 60 * 60);
 /// The folder of the main branch's build, beside those that bear a request's number.
 const MAIN: &str = "main";
@@ -721,7 +722,8 @@ impl OwnCompiler {
     }
 
     /// Removes the folder of each repository that `open` leaves out, and in the others each that it leaves out, but for those
-    /// that it names with none. That of a branch goes once it rested. One that does not go keeps none of the others.
+    /// that it names with none. That of a branch goes once it rested, and at once where its
+    /// request was open before. One that does not go keeps none of the others.
     fn let_go_but(
         &self,
         open: &BTreeMap<Repo, Option<BTreeSet<Place>>>,
@@ -760,12 +762,17 @@ impl OwnCompiler {
                 let copied = place.filter(|_| !matches!(&free, Ok(Some(_))));
                 let copied = copied.and_then(|place| place.strip_suffix(HALF));
                 let is_free = matches!(&free, Ok(Some(_)));
-                let stays = place.is_some_and(|place| {
-                    names.contains(copied.unwrap_or(place))
-                        || folder.is_of_branch()
+                let is_open =
+                    place.is_some_and(|place| names.contains(copied.unwrap_or(place)));
+                let stays = is_open
+                    || place.is_some_and(|place| {
+                        folder.is_of_branch()
                             && (!is_free
                                 || !place.ends_with(HALF) && folder.is_used_lately())
-                });
+                    });
+                if is_open && is_free && folder.is_of_branch() {
+                    folder.rests_no_more();
+                }
                 if !stays {
                     folder.let_go();
                 }
@@ -1113,10 +1120,13 @@ trait Vacates {
     /// Removes it with what is known of it, or says in the log that it stays.
     fn let_go(&self);
 
+    /// Has it go at the first look that finds no open request of its branch: it rests only for a request that is still to come.
+    fn rests_no_more(&self);
+
     /// Whether the commits of a branch are built in it.
     fn is_of_branch(&self) -> bool;
 
-    /// When the last build of the branch began there; none where none did.
+    /// When the last build of the branch began there; none where none did since its request was seen open.
     fn used(&self) -> io::Result<Option<SystemTime>>;
 
     /// Whether that is not longer ago than such a folder [`RESTS`], as far as it is known.
@@ -1143,6 +1153,13 @@ impl Vacates for Path {
         });
         if let Err(error) = gone {
             tracing::warn!(folder = %self.display(), %error, "what the builds of work that ended left stays");
+        }
+    }
+
+    fn rests_no_more(&self) {
+        let mark = self.with_extension(USED);
+        if let Err(error) = fs::remove_file(&mark).if_there() {
+            tracing::warn!(mark = %mark.display(), %error, "the folder of a branch rests after its request");
         }
     }
 
