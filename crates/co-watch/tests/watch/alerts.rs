@@ -621,9 +621,12 @@ fn a_platform_outside_the_fixed_set_reads_as_other() {
         );
         let text = watch.daily(MORNING);
         let lines: Vec<&str> = text.lines().collect();
-        assert!(lines[1].contains("other 4 failed of 4"), "{}", lines[1]);
-        assert!(!lines[1].contains(named.trim()), "{}", lines[1]);
-        assert_eq!(lines.len(), 3);
+        assert!(
+            lines[1].contains("other 4 failed of 4"),
+            "{named:?}: {text}"
+        );
+        assert!(!lines[1].contains(named.trim()), "{named:?}: {text}");
+        assert_eq!(lines.len(), 3, "{named:?}: {text}");
     }
 }
 
