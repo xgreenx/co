@@ -4,6 +4,7 @@ use super::{
     forms::{
         Both,
         DEEPEST,
+        Filled as _,
         Form,
         Laid as _,
         NamedAs as _,
@@ -23,7 +24,10 @@ use co_facts::{
     StoredField,
     StoredName,
 };
-use std::collections::BTreeSet;
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+};
 
 /// The lint of a change that a reader of older data does not survive.
 pub const STORED: &str = "stored-form";
@@ -157,21 +161,26 @@ impl Changes for Stored {
         if is_told_by_name || !stood.kinds.is_empty() {
             return false;
         }
+        let mut own: BTreeMap<&str, Vec<&StoredField>> = BTreeMap::new();
+        for field in &self.fields {
+            if let Some(kind) = &field.kind {
+                own.entry(kind).or_default().push(field);
+            }
+        }
+        let had = stood.parts();
         self.kinds.iter().any(|kind| {
-            let own = self
-                .fields
-                .iter()
-                .filter(|field| field.kind.as_deref() == Some(kind.writes.as_str()));
-            let fields = own.cloned().map(|field| StoredField {
+            let own = own.get(kind.writes.as_str());
+            let own = own.map(Vec::as_slice).unwrap_or_default();
+            let parts: u64 = own.iter().map(|field| field.of.parts()).sum();
+            // Before the fields are copied.
+            if !both.pays(parts.saturating_add(had)) {
+                return false;
+            }
+            let fields = own.iter().map(|&field| StoredField {
                 kind: None,
-                ..field
+                ..field.clone()
             });
-            let of_kind = Stored {
-                fields: fields.collect(),
-                kinds: Vec::new(),
-                told_by: Vec::new(),
-                ..self.clone()
-            };
+            let of_kind = self.with(fields.collect());
             of_kind.layout() == stood.layout()
                 && of_kind.breaks(stood, both, deep).is_empty()
         })

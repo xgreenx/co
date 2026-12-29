@@ -38,6 +38,15 @@ const TAKES_ALL: [&str; 3] = [
 #[derive(Default)]
 struct Types<'f>(HashMap<&'f str, &'f Stored>);
 
+/// Where the form of a type stands.
+#[derive(Clone, Copy)]
+struct Shape<'f> {
+    /// The type whose fields and kinds it has.
+    of: &'f Stored,
+    /// What it is stored as in their place.
+    alone: Option<&'f StoredAs>,
+}
+
 /// What a type is read or written as.
 pub(crate) struct Form<'f> {
     /// The type whose fields and kinds it has.
@@ -74,34 +83,54 @@ impl<'f> Types<'f> {
     }
 
     /// What `one` is stored as, where `side` tells the type in its place.
-    fn form(&self, one: &'f Stored, side: fn(&Stored) -> Option<&StoredAs>) -> Form<'f> {
+    fn shape(
+        &self,
+        one: &'f Stored,
+        side: fn(&Stored) -> Option<&StoredAs>,
+    ) -> Shape<'f> {
         let mut of = one;
         for _ in 0..DEEPEST {
-            match side(of) {
-                None => break,
-                Some(shape) => match self.own(shape) {
-                    Some(next) => of = next,
-                    None => {
-                        let stored = Stored {
-                            path: one.path.clone(),
-                            ..of.alone(shape)
-                        };
-                        return Form { of, stored };
-                    }
-                },
+            let Some(shape) = side(of) else {
+                break;
+            };
+            match self.own(shape) {
+                Some(next) => of = next,
+                None => {
+                    return Shape {
+                        of,
+                        alone: Some(shape),
+                    };
+                }
             }
         }
-        let stored = Stored {
-            path: one.path.clone(),
-            ..of.clone()
-        };
-        Form { of, stored }
+        Shape { of, alone: None }
     }
 
     fn own(&self, shape: &StoredAs) -> Option<&'f Stored> {
         match shape {
             StoredAs::Own { path, .. } => self.0.get(path.as_str()).copied(),
             _ => None,
+        }
+    }
+}
+
+impl<'f> Shape<'f> {
+    fn parts(self) -> u64 {
+        self.alone.map_or_else(|| self.of.parts(), Filled::parts)
+    }
+
+    /// The form, under the path of `one`.
+    fn form(self, one: &Stored) -> Form<'f> {
+        let stored = match self.alone {
+            Some(shape) => self.of.alone(shape),
+            None => self.of.clone(),
+        };
+        Form {
+            of: self.of,
+            stored: Stored {
+                path: one.path.clone(),
+                ..stored
+            },
         }
     }
 }
@@ -137,12 +166,13 @@ impl<'f> Both<'f> {
 
     /// What `one`, a type after the change, is read as.
     pub(crate) fn read(&self, one: &'f Stored) -> Form<'f> {
-        self.after.form(one, |of| of.reads_as.as_ref())
+        self.after.shape(one, |of| of.reads_as.as_ref()).form(one)
     }
 
     /// What `stood`, a type before the change, was written as.
     pub(crate) fn written(&self, stood: &'f Stored) -> Form<'f> {
-        self.before.form(stood, |of| of.writes_as.as_ref())
+        let shape = self.before.shape(stood, |of| of.writes_as.as_ref());
+        shape.form(stood)
     }
 
     /// What stands in the place of `stood`.
@@ -210,13 +240,16 @@ impl<'f> Both<'f> {
         if let Some(reads) = self.told.borrow().get(&pair) {
             return *reads;
         }
+        if self.left.get() == 0 {
+            return false;
+        }
         let reads = self.reads_within(now, was, deep);
         self.told.borrow_mut().insert(pair, reads);
         reads
     }
 
     /// Takes the work of comparing two types with so many parts together, the square of that number: false where less is left.
-    fn pays(&self, parts: u64) -> bool {
+    pub(crate) fn pays(&self, parts: u64) -> bool {
         let left = self.left.get().checked_sub(parts.saturating_mul(parts));
         self.left.set(left.unwrap_or_default());
         left.is_some()
@@ -226,18 +259,19 @@ impl<'f> Both<'f> {
     /// work is left it is false, so that the change is asked about.
     fn reads_within(&self, now: &StoredAs, was: &StoredAs, deep: u8) -> bool {
         let reads = self.after.own(now);
-        let reads = reads.map(|one| self.read(one).stored);
         let wrote = self.before.own(was);
-        let wrote = wrote.map(|stood| self.written(stood).stored);
-        let parts = |of: &Option<Stored>, made: &StoredAs| match of {
-            Some(of) => of.parts().saturating_mul(made.parts()),
-            None => made.parts(),
+        let of_reads = reads.map(|one| self.after.shape(one, |of| of.reads_as.as_ref()));
+        let of_wrote =
+            wrote.map(|stood| self.before.shape(stood, |of| of.writes_as.as_ref()));
+        let parts = |of: Option<Shape<'_>>, made: &StoredAs| {
+            made.parts().saturating_mul(of.map_or(1, Shape::parts))
         };
-        if !self.pays(parts(&reads, now).saturating_add(parts(&wrote, was))) {
+        // Before a type is copied.
+        if !self.pays(parts(of_reads, now).saturating_add(parts(of_wrote, was))) {
             return false;
         }
-        let reads = reads.map(|one| one.made_with(now));
-        let wrote = wrote.map(|stood| stood.made_with(was));
+        let reads = reads.map(|one| self.read(one).stored.made_with(now));
+        let wrote = wrote.map(|stood| self.written(stood).stored.made_with(was));
         match (reads, wrote) {
             (Some(read), Some(wrote)) => {
                 read.breaks(&wrote, self, deep).is_empty()
@@ -304,12 +338,15 @@ pub(crate) trait Laid {
     /// The type stored as a value of `shape` alone.
     fn alone(&self, shape: &StoredAs) -> Stored;
 
+    /// The type with `fields` and no kinds.
+    fn with(&self, fields: Vec<StoredField>) -> Stored;
+
     /// The type as `shape` makes it, with what that gives for its parameters.
     fn made_with(self, shape: &StoredAs) -> Self;
 }
 
 /// A shape that may hold what the type around it is made with.
-trait Filled {
+pub(crate) trait Filled {
     /// The same with `given` in the place of the parameters.
     fn filled(&self, given: &[StoredAs]) -> StoredAs;
 
@@ -430,10 +467,23 @@ impl Laid for Stored {
         Stored {
             strict: false,
             takes_any_kind: false,
+            ..self.with(vec![field])
+        }
+    }
+
+    fn with(&self, fields: Vec<StoredField>) -> Stored {
+        Stored {
+            file: self.file.clone(),
+            line: self.line,
+            path: self.path.clone(),
+            strict: self.strict,
+            takes_any_kind: self.takes_any_kind,
             told_by: Vec::new(),
-            fields: vec![field],
+            fields,
             kinds: Vec::new(),
-            ..self.clone()
+            reads_as: self.reads_as.clone(),
+            writes_as: self.writes_as.clone(),
+            is_half: self.is_half,
         }
     }
 }
