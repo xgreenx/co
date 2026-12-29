@@ -76,6 +76,7 @@ use co_run::{
     Away,
     Begun,
     Ci,
+    Copies,
     End,
     Entry,
     Files,
@@ -90,6 +91,7 @@ use co_run::{
     Machine,
     OfPush,
     Out,
+    PROGRAMS,
     Parts,
     PickedTests,
     Place,
@@ -151,6 +153,7 @@ use crate::{
     Command as CliCommand,
     Company,
     Context,
+    cmd::hook::shelltoml::ShellToml,
 };
 
 mod affected;
@@ -750,6 +753,46 @@ impl<'c, 'e> Queue<'c, 'e> {
             .map_or(Starts::Folder, Starts::Script))
     }
 
+    /// Where `what` starts in `lane`: a run of a commit takes no program that its caller names.
+    fn starts_of(
+        &self,
+        what: &What,
+        lane: Lane,
+        lanes: &Lanes,
+    ) -> Result<Starts<'_>, Refusal> {
+        Ok(match self.starts(what.repo.as_ref(), lane, lanes)? {
+            Starts::Copy(copies) if what.of_commit => {
+                Starts::Copy(Box::new(self.standing_alone(*copies)?))
+            }
+            starts => starts,
+        })
+    }
+
+    /// `copies`, where a run of a commit takes its programs from the folders of rustup and Foundry that the company's lock
+    /// keeps whole, and nothing of its caller that names others; as they are without a lock.
+    fn standing_alone(&self, copies: Copies) -> Result<Copies, Refusal> {
+        let shell = ShellToml::of(self.company.build()).map_err(Refusal::of)?;
+        let Some(lock) = shell.lock else {
+            return Ok(copies);
+        };
+        let (_, kind) = self.company.served()?;
+        let home = kind
+            .home()
+            .and_then(|home| home.path().canonicalize())
+            .map_err(|error| Refusal::new(format!("the home of a run: {error}")))?;
+        let mut programs = Vec::new();
+        for folder in PROGRAMS.map(|below| home.join(below)) {
+            let whole = lock.keeps_whole(&folder, &home);
+            let unread = |error| {
+                Refusal::new(format!("the programs in {}: {error}", folder.display()))
+            };
+            if whole.map_err(unread)? {
+                programs.push(folder);
+            }
+        }
+        Ok(copies.standing_alone(home, programs))
+    }
+
     /// Makes the call to the other machine for the process at the other end of standard input, and ends with the code of
     /// what it came to.
     fn call(&self) -> Result<ExitCode, Refusal> {
@@ -1122,7 +1165,7 @@ impl AddArgs {
         }
         queue.stopped(&what)?;
         let lane = what.lane;
-        let first = queue.starts(what.repo.as_ref(), lane, lanes)?;
+        let first = queue.starts_of(&what, lane, lanes)?;
         // A repository's own script says where its runs start: at the top of the tree.
         let starts = match first {
             Starts::Script(_) => what.clone.clone(),
@@ -1564,7 +1607,7 @@ impl TurnArgs {
                 tracing::warn!(%error, "co run: programs of ended runs stay");
             }
             let starts = match &lanes {
-                Some(lanes) => queue.starts(what.repo.as_ref(), turn.lane(), lanes)?,
+                Some(lanes) => queue.starts_of(&what, turn.lane(), lanes)?,
                 None => Starts::Folder,
             };
             let Some(back) = turn.run(starts, &SystemClock)? else {
