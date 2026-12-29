@@ -619,9 +619,9 @@ fn a_list_of_packages_without_a_test_holds_no_merge_and_is_named() -> Outcome {
                 passed: true,
             },
         ));
-        let cleared = shop.clears("team-lead", change)?;
-        assert_eq!(cleared.told().runs, [7]);
-        let told = cleared.told().unasked.clone().unwrap_or_default();
+        let merge = shop.clears("team-lead", change)?.told();
+        assert_eq!(merge.runs, [7]);
+        let told = merge.unasked.unwrap_or_default();
         assert_eq!(told.contains("`docs/requirements.txt`"), is_named, "{told}");
     }
     Ok(())
