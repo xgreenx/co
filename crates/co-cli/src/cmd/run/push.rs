@@ -2,6 +2,7 @@
 //! machine, waits for them, and pushes that commit once they passed. The call waits for that run and prints its end.
 
 use std::{
+    cell::OnceCell,
     ffi::OsString,
     fmt::{
         self,
@@ -652,6 +653,7 @@ impl PushRun<'_, '_, '_> {
             look: self.queue.look(&files.clone, self.lanes)?,
             files,
             heads: HeadAsk::default(),
+            stranger: OnceCell::new(),
         };
         let mut cleared = Cleared::Nothing;
         let (mut untold, mut silent) = (None, None);

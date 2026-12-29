@@ -76,6 +76,7 @@ use co_github::{
     ActionsRun,
     GitHub as _,
     Part,
+    PullRequestRef,
 };
 use co_messages::{
     msg::order::OnRun,
@@ -526,9 +527,13 @@ impl<'c, 'e> Queue<'c, 'e> {
         Ok(Directory::load(store)?.manager() == Some(caller.as_str()))
     }
 
-    /// The refusal of `files` where a commit of an open request from a stranger's fork is in them: nothing of such a one is
-    /// built before the owner lets it.
-    fn stranger(&self, files: &Files) -> Result<Option<Refusal>, Refusal> {
+    /// The refusal of `files` where a commit of a request from a stranger's fork is in them: nothing of such a one is
+    /// built before the owner lets it. Of a closed request `look` knows the head alone.
+    fn stranger(
+        &self,
+        files: &Files,
+        look: Option<&Look>,
+    ) -> Result<Option<Refusal>, Refusal> {
         let (Some(repo), Some(commit)) = (&files.repo, &files.commit) else {
             return Ok(None);
         };
@@ -536,15 +541,38 @@ impl<'c, 'e> Queue<'c, 'e> {
         if own.is_empty() {
             return Ok(None);
         }
-        let open = self.company.github()?.open_pulls(repo)?;
-        let of = open.iter().find(|one| {
+        let github = self.company.github()?;
+        let open = github.open_pulls(repo)?;
+        let of = open.into_iter().find(|one| {
             one.fork && !one.ours && one.commits.iter().any(|sha| own.contains(sha))
         });
-        Ok(of.map(|one| {
+        let mut of = of.map(|one| one.pr);
+        if of.is_none() {
+            let headed = match look.map(|look| look.requests(&own)) {
+                Some(Err(why @ Stays::Shut(_))) => return Err(Refusal::of(why)),
+                // No stranger has a fork of what GitHub shows to none.
+                None | Some(Err(_)) => Vec::new(),
+                Some(Ok(numbers)) => numbers,
+            };
+            let headed: Vec<PullRequestRef> = headed
+                .into_iter()
+                .map(|number| PullRequestRef {
+                    repo: repo.clone(),
+                    number,
+                })
+                .collect();
+            if !headed.is_empty() {
+                let heads = github.heads(&headed)?.whole()?;
+                let mut heads = heads.into_iter();
+                of = heads
+                    .find(|(_, one)| one.fork && !one.author.opened_by_us())
+                    .map(|(pr, _)| pr);
+            }
+        }
+        Ok(of.map(|pr| {
             Refusal::new(format!(
-                "not queued: {} comes from a stranger's fork, and none of its code runs before {OWNER} lets it. The {} asks, \
+                "not queued: {pr} comes from a stranger's fork, and none of its code runs before {OWNER} lets it. The {} asks, \
                  and starts the run with `--server \"<why>\"` then",
-                one.pr,
                 called(MANAGER)
             ))
         }))
@@ -1207,6 +1235,19 @@ struct Ground {
     look: Option<Look>,
     /// What its jobs say of them.
     heads: HeadAsk,
+    /// Why nobody but the manager starts them; none where they hold nothing of a stranger's.
+    stranger: OnceCell<Option<String>>,
+}
+
+impl Ground {
+    /// The refusal of a stranger's commit in its files, asked for once.
+    fn stranger(&self, queue: &Queue<'_, '_>) -> Result<Option<Refusal>, Refusal> {
+        if self.stranger.get().is_none() {
+            let why = queue.stranger(&self.files, self.look.as_ref())?;
+            let _ = self.stranger.set(why.map(|why| why.to_string()));
+        }
+        Ok(self.stranger.get().cloned().flatten().map(Refusal::new))
+    }
 }
 
 impl AddArgs {
@@ -1251,10 +1292,7 @@ impl AddArgs {
     fn ground(&self, queue: &Queue<'_, '_>, lanes: &Lanes) -> Result<Ground, Refusal> {
         let folder = std::env::current_dir()
             .map_err(|error| Refusal::new(format!("no folder: {error}")))?;
-        let look = match self.mac {
-            None => queue.look(&folder, lanes)?,
-            Some(_) => None,
-        };
+        let look = queue.look(&folder, lanes)?;
         let home = queue.company.records_home()?;
         Ok(Ground {
             files: match &self.commit {
@@ -1267,6 +1305,7 @@ impl AddArgs {
             }?,
             look,
             heads: HeadAsk::default(),
+            stranger: OnceCell::new(),
         })
     }
 
@@ -1325,14 +1364,15 @@ impl AddArgs {
                 queue.unnamed(&files, &self.command, self.commit.as_ref())?;
             }
         }
-        let by_hand = self.server.is_some();
+        // Each check of a push names the server by itself.
+        let by_hand = self.server.is_some() && self.push.is_none();
         let server = match queue.foreign(&files.clone)? {
             Some(why) if self.mac.is_some() => {
                 return Err(Refusal::new(format!("no `--mac` here: {why}")))
             }
             why => self.server.or(why),
         };
-        if let Some(stranger) = queue.stranger(&files)? {
+        if let Some(stranger) = ground.stranger(queue)? {
             // The owner's yes stands in the manager's own words behind `--server`.
             if !by_hand || !queue.is_manager()? {
                 return Err(stranger);

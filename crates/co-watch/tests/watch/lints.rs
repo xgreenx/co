@@ -912,8 +912,8 @@ fn a_package_that_nobody_knows_is_looked_at_by_hand() {
     assert_eq!(case.said_by(&off, &head).by_hand(), None);
 }
 
-/// Breaks: let a request wait for a build that no pass makes, as one that no task links; or end the wait of a stranger's, or
-/// while the requests are not known.
+/// Breaks: let a request wait for a build that no pass makes, as one that no task links or a
+/// stranger's; or end the wait while the requests are not known.
 #[test]
 fn a_head_that_nobody_builds_does_not_wait() {
     let case = Case::new();
@@ -927,7 +927,7 @@ fn a_head_that_nobody_builds_does_not_wait() {
     for (requests, waits) in [
         (Some(known), true),
         (None, true),
-        (Some(vec![stranger_s]), true),
+        (Some(vec![stranger_s]), false),
         (Some(Vec::new()), false),
     ] {
         *open() = requests.clone();

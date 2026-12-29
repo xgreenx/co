@@ -296,10 +296,16 @@ pub struct Job {
 }
 
 impl Job {
-    /// The branch whose folder there `what` builds in.
-    fn line(what: &What) -> String {
-        let bare = || "no-branch".to_owned();
-        what.branch.clone().unwrap_or_else(bare)
+    /// The branch whose folder there `what` builds in: the one its clone stands on, else what `shown` calls its commit. A run
+    /// of a commit asks for that first, since its clone may stand elsewhere.
+    fn line(what: &What, shown: &Shown) -> String {
+        let headed = || shown.headed(what.commit.as_ref()?);
+        let stands = what.branch.clone();
+        let line = match what.of_commit {
+            true => headed().or(stands),
+            false => stands.or_else(headed),
+        };
+        line.unwrap_or_else(|| "no-branch".to_owned())
     }
 
     /// Whether one call takes it along with `first`: both are on the same files.
@@ -465,7 +471,7 @@ impl Away<'_> {
             None => github.shown(&git, (repo, self.leaves.here.is_some())),
         }?;
         let files = Files {
-            own: git.beyond(commit, &shown.heads)?,
+            own: git.beyond(commit, &shown.heads())?,
             git: &git,
             commit,
             tree,
@@ -487,7 +493,7 @@ impl Away<'_> {
                 // found by it.
                 commit: git.commit_now(&goes, &tree)?,
                 tree,
-                branch: Job::line(what),
+                branch: Job::line(what, &files.shown),
                 command,
                 hosted: what.github,
                 runners: self.runners.clone(),
@@ -514,7 +520,7 @@ impl Away<'_> {
         Ok(Job {
             repo: repo.clone(),
             tree: git.tree_of(&commit)?,
-            branch: Job::line(what),
+            branch: Job::line(what, &files.shown),
             commit,
             command,
             hosted: None,
@@ -657,7 +663,7 @@ impl Away<'_> {
             runner: self.runner,
         };
         match github.shown(git, (&repo, false)) {
-            Ok(shown) => Ok(git.beyond(commit, &shown.heads)?.is_empty()),
+            Ok(shown) => Ok(git.beyond(commit, &shown.heads())?.is_empty()),
             Err(Stays::Here(_)) => Ok(false),
             Err(why) => Err(why),
         }
@@ -793,8 +799,9 @@ impl Away<'_> {
             return Ok(());
         }
         let paths = git.files(tree)?;
+        let heads = files.shown.heads();
         let shares = |branches: &[&str]| -> Result<Option<String>, Stays> {
-            let theirs = git.objects(branches, &files.shown.heads)?;
+            let theirs = git.objects(branches, &heads)?;
             if own.iter().any(|one| theirs.contains(one.as_str())) {
                 return Ok(Some("its commit holds work of it".to_owned()));
             }

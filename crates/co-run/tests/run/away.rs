@@ -481,7 +481,8 @@ impl CommandRunner for Calls {
     }
 }
 
-/// Break: ask GitHub again what the look has asked, or ask it for a run that no machine takes.
+/// Breaks: ask GitHub again what the look has asked, or ask it for a run that no machine takes; or leave out a request that is
+/// closed, or take one of a branch of the repository for a stranger's.
 #[test]
 fn a_look_that_began_early_is_the_one_question_to_github() -> Outcome {
     let bench = Bench::open()?;
@@ -516,6 +517,19 @@ fn a_look_that_began_early_is_the_one_question_to_github() -> Outcome {
 
     let nowhere = sends(Err(Stays::Here("there is no other machine".to_owned())))?;
     assert!(nowhere.look(&bench.clone, &repo).is_none());
+
+    // A request that was closed keeps its ref; the head of one from a branch of the repository is that branch's too.
+    let head = bench.commit(&[("more.txt", "more\n")])?;
+    let to = bench.shown().display().to_string();
+    bench.git(&["push", "-q", "--no-verify", &to, "HEAD:refs/pull/7/head"])?;
+    let requests = |heads: BTreeSet<Sha>| -> Outcome<Vec<u64>> {
+        let look = there.look(&bench.clone, &repo).ok_or("no look")?;
+        Ok(look.requests(&heads)?)
+    };
+    assert_eq!(requests(BTreeSet::from([head.clone()]))?, [7]);
+    assert!(requests(BTreeSet::new())?.is_empty());
+    bench.push("work/one")?;
+    assert!(requests(BTreeSet::from([head]))?.is_empty());
     Ok(())
 }
 
@@ -1691,7 +1705,8 @@ fn a_submodule_goes_where_github_shows_it_or_the_search_passes_it() -> Outcome {
     Ok(())
 }
 
-/// Breaks: build each branch in one folder, or stop a clone that stands on no branch.
+/// Breaks: build each branch in one folder; stop a clone that stands on no branch; build a pushed head, asked for from a bare
+/// commit or by its id, in one folder with all others; or give a new branch, which has no commit yet, the folder of main.
 #[test]
 fn a_run_goes_to_the_folder_of_its_branch() -> Outcome {
     let bench = Bench::open()?;
@@ -1701,7 +1716,28 @@ fn a_run_goes_to_the_folder_of_its_branch() -> Outcome {
         assert_eq!(branch()?, name);
     }
     bench.git(&["checkout", "-q", "--detach"])?;
+    assert_eq!(branch()?, "trunk", "GitHub's branch with that head");
+    bench.commit(&[("more.txt", "more\n")])?;
     assert_eq!(branch()?, "no-branch");
+    let to = bench.shown().display().to_string();
+    let head = bench.head()?;
+    bench.git(&["push", "-q", "--no-verify", &to, "HEAD:refs/pull/7/head"])?;
+    assert_eq!(branch()?, "pull/7");
+    bench.push("work/two")?;
+    assert_eq!(branch()?, "work/two");
+
+    bench.git(&["checkout", "-q", "main"])?;
+    let of_commit = What {
+        commit: Some(head.clone()),
+        tree: Some(
+            bench
+                .git(&["rev-parse", &format!("{head}^{{tree}}")])?
+                .parse()?,
+        ),
+        of_commit: true,
+        ..bench.run(&TEST)?
+    };
+    assert_eq!(bench.job(&of_commit)?.branch, "work/two");
     Ok(())
 }
 
