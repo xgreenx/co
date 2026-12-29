@@ -161,6 +161,9 @@ pub enum FenceError {
     /// Programs of an earlier build of this folder still run.
     #[error("programs of an earlier build do not end: {0}")]
     Remain(io::Error),
+    /// The processes of this user were not listed, so no limit can be set on those of the build.
+    #[error("the processes of this user could not be counted: {0}")]
+    Uncounted(io::Error),
     /// A folder was not made.
     #[error("{}: {source}", path.display())]
     Io {
@@ -282,7 +285,8 @@ impl Fence {
         command: &Command<'l>,
         may: &May,
     ) -> Result<Command<'l>, FenceError> {
-        let running = Process::of_user().map_or(0, |all| all.len());
+        // The limit counts all processes of this user: one without those that run already lets nothing start.
+        let running = Process::of_user().map_err(FenceError::Uncounted)?.len();
         let most = running + self.inside.bounds.processes as usize;
         let processors = thread::available_parallelism().map_or(1, NonZero::get);
         let seconds = (self.inside.bounds.time + SPARE).as_secs() * processors as u64;
@@ -486,8 +490,7 @@ impl Inside {
         Watched { passed: None, most }
     }
 
-    /// Ends all that runs inside, again after each look, until the program `ended`: one try misses a process
-    /// whose sandbox does not hold yet.
+    /// Ends all that runs inside, again after each look, until the program `ended`: one try can fail, or miss some.
     fn end_until(&self, ended: &Receiver<()>) {
         loop {
             if let Err(error) = self.end() {
