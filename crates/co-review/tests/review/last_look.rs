@@ -14,6 +14,7 @@ use co_core::{
     ChangeShown,
     Finished,
     Found,
+    Left,
     LookEnded,
     LookOpened,
     LookTaken,
@@ -22,6 +23,7 @@ use co_core::{
     PrSettled,
     PrState,
     StepTaken,
+    Stored,
     TakeSaid,
     TaskId,
 };
@@ -59,10 +61,13 @@ use co_store::{
     task::Tasks as _,
 };
 
-use crate::fixture::{
-    Desk,
-    Outcome,
-    Refused,
+use crate::{
+    fixture::{
+        Desk,
+        Outcome,
+        Refused,
+    },
+    hands::Case,
 };
 
 const ONE: &str = pr!(21);
@@ -181,6 +186,24 @@ fn ended(found: Found) -> LookEnded {
         found,
         shown: Vec::new(),
         unsaid: Vec::new(),
+    }
+}
+
+/// `builder` lets row A go.
+fn freed(builder: &str) -> Left {
+    Left {
+        name: builder.into(),
+        row: "A".into(),
+        waits: Vec::new(),
+        branch: None,
+        done: ONE.into(),
+        left: MISSING.into(),
+        tried: String::new(),
+        known: String::new(),
+        changes: String::new(),
+        because: None,
+        back: Some(MISSING.into()),
+        handed_on: Stored::default(),
     }
 }
 
@@ -445,6 +468,48 @@ fn a_row_fails_only_once_its_merges_ended_it() -> Outcome {
     let refused = bare.co("rel-1").look_fails(bare.id(), "C", MISSING);
     let refused = refused.refused();
     assert!(refused.contains("has no merged request"), "{refused}");
+    Ok(())
+}
+
+/// Breaks, each in turn: go by the last line of each kind, and by no order; take a second line of a kind; or let one free the
+/// row before it says what fails.
+#[test]
+fn a_member_hands_in_the_whole_word_that_a_row_fails_or_none_of_it() -> Outcome {
+    let desk = desk("free (developer)")?;
+    desk.ends_gate(&[ONE])?;
+    let case = Case::of(desk)?;
+    let says = |bodies: &[Body]| -> Outcome<bool> {
+        let lines: Result<Vec<String>, _> = bodies
+            .iter()
+            .map(|body| case.event("rel-1", body.clone()))
+            .collect();
+        Ok(case.adds("rel-1", &case.log(), &lines?.join("\n"))?.is_ok())
+    };
+    let opened = || Body::from(opened(&[ONE]));
+    let taken = || Body::from(taken("rel-1"));
+    let fails = || Body::from(ended(Found::Fails(MISSING.into())));
+    let works = || Body::from(ended(Found::Works("the gate opens".into())));
+    let left = || Body::from(freed("dev-9"));
+
+    assert!(says(&[opened(), taken(), fails(), left()])?, "the whole");
+    assert!(says(&[opened(), taken(), fails()])?, "nobody has the row");
+    for (why, said) in [
+        ("the end first", vec![fails(), opened(), taken(), left()]),
+        (
+            "two ends",
+            vec![opened(), taken(), works(), fails(), left()],
+        ),
+        ("freed first", vec![left(), opened(), taken(), fails()]),
+        (
+            "freed twice",
+            vec![opened(), taken(), fails(), left(), left()],
+        ),
+        ("no end", vec![opened(), taken(), left()]),
+        ("it works", vec![opened(), taken(), works(), left()]),
+        ("freed alone", vec![left()]),
+    ] {
+        assert!(!says(&said)?, "{why}");
+    }
     Ok(())
 }
 

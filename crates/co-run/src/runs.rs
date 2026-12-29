@@ -104,6 +104,8 @@ use crate::{
 /// Held for the moment in which a run gets its number or its turn, so two never decide at once. It holds the last
 /// number given.
 const ORDER: &str = "order";
+/// How many numbers are looked for one by one: past that, reading the folder is quicker, and a garbled last number has no end.
+const ONE_BY_ONE: u64 = 10_000;
 /// Holds the number below which each run is over and says nothing more of the order, so that no look opens its files.
 const SETTLED: &str = "settled";
 /// How long a run told to end has before it is killed.
@@ -347,7 +349,7 @@ impl Order {
         let mut last = Vec::new();
         self.0.read_to_end(&mut last)?;
         let last = String::from_utf8_lossy(&last).trim().parse().unwrap_or(0);
-        let next = highest.max(last) + 1;
+        let next = highest.max(last).checked_add(1).unwrap_or(highest + 1);
         self.0.set_len(0)?;
         self.0.rewind()?;
         self.0.write_all(format!("{next}\n").as_bytes())?;
@@ -851,9 +853,11 @@ impl Runs {
     }
 
     /// The numbers of the folder's runs from `from` on, in their order. It looks for each number up to the last one given,
-    /// not through the whole folder, which holds the files of every run of a week.
+    /// not through the whole folder, which holds the files of every run of a week, unless they are more than [`ONE_BY_ONE`].
     fn ids_from(&self, from: u64) -> Result<Vec<u64>, RunsError> {
-        let Some(last) = self.last_given()? else {
+        let last = self.last_given()?;
+        let Some(last) = last.filter(|last| last.saturating_sub(from) <= ONE_BY_ONE)
+        else {
             return Ok(self.ids()?.into_iter().filter(|id| *id >= from).collect());
         };
         Ok((from.max(1)..=last)
@@ -934,14 +938,14 @@ impl Runs {
                     || is_every && NamedTests::every(&what.command).is_some())
         };
         // Read before the folder is: a run added in between is above this number, and not missing below it.
-        let mut above = self.last_given()?.map_or(0, |last| last + 1);
+        let last = self.last_given()?;
+        let mut above = last.map_or(0, |last| last.saturating_add(1));
         let mut unknown = None;
         for id in self.ids()?.into_iter().rev() {
-            for gone in (id + 1..above).rev() {
-                // One that is being added has its lock before its record.
-                if unknown.is_none() && !self.lives(gone)? {
-                    unknown = Some(gone);
-                }
+            // One that is being added has its lock before its record.
+            while unknown.is_none() && above > id + 1 {
+                above -= 1;
+                unknown = (!self.lives(above)?).then_some(above);
             }
             above = id;
             let read = Runs::read::<Entry>(&self.file(id, "json")).unwrap_or_else(|error| {

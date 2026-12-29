@@ -103,6 +103,8 @@ fn a_run_of_a_commit_starts_the_tools_of_the_developer_folder() {
     let programs = case.path(".cargo/bin");
     fs::create_dir_all(&programs).expect("a folder");
     fs::copy(case.path("bin/cargo"), programs.join("cargo")).expect("a program");
+    // This cargo is a program of its own, none of rustup's, so it has no copy.
+    fs::remove_file(programs.join("rustup")).expect("removed");
     let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = []\nkept = [\"~/.cargo/bin\"]\n";
     fs::write(company.at("build/shell.toml"), table).expect("the table");
     let test = [

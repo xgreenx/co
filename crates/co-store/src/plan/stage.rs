@@ -172,9 +172,9 @@ pub enum Next {
     Merge,
     /// A version that holds it serves.
     Serve,
-    /// Its member finds out whether it serves, and ends it, or goes on with its next part.
+    /// It ends by itself, or its member goes on with its next part: nobody can tell which version holds it.
     Confirm,
-    /// Its member looks at it live and ends it, or goes on with its next part.
+    /// It is live and ends by itself, or its member goes on with its next part.
     Look,
 }
 
@@ -297,7 +297,7 @@ impl Next {
             Next::Check => "it was approved, and its checks still ran",
             Next::Merge => "it was approved, to be merged next",
             Next::Serve => "it was merged and waited for the next version of co",
-            Next::Confirm => "it was merged, and nobody had looked yet whether it serves",
+            Next::Confirm => "it was merged, to end by itself",
             Next::Look => "it was live",
         };
         words.to_owned()
@@ -447,7 +447,7 @@ impl fmt::Display for Next {
             Next::Check => f.write_str("is approved, its checks still run"),
             Next::Merge => f.write_str("is approved, is merged next"),
             Next::Serve => f.write_str("is merged, waits for the next version of co"),
-            Next::Confirm => f.write_str("is merged, its member looks whether it serves"),
+            Next::Confirm => f.write_str("is merged and ends by itself"),
             Next::Look => f.write_str("is live and ends by itself"),
         }
     }

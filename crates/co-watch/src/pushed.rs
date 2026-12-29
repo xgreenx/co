@@ -334,7 +334,7 @@ impl PushBuilds {
         for base in &bases {
             let read = || self.read_base(repo, (Place::Main, &copy), base);
             match panic::catch_unwind(AssertUnwindSafe(read)) {
-                Ok(Ok(())) => {}
+                Ok(Ok(_)) => {}
                 Ok(Err(error)) => {
                     tracing::warn!(%repo, %base, %error, "the base of an open request was not read");
                 }
@@ -369,34 +369,34 @@ impl PushBuilds {
     }
 
     /// Reads `base`, a commit of main in `repo` that the repository at `copy` holds, in the folder of `place`, where it is to
-    /// be read. What may pass is not kept: the next push tries it again.
+    /// be read, and tells whether it needed no build. What may pass is not kept: the next push tries it again.
     fn read_base(
         &self,
         repo: &Repo,
         (place, copy): (Place, &Path),
         base: &Sha,
-    ) -> Result<(), CallersIndexError> {
+    ) -> Result<bool, CallersIndexError> {
         let shelf = Shelf::of(&self.state, repo);
         let now = Timestamp::now();
         if !shelf.is_due(base, None, now)? {
-            return Ok(());
+            return Ok(true);
         }
         if let Some(nothing) = Readers::nothing_at(copy, base, &System::default()) {
             shelf.keep_none(base, None, NoIndex::Never(nothing))?;
             self.news.kept();
-            return Ok(());
+            return Ok(true);
         }
         let made = self
             .compiler
             .index(repo, (place, Pace::Awaited), copy, base);
         if let Err(why @ (Unmade::ForNow(_) | Unmade::Stopped)) = &made {
             tracing::warn!(%repo, %base, %why, "a base was not read");
-            return Ok(());
+            return Ok(false);
         }
         let built = Built { shelf: &shelf, now };
         built.keep(made, (base, None))?;
         self.news.kept();
-        Ok(())
+        Ok(false)
     }
 
     /// Lets go what was handed over of `pushed`.
@@ -407,7 +407,7 @@ impl PushBuilds {
     }
 
     /// Reads the head of the request in `repo` whose merge waits for that alone, where the copy or GitHub's branches hold it,
-    /// after the commit of main where its branch began.
+    /// or the commit of main where its branch began, where that is still to be read: one build, since a push waits for it.
     fn read_merge(&self, repo: &Repo) -> Result<(), CallersIndexError> {
         let now = Timestamp::now();
         let waiting = Waiting {
@@ -440,8 +440,10 @@ impl PushBuilds {
         }
         let git_dir = copy.git_dir().to_owned();
         drop(copies);
-        if let Some(base) = &base {
-            self.read_base(repo, (Place::Main, &git_dir), base)?;
+        if let Some(base) = &base
+            && !self.read_base(repo, (Place::Main, &git_dir), base)?
+        {
+            return Ok(());
         }
         if shelf.is_due(head, base.as_ref(), now)? {
             let at = (request.place(), Pace::Awaited);
@@ -455,8 +457,9 @@ impl PushBuilds {
 
     /// Builds the commit of `pushed` in the repository's turn: the copy of its files is made then too, so that those that wait
     /// take no room. The commit of main where its branch began is read before it, since the lints tell what the push adds to
-    /// that: in the folder of the branch, as a caller named it. Then comes a head whose merge waits for nothing else. A newer
-    /// commit of the branch that came meanwhile takes its place.
+    /// that: in the folder of the branch, as a caller named it. Where it was read already, a head whose merge waits for nothing
+    /// else goes in its place, so that no push waits for more than one build beside its own. A newer commit of the branch that
+    /// came meanwhile takes its place.
     fn head(
         &self,
         (branch, job): (&Branch, &Arc<Job>),
@@ -473,10 +476,11 @@ impl PushBuilds {
         self.compiler.yields(repo);
         let place = Place::Branch(branch.1);
         let base = (base != head).then_some(base);
-        if let Some(base) = base {
-            self.read_base(repo, (place, &copy.git_dir), base)?;
-        }
-        if let Err(error) = self.read_merge(repo) {
+        let is_read = match base {
+            Some(base) => self.read_base(repo, (place, &copy.git_dir), base)?,
+            None => true,
+        };
+        if is_read && let Err(error) = self.read_merge(repo) {
             tracing::warn!(%repo, %error, "the head whose merge waits was not read before a push");
         }
         if !job.is_last(branch, &self.jobs.lock().whole()) {

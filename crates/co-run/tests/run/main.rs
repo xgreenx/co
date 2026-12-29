@@ -2005,6 +2005,24 @@ fn how_the_last_run_ended_is_unknown_past_a_record_that_nobody_can_read() {
     assert_eq!(last(), Some(LastTest::Passed(passed)), "one being added");
 }
 
+/// Breaks, each in turn: look at each number up to the one that the file gives, for the last run or for the next one's turn; or
+/// count past the largest one.
+#[test]
+fn a_last_number_that_is_garbled_holds_nothing_up() {
+    let machine = Machine::new();
+    let begun = SystemClock.now().into();
+    let what = machine.what(&["true"]);
+    let tree = what.tree.as_ref().expect("a tree").as_str();
+    let passed = machine.add(what.clone());
+    machine.ended(passed);
+    fs::write(machine.path("runs/order"), format!("{}\n", u64::MAX)).expect("a number");
+    let last = machine.runs.last_of(tree, Path::new(""), "true", begun);
+    let last = last.expect("the runs");
+    assert_eq!(last, Some(LastTest::Unknown(u64::MAX - 1)));
+
+    assert_eq!(machine.add(what.clone()), passed + 1, "the next number");
+}
+
 /// Break: begin at the first run the folder has; or begin past a run that waits, or past one added since the moment.
 #[test]
 fn the_runs_begin_at_the_oldest_that_is_open_or_added_since() {

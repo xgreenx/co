@@ -1,0 +1,1 @@
+{"data":{"node":{"baseRefName":"main","viewerMergeBodyText":"* fix: close the gate\n\nIt stood open.\n\nSigned-off-by: Ann <ann@example.com>\n\n* test: the gate stays shut\n\nSigned-off-by: Ann <ann@example.com>\n\n---------\n\nSigned-off-by: Ann <ann@example.com>\nCo-authored-by: Ann <ann@example.com>"}}}

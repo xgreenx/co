@@ -405,6 +405,41 @@ fn a_squash_of_a_request_that_the_app_opened_is_signed_off_by_it() {
     }
 }
 
+/// GitHub gave this answer for a merged request; only its names and words were changed. Breaks, each in turn: read the
+/// branch or the text from another field.
+#[test]
+fn the_text_and_the_branch_of_a_squash_read_as_github_gives_them() {
+    for (base, goes) in [("main", true), ("next", false)] {
+        let squash = include_str!("fixtures/squash.json");
+        let squash = squash.replace(r#""main""#, &format!(r#""{base}""#));
+        let script = ScriptedGh::new(&[
+            open(),
+            passed(),
+            opened(BOT_LOGIN, "Bot"),
+            Answer::ok(squash),
+            Answer::ok("{}"),
+            pull(HEAD, "main", Some(OWNER_LOGIN)),
+        ]);
+        let company = Company::new(script.gh());
+        let seen = company
+            .doers()
+            .start(&merge(), &doer("owner"), &before(OWNER_LOGIN));
+        assert_eq!(matches!(seen, Seen::Done { .. }), goes, "{base}: {seen:?}");
+        assert_eq!(script.writes(), usize::from(goes), "{base}");
+        if goes {
+            let sent = script.body(5);
+            let end = format!(
+                r"Co-authored-by: Ann <ann@example.com>\nSigned-off-by: {BOT_LOGIN} <7+{BOT_LOGIN}@users.noreply.github.com>"
+            );
+            assert!(
+                sent.contains(r"* fix: close the gate\n\nIt stood open."),
+                "{sent}"
+            );
+            assert!(sent.contains(&end), "{sent}");
+        }
+    }
+}
+
 /// Break: merge with GitHub's own text where it can't be read, and the main branch turns red.
 #[test]
 fn a_squash_whose_text_cant_be_read_isnt_sent() {
