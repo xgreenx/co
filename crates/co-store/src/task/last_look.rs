@@ -276,9 +276,16 @@ impl Task {
     }
 
     /// Whether `member`, called `name`, ever took `row`, so it does not look at it: by its id, or by its name where it was
-    /// hired anew since.
+    /// hired anew since. Or it wrote a request that the open look there is about, which built the row beside another.
     pub fn built_by(&self, row: &Row, member: &str, name: &str) -> bool {
-        self.has_held(row, member) || self.took(row.id(), member, Some(name))
+        let look = self.open_look(row.id());
+        let wrote = |look: &LastLook| {
+            let mut requests = look.requests.iter();
+            requests.any(|request| self.has_written(request, member))
+        };
+        self.has_held(row, member)
+            || self.took(row.id(), member, Some(name))
+            || look.is_some_and(wrote)
     }
 
     /// The rows with an open look, by id.

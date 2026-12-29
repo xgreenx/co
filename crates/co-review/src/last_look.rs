@@ -90,6 +90,17 @@ pub struct EndWord {
     pub text: String,
 }
 
+/// A row that ended with the requests of another, which built it too.
+#[derive(Debug)]
+pub struct BuiltBeside {
+    /// The row.
+    pub row: Subtask,
+    /// The names of the members it was meant for, whom nobody took it from.
+    pub meant: Vec<String>,
+    /// How it ended.
+    pub closed: Closed,
+}
+
 /// What a look goes on for.
 #[derive(Clone, Debug)]
 pub struct Rest<'r> {
@@ -364,9 +375,21 @@ impl Company<'_> {
         task_id: &TaskId,
         opened: LookOpened,
     ) -> Result<Vec<EndWord>, CompanyError> {
+        match self.end_by_merges(task_id, &opened)? {
+            Some(closed) => self.end_words(task_id, &opened, &closed),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// [`Company::end_merged`] without its words: the row as it ended, none where this ended nothing.
+    fn end_by_merges(
+        &mut self,
+        task_id: &TaskId,
+        opened: &LookOpened,
+    ) -> Result<Option<Closed>, CompanyError> {
         let store = self.store;
         let questions = self.questions_of(&store.tasks()?.tasks)?;
-        let closed = store.write(|write| {
+        store.write(|write| {
             let task = write.load(task_id.as_str())?;
             let row = Company::one_row(
                 task_id,
@@ -399,12 +422,88 @@ impl Company<'_> {
                 before: &before,
                 questions: questions.clone(),
             };
-            Ok::<_, CompanyError>(Some(self.end_row(write, task_id, end)?))
-        })?;
-        match closed {
-            Some(closed) => self.end_words(task_id, &opened, &closed),
-            None => Ok(Vec::new()),
+            Ok(Some(self.end_row(write, task_id, end)?))
+        })
+    }
+
+    /// Ends each row of `built` with the merged requests of the row that `named` gives, whose builder says that they built
+    /// it too, and opens its look. Refused, and nothing is ended, where one of them does not wait for that row, is over, or
+    /// has a member.
+    pub fn look_built(
+        &mut self,
+        task_id: &TaskId,
+        named: &str,
+        built: &[Subtask],
+    ) -> Result<Vec<BuiltBeside>, CompanyError> {
+        let store = self.store;
+        let task = store.load(task_id.as_str())?;
+        let words: Vec<&str> = named.split_whitespace().collect();
+        let row = Company::one_row(task_id, &*store.plan(&task.id)?, &words)?;
+        self.its_builder(&task, &row)?;
+        let requests = Company::merged_of(&task, &row)?;
+        let of = Subtask {
+            task: task_id.clone(),
+            row: row.id().to_owned(),
+        };
+        let mut ends = Vec::new();
+        for one in built {
+            let plan = store.plan(one.task.as_str())?;
+            let waits = Company::one_row(&one.task, &plan, &[&one.row])?;
+            let why = match waits.taker() {
+                _ if waits.ended() => Some("is over already".to_owned()),
+                _ if !waits.rows_before(&one.task).any(|before| before == of) => {
+                    Some(format!("does not wait for {of}"))
+                }
+                Some(member) => Some(format!("is {member}'s: tell them what is built")),
+                None => None,
+            };
+            if let Some(why) = why {
+                return Err(Refusal::new(format!("{one} {why}.")).into());
+            }
+            ends.push((one, waits));
         }
+        let mut over = Vec::new();
+        for (one, waits) in ends {
+            let opened = LookOpened {
+                row: waits.id().to_owned(),
+                requests: requests.clone().into(),
+            };
+            if let Some(closed) = self.end_by_merges(&one.task, &opened)? {
+                over.push(BuiltBeside {
+                    row: one.clone(),
+                    meant: waits.meant_for().into_iter().map(str::to_owned).collect(),
+                    closed,
+                });
+            }
+        }
+        Ok(over)
+    }
+
+    /// Refuses whoever did not build `row` of `task`: only its builder knows what its requests hold.
+    fn its_builder(&self, task: &Task, row: &Row) -> Result<(), CompanyError> {
+        let (_, name) = self.looker(task, &*self.staff()?);
+        if task.take_of(row).is_some_and(|take| take.name == name) {
+            return Ok(());
+        }
+        Err(Refusal::new(format!(
+            "only who built row {} of {} says what its requests hold and what is still to come there.",
+            row.id(),
+            task.id
+        ))
+        .into())
+    }
+
+    /// The requests of `row` of `task`, all merged; refused while one is open.
+    fn merged_of(task: &Task, row: &Row) -> Result<BTreeSet<ChangeName>, Refusal> {
+        let merged = task.merged_rows(None);
+        let merged = merged.get(row.id()).ok_or_else(|| {
+            Refusal::new(format!(
+                "row {} of {} has an open request or no merged one, so nobody looks at it yet.",
+                row.id(),
+                task.id
+            ))
+        })?;
+        Ok(merged.iter().map(|(pr, _)| (*pr).clone()).collect())
     }
 
     /// What the owner of the row that `closed` ended by the merges of `opened` hears of it, and what the leads hear where that member has no row left.
@@ -476,14 +575,7 @@ impl Company<'_> {
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
             let row = Company::one_row(task_id, &*write.plan(&task.id)?, &words)?;
-            let (_, name) = self.looker(&task, &*self.staff()?);
-            if task.take_of(&row).is_none_or(|take| take.name != name) {
-                return Err(Refusal::new(format!(
-                    "only who built row {} of {task_id} says what is still to come there.",
-                    row.id()
-                ))
-                .into());
-            }
+            self.its_builder(&task, &row)?;
             let look = task.open_look(row.id());
             if let Some(holder) = look.and_then(|look| look.holder.as_ref()) {
                 return Err(Refusal::new(format!(
@@ -493,20 +585,13 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            let merged = task.merged_rows(None);
-            let Some(merged) = merged.get(row.id()) else {
-                return Err(Refusal::new(format!(
-                    "row {} of {task_id} has an open request or no merged one, so nobody looks at it yet.",
-                    row.id()
-                ))
-                .into());
-            };
+            let merged = Company::merged_of(&task, &row)?;
             if row.ended() {
                 self.write_state(write, task_id, &row, "open")?;
             }
             let later = LookLater {
                 row: row.id().to_owned(),
-                requests: merged.iter().map(|(pr, _)| (*pr).clone()).collect::<BTreeSet<_>>().into(),
+                requests: merged.into(),
                 comes: comes.to_owned(),
             };
             let task = self.append(write, task_id.as_str(), later.into(), None)?;

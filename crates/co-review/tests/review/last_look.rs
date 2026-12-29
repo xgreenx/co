@@ -767,6 +767,81 @@ fn a_look_that_fails_in_a_closed_task_ends_and_opens_no_row() -> Outcome {
     Ok(())
 }
 
+/// Breaks: leave a row open that another's requests built; end it with no request; end one that waits for nothing of them,
+/// or a part of the named ones before a refusal; take the word of who built none of it; or have its builder look at it.
+#[test]
+fn a_row_that_another_one_built_ends_with_its_requests() -> Outcome {
+    let named = |desk: &Desk, rows: &[&str]| -> Outcome<Vec<Subtask>> {
+        let rows = rows.iter().map(|row| {
+            Ok(Subtask {
+                task: desk.id().clone(),
+                row: (*row).to_owned(),
+            })
+        });
+        rows.collect()
+    };
+    let desk = desk("free (developer)")?;
+    let says = |member: &str, rows: &[&str]| -> Outcome<_> {
+        let rows = named(&desk, rows)?;
+        Ok(desk.co(member).look_built(desk.id(), "A", &rows))
+    };
+    let other = says("dev-3", &["B"])?.refused();
+    assert!(other.contains("only who built row A"), "{other}");
+    let early = says("dev-9", &["B", "C"])?.refused();
+    assert!(early.contains("/C does not wait for"), "{early}");
+    let open = |row: &str| -> Outcome<bool> {
+        Ok(desk.store().plan(&desk.task)?.open_row(row).is_some())
+    };
+    assert!(open("B")?, "a refusal ends none");
+
+    let over = says("dev-9", &["B"])??;
+    let [one] = over.as_slice() else {
+        return Err(format!("one row: {over:?}").into());
+    };
+    assert_eq!(
+        (&*one.closed.results, open("B")?),
+        (&[ONE.to_owned()][..], false)
+    );
+    assert!(open("C")?);
+    let task = desk.store().load(&desk.task)?;
+    let look = task.open_look("B").ok_or("the look")?;
+    assert_eq!(look.requests, BTreeSet::from([pull(ONE).into()]));
+    let own = desk.co("dev-9").take_look(desk.id(), "B").refused();
+    assert!(own.contains("you built row B"), "{own}");
+    desk.co("rel-1").take_look(desk.id(), "B")?;
+    let twice = says("dev-9", &["B"])?.refused();
+    assert!(twice.contains("is over already"), "{twice}");
+    Ok(())
+}
+
+/// Breaks: end a row that a member took since; or forget whom it was meant for.
+#[test]
+fn a_row_that_another_one_built_is_told_to_whom_it_was_meant_for() -> Outcome {
+    for (cell, meant) in [("only dev-3", &["dev-3"][..]), ("free (developer)", &[])] {
+        let desk = desk("free (developer)")?;
+        let plan = desk.file("plan.md");
+        let before = "| B. the door | free (developer) |";
+        assert!(plan.contains(before), "{plan}");
+        let row = format!("| B. the door | {cell} |");
+        fs::write(desk.path("plan.md"), plan.replace(before, &row))?;
+        let door = [Subtask {
+            task: desk.id().clone(),
+            row: "B".to_owned(),
+        }];
+        let over = desk.co("dev-9").look_built(desk.id(), "A", &door)?;
+        assert_eq!(over.first().ok_or("the row")?.meant, meant, "{cell}");
+    }
+    let desk = desk("free (developer)")?;
+    desk.co("dev-3").take(desk.id(), alone("B"))?;
+    let door = [Subtask {
+        task: desk.id().clone(),
+        row: "B".to_owned(),
+    }];
+    let taken = desk.co("dev-9").look_built(desk.id(), "A", &door).refused();
+    assert!(taken.contains("is dev-3's"), "{taken}");
+    Ok(())
+}
+
 /// Breaks: leave a done row closed that does not work, or that its builder has more for.
 #[test]
 fn a_done_row_opens_again_where_it_fails_or_more_comes() -> Outcome {

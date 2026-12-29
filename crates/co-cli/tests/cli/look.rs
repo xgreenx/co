@@ -63,3 +63,32 @@ fn a_look_is_taken_and_ended_by_the_parts_of_its_row() {
     assert!(noted.contains("row Menu of"), "{noted}");
     assert!(look("works", &parts).is_err(), "the look is over");
 }
+
+/// Breaks: end the row without a word to the member it was meant for; or end it for a call that names none.
+#[test]
+fn a_row_that_another_one_built_ends_by_a_command_and_who_it_was_for_hears() {
+    let desk = Desk::new();
+    desk.hired("dev-9");
+    desk.plans(
+        "| row | owner | after | state |\n|---|---|---|---|\n\
+         | Menu | dry-developer (took; was free (developer)) | | open |\n\
+         | Door | only dev-9 | Menu | open |\n",
+    );
+    desk.takes("Menu");
+    desk.merged("https://github.com/acme/site/pull/7", "Menu");
+    let built = |rest: &[&str]| {
+        desk.runs(
+            "developer",
+            &[&["look", "built", desk.task(), "Menu"], rest].concat(),
+        )
+    };
+    let door = format!("{}/Door", desk.task());
+    let said = built(&[&door]).expect("the end of the row");
+    assert!(said.contains("row Door is done"), "{said}");
+    assert!(said.contains("dev-9"), "{said}");
+    let plan = desk.plan();
+    assert!(
+        plan.contains("| Door | only dev-9 | Menu | done |"),
+        "{plan}"
+    );
+}

@@ -740,6 +740,36 @@ fn a_builder_with_an_open_step_is_asked_once_and_ten_minutes_are_a_no() {
     assert_eq!((case.told(), case.open(), case.looked()), (vec![], 0, true));
 }
 
+/// Breaks: end the row at once, and what waits for it is offered though it is built; ask about a row that somebody took, that
+/// is over or that waits for another; ask again; wait for an answer for ever; or leave it out where a later look is set.
+#[test]
+fn a_builder_is_asked_which_waiting_rows_it_built() {
+    for set in [false, true] {
+        let mut case = Case::merged();
+        case.plan(&format!(
+            "{TAKEN}\n| Door: the door | free (developer) | Menu | open |\n\
+             | Bell: the bell | only dry-peer | Core, Menu | open |\n\
+             | Lamp: the lamp | dev-2 (took; was free (developer)) | Menu | open |\n\
+             | Roof: the roof | free (developer) | Menu | dropped |\n\
+             | Core: the core | free (developer) | | open |"
+        ));
+        if set {
+            case.looks_later("dry-peer", "Menu");
+        }
+        let text = format!(
+            "Each request linked for your row `Menu` of T-0001 is merged:\n- {URL}\nHave they built one of these too, which \
+             wait for it? T-0001/Door, T-0001/Bell\nYes: `bin/co look built T-0001 Menu <row>...` with each that is built \
+             whole. It ends with your requests, and nobody begins it.\nNo answer for a row in ten minutes is a no: you are \
+             done with it, and somebody else looks whether it works."
+        );
+        assert_eq!(case.told(), [(PEER.to_owned(), text)]);
+        case.desk.at("2026-12-17T10:14:00Z");
+        assert_eq!((case.told(), case.looked()), (vec![], false), "{set}");
+        case.desk.at("2026-12-17T10:15:00Z");
+        assert_eq!((case.told(), case.looked()), (vec![], true), "{set}");
+    }
+}
+
 /// Breaks: ask a builder all the same; or heed only a later look that the builder set itself.
 #[test]
 fn a_builder_is_not_asked_where_anybody_set_a_later_look() {
