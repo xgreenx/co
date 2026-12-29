@@ -187,6 +187,33 @@ fn a_head_names_each_user_asked_to_review_it_and_when_last() {
     assert_eq!(found, BTreeMap::from([(reference(READABLE), head)]));
 }
 
+/// Breaks: take a request that GitHub does not show for one of ours, or a stranger's by its fork or by its opener alone.
+#[test]
+fn a_request_of_a_fork_or_one_that_is_not_shown_is_a_stranger_s() {
+    let head = |fork: bool, login: &str| {
+        format!(
+            r#"{{"pullRequest": {{"headRefOid": "{HEAD}", "additions": 1, "deletions": 0, "changedFiles": 1, "state": "CLOSED", "isDraft": false, "headRefName": "feature", "isCrossRepository": {fork}, "author": {{"login": "{login}", "__typename": "User"}}, "authorAssociation": "NONE", "baseRefName": "main", "timelineItems": {{"nodes": []}}, "reviewRequests": {{"nodes": []}}, "requests": {{"nodes": []}}}}}}"#
+        )
+    };
+    let prs = [READABLE, HIDDEN].map(reference);
+    let ours = head(true, OWNER_LOGIN);
+    for (second, theirs) in [
+        (head(true, "somebody"), true),
+        ("null".to_owned(), true),
+        (head(false, "somebody"), false),
+        (head(true, OWNER_LOGIN), false),
+    ] {
+        let both = format!(r#"{{"data": {{"p0": {ours}, "p1": {second}}}}}"#);
+        let answer = match second.as_str() {
+            "null" => unresolved(both),
+            _ => Answer::ok(both),
+        };
+        let script = ScriptedGh::new(&[answer]);
+        let found = script.gh().stranger_s(&prs).expect("an answer");
+        assert_eq!(found.is_some(), theirs, "{second}");
+    }
+}
+
 #[test]
 fn no_data_at_all_is_an_error() {
     let script = ScriptedGh::new(&[unresolved(String::new())]);

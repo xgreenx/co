@@ -562,11 +562,7 @@ impl<'c, 'e> Queue<'c, 'e> {
                 })
                 .collect();
             if !headed.is_empty() {
-                let heads = github.heads(&headed)?.whole()?;
-                let mut heads = heads.into_iter();
-                of = heads
-                    .find(|(_, one)| one.fork && !one.author.opened_by_us())
-                    .map(|(pr, _)| pr);
+                of = github.stranger_s(&headed)?;
             }
         }
         Ok(of.map(|pr| {

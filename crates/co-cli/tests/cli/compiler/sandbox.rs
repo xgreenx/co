@@ -130,9 +130,13 @@ fn what_a_dead_daemon_s_build_left_running_is_ended_first() -> Outcome {
     make.wait()?;
     assert!(!pid.is_empty(), "the build ended before its script ran");
     assert!(Cut::runs(&pid)?, "its watch is dead, and it goes on");
-    let at = Place::Main;
     let repo = "acme/station".parse()?;
-    let made = compiler.index(&repo, at, &endless.clone, (&endless.commit, &USUAL));
+    let made = compiler.index(
+        &repo,
+        Place::Main,
+        &endless.clone,
+        (&endless.commit, &USUAL),
+    );
     assert_eq!(
         made.expect_err("no commit"),
         Unmade::ByCommit("target".to_owned())
@@ -202,9 +206,12 @@ fn an_index_is_compiled_by_the_compiler_of_its_own_folder() -> Outcome {
         toolchains: Some(toolchains),
         ..compiler(world.path(), &[])?
     };
-    let at = Place::Main;
-    let index =
-        compiler.index(&"acme/station".parse()?, at, &clone, (&commit, &USUAL))?;
+    let index = compiler.index(
+        &"acme/station".parse()?,
+        Place::Main,
+        &clone,
+        (&commit, &USUAL),
+    )?;
     assert_eq!(index.commit(), &commit);
     let made = world.path().canonicalize()?.join("made");
     fs::create_dir(&made)?;
@@ -332,8 +339,12 @@ fn another_version_compiles_nothing_again_and_another_clippy_all() -> Outcome {
             clippy,
             ..compiler(world.path(), &[])?
         };
-        let at = Place::Main;
-        compiler.index(&"acme/station".parse()?, at, &clone, (&commit, &USUAL))?;
+        compiler.index(
+            &"acme/station".parse()?,
+            Place::Main,
+            &clone,
+            (&commit, &USUAL),
+        )?;
         let mut left = BTreeMap::new();
         let mut folders = vec![compiler.folder.join("acme/station/main/target")];
         while let Some(folder) = folders.pop() {
