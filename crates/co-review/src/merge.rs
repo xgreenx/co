@@ -1078,7 +1078,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if let Some(refusal) = Stop::refusal(&stops, &request.pr, looked) {
             return Err(refusal.into());
         }
-        let method = self.method(request, &state)?;
+        let method = self.method(request, state)?;
         let told = stops
             .into_iter()
             .filter(|stop| matches!(stop.kind, StopKind::Run | StopKind::Beside));

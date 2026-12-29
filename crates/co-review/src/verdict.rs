@@ -414,7 +414,8 @@ impl Company<'_> {
     /// On a PR, the member that linked it records its self-review and every other member a review. A standing
     /// member reviews a PR or a push of any task in its role's position, under its staff name. The text is
     /// the verdict's thread message, written in the same commit; without it the note is. An approve of a PR names its
-    /// live head. A typed review (`co verdict --findings`), at the live head, gives the decision and the message: a
+    /// live head and, plain or typed, leaves no finding of its role above a low severity open. A typed review
+    /// (`co verdict --findings`), at the live head, gives the decision and the message: a
     /// review in a role `reviews.toml` lists as a seat, by a member in Claude Code, is one, but for an approve that
     /// agrees with the team lead's decision over its `changes`. A typed read of the change since its reviewer's own
     /// last verdict is measured from the git objects of the clone and capped
@@ -791,12 +792,6 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let own = found.into_iter().flat_map(|at| typed.kept(&member, at));
             let of_others = ended.iter().flat_map(|(lift, one)| lift.kept(one.member));
             judged = own.chain(of_others).collect();
-            if decision == Decision::Approve
-                && let Some(why) =
-                    Self::still_open(&task, (on_pr.change, &member, &role), &judged)
-            {
-                return Err(why.into());
-            }
             lifts = ended
                 .iter()
                 .filter(|(_, one)| one.verdict.decision == Decision::Changes)
@@ -808,6 +803,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let rendered = typed.text(since.as_ref().map(|base| &base.sha), &said);
             self.clean(&rendered)?;
             text = Some(rendered);
+        }
+        if let Some(on_pr) = pr
+            && decision == Decision::Approve
+            && let Some(why) =
+                Self::still_open(&task, (on_pr.change, &member, &role), &judged)
+        {
+            return Err(why.into());
         }
         let judges = |by: &str| lifts.contains_key(by);
         if let Some(why) = second.and_then(|second| second.unjudged(judges)) {
@@ -962,7 +964,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .collect();
         Some(Refusal::new(format!(
             "approve with open finding(s) of a medium or high severity: {}. They are mended in this request, so the \
-             decision is changes, unless your review says for each what ended it, under `prior`, or under `lifts` for another's",
+             decision is changes, unless your review in `--findings <file.json>` says for each what ended it, under `prior`, or \
+             under `lifts` for another's",
             open.join("; ")
         )))
     }

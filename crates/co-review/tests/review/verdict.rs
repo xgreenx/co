@@ -1134,6 +1134,40 @@ fn a_seat_judges_each_of_its_findings_and_approves_over_no_serious_one() -> Outc
     Ok(())
 }
 
+/// Break: ask only a review as typed fields for the open findings, and a plain approve of a role that `reviews.toml` does not
+/// list, or of a member in another harness, leaves a serious one open.
+#[test]
+fn a_plain_approve_answers_for_the_open_findings_too() -> Outcome {
+    for (seats, harness) in [(&[][..], CLAUDE), (&["developer"][..], "codex")] {
+        let bench = Bench::seated(seats)?;
+        bench.hire("local_peer", "dev-x", "developer", harness)?;
+        let gives = |doc: &Doc<'_>| -> Outcome<String> {
+            let typed = bench.typed(doc)?;
+            let asked = Judgment {
+                typed: Some(&typed),
+                ..bench.ask()
+            };
+            Ok(bench.verdict("peer", asked).refused())
+        };
+        let stands = || bench.ballot(HEAD, "local_peer", "developer");
+        assert_eq!(gives(&Doc::of("changes", &[KEPT]))?, "");
+
+        let refused = bench.verdict("peer", bench.approve()).refused();
+        assert!(
+            refused.starts_with("approve with open finding(s) of a medium or high")
+                && refused.contains("--findings"),
+            "{harness}: {refused}"
+        );
+        assert_eq!(stands()?, Some(Decision::Changes), "{harness}");
+
+        assert_eq!(gives(&Doc::of("approve", &[SMALL]).after(&[FIXED]))?, "");
+        assert_eq!(bench.load()?.open_findings(&pull(URL)).len(), 1);
+        bench.verdict("peer", bench.approve())?;
+        assert_eq!(stands()?, Some(Decision::Approve), "{harness}");
+    }
+    Ok(())
+}
+
 /// Where the company has no team lead, its manager calls a finding no fault, and each verdict says that there is none.
 /// Breaks, each in turn: take the word of the task's team lead there too; write `unled` in no verdict.
 #[test]
