@@ -81,6 +81,7 @@ use co_run::{
     Runs,
 };
 use co_sys::{
+    Behind,
     Bytes,
     FreeSpace as _,
     NewSession as _,
@@ -121,18 +122,6 @@ pub const BEFORE: &str = "CO_BEFORE_COMPILER";
 pub const LONGEST: Duration = Duration::from_secs(95 * 60);
 /// This many GB beyond what a run of the queue needs are free where one starts: a build of 24 crates keeps 1.2 GB.
 const BEYOND_GB: u64 = 2;
-/// What starts a program behind all others: on macOS it gets the slow cores and the disk's leisure alone.
-const BEHIND: &[&str] = if cfg!(target_os = "macos") {
-    &["/usr/sbin/taskpolicy", "-b"]
-} else {
-    &["nice", "-n", "19"]
-};
-/// What starts a program that somebody waits for, behind those alone that a person has in front.
-const BESIDE: &[&str] = if cfg!(target_os = "macos") {
-    &["/usr/sbin/taskpolicy", "-c", "utility"]
-} else {
-    &["nice", "-n", "5"]
-};
 /// What copies a folder with the times of its files, each file's blocks shared with the first until one of them is
 /// written.
 const COPY: &[&str] = if cfg!(target_os = "macos") {
@@ -280,8 +269,8 @@ impl Compiles for OwnCompiler {
             | Place::StrangersBase(number) => site.of_repo.join(number.to_string()),
         };
         let starts = match pace {
-            Pace::AtLeisure => BEHIND,
-            Pace::Awaited => BESIDE,
+            Pace::AtLeisure => Behind::All.words(),
+            Pace::Awaited => &[],
         };
         let give_back = |had| {
             self.give_back(&folder, had).unwrap_or_else(|error| {
@@ -704,9 +693,9 @@ impl OwnCompiler {
         fs::rename(&half, folder).map_err(folder.refused())
     }
 
-    /// What came of the build that `begun` tells, made in `folder` by a program that `starts` starts; refused where it ended
-    /// without a word of it. The program goes on where this one ends: it leads a session of its own, holds the turn and writes
-    /// to files alone.
+    /// What came of the build that `begun` tells, made in `folder` by this program, which the words `starts` start; refused
+    /// where it ended without a word of it. The program goes on where this one ends: it leads a session of its own, holds
+    /// the turn and writes to files alone.
     fn make(
         &self,
         (folder, starts): (&Path, &[&str]),

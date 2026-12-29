@@ -1,5 +1,5 @@
 //! The operating system calls no safe crate offers, each behind a safe function with typed arguments, the free space of a
-//! disk, the bytes that files take, what a thread and the process ask of the system, the lock of a file, a regular file by
+//! disk, the bytes that files take, how far a program steps back, what a thread and the process ask of the system, the lock of a file, a regular file by
 //! its path, a folder of the user's own and one held open. Each `unsafe` block carries a `// SAFETY:` line, which clippy
 //! requires.
 
@@ -13,6 +13,7 @@
     clippy::unwrap_used
 )]
 
+mod behind;
 mod file;
 mod folder;
 mod load;
@@ -26,6 +27,7 @@ mod space;
 mod thread;
 mod used;
 
+pub use behind::Behind;
 pub use file::{
     OpenedFile,
     PlainFile,
