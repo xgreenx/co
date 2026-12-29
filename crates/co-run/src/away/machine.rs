@@ -517,8 +517,12 @@ impl Opened<'_> {
                     .ok()
                     .and_then(|()| heard.place(waits))
                     .ok_or_else(|| call.closed())?;
-                let holds =
+                let mut holds =
                     Holds::read(&first).ok_or_else(|| Machine::untaken(&first))?;
+                // A job whose difference it did not take goes whole, a private one too, which asks this way each time.
+                if job.shown.is_none() {
+                    holds.base = None;
+                }
                 files(&holds)?
             }
             false => files(&Holds::default())?,

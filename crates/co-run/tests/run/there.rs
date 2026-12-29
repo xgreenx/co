@@ -696,11 +696,41 @@ fn changes_that_the_search_stops_do_not_go_as_a_difference() -> Outcome {
     Ok(())
 }
 
+/// What the machine says of a difference that it does not take.
+const UNAPPLIED: &str =
+    "the difference does not apply to the main of the build server's image";
+
+/// Break: make the same difference once more, since a private job asks what the machine holds each time.
+#[test]
+fn a_private_difference_that_the_machine_does_not_take_goes_again_as_all_files() -> Outcome
+{
+    let bench = Bench::with(&format!("{SETTINGS}here = []\n"))?;
+    let main = bench.head()?;
+    bench.commit(&[("kept.txt", "changed\n")])?;
+    bench.push("work")?;
+    let kinds = bench.folder().join("kinds");
+    let call = format!(
+        "read -r order\necho 'base {main} main {main}'\nread -r kind\necho \"$kind\" >> '{}'\ncat > /dev/null\n\
+         {STARTED}\n[ \"$kind\" = tar ] || {{ echo \"{UNAPPLIED}\"; exit 1; }}\n{PASSED}\n{}",
+        kinds.display(),
+        ends(0)
+    );
+    let queue = Queue::new();
+    let hidden = [(HIDDEN, bench.folder())];
+    let id = queue.sent_with(&bench, bench.run(&TEST)?, &call, &hidden)?;
+    assert_eq!(
+        queue.ended(id),
+        State::Ended(End::Passed),
+        "{}",
+        queue.output(id)
+    );
+    assert_eq!(fs::read_to_string(&kinds)?, "diff\ntar\n");
+    Ok(())
+}
+
 /// Breaks: give the run up, or call the machine lost; or hear those words from a job that came to its end.
 #[test]
 fn a_difference_that_the_machine_does_not_take_goes_again_as_all_files() -> Outcome {
-    const UNAPPLIED: &str =
-        "the difference does not apply to the main of the build server's image";
     let bench = Bench::open()?;
     let base = bench.head()?;
     bench.commit(&[("kept.txt", "changed\n")])?;
