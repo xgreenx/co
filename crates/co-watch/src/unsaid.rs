@@ -10,7 +10,6 @@ use co_core::{
     PullRequestRef,
     Refusal,
     Repo,
-    Ruling,
     Sha,
     company::OWNER,
 };
@@ -105,7 +104,7 @@ impl Words<'_> {
         let ruling = said.ruled(table, &pr.repo, files, |files| {
             self.yes.pin(&pr.repo, files)
         })?;
-        Ok(ruling != Ruling::Company)
+        Ok(ruling.is_owners())
     }
 
     /// Who has yet to say at `head` that the decision which `pr` of `task` names covers it, by what the approves there

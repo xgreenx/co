@@ -186,6 +186,7 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "pr says $PR --waits main").may(&[ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("team-lead", "pr tag $PR security").may(&[LOGS, STAMPS]),
     typed("team-lead", "pr helped $PR mended --took 10m").may(&[LOGS, STAMPS]),
+    typed("manager", "pr hand-up $PR why").may(&[LOGS, STAMPS]),
     // It ends with 1: no lint of the company runs.
     typed("team-lead", "pr pass $PR --file a/b.rs --because no || [ $? = 1 ]")
         .may(&[LOGS, STAMPS, ASKED_OF_GITHUB, GH_AND_GIT]),

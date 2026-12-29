@@ -170,6 +170,7 @@ pub use event::{
     PlanSplit,
     PointAnswered,
     PrDecided,
+    PrHandedUp,
     PrHeld,
     PrHelped,
     PrHolds,

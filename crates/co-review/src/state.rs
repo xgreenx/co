@@ -942,7 +942,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 .iter()
                 .all(|pin| pin.repo != pr.repo)
                 .then_some(Some(path)),
-            Ruling::Owner(_) | Ruling::Company => Some(None),
+            Ruling::Owner(_) | Ruling::Manager(_) | Ruling::Company => Some(None),
         }
     }
 

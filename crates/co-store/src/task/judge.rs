@@ -49,8 +49,8 @@ use super::{
 pub struct Said {
     /// The checks that each approve counted at its head says, by its reviewer's role.
     approves: BTreeMap<String, Vec<String>>,
-    /// The task that asks the owner about each of its merges.
-    asking: Option<String>,
+    /// Why a task asks the owner about it.
+    asking: Option<Critical>,
 }
 
 impl Said {
@@ -68,8 +68,8 @@ impl Said {
     /// Whose merge one is by the table's `ruling`: the owner's too while a task asks them.
     pub fn over(&self, ruling: Ruling) -> Ruling {
         match ruling {
-            Ruling::Company => self.company(),
-            owner => owner,
+            Ruling::Owner(why) => Ruling::Owner(why),
+            others => self.unasked(others),
         }
     }
 
@@ -81,7 +81,7 @@ impl Said {
         repo: &Repo,
         files: &[Changed<'_>],
     ) -> bool {
-        self.at_best(table, repo, files) != Ruling::Company
+        self.at_best(table, repo, files).is_owners()
     }
 
     /// Whose merge a change of `files` in `repo` is by `table`, where each role that did not approve yet says every check.
@@ -118,17 +118,16 @@ impl Said {
             })
         );
         Ok(match ruling {
-            Ruling::Company => self.company(),
-            _ if asked && pin(files)?.groups().is_some() => self.company(),
-            ruling => ruling,
+            _ if asked && pin(files)?.groups().is_some() => self.unasked(Ruling::Company),
+            ruling => self.over(ruling),
         })
     }
 
-    /// Whose merge one is that the table leaves to the company: the owner's while a task asks them.
-    fn company(&self) -> Ruling {
+    /// Whose merge one is that the table does not leave to the owner, by its `ruling`: the owner's while a task asks them.
+    fn unasked(&self, ruling: Ruling) -> Ruling {
         match &self.asking {
-            Some(task) => Ruling::Owner(Critical::Task(task.clone())),
-            None => Ruling::Company,
+            Some(why) => Ruling::Owner(why.clone()),
+            None => ruling,
         }
     }
 }
@@ -136,7 +135,7 @@ impl Said {
 impl<C: Carries + ?Sized> Turns<'_, '_, C> {
     /// What counts at `sha` of `pr`: the checks each role's last verdict there says, where it approves of what the request
     /// changes there and of nothing less, and the
-    /// first of `tasks`, open or closed, that links it and asks the owner about its merges.
+    /// reason of the first of `tasks`, open or closed, that links it and asks the owner about its merge.
     pub fn said<'a>(
         &mut self,
         pr: &impl NamesChange,
@@ -156,10 +155,7 @@ impl<C: Carries + ?Sized> Turns<'_, '_, C> {
             approves: approves
                 .map(|(role, last)| (role.to_owned(), last.checks.clone()))
                 .collect(),
-            asking: tasks
-                .into_iter()
-                .find(|task| task.asks_owner(pr))
-                .map(|task| task.id.clone()),
+            asking: tasks.into_iter().find_map(|task| task.owner_asked_for(pr)),
         })
     }
 }

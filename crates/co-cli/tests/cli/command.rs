@@ -1446,6 +1446,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "pr tag https://github.com/ada/company/pull/9 security",
                 "pr tag https://github.com/ada/company/pull/9 security --off",
                 "pr helped https://github.com/ada/company/pull/9 mended --took 10m",
+                "pr hand-up https://github.com/ada/company/pull/9 why",
                 "pr unhold https://github.com/ada/company/pull/9",
                 "pr unhold https://github.com/ada/company/pull/9 --yes M-0012",
                 "self-merge on",

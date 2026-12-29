@@ -256,6 +256,7 @@ impl Hands {
             | Body::RunGranted(_)
             | Body::WindowGranted(_)
             | Body::ActGranted(_)
+            | Body::PrHandedUp(_)
             | Body::PushLetGo(_) => Hands::Manager,
             // The last comes with a new `spec.md`.
             Body::Titled(_)

@@ -19,7 +19,6 @@ use co_core::{
     At,
     PrState,
     PullRequestRef,
-    Ruling,
     company::OWNER_LOGIN,
 };
 use co_github::{
@@ -327,7 +326,7 @@ impl<G: GitHub> Teller<G> {
             tracing::warn!(url = %pr, error = %e, "co watch.github: the files of a merged PR were not read");
             Untold
         })?;
-        Ok(ruling != Ruling::Company)
+        Ok(ruling.is_owners())
     }
 }
 

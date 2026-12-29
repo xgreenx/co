@@ -42,6 +42,8 @@ retargeter = { "*" = "owner" }
 [gate.merge.method]
 "*" = "squash"
 
+# Who merges in a repository: the `company`, the `owner`, or a `manager`, who judges whether a change needs the owner and
+# hands it on with `co pr hand-up`. `[gate.merge.never]` names the paths that stay the owner's.
 [gate.merge.merger]
 "*" = "company"
 

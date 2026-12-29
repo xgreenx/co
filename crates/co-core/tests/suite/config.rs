@@ -386,7 +386,7 @@ fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
         (
             r#""acme/infra" = "owner""#,
             r#""acme/infra" = "nobody""#,
-            r#""nobody" is neither "company" nor"#,
+            r#""nobody" is neither "company", "manager" nor"#,
         ),
         (
             r#""acme/infra" = "owner""#,

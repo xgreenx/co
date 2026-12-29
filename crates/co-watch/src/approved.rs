@@ -260,6 +260,8 @@ enum Waits<'p> {
     Ready,
     /// The owner, whose merge the table makes it.
     Owner,
+    /// A manager, who judges whether it needs the owner.
+    Judged,
     /// A manager, who merges it by this decision of the owner.
     Decided(DecisionId),
     /// Its author, a person outside the company.
@@ -268,6 +270,17 @@ enum Waits<'p> {
     Lift(HeldPr),
     /// Its merge line to the manager.
     Line,
+}
+
+/// Whose merge an approved PR is.
+#[derive(Clone, Copy)]
+enum Whose {
+    /// The company's.
+    Company,
+    /// A manager's, who judges whether it needs the owner.
+    Manager,
+    /// The owner's.
+    Owner,
 }
 
 /// An approved PR that is not merged.
@@ -284,8 +297,8 @@ struct Unmerged<'p> {
     asks_changes: bool,
     /// The members' holds on it.
     holds: Vec<HeldPr>,
-    /// Whether the table makes its merge the owner's.
-    owned: bool,
+    /// Whose merge the table makes it.
+    whose: Whose,
     /// The decision of the owner that it names, where that holds for it.
     decided: Option<DecisionId>,
 }
@@ -319,10 +332,11 @@ impl<'p> Unmerged<'p> {
         }
         waits.extend(self.holds.into_iter().map(Waits::Lift));
         if waits.is_empty() {
-            waits.push(match self.head.outside() {
-                _ if self.owned => self.decided.map_or(Waits::Owner, Waits::Decided),
-                false => Waits::Line,
-                true => Waits::Author(&self.head.author),
+            waits.push(match self.whose {
+                Whose::Owner => self.decided.map_or(Waits::Owner, Waits::Decided),
+                Whose::Manager => Waits::Judged,
+                Whose::Company if self.head.outside() => Waits::Author(&self.head.author),
+                Whose::Company => Waits::Line,
             });
         }
         waits
@@ -345,6 +359,9 @@ impl fmt::Display for Waits<'_> {
             Waits::Changes => f.write_str("the changes a review on GitHub asks for"),
             Waits::Ready => f.write_str("its author to mark it ready"),
             Waits::Owner => write!(f, "{OWNER}'s merge"),
+            Waits::Judged => {
+                write!(f, "a {MANAGER}, who judges whether its merge needs {OWNER}")
+            }
             Waits::Decided(id) => {
                 write!(f, "a {MANAGER}'s merge by {OWNER}'s decision {id}")
             }
@@ -412,17 +429,19 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
             yes: &*self.yes,
             config: &set.config,
         };
-        // Whether the owner merges it, whose word it lacks for that, and the decision that holds for it. Whoever opened one from outside merges it, whatever
+        // Whether the owner or a manager merges it, whose word it lacks for that, and the decision that holds for it. Whoever opened one from outside merges it, whatever
         // the table says of the repository.
         let whose = |one: &Followed, head: &Head, said: &Said| {
             if head.outside() {
-                return Ok((false, None, None));
+                return Ok((Whose::Company, None, None));
             }
             let pr = &one.pr;
             let files = self.github.whole_files(pr).map_err(Refusal::of)?;
             let ruling = judge.over(pr, said, files.as_deref(), &NoReviews);
-            if ruling.map_err(Refusal::of)? == Ruling::Company {
-                return Ok((false, None, None));
+            match ruling.map_err(Refusal::of)? {
+                Ruling::Company => return Ok((Whose::Company, None, None)),
+                Ruling::Manager(_) => return Ok((Whose::Manager, None, None)),
+                Ruling::Owner(_) => {}
             }
             let files = || Ok(files.as_deref());
             let unsaid = words.unsaid(&one.task, (pr, &head.sha), said, files)?;
@@ -431,7 +450,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
                 Some(id) if self.yes.holds(pr, id)? => Some(id),
                 _ => None,
             };
-            Ok::<_, Refusal>((true, unsaid, decided))
+            Ok::<_, Refusal>((Whose::Owner, unsaid, decided))
         };
         let mut seen = BTreeMap::new();
         let mut due = Vec::new();
@@ -485,7 +504,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
         self.unread |= !unread.is_empty();
         let directory = self.staff.reach()?.directory;
         let mut lines: BTreeMap<&str, String> = BTreeMap::new();
-        for (one, head, Standing { at, missing, .. }, (owned, unsaid, decided)) in due {
+        for (one, head, Standing { at, missing, .. }, (whose, unsaid, decided)) in due {
             if unread.why(&one.pr).is_some() {
                 // The next pass tells of it, with whether it conflicts.
                 if let Some(kept) = seen.get_mut(&one.pr.to_string()) {
@@ -504,12 +523,15 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
                 blocks: state.into_iter().flat_map(MergeState::blocks).collect(),
                 asks_changes: state.is_some_and(MergeState::asks_changes),
                 holds: self.room.held(&directory, slice::from_ref(&one.pr)),
-                owned,
+                whose,
                 decided,
             };
             let waits: Vec<String> =
                 unmerged.waits().iter().map(Waits::to_string).collect();
-            let to = if owned { MANAGER } else { one.lead.as_str() };
+            let to = match whose {
+                Whose::Company => one.lead.as_str(),
+                Whose::Manager | Whose::Owner => MANAGER,
+            };
             *lines.entry(to).or_default() += &format!(
                 "- {} ({}), approved {}, waits for {}\n",
                 one.pr,

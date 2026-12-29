@@ -24,6 +24,7 @@ use co_fixtures::{
     pr,
     tasks::{
         HEAD,
+        REPO,
         URL,
         commit_id,
         verdict_of,
@@ -58,9 +59,11 @@ use co_messages::{
     },
 };
 use co_review::{
+    look::OneLine,
     merge::{
         Files,
         HeadFiles,
+        MergeRequest,
     },
     tested::Tested,
 };
@@ -676,5 +679,80 @@ fn a_decided_merge_waits_for_all_that_the_owners_waits_for() -> Outcome {
     let as_owner = [URL.parse::<PullRequestRef>()?.repo];
     let whose = co.whose(&wants, (&buttons, &as_owner), &files, &line()?)?;
     assert_eq!(decided(whose)?, (id, true));
+    Ok(())
+}
+
+/// The desk where a manager judges each merge.
+fn judged() -> Outcome<Desk> {
+    Desk::open()?.approved(URL)?.judged_by_a_manager(REPO)
+}
+
+/// Breaks: put it on the owner's list; tell nobody; wait for a word on the decision that the author named; or ask the
+/// manager before its checks passed or for a line that does not say what gets better.
+#[test]
+fn a_merge_that_a_manager_judges_is_theirs_once_nothing_else_is_missing() -> Outcome {
+    let desk = judged()?;
+    desk.names(desk.decides("alerts may change")?)?;
+    let github = titled(github())?;
+    let Whose::Manager(asks) = desk.whose(&github, &line()?)? else {
+        return Err("no manager is asked".into());
+    };
+    assert_eq!(asks.what, "Parcels arrive on Sundays too.");
+    assert!(asks.why.contains("judges whether it needs"), "{}", asks.why);
+    assert!(!asks.lacks_approval);
+    let unsaid = MergeLine {
+        what: None,
+        ..line()?
+    };
+    assert_eq!(desk.whose(&github, &unsaid)?, Whose::Unsaid);
+    let red = with(|ci, _, _| ci.state = Some(RollupState::Failure))?;
+    assert_eq!(desk.whose(&titled(red)?, &line()?)?, Whose::NotYet);
+    Ok(())
+}
+
+/// Breaks: let a team lead merge what a manager judges; or ask the manager for a decision of the owner's.
+#[test]
+fn a_manager_merges_what_they_judge_without_a_decision_and_a_team_lead_does_not()
+-> Outcome {
+    let desk = judged()?;
+    let github = titled(github())?;
+    let request = MergeRequest {
+        pr: URL.parse()?,
+        sha: HEAD.parse()?,
+        unnamed: None,
+        read: None,
+        decision: None,
+        reverts: None,
+    };
+    let merges = |role: &str| -> Outcome<Option<String>> {
+        let mut co = desk.co(role);
+        let state = co.state(&github, &request.pr)?;
+        let refused = co.mergeable(&github, &request, &state).err();
+        Ok(refused.map(|why| why.to_string()))
+    };
+    assert_eq!(merges("manager")?, None);
+    let why = merges("team-lead")?.ok_or("a team lead merged it")?;
+    assert!(why.contains("A manager merges"), "{why}");
+    Ok(())
+}
+
+/// Breaks: let anybody but a manager ask the owner; leave the reason out of what the owner reads; let the manager merge
+/// what the owner decides; or go on asking the owner once it is taken back.
+#[test]
+fn a_merge_that_the_manager_hands_up_is_the_owners_until_it_is_taken_back() -> Outcome {
+    let github = titled(github())?;
+    let pr: PullRequestRef = URL.parse()?;
+    for desk in [judged()?, Desk::open()?.approved(URL)?] {
+        let before = desk.whose(&github, &line()?)?;
+        assert!(!matches!(before, Whose::Owner(_)), "{before:?}");
+        let why = || "it decides how names work".parse::<OneLine>();
+        assert!(desk.co("team-lead").hands_up(&pr, Some(why()?)).is_err());
+        assert!(desk.co("manager").hands_up(&pr, Some(why()?))?);
+        assert!(!desk.co("manager").hands_up(&pr, Some(why()?))?);
+        let told = desk.offer(&github)?.details;
+        assert!(format!("{told:?}").contains("it decides how names work"));
+        assert!(desk.co("manager").hands_up(&pr, None)?);
+        assert_eq!(desk.whose(&github, &line()?)?, before);
+    }
     Ok(())
 }
