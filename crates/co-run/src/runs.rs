@@ -1,7 +1,7 @@
 //! The queue's folder. Each run has `<id>.json`, which says what it is; `<id>.lock`, which its process holds while it
 //! lives; `<id>.build`, which what it started holds; `<id>.log`, the output; `<id>.tests`, the names of the tests that it
-//! keeps to; `<id>.programs`, what it built; `<id>.waits` while its repository's script waits for a lock of its own; and `<id>.out` once somebody
-//! took it out.
+//! keeps to; `<id>.programs`, what it built; `<id>.waits` while its repository's script waits for a lock of its own; and
+//! `<id>.out` once somebody took it out.
 
 use std::{
     cmp::Reverse,
