@@ -40,6 +40,7 @@ use crate::github::{
     graphql::{
         Answer,
         Batch,
+        CarriersRaw,
         Failure,
         Fragment,
         InRepository,
@@ -57,6 +58,7 @@ use crate::github::{
         Run,
         Tool,
     },
+    pull_request::Carrier,
     rate::Rate,
     reader::{
         AppLogin,
@@ -479,41 +481,70 @@ impl Calls<'_> {
         self.ask(|app| Ok(self.api.answer(query, texts, app)?.data))
     }
 
-    /// What [`GitHub::known`](crate::GitHub::known) tells, [`MOST_KNOWN`] of them per query, and no query for none.
+    /// What [`GitHub::known`](crate::GitHub::known) tells.
     pub(crate) fn known(
         &self,
         repo: &Repo,
         commits: &BTreeSet<Sha>,
     ) -> Result<BTreeSet<Sha>> {
-        let commits: Vec<&Sha> = commits.iter().collect();
-        let mut known = BTreeSet::new();
-        for batch in commits.chunks(MOST_KNOWN) {
-            known.extend(self.known_of(repo, batch)?);
-        }
-        Ok(known)
+        let known: BTreeMap<Sha, Oid> = self.objects(repo, commits, ("oid", ""))?;
+        Ok(known.into_keys().collect())
     }
 
-    /// Which commits of `batch` the repository knows, by one query. One that GitHub refuses a part of is an error, and so
+    /// What [`GitHub::carriers`](crate::GitHub::carriers) tells.
+    pub(crate) fn carriers(
+        &self,
+        repo: &Repo,
+        commits: &BTreeSet<Sha>,
+    ) -> Result<BTreeMap<Sha, Vec<Carrier>>> {
+        let asked = (CarriersRaw::FIELDS, CarriersRaw::TEXT);
+        let told: BTreeMap<Sha, CarriersRaw> = self.objects(repo, commits, asked)?;
+        let told = told.into_iter();
+        Ok(told.map(|(commit, raw)| (commit, raw.of(repo))).collect())
+    }
+
+    /// The `fields` of each of `commits` that the repository knows, [`MOST_KNOWN`] of them per query, and no query for none.
+    /// `fragments` is the text of those that the fields name.
+    fn objects<T: DeserializeOwned>(
+        &self,
+        repo: &Repo,
+        commits: &BTreeSet<Sha>,
+        (fields, fragments): (&str, &str),
+    ) -> Result<BTreeMap<Sha, T>> {
+        let commits: Vec<&Sha> = commits.iter().collect();
+        let mut objects = BTreeMap::new();
+        for batch in commits.chunks(MOST_KNOWN) {
+            objects.extend(self.objects_of(repo, batch, (fields, fragments))?);
+        }
+        Ok(objects)
+    }
+
+    /// The same of `batch`, by one query. One that GitHub refuses a part of is an error, and so
     /// is a commit that the answer does not name: it would read as one that is not there.
-    fn known_of(&self, repo: &Repo, batch: &[&Sha]) -> Result<BTreeSet<Sha>> {
+    fn objects_of<T: DeserializeOwned>(
+        &self,
+        repo: &Repo,
+        batch: &[&Sha],
+        (fields, fragments): (&str, &str),
+    ) -> Result<BTreeMap<Sha, T>> {
         let name = |commit: &Sha| format!("c{commit}");
-        let fields: String = batch
+        let objects: String = batch
             .iter()
             .map(|commit| {
                 let oid = literal(commit.as_str());
-                format!(" {}: object(oid: {oid}) {{ oid }}", name(commit))
+                format!(" {}: object(oid: {oid}) {{ {fields} }}", name(commit))
             })
             .collect();
         let query = format!(
-            "query Known($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{{fields} }} }}"
+            "{fragments}query Known($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{{objects} }} }}"
         );
         let texts = [("owner", repo.owner()), ("name", repo.name())];
         let failed = |stderr: String| GitHubError::Failed {
             command: "gh api graphql".into(),
             stderr,
         };
-        let told = self.ask(|app| {
-            let told: Told<InRepository<BTreeMap<String, Option<Oid>>>> =
+        let mut told = self.ask(|app| {
+            let told: Told<InRepository<BTreeMap<String, Option<T>>>> =
                 self.api.answer(&query, &texts, app)?;
             if let Some(refused) = told.errors.into_iter().next() {
                 return Err(failed(refused.message));
@@ -522,14 +553,14 @@ impl Calls<'_> {
                 .repository
                 .ok_or_else(|| GitHubError::Unreadable { repo: repo.clone() })
         })?;
-        let mut known = BTreeSet::new();
+        let mut objects = BTreeMap::new();
         for &commit in batch {
             let held = told
-                .get(&name(commit))
+                .remove(&name(commit))
                 .ok_or_else(|| failed(format!("the answer does not tell of {commit}")))?;
-            known.extend(held.as_ref().map(|_| commit.clone()));
+            objects.extend(held.map(|held| (commit.clone(), held)));
         }
-        Ok(known)
+        Ok(objects)
     }
 
     /// Which of `runs`, check runs by id, are jobs that GitHub never started, each with why: `Unstarted::BATCH` of them per

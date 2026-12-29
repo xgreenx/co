@@ -5,7 +5,7 @@
   the other machine, with every word as it is: names with spaces, `|`, `*` and `$` too. New packages and moved submodules go as well.
   What the command writes into the folder stays there and only its text comes back, so give `--mac <reason>` where you need the
   files. A word that names a place on this machine, as `/opt/tool` or `../other`, keeps the run here.
-- **Nothing of a stranger's request is compiled or run by itself.** Its commits are not queued, nor work on top of them; of a
-  closed request `co` knows the last commit alone, and only where the repository's runs go to another machine. The manager alone starts a run, with `--server "<why>"`, once the owner lets
+- **Nothing of a stranger's request is compiled or run by itself.** Its commits are not queued,
+  open or closed, nor work on top of them. The manager alone starts a run, with `--server "<why>"`, once the owner lets
   it. The daemon builds no index of such a head, nor of a request that no open task links: the lints that read text go on, and
   what they say names that the compiler's lints did not look. A team lead lets that pass by `co pr pass`.

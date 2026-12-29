@@ -19,6 +19,7 @@ use co_core::{
     PrState,
     PullRequestRef,
     Refusal,
+    Repo,
     Sha,
     ShortSha as _,
     System,
@@ -35,6 +36,10 @@ use co_github::{
 use co_review::change::{
     AtHand,
     Checkout,
+};
+use co_run::{
+    Files,
+    Look,
 };
 use co_watch::{
     lints::OUTSIDE,
@@ -56,6 +61,7 @@ use crate::{
     cmd::{
         daemon::copies::StateCopies,
         doers::FetchesAs as _,
+        run::whose::Whose,
     },
 };
 
@@ -202,12 +208,13 @@ impl fmt::Display for Waits {
 impl Company<'_> {
     /// How `pointed` stands, after it was handed to the daemon from `clone` where it had to be: not where both its commits were
     /// read, or gave no index that another try now would. Whoever `waits` hears of the
-    /// end of its build, or that it takes long; none where no daemon runs.
+    /// end of its build, or that it takes long; none where no daemon runs. What `is_outside` holds a stranger's commit, and is
+    /// not handed over.
     pub(crate) fn point(
         &self,
-        pointed: Pointed,
-        clone: &Path,
+        (pointed, clone): (Pointed, &Path),
         waits: bool,
+        is_outside: impl FnOnce() -> bool,
     ) -> Result<Option<Pointing>, Refusal> {
         let shelf = Shelf::of(&self.state_dir()?, &pointed.repo).pointed();
         let ends = (&pointed.base, &pointed.head);
@@ -226,6 +233,7 @@ impl Company<'_> {
             }
         };
         match stands(false)? {
+            Some(Pointing::Rests) if is_outside() => Ok(Some(Pointing::Outside)),
             Some(Pointing::Rests) => {
                 let members = self.members_dir()?;
                 pointed
@@ -237,6 +245,33 @@ impl Company<'_> {
             Some(Pointing::UnderWay | Pointing::Behind(_)) if waits => stands(true),
             before => Ok(before),
         }
+    }
+
+    /// Whether a stranger's commit is in `pointed`, a change of `clone`. Where GitHub does not say, it is built: the daemon reads
+    /// each as other people's code.
+    fn is_outside(&self, pointed: &Pointed, clone: &Path) -> bool {
+        let of = |commit: &Sha| -> Result<bool, Refusal> {
+            let files = Files::at(clone, Some(pointed.repo.clone()), commit)?;
+            if files.beyond_main(commit)?.is_empty() {
+                return Ok(false);
+            }
+            let looks = |repo: &Repo| Look::now(clone, repo);
+            let whose = Whose {
+                github: &self.github()?.with_reserve(),
+                files: &files,
+                look: Some(looks(&pointed.repo)),
+                looks: &looks,
+            };
+            Ok(whose.stranger()?.is_some())
+        };
+        let asked = [&pointed.head, &pointed.base].into_iter().map(of);
+        asked.collect::<Result<Vec<bool>, _>>().map_or_else(
+            |error| {
+                tracing::warn!(%error, "co callers: whose the commits are is not known");
+                false
+            },
+            |outside| outside.contains(&true),
+        )
     }
 }
 
@@ -385,7 +420,9 @@ impl Followed {
             base: asked.base.clone(),
             head: asked.head.clone(),
         };
-        let waits = match ctx.company.point(pointed, asked.clone, true)? {
+        let is_outside = || ctx.company.is_outside(&pointed, asked.clone);
+        let point = (pointed.clone(), asked.clone);
+        let waits = match ctx.company.point(point, true, is_outside)? {
             Some(Pointing::Rests) => match answer(&self.pointed)? {
                 Some(answer) => return Ok(Answered::Now(answer)),
                 None => Waits::Ended(self.ended(&asked)?),

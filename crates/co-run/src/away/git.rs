@@ -44,6 +44,13 @@ static LEFT: LazyLock<Regex> =
 /// A line of `FETCH_HEAD`: a commit, and the branch it came from.
 static CAME: LazyLock<Regex> = pattern!(r"^(\w+)\t.*branch '([^']+)' of ");
 
+/// What a log says of a commit that git made in the clone.
+static MADE: LazyLock<Regex> = pattern!(
+    r"^(commit|cherry-pick|revert|rebase( -i)? \((pick|reword|edit|squash|fixup|continue)\))[ :]"
+);
+/// How it ends where git took a commit that was there.
+const TAKEN: &str = ": fast-forward";
+
 /// The message of a commit that no branch holds.
 const MESSAGE: &str = "Changes\n";
 /// The variables by which git dates a commit.
@@ -249,7 +256,17 @@ impl Git<'_> {
     /// What asks `rev-list` for `name` without what those of `heads` hold that the clone has. A clone that fetches on
     /// demand would fetch each other one by itself.
     fn but_for(&self, name: &str, heads: &BTreeSet<Sha>) -> Result<String, Stays> {
-        let asked: String = heads.iter().map(|head| format!("{head}\n")).collect();
+        let held = self.here_of(heads)?;
+        let held: String = held.iter().map(|head| format!("^{head}\n")).collect();
+        Ok(format!("{name}\n{held}"))
+    }
+
+    /// Those of `commits` that the clone has.
+    pub(crate) fn here_of(
+        &self,
+        commits: &BTreeSet<Sha>,
+    ) -> Result<BTreeSet<Sha>, Stays> {
+        let asked: String = commits.iter().map(|head| format!("{head}\n")).collect();
         let here = [("GIT_NO_LAZY_FETCH", OsStr::new("1"))];
         let told = Git::text(self.run(
             &["cat-file", "--batch-check=%(objectname)"],
@@ -258,8 +275,20 @@ impl Git<'_> {
         )?)?;
         // Of one that it lacks it says `<id> missing`.
         let held = told.lines().filter(|line| !line.contains(' '));
-        let held: String = held.map(|head| format!("^{head}\n")).collect();
-        Ok(format!("{name}\n{held}"))
+        held.map(Git::id).collect()
+    }
+
+    /// The commits that were made in this clone, as the logs of its branches and of `HEAD` tell.
+    pub(crate) fn made(&self) -> Result<BTreeSet<Sha>, Stays> {
+        let log = self.run(&["log", "-g", "--all", "--format=%H %gs"], "", &[])?;
+        // In a clone without a log git says so by an error.
+        if !log.succeeded() {
+            return Ok(BTreeSet::new());
+        }
+        let log = String::from_utf8_lossy(&log.stdout);
+        let made = log.lines().filter_map(|line| line.split_once(' '));
+        let made = made.filter(|(_, how)| MADE.is_match(how) && !how.ends_with(TAKEN));
+        made.map(|(commit, _)| Git::id(commit)).collect()
     }
 
     /// The commits right below all of `own`.

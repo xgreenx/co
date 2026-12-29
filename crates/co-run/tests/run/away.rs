@@ -544,6 +544,24 @@ fn a_look_that_began_early_is_the_one_question_to_github() -> Outcome {
     asks(8)?;
     let fourth = bench.commit(&[("more.txt", "fourth\n")])?;
     assert_eq!(own()?, ([third, fourth].into(), vec![8]), "a stranger's");
+
+    // A colleague pushed one more commit to the branch, which the clone lacks.
+    bench.push("work/two")?;
+    let (tree, at) = (bench.git(&["rev-parse", "HEAD^{tree}"])?, bench.head()?);
+    let far = bench.shown();
+    let who = ["-c", "user.name=a", "-c", "user.email=a@a.example"];
+    let ahead = ["commit-tree", &tree, "-p", at.as_str(), "-m", "ahead"];
+    let ahead = Bench::git_in(&far, &[&who[..], &ahead[..]].concat())?;
+    Bench::git_in(&far, &["update-ref", "refs/heads/work/two", &ahead])?;
+    let look = there.look(&bench.clone, &repo).ok_or("no look")?;
+    assert!(!look.beyond_branches(&bench.clone, &at)?.is_empty());
+    let refs = bench.git(&["for-each-ref"])?;
+    assert_eq!(look.beyond_every_branch(&bench.clone, &at)?, [].into());
+    assert_eq!(
+        bench.git(&["for-each-ref"])?,
+        refs,
+        "no ref of the clone moves"
+    );
     Ok(())
 }
 
@@ -773,7 +791,7 @@ fn github_is_asked_by_its_address_s_scheme_alone() -> Outcome {
         &github,
     ])?;
     bench.git(&["config", "protocol.ext.allow", "always"])?;
-    let shut = bench.stays("does not hand out its main", &bench.run(&TEST)?)?;
+    let shut = bench.stays("does not hand out its branches", &bench.run(&TEST)?)?;
     assert!(matches!(shut, Stays::Shut(_)));
     assert!(!ran.exists());
     Ok(())
