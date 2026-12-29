@@ -380,6 +380,13 @@ impl Turn {
         }
     }
 
+    /// Whether it has to wait for the end of another run, with `places` in its lane.
+    pub fn is_behind(&mut self, places: Places) -> Result<bool, TurnError> {
+        let places = places.of(self.lane());
+        let standing = self.standing(places, &mut Over::default())?;
+        Ok(matches!(standing, Standing::Behind(_)))
+    }
+
     /// Writes `started` as the time at which the job began, for each run that it does.
     fn starts(&mut self, started: Option<At>) -> Result<(), RunsError> {
         for run in &mut self.carried {

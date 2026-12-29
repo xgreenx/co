@@ -28,7 +28,10 @@ use co_watch::fencetests::{
 use jiff::Timestamp;
 
 use super::{
-    own::Wanted,
+    own::{
+        Unbuilt,
+        Wanted,
+    },
     proofs::Proofs,
     version::{
         Tail,
@@ -73,9 +76,9 @@ impl Way<'_> {
         let unkept = |e| Refusal::new(format!("{}: {e}", file.display()));
         let ran = match LastCall::read(&file).map_err(unkept)? {
             Some(LastCall {
-                end: End::Ran { commit, red, .. },
+                end: End::Ran { commit, .. },
                 ..
-            }) => Some((commit, red.is_empty())),
+            }) => Some(commit),
             _ => None,
         };
         let mut found = None;
@@ -97,11 +100,11 @@ impl Way<'_> {
         last.keep(&file).map_err(unkept)
     }
 
-    /// What came of the tests, at the commit `found`; none where they `ran` at it before, or where they passed at the one
-    /// that they ran at and no change since touches them.
+    /// What came of the tests, at the commit `found`; none where no change touches them since they `ran`, whatever came of
+    /// them then, or where the build of a version goes first.
     fn tested(
         &self,
-        ran: Option<&(Sha, bool)>,
+        ran: Option<&Sha>,
         found: &mut Option<Sha>,
         out: &mut dyn Write,
     ) -> Result<Option<End>, Refusal> {
@@ -115,14 +118,16 @@ impl Way<'_> {
             Some(newest) => newest,
             None => self.proven(named)?,
         });
-        if let Some((ran, passed)) = ran
-            && (*ran == wanted.commit.rev
-                || (*passed && !self.touches_tests(&wanted, ran)?))
+        if let Some(ran) = ran
+            && (*ran == wanted.commit.rev || !self.touches_tests(&wanted, ran)?)
         {
             return Ok(None);
         }
         let newer = |than: &Commit| Ok(self.passed_since(than)?.map(apart));
         let results = self.builds.tests(&mut wanted, &newer);
+        if matches!(results, Err(Unbuilt::GivesWay)) {
+            return Ok(None);
+        }
         let commit = wanted.commit.rev;
         *found = Some(commit.clone());
         let results = results?;
