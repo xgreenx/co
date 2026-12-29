@@ -4,6 +4,7 @@ use std::{
     cell::OnceCell,
     env,
     fmt,
+    fs,
     io::{
         self,
         Write,
@@ -23,6 +24,7 @@ use co_core::{
     Build,
     GitDir,
     HOST_SESSION,
+    Headed as _,
     MANAGER,
     MemberName,
     PullRequestRef,
@@ -109,7 +111,12 @@ pub enum CatalogAction {
         task: Option<String>,
     },
     /// Serve your own role card at main's head and print its path.
-    Card,
+    Card {
+        /// Print the card in place of its path, without the head that describes it for a listing: the same text for
+        /// every member of the role.
+        #[arg(long)]
+        text: bool,
+    },
     /// Drop a finished task's pins, remove a session's work folder; refuses while the member holds another open task
     /// or the folder keeps unsaved work.
     #[command(group = clap::ArgGroup::new("what").required(true).multiple(true))]
@@ -202,7 +209,7 @@ impl CatalogAction {
             | CatalogAction::Brief { .. }
             | CatalogAction::Review { .. } => Reads::Named,
             CatalogAction::Sync { .. }
-            | CatalogAction::Card
+            | CatalogAction::Card { .. }
             | CatalogAction::Release { .. } => Reads::Started,
         }
     }
@@ -365,7 +372,7 @@ impl Run<'_, '_> {
     ) -> Result<ExitCode, Refusal> {
         match action {
             CatalogAction::Sync { pin, task: task_id } => self.sync(pin, task_id, out),
-            CatalogAction::Card => self.card(out),
+            CatalogAction::Card { text } => self.card(text, out),
             CatalogAction::Release { task, work } => {
                 let folders = Folders {
                     work: self.company.home()?.work(),
@@ -563,8 +570,8 @@ impl Run<'_, '_> {
     }
 
     /// Serves the prompts of main's head for the standing member whose session asks, and prints the path of its card
-    /// there. Refused for a session of nobody on the staff, and where the head has no such card.
-    fn card(&self, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
+    /// there, or the card itself where `text` asks for that. Refused for a session of nobody on the staff, and where the head has no such card.
+    fn card(&self, text: bool, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
         let roster = Roster::of(&**self.company.reader()?).map_err(Run::refuse)?;
         let member = roster
             .by_session(&self.company.session()?.id)
@@ -587,7 +594,14 @@ impl Run<'_, '_> {
         for problem in problems {
             writeln!(stderr, "co roles: {problem}").ok();
         }
-        out.print(format_args!("{}\n", card.display()))?;
+        match text {
+            true => {
+                let card = fs::read_to_string(&card)
+                    .map_err(|why| Run::refuse(format!("{}: {why}", card.display())))?;
+                out.print(card.past_head())?;
+            }
+            false => out.print(format_args!("{}\n", card.display()))?,
+        }
         Ok(ExitCode::SUCCESS)
     }
 
