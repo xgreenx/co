@@ -289,7 +289,26 @@ impl Machine {
         waits: &Path,
         parts: &mut [Part<'_>],
     ) -> Result<Vec<Result<i32, Stays>>, Stays> {
-        if let Some(ends) = self.once(job, &files, waits, parts)? {
+        self.run_by(self.call()?, job, files, waits, parts)
+    }
+
+    /// A call that has asked for nothing yet. It takes a second to get there, in which its caller finds out what to ask.
+    pub(crate) fn call(&self) -> Result<Opened, Stays> {
+        self.call
+            .start()
+            .map_err(|error| self.call.unstarted(&error))
+    }
+
+    /// [`run`](Self::run) by a call that was `opened` before.
+    pub(crate) fn run_by(
+        &self,
+        opened: Opened,
+        job: &Job,
+        files: impl Fn(Option<&Sha>) -> Result<Parcel, Stays>,
+        waits: &Path,
+        parts: &mut [Part<'_>],
+    ) -> Result<Vec<Result<i32, Stays>>, Stays> {
+        if let Some(ends) = self.once(opened, job, &files, waits, parts)? {
             return Ok(ends);
         }
         for part in parts.iter_mut() {
@@ -299,13 +318,14 @@ impl Machine {
             shown: None,
             ..job.clone()
         };
-        let ends = self.once(&whole, &files, waits, parts)?;
+        let ends = self.once(self.call()?, &whole, &files, waits, parts)?;
         ends.ok_or_else(|| Stays::Lost(vec![UNAPPLIED.to_owned()]))
     }
 
     /// One call for `job`. None where its files went as a difference that the machine did not take.
     fn once(
         &self,
+        opened: Opened,
         job: &Job,
         files: &impl Fn(Option<&Sha>) -> Result<Parcel, Stays>,
         waits: &Path,
@@ -324,10 +344,11 @@ impl Machine {
         let mut sent = serde_json::to_vec(&asked)
             .map_err(|error| Stays::Here(format!("the job is not written: {error}")))?;
         sent.push(b'\n');
-        let (mut call, mut to, lines) = self
-            .call
-            .start()
-            .map_err(|error| self.call.unstarted(&error))?;
+        let Opened {
+            mut call,
+            mut to,
+            lines,
+        } = opened;
         let mut heard = Heard {
             job,
             said: Said {
@@ -434,8 +455,8 @@ impl Reach {
         }
     }
 
-    /// The call, its input and the lines it says.
-    fn start(&self) -> io::Result<(Call, Input, Receiver<String>)> {
+    /// Starts a call.
+    fn start(&self) -> io::Result<Opened> {
         match self {
             Reach::Program(call) => {
                 let mut command = Machine::command(call)?;
@@ -449,8 +470,11 @@ impl Reach {
                 else {
                     return Err(io::Error::other("the call has no input or output"));
                 };
-                let lines = Call::lines(output);
-                Ok((Call::Child(child), Input::Child(input), lines))
+                Ok(Opened {
+                    call: Call::Child(child),
+                    to: Input::Child(input),
+                    lines: Call::lines(output),
+                })
             }
             Reach::Door(socket) => {
                 let mut stream = Reach::knock(socket)?;
@@ -458,10 +482,23 @@ impl Reach {
                 let side = Side::of(stream.try_clone()?);
                 let input = Input::Door(Pieces(stream.try_clone()?));
                 let code = side.code();
-                Ok((Call::Door { stream, code }, input, Call::lines(side)))
+                Ok(Opened {
+                    call: Call::Door { stream, code },
+                    to: input,
+                    lines: Call::lines(side),
+                })
             }
         }
     }
+}
+
+/// A call that has begun, before anything went over.
+pub(crate) struct Opened {
+    call: Call,
+    /// Where the job goes in.
+    to: Input,
+    /// What it says.
+    lines: Receiver<String>,
 }
 
 /// Where a job goes in.
