@@ -107,7 +107,7 @@ const UNPROVEN: &str = "build-unproven";
 /// When a build ended last, which the daemon follows.
 const BUILT: &str = "built";
 /// The file in which a commit names its compiler.
-const COMPILER: &str = "rust-toolchain.toml";
+pub(crate) const COMPILER: &str = "rust-toolchain.toml";
 
 /// The builds in a row that gave no program, with nothing that says that the code was at fault.
 #[derive(Serialize, Deserialize)]

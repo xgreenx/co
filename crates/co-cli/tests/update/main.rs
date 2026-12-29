@@ -1260,7 +1260,7 @@ impl Jobs for ActionsRun {
 }
 
 /// The way there and back: a revert of the pin serves the kept binary of build/rust, and the pin again its own, with
-/// no build and no question to GitHub.
+/// no build and no question to GitHub. Break: leave what cargo compiled and installed.
 #[test]
 fn builds_the_pinned_commit_and_goes_back_with_the_pin() {
     let checkout = Checkout::open();
@@ -1277,6 +1277,11 @@ fn builds_the_pinned_commit_and_goes_back_with_the_pin() {
     let pinned = checkout.pinned(&rev);
     assert_eq!(checkout.current(), format!("co-{pinned}"));
     assert_eq!(checkout.serves(), format!("built {pinned}"));
+    let left = ["target", "out"].map(|name| {
+        let builds = checkout._folder.path().join("co-update");
+        builds.join(name).exists()
+    });
+    assert_eq!(left, [false; 2]);
     assert_eq!(checkout.settings(), "one");
     assert_eq!(checkout.tables(), checkout.root.join("build"));
     let (folder, argv) = checkout
@@ -7910,6 +7915,77 @@ fn a_program_that_this_machine_built_goes_once_nothing_leads_to_it() {
     versions.requests.lock().whole()[2].0.clear();
     versions.go("0.4.0").expect("a look at the one that serves");
     assert_eq!(stay(), [false, true, true]);
+}
+
+/// Breaks: keep each folder for good; count from a version that is not on main; or remove one of the last ten, that of the
+/// version before, that of an open request, or a compiler that one of them names.
+#[test]
+fn what_old_versions_left_goes_once_ten_newer_ones_are_there() {
+    let mut versions = Versions::open("");
+    versions.approved = true;
+    let folder = versions.checkout._folder.path().to_owned();
+    let program = folder.join("program");
+    let toolchains = folder.join("co-update/toolchains");
+    for name in ["1.100.1", "1.101.0", "cargo-home"] {
+        fs::create_dir_all(toolchains.join(name)).expect("a folder");
+    }
+    let bin = toolchains.join(Compiler::SERVES.version()).join("bin");
+    fs::create_dir(&bin).expect("a folder");
+    let cargo = folder.join("tools/cargo");
+    let cargo = format!("#!/bin/sh\nexec '{}' \"$@\"\n", cargo.display());
+    bin.join("cargo").script(&cargo).expect("its cargo");
+    bin.join("rustc").script("#!/bin/sh\n").expect("its rustc");
+    versions.checkout.toolchains = Some(OwnToolchains {
+        folder: toolchains.clone(),
+        compiler: Compiler::SERVES,
+        archives: &[],
+    });
+    // The oldest of the last ten names the compiler before.
+    for (at, compiler) in ["1.100.1"].into_iter().chain(["1.101.0"; 9]).enumerate() {
+        let named = format!("[toolchain]\nchannel = \"{compiler}\"\n");
+        fs::write(program.join("rust-toolchain.toml"), named).expect("a file");
+        fs::write(program.join("co"), format!("later {at}")).expect("a file");
+        versions.commits.push(program.commit_all("later"));
+    }
+    program.run(&["tag", "0.5.0"]);
+    let of = |rev: &str| folder.join("co-update/versions").join(rev);
+    for rev in &versions.commits {
+        fs::create_dir_all(of(rev).join("checkout")).expect("a folder");
+    }
+    let newest = versions.commits.last().expect("a commit").clone();
+    versions.checkout.keeps(&newest, ("0.5.0", HERE), RELEASED);
+    let request = serde_json::to_vec(&Origin::link(2)).expect("a request");
+    fs::write(of(&versions.commits[1]).join("request.json"), request)
+        .expect("its request");
+
+    versions.go("0.5.0").expect("a request");
+    let open = ("co-0.3.0".to_owned(), String::new());
+    versions.requests.lock().whole().push(open);
+    versions.origin.run(&["branch", "co-0.3.0", "main"]);
+    versions.go("0.5.0").expect("live");
+    let gone = |versions: &Versions| -> Vec<usize> {
+        let all = versions.commits.iter().enumerate();
+        all.filter(|(_, rev)| !of(rev).exists())
+            .map(|(at, _)| at)
+            .collect()
+    };
+    // The first serves before, the request of the second is open, and ten came after the third.
+    assert_eq!(gone(&versions), [2]);
+    assert!(toolchains.join("1.100.1").exists());
+
+    versions.requests.lock().whole()[1].0.clear();
+    versions.go("0.5.0").expect("a look at the one that serves");
+    assert_eq!(gone(&versions), [1, 2]);
+
+    fs::remove_dir_all(of(&versions.commits[3])).expect("a folder");
+    versions.go("0.5.0").expect("a look at the one that serves");
+    assert_eq!(gone(&versions), [1, 2, 3]);
+    let mut left: Vec<_> = fs::read_dir(&toolchains)
+        .expect("the compilers")
+        .map(|entry| entry.expect("one").file_name())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["1.101.0", "cargo-home", "lock"]);
 }
 
 /// A version's request says how to link it, or is linked to the row that the call names; either way it says what its author
