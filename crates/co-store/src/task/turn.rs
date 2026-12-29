@@ -1614,7 +1614,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
 
     /// The team leads of a PR: those the task lists, else the standing members whose team-lead verdict counts at `sha`;
     /// the task's managers in a company without a team lead.
-    pub(super) fn led_by(
+    pub(crate) fn led_by(
         &mut self,
         pr: &impl NamesChange,
         sha: Option<&Sha>,

@@ -49,7 +49,10 @@ pub use stands::{
 };
 
 use crate::{
-    members::stands::Reasons,
+    members::stands::{
+        Reasons,
+        Told,
+    },
     reader::Reader,
     runs::{
         RunsRoute,
@@ -168,8 +171,13 @@ where
         let mut open = self.kept.read(|index, _| index.shared())?;
         open.retain(|task| task.open());
         // The files and whose move the requests wait for are read once the staff is free again.
+        let told = Told {
+            questions: &questions,
+            tests: &tests,
+            movers: &*self.movers,
+        };
         for task in &open {
-            reasons.task(task, &questions, &tests, &reader, &*self.movers);
+            reasons.task(task, &told, &reader);
         }
         reasons.queued(&tests);
         reasons.asked(self.asks());

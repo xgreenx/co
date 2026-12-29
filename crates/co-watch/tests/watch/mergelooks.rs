@@ -816,11 +816,11 @@ fn an_author_hears_once_of_each_thing_that_they_clear() {
     let short = commit_id(HEAD).short_sha().to_string();
 
     assert_eq!(
-        desk.hears(&mut told, lacking("", &[failed.clone()])),
+        desk.hears(&mut told, lacking("", slice::from_ref(&failed))),
         nothing
     );
     assert_eq!(
-        desk.hears(&mut told, lacking("", &[failed.clone()])),
+        desk.hears(&mut told, lacking("", slice::from_ref(&failed))),
         nothing
     );
     let both = lacking("", &[failed.clone(), base.clone(), hold.clone()]);
@@ -834,7 +834,10 @@ fn an_author_hears_once_of_each_thing_that_they_clear() {
     let runs = (Mover::Nobody(Comes::Checks), "its checks still run");
     assert_eq!(desk.hears(&mut told, lacking("", &[runs])), nothing);
     let again = to_author(format!("{URL} at {short} waits for you:\n- {}", failed.1));
-    assert_eq!(desk.hears(&mut told, lacking("", &[failed.clone()])), again);
+    assert_eq!(
+        desk.hears(&mut told, lacking("", slice::from_ref(&failed))),
+        again
+    );
     let newer = Awaits {
         head: Some(commit_id("89abcdef0123")),
         ..lacking("", &[failed])
@@ -883,7 +886,7 @@ fn a_request_is_handed_in_and_merged_by_hand_once_nothing_else_is_missing() {
     assert_eq!(desk.hears(&mut told, reviewed), nothing);
     let asked = Awaits {
         silent: false,
-        ..lacking("", &[by_hand.clone()])
+        ..lacking("", slice::from_ref(&by_hand))
     };
     assert_eq!(desk.hears(&mut told, asked), nothing);
     let [(to, text)] = &desk.hears(&mut told, lacking("", &[by_hand]))[..] else {

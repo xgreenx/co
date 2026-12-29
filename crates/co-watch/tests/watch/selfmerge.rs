@@ -1012,7 +1012,7 @@ fn the_author_of_a_linked_request_hears_nothing_of_it_from_here() {
 impl Desk {
     /// A line of a peer, `id`, on [`SECOND`], whose author has none.
     fn beside(id: &str) -> Desk {
-        let mut desk = Desk::open();
+        let desk = Desk::open();
         desk.says(URL, Ok(Standing::Waits));
         desk.peer_asks(id, HEAD);
         desk
