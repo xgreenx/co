@@ -118,8 +118,8 @@ fn the_team_lead_hears_of_the_same_files_once_across_starts_and_pushes() {
 }
 
 /// The code before a change does not compile, and that of the change does. Breaks: call it a fault of the tool, or one that a
-/// later try mends; leave out the commit or why; let the merge of ours go unheard; or ask a team lead about a request from
-/// outside, whose author can't mend it.
+/// later try mends; leave out the commit or why; or let a merge go unheard, one from outside too: a stranger chooses the
+/// commit that they branch from.
 #[test]
 fn a_fault_of_the_commit_before_a_change_is_told_as_its_own() {
     const OLD: &str = "onchain/program/src/lib.rs";
@@ -138,10 +138,6 @@ fn a_fault_of_the_commit_before_a_change_is_told_as_its_own() {
             .stops(&pull(URL).into(), &head, &UnreadFiles::default());
         case.gaps_told(&mut told);
         let sent = case.gaps_told(&mut told);
-        if outside {
-            assert_eq!((stop, sent), (None, Vec::new()));
-            continue;
-        }
         assert!(matches!(stop, Some(Gap::Base(_))), "{stop:?}");
         let [tell] = sent.as_slice() else {
             panic!("one message: {sent:?}")

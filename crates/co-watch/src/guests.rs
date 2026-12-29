@@ -206,13 +206,10 @@ impl FromOutside for Linted {
             let first = cut.keys().nth(UNREAD).cloned();
             if let Some(rest) = first.map(|first| cut.split_off(&first)) {
                 let name = format!("{} more files", rest.len());
-                let all = |is: fn(&Gap) -> bool| rest.values().all(is);
-                let gap = if all(|gap| matches!(gap, Gap::NotYet(_))) {
-                    Gap::NotYet(MANY.to_owned())
-                } else if all(|gap| matches!(gap, Gap::Base(_))) {
-                    Gap::Base(MANY.to_owned())
-                } else {
-                    Gap::Author(MANY.to_owned())
+                let waits = rest.values().all(|gap| matches!(gap, Gap::NotYet(_)));
+                let gap = match waits {
+                    true => Gap::NotYet(MANY.to_owned()),
+                    false => Gap::Author(MANY.to_owned()),
                 };
                 cut.insert(name, gap);
             }

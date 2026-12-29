@@ -126,6 +126,11 @@ pub enum Gap {
 }
 
 impl Gap {
+    /// Whether a team lead lets a file pass that it keeps: neither time nor the author ends it.
+    fn is_for_a_lead(&self) -> bool {
+        matches!(self, Gap::Base(_) | Gap::Tool(_))
+    }
+
     /// Why, in one sentence.
     pub fn why(&self) -> &str {
         match self {
@@ -245,21 +250,11 @@ impl Linted {
         gaps
     }
 
-    /// Whether `gap` is one that a team lead lets pass: neither time nor the author helps. A fault of the commit before the
-    /// change keeps nothing of a request from outside: no push of its author mends that, and people read it whole.
-    fn is_for_a_lead(&self, gap: &Gap) -> bool {
-        match gap {
-            Gap::Tool(_) => true,
-            Gap::Base(_) => self.origin != Origin::Outside,
-            Gap::NotYet(_) | Gap::Author(_) => false,
-        }
-    }
-
     /// The files that a lint which refuses by `rules` can't read, where that is for a team lead to let pass.
     pub fn unread_by_tool(&self, rules: &LintRules) -> UnreadFiles {
         let mut files = UnreadFiles::default();
         for (lint, file, gap) in self.unread_files() {
-            if self.is_for_a_lead(gap) && rules.refuses(lint) {
+            if gap.is_for_a_lead() && rules.refuses(lint) {
                 let lints = files.0.entry(file.to_owned()).or_default();
                 lints.insert(lint.to_string());
             }
@@ -289,13 +284,8 @@ impl Linted {
         }
         // What the author mends is told first.
         let counts = |lint: &LintName, file: &str, gap: &Gap| {
-            let keeps = match gap {
-                Gap::NotYet(_) | Gap::Author(_) => true,
-                Gap::Tool(_) | Gap::Base(_) => {
-                    self.is_for_a_lead(gap) && !passed.has(file, lint.as_str())
-                }
-            };
-            rules.refuses(lint) && keeps
+            let passes = gap.is_for_a_lead() && passed.has(file, lint.as_str());
+            rules.refuses(lint) && !passes
         };
         let gaps = self.gaps(counts);
         let (last, files) = gaps.last_key_value()?;
@@ -306,7 +296,7 @@ impl Linted {
             Gap::NotYet(_) => Gap::NotYet(one()),
             // A team lead lets each file pass by its name.
             Gap::Tool(_) | Gap::Base(_) => {
-                let of_lead = gaps.iter().filter(|(gap, _)| self.is_for_a_lead(gap));
+                let of_lead = gaps.iter().filter(|(gap, _)| gap.is_for_a_lead());
                 let all: Vec<String> = of_lead
                     .map(|(gap, files)| Linted::told(gap, files, usize::MAX))
                     .collect();
