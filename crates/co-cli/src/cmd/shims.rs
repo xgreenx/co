@@ -106,9 +106,11 @@ use crate::{
 };
 
 mod format;
-mod git;
+mod formatters;
+pub(crate) mod git;
 pub(crate) mod push_stop;
 mod tools;
+mod workflow;
 
 pub use tools::Tools;
 

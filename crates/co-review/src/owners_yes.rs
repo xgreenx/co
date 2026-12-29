@@ -114,6 +114,7 @@ impl OwnersYes {
                 unled: true,
                 beside: None,
                 lifts: Default::default(),
+                judged: Vec::new(),
                 back: Vec::new(),
                 taken: None,
             };

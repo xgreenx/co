@@ -26,6 +26,7 @@ mod mends;
 mod package;
 mod parts;
 mod picked;
+mod pinned;
 mod programs;
 mod push;
 mod quiet;
@@ -129,6 +130,10 @@ pub use mends::{
 };
 pub use parts::Parts;
 pub use picked::PickedTests;
+pub use pinned::{
+    Lacking,
+    Pinned,
+};
 pub use push::{
     Cleared,
     OfPush,

@@ -31,6 +31,9 @@ pub trait KnowsYes: Send + Sync {
     /// Whether `id` holds for the merge of `pr` and does not link it, so that others say whether its words cover it.
     fn asks_covers(&self, pr: &PullRequestRef, id: DecisionId) -> Result<bool, Refusal>;
 
+    /// Whether `id` holds for the merge of `pr`, whoever has yet to say what of it.
+    fn holds(&self, pr: &PullRequestRef, id: DecisionId) -> Result<bool, Refusal>;
+
     /// What the facts say of the pinned line that a change of `files` in `repo` moves.
     fn pin(&self, repo: &Repo, files: &[FileDiff]) -> Result<Pin, GitHubError>;
 }
@@ -45,6 +48,10 @@ pub(crate) struct Unasked<'a> {
 impl KnowsYes for Unasked<'_> {
     fn asks_covers(&self, pr: &PullRequestRef, id: DecisionId) -> Result<bool, Refusal> {
         Ok(self.listed && self.yes.asks_covers(pr, id)?)
+    }
+
+    fn holds(&self, pr: &PullRequestRef, id: DecisionId) -> Result<bool, Refusal> {
+        self.yes.holds(pr, id)
     }
 
     fn pin(&self, _: &Repo, _: &[FileDiff]) -> Result<Pin, GitHubError> {

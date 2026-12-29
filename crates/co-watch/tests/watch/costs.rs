@@ -17,10 +17,12 @@ use co_core::{
     At,
     Body,
     Build,
+    ChangeName,
     Config,
     Decision,
     Home,
     Left,
+    Live,
     LookOpened,
     PrRow,
     PrSettled,
@@ -50,10 +52,10 @@ use co_fixtures::{
         line,
     },
     github::{
-        ALL_METHODS,
         FakeGitHub,
         app,
         ci_at,
+        open_state,
     },
     pr,
     settings::{
@@ -147,6 +149,10 @@ use co_watch::{
         Looked,
     },
     leftapprovals::LeftApprovalsDuty,
+    leftover::{
+        LeftoverDuty,
+        WritesLeftover,
+    },
     leftrows::LeftRows,
     looktells::LookTells,
     offers::{
@@ -215,6 +221,15 @@ const MEMBER: &str = "local_peer";
 const FIRST: &str = pr!(100);
 /// The look at the open requests, which the listener's events begin.
 const OPEN_REQUESTS: &str = "open-requests";
+
+/// No row is written.
+struct Unwritten;
+
+impl WritesLeftover for Unwritten {
+    fn write(&self, _: &TaskId, _: &ChangeName) -> Result<Option<String>, Refusal> {
+        Ok(None)
+    }
+}
 
 /// Nobody is at rest, and no look is written.
 struct NoLooks;
@@ -337,16 +352,8 @@ impl Tells for FakeGitHub {
         };
         self.head_states.insert(url.to_owned(), head);
         let merge = MergeState {
-            status: MergeStatus::Clean,
-            decision: None,
-            rebaseable: true,
             state,
-            stacked_on: None,
-            into_default: true,
-            by_itself: false,
-            landed: None,
-            vetoers: Vec::new(),
-            methods: ALL_METHODS,
+            ..open_state(MergeStatus::Clean)
         };
         self.merge_state.insert(url.to_owned(), merge);
         let checks = ci_at(head_at.as_str(), Some(RollupState::Success), "page", "main");
@@ -552,6 +559,15 @@ impl Company {
         )
     }
 
+    fn leftover(&self) -> LeftoverDuty<Unwritten> {
+        LeftoverDuty {
+            staff: self.staff(),
+            sends: self.desk.duties.sends.clone(),
+            writer: Unwritten,
+            tried: Vec::new(),
+        }
+    }
+
     /// A look at the open requests after `last`, with what `moved` since, and what it asked for.
     fn look(&self, last: &Told, moved: &MovedRepos) -> (Told, Cost) {
         let config = Config::load(&Build::compiled()).unwrap();
@@ -735,7 +751,7 @@ impl Company {
         let staff = self.staff();
         let (news, board) = (
             CallNews::of(Arc::clone(&self.desk.room)),
-            CallBoard::default(),
+            CallBoard::of(Live::default()),
         );
         let drafts = Arc::new(Seats::drafts(&self.desk, &staff, &board, &news));
         Calls {
@@ -811,7 +827,12 @@ impl Company {
     }
 
     fn crowded(&self) -> Crowded<FakeGitHub> {
-        Judge::over(&self.desk, Arc::clone(&self.github), CallBoard::default()).duty()
+        Judge::over(
+            &self.desk,
+            Arc::clone(&self.github),
+            CallBoard::of(Live::default()),
+        )
+        .duty()
     }
 
     /// The duty over a merge line on each request.
@@ -945,6 +966,16 @@ fn the_last_merge_duty_asks_for_all_merges_at_once() {
         company.turns(company.last_merge())
     });
     line(LastMerge::<FakeGitHub, NoLooks>::NAME).holds_costs(&few, &many);
+}
+
+/// Break: read a task again for each of its merged requests.
+#[test]
+fn the_leftover_duty_reads_each_task_once() {
+    let [few, many] = [FEW, MANY].map(|size| {
+        let company = Company::of(size, Requests::Merged);
+        company.turns(company.leftover())
+    });
+    line(LeftoverDuty::<Unwritten>::NAME).holds_costs(&few, &many);
 }
 
 /// A look at every open request, then one after the end of a check at the head of one.

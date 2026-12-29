@@ -21,6 +21,7 @@ use co_review::{
     split::SplitAnswer,
     steps::{
         Apart,
+        ONE_LOOK,
         Stepped,
     },
 };
@@ -31,6 +32,7 @@ use co_store::{
     order::Subtask,
     steps::{
         GivenSteps,
+        Sight,
         Steps,
     },
     task::{
@@ -178,8 +180,13 @@ impl PlanStepsArgs {
                 "{before} requests merged before these steps were written: mark each step they did with `--done`.\n"
             )),
         }
-        if let Some(apart) = Apart::of(&row, &stepped.steps).filter(|_| writes) {
-            told.push_str(&apart.to_string());
+        if writes {
+            let last = stepped.steps.iter().last();
+            if last.and_then(|step| step.text.sight()) == Some(Sight::Live) {
+                told.push_str(&format!("{ONE_LOOK}\n"));
+            }
+            let apart = Apart::of(&row, &stepped.steps);
+            told.extend(apart.map(|apart| apart.to_string()));
         }
         if stepped.reopened {
             let Subtask { task, row } = &row;

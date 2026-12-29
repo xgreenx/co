@@ -273,6 +273,9 @@ use sha2::{
 };
 use tempfile::TempDir;
 
+#[cfg(target_os = "macos")]
+mod sandbox;
+
 /// A stand-in for cargo: it writes a binary into cargo's target folder, under a configured target triple as cargo does,
 /// names it in a compiler-artifact line as cargo writes one, after a line that is not JSON, one that is no object and a
 /// library's artifact and before another binary's, counts its builds, takes SLOW seconds when set, and with MOVE set
@@ -3505,7 +3508,6 @@ fn only_the_files_the_services_read_once_restart_them() {
             "shell.toml",
             "slack.toml",
             "tests.toml",
-            "times.toml",
             "triggers.toml",
             "unreleased.toml",
             "wake.toml"
@@ -3539,49 +3541,6 @@ fn a_job_with_a_stale_code_requirement_is_loaded_again_from_its_plist() {
         "the other jobs are kickstarted"
     );
     assert_eq!(checkout.markers(), BTreeSet::new());
-}
-
-/// launchd loads no job for a program inside a sandbox, so one that is unloaded there stays down. The test starts itself
-/// again inside one. Break: unload the job first, or only say that launchd refused.
-#[cfg(target_os = "macos")]
-#[test]
-fn a_job_that_could_not_be_loaded_again_stays_loaded() {
-    const WITHIN: &str = "CO_TEST_WITHIN";
-    if env::var_os(WITHIN).is_none() {
-        let ran = Command::new(co_core::SANDBOX)
-            .args(["-p", "(version 1)(allow default)"])
-            .arg(env::current_exe().expect("this program"))
-            .args([
-                "--exact",
-                "a_job_that_could_not_be_loaded_again_stays_loaded",
-                "--nocapture",
-            ])
-            .env(WITHIN, "1")
-            .output()
-            .expect("the sandbox");
-        let said = String::from_utf8_lossy(&ran.stdout);
-        let why = String::from_utf8_lossy(&ran.stderr);
-        assert!(
-            ran.status.success() && said.contains("1 passed"),
-            "{said}{why}"
-        );
-        return;
-    }
-    let checkout = Checkout::open();
-    let job = Job::Daemon.to_string();
-
-    let ran = checkout.update(&[("LOADED", "1"), ("STALE", &job)]);
-
-    let launches = checkout.launches();
-    let daemon: Vec<&String> =
-        launches.iter().filter(|line| line.contains(&job)).collect();
-    assert_eq!(
-        daemon,
-        [&format!("print gui/{}/{job}", getuid().as_raw())],
-        "nothing ends it"
-    );
-    assert!(ran.err.contains("outside the lock"), "{}", ran.err);
-    assert_eq!(checkout.markers(), [".co-restart-daemon".to_owned()].into());
 }
 
 /// A new binary in between keeps the job's marker. Break: write the plist after the bootout, or the markers anew.

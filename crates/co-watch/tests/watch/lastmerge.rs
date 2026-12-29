@@ -328,7 +328,7 @@ impl Case {
     fn reviews_outside() -> Case {
         let case = Case::new();
         let row = format!(
-            "| Menu. {URL} | dry-peer (took; was free (developer)) | none, a review | open |"
+            "| Menu. {URL} | dry-peer (took; was free (developer)) | review {URL} | open |"
         );
         let plan =
             format!("| task | owner | files | state |\n|---|---|---|---|\n{row}\n");

@@ -14,6 +14,7 @@ use std::{
 
 use co_core::{
     Decision,
+    DecisionId,
     Group,
     MANAGER,
     MergeTable,
@@ -56,6 +57,7 @@ use co_store::{
     task::{
         ChangedPaths,
         Judge,
+        LinkedRequest,
         MissingError,
         NoReviews,
         OwnChecks,
@@ -258,6 +260,8 @@ enum Waits<'p> {
     Ready,
     /// The owner, whose merge the table makes it.
     Owner,
+    /// A manager, who merges it by this decision of the owner.
+    Decided(DecisionId),
     /// Its author, a person outside the company.
     Author(&'p Login),
     /// The end of a member's hold.
@@ -282,6 +286,8 @@ struct Unmerged<'p> {
     holds: Vec<HeldPr>,
     /// Whether the table makes its merge the owner's.
     owned: bool,
+    /// The decision of the owner that it names, where that holds for it.
+    decided: Option<DecisionId>,
 }
 
 impl<'p> Unmerged<'p> {
@@ -314,7 +320,7 @@ impl<'p> Unmerged<'p> {
         waits.extend(self.holds.into_iter().map(Waits::Lift));
         if waits.is_empty() {
             waits.push(match self.head.outside() {
-                _ if self.owned => Waits::Owner,
+                _ if self.owned => self.decided.map_or(Waits::Owner, Waits::Decided),
                 false => Waits::Line,
                 true => Waits::Author(&self.head.author),
             });
@@ -339,6 +345,9 @@ impl fmt::Display for Waits<'_> {
             Waits::Changes => f.write_str("the changes a review on GitHub asks for"),
             Waits::Ready => f.write_str("its author to mark it ready"),
             Waits::Owner => write!(f, "{OWNER}'s merge"),
+            Waits::Decided(id) => {
+                write!(f, "a {MANAGER}'s merge by {OWNER}'s decision {id}")
+            }
             Waits::Lift(HeldPr {
                 by,
                 at,
@@ -403,21 +412,26 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
             yes: &*self.yes,
             config: &set.config,
         };
-        // Whether the owner merges it, and whose word it lacks for that. Whoever opened one from outside merges it, whatever
+        // Whether the owner merges it, whose word it lacks for that, and the decision that holds for it. Whoever opened one from outside merges it, whatever
         // the table says of the repository.
         let whose = |one: &Followed, head: &Head, said: &Said| {
             if head.outside() {
-                return Ok((false, None));
+                return Ok((false, None, None));
             }
             let pr = &one.pr;
             let files = self.github.whole_files(pr).map_err(Refusal::of)?;
             let ruling = judge.over(pr, said, files.as_deref(), &NoReviews);
             if ruling.map_err(Refusal::of)? == Ruling::Company {
-                return Ok((false, None));
+                return Ok((false, None, None));
             }
             let files = || Ok(files.as_deref());
             let unsaid = words.unsaid(&one.task, (pr, &head.sha), said, files)?;
-            Ok::<_, Refusal>((true, unsaid))
+            let named = one.task.request(pr).and_then(LinkedRequest::decision);
+            let decided = match named {
+                Some(id) if self.yes.holds(pr, id)? => Some(id),
+                _ => None,
+            };
+            Ok::<_, Refusal>((true, unsaid, decided))
         };
         let mut seen = BTreeMap::new();
         let mut due = Vec::new();
@@ -439,9 +453,9 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
                     match one.approved(&head.sha, &mut carry, &own) {
                         Ok(Some(standing)) if kept.due(standing.at, now) => {
                             match whose(one, head, &standing.said) {
-                                Ok((owned, unsaid)) => {
+                                Ok(whose) => {
                                     kept.told = Some(now);
-                                    due.push((one, head, standing, (owned, unsaid)));
+                                    due.push((one, head, standing, whose));
                                 }
                                 // It stays untold, too: whose merge it is, or whose word it lacks, is not known.
                                 Err(error) => {
@@ -471,7 +485,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
         self.unread |= !unread.is_empty();
         let directory = self.staff.reach()?.directory;
         let mut lines: BTreeMap<&str, String> = BTreeMap::new();
-        for (one, head, Standing { at, missing, .. }, (owned, unsaid)) in due {
+        for (one, head, Standing { at, missing, .. }, (owned, unsaid, decided)) in due {
             if unread.why(&one.pr).is_some() {
                 // The next pass tells of it, with whether it conflicts.
                 if let Some(kept) = seen.get_mut(&one.pr.to_string()) {
@@ -491,6 +505,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
                 asks_changes: state.is_some_and(MergeState::asks_changes),
                 holds: self.room.held(&directory, slice::from_ref(&one.pr)),
                 owned,
+                decided,
             };
             let waits: Vec<String> =
                 unmerged.waits().iter().map(Waits::to_string).collect();

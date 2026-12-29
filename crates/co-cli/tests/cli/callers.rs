@@ -71,6 +71,7 @@ use co_lints::{
     Gap,
     Lint,
     Linted,
+    Origin,
 };
 use co_review::{
     answers::Callers as _,
@@ -465,7 +466,10 @@ fn the_lints_of_a_request_are_the_daemon_s_answer() -> Outcome {
     }
     .serve(move |asked: Request<LintAsk>| {
         assert_eq!(asked.route, LintRoute::NAME);
-        linted.outside = asked.ask.base == outside_s;
+        linted.origin = match asked.ask.base == outside_s {
+            true => Origin::Outside,
+            false => Origin::Ours,
+        };
         heard.lock().expect("the asks").push(asked.ask);
         Answer::of(&linted)
     });
@@ -642,7 +646,7 @@ fn a_start_with_an_index_and_no_list_of_its_tests_is_handed_over_once() -> Outco
         if fs::remove_file(&pack).is_ok() {
             count.fetch_add(1, Ordering::Relaxed);
             let index = format!(
-                r#"{{"commit":"{base}","items":[],"files":[],"tests":{{"commit":"{base}","left_out":[],"lacks":["`yard` is gone"],
+                r#"{{"commit":"{base}","items":[],"files":[],"tests":{{"commit":"{base}","files":[],"left_out":[],"lacks":["`yard` is gone"],
                     "scripts":{{}},"links":{{"packages":{{}},"pieces":[]}}}}}}"#
             );
             let index = Index::read(index.as_bytes()).expect("an index");

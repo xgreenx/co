@@ -115,6 +115,41 @@ pub struct TaskFolder {
     clock: Hands,
 }
 
+/// A store in which a test opens tasks.
+pub trait OpensTasks {
+    /// A new task `title` on the company's repo, opened by `session` under the company's routing and build; refused as the
+    /// store refuses it.
+    fn open_task(
+        &self,
+        title: &str,
+        session: &Session,
+        company: (&Routing, &Build),
+    ) -> Result<Task, LoadError>;
+}
+
+impl OpensTasks for Store {
+    fn open_task(
+        &self,
+        title: &str,
+        session: &Session,
+        (routing, build): (&Routing, &Build),
+    ) -> Result<Task, LoadError> {
+        let mut writer = Writer {
+            session,
+            routing,
+            carry: &mut NoCarry,
+        };
+        self.write(|write| {
+            let created = Created {
+                title: title.to_owned(),
+                repos: vec![REPO.into()],
+                differs: None,
+            };
+            write.create(created, "", writer.again(), build)
+        })
+    }
+}
+
 impl TaskFolder {
     /// A new empty folder under a temporary suite, its clock at [`AT`].
     pub fn open() -> TaskFolder {
@@ -156,24 +191,8 @@ impl TaskFolder {
 
     /// A new task `title` on the company's repo, opened by `session`.
     pub fn create(&self, title: &str, session: &Session) -> Task {
-        let mut writer = Writer {
-            session,
-            routing: &self.routing,
-            carry: &mut NoCarry,
-        };
         self.store
-            .write(|write| {
-                write.create(
-                    Created {
-                        title: title.to_owned(),
-                        repos: vec![REPO.into()],
-                        differs: None,
-                    },
-                    "",
-                    writer.again(),
-                    &self.build,
-                )
-            })
+            .open_task(title, session, (&self.routing, &self.build))
             .expect("a new task")
     }
 
@@ -412,6 +431,7 @@ pub fn verdict_of(role: &str, decision: Decision) -> Verdict {
         unled: false,
         beside: None,
         lifts: BTreeMap::new(),
+        judged: Vec::new(),
         back: Vec::new(),
         taken: None,
     }

@@ -71,7 +71,7 @@ const WRITTEN: &str = r#"
             }
         },
         "copies":[
-            {"file":"src/lamp.rs","first":3,"lines":9,"other":"src/lantern.rs","stands":7,"mark":11}
+            {"file":"src/lamp.rs","first":3,"lines":9,"stands":[{"file":"src/lantern.rs","line":7}],"mark":11}
         ],
         "uncalled":[{"at":{"file":"src/lamp.rs","line":3},"name":"lamp::off"}],
         "scripts":{
@@ -82,6 +82,7 @@ const WRITTEN: &str = r#"
         },
         "contracts":{"read":["Lamp.sol"],"places":[]},
         "built":["build.rs"],
+        "parsed":["fuzz/lamp.rs"],
         "guards":[
             {
                 "folder":"contracts/",

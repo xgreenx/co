@@ -35,7 +35,7 @@ serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-# yaml-rust2: the inputs a workflow's file names.
+# yaml-rust2: the inputs a workflow's file names, and what it reads of its run.
 yaml-rust2.workspace = true
 
 [features]

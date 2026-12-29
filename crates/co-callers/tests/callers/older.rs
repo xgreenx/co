@@ -29,6 +29,7 @@ use co_callers::{
     NoIndex,
     Reading,
     Shelf,
+    Why,
 };
 use co_core::{
     Sha,
@@ -243,31 +244,31 @@ fn an_older_index_that_does_not_read_is_none() {
     assert!(case.answers());
 
     let head = |form: u32| folder.join(format!("{}.{form}-second.gz", case.head));
-    let index = fs::read(head(5)).expect("an index");
+    let index = fs::read(head(6)).expect("an index");
     let note = r#"{"v1":{"base":null,"reading":{"index":{"unread":{}}}}}"#;
     for text in [
         "{\"v2\":[]}\n{}".to_owned(),
         format!("{note}\n{{\"v2\":[]}}"),
     ] {
-        write(&head(5), &text);
+        write(&head(6), &text);
         assert!(!case.answers(), "{text}");
     }
     for length in [0, index.len() / 2] {
-        fs::write(head(5), &index[..length]).expect("written");
+        fs::write(head(6), &index[..length]).expect("written");
         case.drop_rest();
         assert!(!case.answers(), "{length} bytes, as a power cut leaves it");
     }
-    fs::write(head(5), &index).expect("written");
+    fs::write(head(6), &index).expect("written");
     write(
-        &folder.join(format!("{}.5-second.gz", case.base)),
+        &folder.join(format!("{}.6-second.gz", case.base)),
         "{\"v2\":[]}\n{}",
     );
     assert!(case.answers(), "the head reads, and its base does not");
-    fs::remove_file(head(5)).expect("gone");
-    fs::write(head(4), index).expect("written");
+    fs::remove_file(head(6)).expect("gone");
+    fs::write(head(5), index).expect("written");
     assert!(!case.answers());
     case.drop_rest();
-    assert!(!head(4).exists());
+    assert!(!head(5).exists());
 }
 
 /// Breaks: ask the shelf of our requests for a stranger's head after an update, or let its older index go.
@@ -329,7 +330,7 @@ fn the_older_indexes_have_as_much_room_as_the_others() {
     let case = Case::new();
     case.folder().update("before");
     let file = |commit: &Sha| {
-        let path = case.folder().join(format!("{commit}.5-before.gz"));
+        let path = case.folder().join(format!("{commit}.6-before.gz"));
         fs::File::options()
             .write(true)
             .create(true)
@@ -369,4 +370,47 @@ fn an_index_that_may_not_be_read_stays() {
     assert!(case.shelf.holds(&case.main).is_err());
     allow(0o600);
     assert!(case.shelf.holds(&case.main).expect("a look"));
+}
+
+/// Breaks: take a head for unread since a new version has not read it; or for answered without the commit that it is compared
+/// with.
+#[test]
+fn a_head_is_answered_by_any_maker_that_has_its_base() {
+    let case = Case::new();
+    let answers = |head: &Sha| case.shelf.answers(head).expect("a look");
+    assert!(answers(&case.head));
+    case.folder().update("before");
+    assert!(answers(&case.head), "by the version before");
+    assert!(!answers(&"c".repeat(40).parse().expect("a commit")));
+    let base = format!("{}.6-before.gz", case.base);
+    fs::remove_file(case.folder().join(base)).expect("gone");
+    assert!(!answers(&case.head), "without its base");
+}
+
+/// Breaks: count a repository as read since its main branch is known, or since it was refused before a project named it; or as
+/// new since the version is, since its newest commit has no index yet, or since that one can have none.
+#[test]
+fn a_repository_is_new_until_something_of_it_was_read() {
+    let case = Case::new();
+    let state = tempfile::tempdir().expect("a folder");
+    let new = Shelf::of(state.path(), &"a/new".parse().expect("a repository"));
+    let is_new = |shelf: &Shelf| shelf.is_new().expect("a look");
+    assert!(is_new(&new));
+    let folder = state.path().join("indexes/a/new");
+    fs::create_dir_all(&folder).expect("a folder");
+    let unread = r#"{"v1":{"unread":"no project"}}"#;
+    fs::write(folder.join("main.json"), unread).expect("written");
+    assert!(is_new(&new), "it was refused");
+    new.keep_main(&case.main).expect("kept");
+    assert!(is_new(&new), "a build that never ended");
+    let nothing = NoIndex::Never(Why::Hindered("no code".to_owned()));
+    new.keep_none(&case.main, None, nothing).expect("kept");
+    assert!(!is_new(&new), "nothing is to be read there");
+
+    assert!(!is_new(&case.shelf));
+    case.folder().update("before");
+    assert!(!is_new(&case.shelf), "read by the version before");
+    let newest = "c".repeat(40).parse().expect("a commit");
+    case.shelf.keep_main(&newest).expect("kept");
+    assert!(!is_new(&case.shelf), "an earlier commit was read");
 }

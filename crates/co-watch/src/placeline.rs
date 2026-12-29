@@ -1273,7 +1273,10 @@ impl Hears for PlaceLine {
                 self.change(|line| line.retain(|one| !left(one)));
             }
         }
-        let frees = matches!(event.change, Some(PrChange::State | PrChange::Aside));
+        let frees = matches!(
+            event.change,
+            Some(PrChange::State | PrChange::Edited | PrChange::Aside)
+        );
         let ends =
             event.kind == Kind::WorkflowRun && !event.going && event.number.is_none();
         if (frees || gone || ends && self.mends(&event.repo))

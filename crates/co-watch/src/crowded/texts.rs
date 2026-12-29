@@ -116,7 +116,7 @@ impl Nearest<'_> {
         let other = self.author.filter(|author| *author != asker);
         let ask = other.map_or_else(String::new, |author| {
             format!(
-                "ask {author} first, by `co msg send {author} --body-file -`: a yes, or why not, comes within minutes. Then "
+                "ask {author} first, by `co msg send {author} --ask --body-file -`: a yes, or why not, comes within minutes. Then "
             )
         });
         format!(

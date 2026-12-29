@@ -52,7 +52,7 @@ const CARGO: &str = "cargo";
 const STARTS_ONE: [&str; 2] = ["--example", "--examples"];
 /// The folder of a package's examples.
 pub(crate) const EXAMPLES: &str = "examples";
-/// How many files all the code may name, each counted for each piece that names it.
+/// How many files a list may name, each counted for each piece and each build script that reads it.
 const MOST_READS: usize = 1_000_000;
 /// The usual file of a package's build script.
 pub(crate) const SCRIPT: &str = "build.rs";
@@ -253,17 +253,31 @@ impl Tests {
     }
 
     /// Those of `links`, the code of the commit of `files`, each piece of which is `spoken`, with the build `scripts` of its
-    /// packages by their folders.
+    /// packages by their folders. The compiler read `code`.
     pub(crate) fn of(
         mut links: Links,
         spoken: &[Spoken],
         scripts: &BTreeMap<String, Script>,
+        code: BTreeSet<String>,
         files: &Files<'_>,
     ) -> Result<Tests, RunError> {
         let ids = files.ids()?;
         let paths = Paths::of(&links, &ids);
+        let too_many = || {
+            let why = format!("its code names files more than {MOST_READS} times");
+            Ok(Tests::lacking(files.commit, why))
+        };
+        let mut read_by_scripts = BTreeMap::new();
+        let mut count = code.len();
+        for (folder, script) in scripts {
+            let found = paths.read_by_script(script, folder);
+            count += found.len();
+            if count > MOST_READS {
+                return too_many();
+            }
+            read_by_scripts.insert(script.package.clone(), found);
+        }
         let mut read = Vec::new();
-        let mut count = 0;
         for (piece, spoken) in links.pieces.iter().zip(spoken) {
             let home = paths.links.home_of(&piece.file);
             let home = home.map_or("", |(folder, _)| folder);
@@ -271,15 +285,10 @@ impl Tests {
             let found = paths.read(spoken, home, &[home, beside], piece.for_tests);
             count += found.len();
             if count > MOST_READS {
-                let why = format!("its code names files more than {MOST_READS} times");
-                return Ok(Tests::lacking(files.commit, why));
+                return too_many();
             }
             read.push(found);
         }
-        let read_by = |(folder, script): (&String, &Script)| {
-            (script.package.clone(), paths.read_by_script(script, folder))
-        };
-        let read_by_scripts = scripts.iter().map(read_by).collect();
         let untold = scripts.values().filter(|one| one.again == Again::Untold);
         let lacks = untold.map(|script| {
             format!(
@@ -294,7 +303,7 @@ impl Tests {
         Ok(Tests {
             commit: files.commit.clone(),
             links,
-            files: BTreeSet::new(),
+            files: code,
             scripts: read_by_scripts,
             left_out: BTreeSet::new(),
             lacks,

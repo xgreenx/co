@@ -151,6 +151,24 @@ pub fn opened(reference: PullRequestRef, head: impl AsRef<str>) -> PullRequest {
     }
 }
 
+/// How GitHub merges an open request into its repository's default branch, `status` as its `mergeStateStatus`, with nothing
+/// against it.
+pub fn open_state(status: MergeStatus) -> MergeState {
+    MergeState {
+        status,
+        decision: None,
+        rebaseable: true,
+        state: PrState::Open,
+        stacked_on: None,
+        base: "main".to_owned(),
+        default_branch: "main".to_owned(),
+        by_itself: false,
+        landed: None,
+        vetoers: Vec::new(),
+        methods: ALL_METHODS,
+    }
+}
+
 /// CI on `head` of the App's PR from `branch` into `base`, with `state` and no check named.
 pub fn ci_at(
     head: impl AsRef<str>,
@@ -164,10 +182,12 @@ pub fn ci_at(
         state,
         failing: Vec::new(),
         refused: Vec::new(),
+        unstarted: Vec::new(),
         failed: None,
         last_owed: None,
         cancelled: Vec::new(),
         running: Vec::new(),
+        awaits_first: false,
         required: Vec::new(),
         tests: Vec::new(),
         opener: app(),
@@ -293,6 +313,8 @@ pub struct FakeGitHub {
     pub opened: BTreeMap<(String, String), Vec<Opened>>,
     /// The open and merged pull requests of each repository, the newest first.
     pub newest_in: BTreeMap<String, Vec<Headline>>,
+    /// The repositories of each account; one not here does not answer.
+    pub repositories_of: BTreeMap<String, Vec<RepoName>>,
     /// The open pull requests of each repository.
     pub open_in: BTreeMap<String, Vec<OpenPull>>,
     /// The same as a test shows them while the program runs, in place of the first ones.
@@ -1568,6 +1590,12 @@ impl GitHub for FakeGitHub {
         opened
             .cloned()
             .ok_or_else(|| Self::none(format!("no pull requests of {author} in {repo}")))
+    }
+
+    fn repositories(&self, owner: &str) -> Result<Vec<RepoName>> {
+        self.called("repositories", 1);
+        let named = self.repositories_of.get(owner).cloned();
+        named.ok_or_else(|| Self::none(format!("no account {owner}")))
     }
 
     fn open_pulls(&self, repo: &RepoName) -> Result<Vec<OpenPull>> {

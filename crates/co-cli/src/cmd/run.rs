@@ -89,6 +89,8 @@ use co_run::{
     Goes,
     Host,
     Job,
+    KeptPrograms,
+    Lacking,
     Lane,
     Lanes,
     LeftOut,
@@ -161,10 +163,14 @@ use crate::{
     Command as CliCommand,
     Company,
     Context,
-    cmd::hook::shelltoml::ShellToml,
+    cmd::{
+        hook::shelltoml::ShellToml,
+        lock::LockArgs,
+    },
 };
 
 mod affected;
+mod built;
 mod clippy;
 pub mod hand;
 mod macos;
@@ -190,6 +196,9 @@ use trials::Patches;
 const TRIES: &str = "it tests the change without each of its rules";
 /// How long GitHub's Linux machines have for a whole run, before the other machine takes it.
 const SHARED: SignedDuration = SignedDuration::from_mins(40);
+
+/// The variable by which rustup takes another toolchain than the one a repository names.
+const TOOLCHAIN: &str = "RUSTUP_TOOLCHAIN";
 
 /// The hidden command a run's own process is started with.
 const TURN: &str = "turn";
@@ -339,8 +348,8 @@ pub struct HoldArgs {
 /// `co run turn`.
 #[derive(Debug, Args)]
 pub struct TurnArgs {
-    /// The run, as its file said when it was added.
-    entry: String,
+    /// The run's number. Its file tells the rest: an argument has no room for the tests of many trials.
+    id: u64,
 }
 
 /// Who asks.
@@ -532,7 +541,7 @@ impl<'c, 'e> Queue<'c, 'e> {
 
     /// The process that waits for the turn of `place` and runs it.
     pub(crate) fn process(place: Place) -> io::Result<Child> {
-        let entry = serde_json::to_string(place.entry())?;
+        let id = place.id().to_string();
         let mut command = Command::new(std::env::current_exe()?);
         // It outlives the session that a push came from, so it speaks for the owner that its file names.
         if place.entry().target().is_some() {
@@ -540,7 +549,7 @@ impl<'c, 'e> Queue<'c, 'e> {
                 command.env_remove(name);
             }
         }
-        place.hand_to(command.args(["run", TURN]).arg(entry))
+        place.hand_to(command.args(["run", TURN, &id]))
     }
 
     /// Does `work` in this process once the turn of `what` has come. The run's output says why it failed.
@@ -839,6 +848,46 @@ impl<'c, 'e> Queue<'c, 'e> {
             .and_then(|caller| machine.relays(&caller))
             .map_err(|error| Refusal::new(format!("co run call: {error}")))?;
         Ok(ExitCode::from(relayed.code()))
+    }
+
+    /// What the toolchain of `what` lacks on this machine where the lock keeps rustup from fetching it; none where all is
+    /// there, or where rustup may fetch it. What does not read is said in a warning, and rustup judges at the run.
+    fn lacks(&self, what: &What) -> Option<Lacking> {
+        self.lacking(what)
+            .inspect_err(|error| tracing::warn!(%error, "co run: whether the toolchain is there is not known"))
+            .unwrap_or_default()
+    }
+
+    /// The same, or why that is not known.
+    fn lacking(&self, what: &What) -> Result<Option<Lacking>, Refusal> {
+        // The variable has rustup pass the repository's file over.
+        let is_cargo = what
+            .command
+            .first()
+            .is_some_and(|program| program == "cargo");
+        if !is_cargo || self.company.var(TOOLCHAIN).is_some() {
+            return Ok(None);
+        }
+        let home = self.company.home()?;
+        let toolchains = KeptPrograms::toolchains_of(home);
+        // The lock holds members alone.
+        let Some(role) = &what.adder.role else {
+            return Ok(None);
+        };
+        let closed = LockArgs::table(self.company)?.is_some_and(|lock| {
+            lock.on
+                && lock.who.holds(&what.owner, role.as_str())
+                && lock.keeps(&toolchains, home.path())
+        });
+        if !closed {
+            return Ok(None);
+        }
+        let Some(pinned) = what.pinned()? else {
+            return Ok(None);
+        };
+        pinned
+            .lacking(&toolchains)
+            .map_err(|error| Refusal::new(format!("{}: {error}", toolchains.display())))
     }
 
     /// The script that starts the runs of `repo` in `lane`, in the company's main checkout.
@@ -1374,6 +1423,11 @@ impl AddArgs {
             _ if linux => Goes::There,
             sent => sent,
         };
+        let is_here =
+            lane != Lane::Away || matches!(goes, Goes::Here(_)) && what.server.is_none();
+        if is_here && let Some(lacks) = queue.lacks(&what) {
+            return Err(Refusal::new(format!("not queued: {lacks}")));
+        }
         let here = match goes {
             Goes::There => String::new(),
             Goes::Here(why) if what.server.is_some() => {
@@ -1705,31 +1759,14 @@ impl HoldArgs {
             )));
         }
         let id = queue.start(What {
-            owner: caller.name,
-            task: None,
-            row: None,
-            repo: None,
-            clone: queue.company.main_checkout()?,
-            folder: PathBuf::new(),
-            commit: None,
-            of_commit: false,
-            tree: None,
-            command: Vec::new(),
-            lane: Lane::Main,
             front: Some(self.because),
             alone: true,
-            mac: None,
-            server: None,
-            public: false,
             part: self.span.or(longest),
-            github: None,
-            in_turn: None,
-            carries: Vec::new(),
-            carried_by: None,
-            picked: None,
-            push: None,
-            trial: false,
-            adder: Adder::default(),
+            ..What::of(
+                caller.name,
+                queue.company.main_checkout()?,
+                Vec::<String>::new(),
+            )
         })?;
         Ok(format!(
             "hold {id} starts once what runs now has ended; `co run out {id} --because …` ends it\n"
@@ -1739,8 +1776,7 @@ impl HoldArgs {
 
 impl TurnArgs {
     fn run(self, queue: &Queue<'_, '_>) -> Result<ExitCode, Refusal> {
-        let entry: Entry = serde_json::from_str(&self.entry)
-            .map_err(|error| Refusal::new(format!("co run turn: no run: {error}")))?;
+        let entry = queue.runs.one(self.id)?.entry;
         if let Some(target) = entry.target().cloned() {
             return queue.pushes(entry, &target);
         }
@@ -1787,6 +1823,13 @@ impl TurnArgs {
                     })
             {
                 tracing::warn!(%error, "co run: programs of ended runs stay");
+            }
+            // The other machine may have sent it back, and the toolchain may have gone while it waited.
+            if turn.lane() != Lane::Away
+                && let Some(lacks) = queue.lacks(&what)
+            {
+                turn.unstarted(lacks.to_string(), &SystemClock)?;
+                return Ok(ExitCode::SUCCESS);
             }
             let starts = match &lanes {
                 Some(lanes) => queue.starts_of(&what, turn.lane(), lanes)?,

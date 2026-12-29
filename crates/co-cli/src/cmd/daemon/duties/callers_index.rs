@@ -1,9 +1,15 @@
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     sync::Arc,
 };
 
-use co_core::Refusal;
+use co_core::{
+    Refusal,
+    SystemClock,
+};
 use co_messages::msg::traffic::Works;
 use co_watch::{
     callersindex::{
@@ -52,7 +58,8 @@ impl Starting<'_> {
             fetched: BTreeMap::new(),
             looked: BTreeMap::new(),
             waits: BTreeMap::new(),
-            stranger_waits: None,
+            clock: Arc::new(SystemClock),
+            aside: BTreeSet::new(),
             building: None,
             last_stranger: None,
         })

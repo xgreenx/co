@@ -45,7 +45,6 @@ use crate::{
     act::TakenBack,
     github::{
         Result,
-        actions::Landed,
         error::GitHubError,
         forks::Forks,
         gh::Gh,
@@ -392,11 +391,11 @@ impl<'a> Step<'a> {
     }
 }
 
-/// A request that brought a base on, and the files it changed.
+/// A commit that brought a base on, and the files it changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Brought {
-    /// The request.
-    pub pr: PullRequestRef,
+pub struct Arrived {
+    /// The commit.
+    pub commit: Sha,
     /// The files, from the repository's root.
     pub files: Vec<String>,
 }
@@ -608,6 +607,13 @@ impl Mirror<'_> {
             Holds::No => Some(false),
             Holds::NotHere => None,
         })
+    }
+
+    /// The path of every file at `commit`, which [`Mirror::hold`] holds.
+    pub fn paths(&self, commit: &Sha) -> Result<Vec<String>> {
+        let list = ["ls-tree", "-rz", "--name-only", commit.as_str()];
+        let listed = self.git(&list)?;
+        Ok(listed.split_terminator('\0').map(str::to_owned).collect())
     }
 
     /// The text of each of `paths` at `commit`, none for a file that is not there; none at all where it lacks the commit.
@@ -1071,68 +1077,34 @@ impl Mirror<'_> {
     }
 
     /// The commits that brought the base from `since` to `tip`, the oldest first: of a merge its own commit alone.
-    pub fn landings(&self, since: &Sha, tip: &Sha) -> Result<Vec<Landed>> {
+    pub fn landings(&self, since: &Sha, tip: &Sha) -> Result<Vec<Sha>> {
         let range = format!("{since}..{tip}");
-        let printed = self.git(&[
-            "log",
-            "--first-parent",
-            "--reverse",
-            "--format=%H%x00%T%x00%P%x00%s",
-            &range,
-        ])?;
-        let landing = |line: &str| {
-            let mut parts = line.splitn(4, '\0');
-            let [commit, tree, parents, subject] =
-                [(); 4].map(|()| parts.next().unwrap_or_default());
-            let parent = parents.split(' ').find(|parent| !parent.is_empty());
-            Ok(Landed {
-                commit: self.sha(commit)?,
-                tree: self.sha(tree)?,
-                parent: parent.map(|parent| self.sha(parent)).transpose()?,
-                pr: self.named(subject),
-            })
-        };
-        printed.lines().map(landing).collect()
+        let printed = self.git(&["rev-list", "--first-parent", "--reverse", &range])?;
+        printed.lines().map(|commit| self.sha(commit)).collect()
     }
 
-    /// The requests that brought the base from `since` to `tip`, the oldest first, with the files each changed.
-    pub fn brought(&self, since: &str, tip: &str) -> Result<Vec<Brought>> {
+    /// The commits that brought the base from `since` to `tip`, the oldest first, with the files each changed.
+    pub fn brought(&self, since: &str, tip: &str) -> Result<Vec<Arrived>> {
         let range = format!("{since}..{tip}");
         let shape = [
             "--first-parent",
             "-m",
             "--reverse",
             "--name-only",
-            "--format=%x00%s",
+            "--format=%x00%H",
         ];
         let printed =
             self.git(&[&["log"], &shape[..], &["--end-of-options", &range]].concat())?;
-        let requests = printed.split('\0').filter_map(|landed| {
+        let arrived = printed.split_terminator('\0').filter_map(|landed| {
             let mut lines = landed.lines();
-            let pr = self.named(lines.next()?)?;
+            let commit = lines.next()?;
             let files = lines
                 .filter(|line| !line.is_empty())
                 .map(str::to_owned)
                 .collect();
-            Some(Brought { pr, files })
+            Some(self.sha(commit).map(|commit| Arrived { commit, files }))
         });
-        Ok(requests.collect())
-    }
-
-    /// The pull request the first line of a merge names, as GitHub writes it: `… (#12)` or `Merge pull request #12 …`.
-    fn named(&self, subject: &str) -> Option<PullRequestRef> {
-        let squashed = subject
-            .strip_suffix(')')
-            .and_then(|text| text.rsplit_once("(#"))
-            .map(|(_, number)| number);
-        let merged = subject
-            .strip_prefix("Merge pull request #")
-            .and_then(|text| text.split(' ').next());
-        let number = squashed.or(merged)?.parse().ok()?;
-        Some(PullRequestRef {
-            repo: self.repo.clone(),
-            number,
-        })
+        arrived.collect()
     }
 
     /// The file that says that the copy stands. It is written last and removed first, so a copy whose making or removal was

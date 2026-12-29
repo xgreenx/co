@@ -2,7 +2,6 @@
 //! machine, waits for them, and pushes that commit once they passed.
 
 use std::{
-    env,
     ffi::OsString,
     fmt::{
         self,
@@ -31,15 +30,12 @@ use co_command::git::{
 };
 use co_core::{
     Clock as _,
-    Command,
-    CommandRunner as _,
     GitDir,
     Refusal,
     Repo,
     RoleKey,
     Sha,
     ShortSha as _,
-    System,
     SystemClock,
     company::places,
 };
@@ -78,12 +74,19 @@ use super::{
     Queue,
     StaffHold,
     Untold,
+    built::{
+        Built,
+        Finds,
+    },
     start::QUEUED,
     stopped::Stopped,
 };
 use crate::{
     Company,
-    cmd::shims::push_stop::Held,
+    cmd::shims::{
+        git::RealGit,
+        push_stop::Held,
+    },
 };
 
 mod catch_up;
@@ -385,15 +388,14 @@ impl Queue<'_, '_> {
         })
     }
 
-    /// Whether the commit went through its checks, or the run that calls this for its push let it go without them.
+    /// Whether the commit went through its checks.
     fn is_cleared(&self, checking: &Checking<'_>) -> Result<bool, Refusal> {
         let since = checking.files.committed_at(SystemClock.now())?;
         let cleared = self.runs.cleared(checking.repo, checking.commit, since)?;
-        Ok(match cleared {
-            Some((_, Cleared::Passed | Cleared::Nothing)) => true,
-            Some((entry, Cleared::Unchecked(_))) => entry.ended.is_none(),
-            None => false,
-        })
+        Ok(matches!(
+            cleared,
+            Some((_, Cleared::Passed | Cleared::Nothing))
+        ))
     }
 
     /// `words` over `commit` of `repo`, held by `clone`, as the caller asks for it.
@@ -516,8 +518,8 @@ impl Queue<'_, '_> {
             what: &what,
             to: target,
         };
-        let cleared = match push.checks() {
-            Ok(Checks::Cleared(cleared)) => cleared,
+        let (cleared, asked) = match push.checks() {
+            Ok(Checks::Cleared(cleared, asked)) => (cleared, asked),
             Ok(Checks::Failed(failed)) => {
                 return push.ends(turn, false, &push.not_pushed(&failed))
             }
@@ -526,8 +528,13 @@ impl Queue<'_, '_> {
             }
         };
         turn.clears(cleared.clone())?;
+        // The clone still knows what its branch held before.
+        let reached = push.reached();
         match push.sent() {
-            Ok(()) => push.ends(turn, true, &push.pushed(&cleared)),
+            Ok(()) => {
+                let pushed = push.pushed(&cleared);
+                push.ends(turn, true, &format!("{pushed}{asked}{reached}"))
+            }
             Err(why) => push.ends(
                 turn,
                 false,
@@ -551,8 +558,8 @@ struct PushRun<'a, 'c, 'e> {
 
 /// What the checks of a push came to.
 enum Checks {
-    /// The commit may go.
-    Cleared(Cleared),
+    /// The commit may go. What the lints ask its author all the same, below the words of the push.
+    Cleared(Cleared, String),
     /// These failed, each with its places.
     Failed(String),
 }
@@ -589,7 +596,7 @@ impl PushRun<'_, '_, '_> {
             heads: HeadAsk::default(),
         };
         let mut cleared = Cleared::Nothing;
-        let mut untold = None;
+        let (mut untold, mut asked) = (None, String::new());
         for step in steps {
             let (mut whats, mut failed) = (Vec::new(), String::new());
             for command in step {
@@ -618,6 +625,7 @@ impl PushRun<'_, '_, '_> {
                     }
                 }
             }
+            let is_built_here = whats.iter().any(|what| what.lane == Lane::Clippy);
             let mut runs = Vec::new();
             for what in self.jobs(whats)? {
                 let words = what.said();
@@ -629,24 +637,73 @@ impl PushRun<'_, '_, '_> {
                 }
             }
             let Some(ended) = self.ended(&runs)? else {
-                return Ok(Checks::Cleared(Cleared::Unchecked(format!(
+                let why = format!(
                     "the other machine took none of its checks for {} minutes",
                     SILENT.as_secs() / 60
-                ))));
+                );
+                return Ok(Checks::Cleared(Cleared::Unchecked(why), asked));
             };
             for seen in ended {
                 if seen.state != State::Ended(End::Passed) {
                     failed.push_str(&self.failed(&seen));
                 }
             }
+            if is_built_here {
+                let finds = self.finds();
+                if let Some(refused) = finds.refused {
+                    let _ = write!(failed, "\nThe lints refuse:\n\n{refused}");
+                }
+                asked = finds.asked;
+            }
             if !failed.is_empty() {
                 return Ok(Checks::Failed(failed));
             }
         }
-        Ok(Checks::Cleared(match untold {
+        let cleared = match untold {
             Some(why) => Cleared::Unchecked(format!("no test ran: {why}")),
             None => cleared,
-        }))
+        };
+        Ok(Checks::Cleared(cleared, asked))
+    }
+
+    /// What the lints find by the build that Clippy made of the commit here. What they ask stands below the words of the push.
+    /// A fault of theirs holds no push: the request stays a draft until they looked.
+    fn finds(&self) -> Finds {
+        let built = Built::of(self.queue.company, self.what);
+        let finds = built.and_then(|built| match built {
+            Some(built) => built.finds(),
+            None => Ok(Finds::default()),
+        });
+        match finds {
+            Ok(finds) if finds.asked.is_empty() => finds,
+            Ok(Finds { refused, asked }) => Finds {
+                refused,
+                asked: format!("\n\n**The lints ask:**\n\n{asked}"),
+            },
+            Err(why) => Finds {
+                refused: None,
+                asked: format!("\n\nThe lints did not look: {why}"),
+            },
+        }
+    }
+
+    /// What reaches the code that it changes, with the question that goes with it; empty where nothing does.
+    fn reached(&self) -> String {
+        let built = Built::of(self.queue.company, self.what);
+        let reached = built.and_then(|built| match built {
+            Some(built) => built.reached(self.to),
+            None => Ok(None),
+        });
+        match reached {
+            Ok(Some(reached)) => format!(
+                "\n\n**Is all done that hangs on this change?** These ways lead to what it changes. Look at each, and push what is \
+                 missing:\n\n{reached}"
+            ),
+            Ok(None) => String::new(),
+            Err(why) => {
+                format!("\n\nWhat reaches the code that it changes is not known: {why}")
+            }
+        }
     }
 
     /// The runs that take a place for `checks`: one machine does those of a step one after another, by the first of them. A
@@ -767,24 +824,22 @@ impl PushRun<'_, '_, '_> {
         )
     }
 
-    /// Pushes the commit, by the way that every push goes. No session runs that git, so the owner's stop is asked here, of
-    /// the member whose push it is.
+    /// Pushes the commit from its clone, judged as each push of a member is. No session runs it, so the owner's stop is asked
+    /// of the member whose push it is.
     fn sent(&self) -> Result<(), Refusal> {
-        let words = self.what.command.iter().skip(1);
-        let call = GitCall::of(words.map(OsString::from));
-        let (company, owner) = (self.queue.company, self.what.owner.as_str());
-        let held = Held::by_the_stop(company, (&call, &self.what.clone), Some(owner))?;
-        if let Some(refusal) = held {
+        let (company, clone) = (self.queue.company, &self.what.clone);
+        let place = [OsString::from("-C"), clone.into()];
+        let words = self.what.command.iter().skip(1).map(OsString::from);
+        let call = GitCall::of(place.into_iter().chain(words));
+        let git = RealGit::of(company, clone)?
+            .ok_or_else(|| Refusal::new("no git on PATH besides its shim"))?;
+        let git = git.shim();
+        let call = git.judged(call)?;
+        let owner = Some(self.what.owner.as_str());
+        if let Some(refusal) = Held::by_the_stop(company, (&call, clone), owner)? {
             return Err(refusal);
         }
-        let program = env::current_exe()
-            .map_err(|error| Refusal::new(format!("this program's file: {error}")))?;
-        let program = program.to_string_lossy().into_owned();
-        let own = ["git".to_owned(), "--".to_owned()];
-        let words = self.what.command.iter().skip(1).cloned();
-        let argv: Vec<String> = [program].into_iter().chain(own).chain(words).collect();
-        let command = Command::new(argv, PUSH).cwd(&self.what.clone);
-        let done = System::default().run(&command)?;
+        let done = git.run(PUSH, &call)?;
         match done.succeeded() {
             true => Ok(()),
             false => Err(Refusal::new(format!(

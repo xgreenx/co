@@ -162,6 +162,28 @@ impl Projects {
         named.filter(|other| other != repo).collect()
     }
 
+    /// Each repository that a project names in full.
+    pub fn named(&self) -> BTreeSet<Repo> {
+        self.globs().filter_map(|glob| glob.parse().ok()).collect()
+    }
+
+    /// The accounts of which a project names repositories by a glob, as `acme-labs` in `acme-labs/*`. A glob over accounts
+    /// names none.
+    pub fn owners(&self) -> BTreeSet<&str> {
+        let parts = self.globs().filter_map(|glob| glob.split_once('/'));
+        let is_glob = |part: &str| part.contains(['*', '?', '[', '{', '!']);
+        parts
+            .filter(|(owner, name)| !is_glob(owner) && is_glob(name))
+            .map(|(owner, _)| owner)
+            .collect()
+    }
+
+    /// The globs of all projects.
+    fn globs(&self) -> impl Iterator<Item = &str> {
+        let projects = self.0.values();
+        projects.flat_map(|project| project.repositories.globs.iter().map(String::as_str))
+    }
+
     /// The projects `repo` is part of.
     pub fn of_repo(&self, repo: &Repo) -> impl Iterator<Item = &ProjectName> {
         self.0

@@ -2,8 +2,8 @@
 Description=Looks whether the image of %I is still one of main
 
 [Timer]
-OnCalendar=*:0/15
-RandomizedDelaySec=2min
+OnCalendar=*:0/3
+RandomizedDelaySec=20s
 Persistent=yes
 
 [Install]

@@ -150,7 +150,7 @@ impl fmt::Display for AtRest {
             writeln!(
                 f,
                 "{id} asks {to} something, and nothing holds them to it. If you wait for it, send it again as an ask: \
-                 `co msg send {to} --body-file -`."
+                 `co msg send {to} --ask --body-file -`."
             )?;
         }
         for FreeRow { task, row, .. } in &self.rows {
@@ -158,7 +158,7 @@ impl fmt::Display for AtRest {
             writeln!(
                 f,
                 "{task} {}, which you took, has no open request, no run and nothing it waits for: {}. Go on with it, or \
-                 say what holds it: send that as an ask, or let the row go with `co leave {task}/{id} \"<question>\"`. If \
+                 say what holds it: send that with `--ask`, or let the row go with `co leave {task}/{id} \"<question>\"`. If \
                  you can't get to it, give it back: `co leave {task}/{id} --back \"<why>\"`.",
                 row.id(),
                 label.name,

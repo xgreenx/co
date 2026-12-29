@@ -28,6 +28,7 @@ use co_core::{
     ChangeId,
     ChangeName,
     Group,
+    Live,
     NamesChange,
     PullRequestRef,
     Refusal,
@@ -39,10 +40,14 @@ use co_core::{
     },
     pattern,
 };
-use co_ledger::reviews::{
-    NeededReview,
-    ReviewStands,
-    TellsReviews,
+use co_ledger::{
+    gripes::Minutes,
+    reviews::{
+        NeededReview,
+        ReviewStands,
+        TellsReviews,
+    },
+    times::Waits,
 };
 use co_messages::{
     answer::Answer,
@@ -67,7 +72,10 @@ use co_messages::{
     send::Sending,
 };
 use co_store::task::Turn;
-use jiff::Timestamp;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use regex::Regex;
 use serde::{
     Deserialize,
@@ -75,10 +83,7 @@ use serde::{
 };
 use thiserror::Error;
 
-use super::{
-    NEXT,
-    Words,
-};
+use super::Words;
 use crate::{
     duty::{
         News,
@@ -150,9 +155,9 @@ impl OpenSeat {
         self.to.is_none() && self.able.contains(member)
     }
 
-    /// Whether those who heard of it had their time to take it at `now`.
-    fn next_hears(&self, now: Timestamp) -> bool {
-        let over = |asked| Timestamp::from(asked) + NEXT <= now;
+    /// Whether those who heard of it had `time` to take it at `now`.
+    fn next_hears(&self, now: Timestamp, time: Minutes) -> bool {
+        let over = |asked| Timestamp::from(asked) + SignedDuration::from(time) <= now;
         !self.waits && self.asked.is_none_or(over)
     }
 }
@@ -221,7 +226,7 @@ impl Default for WaitBell {
 }
 
 /// The requests whose reviewers the duty calls, as its last pass left them.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct CallBoard {
     /// Each by its link, or by its number where no request shows it.
     followed: Arc<Mutex<BTreeMap<ChangeName, Followed>>>,
@@ -232,6 +237,8 @@ pub struct CallBoard {
     /// The requests whose answer about the design could not be written: their architects are called without it.
     gave_up: Arc<Mutex<BTreeSet<PullRequestRef>>>,
     waits: Arc<WaitBell>,
+    /// How long each call waits.
+    times: Live<Waits>,
     /// Whether a pass of the duty has filled it since the daemon started.
     filled: Arc<AtomicBool>,
 }
@@ -249,6 +256,24 @@ impl TellsReviews for CallBoard {
 }
 
 impl CallBoard {
+    /// An empty board, whose calls wait as `times` says.
+    pub fn of(times: Live<Waits>) -> CallBoard {
+        CallBoard {
+            followed: Arc::default(),
+            drafts: Arc::default(),
+            turn: Arc::default(),
+            gave_up: Arc::default(),
+            waits: Arc::default(),
+            times,
+            filled: Arc::default(),
+        }
+    }
+
+    /// How long each call waits now.
+    pub(crate) fn times(&self) -> Arc<Waits> {
+        self.times.now()
+    }
+
     /// Shows `followed` and `drafts` in place of what the pass before left, and tells whether a review stands otherwise.
     pub fn show(
         &self,
@@ -725,8 +750,9 @@ impl Answer<HearRoute> for SeatTakes {
         let member = asking.member.as_str();
         let turn = self.board.turn();
         let now = self.sends.clock.now();
+        let time = self.board.times().next;
         let new = |_: &ChangeName, seat: &OpenSeat| {
-            !seat.heard.contains(member) && seat.next_hears(now)
+            !seat.heard.contains(member) && seat.next_hears(now, time)
         };
         let offer = self.board.oldest(member, new, |seat| {
             seat.heard.insert(member.to_owned());

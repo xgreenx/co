@@ -83,3 +83,4 @@
 {"v":1,"at":"2026-12-27T21:00:00+00:00","kind":"point-answered","session":"local_s","row":"A","point":"P-0001.1","answer":"asked"}
 {"v":1,"at":"2026-12-27T21:00:00+00:00","kind":"point-answered","session":"local_s","row":"A","point":"P-0001.2","answer":{"changed":{"proposed":"a count","why":"a list is long"}},"asked":"Q-0012"}
 {"v":1,"at":"2026-12-27T21:00:00+00:00","kind":"point-answered","session":"local_s","row":"A","point":"P-0001.3","answer":{"in":{"row":"B","why":"the page is there"}}}
+{"v":1,"at":"2026-12-28T21:00:00+00:00","kind":"leftover","session":"local_s","url":"https://github.com/o/r/pull/1","row":"Small1","findings":[{"by":"local_s","at":"2026-12-28T20:00:00+00:00","finding":1},{"by":"local_s","at":"2026-12-28T20:00:00+00:00","finding":2}]}

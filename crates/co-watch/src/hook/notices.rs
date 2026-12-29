@@ -359,7 +359,9 @@ impl Notices {
                     (Some(outside), _) => Item::Outside(pr, news, outside),
                     (None, Some(PrChange::Pushed)) => Item::Pr(pr, News::Pushed),
                     (None, Some(PrChange::Ready)) => Item::Pr(pr, News::Ready),
-                    (None, Some(PrChange::Aside)) => Item::Pr(pr, News::Aside),
+                    (None, Some(PrChange::Edited | PrChange::Aside)) => {
+                        Item::Pr(pr, News::Aside)
+                    }
                     (None, Some(PrChange::State) | None) => Item::Pr(pr, news),
                 }
             }

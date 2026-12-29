@@ -280,31 +280,11 @@ impl Bench {
     /// A run of `command` on the clone's commit.
     pub(crate) fn run(&self, command: &[&str]) -> Outcome<What> {
         Ok(What {
-            owner: "dev-1".to_owned(),
-            task: None,
-            row: None,
             repo: Some("acme/tool".parse()?),
-            clone: self.clone.clone(),
-            folder: PathBuf::new(),
             commit: Some(self.head()?),
-            of_commit: false,
             tree: Some(self.git(&["rev-parse", "HEAD^{tree}"])?.parse()?),
-            command: command.iter().map(|word| (*word).to_owned()).collect(),
             lane: Lane::Away,
-            front: None,
-            alone: false,
-            mac: None,
-            server: None,
-            public: false,
-            part: None,
-            in_turn: None,
-            carries: Vec::new(),
-            carried_by: None,
-            picked: None,
-            push: None,
-            trial: false,
-            adder: Adder::default(),
-            github: None,
+            ..What::of("dev-1", &self.clone, command.iter().copied())
         })
     }
 

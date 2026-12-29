@@ -2,22 +2,23 @@
 
 use super::*;
 
-/// Break: write the plan before the rows it adds are read, and a typed `waiting` stands where `co` alone says it.
+/// Break: write the plan before the rows it adds are read, and a typed hold stands where `after` says what the row waits for.
 #[test]
 fn a_plan_that_types_a_row_s_state_is_refused_with_the_line_as_it_should_read() {
     let case = Case::new();
     let _post = case.daemon();
     let header = "| task | owner | after | points | state |\n|---|---|---|---|---|\n| A. the docs | dev-9 | | 1 | open |\n";
     case.plan(header);
-    let typed = format!("{header}| B. the page | dev-9 | A | 2 | waiting |\n");
+    let typed =
+        format!("{header}| B. the page | dev-9 | A | 2 | held (until run 128) |\n");
 
     let ran = case.plan_as("manager", &typed);
     assert_eq!(ran.code, Some(1), "{}", ran.out);
     assert!(
-        ran.err.contains("B: `waiting` is `co`'s to say")
+        ran.err.contains("B: what it is held for stands in `after`")
             && ran
                 .err
-                .contains("\n  | B. the page | dev-9 | A | 2 | open |"),
+                .contains("\n  | B. the page | dev-9 | A, run 128 | 2 | open |"),
         "{}",
         ran.err
     );

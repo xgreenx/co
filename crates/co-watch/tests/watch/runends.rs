@@ -22,7 +22,6 @@ use co_messages::{
     },
 };
 use co_run::{
-    Adder,
     End,
     Entry,
     GRACE,
@@ -109,33 +108,7 @@ impl Case {
     }
 
     fn what(owner: &str, command: &[&str]) -> What {
-        What {
-            owner: owner.to_owned(),
-            task: None,
-            row: None,
-            repo: None,
-            clone: PathBuf::from("/work/engine"),
-            folder: PathBuf::new(),
-            commit: None,
-            of_commit: false,
-            tree: None,
-            command: command.iter().map(|word| (*word).to_owned()).collect(),
-            lane: Lane::Main,
-            front: None,
-            alone: false,
-            mac: None,
-            server: None,
-            public: false,
-            part: None,
-            in_turn: None,
-            carries: Vec::new(),
-            carried_by: None,
-            picked: None,
-            push: None,
-            trial: false,
-            adder: Adder::default(),
-            github: None,
-        }
+        What::of(owner, "/work/engine", command.iter().copied())
     }
 
     /// Ends a run a minute ago, which nothing else joins any more.

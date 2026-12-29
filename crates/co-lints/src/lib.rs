@@ -40,6 +40,7 @@ pub use find::{
     Gap,
     LintName,
     Linted,
+    Origin,
 };
 pub use lints::{
     Finds,

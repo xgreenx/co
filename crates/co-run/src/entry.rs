@@ -167,17 +167,30 @@ impl What {
         words: Vec<String>,
     ) -> What {
         What {
-            owner: OURS.to_owned(),
+            repo: Some(repo.clone()),
+            commit: Some(commit.clone()),
+            ..What::of(OURS, clone, words)
+        }
+    }
+
+    /// `command`, which `owner` asks for in the clone at `clone`, with nothing else said of it.
+    pub fn of(
+        owner: impl Into<String>,
+        clone: impl Into<PathBuf>,
+        command: impl IntoIterator<Item: Into<String>>,
+    ) -> What {
+        What {
+            owner: owner.into(),
             adder: Adder::default(),
             task: None,
             row: None,
-            repo: Some(repo.clone()),
-            clone: clone.to_owned(),
+            repo: None,
+            clone: clone.into(),
             folder: PathBuf::new(),
-            commit: Some(commit.clone()),
+            commit: None,
             of_commit: false,
             tree: None,
-            command: words,
+            command: command.into_iter().map(Into::into).collect(),
             lane: Lane::Main,
             front: None,
             alone: false,

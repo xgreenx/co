@@ -20,9 +20,9 @@ use co_core::{
     Build,
     Conclusion,
     Decision,
+    Live,
     PrJoined,
     PrRow,
-    PrState,
     PullRequestRef,
     Refusal,
     RowCancelled,
@@ -36,11 +36,11 @@ use co_core::{
 use co_fixtures::{
     clock::Hands,
     github::{
-        ALL_METHODS,
         FakeGitHub,
         Repo as _,
         TRUNK,
         ci_at,
+        open_state,
     },
     pr,
     settings::settings,
@@ -65,7 +65,6 @@ use co_github::{
     KeptCarry,
     Known,
     MainRow,
-    MergeState,
     MergeStatus,
     OpenPull,
     Outcome,
@@ -82,8 +81,6 @@ use co_messages::{
     members::KeptStaff,
 };
 use co_run::{
-    Adder,
-    Lane,
     Runs,
     What,
 };
@@ -371,7 +368,7 @@ impl Crowding {
         }
         let github = Arc::new(Crowding::github(requests));
         let marks = Arc::new(Marking::default());
-        let board = CallBoard::default();
+        let board = CallBoard::of(Live::default());
         let judge = Judge::marking(&desk, github.clone(), board, marks.clone());
         let duty = judge.duty();
         Crowding {
@@ -400,7 +397,8 @@ impl Crowding {
     fn shown(&mut self, github: FakeGitHub) {
         self.github = Arc::new(github);
         let (github, marks) = (self.github.clone(), self.marks.clone());
-        self.judge = Judge::marking(&self.desk, github, CallBoard::default(), marks);
+        self.judge =
+            Judge::marking(&self.desk, github, CallBoard::of(Live::default()), marks);
         self.duty = Crowded(self.judge.0.clone());
     }
 
@@ -1968,31 +1966,9 @@ fn a_group_ends_with_the_place_of_its_opener() {
 fn a_place_is_kept_for_as_long_as_its_draft_is_tested() {
     let mut crowding = Crowding::with_a_place();
     let tested = |commit: &str| What {
-        owner: "local_developer".to_owned(),
-        task: None,
-        row: None,
         repo: Some(REPO.parse().expect("a repository")),
-        clone: "/work/oven".into(),
-        folder: "".into(),
         commit: Some(commit.repeat(40).parse().expect("a commit")),
-        of_commit: false,
-        tree: None,
-        command: vec!["cargo".to_owned(), "test".to_owned()],
-        lane: Lane::Main,
-        front: None,
-        alone: false,
-        mac: None,
-        server: None,
-        public: false,
-        part: None,
-        in_turn: None,
-        carries: Vec::new(),
-        carried_by: None,
-        picked: None,
-        push: None,
-        trial: false,
-        adder: Adder::default(),
-        github: None,
+        ..What::of("local_developer", "/work/oven", ["cargo", "test"])
     };
     let add = |crowding: &Crowding, commit: &str, at: &str| {
         let at = format!("2026-12-17T{at}:00+00:00").parse().expect("a time");
@@ -3626,8 +3602,11 @@ fn a_request_whose_tests_are_half_done_takes_no_other_in() {
         for (n, ci) in [(4, passed), (5, fifth), (12, twelfth)] {
             github.ci.insert(open(n, "").pr.to_string(), ci);
         }
-        crowding.judge =
-            Judge::over(&crowding.desk, Arc::new(github), CallBoard::default());
+        crowding.judge = Judge::over(
+            &crowding.desk,
+            Arc::new(github),
+            CallBoard::of(Live::default()),
+        );
         crowding
     };
     let waits = || tests(RollupState::Pending, CheckStands::Waits(at("09:59:00")));
@@ -3688,7 +3667,11 @@ fn the_duty_names_no_request_that_a_join_refuses() {
     let mut github = Crowding::github(requests);
     let passed = ci_at(HEAD, Some(RollupState::Success), "", "main");
     github.ci.insert(URL.to_owned(), passed);
-    crowding.judge = Judge::over(&crowding.desk, Arc::new(github), CallBoard::default());
+    crowding.judge = Judge::over(
+        &crowding.desk,
+        Arc::new(github),
+        CallBoard::of(Live::default()),
+    );
     crowding.duty = crowding.judge.duty();
     assert!(crowding.judge.through(9).is_some(), "a join is refused");
     let told = crowding.told();
@@ -3724,7 +3707,7 @@ fn the_refusal_names_the_request_its_author_and_the_command() {
     assert_eq!(why, Some(says));
     let others = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
     let why = others.judge.refused(None, &["a.rs"], "");
-    let first = "ask dry-team-lead first, by `co msg send dry-team-lead --body-file -`: a yes, or why not, comes within \
+    let first = "ask dry-team-lead first, by `co msg send dry-team-lead --ask --body-file -`: a yes, or why not, comes within \
                  minutes. Then `co pr join";
     assert!(
         why.as_ref().is_some_and(|why| why.contains(first)),
@@ -3785,10 +3768,10 @@ fn each_open_request_says_what_it_needs() {
         } else {
             MergeStatus::Blocked
         };
-        github.merge_state.insert(link(n), merges(status));
+        github.merge_state.insert(link(n), open_state(status));
     }
     crowding.github = Arc::new(github);
-    let board = CallBoard::default();
+    let board = CallBoard::of(Live::default());
     let followed = [
         (4, vec!["dry-peer".to_owned()]),
         (6, Vec::new()),
@@ -3805,7 +3788,8 @@ fn each_open_request_says_what_it_needs() {
     crowding.judge = Judge::over(&crowding.desk, crowding.github.clone(), board);
     crowding.looks();
 
-    let offer = "`co msg send dry-team-lead --body-file -`, and push it on the yes.";
+    let offer =
+        "`co msg send dry-team-lead --ask --body-file -`, and push it on the yes.";
     let into = "It takes your change in, and changes";
     let one = |n: u64, says: &str| format!("{}, dry-team-lead's, {says}", link(n));
     assert_eq!(
@@ -3843,22 +3827,6 @@ fn each_open_request_says_what_it_needs() {
             ),
         ]
     );
-}
-
-/// Whether GitHub merges a request, by `status`.
-fn merges(status: MergeStatus) -> MergeState {
-    MergeState {
-        status,
-        decision: None,
-        rebaseable: true,
-        state: PrState::Open,
-        stacked_on: None,
-        into_default: true,
-        by_itself: false,
-        landed: None,
-        vetoers: Vec::new(),
-        methods: ALL_METHODS,
-    }
 }
 
 /// Breaks: ask GitHub at each question; go on with what it told before once an event came; or judge a draft that is to be

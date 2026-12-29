@@ -74,28 +74,24 @@ impl<G: GitHub> Crowd<G> {
     ) -> Result<(), PassError> {
         let drafts = self.pulls.made_drafts(open);
         if !drafts.is_empty() {
-            self.staff.read(|index, roster| {
-                for one in drafts {
-                    let author = roster.goes_on(index.open(), &one.pr);
-                    let Some((author, head)) = author.zip(one.commits.last()) else {
-                        continue;
-                    };
+            let back = self.staff.read(|index, roster| {
+                let back = drafts.into_iter().filter_map(|one| {
+                    let author = roster.goes_on(index.open(), &one.pr)?;
                     let tip = Tip {
                         branch: one.branch.clone(),
-                        head: head.clone(),
+                        head: one.commits.last()?.clone(),
                     };
-                    self.line.gives_back(Finished {
+                    let of = (&one.change(), Some(one.lines));
+                    Some(Finished {
                         own: Some(one.pr.clone()),
-                        ..Finished::of(
-                            author,
-                            repo,
-                            tip,
-                            (&one.change(), Some(one.lines)),
-                            now.into(),
-                        )
-                    });
-                }
+                        ..Finished::of(author, repo, tip, of, now.into())
+                    })
+                });
+                back.collect::<Vec<Finished>>()
             })?;
+            for finished in back {
+                self.line.gives_back(finished);
+            }
         }
         Ok(self.staff.read(|index, _| {
             let cancelled = |row: &Subtask| {
