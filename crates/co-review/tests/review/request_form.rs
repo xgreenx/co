@@ -24,7 +24,10 @@ use co_review::{
 };
 
 use crate::{
-    answers::Case,
+    answers::{
+        Case,
+        ONE,
+    },
     fixture::Outcome,
 };
 
@@ -199,8 +202,7 @@ fn a_push_leaves_the_text_and_the_merge_and_asks_the_review_again() -> Outcome {
     let same = case.request_form()?.keeping(old.clone(), None)?;
     same.filled()?;
 
-    let lines = crate::answers::ONE;
-    case.push(NEXT, lines);
+    case.push(NEXT, ONE);
     let other = Moved::Files(BTreeSet::from(["src/other.rs".to_owned()]));
     let kept = case.request_form()?.keeping(old.clone(), Some(&other))?;
     assert_eq!(kept.head, case.head);

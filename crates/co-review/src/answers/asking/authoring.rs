@@ -76,7 +76,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let words = |place: &AskedPlace, question: &Question| {
             let of_lint = question.set == SetName::lints();
             let text = questions.words(of_lint, &question.question);
-            Asks::words(place, &text.unwrap_or_default())
+            Asks::words(place, text.unwrap_or_default())
         };
         let answers = (1..)
             .zip(&head.points)
@@ -98,7 +98,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             answers: answers.collect(),
             reached: reached
                 .iter()
-                .map(|Reached { name, .. }| name.to_string())
+                .map(|Reached { name, .. }| name.clone())
                 .collect(),
         })
     }

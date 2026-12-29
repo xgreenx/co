@@ -512,7 +512,7 @@ impl Writes for HandsIn<'_, '_> {
             }
             Step::Line => {
                 let task = store.load(task.as_str())?;
-                let own = place.acting(store)?.session.id.clone();
+                let own = place.acting(store)?.session.id;
                 let author = task.member_id(&own);
                 let lines = ask::<LastMergeLinesRoute>(place.daemon()?, request, ANSWER)?;
                 Ok(lines
