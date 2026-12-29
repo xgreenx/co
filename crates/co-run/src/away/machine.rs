@@ -47,6 +47,7 @@ use co_core::{
     Sha,
     StartsAlone as _,
     Whole as _,
+    Wording,
     daemon::{
         RESTART,
         Restart,
@@ -115,7 +116,10 @@ const GIVEN_UP: [&str; 2] = [
 /// How forge says that a compiler is not there. It ends with the same code as for a contract that does not compile.
 const FORGE_LACKS: &str = "error sending request for url";
 /// How cargo says that one of its commands is not there. It ends with the same code as for code that does not compile.
-const CARGO_LACKS: &str = "error: no such command: `";
+const CARGO_LACKS: Wording = Wording::new(
+    "error: no such command: `",
+    "cargo ends with 101 for each failure",
+);
 /// The code of a command whose program is not there, as a shell and `env` give it.
 const NOT_FOUND: i32 = 127;
 
@@ -988,7 +992,7 @@ impl Heeded<'_> {
         for line in self.offers.read(line) {
             self.tests.line(&line);
             self.lacks |= self.command.names("forge") && line.contains(FORGE_LACKS)
-                || self.command.names("cargo") && line.starts_with(CARGO_LACKS);
+                || self.command.names("cargo") && CARGO_LACKS.is_in(&line);
             if !line.trim().is_empty() {
                 self.told.truncate(TOLD - 1);
                 self.told.push_front(line.clone());
