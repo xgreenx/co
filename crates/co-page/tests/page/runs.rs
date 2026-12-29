@@ -159,7 +159,7 @@ fn run(
         quiet: false,
         slow_server: None,
         cleared: None,
-        left_out: false,
+        unsent: None,
         tested: None,
         tells: None,
         finds: None,
