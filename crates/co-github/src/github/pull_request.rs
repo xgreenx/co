@@ -180,6 +180,21 @@ impl PrText {
     }
 }
 
+/// How many lines a change adds and removes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineCounts {
+    /// Those it adds.
+    pub added: u64,
+    /// Those it removes.
+    pub removed: u64,
+}
+
+impl fmt::Display for LineCounts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "+{} -{}", self.added, self.removed)
+    }
+}
+
 /// A pull request as the gate reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequest {
@@ -195,6 +210,9 @@ pub struct PullRequest {
     pub bot: bool,
     /// How many files GitHub counts in the PR, read in the same answer as `head_sha`.
     pub changed_count: u64,
+    /// The lines that GitHub counts in it, by the same answer; none where that one does not tell them.
+    #[serde(default)]
+    pub lines: Option<LineCounts>,
     /// Open, merged or closed. Once merged, its head and file list are final; a merge commit puts the head on the
     /// base branch, a rebase or squash merge does not.
     pub state: PrState,

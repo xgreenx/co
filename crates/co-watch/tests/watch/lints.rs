@@ -2423,6 +2423,7 @@ fn the_lints_are_asked_of_whoever_s_request() {
             author: login.into(),
             bot,
             changed_count: 1,
+            lines: None,
             state: PrState::Open,
             head_branch: "topic".to_owned(),
             base_sha: Some(commit_id("b")),

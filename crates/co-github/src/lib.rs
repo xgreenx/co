@@ -207,6 +207,7 @@ pub use github::{
         HeadCheck,
         Headline,
         LastCheck,
+        LineCounts,
         Look,
         MergeMethod,
         MergeMethods,

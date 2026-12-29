@@ -201,14 +201,15 @@ impl World {
 
     /// `co callers <args>` in a folder that is in no clone, with a `gh` that shows [`REQUEST`] from `base` to `head`.
     fn co_elsewhere(&self, (base, head): (&str, &str), args: &[&str]) -> Outcome<Done> {
-        self.co_shown((base, head), ("OPEN", 1, "null"), args)
+        self.co_shown((base, head), ("OPEN", (1, 1), "null"), args)
     }
 
-    /// The same where [`REQUEST`] is in `state`, changes as many `files`, and merged as `landed`, GitHub's answer in JSON.
+    /// The same where [`REQUEST`] is in `state`, changes as many `files` and has as many lines `added`, and merged as `landed`,
+    /// GitHub's answer in JSON.
     fn co_shown(
         &self,
         (base, head): (&str, &str),
-        (state, files, landed): (&str, u64, &str),
+        (state, (files, added), landed): (&str, (u64, u64), &str),
         args: &[&str],
     ) -> Outcome<Done> {
         let elsewhere = self.folder.path().join("elsewhere");
@@ -221,8 +222,8 @@ impl World {
              \"mergedAt\":null,\"mergedBy\":null,\"closedAt\":null,\"baseRefName\":\"main\",\"headRefName\":\"change\",\
              \"isCrossRepository\":false,\"headRefOid\":\"{head}\",\"mergeCommit\":{landed}}}}}}}}}\nEND\nexit;; esac\n\
              cat <<'END'\n{{\"url\":\"{REQUEST}\",\"headRefOid\":\"{head}\",\"baseRefName\":\"main\",\
-             \"baseRefOid\":\"{base}\",\"author\":{{\"login\":\"somebody\"}},\"changedFiles\":{files},\"state\":\"{state}\",\
-             \"headRefName\":\"change\",\"isDraft\":false}}\nEND\n"
+             \"baseRefOid\":\"{base}\",\"author\":{{\"login\":\"somebody\"}},\"changedFiles\":{files},\"additions\":{added},\
+             \"deletions\":0,\"state\":\"{state}\",\"headRefName\":\"change\",\"isDraft\":false}}\nEND\n"
         ))?;
         let path = env::var_os("PATH").unwrap_or_default();
         let paths = iter::once(tools).chain(env::split_paths(&path));
@@ -1251,7 +1252,7 @@ fn a_merged_request_is_read_as_what_its_merge_brought() -> Outcome {
     let gone = commit_id("e");
     let ends = (world.base.as_str(), gone.as_str());
     let oid = format!(r#"{{"oid":"{landed}"}}"#);
-    let merged = ("MERGED", 1, oid.as_str());
+    let merged = ("MERGED", (1, 4), oid.as_str());
 
     let unbuilt = world.co_shown(ends, merged, &["traces", REQUEST])?;
     let short = &landed[..7];
@@ -1276,18 +1277,22 @@ fn a_merged_request_is_read_as_what_its_merge_brought() -> Outcome {
     )?;
     assert!(since.stdout.contains("known for 2: "), "{since}");
 
-    let of_several = ("MERGED", 2, oid.as_str());
-    let refused = world.co_shown(ends, of_several, &["of", REQUEST])?;
-    assert_eq!(refused.code, Some(1), "{refused}");
-    let says = format!(
-        "changes 1 of its 2 files; its other commits may stand below that one. `--since {below}`"
-    );
-    assert!(refused.stderr.contains(&says), "{refused}");
+    // Its other commit changes another file, or the same one.
+    for (files, added) in [(2, 4), (1, 5)] {
+        let of_several = ("MERGED", (files, added), oid.as_str());
+        let refused = world.co_shown(ends, of_several, &["of", REQUEST])?;
+        assert_eq!(refused.code, Some(1), "{refused}");
+        let says = format!(
+            "changes 1 of its {files} files (+4 -0 of its +{added} -0); its other commits may stand below that one. \
+             `--since {below}`"
+        );
+        assert!(refused.stderr.contains(&says), "{refused}");
+    }
     let oid = format!(r#"{{"oid":"{joined}"}}"#);
-    let of_merge = world.co_shown(ends, ("MERGED", 2, &oid), &["of", REQUEST])?;
+    let of_merge = world.co_shown(ends, ("MERGED", (2, 5), &oid), &["of", REQUEST])?;
     let says = format!("no call paths at {}: it is not built", &joined[..7]);
     assert!(of_merge.stderr.contains(&says), "{of_merge}");
-    let untold = world.co_shown(ends, ("MERGED", 1, "null"), &["of", REQUEST])?;
+    let untold = world.co_shown(ends, ("MERGED", (1, 4), "null"), &["of", REQUEST])?;
     assert!(
         untold.stderr.contains("does not say which commit"),
         "{untold}"
@@ -1311,7 +1316,7 @@ fn a_closed_request_waits_for_no_build_of_an_open_one() -> Outcome {
         &copies.join("station.git").to_string_lossy(),
     ]);
     let ends = (world.base.as_str(), head.as_str());
-    let refused = world.co_shown(ends, ("CLOSED", 1, "null"), &["of", REQUEST])?;
+    let refused = world.co_shown(ends, ("CLOSED", (1, 1), "null"), &["of", REQUEST])?;
     assert!(
         refused
             .stderr

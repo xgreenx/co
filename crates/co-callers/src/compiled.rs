@@ -812,7 +812,7 @@ impl Faults<'_> {
     }
 
     /// What cargo says of `package` where the compiler tells no error of it: its build script failed, or something ended the
-    /// compiler. Cargo names a package between two `\``, some with a version behind it.
+    /// compiler.
     fn ended(&self, package: &Package) -> Option<Own<'_>> {
         let RunError::Failed { stderr, .. } = &self.whole.error else {
             return None;
@@ -821,12 +821,7 @@ impl Faults<'_> {
         if targets.any(|built| self.each.contains_key(&*built.src_path)) {
             return None;
         }
-        let names = |error: &&str| {
-            let named = error.lines().next().and_then(|line| line.split('`').nth(1));
-            let named = named.and_then(|named| named.split(' ').next());
-            named == Some(package.name.as_str())
-        };
-        stderr.errors().find(names).map(Own::Cargo)
+        stderr.error_of(&package.name).map(Own::Cargo)
     }
 }
 
@@ -1710,7 +1705,11 @@ impl Build<'_> {
         if let Err(refused) = done.checked() {
             let mut errors = messages.iter().filter_map(Message::error);
             let first = errors.clone().next();
-            let scripts = Message::unrun(&messages);
+            let mut scripts = Message::unrun(&messages);
+            // One that cargo had no time to start failed at nothing.
+            if let RunError::Failed { stderr, .. } = &refused {
+                scripts.retain(|id| stderr.error_of(package(id)).is_some());
+            }
             let refused =
                 Refused::compiling(refused, first.as_ref(), !scripts.is_empty());
             let refused = match others {
@@ -2180,6 +2179,9 @@ pub(crate) trait Said {
 
     /// Each error with the lines below it.
     fn errors(&self) -> impl Iterator<Item = &str>;
+
+    /// The first that names `package` so: between two `\``, with a version behind it or without.
+    fn error_of(&self, package: &str) -> Option<&str>;
 }
 
 impl Said for str {
@@ -2199,6 +2201,13 @@ impl Said for str {
         let begins = iter::once(0).chain(ends().map(|at| at + 1));
         let each = begins.zip(ends().chain([self.len()]));
         each.filter_map(|(begin, end)| self.get(begin..end))
+    }
+
+    fn error_of(&self, package: &str) -> Option<&str> {
+        self.errors().find(|error| {
+            let named = error.lines().next().and_then(|line| line.split('`').nth(1));
+            named.and_then(|named| named.split(' ').next()) == Some(package)
+        })
     }
 }
 
