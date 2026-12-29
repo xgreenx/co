@@ -13,7 +13,10 @@ use crate::{
     Opened,
     Started,
     Whose,
-    checkout::CheckoutError,
+    checkout::{
+        CheckoutError,
+        GIT,
+    },
     fenced::{
         AppleGit as _,
         Fenced,
@@ -28,6 +31,8 @@ use co_core::{
     Command,
     CommandRunner,
     Done,
+    Env,
+    IfThere as _,
     MAC_TESTS,
     Refuses,
     RunError,
@@ -71,6 +76,16 @@ const OLDEST: &str = "11.0";
 const LARGEST: u64 = 500_000_000;
 /// What cargo does for a version.
 const RELEASE: [&str; 2] = ["build", "--release"];
+/// The profile of the program, by which cargo compiles again only what a change reaches.
+const PROFILE: &str = "work";
+/// In a build's folder: the checkout, what cargo compiled, and its packages.
+const CODE: &str = "code";
+const TARGET: &str = "target";
+const STORE: &str = "store";
+/// Where what cargo compiled lies while the tests of a commit run.
+const ASIDE: &str = "aside";
+/// What stays of cargo's own folder: the packages, and none of its settings.
+const PACKAGES: [&str; 2] = ["registry", "git"];
 /// Names the packed clippy to the build script of the program.
 const PACKED: &str = "CO_CLIPPY_PACKED";
 
@@ -141,7 +156,7 @@ pub struct Making<'m> {
     pub clone: &'m Path,
     /// The commit.
     pub commit: &'m Sha,
-    /// The build's own folder. What it holds goes first.
+    /// The build's own folder. The checkout, what cargo compiled there and its packages stay from build to build.
     pub folder: &'m Path,
     /// The compiler that the commit names.
     pub compiler: Compiler,
@@ -180,10 +195,10 @@ impl Making<'_> {
     /// Builds the clippy that the program carries, and answers it packed.
     pub fn clippy(&self) -> Result<Vec<u8>, MakeError> {
         let began = Instant::now();
-        let folder = self.emptied()?;
+        let folder = self.begun()?;
         let workspace = format!("clippy/{}", self.compiler.version());
         let fenced = self.fenced(&folder, &workspace, began, None)?;
-        let at = folder.join("code").join(&workspace);
+        let at = folder.join(CODE).join(&workspace);
         let script = folder.join("code/clippy/fetch.sh");
         let script = script.to_string_lossy();
         let words = ["/bin/sh", &script, self.compiler.version()];
@@ -209,14 +224,15 @@ impl Making<'_> {
     /// Builds the program, which carries the clippy `packed`, and answers it once it has shown what it is.
     pub fn program(&self, packed: &[u8]) -> Result<Vec<u8>, MakeError> {
         let began = Instant::now();
-        let folder = self.emptied()?;
+        let folder = self.begun()?;
         let fenced = self.fenced(&folder, "", began, Some(packed))?;
         let of_main = [("CO_OF_MAIN", "1")];
-        let code = folder.join("code");
-        let build = [&RELEASE[..], &["-p", "co-cli"]].concat();
+        let code = folder.join(CODE);
+        let build = ["build", "--profile", PROFILE, "-p", "co-cli"];
         self.cargo(&fenced, &code, &build, &of_main)?;
         self.shows(&fenced, &folder)?;
-        let built = Making::taken(&folder, &folder.join("target/release/co"))?;
+        let built =
+            Making::taken(&folder, &folder.join(TARGET).join(PROFILE).join("co"))?;
         if !built.windows(packed.len()).any(|bytes| bytes == packed) {
             let lacks = "it does not carry the clippy it was given";
             return Err(MakeError::Refused(lacks.to_owned()));
@@ -224,14 +240,28 @@ impl Making<'_> {
         Ok(built)
     }
 
-    /// The build's folder, by its path without links, with nothing in it and nothing running in its fence.
-    pub(crate) fn emptied(&self) -> Result<PathBuf, MakeError> {
+    /// The build's folder, by its path without links, with nothing running in its fence. Of what a build before left there
+    /// stay the checkout, what cargo compiled and its packages.
+    pub(crate) fn begun(&self) -> Result<PathBuf, MakeError> {
         fs::create_dir_all(self.folder).map_err(io_at(self.folder))?;
         let folder = self.folder.canonicalize().map_err(io_at(self.folder))?;
         LeftIn(&folder).end()?;
-        fs::remove_dir_all(&folder).map_err(io_at(&folder))?;
-        fs::create_dir(&folder).map_err(io_at(&folder))?;
+        let (target, aside) = (folder.join(TARGET), folder.join(ASIDE));
+        if aside.exists() {
+            target.leave().map_err(io_at(&target))?;
+            fs::rename(&aside, &target).map_err(io_at(&aside))?;
+        }
+        folder.keeps_only(&[CODE, TARGET, STORE])?;
+        folder.join(STORE).keeps_only(&PACKAGES)?;
         Ok(folder)
+    }
+
+    /// Puts what cargo compiled in `folder` aside: the next build finds it there, and nothing that runs meanwhile takes it
+    /// for its own.
+    pub(crate) fn puts_aside(folder: &Path) -> Result<(), MakeError> {
+        let target = folder.join(TARGET);
+        let gone = fs::rename(&target, folder.join(ASIDE)).if_there();
+        gone.map(drop).map_err(io_at(&target))
     }
 
     /// The fence of the build that `began` then, around the commit's files, laid by a git without anybody's settings. It
@@ -243,13 +273,18 @@ impl Making<'_> {
         began: Instant,
         packed: Option<&[u8]>,
     ) -> Result<Fenced, MakeError> {
-        let code = folder.join("code");
+        let code = folder.join(CODE);
         let files = Files {
             clone: self.clone,
             commit: self.commit,
             runner: self.runner,
         };
         files.lay(&code, Whose::Others(self.bounds))?;
+        // Cargo finds a test, or its own settings, by the name of a file, also of one that no commit holds.
+        let clean = Command::git(["clean", "-ffdxq"], GIT)
+            .cwd(&code)
+            .env(Env::current().real().for_repo().own_git());
+        self.runner.run(&clean)?.checked()?;
         let named = code.join("rust-toolchain.toml");
         let named = fs::read_to_string(&named).map_err(io_at(&named))?;
         let named = Compiler::named_in(&named)?;
@@ -294,7 +329,7 @@ impl Making<'_> {
             folder,
             code: &code,
             workspace,
-            built: folder.join("target"),
+            built: folder.join(TARGET),
             compiler: self.compiler,
             toolchain: Some(self.toolchain),
             wraps: None,
@@ -351,7 +386,7 @@ impl Making<'_> {
 
     /// Starts the built program in the fence, as somebody who downloaded it would, and the clippy through it, as cargo does.
     fn shows(&self, fenced: &Fenced, folder: &Path) -> Result<(), MakeError> {
-        let program = fenced.built().join("release/co");
+        let program = fenced.built().join(PROFILE).join("co");
         let program = program.to_string_lossy();
         let clippy = folder.join("carried/co-clippy");
         let rustc = self.toolchain.join("bin/rustc");
@@ -409,4 +444,26 @@ impl Making<'_> {
 pub(crate) fn io_at(path: &Path) -> impl FnOnce(io::Error) -> MakeError + use<> {
     let path = path.to_owned();
     move |source| MakeError::Io { path, source }
+}
+
+/// A folder of which a build takes over some parts alone.
+trait KeepsOnly {
+    /// Takes away all that it holds but what `kept` names. One that is not there holds nothing.
+    fn keeps_only(&self, kept: &[&str]) -> Result<(), MakeError>;
+}
+
+impl KeepsOnly for Path {
+    fn keeps_only(&self, kept: &[&str]) -> Result<(), MakeError> {
+        let Some(held) = fs::read_dir(self).if_there().map_err(io_at(self))? else {
+            return Ok(());
+        };
+        for one in held {
+            let one = one.map_err(io_at(self))?;
+            if !kept.iter().any(|name| one.file_name() == *name) {
+                let path = one.path();
+                path.leave().map_err(io_at(&path))?;
+            }
+        }
+        Ok(())
+    }
 }

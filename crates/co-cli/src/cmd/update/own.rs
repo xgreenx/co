@@ -81,7 +81,7 @@ use crate::{
     git_in::GitIn,
 };
 
-/// The folder of the builds in that of the version.
+/// The folder of the builds, beside those of the versions: at one path cargo takes what the build before compiled.
 const FOLDER: &str = "build";
 /// The words by which the queue names a build.
 const WORDS: [&str; 5] = ["co", "version", "next", "--by-itself", "--builds"];
@@ -422,7 +422,7 @@ impl Way<'_> {
         commit.prove(self.update.github).map_err(Refusal::of)?;
         Ok(Wanted {
             history: self.history(&commit)?,
-            folder: self.proofs().own(&commit).join(FOLDER),
+            folder: self.folder().join(FOLDER),
             commit,
         })
     }
@@ -550,37 +550,24 @@ impl Way<'_> {
         self.writes(BUILT, &Timestamp::now())
     }
 
-    /// Ends what still runs of a build whose process was itself ended, of whatever version, and removes its files: a build that
-    /// comes to its end does so itself. One that stays keeps no other. The caller holds [`LOCK`], so none goes on.
+    /// Ends what still runs in each fenced folder of a build whose process was itself ended. The caller holds [`LOCK`], so none
+    /// goes on.
     fn ends_left(&self) -> Result<(), Refusal> {
-        let proofs = self.proofs();
-        for rev in proofs.versions().commits()? {
-            let folder = proofs.versions().folder(&rev).join(FOLDER);
-            if let Err(error) = Self::ends_in(&folder) {
-                tracing::warn!(%error, folder = %folder.display(), "co version: what a build that was cut left goes on or stays");
-            }
-        }
-        Ok(())
-    }
-
-    /// Ends what runs in each fenced folder of the build in `folder`, and removes it once nothing does: a program that
-    /// runs on is found by its folder.
-    fn ends_in(folder: &Path) -> Result<(), Refusal> {
-        let stays = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
-        let Some(fenced) = fs::read_dir(folder).if_there().map_err(stays)? else {
+        let folder = self.folder().join(FOLDER);
+        let unread = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
+        let Some(fenced) = fs::read_dir(&folder).if_there().map_err(unread)? else {
             return Ok(());
         };
         let mut left: Result<(), Refusal> = Ok(());
         for one in fenced {
             let one = one.and_then(|one| one.path().canonicalize());
-            let ended = one.map_err(stays).and_then(|one| Ok(LeftIn(&one).end()?));
+            let ended = one.map_err(unread).and_then(|one| Ok(LeftIn(&one).end()?));
             left = match (left, ended) {
                 (Err(before), Err(why)) => Err(before.and(why)),
                 (before, ended) => before.and(ended),
             };
         }
-        left?;
-        fs::remove_dir_all(folder).map_err(stays)
+        left
     }
 
     /// Removes the file `name` of the folder, if it is there.
@@ -597,10 +584,7 @@ impl Way<'_> {
         let mut wanted = self.wanted(next.commit.clone())?;
         let newer = |than: &Commit| self.passed_since(than);
         let built = self.builds.build(&mut wanted, &newer);
-        let Wanted { commit, folder, .. } = wanted;
-        if let Err(error) = fs::remove_dir_all(&folder).if_there() {
-            tracing::warn!(folder = %folder.display(), %error, "co version: the files of a build stay");
-        }
+        let commit = wanted.commit;
         next.version = Version::of_main(&commit.rev);
         next.commit = commit;
         let proofs = self.proofs();

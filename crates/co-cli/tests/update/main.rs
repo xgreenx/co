@@ -5959,7 +5959,7 @@ impl Builds for Versions {
 }
 
 /// Without a release the newest commit that passed its checks is built here, tried, merged and served as any version is.
-/// Breaks: build the oldest; merge only what has a tag; leave the build's files.
+/// Breaks: build the oldest; merge only what has a tag.
 #[test]
 fn a_version_without_a_release_is_built_here_and_serves() {
     let mut versions = Versions::without_releases([true; 3]);
@@ -5976,7 +5976,7 @@ fn a_version_without_a_release_is_built_here_and_serves() {
     assert!(body.contains("no signed record"), "{body}");
     let own = versions.checkout._folder.path().join("co-update/versions");
     let own = own.join(&versions.commits[2]);
-    assert!(own.join("program").exists() && !own.join("build").exists());
+    assert!(own.join("program").exists());
 
     let head = versions.origin.run(&["rev-parse", &branch]);
     versions.merges(&head).expect("it is sound");
@@ -6043,7 +6043,7 @@ fn a_build_waits_for_the_checks_of_the_newer_commits_that_are_there() {
 }
 
 /// Breaks: test a commit that did not pass its checks; the one of a call that waited, once main moved on; the same one
-/// again; or one of a member's choice; or leave the files of the build.
+/// again; or one of a member's choice; or remove what the build compiled.
 #[test]
 fn the_tests_of_a_fence_run_once_at_the_newest_commit_that_passed() {
     let mut versions = Versions::without_releases([true; 3]);
@@ -6075,7 +6075,10 @@ fn the_tests_of_a_fence_run_once_at_the_newest_commit_that_passed() {
     ] {
         assert!(said.contains(line), "{said}");
     }
-    assert!(!folder.join("fence-tests").exists());
+    assert!(
+        folder.join("fence-tests/left").exists(),
+        "the next run takes what this one built"
+    );
 
     versions.fences();
     assert_eq!(
@@ -6214,38 +6217,20 @@ fn a_build_that_failed_is_not_repeated_and_one_that_was_cut_is() {
     assert_eq!(versions.here.taken(), [""; 0]);
 }
 
-/// The programs that such a build left are ended where a fence is: this shows that its folder is found.
-/// Breaks: look in the folder of the next version alone; or remove what else is kept of a version.
+/// All versions build at one path, where cargo finds what the one before compiled. Breaks: remove it before a build or after
+/// it, one that was cut included; or give no program where a folder there does not read.
 #[test]
-fn the_next_build_removes_what_one_of_another_version_left_that_was_cut() {
+fn the_next_build_finds_what_the_one_before_compiled() {
     let versions = Versions::without_releases([true; 3]);
     let kept = versions.checkout._folder.path().join("co-update/versions");
-    let cut = kept.join(&versions.commits[0]);
-    fs::create_dir_all(cut.join("build/program/target")).expect("a folder");
-    fs::write(cut.join("trial.json"), "").expect("written");
+    let build = kept.join("build");
+    fs::create_dir_all(build.join("program/target")).expect("a folder");
+    symlink("nowhere", build.join("clippy")).expect("a link");
 
     assert_eq!(versions.once(), End::Newest);
     assert!(versions.built(), "a program");
-    assert!(!cut.join("build").exists(), "its process was ended");
-    assert!(cut.join("trial.json").exists());
-}
-
-/// A disk lists the two in an order of its own, so each is once the one that stays. Break: end at the first that does.
-#[test]
-fn a_cut_build_that_can_not_be_removed_keeps_no_other_one() {
-    for stays in [0, 1] {
-        let versions = Versions::without_releases([true; 3]);
-        let kept = versions.checkout._folder.path().join("co-update/versions");
-        let cut = [0, 1].map(|at| kept.join(&versions.commits[at]).join("build"));
-        for build in &cut {
-            fs::create_dir_all(build).expect("a folder");
-        }
-        symlink("nowhere", cut[stays].join("program")).expect("a link");
-
-        assert_eq!(versions.once(), End::Newest);
-        assert!(versions.built(), "a program");
-        assert_eq!(cut.map(|build| build.exists()), [stays == 0, stays == 1]);
-    }
+    assert!(build.join("program/target").exists());
+    assert!(build.join("left").exists(), "what this one built");
 }
 
 /// Breaks: tell of the first build that was put off; tell of the second to a call alone, which another one takes back while

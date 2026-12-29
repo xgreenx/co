@@ -154,7 +154,7 @@ impl Version {
             ("rust-toolchain.toml", chosen.as_str()),
             (
                 "Cargo.toml",
-                "[workspace]\nresolver = \"3\"\nmembers = [\"crates/co-cli\"]\nexclude = [\"clippy\"]\n",
+                "[workspace]\nresolver = \"3\"\nmembers = [\"crates/co-cli\"]\nexclude = [\"clippy\"]\n[profile.work]\ninherits = \"release\"\nincremental = true\n",
             ),
             ("crates/co-cli/Cargo.toml", &program),
             ("crates/co-cli/build.rs", &format!("{NAMES}{tries}")),
@@ -238,6 +238,39 @@ fn a_version_is_built_and_its_build_script_reaches_nothing_beside_it() -> Outcom
         .join(Compiler::SERVES.version())
         .join("src/main.rs");
     assert_eq!(fs::read_to_string(source)?, CLIPPY);
+    Ok(())
+}
+
+/// Two versions in the folders of one build, and the first one again. Breaks: begin with nothing that was compiled; give the
+/// program of the version before; or keep what a build left beside its output, a setting of cargo among it.
+#[test]
+fn the_next_version_takes_what_the_one_before_compiled() -> Outcome {
+    let mut version =
+        Version::of(TRIES_NOTHING, BEFORE_NOTHING, Compiler::SERVES.version())?;
+    let [_, first] = version.made()??;
+    let program = version.kept.path().join("program");
+    let left = [
+        "target/kept",
+        "code/crates/co-cli/build/left.rs",
+        "store/config.toml",
+        "left",
+    ];
+    for file in left {
+        program.put(file, "no setting")?;
+    }
+    let (at, older) = (version.clone.path(), version.commit.clone());
+    at.put(
+        "crates/co-cli/src/main.rs",
+        &format!("{PROGRAM}{BEFORE_NOTHING}// another\n"),
+    )?;
+    version.commit = at.commit_all("the next").parse()?;
+    let [_, second] = version.made()??;
+    assert_ne!(first, second);
+    let stays = left.map(|file| program.join(file).exists());
+    assert_eq!(stays, [true, false, false, false], "{left:?}");
+    version.commit = older;
+    // It names its commit, or it is not taken.
+    version.made()??;
     Ok(())
 }
 

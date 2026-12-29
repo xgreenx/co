@@ -13,7 +13,6 @@ use std::{
 
 use co_callers::Suite;
 use co_core::{
-    IfThere as _,
     Refusal,
     Replace as _,
     SANDBOX_WORDS,
@@ -124,9 +123,6 @@ impl Way<'_> {
         let results = self.builds.tests(&mut wanted, &newer);
         let commit = wanted.commit.rev;
         *found = Some(commit.clone());
-        if let Err(error) = fs::remove_dir_all(&folder).if_there() {
-            tracing::warn!(folder = %folder.display(), %error, "co version: the files of the tests stay");
-        }
         let results = results?;
         let mut said =
             format!("The tests of {commit} for macOS alone:\n{}", results.said);
