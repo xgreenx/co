@@ -495,21 +495,28 @@ impl Workspace {
         names
     }
 
-    /// Each error line of a crate's source whose file has another before it with fields of the same names.
+    /// Each error line of `text` that has another before it with fields of the same names, by its line and those names.
+    fn alike_in(text: &str) -> Vec<String> {
+        let mut before = BTreeSet::new();
+        let lines = text.match_indices("tracing::error!(");
+        lines
+            .filter_map(|(at, written)| {
+                let names = Workspace::log_fields(&text[at + written.len()..]);
+                let line = text[..at].matches('\n').count() + 1;
+                let told = format!("{line}: {names:?}");
+                (!before.insert(names)).then_some(told)
+            })
+            .collect()
+    }
+
+    /// The same of each file of a crate's source.
     fn errors_alike(&self) -> Result<Vec<String>, Box<dyn Error>> {
         let mut found = Vec::new();
         for package in self.0.workspace_packages() {
             for path in Workspace::sources(package)? {
                 let shown = path.strip_prefix(&self.0.workspace_root)?.display();
-                let text = fs::read_to_string(&path)?;
-                let mut before = BTreeSet::new();
-                for (at, written) in text.match_indices("tracing::error!(") {
-                    let names = Workspace::log_fields(&text[at + written.len()..]);
-                    let line = text[..at].lines().count();
-                    if !before.insert(names.clone()) {
-                        found.push(format!("{shown}:{line}: {names:?}"));
-                    }
-                }
+                let alike = Workspace::alike_in(&fs::read_to_string(&path)?);
+                found.extend(alike.iter().map(|line| format!("{shown}:{line}")));
             }
         }
         Ok(found)
