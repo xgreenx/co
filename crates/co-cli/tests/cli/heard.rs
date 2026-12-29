@@ -95,7 +95,7 @@ fn a_call_hears_the_words_of_one_line() {
         "co note recheck N-0001 --because 'git push --force'",
         "rg 'git push --force' docs",
         "git log | grep -E 'git push --force'",
-        "git grep -n 'git push --force' main -- docs",
+        "git grep 'git push --force' main -- docs",
         "git commit -m 'no git push --force'",
         "echo 'git push --force' >> note.md",
         "cat > note.md <<'EOF'\ngit push --force\nEOF",
