@@ -1,6 +1,7 @@
 //! Tasks from the chat: which are taken, whom they reach, and that a stop loses and doubles none.
 
 use std::{
+    collections::BTreeSet,
     error::Error,
     fs,
     sync::{
@@ -32,6 +33,7 @@ use co_core::{
     ChatPerson,
     Clock,
     Env,
+    Refusal,
     StaffLimits,
     TaskId,
     Whole as _,
@@ -286,10 +288,59 @@ fn a_task_reaches_the_manager_once_as_a_quote() -> Outcome {
     assert!(sent.text.starts_with(start), "{}", sent.text);
     assert!(
         sent.text
-            .contains("--goal \"<what it is for>\" --slack S-0001`."),
+            .contains("--goal \"<what it is for>\" --slack S-0001`, or end it with `co slack drop S-0001`."),
         "{}",
         sent.text
     );
+    Ok(())
+}
+
+/// Breaks: take a task that is on nobody's list for one that went; or ask for one that is opened, dropped or cancelled.
+#[test]
+fn a_task_whose_ask_was_only_marked_comes_again_until_it_ends() -> Outcome {
+    let ends: [fn(&Office) -> Outcome; 3] = [
+        |office| office.opens(&message(1)).map(drop),
+        |office| {
+            let now = office.clock.now().into();
+            let id = "S-0001".parse()?;
+            Ok(office
+                .tasks
+                .file
+                .change(|handed| handed.drop_task(id, now))??)
+        },
+        |office| Ok(office.tasks.cancel(&wish(ADA, 1)).map(drop)?),
+    ];
+    for end in ends {
+        let office = Office::open()?;
+        let task = BTreeSet::from(["S-0001".parse()?]);
+        let owed = || office.tasks.now.room.read(Mailroom::chats_owed);
+        let asks = || -> Outcome<usize> {
+            let got = office.got(MANAGER)?;
+            Ok(got.iter().filter(|sent| sent.sender == "S-0001").count())
+        };
+        office.tasks.hand(&words(ADA, 1, 1, "Paint the door"))?;
+        let marks = || {
+            let marked = office.tasks.now.room.append(
+                |mailroom| {
+                    let at = office.clock.now().into();
+                    Ok::<_, Refusal>((mailroom.marks_chats(&task, at), ()))
+                },
+                |_, ()| (),
+            );
+            marked.map_err(|e| e.or(|e| Refusal::new(e.to_string())))
+        };
+        marks()?;
+        assert_eq!(owed(), BTreeSet::new());
+        for _ in 0..2 {
+            office.tasks.deliver()?;
+            assert_eq!((owed(), asks()?), (task.clone(), 2));
+        }
+        end(&office)?;
+        for _ in 0..2 {
+            office.tasks.deliver()?;
+            assert_eq!((owed(), asks()?), (BTreeSet::new(), 2));
+        }
+    }
     Ok(())
 }
 

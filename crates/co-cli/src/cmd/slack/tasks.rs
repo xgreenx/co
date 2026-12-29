@@ -208,21 +208,32 @@ impl ChatTasks {
         }
     }
 
-    /// Sends each message that did not go yet, such as one of a task taken as the daemon ended, and each question that
-    /// waits and is on nobody's list; takes the questions that have ended off the list they are on, and lets go what is
-    /// kept no more. One that fails waits for the next call, and the others go.
+    /// Sends each message that did not go yet, such as one of a wish that came as the daemon ended, and each task and each
+    /// question that waits and is on nobody's list; takes the tasks and the questions that have ended off the list they are
+    /// on, and lets go what is kept no more. One that fails waits for the next call, and the others go.
     pub fn deliver(&self) -> Result<(), Refusal> {
-        // Read before the file: a question that ends in between has ended there too, and is not sent again.
+        // Read before the file and the store: what ends in between has ended there too, and is not sent again.
         let owed = self.now.room.read(Mailroom::chats_owed);
         let handed = self.file.read()?;
         let opened = Self::opened(&self.now.staff)?;
-        let waits =
+        let unsent =
             |id: ChatTaskId| self.now.room.read(|mailroom| !mailroom.sent_chat(id));
-        for given in handed.given().iter().filter(|given| waits(given.id)) {
+        let (tasks, others): (Vec<&Given>, Vec<&Given>) = handed
+            .given()
+            .iter()
+            .partition(|given| given.answer == Handover::Taken);
+        let (waiting, over): (Vec<&Given>, Vec<&Given>) = tasks
+            .into_iter()
+            .partition(|task| handed.waits(task, &opened));
+        for task in waiting.iter().filter(|task| !owed.contains(&task.id)) {
+            let letters = self.of_given(task, &handed);
+            self.try_send(task.id, letters, Mailroom::owes_chat);
+        }
+        for given in others.into_iter().filter(|given| unsent(given.id)) {
             let letters = self.of_given(given, &handed);
             self.try_send(given.id, letters, Mailroom::sent_chat);
         }
-        for cancel in handed.cancelled().iter().filter(|cancel| waits(cancel.id)) {
+        for cancel in handed.cancelled().iter().filter(|cancel| unsent(cancel.id)) {
             let letters = self.of_cancel(cancel, &handed, &opened);
             self.try_send(cancel.id, letters, Mailroom::sent_chat);
         }
@@ -237,6 +248,7 @@ impl ChatTasks {
             .iter()
             .filter(|question| question.end.is_some())
             .map(|question| question.id)
+            .chain(over.iter().map(|task| task.id))
             .filter(|id| owed.contains(id))
             .collect();
         self.end_asks(&ended);
@@ -245,15 +257,17 @@ impl ChatTasks {
         self.file.change(|handed| {
             let last = handed.clone();
             let sent = |id| {
-                let is_silent = last
-                    .given()
+                // A task that ended before it went is wanted by nobody.
+                let is_over = |given: &Given| {
+                    given.answer == Handover::Taken && !last.waits(given, &opened)
+                };
+                let is_silent = last.given().iter().any(|given| {
+                    given.id == id && (given.words.is_none() || is_over(given))
+                }) || last
+                    .cancelled()
                     .iter()
-                    .any(|given| given.id == id && given.words.is_none())
-                    || last
-                        .cancelled()
-                        .iter()
-                        .any(|cancel| cancel.id == id && cancel.by.is_none());
-                !waits(id) || is_silent
+                    .any(|cancel| cancel.id == id && cancel.by.is_none());
+                !unsent(id) || is_silent
             };
             handed.expire(&opened, now, sent);
         })?;
@@ -307,7 +321,7 @@ impl ChatTasks {
         Ok(vec![self.to_managers(text, true)?])
     }
 
-    /// Takes the asks of the questions `ended` off the lists of whoever holds them.
+    /// Takes the asks of the tasks and the questions `ended` off the lists of whoever holds them.
     fn end_asks(&self, ended: &BTreeSet<ChatTaskId>) {
         if ended.is_empty() {
             return;
@@ -319,7 +333,7 @@ impl ChatTasks {
         );
         if let Err(error) = marked {
             let error = error.or(|e| Refusal::new(format!("the marks did not log: {e}")));
-            tracing::error!(questions = ?ended, %error, "questions from the chat have ended, and their asks have not");
+            tracing::error!(?ended, %error, "tasks or questions from the chat have ended, and their asks have not");
         }
     }
 
@@ -340,7 +354,8 @@ impl ChatTasks {
             Handover::Taken => vec![self.to_managers(
                 format!(
                     "{from} gives a task, {id}:\n{words}\n{NO_RIGHT} Open it with `co task new \"<title>\" --repo \
-                     <owner/name> --goal \"<what it is for>\" --slack {id}`."
+                     <owner/name> --goal \"<what it is for>\" --slack {id}`, or end it with `co slack drop {id}`. `co msg \
+                     taken` does not end it: it comes again."
                 ),
                 true,
             )?],

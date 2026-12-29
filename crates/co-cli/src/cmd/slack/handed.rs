@@ -431,6 +431,16 @@ impl Handed {
         Cancelled::Cancelled
     }
 
+    /// Whether `given` is a task that waits for the team: none of `opened` came of it, and nobody dropped or cancelled
+    /// it.
+    pub fn waits(&self, given: &Given, opened: &[Opened]) -> bool {
+        given.answer == Handover::Taken
+            && !self.is_cancelled(&given.message)
+            && !opened
+                .iter()
+                .any(|opened| opened.chatted.message == given.message)
+    }
+
     /// The task `id`, which is not cancelled; refused for one that is no task, has ended or is unknown.
     pub fn waiting(&self, id: ChatTaskId) -> Result<&Given, Refusal> {
         if self.asked.iter().any(|question| question.id == id) {
@@ -601,28 +611,20 @@ impl Handed {
         is_done: impl Fn(ChatTaskId) -> bool,
     ) {
         let old = |at: At| Timestamp::from(at) + KEPT < Timestamp::from(now);
-        let cancelled = mem::take(&mut self.cancelled);
-        let waits = |given: &Given| {
-            given.answer == Handover::Taken
-                && !cancelled.iter().any(|cancel| cancel.task == given.message)
-                && !opened
-                    .iter()
-                    .any(|opened| opened.chatted.message == given.message)
-        };
-        self.given
-            .retain(|given| !old(given.at) || !is_done(given.id) || waits(given));
+        let mut all = mem::take(&mut self.given);
+        all.retain(|given| {
+            !old(given.at) || !is_done(given.id) || self.waits(given, opened)
+        });
+        self.given = all;
         self.asked
             .retain(|question| !old(question.at) || question.waits());
         // A wish outlives its task, so that no entry without it reads as a task that waits.
         let given = &self.given;
-        self.cancelled = cancelled
-            .into_iter()
-            .filter(|cancel| {
-                !old(cancel.at)
-                    || !is_done(cancel.id)
-                    || given.iter().any(|given| given.message == cancel.task)
-            })
-            .collect();
+        self.cancelled.retain(|cancel| {
+            !old(cancel.at)
+                || !is_done(cancel.id)
+                || given.iter().any(|given| given.message == cancel.task)
+        });
     }
 }
 
