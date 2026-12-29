@@ -1035,6 +1035,13 @@ fn a_run_of_a_commit_takes_no_program_that_its_caller_names() {
         settings.display()
     );
     assert!(case.journal().ends_with(&theirs), "{}", case.journal());
+    let node = format!(":{}", case.path(".node/bin").display());
+    let line = case.journal().lines().last().map(str::to_owned);
+    assert!(
+        line.is_some_and(|line| line.contains(&node)),
+        "{}",
+        case.journal()
+    );
 }
 
 /// Break: look through the folders of programs for a run of the folder's own files too.
@@ -2260,6 +2267,31 @@ fn co_cargo_formats_with_the_toolchain_that_the_settings_name() {
         case.journal(),
         "cargo +nightly-2026-08-10 fmt --all\ncargo +nightly-2026-08-10 fmt --check\ncargo tree\n"
     );
+}
+
+/// Breaks: look for rustup where no line of the settings names it, or start cargo with none found.
+#[test]
+fn co_cargo_finds_rustup_in_the_folders_of_the_settings() {
+    let (company, case) = Case::scripted("");
+    let moved = case.path(".tools/bin");
+    fs::create_dir_all(&moved).expect("a folder");
+    fs::rename(case.path(".cargo/bin/rustup"), moved.join("rustup")).expect("a move");
+    let tree = |folder: &str| {
+        let table = format!("program_folders = [\"~/.none/bin\", \"{folder}\"]\n");
+        fs::write(company.at("build/shell.toml"), table).expect("the table");
+        let mut command = case.co(&case.path("clone"), "ada");
+        command.args(["cargo", "tree"]).output().expect("co runs")
+    };
+    let found = tree("~/.tools/bin");
+    assert!(found.status.success(), "{found:?}");
+    assert_eq!(case.journal(), "cargo tree\n");
+    let lost = tree("~/.cargo/bin");
+    let said = String::from_utf8_lossy(&lost.stderr);
+    assert!(
+        said.contains("holds rustup: .none/bin, .cargo/bin"),
+        "{said}"
+    );
+    assert_eq!(case.journal(), "cargo tree\n");
 }
 
 /// `co playwright` starts Playwright as npx finds it in the project: a test that the queue starts goes into it as `npx

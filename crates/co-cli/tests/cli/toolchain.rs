@@ -240,7 +240,7 @@ fn what_it_starts_finds_this_compiler_alone() -> Outcome {
     let path = format!("{}:/usr/bin:/opt/cargo/bin", at(".cargo/bin"));
     let given = [
         ("PATH", &*path),
-        ("HOME", &*at("")),
+        ("HOME", home.path().to_str().ok_or("a name")?),
         ("CARGO_HOME", "/opt/cargo"),
         ("RUSTC", "/opt/rustc"),
         ("RUSTC_WRAPPER", "/opt/wrapper"),
@@ -253,10 +253,10 @@ fn what_it_starts_finds_this_compiler_alone() -> Outcome {
         .into());
     let bin = own.root().join("bin");
     let path = format!("{}:/usr/bin:{}", bin.display(), at(".foundry/bin"));
-    let home = own.root().with_file_name("cargo-home");
+    let cargo_home = own.root().with_file_name("cargo-home");
     let named: BTreeMap<&OsStr, PathBuf> = [
-        ("CARGO_HOME", home.as_path()),
-        ("HOME", Path::new("/home/ada")),
+        ("CARGO_HOME", cargo_home.as_path()),
+        ("HOME", home.path()),
         ("PATH", Path::new(&path)),
         ("RUSTC", bin.join("rustc").as_path()),
         ("RUSTDOC", bin.join("rustdoc").as_path()),

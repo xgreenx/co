@@ -401,6 +401,8 @@ fn a_folder_of_other_programs_stays_on_path() -> Result<(), Box<dyn Error>> {
         (".cargo/bin", "cargo"),
         (".cargo/bin", "rustfmt"),
         (".node/bin", "node"),
+        (".other/bin", "forge"),
+        (".other/bin", "cast"),
     ] {
         fs::create_dir_all(at(folder))?;
         fs::write(at(folder).join(program), "#!/bin/sh\n")?;
@@ -410,9 +412,12 @@ fn a_folder_of_other_programs_stays_on_path() -> Result<(), Box<dyn Error>> {
     let lines = start.lines(&copied.checkout);
     let node = at(".node/bin").display().to_string();
     let cargo = at(".cargo/bin").display().to_string();
-    for settings in [
-        "program_folders = [\"~/.node/bin\", \"~/.cargo/bin\"]\n",
-        "program_folders = 1\n",
+    for (settings, links) in [
+        (
+            "program_folders = [\"~/.node/bin\", \"~/.other/bin\", \"~/.cargo/bin\"]\n",
+            &["cast", "rustfmt"][..],
+        ),
+        ("program_folders = 1\n", &["rustfmt"]),
     ] {
         fs::write(build.join("shell.toml"), settings)?;
         fs::write(&start.file, "")?;
@@ -420,10 +425,11 @@ fn a_folder_of_other_programs_stays_on_path() -> Result<(), Box<dyn Error>> {
             file: start.file.clone(),
             line: StartLine::Path,
         })?;
-        let linked: Vec<_> = fs::read_dir(at("state/tools"))?
+        let mut linked: Vec<_> = fs::read_dir(at("state/tools"))?
             .map(|entry| entry.map(|entry| entry.file_name()))
             .collect::<Result<_, _>>()?;
-        assert_eq!(linked, ["rustfmt"], "{settings}");
+        linked.sort();
+        assert_eq!(linked, links, "{settings}");
         for shell in SHELLS {
             let path = Command::new(shell)
                 .args(["-c", ". \"$1\" && printf %s \"$PATH\"", shell])
