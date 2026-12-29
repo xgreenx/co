@@ -49,7 +49,11 @@ use co_run::{
 };
 use co_store::{
     store::ReadStore,
-    task::Tasks as _,
+    task::{
+        SINCE_LINKS,
+        SINCE_SHARE,
+        Tasks as _,
+    },
 };
 
 use crate::{
@@ -78,10 +82,8 @@ pub struct DiffArgs {
     /// is fetched from GitHub, and nothing is written to the folder.
     #[arg(long, default_value = ".")]
     clone: PathBuf,
-    /// Only what changed since the head of your own last typed verdict on it, while your since-reads in a row
-    /// stay at most 3 and within 30% of the whole patch; past that, or with no such verdict, the whole change under a
-    /// line that says why.
-    #[arg(long)]
+    /// Only what changed since your own last typed verdict on it.
+    #[arg(long, help = DiffArgs::since_help())]
     since: bool,
     /// Manager only: the position of the subagent it runs, whose verdicts `--since` and the printed findings
     /// follow.
@@ -162,6 +164,16 @@ impl Told {
 }
 
 impl DiffArgs {
+    /// What `--since` prints, as its help says it.
+    fn since_help() -> String {
+        format!(
+            "Only what changed since the head of your own last typed verdict on it, while your since-reads in a row stay at \
+             most {SINCE_LINKS} and within {:.0}% of the whole patch; past that, or with no such verdict, the whole change \
+             under a line that says why",
+            SINCE_SHARE * 100.0
+        )
+    }
+
     /// What was named; a number whose change has a pull request stands for that one.
     fn found(&self, co: &Company<'_, ReadStore>) -> Result<Found, Refusal> {
         let subject = match &self.change {

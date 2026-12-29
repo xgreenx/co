@@ -126,25 +126,13 @@ const COMPANY: &str = "company.toml";
 const TABLES: [&str; 4] = [COMPANY, "web.toml", FILE, COMPILES];
 /// The folders of a checkout whose files the check reads, beside those that its settings name.
 const FOLDERS: [&str; 3] = ["build", "docs", "personality"];
-/// The most bytes of the documents that a role's text points at, together: each session reads them at its start.
-const DOCUMENTS: usize = 19_000;
-/// The most bytes of one rule.
-const RULE: usize = 420;
 
 /// A blank of a brief that nothing filled in; other words with a `$` are shell.
 static UNFILLED: LazyLock<Regex> = pattern!(
     r"\$\{?(?:key|title|card|task|name|manager|reports|runs|pin|about|part|position|pr|lens)\b"
 );
-/// A document that a template names.
-static DOCUMENT: LazyLock<Regex> = pattern!(r"`(docs/[\w.-]+\.md)`");
-/// A step of the flow's table, and one of the short flow.
-static STEP: LazyLock<Regex> = pattern!(r"(?m)^\| (\d+) \| \*\*([^*]+)\*\*");
-static SHORT_STEP: LazyLock<Regex> = pattern!(r"(?m)^(\d+)\. \*\*([^*]+)\*\*");
 /// The line of a file that a fault names, `:12:`: lines above it that come or go move it.
 static LINE: LazyLock<Regex> = pattern!(r":\d+:");
-/// The title of a decision, and of its rule.
-static DECISION: LazyLock<Regex> = pattern!(r"(?m)^- \*\*(D-\d{3}) .*$");
-
 /// What a check found.
 #[derive(Debug, Default)]
 pub struct Found {
@@ -257,16 +245,13 @@ impl Found {
 
     /// Whether the check reads one of `paths` of the checkout whose settings are `build`.
     pub fn reads(build: &Build, paths: &[String]) -> bool {
-        let texts = build.read::<Expected>(FILE).map(|expected| expected.texts);
-        let texts = texts.unwrap_or_default();
+        let expected = build.read::<Expected>(FILE).ok();
+        let named = expected.iter().flat_map(Expected::places);
         let places = FOLDERS
             .into_iter()
             .chain([SETTINGS])
             .chain(Laid::ALL.map(Laid::path));
-        let places: Vec<&Path> = places
-            .chain(texts.iter().map(String::as_str))
-            .map(Path::new)
-            .collect();
+        let places: Vec<&Path> = places.chain(named).map(Path::new).collect();
         paths.iter().any(|path| {
             places
                 .iter()
@@ -887,6 +872,10 @@ impl Found {
     fn commands(&mut self, root: &Path, expected: Option<&Expected>, skills: &Path) {
         let cli = Cli::of_company(&Build::at(root.join("build")));
         let places = expected.map_or(&[][..], |expected| expected.texts.as_slice());
+        let unasked = expected.into_iter().flat_map(Expected::unasked);
+        self.told.extend(unasked.map(|(kind, what)| {
+            format!("build/{FILE}: it has no `[[{kind}]]`, so nobody asks {what}")
+        }));
         if expected.is_some() && places.is_empty() {
             self.told.push(format!(
                 "build/{FILE}: `texts` names none, so no text's commands are asked"
@@ -904,7 +893,7 @@ impl Found {
         self.skills.extend(unknown.iter().map(ToString::to_string));
     }
 
-    /// What `co recall` searches is there, and the short texts hold the long ones' steps and decisions and stay short.
+    /// What `co recall` searches is there, and so are the documents that the templates name.
     fn texts(&mut self, root: &Path, build: &Build) {
         let missing = self
             .hold("build/recall.toml", Guide::missing(build))
@@ -915,93 +904,8 @@ impl Found {
                 .map(|place| format!("build/recall.toml: {place} holds no text")),
         );
 
-        let mut documents = BTreeSet::new();
-        for template in ["agent.md", "contractor.md"] {
-            let text = fs::read_to_string(build.path().join("templates").join(template))
-                .unwrap_or_default();
-            documents.extend(
-                DOCUMENT
-                    .captures_iter(&text)
-                    .map(|found| found[1].to_owned()),
-            );
-        }
-        let mut size = 0;
-        for document in documents {
-            size += self
-                .hold(&document, fs::read(root.join(&document)))
-                .map_or(0, |text| text.len());
-        }
-        if size >= DOCUMENTS {
-            let why = format!(
-                "the documents it points at have {size} bytes together, and {DOCUMENTS} are too many"
-            );
-            self.wrong.push(format!("build/templates/agent.md: {why}"));
-        }
-        self.same(
-            root,
-            ["docs/flow.md", "docs/flow-steps.md"],
-            [&STEP, &SHORT_STEP],
-        );
-        self.same(
-            root,
-            ["docs/decisions.md", "docs/rules.md"],
-            [&DECISION, &DECISION],
-        );
-        let rules = fs::read_to_string(root.join("docs/rules.md")).unwrap_or_default();
-        let long = DECISION
-            .captures_iter(&rules)
-            .filter(|rule| rule[0].len() >= RULE);
-        self.wrong.extend(
-            long.map(|rule| {
-                format!("docs/rules.md: {} has {RULE} bytes or more", &rule[1])
-            }),
-        );
-    }
-
-    /// The `short` text has what the `long` one has, in its order. A company with neither has nothing to hold.
-    fn same(
-        &mut self,
-        root: &Path,
-        [long, short]: [&str; 2],
-        [in_long, in_short]: [&Regex; 2],
-    ) {
-        if !root.join(long).is_file() && !root.join(short).is_file() {
-            return;
-        }
-        let mut each = |file: &str, pattern: &Regex| -> Vec<String> {
-            let text = self
-                .hold(file, fs::read_to_string(root.join(file)))
-                .unwrap_or_default();
-            let found = pattern.captures_iter(&text);
-            found
-                .map(|found| {
-                    found
-                        .iter()
-                        .skip(1)
-                        .flatten()
-                        .map(|part| part.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                })
-                .collect()
-        };
-        let (all, listed) = (each(long, in_long), each(short, in_short));
-        if all.is_empty() {
-            self.wrong
-                .push(format!("{long}: nothing in it reads as {short} lists it"));
-        } else if all != listed {
-            let odd = all
-                .iter()
-                .filter(|one| !listed.contains(one))
-                .chain(listed.iter().filter(|one| !all.contains(one)));
-            let odd: Vec<&str> = odd.map(String::as_str).collect();
-            let what = if odd.is_empty() {
-                "the order, or one twice".to_owned()
-            } else {
-                odd.join(", ")
-            };
-            self.wrong
-                .push(format!("{short}: it differs from {long} in {what}"));
+        for document in Templates::of(build).documents() {
+            self.hold(&document, root.read_within(&document));
         }
     }
 
