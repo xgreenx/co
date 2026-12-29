@@ -2,12 +2,8 @@
 //! closes the folder of the originals to the run's member and may refuse them to all that the run starts.
 
 use std::{
-    collections::BTreeMap,
     env,
-    ffi::{
-        OsStr,
-        OsString,
-    },
+    ffi::OsStr,
     io,
     path::{
         Path,
@@ -104,10 +100,7 @@ impl Programs<'_> {
         command: &mut Command,
         script: Option<&What>,
     ) -> Vec<String> {
-        let set = command.get_envs();
-        let env = Env(set
-            .filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())))
-            .collect());
+        let env = command.env_given();
         let folder = command.get_current_dir().unwrap_or(Path::new("."));
         let named = env.0.get(OsStr::new(TOOLCHAIN));
         let named = named.and_then(|named| named.to_str());
@@ -182,6 +175,21 @@ struct Cargo {
     toolchain: String,
 }
 
+/// The variables of a command.
+trait Given {
+    /// Those that it is given by itself, without what it takes from this program.
+    fn env_given(&self) -> Env;
+}
+
+impl Given for Command {
+    fn env_given(&self) -> Env {
+        let given = self.get_envs();
+        Env(given
+            .filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())))
+            .collect())
+    }
+}
+
 /// The variable that names the oldest macOS a program is to run on. A C build script asks Xcode where it is not set, which
 /// takes minutes on a busy machine.
 const OLDEST: &str = "MACOSX_DEPLOYMENT_TARGET";
@@ -195,16 +203,13 @@ pub(crate) trait ForMacos {
 
 impl ForMacos for Command {
     fn for_the_oldest_macos(&mut self) -> Option<String> {
-        let set: BTreeMap<OsString, OsString> = self
-            .get_envs()
-            .filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())))
-            .collect();
-        if !cfg!(target_os = "macos") || set.contains_key(OsStr::new(OLDEST)) {
+        let env = self.env_given();
+        if !cfg!(target_os = "macos") || env.0.contains_key(OsStr::new(OLDEST)) {
             return None;
         }
         let mut rustc = Command::new("rustc");
         rustc.args(["--print", "deployment-target"]).env_clear();
-        rustc.envs(set);
+        rustc.envs(env.0);
         rustc.current_dir(self.get_current_dir().unwrap_or(Path::new(".")));
         let unnamed = |why: &str| Some(format!("{OLDEST} stays unset: {why}"));
         let said = match rustc.output_alone() {
