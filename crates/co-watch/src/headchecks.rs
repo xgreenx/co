@@ -157,13 +157,15 @@ impl Kept {
             return true;
         };
         match event.kind {
-            // Its end, or that it is a draft no more, changes no check. Closed, it may have got another head untold.
+            // Its end, or that it is a draft no more, changes no check. Closed, it may have got another head untold. Any
+            // other event has it read: the one of a push or of a changed draft state may have been lost before it.
             Kind::PullRequest => match event.change {
-                Some(PrChange::Aside) => false,
                 Some(PrChange::State | PrChange::Ready) => {
                     event.head.as_ref() != Some(&ci.head)
                 }
-                Some(PrChange::Pushed | PrChange::Edited) | None => true,
+                Some(PrChange::Pushed | PrChange::Edited | PrChange::Aside) | None => {
+                    true
+                }
             },
             _ if event.head.as_ref().is_some_and(|head| *head != ci.head) => true,
             _ if ci.ended() => true,
