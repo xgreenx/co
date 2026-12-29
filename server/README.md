@@ -26,8 +26,8 @@ It prints `waits 1` while another run has the folder, `started 1 <word>` when th
 - **The folder** is `/home/dev/work/<owner>/<name>/<branch>`, a git checkout. rsync compares by content, so a file that is equal keeps its time and is not built again. What the tree no longer has goes; what was built stays.
 - **A new branch** begins with a copy of `main`'s folder. Every folder is built at the path `/home/dev/checkout`, so what `main` has built counts in the copy.
 - **One run at a time** in a folder; a second one waits. Other branches go beside it.
-- **Limits:** 30 minutes, then the exit code is 124. `/tmp` is the run's own, in memory.
-- **The exit code** is the command's, with 254 for its 255.
+- **Limits:** 30 minutes, and the memory that the user `dev` may take. `/tmp` is the run's own, in memory.
+- **The exit code** is the command's, with 254 for its 252, 253 and 255. `ended <word> memory <seconds>` or `ended <word> time <seconds>` says that this limit ended the run.
 - **What comes back** is the log and the exit code. What the command writes stays there.
 - **The log is strangers' text.** Take terminal escapes out before anybody reads it.
 

@@ -24,6 +24,8 @@ echo begins
 printf '%s' "\$go"; printf ' <%s>' "\${words[@]}"
 [ "\${words[2]}" != waits ] || { trap '' TERM; echo up > "$tmp/up"; read -r _ || true; echo > "$tmp/ended"; exit 9; }
 [ "\${words[2]}" != breaks ] || exit 255
+[ "\${words[2]}" != large ] || exit 253
+[ "\${words[2]}" != slow ] || exit 252
 exit 3
 SSH
 cat > "$tmp/bin/rsync" <<SYNC
@@ -100,11 +102,15 @@ ends() { # ends <code> <how the last line begins> <command>
   code=0
   said=$(sends <&8 7>&- 8<&- 2> /dev/null) || code=$?
   is "the code of $3" "$code" "$1"
+  # The word differs each time.
+  said=$(sed -E 's/^(ended|started 1) [0-9a-f]{32}/\1/' <<< "$said")
   [[ ${said##*$'\n'} == "$2"* ]] || fails "the last line of $3: $said"
 }
 ends 2 "refused: no such thing" never
 ends 255 "waits 1" early
 ends 255 "go <" breaks
+ends 253 "ended memory " large
+ends 252 "ended time " slow
 
 # A tar names no file outside: what this script may read and its caller may not stays unread.
 echo closed > "$tmp/closed"

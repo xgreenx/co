@@ -11,7 +11,8 @@
 # It says `waits 1` while another run has the folder and `folder <path>` once that is its own. The caller then brings the files
 # and the names there by rsync, writes a line `go`, and keeps this one's input open: when that ends, the command and all that it
 # started end too. After the line `begins` comes what the command says, on both of its outputs. `refused: <why>`: never here.
-# It exits with the command's code; 254 stands for 255, which is ssh's own.
+# It exits with the command's code. 253 says that the kernel ended a process of the run for want of memory, 252 that the time was
+# over; a command's own 252, 253 and 255, which is ssh's own, become 254.
 set -euo pipefail
 words=()
 read -r count
@@ -50,20 +51,27 @@ echo "folder $folder"
 read -r word && [ "$word" = go ] || { echo "the files did not come" >&2; exit 2; }
 
 cd "$folder"
-export GIT_LITERAL_PATHSPECS=1
 # What the last run's files had and these lack goes; what was built stays.
 git ls-files -z | sort -z | comm -z -23 - <(sort -z "$folder.names") | xargs -0r rm -f --
 git add -u
-git add -f --pathspec-from-file="$folder.names" --pathspec-file-nul
+git --literal-pathspecs add -f --pathspec-from-file="$folder.names" --pathspec-file-nul
 git diff --cached --quiet HEAD 2> /dev/null || git commit -q --allow-empty --no-verify -m "The files of a run"
 
 # Every folder is built at one path, so what main has built counts in its copies. A /tmp of its own, in memory, and all of its
 # processes go with the run.
 exec 3<&0
+longest=${LONGEST:-1800}
+killed() { # how many processes of this connection the kernel ended for want of memory
+  local group
+  group=$(sed -n 's/^0:://p' /proc/self/cgroup)
+  sed -n 's/^oom_kill //p' "/sys/fs/cgroup$group/memory.events" 2> /dev/null || true
+}
+before=$(killed)
 echo begins
+SECONDS=0
 bwrap --dev-bind / / --bind "$folder" /home/dev/checkout --tmpfs /tmp --proc /proc --unshare-pid --die-with-parent \
   --chdir /home/dev/checkout --setenv MADE "$folder.made" --setenv GIT_DISCOVERY_ACROSS_FILESYSTEM 1 \
-  timeout --kill-after=10 "${LONGEST:-1800}" /usr/local/bin/build-repositories "$repository" "$@" < /dev/null 2>&1 3<&- 7<&- &
+  timeout --kill-after=10 "$longest" /usr/local/bin/build-repositories "$repository" "$@" < /dev/null 2>&1 3<&- 7<&- &
 run=$!
 # `read` is no program of its own: one that outlived the run would hold the connection open.
 { while read -r _ <&3; do :; done; kill -KILL "$run"; } > /dev/null 2>&1 9>&- &
@@ -72,5 +80,11 @@ code=0
 wait "$run" || code=$?
 kill "$heard" 2> /dev/null || true
 
-[ "$code" != 255 ] || code=254
+took=$SECONDS
+case $code in 252 | 253 | 255) code=254 ;; esac
+if [ "$code" != 0 ] && [ "$(killed)" != "$before" ]; then
+  code=253
+elif [ "$code" != 0 ] && [ "$took" -ge "$longest" ]; then
+  code=252
+fi
 exit "$code"

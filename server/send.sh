@@ -10,7 +10,8 @@
 #   waits 1                      while another run has the folder
 #   started 1 <word>             the files are there and the command begins; <word> is new for each run and unknown to it
 #   …                            what the command says, on both of its outputs
-#   ended <word> <code> <secs>   the last line; this script ends with the same code
+#   ended <word> <code> <secs>   the last line; this script ends with the same code. In place of the code stands `memory` or
+#                                `time` where that limit ended the run, and this script ends with 253 or 252
 # Or, in place of `started`, `refused: <why>`: this order cannot run there, now or later.
 # Without `refused` or `ended` the run was lost, and the exit code is 255.
 #
@@ -100,7 +101,8 @@ wait $! || true
 code=0
 wait "$run" || code=$?
 [ "$code" != 255 ] || exit 255
+case $code in 253) end="memory" ;; 252) end="time" ;; *) end=$code ;; esac
 # What was printed before it may have no end of line.
-printf '\nended %s %s %s\n' "$word" "$code" "$SECONDS"
+printf '\nended %s %s %s\n' "$word" "$end" "$SECONDS"
 told=1
 exit "$code"
