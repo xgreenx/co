@@ -104,21 +104,6 @@ jobs:
             nextest: universal-apple-darwin
             sha256: 0418664e66de28e13d9e2cf8c3e0db947b2f59c6d5133c593538aef4e23f4ca8
             run: |
-              # A branch that `co run add` pushes lists the tests it wants, a line each: `suite <name>` or `name <part of
-              # a name>`. They are words of a command, and no shell reads them. Main is tested whole.
-              if [ "$GITHUB_REF" != refs/heads/main ] && [ -f macos-tests.txt ]; then
-                words=()
-                while read -r kind word || [ -n "$kind" ]; do
-                  case $kind in
-                    suite) words+=(--test "$word") ;;
-                    name) words+=("$word") ;;
-                    *) echo "::error::macos-tests.txt holds neither a suite nor a name: $kind"; exit 1 ;;
-                  esac
-                done < macos-tests.txt
-                [ ${#words[@]} -gt 0 ] || { echo "::error::macos-tests.txt names no test"; exit 1; }
-                cargo nextest run --locked --no-fail-fast "${words[@]}"
-                exit
-              fi
               cargo clippy --locked --all-targets -- -D warnings
               cargo nextest run --locked --no-fail-fast
     steps: &steps
@@ -180,6 +165,17 @@ jobs:
         with:
           path: clippy/1.100.1/target/release/co-clippy
           key: ${{ steps.clippy-cache.outputs.cache-primary-key }}
+
+      - name: Take the git that co needs
+        # A run of a commit starts Apple's git, and co needs 2.42 or newer, which Apple ships with Xcode 26.
+        run: |
+          xcode=$(printf '%s\n' /Applications/Xcode_26*.app | sort -V | tail -1)
+          if [ ! -d "$xcode" ]; then
+            echo "::error::this machine has no Xcode 26, so Apple's git here is too old for co"
+            exit 1
+          fi
+          sudo -n xcode-select -s "$xcode"
+          /usr/bin/git --version
 
       - name: ${{ matrix.name }}
         run: |
