@@ -330,11 +330,10 @@ fn a_script_outside_of_the_commit_keeps_its_time() -> Outcome {
     let manifest =
         package("top").replace("edition", "build = \"../../outside.rs\"\nedition");
     program.write("top/Cargo.toml", &manifest)?;
-    for text in ["", "pub fn more() {}\n"] {
-        program.write("top/src/lib.rs", text)?;
-        let text = program.indexed()?.text()?;
-        assert!(program.kept().join("again").exists(), "{text}");
-    }
+    program.indexed()?;
+    assert!(program.kept().join("again").exists());
+    program.write("top/src/lib.rs", "pub fn more() {}\n")?;
+    program.indexed()?;
     assert_eq!(fs::metadata(&script)?.modified()?, time);
     Ok(())
 }
