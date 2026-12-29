@@ -452,6 +452,49 @@ fn a_request_that_comes_during_a_build_goes_before_the_next_change_of_a_clone() 
     assert_eq!(commits, made.map(Sha::as_str));
 }
 
+/// Break: leave the change marked as the one that is built once its build made way.
+#[test]
+fn a_change_whose_build_was_stopped_is_told_to_wait_while_a_head_of_ours_is_built() {
+    let clone = Clone::new();
+    let compiler = &clone.desk.compiler;
+    clone.hands_over(&clone.pointed);
+    let (origin, _) = clone.desk.main_of("p/q");
+    let comes = UnderReview {
+        name: "https://github.com/p/q/pull/7".parse().expect("a request"),
+        ..clone.desk.request(&Desk::head(&origin, 2))
+    };
+    let theirs = UnderReview {
+        ours: false,
+        draft: true,
+        ..comes.clone()
+    };
+    let (news, heard) = clone.desk.hears();
+    let served = clone.served(&Arc::new(news));
+    let mut duty = clone.desk.duty(FakeGitHub::new(), &[]);
+    duty.heard = heard;
+    compiler.stops_pointed();
+    compiler.halts(Some(&comes.head));
+    duty.reviewed = Arc::new(Comes {
+        open: Open(vec![theirs, comes]),
+        compiler: compiler.clone(),
+    });
+    let told = thread::scope(|scope| {
+        let pass = scope.spawn(|| duty.pass(&mut KeepsNothing, Desk::at(0)));
+        compiler.begun(|places| {
+            places
+                .iter()
+                .any(|place| matches!(place, Place::Request(_)))
+        });
+        let told = served.stands(&clone.pointed);
+        compiler.halts(None);
+        pass.join().expect("no panic").expect("a pass");
+        told
+    });
+    let (own, others) = (true, 0);
+    assert_eq!(told, Pointing::Behind(Before { own, others }));
+    assert_eq!(served.stands(&clone.pointed), Pointing::Rests);
+}
+
 /// Breaks: let go what was handed over, or its folder, as its build is stopped; leave it to a later pass; build it from
 /// nothing; or go on there with another change.
 #[test]
