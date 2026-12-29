@@ -1,6 +1,7 @@
 //! What a run's file says of it.
 
 use std::{
+    ffi::OsStr,
     fmt,
     ops,
     path::{
@@ -405,6 +406,20 @@ pub enum End {
 }
 
 impl End {
+    /// That of a run whose `program` is not there: `folder` is where it runs, and `path` the PATH it was looked for on.
+    pub(crate) fn not_there(program: &str, folder: Option<&Path>, path: &OsStr) -> End {
+        End::Unstarted(match folder {
+            Some(folder) if !folder.is_dir() => {
+                format!("the folder it runs in, {}, is not there", folder.display())
+            }
+            _ if program.contains('/') => format!("`{program}` is not there"),
+            _ => format!(
+                "`{program}` is not on the daemon's PATH, {}",
+                path.to_string_lossy()
+            ),
+        })
+    }
+
     /// Whether it ran and failed: one that said nothing for too long, or went on past its time, too.
     pub fn failed(&self) -> bool {
         match self {
