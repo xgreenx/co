@@ -65,7 +65,6 @@ use answers::{
 };
 use shapes::Shapes;
 pub use sign_in::{
-    HttpsAddress,
     Identity,
     Provider,
     Shows,
@@ -185,6 +184,13 @@ impl PageFile {
         page.and_then(|page| page.quiet)
             .map(Build::expanded)
             .transpose()
+    }
+
+    /// The address of the page's view `name`, such as `disk`; none where the file names no site, and without `page.toml`.
+    pub fn view(build: &Build, name: &str) -> Result<Option<String>, ConfigError> {
+        let page: Option<PageFile> = build.read_if_there(FILE)?;
+        let site = page.and_then(|page| page.site);
+        Ok(site.map(|site| format!("{}/#{name}", site.host.origin())))
     }
 }
 

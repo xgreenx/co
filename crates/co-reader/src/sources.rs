@@ -3,7 +3,9 @@
 
 use std::{
     fmt::{
+        self,
         Display,
+        Formatter,
         Write as _,
     },
     path::{
@@ -16,7 +18,7 @@ use std::{
 
 use crate::source::{
     SlackLevel,
-    SlackSource,
+    SlackOpen,
 };
 use co_core::{
     Approvals,
@@ -27,6 +29,7 @@ use co_core::{
     OneLine as _,
     PrState,
     PullRequestRef,
+    Repo,
     Sha,
     pattern,
 };
@@ -75,18 +78,43 @@ static HIT: LazyLock<Regex> = pattern!(r"^(\S+) ([^:]+):(\d+): ");
 pub struct Shelf {
     /// The files.
     pub files: Vec<Files>,
+    /// The repositories that can't be read now, each with whose questions it would answer.
+    pub out: Vec<(Repo, SlackLevel)>,
     /// The pull requests, newest first.
     pub requests: Vec<Request>,
     /// The pages.
     pub pages: Vec<Page>,
 }
 
-/// The files of one source, as one commit holds them.
+/// The version of a repository that its files are read at.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadVersion {
+    /// Its main branch.
+    Main,
+    /// What its users have.
+    Live,
+}
+
+impl Display for ReadVersion {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            ReadVersion::Main => "the newest code",
+            ReadVersion::Live => "live",
+        })
+    }
+}
+
+/// Open files of one repository, as one commit holds them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Files {
-    /// The source, whose paths alone are open.
-    pub source: SlackSource,
+    /// The repository.
+    pub repository: Repo,
+    /// What of it is open, and nothing beside it.
+    pub open: SlackOpen,
+    /// The version that the commit is.
+    pub version: ReadVersion,
     /// The git folder that holds the commit.
     pub git_dir: PathBuf,
     /// The commit.
@@ -121,12 +149,12 @@ pub struct Page {
 
 impl Files {
     /// The open paths at or below `path`: `path` itself inside an open one, else each open one inside `path`.
-    fn open(&self, path: &str) -> Vec<String> {
+    fn open_at(&self, path: &str) -> Vec<String> {
         let asked = Path::new(path);
-        if self.source.holds(asked) {
+        if self.open.holds(asked) {
             return vec![path.to_owned()];
         }
-        let paths = self.source.paths.iter();
+        let paths = self.open.paths.iter();
         let paths = paths.map(|open| open.strip_prefix(".").unwrap_or(open));
         paths
             .filter(|open| open.starts_with(asked))
@@ -141,12 +169,12 @@ impl Shelf {
         let files: Vec<Files> = self
             .files
             .iter()
-            .filter(|files| files.source.level <= level)
+            .filter(|files| files.open.level <= level)
             .cloned()
             .collect();
         let told = |request: &&Request| {
             let of = |files: &Files| {
-                files.source.requests && files.source.repository == request.link.repo
+                files.open.requests && files.repository == request.link.repo
             };
             files.iter().any(of)
         };
@@ -158,13 +186,19 @@ impl Shelf {
                 .filter(|page| page.level <= level)
                 .cloned()
                 .collect(),
+            out: self
+                .out
+                .iter()
+                .filter(|(_, least)| *least <= level)
+                .cloned()
+                .collect(),
             files,
         }
     }
 
     fn of(&self, repository: &str) -> impl Iterator<Item = &Files> {
         self.files.iter().filter(move |files| {
-            let repo = &files.source.repository;
+            let repo = &files.repository;
             repo.as_str().eq_ignore_ascii_case(repository)
                 || repo.name().eq_ignore_ascii_case(repository)
         })
@@ -201,9 +235,9 @@ impl Shelf {
     fn file(&self, repository: &str, path: &str, line: usize) -> Option<Proof> {
         let files = self
             .of(repository)
-            .find(|files| files.source.holds(Path::new(path)))?;
+            .find(|files| files.open.holds(Path::new(path)))?;
         Some(Proof::File {
-            repo: files.source.repository.clone(),
+            repo: files.repository.clone(),
             at: files.commit.clone(),
             path: path.to_owned(),
             line,
@@ -349,7 +383,7 @@ impl ShelfLooks<'_> {
         };
         let mut hits = Vec::new();
         for files in listed {
-            let open = files.open(&path);
+            let open = files.open_at(&path);
             // Without a path git would search the whole commit.
             if open.is_empty() {
                 continue;
@@ -375,7 +409,7 @@ impl ShelfLooks<'_> {
                     .filter(|open| !open.is_empty()),
             );
             let found = self.git(files, &args, &[0, 1])?;
-            let repo = &files.source.repository;
+            let repo = &files.repository;
             hits.extend(found.lines().filter_map(|line| {
                 let mut parts =
                     line.strip_prefix(commit)?.strip_prefix(':')?.splitn(3, ':');
@@ -391,8 +425,8 @@ impl ShelfLooks<'_> {
         let path = World::inside(Some(&read.path))?.unwrap_or_default();
         let mut open = Vec::new();
         for files in self.shelf.of(&read.repository) {
-            if !files.source.holds(Path::new(&path)) {
-                let below = files.open(&path);
+            if !files.open.holds(Path::new(&path)) {
+                let below = files.open_at(&path);
                 // The repository's root is no path of its own, and all of it is open.
                 if below.iter().any(String::is_empty) {
                     return self.folder_of(files, "");
@@ -402,7 +436,7 @@ impl ShelfLooks<'_> {
             }
             let commit = files.commit.as_str();
             let entry = self.git(files, &["ls-tree", commit, "--", &path], &[0])?;
-            let repo = &files.source.repository;
+            let repo = &files.repository;
             let object = format!("{commit}:{path}");
             // A link, whose mode is 120000, would name a place outside the list.
             return match entry.split(' ').next() {
@@ -434,7 +468,7 @@ impl ShelfLooks<'_> {
         let entries =
             self.git(files, &["ls-tree", "-z", "--name-only", &object], &[0])?;
         let entries = Lines(entries.split_terminator('\0')).cut("entries", ANSWER);
-        let head = format!("{FOLDER} {} {path}", files.source.repository);
+        let head = format!("{FOLDER} {} {path}", files.repository);
         Ok(format!("{}\n{entries}", head.trim_end()))
     }
 

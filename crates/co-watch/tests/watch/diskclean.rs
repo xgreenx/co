@@ -203,11 +203,14 @@ fn a_run_that_stops_is_told_once_for_each_reason() {
     assert_eq!(hour("a lost folder", 120), 1);
 }
 
-/// Breaks: say nothing of a run that freed nothing, or too little; tell it each hour; or forget it before the disk was
-/// above the mark.
+/// Breaks: say nothing of a run that freed nothing, or too little; tell it each hour; forget it before the disk was
+/// above the mark; or leave out where the button stands.
 #[test]
 fn a_disk_that_a_run_leaves_short_is_told_once() {
     let mut watch = Watch::new();
+    let page = "unnamed = []\n[site]\nhost = \"co.example\"\nowner = \"ada\"\nasked = \"Host\"\nlogin = \"X-Login\"\n\
+                outside = \"X-Outside\"\n";
+    fs::write(watch.build.path().join("page.toml"), page).expect("the settings");
     let left = |kind, things, bytes| Gone {
         kind,
         things,
@@ -223,7 +226,8 @@ fn a_disk_that_a_run_leaves_short_is_told_once() {
         watch.short(5, 41 * GB),
         [
             "**The disk stays short of room after co cleaned it by itself:** 41.0 GB are free, and 50.0 GB should be. Only \
-             the button on the page frees the rest, 17.0 GB: 3 build folders (12.0 GB), 1 caches (5.0 GB)."
+             the button \"Delete these\" in the page's view [Disk](https://co.example/#disk) frees the rest, 17.0 GB: 3 \
+             build folders (12.0 GB), 1 caches (5.0 GB)."
         ]
     );
     for minutes in [10, 60, 65] {
@@ -252,7 +256,8 @@ fn a_short_disk_on_which_no_run_starts_is_told_again() {
     watch.comes_to(CameTo::Nothing);
     watch.short(0, 41 * GB);
     let first = watch.short(5, 41 * GB);
-    assert!(first[0].contains("is not known"), "{first:?}");
+    let unlinked = "What the button \"Delete these\" in the page's view Disk could free is not known";
+    assert!(first[0].contains(unlinked), "{first:?}");
     *watch.runs.1.lock().expect("one at a time") = Some(Vec::new());
     let again = watch.short(10, 40 * GB - 1);
     for part in ["No run starts under 40.0 GB.", "would free nothing either"] {

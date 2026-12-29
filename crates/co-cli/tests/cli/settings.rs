@@ -3362,8 +3362,8 @@ fn a_merge_tells_a_member_the_staff_lacks_and_refuses_a_lock_that_names_nobody()
 struct Shop(Installed);
 
 impl Shop {
-    /// One that holds `files`.
-    fn with(files: &[&str]) -> Result<Shop, Box<dyn Error>> {
+    /// One whose newest commit holds `files`, each with its text, on a machine with the compiler of Rust alone.
+    fn with(files: &[(&str, &str)]) -> Result<Shop, Box<dyn Error>> {
         let shop = Shop(Installed::with(&settings("office"))?);
         let office = shop.0.0.path();
         let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample/.");
@@ -3386,13 +3386,32 @@ impl Shop {
                 "https://github.com/acme/shop.git",
             ],
         )?;
-        for file in files {
-            let file = clone.join(file);
-            fs::create_dir_all(file.parent().ok_or("a file in a folder")?)?;
-            fs::write(file, "")?;
+        for (file, text) in files {
+            shop.lay(&format!("shop/{file}"), text)?;
         }
         shop.git(&clone, &["add", "."])?;
+        shop.git(
+            &clone,
+            &[
+                "-c",
+                "user.name=a",
+                "-c",
+                "user.email=a@b",
+                "commit",
+                "-qm",
+                "all",
+            ],
+        )?;
+        shop.lay("home/.rustup/toolchains/1.100.1/bin/cargo", "")?;
+        shop.setting("questions.toml", ASKS_WAYS)?;
         Ok(shop)
+    }
+
+    /// Writes `text` to `file` below the office.
+    fn lay(&self, file: &str, text: &str) -> Outcome {
+        let file = self.0.0.path().join(file);
+        fs::create_dir_all(file.parent().ok_or("a file in a folder")?)?;
+        Ok(fs::write(file, text)?)
     }
 
     fn clone(&self) -> PathBuf {
@@ -3419,6 +3438,8 @@ impl Shop {
         let ran = Command::new(self.0.program()?)
             .args(["settings", "project"])
             .current_dir(self.clone())
+            .env("HOME", self.0.0.path().join("home"))
+            .env_remove("CO_TYPESCRIPT")
             .output()?;
         let said = [ran.stdout, ran.stderr].concat();
         Ok((ran.status.code(), String::from_utf8(said)?))
@@ -3436,15 +3457,93 @@ question = { name = "tested", text = "Which test goes this way?", card = "cards/
 /// The command names what a repository with Rust below its top gets, and changes nothing in it.
 #[test]
 fn a_rust_project_is_set_up_by_one_command() -> Outcome {
-    let shop = Shop::with(&["rust/Cargo.toml"])?;
-    shop.setting("questions.toml", ASKS_WAYS)?;
+    let shop = Shop::with(&[("rust/Cargo.toml", "")])?;
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("- Rust: nothing to set up"), "{said}");
+    assert!(!shop.clone().join(".github").exists());
+    fs::remove_dir_all(shop.0.0.path().join("home/.rustup"))?;
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(3), "{said}");
+    assert!(
+        said.contains("`rustup toolchain install 1.100.1 --profile minimal`"),
+        "{said}"
+    );
+    Ok(())
+}
+
+/// Breaks: read Rust alone; pass over a language that stands beside another; or ask for the reader of one that is not there.
+#[test]
+fn each_language_of_a_project_is_named_with_the_command_that_it_lacks() -> Outcome {
+    let page = [("page/package.json", "{}"), ("page/index.ts", "")];
+    let shop = Shop::with(&page)?;
+    let place = shop.0.0.path().join("home/.local/share/co-typescript");
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(3), "{said}");
+    let brings = format!(
+        "`npm install --prefix \"{0}\" --ignore-scripts typescript@7.1.2 && ln -sfn \"$(command -v node)\" \"{0}/node\"`",
+        place.display()
+    );
+    assert!(said.contains(&brings), "{said}");
+    assert!(!said.contains("Rust"), "{said}");
+    shop.lay("home/.local/share/co-typescript/node", "")?;
+    let packages = "home/.local/share/co-typescript/node_modules";
+    shop.lay(
+        &format!("{packages}/typescript/package.json"),
+        r#"{"version": "7.1.2"}"#,
+    )?;
+    let (_, said) = shop.set_up()?;
+    assert!(said.contains("@typescript: "), "{said}");
+    shop.lay(&format!("{packages}/@typescript/its/package.json"), "")?;
     let (code, said) = shop.set_up()?;
     assert_eq!(code, Some(0), "{said}");
     assert!(
-        said.contains("traces: the daemon compiles its main branch"),
+        said.contains("- JavaScript and TypeScript: nothing to set up"),
         "{said}"
     );
-    assert!(!shop.clone().join(".github").exists());
+
+    let [json, script] = page;
+    let shop = Shop::with(&[json, script, ("Cargo.toml", ""), ("src/A.sol", "")])?;
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(3), "{said}");
+    assert!(said.contains("- Rust: nothing to set up"), "{said}");
+    assert!(
+        said.contains("- JavaScript and TypeScript, missing:"),
+        "{said}"
+    );
+    assert!(
+        said.contains("- Solidity, missing: no solc is installed"),
+        "{said}"
+    );
+    Ok(())
+}
+
+/// Breaks: pass over the version that the settings name; ask for one that no contract needs where another fits; read those of
+/// a library or a test; or name a version twice.
+#[test]
+fn a_project_of_contracts_hears_which_compiler_it_lacks() -> Outcome {
+    let named = ("foundry.toml", "[profile.default]\nsolc = \"0.8.30\"\n");
+    let own = ("src/A.sol", "pragma solidity ^0.8.20;\n");
+    let shop = Shop::with(&[named, own])?;
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(3), "{said}");
+    assert!(said.contains("- Solidity, missing: solc 0.8.30 "), "{said}");
+    assert!(said.contains("`svm install 0.8.30`"), "{said}");
+
+    let open = ("foundry.toml", "");
+    let beside = [
+        ("lib/kit/src/B.sol", "pragma solidity 0.5.17;\n"),
+        ("test/A.t.sol", "pragma solidity 0.6.12;\n"),
+    ];
+    let also = ("src/C.sol", "pragma solidity ^0.8.20;\n");
+    let shop = Shop::with(&[open, own, also, beside[0], beside[1]])?;
+    let (_, said) = shop.set_up()?;
+    assert_eq!(said.matches("svm install").count(), 1, "{said}");
+    assert!(said.contains("`svm install 0.8.20`"), "{said}");
+    shop.lay("home/.svm/0.8.33/solc-0.8.33", "")?;
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("- Solidity: nothing to set up"), "{said}");
     Ok(())
 }
 
@@ -3452,7 +3551,8 @@ fn a_rust_project_is_set_up_by_one_command() -> Outcome {
 /// `asks_ways` or `reached` out of `SetUp::whole`; or refuse a company without projects.
 #[test]
 fn a_project_hears_what_it_lacks() -> Outcome {
-    let shop = Shop::with(&["Cargo.toml"])?;
+    let shop = Shop::with(&[("Cargo.toml", "")])?;
+    fs::remove_file(shop.0.0.path().join("build/questions.toml"))?;
     let (code, said) = shop.set_up()?;
     assert_eq!(code, Some(3), "{said}");
     assert!(said.contains("questions, missing"), "{said}");
@@ -3473,13 +3573,19 @@ fn a_project_hears_what_it_lacks() -> Outcome {
     Ok(())
 }
 
-/// Break: take any repository for one of Rust.
+/// Break: say that nothing is missing where nothing is read, as of a script that no project holds.
 #[test]
-fn a_repository_without_rust_gets_nothing() -> Outcome {
-    let shop = Shop::with(&["index.ts"])?;
+fn a_repository_without_code_that_is_read_gets_nothing() -> Outcome {
+    let shop = Shop::with(&[("index.ts", "")])?;
     let (code, said) = shop.set_up()?;
     assert_eq!(code, Some(1), "{said}");
-    assert!(said.contains("git knows no Cargo.toml"), "{said}");
+    assert!(said.contains("there is nothing to set up"), "{said}");
+    let none = shop.clone();
+    fs::remove_dir_all(none.join(".git/refs/heads"))?;
+    fs::create_dir(none.join(".git/refs/heads"))?;
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("git names no commit"), "{said}");
     Ok(())
 }
 
@@ -3549,7 +3655,6 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
     const ASKS: &str = "author = \"Answer each.\"\nasked_at_once = { small = 1, large = 1, lines = 9 }\n";
     const QUESTION: &str = "question = { name = \"one\", text = \"Is it?\", card = \"cards/developer.md:4\" }\n";
     let asks = |more: &str| format!("{ASKS}{more}");
-    let closes = asks(&QUESTION.replacen("question", "closing", 1));
     let (ways, traces) = (
         asks(&format!("[ways]\nmost = 1\n{QUESTION}")),
         asks(&format!("[traces]\nmost = 1\n{QUESTION}")),
@@ -3649,8 +3754,6 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
             "rule = []\n",
             SwitchPosition::Off,
         ),
-        ("questions.toml", "closing", ASKS, SwitchPosition::Off),
-        ("questions.toml", "closing", &closes, SwitchPosition::On),
         ("questions.toml", "ways", ASKS, SwitchPosition::Off),
         ("questions.toml", "ways", &ways, SwitchPosition::On),
         ("questions.toml", "traces", ASKS, SwitchPosition::Off),

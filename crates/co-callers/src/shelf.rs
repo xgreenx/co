@@ -129,6 +129,9 @@ const BEFORE: [&str; 3] = ["missing.json", "heads", "branches"];
 const STRANGERS: &str = "strangers";
 /// The folder of what the commits gave that somebody pointed at.
 const POINTED: &str = "pointed";
+/// How often a commit is tried whose build something ended that may pass, and how long it is left alone after the first try.
+pub const TRIES: u32 = 5;
+const FIRST_WAIT: Duration = Duration::from_secs(60 * 60);
 /// Why the lints compare a head with nothing.
 pub const NO_BASE: &str = "no commit before the branch has an index to compare it with";
 
@@ -234,8 +237,21 @@ pub struct Note {
     /// What else requests with that head went into as the same was found.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub also_into: BTreeSet<String>,
+    /// How many tries, one after the other, something ended that may pass.
+    #[serde(default)]
+    pub tries: u32,
     /// What the commit gave.
     pub reading: Reading,
+}
+
+impl Reading {
+    /// Whether another try is to come.
+    fn waits(&self) -> bool {
+        matches!(
+            self,
+            Reading::None(NoIndex::NotNow { .. }) | Reading::Index { again: Some(_), .. }
+        )
+    }
 }
 
 impl Note {
@@ -680,17 +696,33 @@ impl Shelf {
         self.holds(commit)
     }
 
-    /// Leaves the kept index of `commit` as it is, to be made again at `again`; false where none is kept.
+    /// How many tries at `commit`, one after the other, something ended that may pass.
+    fn tries(&self, commit: &Sha) -> Result<u32, ShelfError> {
+        Ok(self.note(commit)?.map_or(0, |note| note.tries))
+    }
+
+    /// When `commit` is tried again after one more try that failed at `now`: each wait is twice the one before; never after the
+    /// last of [`TRIES`].
+    pub fn next_try(
+        &self,
+        commit: &Sha,
+        now: Timestamp,
+    ) -> Result<Option<Timestamp>, ShelfError> {
+        let before = self.tries(commit)?;
+        Ok((before + 1 < TRIES).then(|| now + FIRST_WAIT * (1 << before)))
+    }
+
+    /// Leaves the kept index of `commit` as it is, to be made again at `again`, where that is given; false where none is kept.
     pub fn put_off(
         &self,
         commit: &Sha,
         base: Option<&Sha>,
-        again: Timestamp,
+        again: Option<Timestamp>,
     ) -> Result<bool, ShelfError> {
         let Some(index) = self.read(commit)? else {
             return Ok(false);
         };
-        self.keep_until(&index.waits_on(), base, Some(again))?;
+        self.keep_until(&index.waits_on(), base, again)?;
         Ok(true)
     }
 
@@ -722,6 +754,7 @@ impl Shelf {
             base: base.cloned(),
             into: Some(into),
             also_into,
+            tries: 0,
             reading: Reading::None(NoIndex::Never(Why::Untouched)),
         };
         self.write_note(head, note, Ok(Vec::new()))
@@ -733,10 +766,15 @@ impl Shelf {
         reading: Reading,
         index: serde_json::Result<Vec<u8>>,
     ) -> Result<(), ShelfError> {
+        let tries = match reading.waits() {
+            true => self.tries(commit)?.saturating_add(1),
+            false => 0,
+        };
         let note = Note {
             base: base.cloned(),
             into: None,
             also_into: BTreeSet::new(),
+            tries,
             reading,
         };
         self.write_note(commit, note, index)
@@ -1046,27 +1084,6 @@ impl Shelf {
             }
         }
         Ok(nearest)
-    }
-
-    /// What tells the tests that a change to `commit`, which left main at `base`, can affect; none where no list tells it.
-    pub fn since(
-        &self,
-        clone: &Path,
-        (base, commit): (&Sha, &Sha),
-        runner: &dyn CommandRunner,
-    ) -> Result<Option<Since>, ShelfError> {
-        let own = self.tests(commit)?;
-        let change = (commit, own.as_ref());
-        let Some((of_main, before)) = self.narrowest(clone, base, change, runner)? else {
-            return Ok(None);
-        };
-        Ok(Some(Since {
-            before,
-            of_main,
-            own,
-            clone: clone.to_owned(),
-            commit: commit.clone(),
-        }))
     }
 
     /// Every way between what `asked` changes and the entry points, by the same index; none without one.
@@ -1893,66 +1910,5 @@ impl Nearest {
                 .collect(),
             ..straight
         })
-    }
-}
-
-/// The lists by which any number of changes to one commit tell their tests.
-#[derive(Debug)]
-pub struct Since {
-    clone: PathBuf,
-    commit: Sha,
-    of_main: Nearest,
-    /// What the commit itself can affect.
-    before: Affected,
-    /// The list of the commit, where it is kept.
-    own: Option<Tests>,
-}
-
-impl Since {
-    /// Whether the commit has a list of its own: without one the tests that it brings are not known.
-    pub fn knows_its_own(&self) -> bool {
-        self.own.is_some()
-    }
-
-    /// The tests that what differs between the commit and the files of `tree` can affect.
-    ///
-    /// The code of main tells it by both: a test that neither the commit nor `tree` affects there goes alike on the two, also
-    /// where `tree` takes back what the commit brought. The list of the commit itself narrows that, and adds the tests that
-    /// main's does not know.
-    pub fn picked(
-        &self,
-        tree: &Sha,
-        runner: &dyn CommandRunner,
-    ) -> Result<Affected, RunError> {
-        let after = self.of_main.picked(&self.clone, (tree, None), runner)?;
-        let of_main = self.before.picked.clone().or(after.picked);
-        let Some(tests) = &self.own else {
-            let ids = |commit| {
-                let files = Files {
-                    clone: &self.clone,
-                    commit,
-                    runner,
-                };
-                files.ids()
-            };
-            let (was, now) = (ids(&self.commit)?.0, ids(tree)?.0);
-            let unread = self.before.unread.iter().cloned().chain(after.unread);
-            let unread: BTreeSet<String> = unread
-                .filter(|file| was.get(file) != now.get(file))
-                .collect();
-            return Ok(Affected {
-                picked: of_main,
-                unread: unread.into_iter().collect(),
-                ..after
-            });
-        };
-        let own = tests.picked(&self.clone, tree, (None, None), runner)?;
-        let mut known = self.before.known.clone();
-        known.extend(after.known);
-        let mut picked = own.picked.and(of_main, &known);
-        if let Picked::Unlisted(no_list) = &mut picked {
-            no_list.lacks = tests.lacks.first().cloned();
-        }
-        Ok(Affected { picked, ..own })
     }
 }

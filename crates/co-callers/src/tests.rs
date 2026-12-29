@@ -244,21 +244,6 @@ impl Picked {
             }
         }
     }
-
-    /// Those that are among these and among `other`, with why these are. One that `other` could not pick stays, since it is not
-    /// among the tests `known` there.
-    pub(crate) fn and(self, other: Picked, known: &BTreeSet<Test>) -> Picked {
-        match (self, other) {
-            (Picked::All(_), some) | (some, Picked::All(_) | Picked::Unlisted(_)) => some,
-            // Those that `other` does not know may be among them.
-            (unlisted @ Picked::Unlisted(_), Picked::Some { .. }) => unlisted,
-            (Picked::Some { mut tests, whole }, Picked::Some { tests: also, .. }) => {
-                let also: BTreeSet<Test> = also.into_iter().collect();
-                tests.retain(|test| also.contains(test) || !known.contains(test));
-                Picked::Some { tests, whole }
-            }
-        }
-    }
 }
 
 impl Tests {

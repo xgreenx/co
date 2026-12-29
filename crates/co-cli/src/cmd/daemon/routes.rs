@@ -23,6 +23,7 @@ use std::sync::{
 use co_core::{
     Env,
     Refusal,
+    System,
     daemon::Handler,
 };
 use co_docker::OwnersMachine;
@@ -65,12 +66,16 @@ use super::{
         Tended,
     },
 };
-use crate::cmd::slack::{
-    members::Members,
-    released::ReleasedTasks,
-    shelf::{
-        ShelfSources,
-        ToldPages,
+use crate::cmd::{
+    doers::FetchesAs as _,
+    slack::{
+        members::Members,
+        released::ReleasedTasks,
+        shelf::{
+            ShelfSources,
+            ToldPages,
+        },
+        site::Sites,
     },
 };
 
@@ -84,11 +89,21 @@ impl Common<'_> {
             env: Env::current(),
             main: self.daemon.main.clone(),
         };
+        let copies = Mirrors {
+            folder: self.daemon.home.slack_sources(),
+            source: Source::github(FetchLogin::Nobody),
+            forks: Arc::default(),
+        };
+        let login = self.daemon.build.fetches_as();
         ShelfSources {
-            copies: Mirrors {
-                folder: self.daemon.home.slack_sources(),
-                source: Source::github(FetchLogin::Nobody),
-                forks: Arc::default(),
+            signed: Mirrors {
+                source: self.daemon.serves.source(login, &self.daemon.home),
+                ..copies.clone()
+            },
+            copies,
+            sites: Sites {
+                env: Env::current(),
+                runner: Arc::new(System::default()),
             },
             github: self.github.clone(),
             pages: vec![Arc::new(told)],

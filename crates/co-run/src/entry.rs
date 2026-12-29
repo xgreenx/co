@@ -38,7 +38,6 @@ use crate::{
     in_turn::InTurn,
     lanes::Lane,
     picked::{
-        GOES_ON,
         NamesBeside,
         PickedTests,
     },
@@ -133,9 +132,6 @@ pub struct What {
     /// The tests that its command, one for every test, keeps to; none where it runs them all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picked: Option<PickedTests>,
-    /// Whether its files are a trial of its commit, which some test has to notice: it ends at the first that fails, as is wished.
-    #[serde(default, skip_serializing_if = "ops::Not::not")]
-    pub trial: bool,
     /// What it is to a push of its commit; none for a run that a push has nothing to do with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push: Option<OfPush>,
@@ -163,7 +159,7 @@ impl What {
         runner: &dyn CommandRunner,
     ) -> Result<What, Stays> {
         Ok(What {
-            tree: Some(Git { clone, runner }.tree_of(commit)?),
+            tree: Some(Git::of(clone, runner).tree_of(commit)?),
             lane: Lane::Away,
             server: Some(server.to_owned()),
             ..What::by_itself((repo, clone, commit), command)
@@ -213,14 +209,13 @@ impl What {
             carries: Vec::new(),
             carried_by: None,
             picked: None,
-            trial: false,
             push: None,
         }
     }
 
     /// The words that a machine starts, with the tests that it keeps to.
     pub(crate) fn words(&self) -> Result<Vec<String>, NamesBeside> {
-        let mut words = self.typed();
+        let mut words = self.command.clone();
         if let Some(picked) = &self.picked {
             words.extend(picked.words()?);
         }
@@ -235,19 +230,11 @@ impl What {
         }
     }
 
-    /// Its command, for a trial without the word by which it goes on past the first test that fails.
-    pub(crate) fn typed(&self) -> Vec<String> {
-        let words = self.command.iter();
-        let words = words.filter(|word| !self.trial || *word != GOES_ON);
-        words.cloned().collect()
-    }
-
     /// Its command as a reader sees it, with how many of the tests it runs.
     pub fn said(&self) -> String {
-        let command = self.typed().join(" ");
-        let ends = if self.trial { ", until one fails" } else { "" };
+        let command = self.command.join(" ");
         match &self.picked {
-            Some(picked) => format!("{command} ({picked}{ends})"),
+            Some(picked) => format!("{command} ({picked})"),
             None => command,
         }
     }
@@ -384,7 +371,6 @@ impl Entry {
         let same = own.command == what.command
             && own.lane == what.lane
             && own.repo == what.repo
-            && own.trial == what.trial
             && own.picked.as_ref().map(PickedTests::apart) == what.picked;
         let ended = matches!(self.end, Some(End::Passed | End::Failed(_)));
         if !same || !ended || self.quiet {

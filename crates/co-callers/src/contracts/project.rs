@@ -15,7 +15,10 @@ use crate::{
     libraries::Whole,
     missing::Missing,
     testcode::TestFiles,
-    texts::Texts,
+    texts::{
+        Files,
+        Texts,
+    },
 };
 use co_core::{
     SolidityPath as _,
@@ -326,16 +329,15 @@ impl<'p> Folders<'p> {
         }
     }
 
-    /// The same with what the settings in `whole`, whose commit holds `paths`, say of where the contracts lie.
-    pub(crate) fn with_sources(
-        mut self,
-        paths: &[String],
-        whole: &mut Whole<'_>,
-    ) -> Result<Folders<'p>, NoPart> {
+    /// The settings of Foundry in them, for [`Folders::with_sources`].
+    pub(crate) fn sources(&self) -> Vec<String> {
         let files = self.settled.keys();
-        let files: Vec<String> =
-            files.map(|folder| format!("{folder}{SETTINGS}")).collect();
-        let texts = whole.texts(files.iter().map(String::as_str))?;
+        files.map(|folder| format!("{folder}{SETTINGS}")).collect()
+    }
+
+    /// The same with what the settings in `texts`, those of [`Folders::sources`] in a commit that holds `paths`, say of
+    /// where the contracts lie.
+    pub(crate) fn with_sources(mut self, paths: &[String], texts: &Texts) -> Folders<'p> {
         for (folder, source) in &mut self.settled {
             // Settings that do not read are told where the project is read.
             let settings = texts.get(&format!("{folder}{SETTINGS}"));
@@ -344,7 +346,7 @@ impl<'p> Folders<'p> {
                 within(&profile.source(Folders::below(paths, folder)))
             });
         }
-        Ok(self)
+        self
     }
 
     /// The folder of the project that holds `path`: the nearest with settings where these name a folder around it, else the
@@ -410,14 +412,10 @@ impl<'p> Folders<'p> {
         found.into_iter().collect()
     }
 
-    /// The settings of each of `projects`, folders of `whole`, by their files.
-    pub(crate) fn settings(
-        projects: &[&str],
-        whole: &mut Whole<'_>,
-    ) -> Result<Texts, NoPart> {
+    /// The files with the settings of each of `projects`.
+    pub(crate) fn settings(projects: &[&str]) -> Vec<String> {
         let files = projects.iter().flat_map(|folder| Project::settings(folder));
-        let files: Vec<String> = files.collect();
-        whole.texts(files.iter().map(String::as_str))
+        files.collect()
     }
 }
 
@@ -438,6 +436,16 @@ impl Project {
         folder: &str,
         (paths, folders, settings): (&[String], &Folders<'_>, &Texts),
         whole: &mut Whole<'_>,
+    ) -> Result<Project, NoContracts> {
+        let mut project = Project::laid(folder, (paths, folders, settings))?;
+        project.gather(whole)?;
+        Ok(project)
+    }
+
+    /// The same without the text of any contract.
+    fn laid(
+        folder: &str,
+        (paths, folders, settings): (&[String], &Folders<'_>, &Texts),
     ) -> Result<Project, NoContracts> {
         let files = Project::settings(folder);
         let has_settings = settings.contains_key(&files[0]);
@@ -468,7 +476,7 @@ impl Project {
         if lines.len() > MOST_REMAPPINGS {
             return Err(NoContracts::Remappings);
         }
-        let mut project = Project {
+        Ok(Project {
             folder: folder.to_owned(),
             own: own.into_iter().map(str::to_owned).collect(),
             texts: Texts::new(),
@@ -486,8 +494,25 @@ impl Project {
             },
             solc: profile.solc,
             importers: BTreeMap::new(),
-        };
-        project.gather(whole)?;
+        })
+    }
+
+    /// The same with the text of its own contracts in `files`, without what they import.
+    pub(crate) fn own_alone(
+        folder: &str,
+        read: (&[String], &Folders<'_>, &Texts),
+        files: &Files<'_>,
+    ) -> Result<Project, NoContracts> {
+        let mut project = Project::laid(folder, read)?;
+        let own = project.own.iter().map(|file| format!("{folder}{file}"));
+        let own: Vec<String> = own.collect();
+        let texts = files
+            .texts(own.iter().map(String::as_str))
+            .map_err(NoPart::from)?;
+        let below = texts.into_iter().filter_map(|(path, text)| {
+            Some((path.strip_prefix(folder)?.to_owned(), text))
+        });
+        project.texts = below.collect();
         Ok(project)
     }
 

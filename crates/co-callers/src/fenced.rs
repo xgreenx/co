@@ -4,10 +4,7 @@ use crate::{
     Lent,
     Opened,
     Started,
-    compiled::{
-        Message,
-        Said as _,
-    },
+    compiled::Message,
     fence::{
         Bounds,
         Fence,
@@ -53,12 +50,6 @@ use std::{
         Instant,
     },
 };
-
-/// How cargo tells of a build script that failed.
-const SCRIPT_FAILED: Wording = Wording::new(
-    "failed to run custom build command",
-    "cargo has a message of a build script that ran, and none of one that failed",
-);
 
 /// How the system tells of what a fence refuses.
 const NOT_PERMITTED: Wording = Wording::new(
@@ -198,62 +189,37 @@ pub(crate) enum Step {
 }
 
 impl Step {
-    /// What is said of a fetch that failed over code of others since their `Cargo.lock` lacks what a `Cargo.toml` asks for.
-    pub(crate) const BEHIND: &str = "error: its Cargo.lock is behind its Cargo.toml";
-
-    /// The mark of the compiler's error where a stable one meets what only a nightly takes.
-    const REFUSES_UNSTABLE: &str = "error[E0554]";
-
     /// What is said of code of others that uses what a stable compiler refuses.
     const UNSTABLE: &str =
         "error: the code asks for a nightly Rust, and does not compile here";
 
     /// What is said of code of others whose build script did what a fence refuses. The system has the same words for a file
     /// and for a connection.
-    const REFUSED: &str = "error: a build script that it needs was refused: here one writes to its `OUT_DIR` alone, and has no network";
-
-    /// Whether build scripts alone failed in what cargo has `done`, one of them as the system refused it something.
-    fn is_refused_script(done: &Done) -> bool {
-        let told = String::from_utf8_lossy(&done.stderr);
-        let is_refused = told
-            .errors()
-            .any(|error| SCRIPT_FAILED.is_in(error) && NOT_PERMITTED.is_in(error));
-        let said = String::from_utf8_lossy(&done.stdout);
-        let mut messages = said
-            .lines()
-            .filter_map(|line| serde_json::from_str::<Message>(line).ok());
-        is_refused && messages.all(|message| message.error().is_none())
-    }
-
-    /// Whether `told`, what cargo or the compiler says, is that a stable one refuses what a nightly takes.
-    pub(crate) fn asks_for_nightly(told: &str) -> bool {
-        const SIGNS: [&str; 4] = [
-            Step::REFUSES_UNSTABLE,
-            Step::UNSTABLE,
-            // Cargo's own words of a manifest, and of an option.
-            "requires a nightly version of Cargo",
-            "only accepted on the nightly channel",
-        ];
-        SIGNS.iter().any(|sign| told.contains(sign))
-    }
+    const REFUSED: &str = "error: a build script that it needs was refused: here one writes to its `OUT_DIR` and beside its sources alone, and has no network";
 
     /// What is said of a step that failed over code of others as `done` tells, in the form in which cargo tells an error.
     /// Their code writes what cargo says, so none of that is told.
     fn failed(self, done: &Done) -> &'static str {
-        // The compiler's errors are among cargo's messages.
-        let told = [&done.stderr, &done.stdout].map(|told| String::from_utf8_lossy(told));
-        match self {
-            Step::Fetch | Step::Lock | Step::Compile
-                if told.iter().any(|told| Step::asks_for_nightly(told)) =>
+        if self != Step::Compile {
+            return "error: a package of it is not to be had: only what everybody may fetch by https is";
+        }
+        let said = String::from_utf8_lossy(&done.stdout);
+        let messages: Vec<Message> = said
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
+        let errors: Vec<_> = messages.iter().filter_map(Message::error).collect();
+        let told = String::from_utf8_lossy(&done.stderr);
+        match errors.iter().any(|error| error.asks_for_nightly) {
+            true => Step::UNSTABLE,
+            false
+                if errors.is_empty()
+                    && !Message::unrun(&messages).is_empty()
+                    && NOT_PERMITTED.is_in(&told) =>
             {
-                Step::UNSTABLE
+                Step::REFUSED
             }
-            Step::Fetch if told[0].contains("--locked was passed") => Step::BEHIND,
-            Step::Fetch | Step::Lock | Step::Source => {
-                "error: a package of it is not to be had: only what everybody may fetch by https is"
-            }
-            Step::Compile if Step::is_refused_script(done) => Step::REFUSED,
-            Step::Compile => "error: the code does not compile here, without a network",
+            false => "error: the code does not compile here, without a network",
         }
     }
 }
@@ -277,6 +243,8 @@ pub(crate) struct Fencing<'b> {
     pub(crate) wraps: Option<[&'b Path; 2]>,
     /// Whether other people write what the programs say, so that none of it is told.
     pub(crate) others: bool,
+    /// Whether `code` is a copy that goes after the compile, so that build scripts may write beside their sources.
+    pub(crate) in_a_copy: bool,
     /// What else of this machine it starts and reads.
     pub(crate) opened: Opened<'b>,
     /// How much it may take.
@@ -300,6 +268,7 @@ pub(crate) struct Fenced {
     /// The one that cargo starts in the compiler's place, and the clippy that it hands over to.
     programs: Option<[PathBuf; 2]>,
     others: bool,
+    in_a_copy: bool,
     variables: Variables,
     starts: Vec<Started>,
     reads: Vec<Lent>,
@@ -350,6 +319,7 @@ impl Fencing<'_> {
                 None => None,
             },
             others: self.others,
+            in_a_copy: self.in_a_copy,
             variables,
             starts: self.opened.starts.to_vec(),
             reads: self.opened.reads.to_vec(),
@@ -437,7 +407,10 @@ impl Fenced {
                 reads: self.reads.iter().map(|one| one.folder.clone()).collect(),
                 system: true,
                 // The build script of a package that git serves may write beside its own code.
-                writes: vec![self.built.clone(), self.store.join("git/checkouts")],
+                writes: [self.built.clone(), self.store.join("git/checkouts")]
+                    .into_iter()
+                    .chain(self.in_a_copy.then(|| self.code.clone()))
+                    .collect(),
                 ..May::default()
             },
         };
@@ -493,25 +466,25 @@ impl CommandRunner for Steps<'_> {
 pub(crate) struct Left(BTreeMap<PathBuf, Option<String>>);
 
 impl Left {
-    /// The variables that the settings of the workspace in `code`, and of the folders above it there, name. What they say of
-    /// cargo and of the compiler leaves the checkout, and is read as text.
+    /// The variables that the settings of the workspace in `checkout`, and of the folders above it there, name, for its copy in
+    /// `code`. What they say of cargo and of the compiler leaves the checkout, and is read as text.
     pub(crate) fn variables(
         &mut self,
+        checkout: &Path,
         code: &Path,
         workspace: &str,
     ) -> Result<Variables, FencedError> {
-        let code = code.canonicalize().map_err(io_at(code))?;
+        let checkout = checkout.canonicalize().map_err(io_at(checkout))?;
         // Git keeps a folder `A` beside a link `a`. A disk that takes both for one name has the link in the folder's place,
         // and what is taken away below would go elsewhere.
-        let at = code.join(workspace);
+        let at = checkout.join(workspace);
         if !at.canonicalize().is_ok_and(|real| real == at) {
             return Err(FencedError::Linked);
         }
         let mut variables = Variables::default();
         for above in Path::new(workspace).ancestors() {
-            let above = code.join(above);
-            if let Some(text) = self.of(&above)? {
-                variables.take(text, &above);
+            if let Some(text) = self.of(&checkout.join(above))? {
+                variables.take(text, &code.join(above));
             }
         }
         Ok(variables)
@@ -601,7 +574,8 @@ impl Variables {
 
 /// A path in a checkout or in what a build wrote: where others wrote it, it can lead anywhere.
 pub(crate) trait Written {
-    /// The file below `root`, a folder of ours; none where it is no plain one or where a link leads to it.
+    /// The file below `root`, a folder of ours that itself may stand behind a link; none where it is no plain one or where a
+    /// link below `root` leads to it.
     fn open_below(&self, root: &Path) -> Option<File>;
 
     /// Takes it away, whatever it is; a link goes alone.
@@ -610,10 +584,12 @@ pub(crate) trait Written {
 
 impl Written for Path {
     fn open_below(&self, root: &Path) -> Option<File> {
-        let own = root
-            .canonicalize()
-            .ok()?
-            .join(self.strip_prefix(root).ok()?);
+        let real = root.canonicalize().ok()?;
+        // Cargo names a path without the links that lead to `root`.
+        let below = self
+            .strip_prefix(root)
+            .or_else(|_| self.strip_prefix(&real));
+        let own = real.join(below.ok()?);
         let file = self.open_plain().ok()??;
         // A folder on the way may be a link as well.
         (file.real_path().ok()? == own).then_some(file)

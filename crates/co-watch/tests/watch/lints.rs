@@ -33,6 +33,7 @@ use std::{
 
 use co_callers::{
     Asked,
+    Cut as _,
     FenceError,
     Index,
     NOT_KNOWN,
@@ -2177,8 +2178,17 @@ fn what_a_stranger_wrote_comes_out_cut() {
     }
     assert!(said.iter().any(|one| one.len() == 1000), "{said:?}");
     for one in said {
-        assert!(one.len() <= 1000 && !one.contains(['\n', '\\']), "{one}");
+        assert!(one.len() <= 1000 && !one.contains('\n'), "{one}");
     }
+}
+
+/// Breaks: leave the backslashes out of the code that a sentence quotes; or put the last word of one line and the first of the
+/// next together.
+#[test]
+fn a_stranger_s_sentence_keeps_its_signs_and_its_words_on_one_line() {
+    let mut says = "`code` is /^[\\w-]{0,47}$/, uv_cwd.\nIt was\u{202e} built".to_owned();
+    says.cut_says();
+    assert_eq!(says, "`code` is /^[\\w-]{0,47}$/, uv_cwd. It was built");
 }
 
 /// Breaks: keep every find of a stranger's text, whose number they choose; say nothing of those left out; or let a request go
@@ -2413,6 +2423,7 @@ fn the_lints_are_asked_of_whoever_s_request() {
             author: login.into(),
             bot,
             changed_count: 1,
+            lines: None,
             state: PrState::Open,
             head_branch: "topic".to_owned(),
             base_sha: Some(commit_id("b")),

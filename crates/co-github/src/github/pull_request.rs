@@ -37,7 +37,10 @@ use serde::{
 use crate::github::{
     Result,
     company_approval::CompanyApproval,
-    copied::DIFF,
+    copied::{
+        AS_GITHUB_DIFFS,
+        DIFF,
+    },
     error::GitHubError,
     graphql::Author,
     login::{
@@ -180,6 +183,21 @@ impl PrText {
     }
 }
 
+/// How many lines a change adds and removes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineCounts {
+    /// Those it adds.
+    pub added: u64,
+    /// Those it removes.
+    pub removed: u64,
+}
+
+impl fmt::Display for LineCounts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "+{} -{}", self.added, self.removed)
+    }
+}
+
 /// A pull request as the gate reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequest {
@@ -195,6 +213,9 @@ pub struct PullRequest {
     pub bot: bool,
     /// How many files GitHub counts in the PR, read in the same answer as `head_sha`.
     pub changed_count: u64,
+    /// The lines that GitHub counts in it, by the same answer; none where that one does not tell them.
+    #[serde(default)]
+    pub lines: Option<LineCounts>,
     /// Open, merged or closed. Once merged, its head and file list are final; a merge commit puts the head on the
     /// base branch, a rebase or squash merge does not.
     pub state: PrState,
@@ -420,7 +441,8 @@ impl Compare {
         runner: &dyn CommandRunner,
     ) -> Result<Compare> {
         let what = format!("git diff-tree {start} {head}");
-        let words = [&DIFF[..], &[start.as_str(), head.as_str()]].concat();
+        let ends = [start.as_str(), head.as_str()];
+        let words = [&DIFF[..], &AS_GITHUB_DIFFS, &ends].concat();
         let done = runner
             .run(&Command::git(&words, Compare::LISTS).cwd(clone))
             .and_then(Done::checked);

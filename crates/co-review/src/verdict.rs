@@ -189,13 +189,14 @@ impl Judgment<'_> {
                 "--findings holds the decision and the findings: name no decision, --body-file or --note beside it.",
             ));
         }
-        match (self.typed, self.decision) {
-            (Some(typed), _) => Ok(typed.decision()),
-            (None, Some(decision)) => Ok(decision),
-            (None, None) => Err(Refusal::new(
-                "name the decision, approve or changes, or the review's typed fields with --findings <file>.",
-            )),
-        }
+        self.given_decision().ok_or_else(|| Refusal::new(
+            "name the decision, approve or changes, or the review's typed fields with --findings <file>.",
+        ))
+    }
+
+    /// The decision that its typed fields hold, else the one beside them; none where it names none.
+    pub(crate) fn given_decision(&self) -> Option<Decision> {
+        self.typed.map(|typed| typed.decision()).or(self.decision)
     }
 }
 

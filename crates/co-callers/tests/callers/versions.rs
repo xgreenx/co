@@ -430,7 +430,7 @@ fn a_compiler_that_is_installed_later_brings_another_try() {
     assert!(!is_due());
 
     let next = Timestamp::UNIX_EPOCH + Duration::from_secs(3600);
-    assert!(none.put_off(&commit, None, next).expect("kept"));
+    assert!(none.put_off(&commit, None, Some(next)).expect("kept"));
     let index = format!(r#"{{"commit":"{commit}","items":[],"later":true}}"#);
     let index = Index::read(index.as_bytes()).expect("an index");
     less.keep_until(&index, None, Some(next)).expect("kept");

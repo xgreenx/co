@@ -104,12 +104,14 @@ pub use session::{
 };
 pub use source::{
     SlackLevel,
+    SlackOpen,
     SlackRevision,
     SlackSource,
 };
 pub use sources::{
     Files,
     Page,
+    ReadVersion,
     Request,
     Shelf,
     ShelfLooks,
