@@ -1998,7 +1998,7 @@ fn a_merge_state_is_asked_again_only_where_it_may_have_moved() {
 /// check; wait for the checks that no rule asks for; or pass over a required one that ended or runs again.
 #[test]
 fn a_merge_state_is_asked_again_once_the_checks_it_rests_on_stand_otherwise() {
-    let mut desk = Desk::open();
+    let desk = Desk::open();
     desk.at_merge();
     let names = |names: &[&str]| -> Vec<String> {
         names.iter().map(|name| (*name).to_owned()).collect()
