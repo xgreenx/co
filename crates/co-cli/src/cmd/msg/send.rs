@@ -62,7 +62,10 @@ use co_messages::{
 };
 use co_review::{
     asked_row::AskedRow,
-    merge::MergeWay,
+    merge::{
+        Joint,
+        MergeWay,
+    },
 };
 use co_store::{
     called::called,
@@ -551,11 +554,16 @@ impl fmt::Display for Landing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "tested on {}", self.tested_on)?;
         match self.way {
-            Some(MergeWay {
-                method,
-                joint: true,
-            }) => writeln!(f, "merges by {method}, by hand: it is a joint request"),
-            Some(MergeWay { method, .. }) => writeln!(f, "merges by {method}"),
+            Some(MergeWay { method, joint }) => {
+                let by_hand = match joint {
+                    Joint::No => "",
+                    Joint::Whole => ", by hand: it is a joint request",
+                    Joint::LeavesOpen => {
+                        ", by hand: it is a joint request, and those it joins stay open: the repository allows no merge commit"
+                    }
+                };
+                writeln!(f, "merges by {method}{by_hand}")
+            }
             None => writeln!(f, "how it merges is not read: it names no whole commit"),
         }?;
         if let Some(by_itself) = &self.by_itself {

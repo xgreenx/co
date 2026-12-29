@@ -71,6 +71,7 @@ use crate::{
         Down,
         MainMerge,
         OLD,
+        allowed,
         github,
         joining,
         review,
@@ -519,6 +520,24 @@ fn a_merge_by_a_method_its_repository_does_not_take_is_stopped() -> Outcome {
     let why = desk.stopped(&no_rebase, &merge(MergeMethod::Rebase, false)?)?;
     assert!(why.contains("Its author has to update it"), "{why}");
     desk.ready(&no_rebase, &merge(MergeMethod::Merge, false)?)?;
+    Ok(())
+}
+
+/// Break: refuse the owner's merge of a request that joins another where the repository allows no merge commit.
+#[test]
+fn a_merge_that_joins_another_takes_the_method_of_its_repository() -> Outcome {
+    let desk = Desk::open()?;
+    let mut github = joining(&[pr!(10)])?;
+    let how = |github: &FakeGitHub| -> Outcome<MergeMethod> {
+        match desk.co("manager").merge_of(github, &URL.parse()?, true)? {
+            Act::Merge { how, .. } => Ok(how),
+            other => Err(format!("no merge: {other:?}").into()),
+        }
+    };
+    assert_eq!(how(&github)?, MergeMethod::Merge);
+    let state = github.merge_state.get_mut(URL).ok_or("the merge state")?;
+    state.methods = allowed(false);
+    assert_ne!(how(&github)?, MergeMethod::Merge);
     Ok(())
 }
 
