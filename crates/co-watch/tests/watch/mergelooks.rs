@@ -567,12 +567,13 @@ fn a_request_that_was_never_judged_is_judged_at_its_first_event() {
     let of = |change| event(Kind::PullRequest, Some(pull(URL).number), Some(change));
     let desk = Desk::open();
     desk.looks.hear(&of(PrChange::State));
-    assert_eq!(desk.looked(), 0, "it ended");
     desk.looks.hear(&of(PrChange::Aside));
     let look = desk.began.recv().expect("a look");
     assert_eq!(look.pr, pull(URL));
     desk.says("first");
     look.ends();
+    // An event during a look makes its words old, so none had begun at the end.
+    assert_eq!(desk.told(), ("first".to_owned(), false));
     desk.looks.hear(&of(PrChange::Aside));
     assert_eq!(desk.looked(), 0);
 }
