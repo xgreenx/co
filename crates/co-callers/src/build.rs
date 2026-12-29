@@ -151,8 +151,9 @@ impl Rules {
 
     /// Those that `texts` of a commit hold, each by its path; the usual ones where they hold none.
     fn among(texts: &Texts) -> Result<Rules, BuildError> {
-        let rules = texts.get(RULES).map(|rules| toml::from_str(rules));
-        Ok(rules.transpose()?.unwrap_or_default())
+        let rules = texts.get(RULES).map(|rules| toml::from_str::<Rules>(rules));
+        let rules = rules.transpose()?.map(Rules::with_usual);
+        Ok(rules.unwrap_or_default())
     }
 }
 
@@ -299,6 +300,9 @@ impl Index {
             .extend(compiled.off.iter().map(|(file, features)| {
                 format!("`{file}` was not read: cargo compiles it only with {features}.")
             }));
+        index.gaps.extend(compiled.unknown.iter().map(|feature| {
+            format!("No package has the feature `{feature}`, which the settings turn on.")
+        }));
         if let Some(why) = &compiled.unparsed {
             let what = "The files that no crate names were not read".to_owned();
             index.gaps.push(format!("{what}: {why}."));
@@ -921,6 +925,7 @@ impl<'c, 's> Items<'c, 's> {
         let doors = Doors {
             items: &self,
             spoken: &spoken,
+            rules,
         };
         let mut doors = doors.all();
         let page = Page {

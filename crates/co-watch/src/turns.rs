@@ -153,12 +153,6 @@ pub(crate) struct Lines {
     /// Where members work.
     #[serde(default)]
     pub(crate) worked: WorkedIn,
-    /// Since when each request of a stranger waits for a build, whatever was pushed to it meanwhile.
-    #[serde(default)]
-    pub(crate) strangers: BTreeMap<ReviewName, Timestamp>,
-    /// The stranger's request whose build goes on and keeps its place: ours of its repository wait for the end.
-    #[serde(default)]
-    pub(crate) keeps_place: Option<ReviewName>,
 }
 
 impl Lines {
@@ -169,18 +163,6 @@ impl Lines {
             let head = build.head.as_ref();
             head.is_some_and(|head| !waiting.contains(head))
         });
-    }
-
-    /// Keeps since when each of `due`, requests of strangers, waits at `now`, and lets the others go.
-    pub(crate) fn note_strangers(&mut self, due: &Due, now: Timestamp) {
-        if due.known {
-            let waits =
-                |name: &ReviewName| due.requests.iter().any(|one| one.name == *name);
-            self.strangers.retain(|name, _| waits(name));
-        }
-        for request in &due.requests {
-            self.strangers.entry(request.name.clone()).or_insert(now);
-        }
     }
 
     /// Whether the turn of `head`, which begins, tells how long a build takes: it does not where its own went on from a daemon
@@ -400,7 +382,7 @@ impl Waiting<'_> {
         now: Timestamp,
     ) -> Result<Due, CallersIndexError> {
         let asks = Asks::file(self.state)?;
-        let mut due = self.due(true, now);
+        let mut due = self.due(now);
         let mut placed = Vec::new();
         for request in mem::take(&mut due.requests) {
             let turn = asks.state().turn(&request);
@@ -427,8 +409,8 @@ impl Waiting<'_> {
         Ok(due)
     }
 
-    /// Those of all repositories, `ours` or those of strangers, in no order.
-    pub(crate) fn due(&self, ours: bool, now: Timestamp) -> Due {
+    /// Those of ours in all repositories, in no order.
+    fn due(&self, now: Timestamp) -> Due {
         let repos = self.reviewed.repositories();
         let mut due = Due {
             requests: Vec::new(),
@@ -440,7 +422,7 @@ impl Waiting<'_> {
         };
         for repo in &repos {
             due.known &= self.reviewed.under_review(repo).is_some();
-            match self.heads(repo, ours, now) {
+            match self.heads(repo, now) {
                 Ok(heads) => due.requests.extend(heads),
                 Err(error) => {
                     due.known = false;
@@ -451,27 +433,24 @@ impl Waiting<'_> {
         due
     }
 
-    /// The open requests of `repo`, `ours` or those of strangers, whose head is to be read.
+    /// The open requests of ours in `repo` whose head is to be read. Nothing of a stranger's is built.
     fn heads(
         &self,
         repo: &Repo,
-        ours: bool,
         now: Timestamp,
     ) -> Result<Vec<UnderReview>, CallersIndexError> {
         let shelf = Shelf::of(self.state, repo);
         let requests = self.reviewed.under_review(repo);
         let mut due = Vec::new();
         for request in requests.unwrap_or_default() {
-            if request.ours != ours {
+            if !request.ours {
                 continue;
             }
             let is_due = match request.shelf(self.state).note(&request.head)? {
                 None => true,
-                Some(note) if note.is_due(now) => true,
+                Some(note) if note.is_due(now, shelf.read_by().limits) => true,
                 // It may hold code of the branch that it left.
                 Some(note) if note.is_untouched_elsewhere(request.base.name()) => true,
-                // What fails with its base is no reason to compile a stranger's again.
-                Some(_) if !ours => false,
                 // No build of its base tells more of it.
                 Some(note) if note.is_untouched() => false,
                 Some(note) => match note.base {
@@ -521,14 +500,10 @@ impl Wait {
         let takes = repos.iter().try_fold(SignedDuration::ZERO, |all, repo| {
             Some(all.saturating_add(took(repo)?))
         });
-        // How long a stranger's takes, nobody noted.
-        let stranger_s = lines.keeps_place.as_ref().filter(|name| {
-            !begun && name.repo() == head.name.repo() && !due.merges.contains(&head.name)
-        });
         Some(Wait {
             begun,
-            before: repos.len() + usize::from(stranger_s.is_some()),
-            takes: takes.filter(|_| stranger_s.is_none()),
+            before: repos.len(),
+            takes,
             own: took(head.name.repo()),
         })
     }

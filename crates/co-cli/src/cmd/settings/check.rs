@@ -190,7 +190,6 @@ impl Found {
         found.tables(&build, expected.as_ref())?;
         found.unreleased(&build);
         found.members(&build, expected.as_ref(), staff);
-        found.guards(&build);
         found.recorder(&build);
         found.programs(&build);
         found.started(&root, &build);
@@ -553,29 +552,17 @@ impl Found {
         }
     }
 
-    /// Each role and repository that `[leaves]` of `lanes.toml` guards is one it can guard: one spelled wrong lets the changes
-    /// go that it was to keep.
-    fn guards(&mut self, build: &Build) {
-        // A table that does not read is told where the tables are.
-        let (Ok(lanes), Ok(roles)) = (Lanes::of(build), build.roles()) else {
-            return;
-        };
-        let idle = lanes.leaving().map(|leaves| leaves.idle_guards(&roles));
-        let idle = idle.into_iter().flatten();
-        self.wrong
-            .extend(idle.map(|name| format!("build/lanes.toml: `guarded` names {name}")));
-    }
-
-    /// The queue and the other machine start the program that `[record]` of `lanes.toml` needs.
+    /// The queue starts the program that `[record]` of `lanes.toml` needs.
     fn recorder(&mut self, build: &Build) {
         // A table that does not read is told where the tables are.
         let Ok(lanes) = Lanes::of(build) else {
             return;
         };
-        let lacking = lanes.without_recorder().into_iter();
-        self.wrong.extend(lacking.map(|list| {
-            format!("build/lanes.toml: `[record]` needs `{RECORDER}`, which {list} lacks")
-        }));
+        if lanes.lacks_recorder() {
+            self.wrong.push(format!(
+                "build/lanes.toml: `[record]` needs `{RECORDER}`, which `programs` lacks"
+            ));
+        }
     }
 
     /// The hooks of the sessions and the files co lays are what co prints for the company of the checkout.
@@ -838,8 +825,8 @@ impl Found {
 
     /// The lock of macOS stands in `home` as `[lock]` of the checkout's `shell.toml` has it. What differs is told: a
     /// change of the table is laid after it merged. What reads all the same in a closed place is no state of the checkout:
-    /// `co lock check` looks for it. A table that does not read is told with the others. The table and the rules
-    /// of Claude Code name the same paths: a difference is wrong.
+    /// `co lock check` looks for it. A table that does not read is told with the others. One by which no lock is laid is
+    /// wrong. The table and the rules of Claude Code name the same paths: a difference is wrong.
     fn lock(&mut self, build: &Build, home: &Home) {
         let Ok(Some(lock)) = ShellToml::of(build).map(|shell| shell.lock) else {
             return;
@@ -854,6 +841,15 @@ impl Found {
             }
             Some(Err(e)) if e.is_data() => self.wrong.push(format!("{SETTINGS}: {e}")),
             Some(Err(_)) | None => {}
+        }
+        // A home that does not read is told below.
+        let fault = home
+            .path()
+            .canonicalize()
+            .and_then(|home| lock.fault(&home));
+        if let Ok(Some(fault)) = fault {
+            self.wrong.push(format!("build/{SHELL}: {fault}"));
+            return;
         }
         let compared = LockFolder::of(home).and_then(|parts| {
             let gone = parts.gone(&lock)?;

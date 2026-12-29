@@ -27,6 +27,7 @@ use co_callers::{
     Index,
     MAKER,
     NoIndex,
+    ReadBy,
     Reading,
     Shelf,
     Why,
@@ -244,27 +245,27 @@ fn an_older_index_that_does_not_read_is_none() {
     assert!(case.answers());
 
     let head = |form: u32| folder.join(format!("{}.{form}-second.gz", case.head));
-    let index = fs::read(head(8)).expect("an index");
+    let index = fs::read(head(9)).expect("an index");
     let note = r#"{"v1":{"base":null,"reading":{"index":{"unread":{}}}}}"#;
     for text in [
         "{\"v2\":[]}\n{}".to_owned(),
         format!("{note}\n{{\"v2\":[]}}"),
     ] {
-        write(&head(8), &text);
+        write(&head(9), &text);
         assert!(!case.answers(), "{text}");
     }
     for length in [0, index.len() / 2] {
-        fs::write(head(8), &index[..length]).expect("written");
+        fs::write(head(9), &index[..length]).expect("written");
         case.drop_rest();
         assert!(!case.answers(), "{length} bytes, as a power cut leaves it");
     }
-    fs::write(head(8), &index).expect("written");
+    fs::write(head(9), &index).expect("written");
     write(
-        &folder.join(format!("{}.8-second.gz", case.base)),
+        &folder.join(format!("{}.9-second.gz", case.base)),
         "{\"v2\":[]}\n{}",
     );
     assert!(case.answers(), "the head reads, and its base does not");
-    fs::remove_file(head(8)).expect("gone");
+    fs::remove_file(head(9)).expect("gone");
     fs::write(head(6), index).expect("written");
     assert!(!case.answers());
     case.drop_rest();
@@ -330,7 +331,7 @@ fn the_older_indexes_have_as_much_room_as_the_others() {
     let case = Case::new();
     case.folder().update("before");
     let file = |commit: &Sha| {
-        let path = case.folder().join(format!("{commit}.8-before.gz"));
+        let path = case.folder().join(format!("{commit}.9-before.gz"));
         fs::File::options()
             .write(true)
             .create(true)
@@ -382,7 +383,7 @@ fn a_head_is_answered_by_any_maker_that_has_its_base() {
     case.folder().update("before");
     assert!(answers(&case.head), "by the version before");
     assert!(!answers(&"c".repeat(40).parse().expect("a commit")));
-    let base = format!("{}.8-before.gz", case.base);
+    let base = format!("{}.9-before.gz", case.base);
     fs::remove_file(case.folder().join(base)).expect("gone");
     assert!(!answers(&case.head), "without its base");
 }
@@ -413,4 +414,40 @@ fn a_repository_is_new_until_something_of_it_was_read() {
     let newest = "c".repeat(40).parse().expect("a commit");
     case.shelf.keep_main(&newest).expect("kept");
     assert!(!is_new(&case.shelf), "an earlier commit was read");
+}
+
+/// Breaks: compare a head read with one set of features to a base read with another; answer nothing until both are read anew;
+/// take an index that was read with other features for one's own; or keep the features from the requests of strangers.
+#[test]
+fn an_index_of_other_features_answers_until_its_commit_is_read_again() {
+    let mut case = Case::new();
+    let plain = case.shelf.clone();
+    let read_by = ReadBy {
+        features: ["more".parse().expect("a feature")].into(),
+        ..ReadBy::default()
+    };
+    plain.keep_settings(&read_by).expect("kept");
+    let repo = "a/post".parse().expect("a repository");
+    case.shelf = Shelf::of(case.state.path(), &repo);
+    assert_eq!(case.shelf.read_by(), &read_by);
+    assert_eq!(case.shelf.stranger_s(8).read_by(), &read_by);
+
+    let now = Timestamp::UNIX_EPOCH;
+    for commit in [&case.base, &case.head, &case.main] {
+        assert!(case.shelf.is_due(commit, None, now).expect("a look"));
+        assert!(!case.shelf.takes(&plain, commit, now).expect("a look"));
+    }
+    assert!(case.answers(), "both by the features before");
+    case.keep(&case.head);
+    case.drop_rest();
+    assert!(case.answers(), "the base is not read anew");
+    case.keep(&case.base);
+    case.keep(&case.main);
+    case.drop_rest();
+    assert!(case.answers());
+    let folder = case.folder().names();
+    let of_head = folder
+        .iter()
+        .filter(|name| name.starts_with(case.head.as_str()) && name.ends_with(".gz"));
+    assert_eq!(of_head.count(), 1, "{folder:?}");
 }

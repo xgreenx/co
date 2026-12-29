@@ -58,6 +58,15 @@ fn a_developers_wake_names_only_its_own_folder_and_loads_no_server_or_unused_too
     );
 }
 
+/// Break: leave the folder in the system prompt, which then differs between two members of a role.
+#[test]
+fn a_wake_s_system_prompt_names_no_folder() {
+    let (_dir, home) = home();
+    let flags = sample("developer").argv(&home, &WakeServers::default());
+    let same = OsString::from("--exclude-dynamic-system-prompt-sections");
+    assert!(flags.contains(&same), "{flags:?}");
+}
+
 /// Breaks: have the company's list replace the shipped one whole; leave a tool out that it takes back; or take two names for
 /// one.
 #[test]

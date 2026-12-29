@@ -113,9 +113,9 @@ pub trait Drives: Send + 'static {
     fn looked(&self);
 }
 
-/// Hears what may let the program go on: the end of the workflow that releases `co`, that of its tests on its main branch,
-/// after which a version may be built here, and a push to the main branch of the company's repository, which may name
-/// another version.
+/// Hears what may let the program go on: the end of the workflow that releases `co`; the start of its tests on its main
+/// branch, with which a version may be built here, and their end, after which it may be tried; and a push to the main
+/// branch of the company's repository, which may name another version.
 pub struct TrainNews {
     program: Repo,
     releases: String,
@@ -149,12 +149,13 @@ impl Hears for TrainNews {
         let ours = match event.kind {
             Kind::WorkflowRun => {
                 event.repo == self.program
-                    && !event.going
-                    && event.workflow.as_ref().is_none_or(|file| {
-                        *file == self.releases
-                            || *file == self.tests
-                                && event.branch.as_deref() == Some(Commit::MAIN)
-                    })
+                    && match &event.workflow {
+                        Some(file) if *file == self.tests => {
+                            event.branch.as_deref() == Some(Commit::MAIN)
+                        }
+                        Some(file) => *file == self.releases && !event.going,
+                        None => !event.going,
+                    }
             }
             Kind::Push => {
                 event.repo == self.company && event.branch.as_deref() == Some(&*MAIN)

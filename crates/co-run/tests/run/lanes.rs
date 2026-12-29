@@ -383,11 +383,11 @@ fn a_run_leaves_where_its_repository_has_a_script_for_it() {
     assert!(lanes.leaves(&edited));
 }
 
-/// Break: ask for a script where the settings name the repository themselves.
+/// Breaks: ask for a script of a repository that no line names; or send one that the settings keep here.
 #[test]
-fn the_runs_of_a_named_repository_leave_without_a_script() {
+fn each_repository_goes_to_the_machine_but_those_that_the_settings_keep() {
     let folder = TempDir::new().expect("a folder");
-    let leaves = "[leaves]\nmachine = \"work/other\"\nrepositories = [\"ada/other\"]\nprograms = []\nunseen = []\nthreads = 4\n";
+    let leaves = "[leaves]\nmachine = \"work/other\"\nhere = [\"ada/kept\"]\nunseen = []\nthreads = 4\n";
     fs::write(
         folder.path().join("lanes.toml"),
         format!("{SETTINGS}\n{leaves}"),
@@ -408,6 +408,7 @@ fn the_runs_of_a_named_repository_leave_without_a_script() {
     };
     assert_eq!(folder("ada/other"), Some(PathBuf::from("work/other")));
     assert_eq!(folder("ada/engine"), None);
+    assert_eq!(folder("ada/kept"), None);
 }
 
 /// Breaks: send a project that no line names nowhere; send it where no machine is; or ask of it a reason that the list has.
@@ -417,7 +418,7 @@ fn a_project_that_the_settings_name_nowhere_goes_to_the_machine_by_itself() {
     let read = |machine: &str| {
         let folder = TempDir::new().expect("a folder");
         let leaves = format!(
-            "[leaves]\n{machine}repositories = [\"ada/other\"]\nprograms = []\nunseen = []\nthreads = 4\n"
+            "[leaves]\n{machine}here = [\"ada/other\"]\nprograms = []\nunseen = []\nthreads = 4\n"
         );
         let mac = "[mac]\nreasons = [\"store\"]\n";
         fs::write(

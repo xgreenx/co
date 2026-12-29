@@ -33,6 +33,11 @@ use serde::{
     de::DeserializeOwned,
 };
 
+use crate::files::{
+    FILES,
+    FilePath,
+};
+
 /// The file of the token that opens the connection, in the application's folder.
 pub const APP_TOKEN: &str = "app-token";
 /// The file of the token that reads and posts, in the application's folder.
@@ -43,6 +48,10 @@ const APP: &str = "xapp-";
 const BOT: &str = "xoxb-";
 /// How long one call may take.
 const TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a file may take.
+const FILE_TIMEOUT: Duration = Duration::from_secs(40);
+/// What stands in the place of a method where a file is asked for.
+const FILE: &str = "a file";
 /// The most bytes of one answer.
 const LONGEST: u64 = 8 * 1024 * 1024;
 /// What curl writes after the answer's body, on a line of its own: the status, and how long a refused caller waits.
@@ -68,6 +77,17 @@ impl SlackHost {
             SlackHost::Loopback(port) => format!("http://127.0.0.1:{port}/api/{method}"),
         }
     }
+
+    /// The address of the file at `path`, and the one protocol that it is asked for by.
+    fn file(self, path: FilePath<'_>) -> (String, &'static str) {
+        match self {
+            SlackHost::Slack => (format!("{FILES}{path}"), "=https"),
+            #[cfg(feature = "test-helpers")]
+            SlackHost::Loopback(port) => {
+                (format!("http://127.0.0.1:{port}/files/{path}"), "=http")
+            }
+        }
+    }
 }
 
 /// A secret, which no message or log line shows.
@@ -81,6 +101,11 @@ impl fmt::Debug for Token {
 }
 
 impl Token {
+    /// The header that a call carries it in.
+    fn header(&self) -> String {
+        format!("Authorization: Bearer {}", self.0)
+    }
+
     /// The token in the file `name` of `folder`, which starts with `kind`.
     fn read(
         folder: &Path,
@@ -431,14 +456,48 @@ impl Slack {
         let mut asked = CurlCall::to(&url, TIMEOUT)
             .by(&self.curl)
             .text("request", request)
-            .text("header", &format!("Authorization: Bearer {}", token.0))
-            .number("max-filesize", LONGEST)
-            .text("write-out", ENDING);
+            .text("header", &token.header())
+            .number("max-filesize", LONGEST);
         if let Sent::Json(json) = sent {
             let kind = "Content-Type: application/json; charset=utf-8";
             asked = asked.text("header", kind).text("data-raw", json);
         }
+        let body = self.run(method, asked)?;
+        let read = |source| SlackCallError::Answer { method, source };
+        let verdict: Verdict = serde_json::from_slice(&body).map_err(read)?;
+        match verdict.ok {
+            true => serde_json::from_slice(&body).map_err(read),
+            false => Err(SlackCallError::Refused {
+                method,
+                error: verdict.error,
+            }),
+        }
+    }
+
+    /// The file at `path`, of `most` bytes at most. No redirect is followed, so the token goes to no other place.
+    pub(crate) fn fetch(
+        &self,
+        path: FilePath<'_>,
+        most: u64,
+    ) -> Result<Vec<u8>, SlackCallError> {
+        let (url, protocol) = self.host.file(path);
+        let asked = CurlCall::to(&url, FILE_TIMEOUT)
+            .by(&self.curl)
+            .flag("globoff")
+            .text("proto", protocol)
+            .text("header", &self.tokens.bot.header())
+            .number("max-filesize", most);
+        self.run(FILE, asked)
+    }
+
+    /// The body that `asked` brings, where its status says that it is one.
+    fn run(
+        &self,
+        method: &'static str,
+        asked: CurlCall,
+    ) -> Result<Vec<u8>, SlackCallError> {
         let command = asked
+            .text("write-out", ENDING)
             .command(Duration::from_secs(5))
             .cwd(&self.folder)
             .env(Env(BTreeMap::new()));
@@ -449,28 +508,22 @@ impl Slack {
             let said = String::from_utf8_lossy(&done.stderr).trim().to_owned();
             return Err(SlackCallError::Unreached { method, said });
         }
-        let written = String::from_utf8_lossy(&done.stdout);
-        let (body, ending) = written.rsplit_once('\n').unwrap_or(("", &written));
-        let (status, after) = ending.split_once(' ').unwrap_or((ending, ""));
+        let mut body = done.stdout;
+        let end = body.iter().rposition(|byte| *byte == b'\n');
+        let ending = end.map_or_else(Vec::new, |end| body.split_off(end));
+        let ending = String::from_utf8_lossy(&ending);
+        let (status, after) =
+            ending.trim().split_once(' ').unwrap_or((ending.trim(), ""));
         match status {
-            "200" => {}
+            "200" => Ok(body),
             "429" => {
                 let after = after.trim().parse().map_or(WAIT, Duration::from_secs);
-                return Err(SlackCallError::Busy { method, after });
+                Err(SlackCallError::Busy { method, after })
             }
             status => {
                 let said = format!("status {status}");
-                return Err(SlackCallError::Unreached { method, said });
+                Err(SlackCallError::Unreached { method, said })
             }
-        }
-        let read = |source| SlackCallError::Answer { method, source };
-        let verdict: Verdict = serde_json::from_str(body).map_err(read)?;
-        match verdict.ok {
-            true => serde_json::from_str(body).map_err(read),
-            false => Err(SlackCallError::Refused {
-                method,
-                error: verdict.error,
-            }),
         }
     }
 }

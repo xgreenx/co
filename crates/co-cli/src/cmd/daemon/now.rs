@@ -26,6 +26,8 @@ use co_store::{
     task::Task,
 };
 
+use crate::cmd::slack::handed::HandedFile;
+
 /// The owner's list, the members, the tasks and the roles, each read as it is asked for.
 pub struct Now {
     /// The room that holds the owner's list.
@@ -36,6 +38,8 @@ pub struct Now {
     pub settings: Settings,
     /// The settings that name the roles.
     pub build: Build,
+    /// What came from the chat.
+    pub chat: Arc<HandedFile>,
 }
 
 impl Company for Now {
@@ -95,8 +99,10 @@ impl Company for Now {
                 .flat_map(|note| &note.told.files);
             Ok(files.map(|file| file.sum.clone()).collect::<BTreeSet<_>>())
         })??;
-        Ok(self
-            .room
-            .read(|mailroom| mailroom.files().union(&notes).cloned().collect()))
+        let mut files = self.chat.read()?.files();
+        files.extend(notes);
+        self.room
+            .read(|mailroom| files.extend(mailroom.files().iter().cloned()));
+        Ok(files)
     }
 }

@@ -746,6 +746,33 @@ fn a_copy_fetches_what_it_lacks_and_nothing_else() {
     assert!(borrowed.to_string().contains("borrows"), "{borrowed}");
 }
 
+/// Breaks: tell where a head left main by the main that an earlier question brought; or tell one of a head that shares
+/// nothing with it.
+#[test]
+fn where_a_head_left_main_is_told_by_main_as_it_stands() {
+    let shelf = Shelf::open();
+    shelf.write("a.txt", "one\n");
+    let first = shelf.commit("one");
+    shelf.write("a.txt", "two\n");
+    let second = shelf.commit("two");
+    shelf.write("b.txt", "three\n");
+    let head = shelf.commit("three");
+    let git = |args: &[&str]| shelf.origin().git(args).expect("git");
+    let (copies, repo) = (shelf.copies(), repo(REPO));
+    let told = || copies.left_main(&repo, &head).expect("the copy tells");
+    git(&["branch", "change", head.as_str()]);
+    let left = |main: &Sha| {
+        git(&["reset", "-q", "--hard", main.as_str()]);
+        told()
+    };
+    assert_eq!(left(&first), Some(first.clone()));
+    assert_eq!(left(&second), Some(second.clone()));
+    git(&["checkout", "-q", "--orphan", "apart"]);
+    let apart = shelf.commit("apart");
+    git(&["checkout", "-q", "-B", TRUNK, apart.as_str()]);
+    assert_eq!(told(), None);
+}
+
 /// A commit that the copy lacks is looked for once before it is fetched: the common commit, the newer one, the size of the
 /// copy and the fetch, then the common commit, the sizes and the change. Break: look for it again where nobody fetched
 /// meanwhile, and three programs more start for each push.

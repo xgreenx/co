@@ -131,9 +131,14 @@ pub(crate) fn last(path: &str) -> &str {
     path.rsplit("::").next().unwrap_or(path)
 }
 
-/// The crate that a path begins in: `<co_core::at::At as core::fmt::Display>::fmt` stands in the type's.
+/// The crate that a path begins in: `<co_core::at::At as core::fmt::Display>::fmt` stands in the type's, and that of a type
+/// of no crate, as `<T as gull::Asks>::ask`, in the trait's.
 pub(crate) fn crate_of(path: &str) -> &str {
-    let path = path.trim_start_matches(['<', '&', '[', '(']);
+    let of = path.trim_start_matches(['<', '&', '[', '(']);
+    let path = match of.split_once(" as ") {
+        Some((held, by)) if path.starts_with('<') && !held.contains("::") => by,
+        _ => of,
+    };
     path.split("::").next().unwrap_or(path)
 }
 

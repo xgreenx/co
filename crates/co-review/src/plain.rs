@@ -3,6 +3,7 @@
 use co_core::{
     Critical,
     HeldBy,
+    LeftToManager,
 };
 
 /// A reason in the owner's words. Members read the same reason as its `Display`, which names the rule.
@@ -22,11 +23,23 @@ impl Plain for Critical {
                 "Our settings have a mistake, so every merge asks you until it is mended.".to_owned()
             }
             Critical::Task(task) => format!("{task} asks you about every pull request."),
+            Critical::Handed(why) => format!("The manager asks you about it: {why}"),
             Critical::Path { path, why, reason } => {
                 let what = reason.as_ref().map(|reason| format!(": {reason}")).unwrap_or_default();
                 format!("It changes {path}{what}. {}", why.plain())
             }
         }
+    }
+}
+
+impl Plain for LeftToManager {
+    fn plain(&self) -> String {
+        let LeftToManager { path, reason } = self;
+        let what = reason
+            .as_ref()
+            .map(|reason| format!(": {reason}"))
+            .unwrap_or_default();
+        format!("It changes {path}{what}. Such a merge is the manager's to judge.")
     }
 }
 

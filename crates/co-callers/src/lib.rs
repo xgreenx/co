@@ -45,6 +45,7 @@ mod parts;
 mod picks;
 mod ran;
 mod reaches;
+mod read_by;
 mod reader;
 mod remarks;
 mod rules;
@@ -91,6 +92,7 @@ pub use lints::{
     IN_LOOP,
     NOT_KNOWN,
     STORED,
+    Touched,
 };
 pub use making::{
     MakeError,
@@ -123,6 +125,7 @@ pub use reaches::{
     Entry,
     EntryTraces,
     Kind,
+    Named,
     Place,
     Reaches,
     Source,
@@ -130,6 +133,13 @@ pub use reaches::{
     Trace,
     WIDE,
     Way,
+};
+pub use read_by::{
+    Feature,
+    Limits,
+    NoFeature,
+    ReadBy,
+    USUAL,
 };
 pub use reader::{
     NoPart,

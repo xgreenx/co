@@ -132,6 +132,7 @@ use co_watch::{
     leftapprovals::LeftApprovalsDuty,
     lints::HeadLooks,
     mergelooks::{
+        Awaits,
         LooksAtMerges,
         MergeLooks,
     },
@@ -341,10 +342,16 @@ pub struct LiveLines {
 }
 
 impl LooksAtMerges for LiveLines {
-    fn look(&self, pr: &PullRequestRef) -> Result<String, Refusal> {
-        self.judging(pr, &LinesAhead::default(), |company, by| {
+    type Ahead = LinesAhead;
+
+    fn ahead(&self, prs: &[PullRequestRef]) -> LinesAhead {
+        LineJudges::ahead(self, prs)
+    }
+
+    fn look(&self, pr: &PullRequestRef, ahead: &LinesAhead) -> Result<Awaits, Refusal> {
+        self.judging(pr, ahead, |company, by| {
             let found = &company.tried(&*self.looks.github, by, pr)?;
-            Ok(Tried { url: pr, found }.to_string())
+            Ok(Tried { url: pr, found }.awaits())
         })
     }
 }
@@ -483,12 +490,12 @@ impl LineJudges for LiveLines {
             }
             let mut found = || {
                 let found = company.by_itself(&*self.looks.github, by, pr)?;
-                let words = Tried {
+                let awaits = Tried {
                     url: pr,
                     found: &found,
                 }
-                .to_string();
-                Ok((found, words))
+                .awaits();
+                Ok((found, awaits))
             };
             let found = match &self.kept {
                 Some(kept) => kept.keeps(pr, found)?,
@@ -695,7 +702,6 @@ impl Daemon {
         (news, kept, turns): (OfferNews, MergeLooks<LiveLines>, Arc<TurnServed>),
     ) -> Result<SelfMerging<Gh, LiveLines, CompanyDoers>, ActsError> {
         let github = self.github();
-        let folder = self.home.state_dir(&self.id);
         Ok(SelfMerging {
             staff: Arc::clone(staff),
             sending,
@@ -707,8 +713,8 @@ impl Daemon {
                 &github,
                 &self.build,
                 &self.settings,
-                &self.home,
-                &folder,
+                (&self.home, &self.id),
+                self.mirrors(CopyUse::Reverts),
             )?,
             acts: Acts::installed(&self.build)?,
             again: AskAgain::default(),
@@ -730,7 +736,6 @@ impl Daemon {
             return Ok(None);
         }
         let github = self.github();
-        let folder = self.home.state_dir(&self.id);
         Ok(Some(AppApprovals {
             staff: Arc::clone(staff),
             settings: self.settings.clone(),
@@ -738,8 +743,8 @@ impl Daemon {
                 &github,
                 &self.build,
                 &self.settings,
-                &self.home,
-                &folder,
+                (&self.home, &self.id),
+                self.mirrors(CopyUse::Reverts),
             )?,
             rounds: self.looks(room, &github, Arc::clone(staff) as _),
             github,
@@ -756,13 +761,12 @@ impl Daemon {
         if repos.is_empty() {
             return Ok(None);
         }
-        let folder = self.home.state_dir(&self.id);
         let acting = CompanyDoers::installed(
             &self.github(),
             &self.build,
             &self.settings,
-            &self.home,
-            &folder,
+            (&self.home, &self.id),
+            self.mirrors(CopyUse::Reverts),
         )?;
         Ok(Some(LeftApprovalsDuty {
             acting,
@@ -778,13 +782,12 @@ impl Daemon {
         github: &Arc<Gh>,
         staff: &Arc<dyn Staff>,
     ) -> Result<Pressing, ActsError> {
-        let folder = self.home.state_dir(&self.id);
         let doers = CompanyDoers::installed(
             github,
             &self.build,
             &self.settings,
-            &self.home,
-            &folder,
+            (&self.home, &self.id),
+            self.mirrors(CopyUse::Reverts),
         )?;
         Ok(Pressing {
             room: Arc::clone(room),
@@ -801,7 +804,7 @@ impl Daemon {
             acting: Arc::new(doers),
             secrets: Arc::new(self.settings.clone()),
             busy: Busy::default(),
-            waiting: Waiting::open(folder.join(Waiting::FILE)),
+            waiting: Waiting::open(self.home.state_dir(&self.id).join(Waiting::FILE)),
         })
     }
 }

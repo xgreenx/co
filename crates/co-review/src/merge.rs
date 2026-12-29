@@ -22,6 +22,7 @@ use co_core::{
     DecisionId,
     Doer,
     GateName,
+    LeftToManager,
     MANAGER,
     Message,
     NamesChange,
@@ -59,6 +60,9 @@ use co_github::{
 use co_lints::Gap;
 use co_messages::queue::HeldPr;
 use co_store::{
+    Comes,
+    Does,
+    Mover,
     called::called,
     task::{
         Listing,
@@ -101,6 +105,10 @@ use crate::{
     verdict::Writer,
 };
 
+pub use asks::{
+    Asked,
+    Asks,
+};
 pub use files::{
     Files,
     FilesRoute,
@@ -109,6 +117,7 @@ pub use files::{
 pub use trunk::Trunk;
 
 mod approval;
+mod asks;
 mod files;
 pub mod local;
 mod trunk;
@@ -117,12 +126,12 @@ mod trunk;
 pub(crate) enum PartStop {
     /// A member holds it.
     Held(HeldPr),
-    /// A task that links it asks the owner about each merge.
+    /// A task that links it asks the owner about its merge.
     AsksOwner {
         /// The request.
         part: PullRequestRef,
-        /// The task.
-        task: String,
+        /// Why.
+        why: Critical,
     },
     /// The owner's stop holds a row it is for, or no row is named for it.
     Stopped {
@@ -156,8 +165,8 @@ impl fmt::Display for PartStop {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             PartStop::Held(hold) => Held(hold).fmt(f),
-            PartStop::AsksOwner { part, task } => {
-                write!(f, "{OWNER} merges {part}: {}", Critical::Task(task.clone()))
+            PartStop::AsksOwner { part, why } => {
+                write!(f, "{OWNER} merges {part}: {why}")
             }
             PartStop::Stopped { part, hold } => {
                 write!(f, "{part} is not merged, all work is {hold}")
@@ -180,9 +189,16 @@ pub struct Merging<'a, G, A> {
     pub trunk: Trunk<'a>,
     /// The check of the files each request's merge makes; none where nothing checks them.
     pub files: Option<&'a dyn HeadFiles>,
+    /// What asks something of the company at a merge; none where nothing does.
+    pub asks: Option<&'a dyn Asks>,
 }
 
 impl<G, A: Acting> Merging<'_, G, A> {
+    /// What the merge of `request` asks of the company, answered; none where it asks nothing. Refused without an answer.
+    fn asked(&self, request: &MergeRequest) -> Result<Option<Asked>, Refusal> {
+        self.asks.map_or(Ok(None), |asks| asks.lets(request))
+    }
+
     /// What became of `act` once `doer` started it, asked again while GitHub may still tell; with what the start itself
     /// met, where GitHub didn't tell at once.
     fn started(&self, act: &Act, doer: &Doer, before: &Before) -> (Seen, Option<String>) {
@@ -280,6 +296,31 @@ impl MergeRequest {
     /// The decision its merger read, beside what stopped an earlier call.
     fn read_decision(&self) -> Option<DecisionId> {
         self.read.and_then(|read| read.decision)
+    }
+}
+
+/// Whose merge the merge table makes one, as a member reads it.
+pub(crate) trait WhoseMerge {
+    /// Who merges `pr` and why, as a sentence.
+    fn whose_merge(&self, pr: &PullRequestRef) -> String;
+}
+
+impl WhoseMerge for Critical {
+    fn whose_merge(&self, pr: &PullRequestRef) -> String {
+        let table = match self {
+            Critical::Task(_) | Critical::Handed(_) => "",
+            _ => " (build/approvals.toml)",
+        };
+        format!("{OWNER} merges {pr}{table}: {self}.")
+    }
+}
+
+impl WhoseMerge for LeftToManager {
+    fn whose_merge(&self, pr: &PullRequestRef) -> String {
+        format!(
+            "A {} merges {pr} (build/approvals.toml): {self}.",
+            called(MANAGER)
+        )
     }
 }
 
@@ -381,6 +422,31 @@ pub enum StopKind {
 }
 
 impl StopKind {
+    /// Who lifts a stop of this kind.
+    fn mover(&self) -> Mover {
+        match self {
+            StopKind::Draft => Mover::Author(Does::Finish),
+            StopKind::Conflict => Mover::Author(Does::Solve),
+            StopKind::Lints | StopKind::Beside => Mover::Author(Does::Mend),
+            StopKind::Veto { .. } => Mover::Author(Does::Answer),
+            StopKind::ForGood
+            | StopKind::Rule
+            | StopKind::Denied
+            | StopKind::Bond(Compares::Author) => Mover::Author(Does::Clear),
+            StopKind::Run => Mover::Author(Does::HandIn),
+            StopKind::Held => Mover::Holder,
+            StopKind::Unread => Mover::Nobody(Comes::Lints),
+            StopKind::Review | StopKind::Bond(Compares::Reviewer(_)) => {
+                Mover::Reviewers(Vec::new())
+            }
+            StopKind::Owners(_) => Mover::Owner,
+            StopKind::Company
+            | StopKind::ToRead
+            | StopKind::Checks
+            | StopKind::Approval => Mover::Merger,
+        }
+    }
+
     /// The request whose merge is the owner's, where that is the stop.
     fn owners(&self) -> Option<&PullRequestRef> {
         match self {
@@ -445,11 +511,30 @@ pub struct Stop {
     pub kind: StopKind,
     /// What it is, as `co pr merge` prints it.
     pub why: String,
+    /// Who lifts it, where its cause says more than its kind.
+    by: Option<Mover>,
 }
 
 impl Stop {
     pub(crate) fn new(kind: StopKind, why: String) -> Stop {
-        Stop { kind, why }
+        Stop {
+            kind,
+            why,
+            by: None,
+        }
+    }
+
+    /// The same, which `mover` lifts; as its kind says where there is none.
+    fn by(self, mover: impl Into<Option<Mover>>) -> Stop {
+        Stop {
+            by: mover.into(),
+            ..self
+        }
+    }
+
+    /// Who lifts it.
+    pub(crate) fn mover(&self) -> Mover {
+        self.by.clone().unwrap_or_else(|| self.kind.mover())
     }
 
     /// Its author has not marked `pr` ready.
@@ -547,6 +632,7 @@ impl Mergeable<'_> {
                 approved: false,
                 trunk: None,
                 files: None,
+                answered: None,
             }),
             Seen::NotDone { why } | Seen::Waits { why, .. } => {
                 Err(Refusal::new(format!("{pr} is not merged as asked: {why}.")))
@@ -585,6 +671,8 @@ pub struct Merged {
     pub trunk: Option<String>,
     /// What [`HeadFiles`] tells of the files it made, where that did not stop it.
     pub files: Option<String>,
+    /// What became of the answer to what it asked of the company; none where it asked nothing.
+    pub answered: Option<String>,
 }
 
 /// What became of one request.
@@ -782,9 +870,9 @@ impl Company<'_, Store> {
         })
     }
 
-    /// Merges what `mergeable` holds once the files its merge makes pass, or their faults have the owner's yes: `before`
-    /// hears how as it is about to start, then the store is read last for a stop, and a pinned line that moves on its
-    /// facts has them written into its thread.
+    /// Merges what `mergeable` holds once the files its merge makes pass, or their faults have the owner's yes, and what it
+    /// asks of the company is answered: `before` hears how as it is about to start, then the store is read last for a stop,
+    /// and a pinned line that moves on its facts has them written into its thread. The answer is kept after the merge.
     fn land<G: GitHub, A: Acting>(
         &mut self,
         by: &Merging<'_, G, A>,
@@ -793,6 +881,7 @@ impl Company<'_, Store> {
     ) -> Result<Merged, Refusal> {
         let request = mergeable.request;
         let (files, over) = self.files_pass(by, request)?;
+        let asked = by.asked(request)?;
         let pinned = mergeable.pinned.clone();
         let merged = mergeable.merge(by, |method, yes| {
             // It may take seconds, in which a stop can come.
@@ -804,9 +893,12 @@ impl Company<'_, Store> {
             Ok(yes)
         })?;
         let yes = merged.yes.or(over);
+        let kept = by.asks.zip(asked);
+        let answered = kept.map(|(asks, asked)| asks.keeps(request, &asked));
         Ok(Merged {
             files,
             yes,
+            answered,
             ..merged
         })
     }
@@ -935,8 +1027,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let look = request.look(At::from(self.store.as_ref().now()));
         let mut yes = None;
         let listing = self.store.as_ref().tasks()?;
-        if let Some(task) = listing.iter().find(|task| task.asks_owner(pr)) {
-            let why = Critical::Task(task.id.clone());
+        if let Some(why) = listing.iter().find_map(|task| task.owner_asked_for(pr)) {
             yes = Some(self.yes_over(
                 request,
                 pr,
@@ -1005,10 +1096,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let stops = |part: &PullRequestRef| -> Result<Vec<PartStop>, CompanyError> {
             let holds = self.holds.on(part)?.into_iter();
             let mut stops: Vec<PartStop> = holds.map(PartStop::Held).collect();
-            let asking = listing.iter().find(|task| task.asks_owner(part));
-            stops.extend(asking.map(|task| PartStop::AsksOwner {
+            let asking = listing.iter().find_map(|task| task.owner_asked_for(part));
+            stops.extend(asking.map(|why| PartStop::AsksOwner {
                 part: part.clone(),
-                task: task.id.clone(),
+                why,
             }));
             let hold = staff.hold_of_merge(listing.iter(), part);
             stops.extend(hold.map(|hold| PartStop::Stopped {
@@ -1044,9 +1135,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         state: &State,
     ) -> Result<Mergeable<'r>, CompanyError> {
         let mut yeses = Vec::new();
-        if let Some(why) = self.owner_merges(github, request, state)? {
-            yeses.push(self.yes_over(request, &request.pr, &why)?);
-        }
+        yeses.extend(self.yes_by_table(github, request, state)?);
         self.may_merge(&request.pr)?;
         state.holds.as_ref().map_err(Refusal::clone)?;
         let mut stops = self.stops(github, request, state)?;
@@ -1208,7 +1297,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 "the {} asked for changes on {pr} that aren't made yet.",
                 called(MANAGER)
             );
-            stops.push(Stop::company(why));
+            stops.push(Stop::company(why).by(Mover::Author(Does::Answer)));
         }
         let reviews = github.reviews(pr)?;
         let vetoers = GitHubReview::vetoers(&reviews);
@@ -1217,13 +1306,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         for blocked in merge.blocks().filter(|blocked| *blocked != Blocked::CiRed) {
             let why = format!("{pr} does not merge: {blocked}.");
             match blocked {
-                Blocked::After(base) => stops.push(Stop::company(format!(
-                    "{pr} merges after {base}, its base."
-                ))),
-                Blocked::OtherBase => stops.push(Stop::company(format!(
-                    "{pr} would merge into {}, not the repo's default branch: retarget it first.",
-                    ci.base
-                ))),
+                Blocked::After(base) => {
+                    let why = format!("{pr} merges after {base}, its base.");
+                    let other = Mover::Nobody(Comes::Other(base));
+                    stops.push(Stop::company(why).by(other));
+                }
+                Blocked::OtherBase => {
+                    let why = format!(
+                        "{pr} would merge into {}, not the repo's default branch: retarget it first.",
+                        ci.base
+                    );
+                    stops.push(Stop::company(why).by(Mover::Author(Does::Clear)));
+                }
                 Blocked::Draft if ci.draft => {} // told above
                 // Read below.
                 Blocked::RequiredCheck
@@ -1235,11 +1329,15 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 {
                     stops.push(Stop::new(StopKind::Denied, why));
                 }
-                Blocked::ChangesRequested if !vetoers.is_empty() => by_rule = true, // told below, by name
+                Blocked::ChangesRequested if !vetoers.is_empty() => by_rule = true, /* told below, by name */
                 Blocked::NeedsApproval => stops.push(Stop::new(StopKind::Approval, why)),
                 Blocked::Draft => stops.push(Stop::new(StopKind::Draft, why)),
                 Blocked::Behind | Blocked::RequiredCheck | Blocked::ChangesRequested => {
-                    stops.push(Stop::new(StopKind::Rule, why));
+                    let by = match blocked {
+                        Blocked::RequiredCheck => state.standing.checks_mover(),
+                        _ => None,
+                    };
+                    stops.push(Stop::new(StopKind::Rule, why).by(by));
                 }
                 Blocked::Conflicts => stops.push(Stop::new(StopKind::Conflict, why)),
                 Blocked::CiRed => {
@@ -1256,13 +1354,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let untested = ci.untested();
         if !untested.is_empty() {
-            stops.push(Stop::company(format!(
-                "{pr} is {}.",
-                RequiredChecks::Untested(untested)
-            )));
+            let why = format!("{pr} is {}.", RequiredChecks::Untested(untested));
+            stops.push(Stop::company(why).by(Mover::Nobody(Comes::Checks)));
         }
         if let Some(Tested::Owed(why)) = &state.tests {
-            stops.push(Stop::company(format!("{pr} does not merge yet: {why}")));
+            let why = format!("{pr} does not merge yet: {why}");
+            stops.push(Stop::company(why).by(Mover::Author(Does::Clear)));
         }
         if state.reviews.is_some() {
             // Read again at the merge, where the store's reviews are not at hand.
@@ -1271,7 +1368,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             if let Some(lacks) = lacks {
                 let yes = self.asks_a_yes(&pr.clone().into(), sha)?;
                 let why = format!("{pr} has {lacks}.{yes}");
-                stops.push(Stop::new(StopKind::Review, why));
+                let by = state.approved.mover(state.at);
+                stops.push(Stop::new(StopKind::Review, why).by(by));
             }
         }
         let runs = self.unnamed(github, request, state)?.into_iter();
@@ -1287,7 +1385,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             false => StopKind::Checks,
         };
         let checks = state.unread_checks(request.look(state.at));
-        stops.extend(checks.map(|why| Stop::new(kind, why)));
+        let by = state.standing.checks_mover();
+        stops.extend(checks.map(|why| Stop::new(kind.clone(), why).by(by.clone())));
         // Read last and only where nothing else stops it for sure, since an unread head is read from GitHub.
         let may_pass = stops
             .iter()
@@ -1431,25 +1530,30 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         })
     }
 
-    /// Why the merge table leaves `request`'s PR to the owner: for a file it changes, unless `state` holds the check an
-    /// approve at the head lifts that with, or because GitHub lists only some of them. None for one the company merges.
-    pub(crate) fn owner_merges(
+    /// The owner's yes by which `request` merges, where the merge table leaves its PR to them: for a file it changes,
+    /// unless `state` holds the check an approve at the head lifts that with, or because GitHub lists only some of them.
+    /// None where the company merges it, or a manager, who alone does.
+    pub(crate) fn yes_by_table(
         &self,
         github: &impl GitHub,
         request: &MergeRequest,
         state: &State,
-    ) -> Result<Option<String>, CompanyError> {
-        let MergeRequest { pr, .. } = request;
-        Ok(match self.ruling(github, pr, state)? {
-            Ruling::Company => None,
-            Ruling::Owner(why) => {
-                let table = match why {
-                    Critical::Task(_) => "",
-                    _ => " (build/approvals.toml)",
-                };
-                Some(format!("{OWNER} merges {pr}{table}: {why}."))
+    ) -> Result<Option<Yes>, CompanyError> {
+        let pr = &request.pr;
+        match self.ruling(github, pr, state)? {
+            Ruling::Company => Ok(None),
+            Ruling::Manager(judged) => {
+                let listing = self.store.as_ref().tasks()?;
+                self.member(self.linking(&listing, pr)?, &[MANAGER])
+                    .map_err(|no| {
+                        Refusal::new(format!("{} {no}", judged.whose_merge(pr)))
+                    })?;
+                Ok(None)
             }
-        })
+            Ruling::Owner(why) => {
+                self.yes_over(request, pr, &why.whose_merge(pr)).map(Some)
+            }
+        }
     }
 
     /// The owner's yes that `request` names over `why`, which leaves the merge of `pr`, itself or one it joins, to them.

@@ -6,6 +6,7 @@ use std::{
     collections::HashSet,
     fs,
     io,
+    mem,
     path::{
         Path,
         PathBuf,
@@ -155,8 +156,9 @@ impl<H: Http, C: Clock> App<H, C> {
         let mut reached = false;
         let mut came = Instant::now();
         let mut last = came;
-        // How long no delivery came by the next ask of a silence.
-        let mut silence = waits.quiet;
+        // When the next ask of a silence is due, and whether this one had one.
+        let mut quiet = came + waits.quiet;
+        let mut silent = false;
         let mut wait = waits.first;
         let mut calm = came;
         let mut due: Option<(Instant, Why)> = None;
@@ -175,34 +177,33 @@ impl<H: Http, C: Clock> App<H, C> {
                 due = Some((now + wait, why));
                 wait = (wait * 2).min(waits.longest);
             }
-            if let Some((_, why)) = due.filter(|(at, _)| *at <= now) {
-                due = None;
-                failed = !self.ask(asked, why);
-                reached = false;
-                last = Instant::now();
-                calm = last + waits.longest;
-                continue;
-            }
-            let quiet = came + silence;
             let idle = quiet.min(last + waits.steady);
-            if idle <= now {
-                let why = if quiet <= now {
-                    silence += silence.min(waits.longest);
-                    Why::Silence
-                } else {
-                    Why::Steady
-                };
+            let is_due = due.take_if(|(at, _)| *at <= now);
+            let why = match is_due {
+                Some((_, why)) => Some(why),
+                None if quiet <= now => Some(Why::Silence),
+                None => (idle <= now).then_some(Why::Steady),
+            };
+            if let Some(why) = why {
                 failed = !self.ask(asked, why);
                 reached = false;
                 last = Instant::now();
+                if is_due.is_some() {
+                    calm = last + waits.longest;
+                }
+                silent |= matches!(why, Why::Silence);
+                // By the time that passed: the ask may have outlasted several waits, and what came meanwhile is read first.
+                if quiet <= last {
+                    quiet = last + (last - came).min(waits.longest);
+                }
                 continue;
             }
             let next = due.map_or(idle, |(at, _)| at.min(idle));
             match signals.arrived.recv_timeout(next - now) {
                 Ok(()) => {
                     came = Instant::now();
-                    if silence > waits.quiet {
-                        silence = waits.quiet;
+                    quiet = came + waits.quiet;
+                    if mem::take(&mut silent) {
                         due = Some((came + waits.first, Why::SilenceEnded));
                     }
                     reached = failed;

@@ -38,10 +38,15 @@ pub mod task;
 mod template;
 
 pub use plan::{
+    Comes,
     DROPPED,
+    Does,
     Label,
-    Lacks,
+    Lack,
+    LastMover,
     LastPlanned,
+    Mover,
+    Movers,
     Need,
     Needed,
     NewCell,

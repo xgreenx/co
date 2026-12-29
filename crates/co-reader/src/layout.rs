@@ -51,15 +51,26 @@ pub struct Layout {
 }
 
 impl Layout {
-    /// Whether `text` holds a line that Markdown takes for the address of a link, and shows nowhere.
-    pub fn hides_a_line(text: &str) -> bool {
-        let parser = Parser::new(text);
+    /// Whether `text` holds a link or a picture of Markdown's, whose words may name another place than it leads to, or a line
+    /// that Markdown takes for the address of one, and shows nowhere.
+    pub fn holds_a_link(text: &str) -> bool {
+        let mut parser = Parser::new(text);
         parser.reference_definitions().iter().next().is_some()
+            || parser.any(|event| {
+                matches!(event, Event::Start(Tag::Link { .. } | Tag::Image { .. }))
+            })
     }
 
     /// Its pieces, in their order.
     pub fn pieces(&self) -> &[Piece] {
         &self.pieces
+    }
+
+    /// Adds the plain `words` as a paragraph below.
+    pub(crate) fn push(&mut self, words: String) {
+        let look = Look::default();
+        self.pieces
+            .push(Piece::Paragraph(vec![Run { text: words, look }]));
     }
 
     /// Writes `line` as a point below its number, into the list that stands last where it goes on with that.

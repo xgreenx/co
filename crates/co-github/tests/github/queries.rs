@@ -42,6 +42,7 @@ use co_github::{
     Association,
     Base,
     ByPr,
+    Carrier,
     CheckStands,
     Ci,
     Gh,
@@ -185,6 +186,33 @@ fn a_head_names_each_user_asked_to_review_it_and_when_last() {
         ],
     };
     assert_eq!(found, BTreeMap::from([(reference(READABLE), head)]));
+}
+
+/// Breaks: take a request that GitHub does not show for one of ours, or a stranger's by its fork or by its opener alone.
+#[test]
+fn a_request_of_a_fork_or_one_that_is_not_shown_is_a_stranger_s() {
+    let head = |fork: bool, login: &str| {
+        format!(
+            r#"{{"pullRequest": {{"headRefOid": "{HEAD}", "additions": 1, "deletions": 0, "changedFiles": 1, "state": "CLOSED", "isDraft": false, "headRefName": "feature", "isCrossRepository": {fork}, "author": {{"login": "{login}", "__typename": "User"}}, "authorAssociation": "NONE", "baseRefName": "main", "timelineItems": {{"nodes": []}}, "reviewRequests": {{"nodes": []}}, "requests": {{"nodes": []}}}}}}"#
+        )
+    };
+    let prs = [READABLE, HIDDEN].map(reference);
+    let ours = head(true, OWNER_LOGIN);
+    for (second, theirs) in [
+        (head(true, "somebody"), true),
+        ("null".to_owned(), true),
+        (head(false, "somebody"), false),
+        (head(true, OWNER_LOGIN), false),
+    ] {
+        let both = format!(r#"{{"data": {{"p0": {ours}, "p1": {second}}}}}"#);
+        let answer = match second.as_str() {
+            "null" => unresolved(both),
+            _ => Answer::ok(both),
+        };
+        let script = ScriptedGh::new(&[answer]);
+        let found = script.gh().stranger_s(&prs).expect("an answer");
+        assert_eq!(found.is_some(), theirs, "{second}");
+    }
 }
 
 #[test]
@@ -814,6 +842,78 @@ fn the_commits_that_github_knows_are_those_it_names() {
     let script = ScriptedGh::new(&[]);
     let none = script.gh().known(&repo, &BTreeSet::new());
     assert_eq!(none.expect("nothing is asked"), BTreeSet::new());
+}
+
+/// Breaks: leave out a commit that no request holds, or tell one that GitHub lacks; name a request of another repository; or
+/// take a stranger's for ours, by its fork or by its opener alone.
+#[test]
+fn the_requests_of_a_commit_are_those_of_its_repository() {
+    let repo = repo("acme/tools");
+    let request = |number: u64, of: &str, fork: bool, by: &str| {
+        format!(
+            r#"{{"url": "https://github.com/{of}/pull/{number}", "isCrossRepository": {fork}, "author": {by}}}"#
+        )
+    };
+    let user = |login: &str| format!(r#"{{"login": "{login}", "__typename": "User"}}"#);
+    let of = "acme/tools";
+    let requests = [
+        request(3, "somebody/tools", false, &user("somebody")),
+        request(4, of, false, &user("somebody")),
+        request(5, of, true, &user("somebody")),
+        request(6, of, true, &user(OWNER_LOGIN)),
+        request(7, of, true, "null"),
+    ];
+    let [alone, lacked] = ["a", "b"].map(|digit| sha(&digit.repeat(40)));
+    let answer = format!(
+        r#"{{"data": {{"repository": {{
+            "c{HEAD}": {{"associatedPullRequests": {{"nodes": [{}]}}}},
+            "c{alone}": {{"associatedPullRequests": {{"nodes": []}}}},
+            "c{lacked}": null}}}}}}"#,
+        requests.join(", ")
+    );
+    let script = ScriptedGh::new(&[Answer::ok(answer)]);
+    let asked = BTreeSet::from([sha(HEAD), alone.clone(), lacked]);
+    let told = script.gh().carriers(&repo, &asked).expect("an answer");
+    let of =
+        [(4, true), (5, false), (6, true), (7, false)].map(|(number, ours)| Carrier {
+            pr: reference(&format!("https://github.com/acme/tools/pull/{number}")),
+            ours,
+        });
+    assert_eq!(
+        told,
+        BTreeMap::from([(sha(HEAD), of.to_vec()), (alone, Vec::new())])
+    );
+}
+
+/// The answer is one that GitHub gave of two merged pull requests, under other names: of each, a commit of its branch and the
+/// one that its squash made. Breaks: ask for or read a field by another name than GitHub's; or take a fork's for ours once
+/// it is merged.
+#[test]
+fn the_requests_of_a_merged_commit_read_as_github_gives_them() {
+    let given = include_str!("fixtures/carriers.json");
+    let of_a_branch = [
+        "edf169b38b2adc54451bce494a3a3a5514040afa",
+        "b04b2988591c79793d964ebdac2b50e88eccc648",
+    ];
+    let of_a_fork = [
+        "8b297a45ba455941a7110e52aa7e8e9c636b6506",
+        "a0f67858ee643b8bac0ca823f0bfe9fef8dcfc3e",
+    ];
+    let carried = |commits: [&str; 2], number: u64, ours: bool| {
+        let pr = reference(&format!("https://github.com/acme/tools/pull/{number}"));
+        commits.map(|commit| {
+            let pr = pr.clone();
+            (sha(commit), vec![Carrier { pr, ours }])
+        })
+    };
+    let expected: BTreeMap<Sha, Vec<Carrier>> = carried(of_a_branch, 4051, true)
+        .into_iter()
+        .chain(carried(of_a_fork, 4057, false))
+        .collect();
+    let asked = expected.keys().cloned().collect();
+    let script = ScriptedGh::new(&[Answer::ok(given)]);
+    let told = script.gh().carriers(&repo("acme/tools"), &asked);
+    assert_eq!(told.expect("an answer"), expected);
 }
 
 /// Breaks: ask about more commits in one query than it takes, drop what an earlier query told, or pass over a commit that a

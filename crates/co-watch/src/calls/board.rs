@@ -69,7 +69,11 @@ use co_messages::{
     },
     send::Sending,
 };
-use co_store::task::Turn;
+use co_store::{
+    LastMover,
+    Movers,
+    task::Turn,
+};
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -463,7 +467,7 @@ impl CallBoard {
         &self,
         member: &str,
         fits: impl Fn(&ChangeName, &OpenSeat) -> bool,
-        change: impl FnOnce(&mut OpenSeat) -> T,
+        change: impl FnOnce(&ChangeName, &mut OpenSeat) -> T,
     ) -> Option<T> {
         let mut followed = self.followed.lock().whole();
         let seats = followed.iter_mut().flat_map(|(pr, followed)| {
@@ -477,10 +481,10 @@ impl CallBoard {
                 .filter(move |seat| !holds && seat.free_for(member));
             seats.map(move |seat| (pr, seat))
         });
-        let (_, seat) = seats
+        let (pr, seat) = seats
             .filter(|(pr, seat)| fits(pr, seat))
             .min_by_key(|(_, seat)| seat.since)?;
-        Some(change(seat))
+        Some(change(pr, seat))
     }
 }
 
@@ -615,7 +619,16 @@ pub struct TakeRoute;
 impl Route for TakeRoute {
     const NAME: &'static str = "calls.take";
     type Ask = Option<ChangeName>;
-    type Answer = String;
+    type Answer = Taken;
+}
+
+/// A review that a member took, or has for as long again.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Taken {
+    /// The change.
+    pub change: ChangeName,
+    /// What the member reads of it.
+    pub said: String,
 }
 
 /// `calls.leave`: opens the seat of the request that the caller has to its role again, and answers what it did.
@@ -654,10 +667,16 @@ pub enum NotTaken {
     #[error("no review waits that you can take: you hear of the next one")]
     Nothing,
     /// The duty knows no open seat of the request.
-    #[error(
-        "{0} waits for no review: it is a draft, held, over, or all its reviews are in"
-    )]
-    NoSeat(ChangeName),
+    #[error("{change} waits for no review: {}", match next {
+        Some(next) => format!("the next move is of {next}"),
+        None => "it is a draft, held, over, or all its reviews are in".to_owned(),
+    })]
+    NoSeat {
+        /// The request or change.
+        change: ChangeName,
+        /// Whose move it was found to wait for; none where nobody looked yet.
+        next: Option<LastMover>,
+    },
     /// Somebody else has it, or it is not the caller's to take.
     #[error("{change} has no open seat for you: {seats}")]
     NotYours {
@@ -703,6 +722,8 @@ pub struct SeatTakes {
     pub sends: WatcherSends,
     /// Has the duty look again once a member heard of one.
     pub news: CallNews,
+    /// Whose move a request without an open seat waits for.
+    pub movers: Arc<dyn Movers>,
 }
 
 impl SeatTakes {
@@ -712,12 +733,17 @@ impl SeatTakes {
         member: &str,
         name: &str,
         change: Option<ChangeName>,
-    ) -> Result<String, NotTaken> {
+    ) -> Result<Taken, NotTaken> {
         let turn = self.board.turn();
         let change = change.map(|change| self.board.listed(change));
         if let Some(change) = &change {
             match self.board.longer(change, member) {
-                Some(true) => return Ok(format!("{change} stays yours.")),
+                Some(true) => {
+                    return Ok(Taken {
+                        change: change.clone(),
+                        said: format!("{change} stays yours."),
+                    });
+                }
                 Some(false) => return Err(NotTaken::Longer(change.clone())),
                 None => {}
             }
@@ -725,17 +751,19 @@ impl SeatTakes {
         let named = |one: &ChangeName, _: &OpenSeat| {
             change.as_ref().is_none_or(|change| change == one)
         };
-        let asked = self.board.oldest(member, named, |seat| {
+        let asked = self.board.oldest(member, named, |change, seat| {
             let again = seat.last.as_deref() == Some(member);
-            (seat.words.ask(again), seat.words.acts.clone())
+            let words = &seat.words;
+            (change.clone(), (words.ask(again), words.acts.clone()))
         });
-        let Some((text, acts)) = asked else {
+        let Some((taken, (text, acts))) = asked else {
             let Some(change) = change else {
                 return Err(NotTaken::Nothing);
             };
             let open = |followed: &Followed| !followed.seats.is_empty();
             let Some(followed) = self.board.seats(&change).filter(open) else {
-                return Err(NotTaken::NoSeat(change));
+                let next = change.pull_request().and_then(|pr| self.movers.mover(pr));
+                return Err(NotTaken::NoSeat { change, next });
             };
             let seats: Vec<String> =
                 followed.seats.iter().map(ToString::to_string).collect();
@@ -749,7 +777,7 @@ impl SeatTakes {
         let asked = |mailroom: &Mailroom| Some(mailroom.inbox(member).ask(ask)?.at);
         let since = self.sends.room.read(asked);
         let since = since.unwrap_or_else(|| self.sends.clock.now().into());
-        self.board.oldest(member, named, |seat| {
+        self.board.oldest(member, named, |_, seat| {
             seat.to = Some(member.to_owned());
             seat.name = Some(name.to_owned());
             seat.since = since;
@@ -758,7 +786,10 @@ impl SeatTakes {
         });
         drop(turn);
         self.sends.room.moved(Part::Seats);
-        Ok(text)
+        Ok(Taken {
+            change: taken,
+            said: text,
+        })
     }
 
     /// Opens the seat of `change` that `member` has to its role again, without the ask of it.
@@ -806,7 +837,7 @@ impl Answer<TakeRoute> for SeatTakes {
         &self,
         asking: &Asking,
         change: Option<ChangeName>,
-    ) -> Result<String, Refusal> {
+    ) -> Result<Taken, Refusal> {
         Ok(self.take(asking.member.as_str(), asking.name.as_str(), change)?)
     }
 }
@@ -834,7 +865,7 @@ impl Answer<HearRoute> for SeatTakes {
         let new = |_: &ChangeName, seat: &OpenSeat| {
             !seat.heard.contains(member) && seat.next_hears(now, time)
         };
-        let offer = self.board.oldest(member, new, |seat| {
+        let offer = self.board.oldest(member, new, |_, seat| {
             seat.heard.insert(member.to_owned());
             seat.asked = Some(now.into());
             seat.words.offer.clone()

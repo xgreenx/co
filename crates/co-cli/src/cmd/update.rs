@@ -151,6 +151,7 @@ pub mod live;
 mod made;
 mod next;
 mod noted;
+pub mod notes;
 pub mod own;
 pub(crate) mod pin;
 pub mod proofs;

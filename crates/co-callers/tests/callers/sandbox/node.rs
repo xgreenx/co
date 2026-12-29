@@ -20,6 +20,7 @@ use co_callers::{
     Compiler,
     Opened,
     Readers,
+    USUAL,
     Whose,
 };
 use co_core::System;
@@ -77,6 +78,7 @@ impl Page {
             clippy: crate::NOWHERE.as_ref(),
             compiler: Compiler::SERVES,
             toolchain: None,
+            read_by: &USUAL,
             typescript: self.place.path(),
             whose: Whose::Others(Bounds::default()),
             opened: Opened::default(),
@@ -244,6 +246,7 @@ fn the_real_compiler_of_scripts_reads_in_the_fence() -> Outcome {
         clippy: crate::NOWHERE.as_ref(),
         compiler: Compiler::SERVES,
         toolchain: None,
+        read_by: &USUAL,
         typescript: place.path(),
         whose: Whose::Fenced(Bounds::default()),
         opened: Opened::default(),

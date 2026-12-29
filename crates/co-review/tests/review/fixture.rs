@@ -88,6 +88,8 @@ use co_review::{
         TellsStages,
     },
     merge::{
+        self,
+        Asks,
         Files,
         HeadFiles,
         MergeRequest,
@@ -776,6 +778,17 @@ impl Desk {
         Ok(self)
     }
 
+    /// A manager judges each merge in `repo` that the merge gate does not name.
+    pub(crate) fn judged_by_a_manager(mut self, repo: &str) -> Outcome<Desk> {
+        let head = "[gate.merge.merger]\n";
+        let row = format!("{head}{repo:?} = \"manager\"\n");
+        let approvals = self.build.text("approvals.toml")?.replacen(head, &row, 1);
+        self.config = self
+            .config
+            .with_merge_gate(&approvals, &self.build.text("routing.toml")?)?;
+        Ok(self)
+    }
+
     /// The same desk with the tested row of a new company, which asks each project for all its tests, and the rows `named`:
     /// the company's own repository has no row either.
     pub(crate) fn asking_every_test(mut self, named: &str) -> Outcome<Desk> {
@@ -1085,5 +1098,38 @@ impl HeadFiles for Checks {
     fn lets(&self, _: &MergeRequest) -> Result<Files, Refusal> {
         self.asked.set(self.asked.get() + 1);
         self.tells.clone().map_err(Refusal::new)
+    }
+}
+
+/// What asks at each merge that a key is named, and keeps the answers.
+pub(crate) struct Answered {
+    done: Option<&'static str>,
+    /// What was kept.
+    pub(crate) kept: RefCell<Vec<merge::Asked>>,
+}
+
+impl Answered {
+    /// One whose call says `done`.
+    pub(crate) fn by(done: Option<&'static str>) -> Answered {
+        Answered {
+            done,
+            kept: RefCell::default(),
+        }
+    }
+}
+
+impl Asks for Answered {
+    fn lets(&self, request: &MergeRequest) -> Result<Option<merge::Asked>, Refusal> {
+        let done = self.done.ok_or_else(|| Refusal::new("Name a key."))?;
+        Ok(Some(merge::Asked {
+            main: request.sha.clone(),
+            files: vec!["changes/a-key.do.md".to_owned()],
+            done: done.to_owned(),
+        }))
+    }
+
+    fn keeps(&self, _: &MergeRequest, asked: &merge::Asked) -> String {
+        self.kept.borrow_mut().push(asked.clone());
+        "the answer is kept".to_owned()
     }
 }

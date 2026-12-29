@@ -33,6 +33,7 @@ use co_callers::{
     NOT_KNOWN,
     Shelf,
     ShelfError,
+    Touched,
     Unseen,
     is_script,
 };
@@ -178,8 +179,8 @@ impl fmt::Display for NotKnown<'_> {
 const EVERY: Duration = Duration::from_secs(60);
 /// What is said of the compiler's lints while a head waits for its build.
 const NOT_YET: &str = "the compiler's lints have not looked yet: the head waits for its build, which takes a minute or two";
-/// What is said of them while the head of a stranger's request waits for its build.
-const LAST: &str = "the compiler's lints have not looked yet: a head from outside, or of a request that no open task links, is built once nothing of ours waits, and a draft's after those that are ready";
+/// Why the head of a stranger's request has no build.
+pub const OUTSIDE: &str = "nothing of a request from outside, or of one that no open task links, is compiled by itself";
 /// The same of a change of a clone that is built now.
 const POINTED: &str = "the compiler's lints have not looked yet: the daemon builds the change now, which takes minutes";
 /// What is said of them where a head waits for a build that no pass makes.
@@ -201,6 +202,12 @@ const NOT_READ: &str = "the compiler does not read it before the change or after
 
 /// What is said of a changed file that git can't be asked for.
 const UNASKED: &str = "its path has a line break in it, or is no text";
+
+/// The lint that finds a copy.
+const COPIED: &str = "copied-block";
+
+/// What is said behind a copy in a file that the change itself marks as a program's.
+const MARKED_LATE: &str = "; `.gitattributes` calls the file generated, which counts once the default branch says so";
 
 /// Reads what a request adds.
 #[derive(Clone)]
@@ -370,6 +377,12 @@ impl Linter {
             None => shelf,
         };
         let rules = LintRules::of(&self.build)?;
+        // One of ours into the default branch left it where it left its base.
+        let goes_in = ask.among(open).is_some_and(|own| own.below.is_some());
+        let left = match goes_in {
+            true => None,
+            false => self.left_main(ask, origin)?,
+        };
         let linted =
             self.copies
                 .reading(repo, (base, head), |clone, start, compare| {
@@ -378,29 +391,50 @@ impl Linter {
                         base: start.clone(),
                         head: head.clone(),
                     };
+                    let main = left.as_ref().or(goes_in.then_some(start));
+                    let own = origin.is_ours().then_some(head);
+                    let made = Written::of(clone, (main, own), compare.sides())?;
                     if origin.is_ours() {
                         let by = (&rules, &self.reader, (&shelf, &built));
-                        return Linter::of_ours(by, &asked, compare, || {
+                        return Linter::of_ours(by, &asked, (compare, &made), || {
                             Ok(ask.below(open))
                         });
                     }
+                    let ends = (start, head);
                     let mut linted =
-                        self.read_fenced(&rules, clone, (start, head), compare.sides())?;
+                        self.read_fenced(&rules, clone, ends, (compare.sides(), &made))?;
                     let touched = compare.sides().map(|(_, path)| path).collect();
                     Linter::by_compiler(
                         (&shelf, &rules, (origin, &built)),
                         &asked,
-                        &touched,
+                        (&touched, &made),
                         &mut linted,
                     );
                     linted.origin = origin;
                     linted.unread_code = rules.unread_code(touched.iter().copied());
+                    made.tell(&mut linted.finds);
                     // The line of ours goes on last, past the cut of those whose number somebody else chooses.
                     let mut linted = linted.cut();
                     linted.leave_guards(&rules, &touched, &Linter::no_tests(origin));
                     Ok::<Linted, LintError>(linted)
                 })??;
         Ok(linted)
+    }
+
+    /// Where the head of `ask`, whose author may have written what its base says of its files, left the default branch; none
+    /// where neither its base nor, by an `origin` of ours, its head says that a program writes one of them. The fetch waits
+    /// for whoever reads another request.
+    fn left_main(&self, ask: &LintAsk, origin: Origin) -> Result<Option<Sha>, LintError> {
+        let (repo, head) = (&ask.repo, &ask.head);
+        let ends = (&ask.base, head);
+        let made = self.copies.reading(repo, ends, |clone, start, compare| {
+            let own = origin.is_ours().then_some(head);
+            Written::of(clone, (Some(start), own), compare.sides())
+        })??;
+        if made.by_base.is_empty() && made.by_change.is_empty() {
+            return Ok(None);
+        }
+        Ok(self.copies.left_main(repo, head)?)
     }
 
     /// Reads the files of `linted` anew in which a lint that reads one file at a time found something, where `asked` holds
@@ -463,7 +497,7 @@ impl Linter {
                 below: under.get(new).map_or(&[], Vec::as_slice),
             })
             .collect();
-        let added = reader.added(&edited, by_text.clone())?;
+        let added = reader.added(&edited, by_text.clone(), rules.bounds())?;
         // Of a file that does not read this time the first answer stands.
         let unread: BTreeSet<&str> =
             added.unread.iter().map(|(path, _)| path.as_str()).collect();
@@ -488,17 +522,18 @@ impl Linter {
     pub fn of_ours(
         (rules, reader, (shelf, built)): (&LintRules, &Reader, (&Shelf, &HeadBuild)),
         asked: &Asked<'_>,
-        compare: &Compare,
+        (compare, made): (&Compare, &Written),
         below: impl FnOnce() -> Result<BTreeSet<Sha>, LintError>,
     ) -> Result<Linted, LintError> {
         let ends = (&asked.base, &asked.head);
-        let mut linted =
-            Linter::read((rules, reader), asked.clone, ends, compare.sides())?;
+        let of = (compare.sides(), made);
+        let mut linted = Linter::read((rules, reader), asked.clone, ends, of)?;
         Linter::without_below((rules, reader), asked, compare, below, &mut linted)?;
         let touched = compare.sides().map(|(_, path)| path).collect();
         let by = (shelf, rules, (Origin::Ours, built));
-        Linter::by_compiler(by, asked, &touched, &mut linted);
+        Linter::by_compiler(by, asked, (&touched, made), &mut linted);
         linted.unread_code = rules.unread_code(touched);
+        made.tell(&mut linted.finds);
         Ok(linted)
     }
 
@@ -534,7 +569,7 @@ impl Linter {
         rules: &LintRules,
         clone: &Path,
         ends: (&Sha, &Sha),
-        sides: impl IntoIterator<Item = (&'p str, &'p str)>,
+        (sides, made): (impl IntoIterator<Item = (&'p str, &'p str)>, &Written),
     ) -> Result<Linted, LintError> {
         let sides: Vec<_> = sides
             .into_iter()
@@ -544,7 +579,7 @@ impl Linter {
             return Ok(Linted::default());
         }
         let read = |reader: &Reader| {
-            Linter::read((rules, reader), clone, ends, sides.iter().copied())
+            Linter::read((rules, reader), clone, ends, (sides.iter().copied(), made))
         };
         self.guests.one(read).unwrap_or_else(|error| {
             let why = "the text of somebody else's change is read in a sandbox alone";
@@ -562,7 +597,8 @@ impl Linter {
     }
 
     /// What the lints that parse texts say of the change between two commits of `clone`, a copy of what a member handed over:
-    /// nobody knows who wrote it, so it is parsed in the fence.
+    /// nobody knows who wrote it, so it is parsed in the fence. Whoever joins it to the rest of the answer says of a copy when
+    /// the change's own mark counts.
     pub(crate) fn of_copy(
         &self,
         clone: &Path,
@@ -570,7 +606,9 @@ impl Linter {
     ) -> Result<Linted, LintError> {
         let rules = LintRules::of(&self.build)?;
         let compare = Compare::listed(clone, ends, &System::default())?;
-        let mut linted = self.read_fenced(&rules, clone, ends, compare.sides())?;
+        let made = Written::of(clone, (Some(ends.0), None), compare.sides())?;
+        let mut linted =
+            self.read_fenced(&rules, clone, ends, (compare.sides(), &made))?;
         linted.origin = Origin::NotKnown;
         Ok(linted.cut())
     }
@@ -581,7 +619,7 @@ impl Linter {
     pub fn in_clone(
         (shelf, rules, built): (&Shelf, &LintRules, &HeadBuild),
         asked: &Asked<'_>,
-        touched: &BTreeSet<&str>,
+        (touched, made): (&BTreeSet<&str>, &Written),
         texts: Result<Linted, Gap>,
     ) -> Linted {
         let mut linted = Linted {
@@ -597,11 +635,12 @@ impl Linter {
         Linter::by_compiler(
             (shelf, rules, (Origin::NotKnown, built)),
             asked,
-            touched,
+            (touched, made),
             &mut linted,
         );
         // The daemon cut the texts' own answer.
         let mut linted = linted.cut().join(texts.unwrap_or_default());
+        made.tell(&mut linted.finds);
         linted.leave_guards(rules, touched, NO_GUARDS);
         linted
     }
@@ -612,7 +651,7 @@ impl Linter {
     fn by_compiler(
         (shelf, rules, (origin, built)): (&Shelf, &LintRules, (Origin, &HeadBuild)),
         asked: &Asked<'_>,
-        touched: &BTreeSet<&str>,
+        (touched, made): (&BTreeSet<&str>, &Written),
         linted: &mut Linted,
     ) {
         let reads = |lint: &Lint| touched.iter().any(|path| lint.reads_compiled(path));
@@ -624,7 +663,13 @@ impl Linter {
             true => Gap::Author,
             false => Gap::Tool,
         };
-        let gap = match shelf.brings(asked, touched, &System::default()) {
+        let marked = made.by_base.iter().map(String::as_str).collect();
+        let all = Touched {
+            files: touched,
+            made: Some(&marked),
+            words: rules.bounds().words,
+        };
+        let gap = match shelf.brings(asked, all, &System::default()) {
             Ok(Brought::Looked {
                 finds,
                 unread,
@@ -682,7 +727,6 @@ impl Linter {
             }
             Ok(Brought::NotYet | Brought::NoBase) => match built {
                 HeadBuild::Soon => Gap::NotYet(NOT_YET.to_owned()),
-                HeadBuild::Last => Gap::NotYet(LAST.to_owned()),
                 HeadBuild::Pointed => Gap::NotYet(POINTED.to_owned()),
                 HeadBuild::Behind(before) => Gap::NotYet(format!(
                     "the compiler's lints have not looked yet: the daemon builds the change {before}"
@@ -714,7 +758,7 @@ impl Linter {
         (rules, reader): (&LintRules, &Reader),
         clone: &Path,
         (start, head): (&Sha, &Sha),
-        sides: impl IntoIterator<Item = (&'p str, &'p str)>,
+        (sides, made): (impl IntoIterator<Item = (&'p str, &'p str)>, &Written),
     ) -> Result<Linted, LintError> {
         // git is asked a path a line, and one that is no text has lost its bytes.
         let is_no_ask = |path: &str| path.contains(['\n', char::REPLACEMENT_CHARACTER]);
@@ -756,7 +800,9 @@ impl Linter {
                 below: &[],
             })
             .collect();
-        let mut linted = reader.added(&edited, rules.by_text())?.linted();
+        let mut linted = reader
+            .added(&edited, rules.by_text(), rules.bounds())?
+            .linted();
         let too_long = Gap::Tool(format!("it has over {} bytes", Tree::LONGEST));
         for (_, path) in &long {
             linted.miss_text(rules, path, &too_long);
@@ -765,7 +811,8 @@ impl Linter {
             linted.miss_text(rules, path, &Gap::Tool(UNASKED.to_owned()));
         }
         let paths_changed: Vec<&str> = edited.iter().map(|file| file.path).collect();
-        let over_tree = rules.over_tree(&paths_changed);
+        let mut over_tree = rules.over_tree(&paths_changed);
+        over_tree.made.clone_from(&made.by_base);
         if over_tree.lints.is_empty() {
             return Ok(linted);
         }
@@ -797,6 +844,52 @@ impl Linter {
             Err(why) => linted.miss_tree(&over_tree, &paths_changed, why.to_string()),
         }
         Ok(linted)
+    }
+}
+
+/// The files among those of a change that a program writes, by what `.gitattributes` declares.
+#[derive(Clone, Debug, Default)]
+pub struct Written {
+    /// By that of the commit where the change left the default branch. Nobody is asked about a copy in one.
+    by_base: BTreeSet<String>,
+    /// By that of the change alone, whose author may have written it; none where its last commit was not asked.
+    by_change: BTreeSet<String>,
+}
+
+impl Written {
+    /// Those of a change in `clone` that left the default branch at `main`, by its `sides`: the path of each changed file
+    /// before and after. Where it never stood on that branch, nothing there marks one. `own` is its last commit where its
+    /// author is trusted with git's time: a stranger's file may hold as many patterns as they like, each of which git
+    /// compares with each path.
+    pub fn of<'p>(
+        clone: &Path,
+        (main, own): (Option<&Sha>, Option<&Sha>),
+        sides: impl IntoIterator<Item = (&'p str, &'p str)>,
+    ) -> Result<Written, RunError> {
+        let files: Vec<&str> = sides.into_iter().map(|(_, path)| path).collect();
+        let runner = System::default();
+        let by = |commit| -> Result<BTreeSet<String>, RunError> {
+            let at = Files {
+                clone,
+                commit,
+                runner: &runner,
+            };
+            let made = at.generated(files.iter().copied())?;
+            Ok(made.into_iter().map(str::to_owned).collect())
+        };
+        let by_base = main.map(by).transpose()?.unwrap_or_default();
+        let mut by_change = own.map(by).transpose()?.unwrap_or_default();
+        by_change.retain(|file| !by_base.contains(file));
+        Ok(Written { by_base, by_change })
+    }
+
+    /// Has each copy among `finds` that stands in a file which the change alone marks say when the mark counts.
+    fn tell(&self, finds: &mut [Found]) {
+        for found in finds {
+            if found.lint.as_str() == COPIED && self.by_change.contains(&found.file) {
+                found.find.says += MARKED_LATE;
+            }
+        }
     }
 }
 
@@ -910,8 +1003,6 @@ impl Route for LintRoute {
 pub enum HeadBuild {
     /// Within minutes: it is one of ours.
     Soon,
-    /// Once nothing of ours waits: a stranger wrote it.
-    Last,
     /// Never, as far as whoever asks waits for it.
     Never,
     /// It is built now, as a change of a clone: nobody knows who wrote it.
@@ -927,7 +1018,7 @@ impl HeadBuild {
     fn of(request: &UnderReview) -> HeadBuild {
         match request.ours {
             true => HeadBuild::Soon,
-            false => HeadBuild::Last,
+            false => HeadBuild::Not(OUTSIDE.to_owned()),
         }
     }
 }

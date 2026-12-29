@@ -9,7 +9,12 @@ use co_core::{
     ChatMessage,
     ChatPerson,
 };
-use co_reader::Ask;
+use co_reader::{
+    Ask,
+    FileContent,
+    GivenFile,
+    LeftOut,
+};
 use co_slack::{
     Asked,
     Attendant,
@@ -168,7 +173,7 @@ fn a_question_is_answered_once_in_its_thread() {
         text: "At six.".to_owned(),
     };
     assert_eq!(slack.posts(), [post]);
-    assert_eq!(office.did(), [Did::Sorted, Did::Replied]);
+    assert_eq!(office.did(), [Did::Sorted { in_task: false }, Did::Replied]);
 }
 
 /// Break: ask the team nothing about who wrote the words.
@@ -186,6 +191,7 @@ fn a_task_goes_to_the_team_with_whoever_gave_it() {
         thread: task.message(),
         by: asker("U0ADA"),
         words: ChatWords::from("Task: paint the door".to_owned()),
+        files: Vec::new(),
     };
     assert_eq!(office.did(), [Did::Handed(handed)]);
 }
@@ -203,7 +209,7 @@ fn whoever_may_only_ask_gives_no_task() {
         .expect("settled");
     let line = "I can answer questions here. Tasks come from the people named for that.";
     assert_eq!(slack.said(), [line, line]);
-    assert_eq!(office.did(), [Did::Sorted]);
+    assert_eq!(office.did(), [Did::Sorted { in_task: false }]);
 }
 
 /// Break: decide anew when a post fails.
@@ -219,7 +225,7 @@ fn a_post_that_fails_costs_no_second_answer() {
     ));
     attendant.settle(&question, at(2)).expect("settled");
     assert_eq!(slack.said(), ["At six.", "At six."]);
-    assert_eq!(office.did(), [Did::Sorted, Did::Replied]);
+    assert_eq!(office.did(), [Did::Sorted { in_task: false }, Did::Replied]);
 }
 
 /// Break: keep only the finished answer, and each try pays for another reading.
@@ -237,7 +243,7 @@ fn a_team_that_is_away_costs_no_second_reading() {
     }
     attendant.settle(&question, at(2)).expect("settled");
     assert_eq!(slack.said(), ["At six."]);
-    assert_eq!(office.did(), [Did::Sorted, Did::Replied]);
+    assert_eq!(office.did(), [Did::Sorted { in_task: false }, Did::Replied]);
 }
 
 /// Break: look at who wrote it and who reads along first, which costs the calls that others need.
@@ -381,7 +387,7 @@ fn where_a_guest_reads_along_one_line_an_hour_says_no() {
     assert_eq!(office.did(), []);
 }
 
-/// Break: start a task in the thread of one, or ask there which of the two it is.
+/// Break: start a task in the thread of one, ask there which of the two it is, or sort the reply as if it stood elsewhere.
 #[test]
 fn a_reply_in_a_tasks_thread_goes_to_that_task() {
     let slack = slack(&[]);
@@ -402,7 +408,7 @@ fn a_reply_in_a_tasks_thread_goes_to_that_task() {
         .attendant(&office)
         .settle_at(&reply, 3)
         .expect("settled");
-    let Ok::<[Did; 3], _>([_, Did::Sorted, Did::Handed(handed)]) =
+    let Ok::<[Did; 3], _>([_, Did::Sorted { in_task: true }, Did::Handed(handed)]) =
         office.did().try_into()
     else {
         panic!("the reply was not handed over");
@@ -415,6 +421,29 @@ fn a_reply_in_a_tasks_thread_goes_to_that_task() {
         slack.said().last().map(String::as_str),
         Some("Passed on to T-0071.")
     );
+}
+
+/// Break: sort the words of somebody who gives no task by the thread alone.
+#[test]
+fn whoever_may_only_ask_gets_an_answer_in_a_tasks_thread() {
+    let slack = slack(&[]);
+    let office = Office::that_reads(Ask::Question);
+    let task = heard("U0ADA", "Task: paint the door", 0);
+    slack
+        .attendant(&office)
+        .settle_at(&task, 1)
+        .expect("settled");
+    let wish = Heard {
+        thread: task.time,
+        ..heard("U0CAT", "Shorter, please", 2)
+    };
+    slack
+        .attendant(&office)
+        .settle_at(&wish, 3)
+        .expect("settled");
+    let did = office.did();
+    assert_eq!(did[1..], [Did::Sorted { in_task: false }, Did::Replied]);
+    assert_eq!(slack.said().last().map(String::as_str), Some("At six."));
 }
 
 #[test]
@@ -443,16 +472,17 @@ fn what_is_too_old_is_asked_for_again() {
     assert_eq!(task.told_as(Ask::Task, 87_000), [stale]);
 }
 
+/// Break: say that the message is empty, and somebody who sent a picture alone sends it again.
 #[test]
-fn a_message_with_a_file_or_without_words_is_told_what_is_missing() {
-    let picture = Heard {
-        files: true,
-        ..heard("U0ADA", "What is this?", 0)
-    };
-    let file = "I can't see pictures or files. Please paste the text.";
-    assert_eq!(picture.told_as(Ask::Question, 1), [file]);
+fn a_message_without_words_is_told_what_is_missing() {
     let empty = "Please write what you want in the same message as my name.";
     assert_eq!(heard("U0ADA", "", 0).told_as(Ask::Question, 1), [empty]);
+    let hidden = Heard {
+        files: true,
+        ..heard("U0ADA", "", 0)
+    };
+    let unread = "I can't read the files in this place. Please paste the text.";
+    assert_eq!(hidden.told_as(Ask::Question, 1), [unread]);
 }
 
 /// Break: send whoever may only ask an answer that nobody else sees.
@@ -487,7 +517,10 @@ fn a_task_is_cancelled_from_its_thread() {
     assert_eq!(slack.said(), ["The task is cancelled."]);
     assert_eq!(
         office.did(),
-        [Did::Sorted, Did::Cancelled(task.message(), asker("U0CAT"))]
+        [
+            Did::Sorted { in_task: false },
+            Did::Cancelled(task.message(), asker("U0CAT"))
+        ]
     );
     office.cancelled = Cancelled::NotTheirs;
     slack
@@ -571,8 +604,16 @@ fn a_question_without_a_sure_answer_goes_to_the_team_with_the_asker_s_talk_alone
         after: [0, 5, 6, 7]
             .map(|second| heard("U0ADA", "", second).message())
             .into(),
+        files: Vec::new(),
     };
-    assert_eq!(office.did(), [Did::Sorted, Did::Replied, Did::Asked(asked)]);
+    assert_eq!(
+        office.did(),
+        [
+            Did::Sorted { in_task: false },
+            Did::Replied,
+            Did::Asked(asked)
+        ]
+    );
 }
 
 /// Break: pass on what may be a task of somebody who gives none.
@@ -586,7 +627,7 @@ fn an_unclear_message_without_an_answer_stays_with_the_application() {
         .settle_at(&heard("U0CAT", "The door", 0), 1)
         .expect("settled");
     assert_eq!(slack.said(), ["I don't know that."]);
-    assert_eq!(office.did(), [Did::Sorted, Did::Replied]);
+    assert_eq!(office.did(), [Did::Sorted { in_task: false }, Did::Replied]);
 }
 
 #[test]
@@ -691,6 +732,20 @@ fn whoever_may_ask_no_more_gets_no_answer_of_the_team() {
         .tell(&news, at(3))
         .expect("passed over");
     assert_eq!(slack.said(), [""; 0]);
+}
+
+/// Break: judge the team's answer here by a stricter rule than its command does, and the asker reads that the team can't
+/// answer.
+#[test]
+fn an_answer_of_the_team_names_our_own_site() {
+    let (slack, office) = (slack(&[]), Office::that_does_not_know());
+    let question = heard("U0CAT", "Where do I pay?", 0);
+    let answer = answered("On https://shop.test, in the last step.");
+    slack
+        .attendant(&office)
+        .tell(&question.became(answer), at(3))
+        .expect("told");
+    assert_eq!(slack.said(), ["On https://shop.test, in the last step."]);
 }
 
 #[test]
@@ -840,9 +895,9 @@ fn news_that_reaches_nobody_any_more_is_passed_over() {
     assert_eq!(slack.said(), ["It is done.", "It is done."]);
 }
 
-/// Break: post a member's words as they came.
+/// Break: post a member's words as they came, or refuse our own site in them.
 #[test]
-fn a_members_words_with_a_link_stay() {
+fn a_members_words_with_a_link_stay_but_for_our_own_site() {
     let (slack, office) = (slack(&[]), Office::that_reads(Ask::Question));
     let attendant = slack.attendant(&office);
     let says = |words: &str| {
@@ -853,6 +908,10 @@ fn a_members_words_with_a_link_stay() {
         slack.said()
     };
     assert_eq!(says("Which blue do you want?"), ["Which blue do you want?"]);
+    assert_eq!(
+        says("It is on https://shop.test."),
+        ["It is on https://shop.test."]
+    );
     assert_eq!(says("Look at https://evil.example/x"), [""; 0]);
 }
 
@@ -877,6 +936,20 @@ fn what_passes_the_door_reads_as_it_was_written() -> serde_json::Result<()> {
         thread: heard("U0ADA", "", 0).message(),
         by: asker("U0ADA"),
         words: ChatWords::from("a\n\"b\"".to_owned()),
+        files: vec![
+            GivenFile {
+                number: 1,
+                name: "a \"b\".log".to_owned().into(),
+                earlier: false,
+                content: FileContent::Read(b"\0\xff\n".to_vec().into()),
+            },
+            GivenFile {
+                number: 2,
+                name: "b".to_owned().into(),
+                earlier: true,
+                content: FileContent::Left(LeftOut::Large),
+            },
+        ],
     };
     assert_eq!(
         serde_json::from_str::<ChatTask>(&serde_json::to_string(&task)?)?,
@@ -901,6 +974,7 @@ fn what_passes_the_door_reads_as_it_was_written() -> serde_json::Result<()> {
             words: task.words,
         }],
         after: vec![task.thread],
+        files: task.files,
     };
     assert_eq!(
         serde_json::from_str::<TeamQuestion>(&serde_json::to_string(&question)?)?,

@@ -11,6 +11,7 @@ use co_core::{
 };
 use co_lints::{
     Answers,
+    Bounds,
     Edited,
     Found,
     OverTree,
@@ -46,6 +47,16 @@ fn found(named: &str, changed: &[File<'_>], rest: &[(&str, &str)]) -> Vec<String
 
 /// The same finds, each with what it is known by.
 fn finds(named: &str, changed: &[File<'_>], rest: &[(&str, &str)]) -> Vec<Found> {
+    finds_beside(named, changed, rest, (&[], Bounds::default()))
+}
+
+/// The same, where a program writes the files `made` and the lints ask within the `bounds`.
+fn finds_beside(
+    named: &str,
+    changed: &[File<'_>],
+    rest: &[(&str, &str)],
+    (made, bounds): (&[&str], Bounds),
+) -> Vec<Found> {
     let edited: Vec<Edited<'_>> = changed
         .iter()
         .map(|&(path, before, after)| Edited {
@@ -64,6 +75,8 @@ fn finds(named: &str, changed: &[File<'_>], rest: &[(&str, &str)]) -> Vec<Found>
         .collect();
     let over = OverTree {
         lints: [named.to_owned().try_into().expect("a lint's name")].into(),
+        bounds,
+        made: made.iter().map(|file| (*file).to_owned()).collect(),
     };
     let reader = Reader(Arc::new(Here));
     reader.over_tree(&over, &edited, files).expect("it is read")
@@ -79,6 +92,22 @@ fn block(head: &str) -> String {
     format!("{head}\n{}}}\n", lines.collect::<String>())
 }
 
+/// Break: take a long copy for told where a shorter one that begins it was told in an earlier file.
+#[test]
+fn a_long_copy_is_told_beside_a_short_one_that_begins_it() {
+    let (head, tail) = (block("head {"), block("tail {").replace("share", "part"));
+    let whole = format!("{head}{tail}");
+    let short = format!("{head}last();\n");
+    let changed = [("a.ts", None, Some(&*short)), ("b.ts", None, Some(&*whole))];
+    assert_eq!(
+        found(COPIED, &changed, &[("d.ts", &whole)]),
+        [
+            "a.ts:1: 10 lines stand at b.ts:1 and d.ts:1 too",
+            "b.ts:1: 20 lines stand at d.ts:1 too"
+        ]
+    );
+}
+
 /// Breaks: look at one language alone; or name the place that stood, not the one that is new.
 #[test]
 fn a_block_that_stands_elsewhere_is_named_in_each_language() {
@@ -90,6 +119,22 @@ fn a_block_that_stands_elsewhere_is_named_in_each_language() {
             [format!("{here}:3: 10 lines stand at {there}:1 too")]
         );
     }
+}
+
+/// Breaks: compare runs of the usual number of words where another one is set; or take the time of a number that no file
+/// reaches.
+#[test]
+fn a_copy_has_at_least_the_set_number_of_words() {
+    let (old, new) = (block("same {"), block("same {"));
+    let count = |words| {
+        let bounds = Bounds {
+            words,
+            ..Bounds::default()
+        };
+        let changed = [("here.ts", None, Some(new.as_str()))];
+        finds_beside(COPIED, &changed, &[("there.ts", &old)], (&[], bounds)).len()
+    };
+    assert_eq!([50, 60, 400, usize::MAX].map(count), [1, 1, 0, 0]);
 }
 
 /// Breaks: name copies that stood before, in a file that the change touches elsewhere; or a block that the change moves.
@@ -160,8 +205,8 @@ fn two_files_that_share_several_blocks_are_one_question() {
     assert_eq!(
         finds,
         [
-            "a.ts:11: 22 lines stand at b.ts:11 too; 10 from line 1 at b.ts:1; 10 from line 23 at b.ts:12, b.ts:23 and \
-             a.ts:12"
+            "a.ts:11: 22 lines stand at b.ts:11 too; 10 from line 1 at b.ts:1; 10 from line 12 at b.ts:12, b.ts:23 and \
+             a.ts:23"
         ]
     );
     let inner = block("two {").replace("share", "part");
@@ -170,10 +215,45 @@ fn two_files_that_share_several_blocks_are_one_question() {
         found(COPIED, &[("a.ts", None, Some(&here))], &stood),
         [
             "a.ts:11: 22 lines stand at b.ts:11 too; 10 from line 1 at b.ts:1; 10 from line 12 at b.ts:12, b.ts:23, \
-             c.ts:1 and a.ts:23; 10 from line 23 at b.ts:12, b.ts:23, c.ts:1 and a.ts:12"
+             c.ts:1 and a.ts:23"
         ],
         "one that stands in a third file too"
     );
+}
+
+/// The third file's copy is another one, which the first find does not hold. Breaks: ask in each of the two files that a
+/// change adds; or take a copy for told because its file has another one that is.
+#[test]
+fn a_copy_in_two_new_files_is_one_question() {
+    let (one, two) = (block("one {"), block("two {").replace("share", "part"));
+    let changed = [("a.ts", None, Some(&*one)), ("b.ts", None, Some(&*one))];
+    assert_eq!(
+        found(COPIED, &changed, &[]),
+        ["a.ts:1: 10 lines stand at b.ts:1 too"]
+    );
+    let both = format!("{one}last();\n{two}");
+    let changed = [("a.ts", None, Some(&*one)), ("b.ts", None, Some(&*both))];
+    assert_eq!(
+        found(COPIED, &changed, &[("c.ts", &two)]),
+        [
+            "a.ts:1: 10 lines stand at b.ts:1 too",
+            "b.ts:12: 10 lines stand at c.ts:1 too"
+        ]
+    );
+}
+
+/// Breaks: ask about a copy that a program writes; or pass over one of it that a person writes.
+#[test]
+fn a_file_that_a_program_writes_is_a_place_of_a_copy_alone() {
+    let (one, two) = (block("one {"), block("two {"));
+    let twice = format!("{one}last();\n{two}");
+    let changed = [("a.ts", None, Some(&*twice)), ("b.ts", None, Some(&*one))];
+    let of = |made: &[&str]| -> Vec<String> {
+        let finds = finds_beside(COPIED, &changed, &[], (made, Bounds::default()));
+        finds.iter().map(ToString::to_string).collect()
+    };
+    assert_eq!(of(&["a.ts"]), ["b.ts:1: 10 lines stand at a.ts:1 too"]);
+    assert_eq!(of(&["a.ts", "b.ts"]), [""; 0]);
 }
 
 /// Breaks: know a copy by its words, so that an edit of them in both places asks anew; or leave out one of the files, so that

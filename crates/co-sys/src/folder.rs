@@ -66,6 +66,13 @@ pub trait OwnFolder {
 
     /// Removes the folder with all in it, also where a program that wrote there closed a folder of it. None there is no error.
     fn remove_own(&self) -> io::Result<()>;
+
+    /// Removes all in the folder but what `stays` names, as [`OwnFolder::remove_own`] does. One that is not there holds nothing;
+    /// a link or a file in its place goes.
+    fn keep_only(&self, stays: &[&str]) -> io::Result<()>;
+
+    /// Lets this user into the folder itself, as far as the system does, and leaves those in it as they are. It follows no link.
+    fn open_own(&self);
 }
 
 /// A folder that a program may have closed.
@@ -92,6 +99,35 @@ impl OwnFolder for Path {
             removed => removed,
         }
     }
+
+    fn keep_only(&self, stays: &[&str]) -> io::Result<()> {
+        let is = match fs::symlink_metadata(self) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            is => is?,
+        };
+        if !is.is_dir() {
+            return fs::remove_file(self);
+        }
+        self.open_own();
+        for one in fs::read_dir(self)? {
+            let one = one?;
+            if stays.iter().any(|name| one.file_name() == *name) {
+                continue;
+            }
+            match one.file_type()?.is_dir() {
+                true => one.path().remove_own()?,
+                false => fs::remove_file(one.path())?,
+            }
+        }
+        Ok(())
+    }
+
+    fn open_own(&self) {
+        if self.symlink_metadata().is_ok_and(|found| found.is_dir()) {
+            // Whatever stays closed is told by what is done with it next.
+            fs::set_permissions(self, Permissions::from_mode(0o700)).ok();
+        }
+    }
 }
 
 impl Closed for Path {
@@ -99,8 +135,7 @@ impl Closed for Path {
         if !self.symlink_metadata().is_ok_and(|found| found.is_dir()) {
             return;
         }
-        // Whatever stays closed is told by the removal.
-        fs::set_permissions(self, Permissions::from_mode(0o700)).ok();
+        self.open_own();
         for entry in fs::read_dir(self).into_iter().flatten().flatten() {
             entry.path().open_up();
         }

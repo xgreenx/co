@@ -52,6 +52,7 @@ use co_callers::{
     STOP,
     Shelf,
     Started,
+    USUAL,
     Whose,
 };
 use co_core::{
@@ -175,6 +176,7 @@ impl Project {
             clippy: &crate::CLIPPY,
             compiler: Compiler::SERVES,
             toolchain: None,
+            read_by: &USUAL,
             typescript: crate::NOWHERE.as_ref(),
             whose,
             opened,
@@ -465,6 +467,7 @@ fn this_repository_compiles_in_the_fence() -> Outcome {
         clippy: &crate::CLIPPY,
         compiler: Compiler::SERVES,
         toolchain: None,
+        read_by: &USUAL,
         typescript: crate::NOWHERE.as_ref(),
         whose: Whose::Fenced(Bounds {
             time: Duration::from_secs(30 * 60),
@@ -1614,6 +1617,7 @@ fn settings_of_others_that_do_not_read_are_told_once() -> Outcome {
             clippy: &crate::CLIPPY,
             compiler: Compiler::SERVES,
             toolchain: None,
+            read_by: &USUAL,
             typescript: crate::NOWHERE.as_ref(),
             whose: Whose::Others(Bounds::default()),
             opened: Opened::default(),

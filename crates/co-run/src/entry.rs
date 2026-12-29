@@ -1,6 +1,7 @@
 //! What a run's file says of it.
 
 use std::{
+    collections::BTreeSet,
     ffi::OsStr,
     fmt,
     ops,
@@ -37,13 +38,16 @@ use crate::{
     cache::SlowServer,
     in_turn::InTurn,
     lanes::Lane,
+    line::Line,
     picked::{
         NamesBeside,
         PickedTests,
     },
     push::{
         Cleared,
+        JoinedInto,
         OfPush,
+        Unsent,
     },
     report::Tested,
 };
@@ -66,9 +70,6 @@ pub struct Adder {
     /// Their role on the staff when they added it; none of who is no member.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<RoleKey>,
-    /// Whether they asked for another machine themselves: `server` has a reason also where nobody typed one.
-    #[serde(default, skip_serializing_if = "ops::Not::not")]
-    pub sends: bool,
 }
 
 /// What was asked of the queue.
@@ -93,10 +94,16 @@ pub struct What {
     pub folder: PathBuf,
     /// The clone's commit.
     pub commit: Option<Sha>,
-    /// Whether it was asked for by that commit alone: its files then come from no other place, and it builds over nothing that
-    /// another run left.
+    /// The branch that the clone stood on when it was added; none where it stood on a bare commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// Whether it was asked for by that commit alone: its files then come from no other place.
     #[serde(default, skip_serializing_if = "ops::Not::not")]
     pub of_commit: bool,
+    /// Whose work that commit is, where the manager asked for its run: it finds what the runs before on the same work
+    /// compiled. Without it a run of a commit builds over nothing that another run left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<Line>,
     /// Git's tree of the files to test, uncommitted ones included.
     pub tree: Option<Sha>,
     /// The words of one command; none only holds the queue.
@@ -135,6 +142,9 @@ pub struct What {
     /// What it is to a push of its commit; none for a run that a push has nothing to do with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push: Option<OfPush>,
+    /// The request that its push joins commits into; none for any other run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joins: Option<JoinedInto>,
     /// Other commands on its files that its job on another machine does too. Each becomes a run of its own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub carries: Vec<What>,
@@ -194,7 +204,9 @@ impl What {
             clone: clone.into(),
             folder: PathBuf::new(),
             commit: None,
+            branch: None,
             of_commit: false,
+            line: None,
             tree: None,
             command: command.into_iter().map(Into::into).collect(),
             lane: Lane::Main,
@@ -210,6 +222,7 @@ impl What {
             carried_by: None,
             picked: None,
             push: None,
+            joins: None,
         }
     }
 
@@ -264,6 +277,13 @@ impl What {
             && !waits_alone
     }
 
+    /// The repository and the branch whose folder on the other machine it runs in; none where GitHub first says which branch its
+    /// commit is of.
+    pub(crate) fn folder_there(&self) -> Option<(&Repo, &str)> {
+        let branch = self.branch.as_deref().filter(|_| !self.of_commit)?;
+        Some((self.repo.as_ref()?, branch))
+    }
+
     /// Whether it builds programs to be started.
     pub(crate) fn builds(&self) -> bool {
         self.command
@@ -300,15 +320,24 @@ pub struct Entry {
     /// The server of the compiler's cache that it passed by, which would have compiled on the slow cores.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slow_server: Option<SlowServer>,
+    /// The packages of others that it compiled though a build before it at its place had compiled them just so.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub compiled_anew: BTreeSet<String>,
     /// Its last try on another machine that ran nothing of it, while it waits for that machine to answer somebody.
     #[serde(default)]
     pub shut: Option<Shut>,
     /// How many tries in a row the other machine began and gave no end of.
     #[serde(default)]
     pub losses: u8,
+    /// How many tries in a row the program that signs in to GitHub failed at.
+    #[serde(default)]
+    pub unsigned: u8,
     /// What lets its commit go to the remote, once a push knows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleared: Option<Cleared>,
+    /// Why its push sent nothing, once that is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsent: Option<Unsent>,
     /// When it ended.
     pub ended: Option<At>,
     /// How it ended.
@@ -413,6 +442,29 @@ pub enum End {
     Over(SignedDuration),
     /// It said nothing for this long, so it was ended.
     Silent(SignedDuration),
+    /// The other machine ended it at this limit of its own.
+    Cut(Limit),
+}
+
+/// What a run may take of the other machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Limit {
+    /// Its memory.
+    Memory,
+    /// Its time.
+    Time,
+}
+
+impl fmt::Display for Limit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Limit::Memory => "ended by the other machine, whose memory it used up",
+            Limit::Time => {
+                "ended by the other machine, at the longest time that a run may take there"
+            }
+        })
+    }
 }
 
 impl End {
@@ -433,7 +485,7 @@ impl End {
     /// Whether it ran and failed: one that said nothing for too long, or went on past its time, too.
     pub fn failed(&self) -> bool {
         match self {
-            End::Failed(_) | End::Over(_) | End::Silent(_) => true,
+            End::Failed(_) | End::Over(_) | End::Silent(_) | End::Cut(_) => true,
             End::Passed
             | End::Moved
             | End::Unstarted(_)
@@ -464,6 +516,7 @@ impl fmt::Display for End {
                 "ended after {part:#}, the longest that a run may go alone: split it, and others run between the parts"
             ),
             End::Silent(after) => write!(f, "ended: it said nothing for {after:#}"),
+            End::Cut(limit) => limit.fmt(f),
         }
     }
 }

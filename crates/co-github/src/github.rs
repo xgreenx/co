@@ -76,6 +76,7 @@ use crate::github::{
     pull_request::{
         Activity,
         BranchChecks,
+        Carrier,
         Ci,
         Compare,
         FileDiff,
@@ -106,7 +107,7 @@ pub type Result<T, E = GitHubError> = std::result::Result<T, E>;
 /// Each PR's answer.
 pub type ByPr<T> = BTreeMap<PullRequestRef, T>;
 
-/// How many commits one query of [`GitHub::known`] asks about.
+/// How many commits one query of [`GitHub::known`] and [`GitHub::carriers`] asks about.
 pub const MOST_KNOWN: usize = 100;
 
 /// GitHub's pull requests, repositories, checks and runs. Each read answers now; an
@@ -138,6 +139,16 @@ pub trait GitHub: Sync {
     fn merge_states(&self, prs: &[PullRequestRef]) -> Result<Answers<MergeState>>;
     /// Each PR's head commit and size, its state and opener, and whose review it asks.
     fn heads(&self, prs: &[PullRequestRef]) -> Result<Answers<Head>>;
+    /// The first of `prs` that comes from a stranger's fork. One that GitHub does not show counts as such: its commits may
+    /// stand under its ref all the same.
+    fn stranger_s(&self, prs: &[PullRequestRef]) -> Result<Option<PullRequestRef>> {
+        let heads = self.heads(prs)?.whole()?;
+        let is_theirs = |pr: &&PullRequestRef| {
+            let head = heads.get(*pr);
+            head.is_none_or(|head| head.fork && !head.author.opened_by_us())
+        };
+        Ok(prs.iter().find(is_theirs).cloned())
+    }
     /// Each PR's state.
     fn pr_states(&self, prs: &[PullRequestRef]) -> Result<Answers<PrState>>;
     /// The base branch of each PR with the commit GitHub compares it with, and its head with that commit's parents; a PR
@@ -176,6 +187,13 @@ pub trait GitHub: Sync {
     /// Those of `commits` that GitHub holds for `repo`: also what stands in a fork alone, and what a later push or a closed
     /// PR left behind. [`MOST_KNOWN`] are asked about at a time; one that it does not tell is an error.
     fn known(&self, repo: &Repo, commits: &BTreeSet<Sha>) -> Result<BTreeSet<Sha>>;
+    /// The same ones, each with the open and merged PRs of `repo` that it belongs to, 20 at most. GitHub names none for what a
+    /// closed one or a later push left behind.
+    fn carriers(
+        &self,
+        repo: &Repo,
+        commits: &BTreeSet<Sha>,
+    ) -> Result<BTreeMap<Sha, Vec<Carrier>>>;
     /// Whether `head`'s history holds commit `ancestor`.
     fn contains(&self, repo: &Repo, ancestor: &Sha, head: &str) -> Result<bool>;
     /// How many commits `head` has that `base` lacks.

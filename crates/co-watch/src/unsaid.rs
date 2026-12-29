@@ -10,7 +10,6 @@ use co_core::{
     PullRequestRef,
     Refusal,
     Repo,
-    Ruling,
     Sha,
     company::OWNER,
 };
@@ -36,27 +35,6 @@ pub trait KnowsYes: Send + Sync {
 
     /// What the facts say of the pinned line that a change of `files` in `repo` moves.
     fn pin(&self, repo: &Repo, files: &[FileDiff]) -> Result<Pin, GitHubError>;
-}
-
-/// The same without a question to GitHub: a move of a pinned line counts as unproven, and no decision waits for a word
-/// before the request's files are `listed`.
-pub(crate) struct Unasked<'a> {
-    pub(crate) yes: &'a dyn KnowsYes,
-    pub(crate) listed: bool,
-}
-
-impl KnowsYes for Unasked<'_> {
-    fn asks_covers(&self, pr: &PullRequestRef, id: DecisionId) -> Result<bool, Refusal> {
-        Ok(self.listed && self.yes.asks_covers(pr, id)?)
-    }
-
-    fn holds(&self, pr: &PullRequestRef, id: DecisionId) -> Result<bool, Refusal> {
-        self.yes.holds(pr, id)
-    }
-
-    fn pin(&self, _: &Repo, _: &[FileDiff]) -> Result<Pin, GitHubError> {
-        Ok(Pin::Not)
-    }
 }
 
 /// What tells whose merge a request is and whose word it lacks.
@@ -105,7 +83,7 @@ impl Words<'_> {
         let ruling = said.ruled(table, &pr.repo, files, |files| {
             self.yes.pin(&pr.repo, files)
         })?;
-        Ok(ruling != Ruling::Company)
+        Ok(ruling.is_owners())
     }
 
     /// Who has yet to say at `head` that the decision which `pr` of `task` names covers it, by what the approves there

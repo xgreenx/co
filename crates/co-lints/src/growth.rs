@@ -12,8 +12,6 @@ use crate::{
     },
 };
 
-/// A function is asked about that has more lines than these.
-const LARGE: usize = 200;
 /// By how many lines at least the change has to make it longer.
 const GROWS: usize = 10;
 /// What the grammar calls a function.
@@ -90,15 +88,15 @@ impl Script<'_> {
 }
 
 impl Edited<'_> {
-    /// The functions over [`LARGE`] lines that the change makes [`GROWS`] or more lines longer. What a function inside
+    /// The functions over `large` lines that the change makes [`GROWS`] or more lines longer. What a function inside
     /// another one grew by counts for the inner one alone, where that is asked about. One that is longer still in a change
     /// below grew from there.
-    pub(crate) fn growth(&self) -> Result<Vec<Find>, Unparsed> {
+    pub(crate) fn growth(&self, large: usize) -> Result<Vec<Find>, Unparsed> {
         let (Some(before), Some(after)) = (self.before, self.after) else {
             return Ok(Vec::new());
         };
         // No function in it can be asked about.
-        if !Script::is_at(self.path) || after.lines().count() <= LARGE {
+        if !Script::is_at(self.path) || after.lines().count() <= large {
             return Ok(Vec::new());
         }
         let mut before = Stood(Script::of(self.path, before)?.functions());
@@ -124,7 +122,7 @@ impl Edited<'_> {
                 .filter(|(line, end, _)| *line >= now.line && *end <= last);
             let inner: usize = inner.map(|(_, _, by)| by).sum();
             let by = now.lines.saturating_sub(was);
-            if now.lines <= LARGE || by.saturating_sub(inner) < GROWS {
+            if now.lines <= large || by.saturating_sub(inner) < GROWS {
                 continue;
             }
             asked.push((now.line, last, by.saturating_sub(inner)));

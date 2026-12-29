@@ -4,10 +4,12 @@ use co_reader::{
     Ask,
     AskError,
     Earlier,
+    GivenFile,
     Replied,
     ReplyError,
     Shelf,
     SlackLevel,
+    Written,
 };
 
 use crate::settings::SlackSettings;
@@ -19,6 +21,8 @@ pub struct ChatQuestion<'q> {
     pub question: &'q str,
     /// What was said before in its thread, the oldest first.
     pub thread: &'q [Earlier],
+    /// The files that came with it and before it.
+    pub files: &'q [GivenFile],
     /// What the answer is drawn from.
     pub shelf: &'q Shelf,
     /// How much of it whoever asks may read.
@@ -31,8 +35,14 @@ pub struct ChatQuestion<'q> {
 
 /// A model that reads messages, each in a session of its own.
 pub trait Mind: Send + Sync {
-    /// What `message`, the writer's own words, wants.
-    fn sort(&self, message: &str, settings: &SlackSettings) -> Result<Ask, AskError>;
+    /// What the words of `written` want.
+    fn sort(
+        &self,
+        written: Written<'_>,
+        settings: &SlackSettings,
+    ) -> Result<Ask, AskError>;
     /// The answer to a question.
     fn reply(&self, asked: &ChatQuestion<'_>) -> Result<Replied, ReplyError>;
+    /// Leaves out each of `files` that may show a credential.
+    fn clean(&self, files: &mut [GivenFile], settings: &SlackSettings);
 }

@@ -17,9 +17,13 @@ use co_core::{
     Env,
     Repo,
     Sha,
+    SteadyGit,
+    System,
+    Wording,
 };
 
 use super::{
+    GITHUB as ADDRESS,
     Stays,
     git::Git,
 };
@@ -30,7 +34,15 @@ const NAMES: Duration = Duration::from_secs(20);
 const FETCH: Duration = Duration::from_secs(60);
 
 /// What git says where GitHub asks a stranger to sign in: the repository is private, or there is none.
-const HIDDEN: &str = "could not read Username";
+const HIDDEN: Wording = Wording::new("could not read Username", EXIT);
+
+/// What git says where GitHub knows who asks, and does not let them read the repository or refuses the sign-in.
+const UNREAD: [Wording; 2] = [
+    Wording::new("Repository not found", EXIT),
+    Wording::new("Authentication failed", EXIT),
+];
+/// Why git's words are read.
+const EXIT: &str = "git ends with 128 for each failure of a question";
 
 /// GitHub, asked as somebody it does not know.
 pub(crate) struct GitHub<'a> {
@@ -43,33 +55,164 @@ pub(crate) struct GitHub<'a> {
 pub(crate) struct Shown {
     /// The head of `main`, or of the default branch where there is no `main`. The clone holds it then.
     pub(crate) main: Sha,
-    /// The heads of all branches and pull requests.
-    pub(crate) heads: BTreeSet<Sha>,
+    /// The commit of each ref, by its name: of the branches, the tags and the pull requests, closed ones too.
+    refs: BTreeMap<String, Sha>,
+    /// Whether no stranger reads the repository.
+    pub(crate) private: bool,
+}
+
+impl Shown {
+    /// The commits of all of them.
+    pub(crate) fn heads(&self) -> BTreeSet<Sha> {
+        self.refs.values().cloned().collect()
+    }
+
+    /// The branch whose head `commit` is, else the pull request, as `pull/7`.
+    pub(crate) fn headed(&self, commit: &Sha) -> Option<String> {
+        let branch = self.branches().find(|(_, head)| *head == commit);
+        let branch = branch.map(|(name, _)| name.to_owned());
+        branch.or_else(|| {
+            let mut requests = self.requests();
+            let (number, _) = requests.find(|(_, head)| *head == commit)?;
+            Some(format!("pull/{number}"))
+        })
+    }
+
+    /// Each branch with its head.
+    fn branches(&self) -> impl Iterator<Item = (&str, &Sha)> {
+        let refs = self.refs.iter();
+        refs.filter_map(|(name, head)| Some((name.strip_prefix("refs/heads/")?, head)))
+    }
+
+    /// The head of each branch and the commit of each tag: who may write to the repository alone makes one.
+    fn written(&self) -> BTreeSet<Sha> {
+        let tags = self.refs.iter().filter_map(|(name, id)| {
+            name.strip_prefix("refs/tags/")?;
+            // A tag with a text of its own is no commit: the name with `^{}` has the one that it stands on.
+            let is_text = self.refs.contains_key(&format!("{name}^{{}}"));
+            (!is_text).then_some(id)
+        });
+        let heads = self.branches().map(|(_, head)| head);
+        heads.chain(tags).cloned().collect()
+    }
+
+    /// Each pull request with its head.
+    fn requests(&self) -> impl Iterator<Item = (u64, &Sha)> {
+        self.refs.iter().filter_map(|(name, head)| {
+            let number = name.strip_prefix("refs/pull/")?.strip_suffix("/head")?;
+            Some((number.parse().ok()?, head))
+        })
+    }
 }
 
 /// What GitHub shows of a repository, asked for on a thread of its own while the files of a run are read.
 #[derive(Clone)]
-pub struct Look(Begun<Result<Shown, Stays>>);
+pub struct Look {
+    shown: Begun<Result<Shown, Stays>>,
+    /// Where it is asked, by what, and for which repository.
+    address: String,
+    runner: Arc<dyn CommandRunner + Send + Sync>,
+    repo: Repo,
+}
 
 impl Look {
-    /// Asks `address` for `repo` with `runner`; the clone gets the head of its default branch.
-    pub(crate) fn begin(
+    /// Asks `address` for `repo` with `runner`; the clone gets the head of its default branch. A private one may leave where the settings
+    /// say which ones stay: `privately`.
+    pub fn begin(
         address: &str,
         runner: Arc<dyn CommandRunner + Send + Sync>,
         clone: &Path,
-        repo: &Repo,
+        (repo, privately): (&Repo, bool),
     ) -> Look {
-        let (address, clone, repo) = (address.to_owned(), clone.to_owned(), repo.clone());
-        Look(Begun::by(move || {
-            let (address, clone, runner) = (address.as_str(), clone.as_path(), &*runner);
-            GitHub { address, runner }.shown(&Git::of(clone, runner), &repo)
-        }))
+        let asked = (address.to_owned(), Arc::clone(&runner), repo.clone());
+        let clone = clone.to_owned();
+        let shown = Begun::by(move || {
+            let (address, runner, repo) = asked;
+            let github = GitHub {
+                address: &address,
+                runner: &*runner,
+            };
+            github.shown(&Git::of(&clone, &*runner), (&repo, privately))
+        });
+        Look {
+            shown,
+            address: address.to_owned(),
+            runner,
+            repo: repo.clone(),
+        }
+    }
+
+    /// Asks GitHub itself for `repo`, the repository of `clone`, a private one as this machine's user.
+    pub fn now(clone: &Path, repo: &Repo) -> Look {
+        let runner = Arc::new(System::default());
+        Look::begin(ADDRESS, runner, clone, (repo, true))
     }
 
     /// What it shows, once it said so.
     pub(crate) fn came(&self) -> Result<Shown, Stays> {
-        let came = self.0.came().cloned();
+        let came = self.shown.came().cloned();
         came.unwrap_or_else(|| Err(Stays::Shut("GitHub does not answer".to_owned())))
+    }
+
+    /// `commit` and those before it that no branch and no tag of the repository holds: who may write there alone makes one,
+    /// and anybody a pull request of its commits. One whose commit `clone` lacks counts for nothing.
+    pub fn beyond_branches(
+        &self,
+        clone: &Path,
+        commit: &Sha,
+    ) -> Result<BTreeSet<Sha>, Stays> {
+        let shown = self.came()?;
+        Git::of(clone, &SteadyGit::default()).beyond(commit, &shown.written())
+    }
+
+    /// The same, once `clone` has the commit of each branch and tag: it fetches those that it lacks, and no ref of it changes.
+    pub fn beyond_every_branch(
+        &self,
+        clone: &Path,
+        commit: &Sha,
+    ) -> Result<BTreeSet<Sha>, Stays> {
+        let shown = self.came()?;
+        let heads = shown.written();
+        let git = Git::of(clone, &*self.runner);
+        let held = git.here_of(&heads)?;
+        let lacks: Vec<&Sha> = heads.difference(&held).collect();
+        if !lacks.is_empty() {
+            let github = GitHub {
+                address: &self.address,
+                runner: &*self.runner,
+            };
+            github.fetch(&git, (&self.repo, shown.private), &lacks)?;
+        }
+        git.beyond(commit, &heads)
+    }
+
+    /// Those of `own`, `commit` and some before it, that no pull request says whose they are, by its head or below, and that
+    /// were not made in `clone` either. None in a private repository, where no stranger pushes.
+    pub fn unclaimed(
+        &self,
+        clone: &Path,
+        commit: &Sha,
+        own: &BTreeSet<Sha>,
+    ) -> Result<BTreeSet<Sha>, Stays> {
+        let shown = self.came()?;
+        if shown.private {
+            return Ok(BTreeSet::new());
+        }
+        let heads = shown.requests().map(|(_, head)| head);
+        let heads = heads.filter(|head| own.contains(*head)).cloned().collect();
+        let git = Git::of(clone, &*self.runner);
+        let (beyond, made) = (git.beyond(commit, &heads)?, git.made()?);
+        let left = own
+            .iter()
+            .filter(|one| beyond.contains(*one) && !made.contains(*one));
+        Ok(left.cloned().collect())
+    }
+
+    /// The numbers of the pull requests, closed ones too, whose head is one of `commits`.
+    pub fn requests(&self, commits: &BTreeSet<Sha>) -> Result<Vec<u64>, Stays> {
+        let shown = self.came()?;
+        let headed = shown.requests().filter(|(_, head)| commits.contains(*head));
+        Ok(headed.map(|(number, _)| number).collect())
     }
 }
 
@@ -108,45 +251,94 @@ impl GitHub<'_> {
     }
 
     /// What it shows of `repo`. The head of its default branch is in the clone then: without it, what the clone has of that
-    /// branch would count as shown to nobody.
-    pub(crate) fn shown(&self, git: &Git<'_>, repo: &Repo) -> Result<Shown, Stays> {
+    /// branch would count as shown to nobody. `privately` asks for a private one once more as this machine's user,
+    /// who signs in.
+    pub(crate) fn shown(
+        &self,
+        git: &Git<'_>,
+        (repo, privately): (&Repo, bool),
+    ) -> Result<Shown, Stays> {
         let from = format!("{}/{repo}", self.address);
-        let asked = self.ask(Path::new("/"), &["ls-remote", &from], NAMES)?;
-        if asked.said().contains(HIDDEN) {
+        let mut asked = self.ask(Path::new("/"), &["ls-remote", &from], NAMES)?;
+        let private = HIDDEN.is_in(&asked.said());
+        if private && !privately {
             return Err(Stays::here("GitHub shows its repository to no stranger"));
+        }
+        if private {
+            asked = git.signed_in(Path::new("/"), &["ls-remote", &from], NAMES)?;
+            let said = asked.said();
+            if HIDDEN.is_in(&said) {
+                // What the program that signs in said comes first: it is there, and failed.
+                let errors = String::from_utf8_lossy(&asked.stderr);
+                let before = errors
+                    .lines()
+                    .map(str::trim)
+                    .take_while(|line| !HIDDEN.is_in(line))
+                    .find(|line| !line.is_empty());
+                if let Some(why) = before {
+                    let why: String = why.chars().take(200).collect();
+                    return Err(Stays::Unsigned(why));
+                }
+                return Err(Stays::here(
+                    "git has no sign-in for https at GitHub on this machine, and its repository is private",
+                ));
+            }
+            if UNREAD.iter().any(|unread| unread.is_in(&said)) {
+                return Err(Stays::here(
+                    "this machine's sign-in to GitHub does not read its repository",
+                ));
+            }
         }
         if !asked.succeeded() {
             return Err(Stays::Shut("GitHub does not answer".to_owned()));
         }
         let named = String::from_utf8_lossy(&asked.stdout);
-        let heads: BTreeMap<&str, Sha> = named
+        let refs: BTreeMap<String, Sha> = named
             .lines()
             .filter_map(|line| line.split_once('\t'))
-            .filter_map(|(commit, name)| Some((name, commit.parse().ok()?)))
+            .filter_map(|(commit, name)| Some((name.to_owned(), commit.parse().ok()?)))
             .collect();
-        let Some(main) = heads.get("HEAD").cloned() else {
+        let Some(main) = refs.get("HEAD").cloned() else {
             return Err(Stays::here("its repository has no default branch"));
         };
         if !git.holds(&main)? {
-            // It writes no ref and no FETCH_HEAD, so the member's clone looks as before.
-            let words = [
-                "-c",
-                "gc.auto=0",
-                "fetch",
-                "--quiet",
-                "--no-tags",
-                "--no-write-fetch-head",
-                "--no-recurse-submodules",
-                &from,
-                main.as_str(),
-            ];
-            if !self.ask(git.clone, &words, FETCH)?.succeeded() {
-                return Err(Stays::Shut("GitHub does not hand out its main".to_owned()));
-            }
+            self.fetch(git, (repo, private), &[&main])?;
         }
         Ok(Shown {
             main,
-            heads: heads.into_values().collect(),
+            refs,
+            private,
         })
+    }
+
+    /// Brings `commits` of `repo` into the clone. It writes no ref and no FETCH_HEAD, so a member's clone looks as before.
+    fn fetch(
+        &self,
+        git: &Git<'_>,
+        (repo, private): (&Repo, bool),
+        commits: &[&Sha],
+    ) -> Result<(), Stays> {
+        let from = format!("{}/{repo}", self.address);
+        let mut words = vec![
+            "-c",
+            "gc.auto=0",
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--no-recurse-submodules",
+            &from,
+        ];
+        words.extend(commits.iter().map(|commit| commit.as_str()));
+        let fetched = match private {
+            true => git.signed_in(git.clone, &words, FETCH)?,
+            false => self.ask(git.clone, &words, FETCH)?,
+        };
+        match fetched.succeeded() {
+            true => Ok(()),
+            false => Err(Stays::Shut(
+                "GitHub does not hand out its branches".to_owned(),
+            )),
+        }
     }
 }

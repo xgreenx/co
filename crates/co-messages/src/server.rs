@@ -61,8 +61,9 @@ pub struct Limits {
 }
 
 impl Limits {
-    /// The daemon's own: a message's text runs to some hundred KiB, so no request co sends nears 4 MiB; a standing
-    /// wait per member and the calls in flight stay far under 256 connections.
+    /// The daemon's own: a message's text runs to some hundred KiB, so no request without files nears 4 MiB; a standing
+    /// wait per member and the calls in flight stay far under 256 connections. A socket whose requests carry files adds
+    /// their bytes to the line.
     pub const DAEMON: Limits = Limits {
         line: 4 << 20,
         idle: Duration::from_secs(30),

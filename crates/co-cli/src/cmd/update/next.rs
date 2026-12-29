@@ -24,15 +24,14 @@ use co_core::{
     PullRequestRef,
     Refusal,
     ReleaseRef,
-    Replace as _,
     Sha,
     company::ORIGIN_MAIN,
 };
 use co_github::{
     Answers,
     Commit,
+    Standing,
 };
-use co_sys::FileLock;
 use co_watch::{
     kernel::Kernel,
     train::{
@@ -49,6 +48,11 @@ use serde::{
 
 use super::{
     fetch::Version,
+    notes::{
+        Kept,
+        Note,
+    },
+    own::OnMain,
     proofs::Proofs,
     version::{
         At as _,
@@ -68,30 +72,19 @@ use crate::{
     git_in::GitIn,
 };
 
-/// What stopped the way so far and what was done about it, in the folder of the trials.
-const KNOWN: &str = "known.json";
-/// What a call holds as long as it reads and writes [`KNOWN`], and no longer: an answer is kept beside a trial and a watch.
-const KNOWN_LOCK: &str = "known.lock";
-/// What a call holds as long as it fetches [`HISTORY`].
-const HISTORY_LOCK: &str = "history.lock";
-/// How far the daemon's last call came, in the same folder.
+/// How far the daemon's last call came, in the folder of the trials.
 pub(crate) const LAST_CALL: &str = "next.json";
 /// What the daemon's last call said, in the same folder.
 const LOG: &str = "next.log";
 /// What a call of the daemon writes that finds another one under way, in the same folder.
 const KNOCK: &str = "knock";
-/// The history of co's repository, in the same folder.
-const HISTORY: &str = "history.git";
-/// The notes on what a company has to do.
-const NOTES: &str = "changes/*.do.md";
-
 /// What the way of the versions has met, each with what was done about it.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Known {
+pub(crate) struct Known {
     /// The versions that no way goes to again, by their commits.
     left: BTreeMap<Sha, Left>,
-    /// What was done about each note, by its commit and its path.
+    /// What was done about each note, by the commit that brought it to main and its path.
     notes: BTreeMap<String, String>,
 }
 
@@ -115,19 +108,6 @@ impl Left {
     }
 }
 
-/// A note on what a company has to do.
-struct Note {
-    /// The commit that brought it, and its path.
-    from: String,
-    text: String,
-}
-
-impl fmt::Display for Note {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.text.trim())
-    }
-}
-
 /// What a call says about what stopped the way.
 struct Answer<'a> {
     /// What was done about it; taken by the first stop that it answers.
@@ -148,18 +128,10 @@ enum Comes {
     Out(Out),
     /// This one, whose program this machine builds.
     Own(Out),
+    /// This one, of which this machine has a program or a failed build: its checks go on.
+    Checks(Out),
     /// Nothing.
     Nothing,
-}
-
-impl Comes {
-    /// The version.
-    fn version(&self) -> Option<&Out> {
-        match self {
-            Comes::Out(next) | Comes::Own(next) => Some(next),
-            Comes::Nothing => None,
-        }
-    }
 }
 
 impl Way<'_> {
@@ -200,9 +172,16 @@ impl Way<'_> {
         args: &VersionArgs,
         out: &mut dyn Write,
     ) -> Result<End, Halt> {
-        let lock = self.locks(KNOWN_LOCK).at(Stage::Checks)?;
-        let mut known = self.known().at(Stage::Checks)?;
+        let lock = self.kept().locks_known().at(Stage::Checks)?;
+        let mut known = self.kept().known().at(Stage::Checks)?;
+        let checked = self.checked(&stands.named.repo);
+        // First, for the other forgets a version that the serving one holds.
+        self.leaves_faulty((&stands.named, &checked), &mut known)
+            .at(Stage::Checks)?;
         self.leaves(stands, &mut known).at(Stage::Checks)?;
+        if args.by_itself {
+            self.ends_failed(&checked).at(Stage::Checks)?;
+        }
         let mut answer = Answer {
             done: args.done.as_deref(),
             again: args.again,
@@ -213,8 +192,11 @@ impl Way<'_> {
             self.goes_past_left(&mut known, &mut answer)
                 .at(Stage::Answer)?;
         }
-        let comes = self.newest(&stands.named, &mut known).at(Stage::Checks)?;
-        if let Some(next) = comes.version() {
+        let comes = self
+            .newest((&stands.named, &checked), &mut known)
+            .at(Stage::Checks)?;
+        // What a version asks for is done for one that is sure to come.
+        if let Comes::Out(next) = &comes {
             self.goes_past_notes(&stands.named, next, &mut known, &mut answer)
                 .at(Stage::Answer)?;
         }
@@ -224,6 +206,11 @@ impl Way<'_> {
         let own = matches!(comes, Comes::Own(_));
         let next = match comes {
             Comes::Out(next) | Comes::Own(next) => next,
+            Comes::Checks(next) => {
+                let version = &next.version;
+                out.print(format_args!("the checks of {version} go on\n"))?;
+                return Ok(End::Newest);
+            }
             Comes::Nothing => {
                 let named = &stands.named;
                 out.print(format_args!("nothing newer than {named} is out\n"))?;
@@ -250,18 +237,18 @@ impl Way<'_> {
             return self.has_built((&stands.named, &next), out);
         }
         let went = self.to(To::Version(next.version), stands, args, out);
-        let lock = self.locks(KNOWN_LOCK)?;
-        let mut known = self.known()?;
+        let lock = self.kept().locks_known()?;
+        let mut known = self.kept().known()?;
         let tried = went
             .as_ref()
             .map_or_else(|halt| halt.stage == Some(Stage::Trial), |_| true);
         if tried && known.tried() {
-            self.keep_known(&known)?;
+            self.kept().keep_known(&known)?;
         }
         let went = went.map_err(|halt| match halt.stage {
             Some(Stage::Trial) => {
                 known.leave(&next.commit.rev, halt.why.to_string());
-                match self.keep_known(&known) {
+                match self.kept().keep_known(&known) {
                     Ok(()) => Halt {
                         why: Refusal::new(format!("{}\n{WAITS}", halt.why)),
                         ..halt
@@ -281,24 +268,29 @@ impl Way<'_> {
     /// The version that main names and the one that comes next, where this machine builds it.
     pub(crate) fn next_own(&self) -> Result<Option<(Commit, Out)>, Refusal> {
         let stands = self.stands()?;
-        let lock = self.locks(KNOWN_LOCK)?;
-        let comes = self.newest(&stands.named, &mut self.known()?)?;
+        let lock = self.kept().locks_known()?;
+        let checked = self.checked(&stands.named.repo);
+        let comes = self.newest((&stands.named, &checked), &mut self.kept().known()?)?;
         drop(lock);
         Ok(match comes {
             Comes::Own(next) => Some((stands.named, next)),
-            Comes::Out(_) | Comes::Nothing => None,
+            Comes::Out(_) | Comes::Checks(_) | Comes::Nothing => None,
         })
     }
 
-    /// Leaves the version of `rev`, whose build failed as `why` says.
-    pub(crate) fn leaves_own(&self, rev: &Sha, why: String) -> Result<(), Refusal> {
-        let lock = self.locks(KNOWN_LOCK)?;
-        let mut known = self.known()?;
+    /// Leaves the version after `named` whose build failed, once its checks passed.
+    fn leaves_faulty(
+        &self,
+        (named, checked): (&Commit, &OnMain<'_>),
+        known: &mut Known,
+    ) -> Result<(), Refusal> {
+        let Some((rev, why)) = self.proven_faulty(named, checked)? else {
+            return Ok(());
+        };
         known.tried();
-        known.leave(rev, why);
-        self.keep_known(&known)?;
-        drop(lock);
-        Ok(())
+        known.leave(&rev, why);
+        self.kept().keep_known(known)?;
+        self.forgets_unproven()
     }
 
     /// Whether the daemon goes on after the answer that `args` give: a trial starts sandboxes, which the session of who
@@ -399,8 +391,8 @@ impl Way<'_> {
         {
             return Ok(Some(to));
         }
-        let lock = self.locks(KNOWN_LOCK)?;
-        let mut known = self.known()?;
+        let lock = self.kept().locks_known()?;
+        let mut known = self.kept().known()?;
         self.leaves(stands, &mut known)?;
         drop(lock);
         let answered = !known.left.values().any(Left::waits);
@@ -489,9 +481,17 @@ impl Way<'_> {
 
     /// Has a call that waits look again for a newer version.
     fn knocks(&self) -> Result<(), Refusal> {
+        self.writes(KNOCK, &Timestamp::now())
+    }
+
+    /// Whether a call found another one under way since `began`.
+    pub(crate) fn knocked_since(&self, began: Timestamp) -> Result<bool, Refusal> {
         let file = self.folder().join(KNOCK);
-        fs::write(&file, Timestamp::now().to_string())
-            .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))
+        let knock = fs::read_to_string(&file)
+            .if_there()
+            .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))?;
+        let at = knock.and_then(|at| at.parse::<Timestamp>().ok());
+        Ok(at.is_some_and(|at| at >= began))
     }
 
     /// Goes on with the version after `watched` as far as its request, and tells the daemon of one that it opened.
@@ -558,7 +558,7 @@ impl Way<'_> {
         for (_, left) in open {
             left.done = Some(what.to_owned());
         }
-        self.keep_known(known)
+        self.kept().keep_known(known)
     }
 
     /// Has each version that was left without an answer tried again. Refused where there is none.
@@ -572,7 +572,7 @@ impl Way<'_> {
             return Err(Refusal::new("nothing waits for --again"));
         }
         open.for_each(|left| left.again = true);
-        self.keep_known(known)
+        self.kept().keep_known(known)
     }
 
     /// Forgets each version that waits for an answer and that `named`, which serves, holds already: somebody brought one at
@@ -596,7 +596,7 @@ impl Way<'_> {
                 known.left.remove(&rev);
             }
         }
-        self.keep_known(known)
+        self.kept().keep_known(known)
     }
 
     /// Refused while a note between `named` and `next` has no answer.
@@ -607,8 +607,8 @@ impl Way<'_> {
         known: &mut Known,
         answer: &mut Answer<'_>,
     ) -> Result<(), Refusal> {
-        let mut open = self.notes(named, &next.commit)?;
-        open.retain(|note| !known.notes.contains_key(&note.from));
+        let mut open = self.kept().notes(named, next.commit.rev.as_str())?;
+        open.retain(|note| !known.notes.contains_key(&note.key()));
         if open.is_empty() {
             return Ok(());
         }
@@ -626,10 +626,8 @@ impl Way<'_> {
                 open.join("\n")
             )));
         };
-        for note in open {
-            known.notes.insert(note.from, what.to_owned());
-        }
-        self.keep_known(known)
+        known.answers(open, what);
+        self.kept().keep_known(known)
     }
 
     /// The newest commit on the main of the repository of `of`; none where it has no main.
@@ -638,8 +636,13 @@ impl Way<'_> {
     }
 
     /// The newest version after `named` that is out or that this machine built, else what it builds itself; nothing where a
-    /// version that was left is newer than all others. One whose request was closed is left from then on.
-    fn newest(&self, named: &Commit, known: &mut Known) -> Result<Comes, Refusal> {
+    /// version that was left is newer than all others. While the checks of one go on that this machine built, nothing else
+    /// comes, and one whose checks failed never does. One whose request was closed is left from then on.
+    fn newest(
+        &self,
+        (named, checked): (&Commit, &OnMain<'_>),
+        known: &mut Known,
+    ) -> Result<Comes, Refusal> {
         let main = self.main();
         let url = named.url();
         let tip = self.tip(named)?;
@@ -650,8 +653,13 @@ impl Way<'_> {
             self.update
                 .github
                 .merged(&named.repo, tip.as_str(), Some(&named.rev));
+        let merged = merged.map_err(Refusal::of)?;
+        if merged.is_empty() {
+            return Ok(Comes::Nothing);
+        }
+        let unproven = self.unproven()?;
         let mut without = Vec::new();
-        for landed in merged.map_err(Refusal::of)? {
+        for landed in merged {
             if known
                 .left
                 .get(&landed.commit)
@@ -663,7 +671,21 @@ impl Way<'_> {
                 repo: named.repo.clone(),
                 rev: landed.commit.clone(),
             };
-            let version = match self.ours(&commit)? {
+            let ours = self.ours(&commit)?;
+            if ours.is_some() || unproven.as_ref() == Some(&landed.commit) {
+                match self.standing(&commit, checked)? {
+                    Standing::Dropped | Standing::Failed => continue,
+                    Standing::Passed if ours.is_some() => {}
+                    // The next call leaves a build that failed.
+                    Standing::Passed | Standing::UnderWay => {
+                        return Ok(Comes::Checks(Out {
+                            version: Version::of_main(&landed.commit),
+                            commit,
+                        }));
+                    }
+                }
+            }
+            let version = match ours {
                 Some(ours) => ours.version().clone(),
                 None => {
                     let Some(version) = tags.version(&landed.commit) else {
@@ -685,7 +707,7 @@ impl Way<'_> {
             if let Some(why) = self.closed(&commit, &version)? {
                 known.tried();
                 known.leave(&landed.commit, why);
-                self.keep_known(known)?;
+                self.kept().keep_known(known)?;
                 return Err(Refusal::new(format!(
                     "{} {WAITS}",
                     known.left[&landed.commit].why
@@ -693,7 +715,11 @@ impl Way<'_> {
             }
             return Ok(Comes::Out(Out { commit, version }));
         }
-        Ok(match self.own_next(named, without)? {
+        let own = match self.builds_here()? {
+            true if !without.is_empty() => checked.read()?.to_build(&without).cloned(),
+            _ => None,
+        };
+        Ok(match own {
             Some(rev) => Comes::Own(Out {
                 version: Version::of_main(&rev),
                 commit: Commit {
@@ -776,80 +802,14 @@ impl Way<'_> {
         Ok(())
     }
 
-    /// The repository on this machine that holds the main branch of the one `of` is of, fetched now.
+    /// [`Kept::history`] of the company whose update this is.
     pub(crate) fn history(&self, of: &Commit) -> Result<PathBuf, Refusal> {
-        let history = self.folder().join(HISTORY);
-        let main = self.main();
-        let address = main.git(&["ls-remote", "--get-url", &of.url()])?;
-        let lock = self.locks(HISTORY_LOCK)?;
-        if !history.exists() {
-            main.git(&["init", "--quiet", "--bare", &history.display().to_string()])?;
-        }
-        let there = GitIn::of(&history, self.update.env);
-        there.git(&[
-            "fetch",
-            "--quiet",
-            address.trim(),
-            &format!("+refs/heads/{0}:refs/heads/{0}", Commit::MAIN),
-        ])?;
-        drop(lock);
-        Ok(history)
+        self.kept().history(of)
     }
 
-    /// The notes that came between `from` and `to`, those that a release took away again too.
-    fn notes(&self, from: &Commit, to: &Commit) -> Result<Vec<Note>, Refusal> {
-        let history = self.history(from)?;
-        let there = GitIn::of(&history, self.update.env);
-        let range = format!("{}..{}", from.rev, to.rev);
-        let log = [
-            "log",
-            "--no-renames",
-            "--diff-filter=A",
-            "--name-only",
-            "-z",
-            "--format=%x00%H",
-        ];
-        let told = there.git(&[&log[..], &[&range, "--", NOTES]].concat())?;
-        // Nothing stands before the name of each commit, and each file and the name end with a zero byte.
-        let mut words = told.split('\0');
-        let mut rev = "";
-        let mut notes = Vec::new();
-        while let Some(word) = words.next() {
-            if word.is_empty() {
-                rev = words.next().unwrap_or_default();
-                continue;
-            }
-            let from = format!("{rev}:{}", word.strip_prefix('\n').unwrap_or(word));
-            let text = there.git(&["show", &from])?;
-            notes.push(Note { from, text });
-        }
-        Ok(notes)
-    }
-
-    /// The lock `name` of the folder, once no other call holds it.
-    fn locks(&self, name: &str) -> Result<FileLock, Refusal> {
-        let file = self.folder().join(name);
-        FileLock::open(&file)
-            .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))
-    }
-
-    fn known(&self) -> Result<Known, Refusal> {
-        let file = self.folder().join(KNOWN);
-        let unread = |why: String| Refusal::new(format!("{}: {why}", file.display()));
-        let text = fs::read(&file)
-            .if_there()
-            .map_err(|e| unread(e.to_string()))?;
-        let known = text.map(|text| serde_json::from_slice(&text)).transpose();
-        Ok(known
-            .map_err(|e| unread(e.to_string()))?
-            .unwrap_or_default())
-    }
-
-    fn keep_known(&self, known: &Known) -> Result<(), Refusal> {
-        let file = self.folder().join(KNOWN);
-        let unkept = |why: String| Refusal::new(format!("{}: {why}", file.display()));
-        let text = serde_json::to_vec(known).map_err(|e| unkept(e.to_string()))?;
-        file.replace_with(&text).map_err(|e| unkept(e.to_string()))
+    /// What this machine keeps of what stopped the way.
+    fn kept(&self) -> Kept<'_> {
+        Kept::of(&self.update.checkout, self.update.env, &self.update.builds)
     }
 }
 
@@ -860,6 +820,12 @@ const WAITS: &str = "nothing newer comes before `co version next --done \"<what 
                      `co version next --again`, which tries it anew";
 
 impl Known {
+    /// Keeps `what` as what was done about each of `notes`.
+    pub(crate) fn answers(&mut self, notes: Vec<Note>, what: &str) {
+        let answered = notes.iter().map(|note| (note.key(), what.to_owned()));
+        self.notes.extend(answered);
+    }
+
     /// Leaves `version` for `why`, unless it was left before.
     fn leave(&mut self, version: &Sha, why: String) {
         let left = Left {

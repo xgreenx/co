@@ -60,11 +60,13 @@ use co_core::{
     Sha,
     ShortSha as _,
     StartsAlone as _,
+    SteadyGit,
     System,
     SystemClock,
     TEAM_LEAD,
     TaskId,
     company::{
+        OWNER,
         PROGRAM_REPOSITORY,
         PUBLIC_REPOSITORIES,
         places,
@@ -90,6 +92,7 @@ use co_run::{
     Files,
     Follow,
     GITHUB,
+    GRACE,
     Goes,
     Host,
     Job,
@@ -98,8 +101,10 @@ use co_run::{
     Lane,
     Lanes,
     LeftOut,
+    Line,
     Look,
     Machine,
+    OURS,
     OfPush,
     Out,
     Parts,
@@ -175,6 +180,10 @@ use crate::{
     cmd::{
         hook::shelltoml::ShellToml,
         lock::LockArgs,
+        update::{
+            BUILDS,
+            version::Way,
+        },
     },
 };
 
@@ -189,15 +198,18 @@ pub mod order;
 pub(crate) mod push;
 pub mod start;
 pub(crate) mod stopped;
+pub mod whose;
 
 use hand::HandArgs;
 use macos::{
     AskedFor as _,
     MACOS,
+    Managers,
 };
 use names::NameSearch;
 use order::OrderArgs;
 use stopped::Stopped;
+use whose::Whose;
 
 /// How long GitHub's Linux machines have for a whole run, before the other machine takes it.
 const SHARED: SignedDuration = SignedDuration::from_mins(40);
@@ -233,6 +245,10 @@ pub enum RunCommand {
     Mend(MendArgs),
     /// Let nothing start for a time, or until the hold is taken out (manager, team lead).
     Hold(HoldArgs),
+    /// Have the next run of a commit of a pull request compile all from nothing (manager): what its runs compiled goes.
+    /// Without a request that of the main branch goes, and that of each request with it, which began as its copy; of `co`'s
+    /// own repository also what its versions and their tests for macOS were built from.
+    Anew(AnewArgs),
     /// Start a GitHub workflow run once more after it ended (manager), by the login that merges: never for a fork, a
     /// deployment, a run started by hand, or one with a workflow, action or script that names who started the run, a
     /// workflow or action that hands on the whole context, or a workflow that calls another repository's.
@@ -295,6 +311,8 @@ struct PushOf {
     run: u64,
     /// Whose push it is: its run is a process of its own, which no session starts a command from.
     owner: String,
+    /// The branch that it sends.
+    branch: Option<String>,
 }
 
 /// `co run list`.
@@ -338,6 +356,16 @@ pub struct HoldArgs {
     /// a second one while the first runs, and others run between them.
     #[arg(long = "for")]
     span: Option<SignedDuration>,
+}
+
+/// `co run anew`.
+#[derive(Debug, Args)]
+pub struct AnewArgs {
+    /// The repository.
+    repo: Repo,
+    /// The number of the pull request.
+    #[arg(long)]
+    request: Option<u64>,
 }
 
 /// `co run turn`.
@@ -494,6 +522,37 @@ impl<'c, 'e> Queue<'c, 'e> {
         }))
     }
 
+    /// Whether the manager calls.
+    fn is_manager(&self) -> Result<bool, Refusal> {
+        if self.company.typed_for()?.is_some() {
+            return Ok(true);
+        }
+        let store = self.company.reader()?;
+        let caller = self.company.caller(store)?;
+        Ok(Directory::load(store)?.manager() == Some(caller.as_str()))
+    }
+
+    /// The refusal of `files` where a commit in them is a stranger's: nothing of such a one is built before the owner lets it.
+    fn stranger(
+        &self,
+        files: &Files,
+        look: Option<&Look>,
+    ) -> Result<Option<Refusal>, Refusal> {
+        let whose = Whose {
+            github: &self.company.github()?,
+            files,
+            look: look.cloned(),
+            looks: &|repo| Look::now(&files.clone, repo),
+        };
+        Ok(whose.stranger()?.map(|stranger| {
+            Refusal::new(format!(
+                "not queued: {stranger}, and none of its code runs before {OWNER} lets it. The {} asks, and starts the run with \
+                 `--server \"<why>\"` then",
+                called(MANAGER)
+            ))
+        }))
+    }
+
     /// Refused where the owner's stop holds `what`, or where it names a row its task's plan does not have. A store
     /// that does not read lets it through, with a warning.
     pub(crate) fn stopped(&self, what: &What) -> Result<(), Refusal> {
@@ -596,6 +655,27 @@ impl<'c, 'e> Queue<'c, 'e> {
         }
     }
 
+    /// Ends each run of `command` that `co` itself added, for `why`.
+    pub(crate) fn ends_own(&self, command: &[&str], why: &str) -> Result<(), Refusal> {
+        let out = Out {
+            by: OURS.to_owned(),
+            why: why.to_owned(),
+            at: SystemClock.now().into(),
+        };
+        for seen in self.runs.unsettled()? {
+            let what = &seen.entry.what;
+            if !seen.state.open() || what.owner != OURS || what.command != command {
+                continue;
+            }
+            match self.runs.take_out(seen.entry.id, &out, GRACE) {
+                // It ended by itself meanwhile.
+                Ok(_) | Err(RunsError::Over { .. }) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(())
+    }
+
     /// Refused where the disk has no room for what a run builds, once programs of ended runs made some.
     pub(crate) fn room(&self) -> Result<(), Refusal> {
         let lanes = Lanes::of(self.company.build())?;
@@ -623,14 +703,12 @@ impl<'c, 'e> Queue<'c, 'e> {
         {
             return Ok(false);
         }
-        match self.starts(what.repo.as_ref(), Lane::Away, lanes)? {
-            Starts::There(sends) => sends
-                .hosts(what)
-                .map_err(|why| Refusal::new(format!("not queued: {why}"))),
-            Starts::Folder | Starts::Copy(_) | Starts::Script(_) | Starts::Said(_) => {
-                Ok(false)
-            }
-        }
+        let Some(leaves) = lanes.leaving() else {
+            return Ok(false);
+        };
+        leaves
+            .hosts(what, &System::default())
+            .map_err(|why| Refusal::new(format!("not queued: {why}")))
     }
 
     /// The jobs of GitHub that may answer `what`; none where only a Mac answers it, or it goes alone: its result is then this
@@ -681,8 +759,14 @@ impl<'c, 'e> Queue<'c, 'e> {
             github: GITHUB,
             search: self,
             runner: &System::default(),
+            searched: &self.searched(),
         };
         away.goes(what, SystemClock.now().into())
+    }
+
+    /// The folder that keeps which commits may go to another machine without another search.
+    fn searched(&self) -> PathBuf {
+        self.runs.folder().join("searched")
     }
 
     /// By which the tests of a run are counted.
@@ -782,6 +866,7 @@ impl<'c, 'e> Queue<'c, 'e> {
                 search: self,
                 runner: Arc::new(System::default()),
                 machine,
+                searched: self.searched(),
                 tests: self,
             })));
         }
@@ -1146,6 +1231,19 @@ struct Ground {
     look: Option<Look>,
     /// What its jobs say of them.
     heads: HeadAsk,
+    /// Why nobody but the manager starts them; none where they hold nothing of a stranger's.
+    stranger: OnceCell<Option<String>>,
+}
+
+impl Ground {
+    /// The refusal of a stranger's commit in its files, asked for once.
+    fn stranger(&self, queue: &Queue<'_, '_>) -> Result<Option<Refusal>, Refusal> {
+        if self.stranger.get().is_none() {
+            let why = queue.stranger(&self.files, self.look.as_ref())?;
+            let _ = self.stranger.set(why.map(|why| why.to_string()));
+        }
+        Ok(self.stranger.get().cloned().flatten().map(Refusal::new))
+    }
 }
 
 impl AddArgs {
@@ -1190,10 +1288,7 @@ impl AddArgs {
     fn ground(&self, queue: &Queue<'_, '_>, lanes: &Lanes) -> Result<Ground, Refusal> {
         let folder = std::env::current_dir()
             .map_err(|error| Refusal::new(format!("no folder: {error}")))?;
-        let look = match self.mac {
-            None => queue.look(&folder, lanes)?,
-            Some(_) => None,
-        };
+        let look = queue.look(&folder, lanes)?;
         let home = queue.company.records_home()?;
         Ok(Ground {
             files: match &self.commit {
@@ -1206,6 +1301,7 @@ impl AddArgs {
             }?,
             look,
             heads: HeadAsk::default(),
+            stranger: OnceCell::new(),
         })
     }
 
@@ -1264,13 +1360,20 @@ impl AddArgs {
                 queue.unnamed(&files, &self.command, self.commit.as_ref())?;
             }
         }
-        let sends = self.server.is_some() && self.push.is_none();
+        // Each check of a push names the server by itself.
+        let by_hand = self.server.is_some() && self.push.is_none();
         let server = match queue.foreign(&files.clone)? {
             Some(why) if self.mac.is_some() => {
                 return Err(Refusal::new(format!("no `--mac` here: {why}")))
             }
             why => self.server.or(why),
         };
+        if let Some(stranger) = ground.stranger(queue)? {
+            // The owner's yes stands in the manager's own words behind `--server`.
+            if !by_hand || !queue.is_manager()? {
+                return Err(stranger);
+            }
+        }
         let lane = files.lane(&self.command);
         let asks = Asks {
             command: &self.command,
@@ -1287,6 +1390,9 @@ impl AddArgs {
             }
         };
         let store = queue.company.reader()?;
+        // What another compiled there is of commits that the manager read, so nobody else's run meets it.
+        let mut line = None;
+        let mut is_managers = false;
         let owner = match &self.push {
             Some(push) => push.owner.clone(),
             None => {
@@ -1297,7 +1403,13 @@ impl AddArgs {
                     false => None,
                 };
                 match manager {
-                    Some(manager) => manager,
+                    Some(manager) => {
+                        is_managers = true;
+                        line = files.repo.as_ref().zip(files.commit.as_ref()).map(
+                            |ground| Line::of(ground, GITHUB, &SteadyGit::default()),
+                        );
+                        manager
+                    }
                     None => queue.company.caller(store)?,
                 }
             }
@@ -1306,6 +1418,9 @@ impl AddArgs {
             .roster()?
             .member(&owner)
             .map(|member| RoleKey::from(member.role.as_str()));
+        // The clone may stand on another branch by now than the one that its push sends.
+        let pushed = self.push.as_ref().and_then(|push| push.branch.clone());
+        let branch = pushed.or_else(|| files.branch());
         let mut what = What {
             owner,
             task: self.task,
@@ -1313,8 +1428,10 @@ impl AddArgs {
             repo: files.repo,
             clone: files.clone,
             folder: files.folder,
+            branch,
             commit: files.commit,
             of_commit: self.commit.is_some(),
+            line,
             tree: Some(files.tree),
             lane,
             command: self.command,
@@ -1332,7 +1449,8 @@ impl AddArgs {
             carried_by: None,
             picked,
             push: self.push.map(|push| OfPush::Checks(push.run)),
-            adder: Adder { role, sends },
+            joins: None,
+            adder: Adder { role },
         };
         // Its answer takes the longest, so all else goes on beside it. What fails here is told where the answer is read.
         if let Some((repo, _)) = Queue::answers(&what, lanes)
@@ -1340,8 +1458,24 @@ impl AddArgs {
         {
             tracing::debug!(%error, "co run: GitHub's jobs are not asked for yet");
         }
+        // Where no other machine takes the rest, a member runs it here as any other.
+        let is_macos = what.mac.as_deref() == Some(MACOS) && what.push.is_none();
+        if is_macos && !is_managers {
+            let away = queue.starts(what.repo.as_ref(), Lane::Away, lanes)?;
+            if matches!(away, Starts::There(_)) {
+                return Err(what.asked_for(Managers::Macos)?);
+            }
+        }
         if queue.hosted(&what, lanes)? {
-            return Err(what.asked_for()?);
+            return Err(what.asked_for(Managers::Sandbox)?);
+        }
+        if let (Some(why), Some(repo)) = (&what.server, &what.repo)
+            && lanes.keeps_here(repo)
+        {
+            return Err(Refusal::new(format!(
+                "not queued: it runs on another machine alone ({why}), and `here` under `[leaves]` of `lanes.toml` keeps \
+                 {repo} on this one"
+            )));
         }
         if lanes.leaves(&what) {
             what.lane = Lane::Away;
@@ -1386,15 +1520,9 @@ impl AddArgs {
                               folder until it ends"
                 .to_owned(),
         };
-        let new = match (&what.repo, lanes.leaving()) {
-            (Some(repo), Some(leaves))
-                if lane == Lane::Away
-                    && leaves.changes_of(repo)
-                    && what.push.is_none() =>
-            {
-                what.new_files()?
-            }
-            _ => Vec::new(),
+        let new = match lane == Lane::Away && what.push.is_none() {
+            true => what.new_files()?,
+            false => Vec::new(),
         };
         let untold = match new.is_empty() {
             true => String::new(),
@@ -1516,7 +1644,11 @@ impl ListArgs {
         if !self.ids.is_empty() {
             let named = self.ids.iter().map(|id| queue.runs.one(*id));
             let named = named.collect::<Result<Vec<_>, _>>()?;
-            return lines(&named, &|push| queue.runs.checks_of(push));
+            let mut told = lines(&named, &|push| queue.runs.checks_of(push))?;
+            if named.iter().any(|seen| seen.state.open()) {
+                told.push_str("A message tells the owner of a run its end: nobody asks for it here.\n");
+            }
+            return Ok(told);
         }
         let mut seen = match self.all {
             true => queue.runs.all(),
@@ -1580,8 +1712,9 @@ impl Listed<'_> {
     /// What its file tells of its tests, once it ran; nothing where it started no test program. Where the file lacks it, the
     /// output is not read for the number: a list may hold every run there was.
     fn tests(&self) -> Option<String> {
-        let State::Ended(End::Passed | End::Failed(_) | End::Over(_) | End::Silent(_)) =
-            self.seen.state
+        let State::Ended(
+            End::Passed | End::Failed(_) | End::Over(_) | End::Silent(_) | End::Cut(_),
+        ) = self.seen.state
         else {
             return None;
         };
@@ -1828,6 +1961,33 @@ impl HoldArgs {
     }
 }
 
+impl AnewArgs {
+    fn run(self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
+        let company = queue.company;
+        if company.typed_for()?.is_none() && company.manager(company.reader()?)?.is_none()
+        {
+            return Err(Refusal::new(format!(
+                "the {} alone says what is compiled from nothing",
+                called(MANAGER)
+            )));
+        }
+        let line = self.request.map_or(Line::Main, Line::Request);
+        let of_versions = self.repo.as_str() == PROGRAM_REPOSITORY && line == Line::Main;
+        let beside = match of_versions {
+            true => Way::kept_builds(&company.home()?.work().join(BUILDS)).into(),
+            false => Vec::new(),
+        };
+        let went = queue.runs.compile_anew(&self.repo, line, &beside)?;
+        Ok(match went.as_slice() {
+            [] => "no run left anything compiled there\n".to_owned(),
+            went => went
+                .iter()
+                .map(|folder| format!("gone: {}\n", folder.display()))
+                .collect(),
+        })
+    }
+}
+
 impl TurnArgs {
     /// Hands the place, which this process has as its input, on to one that outlives it.
     fn starts(&self) -> Result<ExitCode, Refusal> {
@@ -1953,6 +2113,7 @@ impl CliCommand for RunCommand {
             RunCommand::Out(args) => args.run(&queue()?)?,
             RunCommand::Mend(args) => args.run(&queue()?)?,
             RunCommand::Hold(args) => args.run(&queue()?)?,
+            RunCommand::Anew(args) => args.run(&queue()?)?,
             RunCommand::Again(args) => args.run(ctx.company.daemon()?, OnRun::Again)?,
             RunCommand::Stop(args) => args.run(ctx.company.daemon()?, OnRun::Stop)?,
             RunCommand::Hand(args) => return args.run(&ctx.company),

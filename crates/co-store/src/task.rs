@@ -50,6 +50,7 @@ use co_core::{
     ChangeName,
     ChangeOpened,
     Chatted,
+    Critical,
     Designs,
     Event,
     Group,
@@ -182,10 +183,12 @@ pub use recall::{
 pub use shape::ShapeTold;
 pub use turn::{
     Asking,
+    Asks,
     Cast,
     Earlier,
     Entry,
     OpenFinding,
+    ROUND,
     Round,
     SINCE_LINKS,
     SINCE_SHARE,
@@ -391,6 +394,17 @@ pub struct Take {
     pub repos: Vec<Repo>,
 }
 
+/// How far a member came with a plan row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Summary {
+    /// When it was written.
+    pub at: At,
+    /// The id of the member who wrote it.
+    pub by: String,
+    /// The text.
+    pub text: String,
+}
+
 /// The owner's pause of a task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pause {
@@ -461,6 +475,8 @@ pub struct Task {
     pub points: BTreeMap<String, BTreeMap<PointId, PointAnswered>>,
     /// What the builder of a plan row said is still to come there after its merges, by row id.
     pub later: BTreeMap<String, Later>,
+    /// The newest summary of each plan row, by row id: what its member wrote as one, or said as it let the row go.
+    pub summaries: BTreeMap<String, Summary>,
     /// How far its member came with each plan row it last let go, by row id.
     pub row_lefts: IndexMap<String, Left>,
     /// Each member that ever took a plan row, by row id: one that gave it back stays.
@@ -727,6 +743,21 @@ impl Task {
                     self.wrote.entry(pr).or_default().insert(member);
                 }
                 self.row_takes.shift_remove(&row);
+                // What `co` or another member says of the work is no summary by who did it.
+                if self.names.get(&member) == Some(&left.name) {
+                    let said: Vec<String> = left
+                        .parts()
+                        .map(|(part, said)| format!("{part}: {said}"))
+                        .collect();
+                    if !said.is_empty() {
+                        let summary = Summary {
+                            at: event.at,
+                            by: member,
+                            text: said.join("\n"),
+                        };
+                        self.summaries.insert(row.clone(), summary);
+                    }
+                }
                 self.row_lefts.insert(row, (**left).clone());
             }
             Body::Unassigned(unassigned) => {
@@ -839,6 +870,12 @@ impl Task {
                 let url = decided.url.of(&*self).first().into_owned();
                 self.request_becomes(&url, |request| {
                     request.decides(decided.decision);
+                });
+            }
+            Body::PrHandedUp(handed) => {
+                let url = handed.url.of(&*self).first().into_owned();
+                self.request_becomes(&url, |request| {
+                    request.hands_up(handed.why.clone());
                 });
             }
             Body::PushCounts(counts) => {
@@ -1020,6 +1057,15 @@ impl Task {
             Body::PointAnswered(said) => {
                 let row = self.points.entry(said.row.clone()).or_default();
                 row.insert(said.answered.point, (**said).clone());
+            }
+            Body::Summed(summed) => {
+                let summary = Summary {
+                    at: event.at,
+                    by: self.member_id(&session).to_owned(),
+                    text: summed.text.clone(),
+                };
+                self.summaries
+                    .insert(Row::id_of(&summed.row).to_owned(), summary);
             }
             Body::Chatted(chatted) => self.chatted = Some((**chatted).clone()),
             Body::ReposAdded(added) => self.repos.extend(named(&added.repos)),
@@ -1221,9 +1267,28 @@ impl Task {
         self.without_owner.unwrap_or(Task::MERGES_WITHOUT_OWNER)
     }
 
-    /// Whether it links `pr` and asks the owner about each of its merges.
+    /// Whether it links `pr` and asks the owner about its merge.
     pub fn asks_owner(&self, pr: &impl NamesChange) -> bool {
-        !self.merges_without_owner() && self.prs.contains_key(pr)
+        self.owner_asked_for(pr).is_some()
+    }
+
+    /// Why it asks the owner about the merge of `pr`: a manager handed that up, or it asks about each of its merges. None
+    /// where it doesn't, or does not link `pr`.
+    pub fn owner_asked_for(&self, pr: &impl NamesChange) -> Option<Critical> {
+        if !self.prs.contains_key(pr) {
+            return None;
+        }
+        let handed = self.request(pr).and_then(LinkedRequest::handed);
+        handed
+            .map(|why| Critical::Handed(why.to_owned()))
+            .or_else(|| {
+                (!self.merges_without_owner()).then(|| Critical::Task(self.id.clone()))
+            })
+    }
+
+    /// Whether it asks the owner about the merge of any request.
+    pub fn asks_owner_of_any(&self) -> bool {
+        self.prs.keys().any(|pr| self.asks_owner(pr))
     }
 
     /// Since when it asks the owner about each merge; none while it does not.

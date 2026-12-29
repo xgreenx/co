@@ -1,6 +1,6 @@
-//! Which run may leave this machine: its files are those of a commit that a stranger reads at GitHub now, or such a
-//! commit's with changes of text that the search before a push passes, and its command is one that text answers, in plain
-//! words. The files go there with the words, so what nobody released yet stays.
+//! Which run may leave this machine: its files are those of a pushed commit, or such a commit's with changes of text that the
+//! search before a push passes, and no word of its command is a place on this machine. A private repository goes to the
+//! company's own machine alone, and only where the settings name it. What nobody released yet goes where no stranger reads it.
 
 use std::{
     collections::{
@@ -8,6 +8,7 @@ use std::{
         BTreeSet,
     },
     fmt,
+    fs,
     io,
     num::NonZeroUsize,
     path::{
@@ -19,36 +20,35 @@ use std::{
 use co_core::{
     At,
     CommandRunner,
-    CompanyRoles,
     Refuses,
     Repo,
-    RoleKey,
     Sha,
 };
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    Deserializer,
+    de::IgnoredAny,
+};
 
 use crate::{
     each::Each,
     entry::{
-        Adder,
+        Limit,
         What,
     },
-    lanes::{
-        NamedTests,
-        Program,
-    },
+    lanes::NamedTests,
     report::Report,
     runners::Runners,
 };
 
 mod door;
+mod files;
 mod git;
 mod hosted;
 mod machine;
 mod macos;
 mod nextest;
 mod offers;
-mod packages;
 mod seen;
 mod sends;
 
@@ -68,9 +68,7 @@ pub use hosted::{
 };
 pub use machine::{
     Ended,
-    Joins,
     Machine,
-    Parcel,
     Part,
     Reach,
 };
@@ -78,7 +76,6 @@ use macos::MacCode;
 use nextest::Nextest;
 pub(crate) use offers::FILE;
 pub use offers::Offers;
-use packages::Package;
 pub use seen::Look;
 use seen::{
     GitHub,
@@ -93,9 +90,6 @@ pub(crate) use sends::{
 /// Where GitHub shows its repositories.
 pub const GITHUB: &str = "https://github.com";
 
-/// The options of the browser tests whose value picks tests by name.
-const NAMING: [&str; 3] = ["-g", "--grep", "--grep-invert"];
-
 /// The folder that Playwright leaves behind.
 const LEFT_BEHIND: &str = "test-results";
 
@@ -104,23 +98,13 @@ const SUBMODULE: &str = "160000";
 const TEXT: [&str; 2] = ["100644", "100755"];
 const NO_FILE: &str = "000000";
 
-/// `[leaves.guarded]` of `lanes.toml`: whose changes of which repositories stay here until they are pushed, though those of
-/// others go.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Guarded {
-    roles: BTreeSet<RoleKey>,
-    repositories: BTreeSet<Repo>,
-}
+/// A key that an earlier version read and this one passes over.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Gone;
 
-impl Guarded {
-    /// Whether changes of `repo` that `adder` tests stay. Those of an adder without a known role stay too; each may send
-    /// theirs by saying so.
-    fn keeps(&self, repo: &Repo, adder: &Adder) -> bool {
-        let named = |role: &RoleKey| self.roles.contains(role);
-        self.repositories.contains(repo)
-            && !adder.sends
-            && adder.role.as_ref().is_none_or(named)
+impl<'de> Deserialize<'de> for Gone {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Gone, D::Error> {
+        IgnoredAny::deserialize(from).map(|IgnoredAny| Gone)
     }
 }
 
@@ -130,18 +114,17 @@ impl Guarded {
 pub struct Leaves {
     /// The folder of the other machine below the home folder: its `address`, its host key and the key that hands in jobs.
     pub(crate) machine: Option<PathBuf>,
-    /// The repositories whose runs go there by themselves, as do those of one that the settings name nowhere. For any other
-    /// its `away` script sends them.
-    #[serde(default)]
-    pub(crate) repositories: BTreeSet<Repo>,
-    /// The commands that text answers.
-    pub(crate) programs: Vec<Program>,
-    /// The repositories whose changes may go before they are pushed; of any other its pushed commits go alone.
-    #[serde(default)]
-    unpushed: BTreeSet<Repo>,
-    /// Those of them of which some members' changes stay all the same.
-    #[serde(default)]
-    guarded: Guarded,
+    /// The repositories whose runs stay on this machine: every other one goes, a private one too. Without this list a private
+    /// one stays.
+    here: Option<BTreeSet<Repo>>,
+    #[serde(default, rename = "programs")]
+    _programs: Gone,
+    #[serde(default, rename = "repositories")]
+    _repositories: Gone,
+    #[serde(default, rename = "unpushed")]
+    _unpushed: Gone,
+    #[serde(default, rename = "guarded")]
+    _guarded: Gone,
     /// How a part of a branch's name begins whose work nobody outside may see before it is merged.
     unseen: Vec<String>,
     /// The reasons to go ahead whose runs any machine answers; every other needs this one.
@@ -149,9 +132,8 @@ pub struct Leaves {
     front: BTreeSet<String>,
     /// The threads of one place there: browser tests that ask for more workers lose the machine before their end.
     threads: NonZeroUsize,
-    /// The names of the files that say which packages a run needs: that machine holds those of `main` alone.
-    #[serde(default)]
-    pins: BTreeSet<String>,
+    #[serde(default, rename = "pins")]
+    _pins: Gone,
     /// How the tests of each repository that start a sandbox are known.
     #[serde(default)]
     hosted: BTreeMap<Repo, Hosted>,
@@ -161,22 +143,22 @@ pub struct Leaves {
 }
 
 impl Leaves {
-    /// Whether the changes of `repo` may go before they are pushed.
-    pub fn changes_of(&self, repo: &Repo) -> bool {
-        self.unpushed.contains(repo)
+    /// Whether the runs of `repo` stay on this machine.
+    pub(crate) fn stays(&self, repo: &Repo) -> bool {
+        self.here.as_ref().is_some_and(|here| here.contains(repo))
     }
 
-    /// Each name in `guarded` that guards nothing: a role that `roles` lacks, or a repository whose changes stay anyway.
-    pub fn idle_guards(&self, roles: &CompanyRoles) -> Vec<String> {
-        let Guarded {
-            roles: guarded,
-            repositories,
-        } = &self.guarded;
-        let unknown = guarded.iter().filter(|role| !roles.has(role.as_str()));
-        let unknown = unknown.map(|role| format!("{role}, no role of roles.toml"));
-        let idle = repositories.difference(&self.unpushed);
-        let idle = idle.map(|repo| format!("{repo}, which `unpushed` does not name"));
-        unknown.chain(idle).collect()
+    /// Whether a test that `what` picks starts a sandbox, so that no run that a session holds can pass it, on this machine
+    /// either.
+    pub fn hosts(&self, what: &What, runner: &dyn CommandRunner) -> Result<bool, Stays> {
+        let (Some(repo), Some(tree)) = (&what.repo, &what.tree) else {
+            return Ok(false);
+        };
+        let Some(hosted) = self.hosted(repo) else {
+            return Ok(false);
+        };
+        let git = Git::of(&what.clone, runner);
+        Ok(hosted.picked(&git, tree, &what.command)?.is_some())
     }
 
     /// How the tests of `repo` that start a sandbox are known.
@@ -231,7 +213,9 @@ impl Goes {
             Err(Stays::Amiss(why)) => Goes::Not(why.clone()),
             Err(Stays::Here(why)) if what.server.is_some() => Goes::Not(why.clone()),
             Err(Stays::Here(why) | Stays::Shut(why)) => Goes::Here(why.clone()),
-            Err(lost @ Stays::Lost(_)) => Goes::Here(lost.to_string()),
+            Err(ended @ (Stays::Unsigned(_) | Stays::Lost(_) | Stays::Cut(_))) => {
+                Goes::Here(ended.to_string())
+            }
         }
     }
 }
@@ -248,9 +232,15 @@ pub enum Stays {
     /// Nobody can tell now; a later look may.
     #[error("{0}")]
     Shut(String),
+    /// The program that signs in to GitHub failed, and said this. It may for now, or for good.
+    #[error("git's sign-in to GitHub failed: {0}")]
+    Unsigned(String),
     /// The other machine began it and gave no end; these are the last lines that it said. A later try may end.
     #[error("the other machine was lost before the end")]
     Lost(Vec<String>),
+    /// The other machine ended it at this limit, as it would again.
+    #[error("it was {0}")]
+    Cut(Limit),
 }
 
 impl Refuses for Stays {}
@@ -272,7 +262,11 @@ impl Stays {
                 told.push(format!("the files did not all go over: {error}"));
                 Stays::Lost(told)
             }
-            Stays::Here(_) | Stays::Amiss(_) | Stays::Shut(_) => self,
+            Stays::Here(_)
+            | Stays::Amiss(_)
+            | Stays::Shut(_)
+            | Stays::Unsigned(_)
+            | Stays::Cut(_) => self,
         }
     }
 
@@ -289,9 +283,10 @@ pub struct Job {
     pub repo: Repo,
     /// The commit whose files it tests: a public one, or changes on such a one that no branch holds.
     pub commit: Sha,
-    /// The [`main`](Shown::main) that GitHub shows to strangers, where the difference from a commit of its line, or of the
-    /// commit's own, may go in place of all files.
-    pub shown: Option<Sha>,
+    /// The tree of those files.
+    pub tree: Sha,
+    /// Whose work it is: the other machine keeps a folder for each branch, with all that was built in it.
+    pub branch: String,
     /// The words of the command.
     pub command: Vec<String>,
     /// Which of GitHub's machines run it, once the commit is pushed to a branch of its own; none for the other machine.
@@ -301,10 +296,22 @@ pub struct Job {
 }
 
 impl Job {
+    /// The branch whose folder there `what` builds in: the one its clone stands on, else what `shown` calls its commit. A run
+    /// of a commit asks for that first, since its clone may stand elsewhere.
+    fn line(what: &What, shown: &Shown) -> String {
+        let headed = || shown.headed(what.commit.as_ref()?);
+        let stands = what.branch.clone();
+        let line = match what.of_commit {
+            true => headed().or(stands),
+            false => stands.or_else(headed),
+        };
+        line.unwrap_or_else(|| "no-branch".to_owned())
+    }
+
     /// Whether one call takes it along with `first`: both are on the same files.
     fn goes_with(&self, first: &Job) -> bool {
-        (&self.repo, &self.commit, &self.shown)
-            == (&first.repo, &first.commit, &first.shown)
+        (&self.repo, &self.commit, &self.branch)
+            == (&first.repo, &first.commit, &first.branch)
     }
 
     /// The one that does all of `jobs`, which go together, in their order; none for no job.
@@ -326,6 +333,25 @@ impl Job {
             command,
             ..first.clone()
         })
+    }
+
+    /// What the other machine is asked: how many words follow and each of them, then how long the tar behind it is.
+    fn order(&self, files: usize) -> io::Result<Vec<u8>> {
+        let names = [self.repo.as_str(), &self.branch];
+        let words = names
+            .into_iter()
+            .chain(self.command.iter().map(String::as_str));
+        let words: Vec<&str> = words.collect();
+        if words.iter().any(|word| word.contains('\0')) {
+            return Err(io::Error::other("a word holds a zero byte"));
+        }
+        let mut order = format!("{}\n", words.len());
+        for word in words {
+            order.push_str(word);
+            order.push('\0');
+        }
+        order.push_str(&format!("{files}\n"));
+        Ok(order.into_bytes())
     }
 
     /// The tests and their modules that a member's `command` picks and macOS alone runs: the other machine leaves them out.
@@ -359,6 +385,8 @@ pub enum Readers {
     Anybody,
     /// The company's own machine alone.
     Machine,
+    /// That machine, which works on a private repository: its files may name the company, and hold no secret.
+    Within,
 }
 
 /// The search before a push, for what strangers may not read.
@@ -398,6 +426,8 @@ pub struct Away<'a> {
     pub search: &'a dyn Search,
     /// What runs git.
     pub runner: &'a dyn CommandRunner,
+    /// The folder that keeps which commits may go: the search passed all of each, or GitHub shows it.
+    pub searched: &'a Path,
 }
 
 impl Away<'_> {
@@ -426,6 +456,11 @@ impl Away<'_> {
         else {
             return Err(Stays::here("it is of no commit"));
         };
+        if self.leaves.stays(repo) {
+            return Err(Stays::Here(format!(
+                "the settings keep {repo} on this machine"
+            )));
+        }
         let git = Git::of(&what.clone, self.runner);
         let github = GitHub {
             address: self.github,
@@ -433,10 +468,10 @@ impl Away<'_> {
         };
         let shown = match look {
             Some(look) => look.came(),
-            None => github.shown(&git, repo),
+            None => github.shown(&git, (repo, self.leaves.here.is_some())),
         }?;
         let files = Files {
-            own: git.beyond(commit, &shown.heads)?,
+            own: git.beyond(commit, &shown.heads())?,
             git: &git,
             commit,
             tree,
@@ -444,19 +479,21 @@ impl Away<'_> {
             shown,
         };
         if what.github.is_some() {
-            let (goes, shows) = self.leaving(what, repo, &files, Readers::Anybody)?;
+            let (goes, shows) = self.leaving(&files, Readers::Anybody)?;
             if !shows && !what.public {
                 return Err(Stays::here(
                     "GitHub does not show these files yet; `--public` lets everybody read them there while it runs",
                 ));
             }
             Whole::acts_as_main(&git, &files.shown.main, &goes)?;
+            let tree = git.tree_of(&goes)?;
             return Ok(Job {
                 repo: repo.clone(),
                 // A commit of its own: a request's checks stand on the one that GitHub shows, and its branch and its end are
                 // found by it.
-                commit: git.commit_now(&goes, &git.tree_of(&goes)?)?,
-                shown: None,
+                commit: git.commit_now(&goes, &tree)?,
+                tree,
+                branch: Job::line(what, &files.shown),
                 command,
                 hosted: what.github,
                 runners: self.runners.clone(),
@@ -466,27 +503,7 @@ impl Away<'_> {
             true => Readers::Anybody,
             false => Readers::Machine,
         };
-        let (goes, _) = self.leaving(what, repo, &files, readers)?;
-        let builds_rust = what.command.first().is_some_and(|word| word == "cargo");
-        let pinned = |commit| self.pinned(&git, commit, builds_rust);
-        if pinned(&goes)? != pinned(&files.shown.main)? {
-            return Err(Stays::here(
-                "it names other packages or submodules than main, and the other machine holds those of main",
-            ));
-        }
-        if builds_rust
-            && let Some(Package { name, version, .. }) =
-                Package::beyond(&git, &goes, &files.shown.main)?.first()
-        {
-            return Err(Stays::Here(format!(
-                "it needs {name} {version}, and the other machine holds the packages of main"
-            )));
-        }
-        if let Some(file) = git.filtered(&goes)? {
-            return Err(Stays::Here(format!(
-                "git writes {file} otherwise than it holds it, by a filter"
-            )));
-        }
+        let (goes, _) = self.leaving(&files, readers)?;
         Away::for_mac(&git, &goes, &what.command)?;
         let (commit, command) = match &what.in_turn {
             Some(turn) => (git.commit(&goes, &turn.tree)?, turn.command(command)),
@@ -502,9 +519,9 @@ impl Away<'_> {
         };
         Ok(Job {
             repo: repo.clone(),
+            tree: git.tree_of(&commit)?,
+            branch: Job::line(what, &files.shown),
             commit,
-            // The files that a run in turn lays go whole.
-            shown: what.in_turn.is_none().then_some(files.shown.main),
             command,
             hosted: None,
             runners: self.runners.clone(),
@@ -512,76 +529,180 @@ impl Away<'_> {
     }
 
     /// The commit of `files` that may leave for `readers`, and whether GitHub shows it.
-    fn leaving(
-        &self,
-        what: &What,
-        repo: &Repo,
-        files: &Files<'_>,
-        readers: Readers,
-    ) -> Result<(Sha, bool), Stays> {
-        self.unseen(files)?;
+    fn leaving(&self, files: &Files<'_>, readers: Readers) -> Result<(Sha, bool), Stays> {
+        if readers == Readers::Anybody {
+            if files.shown.private {
+                return Err(Stays::here("GitHub shows its repository to no stranger"));
+            }
+            self.unseen(files)?;
+        }
+        self.submodules(files.git, files.tree)?;
+        if files.shown.private {
+            let (nothing, main) = files.git.by_itself(&files.shown.main)?;
+            self.searched_once(files.git, (&nothing, &main), &files.shown.main)
+                .map_err(|why| match why {
+                    Stays::Here(why) => Stays::Here(format!("{why}, in its main")),
+                    why => why,
+                })?;
+        }
         let public = files.public()?;
         if files.git.tree_of(&public)? == *files.tree {
+            if files.shown.private {
+                self.searched_whole(files.git, &files.shown.main, files.tree)?;
+            }
             return Ok((public, true));
         }
-        if !self.leaves.changes_of(repo) {
-            return Err(Stays::Here(format!(
-                "what {repo} holds no pushed commit of stays on this machine: git push"
-            )));
+        let readers = match files.shown.private {
+            true => Readers::Within,
+            false => readers,
+        };
+        let made = self.changes(files, &public, readers)?;
+        if files.shown.private {
+            self.searched_whole(
+                files.git,
+                &files.shown.main,
+                &files.git.tree_of(&made)?,
+            )?;
         }
-        if self.leaves.guarded.keeps(repo, &what.adder) {
-            let whose = match &what.adder.role {
-                Some(role) => format!("of the role {role}"),
-                None => "of nobody whose role is known".to_owned(),
-            };
-            return Err(Stays::Here(format!(
-                "changes {whose} in {repo} stay on this machine until they are pushed; `--server \"<why>\"` lets this run go"
-            )));
-        }
-        Ok((self.changes(files, &public, readers)?, false))
+        Ok((made, false))
     }
 
-    /// Whether a test that `what` picks starts a sandbox, so that no run that a session holds can pass it.
-    pub fn hosts(&self, what: &What) -> Result<bool, Stays> {
-        let (Some(repo), Some(tree)) = (&what.repo, &what.tree) else {
+    /// Passes all that `tree` of a private repository holds beyond `base`: nobody searched a commit of its branches because
+    /// strangers read it.
+    fn searched_whole(&self, git: &Git<'_>, base: &Sha, tree: &Sha) -> Result<(), Stays> {
+        self.searched(git, base, &git.commit(base, tree)?, Readers::Within)
+    }
+
+    /// Passes `commit` on `base`, which stand for all of `whole`: once found clean it is not searched again.
+    fn searched_once(
+        &self,
+        git: &Git<'_>,
+        (base, commit): (&Sha, &Sha),
+        whole: &Sha,
+    ) -> Result<(), Stays> {
+        let passed = self.searched.join(whole.as_str());
+        if passed.exists() {
+            return Ok(());
+        }
+        self.searched(git, base, commit, Readers::Within)?;
+        self.keeps(whole);
+        Ok(())
+    }
+
+    /// Keeps that `commit` may go: no later run asks about it.
+    fn keeps(&self, commit: &Sha) {
+        let passed = self.searched.join(commit.as_str());
+        let kept =
+            fs::create_dir_all(self.searched).and_then(|()| fs::write(&passed, ""));
+        if let Err(error) = kept {
+            tracing::warn!(path = %passed.display(), %error, "co run: a commit is searched again at the next run");
+        }
+    }
+
+    /// Passes the submodules of `tree`, whose files go along: each is a commit that GitHub shows to strangers, or the search
+    /// passed over all of it.
+    fn submodules(&self, git: &Git<'_>, tree: &Sha) -> Result<(), Stays> {
+        let listed = git.listed(tree)?;
+        let entries = listed.split_terminator('\0').filter_map(|entry| {
+            let (kind, path) = entry.split_once('\t')?;
+            kind.starts_with(SUBMODULE).then_some((kind, path))
+        });
+        for (kind, path) in entries {
+            let commit = kind
+                .rsplit(' ')
+                .next()
+                .and_then(|id| id.parse::<Sha>().ok());
+            let commit =
+                commit.ok_or_else(|| Stays::unread(format!("submodule {path}")))?;
+            let clone = git.clone.join(path);
+            // Without its own git folder, git there would answer for the clone around it.
+            if !clone.join(".git").exists() {
+                return Err(Stays::Amiss(format!(
+                    "the clone lacks the submodule {path}: git submodule update --init --recursive"
+                )));
+            }
+            let within = Git::of(&clone, self.runner);
+            if !within.holds(&commit)? {
+                return Err(Stays::Amiss(format!(
+                    "the clone lacks the commit of its submodule {path}: git submodule update --init --recursive"
+                )));
+            }
+            self.passes_whole(&within, &commit)
+                .map_err(|why| match why {
+                    Stays::Here(why) => {
+                        Stays::Here(format!("{why}, in its submodule {path}"))
+                    }
+                    why => why,
+                })?;
+            self.submodules(&within, &within.tree_of(&commit)?)?;
+        }
+        Ok(())
+    }
+
+    /// Passes `commit` of the submodule at `git`, once for all runs.
+    fn passes_whole(&self, git: &Git<'_>, commit: &Sha) -> Result<(), Stays> {
+        if self.searched.join(commit.as_str()).exists() {
+            return Ok(());
+        }
+        if self.shows(git, commit)? {
+            self.keeps(commit);
+            return Ok(());
+        }
+        let (nothing, whole) = git.by_itself(commit)?;
+        self.searched_once(git, (&nothing, &whole), commit)
+    }
+
+    /// Whether GitHub shows `commit` of the submodule at `git` to strangers.
+    fn shows(&self, git: &Git<'_>, commit: &Sha) -> Result<bool, Stays> {
+        let remote = git.or_none(&["config", "--get", "remote.origin.url"])?;
+        let Some(repo) = Repo::of_remote(remote.trim()) else {
             return Ok(false);
         };
-        let Some(hosted) = self.leaves.hosted(repo) else {
-            return Ok(false);
+        let github = GitHub {
+            address: self.github,
+            runner: self.runner,
         };
-        let git = Git::of(&what.clone, self.runner);
-        Ok(hosted.picked(&git, tree, &what.command)?.is_some())
+        match github.shown(git, (&repo, false)) {
+            Ok(shown) => Ok(git.beyond(commit, &shown.heads())?.is_empty()),
+            Err(Stays::Here(_)) => Ok(false),
+            Err(why) => Err(why),
+        }
+    }
+
+    /// Passes what `commit` changes on `base` where the search finds nothing that `readers` may not read.
+    fn searched(
+        &self,
+        git: &Git<'_>,
+        base: &Sha,
+        commit: &Sha,
+        readers: Readers,
+    ) -> Result<(), Stays> {
+        match self.search.finds(git.clone, base, commit, readers) {
+            Ok(None) => Ok(()),
+            Ok(Some(found)) => {
+                let found: Vec<&str> = found
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .collect();
+                let found: String = found.join("; ").chars().take(300).collect();
+                Err(Stays::Here(format!(
+                    "the search before a push stops its changes: {found}"
+                )))
+            }
+            Err(why) => Err(Stays::Shut(format!(
+                "the search before a push did not run: {why}"
+            ))),
+        }
     }
 
     /// The words that the other machine gets: `what`'s own, in its folder.
     fn command(&self, what: &What) -> Result<Vec<String>, Stays> {
         let command = &what.command;
+        if let Some(place) = command.iter().find(|word| Word(word).is_here()) {
+            return Err(Stays::Here(format!("{place:?} is a place on this machine")));
+        }
         let browser = command.iter().any(|word| word == "playwright");
-        let befores = [""].into_iter().chain(command.iter().map(String::as_str));
-        if let Some((_, odd)) = befores
-            .zip(command)
-            .find(|(before, word)| !Word(word).goes(before, browser))
-        {
-            let why = format!("the other machine takes plain words alone, not {odd:?}");
-            return Err(match odd.contains(' ') {
-                true => Stays::Amiss(format!(
-                    "{why}: write each word by itself, without quotes around them"
-                )),
-                false => Stays::Here(why),
-            });
-        }
-        if !self
-            .leaves
-            .programs
-            .iter()
-            .any(|program| program.starts(command))
-        {
-            let asked: Vec<&str> = command.iter().take(3).map(String::as_str).collect();
-            return Err(Stays::Here(format!(
-                "text from another machine does not answer `{}`",
-                asked.join(" ")
-            )));
-        }
         let threads = self.leaves.threads;
         if browser
             && Word::workers(command).any(|asked| {
@@ -597,11 +718,6 @@ impl Away<'_> {
         let folder = what.folder.to_string_lossy();
         if folder.is_empty() {
             return Ok(command.clone());
-        }
-        if !Word(&folder).plain() {
-            return Err(Stays::Here(format!(
-                "the other machine takes plain words alone, not the folder {folder:?}"
-            )));
         }
         let within = ["env", "-C", &folder].map(str::to_owned);
         Ok(within.into_iter().chain(command.iter().cloned()).collect())
@@ -631,28 +747,7 @@ impl Away<'_> {
         }
     }
 
-    /// The submodules of `commit` and its files that name packages, each as git holds it; but for a run that `builds_rust`
-    /// those that cargo reads nothing of.
-    fn pinned(
-        &self,
-        git: &Git<'_>,
-        commit: &Sha,
-        builds_rust: bool,
-    ) -> Result<Vec<String>, Stays> {
-        let entries = git.listed(commit)?;
-        let named = |entry: &&str| {
-            let file = entry.rsplit(['\t', '/']).next().unwrap_or_default();
-            let is_read = !builds_rust || !Package::OF_NODE.contains(&file);
-            entry.starts_with(SUBMODULE) || (is_read && self.leaves.pins.contains(file))
-        };
-        Ok(entries
-            .split_terminator('\0')
-            .filter(named)
-            .map(str::to_owned)
-            .collect())
-    }
-
-    /// Refuses what GitHub does not show and nobody released: a commit that no branch holds; the work of a hidden branch,
+    /// Refuses what strangers may not read yet: a commit that no branch holds; the work of a hidden branch,
     /// where the clone stood on it since the run was added or where it shares a commit of `own` with the run's; and a file
     /// of theirs that is one of such a branch's own.
     fn unseen(&self, files: &Files<'_>) -> Result<(), Stays> {
@@ -685,8 +780,8 @@ impl Away<'_> {
             ])?;
             if holding.is_empty() {
                 return Err(Stays::Amiss(
-                    "GitHub does not show its commit, and no branch holds it: --mac unpublished for work on a finding \
-                     that is not public yet, else git switch -c <branch>"
+                    "GitHub does not show its commit, and no branch holds it: git switch -c <branch>, or for work on a \
+                     finding that is not public yet let the run go without `--public`"
                         .to_owned(),
                 ));
             }
@@ -704,8 +799,9 @@ impl Away<'_> {
             return Ok(());
         }
         let paths = git.files(tree)?;
+        let heads = files.shown.heads();
         let shares = |branches: &[&str]| -> Result<Option<String>, Stays> {
-            let theirs = git.objects(branches, &files.shown.heads)?;
+            let theirs = git.objects(branches, &heads)?;
             if own.iter().any(|one| theirs.contains(one.as_str())) {
                 return Ok(Some("its commit holds work of it".to_owned()));
             }
@@ -754,7 +850,8 @@ impl Away<'_> {
             .collect();
         let tree = git.without(tree, &left)?;
         let mut changed = git.changed(base, &tree)?;
-        changed.retain(|change| change.mode != NO_FILE);
+        // The files of a submodule were passed by themselves.
+        changed.retain(|change| ![NO_FILE, SUBMODULE].contains(&change.mode.as_str()));
         let unread = |change: &Change| {
             let path = &change.path;
             Stays::Here(format!(
@@ -776,23 +873,8 @@ impl Away<'_> {
             return Err(unread(change));
         }
         let made = git.commit(base, &tree)?;
-        match self.search.finds(git.clone, base, &made, readers) {
-            Ok(None) => Ok(made),
-            Ok(Some(found)) => {
-                let found: Vec<&str> = found
-                    .lines()
-                    .map(str::trim)
-                    .filter(|line| !line.is_empty())
-                    .collect();
-                let found: String = found.join("; ").chars().take(300).collect();
-                Err(Stays::Here(format!(
-                    "the search before a push stops its changes: {found}"
-                )))
-            }
-            Err(why) => Err(Stays::Shut(format!(
-                "the search before a push did not run: {why}"
-            ))),
-        }
+        self.searched(git, base, &made, readers)?;
+        Ok(made)
     }
 }
 
@@ -822,53 +904,21 @@ impl Files<'_> {
     }
 }
 
-/// A word of a command, which no shell reads on its way.
+/// A word of a command, which goes as it is: no shell reads it on its way.
 struct Word<'w>(&'w str);
 
-impl<'w> Word<'w> {
-    /// Whether the other machine may read it behind `before`. In a command of browser tests a name of a test goes as one
-    /// word, whatever it holds but a place on this machine.
-    fn goes(&self, before: &str, browser: bool) -> bool {
-        if browser && NAMING.contains(&before) {
-            return self.names();
-        }
-        match self.0.split_once('=') {
-            Some((option, name)) if browser && NAMING.contains(&option) => {
-                Word(name).names()
-            }
-            _ => self.plain(),
-        }
-    }
-
-    /// Whether it names no place on this machine, behind a sign or an option's letter either, and no shell reads it
-    /// otherwise.
-    fn plain(&self) -> bool {
+impl Word<'_> {
+    /// Whether it names a place on this machine, which another one lacks: a path from the root, from a home folder or out of
+    /// the checkout, behind a sign or an option's letter too.
+    fn is_here(&self) -> bool {
         let word = self.0;
-        let known = |c: char| c.is_ascii_alphanumeric() || "_:=.,/@+-".contains(c);
-        let letter = word.starts_with('-') && !word.starts_with("--");
-        !word.is_empty()
-            && word.chars().all(known)
-            && !word.contains("..")
-            && !(letter && word.contains('/'))
-            && self.before(&['/']).all(|before| {
-                before.is_some_and(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
-            })
-    }
-
-    /// Whether it is a name of tests, in one line, that holds no place on this machine.
-    fn names(&self) -> bool {
-        !self.0.is_empty()
-            && self.0.chars().all(|c| matches!(c, ' '..='~'))
-            && self.before(&['/', '~']).all(|before| {
-                before.is_some_and(|c| c.is_ascii_alphanumeric() || "_.".contains(c))
-            })
-    }
-
-    /// What stands before each of `signs` in it; none at its start.
-    fn before(&self, signs: &'w [char]) -> impl Iterator<Item = Option<char>> + 'w {
-        let word = self.0;
-        word.match_indices(signs)
-            .map(move |(at, _)| word[..at].chars().next_back())
+        let letter = word.starts_with('-') && word.chars().nth(2) == Some('/');
+        let within = |c: char| c.is_alphanumeric() || "_.-@*?])}".contains(c);
+        let begins = word.match_indices(['/', '~']).any(|(at, _)| {
+            let before = word[..at].chars().next_back();
+            !before.is_some_and(within)
+        });
+        begins || letter || word.split(|c: char| !within(c)).any(|part| part == "..")
     }
 
     /// How many workers `command` asks for, each time it says so.

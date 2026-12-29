@@ -21,6 +21,7 @@ use co_callers::{
     Readers,
     Shelf,
     Switched,
+    USUAL,
     Whose,
 };
 use co_core::{
@@ -197,12 +198,15 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
         place: Some(1),
         quiet: false,
         slow_server: None,
+        compiled_anew: Default::default(),
         cleared: None,
+        unsent: None,
         tested: None,
         tells: None,
         finds: None,
         shut: None,
         losses: 0,
+        unsigned: 0,
         ended: Some(at),
         end: Some(End::Failed(Some(1))),
     };
@@ -305,6 +309,7 @@ impl Built for Asked<'_> {
             clippy: nowhere,
             compiler: Compiler::SERVES,
             toolchain: None,
+            read_by: &USUAL,
             typescript: nowhere,
             whose: Whose::Ours,
             opened: Opened::default(),

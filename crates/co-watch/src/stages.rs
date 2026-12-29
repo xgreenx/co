@@ -36,7 +36,6 @@ use co_core::{
     daemon::Serves,
 };
 use co_github::{
-    Checks,
     GitHub,
     Part as Worker,
 };
@@ -62,7 +61,7 @@ use co_messages::{
     },
 };
 use co_store::{
-    Lacks,
+    Movers,
     Next,
     Requested,
     Row,
@@ -85,16 +84,11 @@ use co_store::{
         Of,
         Task,
         Tasks as _,
-        Uncovered,
     },
 };
 use jiff::Timestamp;
 
 use crate::{
-    hook::left::{
-        Left,
-        Reviewed,
-    },
     placeline::{
         Finished,
         PlaceLine,
@@ -108,11 +102,6 @@ use crate::{
     taken::{
         Rests,
         Taken,
-    },
-    unsaid::{
-        KnowsYes,
-        Unasked,
-        Words,
     },
 };
 
@@ -133,9 +122,9 @@ pub struct StageReads<G> {
     pub standings: Arc<OpenRequests>,
     /// Tells the commit of each merge.
     pub github: Arc<G>,
-    /// What the owner's decisions say of the requests that name them.
-    pub yes: Arc<dyn KnowsYes>,
-    /// Which approves a request needs, and who is off the staff.
+    /// Whose move each open request waits for.
+    pub movers: Arc<dyn Movers>,
+    /// Which rows ask for a design first.
     pub settings: Settings,
     /// The settings, whose table of times each ask reads.
     pub build: Build,
@@ -344,8 +333,8 @@ impl OpenRow<'_> {
 }
 
 impl<G> StageReads<G> {
-    /// How each open one of `prs` stands, by its checks and its approves as `kept` holds them, and by who is `waiting` for
-    /// a place.
+    /// How each open one of `prs` stands: whether it is a draft, as `kept` holds it and by who is `waiting` for a place, and
+    /// else whose move it waits for.
     fn open(
         &self,
         prs: &BTreeSet<PullRequestRef>,
@@ -353,20 +342,10 @@ impl<G> StageReads<G> {
         waiting: &[Finished],
         told: &mut Told,
     ) -> Result<(), Refusal> {
-        let known = prs.iter().filter_map(|pr| {
-            let standing = kept.of(pr)?;
-            Some((pr, standing, standing.ci.as_ref()?))
-        });
-        let known: Vec<_> = known.collect();
-        let set = self.settings.now();
-        let reviewed: Vec<Option<Reviewed>> = self.staff.read(|index, roster| {
-            let gone = roster.gone(&set.limits);
-            let of = |(pr, ..): &(&PullRequestRef, _, _)| {
-                Reviewed::of(pr, "", (index, roster), &gone, &set.config)
-            };
-            known.iter().map(of).collect()
-        })?;
-        for ((pr, standing, ci), reviewed) in known.into_iter().zip(reviewed) {
+        let known = prs
+            .iter()
+            .filter_map(|pr| Some((pr, kept.of(pr)?.ci.as_ref()?)));
+        for (pr, ci) in known {
             if ci.draft {
                 let in_line = |one: &Finished| {
                     one.own.as_ref() == Some(pr) && one.tip.head == ci.head
@@ -378,37 +357,11 @@ impl<G> StageReads<G> {
                 told.stands.insert(pr.clone(), stands);
                 continue;
             }
-            let Some(reviewed) = reviewed else { continue };
-            let listed = standing.whole_files();
-            let words = Words {
-                yes: &Unasked {
-                    yes: &*self.yes,
-                    listed: listed.is_some(),
-                },
-                config: &set.config,
-            };
-            let diffs = || Ok(listed.flatten());
-            let at = (&ci.head, &words);
-            let left = reviewed.left(at, standing, diffs, &mut kept.carried());
-            let lacks = match left {
-                Ok(Left::Changes) => Lacks::Changes,
-                Ok(Left::Reviews(groups)) => Lacks::Approves(groups),
-                Ok(Left::Word(unsaid)) => match unsaid.roles {
-                    // Its author names another decision, or leaves out what this one lacks.
-                    roles if roles.iter().any(Uncovered::is_denied) => Lacks::Changes,
-                    roles => Lacks::Approves(
-                        roles.iter().map(|one| vec![one.role.to_owned()]).collect(),
-                    ),
-                },
-                Ok(Left::Line(_)) => Lacks::Nothing,
-                Err(error) => {
-                    told.fails(&format!("{pr}: {error}"));
-                    continue;
-                }
-            };
-            let checks = Checks::from(ci);
-            told.stands
-                .insert(pr.clone(), Requested::Open { checks, lacks });
+            // One that nobody judged yet, or that changed since, is told once the daemon judged it: a guess would be a
+            // second answer.
+            if let Some(mover) = self.movers.current(pr) {
+                told.stands.insert(pr.clone(), Requested::Open(mover));
+            }
         }
         Ok(())
     }
@@ -636,6 +589,9 @@ impl<G> StageReads<G> {
                         false => stands.clone(),
                     },
                 }),
+                None if kept.of(pr).is_some_and(|one| one.ci.is_some()) => {
+                    Err(format!("nobody has judged yet what {pr} waits for"))
+                }
                 None if kept.of(pr).is_some() => {
                     Err(format!("GitHub tells nothing of the checks of {pr}"))
                 }

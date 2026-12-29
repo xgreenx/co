@@ -16,6 +16,7 @@ use std::{
 use co_core::{
     AnsweredPoint,
     Assigned,
+    Body,
     NamesChange as _,
     PointAnswer,
     PrLinked,
@@ -513,7 +514,7 @@ fn a_link_asks_nothing_of_a_row_that_it_does_not_take() -> Outcome {
 }
 
 /// Breaks: link the member's only open row, which it has not begun, with a point unanswered; ask again of a request that is
-/// for its row already; take an answer about a row that the link does not take; or take the row where the points are open by
+/// for its row already; take an answer about a row that the link does not take; end the conversation as at another piece; or take the row where the points are open by
 /// the time of the write.
 #[test]
 fn a_link_that_takes_a_row_asks_about_its_points_before_it() -> Outcome {
@@ -588,6 +589,12 @@ fn a_link_that_takes_a_row_asks_about_its_points_before_it() -> Outcome {
         case.kept("Oven")?,
         ["P-0001.1=as asked", "P-0002.1=as asked"]
     );
+    let events = case.desk.store().events(id.as_str())?;
+    let joins = events.iter().find_map(|event| match &event.body {
+        Body::Taken(taken) => taken.said.joins.clone(),
+        _ => None,
+    });
+    assert_eq!(joins.as_deref(), Some("Oven"), "it is work under way");
     let oven = vec![co.open_row(id, "Oven")?];
     assert_eq!(
         co.rows_answered(id, Some(&name), oven, &[])?.len(),

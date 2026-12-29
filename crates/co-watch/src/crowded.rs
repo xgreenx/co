@@ -345,7 +345,7 @@ impl AsPiece for Change<'_> {
 /// How a draft in line stands before it is marked ready.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stands {
-    /// The lints wait for the build of its last commit.
+    /// The lints wait for the build of its last commit, or a run still checks a push to its branch.
     Unbuilt,
     /// Something keeps it a draft, and what its author does.
     Held(String),

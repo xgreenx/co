@@ -15,6 +15,7 @@ use std::{
     fs,
     io,
     os::unix::fs::{
+        MetadataExt as _,
         PermissionsExt as _,
         symlink,
     },
@@ -362,6 +363,53 @@ fn a_reader_reads_no_closed_file_but_an_open_one_and_switches_the_lock_off() -> 
     Ok(())
 }
 
+/// Breaks: leave the readers' `kept` out of their profile; keep the lock's own folder with what stands beside it, and no
+/// lead lays the next lock; write it before the open paths, and the open file in it is
+/// removed; or let a folder above it be renamed, and a new one stands in its place.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_reader_reads_what_is_kept_from_its_writing_and_still_switches_the_lock_off()
+-> Outcome {
+    let home = Home::open()?;
+    fs::create_dir_all(home.folder.join("work/log/one"))?;
+    fs::write(home.folder.join("work/log/one/events"), "written")?;
+    let table = TABLE.replace(
+        "readers = {",
+        "readers = { kept = [\"~/work/log/*/events\", \"~/keys/shut\", \"~/.local/state/co/one\"],",
+    );
+    home.lock.lay(&toml::from_str::<Lock>(&table)?)?;
+    for line in [
+        "echo x >> work/log/one/events",
+        "echo x > work/log/one/events",
+        "rm work/log/one/events",
+        "mv work/log/one/events work/moved",
+        "ln work/log/one/events work/linked && echo x >> work/linked",
+        "mv work/log/one work/gone",
+        "mv work gone",
+        "mkdir -p work/log/two && echo x > work/log/two/events",
+        "echo x >> keys/shut/login",
+        "rm -f keys/shut/login",
+        "echo x > keys/shut/new",
+    ] {
+        let (went, said) = home.runs("lead", line)?;
+        assert!(!went, "{line}: {said}");
+    }
+    for (line, read) in [
+        ("cat work/log/one/events", "written"),
+        ("cat keys/shut/login", "signed in"),
+    ] {
+        assert_eq!(home.runs("lead", line)?, (true, read.to_owned()), "{line}");
+    }
+    assert!(home.runs("lead", "echo x > work/log/one/other")?.0);
+    let lays = "cd .local/state/co/lock && for one in run profile.sb profile-read.sb; do \
+                cp $one new && mv new $one || exit 1; done";
+    let (went, said) = home.runs("lead", lays)?;
+    assert!(went, "the lock is laid anew from inside: {said}");
+    assert!(home.runs("lead", "touch .local/state/co/lock/off")?.0);
+    assert!(home.runs("lead", "echo x >> work/log/one/events")?.0);
+    Ok(())
+}
+
 /// An open folder opens no narrower place in it, nor lets one move or be linked out. Breaks, each in turn: write the open
 /// paths last, and the lead reads the inner word; close only its reading again, and `mv` takes it out.
 #[test]
@@ -622,6 +670,65 @@ fn a_reader_starts_the_free_programs_and_none_of_its_outside() -> Outcome {
     assert!(!went && said.contains("not permitted"), "{said}");
     let (went, said) = home.runs("lead", "/bin/ps -p $$ -o pid=")?;
     assert!(went, "{said}");
+    Ok(())
+}
+
+/// Break: take a readers' `kept` that holds the switch, and nobody under a lock takes it off.
+#[test]
+fn what_is_kept_from_a_reader_leaves_it_the_switch() -> Outcome {
+    let home = Home::open()?;
+    let stands = |kept: &str| -> Result<io::Result<()>, Box<dyn Error>> {
+        let named = format!("readers = {{ kept = [\"{kept}\"],");
+        let lock: Lock = toml::from_str(&TABLE.replace("readers = {", &named))?;
+        Ok(lock.standing(&home.folder).map(drop))
+    };
+    for kept in [
+        "~/.local",
+        "~/.local/state/co",
+        "~/.local/state/co/lock",
+        "~/.local/state/co/l*",
+        // The profile closes these names wherever they stand.
+        "~/work/**/lock",
+        "~/work/**/co/lock",
+    ] {
+        let why = stands(kept)?.expect_err(kept).to_string();
+        assert!(why.contains(kept), "{why}");
+    }
+    assert!(stands("~/.local/state/co/one")?.is_ok());
+    assert!(stands("~/work/**/word")?.is_ok());
+    // Through a link to a folder above it, and by its real path where a link stands above it.
+    symlink(home.folder.join(".local"), home.folder.join("way"))?;
+    fs::rename(home.folder.join(".local/state"), home.folder.join("moved"))?;
+    symlink(home.folder.join("moved"), home.folder.join(".local/state"))?;
+    for kept in ["~/way", "~/way/state/co", "~/way/state/co/l*", "~/moved/co"] {
+        let why = stands(kept)?.expect_err(kept).to_string();
+        assert!(why.contains(kept), "{why}");
+    }
+    for kept in ["~/way/state/co/one", "~/moved/co/one"] {
+        assert!(stands(kept)?.is_ok(), "{kept}");
+    }
+    Ok(())
+}
+
+/// Breaks: write the switch through a file beside it, whose name a readers' `kept` may close; or write through a link that
+/// stands in its place.
+#[test]
+fn the_switch_is_written_with_no_file_beside_it() -> Outcome {
+    let home = Home::open()?;
+    home.lock.switch(false)?;
+    let off = home.lock.path().join("off");
+    let first = fs::metadata(&off)?.ino();
+    home.lock.switch(false)?;
+    assert_eq!(
+        fs::metadata(&off)?.ino(),
+        first,
+        "another file took its place"
+    );
+    home.lock.switch(true)?;
+    let elsewhere = home.folder.join("elsewhere");
+    symlink(&elsewhere, &off)?;
+    assert!(home.lock.switch(false).is_err());
+    assert!(!elsewhere.exists());
     Ok(())
 }
 

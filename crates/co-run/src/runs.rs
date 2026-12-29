@@ -95,6 +95,7 @@ use crate::{
     },
     programs::KIND,
     reader,
+    room::RoomError,
     turn::{
         Turn,
         TurnError,
@@ -163,6 +164,12 @@ pub enum RunsError {
     /// The file with the names of the tests that a run keeps to is not there, or has others than the run's own file tells of.
     #[error("{} has not the names of the tests that the run keeps to", .0.display())]
     Names(PathBuf),
+    /// A run builds where something is to go.
+    #[error("a run goes on in the copy `{0}`: once it is over, say it again")]
+    Building(String),
+    /// The disk of the copies does not tell its room.
+    #[error(transparent)]
+    Room(#[from] RoomError),
 }
 
 impl RunsError {
@@ -212,7 +219,7 @@ pub(crate) struct Listed {
 }
 
 /// The queue: a folder of runs.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Runs {
     folder: PathBuf,
 }
@@ -604,9 +611,12 @@ impl Runs {
             place: None,
             quiet: false,
             slow_server: None,
+            compiled_anew: BTreeSet::new(),
             shut: None,
             losses: 0,
+            unsigned: 0,
             cleared: None,
+            unsent: None,
             ended: None,
             end: None,
             tested: None,
@@ -990,7 +1000,8 @@ impl Runs {
                     | End::Answered(_)
                     | End::Released
                     | End::Over(_)
-                    | End::Silent(_),
+                    | End::Silent(_)
+                    | End::Cut(_),
                 )
                 | None => continue,
             };

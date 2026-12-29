@@ -124,7 +124,6 @@ use super::{
     Daemon,
     compiler::{
         Carried as Lints,
-        LONGEST,
         OwnCompiler,
     },
     copies::CopyUse,
@@ -137,6 +136,7 @@ use super::{
 };
 use crate::{
     cmd::{
+        slack::handed::HandedFile,
         toolchain::OwnToolchains,
         update::{
             BUILDS,
@@ -180,6 +180,8 @@ pub struct Common<'d> {
     pub begun: Arc<Begun>,
     /// The owner's words from the page.
     pub words: Arc<Words>,
+    /// What came from the chat.
+    pub chat: Arc<HandedFile>,
     /// How far the owner read the talk of each task.
     pub seen: Arc<Seen>,
     /// When the lines of the plans were written.
@@ -308,6 +310,7 @@ impl<'d> Common<'d> {
             daemon.home.state_dir(&daemon.id).join(Deliveries::FILE),
             daemon.home.claude_projects(),
         );
+        let chat = Arc::new(HandedFile::of(&daemon.home.state_dir(&daemon.id)));
         let folder = daemon.home.words_dir(&daemon.id);
         let seen = Seen::open(&folder, Arc::clone(&room), clock.clone());
         let words = Words::open(
@@ -317,6 +320,7 @@ impl<'d> Common<'d> {
                 staff: Arc::clone(&staff),
                 settings: daemon.settings.clone(),
                 build: daemon.build.clone(),
+                chat: Arc::clone(&chat),
             }),
             daemon.settings.clone(),
             clock.clone(),
@@ -412,6 +416,7 @@ impl<'d> Common<'d> {
             standings,
             checks,
             words: Arc::new(words),
+            chat,
             seen: Arc::new(seen),
             written: Arc::default(),
             ledger: Arc::new(KeptLedger::of(Arc::clone(daemon.store.reading()))),
@@ -439,7 +444,7 @@ impl<'d> Common<'d> {
                 env: Env::current(),
                 laying: Mutex::default(),
                 open: Mutex::default(),
-                longest: LONGEST,
+                longest: None,
                 most: Bounds::default().folder,
             }),
             hosted: hosted.map(Arc::new),
@@ -481,6 +486,7 @@ impl<'d> Common<'d> {
             staff: Arc::clone(&self.staff),
             settings: self.daemon.settings.clone(),
             build: self.daemon.build.clone(),
+            chat: Arc::clone(&self.chat),
         }
     }
 

@@ -156,10 +156,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// The points of the owner that the rows of `pr` build, each with `question`: every feature that a decision which
-    /// holds asks for and a row of `pr` names, by the decision's number and then the point's.
+    /// holds asks for and a row of `pr` names, by the decision's number and then the point's. The rows of
+    /// `to_link` count as rows of `pr`, whose task has yet to link it for them.
     pub(crate) fn points_of(
         &self,
         pr: &PullRequestRef,
+        to_link: (&str, &[String]),
         question: &QuestionName,
     ) -> Result<Vec<AskedPoint>, CompanyError> {
         let store = self.store.as_ref();
@@ -169,6 +171,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             if !rows.is_empty() {
                 features.extend(store.plan(&task.id)?.features_of(&task.id, rows));
             }
+        }
+        let (task_id, rows) = to_link;
+        if !rows.is_empty() {
+            features.extend(store.plan(task_id)?.features_of(task_id, rows));
         }
         if features.is_empty() {
             return Ok(Vec::new());

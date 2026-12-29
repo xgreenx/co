@@ -107,6 +107,7 @@ use crate::{
             StartLine,
         },
         hook::lines::Lines,
+        run::Queue,
     },
 };
 
@@ -677,6 +678,16 @@ impl RealGh<'_> {
                     named.as_deref(),
                     &cwd,
                 )?;
+                let queue = Queue::of(self.company)?;
+                let pushes = queue.runs.pushing_to(&repo, &own.head_branch)?;
+                if let Some(push) = pushes.first() {
+                    let (pr, id) = (&own.reference, push.entry.id);
+                    return Ok(Some(format!(
+                        "{pr} stays a draft: run {id} of {owner} still checks a push to its branch. A message tells {owner} \
+                         its end: run `gh pr ready {pr}` again then",
+                        owner = push.entry.what.owner
+                    )));
+                }
                 let rules = self.company.lint_rules()?;
                 let linted = self.linted(&own);
                 let passed = co.lints_passed(&own.reference, &own.head_sha)?;

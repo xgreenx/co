@@ -37,8 +37,10 @@ use co_reader::{
     ApiKey,
     Ask,
     AskError,
+    Payer,
     Shelf,
     SlackLevel,
+    Written,
 };
 use co_slack::{
     ChatQuestion,
@@ -115,12 +117,24 @@ fn answers(
         claude: PathBuf::from("/opt/claude"),
         git: PathBuf::from("/opt/git"),
         co: PathBuf::from("/opt/co"),
-        key: "made-up-key".parse()?,
-        home: home.to_owned(),
+        payer: Payer::Key {
+            key: "made-up-key".parse()?,
+            home: home.to_owned(),
+        },
+        folder: home.to_owned(),
         env: Env::current(),
         build,
         approvals: Config::load(&Build::compiled())?.approvals,
     })
+}
+
+/// `message` in a thread of its own.
+fn alone(message: &str) -> Written<'_> {
+    Written {
+        message,
+        in_task: false,
+        files: &[],
+    }
 }
 
 /// Break: name one model for every company, or leave out the limit of an answer.
@@ -133,13 +147,14 @@ fn an_answer_goes_by_the_model_and_the_limits_of_the_settings() -> Outcome {
     let settings: SlackSettings = LIMITS.parse()?;
 
     assert_eq!(
-        answers.sort("Is the refund live?", &settings)?,
+        answers.sort(alone("Is the refund live?"), &settings)?,
         Ask::Question
     );
     // This claude looks nothing up, so its answer counts for nothing: what it was started with does.
     let replied = answers.reply(&ChatQuestion {
         question: "Is the refund live?",
         thread: &[],
+        files: &[],
         shelf: &Shelf::default(),
         level: SlackLevel::Company,
         rules: "Name the unit.",
@@ -178,7 +193,7 @@ fn a_message_is_sorted_at_the_price_that_stands_there_now() -> Outcome {
     let runner: Arc<dyn CommandRunner + Send + Sync> = Arc::new(Claude::default());
     let answers = answers(runner, home.path())?;
     let settings: SlackSettings = LIMITS.replace("a-model", "a-newer-model").parse()?;
-    let sorted = || answers.sort("Is the refund live?", &settings);
+    let sorted = || answers.sort(alone("Is the refund live?"), &settings);
     assert!(matches!(sorted(), Err(AskError::Unpriced(_))));
 
     let file = home.path().join("build/prices.toml");
@@ -252,9 +267,9 @@ fn a_start_empties_the_sessions_home() -> Outcome {
     let folder = tempfile::tempdir()?;
     let home = folder.path().join("claude");
     let answers = answers(Arc::new(Claude::default()), &home)?;
-    answers.clear_home()?;
+    answers.clear_folder()?;
     fs::write(home.join("left"), "a page of a task kept back since")?;
-    answers.clear_home()?;
+    answers.clear_folder()?;
     assert_eq!(fs::read_dir(&home)?.count(), 0);
     assert_eq!(fs::metadata(&home)?.permissions().mode() & 0o777, 0o700);
     Ok(())

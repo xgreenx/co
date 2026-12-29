@@ -7,6 +7,7 @@ use std::{
         File,
     },
     io::{
+        self,
         BufRead as _,
         BufReader,
     },
@@ -134,6 +135,10 @@ pub(crate) struct Case {
     pub(crate) task: String,
 }
 
+/// What a stand-in for `gh` answers of a repository's open requests, by the first words of the question: there are none.
+const NONE_OPEN: &str = r#"*"The open pull requests of a repository"*)
+echo '{"data":{"repository":{"pullRequests":{"nodes":[]}}}}'; exit ;;"#;
+
 /// The toolchain rustup names for each folder in these cases.
 const STABLE: &str = "stable";
 
@@ -175,6 +180,11 @@ impl Case {
             case.path("journal").display()
         );
         case.path("bin/cargo").script(&cargo).expect("a program");
+        case.path("bin/gh")
+            .script(&format!(
+                "#!/bin/sh\ncase \"$*\" in\n{NONE_OPEN}\nesac\nexit 1\n"
+            ))
+            .expect("a program");
         case.toolchains();
         case
     }
@@ -283,7 +293,7 @@ impl Case {
         let (company, case) = Case::scripted("");
         case.settings(
             &company,
-            "[leaves]\nmachine = \"work/other\"\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n",
+            "[leaves]\nmachine = \"work/other\"\nunseen = []\nthreads = 4\n",
         );
         let loom = "https://github.com/grace/loom.git";
         case.path("clone")
@@ -314,7 +324,7 @@ impl Case {
         let lanes = company.at("build/lanes.toml");
         let settings = fs::read_to_string(&lanes).expect("the settings");
         let of = "[repo.\"ada/engine\"]";
-        let leaves = "[leaves]\nrepositories = [\"ada/engine\"]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
+        let leaves = "[leaves]\nmachine = \"work/other\"\nunseen = []\nthreads = 4\n\n\
                       [leaves.hosted.\"ada/engine\"]\nstarts = [\"sandbox-exec\"]\n";
         fs::write(&lanes, settings.replacen(of, &format!("{leaves}\n{of}"), 1))
             .expect("the settings");
@@ -569,6 +579,7 @@ impl Case {
                 "*\"actions/jobs/10/logs\"*) printf '%s' '{}' ;;",
                 log.unwrap_or_default()
             ),
+            NONE_OPEN.to_owned(),
             "*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;".to_owned(),
             "esac\n".to_owned(),
         ]
@@ -805,7 +816,7 @@ fn a_run_records_its_adder_s_role_and_whether_they_send_it() {
         case.ended(id);
         let what = runs.one(id).expect("the run").entry.what;
         let role = role.map(RoleKey::from);
-        assert_eq!(what.adder, Adder { role, sends }, "{id}");
+        assert_eq!(what.adder, Adder { role }, "{id}");
         assert_eq!(what.server.is_some(), sends || id == 3, "{id}");
     }
 }
@@ -884,28 +895,20 @@ fn a_run_for_another_machine_alone_goes_there_once_another_run_did() {
 
     let lanes = company.at("build/lanes.toml");
     let settings = fs::read_to_string(&lanes).expect("the settings");
-    let leaves = "[leaves]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n[repo.\"ada/engine\"]";
+    let leaves = "[leaves]\nunseen = []\nthreads = 4\n\n[repo.\"ada/engine\"]";
     fs::write(
         &lanes,
         settings.replacen("[repo.\"ada/engine\"]", leaves, 1),
     )
     .expect("the settings");
-    let said = case.refused("ada", &["add", "--", "cargo", "test", "two names"]);
-    assert!(
-        said.contains("not queued: the other machine takes plain words alone"),
-        "{said}"
-    );
-    assert!(
-        !case.passes("ada", &["list", "--all"]).contains("two names"),
-        "queued"
-    );
-    let said = case.passes("ada", &["add", "--", "cargo", "test", "$name"]);
-    let why = "\nit runs on this machine: the other machine takes plain words alone, not \"$name\"\nrun 3 waits";
+    let here = ["add", "--", "cargo", "test", "/opt/name"];
+    let said = case.passes("ada", &here);
+    let why = "\nit runs on this machine: \"/opt/name\" is a place on this machine\nrun 3 waits";
     assert!(said.contains(why), "{said}");
     fs::read(&asked).expect("the third is there");
     fs::write(&answer, "75\n").expect("it is sent back");
     case.ended(3);
-    assert_eq!(case.journal(), "cargo test $name\n");
+    assert_eq!(case.journal(), "cargo test /opt/name\n");
     let strange = [
         "add",
         "--server",
@@ -913,13 +916,28 @@ fn a_run_for_another_machine_alone_goes_there_once_another_run_did() {
         "--",
         "cargo",
         "test",
-        "$name",
+        "/opt/name",
     ];
     let said = case.refused("ada", &strange);
     assert!(
         said.contains("it runs on another machine alone (an outsider's code)"),
         "{said}"
     );
+
+    let kept = leaves.replacen("[leaves]\n", "[leaves]\nhere = [\"ada/engine\"]\n", 1);
+    fs::write(&lanes, settings.replacen("[repo.\"ada/engine\"]", &kept, 1))
+        .expect("the settings");
+    let there = [
+        "add",
+        "--server",
+        "an outsider's code",
+        "--",
+        "cargo",
+        "test",
+        "a_name",
+    ];
+    let said = case.refused("ada", &there);
+    assert!(said.contains("keeps ada/engine on this one"), "{said}");
 }
 
 /// A test that starts a sandbox runs in no member's session. Breaks: queue it all the same; ask for files that no commit
@@ -982,6 +1000,22 @@ fn a_test_that_starts_a_sandbox_is_asked_of_the_manager() {
         case.passes("ada", &["list"]).matches("cargo test").count(),
         0
     );
+}
+
+/// Breaks: queue it for a member; leave out the message for the manager; or refuse it where no other machine takes the rest.
+#[test]
+fn a_test_for_macos_alone_is_asked_of_the_manager_where_a_server_takes_the_rest() {
+    let test = ["add", "--mac", "macos", "--", "cargo", "test", "opens"];
+    let (_company, case) = Case::with_a_door();
+    let said = case.refused("ada", &test);
+    assert!(
+        said.contains("what cannot run on Linux is the chef's"),
+        "{said}"
+    );
+    assert!(said.contains("co msg send manager --ask"), "{said}");
+    let (_company, case) = Case::copied("");
+    case.passes("ada", &test);
+    case.ended(1);
 }
 
 /// Whoever read a commit starts it and nothing else. Breaks: run the files that lie in the clone; start a program that the
@@ -1075,6 +1109,21 @@ fn a_commits_test_for_macos_is_the_managers_in_a_terminal() {
     assert_eq!(case.journal(), "as it was read\n");
     let listed = case.passes("ada", &["list", "--all"]);
     assert!(listed.contains("manager"), "{listed}");
+}
+
+/// Breaks: let a member say it; refuse it to the manager in a terminal; or leave what was compiled.
+#[test]
+fn the_manager_alone_has_a_request_compiled_from_nothing() {
+    let (_company, case) = Case::copied("");
+    let kept = case.copy("kept-commit").join("short/ada/engine/r7/target");
+    fs::create_dir_all(&kept).expect("a folder");
+    let words = ["anew", "ada/engine", "--request", "7"];
+    let said = case.refused("ada", &words);
+    assert!(said.contains("alone says what is compiled"), "{said}");
+    assert!(kept.exists());
+    let ran = case.typed(&words);
+    assert!(ran.status.success(), "{ran:?}");
+    assert!(!kept.exists());
 }
 
 /// Breaks: run it over the copy of the lane's other runs; leave what lies in its own copy before it, or after it; or let the
@@ -1320,7 +1369,7 @@ fn a_test_for_macos_alone_takes_no_answer_of_linux() {
     let ci = "ci = { check = \"ci\", covers = [\"cargo test\"] }";
     let named = "ci = { check = \"ci\", tests = \"Tests\", covers = [\"cargo test\"] }";
     let of = "[repo.\"ada/engine\"]";
-    let leaves = "[leaves]\nrepositories = [\"ada/engine\"]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
+    let leaves = "[leaves]\nunseen = []\nthreads = 4\n\n\
                   [leaves.hosted.\"ada/engine\"]\nstarts = [\"sandbox-exec\"]\n";
     assert!(settings.contains(ci), "{settings}");
     let settings = settings.replacen(ci, named, 1);
@@ -1347,7 +1396,7 @@ fn a_whole_run_that_github_does_not_take_says_why() {
     let lanes = company.at("build/lanes.toml");
     let settings = fs::read_to_string(&lanes).expect("the settings");
     let of = "[repo.\"ada/engine\"]";
-    let leaves = "[leaves]\nrepositories = [\"ada/engine\"]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
+    let leaves = "[leaves]\nunseen = []\nthreads = 4\n\n\
                   [leaves.whole.\"ada/engine\"]\nbranch = \"linux/\"\ntests = \"Tests\"\n";
     fs::write(&lanes, settings.replacen(of, &format!("{leaves}\n{of}"), 1))
         .expect("the settings");
@@ -1389,26 +1438,21 @@ fn a_whole_run_that_github_does_not_take_says_why() {
     case.ended(3);
 }
 
-/// Break: say nothing of a machine that is not there, and its adder waits for one.
+/// Breaks: say nothing of a machine that is not there, and its adder waits for one; or name one to a company that has none.
 #[test]
-fn a_run_without_another_machine_says_that_it_runs_here() {
+fn a_run_without_another_machine_runs_here_and_says_so_where_one_is_named() {
     let (company, case) = Case::scripted("");
     let lanes = company.at("build/lanes.toml");
     let settings = fs::read_to_string(&lanes).expect("the settings");
     let of = "[repo.\"ada/engine\"]";
-    for (machine, why) in [
-        ("", "`machine` of `[leaves]` names no other machine"),
-        ("machine = \"work/other\"\n", "there is no other machine"),
-    ] {
-        let leaves = "repositories = [\"ada/engine\"]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n";
-        let named =
+    for (machine, named) in [("", false), ("machine = \"work/other\"\n", true)] {
+        let leaves = "unseen = []\nthreads = 4\n";
+        let written =
             settings.replacen(of, &format!("[leaves]\n{machine}{leaves}\n{of}"), 1);
-        fs::write(&lanes, named).expect("the settings");
+        fs::write(&lanes, written).expect("the settings");
         let said = case.passes("ada", &["add", "--", "cargo", "test", "a_name"]);
-        assert!(
-            said.contains(&format!("it runs on this machine: {why}\n")),
-            "{said}"
-        );
+        let told = "it runs on this machine: there is no other machine\n";
+        assert_eq!(said.contains(told), named, "{said}");
     }
     case.ended(2);
 }
@@ -1443,6 +1487,76 @@ fn a_project_that_no_settings_name_asks_the_other_machine_and_then_runs_here() {
     case.passes("ada", &["out", "3", "--because", "seen"]);
     case.ended(3);
     assert_eq!(case.journal(), "cargo test a_name\n".repeat(2));
+}
+
+/// A `gh` that knows one open request, somebody's.
+pub(crate) trait OpenRequest {
+    /// Writes one that answers with request 7, which holds `commit`, from a fork or not. Each question about the open ones
+    /// leaves a line in the file `gh.asked` beside it.
+    fn answers_open(&self, commit: &str, fork: bool) -> io::Result<()>;
+}
+
+impl OpenRequest for Path {
+    fn answers_open(&self, commit: &str, fork: bool) -> io::Result<()> {
+        let answer = format!(
+            r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":[{{"number":7,"title":"One","body":"","isDraft":false,
+            "createdAt":"2026-12-20T10:00:00Z","headRefName":"one","baseRefName":"main","isCrossRepository":{fork},
+            "author":{{"login":"somebody","__typename":"User"}},"additions":1,"deletions":0,"files":{{"nodes":[]}},
+            "commits":{{"nodes":[{{"commit":{{"oid":"{commit}"}}}}]}}}}]}}}}}}}}"#
+        );
+        self.script(&format!(
+            "#!/bin/sh\ncase \"$*\" in *isCrossRepository*) echo >> \"$0.asked\";; esac\ncat <<'END'\n{answer}\nEND\n"
+        ))
+    }
+}
+
+/// Breaks: start the code of a stranger's request, or work on top of it, before the owner lets it; let a member say that he
+/// did; stop the manager; or start it where GitHub does not say whose the commits are.
+#[test]
+fn a_stranger_s_commit_starts_by_the_manager_alone() {
+    let (company, case) = Case::scripted("");
+    case.settings(
+        &company,
+        "[leaves]\nmachine = \"work/other\"\nunseen = []\nthreads = 4\n",
+    );
+    let clone = case.path("clone");
+    let commit = |text: &str| {
+        fs::write(clone.join("notes.md"), text).expect("a file");
+        clone.commit_all("notes")
+    };
+    let main = commit("of main");
+    clone.holds_origins("main", &main);
+    let strangers = commit("of a stranger");
+    let answers = |fork: bool| {
+        let gh = case.path("bin/gh");
+        gh.answers_open(&strangers, fork).expect("a gh");
+    };
+    let test = ["--", "cargo", "test", "a_name"];
+    let add = [&["add"], &test[..]].concat();
+    let lets = [&["add", "--server", "the owner lets it"], &test[..]].concat();
+    answers(true);
+    for on_top in ["on top of it", "and once more"] {
+        for args in [&add, &lets] {
+            let said = case.refused("ada", args);
+            assert!(
+                said.contains("pull/7 comes from a stranger's fork"),
+                "{said}"
+            );
+        }
+        commit(on_top);
+    }
+    case.passes("manager", &lets);
+    case.path("bin/gh")
+        .script("#!/bin/sh\nexit 1\n")
+        .expect("a gh");
+    case.refused("ada", &add);
+    answers(false);
+    case.passes("ada", &add);
+    clone.run(&["checkout", "-q", "--detach", &main]);
+    case.path("bin/gh")
+        .script("#!/bin/sh\nexit 1\n")
+        .expect("a gh");
+    case.passes("ada", &add);
 }
 
 /// Break: let the names of the base pass for files that GitHub shows, or stop them on the way to our own machine.
@@ -1653,8 +1767,9 @@ fn a_run_taken_out_says_what_goes_on_at_github() {
         r#""status":"in_progress","conclusion":null"#,
     );
     assert_ne!(going, over);
-    let silent = "#!/bin/sh\necho 'no way there' >&2\nexit 1\n".to_owned();
-    let unlisted = "#!/bin/sh\necho '{\"workflow_runs\":[]}'\n".to_owned();
+    let none_open = format!("#!/bin/sh\ncase \"$*\" in\n{NONE_OPEN}\nesac\n");
+    let silent = format!("{none_open}echo 'no way there' >&2\nexit 1\n");
+    let unlisted = format!("{none_open}echo '{{\"workflow_runs\":[]}}'\n");
     let commit = case.path("clone").head();
     let runs = Home::at(case.home.path()).work().join("runs");
     case.passes(
@@ -2193,79 +2308,7 @@ fn a_clone_that_went_while_its_run_waited_costs_no_copy() {
     assert_eq!(fs::metadata(&laid).expect("the copy stands").ino(), before);
 }
 
-/// Break: give one place the limits of another.
-#[test]
-fn the_build_output_at_a_place_goes_at_that_place_s_limit() {
-    let places = [("main", "main"), ("main-2", "beside"), ("short", "short")];
-    for (cleared, limited) in places {
-        let script = "for name; do :; done\n\
-                      echo \"$(ls ../../../target 2>&1 | grep -c old || true)\" > \"$name.up\"\n\
-                      read line < \"$name.go\"";
-        let (company, case) = Case::copied(script);
-        case.settings(
-            &company,
-            &format!("[copies.room]\n{limited} = {{ most_gb = 0 }}\n"),
-        );
-        let clone = case.path("clone");
-        let mut held = Vec::new();
-        for (id, (copy, _)) in (1..).zip(places) {
-            let target = case.copy(copy).join("target");
-            fs::create_dir_all(&target).expect("its output");
-            fs::write(target.join("old"), "built").expect("its output");
-            let name = case.path(&id.to_string());
-            let [up, go] = ["up", "go"].map(|pipe| name.with_extension(pipe));
-            for pipe in [&up, &go] {
-                mkfifo(pipe, Mode::S_IRWXU).expect("a pipe");
-            }
-            // Two runs of one clone never go side by side.
-            let own = case.path(&format!("clone-{id}"));
-            clone.copy_to(&own);
-            let name = name.to_string_lossy();
-            let test: &[&str] = match copy {
-                "short" => &["add", "--", "cargo", "test", "-p", "engine", &name],
-                _ => &["add", "--mac", "macos", "--", "cargo", "test", &name],
-            };
-            assert!(case.run_in(&own, "ada", test).status.success());
-            held.push((copy, fs::read_to_string(up).expect("it goes") == "1\n", go));
-        }
-        for (id, (_, _, go)) in (1..).zip(&held) {
-            fs::write(go, "go\n").expect("it ends");
-            case.ended(id);
-        }
-        for (copy, held, _) in held {
-            assert_eq!(held, copy != cleared, "{limited}: {copy}");
-        }
-    }
-}
-
-/// Breaks: keep the output on a full disk before a run or after it; remove it where there is room; or give the run the
-/// end of the removal.
-#[test]
-fn a_full_disk_loses_the_build_output_before_a_run_and_after_it() {
-    let script = "ls ../../../target >> \"$HOME/journal\" 2>/dev/null || echo none >> \"$HOME/journal\"\n\
-                  mkdir -p ../../../target\necho built > ../../../target/new\nexit 3";
-    for (under, before, after) in [(0, "old\n", true), (FULL, "none\n", false)] {
-        let (company, case) = Case::copied(script);
-        case.settings(
-            &company,
-            &format!("[copies.room]\nshort = {{ clear_under_gb = {under} }}\n"),
-        );
-        let target = case.copy("short").join("target");
-        fs::create_dir_all(&target).expect("its output");
-        fs::write(target.join("old"), "built").expect("its output");
-        case.passes(
-            "ada",
-            &["add", "--", "cargo", "test", "-p", "engine", "a_name"],
-        );
-        case.ended(1);
-        assert_eq!(case.journal(), before);
-        assert_eq!(target.join("new").exists(), after, "under {under} GB");
-        let listed = case.passes("ada", &["list", "--all"]);
-        assert!(listed.contains("1 failed, exit code 3"), "{listed}");
-    }
-}
-
-/// Breaks: start the run; refuse it and keep the output, though that would have made room; or say nothing of why.
+/// Breaks: start the run; refuse it and keep the output, though that could have made room; or say nothing of why.
 #[test]
 fn no_run_starts_on_a_disk_under_its_floor() {
     let (company, case) = Case::copied("echo ran >> \"$HOME/journal\"");

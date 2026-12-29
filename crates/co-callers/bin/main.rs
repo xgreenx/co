@@ -10,6 +10,7 @@ use co_callers::{
     Opened,
     Readers,
     ScriptPrograms,
+    USUAL,
     Whose,
 };
 use co_core::{
@@ -97,6 +98,7 @@ impl WritesCompiled for Whose {
             clippy: &compiler.clippy_beside(&program),
             compiler,
             toolchain: None,
+            read_by: &USUAL,
             typescript: &ScriptPrograms::place(home.path()),
             whose: self,
             opened: Opened::default(),

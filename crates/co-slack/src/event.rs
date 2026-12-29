@@ -18,6 +18,7 @@ use serde::{
 use crate::{
     book::Noted,
     call::SlackSelf,
+    files::Entry,
     place::SlackPlace,
     record::{
         ChatRecord,
@@ -40,7 +41,7 @@ pub struct Heard {
     pub from: SlackPerson,
     /// What it says, without the mention of the application.
     pub words: String,
-    /// Whether it came with a file, which nobody reads.
+    /// Whether Slack pushed it with a file. Slack promises no word of one there: [`Slack::talk`](crate::Slack::talk) lists them.
     pub files: bool,
 }
 
@@ -147,7 +148,7 @@ pub(crate) struct Event {
     bot_profile: Option<IgnoredAny>,
     app_id: Option<IgnoredAny>,
     #[serde(default)]
-    files: Vec<IgnoredAny>,
+    pub(crate) files: Vec<Entry>,
     /// What the program that posted it put beside it.
     metadata: Option<Beside>,
 }

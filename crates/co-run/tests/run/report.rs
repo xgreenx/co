@@ -18,7 +18,6 @@ use co_run::{
     Job,
     Machine,
     Offers,
-    Parcel,
     Part,
     Reach,
     Report,
@@ -77,7 +76,8 @@ impl Programs {
         let job = Job {
             repo: "acme/tool".parse()?,
             commit: COMMIT.parse()?,
-            shown: None,
+            tree: COMMIT.parse()?,
+            branch: "work".to_owned(),
             hosted: None,
             runners: Runners::of(&Build::at(SAMPLE))?,
             command: command.iter().map(|word| (*word).to_owned()).collect(),
@@ -90,7 +90,7 @@ impl Programs {
         fs::write(
             &call,
             format!(
-                "cat > /dev/null\necho 'started 7 {word}'\ncd '{folder}'\nexport PATH='{folder}':\"$PATH\" SECONDS={seconds}\n\
+                "echo 'started 7 {word}'\ncd '{folder}'\nexport PATH='{folder}':\"$PATH\" SECONDS={seconds}\n\
                  {words} < /dev/null 2>&1\ncode=$?\necho\necho \"ended {word} $code 9\"\nexit $code\n"
             ),
         )?;
@@ -103,7 +103,7 @@ impl Programs {
         let mut log = Vec::new();
         let ends = machine.run(
             &job,
-            |_| Ok(Parcel::Tar(b"the files".to_vec())),
+            b"the files",
             &self.folder().join("7.waits"),
             &mut [Part {
                 command: &job.command,
@@ -428,42 +428,6 @@ fn a_script_whose_program_is_not_told_of_leaves_its_tests_open() -> Outcome {
         tested: None,
     };
     assert_eq!(end, Ok(open), "{log}");
-    Ok(())
-}
-
-/// Breaks: tell of a missing package by a word that a build printed; send a broken manifest or a stale lock file to this
-/// machine; ask where the build passed; or leave the lock file that cargo writes for the next command.
-#[test]
-fn what_a_build_lacks_is_asked_of_cargo() -> Outcome {
-    let lacks = here("the other machine lacks a dependency of this commit");
-    for (reads, resolves, builds, end, asks) in [
-        (0, 0, 101, ended(101, Tested::Nothing), true),
-        (101, 101, 101, ended(101, Tested::Nothing), false),
-        (0, 101, 101, lacks, true),
-        (0, 101, 0, ended(0, Tested::Nothing), false),
-    ] {
-        let cargo = format!(
-            "case \"$*\" in\n  *' --manifest-path=one/Cargo.toml') ;;\n  check*) echo offline; exit {builds} ;;\n  *) exit 9 ;;\nesac\n\
-             case \"$*\" in\n  locate-project*) echo \"$PWD/Cargo.toml\" ;;\n  *--no-deps*) exit {reads} ;;\n  \
-             *'--filter-platform one-of-them'*) echo new > Cargo.lock; touch asked; exit {resolves} ;;\n  *) exit {builds} ;;\nesac"
-        );
-        let programs =
-            Programs::of(&[("cargo", &cargo), ("rustc", "echo 'host: one-of-them'")])?;
-        let lock = programs.folder().join("Cargo.lock");
-        fs::write(&lock, "its own")?;
-        let command = [
-            "cargo",
-            "check",
-            "--locked",
-            "--manifest-path",
-            "one/Cargo.toml",
-        ];
-        let (told, log) = programs.tells(&command)?;
-        let case = format!("{reads} {resolves} {builds}: {log}");
-        assert_eq!(told, end, "{case}");
-        assert_eq!(programs.folder().join("asked").exists(), asks, "{case}");
-        assert_eq!(fs::read_to_string(&lock)?, "its own", "{case}");
-    }
     Ok(())
 }
 

@@ -513,6 +513,8 @@ pub enum Pointing {
     Behind(Before),
     /// Nothing of it waits: it was not handed over yet, or its build ended.
     Rests,
+    /// Its last commit is the head of an open request that is not known to be ours: nothing of it is built.
+    Outside,
 }
 
 /// The builds that go before that of a change which a command pointed at. It shows as when that begins: `after 2 other builds`,
@@ -663,15 +665,26 @@ pub struct PointServed {
 }
 
 impl PointServed {
-    /// Whether the daemon builds the last commit of `pointed` by itself, and did not yet. One that it passed over, since the
-    /// request changes no code, never comes, whichever commit it is asked from.
-    fn comes(&self, pointed: &Pointed) -> Result<bool, PointedError> {
+    /// How `pointed` stands that nobody handed over: whether the daemon builds its last commit by itself, and did not yet. One
+    /// that it passed over, since the request changes no code, never comes, whichever commit it is asked from.
+    fn stands(&self, pointed: &Pointed) -> Result<Pointing, PointedError> {
         let open = self.reviewed.under_review(&pointed.repo);
-        let is_ours = open.is_some_and(|open| {
-            open.iter().any(|one| one.ours && one.head == pointed.head)
-        });
-        let note = Shelf::of(&self.state, &pointed.repo).note(&pointed.head)?;
-        Ok(is_ours && note.is_none_or(|note| note.is_due(Timestamp::now())))
+        let at_head = open.iter().flatten().filter(|one| one.head == pointed.head);
+        let mut whose = at_head.map(|one| one.ours).peekable();
+        if whose.peek().is_none() {
+            return Ok(Pointing::Rests);
+        }
+        if !whose.any(|is_ours| is_ours) {
+            return Ok(Pointing::Outside);
+        }
+        let shelf = Shelf::of(&self.state, &pointed.repo);
+        let (note, limits) = (shelf.note(&pointed.head)?, shelf.read_by().limits);
+        Ok(
+            match note.is_none_or(|note| note.is_due(Timestamp::now(), limits)) {
+                true => Pointing::Soon,
+                false => Pointing::Rests,
+            },
+        )
     }
 }
 
@@ -682,10 +695,7 @@ impl Serves for PointServed {
     fn serve(&self, ask: PointAsk) -> Result<Pointing, PointedError> {
         let PointAsk { pointed, waits } = ask;
         if !pointed.waits(&self.members) {
-            return Ok(match self.comes(&pointed)? {
-                true => Pointing::Soon,
-                false => Pointing::Rests,
-            });
+            return self.stands(&pointed);
         }
         self.news.point();
         // Each that waits holds a thread of the daemon: one too many is told at once how it stands.

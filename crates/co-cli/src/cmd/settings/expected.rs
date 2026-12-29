@@ -203,8 +203,12 @@ struct Approve {
 enum Merger {
     /// The company's.
     Company,
-    /// A person's.
+    /// A person's, a manager's or the owner's.
     Person,
+    /// A manager's, who judges whether it needs the owner.
+    Manager,
+    /// The owner's.
+    Owner,
     /// Its line merges by itself.
     ByItself,
     /// Its line waits for a person's look, for a reason that holds these words.
@@ -954,10 +958,20 @@ impl Asked for MergeLine {
                 }];
                 let by_hand =
                     || merge.by_hand(repo, &changed, []).map(|why| why.to_string());
-                let company = || merge.ruling(repo, &changed, given) == Ruling::Company;
+                let ruling = || merge.ruling(repo, &changed, given);
                 let said = match &self.gives {
-                    Merger::Company if !company() => "a person's to merge".to_owned(),
-                    Merger::Person if company() => "the company's to merge".to_owned(),
+                    gives @ (Merger::Company
+                    | Merger::Person
+                    | Merger::Manager
+                    | Merger::Owner) => match (gives, ruling()) {
+                        (Merger::Company, Ruling::Company)
+                        | (Merger::Person, Ruling::Manager(_) | Ruling::Owner(_))
+                        | (Merger::Manager, Ruling::Manager(_))
+                        | (Merger::Owner, Ruling::Owner(_)) => continue,
+                        (_, Ruling::Company) => "the company's to merge".to_owned(),
+                        (_, Ruling::Manager(_)) => "a manager's to judge".to_owned(),
+                        (_, Ruling::Owner(_)) => "the owner's to merge".to_owned(),
+                    },
                     Merger::ByItself => match by_hand() {
                         Some(why) => format!("by hand, since it {why}"),
                         None => continue,
@@ -970,7 +984,7 @@ impl Asked for MergeLine {
                     Merger::KeptBy(job) if merge.spares(repo, job, &changed) => {
                         format!("spared when {job} is red")
                     }
-                    Merger::Company | Merger::Person | Merger::KeptBy(_) => continue,
+                    Merger::KeptBy(_) => continue,
                 };
                 unmet.push(format!("{file} of {repo} is {said}"));
             }

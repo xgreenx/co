@@ -20,12 +20,18 @@ use co_core::{
         OWNER,
         REPOSITORY,
     },
-    daemon::ask,
+    daemon::{
+        StoreId,
+        ask,
+    },
 };
 use co_github::{
+    ActsFolder,
     AskAgain,
     Gh,
     Lent,
+    Mirrors,
+    Source,
 };
 use co_messages::{
     envelope::MessageId,
@@ -75,7 +81,14 @@ use crate::{
     Context,
     about::About,
     cmd::{
-        doers::CompanyDoers,
+        daemon::copies::{
+            CopyUse,
+            StateCopies,
+        },
+        doers::{
+            CompanyDoers,
+            FetchesAs as _,
+        },
         msg::{
             ANSWER,
             Print,
@@ -83,6 +96,10 @@ use crate::{
         settings::{
             head::HeadCheck,
             staff::OfPlace,
+        },
+        update::{
+            BUILDS,
+            notes::MergeNotes,
         },
     },
 };
@@ -93,7 +110,9 @@ use crate::{
 /// another request that its description links. So does one whose branch is the base of another open request, where
 /// runs.toml has members hear which branch to begin on. Its merge answers its line. It stops on what the repo's people wrote
 /// since the last approval, a reviewer's changes and a failed or running check, until --read names the moment it
-/// printed: what came since stops it again. It stops always at a moved head, a conflict, a person's changes request,
+/// printed: what came since stops it again. It stops at a note `changes/*.do.md` that the change brings into co's
+/// repository, until --done says what was prepared for it or who does what: a version stops at each note that nobody
+/// answered. It stops always at a moved head, a conflict, a person's changes request,
 /// a base that is not the default branch, while that file or build/routing.toml does not read there, or for a change
 /// it leaves to the owner unless --decision names the owner's recorded yes, while a member holds it or a request
 /// that its description links and its head joins, and for every PR while the owner's stop of all work stands. It
@@ -129,6 +148,10 @@ pub struct MergeArgs {
     /// the newest run that tells is red, where the branch's row in build/runs.toml says `stops_merges`.
     #[arg(long, value_name = "WHAT IS RED")]
     mends: Option<String>,
+    /// What you prepared for the note `changes/*.do.md` that this PR brings into co's repository, or who does what once the
+    /// version serves, for one PR a call. Without it the merge stops and prints the note.
+    #[arg(long, value_name = "WHAT YOU DID")]
+    done: Option<String>,
 }
 
 /// A word that names no merge line.
@@ -210,6 +233,7 @@ impl MergeArgs {
             decision,
             reverts,
             mends: _,
+            done: _,
         } = self;
         if !re.is_empty() && (url.is_some() || at.is_some()) {
             return (
@@ -280,6 +304,11 @@ impl MergeArgs {
                 "--mends is what one PR mends: name its merge line alone.",
             ));
         }
+        if self.done.is_some() && self.re.len() > 1 {
+            return Err(Refusal::new(
+                "--done answers what one PR asks: name its merge line alone.",
+            ));
+        }
         let lines = match self.re.is_empty() {
             true => Vec::new(),
             false => ask::<MergeLinesRoute>(post.place.daemon()?, &self.re, ANSWER)?,
@@ -287,12 +316,20 @@ impl MergeArgs {
         let (requests, mut refused) = self.requests(&lines);
         let Post { place, out } = post;
         let settings = Settings::of(co.build)?;
+        let home = place.records_home()?;
+        let store = StoreId::of(place.reader()?.root())?;
+        let copies = Mirrors {
+            folder: StateCopies::of(ActsFolder::of(&home, &store).path().to_owned())
+                .at(CopyUse::Reverts),
+            source: Source::github(co.build.fetches_as()),
+            forks: Arc::default(),
+        };
         let doers = CompanyDoers::installed(
             github,
             co.build,
             &settings,
-            &place.records_home()?,
-            &place.state_dir()?,
+            (&home, &store),
+            copies,
         )?
         .signed_by(place.app());
         let mains = place.mains().or_else(|why| {
@@ -309,6 +346,12 @@ impl MergeArgs {
             env: place.env(),
             staff: &OfPlace(place),
         };
+        let builds = place.home()?.work().join(BUILDS);
+        let notes = MergeNotes::of(
+            (&checkout, place.env(), &builds),
+            self.done.as_deref(),
+            AskAgain::default(),
+        );
         let by = Merging {
             github: &**github,
             acting: &doers,
@@ -319,6 +362,7 @@ impl MergeArgs {
                 mends: self.mends.as_deref(),
             },
             files: Some(&head),
+            asks: Some(&notes),
         };
         // Ahead of every look: a merge may not go by an approval that an earlier run left.
         let left = LeftApprovals {
@@ -380,6 +424,7 @@ impl MergeArgs {
                     approved,
                     trunk,
                     files,
+                    answered,
                 }) => {
                     for line in told.into_iter().chain(files).chain(trunk) {
                         out.print(format_args!("{line}\n"))?;
@@ -394,6 +439,9 @@ impl MergeArgs {
                     out.print(format_args!("merged {pr} at {sha} by {method}{login}\n"))?;
                     if let Some(yes) = yes {
                         out.print(format_args!("{yes}\n"))?;
+                    }
+                    if let Some(answered) = answered {
+                        out.print(format_args!("{answered}\n"))?;
                     }
                 }
                 Err(why) => {

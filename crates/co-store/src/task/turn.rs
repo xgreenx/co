@@ -10,6 +10,7 @@ use std::{
     ptr,
     rc::Rc,
     str::FromStr,
+    time::Duration,
 };
 
 use co_core::{
@@ -278,6 +279,27 @@ pub struct SinceSize<'r> {
     pub diff_bytes: u64,
     /// The size of the PR's whole patch.
     pub patch_bytes: u64,
+}
+
+/// How long the first `changes` at a commit wait for the seats that are still open.
+pub const ROUND: Duration = Duration::from_secs(15 * 60);
+
+/// What the review of a PR waits for at its head beside an approve that nobody gave.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asks {
+    /// Its author's own review.
+    Own,
+    /// The team lead's word on `changes` given after its approve.
+    Lead,
+    /// The verdict of these positions, whose `changes` the team lead approved over or its author answered without a push.
+    Again(Vec<Group>),
+    /// Its author's answer to `changes`.
+    Changes {
+        /// When the first were given.
+        first: At,
+        /// The seats without a verdict, which may ask for more.
+        silent: Vec<Group>,
+    },
 }
 
 /// Who must act next on a PR, since when, at which commit, whom to wake, and the review groups still missing an
@@ -1592,7 +1614,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
 
     /// The team leads of a PR: those the task lists, else the standing members whose team-lead verdict counts at `sha`;
     /// the task's managers in a company without a team lead.
-    fn led_by(
+    pub(crate) fn led_by(
         &mut self,
         pr: &impl NamesChange,
         sha: Option<&Sha>,
@@ -1621,6 +1643,63 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             .filter(|(_, role)| *role == TEAM_LEAD)
             .map(|(member, _)| member)
             .collect())
+    }
+
+    /// What the review of a PR waits for at `sha` beside the approves it lacks; none where it waits for those alone.
+    pub fn asks(
+        &mut self,
+        pr: &impl NamesChange,
+        sha: &Sha,
+    ) -> Result<Option<Asks>, C::Error> {
+        let task = self.task;
+        let objectors = self.objectors(pr, Some(sha), None)?;
+        if objectors.is_empty() {
+            let unread =
+                task.starts_with_its_author(pr) && self.own(pr, Some(sha))?.is_none();
+            return Ok(unread.then_some(Asks::Own));
+        }
+        let again = |seats: &Seats<'_>| {
+            let roles: IndexSet<&str> = seats.iter().map(|(_, role)| *role).collect();
+            Asks::Again(
+                roles
+                    .into_iter()
+                    .map(|role| vec![role.to_owned()])
+                    .collect(),
+            )
+        };
+        let lead = self.reviews(pr, Some(sha))?.get(task.judge(pr)).copied();
+        if let Some(lead) = lead.filter(|lead| lead.decision == Decision::Approve) {
+            let fresh = self.fresh(pr, Some(sha), lead, &objectors)?;
+            return Ok(Some(match fresh.is_empty() {
+                true => again(&objectors),
+                false => Asks::Lead,
+            }));
+        }
+        let ballots = self.ballots(&pr.subject(), Some(sha), None)?;
+        let answered = |seat: &(&str, &str)| {
+            let given = ballots.get(seat);
+            given.is_some_and(|given| task.answered_here(pr, given))
+        };
+        if objectors.iter().all(answered) {
+            return Ok(Some(again(&objectors)));
+        }
+        let entries = task.thread(&pr.subject());
+        let asked = |entry: &&Entry<'_>| {
+            entry
+                .review()
+                .is_some_and(|given| given.decision == Decision::Changes)
+        };
+        // `changes` that were carried here were given at an earlier commit.
+        let first = entries
+            .iter()
+            .filter(asked)
+            .find(|entry| entry.sha() == Some(sha))
+            .or_else(|| entries.iter().rfind(asked));
+        let Some(first) = first.map(|entry| entry.event.at) else {
+            return Ok(None);
+        };
+        let silent = self.unanswered(pr)?;
+        Ok(Some(Asks::Changes { first, silent }))
     }
 
     /// The seats a PR's author waits on at its latest head before it pushes again: the silent ones, and the

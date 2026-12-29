@@ -4,7 +4,6 @@
 use std::sync::OnceLock;
 
 use co_core::{
-    Critical,
     PrState,
     PullRequestRef,
     Ruling,
@@ -154,11 +153,10 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
                         "It also brings in {part}, which belongs to work you stopped."
                     ));
                 }
-                PartStop::AsksOwner { part, task } => {
-                    parts.asking.push(format!(
-                        "{part}, which it joins: {}",
-                        Critical::Task(task).plain()
-                    ));
+                PartStop::AsksOwner { part, why } => {
+                    parts
+                        .asking
+                        .push(format!("{part}, which it joins: {}", why.plain()));
                 }
             }
         }
@@ -267,7 +265,7 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
             notes.push("No approval counts for this version yet.".to_owned());
         }
         let mut blocks = Vec::new();
-        for Stop { kind, why } in stops {
+        for Stop { kind, why, .. } in stops {
             match kind {
                 StopKind::ForGood => blocks.push(why),
                 StopKind::Conflict if merges.is_some() => {
@@ -396,6 +394,7 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
         let said = &state.approved.said;
         let mut needs = match said.ruled(table, &pr.repo, Some(files), pin)? {
             Ruling::Owner(why) => vec![why.plain()],
+            Ruling::Manager(judged) => vec![judged.plain()],
             Ruling::Company => Vec::new(),
         };
         needs.extend(asking);

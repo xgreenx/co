@@ -133,8 +133,10 @@ impl Company<'_, Store> {
                 "one stands at {sha}, and GitHub still asks for another"
             )));
         }
-        // Checked ahead of the approval, so faulty files are never approved; `land` looks again, as main may move.
+        // Checked ahead of the approval, so faulty files are never approved, nor what waits for an answer; `land` looks
+        // again, as main may move.
         self.files_pass(by, request)?;
+        by.asked(request)?;
         let act = Act::Approve {
             pr: pr.clone(),
             head: sha.clone(),
@@ -280,10 +282,7 @@ impl Company<'_, Store> {
         if !state.standing.ci.opener.is_app() {
             return Err(no(format!("{} opened it", state.standing.ci.opener)));
         }
-        let yes = match self.owner_merges(github, request, &state)? {
-            None => None,
-            Some(why) => Some(self.yes_over(request, pr, &why)?),
-        };
+        let yes = self.yes_by_table(github, request, &state)?;
         if let Some((why, decision)) = yes
             .as_ref()
             .and_then(|yes| Some((yes.to_read(request.read_decision())?, yes.decision)))

@@ -68,6 +68,7 @@ use co_review::{
         Callers,
         GivenAnswers,
         NoCallers,
+        ToReview,
         ToldAuthor,
         Weighed,
     },
@@ -421,6 +422,15 @@ impl Case {
         key: &str,
         callers: &dyn Callers,
     ) -> Outcome<Option<String>> {
+        Ok(self.asked_by(key, callers)?.map(|asked| asked.said))
+    }
+
+    /// What `key` is asked before its verdict where `callers` follows the change.
+    pub(crate) fn asked_by(
+        &self,
+        key: &str,
+        callers: &dyn Callers,
+    ) -> Outcome<Option<ToReview>> {
         let at = AskedAt {
             task_id: &self.desk.task,
             pr: &pull(URL),
@@ -668,7 +678,16 @@ impl Case {
         review: &Path,
         checks: &[String],
     ) -> Outcome<Weighed> {
-        let typed = Findings::load(review)?;
+        self.weighed_typed(key, &Findings::load(review)?, checks)
+    }
+
+    /// The review `typed` of `key` weighed, and recorded where nothing is refused and something is judged.
+    pub(crate) fn weighed_typed(
+        &self,
+        key: &str,
+        typed: &Findings,
+        checks: &[String],
+    ) -> Outcome<Weighed> {
         let reads = Reads {
             github: &self.github,
             config: self.desk.config(),
@@ -686,7 +705,7 @@ impl Case {
             name: "",
             text: None,
             live: live.as_ref(),
-            typed: Some(&typed),
+            typed: Some(typed),
             words: &[],
             judged: &[],
             clone: None,

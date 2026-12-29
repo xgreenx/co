@@ -16,6 +16,7 @@ use similar::{
 
 use crate::{
     change::Edited,
+    lints::Bounds,
     project::Project,
     words::Tongue,
 };
@@ -27,19 +28,28 @@ pub struct Tree<'c> {
     pub(crate) changed: &'c [Edited<'c>],
     /// Each file at the head that [`Tree::reads`], by its path.
     pub(crate) files: &'c BTreeMap<String, String>,
+    /// The files among the changed ones that a program writes.
+    pub(crate) made: &'c BTreeSet<String>,
+    /// From which size on the lints ask.
+    pub(crate) bounds: Bounds,
     /// What its scripts say of each other, and what they said before the change; made for the first lint that asks.
     projects: OnceCell<[Project; 2]>,
 }
 
 impl<'c> Tree<'c> {
-    /// The repository of `files`, which holds the change of `changed`.
+    /// The repository of `files`, which holds the change of `changed`; a program writes those `made`. Its lints ask within
+    /// the `bounds`.
     pub(crate) fn of(
         changed: &'c [Edited<'c>],
         files: &'c BTreeMap<String, String>,
+        made: &'c BTreeSet<String>,
+        bounds: Bounds,
     ) -> Tree<'c> {
         Tree {
             changed,
             files,
+            made,
+            bounds,
             projects: OnceCell::new(),
         }
     }

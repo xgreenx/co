@@ -40,6 +40,10 @@ use co_page::tasks::{
     Standing,
 };
 use co_store::{
+    Comes,
+    Does,
+    LastMover,
+    Mover,
     log::LogRow as _,
     raised::{
         Raised,
@@ -186,6 +190,34 @@ fn an_open_pull_request_says_whose_move_it_is() {
     assert_eq!((pr.next, pr.since), (Next::Reviewers, None));
 
     assert_eq!(prs(vec![settled(OPEN, PrState::Merged)]), []);
+}
+
+/// Breaks: keep a judgement that something changed since; or show whose move the log alone tells, and the page names the reviewers where the board names the author.
+#[test]
+fn a_judged_request_shows_the_move_it_was_judged_to_wait_for() {
+    let page = Page::open();
+    page.log("T-0001", 1, "local_dev", linked(OPEN));
+    page.log("T-0001", 2, "local_dev", approve("developer"));
+    let shown = |mover| {
+        page.movers.finds(Some(mover));
+        page.first().lists.prs.remove(0).next
+    };
+    for (mover, next) in [
+        (Mover::Author(Does::Solve), Next::Author),
+        (Mover::Reviewers(Vec::new()), Next::Reviewers),
+        (Mover::Lead, Next::Reviewers),
+        (Mover::Owner, Next::Merge),
+        (Mover::Nobody(Comes::Checks), Next::Merge),
+    ] {
+        assert_eq!(shown(mover.clone()), next, "{mover:?}");
+    }
+    let changed = LastMover {
+        mover: Mover::Author(Does::Solve),
+        old: true,
+    };
+    page.movers.finds_last(Some(changed));
+    let next = page.first().lists.prs.remove(0).next;
+    assert_eq!(next, Next::Reviewers, "the log tells it");
 }
 
 /// A pull request on the list is missing. Break: judge the task alone.

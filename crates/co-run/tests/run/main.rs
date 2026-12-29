@@ -140,6 +140,11 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
 
+/// What a stand-in for the other machine's call begins with, in bash: it reads the words of an order into `order`, each
+/// ended by a bar, and the length of its files into `size`. The files come next.
+const TAKES: &str = "read -r count || exit 255; order=\n\
+                     for ((n = 0; n < count; n++)); do IFS= read -r -d '' word; order+=\"$word|\"; done\nread -r size";
+
 /// The queue's folder, for the process of a run.
 const RUNS: &str = "CO_RUN_TEST_RUNS";
 /// The run, for its process.
@@ -152,6 +157,10 @@ const AWAY: &str = "CO_RUN_TEST_AWAY";
 const THERE: &str = "CO_RUN_TEST_THERE";
 /// A pipe on which the call says that it began, where GitHub answers no sooner.
 const CALLED: &str = "CO_RUN_TEST_CALLED";
+/// Set where GitHub tells the repository to nobody who does not sign in.
+const HIDDEN: &str = "CO_RUN_TEST_HIDDEN";
+/// Set where the program that signs in to GitHub fails too.
+const UNSIGNED: &str = "CO_RUN_TEST_UNSIGNED";
 /// How many places the main lane has; one where it is not set.
 const PLACES: &str = "CO_RUN_TEST_PLACES";
 /// How many places the lane of the other machine has; one where it is not set.
@@ -293,13 +302,20 @@ fn a_run() {
                     runners: co_run::Runners::default(),
                     github,
                     search: &away::Finds,
-                    runner: Arc::new(away::AfterCall::of(std::env::var_os(CALLED))),
+                    runner: match std::env::var_os(HIDDEN) {
+                        Some(_) if std::env::var_os(UNSIGNED).is_some() => {
+                            Arc::new(away::SignsIn(away::NO_ACCESS))
+                        }
+                        Some(_) => Arc::new(away::Hides),
+                        None => Arc::new(away::AfterCall::of(std::env::var_os(CALLED))),
+                    },
                     machine: Ok(co_run::Machine {
                         call: Reach::Program(vec![format!("{there}/call")]),
                         opens: Duration::from_secs(20),
                         silent: Duration::from_secs(20),
                         kept: 2_000_000,
                     }),
+                    searched: PathBuf::from(format!("{there}/searched")),
                     tests: &hears,
                 }))
             }
@@ -1042,12 +1058,15 @@ fn a_started_run_whose_file_names_no_place_has_the_first() {
     let entry = Entry {
         place: None,
         slow_server: None,
+        compiled_anew: Default::default(),
         cleared: None,
+        unsent: None,
         tested: None,
         tells: None,
         finds: None,
         shut: None,
         losses: 0,
+        unsigned: 0,
         ..machine.runs.one(first).expect("the run").entry
     };
     let file = serde_json::to_vec(&entry).expect("a document");
@@ -1321,6 +1340,38 @@ fn on_another_machine_a_run_waits_for_those_that_go_next_too() {
     assert_eq!(behind(ada, 1), [front.id()]);
     assert_eq!(behind(ben, 2), [front.id(), ada.id()]);
     assert_eq!(behind(again, 3), [front.id(), ada.id(), ben.id()]);
+}
+
+/// Breaks: give a place on another machine to a run whose folder there another one has, which keeps the runs of other branches
+/// waiting; or hold back one of another repository, or one whose folder nobody knows yet.
+#[test]
+fn on_another_machine_a_run_waits_for_its_folder_without_a_place() {
+    let machine = Machine::new();
+    let add = |repo: &str, branch: Option<&str>| {
+        let what = What {
+            lane: Lane::Away,
+            repo: Some(repo.parse().expect("a repository")),
+            branch: branch.map(str::to_owned),
+            ..machine.what(&["true"])
+        };
+        let place = machine.runs.add(what, SystemClock.now().into());
+        place.expect("a place")
+    };
+    let first = add("ada/engine", Some("lights"));
+    let second = add("ada/engine", Some("lights"));
+    let other = add("ada/engine", Some("lamps"));
+    let far = add("ada/loom", Some("lights"));
+    let bare = add("ada/engine", None);
+    let places = NonZeroUsize::new(4).expect("not zero");
+    let goes = |place: &Place| {
+        let looks = &mut Over::default();
+        let standing = machine.runs.standing(place.entry(), places, looks);
+        matches!(standing.expect("a look"), Standing::First(_))
+    };
+    assert_eq!([&first, &second].map(goes), [true, false]);
+    assert_eq!([&other, &far, &bare].map(goes), [true; 3]);
+    drop(first);
+    assert!(goes(&second));
 }
 
 /// Breaks: let a run that nobody waits for go before one added later; or count it for its member, whose own run then waits

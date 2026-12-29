@@ -126,7 +126,7 @@ impl Case {
     }
 
     /// The same before PR 9 names its row.
-    fn unnamed(mode: &str) -> Outcome<Case> {
+    pub(crate) fn unnamed(mode: &str) -> Outcome<Case> {
         let case = Case::open(mode)?;
         case.set("questions.toml", POINTS)?;
         let plan = "| task | owner | files | feature | state |\n|---|---|---|---|---|\n\

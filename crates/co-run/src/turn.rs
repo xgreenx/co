@@ -91,7 +91,10 @@ use crate::{
         Places,
     },
     programs::NAMED,
-    push::Cleared,
+    push::{
+        Cleared,
+        Unsent,
+    },
     quiet::Quiet,
     report::Tested,
     runners::Runners,
@@ -469,7 +472,9 @@ impl Turn {
 
     /// What its output tells of its tests, once its command came to `end`.
     fn counted(&self, end: &End) -> Option<Tested> {
-        let (End::Passed | End::Failed(_) | End::Over(_) | End::Silent(_)) = end else {
+        let (End::Passed | End::Failed(_) | End::Over(_) | End::Silent(_) | End::Cut(_)) =
+            end
+        else {
             return None;
         };
         let output = self.runs.output(self.entry.id).inspect_err(|error| {
@@ -523,6 +528,12 @@ impl Turn {
     pub fn clears(&mut self, cleared: Cleared) -> Result<(), TurnError> {
         self.entry.cleared = Some(cleared);
         Ok(self.runs.write(&self.entry)?)
+    }
+
+    /// The same, whose push sends nothing, by `why`. Its end writes that down.
+    pub fn unsent(mut self, why: Unsent) -> Turn {
+        self.entry.unsent = Some(why);
+        self
     }
 
     /// Writes what the checks of this push found up to now: who waits for it prints that before the next ones end.
@@ -768,6 +779,7 @@ impl Turn {
             Err(why) => why,
         };
         let ends = match what.server {
+            _ if matches!(why, Stays::Cut(_)) => "over",
             Some(_) => "not run",
             None if what.github.is_some() => "at the other machine",
             None => "here",
@@ -779,9 +791,16 @@ impl Turn {
         ) {
             tracing::warn!(%error, "co run: a line of the log is not written");
         }
+        match &why {
+            Stays::Unsigned(_) => self.entry.unsigned += 1,
+            _ => self.entry.unsigned = 0,
+        }
         match why {
+            Stays::Unsigned(_) if self.entry.unsigned >= LOSSES => {
+                End::Unstarted(format!("{why}, {LOSSES} times in a row"))
+            }
             // What was lost before may have been that machine's own fault.
-            Stays::Shut(_) => {
+            Stays::Shut(_) | Stays::Unsigned(_) => {
                 self.entry.losses = 0;
                 End::Refused
             }
@@ -798,6 +817,7 @@ impl Turn {
                     "the other machine began it {LOSSES} times and gave no end; {last}"
                 ))
             }
+            Stays::Cut(limit) => End::Cut(limit),
             Stays::Here(_) | Stays::Amiss(_) => End::Unstarted(
                 "the other machine does not take it, and its output says why".to_owned(),
             ),
@@ -906,6 +926,14 @@ impl Turn {
                 command
             }
         };
+        let build_named = copy.as_ref().and_then(|copy| {
+            let named = copy.names_build(&words, named.as_deref());
+            named
+                .inspect_err(|error| {
+                    tracing::warn!(%error, "co run: whether it compiles anew is not known");
+                })
+                .ok()
+        });
         if let Some(home) = &programs.cargo_home
             && !away
             && !what.of_commit
@@ -974,7 +1002,15 @@ impl Turn {
             self.name_programs(passed);
         }
         if let Some(copy) = copy {
-            copy.into_output().give_back();
+            if let Some(named) = &build_named {
+                match copy.compiled_anew(named, &self.runs.log(self.entry.id)) {
+                    Ok(anew) => self.entry.compiled_anew = anew,
+                    Err(error) => {
+                        tracing::warn!(%error, "co run: whether it compiled anew is not known");
+                    }
+                }
+            }
+            copy.leave();
         }
         match ended {
             Ok(status) if status.success() => End::Passed,

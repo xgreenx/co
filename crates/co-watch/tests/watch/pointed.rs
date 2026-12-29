@@ -26,6 +26,7 @@ use std::{
 
 use co_callers::{
     NoIndex,
+    ReadBy,
     Shelf,
     Why,
 };
@@ -40,7 +41,6 @@ use co_watch::{
         IndexNews,
         KeepsNothing,
         Left,
-        Pace,
         Place,
         UnderReview,
     },
@@ -166,7 +166,7 @@ fn a_change_of_a_clone_that_nobody_named_is_built_as_other_people_s() {
     assert!(clone.passes());
     let made = |commit: &Sha| ("far/away".to_owned(), commit.to_string());
     assert_eq!(clone.desk.compiler.asked(), [made(base), made(head)]);
-    let at = |left| (Place::Pointed { left }, Pace::Awaited);
+    let at = |left| Place::Pointed { left };
     assert_eq!(
         clone.desk.compiler.places(),
         [at(Left::ByOthers), at(Left::ByItsStart)]
@@ -206,6 +206,21 @@ fn a_change_of_a_clone_that_nobody_named_is_built_as_other_people_s() {
             "each base has its own answer"
         );
     }
+}
+
+/// Break: build a change of a repository where nobody works without the features that the settings name for it.
+#[test]
+fn a_change_of_a_clone_is_built_with_the_features_of_its_repository() {
+    let clone = Clone::new();
+    let read_by = ReadBy {
+        features: ["more".parse().expect("a feature")].into(),
+        ..ReadBy::default()
+    };
+    clone.desk.compiler.says(Some(read_by.clone()));
+    clone.hands_over(&clone.pointed);
+    assert!(clone.passes());
+    let both = [read_by.clone(), read_by];
+    assert_eq!(clone.desk.compiler.read_by(), both, "the base and the head");
 }
 
 /// A build goes on where its daemon ends, and starts git in its copy until its end. Breaks: make the copy of a change where a
@@ -265,12 +280,9 @@ fn a_start_that_was_built_behind_another_commit_gets_its_list_of_tests() {
         assert_eq!(clone.desk.compiler.asked().len(), builds);
         assert_eq!(is_due(), is_due_then, "{pointed:?}");
     }
-    let last = (
-        Place::Pointed {
-            left: Left::ByOthers,
-        },
-        Pace::Awaited,
-    );
+    let last = Place::Pointed {
+        left: Left::ByOthers,
+    };
     assert_eq!(clone.desk.compiler.places().last(), Some(&last));
 }
 
@@ -507,7 +519,7 @@ fn a_change_whose_build_was_stopped_goes_on_before_the_next() {
         clone.hands_over(pointed);
     }
     let [first, second] = [&clone.pointed, &next];
-    let at = |left| (Place::Pointed { left }, Pace::Awaited);
+    let at = |left| Place::Pointed { left };
     compiler.stops_pointed();
     assert!(clone.passes());
     let built: Vec<_> = compiler
@@ -682,7 +694,7 @@ fn a_commit_that_the_own_shelf_holds_is_not_built_for_a_command() {
     let asked = clone.desk.compiler.asked();
     assert_eq!(asked[1..], [("far/away".to_owned(), head.to_string())]);
     let left = Left::ByOthers;
-    assert_eq!(clone.desk.compiler.places()[1].0, Place::Pointed { left });
+    assert_eq!(clone.desk.compiler.places()[1], Place::Pointed { left });
     assert_eq!(clone.holds(base), [true, true]);
     let due = pointed.due((base, base), Timestamp::UNIX_EPOCH);
     assert!(due.expect("a look").is_empty(), "its list came along");
@@ -690,7 +702,7 @@ fn a_commit_that_the_own_shelf_holds_is_not_built_for_a_command() {
 
 /// Breaks: have a head built twice that the daemon builds by itself; wait for one that it read and passed over; hold a thread for
 /// each of any number of commands; say that a change was built that was not handed over; or
-/// keep whoever waits past the end of the build.
+/// keep whoever waits past the end of the build; or have the head of a stranger's request handed over.
 #[test]
 fn whoever_points_at_a_change_hears_of_the_end_of_its_build() {
     let clone = Clone::new();
@@ -713,6 +725,12 @@ fn whoever_points_at_a_change_hears_of_the_end_of_its_build() {
     ours.name = "https://github.com/far/away/pull/7"
         .parse()
         .expect("a request");
+    let not_ours = UnderReview {
+        ours: false,
+        ..ours.clone()
+    };
+    let stands = served(vec![not_ours], 0).serve(ask(true));
+    assert_eq!(stands.expect("an answer"), Pointing::Outside);
     let of_request = served(vec![ours], 0);
     let stands = || of_request.serve(ask(true)).expect("an answer");
     assert_eq!(stands(), Pointing::Soon);

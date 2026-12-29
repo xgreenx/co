@@ -16,17 +16,22 @@ use crate::{
     Source,
     Switched,
     Test,
+    Touched,
     Traces,
     Uses,
     contracts::{
         Contracts,
         Guard,
     },
-    index::MAKER,
     missing::Missing,
     ran::{
         RECORD,
         Record,
+    },
+    read_by::{
+        Limits,
+        ReadBy,
+        USUAL,
     },
     reader::Taken as _,
     remarks::Remarks,
@@ -125,6 +130,8 @@ const REMARKS: &str = ".clippy-2-";
 const MOST_OF_REMARKS: u64 = 16 * 1024 * 1024;
 /// The file that names the newest commit of main.
 const MAIN: &str = "main.json";
+/// The file that holds what the settings say of the repository's indexes.
+const SETTINGS: &str = "settings.json";
 /// What programs before this one kept beside the indexes.
 const BEFORE: [&str; 3] = ["missing.json", "heads", "branches"];
 /// The folder of what the heads of strangers' requests gave, a folder for each request.
@@ -245,11 +252,25 @@ pub struct Note {
     /// How many tries, one after the other, something ended that may pass.
     #[serde(default)]
     pub tries: u32,
+    /// How much the last build of it might take.
+    #[serde(default, skip_serializing_if = "Limits::is_usual")]
+    pub limits: Limits,
     /// What the commit gave.
     pub reading: Reading,
 }
 
 impl Reading {
+    /// Whether a build that may take more could give more.
+    fn is_short(&self) -> bool {
+        match self {
+            Reading::None(NoIndex::Never(why)) => matches!(why, Why::Hindered(_)),
+            Reading::None(NoIndex::NotNow { .. }) => true,
+            Reading::Index { unread, lacks, .. } => {
+                !unread.is_empty() || !lacks.is_empty()
+            }
+        }
+    }
+
     /// Whether another try is to come.
     fn waits(&self) -> bool {
         matches!(
@@ -260,8 +281,11 @@ impl Reading {
 }
 
 impl Note {
-    /// Whether the commit is to be read again at `now`.
-    pub fn is_due(&self, now: Timestamp) -> bool {
+    /// Whether the commit is to be read again at `now`, where a build may take as much as the `limits` say.
+    pub fn is_due(&self, now: Timestamp, limits: Limits) -> bool {
+        if limits.allow_more_than(self.limits) && self.reading.is_short() {
+            return true;
+        }
         match &self.reading {
             Reading::None(NoIndex::NotNow { again, .. }) => *again <= now,
             Reading::None(NoIndex::Never(_)) => false,
@@ -410,7 +434,9 @@ pub struct Shelf {
     bases: Option<PathBuf>,
     /// Who made what it holds.
     source: Source,
-    /// The code whose files it reads, by [`MAKER`].
+    /// What the settings say of its indexes, as this value was made.
+    read_by: ReadBy,
+    /// The code whose files it reads and the features that it read them with, by [`ReadBy::maker`].
     maker: String,
 }
 
@@ -459,12 +485,45 @@ impl Shelf {
     /// The indexes of `repo` below `state`: the daemon's folder, or the one of a member that made some by hand. The folder
     /// `callers` of versions up to 0.8 is not read.
     pub fn of(state: &Path, repo: &Repo) -> Shelf {
+        let folder = state.join("indexes").join(repo.to_string());
+        let read_by = Shelf::settings(&folder).unwrap_or_else(|error| {
+            tracing::warn!(%error, "the settings of a repository's indexes count as none");
+            USUAL.clone()
+        });
         Shelf {
-            folder: state.join("indexes").join(repo.to_string()),
+            folder,
             bases: None,
             source: Source::Run,
-            maker: MAKER.to_owned(),
+            maker: read_by.maker(),
+            read_by,
         }
+    }
+
+    /// What the settings said last of the indexes in `folder`.
+    fn settings(folder: &Path) -> Result<ReadBy, ShelfError> {
+        let path = folder.join(SETTINGS);
+        let text = fs::read(&path).if_there().map_err(failed(&path))?;
+        let read = text.map(|text| serde_json::from_slice(&text));
+        Ok(read
+            .transpose()
+            .map_err(garbled(&path))?
+            .unwrap_or_default())
+    }
+
+    /// What the settings say of its indexes.
+    pub fn read_by(&self) -> &ReadBy {
+        &self.read_by
+    }
+
+    /// Keeps that the settings say `read_by` now, for each value that is made from here on.
+    pub fn keep_settings(&self, read_by: &ReadBy) -> Result<(), ShelfError> {
+        if Shelf::settings(&self.folder).is_ok_and(|kept| kept == *read_by) {
+            return Ok(());
+        }
+        self.folder.make_own().map_err(failed(&self.folder))?;
+        let path = self.folder.join(SETTINGS);
+        let text = serde_json::to_vec(read_by).map_err(garbled(&path))?;
+        path.replace_with(&text).map_err(failed(&path))
     }
 
     /// What the heads of a stranger's request gave, which tells of this request alone.
@@ -473,6 +532,7 @@ impl Shelf {
             folder: self.folder.join(STRANGERS).join(number.to_string()),
             bases: Some(self.folder.clone()),
             source: self.source,
+            read_by: self.read_by.clone(),
             maker: self.maker.clone(),
         }
     }
@@ -484,6 +544,7 @@ impl Shelf {
             folder: self.folder.join(POINTED),
             bases: None,
             source: self.source,
+            read_by: self.read_by.clone(),
             maker: self.maker.clone(),
         }
     }
@@ -501,6 +562,7 @@ impl Shelf {
             folder: self.bases.clone().unwrap_or_else(|| self.folder.clone()),
             bases: None,
             source: self.source,
+            read_by: self.read_by.clone(),
             maker: self.maker.clone(),
         }
     }
@@ -581,9 +643,9 @@ impl Shelf {
         base: Option<&Sha>,
         now: Timestamp,
     ) -> Result<bool, ShelfError> {
-        Ok(self
-            .note(commit)?
-            .is_none_or(|note| note.is_due(now) || note.is_untouched_since_another(base)))
+        Ok(self.note(commit)?.is_none_or(|note| {
+            note.is_due(now, self.read_by.limits) || note.is_untouched_since_another(base)
+        }))
     }
 
     /// Which of the commits of a change from `base` to `head` a build at `now` tells more of, the base first. One that a change
@@ -679,14 +741,18 @@ impl Shelf {
         self.write((index.commit(), base), reading, Some(index))
     }
 
-    /// Keeps what `own` holds of `commit`; false where a build at `now` tells more of it, its list of tests too.
+    /// Keeps what `own` holds of `commit`; false where a build at `now` tells more of it, its list of tests too, and where `own`
+    /// was read with other features.
     pub fn takes(
         &self,
         own: &Shelf,
         commit: &Sha,
         now: Timestamp,
     ) -> Result<bool, ShelfError> {
-        if !own.holds(commit)? || !own.due((commit, commit), now)?.is_empty() {
+        if own.maker != self.maker
+            || !own.holds(commit)?
+            || !own.due((commit, commit), now)?.is_empty()
+        {
             return Ok(false);
         }
         self.folder.make_own().map_err(failed(&self.folder))?;
@@ -760,6 +826,7 @@ impl Shelf {
             into: Some(into),
             also_into,
             tries: 0,
+            limits: self.read_by.limits,
             reading: Reading::None(NoIndex::Never(Why::Untouched)),
         };
         self.write_note(head, note, None)
@@ -780,6 +847,7 @@ impl Shelf {
             into: None,
             also_into: BTreeSet::new(),
             tries,
+            limits: self.read_by.limits,
             reading,
         };
         self.write_note(commit, note, index)
@@ -1105,12 +1173,14 @@ impl Shelf {
     }
 
     /// What the change of `asked` to the files `touched` brings by the lints that a compiler runs.
-    pub fn brings(
+    pub fn brings<'t>(
         &self,
         asked: &Asked<'_>,
-        touched: &BTreeSet<&str>,
+        touched: impl Into<Touched<'t>>,
         runner: &dyn CommandRunner,
     ) -> Result<Brought, ShelfError> {
+        let all = touched.into();
+        let touched = all.files;
         let not = |why: String| Brought::Not {
             why,
             by_change: false,
@@ -1156,7 +1226,7 @@ impl Shelf {
             }
             index => index,
         };
-        let brought = base.and_then(|base| Some((head.brings(&base, touched)?, base)));
+        let brought = base.and_then(|base| Some((head.brings(&base, all)?, base)));
         let Some((mut finds, base)) = brought else {
             return Ok(match never {
                 Some(why) => not(why),

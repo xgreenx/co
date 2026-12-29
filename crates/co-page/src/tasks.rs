@@ -39,6 +39,7 @@ use co_shown::{
     Screens,
 };
 use co_store::{
+    Movers,
     Plan,
     Points,
     Row,
@@ -318,6 +319,8 @@ pub struct OpenTasks {
     pub written: Arc<Written>,
     /// The decisions.
     pub ledger: Arc<KeptLedger>,
+    /// Whose move each open request waits for.
+    pub movers: Arc<dyn Movers>,
 }
 
 impl Serves for OpenTasks {
@@ -337,15 +340,9 @@ impl Serves for OpenTasks {
         let ids = self.staff.read(|index, _| index.ids())?;
         let questions = self.questions.of(&ids)?;
         let orders = Orders::of(&*self.store).map_err(Refusal::of)?;
-        let (heads, missing, places, stand) = self.staff.read(|index, _| {
-            let mut open: Vec<&Task> = index.tasks().filter(|task| task.open()).collect();
-            open.sort_by(|a, b| orders.by_task(a, b));
-            let heads: Vec<Head> = open
-                .into_iter()
-                .filter_map(|task| Head::of(task, &questions, &reader))
-                .collect();
+        let (mut open, missing, places, stand) = self.staff.read(|index, _| {
             (
-                heads,
+                index.shared(),
                 reader
                     .unread(index)
                     .filter_map(|id| id.parse().ok())
@@ -357,8 +354,13 @@ impl Serves for OpenTasks {
                     .collect::<Vec<_>>(),
             )
         })?;
-        // The files are read once the staff is free again.
-        let shown = heads.into_iter().filter(|head| {
+        open.retain(|task| task.open());
+        open.sort_by(|a, b| orders.by_task(a, b));
+        // The files and whose move the requests wait for are read once the staff is free again.
+        let heads = open
+            .iter()
+            .filter_map(|task| Head::of(task, &questions, &reader, &*self.movers));
+        let shown = heads.filter(|head| {
             !reader
                 .screen
                 .names([head.id.as_str(), &head.title], &head.repos)
@@ -512,7 +514,12 @@ struct Numbered<'r> {
 }
 
 impl Head {
-    fn of(task: &Task, questions: &TaskQuestions, reader: &Reader) -> Option<Head> {
+    fn of(
+        task: &Task,
+        questions: &TaskQuestions,
+        reader: &Reader,
+        movers: &dyn Movers,
+    ) -> Option<Head> {
         let repos = task.repos();
         Some(Head {
             id: task.id.parse().ok()?,
@@ -521,7 +528,7 @@ impl Head {
             place: task.place(),
             paused: task.paused.map(|pause| pause.since),
             merges_without_owner: task.merges_without_owner(),
-            prs: reader.prs(task, &repos),
+            prs: reader.prs(task, &repos, movers),
             blockers: reader.blockers(task, questions, &repos),
             takes: task.row_takes.clone(),
             last: task.events.last()?.at,

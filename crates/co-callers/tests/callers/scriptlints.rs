@@ -145,7 +145,7 @@ fn the_packages_of_a_project_reach_the_script_before_ours() -> Outcome {
     let place = Place::that_writes(TOLD)?;
     station.scripts(place.path())?;
     let given = fs::read_to_string(place.path().join("given"))?;
-    let own = r#""modules":[[{"name":"@gull/*","calls":["ask"],"gives":["ask"]},{"name":"axios","calls":[],"gives":[]}],[{"name":"axios","calls":["default","#;
+    let own = r#""modules":[[{"name":"@gull/*","calls":["ask"],"sends":[],"gives":["ask"]},{"name":"axios","calls":[],"sends":[],"gives":[]}],[{"name":"axios","calls":["default","#;
     assert!(given.contains(own), "{given}");
     Ok(())
 }
@@ -190,6 +190,26 @@ fn a_row_for_a_part_of_a_package_is_refused() -> Outcome {
             "`{name}` is a part of the package `{package}`: a row goes by the package"
         );
         assert!(told.contains(&part), "{told}");
+    }
+    Ok(())
+}
+
+/// Breaks: take a call for an ask in one language and for a write in the other, and tell nobody.
+#[test]
+fn a_row_that_names_a_call_as_an_ask_and_as_a_write_is_refused() -> Outcome {
+    for kind in ["package", "module"] {
+        let rules = format!(
+            "[[{kind}]]\nname = \"crab\"\ncalls = [\"ask\", \"dig\"]\nsends = [\"write\", \"dig\"]\n"
+        );
+        let station = Station::of(&[
+            ("callers.toml", &rules),
+            ("package.json", "{}"),
+            ("page.ts", "1\n"),
+        ])?;
+        let refused = station.scripts(Place::that_writes(TOLD)?.path());
+        let told = refused.expect_err("no index").to_string();
+        let twice = "`dig` of `crab` stands in `calls` and in `sends`";
+        assert!(told.contains(twice), "{told}");
     }
     Ok(())
 }
@@ -485,7 +505,7 @@ fn a_lint_that_came_with_an_update_is_no_fault_of_the_change() -> Outcome {
     assert_eq!(brought()?, nothing, "the base is read again");
     shelf.keep(&index(&head, &find)?, Some(&base))?;
     assert_eq!(brought()?, nothing, "both are");
-    fs::remove_file(folder.join(format!("{base}.8-{MAKER}.gz")))?;
+    fs::remove_file(folder.join(format!("{base}.9-{MAKER}.gz")))?;
     assert_eq!(brought()?, nothing, "the head is");
     Ok(())
 }

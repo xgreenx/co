@@ -172,15 +172,33 @@ const KNOWN = [
   [{ name: 'heron', calls: [] }],
   [
     { name: 'heron', calls: ['ask'] },
-    { name: 'gull', calls: ['default', 'ask', 'join', 'query'], gives: ['join'] },
+    { name: 'gull', calls: ['default', 'ask', 'join', 'query'], gives: ['join'], sends: ['write'] },
     { name: '@shore/*', calls: [] },
     { name: '@shore/tern-*', calls: ['send'] },
   ],
-].map((rows) => rows.map((row) => ({ gives: [], ...row })))
+].map((rows) => rows.map((row) => ({ gives: [], sends: [], ...row })))
 const NEEDS = JSON.stringify({ name: 'shore', dependencies: { gull: '1', heron: '1', crab: '1', '@shore/tern-east': '1', '@shore/sand': '1', shore: '1' } })
 /** What a file with `lines` gives, whose function goes over `ids` with `body`: each find of `lint` without its place. */
 const packaged = (lint, lines, body, more = {}) =>
   finds(lint, { 'package.json': NEEDS, 'a.ts': `${lines}\nexport const all = async (ids: number[]) => {\n  for (const id of ids) ${body}\n}\n`, ...more }, KNOWN).map((one) => one.replace(/^\S+ /, ''))
+
+// Breaks: name a loop of writes, or a read of an item that the same turn writes; or leave out a function that reads and writes where no
+// read stands above it, a read of what no turn changes, a second write, or a read of what a write answered. Or: name a read before a
+// write that takes what the last turn's gave.
+test('a loop that has to ask in turn is no find', () => {
+  const lines = `import { ask, write } from 'gull'
+declare const other: number
+let last = 0
+const change = async (id: number) => { if (id) await write(id) }
+const settle = async (id: number) => { await write(id); await ask(id) }`
+  const asks = (body) => packaged('ask-in-loop', lines, `{ ${body} }`)
+  for (const body of ['await write(id)', 'await change(id)', 'await ask(id); await write(id)', 'const to = id + 1; await ask(to); await change(to)', 'await ask(id); await settle(id)', 'await write(await ask(id))', 'await ask(id); last = await write(id, last)'])
+    assert.deepEqual(asks(body), [], body)
+  const settles = ['`settle` runs once for each item and reaches `ask`']
+  for (const body of ['await settle(id)', 'await ask(id); await change(id); await settle(id)']) assert.deepEqual(asks(body), settles, body)
+  for (const body of ['await ask(other); await write(id)', 'const sent = await write(id); await ask(sent)']) assert.deepEqual(asks(body), ['`ask` runs once for each item'], body)
+  assert.deepEqual(asks('await settle(id); await ask(id)'), ['`settle`, `ask` run once for each item'])
+})
 
 // Breaks: know a package by nothing but a declaration; lose it where a name is changed, a value is made, handed on, kept in a
 // field or in another file, or where a type alone names it; or miss a call of the package itself, or of a template.

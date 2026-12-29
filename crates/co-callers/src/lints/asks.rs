@@ -19,10 +19,12 @@ use co_facts::{
     How,
     Item,
     Kind,
+    LoopCall,
     Use,
 };
 use std::collections::{
     BTreeMap,
+    BTreeSet,
     HashMap,
     VecDeque,
 };
@@ -47,6 +49,8 @@ pub(crate) struct Asks<'f> {
     packages: Packages<'f>,
     /// Those that ask.
     asking: Ways,
+    /// Those that send a write, whatever stands before it.
+    sending: Ways,
     /// Those that call a package of which nobody knows whether it asks.
     may_ask: Ways,
 }
@@ -71,6 +75,37 @@ impl Way {
             None | Some([]) => String::new(),
             Some(names) => format!(", which asks through `{}`", names.join("` > `")),
         }
+    }
+}
+
+/// A crate of the program with its facts.
+#[derive(Clone, Copy)]
+struct Place<'f> {
+    /// Its number among them.
+    number: usize,
+    target: &'f Target,
+    facts: &'f Facts,
+}
+
+/// A call of a loop, by what it does for one item.
+struct Step<'c> {
+    call: &'c LoopCall,
+    asks: bool,
+    sends: bool,
+}
+
+impl Step<'_> {
+    /// Whether it asks for what `later`, which ends below it, sends: it writes nothing itself, and both are given one variable
+    /// of the turn.
+    fn looks_before(&self, later: &Step<'_>) -> bool {
+        self.asks
+            && !self.sends
+            && later.sends
+            && self
+                .call
+                .given
+                .iter()
+                .any(|of| later.call.given.contains(of))
     }
 }
 
@@ -103,9 +138,11 @@ impl<'f> Asks<'f> {
             known,
             packages,
             asking: Ways::new(),
+            sending: Ways::new(),
             may_ask: Ways::new(),
         };
         asks.asking = asks.ways_to(Asking::Asks);
+        asks.sending = asks.ways_to(Asking::Sends);
         asks.may_ask = asks.ways_to(Asking::NotKnown);
         asks
     }
@@ -116,7 +153,12 @@ impl<'f> Asks<'f> {
         // Whoever calls a function, by that one's symbol.
         let mut callers: HashMap<String, Vec<String>> = HashMap::new();
         let mut next = VecDeque::new();
-        for (number, target, facts, item) in self.functions() {
+        for (at, item) in self.functions() {
+            let Place {
+                number,
+                target,
+                facts,
+            } = at;
             let own = target.symbol(item);
             // The trait's function asks where one of its `impl`s does: who calls that one may mean this.
             if let Some(of) = item.implements.and_then(|of| facts.path(of))
@@ -124,12 +166,14 @@ impl<'f> Asks<'f> {
             {
                 callers.entry(own.clone()).or_default().push(of);
             }
-            let calls = item.uses.iter().filter(|used| used.how != How::Held);
-            for used in calls.filter(|used| used.sure) {
+            // Who may send has looked whether to.
+            let is_meant =
+                |used: &&Use| used.called && (used.sure || wanted == Asking::Sends);
+            for used in item.uses.iter().filter(is_meant) {
                 let Some(path) = facts.path(used.path) else {
                     continue;
                 };
-                if self.packages.asking(path) == wanted {
+                if self.asking(at, used) == Some(wanted) {
                     next.push_back((own.clone(), Next::Asks(path.to_owned())));
                 } else if let Some(symbol) = self.known.symbol(number, path, used.how) {
                     callers.entry(symbol).or_default().push(own.clone());
@@ -147,10 +191,15 @@ impl<'f> Asks<'f> {
         ways
     }
 
-    /// The functions of the program, each with the number of its crate.
-    fn functions(
-        &self,
-    ) -> impl Iterator<Item = (usize, &'f Target, &'f Facts, &'f Item)> + use<'f> {
+    /// What the call `used` at `at` itself asks; none where it only hands a value to another crate, which may run this.
+    fn asking(&self, at: Place<'_>, used: &Use) -> Option<Asking> {
+        let path = at.facts.path(used.path)?;
+        (used.how != How::Through)
+            .then(|| self.packages.asking(path, &at.target.workspace))
+    }
+
+    /// The functions of the program, each with its crate.
+    fn functions(&self) -> impl Iterator<Item = (Place<'f>, &'f Item)> + use<'f> {
         self.crates
             .iter()
             .enumerate()
@@ -159,29 +208,30 @@ impl<'f> Asks<'f> {
                     let functions = facts.items.iter().filter(|item| {
                         item.kind == Kind::Function && target.serves(facts)
                     });
-                    functions.map(move |item| (number, target, facts, item))
+                    let at = Place {
+                        number,
+                        target,
+                        facts,
+                    };
+                    functions.map(move |item| (at, item))
                 })
             })
     }
 
-    /// The way from `used`, in the crate `number`, to a call that is `wanted`; none where it does not lead to one.
-    fn way(
-        &self,
-        (number, facts): (usize, &Facts),
-        used: &Use,
-        wanted: Asking,
-    ) -> Option<Way> {
+    /// The way from the call `used` at `at` to one that is `wanted`; none where it does not lead to one.
+    fn way(&self, at: Place<'_>, used: &Use, wanted: Asking) -> Option<Way> {
         let ways = match wanted {
             Asking::NotKnown => &self.may_ask,
+            Asking::Sends => &self.sending,
             Asking::Asks | Asking::Nobody => &self.asking,
         };
-        let path = facts.path(used.path)?;
+        let path = at.facts.path(used.path)?;
         let mut names = vec![last(path).to_owned()];
-        if self.packages.asking(path) == wanted {
+        if self.asking(at, used) == Some(wanted) {
             let end = path.to_owned();
             return Some(Way { names, end });
         }
-        let symbol = self.known.symbol(number, path, used.how)?;
+        let symbol = self.known.symbol(at.number, path, used.how)?;
         let mut next = ways.get(&symbol)?;
         while let Next::By(one) = next {
             let name = Symbol::read(one).map_or("", |symbol| symbol.name());
@@ -204,9 +254,9 @@ impl<'f> Asks<'f> {
     /// The places of the program where the standard library starts another one.
     pub(crate) fn starts(&self) -> Vec<Find> {
         let mut finds = Vec::new();
-        for (_, _, facts, item) in self.functions() {
+        for (Place { facts, .. }, item) in self.functions() {
             let function = facts.path(item.path).map_or("", last);
-            let used = item.uses.iter().filter(|used| used.how != How::Held);
+            let used = item.uses.iter().filter(|used| used.called);
             let starts = used
                 .filter_map(|used| Some((used.line, facts.path(used.path)?)))
                 .filter(|(_, path)| STARTS.contains(path));
@@ -229,11 +279,9 @@ impl<'f> Asks<'f> {
     pub(crate) fn in_loops(&self) -> Vec<Find> {
         let mut finds = Vec::new();
         let mut unknown: BTreeMap<(&str, String), Find> = BTreeMap::new();
-        for (number, _, facts, item) in self.functions() {
+        for (at, item) in self.functions() {
             let loops = item.loops.iter();
-            for find in
-                loops.filter_map(|calls| self.judged((number, facts), item, calls))
-            {
+            for find in loops.filter_map(|calls| self.judged(at, item, calls)) {
                 if find.lint == NOT_KNOWN {
                     let package = find.key.clone();
                     unknown.entry((&item.file, package)).or_insert(find);
@@ -249,8 +297,34 @@ impl<'f> Asks<'f> {
         finds
     }
 
+    /// Those of a loop's `calls` that could ask for all items at once. A read of an item that the turn then sends has to
+    /// stand right before that, so neither of the two is among them, though the one that sends may read what it did. A call
+    /// that reads and sends by itself is, unless such a read stands above it; one that takes what the turn before gave is not.
+    fn at_once<'c>(&self, at: Place<'_>, calls: &'c [LoopCall]) -> Vec<&'c Use> {
+        let leads = |call: &LoopCall, to| self.way(at, &call.calls, to).is_some();
+        let steps: Vec<Step<'_>> = calls
+            .iter()
+            .map(|call| Step {
+                call,
+                asks: leads(call, Asking::Asks),
+                sends: leads(call, Asking::Sends),
+            })
+            .collect();
+        let mut in_turn = BTreeSet::new();
+        for (look, step) in steps.iter().enumerate() {
+            let mut below = steps.iter().enumerate().skip(look + 1);
+            let sends = below.find(|(_, later)| step.looks_before(later));
+            in_turn.extend(sends.into_iter().flat_map(|(sends, _)| [look, sends]));
+        }
+        let steps = steps.iter().enumerate();
+        let left = steps
+            .filter(|(number, step)| !step.call.carried && !in_turn.contains(number));
+        left.map(|(_, step)| &step.call.calls).collect()
+    }
+
     /// What a loop of `item` with these `calls` asks once for each of its items, or may ask; nothing where it asks nobody.
-    fn judged(&self, at: (usize, &'f Facts), item: &Item, calls: &[Use]) -> Option<Find> {
+    fn judged(&self, at: Place<'_>, item: &Item, calls: &[LoopCall]) -> Option<Find> {
+        let calls = self.at_once(at, calls);
         let first = |wanted: Asking| {
             let ways = calls
                 .iter()
@@ -265,7 +339,7 @@ impl<'f> Asks<'f> {
             says,
         };
         if let Some((line, way)) = first(Asking::Asks) {
-            let function = at.1.path(item.path).map_or("", last);
+            let function = at.facts.path(item.path).map_or("", last);
             let name = way.names.first().map_or("", String::as_str);
             let says = format!(
                 "a loop in `{function}` calls `{name}` once for each item{}",

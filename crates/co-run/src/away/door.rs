@@ -77,6 +77,8 @@ impl Relayed {
     }
 }
 
+/// How long a call has to end by itself once its caller is gone.
+const ENDS: Duration = Duration::from_secs(10);
 /// The longest piece.
 const PIECE: usize = 64 * 1024;
 
@@ -200,14 +202,21 @@ impl Relay for Command {
             drop(input);
             // The caller says nothing after its side: whatever comes now, it is gone.
             let _ = hears.read(&mut [0]);
-            // One that ended already is no fault.
-            let _ = ends.lock().whole().kill();
+            // Its input is closed, at which the call ends by itself and takes its files away.
+            let under_way = {
+                let mut call = ends.lock().whole();
+                matches!(call.try_wait(), Ok(None)).then(|| Exited::watch(&call))
+            };
+            if under_way.is_some_and(|call| call.within(ENDS).is_err()) {
+                let _ = ends.lock().whole().kill();
+            }
         });
         let mut says = Pieces(caller);
         let told = io::copy(&mut output, &mut says);
         if told.is_err() {
-            // Nobody reads on, so the call stands before its full pipe.
-            child.lock().whole().kill()?;
+            // Nobody reads on: the thread above ends the call.
+            drop(output);
+            caller.shutdown(Shutdown::Both)?;
         }
         // The wait goes without the lock, which the thread above needs to end the call.
         let exited = Exited::watch(&child.lock().whole());

@@ -93,7 +93,7 @@ use crate::{
 };
 
 /// The question of `user` in the channel of the team, written as message `n` of its own thread.
-fn question(user: &str, n: u32, words: &str) -> Outcome<TeamQuestion> {
+pub(crate) fn question(user: &str, n: u32, words: &str) -> Outcome<TeamQuestion> {
     let mut by = asker(user);
     by.place = SlackPlace::Channel("T0EXAMPLE/C0TEAM".parse()?);
     Ok(TeamQuestion {
@@ -103,6 +103,7 @@ fn question(user: &str, n: u32, words: &str) -> Outcome<TeamQuestion> {
         words: ChatWords::from(words.to_owned()),
         before: Vec::new(),
         after: Vec::new(),
+        files: Vec::new(),
     })
 }
 
@@ -412,6 +413,29 @@ fn a_request_proves_an_answer_where_an_opening_of_its_level_tells_of_it() -> Out
     assert!(allows("main", SlackLevel::Work)?);
     assert!(!allows("main", SlackLevel::Company)?);
     assert!(!allows("live", SlackLevel::Work)?);
+    Ok(())
+}
+
+/// Break: hold the team's answer to another rule than the answerer's.
+#[test]
+fn an_answer_of_the_team_may_name_our_own_site_and_no_page_of_it() -> Outcome {
+    let settings = format!("sites = [\"https://door.test\"]\n{LIMITS}").parse()?;
+    let bounds = Bounds {
+        level: SlackLevel::Company,
+        settings: &settings,
+        approvals: &Config::load(&Build::compiled())?.approvals,
+        directory: &Directory::default(),
+        released: &BTreeSet::new(),
+    };
+    let allows = |words: &str| {
+        let answer = TeamAnswer {
+            words: words.to_owned(),
+            requests: Vec::new(),
+        };
+        bounds.allow(&answer).is_ok()
+    };
+    assert!(allows("Open https://door.test."));
+    assert!(!allows("Open https://door.test/x."));
     Ok(())
 }
 

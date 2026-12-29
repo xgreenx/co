@@ -1048,6 +1048,7 @@ impl Desk {
             folder.path().join("projects"),
         );
         let runs: Arc<Mutex<BTreeMap<u64, RunStand>>> = Arc::default();
+        let files = Files::beside(folder.path());
         Desk {
             folder,
             sending: Sending {
@@ -1067,6 +1068,7 @@ impl Desk {
                 staff,
                 owing: Arc::new(OwesNone),
                 deliveries: Arc::new(deliveries),
+                files,
                 clock: clock.clone(),
             },
             room,

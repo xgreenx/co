@@ -37,13 +37,16 @@ use co_core::{
     },
     daemon::Route,
 };
-use co_store::task::{
-    Cast,
-    NoCarry,
-    Task,
-    Tasks as _,
-    Turn,
-    Who,
+use co_store::{
+    called::called,
+    task::{
+        Cast,
+        NoCarry,
+        Task,
+        Tasks as _,
+        Turn,
+        Who,
+    },
 };
 use serde::{
     Deserialize,
@@ -309,14 +312,22 @@ impl Company<'_> {
             paths.iter().map(|path| Changed::at(path)).collect();
         let ruling =
             table.ruling(&place.repo, &changed, |role, check| said.holds(role, check));
-        if let Ruling::Owner(why) = said.over(ruling)
-            && !said.is_by_the_owner()
-        {
-            let yes = self.asks_a_yes(name, &opened.head)?;
-            return Err(stays(format!(
-                "{OWNER} decides on it (build/approvals.toml): {why}.{yes}"
-            ))
-            .into());
+        match said.over(ruling) {
+            Ruling::Owner(why) if !said.is_by_the_owner() => {
+                let yes = self.asks_a_yes(name, &opened.head)?;
+                return Err(stays(format!(
+                    "{OWNER} decides on it (build/approvals.toml): {why}.{yes}"
+                ))
+                .into());
+            }
+            Ruling::Manager(judged) if role != MANAGER && !said.is_by_the_owner() => {
+                return Err(stays(format!(
+                    "a {} merges it (build/approvals.toml): {judged}",
+                    called(MANAGER)
+                ))
+                .into());
+            }
+            Ruling::Company | Ruling::Manager(_) | Ruling::Owner(_) => {}
         }
         let tip = clone.resolve(&format!("refs/heads/{}", opened.branch)).ok();
         // A branch of the same name may be another's: a clone's own is not here.

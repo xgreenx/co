@@ -9,8 +9,10 @@ use co_messages::{
         WATCHER,
         left_open::LeftOpen,
         record::{
+            Parked,
             PrHold,
             Record,
+            Until,
         },
         room::Room,
     },
@@ -70,6 +72,35 @@ fn a_member_rests_while_no_message_needs_what_it_knows() {
     assert!(rests(PEER));
 }
 
+/// Breaks: call a member done that has a message to read or an ask in hand; or keep it from that for an ask that it parked,
+/// for a notice, or for an ask of its own.
+#[test]
+fn a_member_has_done_all_that_reached_it() {
+    const PEER: &str = "local_peer";
+    let room = Log::started().opened();
+    let done = || room.read(|mailroom| mailroom.has_done(PEER));
+    let add = |record: Record| room.add(vec![record]).expect("an append");
+    let Record::Sent(mut notice) = sent(5, LEAD, PEER) else {
+        unreachable!("a message")
+    };
+    notice.notice = true;
+    add(Record::Sent(notice));
+    add(sent(6, PEER, LEAD));
+    assert!(done(), "it waits for another");
+    add(sent(7, LEAD, PEER));
+    assert!(!done(), "it has not read the ask");
+    add(read(7, PEER));
+    assert!(!done(), "it owes an answer");
+    add(Record::Parked(Parked {
+        id: id(7),
+        by: PEER.to_owned(),
+        at: "2026-12-17T16:00:00+00:00".parse().expect("a moment"),
+        until: Until::Answer(id(6)),
+        reason: "Waits for the lead.".to_owned(),
+    }));
+    assert!(done(), "it parked the ask");
+}
+
 /// Breaks: name an ask that was answered, or one that the member owes; or somebody else's hold.
 #[test]
 fn a_member_hears_of_its_own_asks_and_holds() {
@@ -103,6 +134,45 @@ fn a_member_hears_of_its_own_asks_and_holds() {
         "{said}"
     );
     assert_eq!(room.left(DEV).holds, []);
+}
+
+/// Breaks: leave out one that is parked, or its sender and words; name one that it has not read; or bring back one that it
+/// answered.
+#[test]
+fn a_member_hears_of_each_ask_that_it_read_and_has_not_answered() {
+    let room = Log::started().opened();
+    let add = |record: Record| room.add(vec![record]).expect("an append");
+    let owed = || {
+        let owed = room.left(DEV).owed.into_iter();
+        owed.map(|owed| owed.id).collect::<Vec<_>>()
+    };
+    let before = owed();
+    let Record::Sent(mut ask) = sent(5, LEAD, DEV) else {
+        unreachable!("a message")
+    };
+    ask.name = "lead-1".to_owned();
+    ask.text = "Which bolts?\nBy noon.".to_owned();
+    add(Record::Sent(ask));
+    assert_eq!(owed(), before, "it has not read it");
+    add(read(5, DEV));
+    add(Record::Parked(Parked {
+        id: id(5),
+        by: DEV.to_owned(),
+        at: "2026-12-17T16:00:00+00:00".parse().expect("a moment"),
+        until: Until::Settled(PR.parse().expect("a pull request")),
+        reason: "It merges first.".to_owned(),
+    }));
+    assert_eq!(owed(), [before.clone(), vec![id(5)]].concat());
+    let said = room.left(DEV).to_string();
+    let words = format!("\n{} from lead-1:\n> Which bolts?\n> By noon.", id(5));
+    assert!(said.ends_with(&words), "{said}");
+    let Record::Sent(mut answer) = sent(6, DEV, LEAD) else {
+        unreachable!("a message")
+    };
+    answer.answer = true;
+    answer.reply = Some(id(5));
+    add(Record::Sent(answer));
+    assert_eq!(owed(), before, "it is done");
 }
 
 /// Breaks: count a call that the member has not read; or any ask that links a request, from whomever.

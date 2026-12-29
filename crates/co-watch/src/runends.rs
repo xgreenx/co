@@ -19,6 +19,7 @@ use std::{
 use co_core::{
     At,
     Build,
+    MANAGER,
     Refusal,
     TEAM_LEAD,
 };
@@ -41,7 +42,6 @@ use co_run::{
     End,
     Entry,
     Heard,
-    Joins,
     Lane,
     Looked,
     Reading,
@@ -136,11 +136,12 @@ struct Said {
 }
 
 impl RunEnds {
-    /// What the output of a run that passed, failed or fell silent says; nothing of any other. Where it does not read, how
+    /// What the output of a run that passed, failed, fell silent or met a limit says; nothing of any other. Where it does not read, how
     /// many tests ran is told by the run's own file alone.
     fn said(&self, seen: &Seen) -> Said {
-        let State::Ended(end @ (End::Passed | End::Failed(_) | End::Silent(_))) =
-            &seen.state
+        let State::Ended(
+            end @ (End::Passed | End::Failed(_) | End::Silent(_) | End::Cut(_)),
+        ) = &seen.state
         else {
             return Said::default();
         };
@@ -157,19 +158,12 @@ impl RunEnds {
                 };
             }
         };
-        let main = Joins::main_of(&log);
         let log = JobLog(&log);
         Said {
             ran: self.ran(&seen.entry, end, &log),
             failed: match end {
-                End::Failed(_) => {
-                    let main =
-                        main.map(|main| format!("tested as merged with main at {main}"));
-                    let said = self.failed(&seen.entry, &log).into_iter().chain(main);
-                    Some(said.collect::<Vec<_>>().join("; "))
-                        .filter(|said| !said.is_empty())
-                }
-                End::Silent(_) => RunEnds::last(&seen.entry, &log),
+                End::Failed(_) => self.failed(&seen.entry, &log),
+                End::Silent(_) | End::Cut(_) => RunEnds::last(&seen.entry, &log),
                 _ => None,
             },
         }
@@ -377,6 +371,29 @@ impl RunEnds {
             server.port, server.pid
         );
         Some(Tell::notice(TEAM_LEAD, text, Wake::Now))
+    }
+
+    /// What the manager reads of each of `ended` that compiled packages again without a cause.
+    fn compiled_anew<'s>(ended: impl Iterator<Item = &'s Seen>) -> Option<Tell> {
+        let texts = ended
+            .map(|seen| &seen.entry)
+            .filter(|entry| !entry.compiled_anew.is_empty());
+        let texts = texts.map(|entry| {
+            let packages = &entry.compiled_anew;
+            format!(
+                "**Run {} compiled {} {} of others again** though its lock file, compiler and settings are those of a build \
+                 before at its place: {}. That is a fault of the build, whose cause is to be found.",
+                entry.id,
+                packages.len(),
+                match packages.len() {
+                    1 => "package",
+                    _ => "packages",
+                },
+                FirstFew::<NAMED>::of(packages.iter().map(|package| format!("`{package}`")))
+            )
+        });
+        let texts = texts.collect::<Vec<_>>();
+        (!texts.is_empty()).then(|| Tell::notice(MANAGER, texts.join("\n\n"), Wake::Ride))
     }
 
     /// The path of each program that a run which passed built, as the message says it.
@@ -599,6 +616,7 @@ impl Duty for RunEnds {
             .filter(|seen| seen.entry.what.lane == Lane::Short);
         let behind = short.filter(|seen| seen.entry.started.is_none()).count();
         let slow = self.slow(&open, &unread, told, now);
+        let anew = RunEnds::compiled_anew(ended.iter().copied());
         let server = RunEnds::slow_server(open.iter().chain(&over), told);
         // A session that a task names and the staff never hired, such as the first one of a new company, hears at its
         // session, which no name of the staff stands for.
@@ -663,6 +681,7 @@ impl Duty for RunEnds {
                 .collect()
         })?;
         tells.extend(server);
+        tells.extend(anew);
         // What was told of a run that did not read now is told no second time.
         told.begun.retain(|id| unread.contains(id));
         told.begun.extend(begun.into_keys());

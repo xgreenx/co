@@ -112,6 +112,8 @@ pub struct Facts {
     pub items: Vec<Item>,
     /// What its files hold and it leaves out: code for another system, for tests, or under a feature that is off.
     pub left_out: Vec<LeftOut>,
+    /// The words of the code that a `cfg` leaves out of it, each once, but for what is there for tests alone.
+    pub off: Vec<String>,
     /// What the lints find that need to see one crate alone.
     pub finds: Vec<Find>,
     /// Its functions that may belong on the type of their first parameter.
@@ -146,13 +148,31 @@ pub struct Opens {
     pub path: Option<String>,
 }
 
+/// A function of another crate that is handed one of ours.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Taker {
+    /// Its crate, as code writes it.
+    pub package: String,
+    /// Its name.
+    pub name: String,
+    /// The text that it is given first, where the compiler knows it.
+    pub first: Option<String>,
+}
+
+impl Taker {
+    /// The crates of the language itself, whose functions run at once what they are handed.
+    pub const LANGUAGE: [&str; 3] = ["alloc", "core", "std"];
+    /// The functions of `std::thread` that do not. They alone are told of those crates.
+    pub const OF_THREADS: [&str; 2] = ["spawn", "spawn_scoped"];
+}
+
 /// What starts a function.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Opened {
     /// A server, for a request.
     Route,
-    /// The program itself, beside the rest.
-    Task,
+    /// A function that it is handed to: whoever knows that one tells what it does with it.
+    Taker(Taker),
     /// Another program or language, by its name.
     Export,
     /// A person who gives an option, which the function hands to clap.
@@ -368,8 +388,8 @@ pub struct Item {
     #[serde(default)]
     pub standard: u64,
     /// Whom each of its loops over items calls for one of them and waits for: not what a loop inside it calls, nor what may
-    /// end the loop or decides its next call. A loop whose number of items the code says is none.
-    pub loops: Vec<Vec<Use>>,
+    /// end the loop. They stand in the order in which they end. A loop whose number of items the code says is none.
+    pub loops: Vec<Vec<LoopCall>>,
 }
 
 /// A condition of `cfg`.
@@ -427,6 +447,20 @@ pub struct Use {
     /// Whether each run of the item comes to it: it stands behind no condition, in no closure or loop, and after no
     /// `return` but one of an error.
     pub sure: bool,
+    /// Whether it is a function that runs there, or that whoever is handed it may run; not a type, a constant or a macro.
+    pub called: bool,
+}
+
+/// A call that a loop makes for each of its items.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct LoopCall {
+    /// What it calls.
+    pub calls: Use,
+    /// The variables that it is given and that each turn of the loop has anew, its item among them: a number for each, by
+    /// which the calls of one loop share it.
+    pub given: Vec<u32>,
+    /// Whether it is given what a turn before set, so that it has to wait for that one.
+    pub carried: bool,
 }
 
 /// How an item is used.

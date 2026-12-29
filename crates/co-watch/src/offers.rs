@@ -208,7 +208,7 @@ pub(crate) struct Subject {
     holds: Vec<PrHold>,
     /// Whether a press of an item on it runs, a member's own too, which keeps that where it is.
     pressed: bool,
-    /// Whether its task asks the owner about each merge.
+    /// Whether a task that links it asks the owner about its merge, a closed one too.
     asks: bool,
     /// The files that a team lead let pass unread.
     passed: PassedFiles,
@@ -249,7 +249,7 @@ impl Subject {
         let author = task.and_then(|task| task.prs.get(pr));
         self.lines.retain(|line| author == Some(&line.by));
         self.said = task.map_or(0, |task| task.thread(&on).len());
-        self.asks = task.is_some_and(|task| !task.merges_without_owner());
+        self.asks = index.tasks().any(|task| task.asks_owner(pr));
         let passed = task.and_then(|task| task.lints_passed.get(pr));
         self.passed = passed.cloned().unwrap_or_default();
         self.decision = task
@@ -363,7 +363,7 @@ impl<G, J> Offers<G, J> {
 impl<G, J: Judges> Offers<G, J> {
     /// Takes a merge of an older commit than `head` off the owner's list, and puts the one that `line` asks for there
     /// where it is the owner's and nothing else is missing, or tells its author what the line lacks, or the managers that the
-    /// owner decided it. What the lints alone
+    /// owner decided it or that they judge it. What the lints alone
     /// keep has its index built first from `now` on. Answers when it is read again without an event, never where the
     /// company merges it. A request without a `head` is not open.
     fn look(
@@ -381,13 +381,18 @@ impl<G, J: Judges> Offers<G, J> {
         let Some(line) = line.filter(|line| line.sha == head.as_str()) else {
             return Ok(Some(WHOLE));
         };
-        // One that a decision carries leaves the list, and the decision may be named or judged after it went there.
-        let offered = |mailroom: &Mailroom| mailroom.was_offered(pr, head);
+        // One that a decision carries leaves the list, and the decision may be named or judged after it went there. So
+        // does one that a merge line put there, once the settings leave it to a manager or the company.
+        let offered = |mailroom: &Mailroom| {
+            let mut offers = mailroom.offers();
+            mailroom.was_offered(pr, head)
+                && !offers.any(|item| item.link.as_ref() == Some(pr))
+        };
         if subject.decision.is_none() && self.sending.room.read(offered) {
             return Ok(Some(WHOLE));
         }
         match self.judge.whose(line)? {
-            Whose::Company => Ok(None),
+            Whose::Company => self.sending.off_the_list(line).map(|_| None),
             Whose::NotYet => Ok(Some(WHOLE)),
             Whose::Unread => {
                 self.turns.line_waits(line, now);
@@ -405,6 +410,10 @@ impl<G, J: Judges> Offers<G, J> {
             Whose::Decided(decision) => self
                 .sending
                 .decided_merge(line, &decision)
+                .map(|()| Some(WHOLE)),
+            Whose::Manager(judgement) => self
+                .sending
+                .judged_merge(line, &judgement)
                 .map(|()| Some(WHOLE)),
             Whose::Owner(offer) => {
                 self.sending.offer_merge(line, *offer).map(|_| Some(WHOLE))

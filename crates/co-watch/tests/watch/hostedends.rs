@@ -62,7 +62,7 @@ impl Desk {
     fn new() -> Desk {
         let folder = tempfile::tempdir().expect("a folder");
         let lanes = format!(
-            "programs = [\"cargo test\"]\n[leaves]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\
+            "programs = [\"cargo test\"]\n[leaves]\nunseen = []\nthreads = 4\n\
              [leaves.whole.\"{REPO}\"]\nbranch = \"linux/\"\ntests = \"Tests\"\n"
         );
         fs::write(folder.path().join("lanes.toml"), lanes).expect("the settings");

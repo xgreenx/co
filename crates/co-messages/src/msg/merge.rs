@@ -71,6 +71,17 @@ pub struct Decided {
     pub links: bool,
 }
 
+/// A merge as the manager reads it who judges whether it needs the owner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Judgement {
+    /// What gets better with it and for whom, in its author's words.
+    pub what: String,
+    /// Why it is a manager's.
+    pub why: String,
+    /// Whether GitHub waits for an approval that only the owner gives.
+    pub lacks_approval: bool,
+}
+
 /// Whose merge a line asks for, and whether it can be pressed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Whose {
@@ -82,17 +93,19 @@ pub enum Whose {
     Unread,
     /// Not yet, and no event tells when that ends: GitHub works out whether it merges, or the owner stops all work.
     Untold,
-    /// The owner's, whose list it can't join: its author does not say what gets better and for whom.
+    /// The owner's or a manager's, who isn't asked: its author does not say what gets better and for whom.
     Unsaid,
-    /// The owner's, whose list it can't join: the files its merge makes have faults that main lacks, in words.
+    /// The owner's or a manager's, who isn't asked: the files its merge makes have faults that main lacks, in words.
     Faulty(String),
+    /// A manager's, who judges whether it needs the owner, and nothing else is missing.
+    Manager(Box<Judgement>),
     /// A manager's: the owner decided it already by this decision, and nothing else is missing.
     Decided(Box<Decided>),
     /// The owner's, and nothing else is missing.
     Owner(Box<Offer>),
 }
 
-/// Why a line of the owner's merge is not on the owner's list, which its author mends.
+/// Why nobody is asked for the merge of a line that the owner or a manager merges, which its author mends.
 #[derive(Clone, Copy, Debug)]
 pub enum Returned<'a> {
     /// It does not say what gets better and for whom.
@@ -181,7 +194,7 @@ impl Sending {
         Ok(added)
     }
 
-    /// Tells the author of `line`, once for each reason, why the merge is not on the owner's list: nothing where an item
+    /// Tells the author of `line`, once for each reason, why nobody is asked for the merge: nothing where an item
     /// of the list waits on it already. A repeat is known by the notice's first line, which names the line and the reason
     /// alone, whatever the faults say.
     pub fn return_merge(
@@ -199,14 +212,14 @@ impl Sending {
         let short = sha.short_sha();
         let text = match why {
             Returned::Unsaid => format!(
-                "{pr} at {short} waits for {OWNER}'s yes and is not on {OWNER}'s list: {id} does not say what gets better \
+                "{pr} at {short} waits for a yes, and nobody is asked for it: {id} does not say what gets better \
                  and for whom. Send the line again, the same `co msg send {} --merge {pr} --sha {sha} --body-file -`, with \
                  one plain sentence of at most {LONGEST_TEXT} characters that holds no link:\n{}",
                 sent.address,
                 What::EXAMPLE
             ),
             Returned::Faulty(faults) => format!(
-                "{pr} at {short} waits for {OWNER}'s yes and is not on {OWNER}'s list: the files of {id}'s merge have \
+                "{pr} at {short} waits for a yes, and nobody is asked for it: the files of {id}'s merge have \
                  faults.\n{faults}\nMend them in a new commit and send a merge line for it."
             ),
         };
@@ -214,9 +227,9 @@ impl Sending {
         self.told_once(WatcherNotice::to_member(by, text, at, Wake::Now), sent.at)
     }
 
-    /// Takes the merge that `line` asks for off the owner's list, where a merge line put it, and tells the managers once
-    /// for each line that the owner decided it already, with the command. Nothing while a press of it runs.
-    pub fn decided_merge(&self, line: &MergeLine, by: &Decided) -> Result<(), Refusal> {
+    /// Takes the merge that `line` asks for off the owner's list, where a merge line put it, and answers the message that
+    /// `line` stands in. None, and nothing is written, once the line is gone or while a press of the item runs.
+    pub fn off_the_list(&self, line: &MergeLine) -> Result<Option<Line>, Refusal> {
         let MergeLine { id, pr, .. } = line;
         let at: At = self.clock.now().into();
         let staged = |mailroom: &Mailroom| {
@@ -232,14 +245,20 @@ impl Sending {
             let off = listed.into_iter().map(|item| item.taken_off(at)).collect();
             Ok((off, mailroom.line(*id)))
         };
-        let sent = self
-            .room
+        self.room
             .append(staged, |_, sent| sent)
             .map_err(Unappended::flat)
-            .map_err(unread)?;
-        let Some(sent) = sent else {
+            .map_err(unread)
+    }
+
+    /// Takes the merge that `line` asks for off the owner's list, where a merge line put it, and tells the managers once
+    /// for each line that the owner decided it already, with the command. Nothing while a press of it runs.
+    pub fn decided_merge(&self, line: &MergeLine, by: &Decided) -> Result<(), Refusal> {
+        let Some(sent) = self.off_the_list(line)? else {
             return Ok(());
         };
+        let MergeLine { id, pr, .. } = line;
+        let at: At = self.clock.now().into();
         let sent = sent.message().map_err(unread)?;
         let Decided {
             decision, settles, ..
@@ -260,6 +279,49 @@ impl Sending {
                  missing.\nThe decision settles: {settles}\n`co pr merge --re {id} --decision {decision}`{reads}"
             ),
             at,
+            wake: Wake::Now,
+        };
+        self.told_once(notice, sent.at)
+    }
+
+    /// Asks the managers once for each line to judge the merge that it asks for: they merge it, or hand it to the owner with
+    /// the reason. Takes it off the owner's list where a merge line put it. Nothing where an item that a member put there
+    /// waits on it, or while a press of it runs.
+    pub fn judged_merge(
+        &self,
+        line: &MergeLine,
+        judgement: &Judgement,
+    ) -> Result<(), Refusal> {
+        if self.off_the_list(line)?.is_none() {
+            return Ok(());
+        }
+        let Some(sent) = self.waiting(line) else {
+            return Ok(());
+        };
+        let sent = sent.message().map_err(unread)?;
+        let Judgement {
+            what,
+            why,
+            lacks_approval,
+        } = judgement;
+        let MergeLine { id, pr, .. } = line;
+        let merges = match lacks_approval {
+            true => format!(
+                "GitHub waits for {OWNER}'s own approval, so only {OWNER} lets it merge:"
+            ),
+            false => format!(
+                "It needs nobody else: `co pr merge --re {id}`\nIt needs {OWNER}, now and at each later commit:"
+            ),
+        };
+        let managers = self.staff.reach()?.directory.resolve(MANAGER)?;
+        let notice = WatcherNotice {
+            address: MANAGER.to_owned(),
+            to: managers,
+            text: format!(
+                "{pr} waits for a {MANAGER} to judge whether its merge needs {OWNER}, as {id} asks: nothing else is \
+                 missing.\nWhat it does: {what}\nWhy it is yours: {why}\n{merges} `co pr hand-up {pr} \"<why it needs {OWNER}>\"`"
+            ),
+            at: self.clock.now().into(),
             wake: Wake::Now,
         };
         self.told_once(notice, sent.at)

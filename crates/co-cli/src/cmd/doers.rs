@@ -5,10 +5,7 @@ use std::{
     collections::BTreeSet,
     env,
     fs,
-    path::{
-        Path,
-        PathBuf,
-    },
+    path::PathBuf,
     sync::Arc,
 };
 
@@ -32,11 +29,13 @@ use co_core::{
     Repo,
     Sha,
     SystemClock,
+    daemon::StoreId,
 };
 use co_github::{
     Act,
     ActError,
     Acting,
+    ActsFolder,
     AppSignIn,
     AskAgain,
     Before,
@@ -47,19 +46,10 @@ use co_github::{
     Mirrors,
     Programs,
     Seen,
-    Source,
     TakenBack,
 };
 use co_store::settings::Settings;
 use co_sys::FileLock;
-
-use crate::cmd::daemon::copies::{
-    CopyUse,
-    StateCopies,
-};
-
-/// The folder of the acts' locks in the daemon's state folder.
-const LOCKS: &str = "acts";
 
 /// git's credential helper that signs in as `gh` does.
 pub(crate) const GH_HELPER: &str = "!gh auth git-credential";
@@ -109,14 +99,14 @@ pub struct CompanyDoers {
 }
 
 impl CompanyDoers {
-    /// Those of the installed `co` that runs, for the account of `home`, whose daemon keeps its files in `state`. They
-    /// mint the App's tokens themselves.
+    /// Those of the installed `co` that runs, for the account of `home` and its task store `store`. They try a revert in
+    /// `copies` and mint the App's tokens themselves.
     pub fn installed(
         github: &Arc<Gh>,
         build: &Build,
         settings: &Settings,
-        home: &Home,
-        state: &Path,
+        (home, store): (&Home, &StoreId),
+        copies: Mirrors,
     ) -> Result<CompanyDoers, ActsError> {
         let program = env::current_exe()
             .and_then(fs::canonicalize)
@@ -128,12 +118,10 @@ impl CompanyDoers {
             programs: Acts::beside(&program),
             setup: Acts::installed(build)?.program().clone(),
             home: home.path().to_owned(),
-            locks: state.join(LOCKS),
-            copies: Mirrors {
-                folder: StateCopies::of(state.to_owned()).at(CopyUse::Reverts),
-                source: Source::github(build.fetches_as()),
-                forks: Arc::default(),
-            },
+            locks: ActsFolder::of(home, store)
+                .locks()
+                .map_err(ActsError::Locks)?,
+            copies,
         })
     }
 

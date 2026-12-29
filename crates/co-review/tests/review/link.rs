@@ -65,6 +65,7 @@ use co_review::{
         LinkedFrom,
         Linking,
     },
+    look::OneLine,
     pr_row::{
         JoinInto,
         JoinedRows,
@@ -172,6 +173,35 @@ fn a_pr_of_another_repo_does_not_link() -> Outcome {
         refusal,
         format!("o/r is not a repo of {} ({REPO}).", desk.task)
     );
+    Ok(())
+}
+
+/// Breaks: record the link while only asking whether it would stand; or pass one that the link refuses.
+#[test]
+fn a_link_is_tried_without_a_write() -> Outcome {
+    let desk = Desk::open()?;
+    let link = Pr::at(OTHER)?;
+    let mut co = desk.co("developer");
+    assert!(co.unlinkable(&desk.task, &link).is_none());
+    assert!(
+        !desk
+            .store()
+            .load(&desk.task)?
+            .prs
+            .contains_key(&pull(OTHER))
+    );
+
+    let elsewhere = LinkedFrom {
+        branch: Some("another".to_owned()),
+        ..link.from.clone()
+    };
+    let link = Link {
+        from: elsewhere,
+        ..link
+    };
+    let tried = co.unlinkable(&desk.task, &link).map(|why| why.to_string());
+    let linked = co.link(&desk.task, &link).refused();
+    assert_eq!(tried, Some(linked));
     Ok(())
 }
 
@@ -509,6 +539,42 @@ fn a_closed_tasks_pr_links_to_a_new_task_which_then_owns_it() -> Outcome {
         Some(later.as_str()),
         "the open task owns the PR, not the closed one"
     );
+    Ok(())
+}
+
+/// Breaks: give a new reason to the open task alone, and the owner reads the old one of the closed task; or take a hand-up
+/// back there alone, and the closed one that holds it keeps the merge the owner's.
+#[test]
+fn a_hand_up_in_a_task_that_closed_since_is_changed_and_taken_back_too() -> Outcome {
+    let desk = Desk::open()?;
+    let pr: PullRequestRef = URL.parse()?;
+    let why = "it decides how names work".parse::<OneLine>()?;
+    assert!(desk.co("manager").hands_up(&pr, Some(why))?);
+    let later = desk.later_task()?;
+    desk.write_as("manager", step(Step::Done, "stopped: the review was sent"))?;
+    desk.co("peer").link(&later, &Pr::at(URL)?)?;
+    let is_asked = || -> Outcome<bool> {
+        Ok(desk
+            .store()
+            .tasks()?
+            .iter()
+            .any(|task| task.asks_owner(&pr)))
+    };
+    assert!(is_asked()?);
+    let newer = "it decides who may merge";
+    let why = || newer.parse::<OneLine>();
+    assert!(desk.co("manager").hands_up(&pr, Some(why()?))?);
+    let listing = desk.store().tasks()?;
+    let reasons: Vec<_> = listing
+        .iter()
+        .filter_map(|task| task.request(&pr))
+        .map(|request| request.handed())
+        .collect();
+    assert_eq!(reasons, [Some(newer); 2]);
+    assert!(!desk.co("manager").hands_up(&pr, Some(why()?))?);
+    assert!(desk.co("manager").hands_up(&pr, None)?);
+    assert!(!is_asked()?);
+    assert!(!desk.co("manager").hands_up(&pr, None)?);
     Ok(())
 }
 

@@ -453,7 +453,7 @@ fn recipient(name: &str, rang: bool) -> Recipient {
     }
 }
 
-fn received(number: &str, kind: Sort, text: &str) -> Received {
+pub(crate) fn received(number: &str, kind: Sort, text: &str) -> Received {
     Received {
         at: "2026-12-17T16:26:38+00:00".parse().expect("a moment"),
         message: Message {

@@ -8,12 +8,16 @@ use std::{
     },
     ffi::OsStr,
     fmt,
-    fs,
+    fs::{
+        self,
+        OpenOptions,
+    },
     io,
     iter,
     num::NonZeroU16,
     os::unix::fs::{
         MetadataExt as _,
+        OpenOptionsExt as _,
         PermissionsExt as _,
     },
     path::{
@@ -79,7 +83,8 @@ pub struct Lock {
     /// The variables that the commands of the whole lock alone start with; none of them stands in `vars` too.
     #[serde(default)]
     pub kept_vars: BTreeMap<Variable, OwnValue>,
-    /// The lock of those that `who` leaves out: it closes reading alone, so they can still switch the lock off.
+    /// The lock of those that `who` leaves out: beside what its own `kept` names it closes reading alone, so they can still
+    /// switch the lock off.
     /// Those whom its own `who` leaves out too stand under none. Where it has one, a session that is no member's stands
     /// under it.
     pub readers: Option<Readers>,
@@ -98,6 +103,10 @@ pub struct Readers {
     pub who: Option<LockedMembers>,
     /// What in the places their commands still read: each lies in a place and holds no `*`.
     pub open: Vec<LockedPath>,
+    /// What their commands read and never write, as `kept` of the lock does for its own. Never what `co lock off` writes: so it
+    /// stops a mistake, and nobody who means to write there.
+    #[serde(default)]
+    pub kept: Vec<LockedPath>,
     /// The programs their commands do not start, beside none of `outside`.
     #[serde(default)]
     pub outside: Vec<LockedPath>,
@@ -452,6 +461,15 @@ impl LockedPath {
             .is_some_and(|reach| reach.is_match(&path.to_string_lossy()))
     }
 
+    /// Whether a profile that closes it closes `path` too, as [`LockedPath::filter`] writes it.
+    fn closes(&self, path: &Path, home: &Path) -> bool {
+        let Some(names) = self.anywhere() else {
+            return self.holds(path, home);
+        };
+        Regex::new(&format!("(?i){}(/|$)", LockedPath::names(&names)))
+            .is_ok_and(|names| names.is_match(&path.to_string_lossy()))
+    }
+
     /// What it and each path below it matches: in any case, as macOS closes it.
     fn reach(&self, home: &Path) -> Option<Regex> {
         let (fixed, names) = self.split(home);
@@ -535,6 +553,11 @@ impl LockedPath {
         Ok(real)
     }
 
+    /// Its real paths, of all that stands there now.
+    fn reals(&self, home: &Path) -> io::Result<BTreeSet<LockedPath>> {
+        self.real(home, &self.stands(home)?)
+    }
+
     /// The one that `path` spells.
     fn at(path: &Path) -> io::Result<LockedPath> {
         let read = path.to_string_lossy().parse();
@@ -593,6 +616,27 @@ impl LockedPath {
         }));
         above
     }
+}
+
+/// Why no lock is laid by a table that reads.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum TableFault {
+    /// An open path of the readers that the profile could not open.
+    #[error(
+        "`{0}` of `[lock.readers] open` holds a `*`, lies in no place or in one with a `*`"
+    )]
+    Open(LockedPath),
+    /// A path kept from the readers that would keep the switch from them too.
+    #[error(
+        "`{0}` of `[lock.readers] kept` holds the lock's own switch, so nobody under a lock could switch it off"
+    )]
+    Kept(LockedPath),
+    /// A port named twice.
+    #[error("port {0} stands twice in `[lock] ports`")]
+    Port(NonZeroU16),
+    /// A variable with two values.
+    #[error("`{0}` stands in `[lock.vars]` and in `[lock.kept_vars]`")]
+    Variable(Variable),
 }
 
 /// What the laying says of a place.
@@ -819,9 +863,9 @@ impl Lock {
             .collect()
     }
 
-    /// The lock with the places it can hold in `home`, each of its paths by its real one too, and what there is to say of
-    /// them. It looks at the places alone, at nothing in them: [`Lock::gaps`] does.
-    pub fn standing(mut self, home: &Path) -> io::Result<(Lock, Vec<Remark>)> {
+    /// Why no lock is laid by this table in `home`; none where it is sound. What the table shows by itself comes before
+    /// what the links in `home` make of it, which may not read.
+    pub fn fault(&self, home: &Path) -> io::Result<Option<TableFault>> {
         let open = self.readers.iter().flat_map(|readers| &readers.open);
         for path in open {
             let held = self
@@ -833,10 +877,7 @@ impl Lock {
                 place.0.contains('*') && place.holds(&path.spelled(home), home)
             });
             if path.0.contains('*') || !held || starred {
-                let why = format!(
-                    "`{path}` of `[lock.readers] open` holds a `*`, lies in no place or in one with a `*`"
-                );
-                return Err(io::Error::new(io::ErrorKind::InvalidData, why));
+                return Ok(Some(TableFault::Open(path.clone())));
             }
         }
         if let Some(twice) = self
@@ -845,17 +886,43 @@ impl Lock {
             .enumerate()
             .find_map(|(at, port)| self.ports[..at].contains(port).then_some(port))
         {
-            let why = format!("port {twice} stands twice in `[lock] ports`");
-            return Err(io::Error::new(io::ErrorKind::InvalidData, why));
+            return Ok(Some(TableFault::Port(*twice)));
         }
         if let Some(twice) = self
             .kept_vars
             .keys()
             .find(|name| self.vars.contains_key(name))
         {
-            let why =
-                format!("`{twice}` stands in `[lock.vars]` and in `[lock.kept_vars]`");
-            return Err(io::Error::new(io::ErrorKind::InvalidData, why));
+            return Ok(Some(TableFault::Variable(twice.clone())));
+        }
+        let switch = LockedPath::at(&LockFolder::below(&Home::at(home)).join(SWITCH))?;
+        let kept = || self.readers.iter().flat_map(|readers| &readers.kept);
+        let spelled = switch.spelled(home);
+        if let Some(path) = kept().find(|path| path.closes(&spelled, home)) {
+            return Ok(Some(TableFault::Kept(path.clone())));
+        }
+        // By its real path too: the profile closes the real one of each `kept`.
+        let mut switches = switch.reals(home)?;
+        switches.insert(switch);
+        for path in kept() {
+            let real = path.reals(home)?;
+            let holds = |one: &LockedPath| {
+                switches
+                    .iter()
+                    .any(|switch| one.closes(&switch.spelled(home), home))
+            };
+            if holds(path) || real.iter().any(holds) {
+                return Ok(Some(TableFault::Kept(path.clone())));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The lock with the places it can hold in `home`, each of its paths by its real one too, and what there is to say of
+    /// them. It looks at the places alone, at nothing in them: [`Lock::gaps`] does.
+    pub fn standing(mut self, home: &Path) -> io::Result<(Lock, Vec<Remark>)> {
+        if let Some(fault) = self.fault(home)? {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, fault));
         }
         let mut said = Vec::new();
         let mut places = Vec::new();
@@ -873,17 +940,16 @@ impl Lock {
             places.push(place);
         }
         self.places = places;
-        let readers = self
-            .readers
-            .iter_mut()
-            .flat_map(|readers| [&mut readers.open, &mut readers.outside]);
+        let readers = self.readers.iter_mut().flat_map(|readers| {
+            [&mut readers.open, &mut readers.kept, &mut readers.outside]
+        });
         for paths in [&mut self.kept, &mut self.outside]
             .into_iter()
             .chain(readers)
         {
             let mut real = Vec::new();
             for path in paths.iter() {
-                real.extend(path.real(home, &path.stands(home)?)?);
+                real.extend(path.reals(home)?);
             }
             paths.extend(real);
         }
@@ -894,7 +960,7 @@ impl Lock {
         for programs in [&mut self.free_programs].into_iter().chain(readers) {
             let mut free = Vec::new();
             for OnePath(path) in programs.iter() {
-                for real in path.real(home, &path.stands(home)?)? {
+                for real in path.reals(home)? {
                     let one = OnePath::try_from(real);
                     free.push(
                         one.map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?,
@@ -973,6 +1039,9 @@ pub struct Turned {
 /// The file of the paths that stood when the lock was laid, a line each.
 const STOOD: &str = "stood";
 
+/// The file that switches the lock off while it stands.
+const SWITCH: &str = "off";
+
 /// The signs, each a file that the profiles below it close: a line runs under that lock already where it does not read.
 /// The whole lock closes both, the reading one its own alone, so a member's line in a reader's is locked whole.
 const SIGNS: [&str; 2] = ["sign", "sign-read"];
@@ -990,11 +1059,16 @@ impl LockFolder {
     /// The folder in what co keeps in `home`, which must stand.
     pub fn of(home: &Home) -> io::Result<LockFolder> {
         let home = home.path().canonicalize()?;
-        let folder = Home::at(&home).state().join("lock");
+        let folder = LockFolder::below(&Home::at(&home));
         Ok(LockFolder {
             folder: folder.canonicalize().if_there()?.unwrap_or(folder),
             home,
         })
+    }
+
+    /// Its path in `home`.
+    fn below(home: &Home) -> PathBuf {
+        home.state().join("lock")
     }
 
     /// The home that the lock's paths stand in.
@@ -1095,7 +1169,7 @@ impl LockFolder {
     pub fn idle(&self, lock: &Lock) -> io::Result<Option<Idle>> {
         let stands = |name: &str| self.folder.join(name).try_exists();
         Ok(match lock.on {
-            true if stands("off")? => Some(Idle::Off),
+            true if stands(SWITCH)? => Some(Idle::Off),
             true if !stands("sessions")? => Some(Idle::Unlisted),
             true if lock.readers.is_some() && !stands("readers")? => Some(Idle::Unlisted),
             _ => None,
@@ -1161,7 +1235,7 @@ impl LockFolder {
     pub fn turned(&self) -> io::Result<Turned> {
         let laid = fs::metadata(self.folder.join("profile.sb")).if_there()?;
         Ok(Turned {
-            off: self.folder.join("off").try_exists()?,
+            off: self.folder.join(SWITCH).try_exists()?,
             laid: laid.map(|profile| profile.modified()).transpose()?,
         })
     }
@@ -1173,9 +1247,23 @@ impl LockFolder {
 
     /// Takes the lock off for every command from now on, or puts it back.
     pub fn switch(&self, on: bool) -> io::Result<()> {
-        let off = self.folder.join("off");
+        let off = self.folder.join(SWITCH);
         match on {
-            false => off.replace_with(b""),
+            // With no spare file beside it, whose name a reader's `kept` may close.
+            false => match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&off)
+            {
+                Err(e)
+                    if e.kind() == io::ErrorKind::AlreadyExists
+                        && off.try_exists()? =>
+                {
+                    Ok(())
+                }
+                made => made.map(drop),
+            },
             true => match fs::remove_file(off) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
                 done => done,
@@ -1191,15 +1279,17 @@ impl LockFolder {
             .collect()
     }
 
-    /// The text of the profile that closes reading alone: no file in a place is read but those `[lock.readers]` opens.
+    /// The text of the readers' profile: no file in a place is read but those `[lock.readers]` opens, and nothing that its
+    /// `kept` names is written.
     /// Folders stay listed, so a look through the places still goes. Nothing in a place, nor a folder above one, is
-    /// renamed, removed, given a second name or copied whole, so no file leaves a place to be read elsewhere; all else is
-    /// written, the lock's own switch too. A place with a `*`, or one inside an open path, closes again behind the open
+    /// renamed, removed, given a second name or copied whole, so no file leaves a place to be read elsewhere; what is not
+    /// kept is written, the lock's own switch too. A place with a `*`, or one inside an open path, closes again behind the open
     /// ones, with the folders above it.
     fn reading(&self, lock: &Lock) -> String {
         let none = Readers {
             who: None,
             open: Vec::new(),
+            kept: Vec::new(),
             outside: Vec::new(),
             free_programs: Vec::new(),
         };
@@ -1236,14 +1326,16 @@ impl LockFolder {
             above.iter().map(|filter| format!(" {filter}")).collect()
         };
         let again_above = above(&shut);
-        let above = above(&lock.places.iter().collect::<Vec<_>>());
+        let places_above = above(&lock.places.iter().collect::<Vec<_>>());
         let open = self.filters(&readers.open);
+        let kept = self.filters(&readers.kept);
+        let kept_above = above(&readers.kept.iter().collect::<Vec<_>>());
         [
             "(version 1)\n(allow default)\n".to_owned(),
             rule("deny file-read-data", &files(places.clone())),
             rule(
                 "deny file-write-unlink file-link",
-                &format!("{places}{above}"),
+                &format!("{places}{places_above}"),
             ),
             rule("deny network-outbound", &places),
             rule(
@@ -1256,7 +1348,10 @@ impl LockFolder {
                 &format!("{again}{again_above}"),
             ),
             rule("deny network-outbound", &again),
-            rule("deny file-clone", &format!("{places}{above}")),
+            // An open path in a kept one is named above by the narrower operations, which go before `file-write*`.
+            rule("deny file-write* file-write-unlink file-link", &kept),
+            rule("deny file-write-unlink", &kept_above),
+            rule("deny file-clone", &format!("{places}{places_above}")),
             "(deny file-mount)\n".to_owned(),
             lock.closed_ports(),
             format!(

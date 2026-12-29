@@ -28,8 +28,6 @@ use std::{
 
 /// The lint's name.
 const LINT: &str = "copied-block";
-/// How many words a copy has at least.
-const WORDS: u32 = 50;
 /// How many lines a copy has at least, without those that a trait gives. Shorter ones are mostly the first lines of two tests, which nobody would join.
 const LINES: u32 = 10;
 
@@ -49,6 +47,8 @@ pub(crate) struct Copied {
 struct Alike {
     /// What two blocks of the same words have in common.
     mark: u64,
+    /// How many words each has.
+    words: usize,
     /// Each place where one stands, in their order.
     stands: Vec<Stands>,
     /// Each of them that lies in no other copied block.
@@ -104,11 +104,16 @@ impl<'r> Runs<'r> {
         let (first, last) = (block.first()?.first, block.last()?.last);
         let lines = last + 1 - first;
         let given: u32 = block.iter().map(|piece| piece.head).sum();
-        let words: u32 = block.iter().map(|piece| piece.words).sum();
-        if lines.saturating_sub(given) < LINES || words < WORDS {
+        if lines.saturating_sub(given) < LINES || self.words(at, count) < Block::WORDS {
             return None;
         }
         Some((&self.0.get(at.0)?.file, first, lines))
+    }
+
+    /// How many words the `count` pieces from `at` on have.
+    fn words(&self, at: At, count: usize) -> usize {
+        let pieces = self.from(at).iter().take(count);
+        pieces.map(|piece| piece.words as usize).sum()
     }
 
     /// Where among `places` those stand that begin with the `count` pieces of the one with the number `nth`: whatever begins
@@ -124,6 +129,7 @@ impl<'r> Runs<'r> {
     /// The `count` pieces from each of `places` on, which are the same.
     fn shared(&self, places: &[At], count: usize) -> Alike {
         let mut mark = DefaultHasher::new();
+        let words = places.first().map_or(0, |at| self.words(*at, count));
         let first = places.first().into_iter();
         first
             .flat_map(|at| self.marks(*at).take(count))
@@ -149,6 +155,7 @@ impl<'r> Runs<'r> {
         stands.sort();
         Alike {
             mark: mark.finish(),
+            words,
             stands,
             blocks: Vec::new(),
         }
@@ -276,16 +283,16 @@ impl Copies {
         self.0.extend(more.0);
     }
 
-    /// Each block with those of the same words.
-    fn each(&self) -> impl Iterator<Item = (&Copied, &Alike)> {
-        let all = self.0.iter();
+    /// Each block of at least so many `words`, with those of the same words.
+    fn each(&self, words: usize) -> impl Iterator<Item = (&Copied, &Alike)> {
+        let all = self.0.iter().filter(move |alike| alike.words >= words);
         all.flat_map(|alike| alike.blocks.iter().map(move |one| (one, alike)))
     }
 
-    /// How often each block stands, in all files and in each.
-    fn times(&self) -> HashMap<(Option<&str>, u64), u32> {
+    /// How often each block of at least so many `words` stands, in all files and in each.
+    fn times(&self, words: usize) -> HashMap<(Option<&str>, u64), u32> {
         let mut times = HashMap::new();
-        for (one, alike) in self.each() {
+        for (one, alike) in self.each(words) {
             for file in [None, Some(one.file.as_str())] {
                 *times.entry((file, alike.mark)).or_default() += 1;
             }
@@ -293,29 +300,33 @@ impl Copies {
         times
     }
 
-    /// The blocks of each file, each with those of the same words.
-    fn by_file(&self) -> ByFile<'_> {
+    /// The blocks of each file that have at least so many `words`, each with those of the same ones.
+    fn by_file(&self, words: usize) -> ByFile<'_> {
         let mut by_file = ByFile::default();
-        for (one, alike) in self.each() {
+        for (one, alike) in self.each(words) {
             by_file.0.entry(&one.file).or_default().push((one, alike));
         }
         by_file
     }
 
-    /// Those of the blocks that a change adds, where `before` stood without it: one find for those of a file that
+    /// Those of the blocks of at least so many `words` that a change adds, where `before` stood without it: one find for those of a file that
     /// stand in the same others. One between two files that share no more than before is an edit of what they shared. Another
-    /// file has to be one that `is_known`.
+    /// file has to be one that `is_known`, and its own one that `is_asked` about.
     pub(crate) fn added(
         &self,
         before: &Copies,
+        words: usize,
         is_known: &dyn Fn(&str) -> bool,
+        is_asked: &dyn Fn(&str) -> bool,
     ) -> Vec<Find> {
-        let (had, has) = (before.times(), self.times());
+        let (had, has) = (before.times(words), self.times(words));
         let grew = |file: Option<&str>, mark: u64| {
             has.get(&(file, mark)) > had.get(&(file, mark))
         };
-        let new = self.each().filter(|(one, alike)| {
-            grew(None, alike.mark) && grew(Some(&one.file), alike.mark)
+        let new = self.each(words).filter(|(one, alike)| {
+            is_asked(&one.file)
+                && grew(None, alike.mark)
+                && grew(Some(&one.file), alike.mark)
         });
         let mut new_of: BTreeMap<&str, Vec<Block<'_>>> = BTreeMap::new();
         for (one, alike) in new {
@@ -326,7 +337,7 @@ impl Copies {
                 stands: &alike.stands,
             });
         }
-        let (shared, shares) = (before.by_file(), self.by_file());
+        let (shared, shares) = (before.by_file(words), self.by_file(words));
         // Only the pairs of one file at a time are kept: those of all files that share a block would be too many.
         let new = new_of.into_iter().flat_map(|(file, mut blocks)| {
             let mut asked: HashMap<&str, bool> = HashMap::new();

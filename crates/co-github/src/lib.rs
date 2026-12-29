@@ -40,6 +40,7 @@ pub use act::{
         AppSignIn,
         Doers,
     },
+    folder::ActsFolder,
     form::{
         FormError,
         NotAWorkflow,
@@ -137,6 +138,7 @@ pub use github::{
         Commit,
         CommitError,
         Proof,
+        Standing,
     },
     connection::{
         ConnectionError,
@@ -198,6 +200,7 @@ pub use github::{
         Association,
         Base,
         BranchChecks,
+        Carrier,
         CheckStands,
         Checks,
         Ci,

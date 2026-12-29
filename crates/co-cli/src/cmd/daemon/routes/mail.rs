@@ -11,6 +11,7 @@ use co_messages::{
         ReadRoute,
         ShowRoute,
     },
+    files::Files,
     msg::reads::Reading,
     queue::OpenRoute,
 };
@@ -48,6 +49,11 @@ impl Common<'_> {
         ]
     }
 
+    /// The files that words, answers and messages name.
+    pub fn files(&self) -> Files {
+        Files::beside(&self.daemon.home.words_dir(&self.daemon.id))
+    }
+
     /// What reads a member's mail.
     pub fn reading(&self) -> Reading {
         Reading {
@@ -55,6 +61,7 @@ impl Common<'_> {
             staff: self.staff.clone(),
             owing: self.staff.clone(),
             deliveries: Arc::clone(&self.deliveries),
+            files: self.files(),
             clock: self.clock.clone(),
         }
     }

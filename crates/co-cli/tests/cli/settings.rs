@@ -462,6 +462,38 @@ fn each_kind_of_line_is_asked_of_the_checkout() -> Outcome {
     Ok(())
 }
 
+/// Break: take a manager's merge for the owner's, or the other way round: a path that leaves the owner's `never` row then
+/// goes to a manager, and no line tells.
+#[test]
+fn a_line_tells_the_owners_merge_from_one_that_a_manager_judges() -> Outcome {
+    let said = |merger: &str, gives: &str| -> Result<Vec<String>, Box<dyn Error>> {
+        Checkout::open()?
+            .turned(
+                "build/approvals.toml",
+                r#""*" = "company""#,
+                &format!(r#""*" = "{merger}""#),
+            )?
+            .turned(
+                "build/expected.toml",
+                r#"gives = "company""#,
+                &format!(r#"gives = "{gives}""#),
+            )?
+            .faults()
+    };
+    for (merger, told) in [
+        ("manager", "a manager's to judge"),
+        ("owner", "the owner's to merge"),
+    ] {
+        for gives in ["company", "person", "manager", "owner"] {
+            let faults = said(merger, gives)?;
+            let is_told = faults.iter().any(|fault| fault.contains(told));
+            let holds = gives == merger || gives == "person";
+            assert_eq!(is_told, !holds, "{merger} for {gives}: {faults:#?}");
+        }
+    }
+    Ok(())
+}
+
 /// A pattern that no text may have is looked for in each table of `build/`, a new one too, and told with its line. Breaks,
 /// each in turn: pass over a table that the line does not leave out; ask one that it does; count the line from the start of
 /// `between`; take a pattern that is none; leave out a table that is not there; or read one that is a link out of the
@@ -2246,6 +2278,53 @@ fn a_folder_of_programs_that_the_lock_does_not_keep_is_a_fault() -> Outcome {
     Ok(())
 }
 
+/// Breaks: only tell of a table by which no lock is laid; or look at the home first, and pass over the table where a
+/// folder there does not read.
+#[test]
+fn a_table_by_which_no_lock_is_laid_is_a_fault() -> Outcome {
+    let home = tempfile::tempdir()?;
+    let state = home.path().join(".local/state/co");
+    fs::create_dir_all(&state)?;
+    let installed = Installed::with(&settings("office"))?;
+    let checkout = installed.0.path();
+    fs::create_dir(checkout.join("build"))?;
+    Origin::git(checkout, &["init", "--quiet"])?;
+    let said = |readers: &str| -> Result<String, Box<dyn Error>> {
+        let table = format!(
+            "[lock]\non = true\nwho = {{ only = [\"one\"] }}\nplaces = [\"~/shut\"]\nreaders = {{ {readers} }}\n"
+        );
+        fs::write(checkout.join("build/shell.toml"), table)?;
+        let ran = installed
+            .typed()?
+            .args(["settings", "check", "."])
+            .env("HOME", home.path())
+            .current_dir(checkout)
+            .output()?;
+        Ok(String::from_utf8([ran.stdout, ran.stderr].concat())?)
+    };
+    for (readers, fault) in [
+        (
+            "open = [], kept = [\"~/.local\"]",
+            "- build/shell.toml: `~/.local` of `[lock.readers] kept` holds the lock's own switch",
+        ),
+        (
+            "open = [\"~/work\"]",
+            "- build/shell.toml: `~/work` of `[lock.readers] open` ",
+        ),
+    ] {
+        let there = said(readers)?;
+        fs::set_permissions(&state, fs::Permissions::from_mode(0o000))?;
+        let closed = said(readers);
+        fs::set_permissions(&state, fs::Permissions::from_mode(0o700))?;
+        for said in [there, closed?] {
+            assert!(said.contains(fault), "{said}");
+        }
+    }
+    let sound = said("open = [\"~/shut/word\"], kept = [\"~/work\"]")?;
+    assert!(!sound.contains("[lock.readers]"), "{sound}");
+    Ok(())
+}
+
 /// A lead lays the lock from a command of its own session, which ends by itself. Break: name that one too.
 #[test]
 fn the_command_that_lays_the_lock_is_not_older_than_it() {
@@ -3222,38 +3301,8 @@ fn a_guard_that_no_started_program_meets_is_told() -> Outcome {
     Ok(())
 }
 
-/// Breaks: take any role or any repository, so one spelled wrong guards nothing and nobody hears of it; or refuse one that
-/// is spelled right.
-#[test]
-fn a_guard_of_changes_names_a_role_and_a_repository_whose_changes_go() -> Outcome {
-    let checkout = Checkout::open()?;
-    let root = checkout.0.path();
-    let (home, env) = (Home::at(checkout.1.path()), Env::current());
-    let lanes = root.join("build/lanes.toml");
-    let text = fs::read_to_string(&lanes)?;
-    let leaves = r#"
-[leaves]
-programs = ["cargo test"]
-unpushed = ["ada/engine"]
-unseen = []
-threads = 4
-guarded = { roles = ["developer", "develper"], repositories = ["ada/engine", "ada/engin"] }
-"#;
-    fs::write(&lanes, format!("{text}{leaves}"))?;
-    let found = Found::at(root, &home, &env, &StaffRoll::Unread)?;
-    let guards = |fault: &&String| fault.contains("lanes.toml");
-    assert_eq!(
-        found.wrong().iter().filter(guards).collect::<Vec<_>>(),
-        [
-            "build/lanes.toml: `guarded` names develper, no role of roles.toml",
-            "build/lanes.toml: `guarded` names ada/engin, which `unpushed` does not name",
-        ]
-    );
-    Ok(())
-}
-
-/// Breaks: leave out one of the two lists, and each recording ends before its turn while the settings pass; or ask for the
-/// program where nothing asks for records.
+/// Breaks: let the settings pass, though each recording would end before its turn; or ask for the program where nothing asks
+/// for records.
 #[test]
 fn settings_that_ask_for_records_let_the_recorder_start() -> Outcome {
     let checkout = Checkout::open()?;
@@ -3261,17 +3310,14 @@ fn settings_that_ask_for_records_let_the_recorder_start() -> Outcome {
     let (home, env) = (Home::at(checkout.1.path()), Env::current());
     let queue =
         "build/lanes.toml: `[record]` needs `co-recorder`, which `programs` lacks";
-    let there = "build/lanes.toml: `[record]` needs `co-recorder`, which `programs` under `[leaves]` lacks";
     let record = "[record]\ncommits = 20\nafter = \"24h\"\n";
-    for (programs, sent, record, wrong) in [
-        ("cargo test", "cargo test", record, &[queue, there][..]),
-        ("cargo test", "co-recorder", record, &[queue]),
-        ("co-recorder", "cargo test", record, &[there]),
-        ("co-recorder", "co-recorder", record, &[]),
-        ("cargo test", "cargo test", "", &[]),
+    for (programs, record, wrong) in [
+        ("cargo test", record, &[queue][..]),
+        ("co-recorder", record, &[]),
+        ("cargo test", "", &[]),
     ] {
         let text = format!(
-            "programs = [\"{programs}\"]\n{record}[leaves]\nprograms = [\"{sent}\"]\nunseen = []\nthreads = 4\n"
+            "programs = [\"{programs}\"]\n{record}[leaves]\nunseen = []\nthreads = 4\n"
         );
         fs::write(root.join("build/lanes.toml"), text)?;
         let found = Found::at(root, &home, &env, &StaffRoll::Unread)?;

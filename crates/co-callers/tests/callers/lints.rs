@@ -15,6 +15,7 @@ use co_callers::{
     NoIndex,
     Readers,
     Shelf,
+    Touched,
     Unseen,
     Uses,
     Why,
@@ -539,6 +540,44 @@ pub fn deep(all: &[Vec<Vec<Vec<Vec<u8>>>>]) {
         }
     }
 }
+
+pub mod shelves {
+    pub struct Shelf;
+
+    impl Shelf {
+        pub fn four(all: &[Vec<u8>]) {
+            for one in all {
+                for one in one {
+                    if cool(*one) {
+                        cool(1);
+                    } else {
+                        cool(2);
+                    }
+                }
+            }
+        }
+
+        pub fn five(all: &[Vec<Vec<u8>>]) {
+            for one in all {
+                for one in one {
+                    for one in one {
+                        if cool(*one) {
+                            cool(1);
+                        } else if cool(3) {
+                            cool(2);
+                        } else {
+                            cool(3);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn cool(_: u8) -> bool {
+        true
+    }
+}
 ";
 
 /// Lines that say the same in two files.
@@ -632,6 +671,7 @@ fn compiled() -> Outcome<[Index; 2]> {
     };
     let third = count("third");
     let of = |text: &str| format!("pub mod count;\npub mod also;\n{third}{STOOD}{text}");
+    let twice = |name: &str| count(name).replace("sum", "whole");
     let bakes =
         |name: &str, kneads: &str| BAKES.replace("NAME", name).replace("KNEADS", kneads);
     let program = Program::of(&[
@@ -701,10 +741,11 @@ fn compiled() -> Outcome<[Index; 2]> {
         ("shop/src/lib.rs", &of(BEFORE)),
     ])?;
     let before = program.indexed()?;
-    program.write("shop/src/lib.rs", &of(AFTER))?;
+    program.write("shop/src/lib.rs", &of(&(AFTER.to_owned() + &twice("here"))))?;
     program.write(
         "shop/src/also.rs",
         &(count("other")
+            + &twice("there")
             + "use crate::count::Bakes;\n"
             + &bakes("Oat", "second")
             + &bakes("Crumb", "third")),
@@ -796,19 +837,28 @@ fn a_function_that_starts_a_program_itself_is_named() {
 fn a_block_that_stands_too_deep_is_named_once() {
     assert_eq!(
         brings("nested-deep"),
+        [
+            "a block in `deep` stands more than 4 levels deep",
+            "a block in `five` stands more than 4 levels deep, and so do 2 more",
+        ]
+    );
+    assert_eq!(
+        brings("nested-too-deep"),
         ["a block in `deep` stands more than 5 levels deep"]
     );
-    assert_eq!(brings("nested-too-deep"), [""; 0]);
 }
 
 /// The block stands in a file that the change leaves alone and in one that it touches elsewhere. Breaks: name one of the two
-/// alone; name the block that stood too, or one of fewer lines; or count the
+/// alone; ask at both places about a block that the change writes in two files; name the block that stood too, or one of fewer lines; or count the
 /// signatures that a trait gives, of single methods or of a whole `impl`.
 #[test]
 fn a_block_that_the_change_copies_is_named_with_each_other_one() {
     assert_eq!(
         brings("copied-block"),
-        ["11 lines stand at shop/src/count.rs:2 and shop/src/lib.rs:4 too"]
+        [
+            "11 lines stand at shop/src/count.rs:2 and shop/src/lib.rs:4 too",
+            "11 lines stand at shop/src/lib.rs:359 too",
+        ]
     );
 }
 
@@ -1011,6 +1061,48 @@ fn deep(name: &str) -> String {
     format!("pub fn {name}(a: bool) {{ {opens}drop(a); {ends}}}\n")
 }
 
+/// Breaks: know a function that moved by how many deep blocks it has, so that one which loses one on its way is taken for new;
+/// or by its place among those of its name in the file.
+#[test]
+fn a_function_that_moves_is_no_new_find() -> Outcome {
+    let deep_times = |blocks: usize| {
+        let block = format!("{}drop(a); {}\n", "if a { ".repeat(6), "} ".repeat(6));
+        format!("pub fn moves(a: bool) {{\n{}}}\n", block.repeat(blocks))
+    };
+    let (first, second) = (
+        deep_times(3),
+        format!("pub mod twin {{\n{}}}\n", deep("moves")),
+    );
+    let both = first.clone() + &second;
+    for (stood, stays, stood_there) in [
+        (&first, "", ""),
+        (&both, &*first, ""),
+        (&both, &*second, ""),
+        (&first, "", &*second),
+    ] {
+        let program = Program::of(&[
+            ("Cargo.toml", &MANIFEST.replace("NAME", "kiln")),
+            ("src/lib.rs", &format!("mod there;\n{stood}")),
+            ("src/there.rs", stood_there),
+        ])?;
+        let before = program.indexed()?;
+        program.write("src/lib.rs", &format!("mod there;\n{stays}"))?;
+        let there = format!("{}{}{stood_there}", deep_times(2), deep("new"));
+        program.write("src/there.rs", &there)?;
+        let after = program.indexed()?;
+        let touched = BTreeSet::from(["src/lib.rs", "src/there.rs"]);
+        let finds = after
+            .brings(&before, &touched)
+            .expect("our clippy made both");
+        for lint in ["nested-deep", "nested-too-deep"] {
+            let of_lint = finds.iter().filter(|find| find.lint == lint);
+            let keys: Vec<&str> = of_lint.map(|find| find.key.as_str()).collect();
+            assert_eq!(keys, ["new"], "{lint} of {stood}");
+        }
+    }
+    Ok(())
+}
+
 /// Breaks: find nothing where the code does not compile; take what stood there for new, also in a file for another system or
 /// in one that the change leaves alone, whichever of the two commits does not compile; or say that the lints which need
 /// types saw it; or take a saved type for gone there.
@@ -1196,6 +1288,124 @@ fn each_file_is_parsed_by_the_edition_of_its_package() -> Outcome {
     Ok(())
 }
 
+/// A library and the program that uses it, each with code for a system that no build here is for.
+const KIT: &str = "
+macro_rules! entry { ($name:ident) => {}; }
+
+pub fn begins() {}
+
+#[cfg(target_os = \"none\")]
+entry!(process);
+fn process() {}
+
+#[cfg(target_os = \"none\")]
+fn elsewhere() {
+    inner();
+}
+fn inner() {}
+
+pub fn waits() {
+    #[cfg(target_os = \"none\")]
+    sleeps();
+}
+fn sleeps() {}
+
+#[cfg(target_os = \"none\")]
+mod far;
+pub fn from_afar() {}
+
+pub fn for_the_tool() {}
+
+pub fn lonely() {}
+
+#[cfg(target_os = \"none\")]
+fn twin() {}
+#[cfg(not(target_os = \"none\"))]
+fn twin() {}
+
+#[cfg(all(test, target_os = \"none\"))]
+fn a_test() {
+    tested();
+}
+fn tested() {}
+";
+const TOOL: &str = "
+fn main() {
+    kit::begins();
+    kit::waits();
+}
+
+#[cfg(target_os = \"none\")]
+fn elsewhere() {
+    kit::for_the_tool();
+}
+
+fn process() {}
+";
+
+/// What the lint for uncalled code says where a change writes [`KIT`] and [`TOOL`], beside the files `more`.
+fn uncalled(more: &[(&str, &str)]) -> Outcome<Vec<String>> {
+    let package = |name: &str, more: &str| MANIFEST.replace("NAME", name) + more;
+    let uses = "[dependencies]\nkit = { path = \"../kit\" }\n";
+    let program = Program::of(&[
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"kit\", \"tool\"]\nresolver = \"3\"\n",
+        ),
+        ("kit/Cargo.toml", &package("kit", "")),
+        ("kit/src/lib.rs", "pub fn begins() {}\n"),
+        ("tool/Cargo.toml", &package("tool", uses)),
+        ("tool/src/main.rs", "fn main() {\n    kit::begins();\n}\n"),
+    ])?;
+    let before = program.indexed()?;
+    let files = [("kit/src/lib.rs", KIT), ("tool/src/main.rs", TOOL)];
+    for (file, text) in files.iter().chain(more) {
+        program.write(file, text)?;
+    }
+    let touched = BTreeSet::from(files.map(|(file, _)| file));
+    let finds = program.indexed()?.brings(&before, &touched);
+    let finds = finds.expect("our clippy made both").into_iter();
+    Ok(finds
+        .filter(|find| find.lint == "no-caller")
+        .map(|find| format!("{} {}", find.file, find.key))
+        .collect())
+}
+
+/// Breaks: ask about a function that code under a `cfg` which is off names, in a macro, a function, a statement, a module or a
+/// module of that, or in a package that uses this one; or pass over one that such code only declares, that a test alone names,
+/// or that another package can't mean.
+#[test]
+fn what_another_build_calls_is_not_asked_about() -> Outcome {
+    let far = [
+        ("kit/src/far.rs", "mod below;\n"),
+        (
+            "kit/src/far/below.rs",
+            "fn calls() {\n    crate::from_afar();\n}\n",
+        ),
+    ];
+    assert_eq!(
+        uncalled(&far)?,
+        [
+            "kit/src/lib.rs lonely",
+            "kit/src/lib.rs twin",
+            "kit/src/lib.rs tested",
+            "tool/src/main.rs process"
+        ]
+    );
+    Ok(())
+}
+
+/// Break: let a file of one package that is too large to read keep the functions of another from being asked about.
+#[test]
+fn too_much_text_silences_its_own_package_alone() -> Outcome {
+    let far = format!("//{}\n", "a".repeat(65 << 20));
+    assert_eq!(
+        uncalled(&[("kit/src/far.rs", &far)])?,
+        ["tool/src/main.rs process"]
+    );
+    Ok(())
+}
+
 /// Break: give no index of what compiles, where the manifests are more than is read for the rest.
 #[test]
 fn manifests_that_take_too_much_leave_what_compiles() -> Outcome {
@@ -1356,12 +1566,38 @@ fn a_copy_of_what_nobody_had_read_is_none() -> Outcome {
         );
         Index::read(text.as_bytes())
     };
-    let copy = r#"{"mark":7,"stands":[{"file":"src/apart.rs","line":3},{"file":"src/lib.rs","line":1}],
+    let copy = r#"{"mark":7,"words":64,"stands":[{"file":"src/apart.rs","line":3},{"file":"src/lib.rs","line":1}],
         "blocks":[{"file":"src/lib.rs","first":1,"lines":12}]}"#;
     let after = index("", copy)?;
     let touched = BTreeSet::from(["src/lib.rs"]);
     let count = |before: &Index| after.brings(before, &touched).map(|finds| finds.len());
     assert_eq!(count(&index("", "")?), Some(0));
     assert_eq!(count(&index(r#","src/apart.rs""#, "")?), Some(1));
+    Ok(())
+}
+
+/// Breaks: ask about a copy that is shorter than the set number of words; or take one of just that many for shorter.
+#[test]
+fn a_copy_is_asked_about_from_the_set_number_of_words_on() -> Outcome {
+    let index = |copies: &str| {
+        let commit = "a".repeat(40);
+        let text = format!(
+            r#"{{"commit":"{commit}","items":[],"files":["src/lib.rs","src/apart.rs"],
+                "lints":{{"finds":[],"copies":[{copies}],"uncalled":[]}}}}"#
+        );
+        Index::read(text.as_bytes())
+    };
+    let copy = r#"{"mark":7,"words":64,"stands":[{"file":"src/apart.rs","line":3},{"file":"src/lib.rs","line":1}],
+        "blocks":[{"file":"src/lib.rs","first":1,"lines":12}]}"#;
+    let (before, after) = (index("")?, index(copy)?);
+    let files = BTreeSet::from(["src/lib.rs"]);
+    let count = |words| {
+        let touched = Touched {
+            words,
+            ..Touched::from(&files)
+        };
+        after.brings(&before, touched).map(|finds| finds.len())
+    };
+    assert_eq!([50, 64, 65].map(count), [Some(1), Some(1), Some(0)]);
     Ok(())
 }

@@ -45,6 +45,7 @@ use co_review::{
         Leaving,
     },
     pr_row::RowOfPr,
+    summary::SummaryOf,
     wanted::Wanted,
 };
 use co_store::{
@@ -66,11 +67,13 @@ use co_store::{
 
 use crate::fixture::{
     Desk,
+    HOLDS_TOKEN,
     LATER,
     Outcome,
     Refused,
     also,
     question,
+    token,
     unanswered,
 };
 
@@ -143,6 +146,28 @@ fn a_row_let_go_reads_free_again_and_keeps_its_summary() -> Outcome {
     Ok(())
 }
 
+/// What a member says as it lets a row go is the row's newest summary; one that it gives back keeps the last. Breaks: leave
+/// the older summary standing; or put the let-go of a row given back, which says nothing of the work, in its place.
+#[test]
+fn a_let_go_is_the_newest_summary_of_its_row() -> Outcome {
+    let desk = desk()?;
+    let read = |row: &str| SummaryOf::read(&**desk.store(), desk.id(), row);
+    desk.co("dev-9").sum_up(desk.id(), "A", "Half of it.")?;
+    desk.co("dev-10").sum_up(desk.id(), "B", "The hinge.")?;
+    desk.co("dev-9").leave(desk.id(), "A", leaving()?)?;
+    let back = Leaving::back("It needs a locksmith.".to_owned(), None)?;
+    desk.co("dev-10").leave(desk.id(), "B", back)?;
+    let let_go = read("A")?.to_string();
+    let said = ":\nDone: the reader, on branch reader\nLeft: the writer\nTried and failed: one file a day\n\
+                Known from the work: the store locks\nWhat each answer changes: yes: one file; no: a file a task";
+    assert!(
+        let_go.contains(", dev-9 at ") && let_go.ends_with(said),
+        "{let_go}"
+    );
+    assert!(read("B")?.to_string().ends_with(":\nThe hinge."));
+    Ok(())
+}
+
 /// A member that gave a row back held it all the same, so it vouches for no push of that row's branch. Break: ask the
 /// row's present owner alone.
 #[test]
@@ -159,7 +184,7 @@ fn a_member_that_gave_a_row_back_held_it() -> Outcome {
 }
 
 /// The daemon gives a row back by the take it read. Break: leave the take's moment unasked, and it frees a row whose
-/// member took it anew meanwhile.
+/// member took it anew meanwhile. Or record the last run's command with the credential in it.
 #[test]
 fn a_row_is_given_back_only_from_the_take_that_was_read() -> Outcome {
     let desk = desk()?;
@@ -199,6 +224,25 @@ fn a_row_is_given_back_only_from_the_take_that_was_read() -> Outcome {
         .take_back(desk.id(), taken, left.clone())?;
     assert_eq!(row.owner, "free (developer)");
     assert_alike!(task.row_lefts.get("A"), Some(&left));
+
+    desk.co("dev-9").take(desk.id(), "A")?;
+    let taken = desk
+        .store()
+        .load(&desk.task)?
+        .row_takes
+        .get("A")
+        .map(|take| take.at);
+    let secret = Left {
+        done: format!("run 8 of `cargo test --token {}`: passed", token()),
+        ..left.clone()
+    };
+    let (task, row) = desk.co("watcher").take_back(desk.id(), taken, secret)?;
+    assert_eq!(row.owner, "free (developer)");
+    let kept = Left {
+        done: "what `co` knows of it holds a credential".to_owned(),
+        ..left
+    };
+    assert_alike!(task.row_lefts.get("A"), Some(&kept));
     Ok(())
 }
 
@@ -218,11 +262,47 @@ fn a_row_another_member_took_is_not_let_go() -> Outcome {
     assert!(
         !desk
             .co("dev-10")
-            .may_leave(desk.id(), "A")
+            .may_leave(desk.id(), "A", &leaving()?)
             .refused()
             .is_empty()
     );
-    assert!(desk.co("dev-9").may_leave(desk.id(), "A").is_ok());
+    assert!(
+        desk.co("dev-9")
+            .may_leave(desk.id(), "A", &leaving()?)
+            .is_ok()
+    );
+    Ok(())
+}
+
+/// A let-go with a credential in any of its texts is refused before its question is asked, and the row stays taken.
+/// Break: leave one text out of the check, and it goes into the record.
+#[test]
+fn a_let_go_that_holds_a_credential_is_refused() -> Outcome {
+    let desk = desk()?;
+    let texts: [fn(&mut HowFar) -> &mut String; 5] = [
+        |far| &mut far.done,
+        |far| &mut far.left,
+        |far| &mut far.tried,
+        |far| &mut far.known,
+        |far| &mut far.changes,
+    ];
+    let summaries = texts.map(|text| {
+        let mut far = summary();
+        *text(&mut far) = token();
+        Leaving::of(far)
+    });
+    for leaving in summaries.into_iter().chain([Leaving::back(token(), None)]) {
+        let leaving = leaving?;
+        let mut co = desk.co("dev-9");
+        let asked = co.may_leave(desk.id(), "A", &leaving).refused();
+        assert_eq!(asked, HOLDS_TOKEN);
+        let left = co.leave(desk.id(), "A", leaving).refused();
+        assert_eq!(left, HOLDS_TOKEN);
+    }
+    assert!(
+        desk.file("plan.md")
+            .contains("| A. the gate | dev-9 (took; was free (developer)) | open |")
+    );
     Ok(())
 }
 

@@ -66,6 +66,8 @@ use co_messages::{
     },
 };
 use co_store::{
+    Mover,
+    Movers,
     Row,
     order::Subtask,
     raised::TaskQuestions,
@@ -136,6 +138,8 @@ pub struct Nexts {
     pub settings: Settings,
     /// What GitHub last told of the open requests.
     pub standings: Arc<OpenRequests>,
+    /// Whose move each open request waits for.
+    pub movers: Arc<dyn Movers>,
     /// The members' holds on pull requests.
     pub holds: Arc<dyn Answer<HoldsRoute>>,
     /// The caller's open items.
@@ -169,6 +173,7 @@ impl Answer<NextRoute> for Nexts {
             staff: Some(&self.staff),
             limits: &set.limits,
             told: Some(&told),
+            movers: Some(&*self.movers),
             conflicts: conflicts.as_ref().ok(),
             holds: &|prs| self.holds.answer(asking, prs),
             questions: &|tasks| self.raised.answer(asking, tasks),
@@ -673,6 +678,8 @@ pub struct Reads<'r> {
     pub limits: &'r StaffLimits,
     /// What GitHub last told of the open requests.
     pub told: Option<&'r Told>,
+    /// Whose move each open request waits for; none where nobody judges them.
+    pub movers: Option<&'r dyn Movers>,
     /// The requests that conflict with their base; none where the record of them did not read.
     pub conflicts: Option<&'r ConflictsTold>,
     /// The decisions; none where they did not read.
@@ -791,7 +798,38 @@ impl Reads<'_> {
     }
 }
 
+/// An ask that waits on the member's answer.
+struct Unanswered<'i>(&'i Item);
+
+impl fmt::Display for Unanswered<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Item::Ask { id, from, left, .. } => {
+                write!(f, "ask: {id} from {from}, unanswered{}", LeftOf(left))
+            }
+            Item::Unread { .. } | Item::Learned { .. } => Ok(()),
+        }
+    }
+}
+
 impl Next {
+    /// The questions and the asks that wait on the member's answer, a line each as `co next` prints them, the late
+    /// questions first.
+    pub fn asked_of_it(&self) -> Vec<String> {
+        let mut questions: Vec<&Waiting> = self
+            .questions
+            .iter()
+            .filter(|question| question.mine)
+            .collect();
+        questions.sort_by_key(|question| !question.late);
+        let asks = self.asks.iter().map(|ask| Unanswered(ask).to_string());
+        questions
+            .into_iter()
+            .map(ToString::to_string)
+            .chain(asks)
+            .collect()
+    }
+
     /// What waits on `member`, a session: its moves on each open task, as the owner watch reads them, with the verdicts
     /// a merge of main carried; the asks and owed answers of its `queue`; and its move PRs whose CI at their head
     /// failed on a check that ran. A PR GitHub did not tell of is unread, never passed or nobody's move.
@@ -1000,9 +1038,7 @@ impl fmt::Display for Next {
             writeln!(f, "{question}")?;
         }
         for ask in &self.asks {
-            if let Item::Ask { id, from, left, .. } = ask {
-                writeln!(f, "ask: {id} from {from}, unanswered{}", LeftOf(left))?;
-            }
+            writeln!(f, "{}", Unanswered(ask))?;
         }
         for task in &self.learned {
             writeln!(
@@ -1122,6 +1158,8 @@ struct Merging {
     mergers: BTreeMap<PullRequestRef, Merger>,
     /// The PRs at their merge turn GitHub did not tell all of, each with what.
     untold: BTreeMap<PullRequestRef, Unknown>,
+    /// Whose move each one is that was judged and did not change since: nothing else of these is asked.
+    movers: BTreeMap<PullRequestRef, Mover>,
 }
 
 impl Merging {
@@ -1137,6 +1175,13 @@ impl Merging {
         carry: &mut C,
     ) -> Merging {
         let mut merging = Merging::default();
+        if let Some(movers) = reads.movers {
+            let open = tasks.iter().filter(|task| task.open());
+            let judged = open
+                .flat_map(|task| task.unsettled_prs())
+                .filter_map(|pr| Some((pr.clone(), movers.current(pr)?)));
+            merging.movers.extend(judged);
+        }
         let Some(told) = reads.told else {
             return merging;
         };
@@ -1145,7 +1190,9 @@ impl Merging {
             let managed = task.managed_by(member);
             let mut turns = task.turns(carry);
             for pr in task.unsettled_prs() {
-                if !managed && task.developer(pr, gone) != Some(member) {
+                if !managed && task.developer(pr, gone) != Some(member)
+                    || merging.movers.contains_key(pr)
+                {
                     continue;
                 }
                 let Ok(Some(turn)) = turns.turn(pr) else {
@@ -1220,5 +1267,9 @@ impl Merges for Merging {
 
     fn state(&self, pr: &PullRequestRef) -> Option<MergeState> {
         self.states.get(pr).cloned()
+    }
+
+    fn mover(&self, pr: &PullRequestRef) -> Option<Mover> {
+        self.movers.get(pr).cloned()
     }
 }

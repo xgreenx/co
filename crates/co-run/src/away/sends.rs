@@ -1,14 +1,13 @@
 //! A run that goes to another machine at its turn.
 
 use std::{
-    cell::{
-        LazyCell,
-        RefCell,
-    },
     collections::BTreeSet,
     fmt,
     io::Write,
-    path::Path,
+    path::{
+        Path,
+        PathBuf,
+    },
     sync::Arc,
     thread,
 };
@@ -17,7 +16,6 @@ use co_core::{
     At,
     CommandRunner,
     Repo,
-    Sha,
 };
 
 use super::{
@@ -29,15 +27,12 @@ use super::{
     Look,
     Machine,
     Offers,
-    Parcel,
     Part,
     Search,
     Stays,
     Tests,
-    git::{
-        Git,
-        Objects,
-    },
+    files::Files,
+    git::Git,
     hosted::Branch,
     machine::Opened,
 };
@@ -62,6 +57,8 @@ pub struct Sends<'a> {
     pub runner: Arc<dyn CommandRunner + Send + Sync>,
     /// The other machine, or why there is none.
     pub machine: Result<Machine, Stays>,
+    /// The folder that keeps which commits may go: the search passed all of each, or GitHub shows it.
+    pub searched: PathBuf,
     /// Who hears what GitHub says of a commit that a run pushed.
     pub tests: &'a dyn Tests,
 }
@@ -70,7 +67,8 @@ impl Sends<'_> {
     /// Begins to ask GitHub what it shows of `repo`, the repository of `clone`; none where no machine takes a run.
     pub fn look(&self, clone: &Path, repo: &Repo) -> Option<Look> {
         let machine = self.machine.is_ok();
-        machine.then(|| Look::begin(self.github, Arc::clone(&self.runner), clone, repo))
+        let asked = (repo, self.leaves.here.is_some());
+        machine.then(|| Look::begin(self.github, Arc::clone(&self.runner), clone, asked))
     }
 
     /// Where `what`, added at `since`, runs, by `look` where GitHub was asked already.
@@ -102,12 +100,8 @@ impl Sends<'_> {
             github: self.github,
             search: self.search,
             runner: &*self.runner,
+            searched: &self.searched,
         }
-    }
-
-    /// Whether a test that `what` picks starts a sandbox, so that no run that a session holds can pass it.
-    pub fn hosts(&self, what: &What) -> Result<bool, Stays> {
-        self.away().hosts(what)
     }
 
     /// Has GitHub's machines run `job` for run `id`, by the branch `name`, which ends with it.
@@ -162,7 +156,7 @@ impl Sends<'_> {
         for run in runs.iter_mut() {
             let job = match self.job(run.what, since, look.clone()) {
                 Ok((_, job)) => job,
-                Err(why @ Stays::Shut(_)) => return Err(why),
+                Err(why @ (Stays::Shut(_) | Stays::Unsigned(_))) => return Err(why),
                 Err(why) => {
                     ends.push(Some(Err(why)));
                     continue;
@@ -220,23 +214,7 @@ impl Sends<'_> {
         let opened = opened.unwrap_or_else(|| machine.call())?;
         let runner = &*self.runner;
         let git = Git::of(clone, runner);
-        let objects = Objects::of(&git)?;
-        // The commit, or the tree of its merge, whose files went over.
-        let ran = RefCell::new(job.commit.clone());
-        // Its difference where one from the commit that the machine has may go, else all files.
-        let files = |held: Option<&Sha>| {
-            if let Some((held, main)) = held.zip(job.shown.as_ref())
-                && objects.compares(held, &job.commit, main)?
-            {
-                let (goes, joins) = objects.joined(held, &job.commit)?;
-                if let Some(difference) = objects.difference(held, &goes)? {
-                    ran.replace(goes);
-                    return Ok(Parcel::Difference(difference, joins));
-                }
-            }
-            ran.replace(job.commit.clone());
-            objects.archive(&job.commit).map(Parcel::Tar)
-        };
+        let files = Files::of(clone, &job.tree, runner)?;
         let whats: Vec<&What> = runs.iter().map(|run| run.what).collect();
         thread::scope(|beside| {
             // Looked up while the job runs: it takes seconds, and the lines stand at the end.
@@ -260,7 +238,7 @@ impl Sends<'_> {
                     offers,
                 })
                 .collect();
-            let ends = opened.run(&job, files, waits, &mut parts)?;
+            let ends = opened.run(&job, files.tar(), waits, &mut parts)?;
             let unbuilt = unbuilt.join().unwrap_or_else(|_| {
                 "away: whether code for macOS alone changed is not known".to_owned()
             });
@@ -269,16 +247,13 @@ impl Sends<'_> {
                     "away: which tests for macOS alone this run left out is not known";
                 vec![line.to_owned(); runs.len()]
             });
-            // The runs went over the same files, so one that failed asks for all.
-            let differs = LazyCell::new(|| objects.differs(&job.commit, &ran.borrow()));
             let told = ends.into_iter().zip(runs).zip(offers).zip(left_out);
             Ok(told
                 .map(|(((end, run), offers), left_out)| {
                     let Ended { code, tested } = end?;
                     let failed = code != 0;
-                    let patch = failed.then(|| {
-                        offers.patch_if_kept(&git, (&job.commit, &differs), run.what)
-                    });
+                    let patch =
+                        failed.then(|| offers.patch_if_kept(&git, &job.commit, run.what));
                     run.tell([&left_out, &unbuilt]);
                     Ok(Came {
                         code,

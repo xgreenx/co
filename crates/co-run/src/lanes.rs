@@ -38,6 +38,7 @@ use crate::{
         Quiet,
         Quietly,
     },
+    room::Room,
     runs::Runs,
     silent::Silent,
 };
@@ -727,35 +728,14 @@ impl Lanes {
         self.record.unwrap_or_default()
     }
 
-    /// The lists that lack [`RECORDER`] though `[record]` asks for recordings: each would end before its turn, or never begin.
-    pub fn without_recorder(&self) -> Vec<&'static str> {
-        if self.record.is_none() {
-            return Vec::new();
-        }
-        let there = self.leaves.as_ref().map(|leaves| &leaves.programs);
-        let lists = [
-            ("`programs`", Some(&self.programs)),
-            ("`programs` under `[leaves]`", there),
-        ];
-        let command = [RECORDER.to_owned()];
-        let lacks = |programs: &Vec<Program>| {
-            !programs.iter().any(|program| program.starts(&command))
-        };
-        lists
-            .into_iter()
-            .filter(|(_, programs)| programs.is_some_and(lacks))
-            .map(|(list, _)| list)
-            .collect()
+    /// Whether `programs` lacks [`RECORDER`] though `[record]` asks for recordings: each would end before its turn.
+    pub fn lacks_recorder(&self) -> bool {
+        self.record.is_some() && !self.starts(&[RECORDER.to_owned()])
     }
 
-    /// Whether the other machine takes runs of `command` in `repo`.
-    pub fn sends_command(&self, repo: &Repo, command: &[String]) -> bool {
-        self.sends(repo).is_some_and(|(leaves, _)| {
-            leaves
-                .programs
-                .iter()
-                .any(|program| program.starts(command))
-        })
+    /// Whether what each test of `repo` runs is recorded: on the other machine alone.
+    pub fn records(&self, repo: &Repo) -> bool {
+        self.sends(repo).is_some() && self.starts(&[RECORDER.to_owned()])
     }
 
     /// The GB that stay free on the disk before any program that a run built.
@@ -773,22 +753,26 @@ impl Lanes {
         self.leaves.as_ref()?.machine.as_deref()
     }
 
-    /// The folder of the machine that takes the runs of `repo`, below the home folder, with what may leave; none where a
-    /// script sends them, or nothing does. A repository that the settings name nowhere goes to the machine too, where
-    /// there is one.
+    /// The folder of the machine that takes the runs of `repo`, below the home folder, with what may leave: each goes that the
+    /// settings do not keep here. None where a script sends them, or no other machine is named.
     pub fn sends(&self, repo: &Repo) -> Option<(&Leaves, Option<&Path>)> {
         let leaves = self.leaves.as_ref()?;
         let machine = leaves.machine.as_deref();
-        let goes =
-            leaves.repositories.contains(repo) || machine.is_some() && !self.names(repo);
+        let goes = !leaves.stays(repo)
+            && self.script(repo, Lane::Away).is_none()
+            && (machine.is_some() || leaves.whole(repo).is_some());
         goes.then_some((leaves, machine))
     }
 
     /// Whether the settings say anything of `repo`.
     fn names(&self, repo: &Repo) -> bool {
+        self.repo.contains_key(repo) || self.keeps_here(repo)
+    }
+
+    /// Whether the list `here` keeps the runs of `repo` on this machine.
+    pub fn keeps_here(&self, repo: &Repo) -> bool {
         let leaves = self.leaves.as_ref();
-        self.repo.contains_key(repo)
-            || leaves.is_some_and(|leaves| leaves.repositories.contains(repo))
+        leaves.is_some_and(|leaves| leaves.stays(repo))
     }
 
     /// Whether `what` asks another machine first: its repository's runs go to one, and nothing binds it to this machine. A
@@ -923,6 +907,11 @@ impl Lanes {
     pub fn copies(&self, repo: &Repo, lane: Lane, runs: &Runs) -> Option<Copies> {
         let copied = lane.is_here() && self.repo.get(repo)?.copy;
         copied.then(|| Copies::of(runs, repo, self.copies.clone()))
+    }
+
+    /// The room that the copies leave on the disk.
+    pub(crate) fn room(&self) -> Room {
+        self.copies.room
     }
 
     /// How runs go quietly while `file` stands.

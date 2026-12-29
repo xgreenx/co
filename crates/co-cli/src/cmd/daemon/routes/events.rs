@@ -17,10 +17,13 @@ use co_core::{
     Refusal,
 };
 use co_github::Gh;
-use co_messages::msg::{
-    buttons::KeptButtons,
-    notices::WakeNotices,
-    traffic::Carried,
+use co_messages::{
+    answer::Served,
+    msg::{
+        buttons::KeptButtons,
+        notices::WakeNotices,
+        traffic::Carried,
+    },
 };
 use co_page::{
     mail::Unread,
@@ -70,6 +73,7 @@ use crate::{
             Daemon,
             common::Common,
             moving::Moving,
+            overview::Overviews,
             own_runs::OwnRuns,
             present::{
                 AtLimits,
@@ -88,6 +92,7 @@ use crate::{
             TellsOrders,
             TellsPages,
         },
+        staff::overview::OverviewRoute,
     },
     main_head::MainSettings,
 };
@@ -155,7 +160,7 @@ impl Common<'_> {
             store: Arc::clone(store.reading()),
             standings: self.standings.clone(),
             github: self.github.clone(),
-            yes: self.daemon.yes(),
+            movers: Arc::new(self.merge_looks.clone()),
             settings: self.daemon.settings.clone(),
             build: self.daemon.build.clone(),
             room: self.room.clone(),
@@ -279,7 +284,15 @@ impl Common<'_> {
             prs,
             stages,
             Arc::new(TellsPages(Arc::clone(&pages))),
-            Arc::new(TellsOrders(pages)),
+            Arc::new(TellsOrders(Arc::clone(&pages))),
+            Arc::new(Served::<OverviewRoute, _>::of(
+                Overviews {
+                    states: self.states(),
+                    nexts: self.nexts(),
+                    orders: TellsOrders(pages),
+                },
+                self.identify.clone(),
+            )),
             Arc::new(TellsNeeds {
                 kept: KeptNeeds {
                     waiting: self.waiting.clone(),
@@ -356,6 +369,7 @@ impl Common<'_> {
             kept: Arc::clone(&self.staff),
             store: Arc::clone(self.daemon.store.reading()),
             questions: self.room.clone(),
+            movers: Arc::new(self.merge_looks.clone()),
             runs,
             messages: Arc::clone(&self.carried),
             clock: self.clock.clone(),

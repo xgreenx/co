@@ -80,7 +80,7 @@ use crate::{
 };
 
 /// Take an open plan row whose owner cell reads `free (<your role>)` or names you; with no row, list the free ones
-/// you can take now.
+/// you can take now. With one that you have, print again what its take said.
 #[derive(Debug, Args)]
 pub struct TakeArgs {
     /// The task.
@@ -103,12 +103,16 @@ pub struct TakeArgs {
     /// What of your own broke live: its mend goes before the piece you have in work.
     #[arg(long, value_name = "what", requires = "row")]
     mend: Option<String>,
+    /// The open row of yours whose request these go into. Without it they are your next piece of work, which begins in an
+    /// empty conversation where this one held another.
+    #[arg(long, value_name = "row", requires = "row")]
+    joins: Option<String>,
     /// How you build a point of the owner that a row names, once for each: `P-0001.2=as asked`,
     /// `P-0001.2=changed: <what>; why: <why>` or `P-0001.2=in <row>: <why>`.
     #[arg(long = "point", value_name = "point=answer", requires = "row")]
     points: Vec<AnsweredPoint>,
     /// Why you leave the free row to others, which the task's team lead reads where nobody takes it: takes nothing.
-    #[arg(long, value_name = "why", requires = "row", conflicts_with_all = ["with", "alone", "because", "whole", "mend", "points"])]
+    #[arg(long, value_name = "why", requires = "row", conflicts_with_all = ["with", "alone", "because", "whole", "mend", "joins", "points"])]
     not: Option<String>,
 }
 
@@ -137,6 +141,7 @@ impl Command for TakeArgs {
             because,
             whole,
             mend,
+            joins,
             points,
             not,
         } = self;
@@ -162,19 +167,31 @@ impl Command for TakeArgs {
             )));
         }
         let roster = Roster::of(&**store)?;
+        let said = TakeSaid {
+            alone,
+            because,
+            whole,
+            mend,
+            joins,
+        };
         let now: Vec<PointId> = points.iter().map(|said| said.point).collect();
+        let alone_named = row.join(" ");
+        let taken =
+            match with.is_empty() && said == TakeSaid::default() && points.is_empty() {
+                true => co.has_taken(&id, &alone_named)?,
+                false => None,
+            };
+        let again = taken.is_some();
         let wanted = Wanted {
-            rows: [row.join(" ")].into_iter().chain(with).collect(),
-            said: TakeSaid {
-                alone,
-                because,
-                whole,
-                mend,
-            },
+            rows: [alone_named].into_iter().chain(with).collect(),
+            said,
             points,
             moves: ask::<MovesRoute>(place.daemon()?, &(), ANSWER)?,
         };
-        let took = co.take(&id, wanted)?;
+        let took = match taken {
+            Some(taken) => taken,
+            None => co.take(&id, wanted)?,
+        };
         for gone in &took.gone {
             out.print(format_args!("Left out: {}\n", gone.reason()))?;
         }
@@ -186,9 +203,21 @@ impl Command for TakeArgs {
             };
             post.puts_points(&mut co, &id, row.id())?;
         }
+        let taker = task.member_of(&co.session).unwrap_or(&co.session.id);
+        let what = format!("the message that {} row {} is taken", task.id, row.id());
+        if took.anew {
+            let rows: Vec<&str> =
+                [row].into_iter().chain(&took.joined).map(Row::id).collect();
+            out.print(format_args!("{id}: {} is yours.\n", rows.join(", ")))?;
+            let session = &co.session.id;
+            if let Some(due) = co.due_fresh(&roster, Some(session))?.remove(session) {
+                out.print(format_args!("{}\n", due.asks_summary()))?;
+            }
+            Post::landed(Post { place, out }.taken(&co, &took, taker), what);
+            return Ok(ExitCode::SUCCESS);
+        }
         let questions = Question::open(store, &[task])?;
         let asked = TellsQuestions::of(place, slice::from_ref(&id)).ok();
-        let taker = task.member_of(&co.session).unwrap_or(&co.session.id);
         out.print(BeforeCode {
             taker,
             task,
@@ -273,8 +302,9 @@ impl Command for TakeArgs {
                 row.id()
             ))?;
         }
-        let what = format!("the message that {} row {} is taken", task.id, row.id());
-        Post::landed(Post { place, out }.taken(&co, &took, taker), what);
+        if !again {
+            Post::landed(Post { place, out }.taken(&co, &took, taker), what);
+        }
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -301,11 +331,6 @@ impl BeforeCode<'_> {
     /// How far `left`'s member came with the row, where the work stands and how each question it waited for ended.
     fn left(&self, f: &mut fmt::Formatter<'_>, left: &Left) -> fmt::Result {
         let Left {
-            done,
-            left: rest,
-            tried,
-            known,
-            changes,
             because,
             back,
             handed_on,
@@ -320,14 +345,7 @@ impl BeforeCode<'_> {
             (None, Some(back)) => writeln!(f, "{} gave it back: {back}", left.name)?,
             (None, None) => writeln!(f, "{} let it go:", left.name)?,
         }
-        let parts = [
-            ("Done", done),
-            ("Left", rest),
-            ("Tried and failed", tried),
-            ("Known from the work", known),
-            ("What each answer changes", changes),
-        ];
-        for (what, said) in parts.iter().filter(|(_, said)| !said.is_empty()) {
+        for (what, said) in left.parts() {
             writeln!(f, "  {what}: {said}")?;
         }
         if let Some(PushRef { repo, branch }) = &left.branch {
