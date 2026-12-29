@@ -40,12 +40,11 @@ use crate::{
     },
 };
 
-/// Seven questions of a developer, three at a time and the first two first, and the one that ends every review.
+/// Seven questions of a developer, three at a time and the first two first.
 const PICKS: &str = r#"
 author = "Show each."
 reviewer = "Before your verdict."
 asked_at_once = { small = 3, large = 4, lines = 10, review = 3, first = 2 }
-closing = { name = "claim", text = "Which claim did you check?", card = "cards/developer.md:9" }
 [[set]]
 name = "own-first"
 role = "developer"
@@ -174,15 +173,12 @@ fn names(said: &str) -> Vec<String> {
     listed.map(name).collect()
 }
 
-/// Breaks: leave out the role's first two or the closing one; put one that fits by its scope after those that fit any
+/// Breaks: leave out the role's first two; put one that fits by its scope after those that fit any
 /// change.
 #[test]
 fn a_first_review_is_asked_the_role_s_first_then_what_fits_the_change() -> Outcome {
     let case = Case::picks()?;
-    assert_eq!(
-        case.names("peer", URL)?,
-        ["caller", "same", "shape", "claim"]
-    );
+    assert_eq!(case.names("peer", URL)?, ["caller", "same", "shape"]);
     Ok(())
 }
 
@@ -202,26 +198,23 @@ fn a_first_look_without_a_store_asks_what_the_first_review_is_asked() -> Outcome
 
     let first = questions.first_look(&"developer".into(), &[file], &HeadFiles::new());
 
-    assert_eq!(names(&first), ["caller", "same", "shape", "claim"]);
+    assert_eq!(names(&first), ["caller", "same", "shape"]);
     assert!(asked.contains(&first), "{asked}\n---\n{first}");
     Ok(())
 }
 
 /// Breaks: count by the reviewer; hand out the picks of a verdict without recording them at once.
 #[test]
-fn two_reviewers_at_one_head_share_no_question_but_the_closing_one() -> Outcome {
+fn two_reviewers_at_one_head_share_no_question() -> Outcome {
     let case = Case::picks()?;
     case.names("peer", URL)?;
-    assert_eq!(
-        case.names("second", URL)?,
-        ["simpler", "names", "hack", "claim"]
-    );
+    assert_eq!(case.names("second", URL)?, ["simpler", "names", "hack"]);
 
     let case = Case::picks()?;
     let peer = names(&case.own_refused("peer", &[], &[])?);
     let second = names(&case.own_refused("second", &[], &[])?);
-    assert_eq!(peer, ["caller", "same", "shape", "claim"]);
-    assert_eq!(second, ["simpler", "names", "hack", "claim"]);
+    assert_eq!(peer, ["caller", "same", "shape"]);
+    assert_eq!(second, ["simpler", "names", "hack"]);
     Ok(())
 }
 
@@ -233,16 +226,10 @@ fn each_later_head_is_asked_what_was_not_asked_yet_then_the_longest_ago() -> Out
     case.names("peer", URL)?;
     case.approved("peer", &case.head)?;
     case.push(&head(1), STATEMENT);
-    assert_eq!(
-        case.names("peer", URL)?,
-        ["plan", "simpler", "names", "claim"]
-    );
+    assert_eq!(case.names("peer", URL)?, ["plan", "simpler", "names"]);
     case.approved("peer", &case.head)?;
     case.push(&head(2), STATEMENT);
-    assert_eq!(
-        case.names("peer", URL)?,
-        ["hack", "caller", "same", "claim"]
-    );
+    assert_eq!(case.names("peer", URL)?, ["hack", "caller", "same"]);
     Ok(())
 }
 
@@ -255,10 +242,7 @@ fn a_question_of_another_scope_is_never_asked() -> Outcome {
         case.approved(key, &case.head)?;
     }
     case.push(&head(1), SHAPE);
-    assert_eq!(
-        case.names("peer", URL)?,
-        ["caller", "same", "shape", "claim"]
-    );
+    assert_eq!(case.names("peer", URL)?, ["caller", "same", "shape"]);
     Ok(())
 }
 
@@ -268,10 +252,7 @@ fn a_head_left_without_a_verdict_uses_up_no_question() -> Outcome {
     let mut case = Case::picks()?;
     case.names("peer", URL)?;
     case.push(&head(1), SHAPE);
-    assert_eq!(
-        case.names("second", URL)?,
-        ["caller", "same", "shape", "claim"]
-    );
+    assert_eq!(case.names("second", URL)?, ["caller", "same", "shape"]);
     Ok(())
 }
 
@@ -324,9 +305,9 @@ fn a_question_that_led_to_a_finding_comes_back_once() -> Outcome {
         "- same (by it dry-peer found \"drops the row.\" at {at}: is it mended?): Is it there already?"
     );
     assert!(said.contains(&mended), "{said}");
-    assert_eq!(names(&said), ["same", "simpler", "names", "claim"]);
+    assert_eq!(names(&said), ["same", "simpler", "names"]);
     assert_eq!(case.before("second")?, Some(said), "the same head");
-    // It picks "hack", "caller", "shape" and "claim"; all but "hack" stand answered from the first head.
+    // It picks "hack", "caller" and "shape"; all but "hack" stand answered from the first head.
     assert_eq!(case.names("peer", URL)?, ["hack"]);
     case.approved("second", &case.head)?;
     case.push(&head(2), SHAPE);
@@ -347,12 +328,9 @@ fn another_pull_request_of_the_row_goes_on_where_the_first_stopped() -> Outcome 
         (&eleven, Some("B")),
         (&twelve, None),
     ])?;
-    let first = ["caller", "same", "shape", "claim"];
+    let first = ["caller", "same", "shape"];
     assert_eq!(case.names("peer", URL)?, first);
-    assert_eq!(
-        case.names("peer", &ten)?,
-        ["simpler", "names", "hack", "claim"]
-    );
+    assert_eq!(case.names("peer", &ten)?, ["simpler", "names", "hack"]);
     assert_eq!(case.names("peer", &eleven)?, first, "another row");
     assert_eq!(case.names("peer", &twelve)?, first, "no row");
     Ok(())
@@ -384,10 +362,7 @@ fn questions_of_older_settings_make_no_review_the_later_one() -> Outcome {
     case.names("peer", URL)?;
     case.set("questions.toml", PICKS)?;
     case.set("scopes.toml", SCOPES)?;
-    assert_eq!(
-        case.names("peer", URL)?,
-        ["caller", "same", "shape", "claim"]
-    );
+    assert_eq!(case.names("peer", URL)?, ["caller", "same", "shape"]);
     Ok(())
 }
 
@@ -399,13 +374,9 @@ fn a_role_with_fewer_questions_than_places_is_asked_each_once() -> Outcome {
         "questions.toml",
         &PICKS.replace("review = 3", "review = 30"),
     )?;
-    let all = [
-        "caller", "same", "shape", "simpler", "names", "hack", "claim",
-    ];
+    let all = ["caller", "same", "shape", "simpler", "names", "hack"];
     assert_eq!(case.names("peer", URL)?, all);
-    let again = [
-        "caller", "same", "simpler", "shape", "names", "hack", "claim",
-    ];
+    let again = ["caller", "same", "simpler", "shape", "names", "hack"];
     assert_eq!(case.names("second", URL)?, again, "in the file's order");
     Ok(())
 }
@@ -419,7 +390,7 @@ fn half_of_the_list_is_asked_and_filled_with_what_does_not_fit() -> Outcome {
     case.set("questions.toml", &half)?;
     assert_eq!(
         case.names("peer", URL)?,
-        ["caller", "same", "shape", "simpler", "claim"]
+        ["caller", "same", "shape", "simpler"]
     );
 
     case.set(
@@ -428,16 +399,13 @@ fn half_of_the_list_is_asked_and_filled_with_what_does_not_fit() -> Outcome {
     )?;
     case.push(&head(1), SHAPE);
     let said = case.before("peer")?.ok_or("nothing")?;
-    assert_eq!(
-        names(&said),
-        ["shape", "caller", "same", "simpler", "claim"]
-    );
+    assert_eq!(names(&said), ["shape", "caller", "same", "simpler"]);
     let unfit = "(it does not fit the change: one word answers it)";
     assert!(said.contains(&format!("- caller {unfit}")), "{said}");
     assert_eq!(said.matches(unfit).count(), 3, "{said}");
     assert_eq!(
         case.names("second", URL)?,
-        ["shape", "plan", "names", "hack", "claim"]
+        ["shape", "plan", "names", "hack"]
     );
     Ok(())
 }
@@ -451,11 +419,11 @@ fn a_question_for_each_review_is_asked_at_every_head_and_of_every_reviewer() -> 
     case.set("questions.toml", &each.replace("review = 3", "review = 4"))?;
     assert_eq!(
         case.names("peer", URL)?,
-        ["names", "hack", "caller", "same", "claim"]
+        ["names", "hack", "caller", "same"]
     );
     assert_eq!(
         case.names("second", URL)?,
-        ["names", "hack", "shape", "simpler", "claim"]
+        ["names", "hack", "shape", "simpler"]
     );
     case.approved("peer", &case.head)?;
     case.push(&head(1), STATEMENT);
@@ -474,17 +442,11 @@ fn a_question_for_each_review_of_a_scope_stands_beside_the_half() -> Outcome {
         .replace("review = 3", "review = \"half\"");
     case.set("questions.toml", &half)?;
     case.push(&head(1), &["struct Row;"]);
-    assert_eq!(
-        case.names("peer", URL)?,
-        ["caller", "same", "simpler", "claim"]
-    );
-    assert_eq!(
-        case.names("second", URL)?,
-        ["shape", "names", "hack", "claim"]
-    );
+    assert_eq!(case.names("peer", URL)?, ["caller", "same", "simpler"]);
+    assert_eq!(case.names("second", URL)?, ["shape", "names", "hack"]);
     case.push(&head(2), STATEMENT);
     let asked = case.names("peer", URL)?;
-    assert_eq!((asked[0].as_str(), asked.len()), ("plan", 5));
+    assert_eq!((asked[0].as_str(), asked.len()), ("plan", 4));
     Ok(())
 }
 
@@ -497,34 +459,72 @@ fn a_question_for_each_review_waits_for_a_change_that_it_fits() -> Outcome {
         "questions.toml",
         &PICKS.replace(sql, &format!("{sql}\neach_review = true")),
     )?;
-    assert_eq!(
-        case.names("peer", URL)?,
-        ["caller", "same", "shape", "claim"]
-    );
+    assert_eq!(case.names("peer", URL)?, ["caller", "same", "shape"]);
     Ok(())
 }
 
-/// Breaks: put it to one role alone; ask it after the role's own; ask the author too.
+/// Breaks: put it to one role alone; ask it after the role's own; ask the author too; do any of it to one that an approve
+/// alone waits for.
 #[test]
 fn a_question_for_each_review_of_no_role_is_asked_of_every_role() -> Outcome {
-    let every = "[[set]]\nname = \"every\"\nany = true\neach_review = true\n\
-                 question = [{ name = \"ways\", text = \"Which other ways?\", card = \"cards/developer.md:8\" }]\n";
-    let case = Case::picks()?;
-    case.set("questions.toml", &format!("{PICKS}{every}"))?;
-    assert_eq!(
-        case.names("peer", URL)?,
-        ["ways", "caller", "same", "claim"]
-    );
-    assert_eq!(
-        case.names("second", URL)?,
-        ["ways", "shape", "simpler", "claim"]
-    );
+    for key in ["each_review", "approve"] {
+        let every = format!(
+            "[[set]]\nname = \"every\"\nany = true\n{key} = true\n\
+                 question = [{{ name = \"ways\", text = \"Which other ways?\", card = \"cards/developer.md:8\" }}]\n"
+        );
+        let case = Case::picks()?;
+        case.set("questions.toml", &format!("{PICKS}{every}"))?;
+        assert_eq!(case.names("peer", URL)?, ["ways", "caller", "same"]);
+        assert_eq!(case.names("second", URL)?, ["ways", "shape", "simpler"]);
 
-    let case = Case::picks()?;
-    let of_others = PICKS.replace("role = \"developer\"", "role = \"architect\"");
-    case.set("questions.toml", &format!("{of_others}{every}"))?;
-    assert_eq!(case.names("peer", URL)?, ["ways", "claim"]);
-    let author = case.linked("developer", None, true)?;
-    assert!(!author.contains("Which other ways?"), "{author}");
+        let case = Case::picks()?;
+        let of_others = PICKS.replace("role = \"developer\"", "role = \"architect\"");
+        case.set("questions.toml", &format!("{of_others}{every}"))?;
+        assert_eq!(case.names("peer", URL)?, ["ways"]);
+        let author = case.linked("developer", None, true)?;
+        assert!(!author.contains("Which other ways?"), "{author}");
+    }
+    Ok(())
+}
+
+/// Breaks: let a verdict with `changes` wait for it; let an approve through without it; take the answer from an earlier
+/// head for a later one; or say of none at the diff that it waits for the approve.
+#[test]
+fn a_question_at_an_approve_waits_for_the_approve_and_is_answered_at_its_head() -> Outcome
+{
+    let cannot = |question: &'static str| OwnEntry {
+        question,
+        shown: None,
+        cannot: Some("no line shows it"),
+        finding: None,
+    };
+    let claims = "[[set]]\nname = \"claims\"\nrole = \"developer\"\nany = true\napprove = true\n\
+                  question = [{ name = \"claim\", text = \"Is each claim true?\", card = \"cards/developer.md:9\" }]\n";
+    let found = Found {
+        place: "src/net.rs:1",
+        ..SMALL
+    };
+    let mut case = Case::picks()?;
+    case.set("questions.toml", &format!("{PICKS}{claims}"))?;
+
+    let said = case.said("peer", URL)?;
+    assert_eq!(names(&said), ["claim", "caller", "same"]);
+    let marked = "- claim (only an approve waits for its answer): Is each claim true?\n";
+    assert!(said.contains(marked), "{said}");
+
+    let open = case.changes_refused("peer", &[found], &[cannot("caller")])?;
+    assert_eq!(names(&open), ["same"]);
+    case.changes("peer", &[found], &[cannot("same")])?;
+    assert_eq!(names(&case.own_refused("peer", &[], &[])?), ["claim"]);
+    case.own("peer", &[], &[cannot("claim")])?;
+    case.own("peer", &[], &[])?;
+
+    case.push(&head(1), SHAPE);
+    let others = ["shape", "simpler"].map(cannot);
+    let open = case.own_refused("peer", &[], &others)?;
+    assert_eq!(names(&open), ["claim"], "the answer of the first head");
+    assert_eq!(names(&case.said("peer", URL)?), ["claim"]);
+    case.changes("peer", &[found], &[])?;
+    case.own("peer", &[], &[cannot("claim")])?;
     Ok(())
 }

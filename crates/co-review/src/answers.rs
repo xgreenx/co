@@ -64,6 +64,7 @@ mod traces;
 mod uses;
 mod ways;
 
+use asking::pick::Picked;
 pub use asking::{
     AskedAt,
     AskedTask,
@@ -163,11 +164,6 @@ impl SetName {
     /// The set asked once for each place that a lint finds: its questions have the lints' names.
     pub(crate) fn lints() -> SetName {
         SetName("lints".to_owned())
-    }
-
-    /// The name that the settings keep for the question which ends every review.
-    pub(crate) fn closing() -> SetName {
-        SetName("closing".to_owned())
     }
 }
 
@@ -892,16 +888,30 @@ impl AnswerLog {
     }
 
     /// What `session` answered to the questions of its role at any head of the pull request, the newest answer of each:
-    /// one answered at an earlier head stands at a later one.
-    fn own(&self, session: &str) -> HashMap<&QuestionName, &OwnAnswered> {
+    /// one answered at an earlier head stands at a later one. Of a question of `asked` that an approve alone waits for,
+    /// the answer at `sha` alone.
+    fn own(
+        &self,
+        session: &str,
+        sha: &Sha,
+        asked: &[Picked<'_>],
+    ) -> HashMap<&QuestionName, &OwnAnswered> {
+        let at_this_head: HashSet<&QuestionName> = asked
+            .iter()
+            .filter(|asked| asked.question.approve)
+            .map(|asked| asked.question.name)
+            .collect();
         let here = self.0.iter().filter(|row| row.session == session);
         let answers = here.filter_map(|row| match &row.body {
-            RowBody::ReviewAnswered { answers, .. } => Some(answers),
+            RowBody::ReviewAnswered { answers, .. } => Some((row, answers)),
             _ => None,
         });
         answers
-            .flatten()
-            .map(|answer| (&answer.question, answer))
+            .flat_map(|(row, answers)| answers.iter().map(move |answer| (row, answer)))
+            .filter(|(row, answer)| {
+                row.sha == *sha || !at_this_head.contains(&answer.question)
+            })
+            .map(|(_, answer)| (&answer.question, answer))
             .collect()
     }
 

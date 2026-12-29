@@ -4,6 +4,7 @@
 use std::fmt;
 
 use co_core::{
+    Decision,
     GateName,
     InScope,
     PrState,
@@ -350,7 +351,7 @@ impl Company<'_, Store> {
         asked: &mut Vec<Picked<'_>>,
     ) -> Result<(), CompanyError> {
         let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
-        let answered = log.own(&self.session.id);
+        let answered = log.own(&self.session.id, at.sha, asked);
         asked.retain(|asked| !answered.contains_key(asked.question.name));
         Ok(())
     }
@@ -416,12 +417,7 @@ impl Company<'_, Store> {
             open.extend(part.open);
         }
         // Without a decision nothing is recorded, and the verdict says to name one.
-        let decided = asked
-            .typed
-            .map(|typed| typed.decision())
-            .or(asked.decision)
-            .is_some();
-        if open.is_empty() || !decided {
+        if open.is_empty() || asked.given_decision().is_none() {
             return Ok(Owned {
                 said,
                 rows,
@@ -460,7 +456,7 @@ impl Company<'_, Store> {
         let asked_here = self.put(at, questions, asker)?;
         let mut rows: Vec<AnswerRow> = Vec::new();
         let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
-        let before = log.own(&self.session.id);
+        let before = log.own(&self.session.id, at.sha, &asked_here);
         let findings = asked.typed.map_or(0, |typed| typed.tags().len());
         let mut said = String::new();
         let mut answers: IndexMap<&QuestionName, OwnAnswered> = IndexMap::new();
@@ -472,10 +468,12 @@ impl Company<'_, Store> {
                 }
             }
         }
+        let is_approve = asked.given_decision() == Some(Decision::Approve);
         let open: Vec<Picked<'_>> = asked_here
             .into_iter()
             .filter(|Picked { question, .. }| {
-                !answers.contains_key(question.name)
+                (is_approve || !question.approve)
+                    && !answers.contains_key(question.name)
                     && !before.contains_key(question.name)
             })
             .collect();
@@ -648,9 +646,13 @@ impl fmt::Display for Listed<'_> {
             let scopes = question.scopes.iter().map(ToString::to_string);
             let unfit = (!question.fits)
                 .then(|| "it does not fit the change: one word answers it".to_owned());
+            let at_approve = question
+                .approve
+                .then(|| "only an approve waits for its answer".to_owned());
             let why: Vec<String> = scopes
                 .chain(led.iter().map(ToString::to_string))
                 .chain(unfit)
+                .chain(at_approve)
                 .collect();
             write!(f, "- {}", question.name)?;
             if !why.is_empty() {

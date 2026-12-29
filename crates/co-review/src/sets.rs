@@ -64,9 +64,6 @@ pub struct QuestionSets {
     reviewer: String,
     /// How many questions stand before an author at one time, those about calls among them.
     asked_at_once: AtOnce,
-    /// The question that ends every review, whatever its role; none for no such question.
-    #[serde(default)]
-    closing: Option<SetQuestion>,
     /// What is asked about each way up from the change to an entry point; none for nothing.
     #[serde(default)]
     ways: Option<WaysAsked>,
@@ -91,7 +88,6 @@ pub struct QuestionSets {
 impl Switches for QuestionSets {
     fn switches(&self) -> Positions {
         let QuestionSets {
-            closing,
             ways,
             traces,
             bonds,
@@ -104,7 +100,6 @@ impl Switches for QuestionSets {
         } = self;
         let before = points.as_ref().and_then(|points| points.before.as_ref());
         [
-            ("closing", closing.is_some()),
             ("ways", ways.is_some()),
             ("traces", traces.is_some()),
             ("bonds", bonds.is_some()),
@@ -167,7 +162,7 @@ struct AtOnce {
     large: usize,
     /// The added and removed lines from which a change is no small one.
     lines: u64,
-    /// Of a reviewer, beside the closing one; none for no limit.
+    /// Of a reviewer; none for no limit.
     #[serde(default)]
     review: Option<OfReview>,
     /// How many of them are the first of the role, in its first review of a row of the plan.
@@ -199,7 +194,7 @@ enum Part {
 struct QuestionSet {
     /// Its name.
     name: SetName,
-    /// The role whose reviewers it is put to; none for the author, or with `each_review` for every reviewer.
+    /// The role whose reviewers it is put to; none for the author, or with `each_review` or `approve` for every reviewer.
     #[serde(default)]
     role: Option<RoleKey>,
     /// It is asked of a change in one of these.
@@ -212,6 +207,9 @@ struct QuestionSet {
     /// alone it is asked beside the half of the list, and of no change that it does not fit.
     #[serde(default)]
     each_review: bool,
+    /// Each review that it fits is asked it too, and an approve alone waits for its answer, given at the approved head.
+    #[serde(default)]
+    approve: bool,
     /// Its questions.
     question: Vec<SetQuestion>,
 }
@@ -233,11 +231,9 @@ pub struct SetQuestion {
 pub(crate) struct OfRole<'a> {
     /// The role's questions, in the file's order.
     pub(crate) all: Vec<RoleQuestion<'a>>,
-    /// The one that ends every review.
-    pub(crate) closing: Option<RoleQuestion<'a>>,
     /// How many of the first the role's first review of a row is asked.
     pub(crate) first: usize,
-    /// How many one review is asked beside the closing one.
+    /// How many one review is asked.
     pub(crate) places: usize,
     /// Whether questions that do not fit the change take the places that are left.
     pub(crate) filled: bool,
@@ -256,6 +252,8 @@ pub(crate) struct RoleQuestion<'a> {
     pub(crate) fits: bool,
     /// Whether each review that it fits is asked it.
     pub(crate) each_review: bool,
+    /// Whether an approve alone waits for its answer, and for one given at the approved head.
+    pub(crate) approve: bool,
 }
 
 /// A line of a file that holds a rule.
@@ -297,8 +295,8 @@ pub enum QuestionsError {
         /// The second.
         question: QuestionName,
     },
-    /// Two sets have one name, or a set has that of the calls, of the lints, of the ways, of the traces, of the bonds, of
-    /// the points or of the closing question.
+    /// Two sets have one name, or a set has that of the calls, of the lints, of the ways, of the traces, of the bonds or
+    /// of the points.
     #[error("{QUESTIONS}: two sets are called {0}")]
     SameSet(SetName),
     /// It isn't said, or said twice, which changes a set is asked of.
@@ -455,7 +453,6 @@ impl Questions {
             .iter()
             .flat_map(|sets| &sets.set)
             .flat_map(|set| &set.question)
-            .chain(self.sets.iter().filter_map(|sets| sets.closing.as_ref()))
             .chain(self.ways().map(|ways| &ways.question))
             .chain(self.bonds())
             .chain(self.owner_points());
@@ -488,8 +485,7 @@ impl Questions {
     /// Whether reviewers are asked anything.
     pub(crate) fn asks_reviewers(&self) -> bool {
         self.sets.as_ref().is_some_and(|sets| {
-            sets.closing.is_some()
-                || sets.traces.is_some()
+            sets.traces.is_some()
                 || sets.bonds.is_some()
                 || sets.set.iter().any(QuestionSet::asks_reviewers)
         })
@@ -514,7 +510,7 @@ impl Questions {
             let of_set = |one: &&InScope| set.scopes.contains(&one.scope);
             let scopes: Vec<&InScope> = scopes.iter().filter(of_set).collect();
             let fits = set.any || !scopes.is_empty();
-            if set.each_review && !set.any {
+            if set.is_always() && !set.any {
                 if !fits {
                     continue;
                 }
@@ -524,7 +520,8 @@ impl Questions {
                 name: &question.name,
                 text: &question.text,
                 fits,
-                each_review: set.each_review,
+                each_review: set.is_always(),
+                approve: set.approve,
                 scopes: scopes.clone(),
             }));
         }
@@ -537,13 +534,6 @@ impl Questions {
         };
         Some(OfRole {
             all,
-            closing: sets.closing.as_ref().map(|question| RoleQuestion {
-                name: &question.name,
-                text: &question.text,
-                scopes: Vec::new(),
-                fits: true,
-                each_review: true,
-            }),
             first: sets.asked_at_once.first,
             places,
             filled,
@@ -643,14 +633,6 @@ impl QuestionSets {
         let of_calls = calls.iter().flat_map(|calls| &calls.question);
         let (mut names, mut texts): (HashSet<&QuestionName>, HashSet<&str>) =
             of_calls.map(|(name, text)| (name, text.trim())).unzip();
-        if let Some(closing) = &self.closing
-            && (!names.insert(&closing.name) || !texts.insert(closing.text.trim()))
-        {
-            return Err(QuestionsError::Twice {
-                set: SetName::closing(),
-                question: closing.name.clone(),
-            });
-        }
         for (set, asked) in [
             (SetName::ways(), self.ways.as_ref().map(|of| &of.question)),
             (
@@ -675,7 +657,6 @@ impl QuestionSets {
         let mut sets = HashSet::from([
             SetName::calls(),
             SetName::lints(),
-            SetName::closing(),
             SetName::ways(),
             SetName::traces(),
             SetName::bonds(),
@@ -712,14 +693,19 @@ impl QuestionSets {
 impl QuestionSet {
     /// Whether it is put to reviewers, and not to the author.
     fn asks_reviewers(&self) -> bool {
-        self.role.is_some() || self.each_review
+        self.role.is_some() || self.is_always()
+    }
+
+    /// Whether each review that it fits is asked it.
+    fn is_always(&self) -> bool {
+        self.each_review || self.approve
     }
 
     /// Whether it is put to the reviewers in `role`.
     fn asks(&self, role: &RoleKey) -> bool {
         self.role
             .as_ref()
-            .map_or(self.each_review, |own| own == role)
+            .map_or(self.is_always(), |own| own == role)
     }
 
     /// The change as this set asks about it, by the lines of `touched` in its scopes; none where it doesn't fit.
