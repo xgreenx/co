@@ -37,6 +37,11 @@ use co_core::{
         Route,
     },
 };
+use co_github::{
+    Asked,
+    Counts,
+    Payer,
+};
 use co_messages::answer::{
     Asking,
     Identify,
@@ -93,6 +98,7 @@ impl Mint for App {
 /// The daemon's handler, in a company with an App.
 struct Desk {
     tokens: Tokens,
+    counts: Counts,
     app: App,
     build: TempDir,
 }
@@ -102,13 +108,16 @@ impl Desk {
         let build = tempfile::tempdir().expect("a build folder");
         fs::write(build.path().join("app.toml"), "").expect("the App's settings");
         let app = App::default();
+        let counts = Counts::default();
         Desk {
+            counts: counts.clone(),
             tokens: Tokens {
                 mint: Arc::new(app.clone()),
                 build: Build::at(build.path()),
                 installed: Installed {
                     identify: Arc::new(callers),
                 },
+                counts,
             },
             app,
             build,
@@ -135,6 +144,7 @@ fn pushes() -> Wanted {
     Wanted::Repo {
         repo: "ada/company".to_owned(),
         scope: Scope::Push,
+        call: None,
     }
 }
 
@@ -150,6 +160,7 @@ fn a_member_s_co_gets_the_token_it_asks_for() {
     let reads = Wanted::Account {
         account: "ada".to_owned(),
         age: Age::New,
+        call: None,
     };
     assert_eq!(handed(&reads), token("New ada"));
     let refused = Refused {
@@ -160,6 +171,49 @@ fn a_member_s_co_gets_the_token_it_asks_for() {
         .expect("it is forgotten");
     let forgot = desk.app.forgot.lock().expect("the list").clone();
     assert_eq!(forgot, [("ada/company".to_owned(), "old".to_owned())]);
+}
+
+/// Breaks: count a call for nobody, for another account, or where it got no token; or count git's use of a token, which takes
+/// from no limit.
+#[test]
+fn a_call_that_a_token_is_for_is_counted_for_its_member() {
+    let view = Asked::by(&["pr", "view"]);
+    let comment = Asked::by(&["pr", "comment"]);
+    let calls = |callers: Roster| {
+        let desk = Desk::new(callers);
+        let reads = Wanted::Account {
+            account: "Ada".to_owned(),
+            age: Age::Kept,
+            call: Some(view.clone()),
+        };
+        let writes = |scope: Scope| Wanted::Repo {
+            repo: "ada/company".to_owned(),
+            scope,
+            call: Some(comment.clone()),
+        };
+        let own = process::id();
+        for wanted in [&reads, &reads, &writes(Scope::Talk), &pushes()] {
+            desk.ask::<TokenRoute>(own, wanted).expect("an answer");
+        }
+        fs::remove_file(desk.build.path().join("app.toml")).expect("no App");
+        let none = desk.ask::<TokenRoute>(own, &writes(Scope::Push));
+        assert!(matches!(none, Ok(Handed::None(_))), "{none:?}");
+        let counted = desk.counts.take().into_iter().map(|(counted, times)| {
+            assert_eq!(counted.payer, Payer::App("ada".to_owned()));
+            (
+                counted.part.to_string(),
+                counted.route.to_string(),
+                times.calls,
+            )
+        });
+        counted.collect::<Vec<_>>()
+    };
+    let of = |member: &str| {
+        [("pr comment", 1), ("pr view", 2)]
+            .map(|(route, calls)| (format!("member {member}"), route.to_owned(), calls))
+    };
+    assert_eq!(calls(Roster::Member), of("dev-1"));
+    assert_eq!(calls(Roster::Nobody), of("without a session"));
 }
 
 /// A run's own process has no session above it any more. Break: end at the walk's refusal.

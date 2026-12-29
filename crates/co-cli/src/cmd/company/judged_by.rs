@@ -288,6 +288,7 @@ impl crate::Company<'_> {
         ByDaemon {
             daemon: socket.ok().cloned(),
             own: self.build().clone(),
+            call: None,
         }
     }
 

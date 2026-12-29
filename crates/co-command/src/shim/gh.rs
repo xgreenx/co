@@ -11,6 +11,7 @@ use co_core::{
     Repo,
     pattern,
 };
+use co_github::Asked;
 use regex::Regex;
 
 use super::{
@@ -330,6 +331,17 @@ impl<'a> GhCall<'a> {
             Some((_, None)) => true,
             Some((_, Some(reads))) => {
                 self.verb().is_some_and(|verb| reads.contains(&verb))
+            }
+        }
+    }
+
+    /// What it asks of GitHub, as it is counted: an `api` call's route, else the command and its verb.
+    fn asked(self) -> Option<Asked> {
+        match self.command()? {
+            "api" => ApiArgs(self.after_command()).asked(),
+            command => {
+                let words = [Some(command), self.verb()];
+                Some(Asked::by(&words.into_iter().flatten().collect::<Vec<_>>()))
             }
         }
     }
@@ -711,6 +723,16 @@ impl Shim<'_> {
                 .collect();
             args = GhAlias(expansion).expand(&given)?;
             aliases = Some(unused);
+        }
+    }
+
+    /// What `gh <args>` asks of GitHub, an alias read as what it runs; None for a shell alias, whose own gh calls meet the
+    /// shim, and for one that asks nothing.
+    pub fn asked(&self, args: &[String]) -> Option<Asked> {
+        match self.expand_gh(args).ok()? {
+            Expanded::Args(expanded) => GhCall::of(&expanded).ok()?.asked(),
+            Expanded::Extension(_) => GhCall::of(args).ok()?.asked(),
+            Expanded::Shell => None,
         }
     }
 
