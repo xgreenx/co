@@ -39,13 +39,19 @@ pub trait Deserialize {}
 pub(crate) const SERDE_DERIVE: &str = "use proc_macro::{TokenStream, TokenTree};
 
 fn derived(of: &str, item: TokenStream) -> TokenStream {
-    let mut words = item.into_iter().filter_map(|word| match word {
-        TokenTree::Ident(word) => Some(word.to_string()),
-        _ => None,
-    });
-    words.find(|word| word == \"struct\" || word == \"enum\");
+    let mut words = item.into_iter();
+    let is_kind = |word: &TokenTree| {
+        matches!(word, TokenTree::Ident(word) if [\"struct\", \"enum\"].contains(&word.to_string().as_str()))
+    };
+    words.find(is_kind);
     let name = words.next().unwrap();
-    let code = format!(\"#[automatically_derived] impl ::serde::{of} for {name} {{}}\");
+    // Its parameters, none of which has a bound.
+    let is = |word: &TokenTree, mark| matches!(word, TokenTree::Punct(word) if word.as_char() == mark);
+    let given: TokenStream = match words.next() {
+        Some(word) if is(&word, '<') => words.take_while(|word| !is(word, '>')).collect(),
+        _ => TokenStream::new(),
+    };
+    let code = format!(\"#[automatically_derived] impl<{given}> ::serde::{of} for {name}<{given}> {{}}\");
     code.parse().unwrap()
 }
 
