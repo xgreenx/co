@@ -199,7 +199,7 @@ impl World {
         fs::write(self.copy().join("lib.rs"), text)?;
         let commit: Sha = self.copy().commit_all(text).parse()?;
         let index = format!(
-            r#"{{"commit":"{commit}","items":[],"tests":{{"commit":"{commit}","left_out":[],"lacks":[],"scripts":{{}},
+            r#"{{"commit":"{commit}","items":[],"tests":{{"commit":"{commit}","files":[],"left_out":[],"lacks":[],"scripts":{{}},
                 "links":{{"packages":{{}},"pieces":[]}}}}}}"#
         );
         self.shelf().keep(&Index::read(index.as_bytes())?, None)?;
@@ -468,7 +468,7 @@ fn a_record_counts_with_its_list_and_is_looked_at_once() -> Outcome {
     assert_eq!(world.pass(1)?, None, "git is not asked");
     fs::rename(&aside, world.copy())?;
 
-    let list = format!("state/indexes/o/r/{first}.tests-3.gz");
+    let list = format!("state/indexes/o/r/{first}.tests-4.gz");
     fs::remove_file(world.folder.path().join(list))?;
     let going = world.pass(0)?;
     assert_eq!(going.map(|(_, commit)| commit), Some(second));

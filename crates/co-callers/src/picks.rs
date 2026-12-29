@@ -1,4 +1,5 @@
-//! Which tests a change can affect, by the list of a commit before it and what git holds of its files: it is not compiled.
+//! Which tests a change can affect: by the list of a commit before it and its own, where it is compiled, else by the first and
+//! what git holds of its files.
 
 use crate::{
     links::{
@@ -13,19 +14,21 @@ use crate::{
         Manifests,
     },
     parts::{
-        ALL,
         Differs,
-        Import,
         Key,
         Kind,
         Now,
         Parts,
     },
-    ran::Record,
+    ran::{
+        Ran,
+        Record,
+    },
+    testcode::TestFiles,
     tests::{
         Affected,
         EXAMPLES,
-        Lined as _,
+        NoList,
         Picked,
         SCRIPT,
         Test,
@@ -47,6 +50,7 @@ use std::{
     collections::{
         BTreeMap,
         BTreeSet,
+        HashSet,
     },
     mem,
     ops::RangeInclusive,
@@ -65,20 +69,28 @@ const CARGO_S: &str = ".cargo/";
 
 /// The files of a change on both its sides.
 struct Sides {
-    /// The manifests before the change of the packages whose code it changes, by their folders.
-    of_homes: BTreeMap<String, Value>,
+    /// The manifests before the change of all packages, by their folders, where it changes code.
+    of_packages: BTreeMap<String, Value>,
+    /// The files of those whose code runs as others are compiled.
+    host: BTreeSet<String>,
     was: Texts,
     now: Texts,
     /// The manifests of all packages; none where none of them differs, or one does not read.
     manifests: Option<Manifests>,
 }
 
+/// The pieces of each file.
+struct Pieces<'c>(BTreeMap<&'c str, Vec<(u32, &'c Piece)>>);
+
 /// A change in the reading.
 struct Change<'c> {
     links: &'c Links,
     scripts: &'c BTreeMap<String, BTreeSet<Reads>>,
-    /// The pieces of each file.
-    pieces: BTreeMap<&'c str, Vec<(u32, &'c Piece)>>,
+    pieces: Pieces<'c>,
+    /// The code after the change with its pieces, where it is compiled.
+    after: Option<(&'c Links, Pieces<'c>)>,
+    /// The files that the compiler read on each side that it compiled.
+    files: Vec<&'c BTreeSet<String>>,
     ids: &'c Ids,
     sides: &'c Sides,
     found: Found,
@@ -87,35 +99,39 @@ struct Change<'c> {
 /// What a change does.
 #[derive(Default)]
 struct Found {
-    /// Why every test runs, where the change as a whole says so.
-    all: Option<String>,
+    /// The first part of it that only the list of the changed files tells of.
+    unlisted: Option<String>,
     /// The pieces that it changes or takes away.
     changed: BTreeSet<u32>,
     /// The tests that it takes away.
     gone: BTreeSet<u32>,
-    /// What it adds for others: a test runs it that reaches a piece of each of these sets.
-    added: Vec<Vec<BTreeSet<u32>>>,
     /// The tests that it adds.
     new: BTreeSet<Test>,
     /// The tests that were not compiled where the index was made, by their packages.
     left_out: BTreeMap<String, BTreeSet<Test>>,
     /// The packages all of whose tests run, each with why.
     whole: BTreeMap<String, String>,
+    /// The test programs of which the same holds.
+    programs: BTreeMap<String, String>,
     /// The files that it changes and that are neither built nor named by any code.
     unread: Vec<String>,
 }
 
 impl Tests {
-    /// The tests that the change from its commit to the files of `tree` in `clone` can affect, by
-    /// `record`, what each of them ran there, where there is one.
+    /// The tests that the change from its commit to the files of `tree` in `clone` can affect, by `record`, what each of them
+    /// ran there, where there is one, and by `after`, the list of `tree`. Without that one nobody knows what the names of the
+    /// code mean after the change: it tells of changes within the bodies of functions alone.
     pub(crate) fn picked(
         &self,
         clone: &Path,
         tree: &Sha,
-        record: Option<&Record>,
+        (record, after): (Option<&Record>, Option<&Tests>),
         runner: &dyn CommandRunner,
     ) -> Result<Affected, RunError> {
         let links = &self.links;
+        let lacks = after.and_then(|after| after.lacks.first());
+        // What a list lacks would be taken for what is gone.
+        let after = after.filter(|_| lacks.is_none());
         let [files, now] = [&self.commit, tree].map(|commit| Files {
             clone,
             commit,
@@ -132,12 +148,12 @@ impl Tests {
         };
         let mut read: BTreeSet<&str> =
             differing.iter().copied().filter(is_read).collect();
-        let changes_code = read.iter().filter(|file| file.ends_with(".rs"));
-        let homes: BTreeSet<&str> = changes_code
-            .filter_map(|file| Some(links.home_of(file)?.0))
-            .collect();
-        let of_homes = Sides::of_homes(homes, &files, &was_ids)?;
+        let changes_code = read.iter().any(|file| file.ends_with(".rs"));
         let manifests = Manifests::files(links);
+        let before = manifests
+            .iter()
+            .filter(|file| changes_code && *file != LOCK);
+        let before = files.listed_texts(&was_ids, before.map(String::as_str))?;
         let builds = manifests.iter().any(|file| read.contains(file.as_str()));
         if builds {
             read.extend(manifests.iter().map(String::as_str));
@@ -148,25 +164,20 @@ impl Tests {
         );
         let manifests = builds.then(|| Manifests::of(links, &was, &now_texts));
         let sides = Sides {
-            of_homes,
+            of_packages: Sides::of_packages(links, &before),
+            host: Manifests::for_the_host(links, &before),
             manifests: manifests.flatten(),
             was,
             now: now_texts,
         };
+        let left_out = after.map_or(&self.left_out, |after| &after.left_out);
         let mut affected = Affected {
             since: self.commit.clone(),
             head: tree.clone(),
             picked: Picked::All(String::new()),
-            known: links
-                .numbered()
-                .filter_map(|(_, piece)| piece.as_test())
-                .collect(),
+            known: after.map_or(links, |after| &after.links).tests(),
             recorded: record.is_some(),
-            left_out: self
-                .left_out
-                .iter()
-                .map(|one| (one.clone(), None))
-                .collect(),
+            left_out: left_out.iter().map(|one| (one.clone(), None)).collect(),
             unread: Vec::new(),
         };
         let why = match self.lacks.first() {
@@ -180,23 +191,22 @@ impl Tests {
         let mut change = Change {
             links,
             scripts: &self.scripts,
-            pieces: BTreeMap::new(),
+            pieces: Pieces::of(links),
+            after: after.map(|after| (&after.links, Pieces::of(&after.links))),
+            files: [Some(self), after]
+                .into_iter()
+                .flatten()
+                .map(|side| &side.files)
+                .collect(),
             ids: &now_ids,
             sides: &sides,
             found: Found::default(),
         };
-        for (number, piece) in links.numbered() {
-            let own = change.pieces.entry(&piece.file).or_default();
-            own.push((number, piece));
-        }
         change.take(&differing);
-        let files: BTreeSet<&str> = self
-            .left_out
-            .iter()
-            .map(|(file, _)| file.as_str())
-            .collect();
-        let left_out =
-            change.left_out(&self.left_out, &now.listed_texts(&now_ids, files)?);
+        change.compare();
+        let files: BTreeSet<&str> =
+            left_out.iter().map(|(file, _)| file.as_str()).collect();
+        let left_out = change.left_out(left_out, &now.listed_texts(&now_ids, files)?);
         for (place, test) in &left_out {
             let home = links.home_of(&place.0);
             let of = home.map(|(_, package)| package.to_owned());
@@ -210,7 +220,13 @@ impl Tests {
             }
         }
         affected.known.extend(change.found.new.iter().cloned());
-        affected.picked = change.found.picked(links, record);
+        affected.picked =
+            change
+                .found
+                .picked(links, record, after.map(|after| &after.links));
+        if let Picked::Unlisted(no_list) = &mut affected.picked {
+            no_list.lacks = lacks.cloned();
+        }
         if let Picked::Some { tests, .. } = &affected.picked {
             for (place, test) in left_out {
                 if tests.contains(&test) {
@@ -237,23 +253,84 @@ impl LastName for str {
     }
 }
 
-impl Sides {
-    /// The manifests in `files` of the packages in the folders `homes`, each by its folder.
-    fn of_homes(
-        homes: BTreeSet<&str>,
-        files: &Files<'_>,
-        ids: &Ids,
-    ) -> Result<BTreeMap<String, Value>, RunError> {
-        let manifests: BTreeMap<String, &str> = homes
-            .into_iter()
-            .filter_map(|home| Some((Ids::led(home, MANIFEST)?, home)))
-            .collect();
-        let texts = files.listed_texts(ids, manifests.keys().map(String::as_str))?;
-        let read = manifests.into_iter().filter_map(|(file, home)| {
-            let manifest = texts.get(&file)?.parse().ok()?;
-            Some((home.to_owned(), Value::Table(manifest)))
+impl<'c> Pieces<'c> {
+    fn of(links: &'c Links) -> Pieces<'c> {
+        let mut pieces: BTreeMap<&str, Vec<(u32, &Piece)>> = BTreeMap::new();
+        for (number, piece) in links.numbered() {
+            pieces.entry(&piece.file).or_default().push((number, piece));
+        }
+        Pieces(pieces)
+    }
+
+    fn of_file(&self, file: &str) -> &[(u32, &'c Piece)] {
+        self.0.get(file).map_or(&[], Vec::as_slice)
+    }
+
+    /// Those of `file` on any of the `lines`: those that end there, else the innermost one around them.
+    fn on(&self, file: &str, lines: &[RangeInclusive<u32>]) -> BTreeSet<u32> {
+        let pieces = self.of_file(file);
+        let on = lines.iter().flat_map(|lines| {
+            let within: Vec<u32> = pieces
+                .iter()
+                .filter(|(_, piece)| lines.contains(&piece.last))
+                .map(|(number, _)| *number)
+                .collect();
+            if !within.is_empty() {
+                return within;
+            }
+            let around = pieces.iter().filter(|(_, piece)| {
+                piece.first <= *lines.start() && *lines.end() <= piece.last
+            });
+            let innermost = around.max_by_key(|(_, piece)| piece.first);
+            innermost.map(|(number, _)| *number).into_iter().collect()
         });
-        Ok(read.collect())
+        on.collect()
+    }
+}
+
+/// What the compiler met.
+trait Met {
+    /// The tests.
+    fn tests(&self) -> BTreeSet<Test>;
+
+    /// Whether one of the pieces `numbers` is a test.
+    fn has_test(&self, numbers: &BTreeSet<u32>) -> bool;
+
+    /// What the names in each piece mean, by its package and name; several where it is written for several types alike.
+    fn meant(&self) -> BTreeMap<(&str, &str), Vec<u64>>;
+}
+
+impl Met for Links {
+    fn tests(&self) -> BTreeSet<Test> {
+        self.pieces.iter().filter_map(Piece::as_test).collect()
+    }
+
+    fn has_test(&self, numbers: &BTreeSet<u32>) -> bool {
+        let mut pieces = numbers.iter().filter_map(|number| self.piece(*number));
+        pieces.any(|piece| piece.test.is_some())
+    }
+
+    fn meant(&self) -> BTreeMap<(&str, &str), Vec<u64>> {
+        let mut meant: BTreeMap<(&str, &str), Vec<u64>> = BTreeMap::new();
+        for piece in &self.pieces {
+            let own = meant.entry((&piece.package, &piece.name)).or_default();
+            own.push(piece.means);
+        }
+        for own in meant.values_mut() {
+            own.sort_unstable();
+        }
+        meant
+    }
+}
+
+impl Sides {
+    /// The manifests of the packages of `links` in `texts`, each by its folder.
+    fn of_packages(links: &Links, texts: &Texts) -> BTreeMap<String, Value> {
+        let read = links.packages.keys().filter_map(|folder| {
+            let manifest = texts.get(&Ids::led(folder, MANIFEST)?)?.parse().ok()?;
+            Some((folder.clone(), Value::Table(manifest)))
+        });
+        read.collect()
     }
 
     /// Why all tests run, where one of the files `differing` decides how everything is built or run.
@@ -273,14 +350,18 @@ impl Sides {
                 .map(|one| one.trim_end_matches('/'));
             // Below a package stand those that its tests read.
             let is_new = folder.is_some() && !self.was.contains_key(*file);
-            let home = links.home_of(file).map(|(folder, _)| folder);
-            if is_new && home.is_none_or(str::is_empty) {
+            let home = links.home_of(file);
+            if is_new && home.is_none_or(|(folder, _)| folder.is_empty()) {
                 return Some(format!("`{file}` is new, and no list has its tests"));
             }
-            let manifest = home.and_then(|home| self.of_homes.get(home));
-            if file.ends_with(".rs") && manifest.is_some_and(Value::is_macro) {
+            let own = home.and_then(|(folder, _)| Ids::led(folder, MANIFEST));
+            let is_for_host = own.is_some_and(|own| self.host.contains(&own));
+            // What a project's settings name beside cargo's own folders counts as code here: more tests run by that.
+            let below = home.and_then(|(folder, _)| file.strip_prefix(folder));
+            let is_test = || below.is_some_and(|below| TestFiles::default().hold(below));
+            if file.ends_with(".rs") && is_for_host && !is_test() {
                 return Some(format!(
-                    "`{file}` differs, code of a macro that runs as other code is compiled"
+                    "`{file}` differs, code that runs as other code is compiled"
                 ));
             }
             let is_ours = folder.is_some_and(|one| links.packages.contains_key(one));
@@ -315,7 +396,6 @@ impl Sides {
 impl<'c> Change<'c> {
     fn take(&mut self, differing: &BTreeSet<&str>) {
         let sides = self.sides;
-        let empty = Parts::default();
         let read = |side: &Texts, file: &str| match side.get(file) {
             Some(text) => Parts::of(text),
             None => Some(Parts::default()),
@@ -329,37 +409,51 @@ impl<'c> Change<'c> {
             match (read(&sides.was, file), read(&sides.now, file)) {
                 (Some(was), Some(now)) => _ = both.insert(*file, (was, now)),
                 // What does not read is no code, unless it was.
-                (was, _) if self.pieces.contains_key(file) => {
-                    self.whole(file, &format!("`{file}` does not read"));
+                (was, _) if self.is_met(file) => {
+                    self.whole_crate(file, &format!("`{file}` does not read"));
                     both.insert(*file, (was.unwrap_or_default(), Parts::default()));
                 }
                 _ => {}
             }
         }
-        let mut differs: Vec<(&str, Vec<Differs<'_>>)> = Vec::new();
         for (file, (was, now)) in &both {
-            differs.push((file, was.against(now)));
-        }
-        let mut new: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-        for (file, differs) in &differs {
-            let items = differs.iter().filter(|one| one.key.kind == Kind::Item);
-            for one in items.filter(|one| one.was.is_empty()) {
-                new.entry(&one.key.name).or_default().insert(file);
+            for one in was.against(now) {
+                self.take_part(file, &one);
             }
-        }
-        for (file, differs) in differs {
-            for one in differs {
-                self.take_part(file, &one, &new);
+            // Where the change is compiled, the code says what it means by a name.
+            let mut imports = was.imports.symmetric_difference(&now.imports);
+            let is_told = self.after.is_some()
+                && self.files.iter().any(|files| files.contains(*file));
+            if imports.any(|import| !is_told || import.is_for_some) {
+                self.whole_crate(file, &format!("a `use` in `{file}` differs"));
             }
-            let (was, now) = both
-                .get(file)
-                .map_or((&empty, &empty), |(was, now)| (was, now));
-            self.take_imports(file, was, now);
         }
     }
 
-    fn of_file(&self, file: &str) -> &[(u32, &'c Piece)] {
-        self.pieces.get(file).map_or(&[], Vec::as_slice)
+    /// Whether the compiler met anything in `file`, on either side.
+    fn is_met(&self, file: &str) -> bool {
+        let after = self.after.as_ref().map(|(_, pieces)| pieces);
+        let mut sides = [Some(&self.pieces), after].into_iter().flatten();
+        sides.any(|pieces| !pieces.of_file(file).is_empty())
+    }
+
+    /// Takes in the pieces whose names mean something else after the change, or that are gone.
+    fn compare(&mut self) {
+        let Some((after, _)) = &self.after else {
+            return;
+        };
+        let (was, now) = (self.links.meant(), after.meant());
+        let turned = self.links.numbered().filter(|(_, piece)| {
+            let name = (piece.package.as_str(), piece.name.as_str());
+            was.get(&name) != now.get(&name)
+        });
+        self.found.changed.extend(turned.map(|(number, _)| number));
+        let known = self.links.tests();
+        let new = after
+            .tests()
+            .into_iter()
+            .filter(|test| !known.contains(test));
+        self.found.new.extend(new);
     }
 
     /// Whether a package that was read holds `file`, and none that was not read lies between them.
@@ -386,9 +480,9 @@ impl<'c> Change<'c> {
         };
         let below = file.strip_prefix(home).unwrap_or(file);
         let mut below = below.split('/').filter(|part| !part.is_empty());
-        let manifest = self.sides.of_homes.get(home);
+        let manifest = self.sides.of_packages.get(home);
         below.next() == Some(EXAMPLES)
-            && !self.pieces.contains_key(file)
+            && !self.is_met(file)
             && manifest.is_some_and(|manifest| !manifest.tests_examples())
     }
 
@@ -400,6 +494,45 @@ impl<'c> Change<'c> {
             );
             self.found.whole.entry(package.to_owned()).or_insert(why);
         }
+    }
+
+    /// Runs all tests that the crate of `file` can affect: those of its program where it is one of tests, which no other code
+    /// uses, else those of its package and of all that use it. Before the change has a list, only that list tells which.
+    fn whole_crate(&mut self, file: &str, what: &str) {
+        if self.after.is_none() {
+            self.found.unlisted.get_or_insert_with(|| what.to_owned());
+            return;
+        }
+        match self.program(file) {
+            Some(program) => {
+                let why = format!("All tests of the program {program}: {what}.");
+                self.found.programs.entry(program).or_insert(why);
+            }
+            None => self.whole(file, what),
+        }
+    }
+
+    /// The test program that alone holds the code of `file`.
+    fn program(&self, file: &str) -> Option<String> {
+        let (folder, package) = self.links.home_of(file)?;
+        let below = file.strip_prefix(folder)?.trim_start_matches('/');
+        let name = below.strip_prefix("tests/")?.split('/').next()?;
+        let name = name.strip_suffix(".rs").unwrap_or(name);
+        let begins = [format!("tests/{name}.rs"), format!("tests/{name}/main.rs")];
+        let is_one = begins.iter().any(|begins| {
+            let begins = Ids::led(folder, begins);
+            begins.is_some_and(|begins| {
+                self.ids.0.contains_key(&begins) || self.is_met(&begins)
+            })
+        });
+        let own = format!("{} ", name.replace('-', "_"));
+        let after = self.after.as_ref().map(|(_, pieces)| pieces);
+        let mut met = [Some(&self.pieces), after]
+            .into_iter()
+            .flatten()
+            .flat_map(|pieces| pieces.of_file(file));
+        let is_own = met.all(|(_, piece)| piece.name.starts_with(&own));
+        (is_one && is_own).then(|| format!("{package}::{name}"))
     }
 
     /// Takes in a file for those who read it, whatever it is.
@@ -419,13 +552,13 @@ impl<'c> Change<'c> {
                 continue;
             }
             let why = format!(
-                "All tests of {package} and of the packages that use it: `{file}` differs, which its `{SCRIPT}` reads."
+                "All tests of {package} and of the packages that use it: `{file}` differs, for which its build script runs again."
             );
             self.found.whole.entry(package.clone()).or_insert(why);
             is_known = true;
         }
-        let home = self.links.home_of(file).map(|(folder, _)| folder);
-        let below = home.and_then(|folder| file.strip_prefix(folder));
+        let home = self.links.home_of(file);
+        let below = home.and_then(|(folder, _)| file.strip_prefix(folder));
         let builds = match below.map(|below| below.trim_start_matches('/')) {
             Some(SCRIPT) => true,
             Some(MANIFEST) => !self.sides.build_alike(file),
@@ -438,206 +571,58 @@ impl<'c> Change<'c> {
         }
     }
 
-    /// The pieces of `file` on `lines`: those that end there, else the innermost one around them.
-    fn on(&self, file: &str, lines: &RangeInclusive<u32>) -> Vec<u32> {
-        let pieces = self.of_file(file);
-        let within: Vec<u32> = pieces
-            .iter()
-            .filter(|(_, piece)| lines.contains(&piece.last))
-            .map(|(number, _)| *number)
-            .collect();
-        if !within.is_empty() {
-            return within;
-        }
-        let around = pieces.iter().filter(|(_, piece)| {
-            piece.first <= *lines.start() && *lines.end() <= piece.last
-        });
-        let innermost = around.max_by_key(|(_, piece)| piece.first);
-        innermost.map(|(number, _)| *number).into_iter().collect()
-    }
-
-    /// The pieces of `file` that write `name`.
-    fn writing(&self, file: &str, name: &str) -> BTreeSet<u32> {
-        let Some(text) = self.sides.was.get(file) else {
-            return BTreeSet::new();
-        };
-        let writes = |line: &&str| {
-            line.split(|letter: char| !(letter.is_alphanumeric() || letter == '_'))
-                .any(|word| word == name)
-        };
-        let own = text.own_lines(self.of_file(file)).into_iter();
-        own.filter(|(_, lines)| lines.iter().any(writes))
-            .map(|(number, _)| number)
-            .collect()
-    }
-
-    /// The pieces that `is` holds for: those of `file` where there are any, else those of its package, else all.
-    fn nearest(&self, file: &str, is: impl Fn(&Piece) -> bool) -> BTreeSet<u32> {
-        let package = self.links.home_of(file).map(|(_, package)| package);
-        let numbers = |pieces: &mut dyn Iterator<Item = (u32, &Piece)>| -> BTreeSet<u32> {
-            pieces
-                .filter(|(_, piece)| is(piece))
-                .map(|(number, _)| number)
-                .collect()
-        };
-        let beside = numbers(&mut self.of_file(file).iter().copied());
-        if !beside.is_empty() {
-            return beside;
-        }
-        let all = self.links.numbered();
-        let own = numbers(
-            &mut all.filter(|(_, piece)| Some(piece.package.as_str()) == package),
-        );
-        match own.is_empty() {
-            true => numbers(&mut self.links.numbered()),
-            false => own,
-        }
-    }
-
-    /// Takes in a part of `file` that differs; `new` holds the names of the items that the change adds, each with its files.
-    fn take_part(
-        &mut self,
-        file: &str,
-        part: &Differs<'_>,
-        new: &BTreeMap<&str, BTreeSet<&str>>,
-    ) {
+    /// Takes in a part of `file` that differs.
+    fn take_part(&mut self, file: &str, part: &Differs<'_>) {
         let key = part.key;
-        let on: BTreeSet<u32> = part
-            .was
-            .iter()
-            .flat_map(|lines| self.on(file, lines))
-            .collect();
-        let mut tests = on.iter().filter(|number| {
-            let piece = self.links.piece(**number);
-            piece.is_some_and(|piece| piece.test.is_some())
-        });
+        let on = self.pieces.on(file, &part.was);
+        let had_test = self.links.has_test(&on);
+        let after = self.after.as_ref();
+        let after = after.map(|(links, pieces)| (links, pieces.on(file, &part.is)));
         match part.now {
-            Now::Gone => self.found.gone.extend(tests),
+            Now::Gone if after.is_none() => {
+                let of_tests = on.iter().filter(|number| {
+                    let piece = self.links.piece(**number);
+                    piece.is_some_and(|piece| piece.test.is_some())
+                });
+                self.found.gone.extend(of_tests);
+            }
             // It is new, or the compiler left it out where the index was made.
-            Now::Test if tests.next().is_none() => {
+            Now::Test
+                if !had_test
+                    && !after.as_ref().is_some_and(|(links, on)| links.has_test(on)) =>
+            {
                 let test = self.test(file, key);
                 self.found.new.extend(test);
             }
-            Now::Test | Now::There => {}
+            Now::Gone | Now::Test | Now::There => {}
         }
-        let is_known = !on.is_empty();
+        let is_compiled = after.is_some();
+        let is_met = !on.is_empty() || after.is_some_and(|(_, on)| !on.is_empty());
         self.found.changed.extend(on);
-        match &key.kind {
-            Kind::Module if part.was.is_empty() || part.now == Now::Gone => {}
-            Kind::Rest => {
-                self.whole(file, &format!("`{}` in `{file}` differs", key.name));
+        let is_told = match &key.kind {
+            // Its items are parts of their own.
+            Kind::Module => is_compiled && (part.was.is_empty() || part.now == Now::Gone),
+            Kind::Rest => false,
+            // No code calls a test: one that is compiled on neither side runs itself alone.
+            _ if part.was_test && part.now != Now::There && (is_compiled || !is_met) => {
+                true
             }
-            _ if is_known => {}
-            Kind::Module => {
-                self.whole(file, &format!("`mod {}` in `{file}` differs", key.name));
+            _ if is_compiled && is_met => true,
+            Kind::Item if !is_met => is_compiled && part.now == Now::Test,
+            Kind::Empty { is_for_some } => {
+                is_compiled && self.is_met(file) && !is_for_some
             }
-            Kind::Call => {
-                self.whole(
-                    file,
-                    &format!(
-                        "`{}!` in `{file}` differs, and nothing tells what it makes",
-                        key.name
-                    ),
-                );
-            }
-            // No code calls a test: one that is not compiled where the index is made runs itself alone.
-            _ if part.was_test && part.now != Now::There => {}
-            // Such as code for another system: a machine that compiles it may run it in any test.
-            _ if !part.was.is_empty() => {
-                self.whole(
-                    file,
-                    &format!(
-                        "`{}` in `{file}` differs, which is not compiled where the index is made",
-                        key.name
-                    ),
-                );
-            }
-            Kind::Item => {
-                let writing = self.writing(file, &key.name);
-                self.found.changed.extend(writing);
-            }
-            Kind::Own(types) => self.take_own(file, key, types),
-            Kind::Stands { of, types } => {
-                // Code that stood there calls nothing by a trait that is new, and has no value of a new type.
-                let is_new = |name: &String| {
-                    let known = || self.links.pieces.iter().any(|one| one.last() == name);
-                    let files = new.get(name.as_str());
-                    files.is_some_and(|files| files.contains(file) || !known())
-                };
-                if types.iter().chain([of]).any(is_new) {
-                    return;
-                }
-                let mut needs = self.types(file, types);
-                if needs.is_empty() {
-                    let of_trait =
-                        self.nearest(file, |piece| piece.is_type() && piece.last() == of);
-                    let named: Vec<&str> = of_trait
-                        .iter()
-                        .filter_map(|number| {
-                            Some(self.links.piece(*number)?.name.as_str())
-                        })
-                        .collect();
-                    let items = self.links.numbered().filter(|(_, piece)| {
-                        named.iter().any(|name| piece.name.starts_with(name))
-                    });
-                    needs.push(items.map(|(number, _)| number).collect());
-                }
-                self.found.added.push(needs);
-            }
-        }
-    }
-
-    /// The pieces of each of the types `named` in `file` that the repository has.
-    fn types(&self, file: &str, named: &BTreeSet<String>) -> Vec<BTreeSet<u32>> {
-        let each = named.iter().map(|name| {
-            self.nearest(file, |piece| piece.is_type() && piece.last() == name)
-        });
-        each.filter(|those| !those.is_empty()).collect()
-    }
-
-    /// Takes in a new method of `types`: it goes before that of a trait with the same name.
-    fn take_own(&mut self, file: &str, key: &Key, types: &BTreeSet<String>) {
-        let types: BTreeSet<u32> =
-            self.types(file, types).into_iter().flatten().collect();
-        let hidden = self.links.numbered().filter(|(_, piece)| {
-            let needs = piece.stands_for.as_ref().map(|one| &one.needs);
-            needs.is_some_and(|needs| !needs.is_disjoint(&types))
-                && piece.last() == key.name
-        });
-        self.found.changed.extend(hidden.map(|(number, _)| number));
-    }
-
-    /// Takes in the names that `file` brings in otherwise: the pieces that write one mean something else by it.
-    fn take_imports(&mut self, file: &str, was: &Parts, now: &Parts) {
-        let differing = was.imports.symmetric_difference(&now.imports);
-        let names: BTreeSet<&str> = differing.map(|one| one.name.as_str()).collect();
-        for name in names {
-            let of = |parts: &Parts| -> BTreeSet<Import> {
-                let own = parts.imports.iter().filter(|one| one.name == name);
-                own.cloned().collect()
+            Kind::Item => part.is_alone,
+            Kind::Call => false,
+        };
+        if !is_told {
+            let what = match key.kind {
+                Kind::Rest | Kind::Item => format!("`{}` in `{file}` differs", key.name),
+                Kind::Module => format!("`mod {}` in `{file}` differs", key.name),
+                Kind::Call => format!("`{}!` in `{file}` differs", key.name),
+                Kind::Empty { .. } => format!("an `impl` in `{file}` differs"),
             };
-            let (was, now) = (of(was), of(now));
-            let turned = !was.is_empty() && !now.is_empty();
-            let writing = self.writing(file, name);
-            if name == ALL || writing.is_empty() && turned {
-                let all: Vec<u32> = self
-                    .of_file(file)
-                    .iter()
-                    .map(|(number, _)| *number)
-                    .collect();
-                self.found.changed.extend(all);
-            }
-            self.found.changed.extend(writing);
-            // Whoever takes a name of ours from here reaches the piece itself, which moved.
-            let is_ours = |one: &Import| {
-                let last = one.path.last_segment();
-                self.links.pieces.iter().any(|piece| piece.last() == last)
-            };
-            if turned && was.iter().any(|one| one.public && !is_ours(one)) {
-                // Who uses it reaches a piece of others, and none of this package.
-                let why = format!("`{name}` in `{file}` comes from elsewhere");
-                self.found.all.get_or_insert(why);
-            }
+            self.whole_crate(file, &what);
         }
     }
 
@@ -693,9 +678,11 @@ impl<'c> Change<'c> {
         if matches!(modules.last(), Some(&("main" | "lib" | "mod"))) {
             modules.pop();
         }
-        let known = self
-            .of_file(file)
-            .iter()
+        let after = self.after.as_ref().map(|(_, pieces)| pieces);
+        let known = [Some(&self.pieces), after]
+            .into_iter()
+            .flatten()
+            .flat_map(|pieces| pieces.of_file(file))
             .find_map(|(_, piece)| piece.test.clone());
         let name = modules
             .into_iter()
@@ -708,21 +695,57 @@ impl<'c> Change<'c> {
     }
 }
 
-/// A path of the code.
-trait Segments {
-    fn last_segment(&self) -> &str;
+/// Whether a test runs what is looked for.
+enum Runs<'r> {
+    /// It does.
+    Sure,
+    /// By the code, and by what it ran where that is known.
+    By(Option<(&'r HashSet<u32>, &'r Ran<'r>)>),
 }
 
-impl Segments for str {
-    fn last_segment(&self) -> &str {
-        self.rsplit("::").next().unwrap_or(self)
+/// Code by its tests.
+trait Reached {
+    /// The tests that reach one of the pieces `ends`; `told` says what is known of each before.
+    fn reaching<'r>(
+        &self,
+        ends: &BTreeSet<u32>,
+        told: impl Fn(&Piece, &Test) -> Runs<'r>,
+    ) -> BTreeSet<Test>;
+}
+
+impl Reached for Links {
+    fn reaching<'r>(
+        &self,
+        ends: &BTreeSet<u32>,
+        told: impl Fn(&Piece, &Test) -> Runs<'r>,
+    ) -> BTreeSet<Test> {
+        let ways = Ways::of(self, ends.iter().copied());
+        let mut seen = vec![0; self.pieces.len()];
+        let tests = self.numbered().filter_map(|(number, piece)| {
+            let test = piece.as_test()?;
+            let runs = match told(piece, &test) {
+                Runs::Sure => true,
+                Runs::By(ran) => {
+                    let mark = ways.walk(number, ran, ends, &mut seen);
+                    let mut met = ends.iter().map(|end| seen.get(*end as usize));
+                    met.any(|seen| seen == Some(&mark))
+                }
+            };
+            runs.then_some(test)
+        });
+        tests.collect()
     }
 }
 
 impl Found {
-    fn picked(self, links: &Links, record: Option<&Record>) -> Picked {
-        if let Some(why) = self.all {
-            return Picked::All(why);
+    fn picked(
+        self,
+        links: &Links,
+        record: Option<&Record>,
+        after: Option<&Links>,
+    ) -> Picked {
+        if let Some(what) = self.unlisted {
+            return Picked::Unlisted(NoList { what, lacks: None });
         }
         let [used, used_by_tests] = links.used_packages();
         let using = |of: &BTreeMap<&str, BTreeSet<&str>>, package: &str| -> Vec<String> {
@@ -742,38 +765,49 @@ impl Found {
             .flat_map(|package| using(&used_by_tests, package))
             .collect();
         above.extend(by_tests);
-        let added = self.added.iter().flatten().flatten();
-        let ways = Ways::of(links, self.changed.iter().chain(added).copied());
         let ran = record.map(|record| record.among(links));
-        let mut seen = vec![0; links.pieces.len()];
         let mut tests = self.new;
         let left_out = self.left_out.into_iter();
-        let left_out = left_out.filter(|(package, _)| above.contains(package));
-        tests.extend(left_out.flat_map(|(_, own)| own));
-        for (number, piece) in links.numbered() {
-            let Some(test) = piece.as_test() else {
-                continue;
-            };
-            if self.gone.contains(&number) {
-                continue;
+        for (package, own) in left_out {
+            let is_above = above.contains(&package);
+            let runs = own.into_iter();
+            let runs =
+                runs.filter(|test| is_above || self.programs.contains_key(&test.program));
+            tests.extend(runs);
+        }
+        let runs = links.reaching(&self.changed, |piece, test| {
+            if above.contains(&piece.package) || self.programs.contains_key(&test.program)
+            {
+                return Runs::Sure;
             }
-            let runs = above.contains(&piece.package) || {
-                let ran = ran.as_ref();
-                let ran = ran.and_then(|ran| Some((ran.by(&test)?, ran)));
-                let mark = ways.walk(number, ran, &self.changed, &mut seen);
-                let meets = |of: &BTreeSet<u32>| {
-                    of.iter().any(|one| seen.get(*one as usize) == Some(&mark))
-                };
-                meets(&self.changed)
-                    || self.added.iter().any(|needs| needs.iter().all(meets))
-            };
-            if runs {
-                tests.insert(test);
-            }
+            let ran = ran.as_ref();
+            Runs::By(ran.and_then(|ran| Some((ran.by(test)?, ran))))
+        });
+        let gone = self.gone.iter().filter_map(|number| links.piece(*number));
+        let gone: BTreeSet<Test> = gone.filter_map(Piece::as_test).collect();
+        let there = after.map(Met::tests);
+        tests.extend(runs.into_iter().filter(|test| {
+            let is_there = there.as_ref().is_none_or(|there| there.contains(test));
+            is_there && !gone.contains(test)
+        }));
+        if let Some(after) = after {
+            // Whoever names a new piece means something else by a name, or is new. One that stands for a trait's item is run
+            // without a name.
+            let known = links.meant();
+            let new = after.numbered().filter(|(_, piece)| {
+                let name = (piece.package.as_str(), piece.name.as_str());
+                piece.stands_for.is_some() && !known.contains_key(&name)
+            });
+            let new = new.map(|(number, _)| number).collect();
+            tests.extend(after.reaching(&new, |_, _| Runs::By(None)));
         }
         Picked::Some {
             tests: tests.into_iter().collect(),
-            whole: self.whole.into_values().collect(),
+            whole: self
+                .whole
+                .into_values()
+                .chain(self.programs.into_values())
+                .collect(),
         }
     }
 }

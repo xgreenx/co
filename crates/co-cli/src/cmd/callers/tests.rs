@@ -29,7 +29,12 @@ impl TestsArgs {
         let followed = self.of.followed(None, ctx)?;
         let (clone, runner) = (&followed.here.clone, System::default());
         for shelf in &followed.shelves {
-            let picked = shelf.picked(clone, &followed.base, &followed.head, &runner)?;
+            let picked = shelf.picked(
+                clone,
+                (&followed.base, &followed.head),
+                &followed.head,
+                &runner,
+            )?;
             if let Some(affected) = picked {
                 return Ok(Told(&affected).to_string());
             }
@@ -55,6 +60,9 @@ impl fmt::Display for Told<'_> {
                     "All {} tests, {head} against {since}: {why}.",
                     affected.known.len()
                 )?;
+            }
+            Picked::Unlisted(no_list) => {
+                writeln!(f, "Not known, {head} against {since}: {no_list}.")?;
             }
             Picked::Some { tests, whole } => {
                 writeln!(

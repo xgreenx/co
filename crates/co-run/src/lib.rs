@@ -104,6 +104,7 @@ pub use lanes::{
     NamedTests,
     Places,
     ProgramRun,
+    RECORDER,
     Renewal,
     WholeRun,
 };
