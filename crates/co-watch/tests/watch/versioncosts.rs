@@ -575,6 +575,124 @@ fn a_version_is_set_against_the_dearest_of_the_three_before() {
     assert_eq!(compared.costlier().len(), 1);
 }
 
+/// `stretch` in which the part `disk` ran too, at `core` seconds, which the whole daemon's cost holds beside 100 s of its own.
+fn with_disk(mut stretch: Stretch, core: Option<u64>) -> Stretch {
+    let seconds = |core: u64| Cost {
+        turns: 1,
+        own_us: core * 1_000_000,
+        ..Cost::default()
+    };
+    stretch.whole = seconds(100 + core.unwrap_or_default());
+    stretch
+        .parts
+        .extend(core.map(|core| ("disk".to_owned(), seconds(core))));
+    stretch
+}
+
+/// Breaks: hold a part that some first stretch lacks against the first stretches alone; take one stretch in which it ran, or a
+/// fourth; one from more than a week before; one that is not full or lasted too long; or leave the part in the whole daemon's
+/// cost, of the version or of one before.
+#[test]
+fn a_part_that_seldom_runs_is_set_against_the_last_times_it_ran() {
+    const NOW: u32 = 24 * 8;
+    let told = |earlier: &[(u32, Option<u64>)], now: Option<u64>| {
+        let first = with_disk(stretch("1.0", 0, (100, 50), 1), None);
+        let later = earlier
+            .iter()
+            .map(|&(ago, core)| with_disk(stretch("1.0", NOW - ago, (100, 50), 1), core));
+        let now = with_disk(stretch("2.0", NOW, (100, 50), 1), now);
+        let stretches: Vec<Stretch> = later.chain([first, now]).collect();
+        let found = against_before(&stretches)
+            .expect("a version before")
+            .costlier();
+        found.iter().map(ToString::to_string).collect::<Vec<_>>()
+    };
+    let said = |before: &str| {
+        vec![format!(
+            "- **disk:** 790.0 s of processor time, before {before} s of processor time; {:.1} times as much for each \
+             command that ran",
+            790.0 / before.parse::<f64>().expect("a number")
+        )]
+    };
+    assert_eq!(told(&[(9, Some(824))], Some(790)), [""; 0]);
+    assert_eq!(told(&[(9, Some(400))], Some(790)), said("400.0"));
+    assert_eq!(
+        told(&[(9, Some(824)), (8, Some(100))], Some(790)),
+        [""; 0],
+        "the dearest of them"
+    );
+    assert_eq!(
+        told(
+            &[
+                (9, Some(824)),
+                (8, Some(100)),
+                (7, Some(100)),
+                (6, None),
+                (5, Some(400))
+            ],
+            Some(790)
+        ),
+        said("400.0"),
+        "the last three in which it ran"
+    );
+    let new = [
+        "- **disk:** 790.0 s of processor time, none before",
+        "- **the whole daemon:** 890.0 s of processor time, before 100.0 s of processor time; 8.9 times as much for each \
+         command that ran",
+    ];
+    assert_eq!(told(&[], Some(790)), new, "it never ran");
+    assert_eq!(
+        told(&[(24 * 7 + 1, Some(824))], Some(790)),
+        new,
+        "more than a week before"
+    );
+}
+
+/// Breaks: count a stretch that is not full, or one that lasted too long, among those in which a part ran.
+#[test]
+fn only_a_stretch_as_long_as_another_tells_what_a_seldom_part_costs() {
+    for served_ms in [420_000, 1_080_000] {
+        let ran = Stretch {
+            served_ms,
+            ..with_disk(stretch("1.0", 1, (100, 50), 1), Some(2_000))
+        };
+        let stretches = [
+            with_disk(stretch("1.0", 0, (100, 50), 1), None),
+            ran,
+            with_disk(stretch("2.0", 2, (100, 50), 1), Some(790)),
+        ];
+        let compared = against_before(&stretches).expect("a version before");
+        assert_eq!(compared.costlier().len(), 2, "{served_ms}");
+    }
+}
+
+/// A part that ran in one version's first minutes hides nothing of the next one's cost. Breaks: take it out of the version's cost
+/// alone; take out a part that ran in each first stretch before.
+#[test]
+fn the_whole_daemon_is_compared_without_the_parts_that_seldom_run() {
+    let whole = |disk: [Option<u64>; 2]| {
+        let [first, second] = disk;
+        let mut now = with_disk(stretch("3.0", 2, (100, 50), 1), None);
+        now.whole.own_us = 300_000_000;
+        let stretches = [
+            with_disk(stretch("1.0", 0, (100, 50), 1), first),
+            with_disk(stretch("2.0", 1, (100, 50), 1), second),
+            now,
+        ];
+        let compared = against_before(&stretches).expect("versions before");
+        let found = compared.costlier();
+        let found = found.iter().map(|one| one.what.to_string());
+        (found.collect::<Vec<_>>(), compared.aside())
+    };
+    let aside = "Not in each of these stretches: disk. Such a part is set against the last times it ran, up to a week back, and \
+                 the whole daemon is compared without it.";
+    assert_eq!(
+        whole([None, Some(790)]),
+        (vec!["the whole daemon".to_owned()], Some(aside.to_owned()))
+    );
+    assert_eq!(whole([Some(790), Some(790)]), (vec![], None));
+}
+
 /// A start weighs less in a stretch that lasted longer, so the two are not set against each other. Breaks: compare with
 /// one of 18 minutes; look for a later stretch of the same version; add the two stretches of a version that served for
 /// eleven minutes.
@@ -757,15 +875,15 @@ fn a_command_is_compared_by_the_runs_that_did_their_work() {
 }
 
 /// A stretch of an earlier version may lack a number that this one counts, and the others are never opened. Breaks: ask for
-/// each field; read all stretches.
+/// each field; read all stretches; look for the last times that a part ran which costs too little to be told.
 #[test]
 fn only_the_stretches_that_are_compared_are_read() {
     let kitchen = Kitchen::open();
     let home = kitchen.home();
-    kitchen.keeps(&stretch("1.0", 0, (100, 50), 100));
+    kitchen.keeps(&stretch("1.0", 0, (100, 50), 30));
     let fewer = r#"{"version": "2.0", "served_ms": 480000, "whole": {"own_us": 5}}"#;
     fs::write(home.file(&stretch("2.0", 2, (0, 0), 0)), fewer).expect("a file");
-    kitchen.keeps(&stretch("3.0", 4, (100, 50), 100));
+    kitchen.keeps(&stretch("3.0", 4, (100, 50), 30));
     for (version, began) in [("1.0", 1), ("2.0", 3), ("3.0", 5)] {
         fs::write(home.file(&stretch(version, began, (0, 0), 0)), "no stretch")
             .expect("a file");
