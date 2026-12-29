@@ -190,7 +190,10 @@ impl Starts for [&str] {
             }
             [_, "-m", started @ ..]
             | ["pnpm" | "yarn", "exec", started @ ..]
-            | ["pnpm", "-C", _, "exec", started @ ..] => started,
+            | ["pnpm", "-C", _, "exec", started @ ..]
+            // Both start a program of the project without `exec` too.
+            | ["pnpm", "-C", _, started @ ..]
+            | ["pnpm" | "yarn", started @ ..] => started,
             _ => &[],
         };
         let named = |started: &[&str]| {

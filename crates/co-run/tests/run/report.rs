@@ -215,7 +215,20 @@ fn playwright_s_report_tells_its_tests() -> Outcome {
     };
     let test = ["npx", "playwright", "test"];
     let mixed = "\"stats\": {\"expected\": 4, \"unexpected\": 1, \"flaky\": 1, \"skipped\": 7}, \"errors\": []";
-    let programs = Programs::of(&[("npx", &page(mixed, 1))])?;
+    let mixed = page(mixed, 1);
+    let programs = Programs::of(&["npx", "pnpm", "yarn"].map(|name| (name, &*mixed)))?;
+    for started in [
+        "yarn playwright test",
+        "yarn exec playwright test",
+        "pnpm playwright test",
+        "pnpm exec playwright test",
+        "pnpm -C . playwright test",
+        "pnpm -C . exec playwright test",
+    ] {
+        let words: Vec<&str> = started.split(' ').collect();
+        let (end, log) = programs.tells(&words)?;
+        assert_eq!(end, ran(1, 6), "{started}: {log}");
+    }
     for own in [&[][..], &["--reporter=dot"], &["--reporter", "dot"]] {
         let (end, log) = programs.tells(&[&test[..], own].concat())?;
         assert_eq!(end, ran(1, 6), "{own:?}: {log}");
@@ -361,6 +374,7 @@ fn a_program_of_the_settings_is_counted_by_its_report() -> Outcome {
         ("./vitest run", VITEST, broken[1], 1, ran(1, 0)),
         ("vitest run", VITEST, nothing[1], 1, none()),
         ("pnpm -C . exec jest", JEST, of_jest, 1, ran(1, 3)),
+        ("pnpm jest", JEST, of_jest, 1, ran(1, 3)),
         ("jest", JEST, broken[2], 1, ran(1, 0)),
         ("jest", JEST, nothing[2], 1, none()),
         ("jest", JEST, "[]", 0, ended(0, Tested::Unknown)),
@@ -383,6 +397,7 @@ fn a_command_that_names_a_program_and_starts_another_stays_as_it_is() -> Outcome
     let programs = reporting(PYTEST, include_str!("reports/pytest.xml"), 0)?;
     for command in [
         &["pnpm", "run", "jest"][..],
+        &["pnpm", "-C", ".", "run", "jest"],
         &["python3", "install.py", "pytest"],
         &["python3", "--", "npx", "jest"],
         &["python3", "install.py", "playwright", "test"],
