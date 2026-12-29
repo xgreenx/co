@@ -1118,10 +1118,10 @@ fn runs_that_go_together_wait_together_for_a_closed_machine() -> Outcome {
 fn a_run_on_other_files_than_its_job_s_is_not_run() -> Outcome {
     let (queue, bench) = (Queue::new(), Bench::open()?);
     let (what, _) = carrying(&bench)?;
-    let commit = Some(bench.commit(&[("kept.txt", "another\n")])?);
+    bench.commit(&[("kept.txt", "another\n")])?;
     let other = What {
-        commit,
-        ..what.carries[0].clone()
+        server: Some("a push".to_owned()),
+        ..bench.run(&TEST)?
     };
     let what = What {
         carries: vec![other],
