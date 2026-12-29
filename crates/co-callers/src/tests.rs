@@ -158,6 +158,16 @@ pub enum Picked {
 }
 
 impl Picked {
+    /// Whether fewer tests run by these than by `other`. Where neither tells which, the one that says so is the narrower.
+    pub(crate) fn is_narrower(&self, other: &Picked) -> bool {
+        let width = |picked: &Picked| match picked {
+            Picked::Some { tests, .. } => (0, tests.len()),
+            Picked::Unlisted(_) => (1, 0),
+            Picked::All(_) => (2, 0),
+        };
+        width(self) < width(other)
+    }
+
     /// Those that are among these or among `other`.
     pub(crate) fn or(self, other: Picked) -> Picked {
         match (self, other) {
