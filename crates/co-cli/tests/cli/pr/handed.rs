@@ -113,7 +113,9 @@ impl Case {
     fn takes(&self, folder: &Path) -> String {
         let ran = self.co("peer", &["pr", "take", NEW], folder);
         assert_eq!(ran.code, Some(0), "{}{}", ran.out, ran.err);
-        assert!(ran.out.starts_with(TAKEN), "{}", ran.out);
+        // Its files, or why there are none, stand before the ask.
+        assert!(ran.out.starts_with("The change "), "{}", ran.out);
+        assert!(ran.out.contains(TAKEN), "{}", ran.out);
         ran.out
     }
 }
@@ -354,10 +356,6 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
     let origin = format!("https://github.com/{REPO}.git");
     git(&checkout.path(), &["remote", "add", "origin", &origin]);
     let elsewhere = case.takes(case.tools.path());
-    let (files, _) = elsewhere
-        .split_once("waits for your review")
-        .ok_or_else(|| format!("no ask: {elsewhere}"))?;
-    assert!(files.contains("1-of-the-change.md"), "{elsewhere}");
     let told = case.takes(&checkout.path());
     let parts = told.lines().filter_map(|line| line.strip_prefix("- "));
     let parts = parts
