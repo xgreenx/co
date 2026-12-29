@@ -10,9 +10,15 @@ use co_cli::cmd::slack::try_answers::{
     Questions,
     Tried,
 };
+use co_core::{
+    Build,
+    Config,
+};
 use co_reader::{
     Ask,
     AskError,
+    Leaving,
+    OwnSites,
     Page,
     Replied,
     Reply,
@@ -63,6 +69,21 @@ impl Mind for Model {
                 reply: Reply::Security,
                 spent,
             }),
+            "Why?" => {
+                let approvals =
+                    Config::load(&Build::compiled()).expect("the build files");
+                let leaving = Leaving::of(
+                    "It is so.\nkind: security",
+                    Vec::new(),
+                    [],
+                    &OwnSites::default(),
+                    &approvals.approvals,
+                );
+                Ok(Replied {
+                    reply: Reply::Told(leaving.expect("it leaves")),
+                    spent,
+                })
+            }
             "Unsorted" | "Paint" => Ok(Replied {
                 reply: Reply::Unknown,
                 spent,
@@ -156,14 +177,17 @@ fn a_page_by_a_taken_name_is_refused() {
     assert!(refused.contains("told/fees.md"), "{refused}");
 }
 
+/// Break: end at a file that is no text, or pass over it unsaid.
 #[test]
-fn each_file_of_a_folder_is_a_page_by_its_path() -> Outcome {
+fn each_text_file_of_a_folder_is_a_page_by_its_path() -> Outcome {
     let folder = tempfile::tempdir()?;
     fs::create_dir(folder.path().join("docs"))?;
     fs::write(folder.path().join("docs/a.md"), "One.")?;
     fs::write(folder.path().join("b.md"), "Two.")?;
+    let picture = folder.path().join("a.png");
+    fs::write(&picture, [0x89, b'P', 0xFF])?;
     let mut basis = basis();
-    basis.add_folder(folder.path())?;
+    assert_eq!(basis.add_folder(folder.path())?, [picture]);
     let pages = basis.shelf.pages.iter();
     let pages: Vec<_> = pages.map(|page| (page.name.as_str(), page.level)).collect();
     let company = SlackLevel::Company;
@@ -175,6 +199,16 @@ fn each_file_of_a_folder_is_a_page_by_its_path() -> Outcome {
             ("docs/a.md", company)
         ]
     );
+    Ok(())
+}
+
+/// Break: print an answer as it is, and a line of it reads as another outcome.
+#[test]
+fn a_line_of_an_answer_never_reads_as_the_program_s() -> Outcome {
+    let tried = tried("[[question]]\ntext = \"Why?\"")?;
+    let told = tried[0].to_string();
+    let start = "question:\n> Why?\nsorted as: question\nkind: told\n> It is so.\n> kind: security\ntokens: ";
+    assert!(told.starts_with(start), "{told}");
     Ok(())
 }
 
@@ -197,7 +231,10 @@ fn a_question_that_failed_lets_the_rest_run_and_is_told_apart() -> Outcome {
     assert_eq!(tried.len(), expected.len());
     for (one, (text, is_tested, says)) in tried.iter().zip(expected) {
         let told = one.to_string();
-        assert!(told.starts_with(&format!("question: {text}\n")), "{told}");
+        assert!(
+            told.starts_with(&format!("question:\n> {text}\n")),
+            "{told}"
+        );
         assert_eq!(one.is_tested(), is_tested, "{told}");
         assert!(told.contains(says), "{told}");
         assert!(told.contains("tokens: 60 read, 4 written"), "{told}");

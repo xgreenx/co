@@ -69,7 +69,10 @@ use super::{
 };
 use crate::{
     Context,
-    cmd::msg::Print as _,
+    cmd::{
+        msg::Print as _,
+        word::Quoted,
+    },
 };
 
 /// How long the service may gather its sources.
@@ -216,10 +219,16 @@ impl Basis {
         }
     }
 
-    /// Puts each text file in `folder` and below it beside the sources, by its path there.
-    pub fn add_folder(&mut self, folder: &Path) -> Result<(), Refusal> {
+    /// Puts each text file in `folder` and below it beside the sources, by its path there, and names the files that are
+    /// no text.
+    pub fn add_folder(&mut self, folder: &Path) -> Result<Vec<PathBuf>, Refusal> {
+        let mut no_text = Vec::new();
         for file in Self::files(folder).map_err(|e| refused(folder, &e))? {
-            let text = fs::read_to_string(&file).map_err(|e| refused(&file, &e))?;
+            let bytes = fs::read(&file).map_err(|e| refused(&file, &e))?;
+            let Ok(text) = String::from_utf8(bytes) else {
+                no_text.push(file);
+                continue;
+            };
             let name = file.strip_prefix(folder).unwrap_or(&file);
             let page = Sheet {
                 name: name.display().to_string(),
@@ -227,7 +236,7 @@ impl Basis {
             };
             self.add(page.into()).map_err(|e| refused(folder, &e))?;
         }
-        Ok(())
+        Ok(no_text)
     }
 
     /// The files in `folder` and below it, by name. A link leads nowhere.
@@ -325,7 +334,8 @@ impl Basis {
     }
 }
 
-/// What became of a question.
+/// What became of a question. Each line of the question and of its answer stands behind `> `, so that neither passes for a
+/// line of the program.
 #[derive(Debug)]
 pub struct Tried {
     question: String,
@@ -354,7 +364,7 @@ impl Tried {
 
 impl fmt::Display for Tried {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "question: {}", self.question)?;
+        write!(f, "question:\n{}", Quoted(&self.question))?;
         match &self.sorted {
             Ok(ask) => {
                 let ask = match ask {
@@ -371,7 +381,7 @@ impl fmt::Display for Tried {
             Ok(Replied { reply, spent }) => {
                 match reply {
                     Reply::Told(leaving) => {
-                        writeln!(f, "kind: told\n{}", leaving.text())?;
+                        write!(f, "kind: told\n{}", Quoted(&leaving.text()))?;
                         for proof in leaving.proofs() {
                             writeln!(f, "proof: {proof}")?;
                         }
@@ -406,7 +416,12 @@ impl TriesAnswers {
         let questions: Questions = text.parse().map_err(|e| refused(&self.file, &e))?;
         let mut basis = ask::<BasisRoute>(ctx.company.daemon()?, &(), GATHERED)?;
         if let Some(folder) = &self.folder {
-            basis.add_folder(folder)?;
+            for file in basis.add_folder(folder)? {
+                ctx.out.print(format!(
+                    "left out, since it is no text: {}\n",
+                    file.display()
+                ))?;
+            }
         }
         let folder = tempfile::tempdir().map_err(Refusal::of)?;
         let answers = Answers {
