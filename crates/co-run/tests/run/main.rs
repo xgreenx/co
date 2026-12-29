@@ -320,6 +320,7 @@ fn without_copies(home: &Path) -> Programs<'static> {
         kept: KeptPrograms::of(&Home::at(home), home, ProgramFolders::default()),
         lays: &|kept| unreachable!("a copy of {kept}"),
         cargo_home: None,
+        closed: Vec::new(),
     }
 }
 
