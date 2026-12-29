@@ -136,7 +136,7 @@ pub enum SuiteError {
     #[error("{} is not the program that was built", .0.display())]
     Changed(PathBuf),
     /// A test program has no test in one of the [`MODULES`].
-    #[error("{0} has no test in a module `{}` or `{}`", MODULES[0], MODULES[1])]
+    #[error("{0} has no test in a module {modules}", modules = MODULES.join(" or "))]
     NoTests(Suite),
     /// A test program ended without a result for each test.
     #[error("{suite} ended with {code:?} and without a result of each test: {said}")]
