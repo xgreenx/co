@@ -145,6 +145,21 @@ fn the_small_findings_of_a_merged_request_become_one_row() -> Outcome {
     Ok(())
 }
 
+/// Break: give the row the features of the request's own rows, and its author is asked how it builds each of them.
+#[test]
+fn the_row_of_small_findings_builds_no_feature() -> Outcome {
+    let desk = desk("")?;
+    let plan = PLAN.replace("| done | 1 | none |", "| done | 1 | Gate |");
+    assert_ne!(plan, PLAN);
+    fs::write(desk.path("plan.md"), plan)?;
+    desk.leaves(vec![finding(Severity::Low, "src/gate.rs:3")])?;
+    desk.merges()?;
+    assert_eq!(desk.left_over()?.as_deref(), Some("Small21"));
+    let line = desk.row_line("Small21");
+    assert!(line.contains("| open | 1 | none |"), "{line}");
+    Ok(())
+}
+
 /// Breaks: leave a finding out that came after the row; name both rows alike; or give more findings than three the points
 /// of one.
 #[test]
