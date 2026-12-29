@@ -152,8 +152,8 @@ fn packed(report: &[u8]) -> Outcome<String> {
 /// says something else. Its own runner tells of four tests.
 fn cargo(settings: &str) -> String {
     format!(
-        "{settings}\ncase \"$1 $2\" in\n  'nextest --version') ;;\n  'nextest run')\n    [ \"$4\" = --tool-config-file ] || exit 9\n    \
-         to=$(sed -n 's/^path = \"\\(.*\\)\"$/\\1/p' \"${{5#co:}}\")\n    \
+        "{settings}\ncase \"$1 $2\" in\n  'nextest --version') ;;\n  'nextest run')\n    [ \"$3\" = --tool-config-file ] || exit 9\n    \
+         to=$(sed -n 's/^path = \"\\(.*\\)\"$/\\1/p' \"${{4#co:}}\")\n    \
          [ -z \"$tests\" ] || printf '<?xml version=\"1.0\" encoding=\"UTF-8\"?>\\n<testsuites name=\"nextest-run\" tests=\"%s\" skipped=\"%s\" failures=\"0\">\\n' \"$tests\" \"$skipped\" > \"$to\"\n    \
          echo 'test result: ok. 90 passed; 0 failed;'\n    printf '     Summary [   0.018s] 70 tests run: 70 passed'\n    exit $code ;;\n  \
          'test '*) echo \"own $*\"; echo 'test result: ok. 3 passed; 1 failed; 0 ignored' ;;\n  *) exit 1 ;;\nesac"
@@ -347,10 +347,10 @@ fn a_report_that_does_not_read_leaves_the_number_unknown() -> Outcome {
             Tested::Unknown,
         ),
         (
-            vec![start.clone(), piece("too-large"), over.clone()],
+            vec![start.clone(), piece("too-large"), over],
             Tested::Unknown,
         ),
-        (vec![start.clone(), piece(&whole)], Tested::Unknown),
+        (vec![start, piece(&whole)], Tested::Unknown),
         (vec![other.to_owned()], Tested::Nothing),
     ] {
         // The machine's own script is not there, so the command prints what that would.

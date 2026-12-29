@@ -406,12 +406,11 @@ impl Tests {
                     Err(why) => (None, Some(why)),
                 };
                 lines = turns.next(suites);
-                match why {
-                    Some(why) => Err(why),
-                    // The other words run the same tests again.
-                    None if !is_first => return lines,
-                    None => Ok(turns.ran()),
+                // The other words run the same tests again.
+                if !is_first {
+                    return lines;
                 }
+                why.map_or_else(|| Ok(turns.ran()), Err)
             }
         };
         let ran = ran.unwrap_or_else(|why| {

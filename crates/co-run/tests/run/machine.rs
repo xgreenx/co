@@ -332,8 +332,7 @@ fn the_end_is_the_last_line_with_the_word_of_the_first() -> Outcome {
         format!("away: on the other machine, commit {COMMIT}"),
         printed,
         PASSED.to_owned(),
-        "away: ended with 101; 3 tests ran, on Linux: code for macOS alone was not built"
-            .to_owned(),
+        "away: ended with 101, on Linux: code for macOS alone was not built".to_owned(),
     ];
     assert_eq!(log.lines().collect::<Vec<_>>(), lines);
     for forged in [

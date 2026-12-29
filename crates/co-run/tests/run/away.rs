@@ -6,10 +6,7 @@ use std::{
     ffi::OsString,
     fs,
     io::Write,
-    os::unix::fs::{
-        PermissionsExt as _,
-        symlink,
-    },
+    os::unix::fs::symlink,
     path::{
         Path,
         PathBuf,

@@ -65,7 +65,7 @@ impl Bench {
         let sent = self.folder().join("sent");
         let sent = sent.display();
         format!(
-            "read -r order; echo \"$order\" > '{sent}'\ncase $order in *'\"send\":\"diff\"'*) echo 'base {base}'; esac\ncat >> '{sent}'"
+            "read -r order; printf '%s\\n' \"$order\" > '{sent}'\ncase $order in *'\"send\":\"diff\"'*) echo 'base {base}'; esac\ncat >> '{sent}'"
         )
     }
 
@@ -293,7 +293,7 @@ fn the_call_begins_before_github_answers_and_carries_nothing_until_then() -> Out
         let (pipe, sent) = (queue.pipe("called"), bench.folder().join("sent"));
         // The end of its input is the end of a call that was asked for nothing.
         let call = format!(
-            "echo up > '{}'\nread -r order || {{ echo nothing > '{sent}'; exit; }}\necho \"$order\" > '{sent}'\n\
+            "echo up > '{}'\nread -r order || {{ echo nothing > '{sent}'; exit; }}\nprintf '%s\\n' \"$order\" > '{sent}'\n\
              echo 'base none'\ncat > /dev/null\n{STARTED}\n{PASSED}\n{}",
             pipe.display(),
             ends(0),
