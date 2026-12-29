@@ -533,7 +533,7 @@ fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
         &[&origins[..], &["refs/remotes/origin/main"]].concat(),
     );
     git(&clone, &["checkout", "-q", "-b", "reader"]);
-    fs::write(clone.join("reader.rs"), "fn read() {}\n")?;
+    fs::write(clone.join("a reader.rs"), "fn read() {}\n")?;
     let changed = Leaving::of(summary())?
         .from_clone(&clone, &System::default())
         .map(|_| ());
@@ -541,11 +541,11 @@ fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
     assert_eq!(
         changed,
         Err(format!(
-            "{} holds changes nobody else can read (?? reader.rs); commit and push them, then let the row go.",
+            "{} holds changes nobody else can read (?? a reader.rs); commit and push them, then let the row go.",
             clone.display()
         ))
     );
-    git(&clone, &["add", "reader.rs"]);
+    git(&clone, &["add", "a reader.rs"]);
     git(
         &clone,
         &[

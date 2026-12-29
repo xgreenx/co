@@ -431,8 +431,9 @@ impl ShelfLooks<'_> {
     /// The entries of the folder `path` of `files`.
     fn folder_of(&self, files: &Files, path: &str) -> Result<String, LookError> {
         let object = format!("{}:{path}", files.commit.as_str());
-        let entries = self.git(files, &["ls-tree", "--name-only", &object], &[0])?;
-        let entries = Lines(entries.lines()).cut("entries", ANSWER);
+        let entries =
+            self.git(files, &["ls-tree", "-z", "--name-only", &object], &[0])?;
+        let entries = Lines(entries.split_terminator('\0')).cut("entries", ANSWER);
         let head = format!("{FOLDER} {} {path}", files.source.repository);
         Ok(format!("{}\n{entries}", head.trim_end()))
     }

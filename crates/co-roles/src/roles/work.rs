@@ -292,6 +292,8 @@ impl Repo {
         let status = [
             "status",
             "--porcelain",
+            "-z",
+            "--no-renames",
             "--untracked-files=normal",
             "--ignore-submodules=none",
         ];
@@ -304,7 +306,7 @@ impl Repo {
                 stderr: error.to_string().one_line(),
             })?;
         Ok(String::from_utf8_lossy(&done.stdout)
-            .lines()
+            .split_terminator('\0')
             .map(str::to_owned)
             .collect())
     }
