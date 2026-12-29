@@ -51,6 +51,10 @@ pub struct Trial {
     /// runs.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub untold: BTreeSet<String>,
+    /// The likely ones among them, which run ahead of the others: by their names, where no list tells the tests without the
+    /// modules around them.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub likely: BTreeSet<String>,
 }
 
 /// Tests that start their own program where nothing tells what that runs, in a clause that names the first of them.
@@ -161,6 +165,11 @@ impl fmt::Display for Trials<'_> {
 }
 
 impl PickedTests {
+    /// The trials that they run for.
+    pub fn trials(&self) -> &[Trial] {
+        &self.trials
+    }
+
     /// Whether they run for trials.
     pub fn tries(&self) -> bool {
         !self.trials.is_empty()
@@ -234,6 +243,11 @@ impl PickedTests {
             let digests = trial.tests.as_ref().map(PickedTests::digests_of);
             texts.insert(format!("{place}.tests"), digests.unwrap_or_default());
             texts.insert(format!("{place}.patch"), git.patch(tree, &trial.tree)?);
+            if !trial.likely.is_empty() {
+                let names: Vec<&str> = trial.likely.iter().map(String::as_str).collect();
+                let these = format!("test(/(^|::)({})$/)", names.join("|"));
+                texts.insert(format!("{place}.likely"), these);
+            }
         }
         git.with(tree, &texts)
     }

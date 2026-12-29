@@ -3125,6 +3125,9 @@ pub(crate) const ENGINE: &str =
 pub(crate) trait Engine {
     /// Commits it with its two tests; the commit.
     fn lays_the_engine(&self) -> String;
+
+    /// Commits another text of the test `reads_one`, with `more` behind the tests; the commit.
+    fn edits_a_test(&self, more: &str) -> String;
 }
 
 impl Engine for PathBuf {
@@ -3143,6 +3146,14 @@ impl Engine for PathBuf {
             fs::write(self.join(file), text).expect("a file");
         }
         self.commit_all("the engine")
+    }
+
+    fn edits_a_test(&self, more: &str) -> String {
+        let file = self.join("tests/engine.rs");
+        let was = fs::read_to_string(&file).expect("the tests");
+        let is = was.replace("engine::one();", "assert_eq!(engine::one(), 1);");
+        fs::write(file, is + more).expect("a file");
+        self.commit_all("a test")
     }
 }
 
@@ -3633,13 +3644,16 @@ fn a_trial_that_no_list_tells_of_runs_every_test_of_the_named_files() {
         let picked = runs.one(id).expect("the run").entry.what.picked;
         let picked = picked.expect("trials");
         assert!(picked.is_every(), "{picked:?}");
+        // The second commit alone differs from main in a test.
+        let likely: &[&str] = if id == 2 { &["reads_one"] } else { &[] };
+        assert!(picked.trials()[0].likely.iter().eq(likely), "{picked:?}");
         if id == 1 {
             let index = TWO_TESTS
                 .replace("COMMIT", &commit)
                 .replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]");
             let index = Index::read(index.as_bytes()).expect("an index");
             shelf.keep(&index, None).expect("kept");
-            clone.run(&["commit", "--quiet", "--allow-empty", "-m", "more"]);
+            clone.edits_a_test("");
         }
     }
 }
@@ -3843,6 +3857,8 @@ fn the_trials_of_a_folder_are_one_run_for_the_other_machine() {
     let what = runs.one(1).expect("the run").entry.what;
     assert!(what.server.is_some(), "{what:?}");
     let picked = what.picked.expect("trials");
+    let likely = picked.trials().iter().map(|trial| trial.likely.len());
+    assert_eq!(likely.collect::<Vec<_>>(), [0, 0, 0], "main has them all");
     let answers = "trials: 2\n1 fell reads_one\n2 fell reads_two\n";
     let tried = picked.tried(answers).expect("trials").to_string();
     assert_eq!(
@@ -3850,5 +3866,19 @@ fn the_trials_of_a_folder_are_one_run_for_the_other_machine() {
         "| Taken out | What fell |\n|---|---|\n| it says three | no known test reaches it |\n\
          | one is one | `reads_one` fell |\n| two is two | `reads_two` fell |\n"
     );
+
+    // Its new test reaches nothing that a trial takes out.
+    let later = clone.edits_a_test("\n#[test]\nfn reads_none() {}\n");
+    let index = TWO_TESTS
+        .replace("COMMIT", &later)
+        .replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]");
+    let index = Index::read(index.as_bytes()).expect("an index");
+    Shelf::of(&state, &repo).keep(&index, None).expect("kept");
+    case.passes("ada", &trials);
+    case.ended(2);
+    let picked = runs.one(2).expect("the run").entry.what.picked;
+    let picked = picked.expect("trials");
+    let likely = picked.trials().iter().map(|trial| trial.likely.iter());
+    assert!(likely.flatten().eq(["reads_one"]), "{picked:?}");
     assert_eq!(case.journal(), "");
 }

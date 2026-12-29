@@ -9,6 +9,9 @@ early=("${after[@]}")
 for ((at = after[0] + 1; at < ${#after[@]}; at++)); do
   [ "${early[at]}" != --no-fail-fast ] || early[at]=--fail-fast
 done
+# The words of nextest, none where the project or the machine has it not.
+next=("${early[@]:after[0]+1}")
+[ "${#next[@]}" = 0 ] || cargo nextest --version > /dev/null 2>&1 || next=()
 # No test sees what is laid for the trials.
 laid=$(mktemp -d)
 mv "$root/.co-trials" "$laid/trials" || exit
@@ -18,9 +21,17 @@ if [ "$first" = first ]; then
   "${before[@]}" "$(cat "$laid/tests")" "${after[@]}" 2>&1 | sed 's/^trials: / &/' || exit
 fi
 echo "trials: $many"
-limit=()
-# Without one of its rules a program may never end. macOS has no such program.
-command -v timeout > /dev/null && limit=(timeout 300)
+# Runs a command for what is left of the five minutes of a trial: without one of its rules a program may never end. macOS has
+# no such program.
+limited() {
+  local left=$((300 - SECONDS + began))
+  ((left > 0)) || return 124
+  if command -v timeout > /dev/null; then timeout "$left" "$@"; else "$@"; fi
+}
+# The times that cargo and nextest tell in the log.
+took() {
+  sed -nE -e 's/^ *Finished .* in (.*)$/ build \1/p' -e 's/^ *Summary \[ *([^]]*)\].*/ tests \1/p' "$laid/log" | tr -d '\n'
+}
 patched() { git -C "$root" apply --whitespace=nowarn "$@"; }
 for ((n = 1; n <= many; n++)); do
   # The machine ends the job after half an hour, and with it what is told here. A trial has five minutes of that, and what
@@ -30,8 +41,20 @@ for ((n = 1; n <= many; n++)); do
     echo "$n unsure its patch does not apply there"
     continue
   fi
-  ${limit[@]+"${limit[@]}"} "${before[@]}" "$(cat "$laid/$n.tests")" "${early[@]}" > "$laid/log" 2>&1
-  code=$?
+  began=$SECONDS code=0
+  : > "$laid/log"
+  # The likely tests alone first. Only one that falls, or that never ends, is an answer.
+  if [ -e "$laid/$n.likely" ] && [ "${#next[@]}" != 0 ]; then
+    limited "${next[@]:0:3}" -E "$(cat "$laid/$n.likely")" "${next[@]:3}" > "$laid/log" 2>&1
+    code=$?
+  fi
+  spent=$(took)
+  if [ "$code" != 100 ] && [ "$code" != 124 ]; then
+    limited "${before[@]}" "$(cat "$laid/$n.tests")" "${early[@]}" > "$laid/log" 2>&1
+    code=$?
+    spent="$spent$(took)"
+  fi
+  echo "$n took $((SECONDS - began))s:$spent"
   test=$(sed -nE -e 's/^ *(FAIL|LEAK-FAIL|TIMEOUT|ABORT|SIG[A-Z]+) +\[[^]]*\] +(\([^)]*\) +)?[^ ]+ ([^ ]+)$/\3/p' \
     -e 's/^test ([^ ]+)( - should panic)? \.\.\. FAILED$/\1/p' "$laid/log" | tail -n 1)
   unbuilt=$(grep -m 1 -oE '^[0-9]+ of the [0-9]+ tests that this run keeps to' "$laid/log" | cut -d ' ' -f 1)
