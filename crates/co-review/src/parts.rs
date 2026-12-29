@@ -27,7 +27,10 @@ use crate::{
         Company,
         CompanyError,
     },
-    state::State,
+    state::{
+        Standing,
+        State,
+    },
 };
 
 /// The other requests of its repository that a description links.

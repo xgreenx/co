@@ -87,7 +87,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         {
             return Ok(false);
         }
-        let plan = store.plan(&row.task)?;
+        let plan = store.plan(row.task.as_str())?;
         Ok(plan.every().iter().any(|planned| planned.id() == row.row))
     }
 
