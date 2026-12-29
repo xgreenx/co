@@ -102,8 +102,12 @@ impl<C: Comes> Follows for MainCheckout<C> {
             return held(format!("It has commits that {MAIN} has not:\n{own}"));
         }
         // Files that git does not know are none of its concern: git itself refuses to write over one.
-        let by_hand = git(&["diff", "--name-only", "HEAD"])?;
+        let by_hand = git(&["diff", "--name-only", "-z", "HEAD"])?;
         if !by_hand.is_empty() {
+            let by_hand = by_hand
+                .split_terminator('\0')
+                .collect::<Vec<_>>()
+                .join("\n");
             return held(format!("Files were changed there by hand:\n{by_hand}"));
         }
         let new = format!("{here}..{main}");

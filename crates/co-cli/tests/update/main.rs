@@ -7192,12 +7192,12 @@ fn next_takes_a_closed_request_for_a_no() {
 }
 
 /// A release takes the notes of its changes into one text, so a note counts though the version has its file no longer.
-/// Breaks: read the files of the version alone; ask of a note twice.
+/// Breaks: read the files of the version alone; ask of a note twice; open one by the name that git puts in quotes.
 #[test]
 fn next_waits_until_the_company_did_what_a_note_says() {
     let mut versions = Versions::open("");
     let program = versions.checkout._folder.path().join("program");
-    let note = program.join("changes").join("a-key.do.md");
+    let note = program.join("changes").join("a \"clé\".do.md");
     fs::write(&note, "- **Name a key** in `x.toml`.\n").expect("a note");
     program.commit_all("a change");
     fs::remove_file(&note).expect("no note");

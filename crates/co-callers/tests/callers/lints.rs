@@ -22,6 +22,10 @@ use std::{
         BTreeSet,
     },
     sync::LazyLock,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 /// A crate of another repository, by the traits and the derives of the real one.
@@ -1318,6 +1322,83 @@ fn equal_blocks_share_one_list_of_their_places() -> Outcome {
     assert!(says.starts_with(first), "{says}");
     let told = says.split(';').next().unwrap_or_default();
     assert!(told.ends_with(" and 287 more too"), "{says}");
+    Ok(())
+}
+
+/// Breaks: pass over each block between two files that shared one before; ask about a shared block that an edit cuts in two or
+/// changes in both files; or ask where one went.
+#[test]
+fn a_second_block_between_two_files_is_asked_about() -> Outcome {
+    let body = |calls: &[&str]| {
+        let lines = calls.iter().flat_map(|call| {
+            (0..12).map(move |n| {
+                format!("    let part{n} = {call}(rows[{n}], {n}) * share({n});\n")
+            })
+        });
+        lines.collect::<String>()
+    };
+    let function =
+        |name: &str, calls: &[&str]| format!("fn {name}() {{\n{}}}\n", body(calls));
+    let first = function("first", &["price", "cost"]);
+    let second = function("second", &["weigh"]);
+    // In another order than in the first file, or they were one block.
+    let other = format!("{second}{first}");
+    let manifest = "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n";
+    let program = Program::of(&[
+        ("Cargo.toml", manifest),
+        ("src/lib.rs", ""),
+        ("src/one.rs", &first),
+        ("src/other.rs", &other),
+    ])?;
+    let before = program.indexed()?;
+    let asked = |one: &str, other: &str| -> Outcome<Vec<String>> {
+        program.write("src/one.rs", one)?;
+        program.write("src/other.rs", other)?;
+        let finds = program
+            .indexed()?
+            .brings(&before, &BTreeSet::from(["src/one.rs"]));
+        let finds = finds.ok_or("our clippy made both")?.into_iter();
+        let copied = finds.filter(|find| find.lint == "copied-block");
+        Ok(copied.map(|find| find.says).collect())
+    };
+    assert_eq!(
+        asked(&format!("{first}{second}"), &other)?,
+        ["14 lines stand at src/other.rs:1 too"]
+    );
+    let none: [&str; 0] = [];
+    let cut = first.replacen("cost(rows[0], 0)", "cost(rows[0], 7)", 1);
+    assert_ne!(cut, first);
+    assert_eq!(asked(&cut, &other)?, none, "cut in two");
+    let edited = function("first", &["price", "charge"]);
+    assert_eq!(asked(&edited, &edited)?, none, "edited in both");
+    assert_eq!(asked(&second, &other)?, none, "another in its place");
+    Ok(())
+}
+
+/// Break: count what each two files share, asked or not: many small files that are alike would take minutes and all memory.
+#[test]
+fn a_new_block_among_many_equal_files_is_found_at_once() -> Outcome {
+    const FILES: usize = 3000;
+    let manifest = "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n";
+    let program = Program::of(&[("Cargo.toml", manifest), ("src/lib.rs", "")])?;
+    let (same, fresh) = (long("same"), long("fresh").replace("price", "weigh"));
+    for one in 1..FILES {
+        program.write(&format!("src/like/{one}.rs"), &same)?;
+    }
+    // In another order than in the first file, or they were one block.
+    program.write("src/other.rs", &format!("{fresh}{same}"))?;
+    program.write("src/one.rs", &same)?;
+    let before = program.indexed()?;
+    program.write("src/one.rs", &format!("{same}{fresh}"))?;
+    let after = program.indexed()?;
+    let began = Instant::now();
+    let finds = after.brings(&before, &BTreeSet::from(["src/one.rs"]));
+    let took = began.elapsed();
+    let finds = finds.ok_or("our clippy made both")?.into_iter();
+    let copied = finds.filter(|find| find.lint == "copied-block");
+    let says: Vec<String> = copied.map(|find| find.says).collect();
+    assert_eq!(says, ["12 lines stand at src/other.rs:1 too"]);
+    assert!(took < Duration::from_secs(2), "{took:?}");
     Ok(())
 }
 

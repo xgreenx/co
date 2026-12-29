@@ -155,6 +155,21 @@ impl<'r> Runs<'r> {
     }
 }
 
+/// How much of a file stands in another one too.
+#[derive(Clone, Copy, Debug, Default)]
+struct Extent {
+    blocks: u32,
+    lines: u32,
+}
+
+impl Extent {
+    /// Whether it holds a block that `before` lacked. An edit inside a block cuts it in two, which makes more blocks of no
+    /// more lines.
+    fn outgrew(self, before: Extent) -> bool {
+        self.blocks > before.blocks && self.lines > before.lines
+    }
+}
+
 impl Alike {
     /// Whether one of the file `one` and another one of the file `other` are among them.
     fn joins(&self, one: &str, other: &str) -> bool {
@@ -166,6 +181,22 @@ impl Alike {
             last.is_some_and(|place| place.file == file)
         };
         has(one, 0) && has(other, usize::from(one == other))
+    }
+}
+
+/// The copied blocks of each file, each with those of the same words.
+#[derive(Default)]
+struct ByFile<'c>(HashMap<&'c str, Vec<(&'c Copied, &'c Alike)>>);
+
+impl ByFile<'_> {
+    /// How much of the file `one` stands in the file `other` too, or twice in it where both are the same.
+    fn extent(&self, one: &str, other: &str) -> Extent {
+        let blocks = self.0.get(one).into_iter().flatten();
+        let shared = blocks.filter(|(_, alike)| alike.joins(one, other));
+        shared.fold(Extent::default(), |extent, (block, _)| Extent {
+            blocks: extent.blocks + 1,
+            lines: extent.lines + block.lines,
+        })
     }
 }
 
@@ -261,9 +292,18 @@ impl Copies {
         times
     }
 
+    /// The blocks of each file, each with those of the same words.
+    fn by_file(&self) -> ByFile<'_> {
+        let mut by_file = ByFile::default();
+        for (one, alike) in self.each() {
+            by_file.0.entry(&one.file).or_default().push((one, alike));
+        }
+        by_file
+    }
+
     /// Those of the blocks that a change adds, where `before` stood without it: one find for those of a file that
-    /// stand in the same others. One between two files that shared a block before is an edit of that. Another file has to be
-    /// one that `is_known`.
+    /// stand in the same others. One between two files that share no more than before is an edit of what they shared. Another
+    /// file has to be one that `is_known`.
     pub(crate) fn added(
         &self,
         before: &Copies,
@@ -273,27 +313,34 @@ impl Copies {
         let grew = |file: Option<&str>, mark: u64| {
             has.get(&(file, mark)) > had.get(&(file, mark))
         };
-        let mut shared: HashMap<&str, Vec<&Alike>> = HashMap::new();
-        for (one, alike) in before.each() {
-            shared.entry(&one.file).or_default().push(alike);
-        }
-        let shares = |one: &str, other: &str| {
-            let mut alike = shared.get(one).into_iter().flatten();
-            alike.any(|alike| alike.joins(one, other))
-        };
-        let new = self.each().filter_map(|(one, alike)| {
-            let block = Block {
+        let new = self.each().filter(|(one, alike)| {
+            grew(None, alike.mark) && grew(Some(&one.file), alike.mark)
+        });
+        let mut new_of: BTreeMap<&str, Vec<Block<'_>>> = BTreeMap::new();
+        for (one, alike) in new {
+            new_of.entry(&one.file).or_default().push(Block {
                 file: &one.file,
                 first: one.first,
                 lines: one.lines,
                 stands: &alike.stands,
+            });
+        }
+        let (shared, shares) = (before.by_file(), self.by_file());
+        // Only the pairs of one file at a time are kept: those of all files that share a block would be too many.
+        let new = new_of.into_iter().flat_map(|(file, mut blocks)| {
+            let mut asked: HashMap<&str, bool> = HashMap::new();
+            let mut shares_more = |other| {
+                *asked.entry(other).or_insert_with(|| {
+                    let before = shared.extent(file, other);
+                    shares.extent(file, other).outgrew(before)
+                })
             };
-            let is_new = grew(None, alike.mark)
-                && grew(Some(&one.file), alike.mark)
-                && block
+            blocks.retain(|block| {
+                block
                     .elsewhere()
-                    .any(|of| is_known(&of.file) && !shares(&one.file, &of.file));
-            is_new.then_some(block)
+                    .any(|of| is_known(&of.file) && shares_more(of.file.as_str()))
+            });
+            blocks
         });
         let finds = Blocks::by_files(new).into_iter();
         finds

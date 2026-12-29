@@ -251,6 +251,29 @@ fn a_read_opens_what_is_listed_and_the_rest_is_not_there() {
     assert!(is_error);
 }
 
+/// Break: list a name as git puts it in quotes.
+#[test]
+fn a_folder_lists_each_name_as_a_read_takes_it() {
+    let mut desk = Desk::open();
+    let clone = desk.suite.root().join("shop");
+    let name = "the \"clé\".md";
+    fs::write(clone.join("docs/deep").join(name), "A key.\n").expect("a file");
+    desk.shelf.files[0].commit = clone
+        .commit_all("a name with quotes")
+        .parse()
+        .expect("a commit");
+
+    let folder = desk.read("shop", "docs/deep");
+
+    assert_eq!(
+        folder,
+        format!("#1\nfolder ada/shop docs/deep\nmore.md\n{name}\n")
+    );
+    let asked = name.replace('"', "\\\"");
+    let file = desk.read("shop", &format!("docs/deep/{asked}"));
+    assert!(file.contains("1: A key.\n"), "{file}");
+}
+
 /// Break: name in a miss what was asked for, and whoever asks for an address has it told.
 #[test]
 fn a_look_up_that_finds_nothing_shows_no_word_of_the_question() {

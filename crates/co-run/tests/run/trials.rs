@@ -65,9 +65,8 @@ esac
 "#;
 /// What the machine does with a job before its command starts.
 const TAKES: &str = "read -r order\ncase $order in *'\"send\":\"diff\"'*) echo 'base none'; esac\ncat > /dev/null";
-/// Ends what does not end, without the wait.
-const TIMEOUT: &str =
-    "#!/bin/sh\nshift\ngrep -q loop src/rules.rs && exit 124\nexec \"$@\"\n";
+/// Ends what does not end, without the wait, once it said what it says before.
+const TIMEOUT: &str = "#!/bin/sh\nshift\n\"$@\"\ncode=$?\ngrep -q loop src/rules.rs && exit 124\nexit $code\n";
 
 impl Bench {
     /// A commit of the change, and its trials: the files with these texts in the place of their own, where a text without
@@ -96,6 +95,7 @@ impl Bench {
                 name: (*name).to_owned(),
                 tree,
                 tests: Some(tests.clone()),
+                untold: BTreeSet::new(),
             });
         }
         let mut what = self.run(&EVERY)?;
@@ -157,7 +157,7 @@ impl Tells for What {
 }
 
 /// Breaks: leave a file of one trial for the next; read what a test prints as an answer; call a build that failed, a test
-/// without an end or a rule that nothing notices a test that fell; let the tests see what is laid for the trials; go on
+/// without an end or a rule that nothing notices a test that fell; call a trial endless in which a test fell; let the tests see what is laid for the trials; go on
 /// past the first test that falls; or leave out the tests on the change as it is.
 #[test]
 fn each_trial_is_tested_on_the_change_without_its_own_rule_alone() -> Outcome {
@@ -176,7 +176,14 @@ fn each_trial_is_tested_on_the_change_without_its_own_rule_alone() -> Outcome {
             &[("src/rules.rs", "rule one\nrule two\n")],
         ),
         ("it compiles", &[("src/rules.rs", "broken\n")]),
-        ("it ends", &[("src/rules.rs", "loop\n")]),
+        (
+            "it ends",
+            &[("src/rules.rs", "rule one\nrule two\nrule three\nloop\n")],
+        ),
+        (
+            "one falls and one never ends",
+            &[("src/rules.rs", "rule two\nrule three\nloop\n")],
+        ),
         (
             "it does the second",
             &[("src/rules.rs", "rule one\nrule three\n")],
@@ -193,6 +200,7 @@ fn each_trial_is_tested_on_the_change_without_its_own_rule_alone() -> Outcome {
             "| the third \\| last | no test fell |",
             "| it compiles | it does not compile: error[E0425]: cannot find `rule` |",
             "| it ends | its tests had not ended after 5 minutes: they take longer, or one never ends |",
+            "| one falls and one never ends | `tests::one` fell |",
             "| it does the second | `tests::two` fell |",
         ],
         "{log}"
@@ -201,7 +209,40 @@ fn each_trial_is_tested_on_the_change_without_its_own_rule_alone() -> Outcome {
     let goes_on = "--no-fail-fast 3 old.rs rules.rs \n";
     let ends = "--fail-fast 2 old.rs rules.rs \n";
     let swapped = "--fail-fast 3 new.rs rules.rs \n";
-    assert_eq!(saw, [goes_on, ends, swapped, ends, ends].concat());
+    let whole = "--fail-fast 3 old.rs rules.rs \n";
+    assert_eq!(
+        saw,
+        [goes_on, ends, swapped, ends, whole, ends, ends].concat()
+    );
+    Ok(())
+}
+
+/// Breaks: call a rule one that no test notices where a test that starts its own program may; name those tests where one
+/// fell; or name none, or each of many.
+#[test]
+fn a_trial_names_the_tests_of_which_nothing_tells() -> Outcome {
+    let bench = Bench::open()?;
+    let mut what = bench.tries(&[])?;
+    let tree = bench.edited("src/rules.rs", "rule two\n")?;
+    let trials = [("one", 1), ("two", 1), ("three", 7)].map(|(name, many)| Trial {
+        name: name.to_owned(),
+        tree: tree.clone(),
+        tests: Some(["tests::one".to_owned()].into()),
+        untold: (1..=many).map(|at| format!("again_{at}")).collect(),
+    });
+    what.picked = PickedTests::trying(trials.into(), 9);
+    let (lines, hold) =
+        what.told("trials: 3\n1 held 0\n2 fell tests::one\n3 held 0\n")?;
+    assert_eq!(
+        lines,
+        [
+            "| one | not known: `again_1` starts its own program, and nothing tells what that runs; no test fell |",
+            "| two | `tests::one` fell |",
+            "| three | not known: `again_1`, `again_2`, `again_3`, `again_4`, `again_5` and 2 more start their own program, \
+             and nothing tells what that runs; no test fell |",
+        ]
+    );
+    assert!(!hold);
     Ok(())
 }
 
@@ -220,6 +261,7 @@ fn a_trial_without_a_list_runs_every_test_of_the_command() -> Outcome {
         name: name.to_owned(),
         tree,
         tests,
+        untold: BTreeSet::new(),
     };
     let one = ["tests::one".to_owned()].into();
     let trials = vec![
@@ -374,6 +416,7 @@ fn a_change_that_fails_its_tests_is_not_tried_and_a_rule_out_of_reach_is_told() 
         name: "one".to_owned(),
         tree: trees,
         tests: Some(["tests::one".to_owned()].into()),
+        untold: BTreeSet::new(),
     };
     untried.picked = PickedTests::trying(vec![trial], 9);
     let (code, log, saw) = red.did(&untried, "0")?;
@@ -405,6 +448,7 @@ fn a_change_that_fails_its_tests_is_not_tried_and_a_rule_out_of_reach_is_told() 
         name: name.to_owned(),
         tree,
         tests: Some(tests.iter().map(|test| (*test).to_owned()).collect()),
+        untold: BTreeSet::new(),
     };
     let trials = vec![trial("far", far, &[]), trial("near", near, &["tests::one"])];
     what.picked = PickedTests::trying(trials, 9);
@@ -483,6 +527,7 @@ fn a_change_goes_as_merged_where_its_trials_leave_alone_what_main_changed() -> O
             name: "it does it".to_owned(),
             tree,
             tests: Some(BTreeSet::from(["tests::one".to_owned()])),
+            untold: BTreeSet::new(),
         };
         what.picked = PickedTests::trying(vec![trial], 9);
         let queue = Queue::new();

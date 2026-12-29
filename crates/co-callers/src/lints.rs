@@ -1,6 +1,6 @@
 //! What our lints find in the code of a commit, and which of that a change brings.
 
-mod asks;
+pub(crate) mod asks;
 mod copies;
 mod free;
 mod kept;
