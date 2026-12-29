@@ -1,0 +1,18 @@
+[package]
+name = "co-strangers"
+description = "A trial of the built program: a new company reads a public project in each language, from its own address on GitHub."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.co]
+layer = 1
+
+[dev-dependencies]
+co-core.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true
