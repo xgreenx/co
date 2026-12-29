@@ -612,23 +612,23 @@ impl Entries {
         let read: Option<Scope> = serde_json::from_str(self.read.get()).ok();
         if decision == Some(Decision::Changes) {
             self.own.retain(|raw| {
-                let entry: Option<OwnAnswer> = entry(raw);
+                let entry: Option<OwnAnswer> = raw.says();
                 !entry.is_some_and(|entry| {
                     entry.only == Some(Decision::Approve) && entry.is_blank()
                 })
             });
             self.answers.retain(|raw| {
-                let entry: Option<JudgedAnswer> = entry(raw);
+                let entry: Option<JudgedAnswer> = raw.says();
                 !entry.is_some_and(|one| one.held.is_none() && one.finding.is_none())
             });
         }
         if read == Some(Scope::Since) {
             self.lifts.retain(|raw| {
-                let blank = |raw: &Box<RawValue>| {
-                    entry(raw).is_some_and(|one: BlankPrior| one.fixed.is_none())
-                };
-                let lift: Option<JudgedLift> = entry(raw);
-                !lift.is_some_and(|lift| lift.prior.iter().all(blank))
+                let lift: Option<JudgedLift> = raw.says();
+                !lift.is_some_and(|lift| {
+                    let mut asked = lift.prior.iter().map(|raw| raw.says::<BlankPrior>());
+                    asked.all(|one| one.is_some_and(|one| one.fixed.is_none()))
+                })
             });
         }
         self
@@ -647,21 +647,21 @@ impl Entries {
             own.any(|put| put.question == *question && !put.each_review)
         };
         let own = self.own.into_iter().map(|blank| {
-            let asks = entry(&blank).map(|one: OwnAnswer| one.question);
+            let asks = blank.says().map(|one: OwnAnswer| one.question);
             let Some(question) = asks.filter(stands) else {
                 return blank;
             };
             let mut old = old.own.iter();
             let said = old.find(|raw| {
-                let one: Option<OwnAnswer> = entry(raw);
+                let one: Option<OwnAnswer> = raw.says();
                 one.is_some_and(|one| one.question == question && !one.is_blank())
             });
             said.cloned().unwrap_or(blank)
         });
         let judged: Vec<JudgedAnswer> =
-            old.answers.iter().filter_map(|raw| entry(raw)).collect();
+            old.answers.iter().filter_map(|raw| raw.says()).collect();
         let answers = self.answers.iter().filter_map(|raw| {
-            let blank: JudgedAnswer = entry(raw)?;
+            let blank: JudgedAnswer = raw.says()?;
             let said = judged.iter().find(|one| {
                 (&one.set, &one.question, &one.asks)
                     == (&blank.set, &blank.question, &blank.asks)
@@ -674,9 +674,9 @@ impl Entries {
         });
         let answers = raw(answers)?;
         let lifted: Vec<JudgedLift> =
-            old.lifts.iter().filter_map(|raw| entry(raw)).collect();
+            old.lifts.iter().filter_map(|raw| raw.says()).collect();
         let lifts = self.lifts.iter().filter_map(|raw| {
-            let blank: JudgedLift = entry(raw)?;
+            let blank: JudgedLift = raw.says()?;
             let said = lifted
                 .iter()
                 .find(|one| (&one.by, one.given) == (&blank.by, blank.given));
@@ -692,7 +692,7 @@ impl Entries {
         let components =
             old.components
                 .into_iter()
-                .map(|said| match entry::<Shows>(&said) {
+                .map(|said| match said.says::<Shows>() {
                     Some(shows) if shows.shown.iter().any(|line| moved.touches(line)) => {
                         to_raw_value(&Shows {
                             shown: Vec::new(),
@@ -723,11 +723,11 @@ impl Moved {
         said: &[Box<RawValue>],
     ) -> Vec<Box<RawValue>> {
         let kept = blank.into_iter().map(|blank| {
-            let Some(asks) = entry::<BlankPrior>(&blank) else {
+            let Some(asks) = blank.says::<BlankPrior>() else {
                 return blank;
             };
             let same = said.iter().find(|raw| {
-                let one: Option<BlankPrior> = entry(raw);
+                let one: Option<BlankPrior> = raw.says();
                 one.is_some_and(|one| {
                     (one.finding, one.given) == (asks.finding, asks.given)
                         && one.fixed.is_some()
@@ -740,9 +740,16 @@ impl Moved {
     }
 }
 
-/// What `raw` says, where it reads as that.
-fn entry<T: DeserializeOwned>(raw: &RawValue) -> Option<T> {
-    serde_json::from_str(raw.get()).ok()
+/// An entry of a form that is not read yet.
+trait Entry {
+    /// What it says, where it reads as that.
+    fn says<T: DeserializeOwned>(&self) -> Option<T>;
+}
+
+impl Entry for RawValue {
+    fn says<T: DeserializeOwned>(&self) -> Option<T> {
+        serde_json::from_str(self.get()).ok()
+    }
 }
 
 /// Reads entries, and gathers what is wrong with them.

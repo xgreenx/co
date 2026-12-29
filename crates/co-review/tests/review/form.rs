@@ -96,10 +96,11 @@ impl Case {
             head: &self.head,
             live: live.at(&self.head).ok_or("another head")?,
             linted: None,
+            on_behalf: None,
         };
         let to_answer = asked.to_answer;
         let co = self.desk.co(key);
-        let form = co.review_form(&self.github, at, &to_answer, None, None)?;
+        let form = co.review_form(&self.github, at, &to_answer, None)?;
         Ok((form, to_answer))
     }
 
