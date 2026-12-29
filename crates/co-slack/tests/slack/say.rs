@@ -238,7 +238,7 @@ fn lists_and_bold_words_go_out_in_slack_s_own_form() {
         .expect("the build files")
         .approvals;
     let text =
-        "Two fees:\n- **The network's:** small\n- ours\n\nIn steps:\n2. Pay\n3. Wait";
+        "Two fees:\n- **The network's:** small\n- ours\n\nIn steps:\n\n2. Pay\n3. Wait";
     let answer = Leaving::of(text, Vec::new(), [], &approvals).expect("it leaves");
     let post =
         sent(|slack| drop(slack.say(&spot(), &Utterance::Line(answer)).expect("said")));
