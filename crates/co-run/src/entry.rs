@@ -315,9 +315,26 @@ pub struct Entry {
     /// What its owner reads of its end, where the run says that itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tells: Option<String>,
+    /// What the checks of a push found, beside what it tells of its end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finds: Option<String>,
 }
 
 impl Entry {
+    /// What a message says of its end, where the run says that itself: how it ended, then what was found.
+    pub fn message(&self) -> Option<String> {
+        let tells = self.tells.as_deref()?;
+        let parts = [Some(tells), self.finds.as_deref()];
+        Some(parts.into_iter().flatten().collect::<Vec<_>>().join("\n\n"))
+    }
+
+    /// The same as a terminal shows it, whose last line is read first.
+    pub fn printed(&self) -> Option<String> {
+        let tells = self.tells.as_deref()?;
+        let parts = [self.finds.as_deref(), Some(tells)];
+        Some(parts.into_iter().flatten().collect::<Vec<_>>().join("\n\n"))
+    }
+
     /// Whether its process puts short runs before long ones. A process keeps the program that it began with, so one of an
     /// earlier version may wait beside it. While one does, no short run lets a long one go first: that one would wait for it
     /// while it waits for that one.
