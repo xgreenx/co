@@ -574,8 +574,10 @@ fn a_request_that_was_never_judged_is_judged_at_its_first_event() {
     look.ends();
     // An event during a look makes its words old, so none had begun at the end.
     assert_eq!(desk.told(), ("first".to_owned(), false));
+    // Nor had one begun at the first of these two.
     desk.looks.hear(&of(PrChange::Aside));
-    assert_eq!(desk.looked(), 0);
+    desk.looks.hear(&of(PrChange::Aside));
+    desk.is_judged_anew();
 }
 
 /// Breaks: wait for the first who asks; or judge a reviewed request again at each event that changes nothing of it.
