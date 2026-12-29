@@ -673,6 +673,22 @@ pub struct Left {
     pub handed_on: Stored<BTreeMap<ChangeName, String>>,
 }
 
+impl Left {
+    /// What is said of the work, each part after its name; none that is empty.
+    pub fn parts(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        [
+            ("Done", &self.done),
+            ("Left", &self.left),
+            ("Tried and failed", &self.tried),
+            ("Known from the work", &self.known),
+            ("What each answer changes", &self.changes),
+        ]
+        .into_iter()
+        .map(|(part, said)| (part, said.as_str()))
+        .filter(|(_, said)| !said.is_empty())
+    }
+}
+
 /// The task's leads heard that a member has no row to start after these.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LastRows {

@@ -473,7 +473,7 @@ pub struct Task {
     pub points: BTreeMap<String, BTreeMap<PointId, PointAnswered>>,
     /// What the builder of a plan row said is still to come there after its merges, by row id.
     pub later: BTreeMap<String, Later>,
-    /// The newest summary of each plan row, by row id.
+    /// The newest summary of each plan row, by row id: what its member wrote as one, or said as it let the row go.
     pub summaries: BTreeMap<String, Summary>,
     /// How far its member came with each plan row it last let go, by row id.
     pub row_lefts: IndexMap<String, Left>,
@@ -741,6 +741,21 @@ impl Task {
                     self.wrote.entry(pr).or_default().insert(member);
                 }
                 self.row_takes.shift_remove(&row);
+                // What `co` or another member says of the work is no summary by who did it.
+                if self.names.get(&member) == Some(&left.name) {
+                    let said: Vec<String> = left
+                        .parts()
+                        .map(|(part, said)| format!("{part}: {said}"))
+                        .collect();
+                    if !said.is_empty() {
+                        let summary = Summary {
+                            at: event.at,
+                            by: member,
+                            text: said.join("\n"),
+                        };
+                        self.summaries.insert(row.clone(), summary);
+                    }
+                }
                 self.row_lefts.insert(row, (**left).clone());
             }
             Body::Unassigned(unassigned) => {

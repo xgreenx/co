@@ -331,11 +331,6 @@ impl BeforeCode<'_> {
     /// How far `left`'s member came with the row, where the work stands and how each question it waited for ended.
     fn left(&self, f: &mut fmt::Formatter<'_>, left: &Left) -> fmt::Result {
         let Left {
-            done,
-            left: rest,
-            tried,
-            known,
-            changes,
             because,
             back,
             handed_on,
@@ -350,14 +345,7 @@ impl BeforeCode<'_> {
             (None, Some(back)) => writeln!(f, "{} gave it back: {back}", left.name)?,
             (None, None) => writeln!(f, "{} let it go:", left.name)?,
         }
-        let parts = [
-            ("Done", done),
-            ("Left", rest),
-            ("Tried and failed", tried),
-            ("Known from the work", known),
-            ("What each answer changes", changes),
-        ];
-        for (what, said) in parts.iter().filter(|(_, said)| !said.is_empty()) {
+        for (what, said) in left.parts() {
             writeln!(f, "  {what}: {said}")?;
         }
         if let Some(PushRef { repo, branch }) = &left.branch {
