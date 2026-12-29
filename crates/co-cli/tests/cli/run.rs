@@ -1516,7 +1516,7 @@ fn a_stranger_s_commit_starts_by_the_manager_alone() {
     let add = [&["add"], &test[..]].concat();
     let lets = [&["add", "--server", "the owner lets it"], &test[..]].concat();
     answers(true);
-    for _ in 0..2 {
+    for on_top in ["on top of it", "and once more"] {
         for args in [&add, &lets] {
             let said = case.refused("ada", args);
             assert!(
@@ -1524,14 +1524,9 @@ fn a_stranger_s_commit_starts_by_the_manager_alone() {
                 "{said}"
             );
         }
-        commit("on top of it");
+        commit(on_top);
     }
-    let ran = case.typed(&lets);
-    assert!(
-        ran.status.success(),
-        "{}",
-        String::from_utf8_lossy(&ran.stderr)
-    );
+    case.passes("manager", &lets);
     case.path("bin/gh")
         .script("#!/bin/sh\nexit 1\n")
         .expect("a gh");
@@ -1753,8 +1748,9 @@ fn a_run_taken_out_says_what_goes_on_at_github() {
         r#""status":"in_progress","conclusion":null"#,
     );
     assert_ne!(going, over);
-    let silent = "#!/bin/sh\necho 'no way there' >&2\nexit 1\n".to_owned();
-    let unlisted = "#!/bin/sh\necho '{\"workflow_runs\":[]}'\n".to_owned();
+    let none_open = format!("#!/bin/sh\ncase \"$*\" in\n{NONE_OPEN}\nesac\n");
+    let silent = format!("{none_open}echo 'no way there' >&2\nexit 1\n");
+    let unlisted = format!("{none_open}echo '{{\"workflow_runs\":[]}}'\n");
     let commit = case.path("clone").head();
     let runs = Home::at(case.home.path()).work().join("runs");
     case.passes(

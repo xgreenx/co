@@ -740,7 +740,7 @@ impl<'c, 'e> Queue<'c, 'e> {
         away.goes(what, SystemClock.now().into())
     }
 
-    /// The folder that keeps which commits of private repositories the search passed.
+    /// The folder that keeps which commits may go to another machine without another search.
     fn searched(&self) -> PathBuf {
         self.runs.folder().join("searched")
     }

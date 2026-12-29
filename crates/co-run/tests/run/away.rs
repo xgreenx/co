@@ -1633,7 +1633,7 @@ fn a_run_in_turn_lays_its_files_and_tells_which_words_no_test_noticed() -> Outco
 }
 
 /// Breaks: send a commit whose submodule the clone lacks, which the build misses there; send one that no stranger can read
-/// and that the search stops, or that nobody searched; search one that GitHub shows; or search the same one twice.
+/// and that the search stops, or that nobody searched; stop one that GitHub shows; or ask twice about the same one.
 #[test]
 fn a_submodule_goes_where_github_shows_it_or_the_search_passes_it() -> Outcome {
     let bench = Bench::open()?;
@@ -1666,7 +1666,9 @@ fn a_submodule_goes_where_github_shows_it_or_the_search_passes_it() -> Outcome {
     bench.stays("in its submodule lib", &what)?;
     within(&["push", "-q", "--no-verify", &to, "trunk"])?;
     bench.job(&what)?;
-    assert!(!passed(&secret), "GitHub shows it");
+    fs::rename(&shown, bench.folder().join("silent"))?;
+    bench.job(&what)?;
+    fs::rename(bench.folder().join("silent"), &shown)?;
 
     within(&["checkout", "-q", "--orphan", "own"])?;
     let own = commits("of our own\n")?;

@@ -95,7 +95,7 @@ const SUBMODULE: &str = "160000";
 const TEXT: [&str; 2] = ["100644", "100755"];
 const NO_FILE: &str = "000000";
 
-/// The branch that others begin from.
+/// The folder on the other machine that each new branch begins with a copy of, whatever its repository calls that branch.
 const MAIN: &str = "main";
 
 /// A key that an earlier version read and this one passes over.
@@ -413,7 +413,7 @@ pub struct Away<'a> {
     pub search: &'a dyn Search,
     /// What runs git.
     pub runner: &'a dyn CommandRunner,
-    /// The folder that keeps which commits of private repositories the search passed.
+    /// The folder that keeps which commits may go: the search passed all of each, or GitHub shows it.
     pub searched: &'a Path,
 }
 
@@ -572,12 +572,18 @@ impl Away<'_> {
             return Ok(());
         }
         self.searched(git, base, commit, Readers::Within)?;
+        self.keeps(whole);
+        Ok(())
+    }
+
+    /// Keeps that `commit` may go: no later run asks about it.
+    fn keeps(&self, commit: &Sha) {
+        let passed = self.searched.join(commit.as_str());
         let kept =
             fs::create_dir_all(self.searched).and_then(|()| fs::write(&passed, ""));
         if let Err(error) = kept {
             tracing::warn!(path = %passed.display(), %error, "co run: a commit is searched again at the next run");
         }
-        Ok(())
     }
 
     /// Passes the submodules of `tree`, whose files go along: each is a commit that GitHub shows to strangers, or the search
@@ -608,17 +614,19 @@ impl Away<'_> {
                     "the clone lacks the commit of its submodule {path}: git submodule update --init --recursive"
                 )));
             }
-            if !self.searched.join(commit.as_str()).exists()
-                && !self.shows(&within, &commit)?
-            {
-                let (nothing, whole) = within.by_itself(&commit)?;
-                self.searched_once(&within, (&nothing, &whole), &commit)
-                    .map_err(|why| match why {
-                        Stays::Here(why) => {
-                            Stays::Here(format!("{why}, in its submodule {path}"))
-                        }
-                        why => why,
-                    })?;
+            if !self.searched.join(commit.as_str()).exists() {
+                if self.shows(&within, &commit)? {
+                    self.keeps(&commit);
+                } else {
+                    let (nothing, whole) = within.by_itself(&commit)?;
+                    self.searched_once(&within, (&nothing, &whole), &commit)
+                        .map_err(|why| match why {
+                            Stays::Here(why) => {
+                                Stays::Here(format!("{why}, in its submodule {path}"))
+                            }
+                            why => why,
+                        })?;
+                }
             }
             self.submodules(&within, &within.tree_of(&commit)?)?;
         }

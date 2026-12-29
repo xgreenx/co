@@ -57,7 +57,7 @@ pub struct Sends<'a> {
     pub runner: Arc<dyn CommandRunner + Send + Sync>,
     /// The other machine, or why there is none.
     pub machine: Result<Machine, Stays>,
-    /// The folder that keeps which commits of private repositories the search passed.
+    /// The folder that keeps which commits may go: the search passed all of each, or GitHub shows it.
     pub searched: PathBuf,
     /// Who hears what GitHub says of a commit that a run pushed.
     pub tests: &'a dyn Tests,
