@@ -221,6 +221,10 @@ pub trait Reviewed: Send + Sync {
     /// Each repository that may have one.
     fn repositories(&self) -> BTreeSet<Repo>;
 
+    /// Hears in which repositories of ours at GitHub somebody works, all of them each time: a request there counts, though no
+    /// task links it and no project names the repository. Who has a fixed list of requests has no use for it.
+    fn work_goes_on_in(&self, _: BTreeSet<Repo>) {}
+
     /// Each open request of `repo`; none while they are not known.
     fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>>;
 }
@@ -230,8 +234,12 @@ impl Reviewed for OpenRequests {
         self.told().repositories()
     }
 
+    fn work_goes_on_in(&self, repos: BTreeSet<Repo>) {
+        OpenRequests::work_goes_on_in(self, repos);
+    }
+
     fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>> {
-        self.told().under_review(repo)
+        self.open_in(repo)
     }
 }
 
@@ -789,6 +797,12 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         let mut turns = Turns::of(&self.state)?;
         let pushed = mem::take(&mut *self.heard.pushed.lock().whole());
         let mut kept = self.note_work(&mut turns, &pushed, now);
+        let ours = turns
+            .lines
+            .worked
+            .repositories()
+            .filter(|repo| named.ours.holds(repo) && self.here.place(repo).is_none());
+        self.reviewed.work_goes_on_in(ours.cloned().collect());
         let repos = self.in_work(&turns, &named);
         kept = kept.and(self.fetch_beside(&named.ours.projects, &pushed, now));
         for repo in &repos {
