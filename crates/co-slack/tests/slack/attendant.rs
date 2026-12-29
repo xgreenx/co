@@ -575,6 +575,9 @@ fn a_question_without_a_sure_answer_goes_to_the_team_with_the_asker_s_talk_alone
             said(Before::Asker, "When is it shut?"),
             said(Before::Application, "At six."),
         ],
+        after: [0, 5, 6, 7]
+            .map(|second| heard("U0ADA", "", second).message())
+            .into(),
     };
     assert_eq!(office.did(), [Did::Sorted, Did::Replied, Did::Asked(asked)]);
 }
@@ -860,13 +863,14 @@ fn what_passes_the_door_reads_as_it_was_written() -> serde_json::Result<()> {
     );
     let question = TeamQuestion {
         message: task.message,
-        thread: task.thread,
+        thread: task.thread.clone(),
         by: task.by,
         words: task.words.clone(),
         before: vec![SaidBefore {
             by: Before::Application,
             words: task.words,
         }],
+        after: vec![task.thread],
     };
     assert_eq!(
         serde_json::from_str::<TeamQuestion>(&serde_json::to_string(&question)?)?,

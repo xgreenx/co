@@ -83,6 +83,9 @@ pub struct TeamQuestion {
     pub words: ChatWords,
     /// What the asker and the application said before it in its thread, the oldest first. Nobody else's words are there.
     pub before: Vec<SaidBefore>,
+    /// Each message that stood before it in its thread, whoever wrote it. Once one of them is forgotten, `before` is too:
+    /// what the application said there may repeat it.
+    pub after: Vec<ChatMessage>,
 }
 
 /// Something said before a question.

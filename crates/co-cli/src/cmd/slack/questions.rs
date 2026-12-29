@@ -59,6 +59,8 @@ pub struct Wording {
     pub words: ChatWords,
     /// What its asker and the application said before it, the oldest first.
     pub before: Vec<SaidBefore>,
+    /// The messages of its thread that `before` rests on; none where it is empty.
+    pub after: Vec<ChatMessage>,
 }
 
 /// How the team ended a question.
@@ -132,6 +134,29 @@ impl Question {
 }
 
 impl Wording {
+    /// The words of `ask`, with as much of what was said before it as fits.
+    fn of(ask: &TeamQuestion, terms: Terms<'_>) -> Wording {
+        let before = Wording::fitting(&ask.before, terms);
+        Wording {
+            words: ask.words.clone(),
+            after: match before.is_empty() {
+                true => Vec::new(),
+                false => ask.after.clone(),
+            },
+            before,
+        }
+    }
+
+    /// Lets go of what was said before the question where that rests on `message`; whether it did.
+    pub fn forget(&mut self, message: &ChatMessage) -> bool {
+        let rests = self.after.contains(message);
+        if rests {
+            self.before.clear();
+            self.after.clear();
+        }
+        rests
+    }
+
     /// The latest of `before` that together are no longer than a task may be. One that holds a credential stays out.
     fn fitting(before: &[SaidBefore], terms: Terms<'_>) -> Vec<SaidBefore> {
         let mut left = terms.settings.limits.task_characters.get();
@@ -185,10 +210,7 @@ impl Terms<'_> {
         match is_left(taken().count(), limits.team_an_hour.saturating_sub(kept))
             && is_left(theirs.count(), limits.team_person_an_hour)
         {
-            true => Ok(Wording {
-                words: ask.words.clone(),
-                before: Wording::fitting(&ask.before, self),
-            }),
+            true => Ok(Wording::of(ask, self)),
             false => Err(Asked::TooMany),
         }
     }

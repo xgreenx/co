@@ -651,6 +651,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         if !self.step(&message, ChatStep::Passed, now)? {
             return Ok(None);
         }
+        let after = before.iter().map(|remark| heard.at(remark.time)).collect();
         let said = before.into_iter().filter_map(|remark| {
             let by = match remark.by {
                 Speaker::Own => Before::Application,
@@ -666,6 +667,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             by: Self::asker(heard, room),
             words: ChatWords::from(heard.words.clone()),
             before: said.collect(),
+            after,
         })?;
         Ok(Some(match asked {
             Asked::Taken => line(PASSED),

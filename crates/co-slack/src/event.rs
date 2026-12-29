@@ -87,7 +87,8 @@ impl Heard {
         self.at(self.thread)
     }
 
-    fn at(&self, time: SlackTime) -> ChatMessage {
+    /// The message that was posted at `time` in its conversation.
+    pub(crate) fn at(&self, time: SlackTime) -> ChatMessage {
         ChatMessage::Slack {
             conversation: self.conversation.clone(),
             time,

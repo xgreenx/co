@@ -2,21 +2,37 @@
 
 use std::{
     sync::Arc,
-    time::Instant,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
-use co_cli::cmd::slack::members::{
-    ChatTaskName,
-    DropRoute,
-    ForgetRoute,
-    Members,
-    Said,
-    SayRoute,
-    Saying,
+use co_cli::cmd::slack::{
+    members::{
+        ChatTaskName,
+        DropRoute,
+        ForgetRoute,
+        Members,
+        Said,
+        SayRoute,
+        Saying,
+    },
+    tasks::{
+        ChatTasks,
+        TakesQuestions,
+        TellsNews,
+    },
 };
 use co_core::{
     KeptBack,
     PullRequestRef,
+    daemon::{
+        Daemon,
+        Route,
+        Serves,
+        Unanswered,
+    },
 };
 use co_fixtures::tasks::{
     REPO,
@@ -28,17 +44,26 @@ use co_messages::{
     messages::mailroom::Mailroom,
 };
 use co_slack::{
+    AskRoute,
     Asked,
     Before,
     ChatWords,
+    Door,
+    News,
     NewsKind,
+    NewsRoute,
     QuestionNews,
     QuestionNewsKind,
     SaidBefore,
     SlackPlace,
+    Team,
     TeamQuestion,
 };
 use jiff::SignedDuration;
+use serde_json::value::{
+    RawValue,
+    to_raw_value,
+};
 
 use crate::{
     chat_members::member,
@@ -65,6 +90,7 @@ fn question(user: &str, n: u32, words: &str) -> Outcome<TeamQuestion> {
         by,
         words: ChatWords::from(words.to_owned()),
         before: Vec::new(),
+        after: Vec::new(),
     })
 }
 
@@ -373,6 +399,77 @@ fn a_forgotten_question_leaves_no_words_and_no_answer() -> Outcome {
     assert_eq!(desk.hears()?, []);
     let kept = std::fs::read_to_string(desk.office.folder.path().join("slack.json"))?;
     assert!(!kept.contains("door") && !kept.contains("cheap"), "{kept}");
+    Ok(())
+}
+
+/// Break: let go of the forgotten message's own words alone, or say of no question that its message quotes it.
+#[test]
+fn what_was_said_before_a_question_goes_with_a_message_of_its_thread() -> Outcome {
+    let desk = Desk::open()?;
+    let mut ask = question(BEN, 3, "Why is it red?")?;
+    ask.thread = message(1);
+    ask.before = vec![SaidBefore {
+        by: Before::Application,
+        words: ChatWords::from("Cleo's key hangs there.".to_owned()),
+    }];
+    ask.after = vec![message(1), message(2)];
+    assert_eq!(desk.office.tasks.ask(&ask)?, Asked::Taken);
+    let link = "https://acme.slack.com/archives/C0TEAM/p1766000001000100".parse()?;
+    let quoted = Answer::<ForgetRoute>::answer(&desk.members, &member(MANAGER)?, link)?;
+    assert_eq!(quoted, ["S-0001".parse()?]);
+    let kept = std::fs::read_to_string(desk.office.folder.path().join("slack.json"))?;
+    assert!(!kept.contains("Cleo") && kept.contains("red"), "{kept}");
+    assert_eq!(desk.owes()?, 1, "the question itself still waits");
+    Ok(())
+}
+
+/// The application's end of the door, with the daemon's behind it.
+struct Through(Arc<ChatTasks>);
+
+impl Daemon for Through {
+    fn ask_line(
+        &self,
+        route: &str,
+        ask: &RawValue,
+        _: Duration,
+    ) -> Result<Box<RawValue>, Unanswered> {
+        let reply = match route {
+            AskRoute::NAME => {
+                let takes = TakesQuestions(Arc::clone(&self.0));
+                AskRoute::reply(ask, |question| takes.serve(question))
+            }
+            NewsRoute::NAME => {
+                let tells = TellsNews(Arc::clone(&self.0));
+                NewsRoute::reply(ask, |after| tells.serve(after))
+            }
+            other => panic!("nobody serves {other}"),
+        };
+        Ok(to_raw_value(&reply)?)
+    }
+}
+
+/// Break: have one side write a question or its answer otherwise than the other reads it.
+#[test]
+fn a_question_goes_through_the_door_and_its_answer_comes_back() -> Outcome {
+    let desk = Desk::open()?;
+    let door = Door::at(Through(Arc::clone(&desk.office.tasks)));
+    let ask = question(BEN, 1, "Why is the door red?")?;
+    assert_eq!(door.ask(&ask).expect("an answer"), Asked::Taken);
+    let words = "Red paint was cheap.";
+    let post = desk.letters(words)?;
+    let posted = desk.answers(MANAGER, words, &[], Some(&post))?;
+    assert_eq!(posted, Ok(Saying::Said));
+    let news = door.news(None).expect("news");
+    let [
+        News {
+            what: NewsKind::Question(news),
+            ..
+        },
+    ] = news.as_slice()
+    else {
+        panic!("{news:?}");
+    };
+    assert_eq!((&news.question, &news.from), (&ask.message, &ask.by.person));
     Ok(())
 }
 

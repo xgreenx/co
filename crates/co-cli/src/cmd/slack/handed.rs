@@ -512,6 +512,12 @@ impl Handed {
                     passed_on.push(question.id);
                 }
             }
+            for question in &mut self.asked {
+                let said = question.said.as_mut();
+                if said.is_some_and(|said| said.forget(&message)) {
+                    passed_on.push(question.id);
+                }
+            }
             // An answer that the application did not hear yet is not said.
             self.told.retain(|told| {
                 !matches!(&told.what, NewsKind::Question(news) if news.question == message)
