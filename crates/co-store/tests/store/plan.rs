@@ -233,7 +233,8 @@ fn the_first_owner_is_the_one_the_cell_names_first() {
     assert_eq!(row.first_owner(["dev-2"]), None);
 }
 
-/// Break: match the name inside a path or a longer name, or in one case alone; read the text of a link.
+/// Breaks: match the name inside a path or a longer name, or in one case alone; read the text of a link; or leave out the
+/// repository of the request that a review row reads.
 #[test]
 fn a_files_cell_names_a_repository_whole_in_any_case() {
     let named = |files: &str| {
@@ -247,9 +248,11 @@ fn a_files_cell_names_a_repository_whole_in_any_case() {
             "ai-site-2",
             "other/ai-site",
             "https://github.com/acme/ai-site/pull/9",
+            "review https://github.com/acme/ai-site/pull/9",
+            "review https://github.com/other/ai-site/pull/9",
         ]
         .map(named),
-        [true, true, false, false, false, false]
+        [true, true, false, false, false, false, true, false]
     );
 }
 
