@@ -568,6 +568,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let approved = thread.iter().rev().find(|entry| {
                 let review = entry.review();
                 review.is_some_and(|review| review.decision == Decision::Approve)
+                    && !has_written(&entry.event.session)
             });
             let approved = approved.map(|entry| entry.event.session.as_str());
             let last = reviewers.first().copied().or(approved);

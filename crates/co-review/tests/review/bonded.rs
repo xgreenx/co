@@ -560,10 +560,16 @@ fn who_wrote_a_part_by_another_task_is_no_reviewer_of_the_other_side() -> Outcom
         for body in [Body::from(taken), joined.into()] {
             case.desk.write_to(&other, "peer", body)?;
         }
-        let left = case.unfitting()?;
+        let left = case.stops()?;
         let last = Compares::Reviewer(Some("local_team-lead".to_owned()));
-        assert!(
-            matches!(&left[..], [(by, _)] if *by == last),
+        // Their approve fills no seat any more, which is a stop of its own.
+        let bonds = left.iter().filter_map(|stop| match &stop.kind {
+            StopKind::Bond(by) => Some(by),
+            _ => None,
+        });
+        assert_eq!(
+            bonds.collect::<Vec<_>>(),
+            [&last],
             "{has_compared}: {left:?}"
         );
     }
