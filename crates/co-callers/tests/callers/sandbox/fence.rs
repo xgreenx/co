@@ -1357,23 +1357,32 @@ fn a_workspace_behind_a_link_is_told_and_the_others_are_read() -> Outcome {
     Ok(())
 }
 
+impl contracts::Clone {
+    /// Puts a program in the place of what stands in for solc: it starts none, as solc in the fence, and prints the trees where it
+    /// is asked about `asked`.
+    fn compiles_solc(&self, asked: &str) -> io::Result<()> {
+        let fixtures = Path::new(contracts::FIXTURES);
+        let program = self.home.path().join(contracts::KEPT).join("solc-0.8.33");
+        fs::remove_file(&program)?;
+        let built = Command::new("rustc")
+            .args(["--edition=2024", "-o"])
+            .arg(&program)
+            .arg(fixtures.join("reaching.rs"))
+            .env("TREES", fixtures.join("trees.json"))
+            .env("ASKED", asked)
+            .status()?;
+        assert!(built.success(), "rustc made no solc");
+        Ok(())
+    }
+}
+
 /// Breaks: leave the fetch without a network, or without its git; keep from solc which folder it is in; or let it read, write,
 /// start a program or reach another machine.
 #[test]
 fn contracts_get_their_libraries_and_solc_reaches_nothing() -> Outcome {
     let clone = contracts::Clone::new();
-    let fixtures = Path::new(contracts::FIXTURES);
-    let home = clone.home.path();
-    code::write(home, "secret.txt", "a key");
-    let program = home.join(contracts::KEPT).join("solc-0.8.33");
-    fs::remove_file(&program)?;
-    let built = Command::new("rustc")
-        .args(["--edition=2024", "-o"])
-        .arg(&program)
-        .arg(fixtures.join("reaching.rs"))
-        .env("TREES", fixtures.join("trees.json"))
-        .status();
-    assert!(built?.success());
+    code::write(clone.home.path(), "secret.txt", "a key");
+    clone.compiles_solc("lib/ds-test/src/test.sol")?;
     let library =
         "import {DSTest} from \"ds-test/test.sol\";\n\nabstract contract Alone {";
     clone.lay(
@@ -1479,6 +1488,7 @@ fn contracts_of_others_are_read_in_time() -> Outcome {
 #[test]
 fn settings_of_others_that_do_not_read_are_told_once() -> Outcome {
     let clone = contracts::Clone::new();
+    clone.compiles_solc("src/Shop.sol")?;
     let code = clone.folder.path();
     code.put("callers.toml", "[tests\n")?;
     let kept = clone.kept.path().canonicalize()?;
