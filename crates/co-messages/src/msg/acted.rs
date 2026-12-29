@@ -396,7 +396,7 @@ enum End<'a> {
     Missed(&'a Missed),
 }
 
-/// The acts of all members since a moment, and what the asks they are read for wait for in vain.
+/// The acts of all members since a moment on what the asks they are read for wait for, and what those wait for in vain.
 #[derive(Clone, Debug, Default)]
 pub struct Acts {
     done: Vec<Done>,
@@ -410,10 +410,11 @@ impl Acts {
         let Some(since) = owed.iter().map(|owed| owed.since).min() else {
             return Acts::default();
         };
+        let waited = &owed.iter().flat_map(OwedAct::on).collect();
         let done = index.tasks().flat_map(|task| {
             let new = task.events.iter().rev();
             let new = new.take_while(move |event| event.at >= since);
-            new.flat_map(move |event| Done::of(task, event))
+            new.flat_map(move |event| Done::of(task, event, waited))
         });
         let missed = owed.iter().flat_map(|owed| {
             let acts = match &owed.owes {
@@ -506,8 +507,8 @@ impl Acts {
 }
 
 impl Done {
-    /// The acts that `event` of `task` is.
-    fn of(task: &Task, event: &Event) -> Vec<Done> {
+    /// The acts that `event` of `task` is on what is `waited` for.
+    fn of(task: &Task, event: &Event, waited: &BTreeSet<Named>) -> Vec<Done> {
         let row = |row: &str| {
             let task = task.id.parse().ok()?;
             let row = Row::id_of(row).to_owned();
@@ -522,7 +523,7 @@ impl Done {
                     return Vec::new();
                 };
                 let by = task.prs.get(&name);
-                author = by.map(|author| task.member_id(author).to_owned());
+                author = by.map(|author| task.member_id(author));
                 (Deed::Verdict, Named::of_change(task, &name))
             }
             Body::PrLinked(linked) => (Deed::Link, change(&linked.url)),
@@ -545,11 +546,12 @@ impl Done {
             _ => return Vec::new(),
         };
         on.into_iter()
+            .filter(|on| waited.contains(on))
             .map(|on| Done {
                 member: task.member_id(&event.session).to_owned(),
                 at: event.at,
                 act: Act { deed, on },
-                author: author.clone(),
+                author: author.map(str::to_owned),
             })
             .collect()
     }
@@ -585,6 +587,14 @@ impl OwedAct {
         match &self.owes {
             Owes::Acts(acts) => AskedAct::sole_verdict(acts).is_some(),
             Owes::Any(names) => names.len() == 1,
+        }
+    }
+
+    /// Each thing it waits for.
+    fn on(&self) -> BTreeSet<Named> {
+        match &self.owes {
+            Owes::Acts(acts) => acts.iter().map(AskedAct::on).collect(),
+            Owes::Any(names) => names.clone(),
         }
     }
 
