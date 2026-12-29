@@ -1,10 +1,14 @@
 """What the user `job` gets for any ssh call: its input goes to a job, the job's answer comes back.
 
+The first line says what is asked. A private repository is one with a recipe among the private ones, and the caller has to call it
+private too: where the two differ, nothing starts. Its jobs have a unit of their own, and a line with `keeps` brings its `main`.
+
 While every place is taken the call waits, in the order of arrival: `waits <calls before this one>` at once and each minute.
 Exit status: the command's own from the last line, which carries the word of the first; 75 where the server takes no job,
 70 where the job broke off.
 """
 import fcntl
+import json
 import os
 import re
 import select
@@ -13,8 +17,13 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from recipes import PRIVATE  # noqa: E402
+
 FULL, BROKE = 75, 70
 PLACES = 12
+LINE_LIMIT = 32_768
+RUN = Path("/run")
 
 
 class Row:
@@ -76,19 +85,55 @@ def code(first: bytes, last: bytes) -> int:
     """From the answer's first and last bytes. A line `base …` may stand before the first."""
     if not first:
         return FULL
-    start = re.match(rb"(?:base (?:[0-9a-f]{40}|none)\n)?started \d+ ([0-9a-f]{32})\n", first)
+    start = re.match(rb"(?:base (?:[0-9a-f]{40}|none)(?: main (?:[0-9a-f]{40}|none))?\n)?started \d+ ([0-9a-f]{32})\n", first)
     end = start and re.search(rb"\nended " + start[1] + rb" (\d+) \d+\n\Z", last)
     return min(int(end[1]), 255) if end else BROKE
 
 
+def first_line() -> bytes:
+    """The caller's first line; what came of it where the caller is gone or never ends it."""
+    line = b""
+    while not line.endswith(b"\n") and len(line) < LINE_LIMIT and (sign := os.read(0, 1)):
+        line += sign
+    return line
+
+
+def asked(line: bytes) -> str:
+    """The socket that takes the call of this first line."""
+    try:
+        said = json.loads(line)
+        is_private, brings = said.get("private", False) is True, "keeps" in said
+        known = PRIVATE.named(str(said["repository"])) is not None
+    except (ValueError, KeyError, AttributeError, RecursionError):
+        # The job's own process says what is wrong with it.
+        return "build-job.sock"
+    if is_private and not known:
+        raise ValueError("this private repository has no recipe here")
+    if known and not is_private:
+        raise ValueError("this repository is private here, and the call does not say so")
+    if not is_private:
+        return "build-job.sock"
+    return "build-keep.sock" if brings else "build-private.sock"
+
+
 def main() -> int:
-    row = Row(Path("/run/build-row"))
-    if not row.wait(1):
+    line = first_line()
+    if not line:
+        return BROKE
+    try:
+        takes = asked(line)
+    except ValueError as why:
+        os.write(1, f"refused: {why}\n".encode())
+        return BROKE
+    row = Row(RUN / "build-row")
+    # A `main` that comes in starts no machine, so it needs no place.
+    if takes != "build-keep.sock" and not row.wait(1):
         return BROKE
     job = socket.socket(socket.AF_UNIX)
     job.settimeout(5)
     try:
-        job.connect("/run/build-job.sock")
+        job.connect(str(RUN / takes))
+        job.sendall(line)
     except OSError:
         return FULL
     job.settimeout(None)

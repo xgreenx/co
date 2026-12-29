@@ -1365,6 +1365,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "run out 1 --because answered",
                 "run mend 1",
                 "run hold --front measurement --because quiet",
+                "run anew ada/engine --request 7",
                 "run turn 1",
                 "run again https://github.com/ada/company/actions/runs/7",
                 "run stop --re M-0002",

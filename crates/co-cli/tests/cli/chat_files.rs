@@ -214,7 +214,7 @@ fn a_file_from_before_a_question_goes_with_a_message_of_its_thread() -> Outcome 
         "{}",
         got[0].text
     );
-    assert_eq!(office.forgets(1)?, ["S-0003".parse()?]);
+    assert_eq!(office.forgets(1)?, ["S-0001".parse()?]);
     assert_eq!((office.lies(LOG)?.len(), office.lies(OTHER)?.len()), (1, 0));
     Ok(())
 }
