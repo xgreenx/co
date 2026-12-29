@@ -1048,27 +1048,6 @@ impl Shelf {
         Ok(nearest)
     }
 
-    /// What tells the tests that a change to `commit`, which left main at `base`, can affect; none where no list tells it.
-    pub fn since(
-        &self,
-        clone: &Path,
-        (base, commit): (&Sha, &Sha),
-        runner: &dyn CommandRunner,
-    ) -> Result<Option<Since>, ShelfError> {
-        let own = self.tests(commit)?;
-        let change = (commit, own.as_ref());
-        let Some((of_main, before)) = self.narrowest(clone, base, change, runner)? else {
-            return Ok(None);
-        };
-        Ok(Some(Since {
-            before,
-            of_main,
-            own,
-            clone: clone.to_owned(),
-            commit: commit.clone(),
-        }))
-    }
-
     /// Every way between what `asked` changes and the entry points, by the same index; none without one.
     pub fn traces(
         &self,
@@ -1893,66 +1872,5 @@ impl Nearest {
                 .collect(),
             ..straight
         })
-    }
-}
-
-/// The lists by which any number of changes to one commit tell their tests.
-#[derive(Debug)]
-pub struct Since {
-    clone: PathBuf,
-    commit: Sha,
-    of_main: Nearest,
-    /// What the commit itself can affect.
-    before: Affected,
-    /// The list of the commit, where it is kept.
-    own: Option<Tests>,
-}
-
-impl Since {
-    /// Whether the commit has a list of its own: without one the tests that it brings are not known.
-    pub fn knows_its_own(&self) -> bool {
-        self.own.is_some()
-    }
-
-    /// The tests that what differs between the commit and the files of `tree` can affect.
-    ///
-    /// The code of main tells it by both: a test that neither the commit nor `tree` affects there goes alike on the two, also
-    /// where `tree` takes back what the commit brought. The list of the commit itself narrows that, and adds the tests that
-    /// main's does not know.
-    pub fn picked(
-        &self,
-        tree: &Sha,
-        runner: &dyn CommandRunner,
-    ) -> Result<Affected, RunError> {
-        let after = self.of_main.picked(&self.clone, (tree, None), runner)?;
-        let of_main = self.before.picked.clone().or(after.picked);
-        let Some(tests) = &self.own else {
-            let ids = |commit| {
-                let files = Files {
-                    clone: &self.clone,
-                    commit,
-                    runner,
-                };
-                files.ids()
-            };
-            let (was, now) = (ids(&self.commit)?.0, ids(tree)?.0);
-            let unread = self.before.unread.iter().cloned().chain(after.unread);
-            let unread: BTreeSet<String> = unread
-                .filter(|file| was.get(file) != now.get(file))
-                .collect();
-            return Ok(Affected {
-                picked: of_main,
-                unread: unread.into_iter().collect(),
-                ..after
-            });
-        };
-        let own = tests.picked(&self.clone, tree, (None, None), runner)?;
-        let mut known = self.before.known.clone();
-        known.extend(after.known);
-        let mut picked = own.picked.and(of_main, &known);
-        if let Picked::Unlisted(no_list) = &mut picked {
-            no_list.lacks = tests.lacks.first().cloned();
-        }
-        Ok(Affected { picked, ..own })
     }
 }

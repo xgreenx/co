@@ -195,10 +195,6 @@ impl Bench {
         Ok(())
     }
 
-    pub(crate) fn place(&self) -> &Path {
-        &self.clone
-    }
-
     pub(crate) fn folder(&self) -> &Path {
         self.folder.path()
     }

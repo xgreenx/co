@@ -3,7 +3,6 @@
 use std::{
     collections::BTreeSet,
     fmt,
-    ops,
 };
 
 use base64::{
@@ -20,13 +19,7 @@ use sha2::{
     Sha256,
 };
 
-use crate::{
-    away::Stays,
-    trials::{
-        Trial,
-        Tries,
-    },
-};
+use crate::away::Stays;
 
 /// How many bytes of a name's SHA-256 stand for it on the way to another machine. Two names with the same ones cost a test
 /// more, never one less.
@@ -130,12 +123,10 @@ impl Told {
     }
 }
 
-/// The file beside a run's own: each name once, and for each trial the places of its tests among them; none for a trial that
-/// runs every test.
+/// The file beside a run's own, with each name.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct TestNames {
-    names: Vec<String>,
-    trials: Vec<Option<Vec<usize>>>,
+    names: BTreeSet<String>,
 }
 
 /// They, by their names in the test programs.
@@ -145,13 +136,6 @@ pub struct PickedTests {
     names: Names,
     /// How many there are in the repository.
     all: usize,
-    /// The trials of the change that these tests run for, one after the other; none where they run for the files alone.
-    pub(crate) trials: Vec<Tries>,
-    /// Those that a trial starts ahead of the others, by their names without the modules around them. No test runs for them
-    /// that would not run without.
-    pub(crate) likely: BTreeSet<String>,
-    /// Whether they passed on the change without a trial already.
-    pub(crate) stands: bool,
 }
 
 /// They, as a run's file has them. A process of an earlier version reads it too, which knows no `beside`.
@@ -161,12 +145,6 @@ struct PickedFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     beside: Option<Told>,
     all: usize,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    trials: Vec<Tries>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    likely: BTreeSet<String>,
-    #[serde(default, skip_serializing_if = "ops::Not::not")]
-    stands: bool,
 }
 
 impl From<PickedFile> for PickedTests {
@@ -174,9 +152,6 @@ impl From<PickedFile> for PickedTests {
         PickedTests {
             names: Names::joined(file.names, file.beside),
             all: file.all,
-            trials: file.trials,
-            likely: file.likely,
-            stands: file.stands,
         }
     }
 }
@@ -188,9 +163,6 @@ impl From<PickedTests> for PickedFile {
             names,
             beside,
             all: picked.all,
-            trials: picked.trials,
-            likely: picked.likely,
-            stands: picked.stands,
         }
     }
 }
@@ -201,28 +173,7 @@ impl PickedTests {
         (names.len() <= MOST).then_some(PickedTests {
             names: Names::Here(names),
             all,
-            trials: Vec::new(),
-            likely: BTreeSet::new(),
-            stands: false,
         })
-    }
-
-    /// Those that a test can notice of `trials`, of `all` tests; none where they are too many to be sent.
-    pub fn trying(trials: Vec<Trial>, all: usize) -> Option<PickedTests> {
-        let names = trials.iter().flat_map(|trial| trial.tests.iter().flatten());
-        let picked = PickedTests::of(names.cloned().collect(), all)?;
-        let trials = trials.into_iter().map(Tries::from).collect();
-        Some(PickedTests { trials, ..picked })
-    }
-
-    /// The same, where each trial starts those of `likely` ahead of the others.
-    pub fn first(self, likely: BTreeSet<String>) -> PickedTests {
-        PickedTests { likely, ..self }
-    }
-
-    /// Those that a trial starts ahead of the others.
-    pub fn likely(&self) -> &BTreeSet<String> {
-        &self.likely
     }
 
     /// The names of the tests.
@@ -235,28 +186,15 @@ impl PickedTests {
         PickedTests {
             names: self.names.apart(),
             all: self.all,
-            trials: self.trials.iter().map(Tries::apart).collect(),
-            likely: self.likely.clone(),
-            stands: self.stands,
         }
     }
 
     /// The file for the names that are here; none where no name is.
     pub(crate) fn beside(&self) -> Option<TestNames> {
         let names = self.names.here().ok().filter(|names| !names.is_empty())?;
-        let names: Vec<String> = names.iter().cloned().collect();
-        let places = |tests: &Names| {
-            let tests = tests.here().into_iter().flatten();
-            // A name that is not among them is missed when they are read.
-            tests
-                .filter_map(|test| names.binary_search(test).ok())
-                .collect()
-        };
-        let trials = self.trials.iter();
-        let trials = trials
-            .map(|trial| trial.tests.as_ref().map(places))
-            .collect();
-        Some(TestNames { names, trials })
+        Some(TestNames {
+            names: names.clone(),
+        })
     }
 
     /// Whether a name lies beside.
@@ -266,22 +204,9 @@ impl PickedTests {
 
     /// The same with the names of `beside`; none where those are not the ones that were told of.
     pub(crate) fn read(self, beside: &TestNames) -> Option<PickedTests> {
-        if self.trials.len() != beside.trials.len() {
-            return None;
-        }
-        let trials = self.trials.into_iter().zip(&beside.trials);
-        let trials = trials.map(|(trial, places)| {
-            let places = places.iter().flatten();
-            let own: Option<Vec<&String>> =
-                places.map(|at| beside.names.get(*at)).collect();
-            trial.read(own?)
-        });
         Some(PickedTests {
             names: self.names.read(&beside.names)?,
             all: self.all,
-            trials: trials.collect::<Option<_>>()?,
-            likely: self.likely,
-            stands: self.stands,
         })
     }
 
@@ -290,17 +215,9 @@ impl PickedTests {
         self.all
     }
 
-    /// Whether every test runs that the command names: no list tells those of one of the trials.
-    pub fn is_every(&self) -> bool {
-        self.trials.iter().any(|trial| trial.tests.is_none())
-    }
-
-    /// The digests of the names, one behind the other, as one word; an empty one where every test runs.
+    /// The digests of the names, one behind the other, as one word.
     pub(crate) fn digests(&self) -> Result<String, NamesBeside> {
-        match self.is_every() {
-            true => Ok(String::new()),
-            false => self.names().map(PickedTests::digests_of),
-        }
+        self.names().map(PickedTests::digests_of)
     }
 
     pub(crate) fn digests_of(names: &BTreeSet<String>) -> String {
@@ -320,14 +237,6 @@ impl PickedTests {
 
 impl fmt::Display for PickedTests {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.is_every() {
-            true => f.write_str("every test that it names")?,
-            false => write!(f, "{} of {} tests", self.names.count(), self.all)?,
-        }
-        match self.trials.len() {
-            0 => Ok(()),
-            1 => f.write_str(", then 1 trial"),
-            trials => write!(f, ", then {trials} trials"),
-        }
+        write!(f, "{} of {} tests", self.names.count(), self.all)
     }
 }

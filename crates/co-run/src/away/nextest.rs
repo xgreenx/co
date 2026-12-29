@@ -19,8 +19,6 @@ use crate::{
 const SCRIPT: &str = include_str!("nextest.sh");
 /// By this file a project says that nextest runs its tests.
 const SETTINGS: &str = ".config/nextest.toml";
-/// The option of nextest by which a run ends at the first.
-const ENDS_EARLY: &str = "--fail-fast";
 /// The options of `cargo test` that nextest reads alike.
 const ALIKE: &[&str] = &[
     "--workspace",
@@ -112,7 +110,7 @@ impl Nextest {
         commit: &Sha,
         what: &What,
     ) -> Result<Vec<String>, Stays> {
-        let (command, picked) = (what.typed(), what.picked.as_ref());
+        let (command, picked) = (what.command.clone(), what.picked.as_ref());
         let nextest = Nextest::of(&command);
         if nextest.is_none() && picked.is_none() {
             return Ok(command);
@@ -132,10 +130,6 @@ impl Nextest {
         let own = [digests, command.len().to_string()];
         let words = script.into_iter().chain(own).chain(command);
         let nextest = nextest.into_iter().flat_map(|nextest| nextest.words);
-        let nextest = nextest.map(|word| match word.as_str() {
-            GOES_ON if what.trial => ENDS_EARLY.to_owned(),
-            _ => word,
-        });
         Ok(words.chain(nextest).collect())
     }
 }
