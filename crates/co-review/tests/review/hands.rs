@@ -641,7 +641,11 @@ fn a_row_and_a_blocker_are_ended_by_whose_they_are() -> Outcome {
     case.desk.write_as("aud-9", look)?;
     for rest in [finished, left] {
         let line = format!(r#"{{"v":1,"at":"{AT}","session":"local_aud-9",{rest}}}"#);
-        assert_eq!(case.adds("aud-9", &case.log(), &line)?, Ok(()), "{rest}");
+        let handed = case.adds("aud-9", &case.log(), &line)?;
+        assert!(
+            handed.is_err(),
+            "a look of an older log gives no row: {rest}"
+        );
     }
     let owner = case.directory.name_of(&"local_developer".parse()?);
     let plan = case

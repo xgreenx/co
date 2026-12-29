@@ -18,10 +18,9 @@ use std::{
 use co_core::{
     Body,
     Build,
+    ChangeName,
     CompanySession,
     Doing,
-    Found,
-    LookOpened,
     Presence,
     Refusal,
     TaskId,
@@ -57,12 +56,11 @@ use co_store::{
     order::Subtask,
     roster::Member,
     store::Store,
-    task::Looker,
 };
 use co_watch::{
     calls::KnowsSizes as _,
     duty::Tell,
-    lastmerge::Looks,
+    lastmerge::RowEnds,
     resolved::{
         Offer,
         Offering,
@@ -91,7 +89,7 @@ pub struct Offered<'a> {
     pub task: &'a str,
     /// The row, and who takes it.
     pub freed: &'a Freed,
-    /// What a last look found that opened it again.
+    /// What a member found of it once it was done, which opened it again.
     pub reopened: Option<&'a str>,
     /// The small free rows that a take gives with it.
     pub beside: &'a [Row],
@@ -153,7 +151,7 @@ impl fmt::Display for Offered<'_> {
 
 /// The members that no person stopped, that nobody put to rest and that have no row to work on now, or rest between two turns: what such a member
 /// has open waits for somebody else. One whose session is down with a row
-/// to work on hears nothing, nor does one that has a last look or has to begin an empty conversation first.
+/// to work on hears nothing, nor does one that has to begin an empty conversation first.
 pub struct Idle<'m> {
     /// How each stands, by its session.
     now: BTreeMap<String, MemberNow>,
@@ -199,7 +197,7 @@ impl<'m> Idle<'m> {
         let fits = self.now.get(&member.session).is_some_and(|now| {
             let free = match now.doing() {
                 Doing::Free => true,
-                Doing::Looks | Doing::Works => false,
+                Doing::Works => false,
             };
             free && now.put_to_rest.is_none()
         });
@@ -273,44 +271,19 @@ impl Offering for LiveOffers {
     }
 }
 
-impl Looks for LiveOffers {
-    fn open(&self, task: &TaskId, opened: LookOpened) -> Result<Vec<Tell>, Refusal> {
+impl RowEnds for LiveOffers {
+    fn end(
+        &self,
+        task: &TaskId,
+        row: &str,
+        requests: &BTreeSet<ChangeName>,
+    ) -> Result<Vec<Tell>, Refusal> {
         let set = self.looks.settings();
-        let words = self.looks.company(&set).end_merged(task, opened)?;
+        let words = self.looks.company(&set).end_merged(task, row, requests)?;
         let tells = words
             .into_iter()
             .map(|word| Tell::notice(word.member, word.text, Wake::Ride));
         Ok(tells.collect())
-    }
-
-    fn close(&self, task: &TaskId, row: &str, seen: String) -> Result<(), Refusal> {
-        let set = self.looks.settings();
-        let mut company = self.looks.company(&set);
-        company.settle_look(task, row, Found::Works(seen))?;
-        Ok(())
-    }
-
-    fn give(
-        &self,
-        task: &TaskId,
-        row: &str,
-        member: &Member,
-        from: Option<&Looker>,
-    ) -> Result<Looker, Refusal> {
-        let set = self.looks.settings();
-        let mut company = self.looks.company(&set);
-        Ok(company.give_look(task, row, member, from)?)
-    }
-
-    fn at_rest(&self) -> Result<Vec<Member>, Refusal> {
-        let roster = self.store.reading().roster()?;
-        let set = self.looks.settings();
-        let company = self.looks.company(&set);
-        let now = company.each_now(&roster)?;
-        let fresh = company.awaiting_fresh(&roster, None)?.into_keys();
-        let idle = Idle::of(now, fresh, &self.machine);
-        let members = roster.members().iter().filter(|one| idle.hears(one));
-        Ok(members.cloned().collect())
     }
 }
 

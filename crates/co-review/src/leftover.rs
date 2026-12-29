@@ -53,9 +53,9 @@ use crate::{
 const ONE_POINT: usize = 3;
 /// The steps of each such row.
 const STEPS: [&str; 3] = [
-    "each finding of the row is mended, with a test that failed before where one can show it",
+    "a test fails for each finding of the row that one can show",
+    "each finding of the row is mended",
     "merged: the findings are mended",
-    "live: what each finding named does now what it asked for",
 ];
 
 /// The findings of a merged request that go into one row.
