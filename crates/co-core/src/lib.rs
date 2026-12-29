@@ -16,6 +16,7 @@ pub mod attached;
 pub mod blank;
 mod chat;
 mod clock;
+mod code_language;
 pub mod company;
 mod conclusion;
 mod config;
@@ -95,6 +96,7 @@ pub use clock::{
     Clock,
     SystemClock,
 };
+pub use code_language::CodePath;
 pub use conclusion::{
     Conclusion,
     Unconcluded,

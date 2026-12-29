@@ -1347,7 +1347,7 @@ fn a_help_prints_as_it_stands_and_names_its_time() {
 }
 
 /// `diff` runs through the same `pr` arm: the PR's change read from its clone. Breaks: print nothing for `diff`; read no
-/// marks of the base.
+/// marks of the base; or say nothing of the code that no lint reads.
 #[test]
 fn a_diff_prints_the_prs_change_from_its_clone() {
     let case = Case::new();
@@ -1355,6 +1355,7 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
     checkout.commit(".gitattributes", "made.json linguist-generated\n");
     let base = checkout.commit("a.txt", "one\n");
     checkout.commit("made.json", "[1]\n");
+    checkout.commit("main.go", "package main\n");
     let head = checkout.commit("a.txt", "two\n");
     case.gh(&head, &base);
     let clone = checkout.path().display().to_string();
@@ -1365,8 +1366,9 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
     );
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
     let read = format!(
-        "base: main {base}\nhead: {head}\nmerge base: {base}\nfiles:\na.txt\nmade.json\n\
-         generated, by .gitattributes of the default branch; their text is left out:\nmade.json, 4 bytes\n\n"
+        "base: main {base}\nhead: {head}\nmerge base: {base}\nfiles:\na.txt\nmade.json\nmain.go\n\
+         generated, by .gitattributes of the default branch; their text is left out:\nmade.json, 4 bytes\n\
+         no lint reads its code in Go (1 file): \"main.go\"\n\n"
     );
     assert!(ran.out.starts_with(&read), "{}", ran.out);
     assert!(ran.out.contains("-one\n+two\n"), "{}", ran.out);
