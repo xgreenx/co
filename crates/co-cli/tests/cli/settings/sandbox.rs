@@ -299,7 +299,7 @@ fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Ou
     );
     assert_eq!(
         open,
-        "co settings lay: ~/gone is not there\nco settings lay: no list of locked sessions stands yet, so the lock holds nobody: co's daemon writes it within a minute\n"
+        "co settings lay: ~/gone is not there\nco settings lay: a list of sessions is missing, so a member may not be under the lock meant for it: co's daemon writes it within a minute\n"
     );
     let said = co(&["settings", "check"], root)?.0;
     assert!(
