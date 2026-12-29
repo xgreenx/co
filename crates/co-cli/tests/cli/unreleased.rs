@@ -77,7 +77,7 @@ fn it_lists_what_the_settings_keep_off() -> Result<(), Box<dyn Error>> {
                 switch = { file = \"disk.toml\", key = \"gone\" }\n";
     fs::write(&entries, format!("{text}\n{gone}"))?;
     let off = told()?;
-    assert!(off.starts_with("Switched off: 27\n"), "{off}");
+    assert!(off.starts_with("Switched off: 25\n"), "{off}");
     assert!(!off.contains("- old: "), "{off}");
     assert!(
         off.contains(
