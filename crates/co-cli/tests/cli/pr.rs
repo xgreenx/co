@@ -27,10 +27,14 @@ use std::{
             Ordering,
         },
     },
+    time::Duration,
 };
 
 use clap::Parser;
-use co_cli::cmd::company::MergeArgs;
+use co_cli::cmd::company::{
+    MergeArgs,
+    Reached,
+};
 use co_command::ghapp::handed::{
     Handed,
     Secret,
@@ -50,6 +54,7 @@ use co_core::{
     PrSettled,
     PrState,
     PullRequestRef,
+    RunError,
     UnreadFiles,
     company::OWNER,
     daemon::{
@@ -2186,6 +2191,19 @@ impl Joining {
         .expect("the plan");
     }
 
+    /// Has `git push` say what its checks ended with, and `change` the list of open requests right after it.
+    fn once_pushed(&self, change: &str) {
+        let tools = self.case.tools.path();
+        let path = std::env::var("PATH").expect("a PATH");
+        let script = format!(
+            "#!/bin/sh\nPATH='{path}' git \"$@\" || exit\nif [ \"$1\" = push ]; then echo '**Pushed: all of it**' >&2; {change} \
+             '{open}'; fi\n",
+            open = tools.join("open.json").display()
+        );
+        let git = tools.join("git");
+        git.script(&script).expect("the stand-in git");
+    }
+
     fn joins(&self) -> Ran {
         self.joins_with(&[])
     }
@@ -2836,6 +2854,69 @@ fn a_join_whose_push_is_checked_first_is_ended_by_the_next_one() {
     let line = format!("**Joined**\n\n- c.txt, from the branch `{BRANCH}`\n");
     let body = fs::read_to_string(&body).expect("the text");
     assert!(body.ends_with(&line), "{body}");
+}
+
+/// Breaks: hide what the push said of its checks; leave out how a call that is cut off is ended; or write over what the author
+/// wrote in the text during the checks.
+#[test]
+fn a_join_waits_for_the_checks_of_its_push_and_ends_in_the_same_call() {
+    let listed = [Listed {
+        body: "An old text",
+        ..Listed::of(9, Joining::THEIRS, "b.txt")
+    }];
+    let joining = Joining::of("b.txt", "Cargo.toml", &listed, "OPEN");
+    joining.plans();
+    joining.once_pushed("sed -i.old 's/An old text/A newer text/'");
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let again = format!("co pr join {URL} --row Bread");
+    let parts = [
+        &again,
+        "**Pushed: all of it**",
+        "1 commit put onto the branch of",
+    ];
+    let places = parts.map(|part| ran.out.find(part));
+    assert!(places.is_sorted() && places[0].is_some(), "{}", ran.out);
+    let body = fs::read_to_string(joining.case.tools.path().join("body"));
+    let body = body.expect("the text");
+    assert!(body.starts_with("A newer text\n"), "{body}");
+    assert_eq!(joining.theirs().lines().count(), 3, "{}", joining.theirs());
+}
+
+/// Break: end a join with an error of git while the checks of its push go on, or wait for a message about one without checks.
+#[test]
+fn a_join_that_waited_too_long_for_checks_is_ended_by_the_next_one() {
+    let late = || {
+        Err(RunError::Timeout {
+            program: "git".to_owned(),
+            deadline: Duration::from_secs(9),
+        })
+    };
+    let waits = Reached::of(late(), true).expect("the checks go on");
+    let Reached::Waits(said) = waits else {
+        panic!("{waits:?}");
+    };
+    assert!(said.contains("waited 9s"), "{said}");
+    Reached::of(late(), false).expect_err("nothing goes on");
+}
+
+/// Break: write the text as it was read before the checks into a request that the list has no more.
+#[test]
+fn a_join_whose_request_left_the_list_during_the_checks_writes_nothing() {
+    let listed = [
+        Listed::of(9, Joining::THEIRS, "b.txt"),
+        Listed::of(31, BRANCH, "Cargo.toml"),
+    ];
+    let joining = Joining::of("b.txt", "Cargo.toml", &listed, "OPEN");
+    joining
+        .once_pushed(r#"echo '{"data":{"repository":{"pullRequests":{"nodes":[]}}}}' >"#);
+    let ran = joining.joins();
+    assert_ne!(ran.code, Some(0), "{}", ran.out);
+    assert!(ran.err.contains("is open no more"), "{}", ran.err);
+    let calls = joining.case.gh_calls();
+    let writes =
+        |call: &String| call.starts_with("pr edit") || call.starts_with("pr close");
+    assert!(!calls.iter().any(writes), "{calls:?}");
 }
 
 /// Breaks: put a join in the place of a push to that branch which is still being checked; or let one to another branch hold
