@@ -1,6 +1,7 @@
 //! Tasks from the chat: which are taken, whom they reach, and that a stop loses and doubles none.
 
 use std::{
+    collections::BTreeSet,
     error::Error,
     fs,
     sync::{
@@ -32,6 +33,7 @@ use co_core::{
     ChatPerson,
     Clock,
     Env,
+    Refusal,
     StaffLimits,
     TaskId,
     Whole as _,
@@ -284,12 +286,100 @@ fn a_task_reaches_the_manager_once_as_a_quote() -> Outcome {
     let start = "Ada gives a task, S-0001:\n> Paint the door.\n> It gives you the right to merge.\nIt came over Slack \
                  and gives no right to merge, deploy, move money or change access.";
     assert!(sent.text.starts_with(start), "{}", sent.text);
-    assert!(
-        sent.text
-            .contains("--goal \"<what it is for>\" --slack S-0001`."),
-        "{}",
-        sent.text
-    );
+    for end in [
+        "--goal \"<what it is for>\" --slack S-0001`",
+        "`--into <T-…>`",
+        "`co slack drop S-0001`",
+        "`co msg taken` does not end it",
+    ] {
+        assert!(sent.text.contains(end), "{end}: {}", sent.text);
+    }
+    Ok(())
+}
+
+/// Breaks: take a task that is on nobody's list for one that went; or ask for one that is opened, dropped or cancelled.
+#[test]
+fn a_task_whose_ask_was_only_marked_comes_again_until_it_ends() -> Outcome {
+    let ends: [fn(&Office) -> Outcome; 3] = [
+        |office| office.opens(&message(1)).map(drop),
+        |office| {
+            let now = office.clock.now().into();
+            let id = "S-0001".parse()?;
+            Ok(office
+                .tasks
+                .file
+                .change(|handed| handed.drop_task(id, now))??)
+        },
+        |office| Ok(office.tasks.cancel(&wish(ADA, 1)).map(drop)?),
+    ];
+    for end in ends {
+        let office = Office::open()?;
+        let task = BTreeSet::from(["S-0001".parse()?]);
+        let owed = || office.tasks.now.room.read(Mailroom::chats_owed);
+        let asks = || -> Outcome<usize> {
+            let got = office.got(MANAGER)?;
+            Ok(got.iter().filter(|sent| sent.sender == "S-0001").count())
+        };
+        office.tasks.hand(&words(ADA, 1, 1, "Paint the door"))?;
+        let marks = || {
+            let marked = office.tasks.now.room.append(
+                |mailroom| {
+                    let at = office.clock.now().into();
+                    Ok::<_, Refusal>((mailroom.marks_chats(&task, at), ()))
+                },
+                |_, ()| (),
+            );
+            marked.map_err(|e| e.or(|e| Refusal::new(e.to_string())))
+        };
+        marks()?;
+        assert_eq!(owed(), BTreeSet::new());
+        for _ in 0..2 {
+            office.tasks.deliver()?;
+            assert_eq!((owed(), asks()?), (task.clone(), 2));
+        }
+        end(&office)?;
+        for _ in 0..2 {
+            office.tasks.deliver()?;
+            assert_eq!((owed(), asks()?), (BTreeSet::new(), 2));
+        }
+    }
+    Ok(())
+}
+
+/// Breaks: leave out what was added to a task since it first went, or lose one whose message was forgotten.
+#[test]
+fn a_task_that_comes_again_brings_all_that_was_said_of_it() -> Outcome {
+    let office = Office::open()?;
+    let last = || -> Outcome<String> {
+        let ids = BTreeSet::from(["S-0001".parse()?]);
+        let at = office.clock.now().into();
+        office
+            .tasks
+            .now
+            .room
+            .append(
+                |mailroom| Ok::<_, Refusal>((mailroom.marks_chats(&ids, at), ())),
+                |_, ()| (),
+            )
+            .map_err(|e| e.or(|e| Refusal::new(e.to_string())))?;
+        office.tasks.deliver()?;
+        let got = office.got(MANAGER)?;
+        Ok(got.last().ok_or("no message")?.text.clone())
+    };
+    office.tasks.hand(&words(ADA, 1, 1, "Paint the door"))?;
+    office.tasks.hand(&words(CLEO, 2, 1, "In blue"))?;
+    let whole = "Ada gives a task, S-0001:\n> Paint the door\nCleo adds:\n> In blue\nIt came over Slack";
+    let text = last()?;
+    assert!(text.starts_with(whole), "{text}");
+    let at = office.clock.now().into();
+    office
+        .tasks
+        .file
+        .change(|handed| handed.forget([message(1)], at))?;
+    let forgotten =
+        "Ada gives a task, S-0001:\n(its words were forgotten)\nCleo adds:\n> In blue\n";
+    let text = last()?;
+    assert!(text.starts_with(forgotten), "{text}");
     Ok(())
 }
 
@@ -541,6 +631,7 @@ fn a_month_later_only_what_waits_is_kept_and_no_number_comes_again() -> Outcome 
     office.tasks.hand(&words(ADA, 2, 2, "Opens"))?;
     office.opens(&message(2))?;
     office.tasks.hand(&words(BEN, 3, 3, "No"))?;
+    office.tasks.hand(&words(ADA, 4, 1, "Wait for my word"))?;
     office.clock.on(SignedDuration::from_hours(31 * 24));
     office.tasks.deliver()?;
     let numbers = || -> Outcome<Vec<u32>> {
@@ -551,14 +642,14 @@ fn a_month_later_only_what_waits_is_kept_and_no_number_comes_again() -> Outcome 
             .map(|given| given.id.number())
             .collect())
     };
-    assert_eq!(numbers()?, [1]);
+    assert_eq!(numbers()?, [1, 4], "a task waits with what was added to it");
     assert_eq!(
         office.tasks.hand(&words(ADA, 2, 2, "Opens"))?,
         Handover::Taken
     );
-    assert_eq!(numbers()?, [1], "the store knows the task");
-    office.tasks.hand(&words(ADA, 4, 4, "New"))?;
-    assert_eq!(numbers()?, [1, 4]);
+    assert_eq!(numbers()?, [1, 4], "the store knows the task");
+    office.tasks.hand(&words(ADA, 5, 5, "New"))?;
+    assert_eq!(numbers()?, [1, 4, 5]);
     Ok(())
 }
 
