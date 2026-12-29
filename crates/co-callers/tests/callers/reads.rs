@@ -215,7 +215,10 @@ fn crates(rules: &str) -> Outcome<BTreeSet<String>> {
                 "[features]\ndefault = [\"far\", \"testnet\", \"test-helpers\"]\nfar = []\ntestnet = []\ntest-helpers = []\n\n[[test]]\nname = \"plain\"\npath = \"checks/plain.rs\"\nharness = false\n",
             ),
         ),
-        ("kit/src/lib.rs", "pub fn first() {}\n"),
+        (
+            "kit/src/lib.rs",
+            "pub fn first() {}\n\n#[path = \"../examples/shared.rs\"]\npub mod shared;\n",
+        ),
         ("kit/checks/plain.rs", "fn main() {}\n"),
         ("kit/examples/shared.rs", "fn main() {}\n"),
         (
