@@ -28,6 +28,10 @@ use crate::callersindex::{
 use super::{
     MovedRepos,
     PERIOD,
+    why::{
+        Why,
+        Whys,
+    },
 };
 
 /// What GitHub listed.
@@ -178,7 +182,8 @@ impl Listed {
         kept.retain(|repo, _| repos.contains(repo));
         let mut is_new = is_first || kept.len() < had;
         for repo in repos {
-            is_new |= !kept.contains_key(&repo);
+            let unread = !kept.contains_key(&repo);
+            is_new |= unread;
             let of = kept.entry(repo.clone()).or_default();
             let stands = of.asked.is_some_and(|asked| {
                 let age = now.duration_since(asked).unsigned_abs();
@@ -187,7 +192,13 @@ impl Listed {
             if stands {
                 continue;
             }
-            match github.open_pulls(&repo) {
+            let why = match of.asked {
+                None if unread => Why::Unread,
+                None => Why::Others,
+                Some(_) if of.failed => Why::Owed,
+                Some(_) => Why::Lost,
+            };
+            match Whys::from_iter([why]).ask(|| github.open_pulls(&repo)) {
                 Ok(pulls) => {
                     let mut open: Vec<UnderReview> =
                         pulls.into_iter().filter_map(UnderReview::listed).collect();

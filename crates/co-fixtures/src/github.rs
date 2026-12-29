@@ -83,6 +83,7 @@ use co_github::{
     PostId,
     PrText,
     PullRequest,
+    Reason,
     RollupState,
     RunStand,
     SearchHit,
@@ -382,12 +383,14 @@ pub struct FakeGitHub {
 }
 
 /// The calls of one read of [`GitHub`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Called {
     /// How many there were.
     pub calls: usize,
     /// How many pull requests they asked about in all; a call about anything else counts one.
     pub items: usize,
+    /// Why they were made, where the caller says so.
+    pub whys: BTreeSet<String>,
 }
 
 /// How long a read a [`Together`] holds waits for the others before it fails.
@@ -639,6 +642,9 @@ impl FakeGitHub {
         let called = called.entry(read).or_default();
         called.calls += 1;
         called.items += items;
+        called
+            .whys
+            .extend(Reason::here().map(|why| why.to_string()));
     }
 
     /// How often `asked` was read.
