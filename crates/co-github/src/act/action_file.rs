@@ -17,8 +17,8 @@ pub const STARTER_VARIABLE: &str = concat!("GITHUB_TRIGGERING", "_ACTOR");
 const CONTEXT: &str = "github";
 /// The keys whose whole value is an expression, with or without its braces.
 const CONDITIONS: [&str; 3] = ["if", "pre-if", "post-if"];
-/// The key of a step's script.
-const SCRIPT: &str = "run";
+/// The keys of a step's script: its own, and the one that `actions/github-script` takes it under.
+const SCRIPTS: [&str; 2] = ["run", "script"];
 /// What opens and closes an expression in a text.
 const OPENS: &str = "${{";
 const CLOSES: &str = "}}";
@@ -67,7 +67,8 @@ impl ActionFile {
             // A script is of any language, so nothing but its words tells what it reads.
             let words = text.to_ascii_lowercase();
             words.contains(&STARTER_VARIABLE.to_ascii_lowercase())
-                || key == Some(SCRIPT) && words.contains(STARTER)
+                || key.is_some_and(|key| SCRIPTS.contains(&key))
+                    && words.contains(STARTER)
                 || Expression::each(text).any(|expression| expression.reads_starter())
         })
     }

@@ -39,6 +39,7 @@ fn each_way_to_read_who_started_a_run_is_seen() {
         "env: {ONE: \"${{ github[format('{0}_actor', 'triggering')] }}\"}",
         "env: {\"${{ github.triggering_actor }}\": 1}",
         "steps: [{run: \"gh run view --json x --jq .triggering_actor\"}]",
+        "steps: [{with: {script: \"return (await run()).data.triggering_actor\"}}]",
         &variable,
         &of_windows,
         &of_script,
