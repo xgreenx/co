@@ -983,6 +983,9 @@ impl Runs {
         places: NonZeroUsize,
         over: &mut Over,
     ) -> Result<Standing, RunsError> {
+        if mine.what.lane == Lane::Clippy {
+            return Ok(Standing::Aside);
+        }
         let (mut ahead, mut unread) = (Vec::new(), Vec::new());
         let mut taken = BTreeSet::new();
         let mut others = Vec::new();
@@ -1010,10 +1013,10 @@ impl Runs {
         for Seen { entry, alive, .. } in others {
             let same_lane = entry.what.lane == mine.what.lane;
             let alone =
-                (entry.what.alone || mine.what.alone) && entry.what.lane != Lane::Away;
+                (entry.what.alone || mine.what.alone) && entry.what.lane.is_here();
             // Those that wait are no bar: one decides at a time, and the next then sees who started.
             let alone = alone
-                || mine.quiet && entry.started.is_some() && entry.what.lane != Lane::Away;
+                || mine.quiet && entry.started.is_some() && entry.what.lane.is_here();
             if !alive
                 || entry.shut.is_some()
                 || !(same_lane || alone)

@@ -3,6 +3,7 @@
 use std::{
     collections::{
         BTreeMap,
+        BTreeSet,
         HashSet,
     },
     mem,
@@ -13,11 +14,13 @@ use co_core::{
     PullRequestRef,
     Repo,
     ScopedAnswer,
+    Sha,
 };
 use serde::de::DeserializeOwned;
 
 use crate::github::{
     ByPr,
+    MOST_KNOWN,
     Result,
     answers::{
         Answers,
@@ -42,6 +45,7 @@ use crate::github::{
         Fragment,
         InRepository,
         Nodes,
+        Oid,
     },
     pause::{
         Pauses,
@@ -472,6 +476,58 @@ impl Calls<'_> {
         texts: &[(&str, &str)],
     ) -> Result<T> {
         self.ask(|app| Ok(self.api.answer(query, texts, app)?.data))
+    }
+
+    /// What [`GitHub::known`](crate::GitHub::known) tells, by one query. One that GitHub refuses a part of is an error, and
+    /// so is a commit that the answer does not name: it would read as one that is not there.
+    pub(crate) fn known(
+        &self,
+        repo: &Repo,
+        commits: &BTreeSet<Sha>,
+    ) -> Result<BTreeSet<Sha>> {
+        if commits.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        if commits.len() > MOST_KNOWN {
+            return Err(GitHubError::TooMany {
+                what: format!("the question which of them {repo} knows"),
+                most: MOST_KNOWN,
+            });
+        }
+        let name = |commit: &Sha| format!("c{commit}");
+        let fields: String = commits
+            .iter()
+            .map(|commit| {
+                let oid = literal(commit.as_str());
+                format!(" {}: object(oid: {oid}) {{ oid }}", name(commit))
+            })
+            .collect();
+        let query = format!(
+            "query Known($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{{fields} }} }}"
+        );
+        let texts = [("owner", repo.owner()), ("name", repo.name())];
+        let failed = |stderr: String| GitHubError::Failed {
+            command: "gh api graphql".into(),
+            stderr,
+        };
+        let told = self.ask(|app| {
+            let told: Told<InRepository<BTreeMap<String, Option<Oid>>>> =
+                self.api.answer(&query, &texts, app)?;
+            if let Some(refused) = told.errors.into_iter().next() {
+                return Err(failed(refused.message));
+            }
+            told.data
+                .repository
+                .ok_or_else(|| GitHubError::Unreadable { repo: repo.clone() })
+        })?;
+        let mut known = BTreeSet::new();
+        for commit in commits {
+            let held = told
+                .get(&name(commit))
+                .ok_or_else(|| failed(format!("the answer does not tell of {commit}")))?;
+            known.extend(held.as_ref().map(|_| commit.clone()));
+        }
+        Ok(known)
     }
 
     /// Which of `runs`, check runs by id, GitHub never started for the account's billing: `Annotated::BATCH` of them per

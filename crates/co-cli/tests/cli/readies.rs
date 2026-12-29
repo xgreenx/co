@@ -137,6 +137,7 @@ impl Draft {
             base: ReviewBase::Branch("main".to_owned()),
             below: None,
             ours: true,
+            branch: None,
             draft: true,
             pushed: None,
         })

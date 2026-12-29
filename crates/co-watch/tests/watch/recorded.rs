@@ -16,7 +16,6 @@ use std::{
 
 use co_callers::{
     Index,
-    MainBranch,
     RECORD,
     Record,
     Sent,
@@ -204,7 +203,7 @@ impl World {
                 "links":{{"packages":{{}},"pieces":[]}}}}}}"#
         );
         self.shelf().keep(&Index::read(index.as_bytes())?, None)?;
-        self.shelf().keep_main(&MainBranch::At(commit.clone()))?;
+        self.shelf().keep_main(&commit)?;
         Ok(commit)
     }
 

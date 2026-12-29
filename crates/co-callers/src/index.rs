@@ -7,6 +7,7 @@ use crate::{
     Source,
     lints::Lints,
     reader::Taken as _,
+    remarks::Remarks,
     testcode::TestFiles,
     tests::Tests,
 };
@@ -72,9 +73,12 @@ pub struct Index {
     /// The types whose names clap or serde reads; none where nothing was compiled.
     #[serde(default)]
     pub(crate) shapes: Option<Vec<Shape>>,
-    /// Its tests, until a shelf keeps them apart from it; none where nothing was compiled, or other people wrote the code.
+    /// Its tests, until a shelf keeps them apart from it; none where nothing was compiled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) tests: Option<Tests>,
+    /// What clippy says of the commit, until a shelf keeps it apart from it; none where no compiler looked at all of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) remarks: Option<Remarks>,
     /// Who made it, by the place where it was kept.
     #[serde(skip)]
     pub(crate) source: Source,
@@ -259,7 +263,16 @@ impl Index {
                 .map(|(folder, package)| (cut(folder), cut(package)))
                 .collect()
         });
+        self.tests = self.tests.map(Tests::cut);
         self
+    }
+
+    /// The index without the list of its tests, by which nobody is to pick any.
+    pub fn without_tests(self) -> Index {
+        Index {
+            tests: None,
+            ..self
+        }
     }
 
     /// Tells that a part of the commit is missing: `what`, a sentence without its full stop, and `why`.
@@ -353,6 +366,7 @@ impl Index {
             (lints, more) => *lints = lints.take().or(more),
         }
         self.shapes = self.shapes.take().or(part.shapes);
+        self.remarks = self.remarks.take().or(part.remarks);
     }
 
     /// The index as a file holds it.

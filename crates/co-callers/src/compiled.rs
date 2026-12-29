@@ -31,6 +31,7 @@ use crate::{
     },
     links::Spoken,
     lints::Lock,
+    remarks::Remarks,
     texts::Ids,
     toolchain::{
         CLIPPY,
@@ -56,7 +57,10 @@ use co_facts::{
     Facts,
     Kind,
 };
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    de::IgnoredAny,
+};
 use std::{
     collections::{
         BTreeMap,
@@ -251,6 +255,9 @@ struct Message {
 #[derive(Debug, Deserialize)]
 struct Remark {
     level: String,
+    message: String,
+    /// The lint or the error that it is of.
+    code: Option<IgnoredAny>,
     rendered: Option<String>,
 }
 
@@ -263,12 +270,31 @@ impl Message {
         Some((&*self.target.as_ref()?.src_path, shown))
     }
 
+    /// What clippy says of the crate, as it is shown.
+    fn remark(&self) -> Option<&str> {
+        let remark = self.message.as_ref()?;
+        let is_told = ["warning", "error"]
+            .iter()
+            .any(|level| remark.level.starts_with(level));
+        let is_told = is_told && !remark.is_count();
+        remark.rendered.as_deref().filter(|_| is_told)
+    }
+
     /// The crate that it tells the end of, by its first file, and whether that was compiled with its tests.
     fn made(&self) -> Option<(&Path, bool)> {
         let built = self.target.as_ref()?;
         let made = self.reason == "compiler-artifact";
         let tests = self.profile.as_ref().is_some_and(|profile| profile.test);
         made.then_some((&*built.src_path, tests))
+    }
+}
+
+impl Remark {
+    /// Whether it counts those before it, which the compiler does at the end of a crate.
+    fn is_count(&self) -> bool {
+        self.code.is_none()
+            && (self.message.ends_with(" emitted")
+                || self.message.starts_with("aborting due to "))
     }
 }
 
@@ -730,6 +756,8 @@ pub struct Compiled {
     pub(crate) beside: BTreeMap<String, NoPart>,
     /// What cargo passes over while a feature is off, by its first file, with the features that it needs.
     pub(crate) off: BTreeMap<String, String>,
+    /// What clippy says of the crates of its workspaces.
+    pub(crate) said: Remarks,
     /// Which other compiler the project names, where a part was not read by this one.
     pub(crate) other_rust: Option<String>,
     /// Whether other people wrote all of this.
@@ -737,6 +765,23 @@ pub struct Compiled {
 }
 
 impl Compiled {
+    /// What clippy says of the commit; none where other people wrote it, or where something that may pass kept a part from
+    /// being looked at and nothing is said of the rest.
+    pub(crate) fn remarks(&self) -> Option<Remarks> {
+        let mut said = self.said.clone();
+        let parts = [&self.unread, &self.apart, &self.no_tests, &self.beside];
+        let mut is_whole = true;
+        for (place, why) in parts.into_iter().flatten() {
+            match why {
+                NoPart::InCommit(why) => {
+                    said.unread.insert(format!("`{place}`: {why}"));
+                }
+                _ => is_whole = false,
+            }
+        }
+        (!self.others && (is_whole || !said.is_clean())).then_some(said)
+    }
+
     /// Of how many crates it has the facts.
     fn crates(&self) -> usize {
         self.facts.values().map(Vec::len).sum()
@@ -757,6 +802,7 @@ impl Compiled {
         self.unread.extend(more.unread);
         self.beside.extend(more.beside);
         self.off.extend(more.off);
+        self.said.join(more.said);
     }
 }
 
@@ -1215,6 +1261,14 @@ impl Build<'_> {
             };
             if !workspace.tell_missing(&faults, &mut read.compiled) {
                 return Err(theirs(refused.into()));
+            }
+        }
+        for message in &messages {
+            let id = message.package_id.as_ref();
+            if id.is_some_and(|id| workspace.members.contains(id))
+                && let Some(text) = message.remark()
+            {
+                read.compiled.said.hear(text);
             }
         }
         for message in messages {

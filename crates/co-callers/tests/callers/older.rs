@@ -26,7 +26,6 @@ use co_callers::{
     Answer,
     Index,
     MAKER,
-    MainBranch,
     NoIndex,
     Reading,
     Shelf,
@@ -87,7 +86,7 @@ impl Case {
         let [head, main] = [4, 5].map(|n| {
             post.change(&[("    size();\n", &format!("    size();\n    {n};\n"))])
         });
-        let newest = MainBranch::At(main.clone());
+        let newest = main.clone();
         shelf.keep_main(&newest).expect("kept");
         let base = post.base.clone();
         let case = Case {
@@ -169,13 +168,13 @@ fn an_index_that_reads_less_replaces_none() {
     shelf
         .keep(&index(&head, &["b.ts"], fault), Some(&base))
         .expect("kept");
-    assert_eq!(shelf.fault(&head).expect("a look"), None);
+    assert_eq!(shelf.fault(&head, None).expect("a look"), None);
 
     shelf
         .keep(&index(&base, &["a.rs"], ""), None)
         .expect("kept");
     assert_eq!(kept(&base), (0, None));
-    let blamed = shelf.fault(&head).expect("a look");
+    let blamed = shelf.fault(&head, None).expect("a look");
     assert_eq!(blamed.as_deref(), Some("- No Rust: error"));
 }
 
@@ -191,7 +190,7 @@ fn an_older_index_answers_until_its_commit_is_read_again() {
     assert_eq!(case.older("before"), all);
     assert!(case.answers());
     for commit in &all {
-        let is_due = case.shelf.is_due(commit, Timestamp::UNIX_EPOCH);
+        let is_due = case.shelf.is_due(commit, None, Timestamp::UNIX_EPOCH);
         assert!(is_due.expect("a look"), "this version did not read it");
     }
 
@@ -308,13 +307,14 @@ fn a_stranger_s_older_index_answers_too() {
     assert!(folder.names().iter().all(|name| !name.contains("before")));
 }
 
-/// Break: keep the older indexes of a repository whose main nobody reads, which no reading of it ends.
+/// Breaks: keep the older indexes of a repository whose main nobody reads, which no reading of it ends; or refuse the word of an
+/// older version that none is read.
 #[test]
 fn the_older_indexes_go_where_no_main_is_read() {
     let case = Case::new();
     case.folder().update("before");
-    let unread = MainBranch::Unread("no such branch".to_owned());
-    case.shelf.keep_main(&unread).expect("kept");
+    let unread = r#"{"v1":{"unread":"no such branch"}}"#;
+    fs::write(case.folder().join("main.json"), unread).expect("written");
     case.drop_rest();
     let request = BTreeSet::from([case.base.clone(), case.head.clone()]);
     assert_eq!(case.older("before"), request);

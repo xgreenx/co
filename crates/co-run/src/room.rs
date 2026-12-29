@@ -97,8 +97,8 @@ impl Room {
     pub(crate) fn output(&self, place: &Path, lane: Lane, beside: bool) -> Output {
         let limits = match lane {
             Lane::Short => self.short,
-            Lane::Main | Lane::Away if beside => self.beside,
-            Lane::Main | Lane::Away => self.main,
+            Lane::Main | Lane::Away | Lane::Clippy if beside => self.beside,
+            Lane::Main | Lane::Away | Lane::Clippy => self.main,
         };
         Output {
             place: place.to_owned(),

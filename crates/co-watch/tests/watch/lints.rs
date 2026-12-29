@@ -31,9 +31,9 @@ use std::{
 };
 
 use co_callers::{
+    Asked,
     FenceError,
     Index,
-    MainBranch,
     NOT_KNOWN,
     NoIndex,
     SHOWN,
@@ -349,6 +349,7 @@ impl Case {
             base: ReviewBase::Branch(TRUNK.to_owned()),
             below: None,
             ours: true,
+            branch: None,
             draft: false,
             pushed: None,
         }]);
@@ -414,7 +415,6 @@ impl Case {
         };
         TurnServed {
             state: self.state(),
-            build: self.build.clone(),
             reviewed: Arc::clone(&self.open) as _,
             here: Computer {
                 places: vec![place],
@@ -730,7 +730,7 @@ fn a_change_is_told_what_the_build_of_its_head_finds() {
 }
 
 /// Breaks: take a head without its build for one that brings nothing; let it wait unheard for the next try of a build that
-/// failed, its own or the one of the commit that its branch began from; keep why to itself; or let a head that never
+/// failed, its own or the one of the commit that its branch began from, or for one of that commit that never comes; keep why to itself; or let a head that never
 /// compiles wait for ever, or one of a repository that nobody builds.
 #[test]
 fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
@@ -763,6 +763,9 @@ fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
     case.built(&head, &[NEXT]);
     shelf.keep_none(&case.base, None, not_now()).expect("kept");
     tells("the commit where the branch began: the disk is full", true);
+    let never = NoIndex::Never(Why::Hindered("error: no `Rail`".to_owned()));
+    shelf.keep_none(&case.base, None, never).expect("kept");
+    tells("the commit where the branch began: error: no `Rail`", true);
     shelf
         .keep(&Case::index(&case.base, &[]), None)
         .expect("kept");
@@ -780,16 +783,6 @@ fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
     let unread = linted.unread().expect("a line");
     assert!(unread.contains("no `Row`, at next.rs:1:19"), "{unread}");
     assert_eq!(case.refused(&linted), None);
-
-    let head = case.push(NEXT.file, "pub fn next(row: &Row) -> u8 {}\n");
-    let unread = MainBranch::Unread("it stands in no project".to_owned());
-    shelf.keep_main(&unread).expect("kept");
-    let linted = case.says(&head);
-    let stop = case.stops(&linted);
-    assert!(
-        matches!(stop, Some(Gap::Tool(_))),
-        "nobody builds it: {linted:?}"
-    );
 }
 
 /// Breaks: keep the package to itself; name it at each place; name the row of a crate for a script; or
@@ -1726,6 +1719,7 @@ fn heads_from_outside_have_their_own_time_of_a_pass_and_take_turns() {
         base: ReviewBase::Branch(TRUNK.to_owned()),
         below: None,
         ours,
+        branch: None,
         draft: false,
         pushed: None,
     };
@@ -1995,6 +1989,45 @@ fn a_find_in_a_file_that_is_shown_by_another_name_says_so() {
             "{says}"
         );
     }
+}
+
+/// Breaks: say nothing of the texts of a clone that no lint parsed, or of the guards of its contracts; hand on the name of a file
+/// as it stands; or leave out what its build finds.
+#[test]
+fn the_change_of_a_clone_is_told_by_its_build_alone() {
+    let mut case = Case::new();
+    case.build = case.asks().build;
+    let hidden = Found {
+        file: "onchain/program/src/ne\u{200b}xt.rs",
+        ..NEXT
+    };
+    let paths = ["a\\b.ts", "onchain/ne\nw.sol", "site/lamp.ts", hidden.file];
+    case.write(hidden.file, "pub fn next(row: &Row) {}\n");
+    case.write(paths[1], "contract New {}\n");
+    case.write(paths[2], "const lamp = 1;\n");
+    let head = case.push(paths[0], &large("f"));
+    case.built(&head, &[hidden]);
+    let rules = LintRules::of(&case.build).expect("the settings");
+    let origin = case.origin();
+    let asked = Asked {
+        clone: &origin,
+        base: case.base.clone(),
+        head,
+    };
+    let of = (&case.shelf(), &rules, &HeadBuild::Never);
+    let linted = Linter::in_clone(of, &asked, &paths.into());
+    let [found] = linted.finds.as_slice() else {
+        panic!("not one find: {linted:?}");
+    };
+    assert_eq!(found.file, NEXT.file);
+    let unread = linted.unread().expect("a line");
+    let another = "`ab.ts`, `onchain/new.sol`: its path has a sign that is left out here";
+    let not_parsed = "`site/lamp.ts`: a clone's texts are not parsed";
+    for said in [another, not_parsed] {
+        assert!(unread.contains(said), "{unread}");
+    }
+    let by_hand = linted.by_hand().expect("a line");
+    assert!(by_hand.contains("the guards of the contracts"), "{by_hand}");
 }
 
 /// Break: pass over a file that git can't be asked for, so that code in it stands unread and nobody hears of it.

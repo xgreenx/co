@@ -3586,15 +3586,11 @@ most = 3
 question = { name = "tested", text = "Which test goes this way?", card = "cards/developer.md:4" }
 "#;
 
-/// A project that names the repository of a [`Shop`].
-const PROJECTS: &str = "shop = [\"acme/shop\"]\n";
-
 /// The command names what a repository with Rust below its top gets, and changes nothing in it.
 #[test]
 fn a_rust_project_is_set_up_by_one_command() -> Outcome {
     let shop = Shop::with(&["rust/Cargo.toml"])?;
     shop.setting("questions.toml", ASKS_WAYS)?;
-    shop.setting("projects.toml", PROJECTS)?;
     let (code, said) = shop.set_up()?;
     assert_eq!(code, Some(0), "{said}");
     assert!(
@@ -3605,9 +3601,8 @@ fn a_rust_project_is_set_up_by_one_command() -> Outcome {
     Ok(())
 }
 
-/// What is missing is told and ends the command with 3: questions about the ways, a project that names the repository, the
-/// App on that account. Breaks: leave `asks_ways`, `compiled` or `reached` out of `SetUp::whole`; or refuse a company without
-/// projects.
+/// What is missing is told and ends the command with 3: questions about the ways, the App on that account. Breaks: leave
+/// `asks_ways` or `reached` out of `SetUp::whole`; or refuse a company without projects.
 #[test]
 fn a_project_hears_what_it_lacks() -> Outcome {
     let shop = Shop::with(&["Cargo.toml"])?;
@@ -3617,9 +3612,7 @@ fn a_project_hears_what_it_lacks() -> Outcome {
     fs::remove_file(shop.0.0.path().join("build/projects.toml"))?;
     shop.setting("questions.toml", ASKS_WAYS)?;
     let (code, said) = shop.set_up()?;
-    assert_eq!(code, Some(3), "{said}");
-    assert!(said.contains("names `acme/shop` in no project"), "{said}");
-    shop.setting("projects.toml", PROJECTS)?;
+    assert_eq!(code, Some(0), "{said}");
     shop.setting(
         "app.toml",
         "id = 1\nkey = \"~/app.pem\"\n\n[installations]\nada = 101\n",

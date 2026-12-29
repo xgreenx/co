@@ -284,6 +284,8 @@ pub(super) const TYPED: &[Typed] = &[
         0,
         "git tells the commits that go out and their texts",
     )]),
+    // The sample's settings turn no lint on, so nothing is asked about the change.
+    typed("developer", "callers lints --since HEAD~1"),
     typed("developer", "callers uses --since HEAD~1").may(&[grows(
         What::Programs,
         0,

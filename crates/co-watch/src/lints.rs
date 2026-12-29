@@ -175,6 +175,8 @@ const EVERY: Duration = Duration::from_secs(60);
 const NOT_YET: &str = "the compiler's lints have not looked yet: the head waits for its build, which takes a minute or two";
 /// What is said of them while the head of a stranger's request waits for its build.
 const LAST: &str = "the compiler's lints have not looked yet: a head from outside is built once nothing of ours waits, and a draft's after those that are ready";
+/// The same of a change of a clone that is built now.
+const POINTED: &str = "the compiler's lints have not looked yet: the daemon builds the change now, which takes minutes";
 /// What is said of them where a head waits for a build that no pass makes.
 const NOBODY: &str =
     "no open task links the request, so its head has no build that they wait for";
@@ -182,6 +184,10 @@ const NOBODY: &str =
 const NO_TESTS: &str = "the guards of the contracts: not checked, since tests run without them only where a request is known to be ours, which one that was linked just now is not yet";
 /// What is said of a request while nobody read which are open in its repository.
 const UNKNOWN: &str = "which requests are open in its repository is not read yet";
+/// What is said of the other lints for a change of a clone.
+const NOT_PARSED: &str = "a clone's texts are not parsed, since nobody knows who wrote them: the lints read those of a request, `co callers lints <its link>`";
+/// What is said there of the guards of its contracts.
+const NO_GUARDS: &str = "the guards of the contracts: not checked, since they are tried for a request of ours alone";
 /// The most bytes of code that are read at once, of a change or of a repository: they are held in memory several times.
 const MOST: u64 = 64 * 1024 * 1024;
 
@@ -259,6 +265,9 @@ trait MissText {
 
     /// Adds that the lints of `over` did not compare the files at `paths` with the repository, and `why`.
     fn miss_tree(&mut self, over: &OverTree, paths: &[&str], why: String);
+
+    /// Leaves the guards of the contracts among the files `touched` to a look by hand, where that lint of `rules` is on: `why`.
+    fn leave_guards(&mut self, rules: &LintRules, touched: &BTreeSet<&str>, why: &str);
 }
 
 impl MissText for Linted {
@@ -276,6 +285,15 @@ impl MissText for Linted {
             for path in paths.iter().filter(|path| lint.reads_text(path)) {
                 self.miss(lint.clone(), path, gap.clone());
             }
+        }
+    }
+
+    fn leave_guards(&mut self, rules: &LintRules, touched: &BTreeSet<&str>, why: &str) {
+        let guard = Lint::UNTESTED_GUARD;
+        if rules.mode(guard.name) != LintMode::Off
+            && touched.iter().any(|file| guard.reads(file))
+        {
+            self.by_hand.push(why.to_owned());
         }
     }
 }
@@ -334,7 +352,7 @@ impl Linter {
                     head: head.clone(),
                 };
                 Linter::by_compiler(
-                    (&shelf, &rules, built),
+                    (&shelf, &rules, &built),
                     &asked,
                     &touched,
                     &mut linted,
@@ -345,12 +363,7 @@ impl Linter {
                 linted.outside = true;
                 // The line of ours goes on last, past the cut of those whose number somebody else chooses.
                 let mut linted = linted.cut();
-                let guard = Lint::UNTESTED_GUARD;
-                if rules.mode(guard.name) != LintMode::Off
-                    && touched.iter().any(|file| guard.reads(file))
-                {
-                    linted.by_hand.push(NO_TESTS.to_owned());
-                }
+                linted.leave_guards(&rules, &touched, NO_TESTS);
                 Ok(linted)
             })?
     }
@@ -410,11 +423,32 @@ impl Linter {
         })
     }
 
+    /// What the lints of `rules` say of `asked`, a change to the files `touched` in a clone that a member stands in: those
+    /// that a compiler reads files for, by the indexes on `shelf` and as its build is `built`. The others do not look, and each
+    /// file says so.
+    pub fn in_clone(
+        (shelf, rules, built): (&Shelf, &LintRules, &HeadBuild),
+        asked: &Asked<'_>,
+        touched: &BTreeSet<&str>,
+    ) -> Linted {
+        let mut linted = Linted {
+            outside: true,
+            ..Linted::default()
+        };
+        for path in touched {
+            linted.miss_text(rules, path, &Gap::Tool(NOT_PARSED.to_owned()));
+        }
+        Linter::by_compiler((shelf, rules, built), asked, touched, &mut linted);
+        let mut linted = linted.cut();
+        linted.leave_guards(rules, touched, NO_GUARDS);
+        linted
+    }
+
     /// Adds to `linted` what `asked`, a change to the files `touched`, brings by the lints of `rules` that a compiler reads files for: the
     /// indexes on `shelf` tell. While its head waits for its build they have not looked. A change of files that no compiler
     /// reads brings nothing.
-    pub fn by_compiler(
-        (shelf, rules, built): (&Shelf, &LintRules, HeadBuild),
+    fn by_compiler(
+        (shelf, rules, built): (&Shelf, &LintRules, &HeadBuild),
         asked: &Asked<'_>,
         touched: &BTreeSet<&str>,
         linted: &mut Linted,
@@ -467,7 +501,11 @@ impl Linter {
             Ok(Brought::NotYet) => match built {
                 HeadBuild::Soon => Gap::NotYet(NOT_YET.to_owned()),
                 HeadBuild::Last => Gap::NotYet(LAST.to_owned()),
+                HeadBuild::Pointed => Gap::NotYet(POINTED.to_owned()),
                 HeadBuild::Never => Gap::Tool(NOBODY.to_owned()),
+                HeadBuild::Not(why) => {
+                    Gap::Tool(format!("the compiler's lints did not look: {why}"))
+                }
             },
             Ok(Brought::Not {
                 why,
@@ -622,7 +660,7 @@ impl Route for LintRoute {
 }
 
 /// When a head without an index is built.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HeadBuild {
     /// Within minutes: it is one of ours.
     Soon,
@@ -630,6 +668,10 @@ pub enum HeadBuild {
     Last,
     /// Never, as far as whoever asks waits for it. Whose it is nobody knows either.
     Never,
+    /// It is built now, as a change of a clone: nobody knows who wrote it.
+    Pointed,
+    /// Not by itself, for this reason, in one sentence.
+    Not(String),
 }
 
 impl HeadBuild {
@@ -642,8 +684,8 @@ impl HeadBuild {
     }
 
     /// Whether the head is known to be ours.
-    fn is_ours(self) -> bool {
-        self == HeadBuild::Soon
+    fn is_ours(&self) -> bool {
+        *self == HeadBuild::Soon
     }
 }
 

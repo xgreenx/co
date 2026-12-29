@@ -253,6 +253,11 @@ use co_watch::{
         LintAsk,
         LintRoute,
     },
+    pointed::{
+        PointAsk,
+        PointRoute,
+        Pointing,
+    },
     resolved::{
         Resolved as OpenRows,
         ResolvedTold,
@@ -369,6 +374,7 @@ enum Written {
     Question(Box<Asking>),
     Begun(NamedFiles),
     Lints(LintAsk),
+    Point(PointAsk),
 }
 
 impl Post {
@@ -651,6 +657,9 @@ impl Case {
                             .len(),
                     };
                     Answer::of(&taken.1.lock().expect("the queue").roomy.then_some(picture))
+                }
+                (PointRoute::NAME, Some(Written::Point(point)), _) => {
+                    Answer::of(&if point.waits { Pointing::Soon } else { Pointing::UnderWay })
                 }
                 (FilesRoute::NAME, ..) => Answer::of(&taken.1.lock().expect("the queue").settings),
                 (ShowRoute::NAME, Some(Written::Shown(id)), _) => Answer::of(&word(id, "local_team-lead")),

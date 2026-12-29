@@ -206,6 +206,14 @@ pub enum Starts<'a> {
     Copy(Box<Copies>),
     /// On another machine.
     There(Box<Sends<'a>>),
+    /// Nowhere: this says what it would find.
+    Said(Box<dyn SaysClippy + 'a>),
+}
+
+/// Says what Clippy finds in a commit without a run of it.
+pub trait SaysClippy {
+    /// Whether that of `what` is nothing, once each place that it finds is in `log`; else why it says nothing of it.
+    fn is_clean(&self, what: &What, log: &mut dyn Write) -> Result<bool, Refusal>;
 }
 
 /// A run in its own process. Its file is written from here alone, so an edit of the file changes nothing it does.
@@ -367,7 +375,7 @@ impl Turn {
         places: NonZeroUsize,
         over: &mut Over,
     ) -> Result<Standing, RunsError> {
-        self.entry.quiet = self.lane() != Lane::Away && self.quiet.holds();
+        self.entry.quiet = self.lane().is_here() && self.quiet.holds();
         self.runs.standing(&self.entry, places, over)
     }
 
@@ -390,12 +398,18 @@ impl Turn {
             self.hold()
         } else if let Starts::There(sends) = &starts {
             self.there(sends)
+        } else if let Starts::Said(says) = &starts {
+            self.said(&**says)
         } else if away && !matches!(starts, Starts::Script(_)) {
             End::Unstarted("its repository has no script for another machine".to_owned())
         } else {
             self.command(starts, folders)
         };
         match end {
+            End::Unstarted(_) if self.lane() == Lane::Clippy => {
+                self.entry.what.lane = Lane::Away;
+                return self.anew().map(Some);
+            }
             End::Refused | End::Unstarted(_) if self.entry.what.github.is_some() => {
                 self.entry.what.github = None;
                 return self.anew().map(Some);
@@ -586,6 +600,24 @@ impl Turn {
         });
         if let Err(error) = kept {
             tracing::warn!(id, %error, "co run: what the compiler offers to rewrite is not kept");
+        }
+    }
+
+    /// Its end by what `says` tells of its commit.
+    fn said(&self, says: &dyn SaysClippy) -> End {
+        let mut log = io::stdout();
+        match says.is_clean(&self.entry.what, &mut log) {
+            Ok(true) => End::Passed,
+            Ok(false) => End::Failed(Some(1)),
+            Err(why) => {
+                if let Err(error) = writeln!(
+                    log,
+                    "here: not said, so it goes to the other machine: {why}"
+                ) {
+                    tracing::warn!(%error, "co run: a line of the log is not written");
+                }
+                End::Unstarted(why.to_string())
+            }
         }
     }
 

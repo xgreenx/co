@@ -772,6 +772,41 @@ fn a_list_that_lacks_something_picks_every_test() -> Outcome {
     Ok(())
 }
 
+/// Breaks: hold the text of a whole commit at once, however long; or list each file for each piece of code that names it, however
+/// many that are.
+#[test]
+fn a_list_that_would_take_too_much_picks_every_test() -> Outcome {
+    let manifest =
+        "[package]\nname = \"wide\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    let long = format!("//{}\n", "a".repeat(98)).repeat(700_000);
+    let names = (0..1_001)
+        .map(|n| format!("#[test]\nfn t{n}() {{\n    let _ = \"a.txt\";\n}}\n"));
+    let names: String = names.collect();
+    let named: Vec<String> = (0..1_001).map(|n| format!("of/{n}/a.txt")).collect();
+    let named: Vec<(&str, &str)> = named.iter().map(|file| (file.as_str(), "")).collect();
+    for (code, more, why) in [
+        (&long, &[][..], "its code takes more than 64 MB"),
+        (
+            &names,
+            &named,
+            "its code names files more than 1000000 times",
+        ),
+    ] {
+        let files = [
+            ("Cargo.toml", manifest),
+            ("src/lib.rs", code),
+            ("README.md", "A kit\n"),
+        ];
+        let base = Base::of(&[&files, more].concat())?;
+        let found = base.affected(&Change("README.md", "A kit", "One kit"))?;
+        assert!(
+            matches!(&found.picked, Picked::All(all) if all.contains(why)),
+            "{why}"
+        );
+    }
+    Ok(())
+}
+
 /// The `Cargo.lock` by which a package `tool` below another workspace is one of its own.
 const TOOL_LOCK: (&str, &str) = (
     "tool/Cargo.lock",

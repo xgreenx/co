@@ -8,14 +8,25 @@ use std::{
     fs,
     iter,
     num::TryFromIntError,
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
     process::Command,
+    sync::{
+        Arc,
+        Mutex,
+        atomic::{
+            AtomicBool,
+            AtomicUsize,
+            Ordering,
+        },
+    },
 };
 
 use co_callers::{
-    Answer,
+    Answer as Followed,
     Index,
-    MainBranch,
     NoIndex,
     Shelf,
     TraceShelf,
@@ -34,7 +45,11 @@ use co_core::{
     Env,
     Home,
     SystemClock,
-    daemon::StoreId,
+    daemon::{
+        Request,
+        Route as _,
+        StoreId,
+    },
 };
 use co_fixtures::{
     Program as _,
@@ -42,12 +57,20 @@ use co_fixtures::{
         Repo as _,
         opened,
     },
+    renamed::Renamed,
     tasks::commit_id,
 };
 use co_github::{
     FetchLogin,
     PullRequest,
     Source,
+};
+use co_lints::{
+    Find,
+    Found,
+    Gap,
+    Lint,
+    Linted,
 };
 use co_review::{
     answers::Callers as _,
@@ -56,9 +79,28 @@ use co_review::{
         Checkout,
     },
 };
+use co_watch::{
+    lints::{
+        LintAsk,
+        LintRoute,
+    },
+    pointed::{
+        PointAsk,
+        PointRoute,
+        Pointed,
+        Pointing,
+    },
+};
+use jiff::Timestamp;
 use tempfile::TempDir;
 
-use crate::done::Done;
+use crate::{
+    done::Done,
+    stand_in::{
+        Answer,
+        StandIn,
+    },
+};
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -79,6 +121,8 @@ const FRESH: &str = r#"{"name":"fresh","at":{"file":"src/main.rs","line":3},"fir
 struct World {
     folder: TempDir,
     base: String,
+    /// The `co` that is asked.
+    program: PathBuf,
 }
 
 impl World {
@@ -98,7 +142,11 @@ impl World {
         fs::write(clone.join("callers.toml"), "entry = []\n")?;
         let base = clone.commit_all("a station");
         clone.holds_origins("main", &base);
-        Ok(World { folder, base })
+        Ok(World {
+            folder,
+            base,
+            program: env!("CARGO_BIN_EXE_co").into(),
+        })
     }
 
     /// Keeps the traces of `pr`, between `items` by their `calls`.
@@ -122,7 +170,7 @@ impl World {
 
     /// `co callers <args>` run from `session`.
     fn co_as(&self, session: &str, args: &[&str]) -> Outcome<Done> {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_co"));
+        let mut command = Command::new(&self.program);
         command
             .arg("callers")
             .args(args)
@@ -146,7 +194,7 @@ impl World {
         ))?;
         let path = env::var_os("PATH").unwrap_or_default();
         let paths = iter::once(tools).chain(env::split_paths(&path));
-        let mut command = Command::new(env!("CARGO_BIN_EXE_co"));
+        let mut command = Command::new(&self.program);
         command
             .arg("callers")
             .args(args)
@@ -244,12 +292,211 @@ fn the_tests_of_a_change_are_printed_by_program_and_name() -> Outcome {
     Ok(())
 }
 
+/// Breaks: refuse a clone whose repository no setting names; hand its change over where the daemon builds it by itself, or
+/// before it is asked; hand over again
+/// what builds already; take the end of the build for no answer; send whoever has no daemon to wait for
+/// one; or tell no name that git alone finds where the daemon refuses.
+#[test]
+fn a_clone_that_nobody_named_is_answered_by_a_build_of_its_own() -> Outcome {
+    let world = World::new()?;
+    let clone = world.folder.path().join("station");
+    let head = world.freshened()?;
+    let alone = world.co(&["of"])?;
+    assert!(alone.stderr.contains("`co daemon` starts one"), "{alone}");
+
+    let pointed = Pointed {
+        repo: "acme/station".parse()?,
+        base: world.base.parse()?,
+        head: head.parse()?,
+    };
+    let id = StoreId::of(&world.folder.path().join("tasks"))?;
+    let members = Home::at(world.folder.path()).members_dir(&id);
+    let pack = members.join(format!("pointed/acme/station/{}-{head}.pack", world.base));
+    let shelf = Shelf::of(&world.state()?, &pointed.repo).pointed();
+    let index = format!(r#"{{"commit":"{head}","items":[{FRESH}]}}"#);
+    let index = Index::read(index.as_bytes())?;
+    // Whether each ask waits, and its answer, the last first.
+    let mut stands = vec![
+        (true, Pointing::UnderWay),
+        (false, Pointing::UnderWay),
+        (false, Pointing::Rests),
+        (false, Pointing::Soon),
+    ];
+    let handed = pack.clone();
+    // The tests are told by the commit that the change starts from alone.
+    let start = Pointed {
+        head: pointed.base.clone(),
+        ..pointed.clone()
+    };
+    let tasks = world.folder.path().join("tasks");
+    StandIn {
+        home: world.folder.path(),
+        tasks: &tasks,
+    }
+    .serve(move |asked: Request<PointAsk>| {
+        assert_eq!(asked.route, PointRoute::NAME);
+        if ![&pointed, &start].contains(&&asked.ask.pointed) {
+            return Answer::refused("another change");
+        }
+        if handed.exists() {
+            assert!(asked.ask.waits);
+            fs::remove_file(&handed).expect("taken");
+            shelf.keep(&index, None).expect("kept");
+            return Answer::of(&Pointing::Rests);
+        }
+        let (waits, stands) = stands.pop().expect("one more answer");
+        assert_eq!(asked.ask.waits, waits);
+        Answer::of(&stands)
+    });
+    let soon = world.co(&["of"])?;
+    let said = "the head of an open request of ours is, within minutes";
+    assert!(soon.stderr.contains(said), "{soon}");
+    assert!(!pack.exists());
+    let built = world.co(&["of"])?;
+    let expected = format!(
+        "No entry point known for 1: fresh.\nBy the index of {}.\n",
+        &head[..7]
+    );
+    assert_eq!(built.stdout, expected, "{built}");
+    let long = world.co(&["tests"])?;
+    assert!(long.stderr.contains("the daemon builds it now"), "{long}");
+    assert!(
+        !pack.exists(),
+        "what builds already is not handed over again"
+    );
+    let again = world.co(&["of"])?;
+    assert_eq!(again.stdout, expected, "it is asked for once: {again}");
+    fs::write(clone.join("src/main.rs"), "fn main() {}\n\nfn stale() {}\n")?;
+    let stale = clone.commit_all("another function");
+    let uses = world.co(&["uses"])?;
+    assert_eq!(uses.code, Some(0), "git alone tells the names: {uses}");
+
+    // Both its commits were read, and another try comes later: the daemon, which knows no such change, is not asked.
+    let shelf = Shelf::of(&world.state()?, &"acme/station".parse()?).pointed();
+    for commit in [&world.base, &stale] {
+        let not_now = NoIndex::NotNow {
+            why: "no room".to_owned(),
+            again: Timestamp::MAX,
+        };
+        shelf.keep_none(&commit.parse()?, None, not_now)?;
+    }
+    let later = world.co(&["of"])?;
+    assert!(later.stderr.contains("no room; the next try"), "{later}");
+    Ok(())
+}
+
+/// Breaks: want a pull request of the change; parse its texts, or say that the lints found nothing in them; pass over what the
+/// compiler's lints did not look at, or have it wait for a daemon that does not run; call a change without code one without
+/// finds; or say that they found nothing where none is on.
+#[test]
+fn the_lints_of_a_change_in_a_clone_are_printed() -> Outcome {
+    let mut world = World::new()?;
+    let none = world.co(&["lints"])?;
+    let said = "No lint is on: `build/lints.toml` turns them on.\n";
+    assert_eq!(none.stdout, said, "{none}");
+    let company = Renamed::open()?;
+    company.at("").init("main");
+    world.program = company.at("bin/co");
+    world.program.copy_of(Path::new(env!("CARGO_BIN_EXE_co")))?;
+    fs::write(company.at("build/lints.toml"), "")?;
+    let clone = world.folder.path().join("station");
+    let calls = |many| format!("function f() {{\n{}}}\n", "  go();\n".repeat(many));
+    fs::write(clone.join("small.ts"), calls(1))?;
+    fs::write(clone.join("large.ts"), calls(201))?;
+    let base = clone.commit_all("two functions");
+    fs::write(clone.join("small.ts"), calls(202))?;
+    fs::write(clone.join("large.ts"), calls(203))?;
+    let head = clone.commit_all("they grow");
+    let found = world.co(&["lints", "--since", &base])?;
+    assert_eq!(found.code, Some(0), "{found}");
+    assert!(!found.stdout.contains("small.ts:1"), "{found}");
+    assert!(!found.stdout.contains("find nothing"), "{found}");
+    let unread = "`large.ts`, `small.ts`: a clone's texts are not parsed";
+    assert!(found.stdout.contains(unread), "{found}");
+    assert!(found.stdout.contains("`co daemon` starts one"), "{found}");
+    assert!(!found.stdout.contains("a minute or two"), "{found}");
+    let other = "a".repeat(40).parse()?;
+    let untouched = NoIndex::Never(Why::Untouched);
+    let shelf = Shelf::of(&world.state()?, &"acme/station".parse()?);
+    shelf.keep_none(&head.parse()?, Some(&other), untouched)?;
+    let found = world.co(&["lints", "--since", &base])?;
+    assert!(found.stdout.contains("`co daemon` starts one"), "{found}");
+
+    fs::write(clone.join("notes.txt"), "a note\n")?;
+    clone.commit_all("a note");
+    let nothing = world.co(&["lints", "--since", &head])?;
+    let said = "No lint reads a file that it changes.\n";
+    assert_eq!(nothing.stdout, said, "{nothing}");
+    Ok(())
+}
+
+/// Breaks: read the texts of a request here in place of the daemon, or leave out a part of its answer; ask it of another start
+/// than `--since` names, or print it as from there where it is not; or take a short id there, which the daemon can't read.
+#[test]
+fn the_lints_of_a_request_are_the_daemon_s_answer() -> Outcome {
+    let mut world = World::new()?;
+    let company = Renamed::open()?;
+    company.at("").init("main");
+    world.program = company.at("bin/co");
+    world.program.copy_of(Path::new(env!("CARGO_BIN_EXE_co")))?;
+    fs::write(company.at("build/lints.toml"), "")?;
+    let [base, head, since, outside] = ["a", "b", "c", "d"].map(commit_id);
+    let outside_s = outside.clone();
+    let asks = Arc::new(Mutex::new(Vec::new()));
+    let heard = Arc::clone(&asks);
+    let mut linted = Linted {
+        finds: vec![Found {
+            lint: Lint::NO_CALLER.name(),
+            file: "small.ts".into(),
+            find: Find {
+                line: 1,
+                key: "f".into(),
+                says: "`f` has 203 lines".into(),
+            },
+        }],
+        by_hand: vec!["a look by hand".into()],
+        ..Linted::default()
+    };
+    let gap = Gap::Tool("it is long".into());
+    linted.miss(Lint::NO_CALLER.name(), "large.ts", gap);
+    StandIn {
+        home: world.folder.path(),
+        tasks: &world.folder.path().join("tasks"),
+    }
+    .serve(move |asked: Request<LintAsk>| {
+        assert_eq!(asked.route, LintRoute::NAME);
+        linted.outside = asked.ask.base == outside_s;
+        heard.lock().expect("the asks").push(asked.ask);
+        Answer::of(&linted)
+    });
+    let ends = (base.as_str(), head.as_str());
+    let told = world.co_elsewhere(ends, &["lints", REQUEST])?;
+    let says =
+        "- small.ts:1: `f` has 203 lines\n- `large.ts`: it is long\n- a look by hand\n";
+    assert_eq!(told.stdout, says, "{told}");
+    world.co_elsewhere(ends, &["lints", REQUEST, "--since", since.as_str()])?;
+    let refused = world.co_elsewhere(ends, &["lints", REQUEST, "--since", "ccccccc"])?;
+    assert!(refused.stderr.contains("takes the full id"), "{refused}");
+    let refused =
+        world.co_elsewhere(ends, &["lints", REQUEST, "--since", outside.as_str()])?;
+    assert!(refused.stderr.contains("without `--since`"), "{refused}");
+    let ask = |base| LintAsk {
+        repo: "acme/station".parse().expect("a repository"),
+        base,
+        head: head.clone(),
+        pr: Some(REQUEST.parse().expect("a link")),
+    };
+    let asks = asks.lock().expect("the asks");
+    assert_eq!(*asks, [base, since, outside].map(ask));
+    Ok(())
+}
+
 /// Break: call it a fault that code in no language of the index has none, or a change that touches no code.
 #[test]
 fn a_repository_or_a_change_without_code_to_read_is_told_so() -> Outcome {
     let world = World::new()?;
     let shelf = Shelf::of(&world.state()?, &"acme/station".parse()?);
-    shelf.keep_main(&MainBranch::At(world.base.parse()?))?;
+    shelf.keep_main(&world.base.parse()?)?;
     for (nothing, said) in [
         (Why::NoCode, "this repository holds no code"),
         (Why::Untouched, "the change touches no code"),
@@ -259,6 +506,194 @@ fn a_repository_or_a_change_without_code_to_read_is_told_so() -> Outcome {
         let said = format!("co: co callers: {said} that can be read here\n");
         assert_eq!(told.stderr, said, "{told}");
     }
+    let head = world.freshened()?.parse()?;
+    let (untouched, by) = (NoIndex::Never(Why::Untouched), "a".repeat(40).parse()?);
+    shelf.keep_none(&head, Some(&by), untouched)?;
+    let told = world.co(&["of"])?;
+    assert!(
+        told.stderr.contains("`co daemon` starts one"),
+        "from another commit: {told}"
+    );
+    Ok(())
+}
+
+/// Breaks: count an index of the last commit for the answer from every commit; hand over again what was built, or what a request's build tried; wait for a
+/// build that goes on no more, or take one that goes on for that of a head of ours, or say no word of a daemon's that has not begun; or keep to itself why a build gave none.
+#[test]
+fn a_change_is_built_from_each_commit_that_it_is_asked_from() -> Outcome {
+    let mut world = World::new()?;
+    let company = Renamed::open()?;
+    company.at("").init("main");
+    world.program = company.at("bin/co");
+    world.program.copy_of(Path::new(env!("CARGO_BIN_EXE_co")))?;
+    fs::write(company.at("build/lints.toml"), "")?;
+    let clone = world.folder.path().join("station");
+    let grown = |name: &str| -> Outcome<String> {
+        fs::write(clone.join(format!("src/{name}.rs")), "fn f(_: &Row) {}\n")?;
+        Ok(clone.commit_all(name))
+    };
+    let later = grown("one")?;
+    grown("two")?;
+    let shelf = Shelf::of(&world.state()?, &"acme/station".parse()?).pointed();
+    let members = Home::at(world.folder.path())
+        .members_dir(&StoreId::of(&world.folder.path().join("tasks"))?);
+    let pointed = members.join("pointed/acme/station");
+    let builds = Arc::new(AtomicUsize::new(0));
+    let (built, base, asks) = (shelf.clone(), world.base.clone(), pointed);
+    let first = later.clone();
+    let count = Arc::clone(&builds);
+    let long = Arc::new(AtomicBool::new(false));
+    let goes_on = Arc::clone(&long);
+    StandIn {
+        home: world.folder.path(),
+        tasks: &world.folder.path().join("tasks"),
+    }
+    .serve(move |asked: Request<PointAsk>| {
+        if goes_on.load(Ordering::Relaxed) {
+            return Answer::of(&Pointing::UnderWay);
+        }
+        let Pointed { base: from, head, .. } = &asked.ask.pointed;
+        let pack = asks.join(format!("{from}-{head}.pack"));
+        if !asked.ask.waits || !pack.exists() {
+            return Answer::of(&Pointing::Rests);
+        }
+        fs::remove_file(&pack).expect("taken");
+        count.fetch_add(1, Ordering::Relaxed);
+        for commit in [from, head] {
+            let holds = match commit.as_str() {
+                commit if commit == base => &[][..],
+                commit if commit == first => &["one"],
+                _ => &["one", "two"],
+            };
+            let finds: Vec<String> = holds.iter().map(|name| {
+                format!(r#"{{"file":"src/{name}.rs","line":1,"lint":"free-function","key":"{name}","says":"fn {name}"}}"#)
+            })
+            .collect();
+            let index = format!(
+                r#"{{"commit":"{commit}","items":[],"files":null,"lints":{{"finds":[{}],"stored":[],"copies":[],"uncalled":[]}}}}"#,
+                finds.join(",")
+            );
+            let index = Index::read(index.as_bytes()).expect("an index");
+            built.keep(&index, None).expect("kept");
+        }
+        Answer::of(&Pointing::Rests)
+    });
+    let lints = |since: &str| -> Outcome<[bool; 2]> {
+        let told = world.co(&["lints", "--since", since])?;
+        assert_eq!(told.code, Some(0), "{told}");
+        Ok(["src/one.rs:1", "src/two.rs:1"].map(|at| told.stdout.contains(at)))
+    };
+    assert_eq!(lints(&later)?, [false, true]);
+    assert_eq!(lints(&world.base)?, [true, true]);
+    assert_eq!(lints(&later)?, [false, true]);
+    assert_eq!(builds.load(Ordering::Relaxed), 2);
+
+    let none = world.co(&["tests"])?;
+    assert!(none.stderr.contains("its build gave none"), "{none}");
+    let never = NoIndex::Never(Why::Hindered("error: no `Rail`".to_owned()));
+    shelf.keep_none(&world.base.parse()?, None, never.clone())?;
+    let none = world.co(&["tests"])?;
+    let said = "has a list of its tests: error: no `Rail`\n";
+    assert!(none.stderr.contains(said), "{none}");
+    let gap = world.co(&["lints"])?;
+    assert!(gap.stdout.contains("began: error: no `Rail`"), "{gap}");
+    let three = grown("three")?;
+    shelf.keep_none(&three.parse()?, None, never.clone())?;
+    let gap = world.co(&["lints"])?;
+    assert!(
+        gap.stdout.contains("did not look: error: no `Rail`"),
+        "{gap}"
+    );
+    // The head of a request, whose start the daemon tried already.
+    let four = grown("four")?;
+    let own = Shelf::of(&world.state()?, &"acme/station".parse()?);
+    own.keep_none(&world.base.parse()?, None, never)?;
+    world.indexed(&four, "")?;
+    let gap = world.co(&["lints"])?;
+    assert!(gap.stdout.contains("began: error: no `Rail`"), "{gap}");
+    assert_eq!(builds.load(Ordering::Relaxed), 2);
+    grown("five")?;
+    long.store(true, Ordering::Relaxed);
+    let gap = world.co(&["lints"])?;
+    let said = "the daemon builds the change now";
+    assert!(gap.stdout.contains(said), "{gap}");
+    Ok(())
+}
+
+/// Break: hand over no start whose index is there without the list of its tests, though the daemon would make that.
+#[test]
+fn a_start_with_an_index_and_no_list_of_its_tests_is_handed_over_once() -> Outcome {
+    let world = World::new()?;
+    world.freshened()?;
+    let base = world.base.clone();
+    let tasks = world.folder.path().join("tasks");
+    let members = Home::at(world.folder.path()).members_dir(&StoreId::of(&tasks)?);
+    let pack = members.join(format!("pointed/acme/station/{base}-{base}.pack"));
+    let shelf = Shelf::of(&world.state()?, &"acme/station".parse()?).pointed();
+    let behind = format!(r#"{{"commit":"{base}","items":[],"files":[]}}"#);
+    shelf.keep(&Index::read(behind.as_bytes())?, None)?;
+    let builds = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&builds);
+    StandIn {
+        home: world.folder.path(),
+        tasks: &tasks,
+    }
+    .serve(move |_: Request<PointAsk>| {
+        if fs::remove_file(&pack).is_ok() {
+            count.fetch_add(1, Ordering::Relaxed);
+            let index = format!(
+                r#"{{"commit":"{base}","items":[],"files":[],"tests":{{"commit":"{base}","left_out":[],"lacks":["`yard` is gone"],
+                    "scripts":{{}},"links":{{"packages":{{}},"pieces":[]}}}}}}"#
+            );
+            let index = Index::read(index.as_bytes()).expect("an index");
+            shelf.keep(&index, None).expect("kept");
+        }
+        Answer::of(&Pointing::Rests)
+    });
+    for _ in 0..2 {
+        let told = world.co(&["tests"])?;
+        assert!(told.stdout.contains("`yard` is gone"), "{told}");
+        assert_eq!(builds.load(Ordering::Relaxed), 1);
+    }
+    Ok(())
+}
+
+/// Breaks: have a change without code wait for its turn to be built, behind the builds of others; hand it over from one
+/// command; or keep the tests from it, which may read a text.
+#[test]
+fn a_change_without_code_is_told_so_before_anything_is_built() -> Outcome {
+    let world = World::new()?;
+    StandIn {
+        home: world.folder.path(),
+        tasks: &world.folder.path().join("tasks"),
+    }
+    .serve(|_: Request<PointAsk>| Answer::of(&Pointing::Rests));
+    let clone = world.folder.path().join("station");
+    fs::write(clone.join("README.md"), "A station.\n")?;
+    let head = clone.commit_all("a text");
+    let copies = world.state()?.join("copies/callers/acme");
+    fs::create_dir_all(&copies)?;
+    let copy = copies.join("station.git");
+    clone.run(&["clone", "-q", "--bare", ".", &copy.to_string_lossy()]);
+    let ends = (world.base.as_str(), head.as_str());
+    for told in [
+        world.co(&["of"])?,
+        world.co(&["traces"])?,
+        world.co_elsewhere(ends, &["of", REQUEST])?,
+        world.co_elsewhere(ends, &["traces", REQUEST])?,
+    ] {
+        let said = "co: co callers: the change touches no code that can be read here\n";
+        assert_eq!(told.stderr, said, "{told}");
+    }
+    let uses = world.co(&["uses"])?;
+    assert_eq!((uses.code, &*uses.stderr), (Some(0), ""), "{uses}");
+    let id = StoreId::of(&world.folder.path().join("tasks"))?;
+    let members = Home::at(world.folder.path()).members_dir(&id);
+    let pointed = members.join("pointed/acme/station");
+    assert!(!pointed.exists(), "nothing is handed over");
+    world.co(&["tests"])?;
+    let start = pointed.join(format!("{0}-{0}.pack", world.base));
+    assert!(start.exists(), "a test may read the text");
     Ok(())
 }
 
@@ -437,18 +872,18 @@ fn a_change_that_the_reader_s_clone_lacks_is_followed_from_its_own_base() -> Out
     };
     let by_hand = follow()?;
     assert!(
-        matches!(by_hand, Some(Answer::NoIndex { .. })),
+        matches!(by_hand, Some(Followed::NoIndex { .. })),
         "{by_hand:?}"
     );
     world.indexed(&base, "")?;
     let by_base = follow()?;
     assert!(
-        matches!(by_base, Some(Answer::NoIndex { .. })),
+        matches!(by_base, Some(Followed::NoIndex { .. })),
         "{by_base:?}"
     );
     world.indexed(&head, FRESH)?;
     let followed = follow()?;
-    let Some(Answer::Reaches(reaches)) = followed else {
+    let Some(Followed::Reaches(reaches)) = followed else {
         return Err(format!("not followed: {followed:?}").into());
     };
     let changed: Vec<&str> = reaches
@@ -734,7 +1169,8 @@ fn a_name_taken_away_tells_who_uses_it_in_the_project_s_other_repository() -> Ou
     fs::write(clone.join("src/args.rs"), args("trial"))?;
     let head = clone.commit_all("another name");
     let told = world.co(&["uses"])?;
-    let unread = "Not read: \"src/args.rs\", the Rust code that the change touches: its last commit is not built yet.\n";
+    let unread = "Not read: \"src/args.rs\", the Rust code that the change touches: it is not built: the daemon builds it, \
+                  and none runs. `co daemon` starts one.\n";
     assert!(told.stdout.starts_with(unread), "{told}");
     assert!(!told.stdout.contains("No script"), "{told}");
 
