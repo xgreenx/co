@@ -317,18 +317,33 @@ impl Reading {
     /// Writes each part to a file of `folder`, in place of those of another text, and gives the files in their order.
     pub fn write(&self, folder: &Path) -> io::Result<Vec<PathBuf>> {
         folder.make_own()?;
-        for file in fs::read_dir(folder)? {
-            let path = file?.path();
-            if Reading::is_part(&path) {
-                fs::remove_file(path)?;
-            }
-        }
+        Reading::clear(folder)?;
         let files = (1..).zip(&self.parts).map(|(number, part)| {
             let path = folder.join(format!("{number}{ENDING}"));
             fs::write(&path, part)?;
             Ok(path)
         });
         files.collect()
+    }
+
+    /// Takes a text away, `folder` too where nothing else lies in it. One that is not there is away already.
+    pub fn remove(folder: &Path) -> io::Result<()> {
+        let emptied = Reading::clear(folder).and_then(|()| fs::remove_dir(folder));
+        emptied.or_else(|error| match error.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::DirectoryNotEmpty => Ok(()),
+            _ => Err(error),
+        })
+    }
+
+    /// Takes the parts of a text out of `folder`.
+    fn clear(folder: &Path) -> io::Result<()> {
+        for file in fs::read_dir(folder)? {
+            let path = file?.path();
+            if Reading::is_part(&path) {
+                fs::remove_file(path)?;
+            }
+        }
+        Ok(())
     }
 
     /// Whether `path` is named as one of its parts: anything else in the folder is somebody's own.

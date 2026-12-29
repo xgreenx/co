@@ -118,7 +118,7 @@ impl Command for DiffArgs {
         let co = place.showing()?;
         let runs = Runs::home(place.home()?)?;
         let pr = match self.found(&co)? {
-            Found::Branch(change) if self.into.is_some() => {
+            Found::Branch(_) if self.into.is_some() => {
                 return Err(Refusal::new(format!(
                     "{} has no pull request yet: `co pr diff` without --into prints it.",
                     self.change
@@ -240,19 +240,24 @@ impl DiffArgs {
         )
     }
 
-    /// The one that writes `pr` to `folder` for its reader: what changed since their last verdict where they gave one, else all.
-    pub(crate) fn to_read(pr: &PullRequestRef, folder: PathBuf) -> DiffArgs {
-        DiffArgs {
+    /// Writes `pr` for its reader to files in `folder`: what changed since their last verdict where they gave one, else all.
+    pub(crate) fn to_read(
+        place: &crate::Company<'_>,
+        pr: &PullRequestRef,
+        folder: PathBuf,
+    ) -> Result<Vec<PathBuf>, Refusal> {
+        let asked = DiffArgs {
             change: ChangeName::PullRequest(pr.clone()),
             clone: PathBuf::from("."),
             since: true,
             on_behalf: None,
-            into: Some(folder),
-        }
+            into: Some(folder.clone()),
+        };
+        asked.files(place, pr, &folder)
     }
 
     /// Writes `pr` to files in `folder`, as [`Asked::written`] does.
-    pub(crate) fn files(
+    fn files(
         &self,
         place: &crate::Company<'_>,
         pr: &PullRequestRef,

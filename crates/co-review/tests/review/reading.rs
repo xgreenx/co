@@ -204,8 +204,8 @@ fn each_part_is_read_whole_and_nothing_is_lost() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave a part of the text before there, which a shorter one would then seem to end with; or remove a file that is
-/// no part.
+/// Breaks: leave a part of the text before there, which a shorter one would then seem to end with; remove a file that is no
+/// part; or fail at a text that is away.
 #[test]
 fn a_text_takes_the_place_of_the_one_before() -> Outcome {
     let suite = Suite::open()?;
@@ -220,6 +220,12 @@ fn a_text_takes_the_place_of_the_one_before() -> Outcome {
     };
     assert!(fs::read_to_string(file)?.ends_with("short\n"));
     assert_eq!(fs::read_dir(&folder)?.count(), 2);
+    Reading::remove(&folder)?;
+    assert_eq!(fs::read_dir(&folder)?.count(), 1);
+    fs::remove_file(folder.join("notes.md"))?;
+    Reading::remove(&folder)?;
+    assert!(!folder.exists());
+    Reading::remove(&folder)?;
     Ok(())
 }
 

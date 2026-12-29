@@ -235,6 +235,11 @@ impl ReviewForm {
             .join(format!("{repo}-{}{position}.json", request.number))
     }
 
+    /// The folder beside the form at `path` in which the change lies as its reviewer reads it.
+    pub fn text(path: &Path) -> PathBuf {
+        path.with_extension("")
+    }
+
     /// The one at `path`.
     pub fn read(path: &Path) -> Result<ReviewForm, FormError> {
         let bytes = fs::read(path).map_err(|source| match source.kind() {

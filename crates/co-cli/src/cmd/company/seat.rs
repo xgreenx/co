@@ -16,7 +16,10 @@ use co_watch::calls::{
     Taken,
 };
 
-use super::form::Forms;
+use super::{
+    diff::DiffArgs,
+    form::Forms,
+};
 use crate::{
     Checked,
     Command,
@@ -31,8 +34,9 @@ use crate::{
 };
 
 /// Take a review: the seat of this change that is open to your role, or without a link the one that has waited longest. It
-/// prints what the ask says that you get for it, and your verdict ends that ask. It writes the form of the review of a pull
-/// request to a file, which `co verdict <link>` hands in. A second time, for a review of yours that takes longer, it keeps
+/// prints what the ask says that you get for it, and your verdict ends that ask. It writes the change
+/// of a pull request to files that one read each takes whole, and the form of its review
+/// to a file, which `co verdict <link>` hands in. A second time, for a review of yours that takes longer, it keeps
 /// the seat for as long again, and the form as you filled it in.
 #[derive(Debug, Args)]
 pub struct SeatArgs {
@@ -58,10 +62,26 @@ impl Command for SeatArgs {
         if let ChangeName::PullRequest(pr) = &change {
             let github = place.github()?.with_reserve();
             let source = Source::github(place.build().fetches_as());
-            let written = Forms::of(place, place.store(&checked)?, None)
-                .and_then(|forms| forms.written(pr, (&github, &source)));
-            // The seat is taken: without a form its review is given all the same.
-            match written {
+            let forms = Forms::of(place, place.store(&checked)?, None);
+            // The seat is taken: without a text or a form its review is given all the same.
+            let text = forms.as_ref().map_err(Refusal::clone);
+            let text =
+                text.and_then(|forms| DiffArgs::to_read(place, pr, forms.text(pr)));
+            match text {
+                Ok(parts) => {
+                    ctx.out.print(format_args!(
+                        "The change to review, whole, with its callers and tests. Read the first part: it says what stands \
+                         in each, and only the last ones may be left out. `co pr diff` has no more.\n"
+                    ))?;
+                    for part in parts {
+                        ctx.out.print(format_args!("- {}\n", part.display()))?;
+                    }
+                }
+                Err(why) => ctx.out.print(format_args!(
+                    "The change is not written to files: {why}\n`co pr diff {pr}` prints it.\n"
+                ))?,
+            }
+            match forms.and_then(|forms| forms.written(pr, (&github, &source))) {
                 Ok(form) => ctx.out.print(format_args!(
                     "Your review's form: {}\nFill it in, then `co verdict {pr}` hands it in.\n",
                     form.display()
