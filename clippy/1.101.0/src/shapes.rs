@@ -35,6 +35,8 @@ use crate::facts::{
 
 /// The derives by which they are known.
 const DERIVES: [&str; 5] = ["Args", "Deserialize", "Parser", "Subcommand", "ValueEnum"];
+/// The derive that is told beside one of them: such a type is saved and read again.
+const WRITES: &str = "Serialize";
 /// The attributes that say more of them.
 const ATTRIBUTES: [&str; 4] = ["arg", "command", "serde", "value"];
 
@@ -73,9 +75,9 @@ impl<'tcx> Shaped<'tcx> for TyCtxt<'tcx> {
                 from.as_str().starts_with("clap") || from.as_str().starts_with("serde")
             })
             .map(|of| self.item_name(of).to_string())
-            .filter(|name| DERIVES.contains(&name.as_str()))
+            .filter(|name| name == WRITES || DERIVES.contains(&name.as_str()))
             .collect();
-        if derives.is_empty() {
+        if derives.iter().all(|name| name == WRITES) {
             return None;
         }
         let is_enum = self.def_kind(id) == DefKind::Enum;

@@ -205,118 +205,45 @@ pub enum Fewer {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-pub enum Caught {
-    Kept,
-    Old,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-pub enum Renamed {
-    Old,
-    Long { had: u8 },
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct Loses {
-    pub had: u8,
-    pub must: u8,
-    pub may: Option<u8>,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct Moves {
-    pub old: Option<u8>,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct Reads {
-    pub old: u8,
-    pub turned: u8,
-    pub stays: u8,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct Follows {
-    pub old: Option<u8>,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct Needs {
-    pub may: Option<u8>,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct Cased {
+pub struct Grown {
     pub had: u8,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-pub struct Parted {
-    pub must: u8,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(from = \"u8\", into = \"u8\")]
-pub struct Another {
-    pub had: u8,
-}
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct Stored {
-    pub had: u8,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Strict {
-    pub had: u8,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Shut {
-    pub had: u8,
-    pub gone: Option<u8>,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-pub enum Kinds {
-    Had,
-}
-
-#[derive(serde::Serialize)]
-pub struct Written {
+pub struct Turned {
     pub had: u8,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Spelled {
-    pub user_id: u8,
+    pub had: u8,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-pub enum Tagged {
-    One { had: u8 },
+pub struct Gone {
+    pub had: u8,
+}
+
+pub mod old {
+    #[derive(serde::Serialize, serde::Deserialize)]
+    pub struct Moved {
+        pub had: u8,
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-#[serde(untagged)]
-pub enum Loose {
-    Kept(u8),
-    Gone(bool),
-    Old(String),
+pub struct Same {
+    pub had: u8,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
-pub enum Fielded {
-    One { two_words: Option<u8> },
-    #[serde(rename_all = \"UPPERCASE\")]
-    Two { two_words: Option<u8> },
+#[derive(serde::Deserialize)]
+pub struct Read {
+    pub had: u8,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct Beside {
-    #[serde(flatten)]
-    pub part: Cased,
+#[derive(serde::Serialize)]
+pub struct Written {
+    pub had: u8,
 }
 ";
 
@@ -327,135 +254,46 @@ pub enum Fewer {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-pub enum Caught {
-    Kept,
-    #[serde(other)]
-    Any,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-pub enum Renamed {
-    #[serde(rename = \"Old\")]
-    New,
-    #[serde(alias = \"Long\")]
-    Short { had: u8, may: Option<u8> },
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct Loses {
+pub struct Grown {
     pub had: u8,
+    pub more: Option<u8>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-pub struct Moves {
-    pub new: Option<u8>,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct Reads {
-    #[serde(rename(serialize = \"new\", deserialize = \"old\"))]
-    pub new: u8,
-    #[serde(rename(deserialize = \"turned\", serialize = \"back\"))]
-    pub back: u8,
-    #[serde(rename = \"stays\")]
-    pub kept: u8,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct Follows {
-    #[serde(alias = \"old\")]
-    pub new: Option<u8>,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct Needs {
-    pub may: u8,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = \"UPPERCASE\")]
-pub struct Cased {
-    pub had: u8,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct Parted {
-    #[serde(flatten)]
-    pub part: Cased,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(from = \"u8\", into = \"u8\")]
-pub struct Another {
-    pub other: u8,
-}
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct Stored {
-    pub had: u8,
-    pub must: u8,
-    pub may: Option<u8>,
-    #[serde(default)]
-    pub spared: u8,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Strict {
-    pub had: u8,
-    pub may: Option<u8>,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Shut {
-    pub had: u8,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-pub enum Kinds {
-    Had,
-    New { with: u8 },
-}
-
-#[derive(serde::Serialize)]
-pub struct Written {
-    pub had: u8,
-    pub must: u8,
+pub struct Turned {
+    pub had: u16,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Spelled {
-    #[serde(rename = \"userId\")]
-    pub user_id: u8,
+    #[serde(alias = \"has\")]
+    pub had: u8,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(tag = \"kind\")]
-pub enum Tagged {
-    One { had: u8 },
+pub mod new {
+    #[derive(serde::Serialize, serde::Deserialize)]
+    pub struct Moved {
+        pub had: u8,
+    }
 }
 
+/// It says more of itself.
 #[derive(serde::Serialize, serde::Deserialize)]
-#[serde(untagged)]
-pub enum Loose {
-    Kept(u8),
-    #[serde(alias = \"Old\")]
-    New(String),
+pub struct Same {
+    /// And of its field.
+    pub had: u8,
+    #[serde(skip)]
+    pub spared: u8,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(rename_all_fields = \"camelCase\")]
-pub enum Fielded {
-    One { two_words: Option<u8> },
-    #[serde(rename_all = \"UPPERCASE\")]
-    Two { two_words: Option<u8> },
+#[derive(serde::Deserialize)]
+pub struct Read {
+    pub had: u16,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct Beside {
-    #[serde(flatten)]
-    pub piece: Cased,
-    pub must: u8,
+#[derive(serde::Serialize)]
+pub struct Written {
+    pub had: u16,
 }
 
 pub fn lent(oven: &Oven) -> bool {
@@ -901,39 +739,19 @@ fn a_new_function_that_belongs_on_a_type_is_named() {
     );
 }
 
-/// Breaks: ask about a new kind, about a field that may be missing or is not missed, about what only the version before can't
-/// read, about a type that is written alone or as another type, about a field that is stored under its old name, about what
-/// may stand in a flat field or the name of that field, or about a kind that is told by its form alone. Or miss a name that
-/// is read no more, or a new field beside a flat one that stays.
+/// Breaks: say nothing of a kind, a field, a field's type or an attribute of serde that changed, or of a type that is gone; or ask
+/// about one that moved, about a comment or a field that serde skips, or about a type that is written alone or read alone.
 #[test]
-fn a_change_of_a_stored_form_is_named_by_its_type() {
-    let brought = brings("stored-form");
-    let breaks: Vec<&str> = brought
-        .iter()
-        .filter_map(|says| says.split(": ").next())
-        .collect();
+fn a_saved_type_that_changed_or_went_is_asked_about() {
     assert_eq!(
-        breaks,
+        brings("stored-form"),
         [
-            "`Fewer` reads the kind `Old` no more",
-            "`Moves` reads what stood as `old` no more",
-            "`Needs` needs `may`, which a stored one may lack",
-            "`Cased` needs `HAD`, which a stored one may lack, and reads what stood as `had` no more",
-            "`Stored` needs `must`, which a stored one may lack",
-            "`Shut` refuses `gone`, which a stored one may have",
-            "`Spelled` needs `userId`, which a stored one may lack, and reads what stood as `user_id` no more",
-            "`Tagged` tells its kinds apart in another way",
-            "`Fielded` reads what stood as `One.two_words` no more",
+            "the saved type `Fewer` changed",
+            "the saved type `Grown` changed",
+            "the saved type `Turned` changed",
+            "the saved type `Spelled` changed",
+            "the saved type `Gone` is gone",
         ]
-    );
-    let unprovable = brings("stored-unprovable");
-    assert_eq!(unprovable.len(), 1, "{unprovable:?}");
-    let beside = "`Beside` needs `must`, which a stored one may lack: ";
-    assert!(unprovable[0].starts_with(beside), "{unprovable:?}");
-    assert_eq!(
-        brought[2],
-        "`Needs` needs `may`, which a stored one may lack: give `may` `#[serde(default)]`, or lay a `Needs` of the version \
-         before in `tests/stored/shop.Needs.json`, and let a test read it by the program's own reader and say what comes out"
     );
 }
 
@@ -1114,14 +932,7 @@ fn a_build_script_is_read() -> Outcome {
     let (finds, unread) = brings(&["kiln/build.rs"])?;
     assert_eq!(unread, BTreeMap::new());
     let of = |lint: &str, line| ("kiln/build.rs".to_owned(), lint.to_owned(), line);
-    assert_eq!(
-        finds,
-        [
-            of("free-function", 7),
-            of("copied-block", 12),
-            of("stored-form", 39)
-        ]
-    );
+    assert_eq!(finds, [of("free-function", 7), of("copied-block", 12)]);
     let (finds, _) = brings(&["kiln/copied/build.rs"])?;
     assert_eq!(finds, [], "it is no member");
     Ok(())
@@ -1145,7 +956,7 @@ fn what_a_lint_says_is_cut() -> Outcome {
         let commit = "a".repeat(40);
         let text = format!(
             r#"{{"commit":"{commit}","items":[],
-                "lints":{{"finds":[{finds}],"stored":[],"copies":[],"uncalled":[]}}}}"#
+                "lints":{{"finds":[{finds}],"copies":[],"uncalled":[]}}}}"#
         );
         Index::read(text.as_bytes())
     };
@@ -1202,20 +1013,35 @@ fn deep(name: &str) -> String {
 
 /// Breaks: find nothing where the code does not compile; take what stood there for new, also in a file for another system or
 /// in one that the change leaves alone, whichever of the two commits does not compile; or say that the lints which need
-/// types saw it.
+/// types saw it; or take a saved type for gone there.
 #[test]
 fn what_needs_no_types_is_found_where_the_code_does_not_compile() -> Outcome {
     let copied =
         format!("pub fn apart(first: i64, second: i64) -> i64 {{\n{BLOCK}    sum\n}}\n");
     let whole = format!(
-        "#[cfg(windows)]\nmod apart;\nmod left;\n{}{copied}",
+        "#[cfg(windows)]\nmod apart;\nmod left;\n\
+         #[derive(serde::Serialize, serde::Deserialize)]\npub struct Saved {{ pub had: u8 }}\n{}{copied}",
         deep("old")
     );
+    let package = |name: &str, more: &str| MANIFEST.replace("NAME", name) + more;
     let program = Program::of(&[
         (
             "Cargo.toml",
-            "[package]\nname = \"kiln\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+            &package("kiln", "[dependencies]\nserde = { path = \"serde\" }\n"),
         ),
+        (
+            "serde/Cargo.toml",
+            &package(
+                "serde",
+                "[dependencies]\nserde_derive = { path = \"../serde_derive\" }\n",
+            ),
+        ),
+        ("serde/src/lib.rs", SERDE),
+        (
+            "serde_derive/Cargo.toml",
+            &package("serde_derive", "[lib]\nproc-macro = true\n"),
+        ),
+        ("serde_derive/src/lib.rs", SERDE_DERIVE),
         ("src/lib.rs", &whole),
         ("src/apart.rs", &format!("{}{copied}", deep("there"))),
         ("src/left.rs", "pub fn idle() {}\n"),
@@ -1526,7 +1352,7 @@ fn a_copy_of_what_nobody_had_read_is_none() -> Outcome {
         let commit = "a".repeat(40);
         let text = format!(
             r#"{{"commit":"{commit}","items":[],"files":["src/lib.rs"{known}],
-                "lints":{{"finds":[],"stored":[],"copies":[{copies}],"uncalled":[]}}}}"#
+                "lints":{{"finds":[],"copies":[{copies}],"uncalled":[]}}}}"#
         );
         Index::read(text.as_bytes())
     };

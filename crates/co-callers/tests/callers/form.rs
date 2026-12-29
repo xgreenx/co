@@ -32,49 +32,6 @@ const WRITTEN: &str = r#"
     "test_files":{"more":["checks/**"]},
     "lints":{
         "finds":[{"file":"src/lamp.rs","line":3,"lint":"loop","key":"on","says":"a loop"}],
-        "stored":[
-            {
-                "file":"src/lamp.rs",
-                "line":3,
-                "path":"lamp::Lamp",
-                "strict":true,
-                "takes_any_kind":true,
-                "told_by":["kind"],
-                "fields":[
-                    {
-                        "name":{"writes":"on","reads":["on","lit"]},
-                        "kind":"Lit",
-                        "line":4,
-                        "required":true,
-                        "flat":"lamp::Rest",
-                        "of":{"Own":{"path":"lamp::Rest","of":[]}},
-                        "may_go":true
-                    }
-                ],
-                "kinds":[{"writes":"Lit","reads":["Lit"]}],
-                "reads_as":"Text",
-                "writes_as":{"Maybe":{"Number":"u8"}},
-                "is_half":true
-            }
-        ],
-        "kept":{
-            "marks":{
-                "socket":[{"trait":"lamp::Asks"}],
-                "named":[{"type":"lamp::Lamp","by":"lamp::FORM"}]
-            },
-            "holds":{"lamp::Lamp":["lamp::Rest"],"lamp::Rest":[]},
-            "passed":[{"path":"lamp::Lamp","by":"lamp::Asks"}],
-            "constants":{"lamp::FORM":{"value":"1","made_of":["src/lamp.rs"]}},
-            "texts":{
-                "lamp::Lamp":[
-                    {
-                        "file":"tests/stored/lamp.Lamp.json",
-                        "values":["{}"],
-                        "test":"lamp::reads"
-                    }
-                ]
-            }
-        },
         "copies":[
             {
                 "mark":11,

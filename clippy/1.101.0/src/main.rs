@@ -17,8 +17,6 @@ extern crate rustc_session;
 extern crate rustc_span;
 
 mod facts;
-mod forms;
-mod kept;
 mod lints;
 mod loops;
 mod opens;

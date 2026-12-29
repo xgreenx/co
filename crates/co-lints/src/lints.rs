@@ -234,16 +234,7 @@ impl Lint {
         },
         Lint {
             name: "stored-form",
-            question: "Does this read what the version before wrote?",
-            starts: LintMode::Told,
-            reads: &[],
-            compiled: RUST,
-            needs_types: true,
-            finds: Finds::InChange,
-        },
-        Lint {
-            name: "stored-unprovable",
-            question: "No test can show that this reads what the version before wrote. How do you know that it does?",
+            question: "Does backward compatibility matter for this change?",
             starts: LintMode::Told,
             reads: &[],
             compiled: RUST,
@@ -383,6 +374,9 @@ impl Lint {
     }
 }
 
+/// The lints of older versions that are no more. A company's settings may name them still, and nothing reads that.
+const ENDED: [&str; 1] = ["stored-unprovable"];
+
 /// `lints.toml`: what each lint does in a company.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -472,7 +466,10 @@ impl LintRules {
     pub fn of(build: &Build) -> Result<LintRules, LintsError> {
         let settings = build.read_if_there::<Settings>(LINTS)?.unwrap_or_default();
         let mut named = settings.lint.keys();
-        match named.find(|name| Lint::called(name.as_str()).is_none()) {
+        let is_unknown = |name: &&LintName| {
+            !ENDED.contains(&name.as_str()) && Lint::called(name.as_str()).is_none()
+        };
+        match named.find(is_unknown) {
             Some(name) => Err(LintsError::NoLint(name.clone())),
             None => Ok(LintRules(settings.asked.then_some(settings))),
         }
