@@ -642,7 +642,7 @@ fn a_start_with_an_index_and_no_list_of_its_tests_is_handed_over_once() -> Outco
         if fs::remove_file(&pack).is_ok() {
             count.fetch_add(1, Ordering::Relaxed);
             let index = format!(
-                r#"{{"commit":"{base}","items":[],"files":[],"tests":{{"commit":"{base}","left_out":[],"lacks":["`yard` is gone"],
+                r#"{{"commit":"{base}","items":[],"files":[],"tests":{{"commit":"{base}","files":[],"left_out":[],"lacks":["`yard` is gone"],
                     "scripts":{{}},"links":{{"packages":{{}},"pieces":[]}}}}}}"#
             );
             let index = Index::read(index.as_bytes()).expect("an index");
