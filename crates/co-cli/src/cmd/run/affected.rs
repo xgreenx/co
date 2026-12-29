@@ -65,8 +65,8 @@ impl Choice {
                      itself which it runs",
                 )),
                 (None, true) => Err(Refusal::new(
-                    "`--trial` picks the tests itself: `co run add --trial -- cargo test --workspace`, with `--test <file>` for \
-                     those of one file. A test that you name runs without it",
+                    "`--trial` and `--trials` pick the tests themselves: they go before `-- cargo test --workspace`, with \
+                     `--test <file>` for those of one file. A test that you name runs without them",
                 )),
             };
         };
@@ -165,7 +165,9 @@ impl Choice {
         let all = affected.known.len();
         let programs = affected.known.iter().map(|test| test.program.as_str());
         if let Some(lacking) = named.lacking(programs) {
-            return Err(Refusal::new(format!("the list has no test in `{lacking}`")));
+            return Err(Refusal::new(format!(
+                "the list has no test in `{lacking}`: it has none at this commit, or did not compile where the list was made"
+            )));
         }
         let since = match asks.trial {
             true => format!("the commit {}", commit.short_sha()),

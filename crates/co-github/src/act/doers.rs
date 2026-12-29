@@ -439,7 +439,7 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
         let one = slice::from_ref(pr);
         let checks = self
             .github
-            .checks(one)
+            .checks_now(one)
             .and_then(Answers::whole)
             .ok()?
             .get(pr)?

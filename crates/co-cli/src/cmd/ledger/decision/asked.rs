@@ -68,7 +68,7 @@ impl DecisionAdd {
             )),
             (_, None) => None,
         };
-        let text = format!("{} {words}", self.settles);
+        let text = format!("{} {words}", self.settles.as_deref().unwrap_or_default());
         let near = holding.map(|holding| {
             holding
                 .near(&text, NEAREST)
@@ -90,7 +90,7 @@ impl DecisionAdd {
         let flags = [
             ("said", self.said.map(|said| said.to_string())),
             ("source", self.source.as_ref().map(ToString::to_string)),
-            ("settles", Some(self.settles.clone())),
+            ("settles", Some(answer(self.settles.clone()))),
             ("task", self.task.as_ref().map(ToString::to_string)),
             ("keeps", self.keeps.clone()),
             ("words", self.word.is_none().then(|| words.to_owned())),

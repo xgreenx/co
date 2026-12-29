@@ -315,9 +315,7 @@ impl<'d> Common<'d> {
             staff: Arc::clone(&staff),
             here: daemon.here(),
         });
-        let checks = HeadChecks::of(github.clone(), Arc::clone(&room))
-            .told_by(daemon.parts.hooks());
-        let checks = Arc::new(checks);
+        let checks = daemon.keep_checks(&room);
         let queue = Runs::home(&daemon.home)
             .inspect_err(|error| {
                 tracing::error!(%error, "co daemon: no run tells of the time of its row, or keeps the place of its draft");
