@@ -314,7 +314,7 @@ impl Case {
         let lanes = company.at("build/lanes.toml");
         let settings = fs::read_to_string(&lanes).expect("the settings");
         let of = "[repo.\"ada/engine\"]";
-        let leaves = "[leaves]\nrepositories = [\"ada/engine\"]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
+        let leaves = "[leaves]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
                       [leaves.hosted.\"ada/engine\"]\nstarts = [\"sandbox-exec\"]\n";
         fs::write(&lanes, settings.replacen(of, &format!("{leaves}\n{of}"), 1))
             .expect("the settings");
@@ -805,7 +805,7 @@ fn a_run_records_its_adder_s_role_and_whether_they_send_it() {
         case.ended(id);
         let what = runs.one(id).expect("the run").entry.what;
         let role = role.map(RoleKey::from);
-        assert_eq!(what.adder, Adder { role, sends }, "{id}");
+        assert_eq!(what.adder, Adder { role }, "{id}");
         assert_eq!(what.server.is_some(), sends || id == 3, "{id}");
     }
 }
@@ -1320,7 +1320,7 @@ fn a_test_for_macos_alone_takes_no_answer_of_linux() {
     let ci = "ci = { check = \"ci\", covers = [\"cargo test\"] }";
     let named = "ci = { check = \"ci\", tests = \"Tests\", covers = [\"cargo test\"] }";
     let of = "[repo.\"ada/engine\"]";
-    let leaves = "[leaves]\nrepositories = [\"ada/engine\"]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
+    let leaves = "[leaves]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
                   [leaves.hosted.\"ada/engine\"]\nstarts = [\"sandbox-exec\"]\n";
     assert!(settings.contains(ci), "{settings}");
     let settings = settings.replacen(ci, named, 1);
@@ -1347,7 +1347,7 @@ fn a_whole_run_that_github_does_not_take_says_why() {
     let lanes = company.at("build/lanes.toml");
     let settings = fs::read_to_string(&lanes).expect("the settings");
     let of = "[repo.\"ada/engine\"]";
-    let leaves = "[leaves]\nrepositories = [\"ada/engine\"]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
+    let leaves = "[leaves]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
                   [leaves.whole.\"ada/engine\"]\nbranch = \"linux/\"\ntests = \"Tests\"\n";
     fs::write(&lanes, settings.replacen(of, &format!("{leaves}\n{of}"), 1))
         .expect("the settings");
@@ -1389,26 +1389,21 @@ fn a_whole_run_that_github_does_not_take_says_why() {
     case.ended(3);
 }
 
-/// Break: say nothing of a machine that is not there, and its adder waits for one.
+/// Breaks: say nothing of a machine that is not there, and its adder waits for one; or name one to a company that has none.
 #[test]
-fn a_run_without_another_machine_says_that_it_runs_here() {
+fn a_run_without_another_machine_runs_here_and_says_so_where_one_is_named() {
     let (company, case) = Case::scripted("");
     let lanes = company.at("build/lanes.toml");
     let settings = fs::read_to_string(&lanes).expect("the settings");
     let of = "[repo.\"ada/engine\"]";
-    for (machine, why) in [
-        ("", "`machine` of `[leaves]` names no other machine"),
-        ("machine = \"work/other\"\n", "there is no other machine"),
-    ] {
-        let leaves = "repositories = [\"ada/engine\"]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n";
-        let named =
+    for (machine, named) in [("", false), ("machine = \"work/other\"\n", true)] {
+        let leaves = "programs = [\"cargo test\"]\nunseen = []\nthreads = 4\n";
+        let written =
             settings.replacen(of, &format!("[leaves]\n{machine}{leaves}\n{of}"), 1);
-        fs::write(&lanes, named).expect("the settings");
+        fs::write(&lanes, written).expect("the settings");
         let said = case.passes("ada", &["add", "--", "cargo", "test", "a_name"]);
-        assert!(
-            said.contains(&format!("it runs on this machine: {why}\n")),
-            "{said}"
-        );
+        let told = "it runs on this machine: there is no other machine\n";
+        assert_eq!(said.contains(told), named, "{said}");
     }
     case.ended(2);
 }

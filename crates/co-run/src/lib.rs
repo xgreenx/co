@@ -48,6 +48,8 @@ pub use away::{
     Ended,
     GITHUB,
     Goes,
+    HeldMain,
+    Holds,
     Host,
     Hosted,
     JOB,

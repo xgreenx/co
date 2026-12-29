@@ -773,22 +773,21 @@ impl Lanes {
         self.leaves.as_ref()?.machine.as_deref()
     }
 
-    /// The folder of the machine that takes the runs of `repo`, below the home folder, with what may leave; none where a
-    /// script sends them, or nothing does. A repository that the settings name nowhere goes to the machine too, where
-    /// there is one.
+    /// The folder of the machine that takes the runs of `repo`, below the home folder, with what may leave: each goes that the
+    /// settings do not keep here. None where a script sends them, or no other machine is named.
     pub fn sends(&self, repo: &Repo) -> Option<(&Leaves, Option<&Path>)> {
         let leaves = self.leaves.as_ref()?;
         let machine = leaves.machine.as_deref();
-        let goes =
-            leaves.repositories.contains(repo) || machine.is_some() && !self.names(repo);
+        let goes = !leaves.stays(repo)
+            && self.script(repo, Lane::Away).is_none()
+            && (machine.is_some() || leaves.whole(repo).is_some());
         goes.then_some((leaves, machine))
     }
 
     /// Whether the settings say anything of `repo`.
     fn names(&self, repo: &Repo) -> bool {
         let leaves = self.leaves.as_ref();
-        self.repo.contains_key(repo)
-            || leaves.is_some_and(|leaves| leaves.repositories.contains(repo))
+        self.repo.contains_key(repo) || leaves.is_some_and(|leaves| leaves.stays(repo))
     }
 
     /// Whether `what` asks another machine first: its repository's runs go to one, and nothing binds it to this machine. A

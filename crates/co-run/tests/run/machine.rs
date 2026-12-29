@@ -46,6 +46,7 @@ impl Bench {
                 repo: "acme/tool".parse()?,
                 commit: COMMIT.parse()?,
                 shown: None,
+                private: None,
                 hosted: None,
                 runners: Runners::default(),
                 command: command.iter().map(|word| (*word).to_owned()).collect(),

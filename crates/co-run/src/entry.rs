@@ -67,9 +67,6 @@ pub struct Adder {
     /// Their role on the staff when they added it; none of who is no member.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<RoleKey>,
-    /// Whether they asked for another machine themselves: `server` has a reason also where nobody typed one.
-    #[serde(default, skip_serializing_if = "ops::Not::not")]
-    pub sends: bool,
 }
 
 /// What was asked of the queue.

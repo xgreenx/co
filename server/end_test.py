@@ -3,13 +3,16 @@
 python3 -I server/end_test.py
 """
 import fcntl
+import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import unittest
@@ -20,6 +23,8 @@ HOST = Path(__file__).resolve().parent / "host"
 sys.path.insert(0, str(HOST))
 import base  # noqa: E402
 import door  # noqa: E402
+import keep  # noqa: E402
+import recipes  # noqa: E402
 import stranger  # noqa: E402
 
 # Finds the order as the real machine does, then does what the test says.
@@ -31,28 +36,35 @@ word, kind = ordered["word"], ordered["kind"]
 def out(text): os.write(1, text.encode())
 {does}
 """
-JOB = "import sys; sys.path.insert(0, {host!r}); import job; from pathlib import Path; job.IMAGES = Path({images!r}); " \
-      "job.JOB = job.JOB.__class__(1, '1G', {seconds}); sys.exit(job.main())"
+JOB = "import sys; sys.path.insert(0, {host!r}); import job, recipes; from pathlib import Path; " \
+      "recipes.STORE = Path({store!r}); recipes.GUEST = Path({store!r}) / 'guest'; " \
+      "job.JOB = job.JOB.__class__(1, '1G', {seconds}); sys.exit(job.main(recipes.{kind}))"
 
 
 class End(unittest.TestCase):
-    def answer(self, does: str, seconds=20, kill_after=None, send=None, base=None, files=b"files") -> bytes:
+    def answer(self, does: str, seconds=20, kill_after=None, send=None, base=None, files=b"files",
+               kind="PUBLIC", image=True, **more) -> bytes:
         """What job.py writes while the machine does `does`. `send` goes in the order, `base` beside the image, and
-        `files` behind the order."""
+        `files` behind the order. The repository is of `kind`, and stands without an image where `image` says so."""
         with tempfile.TemporaryDirectory() as place:
             for name, text in {
                 "qemu-system-x86_64": QEMU.format(python=sys.executable, does=does), "qemu-img": "#!/bin/sh\n",
             }.items():
                 (Path(place) / name).write_text(text)
                 (Path(place) / name).chmod(0o755)
-            (Path(place) / "a").mkdir()
-            (Path(place) / "a" / "b.1.qcow2").touch()
-            (Path(place) / "a" / "b.qcow2").symlink_to("b.1.qcow2")
+            of = getattr(recipes, kind)
+            recipe, images = Path(place) / "guest" / of.recipes / "a", Path(place) / of.images / "a"
+            recipe.mkdir(parents=True)
+            (recipe / "b.env").touch()
+            images.mkdir(parents=True)
+            if image:
+                (images / "b.1.qcow2").touch()
+                (images / "b.qcow2").symlink_to("b.1.qcow2")
             if base:
-                (Path(place) / "a" / "b.1.commit").write_text(base + "\n")
-            order = {"repository": "a/b", "commit": "0" * 40, "command": ["true"], **({"send": send} if send else {})}
+                (images / "b.1.commit").write_text(base + "\n")
+            order = {"repository": "a/b", "commit": "0" * 40, "command": ["true"], **({"send": send} if send else {}), **more}
             job = subprocess.Popen(
-                [sys.executable, "-c", JOB.format(host=str(HOST), images=place, seconds=seconds)],
+                [sys.executable, "-c", JOB.format(host=str(HOST), store=place, seconds=seconds, kind=kind)],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={**os.environ, "PATH": f"{place}:{os.environ['PATH']}"},
             )
             try:
@@ -100,6 +112,25 @@ class End(unittest.TestCase):
             self.assertEqual(self.code(answer), 0)
         self.assertIn(b"\ntar\n", self.answer("out(f'{kind}\\n{word} 0\\n')"))
 
+    def test_a_private_job_hears_which_main_lies_here_for_the_next_image(self):
+        """Break: tell it nothing, so that the caller never brings one."""
+        base, does = "c" * 40, "out(f'{kind}\\n{word} 0\\n')"
+        answer = self.answer(does, send="diff", base=base, files=b"diff\nfiles", kind="PRIVATE", private=True)
+        self.assertTrue(answer.startswith(f"base {base} main none\nstarted ".encode()), answer)
+        self.assertEqual(door.code(answer[:200], answer[-100:]), 0)
+
+    def test_each_unit_refuses_the_jobs_of_the_other(self):
+        """Break: leave it to door.py alone."""
+        for kind, more in [("PUBLIC", {"private": True}), ("PRIVATE", {}), ("PRIVATE", {"private": "yes"})]:
+            answer = self.answer("out(f'{word} 0\\n')", kind=kind, **more)
+            self.assertEqual(answer, b"refused: a private repository has a door of its own\n", (kind, more))
+
+    def test_a_repository_with_a_recipe_waits_for_its_image(self):
+        """Breaks: refuse it for good; or have stranger.py make an image of it."""
+        for kind, more in [("PUBLIC", {}), ("PRIVATE", {"private": True})]:
+            answer = self.answer("out(f'{word} 0\\n')", kind=kind, image=False, **more)
+            self.assertEqual(answer, b"refused for now: the image of this repository is not made yet\n", kind)
+
     def test_files_of_no_known_kind_start_nothing(self):
         """Break: take any line for the kind of files."""
         answer = self.answer("out(f'{kind}\\n{word} 0\\n')", send="diff", base="c" * 40, files=b"zip\nfiles")
@@ -108,6 +139,103 @@ class End(unittest.TestCase):
 
     def test_no_answer_is_a_closed_server(self):
         self.assertEqual(self.code(b""), door.FULL)
+
+
+class Private(unittest.TestCase):
+    """Which repository is private, who takes its calls, and how its `main` comes in."""
+
+    def setUp(self):
+        place = tempfile.TemporaryDirectory()
+        self.addCleanup(place.cleanup)
+        self.store = Path(place.name)
+        for name in ("guest/private/ada/loom.env", "guest/private/ada/loom.sh", "guest/private/ada/loom.rs.env",
+                     "guest/repositories/ada/engine.env", "guest/repositories/ada/engine.sh", "guest/tools.sh"):
+            (self.store / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.store / name).write_text(name)
+        for name in ("private/ada", "images/ada"):
+            (self.store / name).mkdir(parents=True)
+        for name, value in {"STORE": self.store, "GUEST": self.store / "guest"}.items():
+            patch = mock.patch.object(recipes, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def bring(self, commit="a" * 40, before=None, repository="ada/loom", files=b"PACK and more") -> str:
+        line = json.dumps({"repository": repository, "commit": commit, "private": True, "keeps": before}).encode()
+        try:
+            return keep.take(line, io.BytesIO(files + hashlib.sha1(files).digest()))
+        except keep.Refused as why:
+            return str(why)
+
+    def test_the_door_asks_the_recipes_which_repository_is_private(self):
+        """Breaks: take the caller's word alone, or the recipes' alone; or read the name as it is written."""
+        def asked(repository, **more):
+            try:
+                return door.asked(json.dumps({"repository": repository, **more}).encode())
+            except ValueError as why:
+                return str(why)
+
+        self.assertEqual(asked("Ada/Loom", private=True), "build-private.sock")
+        self.assertEqual(asked("ada/loom", private=True, keeps=None), "build-keep.sock")
+        self.assertIn("the call does not say so", asked("Ada/Loom"))
+        self.assertIn("no recipe here", asked("ada/engine", private=True))
+        self.assertIn("no recipe here", asked("eve/new", private=True, keeps=None))
+        for public in ("ada/engine", "eve/new"):
+            self.assertEqual(asked(public), "build-job.sock")
+        for odd in (b"", b"[]", b"3", b"{", b"\xff"):
+            self.assertEqual(door.asked(odd), "build-job.sock", odd)
+
+    def test_a_main_takes_the_place_of_the_one_that_was_told(self):
+        """Breaks: let any call replace it; name the file as the caller spells it; or take a repository without a recipe."""
+        self.assertEqual(self.bring(), "a" * 40)
+        self.assertEqual(self.bring("b" * 40), "another main came meanwhile")
+        self.assertEqual(self.bring("b" * 40, before="a" * 40, repository="Ada/Loom"), "b" * 40)
+        self.assertEqual(keep.held("ada/loom"), "b" * 40)
+        self.assertEqual(sorted(path.name for path in (self.store / "private/ada").iterdir()), ["loom.lock", "loom.pack"])
+        for name in ("ada/engine", "eve/new"):
+            self.assertIn("no recipe here", self.bring(repository=name))
+        for name in ("../loom", "ada/..", "ada/loom/x", "ada/loom\n"):
+            self.assertEqual(self.bring(repository=name), "no such repository")
+
+    def test_a_pack_that_breaks_off_leaves_the_one_before_it(self):
+        """Breaks: keep what came of it; or take any file for a pack."""
+        self.bring()
+        line = json.dumps({"repository": "ada/loom", "commit": "b" * 40, "keeps": "a" * 40}).encode()
+        for files, why in [(b"PACK and mo", "did not come whole"), (b"", "did not come whole"), (b"no pack", "are no pack")]:
+            with self.assertRaisesRegex(keep.Refused, why):
+                keep.take(line, io.BytesIO(files))
+        with mock.patch.object(keep, "PACK_LIMIT", 10):
+            self.assertIn("larger than", self.bring("b" * 40, before="a" * 40))
+        self.assertEqual(keep.held("ada/loom"), "a" * 40)
+        self.assertFalse((self.store / "private/ada/loom.part").exists())
+
+    def test_an_image_gets_its_own_recipe_and_no_other(self):
+        """Breaks: hand over the whole folder, whose names and texts a stranger's machine then holds."""
+        self.bring()
+
+        def names(*of) -> list[str]:
+            with tarfile.open(fileobj=io.BytesIO(base.guest_files(*of)[0])) as tar:
+                return tar.getnames()
+
+        self.assertEqual(names(), ["tools.sh"])
+        self.assertEqual(names(recipes.PUBLIC, "ada/engine"), ["tools.sh", "repositories/ada/engine.env", "repositories/ada/engine.sh"])
+        private = ["tools.sh", "repositories/ada/loom.env", "repositories/ada/loom.sh", "main.pack"]
+        self.assertEqual(names(recipes.PRIVATE, "ada/loom"), private)
+
+    def test_a_private_repository_has_no_image_before_its_main_came(self):
+        """Breaks: ask GitHub for it; or end the look with an error each three minutes."""
+        with mock.patch.object(base, "prepared", side_effect=AssertionError("it is made")):
+            self.assertIsNone(base.main("ada/loom"))
+            self.bring()
+            with mock.patch.object(base.subprocess, "run", side_effect=AssertionError("GitHub is asked")):
+                self.assertEqual(base.state(recipes.PRIVATE, "ada/loom")[0], "a" * 40)
+
+    def test_what_has_no_recipe_leaves(self):
+        """Breaks: leave the image of a repository that became private; or take the file of `loom.rs` for one of `loom`."""
+        for name in ("images/ada/loom.qcow2", "images/ada/loom.17.qcow2", "images/ada/engine.17.commit", "private/ada/loom.pack",
+                     "private/ada/loom.rs.17.qcow2", "private/ada/engine.pack", "private/ada/loom.py.17.qcow2"):
+            (self.store / name).touch()
+        gone = [str(path.relative_to(self.store)) for kind in (recipes.PUBLIC, recipes.PRIVATE) for path in recipes.strays(kind)]
+        self.assertEqual(gone, ["images/ada/loom.17.qcow2", "images/ada/loom.qcow2", "private/ada/engine.pack", "private/ada/loom.py.17.qcow2"])
 
 
 # A call that never gets on ends itself, so that its test fails in place of waiting.
@@ -127,7 +255,7 @@ class Strangers(unittest.TestCase):
         (self.place / "recipes/ours/tool.env").touch()
         for name, value in {
             "IMAGES": self.place / "strangers", "OURS": self.place / "images", "RECIPES": self.place / "recipes",
-            "FREE": 0, "prepared": self.prepared,
+            "FREE": 0, "prepared": self.prepared, "guest_files": lambda: [],
         }.items():
             patch = mock.patch.object(stranger, name, value)
             patch.start()
@@ -135,7 +263,7 @@ class Strangers(unittest.TestCase):
         self.made = []
         self.fails = False
 
-    def prepared(self, command, made, size, hear, tries, says):
+    def prepared(self, command, made, size, hear, tries, says, files):
         self.made.append((command[2:], size.seconds, size.threads))
         hear(b"\x1b[2Jlog")
         if self.fails:
@@ -234,9 +362,9 @@ class Strangers(unittest.TestCase):
         }.items():
             (self.place / "bin" / name).write_text(text)
             (self.place / "bin" / name).chmod(0o755)
-        start = "import sys; sys.path.insert(0, {host!r}); import job, stranger; from pathlib import Path; " \
-                "job.IMAGES = Path({place!r}) / 'images'; job.ASKS = {place!r} + '/asks'; " \
-                "stranger.IMAGES = Path({place!r}) / 'strangers'; sys.exit(job.main())"
+        start = "import sys; sys.path.insert(0, {host!r}); import job, recipes, stranger; from pathlib import Path; " \
+                "recipes.STORE = Path({place!r}); recipes.GUEST = Path({place!r}) / 'guest'; job.ASKS = {place!r} + '/asks'; " \
+                "stranger.IMAGES = Path({place!r}) / 'strangers'; sys.exit(job.main(recipes.PUBLIC))"
 
         def answer(send, files) -> bytes:
             order = {"repository": "Ada/loom.rs", "commit": "0" * 40, "command": ["true"], "send": send}
@@ -332,26 +460,27 @@ class Images(unittest.TestCase):
         place = tempfile.TemporaryDirectory()
         self.addCleanup(place.cleanup)
         self.store = Path(place.name)
-        recipes = self.store / "guest/repositories/ada"
-        for folder in (recipes, self.store / "images"):
+        recipe = self.store / "guest/repositories/ada"
+        for folder in (recipe, self.store / "images"):
             folder.mkdir(parents=True)
-        self.builds = recipes / "engine.build.sh"
+        (self.store / "turn").touch()
+        self.builds = recipe / "engine.build.sh"
         self.builds.touch()
         self.main, self.files, self.day, self.fails, self.made = "a", "files", "monday", {}, []
         self.tried = []
         seconds = iter(range(100, 200))
         for name, value in {
-            "STORE": self.store, "HERE": self.store / "host", "prepared": self.prepared,
-            "state": lambda repository: (self.main * 40, self.files, self.day),
+            (recipes, "STORE"): self.store, (recipes, "GUEST"): self.store / "guest", (base, "prepared"): self.prepared,
+            (base, "state"): lambda kind, repository: (self.main * 40, self.files, self.day),
         }.items():
-            patch = mock.patch.object(base, name, value)
+            patch = mock.patch.object(*name, value)
             patch.start()
             self.addCleanup(patch.stop)
         clock = mock.patch.object(base.time, "time", lambda: next(seconds))
         clock.start()
         self.addCleanup(clock.stop)
 
-    def prepared(self, command, made, size, hear, tries, says, start=None):
+    def prepared(self, command, made, size, hear, tries, says, files, start=None):
         way = "step" if start else "full"
         self.tried.append(way)
         if way in self.fails:
@@ -554,6 +683,51 @@ class NextMain(unittest.TestCase):
             self.assertEqual((Path(place) / "built").read_text(), "two part false\n")
             self.assertEqual((checkout / "same").stat().st_mtime, 1)
             self.assertNotEqual((checkout / "changed").stat().st_mtime, 1)
+
+
+class BroughtMain(unittest.TestCase):
+    """guest/main.sh, over the pack that the queue makes of one commit."""
+
+    def test_a_checkout_stands_on_the_commit_and_keeps_the_files_that_are_the_same(self):
+        """Breaks: write each file anew; keep a file that the new main lacks; or leave out `origin/main`, by which a test finds
+        what a branch changed."""
+        with tempfile.TemporaryDirectory() as place:
+            origin, checkout = Path(place) / "origin", Path(place) / "checkout"
+
+            def git(*words, at=origin, **more):
+                own = ["git", "-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "core.hooksPath=/dev/null", *words]
+                return subprocess.run(own, cwd=at, check=True, stdout=subprocess.PIPE, **more).stdout
+
+            def comes() -> str:
+                """The newest commit of `origin`, brought into the checkout."""
+                commit = git("rev-parse", "HEAD").decode().strip()
+                listed = git("rev-list", "--objects", "--no-walk", commit).splitlines()
+                files = git("pack-objects", "--quiet", "--stdout", input=b"".join(line.split()[0] + b"\n" for line in listed))
+                (Path(place) / "main.pack").write_bytes(f"{commit}\n".encode() + files)
+                subprocess.run(["bash", str(HOST.parent / "guest" / "main.sh"), "../main.pack"], cwd=checkout, check=True)
+                return commit
+
+            for folder in (origin, checkout):
+                folder.mkdir()
+                git("init", "-q", at=folder)
+            for name in ("same", "changed", "gone"):
+                (origin / name).write_text("one")
+            git("add", "-A")
+            git("commit", "-q", "-m", "one")
+            comes()
+            os.utime(checkout / "same", (1, 1))
+            (origin / "changed").write_text("two")
+            (origin / "gone").unlink()
+            # A `main` that was written anew holds nothing of the one before.
+            git("checkout", "-q", "--orphan", "anew")
+            git("add", "-A")
+            git("commit", "-q", "-m", "two")
+            commit = comes()
+            self.assertEqual({path.name: path.read_text() for path in checkout.iterdir() if path.is_file()}, {"same": "one", "changed": "two"})
+            self.assertEqual((checkout / "same").stat().st_mtime, 1)
+            git("commit", "-q", "--allow-empty", "-m", "job", at=checkout)
+            self.assertEqual(git("merge-base", "HEAD", "origin/main", at=checkout).decode().strip(), commit)
+            self.assertEqual(git("status", "--porcelain", at=checkout), b"")
 
 
 class Checkout(unittest.TestCase):

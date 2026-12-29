@@ -45,6 +45,8 @@ pub(crate) struct Shown {
     pub(crate) main: Sha,
     /// The heads of all branches and pull requests.
     pub(crate) heads: BTreeSet<Sha>,
+    /// Whether no stranger reads the repository.
+    pub(crate) private: bool,
 }
 
 /// What GitHub shows of a repository, asked for on a thread of its own while the files of a run are read.
@@ -52,17 +54,18 @@ pub(crate) struct Shown {
 pub struct Look(Begun<Result<Shown, Stays>>);
 
 impl Look {
-    /// Asks `address` for `repo` with `runner`; the clone gets the head of its default branch.
+    /// Asks `address` for `repo` with `runner`; the clone gets the head of its default branch. A private one may leave where the settings
+    /// say which ones stay: `privately`.
     pub(crate) fn begin(
         address: &str,
         runner: Arc<dyn CommandRunner + Send + Sync>,
         clone: &Path,
-        repo: &Repo,
+        (repo, privately): (&Repo, bool),
     ) -> Look {
         let (address, clone, repo) = (address.to_owned(), clone.to_owned(), repo.clone());
         Look(Begun::by(move || {
             let (address, clone, runner) = (address.as_str(), clone.as_path(), &*runner);
-            GitHub { address, runner }.shown(&Git::of(clone, runner), &repo)
+            GitHub { address, runner }.shown(&Git::of(clone, runner), (&repo, privately))
         }))
     }
 
@@ -108,12 +111,21 @@ impl GitHub<'_> {
     }
 
     /// What it shows of `repo`. The head of its default branch is in the clone then: without it, what the clone has of that
-    /// branch would count as shown to nobody.
-    pub(crate) fn shown(&self, git: &Git<'_>, repo: &Repo) -> Result<Shown, Stays> {
+    /// branch would count as shown to nobody. `privately` asks for a private one once more by the clone's own git,
+    /// which signs in.
+    pub(crate) fn shown(
+        &self,
+        git: &Git<'_>,
+        (repo, privately): (&Repo, bool),
+    ) -> Result<Shown, Stays> {
         let from = format!("{}/{repo}", self.address);
-        let asked = self.ask(Path::new("/"), &["ls-remote", &from], NAMES)?;
-        if asked.said().contains(HIDDEN) {
+        let mut asked = self.ask(Path::new("/"), &["ls-remote", &from], NAMES)?;
+        let private = asked.said().contains(HIDDEN);
+        if private && !privately {
             return Err(Stays::here("GitHub shows its repository to no stranger"));
+        }
+        if private {
+            asked = git.signed_in(&["ls-remote", &from], NAMES)?;
         }
         if !asked.succeeded() {
             return Err(Stays::Shut("GitHub does not answer".to_owned()));
@@ -140,13 +152,18 @@ impl GitHub<'_> {
                 &from,
                 main.as_str(),
             ];
-            if !self.ask(git.clone, &words, FETCH)?.succeeded() {
+            let fetched = match private {
+                true => git.signed_in(&words, FETCH)?,
+                false => self.ask(git.clone, &words, FETCH)?,
+            };
+            if !fetched.succeeded() {
                 return Err(Stays::Shut("GitHub does not hand out its main".to_owned()));
             }
         }
         Ok(Shown {
             main,
             heads: heads.into_values().collect(),
+            private,
         })
     }
 }

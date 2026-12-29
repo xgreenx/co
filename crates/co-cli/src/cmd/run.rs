@@ -1264,7 +1264,6 @@ impl AddArgs {
                 queue.unnamed(&files, &self.command, self.commit.as_ref())?;
             }
         }
-        let sends = self.server.is_some() && self.push.is_none();
         let server = match queue.foreign(&files.clone)? {
             Some(why) if self.mac.is_some() => {
                 return Err(Refusal::new(format!("no `--mac` here: {why}")))
@@ -1333,7 +1332,7 @@ impl AddArgs {
             picked,
             push: self.push.map(|push| OfPush::Checks(push.run)),
             joins: None,
-            adder: Adder { role, sends },
+            adder: Adder { role },
         };
         // Its answer takes the longest, so all else goes on beside it. What fails here is told where the answer is read.
         if let Some((repo, _)) = Queue::answers(&what, lanes)
@@ -1387,15 +1386,9 @@ impl AddArgs {
                               folder until it ends"
                 .to_owned(),
         };
-        let new = match (&what.repo, lanes.leaving()) {
-            (Some(repo), Some(leaves))
-                if lane == Lane::Away
-                    && leaves.changes_of(repo)
-                    && what.push.is_none() =>
-            {
-                what.new_files()?
-            }
-            _ => Vec::new(),
+        let new = match lane == Lane::Away && what.push.is_none() {
+            true => what.new_files()?,
+            false => Vec::new(),
         };
         let untold = match new.is_empty() {
             true => String::new(),

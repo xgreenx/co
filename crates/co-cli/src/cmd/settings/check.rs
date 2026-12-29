@@ -190,7 +190,6 @@ impl Found {
         found.tables(&build, expected.as_ref())?;
         found.unreleased(&build);
         found.members(&build, expected.as_ref(), staff);
-        found.guards(&build);
         found.recorder(&build);
         found.programs(&build);
         found.started(&root, &build);
@@ -551,19 +550,6 @@ impl Found {
         if files.stands() {
             self.hold("build/memory.toml", files.check());
         }
-    }
-
-    /// Each role and repository that `[leaves]` of `lanes.toml` guards is one it can guard: one spelled wrong lets the changes
-    /// go that it was to keep.
-    fn guards(&mut self, build: &Build) {
-        // A table that does not read is told where the tables are.
-        let (Ok(lanes), Ok(roles)) = (Lanes::of(build), build.roles()) else {
-            return;
-        };
-        let idle = lanes.leaving().map(|leaves| leaves.idle_guards(&roles));
-        let idle = idle.into_iter().flatten();
-        self.wrong
-            .extend(idle.map(|name| format!("build/lanes.toml: `guarded` names {name}")));
     }
 
     /// The queue and the other machine start the program that `[record]` of `lanes.toml` needs.

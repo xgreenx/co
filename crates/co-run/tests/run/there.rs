@@ -38,6 +38,7 @@ use nix::{
 
 use super::{
     CALLED,
+    HIDDEN,
     Machine as Queue,
     OFFERS,
     SAYS,
@@ -45,7 +46,6 @@ use super::{
     away::{
         Bench,
         EVERY,
-        LISTED,
         Outcome,
         SETTINGS,
         SHARED,
@@ -281,6 +281,65 @@ fn the_files_go_as_they_were_when_the_run_was_added() -> Outcome {
         queue.output(id)
     );
     assert_eq!(queue.runs.one(id)?.entry.tested, Some(Tested::Ran(3)));
+    Ok(())
+}
+
+/// Breaks: say nothing of a private repository; leave its `main` to be fetched there; bring one that the machine has; bring one
+/// that the search stops; or keep from the run's owner what became of it.
+#[test]
+fn a_private_repository_s_main_goes_over_once_for_the_next_image() -> Outcome {
+    let bench = Bench::with(&format!("{SETTINGS}here = []\n"))?;
+    let brought = bench.folder().join("brought");
+    let main = bench.head()?;
+    let runs = |bench: &Bench, holds: &str| -> Outcome<String> {
+        let queue = Queue::new();
+        let call = format!(
+            "read -r order\ncase $order in\n*'\"keeps\"'*) printf '%s\\n' \"$order\" > '{brought}'; cat >> '{brought}'; \
+             echo \"$order\" | sed 's/.*\"commit\":\"\\([0-9a-f]*\\)\".*/kept \\1/'; exit;;\n\
+             *'\"private\":true'*) echo 'base none main {holds}';;\nesac\n\
+             echo \"$order\" > '{sent}'\ncat > /dev/null\n{STARTED}\n{PASSED}\n{}",
+            ends(0),
+            brought = brought.display(),
+            sent = bench.folder().join("sent").display(),
+        );
+        let what = bench.run(&TEST)?;
+        let hidden = [(HIDDEN, bench.folder())];
+        let id = queue.sent_with(bench, what, &call, &hidden)?;
+        let end = queue.ended(id);
+        assert_eq!(end, State::Ended(End::Passed), "{}", queue.output(id));
+        Ok(queue.output(id))
+    };
+    let older = "d".repeat(40);
+    for (holds, keeps) in [
+        ("none", "null".to_owned()),
+        (older.as_str(), format!("\"{older}\"")),
+    ] {
+        let log = runs(&bench, holds)?;
+        assert!(log.contains(&format!("main at {main} went over")), "{log}");
+        let sent = fs::read(&brought)?;
+        let sent = String::from_utf8_lossy(&sent);
+        let (order, pack) = sent.split_once('\n').ok_or("no order")?;
+        assert_eq!(
+            order,
+            format!(
+                "{{\"repository\":\"acme/tool\",\"commit\":\"{main}\",\"private\":true,\"keeps\":{keeps}}}"
+            )
+        );
+        assert!(pack.starts_with("PACK"));
+        fs::remove_file(&brought)?;
+    }
+    let log = runs(&bench, main.as_str())?;
+    assert!(!brought.exists() && !log.contains("went over"), "{log}");
+
+    bench.commit(&[("kept.txt", "our-secret-name\n")])?;
+    bench.push("trunk")?;
+    bench.commit(&[("kept.txt", "nothing\n")])?;
+    let log = runs(&bench, "none")?;
+    assert!(
+        log.contains("main did not go over for the image: the search"),
+        "{log}"
+    );
+    assert!(!brought.exists());
     Ok(())
 }
 
@@ -846,7 +905,7 @@ fn a_branch_that_can_not_be_deleted_keeps_no_other() -> Outcome {
 #[test]
 fn a_repository_that_is_gone_keeps_no_branch_of_another() -> Outcome {
     let gone = SHARED.replace("acme/tool", "acme/gone");
-    let bench = Bench::with(&format!("{SETTINGS}{LISTED}{gone}{SHARED}"))?;
+    let bench = Bench::with(&format!("{SETTINGS}{gone}{SHARED}"))?;
     let commit = bench.commit(&[("kept.txt", "one\n")])?;
     bench.push(&format!("linux/run-{}", &commit.as_str()[..12]))?;
     let told = bench.clears(&Queue::new());

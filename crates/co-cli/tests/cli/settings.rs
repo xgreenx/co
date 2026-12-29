@@ -3261,36 +3261,6 @@ fn a_guard_that_no_started_program_meets_is_told() -> Outcome {
     Ok(())
 }
 
-/// Breaks: take any role or any repository, so one spelled wrong guards nothing and nobody hears of it; or refuse one that
-/// is spelled right.
-#[test]
-fn a_guard_of_changes_names_a_role_and_a_repository_whose_changes_go() -> Outcome {
-    let checkout = Checkout::open()?;
-    let root = checkout.0.path();
-    let (home, env) = (Home::at(checkout.1.path()), Env::current());
-    let lanes = root.join("build/lanes.toml");
-    let text = fs::read_to_string(&lanes)?;
-    let leaves = r#"
-[leaves]
-programs = ["cargo test"]
-unpushed = ["ada/engine"]
-unseen = []
-threads = 4
-guarded = { roles = ["developer", "develper"], repositories = ["ada/engine", "ada/engin"] }
-"#;
-    fs::write(&lanes, format!("{text}{leaves}"))?;
-    let found = Found::at(root, &home, &env, &StaffRoll::Unread)?;
-    let guards = |fault: &&String| fault.contains("lanes.toml");
-    assert_eq!(
-        found.wrong().iter().filter(guards).collect::<Vec<_>>(),
-        [
-            "build/lanes.toml: `guarded` names develper, no role of roles.toml",
-            "build/lanes.toml: `guarded` names ada/engin, which `unpushed` does not name",
-        ]
-    );
-    Ok(())
-}
-
 /// Breaks: leave out one of the two lists, and each recording ends before its turn while the settings pass; or ask for the
 /// program where nothing asks for records.
 #[test]
