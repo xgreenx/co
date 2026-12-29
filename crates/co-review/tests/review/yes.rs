@@ -11,6 +11,7 @@ use co_core::{
     PrLinked,
     PullRequestRef,
     Refusal,
+    Repo,
     Verdict,
     company::OWNER,
 };
@@ -707,6 +708,10 @@ struct Faulty;
 type FilesMerged = (Option<String>, Option<DecisionId>);
 
 impl HeadFiles for Faulty {
+    fn checks(&self, _: &Repo) -> bool {
+        true
+    }
+
     fn lets(&self, _: &MergeRequest) -> Result<Files, Refusal> {
         Ok(Files::Faulty("a brief names a stale command.".to_owned()))
     }
