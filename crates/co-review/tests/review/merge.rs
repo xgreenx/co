@@ -2407,7 +2407,7 @@ fn a_request_with_rows_of_two_tasks_merges_by_a_merge_commit() -> Outcome {
 }
 
 /// Breaks: squash the request below another, and the approves of that one count no more; take one onto the main branch, or one
-/// beside a fork's branch of the same name, for one above; do it in a repository whose settings don't ask for it, or where no
+/// beside a fork's branch of the same name, or one from a fork, for one above; do it in a repository whose settings don't ask for it, or where no
 /// merge commit is allowed; or let its merge line tell another method, or not for which request.
 #[test]
 fn a_request_below_another_merges_by_a_merge_commit_where_the_settings_ask() -> Outcome {
@@ -2436,14 +2436,14 @@ fn a_request_below_another_merges_by_a_merge_commit_where_the_settings_ask() -> 
         files: Vec::new(),
         commits: Vec::new(),
     };
-    let judged = |base: &str, fork: bool, merge: bool| -> Outcome<_> {
+    let judged = |base: &str, forks: [bool; 2], merge: bool| -> Outcome<_> {
         let github = || -> Outcome<FakeGitHub> {
             let mut github = joining(&[])?;
             let state = github.merge_state.get_mut(URL).ok_or("PR 9")?;
             state.methods = allowed(merge);
             let both = vec![
-                open(URL, "below", "main", fork),
-                open(pr!(10), "above", base, false),
+                open(URL, "below", "main", forks[0]),
+                open(pr!(10), "above", base, forks[1]),
             ];
             github.open_in.insert(REPO.to_owned(), both);
             Ok(github)
@@ -2452,7 +2452,7 @@ fn a_request_below_another_merges_by_a_merge_commit_where_the_settings_ask() -> 
         let way = co.way(&github()?, &pull(URL), &HEAD.parse()?)?;
         Ok((desk.lands_on(github()?, allowed(merge))?, way))
     };
-    let by_the_settings = judged("below", false, true)?;
+    let by_the_settings = judged("below", [false; 2], true)?;
     assert!(by_the_settings.0.is_ok(), "{by_the_settings:?}");
     assert_ne!(by_the_settings.0, Ok(MergeMethod::Merge));
     fs::write(at.path().join("runs.toml"), row(true))?;
@@ -2462,16 +2462,17 @@ fn a_request_below_another_merges_by_a_merge_commit_where_the_settings_ask() -> 
         above: Some(pull(pr!(10))),
     };
     assert_eq!(
-        judged("below", false, true)?,
+        judged("below", [false; 2], true)?,
         (Ok(MergeMethod::Merge), below)
     );
-    for (base, fork, merge) in [
-        ("main", false, true),
-        ("below", true, true),
-        ("below", false, false),
+    for (base, forks, merge) in [
+        ("main", [false; 2], true),
+        ("below", [true, false], true),
+        ("below", [false, true], true),
+        ("below", [false; 2], false),
     ] {
-        let judged = judged(base, fork, merge)?;
-        assert_eq!(judged, by_the_settings, "{base}, {fork}, {merge}");
+        let judged = judged(base, forks, merge)?;
+        assert_eq!(judged, by_the_settings, "{base}, {forks:?}, {merge}");
     }
     Ok(())
 }

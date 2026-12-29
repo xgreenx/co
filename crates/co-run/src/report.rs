@@ -48,8 +48,13 @@ static FORGE: LazyLock<Regex> = pattern!(
 static JUNIT: LazyLock<Regex> = pattern!(
     r#"^<\?xml [^>]*\?>\s*<testsuites [^>]*\btests="([0-9]+)" skipped="([0-9]+)""#
 );
-/// The codes of nextest for a run that picked no test, where that is a failure and where it is none.
-const NO_TESTS: [i32; 2] = [4, 0];
+/// The code of nextest for a run that picked no test. By any other one its report may lie where the project's own settings put
+/// it.
+const NO_TESTS: i32 = 4;
+/// What cargo and forge do without a test.
+const UNTESTED: &[&str] = &[
+    "build", "b", "check", "c", "clippy", "doc", "d", "fmt", "run", "r",
+];
 
 /// What is known of the tests of a run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,7 +117,12 @@ impl Program {
         let words: Vec<&str> = command.iter().map(String::as_str).collect();
         match words.as_slice() {
             ["cargo", "nextest", "run", ..] => Some(Program::Nextest),
-            ["cargo", "test" | "llvm-cov", ..] => Some(Program::Cargo),
+            ["cargo", "test" | "t" | "llvm-cov", ..] => Some(Program::Cargo),
+            ["cargo", toolchain, "test" | "t" | "llvm-cov", ..]
+                if toolchain.starts_with('+') =>
+            {
+                Some(Program::Cargo)
+            }
             ["forge", "test", ..] => Some(Program::Forge),
             words if words.contains(&"playwright") && words.contains(&"test") => {
                 Some(Program::Playwright)
@@ -177,6 +187,14 @@ impl Report {
         let own = &command[Report::own(command)..];
         let first = own.first().map(String::as_str);
         matches!(first, Some("bash" | "cargo" | "forge")) || Program::of(own).is_some()
+    }
+
+    /// Whether `command` starts a program that is known, or none at all.
+    fn is_told(command: &[String]) -> bool {
+        let own = &command[Report::own(command)..];
+        let mut words = own.iter().skip(1).map(String::as_str);
+        let does = words.find(|word| !word.starts_with('+'));
+        Program::of(own).is_some() || does.is_some_and(|word| UNTESTED.contains(&word))
     }
 
     /// The call that runs `command` and tells of its tests; `command` itself where it may start a program of another kind.
@@ -309,11 +327,16 @@ pub(crate) struct Tests {
 impl Tests {
     pub(crate) fn of(command: &[String]) -> Tests {
         let covered = Report::covers(command);
+        // A program that is known tells of itself once it starts.
+        let begins = match Report::is_told(command) {
+            true => Tested::Nothing,
+            false => Tested::Unknown,
+        };
         Tests {
             covered,
             now: None,
             // A script may start a program that nobody told of here, whose words alone tell it.
-            tested: (covered && !Report::is_script(command)).then_some(Tested::Nothing),
+            tested: (covered && !Report::is_script(command)).then_some(begins),
             turns: None,
             lacks: false,
             broke: false,
@@ -428,8 +451,7 @@ impl Tests {
         report: Result<Option<Vec<u8>>, Unread>,
     ) -> Result<Option<u64>, Unread> {
         let Some(report) = report? else {
-            let picked_none = code.is_some_and(|code| NO_TESTS.contains(&code));
-            return Ok(picked_none.then_some(0));
+            return Ok((code == Some(NO_TESTS)).then_some(0));
         };
         let report = String::from_utf8_lossy(&report);
         let sums = JUNIT.captures(&report).ok_or(Unread::Junit)?;

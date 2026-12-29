@@ -1118,18 +1118,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<Option<Stop>, CompanyError> {
         let mut stop = self.lints.stops(change, sha, &UnreadFiles::default());
         // The task's log is read only where a team lead may have let something pass.
-        if let Ok(Some(Gap::Tool(_) | Gap::Base(_))) = stop {
+        if let Ok(Some(gap)) = &stop
+            && gap.is_for_a_lead()
+        {
             stop = self
                 .lints
                 .stops(change, sha, &self.lints_passed(change, sha)?);
         }
         let (kind, why) = match stop {
             Ok(None) => return Ok(None),
-            Ok(Some(Gap::NotYet(why))) => (StopKind::Unread, why),
-            Ok(Some(gap @ (Gap::Tool(_) | Gap::Base(_)))) => {
-                (StopKind::Unread, gap.told(change))
-            }
             Ok(Some(Gap::Author(why))) => (StopKind::Lints, why),
+            Ok(Some(gap)) => (StopKind::Unread, gap.told(change)),
             Err(why) => (StopKind::Unread, why.to_string()),
         };
         let why = format!("{change} does not merge yet: {why}");
@@ -1376,9 +1375,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         })
     }
 
-    /// An open request whose base is the branch of `pr`, in a repository whose members hear which branch to begin on. An
-    /// approve counts while the base holds the commit that it was given on, and the main branch holds that of `pr` after a
-    /// merge commit alone.
+    /// An open request of the repository's own whose base is the branch of `pr`, in a repository whose members hear which
+    /// branch to begin on. An approve counts while the base holds the commit that it was given on, and the main branch holds
+    /// that of `pr` after a merge commit alone.
     fn above(
         &self,
         github: &impl GitHub,
@@ -1391,7 +1390,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let Some(own) = open.iter().find(|one| one.pr == *pr && !one.fork) else {
             return Ok(None);
         };
-        let above = open.iter().find(|one| one.base == own.branch);
+        let above = open.iter().find(|one| !one.fork && one.base == own.branch);
         Ok(above.map(|one| one.pr.clone()))
     }
 

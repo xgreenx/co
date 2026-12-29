@@ -102,7 +102,7 @@ impl Duty for LintGaps {
                     quiet.join(&passed);
                     let stood = before.get(&link).is_some_and(|before| files.is_in(before));
                     let gap = self.looks.stops(&change, &head, &quiet);
-                    if let Some(gap @ (Gap::Tool(_) | Gap::Base(_))) = gap.filter(|_| stood) {
+                    if let Some(gap) = gap.filter(|gap| stood && gap.is_for_a_lead()) {
                         let lead = task.lead(&gone).unwrap_or(MANAGER).to_owned();
                         let of = match gap {
                             Gap::Base(_) => "the commit before its change",

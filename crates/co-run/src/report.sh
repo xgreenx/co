@@ -48,7 +48,8 @@ sends() {
   fi
   echo "$mark ended $2"
 }
-echo "$mark starts $kind"
+# What was printed before it may have no end of line.
+printf '\n%s\n' "$mark starts $kind"
 if [ "$kind" = turn ]; then
   sends "$1" "$2"
   exit

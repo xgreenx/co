@@ -17,7 +17,8 @@ if [ "$(head -c 2 "$report")" != '{"' ]; then
   cat "$report"
   exit $((code ? code : 1))
 fi
-echo "$CO_MARK turns ${#words[@]}"
+# What was printed before it may have no end of line.
+printf '\n%s\n' "$CO_MARK turns ${#words[@]}"
 ended "$code"
 # Beside a test that fails anyway each word runs them all: the first failure could be that one.
 others=()

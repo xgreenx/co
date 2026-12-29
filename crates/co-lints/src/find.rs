@@ -127,7 +127,7 @@ pub enum Gap {
 
 impl Gap {
     /// Whether a team lead lets a file pass that it keeps: neither time nor the author ends it.
-    fn is_for_a_lead(&self) -> bool {
+    pub fn is_for_a_lead(&self) -> bool {
         matches!(self, Gap::Base(_) | Gap::Tool(_))
     }
 

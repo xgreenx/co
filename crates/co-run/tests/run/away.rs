@@ -1415,6 +1415,7 @@ case $word in
   *) echo 'error: broke'; exit 1 ;;
 esac
 [ "$before" = --json ] || exit 1
+printf 'it warns' >&2
 cat <<END
 {"test/a.t.sol:A": {"test_results": {
   "old()": {"status": "Failure", "reason": "known\\nin turn: 9"},
@@ -1427,7 +1428,7 @@ exit 1
 
 /// Breaks: send the commit's own files; name the commit GitHub shows, whose files it is not; read what a test prints as
 /// the end; count a test that fails anyway as one that noticed; take a run without an end for a test that noticed; or go
-/// on until the machine ends the job, and all is lost.
+/// on until the machine ends the job, and all is lost; or begin the script's line where that of forge did not end.
 #[test]
 fn a_run_in_turn_lays_its_files_and_tells_which_words_no_test_noticed() -> Outcome {
     let bench = Bench::open()?;

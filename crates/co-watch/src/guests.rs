@@ -193,7 +193,7 @@ impl FromOutside for Linted {
                 let mut file = path.clone();
                 file.cut();
                 let gap = match gap {
-                    Gap::Tool(_) | Gap::Base(_) if file != path => {
+                    gap if file != path && gap.is_for_a_lead() => {
                         Gap::Author(ANOTHER.to_owned())
                     }
                     gap => gap.cut(),

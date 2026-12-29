@@ -1,6 +1,6 @@
 # Runs a `cargo test` by nextest, and by itself on a machine or for a project without that.
 # nextest.sh <texts, where the tests in the code's texts run too, or none> <the digests of the tests to keep to, or
-# nothing> <number of words> <cargo test …> [<cargo nextest run --no-fail-fast --no-tests=pass …>]
+# nothing> <number of words> <cargo test …> [<cargo nextest run --no-fail-fast --no-tests=fail …>]
 set -u
 texts=$1 digests=$2 count=$3
 shift 3
@@ -66,6 +66,8 @@ if [ "$#" = 0 ]; then
 fi
 starts nextest "$@" ${picked[@]+"${picked[@]}"}
 code=$?
+# 4: no test was picked, which cargo's own runner lets pass.
+[ "$code" != 4 ] || code=0
 # 100: a test failed. By any other code nothing was built. None of the picked ones stands in a text.
 if [ "$texts" = texts ] && [ ! "$digests" ] && { [ "$code" = 0 ] || [ "$code" = 100 ]; }; then
   # The words that pick tests pick among these too.

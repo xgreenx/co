@@ -160,7 +160,7 @@ fn cargo(settings: &str) -> String {
     )
 }
 
-/// Breaks: read nextest's text, or a line that a test prints; count a skipped test; leave out the texts' own tests, which
+/// Breaks: take a run that passed and whose report lies elsewhere for one of no test; read nextest's text, or a line that a test prints; count a skipped test; leave out the texts' own tests, which
 /// run after it; or show a reader the machine's lines.
 #[test]
 fn nextest_s_report_and_the_tests_in_texts_are_summed() -> Outcome {
@@ -181,7 +181,7 @@ fn nextest_s_report_and_the_tests_in_texts_are_summed() -> Outcome {
     assert_eq!(end, ran(100, 7), "{log}");
     for (settings, end) in [
         ("tests=0 skipped=0 code=0", none()),
-        ("tests= code=0", none()),
+        ("tests= code=0", ended(0, Tested::Unknown)),
         ("tests= code=4", none()),
         ("tests= code=101", ended(101, Tested::Unknown)),
         ("tests=many skipped=0 code=0", ended(0, Tested::Unknown)),
@@ -267,6 +267,40 @@ fn forge_s_text_tells_its_tests() -> Outcome {
         builds.tells(&["forge", "build"])?.0,
         ended(0, Tested::Nothing)
     );
+    Ok(())
+}
+
+/// Breaks: say that no test ran where a word of cargo or forge that is not known may have run some; or miss the tests of a
+/// cargo that a toolchain is named for.
+#[test]
+fn a_command_that_is_not_known_leaves_its_tests_open() -> Outcome {
+    let said = "echo 'test result: ok. 3 passed; 0 failed'";
+    let programs = Programs::of(&[("cargo", said), ("forge", said)])?;
+    for (command, tested) in [
+        (&["cargo", "+nightly", "test"][..], Tested::Ran(3)),
+        (&["cargo", "t"], Tested::Ran(3)),
+        (&["cargo", "+nightly", "check"], Tested::Nothing),
+        (&["cargo", "fmt", "--check"], Tested::Nothing),
+        (&["cargo", "verify"], Tested::Unknown),
+        (&["cargo", "+nightly", "nextest", "run"], Tested::Unknown),
+        (&["forge", "coverage"], Tested::Unknown),
+    ] {
+        let (end, log) = programs.tells(command)?;
+        assert_eq!(end, ended(0, tested), "{command:?}: {log}");
+    }
+    Ok(())
+}
+
+/// Break: begin the line of a program where the one before it did not end, and its tests are not read.
+#[test]
+fn a_program_is_told_behind_an_open_line() -> Outcome {
+    let programs =
+        Programs::of(&[("cargo", "echo 'test result: ok. 3 passed; 0 failed'")])?;
+    let script =
+        r#"printf open; bash -c "$CO_REPORT" report "$CO_MARK" cargo cargo test"#;
+    let (end, log) = programs.tells(&["bash", "-c", script])?;
+    assert_eq!(end, ran(0, 3), "{log}");
+    assert!(!log.contains("report on"), "{log}");
     Ok(())
 }
 
