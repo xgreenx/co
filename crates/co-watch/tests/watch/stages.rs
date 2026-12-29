@@ -86,6 +86,7 @@ use co_run::{
 };
 use co_store::{
     Does,
+    LastMover,
     Mover,
     Stage,
     log::LogRow as _,
@@ -1013,7 +1014,8 @@ fn a_row_taken_again_after_its_merge_counts_only_a_new_request() {
     );
 }
 
-/// Breaks: show a request that the daemon has not judged yet as if it waited for somebody; or keep the mover of before.
+/// Breaks: show a request that the daemon has not judged yet, or not since something changed, as if it waited for somebody;
+/// or keep the mover of before.
 #[test]
 fn a_request_shows_the_mover_that_the_daemon_found_last() {
     let epic = Epic::open();
@@ -1029,6 +1031,15 @@ fn a_request_shows_the_mover_that_the_daemon_found_last() {
     epic.movers.finds(Some(Mover::Author(Does::Mend)));
     let mends = "a check failed, which its member mends";
     assert_eq!(next().as_deref(), Some(mends));
+    let changed = LastMover {
+        mover: Mover::Author(Does::Mend),
+        old: true,
+    };
+    epic.movers.finds_last(Some(changed));
+    assert_eq!(next(), None, "something changed since");
+    let stages = reads.serve(Ask::default()).expect("the store reads");
+    let mut before = stages.before.values();
+    assert!(before.any(|stood| stood.next == mends), "{stages:#?}");
     epic.movers.finds(None);
     assert_eq!(next(), None);
 }

@@ -349,6 +349,7 @@ impl Leaves {
         Lack {
             mover: self.mover(),
             why: self.to_string(),
+            unoffered: matches!(self, Leaves::ByHand(_)),
         }
     }
 
@@ -365,7 +366,9 @@ impl Leaves {
             Leaves::Faulty(_) => Mover::Author(Does::Mend),
             Leaves::Stop(stop) => stop.mover(),
             Leaves::Owner(_, mover) => mover.clone(),
-            Leaves::Manager(_) | Leaves::Decided(_) => Mover::Manager,
+            Leaves::Manager(_) | Leaves::Decided(_) | Leaves::ByHand(ByHand::Path(_)) => {
+                Mover::Manager
+            }
             Leaves::Red { .. }
             | Leaves::RedCheck { .. }
             | Leaves::Unsaid { .. }

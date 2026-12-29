@@ -815,7 +815,7 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
             request.touched()?.notes.push(note);
             Ok(())
         }),
-        ("is one of by_hand_paths", Mover::Merger, |request| {
+        ("is one of by_hand_paths", Mover::Manager, |request| {
             request.changes("Cargo.lock");
             Ok(())
         }),

@@ -58,6 +58,8 @@ enum Reader {
     Author,
     /// Whoever merges it by hand.
     Merger,
+    /// The managers, who merge by hand what the settings leave to them alone.
+    Manager,
 }
 
 impl Awaits {
@@ -80,11 +82,18 @@ impl Awaits {
             Mover::Merger => {
                 (self.silent && self.mover == lack.mover).then_some(Reader::Merger)
             }
+            Mover::Manager => {
+                let mut theirs =
+                    self.lacks.iter().filter(|one| one.mover == Mover::Manager);
+                (self.silent
+                    && self.mover == lack.mover
+                    && theirs.all(|one| one.unoffered))
+                .then_some(Reader::Manager)
+            }
             Mover::Author(Does::Finish | Does::Solve | Does::Answer)
             | Mover::Reviewers(_)
             | Mover::Lead
             | Mover::Holder
-            | Mover::Manager
             | Mover::Owner
             | Mover::Nobody(_) => None,
         }
@@ -116,7 +125,7 @@ impl Awaits {
         };
         let mut said = match reader {
             Reader::Author => format!("{pr}{short} waits for you:"),
-            Reader::Merger => format!(
+            Reader::Merger | Reader::Manager => format!(
                 "{pr}{short} waits for you to merge it by hand: `co pr merge {pr} --at {}`",
                 at.map_or_else(|| "<head>".to_owned(), ToString::to_string)
             ),
@@ -169,11 +178,14 @@ impl LacksTold {
                 let (author, lead) = Self::of(&pr, staff, limits)?;
                 for (reader, new) in new {
                     let to = match reader {
-                        Reader::Author => &author,
-                        Reader::Merger => &lead,
+                        Reader::Author => author.as_deref(),
+                        Reader::Merger => Some(lead.as_str()),
+                        Reader::Manager => Some(MANAGER),
                     };
-                    let text = awaits.says(&pr, reader, &new);
-                    tells.push(Tell::act(to.as_str(), text, Wake::Now));
+                    if let Some(to) = to {
+                        let text = awaits.says(&pr, reader, &new);
+                        tells.push(Tell::act(to, text, Wake::Now));
+                    }
                 }
             }
             after.insert(pr, now);
@@ -182,20 +194,22 @@ impl LacksTold {
         Ok(tells)
     }
 
-    /// The author of `pr`, or who mends it in their place; then who merges it by hand.
+    /// The author of `pr`, or who mends it in their place, but for one outside the staff, whom nobody here writes to; then
+    /// who merges it by hand.
     fn of(
         pr: &PullRequestRef,
         staff: &KeptStaff,
         limits: &StaffLimits,
-    ) -> Result<(String, String), Refusal> {
+    ) -> Result<(Option<String>, String), Refusal> {
         staff.read(|index, roster| {
             let gone: Absent = roster.gone(limits);
             let Some(task) = index.task_of(&pr.into()).ok().flatten() else {
-                return (MANAGER.to_owned(), MANAGER.to_owned());
+                return (Some(MANAGER.to_owned()), MANAGER.to_owned());
             };
             let author = task.developer(pr, &gone).unwrap_or(MANAGER);
             let lead = task.lead_beside(author, &gone).unwrap_or(MANAGER);
-            (author.to_owned(), lead.to_owned())
+            let inside = !task.outside.contains_key(pr);
+            (inside.then(|| author.to_owned()), lead.to_owned())
         })
     }
 }

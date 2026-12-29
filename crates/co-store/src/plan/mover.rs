@@ -82,6 +82,8 @@ pub struct Lack {
     pub mover: Mover,
     /// What it is, in words.
     pub why: String,
+    /// Whether a merge by hand waits for it that neither the owner's list nor an offer to the managers tells of.
+    pub unoffered: bool,
 }
 
 /// Whose move a request was found to wait for last.

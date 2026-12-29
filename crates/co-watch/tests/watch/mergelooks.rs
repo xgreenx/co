@@ -23,6 +23,7 @@ use co_core::{
     Clock as _,
     Decision,
     LintsPassed,
+    PrOutside,
     PrSettled,
     PrState,
     PullRequestRef,
@@ -141,6 +142,7 @@ fn lacking(text: &str, lacks: &[(Mover, &str)]) -> Awaits {
     let lack = |(mover, why): &(Mover, &str)| Lack {
         mover: mover.clone(),
         why: (*why).to_owned(),
+        unoffered: false,
     };
     Awaits {
         text: text.to_owned(),
@@ -969,4 +971,58 @@ fn a_request_is_judged_before_anybody_asks_once_it_is_ready_or_reviewed() {
         desk.looks.complete(&pull(URL));
         assert_eq!(desk.looked(), 0);
     }
+}
+
+/// Breaks: give a team lead the command for a merge that the settings leave to a manager; tell the managers what an offer
+/// tells them; or tell them of a line that rang them itself.
+#[test]
+fn a_merge_that_is_a_managers_alone_is_told_to_the_managers() {
+    let desk = Desk::open();
+    let mut told = LacksTold::default();
+    desk.hears(&mut told, lacking("", &[]));
+    let path = (Mover::Manager, "Cargo.lock is one of by_hand_paths");
+    let unoffered = |lacks: &[(Mover, &str)]| {
+        let mut awaits = lacking("", lacks);
+        awaits.lacks[0].unoffered = true;
+        awaits
+    };
+    let nothing = Vec::<(String, String)>::new();
+    let offered = lacking("", slice::from_ref(&path));
+    assert_eq!(desk.hears(&mut told, offered), nothing);
+    let both = [path.clone(), (Mover::Manager, "a manager judges it")];
+    assert_eq!(desk.hears(&mut told, unoffered(&both)), nothing);
+    let rang = Awaits {
+        silent: false,
+        ..unoffered(slice::from_ref(&path))
+    };
+    assert_eq!(desk.hears(&mut told, rang), nothing);
+    desk.hears(&mut told, lacking("", &[]));
+
+    let importance = (Mover::Merger, "src/login.rs is security");
+    let [(to, text)] = &desk.hears(&mut told, unoffered(&[path, importance]))[..] else {
+        panic!("one message");
+    };
+    assert_eq!(to, "manager");
+    let command = format!("`co pr merge {URL} --at {}`", commit_id(HEAD));
+    assert!(text.contains(&command), "{text}");
+}
+
+/// Break: tell the member who linked it to mend what only its outside author can.
+#[test]
+fn nobody_is_told_to_mend_the_request_of_an_outside_author() {
+    let desk = Desk::open();
+    let outside = PrOutside {
+        url: pull(URL),
+        author: "grace".to_owned(),
+    };
+    desk.tasks
+        .append("T-0001", &session("local_manager"), outside.into(), None)
+        .expect("an outside author");
+    let mut told = LacksTold::default();
+    desk.hears(&mut told, lacking("", &[]));
+    let failed = (Mover::Author(Does::Mend), "these checks failed: tests");
+    let heard = desk.hears(&mut told, lacking("", &[failed]));
+    assert_eq!(heard, Vec::<(String, String)>::new());
+    let by_hand = (Mover::Merger, "grace is a stranger");
+    assert_eq!(desk.hears(&mut told, lacking("", &[by_hand])).len(), 1);
 }
