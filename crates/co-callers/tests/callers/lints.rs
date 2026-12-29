@@ -1061,6 +1061,36 @@ fn deep(name: &str) -> String {
     format!("pub fn {name}(a: bool) {{ {opens}drop(a); {ends}}}\n")
 }
 
+/// Break: know a function that moved by how many deep blocks it has, so that one which loses one on its way is taken for new.
+#[test]
+fn a_function_that_moves_and_loses_a_deep_block_is_no_new_find() -> Outcome {
+    let deep_times = |blocks: usize| {
+        let block = format!("{}drop(a); {}\n", "if a { ".repeat(6), "} ".repeat(6));
+        format!("pub fn moves(a: bool) {{\n{}}}\n", block.repeat(blocks))
+    };
+    let program = Program::of(&[
+        ("Cargo.toml", &MANIFEST.replace("NAME", "kiln")),
+        ("src/lib.rs", &format!("mod there;\n{}", deep_times(3))),
+        ("src/there.rs", ""),
+    ])?;
+    let before = program.indexed()?;
+    program.write("src/lib.rs", "mod there;\n")?;
+    let there = format!("{}{}", deep_times(2), deep("new"));
+    program.write("src/there.rs", &there)?;
+    let after = program.indexed()?;
+    let touched = BTreeSet::from(["src/lib.rs", "src/there.rs"]);
+    let finds = after
+        .brings(&before, &touched)
+        .expect("our clippy made both");
+    let keys = |lint: &str| -> Vec<&str> {
+        let of_lint = finds.iter().filter(|find| find.lint == lint);
+        of_lint.map(|find| find.key.as_str()).collect()
+    };
+    assert_eq!(keys("nested-deep"), ["new"]);
+    assert_eq!(keys("nested-too-deep"), ["new"]);
+    Ok(())
+}
+
 /// Breaks: find nothing where the code does not compile; take what stood there for new, also in a file for another system or
 /// in one that the change leaves alone, whichever of the two commits does not compile; or say that the lints which need
 /// types saw it; or take a saved type for gone there.

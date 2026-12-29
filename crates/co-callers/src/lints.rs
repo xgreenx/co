@@ -325,8 +325,8 @@ impl Lints {
         new
     }
 
-    /// The places that did not stand `before`. One that is gone from another file, or from this one under another number,
-    /// was moved.
+    /// The places that did not stand `before`. One that is gone from another file was moved: what it is known by tells, since
+    /// its words may count what the move left out.
     fn new_places(&self, before: &Lints) -> Vec<Find> {
         let at = |find: &Find| (find.file.clone(), find.lint.clone(), find.key.clone());
         let stood: BTreeSet<_> = before.finds.iter().map(at).collect();
@@ -337,11 +337,11 @@ impl Lints {
             .iter()
             .filter(|find| !stands.contains(&at(find)))
         {
-            *gone.entry((&find.lint, &find.says)).or_default() += 1;
+            *gone.entry((&find.lint, &find.key)).or_default() += 1;
         }
         let new = self.finds.iter().filter(|find| !stood.contains(&at(find)));
         let new = new.filter(|find| {
-            match gone.get_mut(&(find.lint.as_str(), find.says.as_str())) {
+            match gone.get_mut(&(find.lint.as_str(), find.key.as_str())) {
                 Some(left) if *left > 0 => {
                     *left -= 1;
                     false

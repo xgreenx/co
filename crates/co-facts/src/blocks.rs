@@ -16,6 +16,7 @@ use std::{
         Hash as _,
         Hasher as _,
     },
+    ptr,
 };
 
 /// How many blocks of one file a sentence names with their places. A file that is a copy of another has any number.
@@ -88,21 +89,23 @@ impl<'b> Block<'b> {
         outer.first <= self.first && self.first + self.lines <= outer.first + outer.lines
     }
 
-    /// Whether `outer` tells of it by its own places, in whichever file the two stand: each place of this one lies in
-    /// another one of that.
+    /// Whether `outer` tells of it by its own places, in whichever file the two stand: each place of this one lies whole in
+    /// another one of that. The places of both stand in their order, so one walk along them tells.
     fn is_told_by(&self, outer: &Block<'_>) -> bool {
-        let mut told = 0;
-        for of in outer.stands {
-            let lines = of.line..of.line + outer.lines;
-            let mut held = self.stands.iter();
-            told += usize::from(
-                held.any(|one| of.file == one.file && lines.contains(&one.line)),
-            );
-            if held.any(|one| of.file == one.file && lines.contains(&one.line)) {
-                return false;
-            }
+        // Equal blocks share their places.
+        if ptr::eq(self.stands, outer.stands) {
+            return true;
         }
-        told == self.stands.len()
+        let Some(spare) = outer.lines.checked_sub(self.lines) else {
+            return false;
+        };
+        let mut left = outer.stands.iter();
+        self.stands.iter().all(|one| {
+            let ends_behind =
+                |of: &&Stands| (&of.file, of.line + spare) >= (&one.file, one.line);
+            left.find(ends_behind)
+                .is_some_and(|of| of.file == one.file && of.line <= one.line)
+        })
     }
 
     /// Each other place where it stands, those in other files first.
