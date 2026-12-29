@@ -468,6 +468,10 @@ fn a_task_that_stays_with_its_members_shows_to_them_alone() {
             ""
         )
     );
+    let summary = |member| case.co(member, &["summary"], &["T-0008", "Vault"]).err;
+    let refused = "co: co summary: T-0008 stays with its members\n";
+    assert_eq!(summary("developer"), refused);
+    assert_ne!(summary("manager"), refused);
     let shown = case.co("manager", &["task", "show"], &["T-0008"]);
     assert_eq!(shown.code, Some(0), "{}", shown.err);
     assert!(

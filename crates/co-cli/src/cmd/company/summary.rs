@@ -55,6 +55,7 @@ impl Command for SummaryArgs {
         let SummaryArgs { id, row, body_file } = self;
         let place = &ctx.company;
         let Some(body) = body_file else {
+            place.lets_read("co summary", &id)?;
             let said = SummaryOf::read(&**place.reader()?, &id, &row)?;
             ctx.out.print(format_args!("{said}\n"))?;
             return Ok(ExitCode::SUCCESS);
