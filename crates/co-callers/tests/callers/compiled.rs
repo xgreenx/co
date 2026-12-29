@@ -676,6 +676,11 @@ impl Program {
         self.kept.path().join("index.json")
     }
 
+    /// The folder that its build is kept in.
+    pub(crate) fn kept(&self) -> &Path {
+        self.kept.path()
+    }
+
     /// The clone.
     pub(crate) fn path(&self) -> &Path {
         self.clone.path()
@@ -1393,7 +1398,7 @@ fn a_build_goes_on_where_one_was_cut_while_git_wrote() -> Outcome {
     ])?;
     program.indexed()?;
     for lock in ["config.lock", "index.lock", "HEAD.lock"] {
-        fs::write(program.kept.path().join("code/.git").join(lock), "")?;
+        fs::write(program.kept.path().join("checkout/.git").join(lock), "")?;
         program.write("src/lib.rs", &format!("//! {lock}\n"))?;
         let commit = program.clone.path().commit_all(lock).parse()?;
         assert_eq!(*program.index_of(&commit)?.commit(), commit, "{lock}");
@@ -1483,7 +1488,7 @@ fn a_submodule_is_built_at_the_commit_that_is_named() -> Outcome {
     );
     // Whatever stands in the list, nothing goes but below the files.
     let outside = program.kept.path().join("outside");
-    let own = program.kept.path().join("code/.git/own");
+    let own = program.kept.path().join("checkout/.git/own");
     fs::create_dir(&outside)?;
     fs::create_dir(&own)?;
     let list = [
@@ -1494,7 +1499,7 @@ fn a_submodule_is_built_at_the_commit_that_is_named() -> Outcome {
         ".GIT/own",
         "",
     ];
-    let laid = program.kept.path().join("code/.git/submodules-laid");
+    let laid = program.kept.path().join("checkout/.git/submodules-laid");
     fs::write(laid, list.join("\n"))?;
     assert_eq!(built(FILLS, Some(0), &nowhere)?, Ok(()));
     assert!(outside.exists() && own.exists());
@@ -1616,7 +1621,7 @@ fn a_commit_and_its_submodules_have_one_bound_on_the_disk() -> Outcome {
         let why = "the files of the commit take more than 2048 MB";
         assert_eq!(refused.sentence(), why, "{which}");
         assert!(refused.lies_in_commit(), "{which}");
-        assert!(!program.kept.path().join("code").exists(), "{which}");
+        assert!(!program.kept.path().join("checkout").exists(), "{which}");
     }
     Ok(())
 }
@@ -2328,7 +2333,7 @@ fn code_without_a_workspace_is_told_so() -> Outcome {
         let done = program.compile(&program.clone.path().commit_all("less"))?;
         let told = String::from_utf8_lossy(&done.stderr).into_owned();
         assert!(!done.status.success() && told.contains(said), "{told}");
-        assert!(!program.kept.path().join("code").exists());
+        assert!(!program.kept.path().join("checkout").exists());
         Ok(())
     };
     let clone = program.clone.path();

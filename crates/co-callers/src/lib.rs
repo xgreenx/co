@@ -20,6 +20,7 @@ mod checkout;
 mod commands;
 mod compiled;
 mod contracts;
+mod copy;
 mod doors;
 mod facts;
 mod fence;

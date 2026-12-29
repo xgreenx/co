@@ -8,7 +8,10 @@ use crate::{
     NoPart,
     Reader,
     Whose,
-    checkout::CheckoutError,
+    checkout::{
+        CHECKOUT,
+        CheckoutError,
+    },
     fence::{
         Fence,
         May,
@@ -235,7 +238,7 @@ impl Reader for TypeScript<'_> {
     fn index(&self, at: &Files<'_>) -> Result<Index, NoPart> {
         let folder = self.folder.canonicalize().map_err(failed(self.folder))?;
         let programs = ScriptPrograms::of(self.place, &folder)?;
-        let code = folder.join("code");
+        let code = folder.join(CHECKOUT);
         at.lay(&code, self.whose).map_err(|error| match error {
             CheckoutError::Git(refused) => refused.into(),
             error => NoPart::ForNow(error.to_string()),
