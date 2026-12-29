@@ -2287,6 +2287,57 @@ fn whose_fault_it_is_goes_by_no_sentence_of_cargo() -> Outcome {
     Ok(())
 }
 
+/// Breaks: blame a change that moves a workspace for the folder that a `.gitignore` of the repository keeps out of each commit;
+/// or blame none where only a folder of the same name elsewhere is kept out, or where the commit lacks another one too.
+#[test]
+fn a_folder_that_git_ignores_is_no_fault_of_a_change() -> Outcome {
+    const TOP: &str = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\nexclude = [\"tools\"]\n";
+    let tool = |needs: &str| {
+        format!(
+            "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\nexclude = [\"source\", \"more\"]\n\n[dependencies]\n{needs}"
+        )
+    };
+    let lock = "version = 4\n\n[[package]]\nname = \"tool\"\nversion = \"0.1.0\"\n";
+    let laid = "laid = { path = \"source/laid\" }\n";
+    let both = format!("{laid}more = {{ path = \"more\" }}\n");
+    for (to, needs, is_blamed) in [
+        ("tools/2", laid, false),
+        ("tools/held/2", laid, true),
+        ("tools/2", &*both, true),
+    ] {
+        let program = Program::of(&[
+            ("Cargo.toml", TOP),
+            ("src/lib.rs", ""),
+            ("tools/.gitignore", "/*/source\n"),
+            ("tools/1/Cargo.toml", &tool(laid)),
+            ("tools/1/Cargo.lock", lock),
+            ("tools/1/src/lib.rs", ""),
+        ])?;
+        let base = program.indexed()?;
+        fs::remove_dir_all(program.path().join("tools/1"))?;
+        for (file, text) in [
+            ("Cargo.toml", &*tool(needs)),
+            ("Cargo.lock", lock),
+            ("src/lib.rs", ""),
+        ] {
+            program.write(&format!("{to}/{file}"), text)?;
+        }
+        let head = program.indexed()?;
+        for (index, folder) in [(&base, "tools/1"), (&head, to)] {
+            let told = format!("The code below `{folder}/` was not read");
+            let text = String::from_utf8(index.written()?)?;
+            assert!(text.contains(&told), "{text}");
+        }
+        let state = tempfile::tempdir()?;
+        let shelf = Shelf::of(state.path(), &"a/shop".parse()?);
+        shelf.keep(&base, None)?;
+        shelf.keep(&head, Some(base.commit()))?;
+        let fault = shelf.fault(head.commit(), None)?;
+        assert_eq!(fault.is_some(), is_blamed, "{to} {needs}: {fault:?}");
+    }
+    Ok(())
+}
+
 /// Breaks: hold a commit for one that does not compile where something ended the compiler, and never read it again; or do so
 /// where another package's build script was compiled by then and had not run.
 #[test]

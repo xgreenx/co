@@ -623,7 +623,7 @@ impl MakeArgs {
             Ok(index) => index,
             Err(why) => {
                 let came = match why {
-                    NoPart::InCommit(why) => Came::Never(why),
+                    NoPart::InCommit(why) | NoPart::Ignored(why) => Came::Never(why),
                     NoPart::NotInstalled { why, .. } | NoPart::NoNetwork(why) => {
                         Came::NotNow(why)
                     }

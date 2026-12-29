@@ -325,6 +325,8 @@ impl Index {
             NoPart::InCommit(why) => {
                 self.unread.insert(what, why);
             }
+            // The gap is told, and no change is blamed for it.
+            NoPart::Ignored(_) => {}
             NoPart::NotInstalled { absent, .. } => self.lack(absent),
             NoPart::NoNetwork(_) | NoPart::ForNow(_) => self.later = true,
         }
