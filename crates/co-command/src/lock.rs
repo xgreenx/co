@@ -74,6 +74,9 @@ pub struct Lock {
     /// one whose keys the lock closes. A command can set another value.
     #[serde(default)]
     pub vars: BTreeMap<Variable, OnePath>,
+    /// The variables that the commands of the whole lock alone start with; none of them stands in `vars` too.
+    #[serde(default)]
+    pub kept_vars: BTreeMap<Variable, OwnValue>,
     /// The lock of those that `who` leaves out: it closes reading alone, so they can still switch the lock off.
     pub readers: Option<Readers>,
     /// The ports of this machine that no locked command calls, beside 22, which none calls ever.
@@ -199,6 +202,9 @@ pub enum LockedPathError {
          another, a name without a `*` first, and at its end no name that is `*` or `**`"
     )]
     Loose(String),
+    /// It holds the place of a member where none is filled in.
+    #[error("`{0}` holds `{OF_MEMBER}`, which a path of `[lock.kept_vars]` alone takes")]
+    OfMember(String),
     /// It holds a `**` in a list that names single places.
     #[error("`{0}` holds a `**`, which `places`, `kept` and `outside` alone take")]
     Deep(String),
@@ -214,6 +220,9 @@ impl FromStr for LockedPath {
         };
         if text.chars().any(|c| c.is_control() || "\"\\'".contains(c)) {
             return Err(LockedPathError::Misread(text.to_owned()));
+        }
+        if text.contains(OF_MEMBER) {
+            return Err(LockedPathError::OfMember(text.to_owned()));
         }
         let names: Vec<&str> = names.split('/').collect();
         let odd = |name: &&str| {
@@ -266,6 +275,98 @@ impl FromStr for OnePath {
 
     fn from_str(text: &str) -> Result<OnePath, LockedPathError> {
         text.parse::<LockedPath>()?.try_into()
+    }
+}
+
+/// The name in a path of `kept_vars` that stands for the member whose command starts.
+const OF_MEMBER: &str = "{member}";
+
+/// A value of `kept_vars`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub enum OwnValue {
+    /// A path, the same for each member.
+    Path(OnePath),
+    /// A path with a name of its own for each member: the id of the member's session in the app, which stays when a
+    /// conversation starts anew. A session outside the app has the conversation's, so each one another.
+    OfMember {
+        /// The folder that the member's name stands in.
+        above: OnePath,
+        /// What follows the name: nothing, or a `/` and more names.
+        below: String,
+    },
+    /// A word.
+    Word(String),
+}
+
+/// A text that is no value of `kept_vars`.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum NoValue {
+    /// It begins as a path and is none.
+    #[error(transparent)]
+    Path(#[from] LockedPathError),
+    /// It has a brace beside the one place of the member.
+    #[error(
+        "`{0}` holds a brace beside `{OF_MEMBER}`, which stands once, as a whole name below a folder"
+    )]
+    Brace(String),
+    /// It is neither a path nor a word.
+    #[error(
+        "`{0}` is neither a path nor a plain word: letters, digits, `.`, `_` and `-`, a letter or a digit first"
+    )]
+    Word(String),
+}
+
+impl TryFrom<String> for OwnValue {
+    type Error = NoValue;
+
+    fn try_from(text: String) -> Result<OwnValue, NoValue> {
+        if !text.starts_with(['~', '/']) {
+            let plain = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
+            return match text.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && text.chars().all(plain)
+            {
+                true => Ok(OwnValue::Word(text)),
+                false => Err(NoValue::Word(text)),
+            };
+        }
+        let (above, below) = match text.split_once(&format!("/{OF_MEMBER}")) {
+            Some((above, below)) => (above, Some(below)),
+            None => (text.as_str(), None),
+        };
+        let rest = below.unwrap_or_default();
+        if above.contains(['{', '}'])
+            || rest.contains(['{', '}'])
+            || !(rest.is_empty() || rest.starts_with('/'))
+        {
+            return Err(NoValue::Brace(text));
+        }
+        let path = above.parse()?;
+        let Some(below) = below else {
+            return Ok(OwnValue::Path(path));
+        };
+        format!("{above}{below}").parse::<OnePath>()?;
+        Ok(OwnValue::OfMember {
+            above: path,
+            below: below.to_owned(),
+        })
+    }
+}
+
+impl OwnValue {
+    /// It as `run.sh` spells it, for `home`: neither a path nor a word can hold a quote, and the shell takes the id it put
+    /// into `$id` as text.
+    fn quoted(&self, home: &Path) -> String {
+        match self {
+            OwnValue::Path(OnePath(path)) => {
+                format!("'{}'", path.spelled(home).display())
+            }
+            OwnValue::OfMember {
+                above: OnePath(above),
+                below,
+            } => format!("'{}/'\"$id\"'{below}'", above.spelled(home).display()),
+            OwnValue::Word(word) => format!("'{word}'"),
+        }
     }
 }
 
@@ -688,6 +789,15 @@ impl Lock {
             let why = format!("port {twice} stands twice in `[lock] ports`");
             return Err(io::Error::new(io::ErrorKind::InvalidData, why));
         }
+        if let Some(twice) = self
+            .kept_vars
+            .keys()
+            .find(|name| self.vars.contains_key(name))
+        {
+            let why =
+                format!("`{twice}` stands in `[lock.vars]` and in `[lock.kept_vars]`");
+            return Err(io::Error::new(io::ErrorKind::InvalidData, why));
+        }
         let mut said = Vec::new();
         let mut places = Vec::new();
         for place in self.places {
@@ -845,8 +955,12 @@ impl LockFolder {
             let path = path.spelled(&self.home);
             format!("export {name}='{}'\n", path.display())
         });
+        let own = lock.kept_vars.iter().map(|(Variable(name), value)| {
+            format!("  export {name}={}\n", value.quoted(&self.home))
+        });
         let script = include_str!("lock/run.sh")
             .replace("@FOLDER@", &self.folder.to_string_lossy())
+            .replace("@OWN_VARS@\n", &own.collect::<String>())
             .replace("@VARS@\n", &vars.collect::<String>());
         [
             ("profile.sb", self.profile(lock), 0o600),
