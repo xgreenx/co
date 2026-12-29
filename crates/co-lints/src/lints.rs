@@ -7,6 +7,7 @@ use std::collections::{
 
 use co_core::{
     Build,
+    CodePath as _,
     ConfigError,
     Positions,
     Refuses,
@@ -498,6 +499,50 @@ impl LintRules {
             .iter()
             .filter(|lint| matches!(lint.finds, Finds::InFile(_) | Finds::InTree(_)));
         by_text.any(|lint| lint.reads_text(path) && self.of_lint(lint) != LintMode::Off)
+    }
+
+    /// The code among `paths` that no lint which is on reads: how many files in each language, and the names of the first few.
+    /// None where they read it all, and where no lint is on.
+    pub fn unread_code<'p>(
+        &self,
+        paths: impl IntoIterator<Item = &'p str>,
+    ) -> Option<String> {
+        /// How many files are named.
+        const NAMED: usize = 3;
+        if !self.ask() {
+            return None;
+        }
+        let on = Lint::ALL
+            .iter()
+            .filter(|lint| self.of_lint(lint) != LintMode::Off);
+        let on: Vec<&Lint> = on.collect();
+        let mut files: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for path in paths {
+            if let Some(language) = path.code_language()
+                && !on.iter().any(|lint| lint.reads(path))
+            {
+                files.entry(language).or_default().push(path);
+            }
+        }
+        let counts = files.iter().map(|(language, files)| match files.len() {
+            1 => format!("{language} (1 file)"),
+            many => format!("{language} ({many} files)"),
+        });
+        let counts: Vec<String> = counts.collect();
+        let all: Vec<&str> = files.into_values().flatten().collect();
+        let named = all.iter().take(NAMED).map(|file| format!("{file:?}"));
+        let named: Vec<String> = named.collect();
+        let more = match all.len().saturating_sub(NAMED) {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        (!all.is_empty()).then(|| {
+            format!(
+                "no lint reads its code in {}: {}{more}",
+                counts.join(", "),
+                named.join(", ")
+            )
+        })
     }
 
     /// The lints that are not off and that read the text of the file at `path`.

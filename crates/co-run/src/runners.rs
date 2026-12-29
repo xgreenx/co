@@ -1,8 +1,11 @@
-//! `tests.toml`: how the runners of tests tell how many ran.
+//! `tests.toml`: how the runners of tests tell how many ran, and which failed.
 
-use std::sync::{
-    Arc,
-    LazyLock,
+use std::{
+    ops::Deref,
+    sync::{
+        Arc,
+        LazyLock,
+    },
 };
 
 use co_core::{
@@ -37,7 +40,7 @@ static SHIPPED: LazyLock<Vec<Runner>> = LazyLock::new(|| {
 });
 
 /// The runners whose tests are counted: those of the settings, then those that co ships.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Runners(Arc<[Runner]>);
 
 /// Those that co ships.
@@ -56,22 +59,50 @@ struct Rows {
 }
 
 /// One runner.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "Row")]
 struct Runner {
     name: String,
     counts: Counts,
+    /// A line that names a test that failed: its first group is the name.
+    failed: Option<Pattern>,
     /// How it reports its tests, where a run on another machine starts it itself.
     reporter: Option<Reporter>,
 }
 
-/// How its output tells the number of tests.
+/// A pattern of the settings: two are the same where they are written so.
 #[derive(Clone, Debug)]
+struct Pattern(Regex);
+
+impl Pattern {
+    fn new(written: &str) -> Result<Pattern, regex::Error> {
+        Regex::new(written).map(Pattern)
+    }
+}
+
+impl Deref for Pattern {
+    type Target = Regex;
+
+    fn deref(&self) -> &Regex {
+        &self.0
+    }
+}
+
+impl PartialEq for Pattern {
+    fn eq(&self, other: &Pattern) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for Pattern {}
+
+/// How its output tells the number of tests.
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Counts {
     /// By a line that sums the run up: the first group of each match of `number` there is a count of tests.
-    Summed { summary: Regex, number: Regex },
+    Summed { summary: Pattern, number: Pattern },
     /// By a line for each test.
-    Each(Regex),
+    Each(Pattern),
 }
 
 /// A row as the file has it.
@@ -82,6 +113,7 @@ struct Row {
     summary: Option<String>,
     number: Option<String>,
     each: Option<String>,
+    failed: Option<String>,
     report: Option<Written>,
 }
 
@@ -89,11 +121,11 @@ struct Row {
 #[derive(Debug, thiserror::Error)]
 enum RowError {
     #[error(
-        "the runner {0:?} needs either `summary` and `number`, or `each`; one that co knows may have `report` alone"
+        "the runner {0:?} needs either `summary` and `number`, or `each`; one that co knows may have `failed` or `report` alone"
     )]
     Neither(String),
-    #[error("the `number` of the runner {0:?} has no group that holds the number")]
-    NoGroup(String),
+    #[error("the `{1}` of the runner {0:?} has no group that holds the {2}")]
+    NoGroup(String, &'static str, &'static str),
     #[error(
         "no word of the `report` of the runner {0:?} holds `{{report}}`, the place of its file"
     )]
@@ -111,21 +143,22 @@ impl TryFrom<Row> for Runner {
             summary,
             number,
             each,
+            failed,
             report,
         } = row;
         let counts = match (summary, number, each) {
             (Some(summary), Some(number), None) => {
-                let number = Regex::new(&number)?;
+                let number = Pattern::new(&number)?;
                 if number.captures_len() < 2 {
-                    return Err(RowError::NoGroup(name));
+                    return Err(RowError::NoGroup(name, "number", "number"));
                 }
                 Counts::Summed {
-                    summary: Regex::new(&summary)?,
+                    summary: Pattern::new(&summary)?,
                     number,
                 }
             }
-            (None, None, Some(each)) => Counts::Each(Regex::new(&each)?),
-            (None, None, None) if report.is_some() => {
+            (None, None, Some(each)) => Counts::Each(Pattern::new(&each)?),
+            (None, None, None) if report.is_some() || failed.is_some() => {
                 let Some(known) = SHIPPED.iter().find(|known| known.name == name) else {
                     return Err(RowError::Neither(name));
                 };
@@ -133,6 +166,13 @@ impl TryFrom<Row> for Runner {
             }
             _ => return Err(RowError::Neither(name)),
         };
+        let failed = failed.as_deref().map(Pattern::new).transpose()?;
+        if failed
+            .as_ref()
+            .is_some_and(|failed| failed.captures_len() < 2)
+        {
+            return Err(RowError::NoGroup(name, "failed", "name"));
+        }
         let reporter = report.map(|written| Reporter::of(&name, written));
         if reporter
             .as_ref()
@@ -143,6 +183,7 @@ impl TryFrom<Row> for Runner {
         Ok(Runner {
             name,
             counts,
+            failed,
             reporter,
         })
     }
@@ -170,11 +211,12 @@ impl Runners {
         let mut runners = rows.unwrap_or_default().runner;
         let own = runners.len();
         for known in SHIPPED.iter() {
-            if !runners[..own]
-                .iter()
-                .any(|runner| runner.name == known.name)
-            {
-                runners.push(known.clone());
+            let mut named = runners[..own].iter_mut();
+            match named.find(|runner| runner.name == known.name) {
+                // A row that says how it counts alone still names its failed tests as co knows.
+                Some(row) if row.failed.is_none() => row.failed = known.failed.clone(),
+                Some(_) => {}
+                None => runners.push(known.clone()),
             }
         }
         Ok(Runners(runners.into()))
@@ -203,6 +245,12 @@ impl Runners {
     pub(crate) fn told(&self, line: &str) -> Option<u64> {
         let line = line.shown();
         self.0.iter().find_map(|runner| runner.counts.told(&line))
+    }
+
+    /// The test that `line` names as failed, by the first runner that prints such a one.
+    pub fn failed<'l>(&self, line: &'l str) -> Option<&'l str> {
+        let named = |runner: &Runner| runner.failed.as_ref()?.captures(line)?.get(1);
+        self.0.iter().find_map(named).map(|name| name.as_str())
     }
 
     /// How many tests a run's `output` tells of, of every program that it started; none where no line does.

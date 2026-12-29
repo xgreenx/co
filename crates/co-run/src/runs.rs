@@ -317,6 +317,16 @@ impl Standing {
 /// What runs are for: a task each, with the row that a run names.
 pub type Queued = BTreeSet<(TaskId, Option<String>)>;
 
+/// What a look at some runs found.
+#[derive(Debug, Default)]
+pub struct Looked {
+    /// Those that read, by number.
+    pub seen: Vec<Seen>,
+    /// The numbers of those whose files did not open or read this time, as with too many open files: the next look may
+    /// read them. One whose file is gone, or holds no run, is not among them.
+    pub unread: BTreeSet<u64>,
+}
+
 /// The runs somebody found over, which never come back: it reads none of them again. One that went alone is kept, for
 /// the order of the runs asks when it ended.
 #[derive(Debug, Default)]
@@ -1040,17 +1050,38 @@ impl Runs {
         from: u64,
         asked: impl Fn(u64) -> bool,
     ) -> Result<Vec<Seen>, RunsError> {
-        Ok(self.read_each(self.ids_from(from)?.into_iter().filter(|id| asked(*id))))
+        Ok(self.look(from, asked)?.seen)
+    }
+
+    /// The same, with the numbers of those that the next look may read.
+    pub fn look(
+        &self,
+        from: u64,
+        asked: impl Fn(u64) -> bool,
+    ) -> Result<Looked, RunsError> {
+        Ok(self.look_at(self.ids_from(from)?.into_iter().filter(|id| asked(*id))))
     }
 
     /// The runs of `ids`; one that does not read is left out with a warning.
     fn read_each(&self, ids: impl IntoIterator<Item = u64>) -> Vec<Seen> {
-        let read = ids.into_iter().filter_map(|id| {
-            self.one(id)
-                .inspect_err(|error| tracing::warn!(id, %error, "co_run::runs::Runs::read_each: a run is left out"))
-                .ok()
-        });
-        read.collect()
+        self.look_at(ids).seen
+    }
+
+    /// The runs of `ids`, as [`Runs::look`] tells of them.
+    fn look_at(&self, ids: impl IntoIterator<Item = u64>) -> Looked {
+        let mut looked = Looked::default();
+        for id in ids {
+            match self.one(id) {
+                Ok(seen) => looked.seen.push(seen),
+                Err(error) => {
+                    tracing::warn!(id, %error, "co_run::runs::Runs::look_at: a run is left out");
+                    if matches!(error, RunsError::Io { .. }) {
+                        looked.unread.insert(id);
+                    }
+                }
+            }
+        }
+        looked
     }
 
     /// Where `mine` stands in a lane of `places`. Two runs of one clone never go at once on this machine, so each clone

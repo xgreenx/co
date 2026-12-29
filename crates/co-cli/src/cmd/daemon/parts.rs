@@ -26,6 +26,7 @@ use co_reader::{
     DayToml,
     ReaderToml,
 };
+use co_run::Runners;
 use co_shown::{
     PageFile,
     Site,
@@ -132,6 +133,11 @@ impl PartsRead {
                     Watched::all(build),
                 ),
                 stops: starts.part("stops", "no run is stopped", Watched::stops(build)),
+                runners: starts.part(
+                    "runners",
+                    "a failed run names its tests as co ships it",
+                    Runners::of(build),
+                ),
             },
             issues: starts.part("issues", "no watched issue is told", issues()),
             days: starts.part("days", "no day is read", ReaderToml::days(build)),
@@ -208,6 +214,7 @@ impl PartsRead {
         PartsRead {
             watched: WatchedRows {
                 runs: watched.runs,
+                runners: watched.runners,
                 ..WatchedRows::default()
             },
             budget,

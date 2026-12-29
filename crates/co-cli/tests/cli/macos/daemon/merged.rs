@@ -52,6 +52,9 @@ const MAIN: &str =
     "[gate.merge]\nowners = [\"manager\"]\nrequires = { \"*\" = [[\"team-lead\"]] }\n";
 const WIDER: &str =
     "[gate.merge]\nowners = [\"manager\", \"developer\"]\nrequires = {}\n";
+/// The rule by which a change of some texts asks fewer to read it. No settings load with it beside [`WIDER`], under which
+/// nobody would read them.
+const TEXTS: &str = "[[review.texts]]\nrepo = \"ada/company\"\nglobs = [\"texts/**\"]\n";
 
 /// The approve of somebody who read the change.
 const REVIEW: &str = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the gate", "held": true, "why": "read", "shown": ["a.rs:1"]}]}"#;
@@ -85,6 +88,9 @@ impl Alone {
         let lab = Lab::installed_with(|build| {
             let (settings, gate) =
                 (build.join("company.toml"), build.join("approvals.toml"));
+            let routing = build.join("routing.toml");
+            let text = fs::read_to_string(&routing)?;
+            fs::write(&routing, swapped(&text, TEXTS, ""))?;
             let text = fs::read_to_string(&settings)?;
             let text = swapped(&text, "\nrepository = \"ada/company\"\n", "\n");
             let text = swapped(&text, "checkout = \"company\"", "checkout = \"main\"");

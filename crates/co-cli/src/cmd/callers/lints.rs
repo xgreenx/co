@@ -136,16 +136,19 @@ impl LintsArgs {
             }
             Change::Request(pr) => self.of_request(pr, &rules, ctx)?,
         };
+        let unread = linted.unread_code.as_ref();
+        let unread = unread.map_or_else(String::new, |line| format!("- {line}\n"));
         if linted.looks.is_empty() && linted.by_hand.is_empty() {
-            return Ok("No lint reads a file that it changes.\n".to_owned());
+            return Ok(format!("No lint reads a file that it changes.\n{unread}"));
         }
         let by_hand = linted.by_hand().unwrap_or_default();
-        Ok(match format!("{linted}{by_hand}") {
+        let says = match format!("{linted}{by_hand}") {
             says if says.is_empty() => {
                 "The lints find nothing in what it adds.\n".to_owned()
             }
             says => says,
-        })
+        };
+        Ok(says + &unread)
     }
 
     /// What the daemon says of `pr`, whose texts it reads itself. One from outside it reads from its own base alone, and one

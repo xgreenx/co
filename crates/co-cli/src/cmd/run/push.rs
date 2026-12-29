@@ -52,6 +52,7 @@ use co_run::{
     OfPush,
     Out,
     Reader,
+    Runners,
     Seen,
     Silence,
     Starts,
@@ -845,7 +846,8 @@ impl PushRun<'_, '_, '_> {
     fn failed(&self, seen: &Seen) -> String {
         let id = seen.entry.id;
         let output = self.queue.runs.output(id).unwrap_or_default();
-        let places = JobLog(&output).places();
+        let runners = Runners::readable(self.queue.company.build());
+        let places = JobLog(&output).places(&runners);
         let mut said = format!(
             "- `{}`: run {id} {}; its output: {}\n",
             seen.entry.what.said(),

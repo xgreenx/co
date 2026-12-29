@@ -21,8 +21,9 @@ listed() {
   done < "$D/$1"
   [ -n "$id" ]
 }
-# A session on more lists is held by the whole lock first, and is free before it is a reader's. Each lock has its sign: the whole one closes both signs, the
-# reading one its own alone, so a member's line started in a reader's is put under the whole lock.
+# A session on more lists is held by the whole lock first, and is free before it is a reader's. Each lock has its sign:
+# the whole one closes both signs, the reading one its own alone, so a member's line started in a reader's is put under
+# the whole lock.
 if listed sessions; then profile=$D/profile.sb sign=$D/sign
   # The variables of the whole lock alone.
 @OWN_VARS@

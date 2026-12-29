@@ -23,6 +23,7 @@ use co_core::{
     Sha,
     ShortSha as _,
     System,
+    TestLanguage,
     TestedRun,
     company::REPOSITORY,
     daemon::Route,
@@ -162,7 +163,7 @@ struct Owes {
     replaced: Vec<OwnTests>,
     /// The files that name packages of Python where no test of Python stands.
     untested: BTreeSet<String>,
-    /// The projects below a folder of tests.
+    /// The folders of the projects below one of tests.
     beside: BTreeSet<String>,
 }
 
@@ -234,20 +235,31 @@ impl Untested<'_> {
         )
     }
 
-    /// Why nobody can tell what tests the projects of `unknown`, by their folders, and the rows that say it. A row stands in
-    /// place of all that was `found` in its folder, so each of those gets one too.
-    fn unknown(&self, unknown: &BTreeMap<String, String>, found: &[OwnTests]) -> String {
-        let mut rows = String::new();
+    /// Why nobody can tell what tests the projects of `unknown`, by folder and language, and the rows that say it. A row whose
+    /// command tells no language stands in place of all that was `found` in its folder, so each of those gets one too.
+    fn unknown(
+        &self,
+        unknown: &BTreeMap<(String, TestLanguage), String>,
+        found: &[OwnTests],
+    ) -> String {
+        let mut asked: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         let mut files = Vec::new();
-        for (folder, file) in unknown {
+        for ((folder, language), file) in unknown {
             files.push(format!("`{folder}{file}`"));
-            let found = found.iter().filter(|own| own.folder == *folder);
+            asked
+                .entry(folder)
+                .or_default()
+                .push(format!("<the command of its tests in {language}>"));
+        }
+        let mut rows = String::new();
+        for (folder, asked) in asked {
+            let found = found.iter().filter(|own| own.folder == folder);
             let known = found.map(|own| own.command.as_str());
             let name = match folder.trim_end_matches('/') {
                 "" => ".",
                 folder => folder,
             };
-            for run in known.chain(["<the command of its tests>"]) {
+            for run in known.chain(asked.iter().map(String::as_str)) {
                 rows.push_str(&format!(
                     "\n[[gate.merge.tested]]\nrepo = \"{}\"\nfolder = \"{name}\"\nrun = \"{run}\"\n",
                     self.repo
@@ -291,26 +303,33 @@ impl Untested<'_> {
                 })
             }
         };
-        let speaks = |folder: &str| table.speaks_of(self.repo, folder);
-        let mut beside = found.beside;
-        beside.retain(|folder| !speaks(folder));
+        let speaks =
+            |folder: &str, language| table.speaks_of(self.repo, folder, language);
+        let beside = found.beside.into_iter();
+        let beside = beside
+            .filter(|(folder, language)| !speaks(folder, *language))
+            .map(|(folder, _)| folder)
+            .collect();
         let mut untested = found.untested;
         untested.retain(|file| {
-            is_every && !speaks(&file[..file.rfind('/').map_or(0, |at| at + 1)])
+            let folder = &file[..file.rfind('/').map_or(0, |at| at + 1)];
+            is_every && !speaks(folder, TestLanguage::Python)
+        });
+        let mut own = found.own;
+        own.retain(|own| {
+            let language = TestLanguage::of(&own.command);
+            !language.is_some_and(|language| speaks(&own.folder, language))
         });
         if is_every {
             let mut unknown = found.unknown;
-            unknown.retain(|folder, _| !speaks(folder));
+            unknown.retain(|(folder, language), _| !speaks(folder, *language));
             if !unknown.is_empty() {
-                return Err(self.unknown(&unknown, &found.own));
+                return Err(self.unknown(&unknown, &own));
             }
         }
         let is_whole = table.speaks_of_whole(self.repo);
-        let (own, mut replaced): (Vec<OwnTests>, Vec<OwnTests>) = found
-            .own
-            .into_iter()
-            .filter(|own| !speaks(&own.folder))
-            .partition(|_| is_every);
+        let (own, mut replaced): (Vec<OwnTests>, Vec<OwnTests>) =
+            own.into_iter().partition(|_| is_every);
         replaced.retain(|own| is_whole && !runs.contains(own));
         let is_known = !own.is_empty() || table.names(self.repo);
         if is_every && !is_known && !REPOSITORY.eq_ignore_ascii_case(self.repo.as_str()) {

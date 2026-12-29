@@ -237,7 +237,8 @@ fn shell(command: &str, stdout: &str) -> ToolCall {
     }
 }
 
-/// Break: take a message's text for work on the request it names, or a number of any command for a request's.
+/// Breaks: take a message's text for work on the request it names; or a number for a request's that another command of the
+/// line takes, or an option.
 #[test]
 fn a_command_names_the_requests_it_works_on() {
     let cases: [(&str, &[u64]); 16] = [

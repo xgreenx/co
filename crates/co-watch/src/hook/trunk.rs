@@ -383,10 +383,11 @@ impl<G: GitHub> Trunk<G> {
         repo: &Repo,
         jobs: &[JobAttempt],
     ) -> Result<BTreeSet<Failure>, GitHubError> {
+        let rows = self.rows.now();
         let mut failures = BTreeSet::new();
         for job in jobs {
             let named = match self.github.job_log(repo, job.id) {
-                Ok(log) => JobLog(&log).failures(),
+                Ok(log) => JobLog(&log).failures(&rows.runners),
                 Err(e) if e.answered() => BTreeSet::new(),
                 Err(e) => return Err(e),
             };

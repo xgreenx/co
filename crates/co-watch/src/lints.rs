@@ -396,6 +396,7 @@ impl Linter {
                         &mut linted,
                     );
                     linted.origin = origin;
+                    linted.unread_code = rules.unread_code(touched.iter().copied());
                     // The line of ours goes on last, past the cut of those whose number somebody else chooses.
                     let mut linted = linted.cut();
                     linted.leave_guards(&rules, &touched, &Linter::no_tests(origin));
@@ -499,6 +500,7 @@ impl Linter {
         let touched = compare.sides().map(|(_, path)| path).collect();
         let by = (shelf, rules, (Origin::Ours, built));
         Linter::by_compiler(by, asked, &touched, &mut linted);
+        linted.unread_code = rules.unread_code(touched);
         Ok(linted)
     }
 
@@ -511,11 +513,12 @@ impl Linter {
     ) -> Result<Linted, LintError> {
         let rules = LintRules::of(&self.build)?;
         self.copies.reading(repo, ends, |_, _, compare| {
+            let touched: BTreeSet<&str> = compare.sides().map(|(_, path)| path).collect();
             let mut linted = Linted {
                 origin,
+                unread_code: rules.unread_code(touched.iter().copied()),
                 ..Linted::default()
             };
-            let touched: BTreeSet<&str> = compare.sides().map(|(_, path)| path).collect();
             for path in &touched {
                 linted.miss_text(&rules, path, gap);
             }
@@ -585,6 +588,7 @@ impl Linter {
     ) -> Linted {
         let mut linted = Linted {
             origin: Origin::NotKnown,
+            unread_code: rules.unread_code(touched.iter().copied()),
             ..Linted::default()
         };
         if let Err(gap) = &texts {
