@@ -94,6 +94,7 @@ use co_review::{
     lints_pass::LintsPass,
     merge::{
         Attempt,
+        Joint,
         MergeRequest,
         MergeWay,
         Merging,
@@ -2227,7 +2228,7 @@ fn changes_recorded_while_one_merges_stop_the_next() -> Outcome {
 }
 
 /// What a repo allows that squashes and rebases: a merge commit too, where `merge` says so.
-const fn allowed(merge: bool) -> MergeMethods {
+pub(crate) const fn allowed(merge: bool) -> MergeMethods {
     MergeMethods {
         rebase: true,
         merge,
@@ -2266,18 +2267,19 @@ impl Desk {
     }
 }
 
-/// Breaks: merge it by the repo's method, a squash, and the heads it joins never count as merged; fall back to one where
-/// the repo allows no merge commit, and the same happens unsaid; or take a request that merged before, or of which the head
+/// Breaks: merge it by the repo's method where a merge commit is allowed, and the heads it joins never count as merged; refuse
+/// it where none is, or leave out of its merge line that they stay open; or take a request that merged before, or of which the head
 /// holds nothing, for one that it joins.
 #[test]
-fn a_joint_request_merges_by_a_merge_commit_or_not_at_all() -> Outcome {
+fn a_joint_request_merges_by_a_merge_commit_where_its_repository_allows_one() -> Outcome {
     let desk = Desk::open()?.approved(URL)?;
     assert_eq!(
         desk.lands(&[pr!(10)], allowed(true))?,
         Ok(MergeMethod::Merge)
     );
-    let why = desk.lands(&[pr!(10)], allowed(false))?.unwrap_err();
-    assert!(why.contains("allows no merge commit"), "{why}");
+    let alone = desk.lands(&[], allowed(false))?;
+    assert!(alone.is_ok(), "{alone:?}");
+    assert_eq!(desk.lands(&[pr!(10)], allowed(false))?, alone);
 
     let told = |edit: &dyn Fn(&mut FakeGitHub)| -> Outcome<MergeWay> {
         let mut github = joining(&[pr!(10)])?;
@@ -2287,16 +2289,23 @@ fn a_joint_request_merges_by_a_merge_commit_or_not_at_all() -> Outcome {
     };
     let joint = MergeWay {
         method: AskedMethod::Merge,
-        joint: true,
+        joint: Joint::Whole,
     };
     assert_eq!(told(&|_| ())?, joint, "its merge line");
+    let squashed = told(&|github| {
+        let state = github.merge_state.get_mut(URL).expect("the merge state");
+        state.methods = allowed(false);
+    })?;
+    assert_eq!(squashed.joint, Joint::LeavesOpen);
+    assert_ne!(squashed.method, AskedMethod::Merge);
     let merged = told(&|github| {
         let part = github.head_states.get_mut(pr!(10)).expect("the part");
         part.state = PrState::Merged;
     })?;
     let apart = told(&|github| github.lacks = mem::take(&mut github.holds))?;
     for way in [merged, apart] {
-        assert!(!way.joint && way.method != AskedMethod::Merge, "{way:?}");
+        assert_eq!(way.joint, Joint::No);
+        assert_ne!(way.method, AskedMethod::Merge);
     }
     Ok(())
 }
@@ -2363,7 +2372,7 @@ fn a_request_with_rows_of_two_tasks_merges_by_a_merge_commit() -> Outcome {
     assert_ne!(alone, Ok(MergeMethod::Merge));
     let by_the_settings = told(true)?;
     assert_ne!(by_the_settings.method, AskedMethod::Merge);
-    assert!(!by_the_settings.joint, "one member");
+    assert_eq!(by_the_settings.joint, Joint::No, "one member");
     assert!(alone.is_ok(), "{alone:?}");
     let linked = PrLinked {
         url: pull(URL).into(),
@@ -2376,7 +2385,7 @@ fn a_request_with_rows_of_two_tasks_merges_by_a_merge_commit() -> Outcome {
     assert_eq!(desk.lands(&[], allowed(true))?, Ok(MergeMethod::Merge));
     let joint = |method| MergeWay {
         method,
-        joint: true,
+        joint: Joint::Whole,
     };
     assert_eq!(told(true)?, joint(AskedMethod::Merge), "its merge line");
     let none_allowed = joint(by_the_settings.method);

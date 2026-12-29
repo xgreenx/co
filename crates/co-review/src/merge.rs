@@ -207,8 +207,19 @@ impl<G, A: Acting> Merging<'_, G, A> {
 pub struct MergeWay {
     /// The method.
     pub method: AskedMethod,
-    /// Whether it is a joint request, which a person merges.
-    pub joint: bool,
+    /// Whether it is a joint request.
+    pub joint: Joint,
+}
+
+/// Whether a request is a joint one, which a person merges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Joint {
+    /// It is none.
+    No,
+    /// It is one, and the requests that it joins, if any, count as merged with it.
+    Whole,
+    /// It is one whose repository allows no merge commit, so the requests that it joins stay open.
+    LeavesOpen,
 }
 
 /// One merge `co pr merge` is asked.
@@ -1336,33 +1347,29 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         state: &State,
     ) -> Result<MergeMethod, CompanyError> {
         let (repo, merge) = (&request.pr.repo, &state.standing.merge);
-        let several = state.is_of_several.then_some(merge.methods);
-        let (asked, by) =
-            self.method_asked(repo, several, || state.joins_others(github))?;
+        let is_joint = || state.is_joint(github);
+        let asked = self.method_asked(repo, merge.methods, is_joint)?;
         let method = merge.methods.choose(asked, merge.rebaseable);
-        let refused =
-            || Refusal::new(format!("{repo} allows no {asked}; {by} asks for one."));
+        let refused = || {
+            Refusal::new(format!(
+                "{repo} allows no {asked}; build/approvals.toml asks for one."
+            ))
+        };
         Ok(method.ok_or_else(refused)?)
     }
 
-    /// The method that a request of `repo` asks for, and what asks for it. One with rows of several members takes a merge
-    /// commit where the repo allows it, `several` being what it allows for such a one; one that `joins` others takes nothing
-    /// else, since only then do they count as merged.
+    /// The method that a request of `repo` asks for, which allows `allowed`: a joint one takes a merge commit where it may,
+    /// since only then does what it joins count as merged.
     fn method_asked(
         &self,
         repo: &Repo,
-        several: Option<MergeMethods>,
-        joins: impl FnOnce() -> Result<bool, CompanyError>,
-    ) -> Result<(AskedMethod, &'static str), CompanyError> {
-        Ok(
-            match several.is_some_and(|allowed| allowed.merge) || joins()? {
-                true => (AskedMethod::Merge, "a joint request"),
-                false => (
-                    self.config.approvals.merge.method_of(repo),
-                    "build/approvals.toml",
-                ),
-            },
-        )
+        allowed: MergeMethods,
+        is_joint: impl FnOnce() -> Result<bool, CompanyError>,
+    ) -> Result<AskedMethod, CompanyError> {
+        Ok(match allowed.merge && is_joint()? {
+            true => AskedMethod::Merge,
+            false => self.config.approvals.merge.method_of(repo),
+        })
     }
 
     /// How `pr` merges at `sha`, as its merge line tells it.
@@ -1372,17 +1379,23 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         pr: &PullRequestRef,
         sha: &Sha,
     ) -> Result<MergeWay, CompanyError> {
-        let joins = Joins::default();
-        let joins = || Ok(!joins.of(github, pr, sha)?.joined.is_empty());
-        let mut several = None;
-        if self.is_of_several(&self.store.as_ref().tasks()?, pr)? {
-            let states = github.merge_states(slice::from_ref(pr))?.whole()?;
-            several = states.get(pr).map(|merge| merge.methods);
+        let joins = !Joins::default().of(github, pr, sha)?.joined.is_empty();
+        if !joins && !self.is_of_several(&self.store.as_ref().tasks()?, pr)? {
+            return Ok(MergeWay {
+                method: self.config.approvals.merge.method_of(&pr.repo),
+                joint: Joint::No,
+            });
         }
-        let (method, _) = self.method_asked(&pr.repo, several, joins)?;
+        let states = github.merge_states(slice::from_ref(pr))?.whole()?;
+        let state = states.get(pr).ok_or_else(|| {
+            Refusal::new(format!("GitHub shows no merge state of {pr}."))
+        })?;
         Ok(MergeWay {
-            method,
-            joint: several.is_some() || joins()?,
+            method: self.method_asked(&pr.repo, state.methods, || Ok(true))?,
+            joint: match joins && !state.methods.merge {
+                true => Joint::LeavesOpen,
+                false => Joint::Whole,
+            },
         })
     }
 
