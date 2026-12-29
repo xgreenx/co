@@ -1454,6 +1454,29 @@ fn a_suite_that_github_gives_back_goes_before_the_long_one_that_sleeps_on_a_shor
     machine.leaves(long);
 }
 
+/// Break: read `linux` alone, and each older run that GitHub's Mac had is left out.
+#[test]
+fn a_run_that_a_mac_of_github_had_still_reads() {
+    let machine = Machine::new();
+    let what = What {
+        github: Some(Host::Linux),
+        ..machine.suite("Ada", false)
+    };
+    let id = machine
+        .runs
+        .add(what, SystemClock.now().into())
+        .expect("a place")
+        .id();
+    let github = || machine.runs.one(id).expect("it reads").entry.what.github;
+    assert_eq!(github(), Some(Host::Linux));
+    let file = machine.path("runs").join(format!("{id}.json"));
+    let text = fs::read_to_string(&file).expect("its file");
+    let older = text.replace(r#""linux""#, r#""mac""#);
+    assert_ne!(older, text);
+    fs::write(&file, older).expect("its file");
+    assert_eq!(github(), None);
+}
+
 /// Break: let a short run wait for a long one while a run waits whose process orders by number alone: that one may wait
 /// for the short one.
 #[test]

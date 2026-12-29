@@ -112,7 +112,11 @@ pub struct What {
     pub public: bool,
     /// Which of GitHub's machines have it: it then takes no place of its lane. Where those of Linux don't take it after all,
     /// it waits for one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "Host::named",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub github: Option<Host>,
     /// How long it may take once its turn came; without it a run goes to its end, and a hold until it is taken out.
     #[serde(default)]
