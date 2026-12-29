@@ -374,7 +374,7 @@ fn settings_nobody_can_go_by_are_refused_with_the_line_to_mend() {
         (
             r#"{ live = { site = "https://example.com" } }"#,
             r#""newest""#,
-            r#"invalid value: string "newest", expected "main" or { live = { site"#,
+            "unknown variant `newest`, expected `main` or `live`",
         ),
         (
             r#""https://example.com" }"#,

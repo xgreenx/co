@@ -40,3 +40,24 @@ impl Deref for HttpsAddress {
         &self.0
     }
 }
+
+impl HttpsAddress {
+    /// The address that a page here means by `named`; none where it is on another host or no such address.
+    pub fn beside(&self, named: &str) -> Option<HttpsAddress> {
+        const SCHEME: &str = "https://";
+        let rest = self.strip_prefix(SCHEME)?;
+        let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+        let host = format!("{SCHEME}{host}/");
+        let address = if named.starts_with(&host) {
+            named.to_owned()
+        } else if named.contains("//") {
+            return None;
+        } else if let Some(top) = named.strip_prefix('/') {
+            format!("{host}{top}")
+        } else {
+            let folder = path.rfind('/').map_or("", |end| &path[..=end]);
+            format!("{host}{folder}{named}")
+        };
+        address.parse().ok()
+    }
+}

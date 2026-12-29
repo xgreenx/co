@@ -23,8 +23,8 @@ use serde::{
     Serialize,
     de::{
         self,
+        IntoDeserializer as _,
         MapAccess,
-        Unexpected,
         Visitor,
         value::MapAccessDeserializer,
     },
@@ -137,7 +137,7 @@ fn inside(path: &Path) -> bool {
             .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
 }
 
-/// The version of a repository that is read: `"main"`, or `{ live = { site = "https://example.com" } }`.
+/// The version of a repository that is read: `main`, or `{ live = { site = "https://example.com" } }`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SlackRevision {
     /// Its main branch.
@@ -158,6 +158,14 @@ impl<'de> Deserialize<'de> for SlackRevision {
 /// Reads a [`SlackRevision`]: a word or a table.
 struct RevisionWritten;
 
+/// A version that a word names.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Word {
+    Main,
+    Live,
+}
+
 /// The table of a version that a site tells.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -175,15 +183,14 @@ impl<'de> Visitor<'de> for RevisionWritten {
     type Value = SlackRevision;
 
     fn expecting(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(r#""main" or { live = { site = "https://example.com" } }"#)
+        f.write_str(r#"`main`, `live` or { live = { site = "https://example.com" } }"#)
     }
 
     fn visit_str<E: de::Error>(self, word: &str) -> Result<SlackRevision, E> {
-        match word {
-            "main" => Ok(SlackRevision::Main),
-            "live" => Ok(SlackRevision::Live { site: None }),
-            _ => Err(E::invalid_value(Unexpected::Str(word), &self)),
-        }
+        Ok(match Word::deserialize(word.into_deserializer())? {
+            Word::Main => SlackRevision::Main,
+            Word::Live => SlackRevision::Live { site: None },
+        })
     }
 
     fn visit_map<A: MapAccess<'de>>(self, table: A) -> Result<SlackRevision, A::Error> {

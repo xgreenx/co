@@ -69,7 +69,7 @@ impl Sites {
         let page = self.read(site, &BTreeSet::from([site.clone()]))?;
         let scripts: BTreeSet<HttpsAddress> = SCRIPT
             .captures_iter(&page)
-            .filter_map(|named| beside(site, &named[1]))
+            .filter_map(|named| site.beside(&named[1]))
             .collect();
         let scripts = match scripts.is_empty() {
             true => String::new(),
@@ -110,24 +110,4 @@ impl Sites {
             }),
         }
     }
-}
-
-/// The address of `named`, as the page `site` names it; none where it is on another host.
-fn beside(site: &HttpsAddress, named: &str) -> Option<HttpsAddress> {
-    const SCHEME: &str = "https://";
-    let rest = site.strip_prefix(SCHEME)?;
-    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
-    let host = format!("{SCHEME}{host}/");
-    let address = if named.starts_with(&host) {
-        named.to_owned()
-    } else if named.contains("//") {
-        return None;
-    } else if let Some(top) = named.strip_prefix('/') {
-        format!("{host}{top}")
-    } else {
-        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-        let slash = if folder.is_empty() { "" } else { "/" };
-        format!("{host}{folder}{slash}{named}")
-    };
-    address.parse().ok()
 }
