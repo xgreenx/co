@@ -274,6 +274,23 @@ struct Remark {
     /// The lint or the error that it is of.
     code: Option<IgnoredAny>,
     rendered: Option<String>,
+    /// What it adds to that, a rewrite too.
+    #[serde(default)]
+    children: Vec<Beside>,
+}
+
+/// What the compiler adds to a remark.
+#[derive(Debug, Deserialize)]
+struct Beside {
+    #[serde(default)]
+    spans: Vec<Span>,
+}
+
+/// A place that it speaks of.
+#[derive(Debug, Deserialize)]
+struct Span {
+    /// How sure the compiler is of the rewrite that it offers there.
+    suggestion_applicability: Option<String>,
 }
 
 impl Message {
@@ -310,6 +327,14 @@ impl Remark {
         self.code.is_none()
             && (self.message.ends_with(" emitted")
                 || self.message.starts_with("aborting due to "))
+    }
+
+    /// Whether it offers a rewrite that is right as it is.
+    fn is_offer(&self) -> bool {
+        let mut spans = self.children.iter().flat_map(|beside| &beside.spans);
+        spans.any(|span| {
+            span.suggestion_applicability.as_deref() == Some("MachineApplicable")
+        })
     }
 }
 
@@ -1258,10 +1283,11 @@ impl Build<'_> {
             }
         };
         let said = mem::take(&mut done.stdout);
-        let messages: Vec<Message> = String::from_utf8_lossy(&said)
+        let said = String::from_utf8_lossy(&said);
+        let (lines, messages): (Vec<&str>, Vec<Message>) = said
             .lines()
-            .filter_map(|line| serde_json::from_str(line).ok())
-            .collect();
+            .filter_map(|line| Some((line, serde_json::from_str(line).ok()?)))
+            .unzip();
         let made = messages.iter().filter_map(Message::made).collect();
         read.compiled.off = workspace.off(&made);
         let mut each = BTreeMap::new();
@@ -1295,12 +1321,19 @@ impl Build<'_> {
                 return Err(theirs(refused.into()));
             }
         }
-        for message in &messages {
+        let top = workspace.within(&workspace.folder);
+        for (line, message) in lines.into_iter().zip(&messages) {
             let id = message.package_id.as_ref();
             if id.is_some_and(|id| workspace.members.contains(id))
                 && let Some(text) = message.remark()
             {
-                read.compiled.said.hear(text);
+                let said = &mut read.compiled.said;
+                if said.hear(text)
+                    && message.message.as_ref().is_some_and(Remark::is_offer)
+                    && let Some(top) = top
+                {
+                    said.offer(top.as_ref(), line);
+                }
             }
         }
         for message in messages {

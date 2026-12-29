@@ -36,6 +36,8 @@ use nix::{
 
 use super::{
     Machine as Queue,
+    OFFERS,
+    SAYS,
     THERE,
     away::{
         Bench,
@@ -869,6 +871,41 @@ fn what_clippy_calls_safe_goes_into_the_files_as_they_stand() -> Outcome {
     );
     assert_eq!(bench.head()?, head);
     assert_eq!(bench.git(&["diff", "--cached", "--name-only"])?, "");
+    Ok(())
+}
+
+/// Breaks: keep no patch where this machine says what Clippy finds; look for a file from the clone's top; or offer a rewrite
+/// where nothing that the compiler offered is safe.
+#[test]
+fn what_is_said_here_comes_with_its_rewrites() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let (one, other) = ("rust/src/lib.rs", "rust/src/other.rs");
+    bench.commit(&[("src/lib.rs", TOOL), (one, TOOL), (other, TOOL)])?;
+    let said = bench.folder().join("said");
+    fs::write(&said, "error: unused import\n")?;
+    let ends = |offers: &str| -> Outcome<u64> {
+        fs::write(said.with_extension(OFFERS), offers)?;
+        let what = What {
+            lane: Lane::Clippy,
+            ..bench.run(&["cargo", "clippy", "--workspace"])?
+        };
+        let id = queue.add_with(what, &[(SAYS, &said)]);
+        assert_eq!(queue.ended(id), State::Ended(End::Failed(Some(1))));
+        Ok(id)
+    };
+    let id = ends(&(CLIPPY.to_owned() + &CLIPPY.replace("src/lib.rs", "src/other.rs")))?;
+    let mends = queue.runs.mends(id)?.ok_or_else(|| queue.output(id))?;
+    let log = queue.output(id);
+    assert!(log.contains(&mends.offer(id)), "{log}");
+    let mended = mends
+        .apply(&bench.clone, &System::default())
+        .map_err(|why| why.to_string())?;
+    assert_eq!(mended.files, [one, other]);
+    for (file, text) in [("src/lib.rs", TOOL), (one, MENDED), (other, MENDED)] {
+        assert_eq!(fs::read_to_string(bench.clone.join(file))?, text, "{file}");
+    }
+    let unsure = CLIPPY.replace("MachineApplicable", "MaybeIncorrect");
+    assert_eq!(queue.runs.mends(ends(&unsure)?)?, None);
     Ok(())
 }
 

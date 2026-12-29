@@ -165,6 +165,7 @@ pub use trials::{
 };
 pub use turn::{
     Follow,
+    Said,
     SaysClippy,
     Starts,
     Stop,

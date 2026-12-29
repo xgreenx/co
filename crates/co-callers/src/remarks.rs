@@ -1,8 +1,15 @@
 //! What clippy says of a commit, as it answers for a push: each warning is refused there, as each error is.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
+    path::{
+        Path,
+        PathBuf,
+    },
 };
 
 use serde::{
@@ -10,7 +17,8 @@ use serde::{
     Serialize,
 };
 
-/// How many bytes the texts of one commit may take together. What is beyond is counted.
+/// How many bytes the texts of one commit may take together, and as many the lines that offer a rewrite. A text beyond is
+/// counted, such a line is left out.
 const MOST: usize = 1024 * 1024;
 
 /// What clippy says of the code of a commit. A commit is clean where it holds nothing.
@@ -23,6 +31,10 @@ pub struct Remarks {
     /// What it did not look at for a fault of the commit, a clause each with why. Behind a crate that does not compile stand
     /// those that need it.
     pub unread: BTreeSet<String>,
+    /// The compiler's lines of data that offer a rewrite which is right as it is, by the folder of their workspace in the
+    /// repository: from there they name each file.
+    #[serde(default)]
+    pub offers: BTreeMap<PathBuf, BTreeSet<String>>,
 }
 
 impl Remarks {
@@ -59,15 +71,25 @@ impl Remarks {
     }
 
     /// Takes in `text`, which another crate may have given too: a library is compiled with its tests and without them.
-    pub(crate) fn hear(&mut self, text: &str) {
+    /// Whether it is one more of those that are kept.
+    pub(crate) fn hear(&mut self, text: &str) -> bool {
         if self.said.contains(text) {
-            return;
+            return false;
         }
         let held: usize = self.said.iter().map(String::len).sum();
         if held + text.len() > MOST {
             self.more += 1;
-        } else {
-            self.said.insert(text.to_owned());
+            return false;
+        }
+        self.said.insert(text.to_owned())
+    }
+
+    /// Takes in `line`, by which the compiler offers a rewrite in the workspace at `folder`.
+    pub(crate) fn offer(&mut self, folder: &Path, line: &str) {
+        let held: usize = self.offers.values().flatten().map(String::len).sum();
+        if held + line.len() <= MOST {
+            let lines = self.offers.entry(folder.to_owned()).or_default();
+            lines.insert(line.to_owned());
         }
     }
 
@@ -78,5 +100,10 @@ impl Remarks {
         }
         self.more += other.more;
         self.unread.extend(other.unread);
+        for (folder, lines) in &other.offers {
+            for line in lines {
+                self.offer(folder, line);
+            }
+        }
     }
 }

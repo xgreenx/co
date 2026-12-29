@@ -247,6 +247,15 @@ impl Pushes {
     }
 }
 
+/// The compiler's line by which it offers to take out what `lit` does, in the second line of `src/lamp.rs`.
+const LIT_ENDS: &str = concat!(
+    r#"{"reason":"compiler-message","message":{"message":"no effect","code":null,"level":"warning","spans":[],"children":["#,
+    r#"{"message":"remove it","code":null,"level":"help","spans":[{"file_name":"src/lamp.rs","byte_start":15,"byte_end":17,"#,
+    r#""line_start":2,"line_end":2,"column_start":5,"column_end":7,"is_primary":true,"label":null,"expansion":null,"#,
+    r#""text":[{"text":"    1;","highlight_start":5,"highlight_end":7}],"suggested_replacement":"","#,
+    r#""suggestion_applicability":"MachineApplicable"}],"children":[],"rendered":null}],"rendered":null}}"#,
+);
+
 /// Breaks: send the branch before its checks are over; start the tests beside Clippy; send what the branch holds by then;
 /// leave `-u` out; say nothing of the end; or ask the push's run, which no session starts, who runs it.
 #[test]
@@ -407,8 +416,10 @@ impl Pushes {
         stand_in.serve(move |_: Request<Pushed>| {
             let said = (left > 0).then(|| unused.to_owned());
             left = left.saturating_sub(1);
+            let offers = said.iter().map(|_| LIT_ENDS.to_owned()).collect();
             Answer::of(&Looked::Said(Remarks {
                 said: said.into_iter().collect(),
+                offers: [(PathBuf::new(), offers)].into(),
                 ..Remarks::default()
             }))
         });
@@ -450,8 +461,8 @@ impl Pushes {
     }
 }
 
-/// Breaks: push what a lint refuses; tell it apart from what Clippy finds, so that the author mends twice; hold a push for what
-/// a lint only asks; leave out the ways to what the push changes, or the question; or tell those of an earlier push again.
+/// Breaks: leave out the way to the rewrites that the daemon's Clippy offers; push what a lint refuses; tell it apart from
+/// what Clippy finds, so that the author mends twice; hold a push for what a lint only asks; leave out the ways to what the push changes, or the question; or tell those of an earlier push again.
 #[test]
 fn a_push_answers_with_the_lints_and_the_ways_to_what_it_changes() {
     let pushes = Pushes::with(&format!("{CHECKS}\nclippy = \"here\""));
@@ -475,6 +486,7 @@ fn a_push_answers_with_the_lints_and_the_ways_to_what_it_changes() {
     for place in [
         "src/bulb.rs:9:1 error: unused `bulb`",
         "- free-function, src/lamp.rs:1: fn lit belongs on Lamp",
+        "`co run mend 2` makes the rewrites that the compiler calls safe for what this run compiled, in src/lamp.rs;",
     ] {
         assert!(tells.contains(place), "{place}: {tells}");
     }

@@ -17,6 +17,8 @@ use co_core::{
 };
 use co_run::{
     OfPush,
+    Offers,
+    Said,
     SaysClippy,
     What,
 };
@@ -106,10 +108,13 @@ impl AsksDaemon<'_, '_, '_> {
 }
 
 impl SaysClippy for AsksDaemon<'_, '_, '_> {
-    fn is_clean(&self, what: &What, log: &mut dyn Write) -> Result<bool, Refusal> {
+    fn said(&self, what: &What, log: &mut dyn Write) -> Result<Said, Refusal> {
         let remarks = self.looked(&self.pushed(what)?, what)?;
         write!(log, "{}", remarks.refused())
             .map_err(|error| Refusal::new(format!("the run's log: {error}")))?;
-        Ok(remarks.is_clean())
+        Ok(Said {
+            is_clean: remarks.is_clean(),
+            patch: Offers::patch_of(&remarks.offers, what, &System::default()),
+        })
     }
 }
