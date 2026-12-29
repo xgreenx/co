@@ -499,6 +499,15 @@ impl Turn {
         Ok(self.runs.write(&self.entry)?)
     }
 
+    /// Writes what the checks of this push found up to now: who waits for it prints that before the next ones end.
+    pub fn found(&mut self, finds: Option<String>) -> Result<(), TurnError> {
+        if self.entry.finds == finds {
+            return Ok(());
+        }
+        self.entry.finds = finds;
+        Ok(self.runs.write(&self.entry)?)
+    }
+
     /// The same, whose owner reads `text` of its end, and what its checks found.
     pub fn telling(mut self, text: String, finds: Option<String>) -> Turn {
         self.entry.tells = Some(text);

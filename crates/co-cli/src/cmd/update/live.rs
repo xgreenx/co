@@ -62,7 +62,10 @@ use crate::{
             Setting,
         },
     },
-    git_in::GitIn,
+    git_in::{
+        CHECKED,
+        GitIn,
+    },
 };
 
 /// How long one call of git or gh may take.
@@ -516,6 +519,7 @@ impl Live<'_> {
             .here()
             .fed(&["commit-tree", &made, "-p", head.as_str()], &message)?);
         self.here()
+            .within(CHECKED)
             .git(&[
                 "push",
                 "--quiet",
