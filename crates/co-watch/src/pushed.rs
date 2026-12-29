@@ -74,6 +74,7 @@ use crate::{
     callersindex::{
         Built,
         CallersIndexError,
+        Commits,
         Compiles,
         IndexNews,
         Pace,
@@ -86,6 +87,7 @@ use crate::{
         Pointed,
         PointedError,
     },
+    turns::Waiting,
 };
 
 /// The folder of what the pushes hand over, below that of the members, and of the copies that the daemon makes of it, below
@@ -216,9 +218,10 @@ pub struct PushBuilds {
     state: PathBuf,
     /// The folder of the members' own files.
     members: PathBuf,
-    /// The daemon's copies of the repositories, which hold each commit of main that a push began at.
-    copies: PathBuf,
-    /// Tells the requests that are compared with a commit of main.
+    /// The copies that tell which commits stand on a branch of ours, with each commit of main that a push began at; held while
+    /// one is asked, since it may be fetched.
+    copies: Mutex<Mirrors>,
+    /// Tells the open requests: those that are compared with a commit of main, and those whose merge waits.
     reviewed: Arc<dyn Reviewed>,
     compiler: Arc<dyn Compiles>,
     /// Has the duty go on with what gave way.
@@ -233,7 +236,8 @@ impl PushBuilds {
     /// Those below `state`, of what stands below `members`, beside the `copies` of the repositories. What was handed over before any
     /// push that still waits goes.
     pub fn of(
-        (state, members, copies): (PathBuf, PathBuf, PathBuf),
+        (state, members): (PathBuf, PathBuf),
+        copies: Mirrors,
         reviewed: Arc<dyn Reviewed>,
         compiler: Arc<dyn Compiles>,
         news: Arc<IndexNews>,
@@ -242,7 +246,7 @@ impl PushBuilds {
         PushBuilds {
             state,
             members,
-            copies,
+            copies: Mutex::new(copies),
             reviewed,
             compiler,
             news,
@@ -326,7 +330,7 @@ impl PushBuilds {
         }
         drop(jobs);
         self.ended.notify_all();
-        let copy = Mirrors::git_dir(&self.copies, repo);
+        let copy = self.copies.lock().whole().of(repo).git_dir().to_owned();
         for base in &bases {
             let read = || self.read_base(repo, (Place::Main, &copy), base);
             match panic::catch_unwind(AssertUnwindSafe(read)) {
@@ -400,9 +404,55 @@ impl PushBuilds {
         }
     }
 
+    /// Reads the head of the request in `repo` whose merge waits for that alone, where the copy or GitHub's branches hold it,
+    /// after the commit of main where its branch began.
+    fn read_merge(&self, repo: &Repo) -> Result<(), CallersIndexError> {
+        let now = Timestamp::now();
+        let waiting = Waiting {
+            state: &self.state,
+            reviewed: &*self.reviewed,
+        };
+        let Some(request) = waiting.merge(repo, now)? else {
+            return Ok(());
+        };
+        let head = &request.head;
+        let shelf = Shelf::of(&self.state, repo);
+        let copies = self.copies.lock().whole();
+        let copy = copies.of(repo).within(FETCHES);
+        if !copy.has(&[head])? {
+            copy.fetch_branches()?;
+            // One that no branch there holds is the duty's to fetch.
+            if !copy.has(&[head])? {
+                return Ok(());
+            }
+        }
+        let base = copy.fork(&copy.newest()?, head)?;
+        let commits = Commits {
+            copy: &copy,
+            shelf: &shelf,
+        };
+        if let Some(why) = commits.spared(head, base.as_ref())? {
+            request.keep_spared(&shelf, base.as_ref(), why)?;
+            return Ok(());
+        }
+        let git_dir = copy.git_dir().to_owned();
+        drop(copies);
+        if let Some(base) = &base {
+            self.read_base(repo, (Place::Main, &git_dir), base)?;
+        }
+        if shelf.is_due(head, base.as_ref(), now)? {
+            let at = (request.place(), Pace::Awaited);
+            let made = self.compiler.index(repo, at, &git_dir, head);
+            let built = Built { shelf: &shelf, now };
+            built.keep(made, (head, base.as_ref()))?;
+        }
+        Ok(())
+    }
+
     /// Builds the commit of `pushed` in the repository's turn: the copy of its files is made then too, so that those that wait
     /// take no room. The commit of main where its branch began is read before it, since the lints tell what the push adds to
-    /// that: in the folder of the branch, as a caller named it. A newer commit of the branch that came meanwhile takes its place.
+    /// that: in the folder of the branch, as a caller named it. Then comes a head whose merge waits for nothing else. A newer
+    /// commit of the branch that came meanwhile takes its place.
     fn head(
         &self,
         (branch, job): (&Branch, &Arc<Job>),
@@ -421,9 +471,12 @@ impl PushBuilds {
         let base = (base != head).then_some(base);
         if let Some(base) = base {
             self.read_base(repo, (place, &copy.git_dir), base)?;
-            if !job.is_last(branch, &self.jobs.lock().whole()) {
-                return Ok(Looked::replaced());
-            }
+        }
+        if let Err(error) = self.read_merge(repo) {
+            tracing::warn!(%repo, %error, "the head whose merge waits was not read before a push");
+        }
+        if !job.is_last(branch, &self.jobs.lock().whole()) {
+            return Ok(Looked::replaced());
         }
         let made = self
             .compiler
@@ -451,8 +504,6 @@ pub struct ClippyServed {
     pub build: Build,
     /// Knows each commit that came from there, a stranger's too.
     pub github: Arc<dyn GitHub + Send + Sync>,
-    /// The copies that tell which commits stand on a branch of ours; held while one is asked, since it may be fetched.
-    pub copies: Mutex<Mirrors>,
     /// The builds.
     pub builds: Arc<PushBuilds>,
     /// How many wait for the end of one now.
@@ -488,7 +539,7 @@ impl ClippyServed {
         let mut commits = pushed.commits.clone();
         commits.insert(head.clone());
         let known = self.github.known(repo, &commits)?;
-        let copies = self.copies.lock().whole();
+        let copies = self.builds.copies.lock().whole();
         let copy = copies.of(repo).within(FETCHES);
         let foreign = || -> Result<Option<String>, GitHubError> {
             Ok(if !copy.main_holds(base)? {

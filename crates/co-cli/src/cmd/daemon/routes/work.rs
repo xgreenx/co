@@ -239,13 +239,12 @@ impl Common<'_> {
             Arc::new(ClippyServed {
                 build: self.daemon.build.clone(),
                 github: Arc::clone(&self.github) as Arc<dyn GitHub + Send + Sync>,
-                copies: Mutex::new(self.daemon.mirrors(CopyUse::Pushes)),
                 builds: Arc::new(PushBuilds::of(
                     (
                         self.daemon.linter.state.clone(),
                         self.daemon.home.members_dir(&self.daemon.id),
-                        self.daemon.mirrors(CopyUse::Pushes).folder,
                     ),
+                    self.daemon.mirrors(CopyUse::Pushes),
                     Arc::clone(&self.open_changes) as Arc<dyn Reviewed>,
                     Arc::clone(&self.compiler),
                     Arc::clone(&self.indexes),

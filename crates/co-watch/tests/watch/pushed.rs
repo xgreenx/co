@@ -43,6 +43,7 @@ use co_watch::{
         UnderReview,
     },
     duty::Duty as _,
+    openchanges::Here,
     pointed::Pointed,
     pushed::{
         BranchFolder,
@@ -50,6 +51,11 @@ use co_watch::{
         Looked,
         PushBuilds,
         Pushed,
+    },
+    turns::{
+        Head,
+        MergeTurnServed,
+        TurnServed,
     },
 };
 
@@ -103,11 +109,6 @@ impl Clone {
             served: Arc::new(ClippyServed {
                 build: Build::at(settings),
                 github: Arc::new(known(&head)),
-                copies: Mutex::new(Mirrors {
-                    folder: desk.state.path().join("copies"),
-                    source: desk.origin(),
-                    forks: Arc::default(),
-                }),
                 builds: Arc::new(builds),
                 waiting: AtomicUsize::new(0),
             }),
@@ -134,7 +135,12 @@ impl Clone {
         let members = state.join("members");
         let compiler = Arc::new(desk.compiler.clone());
         let builds = PushBuilds::of(
-            (state.clone(), members, state.join("copies")),
+            (state.clone(), members),
+            Mirrors {
+                folder: state.join("copies"),
+                source: desk.origin(),
+                forks: Arc::default(),
+            },
             Arc::clone(opened) as Arc<dyn Reviewed>,
             compiler,
             Arc::new(news),
@@ -507,4 +513,33 @@ fn the_base_of_an_open_request_is_read_before_the_next_push() {
     let built = clone.desk.compiler.asked().into_iter();
     let built: Vec<String> = built.map(|(_, commit)| commit).collect();
     assert_eq!(built, [&newer, &first, base, &second].map(Sha::to_string));
+}
+
+/// Breaks: leave a merge that waits for its build alone behind the pushes; build its head after the push; or build it again at
+/// the next one.
+#[test]
+fn a_head_whose_merge_waits_is_read_before_the_push() {
+    let clone = Clone::new();
+    clone.desk.compiler.remarks(NOTHING);
+    let merges = Desk::head(&clone.path, 3);
+    clone.path.run(&["branch", "merges", merges.as_str()]);
+    let request = clone.desk.request(&merges);
+    clone.opened.0.lock().expect("them").push(request.clone());
+    let served = TurnServed {
+        state: clone.desk.state.path().to_owned(),
+        reviewed: Arc::clone(&clone.opened) as Arc<dyn Reviewed>,
+        here: Here { places: Vec::new() },
+        writes: Mutex::default(),
+    };
+    let wait = MergeTurnServed(Arc::new(served)).serve(Head::of(&request));
+    assert!(wait.expect("an answer").is_some());
+    let next = clone.at(&Desk::head(&clone.path, 4));
+    for pushed in [&clone.pushed, &next] {
+        assert!(matches!(clone.pushes(pushed), Looked::Said(_)));
+    }
+    let Pointed { base, head, .. } = &clone.pushed.change;
+    let built = clone.desk.compiler.asked().into_iter();
+    let built: Vec<String> = built.map(|(_, commit)| commit).collect();
+    let due = [base, &merges, head, &next.change.head];
+    assert_eq!(built, due.map(Sha::to_string));
 }
