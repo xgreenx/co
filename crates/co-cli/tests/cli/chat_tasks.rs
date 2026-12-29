@@ -16,6 +16,7 @@ use co_cli::cmd::{
         handed::{
             HandedError,
             HandedFile,
+            TeamEnd,
             Terms,
         },
         merged::{
@@ -258,7 +259,7 @@ pub(crate) fn words(user: &str, n: u32, thread: u32, words: &str) -> ChatTask {
     }
 }
 
-fn wish(user: &str, task: u32) -> Cancels {
+pub(crate) fn wish(user: &str, task: u32) -> Cancels {
     Cancels {
         task: message(task),
         by: asker(user),
@@ -289,6 +290,7 @@ fn a_task_reaches_the_manager_once_as_a_quote() -> Outcome {
     for end in [
         "--goal \"<what it is for>\" --slack S-0001`",
         "`--into <T-…>`",
+        "`co slack done S-0001`",
         "`co slack drop S-0001`",
         "`co msg taken` does not end it",
     ] {
@@ -308,7 +310,7 @@ fn a_task_whose_ask_was_only_marked_comes_again_until_it_ends() -> Outcome {
             Ok(office
                 .tasks
                 .file
-                .change(|handed| handed.drop_task(id, now))??)
+                .change(|handed| handed.end_task(id, TeamEnd::Dropped, now))??)
         },
         |office| Ok(office.tasks.cancel(&wish(ADA, 1)).map(drop)?),
     ];

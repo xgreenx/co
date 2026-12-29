@@ -18,7 +18,10 @@ use std::{
         },
     },
     thread,
-    time::Duration,
+    time::{
+        Duration,
+        SystemTime,
+    },
 };
 
 use co_core::{
@@ -30,6 +33,7 @@ use co_core::{
 };
 use co_fixtures::{
     clock::StoppedAt,
+    logs::Warnings,
     store::{
         Clones,
         git,
@@ -592,8 +596,8 @@ fn a_branch_deleted_in_the_checkout_leaves_the_store_alone() {
     assert_eq!(Office::commits(&office.root()), before);
 }
 
-/// git packs every ref of a checkout into one file. Breaks: leave the note there; lay it while git holds the ref; or lay one for a
-/// store that has no repository of its own.
+/// git packs every ref of a checkout into one file. Breaks: leave the note there; lay it while git holds the ref; warn of git's own
+/// lock, or say nothing of one that a dead program left; or lay one for a store that has no repository of its own.
 #[test]
 fn the_note_of_the_move_has_a_file_of_its_own_after_git_packs_the_refs() {
     let office = Office::open();
@@ -606,10 +610,18 @@ fn the_note_of_the_move_has_a_file_of_its_own_after_git_packs_the_refs() {
     assert!(!note.exists(), "git packed it");
     let lock = note.with_extension("lock");
     fs::create_dir_all(note.parent().expect("a folder")).expect("its folder");
-    fs::write(&lock, "").expect("git's lock");
+    let held = fs::File::create(&lock).expect("git's lock");
 
-    office.store.note_apart().expect("git holds the ref");
-    assert!(!note.exists() && lock.exists());
+    let warned = || {
+        let (laid, warned) = Warnings::during(|| office.store.note_apart());
+        laid.expect("git holds the ref");
+        assert!(!note.exists() && lock.exists());
+        warned
+    };
+    assert_eq!(warned(), "");
+    held.set_modified(SystemTime::now() - Duration::from_secs(600))
+        .expect("an old lock");
+    assert!(warned().contains(&lock.display().to_string()));
     fs::remove_file(&lock).expect("git is done");
     office.store.note_apart().expect("the note");
 

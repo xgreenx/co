@@ -1687,6 +1687,40 @@ fn recall_reads_docs_decisions_meetings_and_with_all_threads() -> Outcome {
     Ok(())
 }
 
+/// Breaks: refuse the search for one place that does not read; leave that place out in silence; or say that recall has no
+/// answer, though it did not look everywhere.
+#[test]
+fn recall_all_names_the_places_that_do_not_read() -> Outcome {
+    let desk = Desk::open();
+    let threads = desk.folder.root().join(&desk.task).join("threads");
+    fs::create_dir_all(&threads)?;
+    fs::write(threads.join("pr-8.md"), "closed")?;
+    fs::set_permissions(threads.join("pr-8.md"), Permissions::from_mode(0o000))?;
+    fs::write(
+        threads.join("pr-9.md"),
+        format!("{OWNER} (2026-11-20): \"ship the board on Friday\"\n"),
+    )?;
+    let all = desk.recall(&["board on Friday"], true)?;
+    assert!(
+        all.starts_with(&format!("{} (threads/pr-9.md) [exact phrase]\n", desk.task)),
+        "{all}"
+    );
+    let unread = format!("\nnot searched: {}/threads/pr-8.md: ", desk.task);
+    assert!(all.contains(&unread), "{all}");
+    assert!(!all.contains(NONE_FITS), "{all}");
+    let own = desk.recall(&["board on Friday"], false)?;
+    assert!(!own.contains("not searched"), "{own}");
+    let meetings = desk.folder.root().join(&desk.task).join("meetings.md");
+    fs::write(&meetings, "closed")?;
+    fs::set_permissions(&meetings, Permissions::from_mode(0o000))?;
+    let own = desk.recall(&["board on Friday"], false)?;
+    assert!(
+        own.contains(&format!("not searched: {}/meetings.md: ", desk.task)),
+        "{own}"
+    );
+    Ok(())
+}
+
 /// `co recall` names the places in the company's own texts, the sample's `docs/keys.md`, that come nearest: each row
 /// under its headings, a comment in its code being none, with the file and the line. Break: leave the texts out, or
 /// weigh them among the tasks' rows, whose places they then take.

@@ -42,6 +42,7 @@ use std::{
 
 use co_core::{
     AsSeen as _,
+    Exited,
     Repo,
     Sha,
     StartsAlone as _,
@@ -105,6 +106,10 @@ const FORGE_LACKS: &str = "error sending request for url";
 
 /// The longest piece of a line that is read at once.
 const LONGEST_LINE: u64 = 200_000;
+/// How long a call that is over is asked why its files did not go: the write fails as soon as nobody reads.
+const UPLOAD: Duration = Duration::from_secs(1);
+/// How long the program of a call may take to end after the job's last line.
+const ENDS: Duration = Duration::from_secs(10);
 /// How many lines are read ahead of the log.
 const AHEAD: usize = 256;
 /// How many of the last lines tell why a job had no end.
@@ -423,18 +428,28 @@ impl Opened<'_> {
         if let Parcel::Difference(_, joins) = &parcel {
             heard.joins = joins.clone();
         }
+        let (went, upload) = mpsc::channel();
         thread::spawn(move || {
-            let (kind, bytes) = match &parcel {
-                Parcel::Difference(bytes, _) => ("diff\n", bytes),
-                Parcel::Tar(bytes) => ("tar\n", bytes),
+            let goes = move || {
+                let (kind, bytes) = match &parcel {
+                    Parcel::Difference(bytes, _) => ("diff\n", bytes),
+                    Parcel::Tar(bytes) => ("tar\n", bytes),
+                };
+                if difference {
+                    to.write_all(kind.as_bytes())?;
+                }
+                to.write_all(bytes)?;
+                to.end()
             };
-            if difference {
-                to.write_all(kind.as_bytes())?;
-            }
-            to.write_all(bytes)?;
-            to.end()
+            // Nobody waits for it once the job has its end.
+            let _ = went.send(goes());
         });
-        heard.end(&mut call, waits)
+        heard
+            .end(&mut call, waits)
+            .map_err(|stays| match upload.recv_timeout(UPLOAD) {
+                Ok(Err(error)) => stays.without_files(&error),
+                Ok(Ok(())) | Err(_) => stays,
+            })
     }
 }
 
@@ -548,10 +563,14 @@ enum Call {
 }
 
 impl Call {
-    /// Its exit code, once it said its last line.
+    /// Its exit code, once it said its last line; none for a program that does not end within [`ENDS`]. A call
+    /// through the door has its code before its output closes.
     fn code(&mut self) -> Option<i32> {
         match self {
-            Call::Child(child) => child.wait().ok()?.code(),
+            Call::Child(child) => {
+                Exited::watch(child).within(ENDS).ok()?.ok()?;
+                child.wait().ok()?.code()
+            }
             Call::Door { code, .. } => *code.lock().whole(),
         }
     }

@@ -82,6 +82,7 @@ use crate::{
         What,
     },
     first::{
+        ForMacos as _,
         Programs,
         TOOLCHAIN,
     },
@@ -918,6 +919,9 @@ impl Turn {
             true => Vec::new(),
             false => programs.come_first(&mut command, scripted.then_some(what)),
         };
+        if what.of_commit && !away {
+            told.extend(command.for_the_oldest_macos());
+        }
         told.extend(copy.as_ref().and_then(|copy| copy.told(&command)));
         for line in told {
             if let Err(error) = writeln!(io::stdout(), "{line}") {

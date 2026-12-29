@@ -1,6 +1,7 @@
-//! What a member does in the chat: `co slack say`, `co slack drop` and `co slack forget`.
+//! What a member does in the chat: `co slack say`, `co slack done`, `co slack drop` and `co slack forget`.
 
 use std::{
+    collections::BTreeSet,
     fmt,
     process::ExitCode,
     str::FromStr,
@@ -50,6 +51,7 @@ use super::{
         Bounds,
         TeamAnswer,
     },
+    handed::TeamEnd,
     released::ReleasedTasks,
     tasks::ChatTasks,
 };
@@ -119,6 +121,13 @@ pub struct Say {
     post: Option<String>,
 }
 
+/// `co slack done`.
+#[derive(Debug, Args)]
+pub struct Finishes {
+    /// The task, `S-…`.
+    task: ChatTaskId,
+}
+
 /// `co slack drop`.
 #[derive(Debug, Args)]
 pub struct Drops {
@@ -156,6 +165,16 @@ impl Say {
             ),
         };
         ctx.out.print(told)?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+impl Finishes {
+    /// Runs it.
+    pub fn run(self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
+        ask::<DoneRoute>(ctx.company.daemon()?, &self.task, ANSWER)?;
+        ctx.out
+            .print(format!("{} is done; its thread hears it\n", self.task))?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -223,6 +242,15 @@ impl Route for SayRoute {
     type Answer = Saying;
 }
 
+/// `slack.done`: the team did a task that nobody opened.
+pub struct DoneRoute;
+
+impl Route for DoneRoute {
+    const NAME: &'static str = "slack.done";
+    type Ask = ChatTaskId;
+    type Answer = ();
+}
+
 /// `slack.drop`: the team does not take a task on, or gives no answer to a question.
 pub struct DropRoute;
 
@@ -257,6 +285,10 @@ impl Members {
                 self.clone(),
                 Arc::clone(identify),
             )),
+            Arc::new(Served::<DoneRoute, _>::of(
+                self.clone(),
+                Arc::clone(identify),
+            )),
             Arc::new(Served::<DropRoute, _>::of(
                 self.clone(),
                 Arc::clone(identify),
@@ -276,6 +308,32 @@ impl Members {
             true => Ok(()),
             false => Err(Refusal::new(format!("only the manager {what}."))),
         }
+    }
+
+    /// Ends the task `id`, which nobody opened, as `end` says: its ask leaves the list, and its thread hears it.
+    fn end_task(&self, id: ChatTaskId, end: TeamEnd) -> Result<(), Refusal> {
+        let now = self.tasks.clock.now().into();
+        let opened = ChatTasks::opened(&self.tasks.now.staff)?;
+        self.tasks.file.change(|handed| {
+            let message = &handed.waiting(id)?.message;
+            if let Some(there) = opened
+                .iter()
+                .find(|there| there.chatted.message == *message)
+            {
+                let there = &there.id;
+                let how = match end {
+                    TeamEnd::Done => "its thread reads that it is done once that is",
+                    TeamEnd::Dropped => {
+                        "close that with a note that begins with `stopped:`"
+                    }
+                };
+                return Err(Refusal::new(format!("{id} is {there}: {how}.")));
+            }
+            handed.end_task(id, end, now)
+        })??;
+        self.tasks.tend();
+        self.announced();
+        Ok(())
     }
 
     /// Lets the application hear what was announced.
@@ -406,7 +464,7 @@ impl Members {
                 from: there.chatted.from,
                 kind,
             }),
-            (None, ChatTaskName::Given(id)) => Ok(handed.waiting(*id)?.news(kind)),
+            (None, ChatTaskName::Given(id)) => Ok(handed.task(*id)?.news(kind)),
             (None, ChatTaskName::Task(id)) => {
                 Err(Refusal::new(format!("{id} came from no chat.")))
             }
@@ -453,11 +511,18 @@ impl Answer<SayRoute> for Members {
     }
 }
 
+impl Answer<DoneRoute> for Members {
+    fn answer(&self, asking: &Asking, id: ChatTaskId) -> Result<(), Refusal> {
+        self.only_manager(asking, "ends what came from the chat")?;
+        self.end_task(id, TeamEnd::Done)
+    }
+}
+
 impl Answer<DropRoute> for Members {
     fn answer(&self, asking: &Asking, id: ChatTaskId) -> Result<(), Refusal> {
         self.only_manager(asking, "drops what came from the chat")?;
-        let now = self.tasks.clock.now().into();
         if self.question(&ChatTaskName::Given(id))?.is_some() {
+            let now = self.tasks.clock.now().into();
             self.tasks
                 .file
                 .change(|handed| handed.answer(id, QuestionNewsKind::Declined, now))??;
@@ -465,22 +530,7 @@ impl Answer<DropRoute> for Members {
             self.announced();
             return Ok(());
         }
-        let opened = ChatTasks::opened(&self.tasks.now.staff)?;
-        self.tasks.file.change(|handed| {
-            let message = &handed.waiting(id)?.message;
-            if let Some(there) = opened
-                .iter()
-                .find(|there| there.chatted.message == *message)
-            {
-                return Err(Refusal::new(format!(
-                    "{id} is {}: close that with a note that begins with `stopped:`.",
-                    there.id
-                )));
-            }
-            handed.drop_task(id, now)
-        })??;
-        self.announced();
-        Ok(())
+        self.end_task(id, TeamEnd::Dropped)
     }
 }
 
@@ -502,13 +552,22 @@ impl Answer<ForgetRoute> for Members {
             .collect::<Result<_, _>>()
             .map_err(Refusal::of)?;
         let now = self.tasks.clock.now().into();
-        let mut quoted = self
+        let quoted = self
             .tasks
             .file
             .change(|handed| handed.forget(messages, now))?;
         self.announced();
         let room = &self.tasks.now.room;
-        quoted.retain(|id| room.read(|mailroom| mailroom.sent_chat(*id)));
-        Ok(quoted)
+        let quoted: BTreeSet<ChatTaskId> = quoted
+            .into_iter()
+            .filter(|(id, since)| {
+                let id = id.to_string();
+                room.read(|mailroom| {
+                    !mailroom.traffic().sent_since(&id, *since).is_empty()
+                })
+            })
+            .map(|(id, _)| id)
+            .collect();
+        Ok(quoted.into_iter().collect())
     }
 }

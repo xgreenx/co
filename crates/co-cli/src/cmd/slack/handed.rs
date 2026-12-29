@@ -106,6 +106,25 @@ impl Given {
     }
 }
 
+/// How the team ends a task that is not open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TeamEnd {
+    /// It is done already.
+    Done,
+    /// Nobody takes it on.
+    Dropped,
+}
+
+impl TeamEnd {
+    /// What the task's thread hears.
+    fn news(self) -> TaskNewsKind {
+        match self {
+            TeamEnd::Done => TaskNewsKind::Done,
+            TeamEnd::Dropped => TaskNewsKind::Dropped,
+        }
+    }
+}
+
 /// Somebody's wish that a task ends.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -116,7 +135,7 @@ pub struct Cancel {
     pub at: At,
     /// The message that gave the task.
     pub task: ChatMessage,
-    /// Who wants it; none where the team does not take it on.
+    /// Who wants it; none where the team ended it.
     pub by: Option<ChatPerson>,
 }
 
@@ -438,8 +457,7 @@ impl Handed {
         })
     }
 
-    /// Whether `given` is a task that waits for the team: none of `opened` came of it, and nobody dropped or cancelled
-    /// it.
+    /// Whether `given` is a task that waits for the team: none of `opened` came of it, and nobody ended or cancelled it.
     pub fn waits(&self, given: &Given, opened: &[Opened]) -> bool {
         given.answer == Handover::Taken
             && !self.is_cancelled(&given.message)
@@ -448,8 +466,8 @@ impl Handed {
                 .any(|opened| opened.chatted.message == given.message)
     }
 
-    /// The task `id`, which is not cancelled; refused for one that is no task, has ended or is unknown.
-    pub fn waiting(&self, id: ChatTaskId) -> Result<&Given, Refusal> {
+    /// The task `id`, over or not; refused for one that is no task or is unknown.
+    pub fn task(&self, id: ChatTaskId) -> Result<&Given, Refusal> {
         if self.asked.iter().any(|question| question.id == id) {
             return Err(Refusal::new(format!("{id} is a question, no task.")));
         }
@@ -461,6 +479,12 @@ impl Handed {
         if given.answer != Handover::Taken {
             return Err(Refusal::new(format!("{id} is no task of its own.")));
         }
+        Ok(given)
+    }
+
+    /// The task `id`, as [`Handed::task`] finds it; refused for one that is cancelled or has ended.
+    pub fn waiting(&self, id: ChatTaskId) -> Result<&Given, Refusal> {
+        let given = self.task(id)?;
         match self
             .cancelled
             .iter()
@@ -471,15 +495,20 @@ impl Handed {
                 "{id} is cancelled: whoever gave it wants it no more."
             ))),
             Some(Cancel { by: None, .. }) => {
-                Err(Refusal::new(format!("{id} was dropped.")))
+                Err(Refusal::new(format!("{id} has ended: the team closed it.")))
             }
         }
     }
 
-    /// Ends the task `id`, which is not open, on the team's side; its thread hears it at `now`.
-    pub fn drop_task(&mut self, id: ChatTaskId, now: At) -> Result<(), Refusal> {
+    /// Ends the task `id`, which is not open, on the team's side as `end` says; its thread hears it at `now`.
+    pub fn end_task(
+        &mut self,
+        id: ChatTaskId,
+        end: TeamEnd,
+        now: At,
+    ) -> Result<(), Refusal> {
         let given = self.waiting(id)?;
-        let (task, news) = (given.message.clone(), given.news(TaskNewsKind::Dropped));
+        let (task, news) = (given.message.clone(), given.news(end.news()));
         let id = self.next();
         self.cancelled.push(Cancel {
             id,
@@ -497,15 +526,21 @@ impl Handed {
         self.told.push(Told { id, at, what });
     }
 
-    /// Lets go of the words of each of `messages` and has the application forget it. Answers the numbers of those whose
-    /// words went on to the team.
+    /// Lets go of the words of each of `messages` and has the application forget it. Answers the numbers under which its
+    /// words may have gone on to the team, each with the time from which its messages hold them: an addition goes under
+    /// its own number, and under its task's each time that comes again.
     pub fn forget(
         &mut self,
         messages: impl IntoIterator<Item = ChatMessage>,
         now: At,
-    ) -> Vec<ChatTaskId> {
+    ) -> Vec<(ChatTaskId, At)> {
         let mut passed_on = Vec::new();
         for message in messages {
+            let added = self.given.iter().filter(|given| {
+                given.message == message && given.answer == Handover::Added { id: None }
+            });
+            passed_on
+                .extend(added.filter_map(|given| Some((self.task_of(given)?, given.at))));
             for given in self
                 .given
                 .iter_mut()
@@ -513,7 +548,7 @@ impl Handed {
             {
                 given.words = None;
                 if matches!(given.answer, Handover::Taken | Handover::Added { .. }) {
-                    passed_on.push(given.id);
+                    passed_on.push((given.id, given.at));
                 }
             }
             for question in self
@@ -526,13 +561,13 @@ impl Handed {
                     question.end = Some(QuestionEnd::Forgotten);
                 }
                 if question.answer == Asked::Taken {
-                    passed_on.push(question.id);
+                    passed_on.push((question.id, question.at));
                 }
             }
             for question in &mut self.asked {
                 let said = question.said.as_mut();
                 if said.is_some_and(|said| said.forget(&message)) {
-                    passed_on.push(question.id);
+                    passed_on.push((question.id, question.at));
                 }
             }
             // An answer that the application did not hear yet is not said.

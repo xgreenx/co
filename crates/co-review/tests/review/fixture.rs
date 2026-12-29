@@ -39,6 +39,7 @@ use co_core::{
     PullRequestRef,
     QuestionId,
     Refusal,
+    Repo,
     ReposAdded,
     SECURITY_AUDITOR,
     ScopeRule,
@@ -1088,6 +1089,10 @@ impl Checks {
 }
 
 impl HeadFiles for Checks {
+    fn checks(&self, _: &Repo) -> bool {
+        !matches!(self.tells, Ok(Files::Elsewhere))
+    }
+
     fn lets(&self, _: &MergeRequest) -> Result<Files, Refusal> {
         self.asked.set(self.asked.get() + 1);
         self.tells.clone().map_err(Refusal::new)

@@ -28,27 +28,27 @@ number = '^  (\d+)'
 name = "forge test"
 summary = '^Ran \d+ test suites? in .+ \(\d+ total tests\)$|^(?:Warning: no tests match the provided pattern|No tests (?:found in project!|match))'
 number = '(\d+) (?:tests passed|failed)\b'
-failed = '^\[FAIL.*\] (\w+\([\w,\[\]]*\)) \('
+failed = '^\[FAIL.*\] (\w+\([\w,\[\]()]*\)) \('
 
 # A script of several packages puts the package before each line.
 [[runner]]
 name = "vitest"
 summary = '^(?:(?:\S+ )?\S+: )? *Tests +(?:no tests|\d+ \w+(?: \| \d+ \w+)* \(\d+\))$|^(?:(?:\S+ )?\S+: )?No test files found, exiting with code \d+$'
 number = '(\d+) (?:passed|failed)\b'
-failed = '^(?:(?:\S+ )?\S+: )? *FAIL +(?:\|[^|]+\| )?([\w@./-]+\.[cm]?[jt]sx?)(?: [>\[] .*)?$'
+failed = '^(?:(?:\S+ )?\S+: )? *FAIL +(?:\|[^|]+\| )?([\w@./\[\]()+$-]+\.[cm]?[jt]sx?)(?: [>\[] .*)?$'
 
 [[runner]]
 name = "jest"
 summary = '^Tests: +.*\d+ total$|^No tests found, exiting with code \d+$'
 number = '(\d+) (?:passed|failed)\b'
-failed = '^FAIL +(?:\S+ +)?([\w@./-]+\.[cm]?[jt]sx?)(?: \([\d.]+ m?s\))?$'
+failed = '^FAIL +(?:\S+ +)?([\w@./\[\]()+$-]+\.[cm]?[jt]sx?)(?: \([\d.]+ m?s\))?$'
 
 # Of a failed test it tells the title and the place. The line there is one of compiled code where a loader compiles the file.
 [[runner]]
 name = "node --test"
 summary = '^(?:\x{2139}|#) tests \d+$'
 number = '(\d+)$'
-failed = '^(?:test at | *location: \x27)([\w@./-]+\.[cm]?[jt]sx?):\d+:\d+\x27?$'
+failed = '^(?:test at | *location: \x27)([\w@./\[\]()+$-]+\.[cm]?[jt]sx?):\d+:\d+\x27?$'
 
 [[runner]]
 name = "pytest"

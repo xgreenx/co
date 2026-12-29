@@ -215,7 +215,20 @@ fn playwright_s_report_tells_its_tests() -> Outcome {
     };
     let test = ["npx", "playwright", "test"];
     let mixed = "\"stats\": {\"expected\": 4, \"unexpected\": 1, \"flaky\": 1, \"skipped\": 7}, \"errors\": []";
-    let programs = Programs::of(&[("npx", &page(mixed, 1))])?;
+    let mixed = page(mixed, 1);
+    let programs = Programs::of(&["npx", "pnpm", "yarn"].map(|name| (name, &*mixed)))?;
+    for started in [
+        "yarn playwright test",
+        "yarn exec playwright test",
+        "pnpm playwright test",
+        "pnpm exec playwright test",
+        "pnpm -C . playwright test",
+        "pnpm -C . exec playwright test",
+    ] {
+        let words: Vec<&str> = started.split(' ').collect();
+        let (end, log) = programs.tells(&words)?;
+        assert_eq!(end, ran(1, 6), "{started}: {log}");
+    }
     for own in [&[][..], &["--reporter=dot"], &["--reporter", "dot"]] {
         let (end, log) = programs.tells(&[&test[..], own].concat())?;
         assert_eq!(end, ran(1, 6), "{own:?}: {log}");
@@ -327,14 +340,17 @@ const VITEST: &str = "--outputFile.json=";
 const JEST: &str = "--outputFile=";
 
 /// Breaks: count by the last line that the program prints; count a skipped test, or one that an output names; pass over one that is
-/// expected to fail; know the program
-/// only as the first word; hand its flags on behind `--`; or run a file here that does not compile.
+/// expected to fail; count a report that
+/// breaks off; know the program only as the first word; hand its flags on behind `--`; or run a file here that does not compile.
 #[test]
 fn a_program_of_the_settings_is_counted_by_its_report() -> Outcome {
     let of_jest = include_str!("reports/jest.json");
     let of_pytest = include_str!("reports/pytest.xml");
     let of_vitest = include_str!("reports/vitest.json");
     let printed = "<testsuites><testsuite><testcase name=\"a\"><system-out><![CDATA[<testcase name=\"b\"/>]]></system-out></testcase></testsuite></testsuites>";
+    let (cut, _) = of_pytest
+        .rsplit_once("</testsuites>")
+        .expect("the last tag of the report");
     let broken = [
         include_str!("reports/pytest-broken.xml"),
         include_str!("reports/vitest-broken.json"),
@@ -358,10 +374,13 @@ fn a_program_of_the_settings_is_counted_by_its_report() -> Outcome {
         ("./vitest run", VITEST, broken[1], 1, ran(1, 0)),
         ("vitest run", VITEST, nothing[1], 1, none()),
         ("pnpm -C . exec jest", JEST, of_jest, 1, ran(1, 3)),
+        ("pnpm jest", JEST, of_jest, 1, ran(1, 3)),
         ("jest", JEST, broken[2], 1, ran(1, 0)),
         ("jest", JEST, nothing[2], 1, none()),
         ("jest", JEST, "[]", 0, ended(0, Tested::Unknown)),
         ("pytest", PYTEST, "<html/>", 0, ended(0, Tested::Unknown)),
+        ("pytest", PYTEST, "<testsuites/>", 5, none()),
+        ("pytest", PYTEST, cut, 1, ended(1, Tested::Unknown)),
         ("pytest", "--else=", of_pytest, 0, ended(0, Tested::Unknown)),
     ] {
         let words: Vec<&str> = command.split(' ').collect();
@@ -378,8 +397,10 @@ fn a_command_that_names_a_program_and_starts_another_stays_as_it_is() -> Outcome
     let programs = reporting(PYTEST, include_str!("reports/pytest.xml"), 0)?;
     for command in [
         &["pnpm", "run", "jest"][..],
+        &["pnpm", "-C", ".", "run", "jest"],
         &["python3", "install.py", "pytest"],
         &["python3", "--", "npx", "jest"],
+        &["python3", "install.py", "playwright", "test"],
         &["bash", "-c", "\"$@\"", "tries", "python3", "-m", "pytest"],
     ] {
         let (end, log) = programs.tells(command)?;
