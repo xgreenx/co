@@ -161,20 +161,25 @@ impl<'a> OnPull<'a> {
         self.merges.map(|(_, base)| base).or(before.base.as_deref())
     }
 
+    /// Why it isn't done where the pull request goes `into` a branch now: it had to go into another.
+    fn turned(self, into: &str, before: &Before) -> Option<String> {
+        let base = self.goes_into(before).filter(|base| *base != into)?;
+        Some(format!(
+            "it now merges into {into}, and you were asked about {base}"
+        ))
+    }
+
     /// Why the act can't be done on `pull` now, for what stood there `before`. An account marks a draft ready before it
     /// merges it, where it was one at that look; a program of the company's own does not.
     fn stops(self, pull: &Pulled, before: &Before) -> Option<String> {
-        let into = &pull.base.name;
         match pull {
             _ if pull.merged => Some("it is merged already".into()),
             _ if pull.state != PrState::Open => Some("it is closed".into()),
             _ if pull.head.sha != *self.head => {
                 Some(format!("its newest commit is {} now", pull.head.sha))
             }
-            _ => match self.goes_into(before).filter(|base| *base != into) {
-                Some(base) => Some(format!(
-                    "it now merges into {into}, and you were asked about {base}"
-                )),
+            _ => match self.turned(&pull.base.name, before) {
+                Some(why) => Some(why),
                 None if self.merges.is_none() => None,
                 None if before.program && pull.draft => Some("it is a draft".into()),
                 None if pull.draft && !before.draft => {
@@ -195,16 +200,30 @@ fn trails(line: &str) -> bool {
 }
 
 impl OnPull<'_> {
-    /// `pull` can be sent. GitHub makes who opened a request the author of its squash and writes the sign-offs of its
-    /// commits alone, so that the App's own is added where it opened the request and none stands.
-    fn goes(self, github: &Gh, pull: &Pulled) -> Result<Prepared, GitHubError> {
+    /// `pull` can be sent, unless it goes into another branch by now: GitHub's call that merges takes the commit and no
+    /// branch, so each last read before it is compared. GitHub makes who opened a request the author of its squash and
+    /// writes the sign-offs of its commits alone, so that the App's own is added where it opened the request and none
+    /// stands.
+    fn goes(
+        self,
+        github: &Gh,
+        pull: &Pulled,
+        before: &Before,
+    ) -> Result<Prepared, GitHubError> {
+        if let Some(why) = self.turned(&pull.base.name, before) {
+            return Ok(Prepared::Stopped(why));
+        }
         let squashes = self
             .merges
             .is_some_and(|(how, _)| how == MergeMethod::Squash);
         let Some(sign_off) = pull.app_sign_off().filter(|_| squashes) else {
             return Ok(Prepared::Goes { text: None });
         };
-        let text = github.squash_text(pull)?;
+        let squash = github.squash(pull)?;
+        if let Some(why) = self.turned(&squash.into, before) {
+            return Ok(Prepared::Stopped(why));
+        }
+        let text = squash.body;
         if text
             .lines()
             .any(|line| line.eq_ignore_ascii_case(&sign_off))
@@ -430,12 +449,12 @@ impl OnGitHub for OnPull<'_> {
         }
         let mut pull = github.pulled(self.pr)?;
         if !pull.draft {
-            return self.goes(github, &pull);
+            return self.goes(github, &pull, before);
         }
         if !before.draft {
             return match self.stops(&pull, before) {
                 Some(why) => Ok(Prepared::Stopped(why)),
-                None => self.goes(github, &pull),
+                None => self.goes(github, &pull, before),
             };
         }
         let ready = MarkedReady {
@@ -450,7 +469,7 @@ impl OnGitHub for OnPull<'_> {
         let why = still.or_else(|| self.stops(&pull, before));
         match why {
             Some(why) => Ok(Prepared::Stopped(format!("it was marked ready, and {why}"))),
-            None => self.goes(github, &pull),
+            None => self.goes(github, &pull, before),
         }
     }
 
