@@ -310,6 +310,51 @@ fn what_the_first_job_leaves_goes_on_in_the_next() -> Outcome {
     Ok(())
 }
 
+/// Break: count the losses before a job that ended among those in a row.
+#[test]
+fn a_job_that_ends_between_two_losses_starts_their_count_anew() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let what = What {
+        server: Some("a stranger's code".to_owned()),
+        ..bench.tries(&[
+            ("one", &[("src/rules.rs", "rule two\n")]),
+            ("two", &[("src/rules.rs", "rule one\n")]),
+        ])?
+    };
+    for pipe in ["news.up", "news.go"] {
+        queue.pipe(pipe);
+    }
+    let count = bench.folder().join("jobs");
+    let call = format!(
+        "{TAKES}\n{STARTED}\necho >> '{count}'\n[ $(wc -l < '{count}') -eq 2 ] || exit 75\n\
+         echo 'trials: 1'\necho '1 fell a'\n{}",
+        ends(0),
+        count = count.display(),
+    );
+    let id = queue.sent_by(&bench, what, &call)?;
+    let losses = || -> Outcome<u8> {
+        queue.started("news");
+        Ok(queue.runs.one(id)?.entry.losses)
+    };
+    assert_eq!(losses()?, 1);
+    let again = || {
+        queue.add(queue.what(&["true"]));
+        queue.go("news");
+    };
+    // The job of the second try ends, and the next one is lost.
+    for lost in [1, 2] {
+        again();
+        assert_eq!(losses()?, lost, "{}", queue.output(id));
+    }
+    again();
+    let ended = queue.ended(id);
+    assert!(
+        matches!(ended, State::Ended(End::Unstarted(_))),
+        "{ended:?}"
+    );
+    Ok(())
+}
+
 /// Breaks: try the rules of a change whose own tests fail; or send a trial that no test reaches, or call it held.
 #[test]
 fn a_change_that_fails_its_tests_is_not_tried_and_a_rule_out_of_reach_is_told() -> Outcome

@@ -700,7 +700,11 @@ impl Turn {
     ) -> End {
         let what = &self.entry.what;
         let why = match came {
-            Ok(Came { code: 0, .. }) => return End::Passed,
+            Ok(Came { code: 0, .. }) => {
+                // Its trials may take more jobs.
+                self.entry.losses = 0;
+                return End::Passed;
+            }
             Ok(Came { code, patch }) => {
                 self.offers(patch, log);
                 return End::Failed(Some(code));
