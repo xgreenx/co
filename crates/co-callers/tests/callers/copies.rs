@@ -332,9 +332,9 @@ fn a_script_outside_of_the_commit_keeps_its_time() -> Outcome {
     program.write("top/Cargo.toml", &manifest)?;
     for text in ["", "pub fn more() {}\n"] {
         program.write("top/src/lib.rs", text)?;
-        program.indexed()?;
+        let text = program.indexed()?.text()?;
+        assert!(program.kept().join("again").exists(), "{text}");
     }
-    assert!(program.kept().join("again").exists());
     assert_eq!(fs::metadata(&script)?.modified()?, time);
     Ok(())
 }

@@ -11,7 +11,10 @@ use crate::{
     fenced::Written as _,
 };
 use co_core::IfThere as _;
-use co_sys::PlainFolder;
+use co_sys::{
+    PlainFile as _,
+    PlainFolder,
+};
 use std::{
     collections::BTreeSet,
     ffi::{
@@ -134,7 +137,8 @@ impl Copy {
     /// Takes it away. A script can keep what it wrote from being removed, but not its folder from being put aside: what stays
     /// of it is never built on, and is tried again the next time.
     pub(crate) fn leave(&mut self) -> Result<(), CheckoutError> {
-        if self.at.symlink_metadata().if_there_at(&self.at)?.is_some() {
+        let old = self.at.symlink_metadata().if_there();
+        if old.map_err(CheckoutError::at(&self.at))?.is_some() {
             fs::create_dir_all(&self.gone).map_err(CheckoutError::at(&self.gone))?;
             let mut names = (0_u32..).map(|number| self.gone.join(number.to_string()));
             let aside = names.find(|name| name.symlink_metadata().is_err());
@@ -221,7 +225,7 @@ impl Copy {
         let is_untouched = (ours.mtime(), ours.mtime_nsec())
             == (theirs.mtime(), theirs.mtime_nsec())
             && self.laid.is_some_and(|laid| theirs.changed() <= laid);
-        is_untouched || holds_the_same(own, there).unwrap_or(false)
+        is_untouched || own.holds_the_same(there).unwrap_or(false)
     }
 
     /// Gives the `file` of the checkout the time of now, so that cargo takes what was made from it for old. A link of the
@@ -283,29 +287,6 @@ impl Copy {
     }
 }
 
-/// Whether two files of one length hold the same bytes.
-fn holds_the_same(own: &Path, there: &Path) -> io::Result<bool> {
-    use co_sys::PlainFile as _;
-
-    let (Some(mut own), Some(mut there)) = (own.open_plain()?, there.open_plain()?)
-    else {
-        return Ok(false);
-    };
-    let (mut ours, mut theirs) = (Vec::new(), Vec::new());
-    loop {
-        ours.clear();
-        theirs.clear();
-        own.by_ref().take(PIECE).read_to_end(&mut ours)?;
-        there.by_ref().take(PIECE).read_to_end(&mut theirs)?;
-        if ours != theirs {
-            return Ok(false);
-        }
-        if ours.is_empty() {
-            return Ok(true);
-        }
-    }
-}
-
 trait Entry {
     /// When it last changed.
     fn changed(&self) -> Changed;
@@ -317,21 +298,13 @@ impl Entry for Metadata {
     }
 }
 
-trait IfThereAt<T> {
-    /// It, or none where nothing stands at `path`.
-    fn if_there_at(self, path: &Path) -> Result<Option<T>, CheckoutError>;
-}
-
-impl<T> IfThereAt<T> for io::Result<T> {
-    fn if_there_at(self, path: &Path) -> Result<Option<T>, CheckoutError> {
-        self.if_there().map_err(CheckoutError::at(path))
-    }
-}
-
-/// A folder that is copied, or goes.
+/// A file that is compared, or a folder that is copied or goes.
 trait Tree {
     /// Whether a folder stands there, and no link to one.
     fn is_folder(&self) -> bool;
+
+    /// Whether this file and the one `there`, of the same length, hold the same bytes.
+    fn holds_the_same(&self, there: &Path) -> io::Result<bool>;
 
     /// Copies it to `to`, where nothing stands: links as links, and all with their times, by which cargo tells what is new.
     fn copied_to(&self, to: &Path) -> io::Result<()>;
@@ -347,6 +320,26 @@ trait Tree {
 impl Tree for Path {
     fn is_folder(&self) -> bool {
         self.symlink_metadata().is_ok_and(|found| found.is_dir())
+    }
+
+    fn holds_the_same(&self, there: &Path) -> io::Result<bool> {
+        let (Some(mut own), Some(mut there)) = (self.open_plain()?, there.open_plain()?)
+        else {
+            return Ok(false);
+        };
+        let (mut ours, mut theirs) = (Vec::new(), Vec::new());
+        loop {
+            ours.clear();
+            theirs.clear();
+            own.by_ref().take(PIECE).read_to_end(&mut ours)?;
+            there.by_ref().take(PIECE).read_to_end(&mut theirs)?;
+            if ours != theirs {
+                return Ok(false);
+            }
+            if ours.is_empty() {
+                return Ok(true);
+            }
+        }
     }
 
     /// One call clones the whole folder, and leaves the times of its folders alone behind.
