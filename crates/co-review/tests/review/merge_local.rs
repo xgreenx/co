@@ -601,6 +601,32 @@ fn every_test_of_each_project_runs_before_a_merge() -> Outcome {
     Ok(())
 }
 
+/// Breaks: ask for a row about the tests of a list of packages that has none; merge without a word of it; or name it where a row
+/// speaks of its folder.
+#[test]
+fn a_list_of_packages_without_a_test_holds_no_merge_and_is_named() -> Outcome {
+    let row = "\n[[gate.merge.tested]]\nrepo = \"this.computer/shop\"\nfolder = \"docs\"\nrun = \"\"\n";
+    for (table, is_named) in [("", true), (row, false)] {
+        let mut shop = Shop::over(Desk::open()?.asking_every_test(table)?, SHOP)?;
+        shop.pushes("Cargo.toml", "")?;
+        shop.pushes("docs/requirements.txt", "sphinx\n")?;
+        let change = shop.reviewed()?;
+        let own = shop.git(&["rev-parse", "brakes^{tree}"]);
+        shop.asks.run = Some((
+            own,
+            EndedRun {
+                id: 7,
+                passed: true,
+            },
+        ));
+        let cleared = shop.clears("team-lead", change)?;
+        assert_eq!(cleared.told().runs, [7]);
+        let told = cleared.told().unasked.clone().unwrap_or_default();
+        assert_eq!(told.contains("`docs/requirements.txt`"), is_named, "{told}");
+    }
+    Ok(())
+}
+
 /// Breaks: let a row of one folder silence the command of another; merge a project whose tests `co` does not know; print a
 /// row that drops the command found beside it; ask for tests where a row says that there are none; or merge without a word
 /// about what a row of the whole repository, or a folder of tests, left out, where no run is owed too.
