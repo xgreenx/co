@@ -5299,6 +5299,8 @@ struct Versions {
     here: ByMachine,
     /// How long a look waits for a duty that fails to work again.
     works_within: Duration,
+    /// The runs of other workflows than the checks.
+    beside: Vec<ActionsRun>,
 }
 
 /// The commits after the first version of which GitHub has no program, and the builds of them on this machine.
@@ -5457,6 +5459,7 @@ impl Versions {
             deaf: false,
             here: ByMachine::default(),
             works_within: AGAIN,
+            beside: Vec::new(),
         }
     }
 
@@ -5564,6 +5567,10 @@ impl Versions {
             &self.commits[..]
         };
         let mut github = Versions::github(&self.checkout, there);
+        for run in &self.beside {
+            let at = (PROGRAM_REPOSITORY.to_owned(), run.head_sha.to_string());
+            github.head_runs_at.entry(at).or_default().push(run.clone());
+        }
         let built = [(RELEASED, &self.commits[1]), (WRONG, &self.commits[2])];
         github.built_of = built
             .map(|(program, commit)| (program.into(), (own(commit), RELEASES.to_owned())))
@@ -7509,6 +7516,51 @@ fn a_version_that_this_machine_built_goes_live_without_a_tag() {
     let live = versions.go("next").expect("live");
     assert!(live.ends_with(&format!("live: {}\n", own(&rev))), "{live}");
     assert!(live.contains(&format!("{rev} by no release")), "{live}");
+}
+
+/// Breaks: say nothing of a workflow that failed or goes on; name one that passed, or one that failed before it passed; or
+/// name the run of a branch.
+#[test]
+fn the_request_of_a_version_names_each_check_that_did_not_pass() {
+    let mut versions = Versions::open("");
+    let rev = versions.commits[1].clone();
+    let run = |file: &str, id, conclusion: Option<Conclusion>| ActionsRun {
+        path: format!(".github/workflows/{file}.yml"),
+        id,
+        status: match conclusion {
+            Some(_) => RunStatus::Completed,
+            None => RunStatus::InProgress,
+        },
+        conclusion,
+        ..checked(&rev)
+    };
+    versions.beside = vec![
+        run("macos", 21, Some(Conclusion::Failure)),
+        run("nightly", 22, None),
+        run("release", 23, Some(Conclusion::Failure)),
+        run("release", 24, Some(Conclusion::Success)),
+        ActionsRun {
+            head_branch: "macos/try".to_owned(),
+            ..run("tried", 25, Some(Conclusion::Failure))
+        },
+    ];
+    versions.go("0.3.0").expect("a request");
+    let body = versions.requests.lock().whole()[0].1.clone();
+    let runs = format!("https://github.com/{PROGRAM_REPOSITORY}/actions/runs");
+    let named: Vec<_> = body
+        .lines()
+        .filter(|line| line.contains("has not passed"))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            format!("- `macos.yml` has not passed at this commit, failure: {runs}/21"),
+            format!(
+                "- `nightly.yml` has not passed at this commit, in_progress: {runs}/22"
+            ),
+        ],
+        "{body}"
+    );
 }
 
 /// Breaks: keep each program for good; or remove that of the version before, of a newer one, or of an open request.

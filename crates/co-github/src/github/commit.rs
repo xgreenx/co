@@ -3,7 +3,10 @@
 
 use std::{
     cmp::Reverse,
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     slice,
 };
@@ -178,6 +181,37 @@ impl Commit {
         }
     }
 
+    /// The newest run on main of each workflow that did not pass at this commit, one that goes on among them, in the order of
+    /// their files.
+    pub fn unpassed(
+        &self,
+        github: &(impl GitHub + ?Sized),
+    ) -> Result<Vec<ActionsRun>, GitHubError> {
+        let runs = github.head_runs(&self.repo, &self.rev)?;
+        let mut newest = BTreeMap::new();
+        for run in self.on_main_among(&runs) {
+            newest.entry(run.workflow()).or_insert(run);
+        }
+        Ok(newest
+            .into_values()
+            .filter(|run| !run.passed())
+            .cloned()
+            .collect())
+    }
+
+    /// Its runs among `runs` on main, from its repository and no fork, newest first.
+    fn on_main_among<'a>(&self, runs: &'a [ActionsRun]) -> Vec<&'a ActionsRun> {
+        let mut found: Vec<_> = runs
+            .iter()
+            .filter(|run| run.head_repo == self.repo.as_str() && run.head_sha == self.rev)
+            .filter(|run| {
+                run.head_branch == Commit::MAIN && run.event != RunEvent::PullRequest
+            })
+            .collect();
+        found.sort_by_key(|run| Reverse(run.id));
+        found
+    }
+
     /// What its checks on main say; refused where the commit is not there.
     fn on_main(&self, github: &(impl GitHub + ?Sized)) -> Result<Outcome, CommitError> {
         let unread = |error| CommitError::Unread {
@@ -266,7 +300,8 @@ impl Commit {
         github: &(impl GitHub + ?Sized),
     ) -> Result<Outcome, GitHubError> {
         let mut newest = None;
-        for run in CHECKS.among(runs, self) {
+        let checks = self.on_main_among(runs).into_iter();
+        for run in checks.filter(|run| run.path == CHECKS.path) {
             let attempts = github.job_attempts(&self.repo, run.id)?;
             let stands = match CHECKS.gate.tested(run.attempt, &attempts) {
                 Tested::Red(job) => return Ok(Outcome::Red(job)),
@@ -278,25 +313,6 @@ impl Commit {
         }
         let (newest, ended) = newest.unwrap_or_else(|| ("none".to_owned(), false));
         Ok(Outcome::Open { newest, ended })
-    }
-}
-
-impl Checks {
-    /// Their runs among `runs` at `commit` on main, from its repository and no fork, newest first.
-    fn among<'a>(&self, runs: &'a [ActionsRun], commit: &Commit) -> Vec<&'a ActionsRun> {
-        let mut found: Vec<_> = runs
-            .iter()
-            .filter(|run| {
-                run.path == self.path
-                    && run.head_repo == commit.repo.as_str()
-                    && run.head_sha == commit.rev
-            })
-            .filter(|run| {
-                run.head_branch == Commit::MAIN && run.event != RunEvent::PullRequest
-            })
-            .collect();
-        found.sort_by_key(|run| Reverse(run.id));
-        found
     }
 }
 
