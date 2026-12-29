@@ -2247,10 +2247,23 @@ fn changes_recorded_while_one_merges_stop_the_next() -> Outcome {
     Ok(())
 }
 
+/// What a repo allows that squashes and rebases: a merge commit too, where `merge` says so.
+const fn allowed(merge: bool) -> MergeMethods {
+    MergeMethods {
+        rebase: true,
+        merge,
+        squash: true,
+    }
+}
+
 impl Desk {
-    /// How the manager's merge of [`URL`] lands, joint where `joint` says so, in a repo that allows a merge commit where `merge`
-    /// does; or why it does not.
-    fn lands(&self, joint: bool, merge: bool) -> Outcome<Result<MergeMethod, String>> {
+    /// How the manager's merge of [`URL`] lands, joint where `joint` says so, in a repo that allows `methods`; or why it
+    /// does not.
+    fn lands(
+        &self,
+        joint: bool,
+        methods: MergeMethods,
+    ) -> Outcome<Result<MergeMethod, String>> {
         let request = MergeRequest {
             pr: URL.parse()?,
             sha: HEAD.parse()?,
@@ -2265,11 +2278,7 @@ impl Desk {
             .merge_state
             .get_mut(URL)
             .ok_or("the merge state")?
-            .methods = MergeMethods {
-            rebase: true,
-            merge,
-            squash: true,
-        };
+            .methods = methods;
         let mut co = self.co("manager");
         let attempt = co
             .merge(github.merging(), slice::from_ref(&request), |_, _| ())
@@ -2285,8 +2294,8 @@ impl Desk {
 #[test]
 fn a_joint_request_merges_by_a_merge_commit_or_not_at_all() -> Outcome {
     let desk = Desk::open()?.approved(URL)?;
-    assert_eq!(desk.lands(true, true)?, Ok(MergeMethod::Merge));
-    let why = desk.lands(true, false)?.unwrap_err();
+    assert_eq!(desk.lands(true, allowed(true))?, Ok(MergeMethod::Merge));
+    let why = desk.lands(true, allowed(false))?.unwrap_err();
     assert!(why.contains("allows no merge commit"), "{why}");
     Ok(())
 }
@@ -2312,7 +2321,7 @@ fn a_request_with_rows_of_several_members_merges_by_a_merge_commit() -> Outcome 
             beside: vec![beside],
         };
         desk.write_as("developer", row)?;
-        desk.lands(false, merge)
+        desk.lands(false, allowed(merge))
     };
     assert_eq!(lands(["A", "C"], true)?, Ok(MergeMethod::Merge));
     let by_the_settings = lands(["A", "B"], true)?;

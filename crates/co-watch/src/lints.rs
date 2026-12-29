@@ -58,7 +58,6 @@ use co_github::{
     Copies,
     GitHub,
     GitHubError,
-    TellsCompares as _,
     github::pull_request::{
         Compare,
         PullRequest,
