@@ -49,7 +49,7 @@ fn the_overview_tells_each_part_once() -> Result<(), Box<dyn Error>> {
         differs: None,
     };
     let task = store
-        .write(|write| write.create(created, "", opens.again(), &build))?
+        .write(|write| write.create(created.clone(), "", opens.again(), &build))?
         .id;
     let link = |_: &_| Ok::<Body, LoadError>(linked(OVEN));
     store.append(&task, link, opens.again(), None)?;

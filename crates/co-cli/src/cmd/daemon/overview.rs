@@ -130,8 +130,7 @@ impl<G: Send + Sync> Overviews<G> {
 
     /// What the member named `name` promised and has not ended, the first due first.
     fn promises(&self, name: &str) -> Result<Vec<String>, Refusal> {
-        let reminders = Reminders::of(&*self.nexts.store)
-            .map_err(|why| Refusal::new(why.to_string()))?;
+        let reminders = Reminders::of(&*self.nexts.store)?;
         let promise = format!("Promise of {name} to ");
         let looks = reminders.looks().into_iter();
         let promises = looks.filter(|(reminder, _)| reminder.text.starts_with(&promise));
