@@ -746,10 +746,10 @@ impl PushRun<'_, '_, '_> {
                 .iter()
                 .map(|id| queue.one(*id))
                 .collect::<Result<_, _>>()?;
+            let is_silent = silence.lasts(&seen, Instant::now())
+                >= self.lanes.push_waits().unsigned_abs();
             let (open, over): (Vec<Seen>, Vec<Seen>) =
                 seen.into_iter().partition(|seen| seen.state.open());
-            let is_silent = silence.lasts(&open, Instant::now())
-                >= self.lanes.push_waits().unsigned_abs();
             if is_silent {
                 let out = Out {
                     by: self.what.owner.clone(),
