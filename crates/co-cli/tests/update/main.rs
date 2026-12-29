@@ -6099,7 +6099,8 @@ fn the_tests_of_a_fence_run_once_at_the_newest_commit_that_passed() {
 }
 
 /// Each commit passes its checks and changes one file. Breaks: run them for each commit; pass by a change of a test for macOS
-/// alone, or of a file that says how a sandbox starts, also where the change takes that out.
+/// alone, of the code that they answer for, or of a file that says how a sandbox starts, also where the change takes that out;
+/// pass by the commit after one at which a test failed; or run them again at one commit.
 #[test]
 fn the_tests_of_a_fence_run_only_where_a_change_touches_them() {
     let mut versions = Versions::without_releases([true; 3]);
@@ -6112,6 +6113,10 @@ fn the_tests_of_a_fence_run_only_where_a_change_touches_them() {
         ("crates/engine/tests/engine/macos/one.rs", "// a test", true),
         ("crates/engine/src/lib.rs", "// (version 1)", true),
         ("crates/engine/src/lib.rs", "// nothing any more", true),
+        ("crates/co-callers/src/fenced.rs", "// a fence", true),
+        ("crates/co-callers/src/fenced", "no file of theirs", false),
+        ("crates/co-sys/src/other/one.rs", "// below a folder", true),
+        ("crates/engine/src/lib.rs", "// a test fails here", false),
     ] {
         let path = program.join(file);
         fs::create_dir_all(path.parent().expect("its folder")).expect("a folder");
@@ -6123,6 +6128,18 @@ fn the_tests_of_a_fence_run_only_where_a_change_touches_them() {
         let taken = versions.here.taken();
         assert_eq!(taken == [commit], runs, "{file}: {text}: {taken:?}");
         assert_eq!(taken.is_empty(), !runs, "{file}: {text}");
+    }
+    versions.here.results.red =
+        ["co-callers callers sandbox::fence::closes".into()].into();
+    for (file, runs) in [("crates/co-sys/src/lib.rs", 1), ("a.md", 1), ("b.md", 1)] {
+        let path = program.join(file);
+        fs::create_dir_all(path.parent().expect("its folder")).expect("a folder");
+        fs::write(&path, "// another").expect("a file");
+        versions.commits.push(program.commit_all("a change"));
+        versions.here.passed.push(true);
+        versions.fences();
+        versions.fences();
+        assert_eq!(versions.here.taken().len(), runs, "{file}");
     }
 }
 

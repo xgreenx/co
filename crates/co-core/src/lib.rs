@@ -360,6 +360,7 @@ pub use row_id::{
     WordId,
 };
 pub use sandbox_tests::{
+    MAC_TESTED,
     MAC_TESTS,
     SANDBOX_TESTS,
     SANDBOX_WORDS,

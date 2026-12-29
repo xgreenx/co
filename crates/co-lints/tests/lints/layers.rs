@@ -12,7 +12,10 @@ use cargo_metadata::{
     Package,
     Target,
 };
-use co_core::MAC_TESTS;
+use co_core::{
+    MAC_TESTED,
+    MAC_TESTS,
+};
 use serde::Deserialize;
 use std::{
     collections::{
@@ -826,6 +829,16 @@ fn each_test_for_macos_alone_stands_where_it_is_run() -> Result<(), Box<dyn Erro
         Vec::<String>::new(),
         "move it to a module `macos` in a file of its own, or to `sandbox` where it starts one",
     );
+    Ok(())
+}
+
+/// A change of these starts the tests for macOS alone. Break: rename one of them, and its changes start none.
+#[test]
+fn the_code_that_the_tests_for_macos_answer_for_is_there() -> Result<(), Box<dyn Error>> {
+    let workspace = Workspace::read()?;
+    let root = &workspace.0.workspace_root;
+    let gone = MAC_TESTED.iter().filter(|path| !root.join(path).exists());
+    assert_eq!(gone.collect::<Vec<_>>(), Vec::<&&str>::new());
     Ok(())
 }
 

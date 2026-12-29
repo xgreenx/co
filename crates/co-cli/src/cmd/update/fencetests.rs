@@ -13,6 +13,7 @@ use std::{
 
 use co_callers::Suite;
 use co_core::{
+    MAC_TESTED,
     Refusal,
     Replace as _,
     SANDBOX_WORDS,
@@ -40,13 +41,13 @@ use crate::{
 };
 
 /// What a call holds until its end, in the folder of the versions.
-const LOCK: &str = "fence-tests.lock";
+pub(super) const LOCK: &str = "fence-tests.lock";
 /// How far the last one came, which the daemon follows.
 const LAST_CALL: &str = "fence-tests.json";
 /// What the last one says, beside it.
 const LOG: &str = "fence-tests.log";
 /// The folder that the tests are built in.
-const FOLDER: &str = "fence-tests";
+pub(super) const FOLDER: &str = "fence-tests";
 
 impl Way<'_> {
     /// Where a call writes how far it came, in the update's folder `builds`.
@@ -72,9 +73,9 @@ impl Way<'_> {
         let unkept = |e| Refusal::new(format!("{}: {e}", file.display()));
         let ran = match LastCall::read(&file).map_err(unkept)? {
             Some(LastCall {
-                end: End::Ran { commit, .. },
+                end: End::Ran { commit, red, .. },
                 ..
-            }) => Some(commit),
+            }) => Some((commit, red.is_empty())),
             _ => None,
         };
         let mut found = None;
@@ -96,11 +97,11 @@ impl Way<'_> {
         last.keep(&file).map_err(unkept)
     }
 
-    /// What came of the tests, at the commit `found`; none where no change since the one they `ran` at
-    /// before touches them.
+    /// What came of the tests, at the commit `found`; none where they `ran` at it before, or where they passed at the one
+    /// that they ran at and no change since touches them.
     fn tested(
         &self,
-        ran: Option<&Sha>,
+        ran: Option<&(Sha, bool)>,
         found: &mut Option<Sha>,
         out: &mut dyn Write,
     ) -> Result<Option<End>, Refusal> {
@@ -114,8 +115,9 @@ impl Way<'_> {
             Some(newest) => newest,
             None => self.wanted(named)?,
         });
-        if let Some(ran) = ran
-            && !self.touches_tests(&wanted, ran)?
+        if let Some((ran, passed)) = ran
+            && (*ran == wanted.commit.rev
+                || (*passed && !self.touches_tests(&wanted, ran)?))
         {
             return Ok(None);
         }
@@ -145,15 +147,22 @@ impl Way<'_> {
         }))
     }
 
-    /// Whether the commit of `wanted` differs from the one that they `ran` at in one of the tests, or in a file that holds one
-    /// of the [`SANDBOX_WORDS`] at either.
+    /// Whether the commit of `wanted` differs from the one that they `ran` at in one of the tests, in the [`MAC_TESTED`], or in
+    /// a file that holds one of the [`SANDBOX_WORDS`] at either.
     fn touches_tests(&self, wanted: &Wanted, ran: &Sha) -> Result<bool, Refusal> {
         let there = GitIn::of(&wanted.history, self.update.env);
         let commits = [ran.as_str(), wanted.commit.rev.as_str()];
         let names = ["diff", "--name-only", "--no-renames", "-z"];
         let changed = there.git(&[&names[..], &commits, &["--"]].concat())?;
         let changed: BTreeSet<&str> = changed.split_terminator('\0').collect();
-        if changed.iter().any(|file| Suite::of(file).is_some()) {
+        let is_tested = |file: &str| {
+            let file = Path::new(file);
+            MAC_TESTED.iter().any(|tested| file.starts_with(tested))
+        };
+        if changed
+            .iter()
+            .any(|file| Suite::of(file).is_some() || is_tested(file))
+        {
             return Ok(true);
         }
         let words = SANDBOX_WORDS.iter().flat_map(|word| ["-e", *word]);
