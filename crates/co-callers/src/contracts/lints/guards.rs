@@ -746,7 +746,6 @@ impl<'t> Walk<'t, '_> {
                 condition,
                 true_body,
                 false_body,
-                ..
             } => {
                 let stands = condition.place().and_then(|place| {
                     self.text.get(place.start..place.start + place.length)
@@ -812,7 +811,6 @@ impl<'t> Walk<'t, '_> {
                 condition,
                 true_body,
                 false_body: None,
-                ..
             } => {
                 let ends = self.refusing.ends_at(true_body);
                 condition.only_reads() && (true_body.reverts() || ends == Some(true))

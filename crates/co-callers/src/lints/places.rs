@@ -15,12 +15,7 @@ use std::{
 
 /// The lints whose place may stand in a file that the change leaves alone, where that was read before it too: the last use
 /// went from another one, or another one now opens it.
-const ANYWHERE: [&str; 4] = [
-    "contract-hole",
-    "loosened-check",
-    "open-list-loop",
-    "unused-code",
-];
+const ANYWHERE: [&str; 3] = ["contract-hole", "open-list-loop", "unused-code"];
 
 /// A place that a lint asks about.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
