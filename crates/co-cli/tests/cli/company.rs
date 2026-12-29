@@ -87,6 +87,8 @@ use co_core::{
     ScopePlaces,
     SessionRecord,
     SystemClock,
+    TakeSaid,
+    Taken,
     TaskId,
     WATCHER,
     company::{
@@ -251,6 +253,11 @@ use co_watch::{
         LintAsk,
         LintRoute,
     },
+    pointed::{
+        PointAsk,
+        PointRoute,
+        Pointing,
+    },
     resolved::{
         Resolved as OpenRows,
         ResolvedTold,
@@ -367,6 +374,7 @@ enum Written {
     Question(Box<Asking>),
     Begun(NamedFiles),
     Lints(LintAsk),
+    Point(PointAsk),
 }
 
 impl Post {
@@ -649,6 +657,9 @@ impl Case {
                             .len(),
                     };
                     Answer::of(&taken.1.lock().expect("the queue").roomy.then_some(picture))
+                }
+                (PointRoute::NAME, Some(Written::Point(point)), _) => {
+                    Answer::of(&if point.waits { Pointing::Soon } else { Pointing::UnderWay })
                 }
                 (FilesRoute::NAME, ..) => Answer::of(&taken.1.lock().expect("the queue").settings),
                 (ShowRoute::NAME, Some(Written::Shown(id)), _) => Answer::of(&word(id, "local_team-lead")),
@@ -1172,6 +1183,20 @@ impl Desk {
         let folder = &self.case.folder;
         folder.create_up_to(id, "Another", &session("local_manager"));
         fs::write(folder.root().join(id).join("plan.md"), text).expect("a plan");
+    }
+
+    /// Records that the developer took `row`, at that clock.
+    pub(crate) fn takes(&self, row: &str) {
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: "local_developer".to_owned(),
+            name: "dry-developer".to_owned(),
+            row: row.to_owned(),
+            repos: Vec::new(),
+            word: None,
+            said: TakeSaid::default(),
+        };
+        self.records([taken.into()]);
     }
 
     /// Records the request `url` as one of `row` that merged, at the folder's clock, days before any command here.

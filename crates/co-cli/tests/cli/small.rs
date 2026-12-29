@@ -32,7 +32,6 @@ use co_core::{
     ChangeName,
     Config,
     Decision,
-    PrState,
     PullRequestRef,
     Refusal,
     Sha,
@@ -42,11 +41,11 @@ use co_core::{
 };
 use co_fixtures::{
     github::{
-        ALL_METHODS,
         FakeGitHub,
         OWNER_LOGIN,
         Repo as _,
         ci_at,
+        open_state,
         opened,
     },
     tasks::{
@@ -64,7 +63,6 @@ use co_github::{
     Carry,
     Login,
     MergeMethod,
-    MergeState,
     MergeStatus,
     RollupState,
 };
@@ -345,6 +343,25 @@ impl Small {
         Ok(small)
     }
 
+    /// Opens its first task, beside a daemon that has no message for anybody.
+    fn opens_task(&self) -> Outcome {
+        self.co(&[
+            "task",
+            "new",
+            "--repo",
+            REPO,
+            "--goal",
+            "The shop has a page.",
+            "The first page",
+        ])?;
+        let daemon = StandIn {
+            home: self.user.path(),
+            tasks: &self.tasks(),
+        };
+        daemon.serve(|_: Request<IgnoredAny>| Answer::of(&Vec::<Item>::new()));
+        Ok(())
+    }
+
     /// `co decision add` of words that ask for `asked`, a file of features, and hold for all rows of the task that
     /// records them, with `flags` beside it.
     fn decides(&self, asked: Option<&str>, flags: &[&str]) -> Outcome<Output> {
@@ -572,18 +589,7 @@ pub(crate) fn github(
     let mut ci = ci_at(head, Some(RollupState::Success), branch, "main");
     ci.passed = vec!["tests".to_owned()];
     github.ci.insert(pr.to_owned(), ci);
-    let state = MergeState {
-        status: MergeStatus::Clean,
-        decision: None,
-        rebaseable: true,
-        state: PrState::Open,
-        stacked_on: None,
-        into_default: true,
-        by_itself: false,
-        landed: None,
-        vetoers: Vec::new(),
-        methods: ALL_METHODS,
-    };
+    let state = open_state(MergeStatus::Clean);
     github.merge_state.insert(pr.to_owned(), state);
     let activity = Activity {
         pushed: None,
@@ -752,21 +758,8 @@ fn features(task: &str, features: &[(&str, &str)]) -> String {
 #[test]
 fn the_printed_file_of_features_is_recorded_with_the_plain_words_of_its_row() -> Outcome {
     let small = Small::serving()?;
-    small.co(&[
-        "task",
-        "new",
-        "--repo",
-        REPO,
-        "--goal",
-        "The shop has a page.",
-        "The first page",
-    ])?;
+    small.opens_task()?;
     let tasks = small.tasks();
-    let daemon = StandIn {
-        home: small.user.path(),
-        tasks: &tasks,
-    };
-    daemon.serve(|_: Request<IgnoredAny>| Answer::of(&Vec::<Item>::new()));
     let columns = "| task | owner | files it owns | after | points | feature | what | why | gives | state |\n";
     let plan = format!("# Plan\n\n{columns}{}|\n", "|---".repeat(10));
     fs::write(tasks.join("T-0001/plan.md"), &plan)?;
@@ -808,21 +801,7 @@ fn the_owners_words_for_a_new_feature_come_with_its_work_or_not_at_all() -> Outc
     let own = format!(
         r#"{{ title = "Pictures", repos = ["{REPO}"], goal = "Pictures of the shop." }}"#
     );
-    small.co(&[
-        "task",
-        "new",
-        "--repo",
-        REPO,
-        "--goal",
-        "The shop has a page.",
-        "The first page",
-    ])?;
-    let tasks = small.tasks();
-    let daemon = StandIn {
-        home: small.user.path(),
-        tasks: &tasks,
-    };
-    daemon.serve(|_: Request<IgnoredAny>| Answer::of(&Vec::<Item>::new()));
+    small.opens_task()?;
     let before = small.written()?;
 
     let unsaid = small.decides(None, &["--task", "T-0001"])?;

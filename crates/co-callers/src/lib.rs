@@ -44,6 +44,7 @@ mod picks;
 mod ran;
 mod reaches;
 mod reader;
+mod remarks;
 mod rules;
 mod scip;
 mod script;
@@ -133,6 +134,7 @@ pub use reader::{
     Reader,
     Readers,
 };
+pub use remarks::Remarks;
 pub use scip::NotScip;
 pub use script::is_script;
 pub use sent::{
@@ -143,7 +145,6 @@ pub use shelf::{
     Brought,
     LastRecord,
     Look,
-    MainBranch,
     NoIndex,
     Note,
     Reading,
@@ -152,6 +153,7 @@ pub use shelf::{
     ShelfError,
     Since,
     TraceShelf,
+    Unseen,
     Why,
 };
 pub use suites::{
@@ -165,6 +167,7 @@ pub use suites::{
 };
 pub use tests::{
     Affected,
+    NoList,
     Picked,
     Test,
 };

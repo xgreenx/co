@@ -150,6 +150,7 @@ impl Carried for Verdict {
             .base_sha = Some(commit_id(TIP));
         bench.github.older.insert(URL.into(), vec![commit_id(OLD)]);
         bench.github.parents_fail = true;
+        bench.hire(&format!("local_{key}"), "dev-x", "developer", "codex")?;
         bench.github.compare_any = Some(Compare {
             files: Vec::new(),
             merge_base: String::new(),

@@ -165,15 +165,16 @@ pub(crate) struct BranchRef {
 
 impl From<MergeStateRaw> for MergeState {
     fn from(raw: MergeStateRaw) -> Self {
-        let (stacked_on, into_default) = (raw.stacked_on(), raw.based_on_default());
+        let stacked_on = raw.stacked_on();
         let opinions = raw.opinions.nodes.into_iter();
         let reviews: Vec<GitHubReview> = opinions.map(GitHubReview::from).collect();
         let vetoers = GitHubReview::vetoers(&reviews);
         Self {
             vetoers: vetoers.into_iter().map(str::to_owned).collect(),
             stacked_on,
-            into_default,
+            base: raw.base_ref_name,
             methods: MergeMethods::from(&raw.base_repository),
+            default_branch: raw.base_repository.default_branch_ref.name,
             status: raw.merge_state_status,
             decision: raw.review_decision,
             rebaseable: raw.can_be_rebased,

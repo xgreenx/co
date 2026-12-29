@@ -19,7 +19,7 @@ use co_core::{
     Whole as _,
 };
 use co_github::{
-    Brought,
+    Arrived,
     GitHubError,
     Mirrors,
 };
@@ -32,8 +32,8 @@ pub trait Program: Send + Sync {
     /// Whether it was built from `commit` or a later one.
     fn holds(&self, commit: &Sha) -> Result<bool, GitHubError>;
 
-    /// The requests it holds that the program built at `before` doesn't, the oldest first.
-    fn brought(&self, before: &str) -> Result<Vec<Brought>, GitHubError>;
+    /// The commits on its branch that it holds and the program built at `before` doesn't, the oldest first.
+    fn brought(&self, before: &str) -> Result<Vec<Arrived>, GitHubError>;
 }
 
 /// Tells what serves now.
@@ -103,7 +103,7 @@ impl Program for Built {
         self.known(|held| Ok(held.contains(commit)))
     }
 
-    fn brought(&self, before: &str) -> Result<Vec<Brought>, GitHubError> {
+    fn brought(&self, before: &str) -> Result<Vec<Arrived>, GitHubError> {
         self.known(|_| self.copies.of(&self.repo).brought(before, &self.commit))
     }
 }

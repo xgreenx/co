@@ -26,6 +26,17 @@ const FUNCTIONS: [&str; 6] = [
     "method_definition",
 ];
 
+/// The functions of a text that no function of a later one was found to be yet.
+struct Stood(Vec<Function>);
+
+impl Stood {
+    /// How many lines the first of them that is called `name` has. It is found once.
+    fn take(&mut self, name: &str) -> Option<usize> {
+        let at = self.0.iter().position(|was| was.name == name)?;
+        Some(self.0.remove(at).lines)
+    }
+}
+
 /// A function with a name.
 struct Function {
     /// Its name behind those of the functions and the class it stands in: `Page.draw.row`.
@@ -80,7 +91,8 @@ impl Script<'_> {
 
 impl Edited<'_> {
     /// The functions over [`LARGE`] lines that the change makes [`GROWS`] or more lines longer. What a function inside
-    /// another one grew by counts for the inner one alone, where that is asked about.
+    /// another one grew by counts for the inner one alone, where that is asked about. One that is longer still in a change
+    /// below grew from there.
     pub(crate) fn growth(&self) -> Result<Vec<Find>, Unparsed> {
         let (Some(before), Some(after)) = (self.before, self.after) else {
             return Ok(Vec::new());
@@ -89,15 +101,20 @@ impl Edited<'_> {
         if !Script::is_at(self.path) || after.lines().count() <= LARGE {
             return Ok(Vec::new());
         }
-        let mut before = Script::of(self.path, before)?.functions();
+        let mut before = Stood(Script::of(self.path, before)?.functions());
+        // One that does not read is told of at its own change.
+        let below = self.below.iter();
+        let below = below.filter_map(|text| Script::of(self.path, text).ok());
+        let mut below: Vec<Stood> = below.map(|text| Stood(text.functions())).collect();
         let mut finds = Vec::new();
         // The functions asked about, each with its lines and by how many it grew.
         let mut asked: Vec<(usize, usize, usize)> = Vec::new();
         let grown = Script::of(self.path, after)?.functions();
         let grown = grown.into_iter().filter_map(|now| {
-            let at = before.iter().position(|was| was.name == now.name)?;
-            let was = before.remove(at).lines;
-            Some((now, was))
+            let was = before.take(&now.name);
+            let below = below.iter_mut().filter_map(|stood| stood.take(&now.name));
+            let below = below.max().unwrap_or_default();
+            Some((now, was?.max(below)))
         });
         // Those inside another one first.
         for (now, was) in grown.collect::<Vec<_>>().into_iter().rev() {

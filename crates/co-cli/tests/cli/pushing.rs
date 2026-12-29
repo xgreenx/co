@@ -3,11 +3,20 @@
 
 use std::{
     fs,
+    io::{
+        BufRead as _,
+        BufReader,
+        Write as _,
+    },
+    net::TcpListener,
     path::{
         Path,
         PathBuf,
     },
+    thread,
 };
+
+use clap::Parser;
 
 use co_cli::{
     Company,
@@ -32,6 +41,7 @@ use co_fixtures::{
     },
     store::git,
 };
+use co_github::FetchLogin;
 use co_review::push::Shown;
 use tempfile::TempDir;
 
@@ -92,8 +102,9 @@ impl Pair {
 
     /// The stand-in's repository with `sha` of the clone's `fix` fetched, and what it shows.
     fn show(&self, sha: &Sha) -> Result<(Pushing, Option<Shown>), String> {
-        let pushing = Pushing::new(self.remote().display().to_string())
-            .map_err(|e| e.to_string())?;
+        let pushing =
+            Pushing::new(self.remote().display().to_string(), &FetchLogin::Nobody)
+                .map_err(|e| e.to_string())?;
         let landing = Landing {
             from: &self.clone(),
             branch: "fix",
@@ -209,8 +220,8 @@ fn a_file_moved_under_github_shows_each_of_its_lines_and_both_names() {
 fn a_clone_is_named_by_its_folder() {
     let pair = Pair::new();
     let sha = pair.at(&pair.clone(), "HEAD");
-    let pushing =
-        Pushing::new(pair.remote().display().to_string()).expect("a repository");
+    let pushing = Pushing::new(pair.remote().display().to_string(), &FetchLogin::Nobody)
+        .expect("a repository");
     let landing = Landing {
         from: Path::new("--upload-pack=touch x"),
         branch: "fix",
@@ -337,4 +348,74 @@ fn a_push_is_refused_on_a_copy_the_default_branch_or_a_guarded_one() {
     }
     let stores = trunk(false, "tasks").expect_err("the store's branch");
     assert!(stores.contains("`co` alone writes there"), "{stores}");
+}
+
+/// The options of `co pr push`, as they are typed.
+#[derive(Debug, Parser)]
+struct Typed {
+    #[command(flatten)]
+    push: PushArgs,
+}
+
+/// Whoever only looks at a change signs in as the App, and who pushes it by gh's own login. Breaks: ask gh for both, and a
+/// member's look at a private repository ends at a login that is closed to it; or push as the App.
+#[test]
+fn a_look_signs_in_as_the_app_and_a_push_by_gh() {
+    let signs_in = |build: &Build, seen: &[&str]| {
+        let push = format!("push:{REPO}@fix");
+        let sha = "1".repeat(40);
+        let typed = ["push", &push, "--sha", &sha, "--from", "."];
+        let typed = Typed::try_parse_from(typed.iter().chain(seen)).expect("a push");
+        match typed.push.signs_in(build) {
+            FetchLogin::Helper(helper) => helper,
+            FetchLogin::Nobody => panic!("nobody signs in"),
+        }
+    };
+    let build = Build::compiled();
+    let look = signs_in(&build, &[]);
+    assert!(look.ends_with("/bin/gh-app\" git-credential"), "{look}");
+    let gh = "!gh auth git-credential";
+    assert_eq!(signs_in(&build, &["--seen", "0123"]), gh);
+    let folder = TempDir::new().expect("a folder");
+    assert_eq!(
+        signs_in(&Build::at(folder.path()), &[]),
+        gh,
+        "without an App"
+    );
+}
+
+/// git asks the one who signs in, and names the repository. Breaks: leave the helper out of the repository's settings; or
+/// leave out `useHttpPath`, without which the App's helper is told no repository and gives nothing.
+#[test]
+fn a_private_repository_is_read_with_the_login_that_was_given() {
+    let pair = Pair::new();
+    let sha = pair.at(&pair.clone(), "HEAD");
+    let server = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = server.local_addr().expect("its address").port();
+    thread::spawn(move || {
+        for stream in server.incoming() {
+            let mut stream = stream.expect("a connection");
+            let lines = BufReader::new(&stream).lines();
+            let ended =
+                |line: &Result<String, _>| line.as_ref().is_ok_and(String::is_empty);
+            lines.take_while(|line| !ended(line)).for_each(drop);
+            let closed = "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"x\"\r\n\
+                          Content-Length: 0\r\nConnection: close\r\n\r\n";
+            stream.write_all(closed.as_bytes()).expect("an answer");
+        }
+    });
+    let asked = pair.root.path().join("asked");
+    let helper = format!("!f() {{ cat >> '{}'; }}; f", asked.display());
+    let address = format!("http://127.0.0.1:{port}/ada/company.git");
+    let pushing =
+        Pushing::new(address, &FetchLogin::Helper(helper)).expect("a repository");
+    let landing = Landing {
+        from: &pair.clone(),
+        branch: "main",
+        trunk: "main",
+        sha: &sha,
+    };
+    assert!(pushing.show(&landing).is_err(), "nobody was let in");
+    let asked = fs::read_to_string(asked).expect("the helper was asked");
+    assert!(asked.contains("path=ada/company.git\n"), "{asked}");
 }

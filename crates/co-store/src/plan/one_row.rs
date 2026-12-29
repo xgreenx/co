@@ -13,7 +13,7 @@ use super::{
     Row,
     Table,
     cells,
-    typed::OPEN,
+    state_cell::OPEN,
 };
 
 /// What a writer puts into one cell of a row, by the heading of its column: `points=3`.

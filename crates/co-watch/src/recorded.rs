@@ -14,7 +14,6 @@ use std::{
 
 use co_callers::{
     Look,
-    MainBranch,
     Record,
     Recorded,
     SentError,
@@ -35,6 +34,7 @@ use co_run::{
     Lanes,
     OURS,
     Out,
+    RECORDER,
     Renewal,
     Runs,
     RunsError,
@@ -60,8 +60,6 @@ use crate::{
     },
 };
 
-/// The program that makes a record, with the commit as its one word.
-const PROGRAM: &str = "co-recorder";
 /// Why no other machine than that one runs it.
 const SERVER: &str = "it records what each test runs, by counters that Linux alone has";
 /// How often the queue is looked at while a recording goes on, which gives way to whoever waits.
@@ -207,7 +205,7 @@ impl Before {
 
 impl Recording {
     fn command(commit: &Sha) -> Vec<String> {
-        vec![PROGRAM.to_owned(), commit.to_string()]
+        vec![RECORDER.to_owned(), commit.to_string()]
     }
 
     /// How it came to its end, by where its run stands in `runs`; none while it goes on.
@@ -320,12 +318,12 @@ impl Recordings {
     fn tell_lacking(&mut self, lanes: &Lanes) {
         let lacks = |repo: &Repo| {
             lanes.sends(repo).is_some()
-                && !lanes.sends_command(repo, &[PROGRAM.to_owned()])
+                && !lanes.sends_command(repo, &[RECORDER.to_owned()])
         };
         let lacking: BTreeSet<Repo> =
             self.work.repositories().into_iter().filter(lacks).collect();
         for repo in lacking.difference(&self.lacking) {
-            tracing::warn!(%repo, "what each test runs is not recorded: the server has no `{PROGRAM}` by `programs` under `[leaves]` of lanes.toml");
+            tracing::warn!(%repo, "what each test runs is not recorded: the server has no `{RECORDER}` by `programs` under `[leaves]` of lanes.toml");
         }
         self.lacking = lacking;
     }
@@ -338,7 +336,7 @@ impl Recordings {
         now: Timestamp,
     ) -> Result<Option<Recording>, RecordingsError> {
         for repo in self.work.repositories() {
-            if !lanes.sends_command(&repo, &[PROGRAM.to_owned()]) {
+            if !lanes.sends_command(&repo, &[RECORDER.to_owned()]) {
                 continue;
             }
             let before = before.entry(repo.clone()).or_default();
@@ -362,7 +360,7 @@ impl Recordings {
         now: Timestamp,
     ) -> Result<Option<Recording>, RecordingsError> {
         let shelf = Shelf::of(&self.state, repo);
-        let Some(MainBranch::At(main)) = shelf.main()? else {
+        let Some(main) = shelf.main()? else {
             return Ok(None);
         };
         let copy = Mirrors::git_dir(&self.copies, repo);

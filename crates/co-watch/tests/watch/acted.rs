@@ -134,6 +134,7 @@ impl Asks {
             offer: false,
             wake: None,
             about: None,
+            teller: None,
         };
         self.room().add(vec![Record::Sent(as_sent(ask))]).unwrap();
         id
@@ -287,6 +288,7 @@ fn an_ask_that_names_two_things_waits_for_both_and_says_which_is_left() {
             seen: None,
             parts: Vec::new(),
             met: Vec::new(),
+            beside: None,
         },
     );
     assert_eq!(asks.open(), []);

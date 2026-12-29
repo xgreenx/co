@@ -19,19 +19,17 @@ use serde::{
 pub use co_core::company::{
     APP_LOGIN,
     BOT_LOGIN,
+    LOGINS,
     OWNER_LOGIN,
 };
 
-/// A first line that starts "Changes requested".
+/// A first line that starts "Changes requested". It stays a text: GitHub refuses the state to the author of a request, so a
+/// person has no other way to ask for changes on their own.
 static CHANGES_LINE: LazyLock<Regex> = pattern!(r"(?i)^[#*>_\s-]*changes requested");
-/// The first line of a review an agent posted as the owner, in the forms agents post: an approval's basis, "<verb> by
-/// the <position> agent:" at the start, or the `co pr` summary line. A person's line that only mentions an agent is
-/// none.
-static AGENT_LINE: LazyLock<Regex> = pattern!(concat!(
-    r"^(?:Approve at [0-9a-f]{7,40}: automatic review by the [a-z][a-z, -]* agents?\b.*",
-    r"|[A-Z][\w-]*(?: [\w-]+)* by the [a-z][a-z-]* agent:.*",
-    r"|Approved at [0-9a-f]{7,40} by the [a-z][a-z, -]* agents?\.)$"
-));
+/// The first line of what an agent posted as the owner in a company without an App: "<verb> by the <position> agent:". It
+/// stays a text, since GitHub shows the owner's login alone there. A person's line that only mentions an agent is none.
+static AGENT_LINE: LazyLock<Regex> =
+    pattern!(r"^[A-Z][\w-]*(?: [\w-]+)* by the [a-z][a-z-]* agent:");
 
 /// A GitHub login. `app/acme` and `acme[bot]` are one app's, and equal; `acme` is a person's, whose name holds neither
 /// a slash nor a bracket. It prints and stores as it was spelled.
@@ -97,9 +95,24 @@ impl Login {
         APP_LOGIN.get().is_some_and(|app| self.same(app))
     }
 
-    /// Whether a PR it opened is the company's: the App's, or the owner's, from which agents open some repos' PRs.
+    /// Whether a PR it opened is the company's, whose code is trusted: the App's, or the owner's, from which agents open some
+    /// repos' PRs.
     pub fn opened_by_us(&self) -> bool {
         self.is_app() || self.is_owner()
+    }
+
+    /// Whether the company looks after a PR it opened as its own: the App's, the owner's, or that of an account which the
+    /// settings list. It says nothing of trust, which [`Self::opened_by_us`] tells.
+    pub fn looked_after(&self) -> bool {
+        self.opened_by_us() || LOGINS.iter().any(|login| self.same(login))
+    }
+
+    /// How a search of GitHub names it: an app's as `app/acme`.
+    pub fn searched(&self) -> String {
+        match Self::account(&self.0) {
+            (name, true) => format!("{}{name}", Self::APP),
+            (_, false) => self.0.clone(),
+        }
     }
 
     /// Whether it is an app's, such as Dependabot's, by the spelling GitHub gives a bot.
@@ -107,9 +120,9 @@ impl Login {
         Self::account(&self.0).1
     }
 
-    /// Whether a PR it opened comes from outside the company: a person other than the owner.
+    /// Whether a PR it opened comes from outside the company: a person whose PRs it does not look after.
     pub fn opened_outside(&self, bot: bool) -> bool {
-        !bot && !self.is_owner()
+        !bot && !self.looked_after()
     }
 }
 
@@ -149,9 +162,9 @@ impl<'a> FirstLine<'a> {
         Self(body.split('\n').next().unwrap_or_default())
     }
 
-    /// Whether it carries an agent's signature, as agents sign what they post under the owner's login.
-    pub(crate) fn signed_by_agent(self) -> bool {
-        AGENT_LINE.is_match(self.0.trim())
+    /// Whether an agent signed with it what `author` posted: under the owner's login, in a company without an App.
+    pub(crate) fn signs(self, author: &Login) -> bool {
+        APP_LOGIN.get().is_none() && author.is_owner() && AGENT_LINE.is_match(self.0)
     }
 
     /// Whether it starts "Changes requested".

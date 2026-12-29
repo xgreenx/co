@@ -9,6 +9,7 @@ mod extras;
 pub mod follow;
 pub mod head;
 pub mod kept;
+pub mod older;
 mod own_main;
 mod project;
 pub mod staff;
@@ -304,6 +305,10 @@ impl Command for SettingsArgs {
                 for line in gaps.lines() {
                     writeln!(io::stderr(), "co settings lay: {line}").ok();
                 }
+                let laid = parts.changed_at(&standing).map_err(|e| refused(&e))?;
+                for line in ctx.company.older(laid.try_into().map_err(|e| refused(&e))?) {
+                    writeln!(io::stderr(), "co settings lay: {line}").ok();
+                }
                 return Ok(match gaps.is_empty() && gone.is_empty() {
                     true => ExitCode::SUCCESS,
                     false => ExitCode::FAILURE,
@@ -326,7 +331,11 @@ impl Command for SettingsArgs {
                     }
                 }
             }
-            let places = Places::at(&root).map_err(|e| refused(&e))?;
+            let places = Places::at(
+                &root,
+                ShellToml::folders(&Build::at(root.join("build"))).below_home(),
+            )
+            .map_err(|e| refused(&e))?;
             if !hooks {
                 for laid in Laid::ALL {
                     if let Some(wanting) = laid.wants(&places) {
@@ -713,7 +722,6 @@ impl Setting {
             | Setting::Shell
             | Setting::Slack
             | Setting::Tests
-            | Setting::Times
             | Setting::Triggers
             | Setting::Unreleased
             | Setting::Wake => Read::AtEachUse,
@@ -734,6 +742,7 @@ impl Setting {
             | Setting::Routing
             | Setting::Runs
             | Setting::SecondLook
+            | Setting::Times
             | Setting::Version => Read::AsItRuns,
             Setting::Acts => Read::AtTheStart,
         }

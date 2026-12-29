@@ -3,6 +3,7 @@
 use serde::Deserialize;
 
 use crate::github::{
+    company_approval::CompanyApproval,
     graphql::{
         Author,
         Count,
@@ -125,8 +126,8 @@ impl From<Post> for Note {
     /// A post by its author, as one of the repo's people or not.
     fn from(post: Post) -> Self {
         let author = post.author.unwrap_or_else(Author::ghost);
-        let agent =
-            author.login.is_owner() && FirstLine::of(&post.body).signed_by_agent();
+        let agent = CompanyApproval::of(&author.login, &post.body).is_some()
+            || FirstLine::of(&post.body).signs(&author.login);
         Self {
             bot: author.bot(),
             author: author.login,
@@ -164,7 +165,7 @@ impl From<ActivityRaw> for Activity {
     /// repo's people's as its opener is.
     fn from(raw: ActivityRaw) -> Self {
         let opener = raw.author.map_or_else(Login::ghost, |a| a.login);
-        let member = opener.opened_by_us() || raw.author_association.inside();
+        let member = opener.looked_after() || raw.author_association.inside();
         let mut own = Vec::new();
         let mut foreign = Vec::new();
         for c in raw.commits.nodes.into_iter().map(|n| n.commit) {

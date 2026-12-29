@@ -13,6 +13,7 @@ use co_core::{
     Limit,
     Never,
     StaffLimits,
+    StartsAlone as _,
 };
 use co_store::{
     roster::{
@@ -29,12 +30,19 @@ use crate::Program as _;
 
 /// The sample company's settings file.
 const COMPANY: &str = include_str!("../build/company.toml");
+/// The head of the company's own table there, which a key of it may follow.
+pub const COMPANY_TABLE: &str = "[company]\n";
 /// The folder of its tables.
 const TABLES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/build");
 
 /// Runs the ignored test `child` of this test binary, by its path there, in a company whose settings lack `part` of the
 /// sample's: a process reads the settings once, so a copy of the binary runs it with a file of its own beside it.
 pub fn without(part: &str, child: &str) {
+    with(part, "", child);
+}
+
+/// The same in a company whose settings hold `other` in place of `part`.
+pub fn with(part: &str, other: &str, child: &str) {
     assert!(COMPANY.contains(part), "the settings hold no {part:?}");
     let folder = tempfile::tempdir().expect("a folder");
     // co reads a company's tables from `build/` beside the folder of its program.
@@ -45,7 +53,9 @@ pub fn without(part: &str, child: &str) {
     program
         .copy_of(&env::current_exe().expect("this test binary"))
         .expect("a copy of the tests");
-    let settings = COMPANY.replacen(part, "", 1).replace("sample = true\n", "");
+    let settings = COMPANY
+        .replacen(part, other, 1)
+        .replace("sample = true\n", "");
     fs::write(programs.join("tests.toml"), settings).expect("its settings");
 
     let ran = Command::new(&program)
@@ -56,7 +66,7 @@ pub fn without(part: &str, child: &str) {
             "--nocapture",
             "--test-threads=1",
         ])
-        .output()
+        .output_alone()
         .expect("the copy runs");
 
     let said = String::from_utf8_lossy(&ran.stdout);

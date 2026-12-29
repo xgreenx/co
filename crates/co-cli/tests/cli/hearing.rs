@@ -179,6 +179,7 @@ impl Company {
             offer: false,
             wake: None,
             about: None,
+            teller: None,
         }
     }
 

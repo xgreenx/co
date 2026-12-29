@@ -39,10 +39,10 @@ const APP: &str = "lin-app[bot]";
 
 /// A company's checkout with its `co` and shim, a worktree of it, as the task store is one, a clone of its own, and a
 /// repository of somebody else's.
-struct Office(TempDir);
+pub(crate) struct Office(TempDir);
 
 impl Office {
-    fn open() -> Result<Office, Box<dyn Error>> {
+    pub(crate) fn open() -> Result<Office, Box<dyn Error>> {
         let office = Office(tempfile::tempdir()?);
         for folder in ["main/bin/shims", "main/build/git-hooks/company"] {
             fs::create_dir_all(office.path(folder))?;
@@ -88,7 +88,7 @@ impl Office {
         Ok(office)
     }
 
-    fn path(&self, name: &str) -> PathBuf {
+    pub(crate) fn path(&self, name: &str) -> PathBuf {
         self.0.path().join(name)
     }
 
@@ -99,7 +99,12 @@ impl Office {
             .script(&format!("#!/bin/sh\n{text}\n"))?)
     }
 
-    fn command(&self, git: impl AsRef<Path>, folder: &str, args: &[&str]) -> Command {
+    pub(crate) fn command(
+        &self,
+        git: impl AsRef<Path>,
+        folder: &str,
+        args: &[&str],
+    ) -> Command {
         let mut command = Command::new(git.as_ref());
         command.args(args).current_dir(self.path(folder));
         command

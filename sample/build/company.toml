@@ -11,6 +11,9 @@ repository = "your-login/your-company"
 program = "xgreenx/co"
 # Your own repositories that strangers read. What is sent there with `gh`, and to `program`, passes `co names` first.
 public = []
+# Your company's other accounts on GitHub, a person's by its login, an app's as `its-name[bot]`. Their requests are looked
+# after as your own. Their code runs in the sandbox alone, and their approval is never yours.
+# logins = ["a-colleague", "another-app[bot]"]
 
 [owner]
 # What co calls you.
@@ -20,7 +23,7 @@ login = "your-login"
 # The address your commits carry in the clones of `public`: GitHub's `<id>+<login>@users.noreply.github.com`.
 email = "your-login@users.noreply.github.com"
 
-# The members' own GitHub App, where they post as one: `login` is its name, and from `since` on an unsigned note of your
+# The members' own GitHub App, where they post as one: `login` is its name, and from `since` on a note of your
 # login is yours, not a member's. Without an App the table is left out: no comment is an App's, and every unsigned note
 # of your login is yours.
 # [app]

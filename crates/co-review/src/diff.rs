@@ -4,17 +4,18 @@
 use co_core::{
     ChangeName,
     ChangeOpened,
+    Decision,
     MANAGER,
     Refusal,
     Repo,
     SECURITY_AUDITOR,
     Sha,
-    Tags,
 };
 use co_github::PullRequest;
 use co_store::{
     called::called,
     store::ReadStore,
+    task::Earlier,
 };
 
 use crate::{
@@ -158,7 +159,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// or with `since` only what changed since the head of this member's own last typed verdict in its position there
     /// (with `on_behalf`, the manager's subagent's), or the whole change under a line that says why where
     /// [`Since::measure`] gives none; then the findings of
-    /// that position's last verdict when it was a `changes`, which `prior` judges.
+    /// that position's last verdict that are still open, which `prior` judges.
     pub fn diff(&self, asked: &DiffAsk<'_>) -> Result<String, CompanyError> {
         let DiffAsk {
             change,
@@ -228,24 +229,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Checkout::listed(files).trim_end_matches('\n').to_owned(),
         ]);
         lines.extend(Generated::told(generated));
-        if let Some(Reviewer {
-            task, member, role, ..
-        }) = &reviewer
-        {
-            let before = task.prior(&change.name, member, role);
-            if !before.is_empty() {
-                lines.push(String::new());
-                lines.push(format!(
-                    "your last {} verdict, changes, held these findings; `prior` judges each:",
-                    called(role.as_str())
-                ));
-                lines.extend(
-                    before
-                        .iter()
-                        .enumerate()
-                        .map(|(n, found)| Self::held(n + 1, found)),
-                );
-            }
+        if let Some(reviewer) = &reviewer {
+            lines.extend(Self::own(reviewer, change));
         }
         if let Some(reviewer) = reviewer.as_ref().filter(|_| whole) {
             lines.extend(Self::others(reviewer, change));
@@ -255,7 +240,32 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(lines.join("\n"))
     }
 
-    /// The findings by which other members of the reviewer's role ask for changes, which it may judge in their place: those of
+    /// The findings of the reviewer's own verdicts that are open, which it judges; nothing where none is.
+    fn own(reviewer: &Reviewer, change: &Change) -> Vec<String> {
+        let Reviewer {
+            task, member, role, ..
+        } = reviewer;
+        let prior = task.prior(&change.name, member, role);
+        let Some(last) = prior.last() else {
+            return Vec::new();
+        };
+        let mut lines = vec![
+            String::new(),
+            format!(
+                "these findings of your {} verdicts are open; `prior` judges each:",
+                called(role.as_str())
+            ),
+        ];
+        for one in &prior {
+            if one.at != last.at {
+                lines.push(format!("with \"given\": \"{}\":", one.at));
+            }
+            lines.extend(Self::held(one));
+        }
+        lines
+    }
+
+    /// The findings of other members of the reviewer's role that are open, which it may judge in their place: those of
     /// a commit before its head, which a read of the whole change ends. None for the author, and for the manager, whose `changes` its giver alone ends.
     fn others(reviewer: &Reviewer, change: &Change) -> Vec<String> {
         let Reviewer {
@@ -266,7 +276,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         {
             return lines;
         }
-        for one in Lifter::others(task, &change.name, member, role) {
+        for one in Lifter::judged(task, &change.name, member, role) {
             if one.verdict.findings.is_empty() || !Lifter::before(&one, &change.head) {
                 continue;
             }
@@ -275,8 +285,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 called(role.as_str()),
             );
             lines.push(String::new());
+            let says = match one.verdict.decision {
+                Decision::Changes => "asks for changes",
+                Decision::Approve => "left small findings open",
+            };
             lines.push(format!(
-                "{by} asks for changes as {whom}; a review that judges each of these ends that: \
+                "{by} {says} as {whom}; a review that judges each of these ends that: \
                  \"lifts\": [{{\"by\": \"{by}\", \"given\": \"{}\", \"prior\": […]}}]",
                 one.at
             ));
@@ -285,19 +299,25 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     "a detail may stand in a message alone: ask {by} or the author for it before you judge"
                 ));
             }
-            let findings = one.verdict.findings.iter().enumerate();
-            lines.extend(findings.map(|(n, found)| Self::held(n + 1, found)));
+            lines.extend(Self::held(&task.left_by(&change.name, &one)));
         }
         lines
     }
 
-    /// One finding of a seat's last `changes` as `co pr diff` lists it: its number, place and text, a later line of the
-    /// text indented under the first.
-    fn held(n: usize, found: &Tags) -> String {
-        format!(
-            "{n}. {}: {}",
-            found.place,
-            found.text.trim().replace('\n', "\n   ")
-        )
+    /// Each open finding of a verdict as `co pr diff` lists it: its number, severity, place and text, a later line of the text
+    /// indented under the first.
+    fn held(earlier: &Earlier<'_>) -> Vec<String> {
+        let numbered = (1..).zip(&earlier.verdict.findings);
+        let open = numbered.filter(|(number, _)| earlier.open.contains(number));
+        open.map(|(number, found)| {
+            let severity = found.severity.map(|severity| format!("{severity}, "));
+            format!(
+                "{number}. {}{}: {}",
+                severity.unwrap_or_default(),
+                found.place,
+                found.text.trim().replace('\n', "\n   ")
+            )
+        })
+        .collect()
     }
 }

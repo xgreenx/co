@@ -19,6 +19,8 @@ mod own_tests;
 mod packages;
 mod page;
 mod readers;
+mod reads;
+mod remarks;
 #[cfg(target_os = "macos")]
 mod sandbox;
 mod scriptlints;
@@ -39,7 +41,6 @@ use co_callers::{
     Entries,
     Index,
     Kind,
-    MainBranch,
     NoIndex,
     Shelf,
     Source,
@@ -632,9 +633,7 @@ fn a_shelf_keeps_what_is_needed_and_the_last_days_within_its_room() {
         let index = post.indexed(commit, &scip()).expect("an index");
         shelf.keep(&index, of_head).expect("kept");
     }
-    shelf
-        .keep_main(&MainBranch::At(main.clone()))
-        .expect("kept");
+    shelf.keep_main(main).expect("kept");
     let folder = state.path().join("indexes/a/post");
     let names = || -> BTreeSet<String> {
         let files = std::fs::read_dir(&folder).expect("the folder");
@@ -697,6 +696,84 @@ fn a_shelf_keeps_what_is_needed_and_the_last_days_within_its_room() {
     assert_eq!(names(), stay);
 }
 
+/// Breaks: say that a change brings nothing since it touched no code from another commit; wait for a build of it that never
+/// comes; read it again where it is compared with the same one; or take the word on it for git's.
+#[test]
+fn a_head_that_touched_no_code_did_so_from_one_commit() {
+    let (post, state) = (Post::new(), tempfile::tempdir().expect("a folder"));
+    let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
+    let head = post.change(&[("    1;", "    4;")]);
+    let older = "a".repeat(40).parse::<Sha>().expect("a commit");
+    let untouched = NoIndex::Never(Why::Untouched);
+    shelf
+        .keep_none(&head, Some(&post.base), untouched)
+        .expect("kept");
+    let brings = |base| {
+        let asked = post.asked(base, &head);
+        shelf
+            .brings(&asked, &[LIB].into(), &System::default())
+            .expect("an answer")
+    };
+    assert_eq!(brings(&post.base), Brought::Nothing);
+    let Brought::Not { why, by_change } = brings(&older) else {
+        panic!("another commit")
+    };
+    assert!(why.contains("changes no code since"), "{why}");
+    assert!(!by_change);
+    let now = Timestamp::UNIX_EPOCH;
+    let is_due = |base| shelf.is_due(&head, base, now).expect("a look");
+    let bases = [Some(&post.base), Some(&older), None];
+    assert_eq!(bases.map(is_due), [false, true, true]);
+    assert!(!shelf.change_waits(&head).expect("a look"));
+    // Git finds code in it now.
+    let asked = post.asked(&post.base, &head);
+    let why = shelf.why_none(&asked, &System::default());
+    assert_eq!(why.expect("a look"), None);
+}
+
+/// Breaks: pass over a change of a setting where the commit that it starts from lacks a part, which it may bring; or ask one
+/// shelf alone for that commit, where a stranger's change starts from main and a pointed one from its own.
+#[test]
+fn a_setting_counts_as_code_where_its_start_was_read_in_part() {
+    let (post, state) = (Post::new(), tempfile::tempdir().expect("a folder"));
+    let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
+    post.write("Cargo.toml", "# another\n");
+    let head = post.commit();
+    let asked = post.asked(&post.base, &head);
+    let whys = || {
+        [&shelf, &shelf.stranger_s(7), &shelf.pointed()]
+            .map(|shelf| shelf.why_none(&asked, &System::default()).expect("a look"))
+    };
+    let untouched = Some(Why::Untouched);
+    assert_eq!(whys(), [(); 3].map(|()| untouched.clone()));
+    let text = format!(
+        r#"{{"commit":"{}","items":[],"files":[],"unread":{{"No Rust":"error"}}}}"#,
+        post.base
+    );
+    let part = Index::read(text.as_bytes()).expect("an index");
+    shelf.keep(&part, None).expect("kept");
+    assert_eq!(whys(), [None, None, untouched]);
+    shelf.pointed().keep(&part, None).expect("kept");
+    assert_eq!(whys(), [None, None, None]);
+}
+
+/// Breaks: say nothing of a commit that nobody read where main holds no code, a stranger's too; or say it of one that a command
+/// pointed at.
+#[test]
+fn a_main_branch_without_code_speaks_for_the_commits_beside_it() {
+    let state = tempfile::tempdir().expect("a folder");
+    let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
+    let [newest, unknown] =
+        ["b", "a"].map(|name| name.repeat(40).parse::<Sha>().expect("a commit"));
+    shelf.keep_main(&newest).expect("kept");
+    let why = |shelf: &Shelf| shelf.why(&unknown).expect("a look");
+    assert_eq!(why(&shelf), None, "main is not read yet");
+    let nothing = NoIndex::Never(Why::NoCode);
+    shelf.keep_none(&newest, None, nothing).expect("kept");
+    let said = [&shelf, &shelf.stranger_s(7), &shelf.pointed()].map(why);
+    assert_eq!(said, [Some(Why::NoCode), Some(Why::NoCode), None]);
+}
+
 /// Breaks: tell of it in another request, or not in its own; look beside it for the commit that it is compared with; or keep it
 /// for an older head or a closed request, or let that commit go.
 #[test]
@@ -705,9 +782,8 @@ fn a_stranger_s_head_is_read_for_its_own_request_alone() {
     let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
     let [older, head] = [4, 5]
         .map(|n| post.change(&[("    size();\n", &format!("    size();\n    {n};\n"))]));
-    shelf
-        .keep_main(&MainBranch::Unread("no build".to_owned()))
-        .expect("kept");
+    let newest = "b".repeat(40).parse().expect("a commit");
+    shelf.keep_main(&newest).expect("kept");
     shelf.keep(&post.index_now(&post.base), None).expect("kept");
     let stranger_s = shelf.stranger_s(7);
     for commit in [&older, &head] {
@@ -733,13 +809,6 @@ fn a_stranger_s_head_is_read_for_its_own_request_alone() {
         panic!("{brought:?}")
     };
     assert!(waits.contains("branch began: later"), "{waits}");
-    let unknown = "a".repeat(40).parse().expect("a commit");
-    let why = stranger_s.why(&unknown);
-    assert_eq!(
-        why.expect("a look"),
-        Some(Why::Hindered("no build".to_owned())),
-        "main's reason"
-    );
 
     let base = state.path().join("indexes/a/post");
     let base = std::fs::read_dir(base)

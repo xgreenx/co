@@ -13,10 +13,6 @@ use std::{
 
 use clap::CommandFactory as _;
 use co_cli::Cli;
-use co_core::{
-    TakeSaid,
-    Taken,
-};
 use co_fixtures::{
     Program as _,
     cost::{
@@ -58,7 +54,7 @@ const CALLS: &str = "calls";
 /// The file of a review, beside them.
 const REVIEW: &str = "review.json";
 /// A review that finds nothing.
-const FINDS_NOTHING: &str = r#"{"decision":"approve","read":"whole","findings":[],"components":[{"name":"callers","held":true,"why":"none changed"}]}"#;
+const FINDS_NOTHING: &str = r#"{"decision":"approve","read":"whole","findings":[],"components":[{"name":"callers","held":true,"why":"none changed", "shown": ["a.rs:1"]}]}"#;
 /// The line that `co` logs as it ends, before its counts.
 const ASKED: &str = "what the command asked of the system ";
 /// How the kernel names the bytes that a process and those it waited for read.
@@ -111,6 +107,7 @@ impl GitHubAnswers<'_> {
         );
         let answers = [
             ("view", "'pr view '*", viewed.as_str()),
+            ("edit", "'pr edit '*", ""),
             ("compare", "'api repos/'*/compare/*", &compared),
             ("files", "'api '*/pulls/*/files*", files),
             (

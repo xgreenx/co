@@ -1,17 +1,16 @@
 use std::{
-    collections::BTreeMap,
-    env,
-    sync::{
-        Arc,
-        Mutex,
+    collections::{
+        BTreeMap,
+        BTreeSet,
     },
+    sync::Arc,
 };
 
-use co_callers::Bounds;
 use co_core::{
-    Env,
     Refusal,
+    SystemClock,
 };
+use co_messages::msg::traffic::Works;
 use co_watch::{
     callersindex::{
         CallersIndex,
@@ -21,18 +20,9 @@ use co_watch::{
 };
 
 use super::Starting;
-use crate::cmd::{
-    daemon::{
-        common::Common,
-        compiler::{
-            Carried,
-            LONGEST,
-            OwnCompiler,
-        },
-        copies::CopyUse,
-    },
-    toolchain::OwnToolchains,
-    update::BUILDS,
+use crate::cmd::daemon::{
+    common::Common,
+    copies::CopyUse,
 };
 
 impl Starting<'_> {
@@ -41,32 +31,24 @@ impl Starting<'_> {
         let Common {
             carry,
             daemon,
+            staff,
             indexes_heard,
+            compiler,
             ..
         } = self.common;
-        let program = env::current_exe()
-            .map_err(|error| Refusal::new(format!("this program: {error}")))?;
         let state = daemon.home.state_dir(&daemon.id);
         let runs = self.queue()?;
         self.start(CallersIndex {
             github: daemon.github(),
-            compiler: Arc::new(OwnCompiler {
-                folder: state.join("compiled"),
-                program,
-                clippy: Carried::OURS,
-                toolchains: OwnToolchains::of(&daemon.home.work().join(BUILDS)),
-                home: daemon.home.clone(),
-                build: daemon.build.clone(),
-                env: Env::current(),
-                laying: Mutex::default(),
-                longest: LONGEST,
-                most: Bounds::default().folder,
-            }),
+            compiler: Arc::clone(compiler),
             state,
+            members: daemon.home.members_dir(&daemon.id),
             mirrors: daemon.mirrors(CopyUse::Callers),
             beside: daemon.mirrors(CopyUse::Names),
             newest: BTreeMap::new(),
             build: daemon.build.clone(),
+            works: Arc::clone(staff) as Arc<dyn Works>,
+            hooks: daemon.parts.hooks(),
             reviewed: Arc::clone(&self.common.open_changes) as Arc<dyn Reviewed>,
             here: daemon.here(),
             runs,
@@ -76,7 +58,8 @@ impl Starting<'_> {
             fetched: BTreeMap::new(),
             looked: BTreeMap::new(),
             waits: BTreeMap::new(),
-            stranger_waits: None,
+            clock: Arc::new(SystemClock),
+            aside: BTreeSet::new(),
             building: None,
             last_stranger: None,
         })

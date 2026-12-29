@@ -75,6 +75,7 @@ impl Log {
             row: Some("T-0001/Menu".parse()?),
             text: text.to_owned(),
             minutes: lost.map(str::parse).transpose()?,
+            counts: None,
         };
         let gripes = self.gripes()?;
         match gripes.name(which, naming, &self.approvals, plan(self.mend))? {
@@ -264,6 +265,7 @@ fn a_gripe_of_a_hidden_task_is_not_shown_and_keeps_its_id() -> Outcome {
         row: None,
         text: "Cold tea".to_owned(),
         minutes: None,
+        counts: None,
     };
     let Named::Recorded { gripe, .. } =
         shown.name(Which::Unsaid, naming, &log.approvals, plan(log.mend))?

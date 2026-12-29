@@ -53,6 +53,8 @@ rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+# tempfile: the folder in which a command packs what it hands over.
+tempfile.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
@@ -73,7 +75,6 @@ co-messages = { workspace = true, features = ["test-helpers"] }
 co-watch = { path = ".", features = ["test-helpers"] }
 # percent-encoding: the query strings a test reads back.
 percent-encoding.workspace = true
-tempfile.workspace = true
 toml.workspace = true
 
 [lints]

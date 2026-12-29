@@ -11,7 +11,7 @@ mod uncalled;
 
 use self::{
     asks::Asks,
-    copies::Copied,
+    copies::Copies,
     free::Values,
     stored::Changes as _,
     uncalled::Uncalled,
@@ -56,8 +56,8 @@ use crate::{
         Item,
     },
     rules::Rules,
-    testcode::TestCode,
 };
+use co_core::SolidityPath as _;
 use co_facts::{
     Find,
     Free,
@@ -84,7 +84,7 @@ pub(crate) struct Lints {
     #[serde(default)]
     pub(crate) kept: Option<Kept>,
     /// The blocks that stand somewhere else too.
-    copies: Vec<Copied>,
+    copies: Copies,
     /// What nothing outside tests names.
     uncalled: Vec<Uncalled>,
     /// What they find in JavaScript and TypeScript; none where no compiler read it.
@@ -96,6 +96,10 @@ pub(crate) struct Lints {
     /// The files of the build scripts, which a compiler read for them alone.
     #[serde(default)]
     built: BTreeSet<String>,
+    /// The files that a compiler's parser alone read: the lints that need types saw nothing of them. An older index is of
+    /// none.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    parsed: BTreeSet<String>,
     /// The checks of the contracts that refuse a call.
     #[serde(default)]
     guards: Vec<Guard>,
@@ -110,8 +114,21 @@ impl Index {
     /// What they say is cut; a file has its whole path, by which whoever tells of others' code sees that it is not shown whole.
     pub fn brings(&self, before: &Index, touched: &BTreeSet<&str>) -> Option<Vec<Find>> {
         let (after, lints) = (self.lints.as_ref()?, before.lints.as_ref()?);
-        let mut finds = after.since(lints, touched);
-        finds.extend(Uncalled::since(&after.uncalled, &self.items, &before.items));
+        let is_known = |file: &str| {
+            let files = before.files.as_ref();
+            touched.contains(file)
+                || files.is_none_or(|files| files.contains(file))
+                || lints.has_read(file)
+                || lints.has_parsed(file)
+        };
+        let mut finds = after.since(lints, touched, &is_known);
+        let uncalled = Uncalled::since(&after.uncalled, &self.items, &before.items);
+        // A file that `before` lacks and that stood there may have held the same, which nobody can tell. One that the change
+        // leaves alone stood there, and so did one that a parser read.
+        finds.extend(uncalled.into_iter().filter(|Find { file, .. }| {
+            let is_added = touched.contains(file.as_str()) && !lints.has_parsed(file);
+            !before.lacks(file) || is_added
+        }));
         finds.sort_unstable();
         for find in &mut finds {
             find.key.cut_says();
@@ -123,7 +140,8 @@ impl Index {
 
 impl Lints {
     /// Those of a repository's `compiled` crates, whose joined `items` tell who calls each and stand in the packages of a
-    /// program where `served` says so. What code that was not read names is `named`, and `rules` are the project's own words.
+    /// program where `served` says so. What code that was not read names is `named`, and `rules` are the project's
+    /// settings.
     pub(crate) fn of(
         compiled: &Compiled,
         known: &Crates<'_>,
@@ -134,13 +152,19 @@ impl Lints {
         let all = || compiled.facts.values().flatten();
         let handed: HashSet<(&str, u32)> = all()
             .flat_map(|facts| &facts.items)
-            .filter(|item| item.handed)
+            .filter(|item| {
+                let needs = item.needs.as_ref();
+                item.handed || needs.is_some_and(|needs| rules.tests.hold(needs))
+            })
             .map(|item| (item.file.as_str(), item.line))
             .collect();
         let with_scripts = || all().chain(&compiled.scripts);
         // A crate is compiled once more with its own tests.
-        let finds: BTreeSet<&Find> =
-            with_scripts().flat_map(|facts| &facts.finds).collect();
+        let parsed = compiled.parsed.iter();
+        let finds: BTreeSet<&Find> = with_scripts()
+            .flat_map(|facts| &facts.finds)
+            .chain(parsed.clone().flat_map(|parsed| &parsed.finds))
+            .collect();
         let mut finds: Vec<Find> = finds.into_iter().cloned().collect();
         let values = Values(&rules.types);
         let free: BTreeSet<&Free> =
@@ -164,20 +188,26 @@ impl Lints {
                 find.key = format!("{} {times}", find.key);
             }
         }
-        let stored = with_scripts().flat_map(|facts| &facts.stored);
-        let stored: BTreeSet<&Stored> =
-            stored.filter(|of| !TestCode::is_beside(&of.file)).collect();
-        let runs: BTreeSet<_> = with_scripts().flat_map(|facts| &facts.runs).collect();
+        let stored: BTreeSet<&Stored> = compiled
+            .products()
+            .chain(&compiled.scripts)
+            .flat_map(|facts| &facts.stored)
+            .collect();
+        let runs: BTreeSet<_> = with_scripts()
+            .flat_map(|facts| &facts.runs)
+            .chain(parsed.clone().flat_map(|parsed| &parsed.runs))
+            .collect();
         Lints {
             finds,
             stored: stored.into_iter().cloned().collect(),
-            copies: Copied::among(&runs.into_iter().collect::<Vec<_>>()),
+            copies: Copies::among(&runs.into_iter().collect::<Vec<_>>()),
             uncalled: Uncalled::among((items, served), &handed, named),
             built: compiled
                 .scripts
                 .iter()
                 .flat_map(|facts| facts.files.iter().cloned())
                 .collect(),
+            parsed: parsed.flat_map(|parsed| parsed.files.clone()).collect(),
             ..Lints::default()
         }
     }
@@ -190,15 +220,17 @@ impl Lints {
         }
     }
 
-    /// Those of a repository's contracts: the places they found, the `guards`, and the files that `read_word`, the one of
-    /// their block.
+    /// Those of a repository's contracts: the places they found, the files that were only `parsed`, the `guards`, and the
+    /// files that `read_word`, the one of their block.
     pub(crate) fn of_contracts(
         contracts: Places,
+        parsed: BTreeSet<String>,
         guards: Vec<Guard>,
         read_word: BTreeSet<String>,
     ) -> Lints {
         Lints {
             contracts: Some(contracts),
+            parsed,
             guards,
             read_word,
             ..Lints::default()
@@ -211,6 +243,11 @@ impl Lints {
         self.built.contains(file) || all.any(|places| places.has_read(file))
     }
 
+    /// Whether a compiler's parser read `file` and nothing more did.
+    pub(crate) fn has_parsed(&self, file: &str) -> bool {
+        self.parsed.contains(file)
+    }
+
     /// Whether the contracts in `file` read the word of their block; none where no compiler read them.
     pub(crate) fn reads_word(&self, file: &str) -> Option<bool> {
         self.has_read(file).then(|| self.read_word.contains(file))
@@ -218,7 +255,9 @@ impl Lints {
 
     /// The checks of the contracts that refuse a call; none where no compiler read the contracts.
     pub(crate) fn guards(&self) -> Option<&[Guard]> {
-        self.contracts.as_ref().map(|_| self.guards.as_slice())
+        let contracts = self.contracts.as_ref()?;
+        let any_lost = self.parsed.iter().any(|file| file.is_solidity());
+        (contracts.any_read() || !any_lost).then_some(self.guards.as_slice())
     }
 
     /// Takes in what the lints of another language found in the same commit.
@@ -231,19 +270,26 @@ impl Lints {
         self.scripts = self.scripts.take().or(more.scripts);
         self.contracts = self.contracts.take().or(more.contracts);
         self.built.extend(more.built);
+        self.parsed.extend(more.parsed);
         self.guards.extend(more.guards);
         self.read_word.extend(more.read_word);
     }
 
-    /// What a change to the files `touched` brings, where the lints found `before` without it.
-    fn since(&self, before: &Lints, touched: &BTreeSet<&str>) -> Vec<Find> {
+    /// What a change to the files `touched` brings, where the lints found `before` without it. A block may have stood all along in
+    /// a file that nobody read then: a copy of one counts only where the other file `is_known`.
+    fn since(
+        &self,
+        before: &Lints,
+        touched: &BTreeSet<&str>,
+        is_known: &dyn Fn(&str) -> bool,
+    ) -> Vec<Find> {
         let mut new: Vec<Find> = self.new_places(before);
         let none = Kept::default();
         new.extend(Stored::changed(
             (&before.stored, before.kept.as_ref().unwrap_or(&none)),
             (&self.stored, self.kept.as_ref().unwrap_or(&none)),
         ));
-        new.extend(Copied::added(&before.copies, &self.copies));
+        new.extend(self.copies.added(&before.copies, is_known));
         new.retain(|find| touched.contains(find.file.as_str()));
         for (after, before) in [
             (&self.scripts, &before.scripts),

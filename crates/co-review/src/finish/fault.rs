@@ -10,6 +10,7 @@ use co_core::{
 };
 use co_ledger::{
     gripes::{
+        Counts,
         End,
         GripeError,
         Gripes,
@@ -127,6 +128,7 @@ impl Company<'_> {
                 row: speaker.row.clone(),
                 text,
                 minutes: minutes(met.took),
+                counts: None,
             };
             let named = gripes.name(which, naming, &self.config.approvals, |subtask| {
                 Mend::of(write, subtask)
@@ -168,8 +170,11 @@ impl Company<'_> {
         };
         let gripes = Gripes::of(write)?;
         let own = gripes.by_cost().into_iter().find(|gripe| {
-            let first = gripe.named.first();
-            first.is_some_and(|first| first.by == CO && first.text == WAITS)
+            let mut named = gripe.named.iter();
+            // A line that an earlier co wrote says by its text alone what it counts.
+            named.any(|one| {
+                one.counts == Some(Counts::Queue) || one.by == CO && one.text == WAITS
+            })
         });
         if let Some(gripe) = own
             && let Standing::Ended(End::No { .. } | End::Decision { .. }) =
@@ -183,6 +188,7 @@ impl Company<'_> {
             row: None,
             text: WAITS.to_owned(),
             minutes: Some(minutes),
+            counts: Some(Counts::Queue),
         };
         let which = own.map_or(Which::New, |gripe| Which::Same(gripe.id));
         let named = gripes.name(which, naming, &self.config.approvals, |subtask| {

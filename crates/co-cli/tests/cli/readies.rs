@@ -27,6 +27,7 @@ use co_core::{
     Repo,
     Sha,
     UnreadFiles,
+    daemon::Serves,
 };
 use co_fixtures::{
     Program as _,
@@ -63,8 +64,11 @@ use co_watch::{
     },
     crowded::{
         Marks as _,
+        NewDraft,
+        NoDraftRoute,
         Stands,
     },
+    duty::PassError,
     guests::{
         Guests,
         READ,
@@ -137,6 +141,7 @@ impl Draft {
             base: ReviewBase::Branch("main".to_owned()),
             below: None,
             ours: true,
+            branch: None,
             draft: true,
             pushed: None,
         })
@@ -307,8 +312,20 @@ fn a_file_let_pass_holds_no_draft_in_line() -> Outcome {
     Ok(())
 }
 
-/// Breaks: open the request to its reviewers in place of turning it back; or turn one back from a daemon that serves no
-/// company.
+/// The place for one more draft, or why there is none.
+struct Places(Option<&'static str>);
+
+impl Serves for Places {
+    type Route = NoDraftRoute;
+    type Error = PassError;
+
+    fn serve(&self, _: NewDraft) -> Result<Option<String>, PassError> {
+        Ok(self.0.map(str::to_owned))
+    }
+}
+
+/// Breaks: open the request to its reviewers in place of turning it back; turn one back from a daemon that serves no
+/// company; or turn it back beside as many drafts as may be.
 #[test]
 fn a_request_is_turned_back_by_the_company_s_daemon_alone() -> Outcome {
     let folder = TempDir::new()?;
@@ -318,17 +335,19 @@ fn a_request_is_turned_back_by_the_company_s_daemon_alone() -> Outcome {
         calls.display()
     ))?;
     let url = "https://github.com/acme/station/pull/7";
-    let turns = |acts: bool| {
+    let turns = |acts: bool, full: Option<&'static str>| {
         let turned = TurnedBack {
             co: co.display().to_string(),
             main: folder.path().to_owned(),
             acts,
+            places: Arc::new(Places(full)),
         };
         turned.to_draft(&pull(url))
     };
-    assert!(turns(false).is_err());
+    assert!(turns(false, None).is_err());
+    turns(true, Some("it has 3 drafts"))?;
     assert!(!calls.exists());
-    turns(true)?;
+    turns(true, None)?;
     let called = fs::read_to_string(&calls)?;
     assert_eq!(called, format!("gh-app gh pr ready --undo {url}\n"));
     Ok(())

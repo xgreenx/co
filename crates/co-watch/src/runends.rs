@@ -41,6 +41,7 @@ use co_run::{
     End,
     Entry,
     Heard,
+    Joins,
     Lane,
     Runs,
     Seen,
@@ -154,11 +155,18 @@ impl RunEnds {
                 failed: Some(format!("what fell without each rule:\n\n{tried}\n")),
             };
         }
+        let main = Joins::main_of(&log);
         let log = JobLog(&log);
         Said {
             ran: self.ran(&seen.entry, end, &log),
             failed: match end {
-                End::Failed(_) => RunEnds::failed(&seen.entry, &log),
+                End::Failed(_) => {
+                    let main =
+                        main.map(|main| format!("tested as merged with main at {main}"));
+                    let said = RunEnds::failed(&seen.entry, &log).into_iter().chain(main);
+                    Some(said.collect::<Vec<_>>().join("; "))
+                        .filter(|said| !said.is_empty())
+                }
                 End::Silent(_) => RunEnds::last(&seen.entry, &log),
                 _ => None,
             },
@@ -256,9 +264,8 @@ impl RunEnds {
     /// How long `seen` has gone here by `now` at the class and with the jobs it was meant for; none before that is long.
     fn goes_on(seen: &Seen, now: Timestamp) -> Option<SignedDuration> {
         let entry = &seen.entry;
-        let here = entry.what.lane != Lane::Away
-            && !entry.quiet
-            && !entry.what.command.is_empty();
+        let here =
+            entry.what.lane.is_here() && !entry.quiet && !entry.what.command.is_empty();
         let started = entry
             .started
             .filter(|_| here && matches!(seen.state, State::Running))?;

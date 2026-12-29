@@ -166,8 +166,9 @@ pub struct VerdictArgs {
     /// The verdict's thread message as Markdown, written with it; - reads standard input.
     #[arg(long)]
     pub body_file: Option<BodyFile>,
-    /// A review as typed fields, a JSON file: its decision, findings, components and judgement of your own last
-    /// changes, at the live head.
+    /// A review as typed fields, a JSON file: its decision, findings, components and judgement of the earlier findings
+    /// that are open yet, at the live head. A fault of the change is a finding with its `severity`: `high`, `medium` or
+    /// `low`. An approve leaves only those of `low` open, and they become a row of the task at the merge.
     #[arg(long)]
     pub findings: Option<PathBuf>,
     /// With --findings reading `since`: a clone of the PR's repository holding the head of your own last verdict, where co
@@ -619,7 +620,7 @@ impl VerdictArgs {
         for id in typed.iter().flat_map(Findings::words) {
             let named = id
                 .parse::<MessageId>()
-                .map_err(|e| Refusal::new(format!("--findings: decided: {e}")))?;
+                .map_err(|e| Refusal::new(format!("--findings: wrong: {e}")))?;
             let Received { at, message, .. } =
                 ask::<ShowRoute>(place.daemon()?, &named, ANSWER)?;
             let Sender::Member(from) = message.envelope.sender else {
@@ -808,7 +809,7 @@ impl VerdictArgs {
         if let [.., found, _] = times.as_slice() {
             for word in &words {
                 out.print(format_args!(
-                    "left open by {}\n",
+                    "called no fault by {}\n",
                     word.said(&task, task.judge(change), change, *found)
                 ))?;
             }
@@ -978,7 +979,7 @@ impl Written<'_> {
         {
             let label = self.label(to);
             out.print(format_args!(
-                "{to} ({label}) was not told of your changes: write to it with `co msg send {to} --body-file -`\n"
+                "{to} ({label}) was not told of your changes: write to it with `co msg send {to} --ask --body-file -`\n"
             ))?;
         }
         Ok(())

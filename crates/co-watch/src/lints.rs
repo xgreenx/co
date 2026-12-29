@@ -33,6 +33,7 @@ use co_callers::{
     STORED,
     Shelf,
     ShelfError,
+    Unseen,
     is_script,
 };
 use co_core::{
@@ -56,7 +57,9 @@ use co_github::{
     Copies,
     GitHub,
     GitHubError,
+    TellsCompares as _,
     github::pull_request::{
+        Compare,
         PullRequest,
         Tips,
     },
@@ -64,12 +67,14 @@ use co_github::{
 use co_lints::{
     Edited,
     Find,
+    Found,
     Gap,
     Lint,
     LintMode,
     LintRules,
     Linted,
     LintsError,
+    Origin,
     OverTree,
     ReadError,
     Reader,
@@ -174,14 +179,22 @@ const EVERY: Duration = Duration::from_secs(60);
 /// What is said of the compiler's lints while a head waits for its build.
 const NOT_YET: &str = "the compiler's lints have not looked yet: the head waits for its build, which takes a minute or two";
 /// What is said of them while the head of a stranger's request waits for its build.
-const LAST: &str = "the compiler's lints have not looked yet: a head from outside is built once nothing of ours waits, and a draft's after those that are ready";
+const LAST: &str = "the compiler's lints have not looked yet: a head from outside, or of a request that no open task links, is built once nothing of ours waits, and a draft's after those that are ready";
+/// The same of a change of a clone that is built now.
+const POINTED: &str = "the compiler's lints have not looked yet: the daemon builds the change now, which takes minutes";
 /// What is said of them where a head waits for a build that no pass makes.
-const NOBODY: &str =
-    "no open task links the request, so its head has no build that they wait for";
+const NOBODY: &str = "no open task links the request, and it is not among those that GitHub lists as open where `projects.toml` names the repository, so its head has no build that they wait for";
 /// What is said of the guards of the contracts that a request changes which is not known to be ours.
-const NO_TESTS: &str = "the guards of the contracts: not checked, since tests run without them only where a request is known to be ours, which one that was linked just now is not yet";
+const NO_TESTS: &str = "the guards of the contracts: not checked, since tests run without them only where a request is known to be ours";
+/// What is said beside it while nobody knows whose the request is.
+const ASK_AGAIN: &str =
+    "whose this one is is not known yet, so ask again in a few minutes";
 /// What is said of a request while nobody read which are open in its repository.
 const UNKNOWN: &str = "which requests are open in its repository is not read yet";
+/// What is said of the other lints for a change of a clone.
+const NOT_PARSED: &str = "a clone's texts are not parsed, since nobody knows who wrote them: the lints read those of a request, `co callers lints <its link>`";
+/// What is said there of the guards of its contracts.
+const NO_GUARDS: &str = "the guards of the contracts: not checked, since they are tried for a request of ours alone";
 /// The most bytes of code that are read at once, of a change or of a repository: they are held in memory several times.
 const MOST: u64 = 64 * 1024 * 1024;
 
@@ -238,14 +251,42 @@ pub trait ByIndex {
 
 /// What no compiler read for them.
 trait MissCompiled {
-    /// Adds that each lint of `rules` that a compiler reads files for missed those among `files`, for `gap`.
-    fn miss_compiled(&mut self, rules: &LintRules, files: &BTreeSet<&str>, gap: &Gap);
+    /// Adds that each lint of `rules` that a compiler reads files for missed those among `files` that it did not see, for `gap`.
+    fn miss_compiled(
+        &mut self,
+        rules: &LintRules,
+        files: &BTreeMap<&str, Unseen>,
+        gap: &Gap,
+    );
+}
+
+/// The lints that did not see a file, one by one.
+trait Misses {
+    /// Whether `lint` is among them.
+    fn has(self, lint: &Lint) -> bool;
+}
+
+impl Misses for Unseen {
+    fn has(self, lint: &Lint) -> bool {
+        match self {
+            Unseen::ByTypes => lint.needs_types,
+            Unseen::ByAll => true,
+        }
+    }
 }
 
 impl MissCompiled for Linted {
-    fn miss_compiled(&mut self, rules: &LintRules, files: &BTreeSet<&str>, gap: &Gap) {
+    fn miss_compiled(
+        &mut self,
+        rules: &LintRules,
+        files: &BTreeMap<&str, Unseen>,
+        gap: &Gap,
+    ) {
         for lint in rules.compiled() {
-            for file in files.iter().filter(|file| lint.reads_compiled(file)) {
+            let own = files
+                .iter()
+                .filter(|(file, by)| lint.reads_compiled(file) && by.has(lint));
+            for (file, _) in own {
                 self.miss(lint.name(), file, gap.clone());
             }
         }
@@ -259,6 +300,9 @@ trait MissText {
 
     /// Adds that the lints of `over` did not compare the files at `paths` with the repository, and `why`.
     fn miss_tree(&mut self, over: &OverTree, paths: &[&str], why: String);
+
+    /// Leaves the guards of the contracts among the files `touched` to a look by hand, where that lint of `rules` is on: `why`.
+    fn leave_guards(&mut self, rules: &LintRules, touched: &BTreeSet<&str>, why: &str);
 }
 
 impl MissText for Linted {
@@ -276,6 +320,15 @@ impl MissText for Linted {
             for path in paths.iter().filter(|path| lint.reads_text(path)) {
                 self.miss(lint.clone(), path, gap.clone());
             }
+        }
+    }
+
+    fn leave_guards(&mut self, rules: &LintRules, touched: &BTreeSet<&str>, why: &str) {
+        let guard = Lint::UNTESTED_GUARD;
+        if rules.mode(guard.name) != LintMode::Off
+            && touched.iter().any(|file| guard.reads(file))
+        {
+            self.by_hand.push(why.to_owned());
         }
     }
 }
@@ -299,60 +352,163 @@ impl ByIndex for Linted {
 }
 
 impl Linter {
-    /// What the lints say of the change of `repo`, in its request `number` where that is known, from where `head` left `base`,
-    /// which has its build by `built`. The texts of one that is not known to be ours are parsed in a fence, and nothing in the
-    /// answer to it is more than a name or a sentence. Its guards are not tried.
+    /// What the lints say of the change that `ask` names, from where its head left its base, which has its build by `built`.
+    /// What a function grew by in another request below it, one of the `open` ones, is asked about there alone. The texts of
+    /// one that is not known to be ours are parsed in a fence, and nothing in the answer to it is more than a name or a
+    /// sentence. Its guards are not tried.
     pub fn linted(
         &self,
-        (repo, number): (&Repo, Option<u64>),
-        (base, head): (&Sha, &Sha),
-        built: HeadBuild,
+        ask: &LintAsk,
+        open: &[UnderReview],
+        (origin, built): (Origin, HeadBuild),
     ) -> Result<Linted, LintError> {
+        let (repo, base, head) = (&ask.repo, &ask.base, &ask.head);
         let shelf = Shelf::of(&self.state, repo);
-        let shelf = match number {
-            Some(number) => shelf.telling(number, head)?,
+        let shelf = match &ask.pr {
+            Some(pr) => shelf.telling(pr.number, head)?,
             None => shelf,
         };
         let rules = LintRules::of(&self.build)?;
-        self.copies
-            .reading(repo, (base, head), |clone, start, compare| {
-                let mut linted = match built.is_ours() {
-                    true => Linter::read(
-                        (&rules, &self.reader),
+        let mut linted =
+            self.copies
+                .reading(repo, (base, head), |clone, start, compare| {
+                    let asked = Asked {
                         clone,
-                        (start, head),
-                        compare.sides(),
-                    )?,
-                    false => {
-                        self.read_fenced(&rules, clone, (start, head), compare.sides())?
+                        base: start.clone(),
+                        head: head.clone(),
+                    };
+                    if origin.is_ours() {
+                        let by = (&rules, &self.reader, (&shelf, &built));
+                        return Linter::of_ours(by, &asked, compare);
                     }
-                };
-                let touched = compare.sides().map(|(_, path)| path).collect();
-                let asked = Asked {
+                    let mut linted =
+                        self.read_fenced(&rules, clone, (start, head), compare.sides())?;
+                    let touched = compare.sides().map(|(_, path)| path).collect();
+                    Linter::by_compiler(
+                        (&shelf, &rules, (origin, &built)),
+                        &asked,
+                        &touched,
+                        &mut linted,
+                    );
+                    linted.origin = origin;
+                    // The line of ours goes on last, past the cut of those whose number somebody else chooses.
+                    let mut linted = linted.cut();
+                    linted.leave_guards(&rules, &touched, &Linter::no_tests(origin));
+                    Ok::<Linted, LintError>(linted)
+                })??;
+        // It parses the texts here, outside of the fence.
+        if origin.is_ours() {
+            self.without_below(&rules, ask, open, &mut linted)?;
+        }
+        Ok(linted)
+    }
+
+    /// Reads the files of `linted` anew in which a lint that reads one file at a time found something, where the change of
+    /// `ask` stands on that of another request of ours: one of the `open` ones, whose head this one holds.
+    fn without_below(
+        &self,
+        rules: &LintRules,
+        ask: &LintAsk,
+        open: &[UnderReview],
+        linted: &mut Linted,
+    ) -> Result<(), LintError> {
+        let by_text = rules.by_text();
+        let found = |find: &&Found| by_text.contains(&find.lint);
+        let files: BTreeSet<String> = linted
+            .finds
+            .iter()
+            .filter(found)
+            .map(|find| find.file.clone())
+            .collect();
+        if files.is_empty() {
+            return Ok(());
+        }
+        // Only a ready one was let go by the lints: a merge of this one would bring what they still ask there.
+        let is_own = |one: &&UnderReview| one.name.pull_request() == ask.pr.as_ref();
+        let is_draft = open.iter().find(is_own).is_some_and(|own| own.draft);
+        let others = open
+            .iter()
+            .filter(|other| ask.may_stand_on(other) && (is_draft || !other.draft));
+        let below: Vec<&Sha> = others
+            .filter(|other| {
+                let held = self.copies.holds(&ask.repo, &ask.head, &other.head);
+                held.unwrap_or_else(|error| {
+                    tracing::warn!(name = %other.name, %error, "lints: whether a change stands on this one is not known");
+                    false
+                })
+            })
+            .map(|other| &other.head)
+            .collect();
+        if below.is_empty() {
+            return Ok(());
+        }
+        let read = |clone: &Path, start: &Sha, compare: &Compare| {
+            let runner = System::default();
+            let texts = |commit, paths: &mut dyn Iterator<Item = &str>| {
+                Files {
                     clone,
-                    base: start.clone(),
-                    head: head.clone(),
-                };
-                Linter::by_compiler(
-                    (&shelf, &rules, built),
-                    &asked,
-                    &touched,
-                    &mut linted,
-                );
-                if built.is_ours() {
-                    return Ok(linted);
+                    commit,
+                    runner: &runner,
                 }
-                linted.outside = true;
-                // The line of ours goes on last, past the cut of those whose number somebody else chooses.
-                let mut linted = linted.cut();
-                let guard = Lint::UNTESTED_GUARD;
-                if rules.mode(guard.name) != LintMode::Off
-                    && touched.iter().any(|file| guard.reads(file))
-                {
-                    linted.by_hand.push(NO_TESTS.to_owned());
+                .texts(paths)
+            };
+            let sides = compare.sides().filter(|(_, new)| files.contains(*new));
+            let sides: Vec<(&str, &str)> = sides.collect();
+            let mut under: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+            for commit in &below {
+                let mut told = texts(commit, &mut sides.iter().map(|(_, new)| *new))?;
+                for (_, new) in &sides {
+                    under.entry(new).or_default().extend(told.remove(*new));
                 }
-                Ok(linted)
-            })?
+            }
+            let before = texts(start, &mut sides.iter().map(|(old, _)| *old))?;
+            let after = texts(&ask.head, &mut sides.iter().map(|(_, new)| *new))?;
+            let edited: Vec<Edited<'_>> = sides
+                .iter()
+                .map(|(old, new)| Edited {
+                    path: new,
+                    before: before.get(*old).map(String::as_str),
+                    after: after.get(*new).map(String::as_str),
+                    below: under.get(new).map_or(&[], Vec::as_slice),
+                })
+                .collect();
+            Ok::<_, LintError>(self.reader.added(&edited, by_text.clone())?)
+        };
+        let added = self
+            .copies
+            .reading(&ask.repo, (&ask.base, &ask.head), read)??;
+        // Of a file that does not read this time the first answer stands.
+        let unread: BTreeSet<&str> =
+            added.unread.iter().map(|(path, _)| path.as_str()).collect();
+        linted
+            .finds
+            .retain(|find| !found(&find) || unread.contains(find.file.as_str()));
+        linted.finds.extend(added.found);
+        Ok(())
+    }
+
+    /// Why no test tried the guards of the contracts of a change of `origin`, which is not known to be ours.
+    fn no_tests(origin: Origin) -> String {
+        match origin {
+            Origin::NotKnown => format!("{NO_TESTS}: {ASK_AGAIN}"),
+            Origin::Ours | Origin::Outside => NO_TESTS.to_owned(),
+        }
+    }
+
+    /// What the lints of `rules` say of `asked`, a change of ours to the files of `compare`: `reader` parses their texts, and the
+    /// indexes on `shelf` tell the rest, as its build is `built`.
+    pub fn of_ours(
+        (rules, reader, (shelf, built)): (&LintRules, &Reader, (&Shelf, &HeadBuild)),
+        asked: &Asked<'_>,
+        compare: &Compare,
+    ) -> Result<Linted, LintError> {
+        let ends = (&asked.base, &asked.head);
+        let mut linted =
+            Linter::read((rules, reader), asked.clone, ends, compare.sides())?;
+        let touched = compare.sides().map(|(_, path)| path).collect();
+        let by = (shelf, rules, (Origin::Ours, built));
+        Linter::by_compiler(by, asked, &touched, &mut linted);
+        Ok(linted)
     }
 
     /// What they say of that change while nobody reads it, for `gap`: each file that one of them is due at.
@@ -360,20 +516,23 @@ impl Linter {
         &self,
         repo: &Repo,
         ends: (&Sha, &Sha),
-        gap: &Gap,
+        (origin, gap): (Origin, &Gap),
     ) -> Result<Linted, LintError> {
         let rules = LintRules::of(&self.build)?;
         self.copies.reading(repo, ends, |_, _, compare| {
             let mut linted = Linted {
-                outside: true,
+                origin,
                 ..Linted::default()
             };
             let touched: BTreeSet<&str> = compare.sides().map(|(_, path)| path).collect();
             for path in &touched {
                 linted.miss_text(&rules, path, gap);
             }
-            linted.miss_compiled(&rules, &touched, gap);
-            Ok(linted.cut())
+            let unseen = touched.iter().map(|file| (*file, Unseen::ByAll));
+            linted.miss_compiled(&rules, &unseen.collect(), gap);
+            let mut linted = linted.cut();
+            linted.leave_guards(&rules, &touched, &Linter::no_tests(origin));
+            Ok(linted)
         })?
     }
 
@@ -410,11 +569,37 @@ impl Linter {
         })
     }
 
+    /// What the lints of `rules` say of `asked`, a change to the files `touched` in a clone that a member stands in: those
+    /// that a compiler reads files for, by the indexes on `shelf` and as its build is `built`. The others do not look, and each
+    /// file says so.
+    pub fn in_clone(
+        (shelf, rules, built): (&Shelf, &LintRules, &HeadBuild),
+        asked: &Asked<'_>,
+        touched: &BTreeSet<&str>,
+    ) -> Linted {
+        let mut linted = Linted {
+            origin: Origin::NotKnown,
+            ..Linted::default()
+        };
+        for path in touched {
+            linted.miss_text(rules, path, &Gap::Tool(NOT_PARSED.to_owned()));
+        }
+        Linter::by_compiler(
+            (shelf, rules, (Origin::NotKnown, built)),
+            asked,
+            touched,
+            &mut linted,
+        );
+        let mut linted = linted.cut();
+        linted.leave_guards(rules, touched, NO_GUARDS);
+        linted
+    }
+
     /// Adds to `linted` what `asked`, a change to the files `touched`, brings by the lints of `rules` that a compiler reads files for: the
     /// indexes on `shelf` tell. While its head waits for its build they have not looked. A change of files that no compiler
     /// reads brings nothing.
-    pub fn by_compiler(
-        (shelf, rules, built): (&Shelf, &LintRules, HeadBuild),
+    fn by_compiler(
+        (shelf, rules, (origin, built)): (&Shelf, &LintRules, (Origin, &HeadBuild)),
         asked: &Asked<'_>,
         touched: &BTreeSet<&str>,
         linted: &mut Linted,
@@ -424,7 +609,7 @@ impl Linter {
             return;
         }
         // What does not build in the fence may lack a thing that the fence keeps from it.
-        let by_change = match built.is_ours() {
+        let by_change = match origin.is_ours() {
             true => Gap::Author,
             false => Gap::Tool,
         };
@@ -435,7 +620,11 @@ impl Linter {
                 fault,
             }) => {
                 for lint in rules.compiled() {
-                    let own = finds.iter().filter(|find| find.lint == lint.name);
+                    let own = finds.iter().filter(|find| {
+                        // What it did not see before the change may have stood there.
+                        let unseen = unread.get(&find.file);
+                        find.lint == lint.name && !unseen.is_some_and(|by| by.has(lint))
+                    });
                     linted.by_index(lint, own.cloned());
                 }
                 if rules.compiled().any(|lint| lint.name == STORED) {
@@ -449,14 +638,23 @@ impl Linter {
                         .by_hand
                         .extend(NotKnown::among(&finds).map(|one| one.to_string()));
                 }
-                let unread: BTreeSet<&str> = unread.iter().map(String::as_str).collect();
-                let (files, gap) = match fault {
-                    // What a change breaks may stand in a file that it leaves alone.
-                    Some(why) if unread.is_empty() => (touched, by_change(why)),
-                    Some(why) => (&unread, by_change(why)),
-                    None => (&unread, Gap::Tool(NOT_READ.to_owned())),
+                let mut files: BTreeMap<&str, Unseen> = unread
+                    .iter()
+                    .map(|(file, by)| (file.as_str(), *by))
+                    .collect();
+                let gap = match fault {
+                    Some(why) => {
+                        // What a change breaks may stand in a file that it leaves alone.
+                        if files.is_empty() {
+                            files.extend(
+                                touched.iter().map(|file| (*file, Unseen::ByTypes)),
+                            );
+                        }
+                        by_change(why)
+                    }
+                    None => Gap::Tool(NOT_READ.to_owned()),
                 };
-                return linted.miss_compiled(rules, files, &gap);
+                return linted.miss_compiled(rules, &files, &gap);
             }
             Ok(Brought::Nothing) => {
                 for lint in rules.compiled() {
@@ -467,7 +665,11 @@ impl Linter {
             Ok(Brought::NotYet) => match built {
                 HeadBuild::Soon => Gap::NotYet(NOT_YET.to_owned()),
                 HeadBuild::Last => Gap::NotYet(LAST.to_owned()),
+                HeadBuild::Pointed => Gap::NotYet(POINTED.to_owned()),
                 HeadBuild::Never => Gap::Tool(NOBODY.to_owned()),
+                HeadBuild::Not(why) => {
+                    Gap::Tool(format!("the compiler's lints did not look: {why}"))
+                }
             },
             Ok(Brought::Not {
                 why,
@@ -479,7 +681,8 @@ impl Linter {
             }
             Err(error) => Gap::Tool(format!("the compiler's lints: {error}")),
         };
-        linted.miss_compiled(rules, touched, &gap);
+        let unseen = touched.iter().map(|file| (*file, Unseen::ByAll));
+        linted.miss_compiled(rules, &unseen.collect(), &gap);
     }
 
     /// What the lints say of the change of `repo` in `clone` from `start` to `head`, by `sides`: the path of each changed
@@ -529,6 +732,7 @@ impl Linter {
                 path: new,
                 before: before.get(*old).map(String::as_str),
                 after: after.get(*new).map(String::as_str),
+                below: &[],
             })
             .collect();
         let mut linted = reader.added(&edited, rules.by_text())?.linted();
@@ -590,6 +794,23 @@ pub struct LintAsk {
 }
 
 impl LintAsk {
+    /// Whether its change may hold that of `other`, a request of ours: not its own, nor one at the same commit.
+    fn may_stand_on(&self, other: &UnderReview) -> bool {
+        let named = other.name.pull_request();
+        named.is_some_and(|named| named.repo == self.repo)
+            && named != self.pr.as_ref()
+            && other.ours
+            && other.head != self.head
+    }
+
+    /// Its request or change among the `open` ones. A change that no request shows is known by its last commit.
+    fn among<'o>(&self, open: &'o [UnderReview]) -> Option<&'o UnderReview> {
+        open.iter().find(|one| match &self.pr {
+            Some(pr) => one.name.pull_request() == Some(pr),
+            None => one.name.pull_request().is_none() && one.head == self.head,
+        })
+    }
+
     /// That of `pr`; none where its base was not read.
     pub fn of(pr: &PullRequest) -> Option<LintAsk> {
         Some(LintAsk {
@@ -622,14 +843,18 @@ impl Route for LintRoute {
 }
 
 /// When a head without an index is built.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HeadBuild {
     /// Within minutes: it is one of ours.
     Soon,
     /// Once nothing of ours waits: a stranger wrote it.
     Last,
-    /// Never, as far as whoever asks waits for it. Whose it is nobody knows either.
+    /// Never, as far as whoever asks waits for it.
     Never,
+    /// It is built now, as a change of a clone: nobody knows who wrote it.
+    Pointed,
+    /// Not by itself, for this reason, in one sentence.
+    Not(String),
 }
 
 impl HeadBuild {
@@ -639,11 +864,6 @@ impl HeadBuild {
             true => HeadBuild::Soon,
             false => HeadBuild::Last,
         }
-    }
-
-    /// Whether the head is known to be ours.
-    fn is_ours(self) -> bool {
-        self == HeadBuild::Soon
     }
 }
 
@@ -657,18 +877,6 @@ pub struct LintsServed {
     pub looks: HeadLooks,
 }
 
-impl LintsServed {
-    /// The request or the change of `ask`, where it is under review; none while those of its repository are not known. A change
-    /// that no request shows is known by its last commit.
-    fn asked(&self, ask: &LintAsk) -> Option<Option<UnderReview>> {
-        let open = self.reviewed.under_review(&ask.repo)?;
-        Some(open.into_iter().find(|one| match &ask.pr {
-            Some(pr) => one.name.pull_request() == Some(pr),
-            None => one.name.pull_request().is_none() && one.head == ask.head,
-        }))
-    }
-}
-
 impl Serves for LintsServed {
     type Route = LintRoute;
     type Error = LintError;
@@ -676,28 +884,30 @@ impl Serves for LintsServed {
     /// One from outside has the one answer that its merge waits for too.
     fn serve(&self, ask: LintAsk) -> Result<Linted, LintError> {
         let ends = (&ask.base, &ask.head);
-        let unlooked =
-            |why: String| self.linter.unlooked(&ask.repo, ends, &Gap::NotYet(why));
-        let Some(asked) = self.asked(&ask) else {
-            return unlooked(UNKNOWN.to_owned());
+        let unlooked = |origin: Origin, why: String| {
+            let gap = Gap::NotYet(why);
+            self.linter.unlooked(&ask.repo, ends, (origin, &gap))
         };
-        let built = asked.as_ref().map_or(HeadBuild::Never, HeadBuild::of);
+        let Some(open) = self.reviewed.under_review(&ask.repo) else {
+            return unlooked(Origin::NotKnown, UNKNOWN.to_owned());
+        };
+        let asked = ask.among(&open);
+        let whose = asked.map_or((Origin::NotKnown, HeadBuild::Never), |one| {
+            (one.origin(), HeadBuild::of(one))
+        });
         match asked {
             Some(one) if !one.ours => {
-                self.looks.told(&one.name, &ask.head).or_else(unlooked)
+                let told = self.looks.told(&one.name, &ask.head);
+                told.or_else(|why| unlooked(one.origin(), why))
             }
-            _ => self.linter.linted(
-                (&ask.repo, ask.pr.as_ref().map(|pr| pr.number)),
-                ends,
-                built,
-            ),
+            _ => self.linter.linted(&ask, &open, whose),
         }
     }
 }
 
-/// Turns a request that is open to its reviewers back into a draft.
+/// Turns a request that is open to its reviewers back into a draft, where one more may be.
 pub trait ToDraft: Send + Sync {
-    /// Makes `pr` a draft.
+    /// Makes `pr` a draft; it stays ready beside as many as may be, and what stops its merge stands all the same.
     fn to_draft(&self, pr: &PullRequestRef) -> Result<(), Refusal>;
 }
 
@@ -823,7 +1033,8 @@ impl<G: GitHub> Lints<G> {
         let mend = match name {
             ReviewName::Request(pr) => {
                 format!(
-                    "{pr} goes back to a draft. Mend it, then run `gh pr ready {pr}`."
+                    "{pr} does not merge until you mend it. It goes back to a draft: once it is mended, run `gh pr ready \
+                     {pr}`. Beside as many drafts as may be it stays ready."
                 )
             }
             ReviewName::Change(..) => {
@@ -979,7 +1190,7 @@ impl<G: GitHub> Lints<G> {
         let rules = LintRules::of(&self.linter.build).map_err(Refusal::of)?;
         self.looks
             .keep_only((repos, unknown.clone()), &open, &rules);
-        let mut due = open;
+        let mut due = open.clone();
         // Among those from outside one that fails again and again keeps no other from its turn.
         due.sort_by_cached_key(|request| {
             let outside = || (self.looks.tried(&request.name), request.draft);
@@ -1027,10 +1238,16 @@ impl<G: GitHub> Lints<G> {
                 self.again = true;
                 continue;
             };
+            let ask = LintAsk {
+                repo: request.name.repo().clone(),
+                base: base.clone(),
+                head: request.head.clone(),
+                pr: pr.cloned(),
+            };
             let linted = self.linter.linted(
-                (request.name.repo(), pr.map(|pr| pr.number)),
-                (base, &request.head),
-                HeadBuild::of(&request),
+                &ask,
+                &open,
+                (request.origin(), HeadBuild::of(&request)),
             );
             let linted = match linted {
                 Ok(linted) => linted,

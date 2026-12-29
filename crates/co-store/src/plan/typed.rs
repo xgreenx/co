@@ -1,5 +1,5 @@
-//! What a hand write of a plan may not say of a row, since `co` alone knows it: a state other than `open`, `dropped` or
-//! `held (<why>)`, that a row is done, a take, a wait or a hold for what nothing names, a circle of waits, an owner cell nobody can
+//! What a hand write of a plan may not say of a row, since `co` alone knows it: a state other than `open` or `dropped`,
+//! that a row is done, a take, a wait or a hold for what nothing names, a circle of waits, an owner cell nobody can
 //! be offered, a second open row of the same first word, a new or changed row without its points, and one in a table
 //! that has no column for its state.
 
@@ -11,26 +11,20 @@ use std::{
     },
     fmt,
     ptr,
-    sync::{
-        Arc,
-        LazyLock,
-    },
+    sync::Arc,
 };
 
-use co_core::{
-    company::{
-        OWNER,
-        OWNER_NAME_WORD,
-        OWNER_WORD,
-    },
-    pattern,
+use co_core::company::{
+    OWNER,
+    OWNER_NAME_WORD,
+    OWNER_WORD,
 };
-use regex::Regex;
 
 use super::{
     DROPPED,
     NEEDS,
     Need,
+    NoState,
     OffScale,
     OwnerCell,
     POINTS,
@@ -38,20 +32,14 @@ use super::{
     Points,
     Row,
     RowState,
+    StateCell,
     Table,
     WHAT,
     What,
     points::scale,
+    state_cell::OPEN,
 };
 
-/// The state of a row a person holds, with why.
-static HELD: LazyLock<Regex> = pattern!(r"(?i)^held \(.+\)$");
-/// The states `co` works out from a linked request.
-static REVIEW: LazyLock<Regex> = pattern!(r"(?i)^(?:in )?review\b");
-/// The state of a row that waits, which its `after` cell says.
-static WAITING: LazyLock<Regex> = pattern!(r"(?i)^waiting\b");
-/// The state of a row anybody it names may begin.
-pub(crate) const OPEN: &str = "open";
 /// The heading of the column that says where a row stands.
 const STATE: &str = "state";
 /// The cell of an `after` column that names nothing.
@@ -71,8 +59,8 @@ pub struct Typed {
 /// What a row says that only `co` may.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Untyped {
-    /// A state that is neither `open` nor `held (<why>)`, nor the one it had.
-    State(String),
+    /// A state of no known form.
+    State(NoState),
     /// That it is done, which `co finish` alone writes.
     Done {
         /// The plan's task.
@@ -86,6 +74,8 @@ pub enum Untyped {
     Unnamed(String),
     /// The owner in its `after` cell, with no question.
     Unasked,
+    /// A hold, new or changed, for what its `after` cell can name.
+    Held,
     /// A hold, new or changed, whose words name nothing that `co` can see end; whether they name the owner.
     Endless {
         /// Whether it waits for the owner's word.
@@ -127,18 +117,15 @@ impl fmt::Display for Typed {
 impl fmt::Display for Untyped {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Untyped::State(state) if WAITING.is_match(state) => write!(
-                f,
-                "`{state}` is `co`'s to say: name what the row waits for in `after`, and its state is `open`."
-            ),
-            Untyped::State(state) if REVIEW.is_match(state) => write!(
-                f,
-                "`{state}` is `co`'s to say once `co pr link` links the row's request; its state is `open`."
-            ),
             Untyped::State(state) => write!(
                 f,
-                "the state `{state}` is none of `open`, `held (<why>)` or the one `co` wrote; a row a person holds \
-                 back is `held (<why>)`, with the name of what it waits for."
+                "{state}. What the row waits for stands in `{NEEDS}`, and its request is linked with `co pr link`: \
+                 its state stays `{OPEN}` for both."
+            ),
+            Untyped::Held => write!(
+                f,
+                "what it is held for stands in `{NEEDS}`, which opens the row by itself once that has come: its state is \
+                 `{OPEN}`."
             ),
             Untyped::Done { task, row } => write!(
                 f,
@@ -151,7 +138,7 @@ impl fmt::Display for Untyped {
             ),
             Untyped::Unnamed(name) => write!(
                 f,
-                "`after` names `{name}`, which no plan has: a row of this plan by its first word, `T-0001 Row` of \
+                "`after` names `{name}`, which no plan has. Commas divide the names: a row of this plan by its first word, `T-0001 Row` of \
                  another, a request's or a release's link, a run, `run 128`, or a question, `Q-0001`."
             ),
             Untyped::Unasked => write!(
@@ -160,13 +147,13 @@ impl fmt::Display for Untyped {
             ),
             Untyped::Endless { owner: true } => write!(
                 f,
-                "it is held for {OWNER} without a question, so no answer lets it go on: ask it with `co ask`, and write \
-                 `held (until Q-0001)` with its number."
+                "it is held for {OWNER} without a question, so no answer lets it go on: ask it with `co ask`, and name \
+                 the question in `{NEEDS}`, `Q-0001`."
             ),
-            Untyped::Endless { owner: false } => f.write_str(
-                "it is held for nothing that `co` can see end: name another row in `after`, or the request, release, \
-                 run or question it is held for, as in `held (until run 128)`. A day is none: do what can be done now, \
-                 and keep a date with `co remind`.",
+            Untyped::Endless { owner: false } => write!(
+                f,
+                "it is held for nothing that `co` can see end: name in `{NEEDS}` the row, request, release, run or \
+                 question it waits for. A day is none: do what can be done now, and keep a date with `co remind`."
             ),
             Untyped::Circle(rows) => write!(f, "it waits for itself: {}.", rows.join(" → ")),
             Untyped::Owner => f.write_str(
@@ -305,44 +292,37 @@ impl Plan {
                     why.push(Untyped::Owner);
                     line = None;
                 }
-                // A table without `after` has no place for a wait, so its states stay as its lead writes them.
-                if let Some(state) = row.state.as_deref().map(str::trim)
-                    && table.is_some_and(Table::waits)
-                    && !state.eq_ignore_ascii_case(OPEN)
-                    && !HELD.is_match(state)
-                    && old.and_then(|old| old.state.as_deref()).map(str::trim)
-                        != Some(state)
-                {
-                    let held = format!("held ({state})");
-                    let should = match WAITING.is_match(state)
-                        || REVIEW.is_match(state)
-                        || state.is_empty()
-                    {
-                        true => Some(OPEN),
-                        false => {
-                            (!Need::named(state).is_empty()).then_some(held.as_str())
-                        }
-                    };
-                    why.push(Untyped::State(state.to_owned()));
-                    line = should.and_then(|should| mend(line, "state", should));
+                let stood = old.and_then(|old| old.state.as_deref()).map(str::trim);
+                let state = row.state.as_deref().map(str::trim).unwrap_or_default();
+                let waits = Need::named(state);
+                match row.stated() {
+                    Err(unknown) => why.push(Untyped::State(unknown)),
+                    Ok(StateCell::Held(_)) if stood == Some(state) => {}
+                    Ok(StateCell::Held(_)) if !waits.is_empty() => {
+                        why.push(Untyped::Held);
+                    }
+                    Ok(StateCell::Held(hold)) => {
+                        let mut words = hold.split(|c: char| !c.is_alphanumeric());
+                        let owner = |word: &str| {
+                            [OWNER_WORD, &*OWNER_NAME_WORD]
+                                .iter()
+                                .any(|one| word.eq_ignore_ascii_case(one))
+                        };
+                        why.push(Untyped::Endless {
+                            owner: words.any(owner),
+                        });
+                    }
+                    Ok(StateCell::Open | StateCell::Done(_) | StateCell::Dropped(_)) => {}
                 }
-                let state =
-                    |row: &Row| row.state.as_deref().map(str::trim).map(str::to_owned);
-                if let Some(hold) = row.on_hold().filter(|state| HELD.is_match(state))
-                    && table.is_some_and(Table::waits)
-                    && row.held_for().is_empty()
-                    && old.and_then(state) != state(row)
-                {
-                    let mut words = hold.split(|c: char| !c.is_alphanumeric());
-                    let owner = |word: &str| {
-                        [OWNER_WORD, &*OWNER_NAME_WORD]
-                            .iter()
-                            .any(|one| word.eq_ignore_ascii_case(one))
-                    };
-                    why.push(Untyped::Endless {
-                        owner: words.any(owner),
-                    });
-                    line = None;
+                // What the state names is waited for in `after`, and then opens the row by itself.
+                let mut moved = Vec::new();
+                if matches!(
+                    why.last(),
+                    Some(Untyped::State(_) | Untyped::Held | Untyped::Endless { .. })
+                ) {
+                    line = line.filter(|_| !waits.is_empty());
+                    line = mend(line, "state", OPEN);
+                    moved = waits;
                 }
                 // One that only its table changed, by a column more, stays without its points until its lead gives them,
                 // and so does one of a table from before `after`.
@@ -391,7 +371,13 @@ impl Plan {
                         false => Untyped::Unnamed(need.text.clone()),
                     });
                 }
-                if left.len() < row.needs.len() {
+                let named = left.len();
+                for need in &moved {
+                    if !left.contains(&need.text.as_str()) {
+                        left.push(&need.text);
+                    }
+                }
+                if named != row.needs.len() || left.len() != named {
                     let cell = if left.is_empty() {
                         NOTHING.to_owned()
                     } else {

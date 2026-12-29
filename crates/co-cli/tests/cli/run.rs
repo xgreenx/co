@@ -73,6 +73,7 @@ use co_run::{
     Adder,
     Kept,
     KeptPrograms,
+    ProgramFolders,
     Readers,
     Runs,
     Search as _,
@@ -108,7 +109,7 @@ const FULL: u64 = 1_000_000_000;
 
 /// A company with a manager, a team lead and two developers, a clone, and a `cargo` that notes its words.
 pub(crate) struct Case {
-    folder: TaskFolder,
+    pub(crate) folder: TaskFolder,
     pub(crate) home: TempDir,
     program: PathBuf,
     /// The task the company works on.
@@ -117,6 +118,9 @@ pub(crate) struct Case {
 
 /// The toolchain rustup names for each folder in these cases.
 const STABLE: &str = "stable";
+
+/// rustup's folder of toolchains, as the lock names it.
+pub(crate) const TOOLCHAINS: &str = "~/.rustup/toolchains";
 
 /// The toolchain that a repository's settings name for its format.
 const FORMAT: &str = "nightly-2026-08-10";
@@ -188,7 +192,8 @@ impl Case {
             .expect("a rustup");
         let home = Home::at(self.home.path());
         let store = StoreId::of(self.folder.root()).expect("a store");
-        let kept = KeptPrograms::of(&home, &home.state_dir(&store));
+        let kept =
+            KeptPrograms::of(&home, &home.state_dir(&store), ProgramFolders::default());
         let forge = self.path(".foundry/bin/forge");
         fs::create_dir_all(forge.parent().expect("a folder")).expect("its folder");
         forge
@@ -272,7 +277,7 @@ impl Case {
         let settings = fs::read_to_string(&lanes).expect("the settings");
         let of = "[repo.\"ada/engine\"]";
         let leaves = "[leaves]\nrepositories = [\"ada/engine\"]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
-                      [leaves.hosted.\"ada/engine\"]\nstarts = [\"sandbox-exec\"]\nbranch = \"macos/\"\njobs = [\"Tests\"]\n";
+                      [leaves.hosted.\"ada/engine\"]\nstarts = [\"sandbox-exec\"]\n";
         fs::write(&lanes, settings.replacen(of, &format!("{leaves}\n{of}"), 1))
             .expect("the settings");
         let clone = case.path("clone");
@@ -284,7 +289,7 @@ impl Case {
     }
 
     /// Adds `more` to the settings of the queue.
-    fn settings(&self, company: &Renamed, more: &str) {
+    pub(crate) fn settings(&self, company: &Renamed, more: &str) {
         let lanes = company.at("build/lanes.toml");
         let settings = fs::read_to_string(&lanes).expect("the settings");
         fs::write(&lanes, format!("{settings}\n{more}")).expect("the settings");
@@ -311,6 +316,14 @@ impl Case {
         Home::at(self.home.path()).work().join("copies").join(lane)
     }
 
+    /// Has the company's lock, where it is `on`, close `kept` to its developers.
+    pub(crate) fn locks(&self, company: &Renamed, on: bool, kept: &str) {
+        let lock = format!(
+            "[lock]\non = {on}\nwho = {{ all-but = [\"team-lead\"] }}\nplaces = []\nkept = [\"{kept}\"]\n"
+        );
+        fs::write(company.at("build/shell.toml"), lock).expect("the settings");
+    }
+
     /// Adds a test by its name and waits for its end.
     fn tests(&self, id: u64) {
         let said = self.passes(
@@ -318,6 +331,11 @@ impl Case {
             &["add", "--", "cargo", "test", "-p", "engine", "a_name"],
         );
         assert!(said.contains("on the files as they are now"), "{said}");
+        self.passed(id);
+    }
+
+    /// Waits for the end of run `id`, which passes: the queue says why another one did not.
+    pub(crate) fn passed(&self, id: u64) {
         self.ended(id);
         let listed = self.passes("ada", &["list", "--all"]);
         let passed = listed.contains(&format!("{id} passed"));
@@ -389,6 +407,17 @@ impl Case {
         self.command(folder, name, args).output().expect("co runs")
     }
 
+    /// `co run` with `args`, typed in a terminal in the clone: no session's name is in its environment.
+    fn typed(&self, args: &[&str]) -> Output {
+        self.typing(args).output().expect("co runs")
+    }
+
+    fn typing(&self, args: &[&str]) -> Command {
+        let mut command = self.command(&self.path("clone"), "", args);
+        command.env_remove("CLAUDE_CODE_HOST_SESSION_ID");
+        command
+    }
+
     fn command(&self, folder: &Path, name: &str, args: &[&str]) -> Command {
         let mut command = self.co(folder, name);
         command.arg("run").args(args);
@@ -451,11 +480,17 @@ impl Case {
 
     /// Lays the index `text` of a commit of ada/engine where the queue reads it.
     pub(crate) fn keeps(&self, text: &str) {
+        self.keeps_in(Shelf::clone, text);
+    }
+
+    /// The same on the shelf that `of` finds from the daemon's own.
+    fn keeps_in(&self, of: impl FnOnce(&Shelf) -> Shelf, text: &str) {
         let store = StoreId::of(self.folder.root()).expect("a store");
         let state = Home::at(self.home.path()).state_dir(&store);
         let index = Index::read(text.as_bytes()).expect("an index");
         let repo = "ada/engine".parse().expect("a repository");
-        Shelf::of(&state, &repo).keep(&index, None).expect("kept");
+        let shelf = of(&Shelf::of(&state, &repo));
+        shelf.keep(&index, None).expect("kept");
     }
 
     /// Commits the clone's files as ada/engine's, and has GitHub's check of that commit end with `conclusion`.
@@ -808,7 +843,7 @@ fn a_test_that_starts_a_sandbox_is_asked_of_the_manager() {
         commit.trim()
     );
     for part in [
-        "co msg send manager --body-file - <<'ASK'\n",
+        "co msg send manager --ask --body-file - <<'ASK'\n",
         commit.trim(),
         &run,
     ] {
@@ -895,6 +930,47 @@ fn a_run_of_a_commit_takes_nothing_from_the_folder_it_is_added_in() {
     assert!(said.contains("starts over a copy"), "{said}");
 }
 
+/// Breaks: refuse the test of a commit that somebody types in a terminal; add it for anybody but the manager; run the files
+/// that lie in the clone; or take there a run of the folder, or one for another reason or for none.
+#[test]
+fn a_commits_test_for_macos_is_the_managers_in_a_terminal() {
+    let (company, case) = Case::copied("cat read.rs >> \"$HOME/journal\"");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let reasons = "reasons = [\"macos\"";
+    assert!(settings.contains(reasons), "{settings}");
+    let settings = settings.replacen(reasons, "reasons = [\"store\", \"macos\"", 1);
+    fs::write(&lanes, settings).expect("the settings");
+    let clone = case.path("clone");
+    fs::write(clone.join("read.rs"), "as it was read\n").expect("a file");
+    let commit = clone.commit_all("a change");
+    let commit = commit.trim();
+    fs::write(clone.join("read.rs"), "as it is now\n").expect("a file");
+
+    let test = ["--", "cargo", "test", "-p", "engine", "a_name"];
+    for words in [
+        &["--mac", "macos"][..],
+        &["--mac", "store", "--commit", commit],
+        &[],
+    ] {
+        let ran = case.typed(&[&["add"], words, &test[..]].concat());
+        let said = String::from_utf8_lossy(&ran.stderr);
+        assert!(!ran.status.success(), "{words:?} passed");
+        assert!(
+            said.contains("run inside a Claude Code session"),
+            "{words:?}: {said}"
+        );
+    }
+    let words = ["add", "--mac", "macos", "--commit", commit];
+    let ran = case.typed(&[&words[..], &test[..]].concat());
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{said}");
+    case.ended(1);
+    assert_eq!(case.journal(), "as it was read\n");
+    let listed = case.passes("ada", &["list", "--all"]);
+    assert!(listed.contains("manager"), "{listed}");
+}
+
 /// Breaks: run it over the copy of the lane's other runs; leave what lies in its own copy before it, or after it; or let the
 /// compiler's cache or the packages that others unpacked answer it.
 #[test]
@@ -929,7 +1005,8 @@ fn a_run_of_a_commit_meets_nothing_that_another_run_left() {
 }
 
 /// Breaks: look for programs where whoever adds the run does; hand on a variable of theirs that names a program; lay the
-/// files by a git that reads their settings; start a program from a folder that is not kept; leave out what was done; wait
+/// files by a git that reads their settings; start a program from a folder that is not kept; leave out what was done, or a
+/// folder of the settings without a word; wait
 /// for somebody to make the folder of the run; or do the same to a run of the folder's own files.
 #[test]
 fn a_run_of_a_commit_takes_no_program_that_its_caller_names() {
@@ -963,16 +1040,22 @@ fn a_run_of_a_commit_takes_no_program_that_its_caller_names() {
     let of_commit = ["--commit", commit.trim()];
     let keeps = |folder: &str| {
         let table = format!(
-            "[lock]\non = true\nwho = {{ only = [\"one\"] }}\nplaces = []\nkept = [\"{folder}\"]\n"
+            "program_folders = [\"~/.cargo/bin\", \"~/.node/bin\", \"~/.open/bin\", \"~/.gone/bin\"]\n\n\
+             [lock]\non = true\nwho = {{ only = [\"one\"] }}\nplaces = []\nkept = [\"{folder}\", \"~/.node\"]\n"
         );
         fs::write(company.at("build/shell.toml"), table).expect("the table");
     };
+    for folder in [".node/bin", ".node/lib", ".open/bin"] {
+        fs::create_dir_all(case.path(folder)).expect("a folder");
+    }
+    fs::write(case.path(".node/lib/npm.js"), "").expect("a program");
+    symlink("../lib/npm.js", case.path(".node/bin/npm")).expect("a link");
 
     keeps("~/.cargo/bin");
     let place = case.copy("short-commit");
     assert!(!place.exists(), "the run makes its own folder");
     adds(&of_commit);
-    case.ended(1);
+    case.passed(1);
     let output = Home::at(case.home.path()).work().join("runs/1.log");
     let log = fs::read_to_string(output).expect("its output");
     let journal = case.journal();
@@ -981,8 +1064,13 @@ fn a_run_of_a_commit_takes_no_program_that_its_caller_names() {
     assert_eq!(rest, format!("C|{}|", temporary.display()), "{journal}");
     let programs = programs.canonicalize().expect("a folder");
     let folders: Vec<&str> = path.split(':').collect();
-    assert_eq!(folders.first().map(Path::new), Some(programs.as_path()));
-    let others = folders.iter().skip(1).filter(|one| {
+    let home = case.home.path().canonicalize().expect("the home");
+    let kept = [programs, home.join(".node/bin")];
+    assert_eq!(
+        folders[..2],
+        kept.each_ref().map(|one| one.to_str().expect("text"))
+    );
+    let others = folders.iter().skip(2).filter(|one| {
         !["/usr/bin", "/bin", "/usr/sbin", "/sbin"].contains(one)
             && !one.ends_with("/Developer/usr/bin")
             && !one.ends_with("/XcodeDefault.xctoolchain/usr/bin")
@@ -990,6 +1078,13 @@ fn a_run_of_a_commit_takes_no_program_that_its_caller_names() {
     assert_eq!(others.count(), 0, "{journal}");
     let looks = format!("it looks for its programs in {path}\n");
     assert!(log.contains(&looks), "{log}");
+    for (folder, why) in [
+        (".open/bin", "is not kept whole by the lock"),
+        (".gone/bin", "is not there"),
+    ] {
+        let said = format!("`program_folders`: {} {why}\n", home.join(folder).display());
+        assert!(log.contains(&said), "{log}");
+    }
     let mut lines = log.lines();
     let left = lines.find_map(|line| {
         line.strip_prefix("it does not get these variables of its caller: ")
@@ -1016,6 +1111,13 @@ fn a_run_of_a_commit_takes_no_program_that_its_caller_names() {
         settings.display()
     );
     assert!(case.journal().ends_with(&theirs), "{}", case.journal());
+    let node = format!(":{}", case.path(".node/bin").display());
+    let line = case.journal().lines().last().map(str::to_owned);
+    assert!(
+        line.is_some_and(|line| line.contains(&node)),
+        "{}",
+        case.journal()
+    );
 }
 
 /// Break: look through the folders of programs for a run of the folder's own files too.
@@ -1111,7 +1213,7 @@ fn a_test_for_macos_alone_takes_no_answer_of_linux() {
     let named = "ci = { check = \"ci\", tests = \"Tests\", covers = [\"cargo test\"] }";
     let of = "[repo.\"ada/engine\"]";
     let leaves = "[leaves]\nrepositories = [\"ada/engine\"]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
-                  [leaves.hosted.\"ada/engine\"]\nstarts = [\"sandbox-exec\"]\nbranch = \"macos/\"\njobs = [\"Tests\"]\n";
+                  [leaves.hosted.\"ada/engine\"]\nstarts = [\"sandbox-exec\"]\n";
     assert!(settings.contains(ci), "{settings}");
     let settings = settings.replacen(ci, named, 1);
     fs::write(&lanes, settings.replacen(of, &format!("{leaves}\n{of}"), 1))
@@ -1605,7 +1707,7 @@ fn a_run_for_the_review_of_a_request_from_outside_goes_under_a_stop() {
     let plan = format!(
         "| task | owner | files | after | points | feature | state |\n|---|---|---|---|---|---|---|\n\
          | Brakes: its part | grace |  |  | 1 |  | open |\n\
-         | Theirs: the review of {theirs} | ada | ada/engine: none, a review |  | 1 |  | open |\n\
+         | Theirs: the review of {theirs} | ada | review {theirs} |  | 1 |  | open |\n\
          | Mends: what {theirs} lacks | ada | ada/engine: a.rs |  | 1 |  | open |\n"
     );
     case.planned(&plan);
@@ -1862,6 +1964,95 @@ fn a_cargo_command_in_no_package_is_refused_before_it_waits() {
         &["add", "--", "cargo", "test", "-p", "engine", "a_name"],
     );
     assert!(said.contains("is in no package"), "{said}");
+}
+
+/// Breaks: let rustup say it once the turn came; refuse where rustup may fetch the toolchain, which it may where the lock
+/// closes nothing and for whoever the lock leaves out; or ask it of a run with a toolchain of the caller's, of another
+/// program, or for another machine alone.
+#[test]
+fn a_run_whose_toolchain_is_missing_is_refused_with_the_way_on() {
+    let (company, case) = Case::strange();
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let programs = "programs = [\"cargo test\", ";
+    assert!(settings.contains(programs), "{settings}");
+    let more = format!("{programs}\"forge test\", ");
+    fs::write(&lanes, settings.replacen(programs, &more, 1)).expect("the settings");
+    case.locks(&company, true, TOOLCHAINS);
+    let names = "[toolchain]\nchannel = \"1.2.3\"\ncomponents = [\"clippy\"]\n";
+    fs::write(case.path("clone/rust-toolchain.toml"), names).expect("a toolchain file");
+    let test = ["--", "cargo", "test", "a_name"];
+    let here = ["add", "--mac", "its tests ask this screen"];
+    for add in [&["add"][..], &here] {
+        let said = case.refused("ada", &[add, &test[..]].concat());
+        assert!(
+            said.contains("not queued: the Rust toolchain 1.2.3 is not on this machine")
+                && said.contains("`rustup toolchain install 1.2.3 --no-self-update --profile minimal --component clippy`"),
+            "{said}"
+        );
+    }
+    let there = ["add", "--server", "a stranger's code"];
+    case.passes("ada", &[&there, &test[..]].concat());
+    case.passes("ada", &["out", "1", "--because", "seen"]);
+    case.ended(1);
+
+    // The lock holds neither of the two.
+    let cargo = [&here, &test[..]].concat();
+    for (id, free) in [(2, "lead"), (3, "nobody")] {
+        case.passes(free, &cargo);
+        case.ended(id);
+    }
+    // rustup reads the variable in place of the file.
+    let mut other = case.command(&case.path("clone"), "ada", &cargo);
+    other.env("RUSTUP_TOOLCHAIN", STABLE);
+    assert!(other.status().expect("co runs").success());
+    case.ended(4);
+    // First on PATH, so the machine's own forge never stands in for it.
+    let forge = format!(
+        "#!/bin/sh\necho \"forge $*\" >> '{}'\n",
+        case.path("journal").display()
+    );
+    case.path("bin/forge").script(&forge).expect("a program");
+    case.passes("ada", &[&here[..], &["--", "forge", "test"]].concat());
+    case.ended(5);
+    for (id, on, kept) in [(6, false, TOOLCHAINS), (7, true, "~/.rustup/tmp")] {
+        case.locks(&company, on, kept);
+        case.passes("ada", &cargo);
+        case.ended(id);
+    }
+    let cargo = "cargo test a_name\n";
+    let told = format!("{}forge test\n{}", cargo.repeat(3), cargo.repeat(2));
+    assert_eq!(case.journal(), told);
+}
+
+/// Break: look only as the run is added, and one that waited, or that the other machine sent back, ends with rustup's words.
+#[test]
+fn a_run_whose_toolchain_is_missing_at_its_turn_says_so() {
+    let (company, case) =
+        Case::copied("echo up > \"$HOME/up\"\nread line < \"$HOME/go\"");
+    let [up, go] = ["up", "go"].map(|name| case.path(name));
+    for pipe in [&up, &go] {
+        mkfifo(pipe, Mode::S_IRWXU).expect("a pipe");
+    }
+    let (clone, other) = (case.path("clone"), case.path("other"));
+    clone.copy_to(&other);
+    let names = "[toolchain]\nchannel = \"1.2.3\"\n";
+    fs::write(other.join("rust-toolchain.toml"), names).expect("a toolchain file");
+    let test = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
+    case.passes("ada", &test);
+    fs::read(&up).expect("the first goes");
+    assert!(case.run_in(&other, "ada", &test).status.success());
+
+    case.locks(&company, true, TOOLCHAINS);
+    fs::write(&go, "go\n").expect("the first ends");
+    case.ended(2);
+    let listed = case.passes("ada", &["list", "--all"]);
+    assert!(
+        listed.contains("1 passed")
+            && listed
+                .contains("2 not run: the Rust toolchain 1.2.3 is not on this machine"),
+        "{listed}"
+    );
 }
 
 /// Break: look at the clone only while the copy is laid, and its loss costs the copy: cargo builds everything again.
@@ -2241,6 +2432,31 @@ fn co_cargo_formats_with_the_toolchain_that_the_settings_name() {
         case.journal(),
         "cargo +nightly-2026-08-10 fmt --all\ncargo +nightly-2026-08-10 fmt --check\ncargo tree\n"
     );
+}
+
+/// Breaks: look for rustup where no line of the settings names it, or start cargo with none found.
+#[test]
+fn co_cargo_finds_rustup_in_the_folders_of_the_settings() {
+    let (company, case) = Case::scripted("");
+    let moved = case.path(".tools/bin");
+    fs::create_dir_all(&moved).expect("a folder");
+    fs::rename(case.path(".cargo/bin/rustup"), moved.join("rustup")).expect("a move");
+    let tree = |folder: &str| {
+        let table = format!("program_folders = [\"~/.none/bin\", \"{folder}\"]\n");
+        fs::write(company.at("build/shell.toml"), table).expect("the table");
+        let mut command = case.co(&case.path("clone"), "ada");
+        command.args(["cargo", "tree"]).output().expect("co runs")
+    };
+    let found = tree("~/.tools/bin");
+    assert!(found.status.success(), "{found:?}");
+    assert_eq!(case.journal(), "cargo tree\n");
+    let lost = tree("~/.cargo/bin");
+    let said = String::from_utf8_lossy(&lost.stderr);
+    assert!(
+        said.contains("holds rustup: .none/bin, .cargo/bin"),
+        "{said}"
+    );
+    assert_eq!(case.journal(), "cargo tree\n");
 }
 
 /// `co playwright` starts Playwright as npx finds it in the project: a test that the queue starts goes into it as `npx
@@ -2886,22 +3102,23 @@ fn add_reads_no_task_logs_and_reads_the_staff_once() {
 }
 
 /// The index of a commit whose `one` and `two` each have a test.
-pub(crate) const TWO_TESTS: &str = r#"{"commit":"COMMIT","items":[],"tests":{"commit":"COMMIT","left_out":[["src/mac.rs","it_wakes"]],"lacks":[],
+pub(crate) const TWO_TESTS: &str = r#"{"commit":"COMMIT","items":[],"tests":{"commit":"COMMIT","files":[],"left_out":[["src/mac.rs","it_wakes"]],"lacks":[],
   "scripts":{},"links":{"packages":{"":"engine"},"pieces":[
     {"package":"engine","name":"engine one().","file":"src/lib.rs","first":1,"last":3,"test":null,"for_tests":false,
-     "uses":[],"by_trait":[],"stands_for":null,"reads":[]},
+     "uses":[],"by_trait":[],"means":0,"stands_for":null,"reads":[]},
     {"package":"engine","name":"engine two().","file":"src/lib.rs","first":5,"last":7,"test":null,"for_tests":false,
-     "uses":[],"by_trait":[],"stands_for":null,"reads":[]},
+     "uses":[],"by_trait":[],"means":0,"stands_for":null,"reads":[]},
     {"package":"engine","name":"engine reads_one().","file":"tests/engine.rs","first":1,"last":4,
-     "test":"engine::engine","for_tests":true,"uses":[0],"by_trait":[],"stands_for":null,"reads":[]},
+     "test":"engine::engine","for_tests":true,"uses":[0],"by_trait":[],"means":0,"stands_for":null,"reads":[]},
     {"package":"engine","name":"engine reads_two().","file":"tests/engine.rs","first":6,"last":9,
-     "test":"engine::engine","for_tests":true,"uses":[1],"by_trait":[],"stands_for":null,"reads":[]}]}}}"#;
+     "test":"engine::engine","for_tests":true,"uses":[1],"by_trait":[],"means":0,"stands_for":null,"reads":[]}]}}}"#;
 
 /// The code that [`TWO_TESTS`] reads.
-const ENGINE: &str = "pub fn one() -> u8 {\n    1\n}\n\npub fn two() -> u8 {\n    2\n}\n";
+pub(crate) const ENGINE: &str =
+    "pub fn one() -> u8 {\n    1\n}\n\npub fn two() -> u8 {\n    2\n}\n";
 
 /// A clone with the engine.
-trait Engine {
+pub(crate) trait Engine {
     /// Commits it with its two tests; the commit.
     fn lays_the_engine(&self) -> String;
 }
@@ -2923,6 +3140,29 @@ impl Engine for PathBuf {
         }
         self.commit_all("the engine")
     }
+}
+
+/// Breaks: read the lists of the daemon's own look alone, for a run or for a trial; or take one that no commit of main has.
+#[test]
+fn a_run_picks_its_tests_by_a_list_that_a_command_had_made() {
+    let (_company, case) = Case::scripted("");
+    let clone = case.path("clone");
+    let main = clone.lays_the_engine();
+    clone.holds_origins("main", &main);
+    fs::write(clone.join("src/lib.rs"), ENGINE.replace("    1", "    3"))
+        .expect("a file");
+    let trial = ["add", "--trial", "--", "cargo", "test", "--workspace"];
+    let said = case.refused("ada", &trial);
+    assert!(said.contains("has a list of its tests"), "{said}");
+
+    case.keeps_in(Shelf::pointed, &TWO_TESTS.replace("COMMIT", &main));
+
+    let said = case.passes("ada", &trial);
+    assert!(said.contains("1 of 2 tests run, those that"), "{said}");
+    let every = ["add", "--", "cargo", "test", "--workspace"];
+    let said = case.passes("ada", &every);
+    assert!(said.contains("1 of 2 tests run, those that"), "{said}");
+    case.ended(2);
 }
 
 /// Break: have git fetch nothing for the member's own clone, and a function that it lacks as main has it picks no test.
@@ -3008,8 +3248,8 @@ fn the_names_in_a_commit_are_read_by_no_program_of_the_clone() {
 }
 
 /// Breaks: run all of a test file, or start one that the change does not reach; say that no test notices a trial where one of another file can; hold a trial against main, let it go on past the first
-/// failure, or run it whole where what it affects is not known; run every test where a few are affected, or name those only in what is said; start a run of none; leave out why
-/// all of them run, or that some are not known, or that no code names a changed file; put names behind words that a test program reads otherwise; or let `--all` stand beside a command that names its tests.
+/// failure, or run it whole where what it affects is not known; run every test where a few are affected, or any where nothing tells which; name those only in what is said; start a run of none; leave out why
+/// all of them run, or that some are not known; hold a commit that has a list against main's alone; leave out that no code names a changed file; put names behind words that a test program reads otherwise; or let `--all` stand beside a command that names its tests.
 #[test]
 fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect() {
     let (_company, case) = Case::scripted("");
@@ -3088,15 +3328,44 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     assert!(case.journal().ends_with(picked));
     // Cargo itself says that there is no such file.
     let said = case.passes("ada", &of("other", &[]));
-    assert!(said.contains("the list has no test in `other`"), "{said}");
+    assert!(said.contains("the list has no test in `other`: it has none at this commit, or did not compile"), "{said}");
     case.ended(6);
     assert!(
         case.journal()
             .ends_with("cargo test --workspace --test other\n")
     );
 
+    // Only a list of the changed files tells what this affects.
+    fs::write(clone.join("src/lib.rs"), format!("#![no_std]\n{ENGINE}")).expect("a file");
+    let of_file = [
+        "add",
+        "--",
+        "cargo",
+        "test",
+        "--workspace",
+        "--test",
+        "other",
+    ];
+    for words in [
+        &every[..],
+        &of_file[..],
+        &["add", "--trial", "--", "cargo", "test", "--workspace"],
+    ] {
+        let said = case.refused("ada", words);
+        assert!(said.contains("no test ran: "), "{said}");
+        assert!(said.contains("or name the test: "), "{said}");
+    }
+    fs::write(clone.join("src/lib.rs"), lib.replace("    1", "    3")).expect("a file");
+
     // A trial is held against the commit of the folder.
     let commit = clone.commit_all("one is three");
+    // A commit that has a list is told by that too: here the test of `one` is none any more.
+    let of_commit = TWO_TESTS.replace("COMMIT", &commit);
+    let of_one = r#""test":"engine::engine","for_tests":true,"uses":[0]"#;
+    case.keeps(&of_commit.replace(of_one, r#""test":null,"for_tests":true,"uses":[0]"#));
+    let said = case.passes("ada", &every);
+    assert!(said.contains("can affect none of the 1 tests"), "{said}");
+    case.keeps(&of_commit);
     let trial = [
         "add",
         "--trial",
@@ -3137,7 +3406,9 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
         said.contains("Of the tests of other files 1 can, and 1 are not known"),
         "{said}"
     );
-    let beside = lib.replace("    1", "    3") + "\npub fn three() {}\n";
+    let idle = own.replace(r#""uses":[1]"#, r#""uses":[]"#);
+    case.keeps(&idle);
+    let beside = lib.replace("    1", "    3").replace("    2", "    4");
     fs::write(clone.join("src/lib.rs"), beside).expect("a file");
     let said = case.passes("ada", &of("engine", &["--trial"]));
     assert!(
@@ -3150,7 +3421,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
         said.contains("not known is the test it_wakes in src/mac.rs"),
         "{said}"
     );
-    case.keeps(&own.replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]"));
+    case.keeps(&idle.replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]"));
     let said = case.passes("ada", &trial);
     assert!(said.contains("No test notices it."), "{said}");
     fs::write(clone.join("src/lib.rs"), lib).expect("a file");
@@ -3274,6 +3545,50 @@ fn a_trial_that_no_list_tells_of_runs_every_test_of_the_named_files() {
     }
 }
 
+/// A system takes one megabyte of arguments at most, and a run holds the names of its tests once for each trial. Break: hand
+/// the run to its process as an argument.
+#[test]
+fn a_run_of_more_tests_than_an_argument_holds_starts() {
+    let (company, case) = Case::scripted("away = \"away\"");
+    company
+        .at("away")
+        .script("#!/bin/sh\nexit 0\n")
+        .expect("a script");
+    let clone = case.path("clone");
+    let commit = clone.lays_the_engine();
+    clone.holds_origins("main", &commit);
+    let long = format!("reads_{}", "x".repeat(1 << 20));
+    case.keeps(
+        &TWO_TESTS
+            .replace("COMMIT", &commit)
+            .replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]")
+            .replace("reads_one", &long),
+    );
+    fs::write(clone.join("src/lib.rs"), ENGINE.replace("    1", "    3"))
+        .expect("a file");
+    let folder = case.path("trials");
+    fs::create_dir(&folder).expect("a folder");
+    let patch = clone.run(&["diff"]) + "\n";
+    fs::write(folder.join("one is one.patch"), patch).expect("a file");
+    clone.run(&["checkout", "--quiet", "--", "src/lib.rs"]);
+
+    let folder = folder.display().to_string();
+    let said = case.passes(
+        "ada",
+        &[
+            "add",
+            "--trials",
+            &folder,
+            "--",
+            "cargo",
+            "test",
+            "--workspace",
+        ],
+    );
+    assert!(said.contains("then 1 trial"), "{said}");
+    case.ended(1);
+}
+
 /// Breaks: try every test at a commit without a list; read a trial of files that nobody committed, or against another commit; take one that does not apply for a
 /// rule that nothing notices; start a run where no test reaches any; let a trial keep to the tests of another; or send
 /// them where a run of one trial goes, to this machine.
@@ -3332,8 +3647,17 @@ fn the_trials_of_a_folder_are_one_run_for_the_other_machine() {
 
     let more = format!("{ENGINE}\npub fn three() {{}}\n");
     patch("it has three", "src/lib.rs", &more);
+    let said = case.refused("ada", &trials);
+    assert!(
+        said.contains("only the compiler's list of these files tells"),
+        "{said}"
+    );
+    fs::remove_file(folder.join("it has three.patch")).expect("gone");
+
+    let more = format!("{ENGINE}\n// Three.\n");
+    patch("it says three", "src/lib.rs", &more);
     let said = case.passes("ada", &trials);
-    let table = "| it has three | no known test reaches it |";
+    let table = "| it says three | no known test reaches it |";
     assert!(said.contains(table), "{said}");
     assert_eq!(
         case.passes("ada", &["list", "--all"]),
@@ -3376,7 +3700,7 @@ fn the_trials_of_a_folder_are_one_run_for_the_other_machine() {
     let tried = picked.tried(answers).expect("trials").to_string();
     assert_eq!(
         tried,
-        "| Taken out | What fell |\n|---|---|\n| it has three | no known test reaches it |\n\
+        "| Taken out | What fell |\n|---|---|\n| it says three | no known test reaches it |\n\
          | one is one | `reads_one` fell |\n| two is two | `reads_two` fell |\n"
     );
     assert_eq!(case.journal(), "");

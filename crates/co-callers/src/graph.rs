@@ -16,7 +16,6 @@ use crate::{
         Item,
     },
     script,
-    testcode::TestCode,
 };
 use co_core::SolidityPath as _;
 use std::{
@@ -56,7 +55,7 @@ type Touched<'i> = HashMap<&'i str, Vec<(u32, &'i Item)>>;
 
 impl<'i> Graph<'i> {
     /// What `change` does to the code of `index`, that of its head. `before` is the index without it: an item that is not
-    /// there is new. Where none is kept, one whose lines are all new is.
+    /// there is new. Where none is kept, or it lacks the item's file, one whose lines are all new is.
     pub(crate) fn of(
         index: &'i Index,
         change: &'i Change<'i>,
@@ -90,13 +89,16 @@ impl<'i> Graph<'i> {
         for declared in index.called_as_implemented(&starts) {
             starts.remove(&declared);
         }
-        let stood: Option<HashSet<&str>> = before
-            .map(|before| before.items.iter().map(|item| item.name.as_str()).collect());
+        let stood: HashSet<&str> = before
+            .iter()
+            .flat_map(|before| &before.items)
+            .map(|item| item.name.as_str())
+            .collect();
         let is_new = |number: &u32| {
             let item = index.items.get(*number as usize);
-            item.is_some_and(|item| match &stood {
-                Some(stood) => !stood.contains(item.name.as_str()),
-                None => change.holds(item),
+            item.is_some_and(|item| {
+                let tells = before.is_some_and(|before| !before.lacks(&item.at.file));
+                !stood.contains(item.name.as_str()) && (tells || change.holds(item))
             })
         };
         Graph {
@@ -170,7 +172,7 @@ impl<'i> Graph<'i> {
         let hunks = self.change.files.get(file)?;
         let read = self.index.files.as_ref()?;
         if file.is_solidity() {
-            let lacks = !read.contains(file) && !TestCode::is_beside(file);
+            let lacks = !read.contains(file) && !self.index.test_files.hold(file);
             let changes = hunks.parts.iter().any(|hunk| hunk.changes_code(true));
             return (lacks && changes)
                 .then(|| format!("The contracts of `{file}` were not read."));
@@ -178,7 +180,7 @@ impl<'i> Graph<'i> {
         let outside = self.index.outside.as_ref()?;
         if !file.ends_with(".rs")
             || read.contains(file)
-            || TestCode::is_beside(file)
+            || self.index.test_files.hold(file)
             || !hunks.parts.iter().any(|hunk| hunk.changes_code(false))
         {
             return None;

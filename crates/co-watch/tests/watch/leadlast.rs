@@ -171,6 +171,7 @@ impl Asks {
             name: format!("dry-{by}"),
             findings: vec![Tags {
                 place: "src/count.rs:12".into(),
+                severity: None,
                 trigger: Trigger::Realistic,
                 fix: Fix::Small,
                 rule: "RC-01".into(),

@@ -162,23 +162,20 @@ impl RoundFolder {
                     run.cents = run.cents.saturating_sub(start.each_step.0) + cost.0;
                 }
                 self.tell(drawn)?;
-                let why = match answer {
+                let mark = match answer {
                     Ok(Answer { text, spent }) => {
                         judged.spent.push(spent);
-                        match AnswerMark::of_reply(&text) {
-                            Ok(mark) => {
-                                self.keep(number, &mark)?;
-                                continue;
-                            }
-                            Err(error) => error.to_string(),
-                        }
+                        AnswerMark::of_reply(&text).map_err(|error| error.to_string())
                     }
                     Err(error) => {
                         judged.spent.extend(error.spent().cloned());
-                        error.to_string()
+                        Err(error.to_string())
                     }
                 };
-                judged.missed.push((number, why));
+                match mark {
+                    Ok(mark) => self.keep(number, &mark)?,
+                    Err(why) => judged.missed.push((number, why)),
+                }
             }
             judged.missed.sort();
             Ok(judged)

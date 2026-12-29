@@ -104,6 +104,10 @@ impl Patches<'_> {
                 }
                 Ok(Choice::Nothing(_)) => Some(BTreeSet::new()),
                 Ok(Choice::Unasked | Choice::All(_)) => None,
+                Ok(Choice::Unlisted(no_list)) => {
+                    unlisted.get_or_insert(no_list.to_string());
+                    None
+                }
                 Err(why) => {
                     unlisted.get_or_insert(why);
                     None

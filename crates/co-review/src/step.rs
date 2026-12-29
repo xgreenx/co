@@ -22,6 +22,7 @@ use co_core::{
     TEAM_LEAD,
 };
 use co_store::{
+    Plan,
     raised::{
         RaisedId,
         TaskQuestions,
@@ -200,6 +201,11 @@ impl Company<'_> {
                 if !open.is_empty() {
                     return Err(Refusal::new(format!("open questions: {}", open.join(", "))).into());
                 }
+                if !note.starts_with(STOPPED)
+                    && let Some(left) = SmallLeft::of(&task, &*write.plan(task_id)?)
+                {
+                    return Err(Refusal::new(format!("{task_id} stays open: {left}")).into());
+                }
                 let roster = Roster::of(write)?;
                 let members = match note.starts_with(STOPPED) {
                     true => Vec::new(),
@@ -222,6 +228,46 @@ impl Company<'_> {
             self.print_decisions(write, task_id)?;
             Ok(task)
         })
+    }
+}
+
+/// The small findings of merged requests that keep a task open.
+#[derive(Debug, thiserror::Error)]
+enum SmallLeft {
+    /// These merged requests left some that no row holds yet.
+    #[error(
+        "the reviews of {} left small findings, and co's daemon has yet to write them into the plan as rows",
+        Self::listed(.0)
+    )]
+    Unwritten(Vec<ChangeName>),
+    /// These rows hold them, and nobody ended the rows.
+    #[error(
+        "the small findings of its merged requests are rows of its plan: {}. Close it once they are done, or moved to \
+         another task",
+        .0.join(", ")
+    )]
+    Rows(Vec<String>),
+}
+
+impl SmallLeft {
+    /// What keeps `task`, whose plan is `plan`, open; none where nothing does.
+    fn of(task: &Task, plan: &Plan) -> Option<SmallLeft> {
+        let unwritten = task.left_open();
+        if !unwritten.is_empty() {
+            return Some(SmallLeft::Unwritten(unwritten));
+        }
+        let held = task.events.iter().filter_map(|event| match &event.body {
+            Body::Leftover(left) => Some(&left.row),
+            _ => None,
+        });
+        let open = held.filter(|id| plan.of_id(id).any(|row| !row.ended()));
+        let open: Vec<String> = open.cloned().collect();
+        (!open.is_empty()).then_some(SmallLeft::Rows(open))
+    }
+
+    fn listed(changes: &[ChangeName]) -> String {
+        let changes: Vec<String> = changes.iter().map(ChangeName::to_string).collect();
+        changes.join(", ")
     }
 }
 
@@ -361,7 +407,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 taken(next, &format!("{} merged", named(&merged)))
             }
             // The one wait for the daemon under the store's lock: only here is it known that the task would close.
-            Step::Learning if task.open_blockers().is_empty() => {
+            Step::Learning
+                if task.open_blockers().is_empty()
+                    && SmallLeft::of(task, &*write.plan(&task.id)?).is_none() =>
+            {
                 let Some(questions) = self.all_ended(&task.id) else {
                     return Ok(None);
                 };

@@ -349,6 +349,15 @@ impl Directory {
             .is_some_and(|managers| managers.contains(member))
     }
 
+    /// The company's manager: the standing one, else one of an open task.
+    pub fn manager(&self) -> Option<&str> {
+        let holders = self.holders(MANAGER);
+        let standing = holders
+            .iter()
+            .find(|member| self.staff.get(**member).is_some_and(|own| own == MANAGER));
+        standing.or(holders.first()).copied()
+    }
+
     /// The members a message to `role` is for: who has it on the staff or in an open task, but for a standing member
     /// of another role, who gets it only where nobody else does. Every manager is one, of a task too.
     pub fn holders(&self, role: &str) -> Vec<&str> {

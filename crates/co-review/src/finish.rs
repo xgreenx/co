@@ -732,6 +732,7 @@ impl Company<'_> {
                 seen,
                 parts,
                 met,
+                beside: None,
             };
             let end = RowEnd {
                 row,
@@ -842,11 +843,21 @@ impl Company<'_> {
         row: &Row,
         state: &str,
     ) -> Result<(String, String), CompanyError> {
+        self.replaces_plan(write, task, |plan| Ok(plan.with_state(row, state)))
+    }
+
+    /// Writes what `over` makes of the plan of `task`, which reads as `co plan` last wrote it. Answers the plan before and after.
+    pub(crate) fn replaces_plan(
+        &self,
+        write: &mut Write<'_>,
+        task: &TaskId,
+        over: impl Fn(&Plan) -> Result<String, CompanyError>,
+    ) -> Result<(String, String), CompanyError> {
         let last = LastPlanned::of(self.store, task.as_str())?;
         let file = HandFile::Plan;
         let over = |text: &str| match last.refusal(text) {
             Some(refusal) => Err(CompanyError::from(refusal)),
-            None => Ok(Plan::from(text).with_state(row, state)),
+            None => over(&Plan::from(text)),
         };
         write.replace(task.as_str(), file.file(), over, file.name())
     }

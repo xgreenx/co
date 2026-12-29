@@ -3210,10 +3210,9 @@ fn the_company_s_own_reviews_are_not_told() {
         ..review(&app().to_string(), 8, ReviewState::Approved)
     };
     let agent = GitHubReview {
-        body: "Changes requested by the security-auditor agent: see the PR's thread."
-            .into(),
+        body: format!("Approved at {} by the company agent.", "5c".repeat(20)),
         association: Association::Owner,
-        ..review(OWNER_LOGIN, 9, ReviewState::ChangesRequested)
+        ..review(OWNER_LOGIN, 9, ReviewState::Approved)
     };
     let github = FakeGitHub {
         posted: [(URL.to_owned(), vec![app, agent])].into(),
@@ -3861,6 +3860,26 @@ fn ci_red_only_from_runs_refused_for_billing_is_not_told() {
     assert_eq!(watched.next(), watched.merged());
 }
 
+/// Break: count a job that GitHub never started for another reason as one refused for billing, and the author of a request
+/// that waits for it hears nothing.
+#[test]
+fn ci_red_only_from_a_job_that_never_started_is_told() {
+    let unstarted = Ci {
+        unstarted: vec!["test".to_owned()],
+        ..ci(RollupState::Failure, &["test"])
+    };
+    let github = FakeGitHub {
+        ci: [(URL.to_owned(), unstarted)].into(),
+        ..FakeGitHub::new()
+    };
+    let watched = Watched::of(github);
+
+    watched.event(Kind::CheckSuite, Some(9));
+
+    let red = format!("{}: {URL}: CI red at 0123456: test", watched.task);
+    assert_eq!(watched.next(), watched.to_developer(red));
+}
+
 /// Break: drop a red rollup whose failing runs are partly refused for billing, and the check that ran and failed goes
 /// untold.
 #[test]
@@ -4109,6 +4128,7 @@ fn passed_ci_of_a_head_without_a_workflow_is_told_with_no_further_event() {
         let now = Stopped.now();
         let waits = Ci {
             running: vec![Ci::FIRST_WORKFLOW.to_owned()],
+            awaits_first: true,
             checks: vec![HeadCheck {
                 name: "DCO".to_owned(),
                 stands: CheckStands::Ended {
@@ -4647,6 +4667,7 @@ fn asked(id: &str, member: &str, text: String) -> Sent {
         offer: false,
         wake: None,
         about: None,
+        teller: None,
     }
 }
 
@@ -4815,6 +4836,7 @@ fn lined(id: &str, pr: &str, sha: &str) -> [Record; 2] {
         offer: false,
         wake: None,
         about: None,
+        teller: None,
     };
     let line = MergeLine {
         id: ask.id,

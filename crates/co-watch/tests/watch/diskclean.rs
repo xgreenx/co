@@ -169,6 +169,7 @@ fn the_manager_hears_once_what_went() {
         began: began(),
         ended: Some(began()),
         by_itself: true,
+        lost: Vec::new(),
         free_before: 40 * GB,
         free_after: Some(63 * GB),
         went: vec![
@@ -233,6 +234,7 @@ fn a_disk_that_a_run_leaves_short_is_told_once() {
         began: began(),
         ended: Some(began()),
         by_itself: true,
+        lost: Vec::new(),
         free_before: 41 * GB,
         free_after: Some(45 * GB),
         went: vec![left(KindName::Builds, 1, 4 * GB)],
@@ -268,4 +270,28 @@ fn a_run_that_frees_enough_tells_of_no_short_disk() {
     watch.comes_to(CameTo::Nothing);
     watch.short(0, 41 * GB);
     assert_eq!(watch.short(5, 50 * GB), [""; 0]);
+}
+
+/// Break: name only the first missing folder or say nothing when no space was freed.
+#[test]
+fn the_manager_hears_each_missing_keep_path() {
+    let mut watch = Watch::new();
+    watch.pass(0, 40 * GB);
+    watch.comes_to(CameTo::Went(Ran {
+        began: began(),
+        ended: Some(began()),
+        by_itself: true,
+        lost: vec!["old".into(), "renamed".into()],
+        free_before: 40 * GB,
+        free_after: Some(40 * GB),
+        went: Vec::new(),
+        stays: Vec::new(),
+        docker: None,
+    }));
+    assert_eq!(
+        watch.pass(5, 40 * GB),
+        [
+            "**co freed nothing by itself.** 40.0 GB are free now. Missing folders in `keep`: old, renamed."
+        ]
+    );
 }

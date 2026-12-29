@@ -1,7 +1,7 @@
 //! How the checks of a PR's head stand.
 
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     hash::Hash,
 };
 
@@ -20,6 +20,7 @@ use crate::github::{
     graphql::{
         Author,
         Fragment,
+        NeverStarted,
         Nodes,
         PR_BATCH,
         merge_state::BranchRef,
@@ -141,7 +142,7 @@ struct NamedWorkflow {
 impl CheckedCommit {
     /// What the head's checks wait for and GitHub's rollup leaves out: each workflow that goes on while none of its
     /// listed jobs does, and before the first workflow, that one, while the head's checks are fresh at `now`.
-    fn to_come(&self, now: At) -> Vec<String> {
+    fn to_come(&self, now: At) -> ToCome {
         let contexts = self
             .status_check_rollup
             .as_ref()
@@ -164,10 +165,10 @@ impl CheckedCommit {
         if newest.is_empty() {
             let last = contexts.iter().filter_map(|context| context.ended()).max();
             let fresh = last.is_some_and(|last| now < Ci::settled(last));
-            return fresh
-                .then(|| Ci::FIRST_WORKFLOW.to_owned())
-                .into_iter()
-                .collect();
+            return match fresh {
+                true => ToCome::First,
+                false => ToCome::Workflows(Vec::new()),
+            };
         }
         let goes_on = |id: &str| {
             let mut own = contexts
@@ -175,13 +176,34 @@ impl CheckedCommit {
                 .filter(|context| context.suite().is_some_and(|suite| suite.id == id));
             own.any(|context| !context.failed() && !context.passed())
         };
-        newest
+        let open = newest
             .into_values()
             .filter(|(suite, _)| {
                 suite.status != Some(RunStatus::Completed) && !goes_on(&suite.id)
             })
-            .map(|(_, run)| format!("workflow {}", run.workflow.name))
-            .collect()
+            .map(|(_, run)| format!("workflow {}", run.workflow.name));
+        ToCome::Workflows(open.collect())
+    }
+}
+
+/// What a head's checks wait for and GitHub's rollup leaves out.
+enum ToCome {
+    /// Its first workflow, which GitHub may still make.
+    First,
+    /// These workflows, each by its name.
+    Workflows(Vec<String>),
+}
+
+impl ToCome {
+    /// How each is called beside the names of the checks.
+    fn names(&self) -> impl Iterator<Item = &str> {
+        let (first, workflows) = match self {
+            ToCome::First => (Some(Ci::FIRST_WORKFLOW), &[][..]),
+            ToCome::Workflows(workflows) => (None, &workflows[..]),
+        };
+        first
+            .into_iter()
+            .chain(workflows.iter().map(String::as_str))
     }
 }
 
@@ -235,34 +257,53 @@ fn first_of_each<N: Eq + Hash + Into<String>>(
 }
 
 impl Ci {
-    /// From one PR of the Checks fragment and the ids of the check runs GitHub `refused` to start for the account's
-    /// billing, as they stand at `now`; None for a PR with no commit.
-    pub(crate) fn of(raw: ChecksRaw, refused: &HashSet<String>, now: At) -> Option<Self> {
+    /// From one PR of the Checks fragment and the jobs that GitHub never started, `unstarted`, by the ids of their check
+    /// runs, as they stand at `now`; None for a PR with no commit.
+    pub(crate) fn of(
+        raw: ChecksRaw,
+        unstarted: &HashMap<String, NeverStarted>,
+        now: At,
+    ) -> Option<Self> {
         let into_default = raw.based_on_default();
         let commit = raw.head.nodes.into_iter().next()?.commit;
         let rollup = commit.status_check_rollup.as_ref();
         let to_come = commit.to_come(now);
         let state = match rollup.and_then(Rollup::state) {
-            None | Some(RollupState::Success) if !to_come.is_empty() => {
+            None | Some(RollupState::Success) if to_come.names().next().is_some() => {
                 Some(RollupState::Pending)
             }
             state => state,
         };
         let contexts = rollup.map(Rollup::newest).unwrap_or_default();
         let runs = || contexts.iter().copied();
-        let refused = |c: &Context| c.run().is_some_and(|run| refused.contains(run));
+        let never = |c: &Context| {
+            let run = c.run().filter(|_| !c.cancelled())?;
+            unstarted.get(run).copied()
+        };
+        let refused = |c: &Context| never(c) == Some(NeverStarted::Billing);
+        // Two workflows may each run a check of one name: none where one of them ran and failed.
+        let why = |name: &str| {
+            let mut failed = runs().filter(|c| c.name() == name && c.failed());
+            failed.try_fold(NeverStarted::Billing, |why, c| Some(why.max(never(c)?)))
+        };
+        let failing = first_of_each(runs().filter(|c| c.failed()).map(Context::name));
+        let kept = |by: NeverStarted| {
+            let names = failing.iter().filter(|name| why(name) == Some(by));
+            names.cloned().collect()
+        };
         let failed_itself =
             |name: &str| runs().any(|c| c.name() == name && c.failed() && !c.cancelled());
         let failed = || {
-            let ran = runs().filter(|c| c.failed() && !refused(c));
-            ran.filter_map(Context::ended)
+            let red = runs().filter(|c| c.failed() && !refused(c));
+            red.filter_map(Context::ended)
         };
         Some(Self {
             head: commit.oid,
             draft: raw.is_draft,
             state,
-            failing: first_of_each(runs().filter(|c| c.failed()).map(Context::name)),
-            refused: first_of_each(runs().filter(|c| refused(c)).map(Context::name)),
+            refused: kept(NeverStarted::Billing),
+            unstarted: kept(NeverStarted::Otherwise),
+            failing,
             failed: failed().min(),
             last_owed: runs()
                 .filter(|c| !refused(c))
@@ -278,8 +319,9 @@ impl Ci {
                 runs()
                     .filter(|c| !c.failed() && !c.passed())
                     .map(Context::name)
-                    .chain(to_come.iter().map(String::as_str)),
+                    .chain(to_come.names()),
             ),
+            awaits_first: matches!(to_come, ToCome::First),
             required: raw.base_ref.map(RuledRef::required).unwrap_or_default(),
             tests: Vec::new(),
             opener: raw.author.map_or_else(Login::ghost, |a| a.login),

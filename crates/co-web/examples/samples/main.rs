@@ -702,6 +702,7 @@ impl Company {
             unled: false,
             beside: None,
             lifts: BTreeMap::new(),
+            judged: Vec::new(),
             back: Vec::new(),
             taken: None,
         };
@@ -997,6 +998,7 @@ impl Mail<'_> {
             offer: false,
             wake: None,
             about: None,
+            teller: None,
         })
     }
 }

@@ -445,7 +445,7 @@ fn nobody_is_asked_about_a_row_that_is_not_in_their_hands() {
 #[test]
 fn a_stop_that_excepts_a_row_asks_on_about_the_review_of_a_request_from_outside() {
     let review = format!(
-        "| Oven. {URL} | cook (took; was free (developer)) | none, a review | – | 1 | open |"
+        "| Oven. {URL} | cook (took; was free (developer)) | review {URL} | – | 1 | open |"
     );
     let ours = Desk::kitchen(&[&review]);
     ours.takes("10:00", "Oven");

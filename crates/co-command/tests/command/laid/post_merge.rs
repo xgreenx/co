@@ -63,7 +63,11 @@ impl Fixture {
         let settings = include_str!("../../../../co-fixtures/build/company.toml")
             .replacen("[company]\n", &named, 1);
         let settings = Settings::read(Path::new("company.toml"), &settings);
-        Places::of(&settings.expect("the settings")).expect("its places")
+        Places::of(
+            &settings.expect("the settings"),
+            [".cargo/bin", ".node/bin"],
+        )
+        .expect("its places")
     }
 
     fn main(&self) -> PathBuf {
@@ -111,4 +115,12 @@ fn a_merge_updates_co_in_a_home_without_a_work_folder() {
 #[test]
 fn a_merge_updates_co_on_a_main_branch_of_another_name() {
     assert_eq!(Fixture::on("trunk").merge(), "update --keep\n");
+}
+
+/// Breaks: name rustup's folder in the hook itself, or leave out one that the settings name.
+#[test]
+fn the_hook_looks_for_programs_where_the_settings_say() {
+    let text = Laid::PostMerge.text(&Fixture::places("main"));
+    let path = "\nPATH=\"$HOME/.cargo/bin:$HOME/.node/bin:$PATH\"\n";
+    assert!(text.contains(path), "{text}");
 }

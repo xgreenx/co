@@ -59,6 +59,7 @@ mod solidity;
 mod staff;
 mod stored;
 mod subject;
+mod test_path;
 mod text;
 mod there;
 mod tool_use;
@@ -110,6 +111,7 @@ pub use default_branch::{
 pub use event::{
     ActGranted,
     Assigned,
+    Became,
     Blocker,
     Body,
     ChangeOpened,
@@ -129,6 +131,7 @@ pub use event::{
     Granted,
     HelpGiven,
     Joined,
+    Judged,
     KeptBack,
     LastRows,
     Late,
@@ -136,6 +139,7 @@ pub use event::{
     LearnedError,
     LearnedOwed,
     Left,
+    Leftover,
     LintsPassed,
     LookEnded,
     LookGiven,
@@ -175,6 +179,7 @@ pub use event::{
     Published,
     PushCounts,
     PushLetGo,
+    Raised,
     Ran,
     Released,
     ReposAdded,
@@ -191,6 +196,7 @@ pub use event::{
     RunOver,
     Scope,
     SeenOnce,
+    Severity,
     ShapeAsked,
     ShapeSettled,
     SplitWhy,
@@ -379,6 +385,7 @@ pub use subject::{
     Subject,
     SubjectError,
 };
+pub use test_path::TestPath;
 pub use text::{
     Beginning,
     Cell,

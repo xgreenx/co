@@ -41,6 +41,7 @@ use co_run::{
     Lanes,
     LayRoute,
     PastBuilds as _,
+    ProgramFolders,
     SessionsCargo,
     Source,
     Started,
@@ -56,8 +57,14 @@ use crate::{
     Checked,
     Command as CliCommand,
     Context,
-    cmd::roles::CHECKOUT,
+    cmd::{
+        hook::shelltoml::ShellToml,
+        roles::CHECKOUT,
+    },
 };
+
+/// The program that knows which toolchain a folder asks for.
+pub(crate) const RUSTUP: &str = "rustup";
 
 /// `co cargo`, `co forge`, `co playwright` and `co` with each program that `[start]` of `lanes.toml` names.
 #[derive(Debug)]
@@ -150,7 +157,7 @@ impl CliCommand for StartCommand {
                 return match program.row().source() {
                     Source::Cargo => Self::copied(ctx, &asked, &lanes, &words),
                     Source::Forge => Self::forge(ctx, &words),
-                    Source::Path => Ok(Self::now(&program, &words)),
+                    Source::Path => Ok(Self::now(ctx, &program, &words)),
                 };
             }
             let instead = program
@@ -188,6 +195,7 @@ impl CliCommand for StartCommand {
             Added::Answered(answer) if stand_in && !answer.passed() => {
                 (added.to_string(), ExitCode::FAILURE)
             }
+            Added::Untold(_) => (added.to_string(), ExitCode::FAILURE),
             Added::Queued(..) | Added::Answered(_) | Added::Nothing(_) => {
                 (added.to_string(), ExitCode::SUCCESS)
             }
@@ -216,10 +224,18 @@ impl StartCommand {
             )));
         }
         let home = ctx.company.home()?;
-        let kept = KeptPrograms::of(home, &ctx.company.state_dir()?);
+        let folders = ShellToml::folders(ctx.company.build());
+        let kept = KeptPrograms::of(home, &ctx.company.state_dir()?, folders.clone());
         let folder = env::current_dir()
             .map_err(|error| Refusal::new(format!("no folder: {error}")))?;
-        let rustup = home.path().join(".cargo").join("bin").join("rustup");
+        let holding = folders.holding(RUSTUP, home.path()).next();
+        let rustup = holding.map(|folder| folder.join(RUSTUP)).ok_or_else(|| {
+            let among: Vec<&str> = folders.below_home().collect();
+            Refusal::new(format!(
+                "co cargo: no folder of programs below the home holds rustup: {}",
+                among.join(", ")
+            ))
+        })?;
         let named = asked.formatter((&folder, home), lanes);
         let toolchain = kept.toolchain(&rustup, &folder, named.as_deref())?;
         let copy = Self::copy(ctx, &kept, &Kept::Cargo(toolchain.clone()))?;
@@ -248,11 +264,13 @@ impl StartCommand {
     /// Starts forge's light command `words` with the daemon's copy of forge, as the lock refuses the original: its exit
     /// code.
     fn forge(ctx: &Context<'_>, words: &[String]) -> Result<ExitCode, Refusal> {
-        let kept = KeptPrograms::of(ctx.company.home()?, &ctx.company.state_dir()?);
+        let folders = ShellToml::folders(ctx.company.build());
+        let (home, state) = (ctx.company.home()?, ctx.company.state_dir()?);
+        let kept = KeptPrograms::of(home, &state, folders.clone());
         let copy = Self::copy(ctx, &kept, &Kept::Forge)?;
         Ok(process::Command::new(copy)
             .args(words)
-            .here_and_now("forge"))
+            .here_and_now("forge", &folders))
     }
 
     /// The daemon's copy of `program`: the one that stands where its original is unchanged, else the one the daemon
@@ -269,12 +287,12 @@ impl StartCommand {
     }
 
     /// Starts the real `program` with `words` here and now, past its shim on PATH: its own exit code.
-    fn now(program: &Started<'_>, words: &[String]) -> ExitCode {
+    fn now(ctx: &Context<'_>, program: &Started<'_>, words: &[String]) -> ExitCode {
         let (first, before) = program.here();
         process::Command::new(first)
             .args(before)
             .args(words)
-            .here_and_now(program.name())
+            .here_and_now(program.name(), &ShellToml::folders(ctx.company.build()))
     }
 
     /// Moves aside each package that cargo left half unpacked in `cargo_home`, so that cargo unpacks it anew where a file
@@ -305,9 +323,11 @@ impl StartCommand {
 
 /// A program that co starts here and now, past the stand-ins of `bin/builds`.
 pub(crate) trait HereAndNow {
-    /// Starts it with the real programs on PATH and ends with its own exit code; `name` names it where it does not start.
-    fn here_and_now(&mut self, name: &str) -> ExitCode {
-        self.started(name, Env::current().without_builds().with_programs())
+    /// Starts it with the real programs of `folders` on PATH and ends with its own exit code; `name` names it where it does
+    /// not start.
+    fn here_and_now(&mut self, name: &str, folders: &ProgramFolders) -> ExitCode {
+        let env = Env::current().without_builds().with_programs(folders);
+        self.started(name, env)
     }
 
     /// Starts it with `env` alone and ends with its own exit code; `name` names it where it does not start.

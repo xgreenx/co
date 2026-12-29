@@ -1,0 +1,146 @@
+//! The duty that has a merged request's small findings written down as a row: which requests it hands over, and a write
+//! that fails.
+
+use std::sync::{
+    Arc,
+    Mutex,
+};
+
+use co_core::{
+    ChangeName,
+    Decision,
+    Fix,
+    PrSettled,
+    PrState,
+    Refusal,
+    Severity,
+    Tags,
+    TaskId,
+    Trigger,
+    Verdict,
+};
+use co_fixtures::{
+    pr,
+    tasks::{
+        linked,
+        pull,
+        session,
+        subject,
+        verdict_of,
+    },
+};
+use co_messages::members::KeptStaff;
+use co_watch::leftover::{
+    LeftoverDuty,
+    WritesLeftover,
+};
+
+use crate::duties::Desk;
+
+const TASK: &str = "T-0001";
+const SMALL: &str = pr!(31);
+const LARGE: &str = pr!(32);
+const OPEN: &str = pr!(33);
+const NOW: &str = "2026-12-18T00:00:00Z";
+
+/// What the duty asked to have written, each refused where `refuses` says so.
+#[derive(Clone, Default)]
+struct Asked {
+    changes: Arc<Mutex<Vec<String>>>,
+    refuses: bool,
+}
+
+impl WritesLeftover for Asked {
+    fn write(
+        &self,
+        task: &TaskId,
+        change: &ChangeName,
+    ) -> Result<Option<String>, Refusal> {
+        self.changes
+            .lock()
+            .unwrap()
+            .push(format!("{task} {change}"));
+        match self.refuses {
+            true => Err(Refusal::new("the plan is locked")),
+            false => Ok(Some("Small31".to_owned())),
+        }
+    }
+}
+
+/// The desk whose requests [`SMALL`] and [`LARGE`] merged with a finding of a low and of a medium severity open, and whose
+/// request [`OPEN`] has one of a low severity.
+fn desk() -> Desk {
+    let desk = Desk::planned(&[]);
+    for (url, severity, merged) in [
+        (SMALL, Severity::Low, true),
+        (LARGE, Severity::Medium, true),
+        (OPEN, Severity::Low, false),
+    ] {
+        let found = Tags {
+            place: "a.txt:3".into(),
+            severity: Some(severity),
+            trigger: Trigger::Realistic,
+            fix: Fix::Small,
+            rule: "none".into(),
+            text: "drops the row.".into(),
+        };
+        let left = Verdict {
+            subject: subject(url).into(),
+            findings: vec![found],
+            ..verdict_of("developer", Decision::Approve)
+        };
+        let mut bodies = vec![linked(url), left.into()];
+        if merged {
+            let settled = PrSettled {
+                url: pull(url).into(),
+                state: PrState::Merged,
+            };
+            bodies.push(settled.into());
+        }
+        for body in bodies {
+            desk.tasks
+                .append(TASK, &session("local_developer"), body, None)
+                .unwrap();
+        }
+    }
+    desk
+}
+
+impl Desk {
+    /// The duty that has what is left over written by `writer`.
+    fn hands_over(&self, writer: Asked) -> LeftoverDuty<Asked> {
+        LeftoverDuty {
+            staff: Arc::new(KeptStaff::of(Arc::clone(self.store.reading()))),
+            sends: self.duties.sends.clone(),
+            writer,
+            tried: Vec::new(),
+        }
+    }
+}
+
+/// Breaks: hand over a request that is open yet, or one that left nothing small.
+#[test]
+fn a_merged_request_with_a_small_finding_left_is_handed_over() {
+    let desk = desk();
+    let asked = Asked::default();
+    desk.at(NOW);
+    desk.duties.turn(&mut desk.hands_over(asked.clone()));
+    let change = ChangeName::from(pull(SMALL));
+    assert_eq!(*asked.changes.lock().unwrap(), [format!("{TASK} {change}")]);
+}
+
+/// Break: drop the error of a write, and nobody hears that the findings stand nowhere.
+#[test]
+fn a_write_that_fails_is_kept_as_tried() {
+    let desk = desk();
+    let refusing = Asked {
+        refuses: true,
+        ..Asked::default()
+    };
+    let mut duty = desk.hands_over(refusing);
+    desk.at(NOW);
+    desk.duties.turn(&mut duty);
+    assert_eq!(duty.tried.len(), 1);
+    let error = duty.tried[0].failed.as_deref();
+    assert_eq!(error, Some("the plan is locked"));
+}

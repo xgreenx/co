@@ -15,9 +15,9 @@ use co_callers::{
     Find,
     Index,
     MAKER,
-    MainBranch,
     NoPart,
     Shelf,
+    Unseen,
 };
 use co_core::{
     Sha,
@@ -114,7 +114,7 @@ fn what_the_script_tells_is_found_in_the_change() -> Outcome {
     let place = Place::that_writes(TOLD)?;
     let after = station.scripts(place.path())?;
     let given = fs::read_to_string(place.path().join("given"))?;
-    let paths = r#"{"paths":["package.json","page.ts"],"modules":"#;
+    let paths = r#"{"paths":["package.json","page.ts"],"tests":[],"modules":"#;
     assert!(given.starts_with(paths), "{given}");
     let finds = after.brings(&index(&[])?, &BTreeSet::from(["page.ts"]));
     let finds = finds.expect("both have lints");
@@ -147,6 +147,26 @@ fn the_packages_of_a_project_reach_the_script_before_ours() -> Outcome {
     let given = fs::read_to_string(place.path().join("given"))?;
     let own = r#""modules":[[{"name":"@gull/*","calls":["ask"],"gives":["ask"]},{"name":"axios","calls":[],"gives":[]}],[{"name":"axios","calls":["default","#;
     assert!(given.contains(own), "{given}");
+    Ok(())
+}
+
+/// Breaks: tell the script of no test file, or forget those that the project's settings name.
+#[test]
+fn the_script_is_told_which_files_are_tests() -> Outcome {
+    let station = Station::of(&[
+        ("callers.toml", "[tests]\nfiles = [\"checks/**\"]\n"),
+        ("package.json", "{}"),
+        ("checks/page.ts", "1\n"),
+        ("contest/page.ts", "1\n"),
+        ("page.test.ts", "1\n"),
+        ("page.ts", "1\n"),
+        ("src/__tests__/page.ts", "1\n"),
+    ])?;
+    let place = Place::that_writes(TOLD)?;
+    station.scripts(place.path())?;
+    let given = fs::read_to_string(place.path().join("given"))?;
+    let tests = r#""tests":["checks/page.ts","page.test.ts","src/__tests__/page.ts"]"#;
+    assert!(given.contains(tests), "{given}");
     Ok(())
 }
 
@@ -368,7 +388,8 @@ fn a_script_that_was_not_read_is_named() -> Outcome {
         return Err(format!("{brought:?}").into());
     };
     assert_eq!(finds, []);
-    assert_eq!(unread, ["a.ts", "b.ts"]);
+    let all = ["a.ts", "b.ts"].map(|file| (file.to_owned(), Unseen::ByAll));
+    assert_eq!(unread, all.into());
     Ok(())
 }
 
@@ -404,7 +425,7 @@ fn of_the_contracts_not_read_only_a_deployed_one_is_named() -> Outcome {
     let brought = |file: &str| -> Outcome<Vec<String>> {
         let touched = BTreeSet::from([file]);
         match shelf.brings(&asked, &touched, &System::default())? {
-            Brought::Looked { unread, .. } => Ok(unread),
+            Brought::Looked { unread, .. } => Ok(unread.into_keys().collect()),
             other => Err(format!("{other:?}").into()),
         }
     };
@@ -442,7 +463,7 @@ fn a_lint_that_came_with_an_update_is_no_fault_of_the_change() -> Outcome {
     let brought = || shelf.brings(&asked, &["a.ts"].into(), &System::default());
     let nothing = Brought::Looked {
         finds: Vec::new(),
-        unread: Vec::new(),
+        unread: BTreeMap::new(),
         fault: None,
     };
     shelf.keep(&index(&head, "")?, Some(&base))?;
@@ -462,7 +483,7 @@ fn a_lint_that_came_with_an_update_is_no_fault_of_the_change() -> Outcome {
     assert_eq!(brought()?, nothing, "the base is read again");
     shelf.keep(&index(&head, &find)?, Some(&base))?;
     assert_eq!(brought()?, nothing, "both are");
-    fs::remove_file(folder.join(format!("{base}.5-{MAKER}.gz")))?;
+    fs::remove_file(folder.join(format!("{base}.6-{MAKER}.gz")))?;
     assert_eq!(brought()?, nothing, "the head is");
     Ok(())
 }
@@ -553,7 +574,7 @@ fn a_pair_that_answers_stays_after_a_second_update() -> Outcome {
     };
     let state = tempfile::tempdir()?;
     let shelf = Shelf::of(state.path(), &"a/post".parse()?);
-    shelf.keep_main(&MainBranch::At(main))?;
+    shelf.keep_main(&main)?;
     let asked = Asked {
         clone: station.code(),
         base: base.clone(),
@@ -563,7 +584,7 @@ fn a_pair_that_answers_stays_after_a_second_update() -> Outcome {
     let drop = || shelf.keep_only(&[head.clone()].into(), &BTreeMap::new());
     let nothing = Brought::Looked {
         finds: Vec::new(),
-        unread: Vec::new(),
+        unread: BTreeMap::new(),
         fault: None,
     };
     let folder = state.path().join("indexes/a/post");

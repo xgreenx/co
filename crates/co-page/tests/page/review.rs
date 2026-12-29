@@ -202,6 +202,7 @@ impl Desk {
             follows: None,
             offer: false,
             wake: None,
+            teller: None,
         };
         changed(&mut sent);
         let id = sent.id;
@@ -505,6 +506,7 @@ fn a_hidden_row_that_ends_with_the_seat_hides_the_chat() {
                 seen: None,
                 parts: Vec::new(),
                 met: Vec::new(),
+                beside: None,
             };
             // What the reader writes itself hides the chat already.
             desk.page

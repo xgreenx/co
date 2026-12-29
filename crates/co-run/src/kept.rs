@@ -55,6 +55,8 @@ use sha2::{
 use tempfile::NamedTempFile;
 use thiserror::Error;
 
+use crate::ProgramFolders;
+
 /// The program a toolchain builds with, in its folder `bin`.
 const CARGO: &str = "cargo";
 
@@ -81,6 +83,53 @@ pub struct Toolchain(String);
     "`{0}` is no toolchain of rustup: a folder's name without `/`, and neither `.` nor `..`"
 )]
 pub struct NoToolchain(String);
+
+impl Toolchain {
+    /// The toolchain that `rustup which` names in `folder`, or for `named`, such as `nightly-2026-08-10`, with the
+    /// session's own settings of rustup, cargo and rustc left out and nothing installed. One that lies outside `toolchains`,
+    /// rustup's folder of them, is refused.
+    pub fn of(
+        rustup: &Path,
+        toolchains: &Path,
+        (folder, named): (&Path, Option<&str>),
+    ) -> Result<Toolchain, KeptError> {
+        let mut which = Command::new(rustup);
+        which.arg("which");
+        if let Some(named) = named {
+            which.args(["--toolchain", named]);
+        }
+        let said = which
+            .arg(CARGO)
+            .current_dir(folder)
+            .env_clear()
+            .envs(Env::current().without_toolchain().0)
+            .env("RUSTUP_AUTO_INSTALL", "0")
+            .output_alone()
+            .doing("start", rustup)?;
+        if !said.status.success() {
+            let why = String::from_utf8_lossy(&said.stderr).trim().to_owned();
+            return Err(KeptError::Unnamed(why));
+        }
+        let named = Path::new(OsStr::from_bytes(said.stdout.trim_ascii()));
+        let root = toolchains.canonicalize().doing("resolve", toolchains)?;
+        let elsewhere = || KeptError::Elsewhere(named.to_owned(), toolchains.to_owned());
+        let real = named.canonicalize().map_err(|_| elsewhere())?;
+        let mut inside = real
+            .strip_prefix(&root)
+            .map_err(|_| elsewhere())?
+            .components();
+        match (inside.next(), inside.next(), inside.next(), inside.next()) {
+            (Some(Component::Normal(name)), Some(bin), Some(cargo), None)
+                if bin.as_os_str() == "bin" && cargo.as_os_str() == CARGO =>
+            {
+                name.to_str()
+                    .and_then(|name| name.parse().ok())
+                    .ok_or_else(elsewhere)
+            }
+            _ => Err(elsewhere()),
+        }
+    }
+}
 
 impl FromStr for Toolchain {
     type Err = NoToolchain;
@@ -188,7 +237,7 @@ pub enum KeptError {
     Unnamed(String),
     /// rustup named a toolchain by a path of its own, as `path =` of `rust-toolchain.toml` does.
     #[error(
-        "rustup names {0} here, which is no toolchain of {1}: co starts cargo of rustup's own toolchains alone"
+        "rustup names {0} here, which is no toolchain of {1}: co starts programs of rustup's own toolchains alone"
     )]
     Elsewhere(PathBuf, PathBuf),
     /// The clone of the shared registry for sessions failed.
@@ -213,14 +262,16 @@ impl<T> Doing<T> for io::Result<T> {
     }
 }
 
-/// The copies of cargo and forge: rustup's folder of toolchains, Foundry's folder of programs, and the daemon's folder of
+/// The copies of cargo and forge: rustup's folder of toolchains, the folders of programs, and the daemon's folder of
 /// copies, which only it writes.
 #[derive(Clone, Debug)]
 pub struct KeptPrograms {
     /// rustup's folder of toolchains, `~/.rustup/toolchains`.
     pub toolchains: PathBuf,
-    /// Foundry's folder of programs, `~/.foundry/bin`.
-    pub foundry: PathBuf,
+    /// The home, in which `folders` lie.
+    pub home: PathBuf,
+    /// The folders of programs, of which the first that holds forge gives it.
+    pub folders: ProgramFolders,
     /// The daemon's folder of copies: one folder in it for each toolchain's cargo, and one for forge.
     pub copies: PathBuf,
 }
@@ -228,68 +279,35 @@ pub struct KeptPrograms {
 impl KeptPrograms {
     /// The copies in the daemon's folder `state`, of the programs under `home`. `RUSTUP_HOME` and `FOUNDRY_DIR` are not
     /// read: a session sets them.
-    pub fn of(home: &Home, state: &Path) -> KeptPrograms {
+    pub fn of(home: &Home, state: &Path, folders: ProgramFolders) -> KeptPrograms {
         KeptPrograms {
-            toolchains: home.path().join(".rustup").join("toolchains"),
-            foundry: home.path().join(".foundry").join("bin"),
+            toolchains: KeptPrograms::toolchains_of(home),
+            home: home.path().to_owned(),
+            folders,
             copies: state.join("kept"),
         }
     }
 
-    /// The toolchain that `rustup which` names in `folder`, or for `named`, such as `nightly-2026-08-10`, with the
-    /// session's own settings of rustup, cargo and rustc left out and nothing installed.
+    /// rustup's folder of toolchains under `home`.
+    pub fn toolchains_of(home: &Home) -> PathBuf {
+        home.path().join(".rustup").join("toolchains")
+    }
+
+    /// The toolchain of `folder`, or the `named` one, as [`Toolchain::of`] has it from `rustup`.
     pub fn toolchain(
         &self,
         rustup: &Path,
         folder: &Path,
         named: Option<&str>,
     ) -> Result<Toolchain, KeptError> {
-        let mut which = Command::new(rustup);
-        which.arg("which");
-        if let Some(named) = named {
-            which.args(["--toolchain", named]);
-        }
-        let said = which
-            .arg(CARGO)
-            .current_dir(folder)
-            .env_clear()
-            .envs(Env::current().without_toolchain().0)
-            .env("RUSTUP_AUTO_INSTALL", "0")
-            .output_alone()
-            .doing("start", rustup)?;
-        if !said.status.success() {
-            let why = String::from_utf8_lossy(&said.stderr).trim().to_owned();
-            return Err(KeptError::Unnamed(why));
-        }
-        let named = Path::new(OsStr::from_bytes(said.stdout.trim_ascii()));
-        let root = self
-            .toolchains
-            .canonicalize()
-            .doing("resolve", &self.toolchains)?;
-        let elsewhere =
-            || KeptError::Elsewhere(named.to_owned(), self.toolchains.clone());
-        let real = named.canonicalize().map_err(|_| elsewhere())?;
-        let mut inside = real
-            .strip_prefix(&root)
-            .map_err(|_| elsewhere())?
-            .components();
-        match (inside.next(), inside.next(), inside.next(), inside.next()) {
-            (Some(Component::Normal(name)), Some(bin), Some(cargo), None)
-                if bin.as_os_str() == "bin" && cargo.as_os_str() == CARGO =>
-            {
-                name.to_str()
-                    .and_then(|name| name.parse().ok())
-                    .ok_or_else(elsewhere)
-            }
-            _ => Err(elsewhere()),
-        }
+        Toolchain::of(rustup, &self.toolchains, (folder, named))
     }
 
     /// The folder of `toolchain`'s own programs, rustc and rustfmt among them, once it is one of rustup's toolchains.
     pub fn programs(&self, toolchain: &Toolchain) -> Result<PathBuf, KeptError> {
         let kept = Kept::Cargo(toolchain.clone());
         self.original(&kept)?;
-        let (folder, below) = self.place(&kept);
+        let (folder, below) = self.place(&kept)?;
         Ok(folder.join(below))
     }
 
@@ -362,21 +380,26 @@ impl KeptPrograms {
     }
 
     /// The folder of the originals of `kept`'s kind, and the folder of this one below it.
-    fn place(&self, kept: &Kept) -> (&Path, PathBuf) {
-        match kept {
+    fn place(&self, kept: &Kept) -> Result<(PathBuf, PathBuf), KeptError> {
+        Ok(match kept {
             Kept::Cargo(toolchain) => {
-                (&self.toolchains, Path::new(&toolchain.0).join("bin"))
+                let below = Path::new(&toolchain.0).join("bin");
+                (self.toolchains.clone(), below)
             }
-            Kept::Forge => (&self.foundry, PathBuf::new()),
-        }
+            Kept::Forge => {
+                let holding = self.folders.holding(FORGE, &self.home).next();
+                let folder = holding.ok_or_else(|| KeptError::Missing(kept.clone()))?;
+                (folder, PathBuf::new())
+            }
+        })
     }
 
     /// The original of `kept`, opened: the file itself, never what a link in its place or in that of a folder leads to.
     fn original(&self, kept: &Kept) -> Result<Original, KeptError> {
-        let (folder, below) = self.place(kept);
+        let (folder, below) = self.place(kept)?;
         let path = folder.join(&below).join(kept.name());
-        let outside = || KeptError::Outside(kept.clone(), folder.to_owned());
-        let opened = PlainFolder::below(folder, &below)
+        let outside = || KeptError::Outside(kept.clone(), folder.clone());
+        let opened = PlainFolder::below(&folder, &below)
             .and_then(|folder| folder.open_plain(OsStr::new(kept.name())));
         match opened {
             Ok(file) => {

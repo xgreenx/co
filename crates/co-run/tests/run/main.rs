@@ -7,10 +7,12 @@ mod builds;
 mod cache;
 mod copies;
 mod door;
+mod each;
 mod kept;
 mod lanes;
 mod machine;
 mod nextest;
+mod pinned;
 mod starts;
 mod there;
 mod trials;
@@ -74,7 +76,6 @@ use co_fixtures::{
     logs::Warnings,
 };
 use co_run::{
-    Adder,
     Cleared,
     End,
     Entry,
@@ -91,9 +92,11 @@ use co_run::{
     PickedTests,
     Place,
     Places,
+    ProgramFolders,
     Reach,
     Runs,
     RunsError,
+    SaysClippy,
     Sends,
     Silence,
     Standing,
@@ -140,6 +143,8 @@ const THERE: &str = "CO_RUN_TEST_THERE";
 const PLACES: &str = "CO_RUN_TEST_PLACES";
 /// How many places the lane of the other machine has; one where it is not set.
 const AWAY_PLACES: &str = "CO_RUN_TEST_AWAY_PLACES";
+/// The file that holds what this machine says of a run of Clippy: nothing, what it finds, or no file where it does not say.
+const SAYS: &str = "CO_RUN_TEST_SAYS";
 /// How long the run's command may say nothing.
 const SILENCE: &str = "CO_RUN_TEST_SILENCE";
 /// Set where the run's process ends as soon as it has its turn.
@@ -185,6 +190,17 @@ impl Follow for Told {
             fs::read(self.0.join("news.go")).map_err(refusal)?;
         }
         Ok(())
+    }
+}
+
+/// Says what stands in a file.
+struct Says(PathBuf);
+
+impl SaysClippy for Says {
+    fn is_clean(&self, _: &What, log: &mut dyn io::Write) -> Result<bool, Refusal> {
+        let said = fs::read_to_string(&self.0).map_err(Refusal::of)?;
+        write!(log, "{said}").map_err(Refusal::of)?;
+        Ok(said.is_empty())
     }
 }
 
@@ -236,6 +252,9 @@ fn a_run() {
             queue: held.clone(),
         };
         let starts = match (&there, &github) {
+            _ if turn.lane() == Lane::Clippy => {
+                Starts::Said(Box::new(Says(PathBuf::from(var(SAYS)))))
+            }
             (Some(there), Some(github)) => {
                 let lanes = Lanes::of(&Build::at(there)).expect("the settings");
                 Starts::There(Box::new(Sends {
@@ -255,7 +274,10 @@ fn a_run() {
             _ => std::env::var_os(script)
                 .map_or(Starts::Folder, |script| Starts::Script(script.into())),
         };
-        let Some(back) = turn.run(starts, &SystemClock).expect("an end") else {
+        let Some(back) = turn
+            .run(starts, &ProgramFolders::default(), &SystemClock)
+            .expect("an end")
+        else {
             break;
         };
         turn = back;
@@ -351,29 +373,10 @@ impl Machine {
     fn what(&self, command: &[&str]) -> What {
         let files = Files::of(&self.clone(), &Home::at("/nowhere")).expect("the files");
         What {
-            owner: "Ada".to_owned(),
-            task: None,
-            row: None,
-            repo: None,
-            clone: files.clone,
             folder: files.folder,
             commit: files.commit,
-            of_commit: false,
             tree: Some(files.tree),
-            command: command.iter().map(|word| (*word).to_owned()).collect(),
-            lane: Lane::Main,
-            front: None,
-            alone: false,
-            mac: None,
-            server: None,
-            public: false,
-            part: None,
-            in_turn: None,
-            picked: None,
-            push: None,
-            trial: false,
-            adder: Adder::default(),
-            github: None,
+            ..What::of("Ada", files.clone, command.iter().copied())
         }
     }
 
@@ -967,6 +970,7 @@ fn a_started_run_whose_file_names_no_place_has_the_first() {
         cleared: None,
         tells: None,
         shut: None,
+        losses: 0,
         ..machine.runs.one(first).expect("the run").entry
     };
     let file = serde_json::to_vec(&entry).expect("a document");
@@ -1117,6 +1121,54 @@ fn a_run_on_another_machine_takes_no_turn_here() {
     machine.go("away");
     assert_eq!(machine.ended(alone), State::Ended(End::Passed));
     assert_eq!(machine.ended(away), State::Ended(End::Passed));
+}
+
+/// Breaks: have Clippy, which this machine answers, wait for a place, there or here; count it among those that hold one; pass
+/// one that it finds something in; or fail one that it does not answer, in place of sending it to the other machine.
+#[test]
+fn what_this_machine_says_of_clippy_waits_for_no_run() {
+    let machine = Machine::new();
+    let script = machine.path("away");
+    script
+        .script("#!/bin/sh\nshift 4\nexec \"$@\"\n")
+        .expect("a script");
+    let says = |name: &str, said: Option<&str>| {
+        let (file, up) = (machine.path(name), machine.path("ran"));
+        if let Some(said) = said {
+            fs::write(&file, said).expect("a file");
+        }
+        let what = What {
+            lane: Lane::Clippy,
+            ..machine.what(&["sh", "-c", &format!("echo there >> '{}'", up.display())])
+        };
+        machine.add_with(what, &[(SAYS, &file), (AWAY, &script)])
+    };
+    let holds = [("tests", Lane::Away), ("alone", Lane::Main)].map(|(name, lane)| {
+        let what = What {
+            lane,
+            alone: lane == Lane::Main,
+            ..machine.talking(name)
+        };
+        let run = machine.add_with(what, &[(AWAY, &script)]);
+        machine.started(name);
+        run
+    });
+    let clean = says("clean", Some(""));
+    assert_eq!(machine.ended(clean), State::Ended(End::Passed));
+    let found = says("found", Some("error: unused `lamp`\n"));
+    assert_eq!(machine.ended(found), State::Ended(End::Failed(Some(1))));
+    assert!(machine.output(found).contains("error: unused `lamp`"));
+    assert!(!machine.path("ran").exists());
+    let unsaid = says("unsaid", None);
+    machine.go("alone");
+    machine.go("tests");
+    assert_eq!(machine.ended(unsaid), State::Ended(End::Passed));
+    let log = machine.output(unsaid);
+    assert!(log.contains("goes to the other machine"), "{log}");
+    assert!(machine.path("ran").exists());
+    for run in holds {
+        assert_eq!(machine.ended(run), State::Ended(End::Passed));
+    }
 }
 
 /// Breaks: let two runs of a clone bar each other in `Runs::standing` there too; or leave the runs a member has going out
@@ -1403,6 +1455,29 @@ fn a_suite_that_github_gives_back_goes_before_the_long_one_that_sleeps_on_a_shor
     machine.leaves(long);
 }
 
+/// Break: read `linux` alone, and each older run that GitHub's Mac had is left out.
+#[test]
+fn a_run_that_a_mac_of_github_had_still_reads() {
+    let machine = Machine::new();
+    let what = What {
+        github: Some(Host::Linux),
+        ..machine.suite("Ada", false)
+    };
+    let id = machine
+        .runs
+        .add(what, SystemClock.now().into())
+        .expect("a place")
+        .id();
+    let github = || machine.runs.one(id).expect("it reads").entry.what.github;
+    assert_eq!(github(), Some(Host::Linux));
+    let file = machine.path("runs").join(format!("{id}.json"));
+    let text = fs::read_to_string(&file).expect("its file");
+    let older = text.replace(r#""linux""#, r#""mac""#);
+    assert_ne!(older, text);
+    fs::write(&file, older).expect("its file");
+    assert_eq!(github(), None);
+}
+
 /// Break: let a short run wait for a long one while a run waits whose process orders by number alone: that one may wait
 /// for the short one.
 #[test]
@@ -1428,7 +1503,7 @@ fn beside_a_run_of_an_earlier_version_no_short_run_lets_a_long_one_go_first() {
     assert_eq!(passes, [Some(1), Some(1), Some(1), Some(0)]);
 }
 
-/// Breaks, for each kind of GitHub's machines: count a run that they have among those that take a place there; or have it wait for one.
+/// Breaks: count a run that GitHub's machines have among those that take a place there; or have it wait for one.
 #[test]
 fn a_run_that_github_has_takes_no_place_on_another_machine() {
     let machine = Machine::new();
@@ -1448,11 +1523,9 @@ fn a_run_that_github_has_takes_no_place_on_another_machine() {
             .standing(place.entry(), NonZeroUsize::MIN, looks);
         standing.expect("a look")
     };
-    let [first, other, second] =
-        [add(Some(Host::Linux)), add(None), add(Some(Host::Mac))];
+    let [shared, other] = [add(Some(Host::Linux)), add(None)];
     assert_eq!(standing(&other), Standing::First(1));
-    assert_eq!(standing(&first), Standing::Aside);
-    assert_eq!(standing(&second), Standing::Aside);
+    assert_eq!(standing(&shared), Standing::Aside);
 }
 
 /// Breaks: end a run that the other machine did not take; or keep its lock, so that those behind it wait for its end.

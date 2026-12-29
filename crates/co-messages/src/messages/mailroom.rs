@@ -697,7 +697,8 @@ impl Mailroom {
         prs.into_iter().cloned().collect()
     }
 
-    /// Whether the owner's list has or had a button that merges or approves `pr` at `head`.
+    /// Whether the owner's list has or had a button that merges or approves `pr` at `head`, but for one that the watcher
+    /// took off.
     pub fn was_offered(&self, pr: &PullRequestRef, head: &Sha) -> bool {
         self.index
             .offered
@@ -1783,12 +1784,20 @@ impl Index {
             Record::AwaitedDone(AwaitedDone { n, at, ending }) => {
                 self.list_changes += 1;
                 self.later.remove(n);
-                if let Some(Awaited {
-                    by, link: Some(pr), ..
-                }) = self.ends(*n, *at, EndedBy::Item(ending.clone()))
-                    && matches!(ending, Ending::Merged(_))
-                {
-                    self.merge_told.entry(pr).or_default().insert(by);
+                let item = self.ends(*n, *at, EndedBy::Item(ending.clone()));
+                match (item, ending) {
+                    (
+                        Some(Awaited {
+                            by, link: Some(pr), ..
+                        }),
+                        Ending::Merged(_),
+                    ) => {
+                        self.merge_told.entry(pr).or_default().insert(by);
+                    }
+                    (Some(item), Ending::Removed(by)) if by == WATCHER => {
+                        self.takes_back(item.button.as_ref());
+                    }
+                    _ => {}
                 }
                 self.presses.left(*n);
             }
@@ -2018,6 +2027,15 @@ impl Index {
                 .entry(pr.clone())
                 .or_default()
                 .insert(head.clone());
+        }
+    }
+
+    /// Forgets the head that `button` merges or approves, so that a merge at it may go onto the list anew.
+    fn takes_back(&mut self, button: Option<&Act>) {
+        if let Some(Act::Merge { pr, head, .. } | Act::Approve { pr, head }) = button
+            && let Some(heads) = self.offered.get_mut(pr)
+        {
+            heads.remove(head);
         }
     }
 

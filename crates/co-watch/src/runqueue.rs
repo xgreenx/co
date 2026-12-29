@@ -20,12 +20,10 @@ use co_github::{
     GitHubError,
     JobAttempt,
     RunEvent,
-    RunStatus,
 };
 use co_run::{
     Ci,
     Host,
-    Hosted,
     HostedEnd,
     NamedTests,
     Runs,
@@ -281,47 +279,6 @@ impl Said {
             run,
             tests: Some(results),
         }))
-    }
-
-    /// What the jobs of `hosted` say of the tests that `command` picks, whose `commit` a branch of its own holds in `repo`.
-    pub fn of_pushed(
-        hosted: &Hosted,
-        (repo, commit): (&Repo, &Sha),
-        command: &[String],
-        github: &dyn GitHub,
-    ) -> Result<Said, GitHubError> {
-        let Some(named) = NamedTests::of(command) else {
-            return Ok(Said::Unseen);
-        };
-        for run in github.head_runs(repo, commit)? {
-            let completed = run.status == RunStatus::Completed;
-            let attempts = github.job_attempts(repo, run.id)?;
-            // Of the jobs that stand in for one another the last that had a machine ran the tests.
-            let listing = hosted.jobs.iter().filter_map(|name| {
-                let tries = attempts.iter().filter(|job| job.is(name));
-                tries.max_by_key(|job| job.attempt)
-            });
-            let run = RunRef {
-                repo: repo.clone(),
-                id: run.id,
-            };
-            let listing: Vec<_> = listing.collect();
-            if let Some(tests) = listing.iter().rfind(|job| job.machine) {
-                let logs = Logs { github, kept: None };
-                return Said::listed(run, &[tests], &named, logs);
-            }
-            if !listing.is_empty() {
-                // Between two tries no job is under way, and GitHub does not list the next one yet.
-                let over =
-                    completed && listing.iter().all(|job| job.conclusion.is_some());
-                return Ok(if over {
-                    Said::Silent(run)
-                } else {
-                    Said::Going(run)
-                });
-            }
-        }
-        Ok(Said::Unseen)
     }
 
     /// What the jobs of `whole` say of every test, whose `commit` a branch of its own holds in `repo`.
