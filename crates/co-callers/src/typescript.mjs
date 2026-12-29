@@ -463,11 +463,21 @@ const setTo = (tree, node) => {
 
 /** What tells a name from another one: what it means, else its letters. */
 const identity = (name) => meaning(name)?.id ?? name.text
-/** The names that each value is worked out of, as far as they were asked for. */
-const workedOutOf = new Map()
+/** `work`, done once for each value. */
+const once = (work) => {
+  const known = new Map()
+  return (value) => {
+    if (!known.has(value)) known.set(value, work(value))
+    return known.get(value)
+  }
+}
+/** What the `const` that `name` names is given; none for any other name. */
+const constant = (name) => {
+  const at = meaning(name)?.declarations?.[0]?.resolve()
+  return at && ast.isVariableDeclaration(at) && at.parent.flags & 2 ? at.initializer : undefined
+}
 /** The names that `value` is worked out of, through each `const` on the way. */
-const sources = (value) => {
-  if (workedOutOf.has(value)) return workedOutOf.get(value)
+const sources = once((value) => {
   const [found, passed] = [new Set(), new Set()]
   const visit = (node) => {
     if (ast.isCallExpression(node) && ast.isIdentifier(node.expression) && isLibrary(meaning(node.expression) ?? {})) return node.arguments.forEach(visit)
@@ -476,22 +486,44 @@ const sources = (value) => {
     if (!name) return node.forEachChild(visit)
     if (name.text === 'undefined' || passed.has(identity(name))) return
     passed.add(identity(name))
-    const at = meaning(name)?.declarations?.[0]?.resolve()
-    if (at && ast.isVariableDeclaration(at) && at.parent.flags & 2 && at.initializer) visit(at.initializer)
+    const given = constant(name)
+    if (given) visit(given)
     else found.add(identity(name))
   }
   visit(value)
-  workedOutOf.set(value, found)
   return found
-}
+})
+/** The names that are `false` wherever `value` holds: `focus` in `!focus && fits` and in `!(focus || zoomed)`. */
+const denied = once((value) => {
+  const [found, passed] = [new Set(), new Set()]
+  const visit = (at, holds) => {
+    const node = bare(at)
+    if (ast.isPrefixUnaryExpression(node) && node.operator === SyntaxKind.ExclamationToken) return visit(node.operand, !holds)
+    if (ast.isBinaryExpression(node)) {
+      if (node.operatorToken.kind !== (holds ? SyntaxKind.AmpersandAmpersandToken : SyntaxKind.BarBarToken)) return
+      visit(node.left, holds)
+      return visit(node.right, holds)
+    }
+    if (ast.isCallExpression(node) && named(node.expression)?.text === 'Boolean' && node.arguments.length) return visit(node.arguments[0], holds)
+    const name = named(node)
+    const step = name && `${identity(name)} ${holds}`
+    if (!name || passed.has(step)) return
+    passed.add(step)
+    const given = constant(name)
+    if (given) visit(given, holds)
+    else if (!holds) found.add(identity(name))
+  }
+  visit(value, true)
+  return found
+})
 /** Those of `flags` that stand for one state: one worked out of another and of something besides them is a result, and what it
- * comes from may hold beside it. */
+ * comes from may hold beside it, unless the result denies it. */
 const ofOneState = (flags) => {
   const own = new Set(flags.map((one) => identity(named(one))))
   const isResult = (flag) =>
     (values.get(identity(named(flag))) ?? []).some((value) => {
       const from = [...sources(value)].filter((one) => one !== identity(named(flag)))
-      return from.some((one) => own.has(one)) && from.some((one) => !own.has(one))
+      return from.some((one) => own.has(one) && !denied(value).has(one)) && from.some((one) => !own.has(one))
     })
   return own.size > 1 ? flags.filter((one) => !isResult(one)) : flags
 }
