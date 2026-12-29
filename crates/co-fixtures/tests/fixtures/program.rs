@@ -1,0 +1,41 @@
+//! What a test puts at a path and runs.
+
+use std::{
+    error::Error,
+    fs,
+    os::unix::fs::MetadataExt as _,
+    process::Command,
+};
+
+use co_fixtures::Program as _;
+
+/// Breaks: write each script into a file of its own, which macOS checks at its first start; run it under the name of the
+/// program that it links to; leave out its arguments; or keep the text of an earlier one.
+#[test]
+fn every_script_is_one_program_with_a_text_of_its_own() -> Result<(), Box<dyn Error>> {
+    let folder = tempfile::tempdir()?;
+    let (one, other) = (folder.path().join("one"), folder.path().join("other"));
+    one.script("#!/bin/sh\necho before\n")?;
+    for path in [&one, &other] {
+        path.script("#!/bin/sh\necho \"$0 $# $2\"\nexit 3\n")?;
+        let ran = Command::new(path).args(["a", "b c"]).output()?;
+        assert_eq!(ran.status.code(), Some(3), "{ran:?}");
+        let said = String::from_utf8(ran.stdout)?;
+        assert_eq!(said, format!("{} 2 b c\n", path.display()));
+    }
+    assert_eq!(fs::metadata(&one)?.ino(), fs::metadata(&other)?.ino());
+    Ok(())
+}
+
+/// Break: leave the text of a shell's script beside one for another program.
+#[test]
+fn a_script_for_another_program_stands_whole_in_its_file() -> Result<(), Box<dyn Error>> {
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("one");
+    path.script("#!/bin/sh\necho before\n")?;
+    let text = "#!/usr/bin/env cat\nafter\n";
+    path.script(text)?;
+    assert_eq!(fs::read_to_string(&path)?, text);
+    assert_eq!(path.text()?, text);
+    Ok(())
+}

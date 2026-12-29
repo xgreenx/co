@@ -1260,7 +1260,7 @@ fn a_whole_run_that_github_does_not_take_says_why() {
 
     case.tested("success", None);
     let gh = case.path("bin/gh");
-    let over = fs::read_to_string(&gh).expect("the stand-in gh");
+    let over = gh.text().expect("the stand-in gh");
     let going = over.replace(
         r#""status":"completed","conclusion":"success""#,
         r#""status":"in_progress","conclusion":null"#,
@@ -1449,7 +1449,7 @@ fn one_call_asks_github_for_the_jobs_of_a_commit_once() {
     let (_company, case) = Case::scripted("");
     case.tested("success", None);
     let (gh, asked) = (case.path("bin/gh"), case.path("asked"));
-    let script = fs::read_to_string(&gh).expect("the stand-in gh");
+    let script = gh.text().expect("the stand-in gh");
     // A run's own process asks again at its turn, so each line names the process that asks.
     let notes = format!("#!/bin/sh\necho \"$PPID $*\" >> '{}'\n", asked.display());
     gh.script(&script.replacen("#!/bin/sh\n", &notes, 1))
@@ -1542,7 +1542,7 @@ fn a_run_taken_out_says_what_goes_on_at_github() {
     let case = Case::new();
     case.checked("success");
     let gh = case.path("bin/gh");
-    let over = fs::read_to_string(&gh).expect("the stand-in gh");
+    let over = gh.text().expect("the stand-in gh");
     let going = over.replace(
         r#""status":"completed","conclusion":"success""#,
         r#""status":"in_progress","conclusion":null"#,

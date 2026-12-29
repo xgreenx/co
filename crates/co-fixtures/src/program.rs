@@ -11,7 +11,10 @@ use std::{
         Write,
     },
     os::unix::fs::PermissionsExt as _,
-    path::Path,
+    path::{
+        Path,
+        PathBuf,
+    },
     process::{
         Child,
         Command,
@@ -23,8 +26,12 @@ use std::{
 /// writing, even earlier at this path, goes to every child another of its threads forks meanwhile, and Linux runs no
 /// file that is open for writing ("Text file busy").
 pub trait Program {
-    /// The script `text`.
+    /// The script `text`. One for `/bin/sh` is a link to a program that is there since the build, and its text stands beside
+    /// it: macOS checks each new program at its first start, one after another, which takes seconds where many tests run.
     fn script(&self, text: &str) -> io::Result<()>;
+
+    /// The text of the script here.
+    fn text(&self) -> io::Result<String>;
 
     /// A copy of the program `from`.
     fn copy_of(&self, from: &Path) -> io::Result<()>;
@@ -36,11 +43,24 @@ pub trait Program {
 
 impl Program for Path {
     fn script(&self, text: &str) -> io::Result<()> {
+        let beside = beside(self)?;
+        if text.starts_with("#!/bin/sh\n") {
+            fs::write(beside, text)?;
+            return Writer::link(self)?.end();
+        }
+        if beside.exists() {
+            fs::remove_file(beside)?;
+        }
         let mut writer = Writer::start(self, Stdio::piped())?;
         if let Some(mut input) = writer.0.stdin.take() {
             input.write_all(text.as_bytes())?;
         }
         writer.end()
+    }
+
+    fn text(&self) -> io::Result<String> {
+        let beside = beside(self)?;
+        fs::read_to_string(if beside.exists() { &beside } else { self })
     }
 
     fn copy_of(&self, from: &Path) -> io::Result<()> {
@@ -56,8 +76,14 @@ impl Program for Path {
         let reads = "#!/bin/sh\nlogin=${GH_CONFIG_DIR:-$HOME/.config/gh}/hosts.yml\n\
                      if [ -e \"$login\" ] && [ ! -r \"$login\" ]; then\n\
                      echo \"failed to read configuration: open $login: permission denied\" >&2; exit 1\nfi\n";
-        self.script(&fs::read_to_string(self)?.replacen("#!/bin/sh\n", reads, 1))
+        self.script(&self.text()?.replacen("#!/bin/sh\n", reads, 1))
     }
+}
+
+/// Where the text of the script at `path` stands.
+fn beside(path: &Path) -> io::Result<PathBuf> {
+    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    Ok(path.with_file_name(format!(".{}.text", name.display())))
 }
 
 /// The process that writes a program.
@@ -71,6 +97,16 @@ impl Writer {
             .args(["-c", write, "sh"])
             .arg(path)
             .stdin(input)
+            .spawn()?;
+        Ok(Self(child))
+    }
+
+    /// One that puts the program of every stand-in at `path`: a link, or a copy on another disk.
+    fn link(path: &Path) -> io::Result<Self> {
+        let link = r#"rm -f "$2" && { ln "$1" "$2" 2>/dev/null || cp "$1" "$2"; }"#;
+        let child = Command::new("/bin/sh")
+            .args(["-c", link, "sh", concat!(env!("OUT_DIR"), "/stand-in")])
+            .arg(path)
             .spawn()?;
         Ok(Self(child))
     }

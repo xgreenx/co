@@ -3091,7 +3091,7 @@ fn a_join_that_broke_off_after_its_push_is_ended_by_the_next_one() {
     ];
     let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
     let gh = joining.case.tools.path().join("gh");
-    let script = fs::read_to_string(&gh).expect("the stand-in gh");
+    let script = gh.text().expect("the stand-in gh");
     let broken = script.replace("\"pr view \"*) echo", "\"pr view \"*) exit 1; echo");
     assert_ne!(script, broken);
     gh.script(&broken).expect("one that does not answer");
@@ -3242,7 +3242,7 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
 fn one_more_is_counted_outside_a_clone_and_when_it_is_opened_again() {
     let joining = Joining::of("b.txt", "c.txt", &[], "CLOSED");
     let gh = joining.case.tools.path().join("gh");
-    let script = fs::read_to_string(&gh).expect("the stand-in gh");
+    let script = gh.text().expect("the stand-in gh");
     let text = r#"{"created_at":"2026-12-17T09:00:00Z","body":"Why it was closed"}"#;
     let told = format!("in\n*/issues/*) echo '{text}' ;;\n\"pr view");
     let with_text = script.replacen("in\n\"pr view", &told, 1);
