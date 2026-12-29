@@ -91,6 +91,7 @@ pub use lints::{
     IN_LOOP,
     NOT_KNOWN,
     STORED,
+    Touched,
 };
 pub use making::{
     MakeError,

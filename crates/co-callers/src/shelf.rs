@@ -16,6 +16,7 @@ use crate::{
     Source,
     Switched,
     Test,
+    Touched,
     Traces,
     Uses,
     contracts::{
@@ -1105,12 +1106,14 @@ impl Shelf {
     }
 
     /// What the change of `asked` to the files `touched` brings by the lints that a compiler runs.
-    pub fn brings(
+    pub fn brings<'t>(
         &self,
         asked: &Asked<'_>,
-        touched: &BTreeSet<&str>,
+        touched: impl Into<Touched<'t>>,
         runner: &dyn CommandRunner,
     ) -> Result<Brought, ShelfError> {
+        let all = touched.into();
+        let touched = all.files;
         let not = |why: String| Brought::Not {
             why,
             by_change: false,
@@ -1156,7 +1159,7 @@ impl Shelf {
             }
             index => index,
         };
-        let brought = base.and_then(|base| Some((head.brings(&base, touched)?, base)));
+        let brought = base.and_then(|base| Some((head.brings(&base, all)?, base)));
         let Some((mut finds, base)) = brought else {
             return Ok(match never {
                 Some(why) => not(why),

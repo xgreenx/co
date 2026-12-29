@@ -375,6 +375,7 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
             },
             paths: paths.into(),
             left_out,
+            off: written.off.into_iter().collect(),
             finds,
             free: free.into_iter().map(|(_, free)| free).collect(),
             runs: written.runs,

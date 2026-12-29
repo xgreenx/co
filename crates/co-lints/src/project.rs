@@ -4,6 +4,7 @@ use std::{
     collections::{
         BTreeMap,
         HashMap,
+        HashSet,
     },
     sync::Arc,
 };
@@ -166,7 +167,8 @@ impl Project {
     }
 
     /// Each value that the change of `before` into this project writes down though it stands here already: in another
-    /// file, or under another name. A number counts where its name is the same too.
+    /// file, or under another name. A number counts where its name is the same too, and where no other file gives that name
+    /// another number: such a name means something else in each file.
     pub fn new_doubles(&self, before: &Project) -> Vec<(String, Find)> {
         let mut places: HashMap<&str, Vec<(&str, &Constant)>> = HashMap::new();
         for (path, module) in &self.modules {
@@ -175,6 +177,16 @@ impl Project {
                 places.push((path, constant));
             }
         }
+        let mut numbers: HashMap<String, HashSet<&str>> = HashMap::new();
+        let constants = self.modules.values().flat_map(|module| &module.constants);
+        for number in constants.filter(|one| one.number) {
+            let values = numbers.entry(number.plain()).or_default();
+            values.insert(&number.value);
+        }
+        let differs = |one: &Constant| {
+            let values = numbers.get(&one.plain());
+            one.number && values.is_some_and(|values| values.len() > 1)
+        };
         let is_new = |path: &str, constant: &Constant| {
             let stood = before.modules.get(path);
             !stood.is_some_and(|module| {
@@ -184,7 +196,8 @@ impl Project {
         };
         let mut finds = Vec::new();
         for (path, module) in &self.modules {
-            for constant in module.constants.iter().filter(|one| is_new(path, one)) {
+            let new = module.constants.iter().filter(|one| is_new(path, one));
+            for constant in new.filter(|one| !differs(one)) {
                 let others = places.get(constant.value.as_str()).into_iter().flatten();
                 let other = others
                     .filter(|(place, one)| (*place, one.line) != (path, constant.line))

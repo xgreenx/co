@@ -22,16 +22,21 @@ use co_facts::{
     Said,
 };
 use rustc_ast::{
+    HasAttrs as _,
     ast::{
+        Arm,
         AssocItem,
         AssocItemKind,
         AttrVec,
         Attribute,
         Block,
+        Expr,
+        ExprField,
         Item,
         ItemKind,
         MacCall,
         MetaItemInner,
+        Stmt,
         StmtKind,
     },
     token::TokenKind as Kind,
@@ -89,8 +94,8 @@ const KNOWN: [&str; 16] = [
     "track_caller",
     "warn",
 ];
-/// The levels past which a block is asked about, each with its lint.
-const DEEP: [(&str, usize); 2] = [("nested-deep", 5), ("nested-too-deep", 6)];
+/// The levels past which a block is asked about, each with its lint. The block of the function is the first.
+const DEEP: [(&str, usize); 2] = [("nested-deep", 4), ("nested-too-deep", 5)];
 
 /// The files of a crate as they are written.
 pub(crate) trait Reading<'tcx> {
@@ -128,8 +133,10 @@ pub(crate) struct Written<'tcx> {
     within: String,
     /// The function around.
     function: Option<String>,
-    /// How deep the walk stands.
+    /// How many blocks of the function stand around, its own among them.
     level: usize,
+    /// The first block of the function past the bound of each lint of [`DEEP`], by file and line, and how many more there are.
+    deep: [Option<(String, u32, usize)>; DEEP.len()],
     /// Whether a module around is handed to a macro.
     is_handed: bool,
     /// Whether what stands around is there for tests alone.
@@ -141,6 +148,9 @@ pub(crate) struct Written<'tcx> {
     pub(crate) handed: BTreeMap<(String, u32), Vec<Said>>,
     /// The names that a macro outside a function gets, as in `entrypoint!(process)`: it wants such a function free.
     pub(crate) named: BTreeSet<String>,
+    /// The words of the code that a `cfg` leaves out of this build, but for what is there for tests alone and the names that
+    /// it gives its own functions and constants.
+    pub(crate) off: BTreeSet<String>,
     /// The blocks that stand too deep.
     pub(crate) finds: Vec<Find>,
     /// The code in pieces.
@@ -203,11 +213,13 @@ impl<'tcx> Written<'tcx> {
             within: String::new(),
             function: None,
             level: 0,
+            deep: Default::default(),
             is_handed: false,
             for_tests: false,
             items: BTreeSet::new(),
             handed: BTreeMap::new(),
             named: BTreeSet::new(),
+            off: BTreeSet::new(),
             finds: Vec::new(),
             runs: Vec::new(),
             files: Vec::new(),
@@ -302,15 +314,63 @@ impl<'tcx> Written<'tcx> {
     /// Reads what belongs to the type or trait `name`.
     fn within(&mut self, name: String, reads: impl FnOnce(&mut Self)) {
         let around = mem::replace(&mut self.within, name + "::");
-        self.deeper(reads);
+        reads(self);
         self.within = around;
     }
 
-    /// Reads what stands one level deeper.
-    fn deeper(&mut self, reads: impl FnOnce(&mut Self)) {
-        self.level += 1;
+    /// Takes in the words of what stands at `span` below `attributes`, where one of them leaves it out.
+    fn leave_out(&mut self, attributes: &[Attribute], span: Span) {
+        let is_off = attributes.iter().any(|one| {
+            let given = one.meta_item_list().unwrap_or_default();
+            one.has_name(sym::cfg)
+                && given.first().is_some_and(|given| !given.holds(self.sess))
+        });
+        if !is_off || self.for_tests || attributes.for_tests() {
+            return;
+        }
+        let map = self.sess.source_map();
+        let text = map.span_to_snippet(span).unwrap_or_default();
+        let (mut at, mut is_given) = (0, false);
+        for token in rustc_lexer::tokenize(&text, FrontmatterAllowed::No) {
+            let word = text.get(at..at + token.len as usize).unwrap_or_default();
+            at += token.len as usize;
+            if matches!(token.kind, TokenKind::Ident | TokenKind::RawIdent) {
+                if !is_given {
+                    self.off.insert(word.trim_start_matches("r#").to_owned());
+                }
+                is_given = ["fn", "const", "static"].contains(&word);
+            } else if !matches!(token.kind, TokenKind::Whitespace) {
+                is_given = false;
+            }
+        }
+    }
+
+    /// Reads one function or constant, and finds how deep its blocks stand.
+    fn measured(&mut self, reads: impl FnOnce(&mut Self)) {
+        let around = (mem::take(&mut self.level), mem::take(&mut self.deep));
         reads(self);
-        self.level -= 1;
+        let deep = mem::replace(&mut self.deep, around.1);
+        self.level = around.0;
+        let of = self.function.as_deref().unwrap_or("a constant");
+        for ((lint, bound), deep) in DEEP.into_iter().zip(deep) {
+            let Some((file, line, more)) = deep else {
+                continue;
+            };
+            let more = match more {
+                0 => String::new(),
+                1 => ", and so does another".to_owned(),
+                more => format!(", and so do {more} more"),
+            };
+            self.finds.push(Find {
+                file,
+                line,
+                lint: lint.to_owned(),
+                key: of.to_owned(),
+                says: format!(
+                    "a block in `{of}` stands more than {bound} levels deep{more}"
+                ),
+            });
+        }
     }
 
     /// Takes in the pieces of one list.
@@ -368,6 +428,7 @@ impl<'tcx> Written<'tcx> {
 
 impl<'ast> Visitor<'ast> for Written<'_> {
     fn visit_item(&mut self, item: &'ast Item) {
+        self.leave_out(&item.attrs, item.span);
         match &item.kind {
             ItemKind::Fn(..)
             | ItemKind::Const(..)
@@ -382,7 +443,7 @@ impl<'ast> Visitor<'ast> for Written<'_> {
                 {
                     self.add(name, item.span, &item.attrs);
                 }
-                visit::walk_item(self, item);
+                self.measured(|written| visit::walk_item(written, item));
             }
             ItemKind::Trait(of) => {
                 if let Some(name) = item.kind.ident() {
@@ -416,7 +477,7 @@ impl<'ast> Visitor<'ast> for Written<'_> {
                     !one.is_doc_comment()
                         && !one.path().iter().any(|word| KNOWN.contains(&word.as_str()))
                 });
-                self.deeper(|written| visit::walk_item(written, item));
+                visit::walk_item(self, item);
                 (self.is_handed, self.for_tests) = around;
             }
             ItemKind::MacCall(call) if self.function.is_none() => self.name(call),
@@ -424,13 +485,37 @@ impl<'ast> Visitor<'ast> for Written<'_> {
         }
     }
 
+    fn visit_stmt(&mut self, statement: &'ast Stmt) {
+        // An item tells of itself.
+        if !matches!(statement.kind, StmtKind::Item(..)) {
+            self.leave_out(statement.attrs(), statement.span);
+        }
+        visit::walk_stmt(self, statement);
+    }
+
+    fn visit_expr(&mut self, expr: &'ast Expr) {
+        self.leave_out(&expr.attrs, expr.span);
+        visit::walk_expr(self, expr);
+    }
+
+    fn visit_arm(&mut self, arm: &'ast Arm) {
+        self.leave_out(&arm.attrs, arm.span);
+        visit::walk_arm(self, arm);
+    }
+
+    fn visit_expr_field(&mut self, field: &'ast ExprField) {
+        self.leave_out(&field.attrs, field.span);
+        visit::walk_expr_field(self, field);
+    }
+
     fn visit_assoc_item(&mut self, item: &'ast AssocItem, context: AssocCtxt) {
+        self.leave_out(&item.attrs, item.span);
         if matches!(item.kind, AssocItemKind::Fn(..) | AssocItemKind::Const(..))
             && let Some(name) = item.kind.ident()
         {
             self.add(name, item.span, &item.attrs);
         }
-        visit::walk_assoc_item(self, item, context);
+        self.measured(|written| visit::walk_assoc_item(written, item, context));
     }
 
     fn visit_fn(
@@ -444,9 +529,12 @@ impl<'ast> Visitor<'ast> for Written<'_> {
             FnKind::Fn(_, _, function) => Some(function.ident.to_string()),
             FnKind::Closure(..) => None,
         };
-        let around = self.function.clone();
-        self.function = name.or(around.clone());
-        visit::walk_fn(self, kind);
+        // A closure is part of the function around it.
+        let Some(name) = name else {
+            return visit::walk_fn(self, kind);
+        };
+        let around = self.function.replace(name);
+        self.measured(|written| visit::walk_fn(written, kind));
         self.function = around;
     }
 
@@ -456,25 +544,21 @@ impl<'ast> Visitor<'ast> for Written<'_> {
             .iter()
             .filter(|one| !matches!(one.kind, StmtKind::Empty));
         self.run(statements.map(|one| Whole::of(one.span)));
-        self.deeper(|written| {
-            for (lint, bound) in DEEP {
-                // Of blocks in one another past the bound the outermost is named.
-                if written.level == bound + 1 {
-                    let of = written.function.as_deref().unwrap_or("a constant");
-                    let (file, line, _) = written.sess.lines(block.span);
-                    written.finds.push(Find {
-                        file,
-                        line,
-                        lint: lint.to_owned(),
-                        key: of.to_owned(),
-                        says: format!(
-                            "a block in `{of}` stands more than {bound} levels deep"
-                        ),
-                    });
+        self.level += 1;
+        for ((_, bound), deep) in DEEP.iter().zip(&mut self.deep) {
+            // Of blocks in one another past the bound the outermost counts.
+            if self.level == bound + 1 {
+                match deep {
+                    Some((.., more)) => *more += 1,
+                    None => {
+                        let (file, line, _) = self.sess.lines(block.span);
+                        *deep = Some((file, line, 0));
+                    }
                 }
             }
-            visit::walk_block(written, block);
-        });
+        }
+        visit::walk_block(self, block);
+        self.level -= 1;
     }
 }
 
@@ -519,6 +603,9 @@ impl Keeps for [Attribute] {
 trait Condition {
     /// Whether it holds in a test alone.
     fn needs_test(&self) -> bool;
+
+    /// Whether it holds in the build of `sess`. One that is not known does.
+    fn holds(&self, sess: &Session) -> bool;
 }
 
 impl Condition for MetaItemInner {
@@ -529,5 +616,23 @@ impl Condition for MetaItemInner {
             || self.has_name(sym::any)
                 && !inner.is_empty()
                 && inner.iter().all(Condition::needs_test)
+    }
+
+    fn holds(&self, sess: &Session) -> bool {
+        if let Some(is) = self.boolean_literal() {
+            return is;
+        }
+        let set = |value| {
+            let name = self.name();
+            name.is_none_or(|name| sess.config.contains(&(name, value)))
+        };
+        let mut inner = self.meta_item_list().unwrap_or_default().iter();
+        match (self.name(), self.value_str()) {
+            (Some(sym::all), _) => inner.all(|one| one.holds(sess)),
+            (Some(sym::any), _) => inner.any(|one| one.holds(sess)),
+            (Some(sym::not), _) => !inner.any(|one| one.holds(sess)),
+            (_, Some(value)) => set(Some(value)),
+            _ => !self.is_word() || set(None),
+        }
     }
 }

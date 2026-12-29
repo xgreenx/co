@@ -73,6 +73,9 @@ pub struct Handed {
     /// those that read each file by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tree: Option<BTreeMap<String, String>>,
+    /// [`OverTree::made`].
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub made: BTreeSet<String>,
 }
 
 /// Why nothing was read of a change.
@@ -124,13 +127,14 @@ impl Sides {
             files,
             below,
             tree,
+            made,
         } = serde_json::from_reader(input)?;
         if let Some(tree) = tree {
             let changed: Vec<Edited<'_>> = files
                 .iter()
                 .map(|texts| Edited::of(texts, &below))
                 .collect();
-            let tree = Tree::of(&changed, &tree);
+            let tree = Tree::of(&changed, &tree, &made);
             let finds = lints.iter().flat_map(|lint| Lint::in_tree(lint, &tree));
             let finds: Vec<Found> = finds.collect();
             serde_json::to_writer(&mut output, &finds)?;
@@ -181,6 +185,7 @@ impl Reader {
             files: changed.iter().map(Edited::texts).collect(),
             below: BTreeMap::new(),
             tree: Some(tree),
+            made: over.made.clone(),
         };
         let done = self.0.answer(serde_json::to_vec(&handed)?)?.checked()?;
         Ok(serde_json::from_slice(&done.stdout)?)
@@ -204,6 +209,7 @@ impl Reader {
                     .map(|file| (file.path.to_owned(), file.below.to_vec()))
                     .collect(),
                 tree: None,
+                made: BTreeSet::new(),
             };
             let done = match self.0.answer(serde_json::to_vec(&handed)?) {
                 Err(RunError::Timeout { .. }) => {

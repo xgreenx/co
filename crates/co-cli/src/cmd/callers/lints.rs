@@ -41,6 +41,7 @@ use co_watch::{
         HeadBuild,
         LintAsk,
         Linter,
+        Written,
     },
     pointed::Pointed,
 };
@@ -237,6 +238,9 @@ impl LintsArgs {
             }
         };
         let of = (&shelf, rules, &built);
-        Ok(Linter::in_clone(of, &followed.asked(), &touched, texts))
+        let asked = followed.asked();
+        let made = Written::of(&asked, touched.iter().map(|path| (*path, *path)))
+            .map_err(Refusal::of)?;
+        Ok(Linter::in_clone(of, &asked, (&touched, &made), texts))
     }
 }

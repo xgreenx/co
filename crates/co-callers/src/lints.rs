@@ -93,11 +93,34 @@ pub(crate) struct Lints {
     read_word: BTreeSet<String>,
 }
 
+/// The files that a change touches, as the lints are asked about them.
+#[derive(Clone, Copy, Debug)]
+pub struct Touched<'t> {
+    /// Their paths.
+    pub files: &'t BTreeSet<&'t str>,
+    /// Those of them that a program writes: nobody keeps two blocks in one alike by hand.
+    pub made: Option<&'t BTreeSet<&'t str>>,
+}
+
+impl<'t> From<&'t BTreeSet<&'t str>> for Touched<'t> {
+    fn from(files: &'t BTreeSet<&'t str>) -> Touched<'t> {
+        Touched { files, made: None }
+    }
+}
+
 impl Index {
     /// What a change to the files `touched` brings, by the lints, where `before` is the index without it; none where one of
     /// the two was made without the lints. What loses its last caller may stand in a file that the change leaves alone.
     /// What they say is cut; a file has its whole path, by which whoever tells of others' code sees that it is not shown whole.
-    pub fn brings(&self, before: &Index, touched: &BTreeSet<&str>) -> Option<Vec<Find>> {
+    pub fn brings<'t>(
+        &self,
+        before: &Index,
+        touched: impl Into<Touched<'t>>,
+    ) -> Option<Vec<Find>> {
+        let Touched {
+            files: touched,
+            made,
+        } = touched.into();
         let (after, lints) = (self.lints.as_ref()?, before.lints.as_ref()?);
         let is_known = |file: &str| {
             let files = before.files.as_ref();
@@ -106,7 +129,7 @@ impl Index {
                 || lints.has_read(file)
                 || lints.has_parsed(file)
         };
-        let mut finds = after.since(lints, touched, &is_known);
+        let mut finds = after.since(lints, (touched, made), &is_known);
         if let (Some(stood), Some(stand)) = (&before.shapes, &self.shapes) {
             // Nobody can tell what became of a type in a file that did not compile.
             let is_read = |file: &str| {
@@ -141,7 +164,7 @@ impl Lints {
         compiled: &Compiled,
         known: &Crates<'_>,
         (items, served): (&[Item], &[bool]),
-        named: &Elsewhere,
+        named: &Elsewhere<'_>,
         rules: &Rules,
     ) -> Lints {
         let all = || compiled.facts.values().flatten();
@@ -263,15 +286,19 @@ impl Lints {
     }
 
     /// What a change to the files `touched` brings, where the lints found `before` without it. A block may have stood all along in
-    /// a file that nobody read then: a copy of one counts only where the other file `is_known`.
+    /// a file that nobody read then: a copy of one counts only where the other file `is_known`. Nobody is asked about one in a
+    /// file of those `made`.
     fn since(
         &self,
         before: &Lints,
-        touched: &BTreeSet<&str>,
+        (touched, made): (&BTreeSet<&str>, Option<&BTreeSet<&str>>),
         is_known: &dyn Fn(&str) -> bool,
     ) -> Vec<Find> {
         let mut new: Vec<Find> = self.new_places(before);
-        new.extend(self.copies.added(&before.copies, is_known));
+        let is_asked = |file: &str| {
+            touched.contains(file) && !made.is_some_and(|made| made.contains(file))
+        };
+        new.extend(self.copies.added(&before.copies, is_known, &is_asked));
         new.retain(|find| touched.contains(find.file.as_str()));
         for (after, before) in [
             (&self.scripts, &before.scripts),

@@ -85,16 +85,21 @@ impl<'b> Block<'b> {
         outer.first <= self.first && self.first + self.lines <= outer.first + outer.lines
     }
 
-    /// Whether `outer`, a block of the same file, tells of it by its own places: this one lies in it there and at each other
-    /// place.
+    /// Whether `outer` tells of it by its own places, in whichever file the two stand: each place of this one lies in
+    /// another one of that.
     fn is_told_by(&self, outer: &Block<'_>) -> bool {
-        self.is_in(outer)
-            && self.elsewhere().all(|one| {
-                outer.elsewhere().any(|of| {
-                    of.file == one.file
-                        && (of.line..of.line + outer.lines).contains(&one.line)
-                })
-            })
+        let mut told = 0;
+        for of in outer.stands {
+            let lines = of.line..of.line + outer.lines;
+            let mut held = self.stands.iter();
+            told += usize::from(
+                held.any(|one| of.file == one.file && lines.contains(&one.line)),
+            );
+            if held.any(|one| of.file == one.file && lines.contains(&one.line)) {
+                return false;
+            }
+        }
+        told == self.stands.len()
     }
 
     /// Each other place where it stands, those in other files first.
@@ -124,7 +129,7 @@ impl<'b> Block<'b> {
 
 impl<'b> Blocks<'b> {
     /// Those of `blocks` that stand somewhere else, together where they are of one file and stand in the same others, or
-    /// where one lies in the other.
+    /// where one lies in the other. A copy is told once: at the first of the files, and there at the first of its places.
     pub fn by_files(blocks: impl IntoIterator<Item = Block<'b>>) -> Vec<Blocks<'b>> {
         let mut by_file: BTreeMap<&str, Vec<Block<'b>>> = BTreeMap::new();
         for block in blocks {
@@ -139,8 +144,9 @@ impl<'b> Blocks<'b> {
             });
             let mut of_file: Vec<Blocks<'b>> = Vec::new();
             for block in blocks {
-                let is_told = of_file
+                let is_told = all
                     .iter()
+                    .chain(&of_file)
                     .flat_map(Blocks::all)
                     .any(|outer| block.is_told_by(outer));
                 if is_told {

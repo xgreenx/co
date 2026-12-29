@@ -112,6 +112,8 @@ pub struct Facts {
     pub items: Vec<Item>,
     /// What its files hold and it leaves out: code for another system, for tests, or under a feature that is off.
     pub left_out: Vec<LeftOut>,
+    /// The words of the code that a `cfg` leaves out of it, each once, but for what is there for tests alone.
+    pub off: Vec<String>,
     /// What the lints find that need to see one crate alone.
     pub finds: Vec<Find>,
     /// Its functions that may belong on the type of their first parameter.

@@ -257,7 +257,7 @@ impl Tests {
 }
 
 /// A path.
-trait LastName {
+pub(crate) trait LastName {
     /// The name of the file.
     fn last_name(&self) -> &str;
 
