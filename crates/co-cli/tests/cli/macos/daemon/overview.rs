@@ -119,7 +119,7 @@ fn the_overview_tells_each_part_once() -> Result<(), Box<dyn Error>> {
         assert_eq!(card.code, Some(0), "{}", card.err);
     }
     let own = format!(
-        "Your open requests as they stand now, so ask for none of it:\n  {OVEN}: "
+        "Your open requests as they stand now, so ask for none of it; `co pr state <link>` has the rest of a line that ends with `…`:\n  {OVEN}: "
     );
     assert!(start.out.contains(&own), "{}{}", start.out, start.err);
     assert!(!other_s.out.contains(OVEN), "{}", other_s.out);

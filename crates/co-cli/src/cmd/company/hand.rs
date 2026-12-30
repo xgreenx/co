@@ -74,6 +74,7 @@ use super::{
     verdict::{
         Given,
         Judged,
+        Leaves,
         Said,
     },
 };
@@ -111,6 +112,11 @@ pub struct HandArgs {
     /// without it.
     #[arg(long, value_name = "task/row")]
     row: Vec<Subtask>,
+    /// End your turn with this call once the request is handed in: write nothing after it, and call nothing beside it. The turn
+    /// goes on where something is missing or still waits for you. What you wrote before the call is not looked through for
+    /// questions to the owner.
+    #[arg(long)]
+    last: bool,
 }
 
 /// What a hand-in writes, in this order: a request that is ready lacks none of it.
@@ -210,6 +216,8 @@ struct HandsIn<'c, 'a> {
     /// What the lints say of its head; none where they did not look.
     linted: Option<Linted>,
     folder: PathBuf,
+    /// What its review leaves to its author.
+    leaves: Leaves,
 }
 
 impl HandArgs {
@@ -401,12 +409,16 @@ impl Command for HandArgs {
             opened,
             linted,
             folder,
+            leaves: Leaves::Nothing,
         };
         Step::go(&mut hands_in)?;
         hands_in.ctx.out.print(format_args!(
             "{url} is handed in at {} and marked ready for review. After a push, `co pr hand {url}` brings it to the new head.\n",
             hands_in.opened.read.head_sha
         ))?;
+        if self.last && hands_in.leaves == Leaves::Nothing {
+            hands_in.ctx.company.note_last_act();
+        }
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -542,9 +554,9 @@ impl HandsIn<'_, '_> {
                 ..Said::default()
             },
         };
-        Judged::Given(Box::new(given))
-            .on_github(self.ctx, &self.checked)
-            .map(drop)
+        self.leaves =
+            Judged::Given(Box::new(given)).on_github(self.ctx, &self.checked)?;
+        Ok(())
     }
 
     /// Sends the merge line to who merges it.

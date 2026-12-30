@@ -302,7 +302,11 @@ fn a_verdict_prints_its_checks_its_thread_and_whom_it_wakes() {
             path = desk.thread().display()
         )
     );
-    let out = desk.judge("peer", &["changes", "--note", "a race"]);
+    let mut out = Vec::new();
+    let words = [URL, "changes", "--sha", HEAD, "--note", "a race"];
+    let leaves = desk.verdict_into(&mut out, "peer", &words);
+    assert_eq!(leaves.expect("recorded"), Leaves::More, "an answer is owed");
+    let out = String::from_utf8(out).expect("text");
     let owed = format!("\n1. you took your yes on {URL} back at the same commit\n");
     let (told, asked) = out
         .split_once("Your reviews missed something:")
@@ -917,6 +921,25 @@ fn who_judges_a_merge_by_the_owners_word_is_told_the_decision()
     assert!(!no.contains(unsaid), "{no}");
     let noes = approve(&["--checks", "not-covered:P-0001,not-covered:P-0002"])?;
     assert!(!noes.contains(unsaid), "{noes}");
+    // Break: say that nothing is left where no verdict was recorded, or where it says no word on the decision.
+    for (words, leaves) in [
+        (&[URL][..], Leaves::More),
+        (&[URL, "approve", "--sha", HEAD], Leaves::More),
+        (
+            &[
+                URL,
+                "approve",
+                "--sha",
+                HEAD,
+                "--checks",
+                "not-covered:P-0001",
+            ],
+            Leaves::Nothing,
+        ),
+    ] {
+        let left = desk.verdict_into(&mut Vec::new(), "architect", words)?;
+        assert_eq!(left, leaves, "{words:?}");
+    }
     let peer = desk.verdict("peer", &[URL]);
     let peer = peer.unwrap_or_else(|refused| refused.to_string());
     assert!(!peer.contains("covers:"), "{peer}");
@@ -932,7 +955,7 @@ fn a_review_is_handed_in_by_its_form_alone() {
     let hand_in = || {
         let mut out = Vec::new();
         let handed = desk.verdict_by(&mut out, "auditor", &["verdict", URL]);
-        handed.map(|()| String::from_utf8(out).expect("text"))
+        handed.map(|_| String::from_utf8(out).expect("text"))
     };
     let absent = hand_in().expect_err("no form").to_string();
     assert!(absent.starts_with("no form at "), "{absent}");
