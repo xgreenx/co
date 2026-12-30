@@ -80,7 +80,7 @@ fn a_stored_conversation_goes_thirty_days_after_its_work() -> Outcome {
     case.pass("2027-01-17T11:59:59Z")?;
     assert_eq!(lie(&[&over, &aside, &unnamed]), [true; 3]);
     fs::write(&renames, "[]")?;
-    case.pass("2027-01-17T12:00:59Z")?;
+    case.pass("2027-01-17T11:59:59Z")?;
     assert!(renames.exists(), "the renames would be looked for again");
     for path in [&over, &aside, &unnamed] {
         assert!(!path.exists(), "{}", path.display());
