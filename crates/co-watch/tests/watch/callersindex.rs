@@ -97,6 +97,7 @@ use co_watch::{
         Place,
         ReviewBase,
         Reviewed,
+        ToRead,
         UnderReview,
         Unmade,
     },
@@ -212,6 +213,10 @@ struct Given {
     places: Vec<Place>,
     /// What each was read by.
     read_by: Vec<ReadBy>,
+    /// The commit of main that each changes, where GitHub may not know it.
+    bases: Vec<Option<Sha>>,
+    /// Whether the builds of several branches go side by side.
+    beside: bool,
     /// What the settings say of each repository; none where they do not read.
     settings: Option<ReadBy>,
     /// The commit whose build goes on until it is let go, and what it gives.
@@ -311,6 +316,16 @@ impl Noted {
         self.0.lock().expect("it").read_by.clone()
     }
 
+    /// The commit of main that each build was told of as its commit's start.
+    pub(crate) fn bases(&self) -> Vec<Option<Sha>> {
+        self.0.lock().expect("it").bases.clone()
+    }
+
+    /// Has the builds of several branches go side by side.
+    pub(crate) fn goes_beside(&self) {
+        self.set(|given| given.beside = true);
+    }
+
     /// Has the settings say `read_by` of each repository, or not read.
     pub(crate) fn says(&self, read_by: Option<ReadBy>) {
         self.set(|given| given.settings = read_by);
@@ -351,19 +366,24 @@ impl Compiles for Noted {
         self.0.lock().expect("it").busy
     }
 
+    fn goes_beside(&self, _: &Repo) -> bool {
+        self.0.lock().expect("it").beside
+    }
+
     fn index(
         &self,
         repo: &Repo,
         place: Place,
         copy: &Path,
-        (commit, read_by): (&Sha, &ReadBy),
+        ToRead { commit, base, by }: ToRead<'_>,
     ) -> Result<Index, Unmade> {
         // The copy holds the commit.
         copy.to_owned().run(&["cat-file", "-e", commit.as_str()]);
         let mut given = self.0.lock().expect("it");
         given.asked.push((repo.to_string(), commit.to_string()));
         given.places.push(place);
-        given.read_by.push(read_by.clone());
+        given.read_by.push(by.clone());
+        given.bases.push(base.cloned());
         let kept = given.kept.clone();
         given.kept_at.push(kept);
         self.1.notify_all();

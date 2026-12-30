@@ -140,6 +140,11 @@ impl Files<'_> {
         Ok(self.runner.run(&command)?.checked()?.stdout)
     }
 
+    /// Whether a submodule stands among them.
+    pub fn has_submodule(&self) -> Result<bool, RunError> {
+        Ok(!self.tree()?.submodules.is_empty())
+    }
+
     /// What stands at each path of the commit.
     pub(crate) fn tree(&self) -> Result<Tree, RunError> {
         let listed = self.listed("--format=%(objectmode) %(path)", MOST_PATHS)?;

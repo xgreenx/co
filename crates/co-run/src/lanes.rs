@@ -775,6 +775,14 @@ impl Lanes {
         leaves.is_some_and(|leaves| leaves.stays(repo))
     }
 
+    /// The folder of the machine that reads the commits of `repo` for the lints, below the home folder, with what may leave;
+    /// none where this one reads them. A script of the repository's own sends its runs alone.
+    pub fn reads(&self, repo: &Repo) -> Option<(&Leaves, &Path)> {
+        let leaves = self.leaves.as_ref()?;
+        let machine = leaves.machine.as_deref()?;
+        (!leaves.stays(repo)).then_some((leaves, machine))
+    }
+
     /// Whether `what` asks another machine first: its repository's runs go to one, and nothing binds it to this machine. A
     /// program is built where it is started: on this one, unless the code may run on another alone. Files that may not go
     /// there are found at the turn.
@@ -958,7 +966,7 @@ impl Lanes {
         row.is_some_and(|row| row.by_hand == Some(ByHand::Named))
     }
 
-    /// Whether this machine says of `what`, a check of a push that goes to another one otherwise, what Clippy finds.
+    /// Whether the daemon says of `what`, a check of a push that goes to another machine otherwise, what Clippy finds.
     pub fn says_here(&self, what: &What) -> bool {
         let is_clippy = what
             .command
@@ -972,8 +980,12 @@ impl Lanes {
                 .is_some_and(|repo| self.has_clippy_here(repo))
     }
 
-    /// Whether this machine says what Clippy finds in a commit of `repo` that is about to be pushed.
+    /// Whether the daemon says what Clippy finds in a commit of `repo` that is about to be pushed: as it does of each
+    /// that another machine reads, and else where the row of `repo` asks for it.
     pub fn has_clippy_here(&self, repo: &Repo) -> bool {
+        if self.reads(repo).is_some() {
+            return true;
+        }
         let row = self.repo.get(repo);
         row.is_some_and(|row| row.clippy == Some(ClippyAt::Here))
     }

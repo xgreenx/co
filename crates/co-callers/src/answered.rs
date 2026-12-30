@@ -253,11 +253,26 @@ impl Question {
 impl Tree {
     /// Refuses `path` where it is none of its regular files.
     fn holds(&self, path: &str) -> Result<(), NotRead> {
-        self.has(path).then_some(()).ok_or_else(|| {
-            let mut path = path.to_owned();
-            path.cut();
-            NotRead::NoFile(path)
-        })
+        Tree::is_shown_whole(path)?;
+        self.has(path)
+            .then_some(())
+            .ok_or_else(|| NotRead::of(path))
+    }
+
+    /// Refuses `path` where its text as a reader sees it is another one: that may lead elsewhere.
+    fn is_shown_whole(path: &str) -> Result<(), NotRead> {
+        let mut shown = path.to_owned();
+        shown.cut();
+        (shown == path)
+            .then_some(())
+            .ok_or_else(|| NotRead::of(path))
+    }
+}
+
+impl NotRead {
+    /// That `path` is no file or folder of the commit.
+    fn of(path: &str) -> NotRead {
+        NotRead::NoFile(path.escape_debug().take(80).collect())
     }
 }
 
@@ -266,8 +281,9 @@ impl Index {
     /// that by its name.
     fn stands_in(&self, tree: &Tree) -> Result<(), NotRead> {
         for item in &self.items {
-            if !tree.is_below_submodule(&item.at.file) {
-                tree.holds(&item.at.file)?;
+            match tree.is_below_submodule(&item.at.file) {
+                true => Tree::is_shown_whole(&item.at.file)?,
+                false => tree.holds(&item.at.file)?,
             }
         }
         let files = self.files.iter().flatten().map(String::as_str);
@@ -284,8 +300,9 @@ impl Index {
         let remarks = self.remarks.iter().flat_map(|said| said.offers.keys());
         let remarks = remarks.map(|folder| folder.to_str().unwrap_or("/"));
         for place in folders.chain(lints).chain(tests).chain(remarks) {
+            Tree::is_shown_whole(place)?;
             if !Tree::is_inside(place) {
-                return Err(NotRead::NoFile(place.escape_debug().take(80).collect()));
+                return Err(NotRead::of(place));
             }
         }
         Ok(())

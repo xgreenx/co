@@ -635,6 +635,7 @@ impl MakeArgs {
         let read_by = ReadBy {
             features: self.feature.iter().cloned().collect(),
             limits,
+            target: None,
         };
         let build = Compiling {
             read_by: &read_by,

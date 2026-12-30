@@ -14,6 +14,7 @@ mod lanes;
 mod machine;
 mod nextest;
 mod pinned;
+mod reading;
 mod report;
 mod starts;
 mod there;

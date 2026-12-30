@@ -416,6 +416,27 @@ fn a_repository_is_new_until_something_of_it_was_read() {
     assert!(!is_new(&case.shelf), "an earlier commit was read");
 }
 
+/// Breaks: take an index that was compiled for one system for that of another; or call what a command points at, which this
+/// machine alone builds, one of the other machine's.
+#[test]
+fn an_index_of_another_system_is_none_of_this_one() {
+    let case = Case::new();
+    let read_by = ReadBy {
+        target: Some("x86_64-unknown-linux-gnu".to_owned()),
+        ..ReadBy::default()
+    };
+    case.shelf.keep_settings(&read_by).expect("kept");
+    let repo = "a/post".parse().expect("a repository");
+    let there = Shelf::of(case.state.path(), &repo);
+    let now = Timestamp::UNIX_EPOCH;
+    assert!(there.is_due(&case.base, None, now).expect("a look"));
+    assert!(!there.takes(&case.shelf, &case.base, now).expect("a look"));
+    let pointed = there.pointed();
+    assert_eq!(pointed.read_by(), &ReadBy::default());
+    assert!(!pointed.takes(&there, &case.base, now).expect("a look"));
+    assert!(pointed.takes(&case.shelf, &case.base, now).expect("a look"));
+}
+
 /// Breaks: compare a head read with one set of features to a base read with another; answer nothing until both are read anew;
 /// take an index that was read with other features for one's own; or keep the features from the requests of strangers.
 #[test]

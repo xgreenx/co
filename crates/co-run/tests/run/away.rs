@@ -309,7 +309,7 @@ impl Bench {
         })
     }
 
-    fn asks<T>(
+    pub(crate) fn asks<T>(
         &self,
         search: &dyn Search,
         runner: &dyn CommandRunner,

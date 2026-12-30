@@ -250,6 +250,23 @@ impl GitHub<'_> {
         })
     }
 
+    /// Where `repo` is, what git says to a stranger who asks for its names, and whether it hides them.
+    fn named(&self, repo: &Repo) -> Result<(String, Done, bool), Stays> {
+        let from = format!("{}/{repo}", self.address);
+        let asked = self.ask(Path::new("/"), &["ls-remote", &from], NAMES)?;
+        let private = HIDDEN.is_in(&asked.said());
+        Ok((from, asked, private))
+    }
+
+    /// Whether no stranger reads `repo`.
+    pub(crate) fn hides(&self, repo: &Repo) -> Result<bool, Stays> {
+        let (_, asked, private) = self.named(repo)?;
+        match private || asked.succeeded() {
+            true => Ok(private),
+            false => Err(Stays::Shut("GitHub does not answer".to_owned())),
+        }
+    }
+
     /// What it shows of `repo`. The head of its default branch is in the clone then: without it, what the clone has of that
     /// branch would count as shown to nobody. `privately` asks for a private one once more as this machine's user,
     /// who signs in.
@@ -258,9 +275,7 @@ impl GitHub<'_> {
         git: &Git<'_>,
         (repo, privately): (&Repo, bool),
     ) -> Result<Shown, Stays> {
-        let from = format!("{}/{repo}", self.address);
-        let mut asked = self.ask(Path::new("/"), &["ls-remote", &from], NAMES)?;
-        let private = HIDDEN.is_in(&asked.said());
+        let (from, mut asked, private) = self.named(repo)?;
         if private && !privately {
             return Err(Stays::here("GitHub shows its repository to no stranger"));
         }

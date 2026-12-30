@@ -58,7 +58,11 @@ use co_page::{
     seen::Seen,
     written::Written,
 };
-use co_run::Runs;
+use co_run::{
+    Calls,
+    GITHUB,
+    Runs,
+};
 use co_store::roster::{
     Callers,
     StartedPrograms,
@@ -125,6 +129,7 @@ use super::{
     compiler::{
         Carried as Lints,
         OwnCompiler,
+        away::AwayCompiler,
     },
     copies::CopyUse,
     deciding::LedgerDecides,
@@ -143,7 +148,10 @@ use crate::{
             fetch::Release,
         },
     },
-    provenance::Provenance,
+    provenance::{
+        self,
+        Provenance,
+    },
 };
 
 /// What the daemon's duties and routes share, built once: one room, one read of the staff and one clock, and what the
@@ -431,21 +439,31 @@ impl<'d> Common<'d> {
             conflicts_heard,
             indexes: Arc::new(indexes),
             indexes_heard,
-            compiler: Arc::new(OwnCompiler {
-                folder: daemon.home.state_dir(&daemon.id).join("compiled"),
-                program: env::current_exe()
-                    .map_err(|error| Refusal::new(format!("this program: {error}")))?,
-                clippy: Lints::OURS,
-                toolchains: OwnToolchains::of(&daemon.home.work().join(BUILDS)),
-                home: daemon.home.clone(),
-                build: daemon.build.clone(),
-                hooks: daemon.parts.hooks(),
-                here: daemon.here(),
-                env: Env::current(),
-                laying: Mutex::default(),
-                open: Mutex::default(),
-                longest: None,
-                most: Bounds::default().folder,
+            compiler: Arc::new(AwayCompiler {
+                own: OwnCompiler {
+                    folder: daemon.home.state_dir(&daemon.id).join("compiled"),
+                    program: env::current_exe().map_err(|error| {
+                        Refusal::new(format!("this program: {error}"))
+                    })?,
+                    clippy: Lints::OURS,
+                    toolchains: OwnToolchains::of(&daemon.home.work().join(BUILDS)),
+                    home: daemon.home.clone(),
+                    build: daemon.build.clone(),
+                    hooks: daemon.parts.hooks(),
+                    here: daemon.here(),
+                    env: Env::current(),
+                    laying: Mutex::default(),
+                    open: Mutex::default(),
+                    longest: None,
+                    most: Bounds::default().folder,
+                },
+                co: provenance::whole_commit(),
+                source: daemon.mirrors(CopyUse::Programs),
+                calls: Calls::of,
+                github: GITHUB.to_owned(),
+                searched: Runs::home(&daemon.home)?.searched(),
+                building: Mutex::default(),
+                under_way: Mutex::default(),
             }),
             hosted: hosted.map(Arc::new),
             hosted_heard,

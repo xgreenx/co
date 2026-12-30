@@ -433,3 +433,36 @@ fn an_answer_is_read_up_to_its_bounds() -> Outcome {
     );
     Ok(())
 }
+
+/// Break: check a path, and then take the signs out of it that no reader sees, so that it leads elsewhere.
+#[test]
+fn a_path_that_a_reader_sees_as_another_is_refused() -> Outcome {
+    let asked = Asked::beside(|clone| {
+        let info = format!("160000,{WRITTEN_OF},lib/oil");
+        clone
+            .path()
+            .run(&["update-index", "--add", "--cacheinfo", &info]);
+        Ok(())
+    })?;
+    let item = r#""at":{"file":"src/lamp.rs","line":3},
+            "first""#;
+    for (old, new) in [
+        (
+            item,
+            item.replace("src/lamp.rs", r"lib/oil/.\\./.\\./.\\./x.rs"),
+        ),
+        (
+            item,
+            item.replace("src/lamp.rs", r"lib/oil/.\u0007./.\u0007./.\u0007./x.rs"),
+        ),
+        (r#"{"tool/":"tool"}"#, r#"{".\\./tool":"tool"}"#.to_owned()),
+        (r#"{"tool/":"tool"}"#, r#"{"\\/Users":"tool"}"#.to_owned()),
+    ] {
+        let refused = asked.told(old, &new)?.expect_err(&new);
+        assert!(
+            refused.contains("no regular file of the commit"),
+            "{refused}"
+        );
+    }
+    Ok(())
+}

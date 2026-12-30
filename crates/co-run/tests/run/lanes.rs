@@ -295,6 +295,29 @@ fn clippy_of_a_push_is_said_here_where_the_settings_say_so() {
     }
 }
 
+/// Breaks: ask the other machine for a repository that the settings keep here, or without a machine; or leave a push of one
+/// that it reads to the queue.
+#[test]
+fn clippy_of_a_push_comes_from_the_machine_that_reads_its_repository() {
+    let folder = TempDir::new().expect("a folder");
+    let lanes = |leaves: &str| {
+        let text = format!(
+            "programs = [\"cargo\"]\n[leaves]\nunseen = []\nthreads = 4\n{leaves}"
+        );
+        fs::write(folder.path().join("lanes.toml"), text).expect("the settings");
+        Lanes::of(&Build::at(folder.path())).expect("they read")
+    };
+    let [engine, other] = ["ada/engine", "ada/other"]
+        .map(|repo| repo.parse::<Repo>().expect("a repository"));
+    let away = lanes("machine = \"server\"\nhere = [\"ada/other\"]\n");
+    let (_, machine) = away.reads(&engine).expect("it is read there");
+    assert_eq!(machine, Path::new("server"));
+    assert!(away.has_clippy_here(&engine));
+    assert!(away.reads(&other).is_none() && !away.has_clippy_here(&other));
+    let nowhere = lanes("");
+    assert!(nowhere.reads(&engine).is_none() && !nowhere.has_clippy_here(&engine));
+}
+
 #[test]
 fn a_check_answers_the_programs_it_covers_in_its_repository_alone() {
     let lanes = lanes();

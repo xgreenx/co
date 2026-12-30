@@ -133,8 +133,8 @@ pub struct Machine {
 }
 
 impl Machine {
-    /// The machine whose `address`, host key in `known_hosts` and `run-key` lie in `folder`.
-    pub fn of(folder: &Path) -> Result<Machine, Stays> {
+    /// The address of the machine that `folder` describes.
+    pub(crate) fn address(folder: &Path) -> Result<IpAddr, Stays> {
         let address = match fs::read_to_string(folder.join("address")) {
             Ok(address) => address,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -149,8 +149,13 @@ impl Machine {
         // Any other text could be an option of ssh, and one of those starts a program here.
         address
             .trim()
-            .parse::<IpAddr>()
-            .map_err(|_| Stays::here("the other machine's address is no IP address"))?;
+            .parse()
+            .map_err(|_| Stays::here("the other machine's address is no IP address"))
+    }
+
+    /// The machine whose `address`, host key in `known_hosts` and `run-key` lie in `folder`.
+    pub fn of(folder: &Path) -> Result<Machine, Stays> {
+        Machine::address(folder)?;
         let server = format!("BUILD_SERVER={}", folder.display());
         let call = ["/usr/bin/env", &server, "/bin/bash", "-c", SEND, "send.sh"]
             .map(str::to_owned)

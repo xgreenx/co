@@ -79,6 +79,7 @@ use crate::{
         IndexNews,
         Place,
         Reviewed,
+        ToRead,
         Unmade,
     },
     pointed::{
@@ -211,7 +212,11 @@ impl Job {
 /// Those whose build goes on or waits.
 type Jobs = BTreeMap<Branch, Arc<Job>>;
 
-/// The builds of what is about to be pushed: one at a time for each repository, whose pushes go before all else there.
+/// The branch whose pushes wait for each other; none where all of the repository's do.
+type Turn = (Repo, Option<BranchFolder>);
+
+/// The builds of what is about to be pushed, which go before all else in their repository: one at a time for each branch, and
+/// for each repository where its builds do not go side by side.
 pub struct PushBuilds {
     /// The daemon's folder.
     state: PathBuf,
@@ -227,8 +232,8 @@ pub struct PushBuilds {
     news: Arc<IndexNews>,
     jobs: Mutex<Jobs>,
     ended: Condvar,
-    /// Held by whoever builds a push of the repository.
-    turns: Mutex<BTreeMap<Repo, Arc<Mutex<()>>>>,
+    /// Held by whoever builds a push there.
+    turns: Mutex<BTreeMap<Turn, Arc<Mutex<()>>>>,
     /// The bases of open requests that were tried after a push: one that is still unread is the duty's.
     tried: Mutex<BTreeSet<(Repo, Sha)>>,
 }
@@ -305,14 +310,16 @@ impl PushBuilds {
         Ok(job)
     }
 
-    /// Builds `pushed`, which is `job` of `branch`, once no other push of the repository is built, and lets go what was handed
+    /// Builds `pushed`, which is `job` of `branch`, once no other push is built that it waits for, and lets go what was handed
     /// over of it. Whoever pushed has the answer before the bases of other requests are read, and the next push after one of
     /// these.
     fn build(&self, (branch, job): (&Branch, &Arc<Job>), pushed: &Pushed) {
         let repo = &pushed.change.repo;
         // Until its index is kept, so that the duty does not build the commit too.
         let wanted = self.news.wants(repo);
-        let turn = Arc::clone(self.turns.lock().whole().entry(repo.clone()).or_default());
+        let goes_beside = self.compiler.goes_beside(repo);
+        let of = (repo.clone(), goes_beside.then_some(branch.1));
+        let turn = Arc::clone(self.turns.lock().whole().entry(of).or_default());
         let turn = turn.lock().whole();
         let built = AssertUnwindSafe(|| self.head((branch, job), pushed));
         let looked = match panic::catch_unwind(built) {
@@ -413,7 +420,7 @@ impl PushBuilds {
             self.news.kept();
             return Ok(true);
         }
-        let read = (base, shelf.read_by());
+        let read = ToRead::of(base, shelf.read_by());
         let made = self.compiler.index(repo, place, copy, read);
         if let Err(why @ (Unmade::ForNow(_) | Unmade::Stopped)) = &made {
             tracing::warn!(%repo, %base, %why, "a base was not read");
@@ -473,7 +480,7 @@ impl PushBuilds {
         }
         if shelf.is_due(head, base.as_ref(), now)? {
             let at = request.place();
-            let read = (head, shelf.read_by());
+            let read = ToRead::of(head, shelf.read_by());
             let made = self.compiler.index(repo, at, &git_dir, read);
             let built = Built { shelf: &shelf, now };
             built.keep(made, (head, base.as_ref()))?;
@@ -515,7 +522,11 @@ impl PushBuilds {
         }
         // Before the build: its outcome is kept by the features that it reads the code with.
         let shelf = Shelf::of(&self.state, repo);
-        let read = (head, shelf.read_by());
+        let read = ToRead {
+            commit: head,
+            base,
+            by: shelf.read_by(),
+        };
         let made = self.compiler.index(repo, place, &copy.git_dir, read);
         drop(copy);
         // What may pass is not kept: the head of the request is tried again at once.
@@ -605,7 +616,7 @@ impl ClippyServed {
         let lanes = Lanes::if_there(&self.build)?;
         if !lanes.is_some_and(|lanes| lanes.has_clippy_here(repo)) {
             return Ok(ControlFlow::Break(Looked::NotHere(format!(
-                "`clippy` in the row of {repo} in lanes.toml does not say `here`"
+                "`machine` in lanes.toml names none that reads {repo}, and `clippy` in its row does not say `here`"
             ))));
         }
         if let Some(kept) = builds.kept(change)? {

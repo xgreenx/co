@@ -765,14 +765,9 @@ impl<'c, 'e> Queue<'c, 'e> {
             github: GITHUB,
             search: self,
             runner: &System::default(),
-            searched: &self.searched(),
+            searched: &self.runs.searched(),
         };
         away.goes(what, SystemClock.now().into())
-    }
-
-    /// The folder that keeps which commits may go to another machine without another search.
-    fn searched(&self) -> PathBuf {
-        self.runs.folder().join("searched")
     }
 
     /// By which the tests of a run are counted.
@@ -872,7 +867,7 @@ impl<'c, 'e> Queue<'c, 'e> {
                 search: self,
                 runner: Arc::new(System::default()),
                 machine,
-                searched: self.searched(),
+                searched: self.runs.searched(),
                 tests: self,
             })));
         }

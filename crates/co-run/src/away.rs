@@ -49,6 +49,7 @@ mod machine;
 mod macos;
 mod nextest;
 mod offers;
+mod reading;
 mod seen;
 mod sends;
 
@@ -76,6 +77,12 @@ use macos::MacCode;
 use nextest::Nextest;
 pub(crate) use offers::FILE;
 pub use offers::Offers;
+pub use reading::{
+    Calls,
+    Held,
+    Reads,
+    Wanted,
+};
 pub use seen::Look;
 use seen::{
     GitHub,
@@ -341,7 +348,13 @@ impl Job {
         let words = names
             .into_iter()
             .chain(self.command.iter().map(String::as_str));
-        let words: Vec<&str> = words.collect();
+        let mut order = Job::said(&words.collect::<Vec<_>>())?;
+        order.extend_from_slice(format!("{files}\n").as_bytes());
+        Ok(order)
+    }
+
+    /// `words` as the other machine reads them: how many follow, and each of them.
+    fn said(words: &[&str]) -> io::Result<Vec<u8>> {
         if words.iter().any(|word| word.contains('\0')) {
             return Err(io::Error::other("a word holds a zero byte"));
         }
@@ -350,7 +363,6 @@ impl Job {
             order.push_str(word);
             order.push('\0');
         }
-        order.push_str(&format!("{files}\n"));
         Ok(order.into_bytes())
     }
 
@@ -415,6 +427,7 @@ struct Files<'a> {
 }
 
 /// The choice whether a run may leave.
+#[derive(Clone)]
 pub struct Away<'a> {
     /// The settings.
     pub leaves: &'a Leaves,
@@ -849,7 +862,19 @@ impl Away<'_> {
             })
             .collect();
         let tree = git.without(tree, &left)?;
-        let mut changed = git.changed(base, &tree)?;
+        self.passes(git, base, &tree, readers)
+    }
+
+    /// A commit of `tree` on `base` that no branch holds, once each file it changes is known as text and the search passed
+    /// over it.
+    fn passes(
+        &self,
+        git: &Git<'_>,
+        base: &Sha,
+        tree: &Sha,
+        readers: Readers,
+    ) -> Result<Sha, Stays> {
+        let mut changed = git.changed(base, tree)?;
         // The files of a submodule were passed by themselves.
         changed.retain(|change| ![NO_FILE, SUBMODULE].contains(&change.mode.as_str()));
         let unread = |change: &Change| {
@@ -872,7 +897,7 @@ impl Away<'_> {
         {
             return Err(unread(change));
         }
-        let made = git.commit(base, &tree)?;
+        let made = git.commit(base, tree)?;
         self.searched(git, base, &made, readers)?;
         Ok(made)
     }

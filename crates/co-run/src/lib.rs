@@ -48,9 +48,11 @@ mod turn;
 pub use away::{
     Away,
     Branches,
+    Calls,
     Ended,
     GITHUB,
     Goes,
+    Held,
     Host,
     Hosted,
     JOB,
@@ -62,11 +64,13 @@ pub use away::{
     Part,
     Reach,
     Readers,
+    Reads,
     Relayed,
     Search,
     Sends,
     Stays,
     Tests,
+    Wanted,
     Whole,
 };
 pub use begun::Begun;
