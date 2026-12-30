@@ -302,6 +302,12 @@ pub(super) const TYPED: &[Typed] = &[
         0,
         "git tells what the change does and who uses its names",
     )]),
+    // It ends with 1: no commit of the clone has an index.
+    typed("developer", "code start || [ $? = 1 ]").may(&[grows(
+        What::Programs,
+        0,
+        "git names the last commit, whose index is looked for",
+    )]),
     typed("developer", "commands"),
     typed("developer", "unreleased"),
     typed("developer", "free-functions")
