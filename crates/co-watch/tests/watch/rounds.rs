@@ -240,10 +240,26 @@ fn an_author_on_the_next_piece_hears_that_somebody_else_goes_on() {
     assert_eq!(left.len(), 1);
     assert!(left[0].contains("answer the changes"), "{left:?}");
 
-    assert_eq!(sent_back(HandedOver::Before, false).0, []);
     let (told, left) = sent_back(HandedOver::Now, true);
     assert!(told[0].1.contains("before the round ended"), "{told:?}");
     assert_eq!(left, [""; 0]);
+}
+
+/// Breaks: say nothing where a daemon ended between the let-go and its message; or say it again at each later `changes`.
+#[test]
+fn an_author_hears_once_of_a_request_that_was_let_go_before() {
+    let mut reviews = Reviews::new();
+    reviews.duty.hands.handed = Some(HandedOver::Before);
+    reviews.approve(&[DEVELOPER, ARCHITECT, AUDITOR, LEAD]);
+    reviews.changes(PEER);
+    let told = reviews.told(SOON);
+    let [(to, text)] = &told[..] else {
+        panic!("{told:?}")
+    };
+    assert_eq!(to, AUTHOR);
+    assert!(text.contains("whoever is free goes on with it"), "{text}");
+    reviews.changes(AUDITOR);
+    assert_eq!(reviews.told(SOON), []);
 }
 
 /// Break: name no summary, and the author whose conversation holds the row no more looks for how far it was.

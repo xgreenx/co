@@ -146,6 +146,9 @@ struct Round {
     sha: Option<Sha>,
     /// The `changes` that the author heard of, those at earlier commits among them.
     told: BTreeSet<Given>,
+    /// Whether the author heard at this commit that somebody else goes on with the change.
+    #[serde(default)]
+    handed_on: bool,
 }
 
 impl Round {
@@ -332,6 +335,7 @@ impl Open {
             if let Some(left) =
                 round.sha.replace(head.clone()).filter(|left| left != head)
             {
+                round.handed_on = false;
                 let mut asked = self.standing(Some(&left), to, &mut turns)?;
                 asked.retain(|(given, _)| round.owes(given, since));
                 if !asked.is_empty() {
@@ -372,9 +376,11 @@ impl Open {
 }
 
 impl Open {
-    /// Those of `texts` that the author hears although whoever is free may go on with the request by now.
+    /// Those of `texts` that the author hears although whoever is free may go on with the request by now. `round` keeps
+    /// whether they heard that somebody does: a daemon may end after the let-go and before its message.
     fn told_author(
         &self,
+        round: &mut Round,
         hands: &impl HandsOver,
         root: &Path,
         texts: Vec<String>,
@@ -394,10 +400,14 @@ impl Open {
             Ok(task) => hands.hand_over(&task, change, &left),
             Err(_) => Ok(HandedOver::Stays),
         };
+        let heard = mem::replace(
+            &mut round.handed_on,
+            matches!(handed, Ok(HandedOver::Now | HandedOver::Before)),
+        );
         match handed {
             Ok(HandedOver::Stays) => texts,
-            Ok(HandedOver::Before) => Vec::new(),
-            Ok(HandedOver::Now) => vec![format!(
+            Ok(HandedOver::Before) if heard => Vec::new(),
+            Ok(HandedOver::Now | HandedOver::Before) => vec![format!(
                 "{id}: its reviewers ask for changes on {change}. You are on the next piece, so whoever is free goes on with \
                  it from your summary: stay with yours."
             )],
@@ -475,14 +485,19 @@ impl<H: HandsOver> Duty for RoundTells<H> {
         let mut tells = Vec::new();
         for (one, name, round, events) in moved {
             match one.look(round.clone(), &mut pass) {
-                Ok(found) => {
+                Ok(mut found) => {
+                    let texts = match found.sent_back {
+                        true => one.told_author(
+                            &mut found.round,
+                            &self.hands,
+                            &root,
+                            found.texts,
+                        ),
+                        false => found.texts,
+                    };
                     told.rounds.insert(name, found.round.clone());
                     let Some(to) = found.to else {
                         continue;
-                    };
-                    let texts = match found.sent_back {
-                        true => one.told_author(&self.hands, &root, found.texts),
-                        false => found.texts,
                     };
                     let texts = texts.into_iter();
                     tells.extend(texts.map(|text| Tell::notice(&to, text, Wake::Now)));

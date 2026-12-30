@@ -706,7 +706,7 @@ impl Reads<'_> {
             })
             .filter(|(_, conflict, _)| !conflict.untold);
         conflicts
-            .filter(|(.., author)| leads || *author == member)
+            .filter(|(pr, _, author)| leads || *author == member && !task.is_let_go(*pr))
             .map(|(pr, conflict, author)| Conflicting {
                 task: task.id.clone(),
                 pr: pr.clone(),

@@ -48,6 +48,7 @@ mod leadless;
 mod leftapprovals;
 mod leftover;
 mod leftrows;
+mod letgo;
 mod lint_gaps;
 mod lints;
 mod looktells;

@@ -20,6 +20,7 @@ use std::{
 };
 
 use co_core::{
+    Body,
     Clock as _,
     Decision,
     LintsPassed,
@@ -107,7 +108,10 @@ use jiff::{
     Timestamp,
 };
 
-use crate::moves::room;
+use crate::{
+    letgo::LetGo,
+    moves::room,
+};
 
 const NOW: &str = "2026-12-20T10:00:00Z";
 const OTHER: &str = pr!(10);
@@ -1106,4 +1110,29 @@ fn nobody_is_told_to_mend_the_request_of_an_outside_author() {
     assert_eq!(heard, Vec::<(String, String)>::new());
     let by_hand = (Mover::Merger, "grace is a stranger");
     assert_eq!(desk.hears(&mut told, lacking("", &[by_hand])).len(), 1);
+}
+
+/// Breaks: tell the author who was just told that somebody else goes on; or count it as told, and who takes it never hears.
+#[test]
+fn what_a_let_go_request_lacks_is_told_to_who_takes_it() {
+    let desk = Desk::open();
+    let writes = |body: Body| {
+        let written =
+            desk.tasks
+                .append("T-0001", &session("local_developer"), body, None);
+        written.expect("a write");
+    };
+    let LetGo { taken, row, left } = LetGo::new();
+    for body in [taken.clone().into(), row.into(), left.into()] {
+        writes(body);
+    }
+    let mut told = LacksTold::default();
+    desk.hears(&mut told, lacking("", &[]));
+    let failed = [(Mover::Author(Does::Mend), "these checks failed: tests")];
+    let heard = desk.hears(&mut told, lacking("", &failed));
+    assert_eq!(heard, Vec::<(String, String)>::new());
+    writes(taken.into());
+    let heard = desk.hears(&mut told, lacking("", &failed));
+    let to: Vec<&str> = heard.iter().map(|(to, _)| to.as_str()).collect();
+    assert_eq!(to, ["local_developer"]);
 }
