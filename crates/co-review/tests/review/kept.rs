@@ -459,20 +459,20 @@ fn a_change_without_lines_taken_back_is_told() -> Outcome {
     let case = Case::of(&[
         ("a.rs", "one\n"),
         ("long.rs", &long),
-        ("picture.bin", "\0one\n"),
+        ("picture.png", "\0one\n"),
     ])?;
     fs::remove_file(case.path.join("long.rs"))?;
-    let head = case.commit(&[("a.rs", "two\n"), ("picture.bin", "\0two\n")])?;
+    let head = case.commit(&[("a.rs", "two\n"), ("picture.png", "\0two\n")])?;
     let (first, look) = case.reads(&head, Vec::new(), None)?;
     assert!(
         first.contains("the file goes, and its 9000 lines"),
         "{first}"
     );
     assert!(first.contains("a binary file"), "{first}");
-    let next = case.commit(&[("long.rs", &long), ("picture.bin", "\0one\n")])?;
+    let next = case.commit(&[("long.rs", &long), ("picture.png", "\0one\n")])?;
     let (told, _) = case.reads(&next, Vec::new(), Some(&look))?;
     assert!(
-        told.contains("long.rs") && told.contains("picture.bin"),
+        told.contains("long.rs") && told.contains("picture.png"),
         "{told}"
     );
     Ok(())

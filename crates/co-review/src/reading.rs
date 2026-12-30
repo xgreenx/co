@@ -46,10 +46,7 @@ use co_core::{
 use co_sys::OwnFolder as _;
 
 use crate::{
-    change::{
-        Checkout,
-        has_functions,
-    },
+    change::Checkout,
     kept::{
         CodeAbove,
         Held,
@@ -149,6 +146,14 @@ impl Printed {
         self.shown - AROUND
     }
 }
+
+/// What the names of files end with whose bytes nobody reads as text: pictures, fonts, sound, films, archives, what a compiler
+/// wrote, and the keys and proofs of a circuit.
+const NO_TEXT: [&str; 35] = [
+    "7z", "avif", "bmp", "br", "bz2", "dylib", "eot", "gif", "gz", "heic", "icns", "ico",
+    "jar", "jpeg", "jpg", "key", "mov", "mp3", "mp4", "otf", "pdf", "png", "proof", "so",
+    "tar", "tiff", "ttf", "vk", "wasm", "wav", "webm", "webp", "woff", "woff2", "zip",
+];
 
 /// The text of a change, in its parts.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -363,8 +368,9 @@ impl<'d> OfFile<'d> {
         self.path.rsplit_once('/').map_or("", |(folder, _)| folder)
     }
 
-    /// The patch as it is read: of a binary file, which git tells by a zero byte, its head and how long the patch is. Code that
-    /// holds one still runs, so its reader sees all of it. Of a long file that goes, how many lines it had.
+    /// The patch as it is read: of a file of [`NO_TEXT`] that holds a zero byte, its head and how long the patch is. Code with
+    /// such a byte still runs, whatever its name, so its reader sees all of any other file. Of a long file that goes, how many
+    /// lines it had.
     fn shown(&self) -> Cow<'d, str> {
         if self.says("deleted file mode") && self.text.len() > SMALL {
             let lines = self.text.lines().filter(|line| line.starts_with('-'));
@@ -383,7 +389,7 @@ impl<'d> OfFile<'d> {
         if !self.text.contains('\0') {
             return Cow::Borrowed(self.text);
         }
-        if has_functions(self.path) {
+        if !self.is_no_text() {
             let code = self.text.replace('\0', "\\0");
             return Cow::Owned(format!(
                 "this file holds a zero byte, written \\0 here:\n{code}"
@@ -395,6 +401,13 @@ impl<'d> OfFile<'d> {
             self.text.len(),
             self.path
         ))
+    }
+
+    /// Whether its name ends as that of a file of [`NO_TEXT`]. A name that git writes in quotes ends with one.
+    fn is_no_text(&self) -> bool {
+        let name = self.path.strip_suffix('"').unwrap_or(self.path);
+        let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
+        NO_TEXT.iter().any(|one| one.eq_ignore_ascii_case(ending))
     }
 
     /// What git says of the file before its first change.

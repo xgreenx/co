@@ -91,12 +91,6 @@ const FIRST_LINES: [&str; 8] = [
     "diff.contract.xfuncname=^[ \t]*((import|function|modifier|constructor|fallback|receive|contract|library|interface|struct|enum|event|error)[ \t(].*)$",
 ];
 
-/// Whether git knows where a function of the file at `path` begins.
-pub(crate) fn has_functions(path: &str) -> bool {
-    let ending = path.rsplit_once('.').map_or("", |(_, ending)| ending);
-    LANGUAGES.contains(&format!("\n*.{ending} "))
-}
-
 /// How much a patch shows around what changed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Around {
