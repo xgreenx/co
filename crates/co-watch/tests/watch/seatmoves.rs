@@ -23,6 +23,8 @@ use co_core::{
     Presence,
     Refusal,
     Scope,
+    TakeSaid,
+    Taken as RowTaken,
     daemon::StoreId,
 };
 use co_fixtures::tasks::{
@@ -32,10 +34,7 @@ use co_fixtures::tasks::{
 use co_ledger::times::Waits;
 use co_messages::{
     envelope::Received,
-    members::{
-        KeptStaff,
-        Sits,
-    },
+    members::KeptStaff,
     messages::{
         mailroom::Runners,
         record::{
@@ -47,7 +46,9 @@ use co_messages::{
 };
 use co_store::{
     action::Action,
+    assignments::Goes,
     roster::{
+        Assigned,
         Began,
         Change,
         Holds,
@@ -87,6 +88,7 @@ use crate::calls::{
     NOW,
     READY,
     Seats,
+    TASK,
     asking,
     asks,
 };
@@ -116,7 +118,6 @@ const TALKS: [(&str, &str, &str); 2] = [
 
 /// Chats at rest, each with its conversation of [`TALKS`], which go on as the seats say.
 struct AtRest {
-    board: CallBoard,
     staff: Arc<KeptStaff>,
     settings: Arc<SettingsSet>,
     /// Who took a row.
@@ -129,14 +130,15 @@ impl Chats for AtRest {
         _: &BTreeMap<String, Action>,
         _: &dyn Fn(&str) -> bool,
     ) -> Result<Vec<Next>, Refusal> {
-        let moving = self
-            .board
-            .moving(&self.settings, &self.staff.members()?.roster)?;
-        let next = moving.into_iter().map(|(session, took)| Next {
-            session,
-            action: took.action,
-            apart: took.apart,
-            read: Vec::new(),
+        let have = self.staff.assignments(&self.settings)?;
+        let next = [AUTHOR, FIRST].into_iter().filter_map(|session| {
+            let ahead = have.next(session)?;
+            Some(Next {
+                session: session.to_owned(),
+                action: ahead.kept_by.clone(),
+                apart: ahead.goes == Some(Goes::Itself { apart: true }),
+                read: Vec::new(),
+            })
         });
         Ok(next.chain(self.row.clone()).collect())
     }
@@ -226,7 +228,6 @@ impl Case {
             id: StoreId::of(home.path())?,
             build: Build::at(build.path()),
             chats: AtRest {
-                board: seats.duty.board.clone(),
                 staff: Arc::clone(&seats.duty.staff),
                 settings: seats.duty.settings.now(),
                 row: None,
@@ -336,9 +337,9 @@ impl Case {
 
     /// What waits at the review and the chat of the peer would read now.
     fn reads_at_review(&self) -> Outcome<Vec<String>> {
-        let sits = self.seats.takes().sits();
-        let set = self.seats.desk.duties.sends.settings.now();
-        self.reads_by(self.seats.duty.staff.runs(sits.as_deref(), &set)?)
+        let free = self.seats.takes().open();
+        let set = self.seats.duty.settings.now();
+        self.reads_by(self.seats.duty.staff.runs(free.as_deref(), &set)?)
     }
 
     /// The same, where `runners` tell who runs what.
@@ -569,8 +570,7 @@ fn a_daemon_that_starts_anew_knows_who_goes_on_with_a_review() -> Outcome {
     case.seats.called();
     assert!(case.takes(FIRST)?.moves);
     let board = CallBoard::of(Waits::default().into());
-    case.seats.duty.board = board.clone();
-    case.duty.chats.board = board;
+    case.seats.duty.board = board;
     case.seats.called();
     assert_eq!(case.pass(1)?.len(), 1, "nobody starts the chat");
     Ok(())
@@ -626,8 +626,7 @@ fn a_review_taken_again_from_the_row_comes_back_to_its_own_conversation() -> Out
 
         case.seats.called();
         let board = CallBoard::of(Waits::default().into());
-        case.seats.duty.board = board.clone();
-        case.duty.chats.board = board;
+        case.seats.duty.board = board;
         case.seats.called();
         assert_eq!(case.pass(6)?.len(), 1, "{key} waits for a start");
         assert_eq!(case.talk(key)?, review);
@@ -668,56 +667,71 @@ fn a_chat_that_just_came_to_a_review_is_there_while_others_read_the_staff() -> O
     Ok(())
 }
 
-/// Break: go by the staff as it was before a chat came to a review, in what the seats say or in who runs the review, and the review
-/// is laid there without the asks that wait at it.
+/// Break: go by the staff as it was before a chat came to a review, and the review is laid there without the asks that wait at
+/// it.
 #[test]
 fn what_waits_at_a_review_is_known_there_while_others_read_the_staff() -> Outcome {
     let review = Action::review("developer", pull(URL).into());
-    for by_seats in [true, false] {
-        let mut case = Case::open()?;
-        case.seats.is(FIRST, "developer", Presence::Idle);
-        case.seats.called();
-        case.seats
-            .sends(&review.to_string(), "before the take", asks())?;
-        assert!(case.takes(FIRST)?.moves);
-        assert_eq!(case.pass(1)?.len(), 1);
-        let is_there = Sits {
-            action: review.clone(),
-            session: Some(FIRST.to_owned()),
-            ahead: false,
-        };
-        let seats = case.seats.takes();
-        // Each alone: whichever reads the staff first has it read anew for the other.
-        let sits = match by_seats {
-            true => case.while_read(move || seats.sits())?.ok_or("seats")?,
-            false => vec![is_there],
-        };
-        let staff = Arc::clone(&case.seats.duty.staff);
-        let set = case.seats.desk.duties.sends.settings.now();
-        let runners = match by_seats {
-            true => staff.runs(Some(&sits), &set)?,
-            false => case.while_read(move || staff.runs(Some(&sits), &set))??,
-        };
-        let reads = case.reads_by(runners)?;
-        assert_eq!(reads, ["before the take"], "by the seats: {by_seats}");
-    }
-    Ok(())
-}
-
-/// Break: give a review to a chat whose next row waits for its conversation, and the exchange for the row goes over the review.
-#[test]
-fn no_review_is_taken_while_a_row_waits_for_its_conversation() -> Outcome {
     let mut case = Case::open()?;
     case.seats.is(FIRST, "developer", Presence::Idle);
     case.seats.called();
-    case.seats.ahead.waits(Some("T-0009/Wall".parse()?));
+    case.seats
+        .sends(&review.to_string(), "before the take", asks())?;
+    assert!(case.takes(FIRST)?.moves);
+    assert_eq!(case.pass(1)?.len(), 1);
+    let staff = Arc::clone(&case.seats.duty.staff);
+    let set = case.seats.duty.settings.now();
+    let runners = case.while_read(move || staff.runs(Some(&[]), &set))??;
+    assert_eq!(case.reads_by(runners)?, ["before the take"]);
+    Ok(())
+}
+
+/// Breaks: give a review to a chat whose next row waits for its conversation, and the exchange for the row goes over the review;
+/// or go to a review that the duty gives in the same turn, and nothing ever brings the chat to its row.
+#[test]
+fn a_row_that_waits_for_its_conversation_goes_before_a_review() -> Outcome {
+    let mut case = Case::open()?;
+    case.seats.is(FIRST, "developer", Presence::Idle);
+    case.seats.called();
+    let name = FIRST.replace("local_", "dry-");
+    let taken = RowTaken {
+        role: "developer".to_owned(),
+        member: FIRST.to_owned(),
+        name: name.clone(),
+        row: "Wall".to_owned(),
+        repos: Vec::new(),
+        word: None,
+        leaves: Some(TALKS[1].1.to_owned()),
+        said: TakeSaid::default(),
+    };
+    let plan = |owner: &str| {
+        let plan = format!(
+            "| row | owner | state |\n|---|---|---|\n| Wall | {owner} | open |\n"
+        );
+        let path = case.seats.desk.tasks.root().join(TASK).join("plan.md");
+        fs::write(path, plan)
+    };
+    plan(&format!("{name} (took; was free (developer))"))?;
+    case.seats.write(FIRST, taken);
     let refused = case.takes(FIRST).expect_err("the row goes first");
     assert!(
-        refused.contains("T-0009 Wall") && refused.contains("End your turn"),
+        refused.contains("T-0001 Wall") && refused.contains("End your turn"),
         "{refused}"
     );
-    case.seats.ahead.waits(None);
-    assert!(case.takes(FIRST)?.moves);
+    let given = Assigned {
+        at: "2026-12-17T10:06:00+00:00".parse()?,
+        action: Action::review("developer", pull(URL).into()),
+        session: FIRST.to_owned(),
+        group: vec!["developer".to_owned()],
+    };
+    case.seats.desk.roster(given.clone().into(), "seats");
+    let next = || case.duty.chats.next(&BTreeMap::new(), &|_| true);
+    let to = |next: Vec<Next>| next.into_iter().map(|one| one.action.to_string());
+    let row = ["developer/work/T-0001/Wall"];
+    assert!(to(next()?).eq(row), "the row goes first");
+    // The row is let go.
+    plan("free (developer)")?;
+    assert!(to(next()?).eq([given.action.to_string()]));
     Ok(())
 }
 

@@ -97,7 +97,6 @@ impl Fake {
             home: Home::at("/Users/someone"),
             build: Build::compiled(),
             settings: None,
-            servers: WakeServers::of(&Build::compiled()).expect("wake.toml reads"),
             env,
             deadline: WAKE_LIMIT.unsigned_abs(),
         };
@@ -233,6 +232,22 @@ fn a_wake_reads_its_roles_settings_and_falls_back_to_the_defaults() {
     }
 }
 
+/// Breaks: go by the tool servers of the start, and a member's tools are those of an older file; or start a claude without
+/// them where the file does not read.
+#[test]
+fn a_wake_goes_by_the_tool_servers_that_the_build_names_then() {
+    let mut fake = Fake::claude(&recording(r#"{"session_id": "c-next"}"#));
+    let build = tempfile::tempdir().expect("a folder");
+    fake.resume.build = Build::at(build.path());
+    let file = build.path().join("wake.toml");
+    assert!(fake.wake("local_peer").0.is_ok(), "no file, no server");
+    fs::write(&file, "[server.browser]\n").expect("a server without its address");
+    let (answer, pids) = fake.wake("local_peer");
+    let why = answer.expect_err("the file does not read").to_string();
+    assert!(why.contains("wake.toml"), "{why}");
+    assert!(pids.is_empty(), "no claude starts");
+}
+
 #[test]
 fn a_wake_continues_its_conversation_with_its_profile_and_its_prompt_last_in_its_own_environment()
  {
@@ -240,16 +255,14 @@ fn a_wake_continues_its_conversation_with_its_profile_and_its_prompt_last_in_its
     let (answer, pids) = fake.wake("local_peer");
     assert_eq!(answer, Ok(Some("c-next".to_owned())));
     assert_eq!(pids.len(), 1);
-    let flags = Profile::new("dev-2", RoleSettings::default())
-        .argv(&fake.resume.home, &fake.resume.servers);
+    let servers = WakeServers::of(&fake.resume.build).expect("wake.toml reads");
+    let flags =
+        Profile::new("dev-2", RoleSettings::default()).argv(&fake.resume.home, &servers);
     assert!(
         !flags.is_empty(),
         "a developer's wake refuses its unused tools"
     );
-    assert!(
-        !fake.resume.servers.is_empty(),
-        "the wake is handed a server"
-    );
+    assert!(!servers.is_empty(), "the wake is handed a server");
     let mut expected: Vec<String> = [
         "-p",
         "--resume",

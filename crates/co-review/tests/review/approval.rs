@@ -247,8 +247,17 @@ impl Shop<'_> {
         Ok(shop)
     }
 
-    /// The desk whose task links the PR, approved there by its peer and its team lead.
+    /// The desk whose task links the PR, approved there by each reviewer that its repository asks for.
     fn desk(&self) -> Outcome<Desk> {
+        let desk = self.unaudited()?;
+        let needs = ["developer", "team-lead", "security-auditor"];
+        let approves = approve(&self.pr.to_string(), "security-auditor", &needs);
+        desk.write_as("security-auditor", approves)?;
+        Ok(desk)
+    }
+
+    /// The same without the approve of the auditor.
+    fn unaudited(&self) -> Outcome<Desk> {
         let url = self.pr.to_string();
         let desk = Desk::open()?.with_second_repo()?;
         let linked = PrLinked {
@@ -588,15 +597,8 @@ fn any_other_stop_refuses_first() -> Outcome {
     let why = shop.refused(&shop.desk()?)?;
     assert!(why.contains("draft"), "{why}");
 
-    // As the verdicts on a changed workflow name them, which says what the checks run.
     let shop = Shop::open()?;
-    let desk = shop.desk()?;
-    let needs = ["developer", "team-lead", "security-auditor"];
-    desk.write_as(
-        "team-lead",
-        approve(&shop.pr.to_string(), "team-lead", &needs),
-    )?;
-    let why = shop.refused(&desk)?;
+    let why = shop.refused(&shop.unaudited()?)?;
     assert!(why.contains("security-auditor"), "{why}");
     Ok(())
 }

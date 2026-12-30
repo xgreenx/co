@@ -1,4 +1,4 @@
-//! `msg`: the company's messages, and the ringer that wakes their readers.
+//! `msg`: the company's messages, and what the ringer that wakes their readers knows.
 
 mod asks;
 mod changed;
@@ -126,7 +126,7 @@ impl fmt::Display for StaysOpen {
 /// `msg`: the company's messages.
 #[derive(Debug, Subcommand)]
 pub enum MsgArgs {
-    /// The company's messages: send to a session, a role or the manager; read; wait; ring.
+    /// The company's messages: send to a session, a role or the manager; read; wait.
     #[command(subcommand, name = "msg")]
     Msg(MsgCommand),
 }
@@ -137,7 +137,9 @@ pub enum MsgCommand {
     /// The caller's own mail, asked of the store's daemon.
     #[command(flatten)]
     Mail(Box<Msg>),
-    /// Ring and wake members for the co daemon's messages until stopped; launchd runs it, as no member's session.
+    /// Stays until it is stopped and rings nobody: the daemon does.
+    // `co commands` names no command without help: whoever tries this program knows by it that the daemon rings.
+    #[command(hide = true, disable_help_flag = true)]
     Ring(ring::Ring),
 }
 
@@ -216,7 +218,7 @@ impl Command for MsgArgs {
                 }
                 Ok(code)
             }
-            MsgArgs::Msg(MsgCommand::Ring(ring)) => ring.run(ctx.company.build()),
+            MsgArgs::Msg(MsgCommand::Ring(ring)) => Ok(ring.run(ctx.company.build())),
         }
     }
 }

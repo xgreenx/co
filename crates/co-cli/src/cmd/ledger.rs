@@ -79,7 +79,6 @@ use co_messages::{
         Outgoing,
         Received,
     },
-    members::Holding as _,
     messages::room::Room,
     queue::QueueCheck,
 };

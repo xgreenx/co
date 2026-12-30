@@ -649,6 +649,23 @@ impl Task {
         }
     }
 
+    /// Who gave the verdicts in `thread`, which is that of `change`, for its seat of `group`, the newest first, each with when: none
+    /// of its author's as that.
+    pub fn gave<'t>(
+        &'t self,
+        (change, group): (&'t impl NamesChange, &'t Group),
+        thread: &'t [Entry<'t>],
+    ) -> impl Iterator<Item = (&'t str, At)> {
+        let author = self.self_reviewer(change);
+        let given = thread.iter().rev().filter(move |entry| {
+            let voice = self.voice(entry);
+            let own = voice.act == VerdictAct::Work && author == Some(voice.member);
+            let counted = entry.counted();
+            counted.is_some_and(|verdict| verdict.role.is_in(group)) && !own
+        });
+        given.map(|entry| (self.member_id(&entry.event.session), entry.event.at))
+    }
+
     /// Who speaks in `entry`'s verdict, and its position; none for a message.
     fn seat<'t>(&'t self, entry: &Entry<'t>) -> Option<(Voice<'t>, &'t str)> {
         let verdict = entry.verdict()?;

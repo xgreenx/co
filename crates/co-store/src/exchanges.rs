@@ -122,11 +122,14 @@ impl Exchanges {
         let Some(exchanges) = Exchanges::of(&set.build)? else {
             return Ok(BTreeSet::new());
         };
-        let served = roster
-            .members()
-            .iter()
-            .filter(|member| exchanges.keeps(member, roster));
-        Ok(served.map(|member| member.session.clone()).collect())
+        Ok(exchanges.of_staff(roster))
+    }
+
+    /// The same, by this rule.
+    pub fn of_staff(&self, roster: &Roster) -> BTreeSet<String> {
+        let members = roster.members().iter();
+        let served = members.filter(|member| self.keeps(member, roster));
+        served.map(|member| member.session.clone()).collect()
     }
 
     /// Whether the conversation that `member` of `roster` runs is stored and comes back with its piece of work.

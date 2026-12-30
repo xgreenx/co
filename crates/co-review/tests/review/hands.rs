@@ -61,12 +61,15 @@ use co_store::{
     action::Action,
     log::LogRow as _,
     roster::{
+        Assigned,
         Began,
         Change,
         Directory,
         Holds,
         Lent,
+        Released,
         Session,
+        Why,
     },
     store::Handed,
     task::Tasks as _,
@@ -1272,9 +1275,10 @@ fn a_member_names_the_conversation_that_its_own_chat_runs_alone() -> Outcome {
     Ok(())
 }
 
-/// Break: let a member hand in the daemon's word that it began their conversation, and they write their own proof.
+/// Breaks: let a member hand in the daemon's word that it began their conversation, and they write their own proof; or that they
+/// have a review, or that their conversation knows one that nobody gave them, and they read its mail.
 #[test]
-fn the_daemon_alone_says_that_it_began_a_conversation() -> Outcome {
+fn the_daemon_alone_says_what_it_began_and_who_has_a_review() -> Outcome {
     let mut case = Case::open()?;
     case.runs = Some("c-1");
     let line = |begun| -> Outcome<String> {
@@ -1289,10 +1293,46 @@ fn the_daemon_alone_says_that_it_began_a_conversation() -> Outcome {
         Ok(Change::Holds(holds).line()?)
     };
     let path = "staff/events.jsonl";
+    let refuses = |case: &Case, line: &str| -> Outcome {
+        let refused = case.adds("developer", path, line)?;
+        assert!(
+            matches!(refused, Err(NotHanded::Kind { .. })),
+            "{line}: {refused:?}"
+        );
+        Ok(())
+    };
+    refuses(&case, &line(false)?)?;
+    let assigned = Assigned {
+        at: AT.parse::<At>()?,
+        action: Action::review("developer", pull(URL).into()),
+        session: "local_developer".to_owned(),
+        group: vec!["developer".to_owned()],
+    };
+    refuses(&case, &Change::from(assigned.clone()).line()?)?;
+    let released = Released {
+        at: assigned.at,
+        action: assigned.action.clone(),
+        session: assigned.session.clone(),
+        group: assigned.group.clone(),
+        why: Why::GivenBack,
+    };
+    refuses(&case, &Change::from(released).line()?)?;
+    case.desk.staff(assigned.into())?;
     assert_eq!(case.adds("developer", path, &line(false)?)?, Ok(()));
-    let refused = case.adds("developer", path, &line(true)?)?;
+    refuses(&case, &line(true)?)
+}
+
+/// Break: go by the date that a member writes, and its take stays the newest whoever takes the row after it.
+#[test]
+fn no_take_is_dated_ahead() -> Outcome {
+    let case = Case::open()?;
+    let now = case.event("developer", takes("Menu"))?;
+    assert_eq!(case.adds("developer", &case.log(), &now)?, Ok(()));
+    let ahead = now.replace(AT, "2099-01-01T00:00:00+00:00");
+    assert_ne!(ahead, now);
+    let refused = case.adds("developer", &case.log(), &ahead)?;
     assert!(
-        matches!(refused, Err(NotHanded::Kind { .. })),
+        matches!(refused, Err(NotHanded::Ahead { .. })),
         "{refused:?}"
     );
     Ok(())

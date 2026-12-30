@@ -211,6 +211,8 @@ pub struct State {
     waits: Result<Option<Critical>, Refusal>,
     /// The files it changes, once somebody asked for them.
     pub(crate) files: OnceLock<Option<Vec<FileDiff>>>,
+    /// Why GitHub did not tell the files as its reviews were counted, by what the verdicts wrote down then; none where it did.
+    pub(crate) unlisted: OnceLock<String>,
     /// What GitHub says of the facts on which it moves a pinned line, once somebody asked.
     pin: OnceLock<Pin>,
 }
@@ -654,6 +656,31 @@ pub struct Approved {
     asks: Option<Asks>,
 }
 
+/// The files of one request, read from GitHub once, by whoever asks first.
+struct Listed<'g, G> {
+    github: &'g G,
+    /// None where GitHub may have cut the list short.
+    files: OnceLock<Option<Vec<FileDiff>>>,
+    /// Why it did not tell them.
+    unlisted: OnceLock<String>,
+}
+
+impl<G: GitHub> ChangedPaths for Listed<'_, G> {
+    /// None too where GitHub does not answer, which [`State::unlisted`] keeps: all else that was read is told still.
+    fn paths(&self, pr: &PullRequestRef) -> Result<Option<Vec<String>>, GitHubError> {
+        if self.files.get().is_none() {
+            match self.github.whole_files(pr) {
+                Ok(read) => _ = self.files.set(read),
+                Err(error) => {
+                    self.unlisted.get_or_init(|| error.to_string());
+                }
+            }
+        }
+        let files = self.files.get().and_then(Option::as_deref);
+        Ok(files.map(FileDiff::all_paths))
+    }
+}
+
 impl Approved {
     /// What the approves of `pr` that count at `head` come to in `listing`, by what `carry` and `files` tell; nothing while
     /// no task links it.
@@ -662,7 +689,7 @@ impl Approved {
         config: &Config,
         files: &F,
         carry: &mut C,
-        (pr, head): (&PullRequestRef, &Sha),
+        ((pr, head), is_merged): ((&PullRequestRef, &Sha), bool),
     ) -> Result<Approved, MissingError<C::Error>> {
         let Some(task) = listing.task_of(&pr.into()) else {
             return Ok(Approved::default());
@@ -672,6 +699,7 @@ impl Approved {
             config,
             files,
             allowed: OwnChecks::<()>::allowed(&config.approvals.merge, pr, links),
+            is_merged,
         };
         let mut turns = task.turns(carry);
         let missing = turns.missing(pr, head, &own)?;
@@ -1031,10 +1059,24 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         } = self.recorded(pr, &standing.ci.head)?;
         let base = &tips.base.tip;
         let task = reviews.as_ref().map(|(task, _)| task.as_str());
+        let listed = Listed {
+            github,
+            files: files().map_or_else(OnceLock::new, OnceLock::from),
+            unlisted: OnceLock::new(),
+        };
         let state = State {
             at,
             tests: self.tested(&standing, base, task),
-            approved: self.approved(github, pr, &standing.ci.head)?,
+            approved: Approved::read(
+                &self.store.as_ref().tasks()?,
+                self.config,
+                &listed,
+                self.carry.as_mut(),
+                (
+                    (pr, &standing.ci.head),
+                    standing.merge.state == PrState::Merged,
+                ),
+            )?,
             reviews,
             covers,
             is_of_several,
@@ -1045,7 +1087,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             holds: self.holds.on(pr),
             standing,
             waits: Ok(None),
-            files: files().map_or_else(OnceLock::new, OnceLock::from),
+            files: listed.files,
+            unlisted: listed.unlisted,
             pin: OnceLock::new(),
         };
         self.judge_pin(github, pr, &state);
@@ -1231,7 +1274,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             self.config,
             kept.files,
             &mut kept.carry,
-            at_head,
+            (at_head, kept.merge.state == PrState::Merged),
         ) {
             Ok(approved) => approved,
             Err(MissingError::Carry(_)) => {
@@ -1272,6 +1315,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 .then(|| Tested::by_no_row(&pr.repo)),
             waits: Ok(None),
             files: OnceLock::new(),
+            unlisted: OnceLock::new(),
             pin: OnceLock::new(),
         };
         Ok(Partly { state, gaps })
@@ -1305,17 +1349,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
     }
 
-    /// What the approves of `pr` that count at `head` come to; nothing while no task links it.
-    fn approved(
-        &mut self,
-        github: &impl GitHub,
-        pr: &PullRequestRef,
-        head: &Sha,
-    ) -> Result<Approved, CompanyError> {
-        self.stored_reviews(github).of(pr, head)
-    }
-
-    /// The approves of the store's tasks, carried as this company carries them.
+    /// The approves of the store's tasks for merged requests, carried as this company carries them.
     pub fn stored_reviews<'r, G: GitHub>(
         &'r mut self,
         github: &'r G,
@@ -1344,6 +1378,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             config: self.config,
             files: github,
             allowed: false,
+            is_merged: false,
         };
         Ok(task.turns(self.carry.as_mut()).missing(pr, head, &own)?)
     }
@@ -1362,7 +1397,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             self.config,
             github,
             self.carry.as_mut(),
-            (pr, head),
+            ((pr, head), false),
         )?;
         if listing.task_of(&pr.into()).is_none() {
             return Ok(approved.lacks());
@@ -1594,7 +1629,7 @@ impl<G: GitHub> StoredReviews<'_, G> {
             self.config,
             self.github,
             carry,
-            (pr, head),
+            ((pr, head), true),
         )?)
     }
 }

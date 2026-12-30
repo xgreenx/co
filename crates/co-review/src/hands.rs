@@ -48,6 +48,7 @@ use co_store::{
         Action,
         Endings,
     },
+    assignments::Assignments,
     log::LogRow as _,
     order::{
         self,
@@ -57,6 +58,7 @@ use co_store::{
         self,
         Directory,
         Roster,
+        SeatOf,
         Session,
         TellsConversation,
     },
@@ -477,6 +479,7 @@ impl Giver<'_> {
                 return Err(self.poses(message.role.as_str()));
             }
             Body::Taken(taken) => {
+                self.not_ahead(path, event.at)?;
                 if taken.member != self.asking.member.as_str() {
                     return Err(self.another(path, &taken.member));
                 }
@@ -495,7 +498,10 @@ impl Giver<'_> {
                 may => may?,
             },
             Body::RowOpened(opened) => self.may_end(task, path, &opened.row)?,
-            Body::WentBack(back) => self.may_sum_up_row(task, path, &back.row)?,
+            Body::WentBack(back) => {
+                self.not_ahead(path, event.at)?;
+                self.may_sum_up_row(task, path, &back.row)?;
+            }
             Body::Summed(summed) => {
                 self.may_sum_up_lent(task, path, &summed.row)?;
             }
@@ -664,13 +670,21 @@ impl Giver<'_> {
         Err(self.theirs(&task, action.to_string()))
     }
 
-    /// Refused where `holds` tells of another conversation than the one that hands it in, or of the work on a row that another
-    /// member took last, or nobody did: whoever goes on with the row gets the conversation that knows it.
+    /// Refused where `holds` tells of another conversation than the one that hands it in; of the work on a row that another
+    /// member took last, or nobody did: whoever goes on with the row gets the conversation that knows it; or of a review, a draft
+    /// or a research that is new to the conversation and that the daemon did not give this member.
     fn may_know(&self, path: &str, holds: &roster::Holds) -> Result<(), NotHanded> {
         let unread = |error: &dyn fmt::Display| NotHanded::unread(path, error);
         let staff = self.store.roster().map_err(|error| unread(&error))?;
         self.runs_conversation(path, &holds.conversation, &staff)?;
+        let member = self.asking.member.as_str();
+        let known = staff.known_to(member, &holds.conversation);
         for action in &holds.actions {
+            let is_daemons = matches!(action.act, Act::Research(_))
+                || SeatOf::act(&action.act).is_some();
+            if is_daemons && !known.contains(action) && !self.has_seat(path, action)? {
+                return self.holds(Hands::Daemon, path, "holds");
+            }
             let Act::Work(row) = &action.act else {
                 continue;
             };
@@ -684,8 +698,21 @@ impl Giver<'_> {
         Ok(())
     }
 
-    /// Refused where a line of the staff log is dated after now: its newest line says who has an action, so one dated ahead
-    /// would keep that from everybody.
+    /// Whether this member has the seat that `action` is done from.
+    fn has_seat(&self, path: &str, action: &Action) -> Result<bool, NotHanded> {
+        let unread = |error: &dyn fmt::Display| NotHanded::unread(path, error);
+        let staff = self.store.roster().map_err(|error| unread(&error))?;
+        let shown = Endings::of(self.store).shown(action);
+        let shown = shown.map_err(|error| unread(&error))?;
+        let have = Assignments::seats(self.store, (&staff, &BTreeSet::new()));
+        let have = have.map_err(|error| unread(&error))?;
+        let member = self.asking.member.as_str();
+        let mut own = have.iter().filter(|one| one.session == member);
+        Ok(own.any(|one| one.action == shown))
+    }
+
+    /// Refused where a line is dated after now: the newest line says who has an action, so one dated ahead would keep that from
+    /// everybody.
     fn not_ahead(&self, path: &str, at: At) -> Result<(), NotHanded> {
         match Timestamp::from(at) > self.store.now() {
             true => Err(NotHanded::Ahead {
@@ -943,6 +970,13 @@ impl Giver<'_> {
                     roster::Change::Lent(_) => {
                         return self.holds(Hands::Daemon, path, "lent");
                     }
+                    // It gives the mail of a review.
+                    roster::Change::Assigned(_) => {
+                        return self.holds(Hands::Daemon, path, "assigned");
+                    }
+                    roster::Change::Released(_) => {
+                        return self.holds(Hands::Daemon, path, "released");
+                    }
                     // The daemon alone says what it began: a member would write its own proof.
                     roster::Change::Holds(holds) if holds.begun => {
                         return self.holds(Hands::Daemon, path, "holds");
@@ -963,7 +997,7 @@ impl Giver<'_> {
                         let staff = self.store.roster();
                         let staff =
                             staff.map_err(|error| NotHanded::unread(path, error))?;
-                        let after = staff.after(&began);
+                        let after = staff.after(began.clone());
                         self.runs_conversation(path, &began.conversation, &after)?;
                     }
                     _ => {}

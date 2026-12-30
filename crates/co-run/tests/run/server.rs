@@ -49,38 +49,50 @@ use super::{
     pack::Repository as _,
 };
 
-/// Goes into the folder that the fence opens as the checkout, notes how it was called, and starts the command.
+/// Goes into the folder that the fence opens as the checkout, notes how it was called, and starts the command. The program of a
+/// reading stands at its fixed path inside alone.
 const FENCE: &str = r#"#!/bin/bash
 printf '%s\n' "$*" > "${0%/*}/fenced"
 while [ "$1" != -- ]; do
   [[ "$1 $3" != "--bind "*/checkout ]] || at=$2
+  [[ "$1 $3" != "--ro-bind "*/reading/* ]] || own=$2
   shift
 done
 shift
-cd "$at" && exec "$@"
+cd "$at"
+[ -z "$own" ] || { shift; exec "$own/co" "$@"; }
+exec "$@"
 "#;
-/// The call: its input and output are those of the server's thread, which leaves its code in the third pipe.
+/// The program that reads commits: its answer is what it was asked, and it prints what stands built.
+const READS: &str = r#"#!/bin/bash
+echo "$*" > "$5"
+cat built 2> /dev/null
+echo read >> built
+"#;
+/// The call: its input and output are those of the server's thread, which leaves its code in the third pipe. Its input
+/// ends before it takes the code: the thread goes on to the next call then, and would hear this one's end in its place.
 const CALL: &str = r#"#!/bin/bash
 cat <&0 > "$1/in" &
 cat "$1/out"
+kill $! 2> /dev/null
+wait $! 2> /dev/null
 read -r code < "$1/code"
 exit "$code"
 "#;
 
+/// The commit that the machine's program is built from.
+pub(crate) const CO: &str = "3333333333333333333333333333333333333333";
+
 /// A clone, and the machine that runs its commands.
-struct World {
+pub(crate) struct World {
     top: TempDir,
-    server: Server,
+    pub(crate) server: Server,
 }
 
 /// The files of a clone's commit.
 struct Tree<'a>(&'a Path, Sha);
 
 impl Carries for Tree<'_> {
-    fn tar(&self) -> Result<Vec<u8>, Stays> {
-        Err(Stays::Here("no script takes the files here".to_owned()))
-    }
-
     fn pack(&self, held: Option<&Sha>) -> Result<Pack, Stays> {
         let joined = self.0.with_file_name("joined");
         Pack::of(self.0, &self.1, held, &joined, &System::default())
@@ -111,7 +123,7 @@ impl<F: FnOnce()> Write for Hears<'_, F> {
 }
 
 impl World {
-    fn new() -> Outcome<World> {
+    pub(crate) fn new() -> Outcome<World> {
         let top = tempfile::tempdir()?;
         let at = |name: &str| top.path().join(name);
         at("fence").script(FENCE)?;
@@ -120,10 +132,16 @@ impl World {
         fs::create_dir(at("clone"))?;
         fs::create_dir(at("home"))?;
         fs::write(at("events"), "oom 1\noom_kill 1\n")?;
+        let own = at("home/programs").join(CO);
+        fs::create_dir_all(&own)?;
+        own.join("co").script(READS)?;
+        fs::write(own.join("clippy"), "0123abcd\n")?;
         let server = Server {
             home: at("home"),
             fence: at("fence"),
             prepares: at("prepares"),
+            program: at("home/programs").join(CO),
+            foundry: at("foundry"),
             events: at("events"),
             longest: Duration::from_secs(30),
             says: Duration::from_millis(50),
@@ -137,7 +155,7 @@ impl World {
         Ok(world)
     }
 
-    fn at(&self, name: &str) -> PathBuf {
+    pub(crate) fn at(&self, name: &str) -> PathBuf {
         self.top.path().join(name)
     }
 
@@ -150,8 +168,8 @@ impl World {
         self.at("home/work/ada/loom").join(name)
     }
 
-    /// How the machine is called, whose program answers one call.
-    fn machine(&self) -> Outcome<Machine> {
+    /// The call to the machine, whose program answers one after another.
+    pub(crate) fn call(&self) -> Outcome<Vec<String>> {
         let pipes = tempfile::tempdir_in(self.top.path())?.keep();
         for pipe in ["in", "out", "code"] {
             mkfifo(&pipes.join(pipe), Mode::S_IRWXU)?;
@@ -159,17 +177,23 @@ impl World {
         let words = [self.at("call"), pipes.clone()];
         let server = self.server.clone();
         thread::spawn(move || -> io::Result<()> {
-            let input = File::open(pipes.join("in"))?;
-            let output = File::create(pipes.join("out"))?;
-            let code = server.answers(input, output.into(), &System::default());
-            fs::write(pipes.join("code"), format!("{code}\n"))
+            loop {
+                let input = File::open(pipes.join("in"))?;
+                let output = File::create(pipes.join("out"))?;
+                let code = server.answers(input, output.into(), &System::default());
+                fs::write(pipes.join("code"), format!("{code}\n"))?;
+            }
         });
-        let program = words.map(|word| word.display().to_string());
+        Ok(words.map(|word| word.display().to_string()).into())
+    }
+
+    /// How the machine is called.
+    fn machine(&self) -> Outcome<Machine> {
         Ok(Machine {
-            program: Some(Reach::Program(program.into())),
+            call: Reach::Program(self.call()?),
             opens: Duration::from_secs(20),
             silent: Duration::from_secs(20),
-            ..Machine::through(self.at("nobody"), None)
+            kept: 2_000_000,
         })
     }
 
@@ -416,7 +440,7 @@ fn a_connection_that_breaks_in_the_files_spoils_no_later_run() -> Outcome {
     let world = World::new()?;
     world.adds("main")?;
     world.adds("one")?;
-    let order = r#"{"repo":"ada/loom","branch":"one","command":["true"]}"#;
+    let order = r#"{"repo":"ada/loom","branch":"one","asks":{"run":["true"]}}"#;
     let sent = world.at("sent");
     fs::write(&sent, format!("{order}\n{} 400\nPACK", "1".repeat(40)))?;
     let output = File::create(world.at("said"))?;
@@ -522,7 +546,7 @@ fn an_order_that_never_runs_there_says_why() -> Outcome {
         Ok((code, fs::read_to_string(world.at("said"))?))
     };
     let order = |repo: &str, branch: &str, command: &str| {
-        format!(r#"{{"repo":"{repo}","branch":"{branch}","command":[{command}]}}"#)
+        format!(r#"{{"repo":"{repo}","branch":"{branch}","asks":{{"run":[{command}]}}}}"#)
     };
     for (order, why) in [
         ("cargo test".to_owned(), "the order does not read"),

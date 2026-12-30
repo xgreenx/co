@@ -21,6 +21,7 @@ use co_core::{
     Doer,
     LintsPassed,
     PrLinked,
+    PrSettled,
     PrState,
     PullRequestRef,
     Refusal,
@@ -319,7 +320,7 @@ fn left(why: &str) -> Result<Standing, Refusal> {
 
 /// The staffed task with request 9 open, its author's complete line for it, the switch on, and the duty.
 pub(crate) struct Desk {
-    tasks: TaskFolder,
+    tasks: Arc<TaskFolder>,
     room: Arc<Room>,
     judge: Judge,
     merges: Merges,
@@ -378,7 +379,7 @@ impl Desk {
             judged: Judged::default(),
         };
         let desk = Desk {
-            tasks,
+            tasks: Arc::new(tasks),
             room,
             judge,
             merges,
@@ -777,6 +778,42 @@ fn a_request_that_merged_while_its_line_was_judged_is_told_to_nobody() {
         room.add(vec![merged]).expect("a record");
     });
     assert_eq!(desk.passes(0), Vec::<String>::new());
+}
+
+/// The merge answers its author's line at once, and the daemon's own stands until the log tells of the merge. Break: tell a lead of
+/// what a task has as merged, before its line is judged or once it was.
+#[test]
+fn a_request_that_its_task_has_as_merged_is_told_to_nobody() {
+    let own = || MergeLine {
+        by: WATCHER.to_owned(),
+        ..line("M-900002", SECOND, HEAD, true)
+    };
+    let settles = |tasks: &TaskFolder| {
+        let settled = PrSettled {
+            url: pull(SECOND).into(),
+            state: PrState::Merged,
+        };
+        tasks
+            .append("T-0001", &session(WATCHER), settled.into(), None)
+            .expect("its end");
+    };
+    let desk = || {
+        let desk = Desk::open();
+        desk.says(URL, Ok(Standing::Waits));
+        desk.add(Record::MergeLine(own()));
+        desk.says(SECOND, left("its author has no merge line open on it"));
+        desk
+    };
+    let mut before = desk();
+    settles(&before.tasks);
+    assert_eq!(before.passes(0), Vec::<String>::new());
+    assert_eq!(before.judge.rules().asked, [URL]);
+
+    let mut during = desk();
+    let tasks = Arc::clone(&during.tasks);
+    during.meanwhile(2, move |_| settles(&tasks));
+    assert_eq!(during.passes(0), Vec::<String>::new());
+    assert_eq!(during.judge.rules().asked, [URL, SECOND]);
 }
 
 /// Breaks: leave the last look out; or take what it finds for a judgement that failed for good.

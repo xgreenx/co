@@ -483,25 +483,31 @@ impl Mailroom {
         all.find_map(|(member, own)| holds(own).then_some(member.as_str()))
     }
 
-    /// The first open ask of the watcher's that says one of `texts` and is `member`'s: one of its own mail, or one that it
-    /// read at `action`, though its chat may run something else by now, or will read there.
+    /// The first open ask that calls `member` to its seat of the change that has `names`, whatever it says: one of its own
+    /// mail, or one that it read at `action`, though its chat may run something else by now, or will read there.
     pub fn called(
         &self,
         member: &str,
         action: Option<&Action>,
-        texts: &[&str],
+        names: &[ChangeName],
     ) -> Option<&Sent> {
-        let reads = action.is_some_and(|action| self.is_read_by(action, member));
-        let read = |sent: &&Sent| {
-            sent.sender == WATCHER
-                && texts.contains(&sent.text.as_str())
-                && (reads || self.index.traffic.received(member, sent.id))
+        let calls = |sent: &&Sent| {
+            let judges = sent.acts.iter().any(
+                |act| matches!(act, AskedAct::Verdict(change) if names.contains(change)),
+            );
+            // No act of its reader's ends the call for a draft.
+            let is_there = action.is_some() && sent.action().as_ref() == action;
+            sent.is_call() && (judges || is_there)
         };
+        let reads = action.is_some_and(|action| self.is_read_by(action, member));
+        let read = |sent: &&Sent| reads || self.index.traffic.received(member, sent.id);
         let there = || {
             let inbox = self.index.inboxes.get(&action?.place())?;
-            inbox.open().map(|ask| &ask.sent).find(read)
+            let open = inbox.open().map(|ask| &ask.sent);
+            open.filter(calls).find(read)
         };
-        self.inbox(member).told(texts).or_else(there)
+        let own = self.inbox(member).open().map(|ask| &ask.sent).find(calls);
+        own.or_else(there)
     }
 
     /// The ids of the watcher's open asks that say `text`, wherever they lie, whether somebody works there or not.

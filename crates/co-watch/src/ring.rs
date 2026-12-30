@@ -1,6 +1,6 @@
-//! The ringer, `co msg ring`: it rings each member that has daemon messages it was not yet rung for, and resumes a
-//! down member's session headless through a [`Waker`], in the Claude conversation it keeps as that member's last. A
-//! member's chat whose process ended is first called through a chat that runs ([`calls`]).
+//! The ringer: it rings each member that has messages it was not yet rung for, and resumes a down member's session headless
+//! through a [`Waker`], in the Claude conversation it keeps as that member's last. A member's chat whose process ended is
+//! first called through a chat that runs ([`calls`]).
 
 use std::{
     cell::OnceCell,
@@ -10,6 +10,10 @@ use std::{
     },
     io,
     ops::Not,
+    panic::{
+        self,
+        AssertUnwindSafe,
+    },
     path::{
         Path,
         PathBuf,
@@ -33,18 +37,22 @@ use co_core::{
     SessionsError,
     Whole as _,
     company::OWNER,
-    daemon::Daemon,
 };
 use co_messages::{
-    envelope::{
-        Due,
-        DueSet,
-        MessageId,
-        Overdue,
-        Prompting,
-        UnheardAsk,
-    },
+    envelope::MessageId,
     messages::Ring,
+    msg::{
+        due::{
+            Due,
+            DueSet,
+            Overdue,
+            Prompting,
+        },
+        notices::{
+            TellsWakes,
+            UnheardOf,
+        },
+    },
 };
 use co_session::{
     session::SessionId,
@@ -185,8 +193,19 @@ pub struct Ringer {
     waker: Arc<dyn Waker>,
     doorbell: Arc<dyn Ring + Send + Sync>,
     clock: Arc<dyn Clock + Send + Sync>,
-    daemon: Arc<dyn Daemon + Send + Sync>,
+    notices: Arc<dyn TellsWakes>,
     kept: Mutex<Kept>,
+}
+
+/// Why a tick did not run to its end.
+#[derive(Debug, thiserror::Error)]
+pub enum TickError {
+    /// Its state did not save.
+    #[error(transparent)]
+    State(#[from] StateError),
+    /// The log says where.
+    #[error("the tick panicked")]
+    Panicked,
 }
 
 /// The ringer's state, saved, and what it keeps for this run alone.
@@ -565,8 +584,8 @@ pub struct Ports {
     pub doorbell: Arc<dyn Ring + Send + Sync>,
     /// Now.
     pub clock: Arc<dyn Clock + Send + Sync>,
-    /// The daemon, which posts the ringer's notices.
-    pub daemon: Arc<dyn Daemon + Send + Sync>,
+    /// Who is told what the ringer sees.
+    pub notices: Arc<dyn TellsWakes>,
 }
 
 /// How a wake whose claude a ringer killed past [`WAKE_LIMIT`] ended.
@@ -644,7 +663,7 @@ impl Ringer {
             waker: ports.waker,
             doorbell: ports.doorbell,
             clock: ports.clock,
-            daemon: ports.daemon,
+            notices: ports.notices,
             kept: Mutex::new(Kept {
                 file,
                 state,
@@ -659,7 +678,24 @@ impl Ringer {
         })
     }
 
-    /// One tick over `due`, the daemon's last `msg.due` answer, none when it gave none. It first ends the record of
+    /// What comes before anybody is served: under the owner's hold each wake that an earlier ringer left is asked to end, and one
+    /// that runs past [`WAKE_LIMIT`] is killed. It tells nobody: the first tick does, and ends the records of those that are gone.
+    pub fn begin(&self) -> Result<(), StateError> {
+        self.stop_left(&mut self.kept());
+        match self.staff.read().held() {
+            Some(true) => self.end_wakes(),
+            Some(false) | None => Ok(()),
+        }
+    }
+
+    /// Whether a wake of `member` is claimed or runs. A tick that claims one meanwhile is waited for: who wrote down before
+    /// that the chat is exchanged knows by the answer that no wake comes any more.
+    pub fn wakes(&self, member: &str) -> bool {
+        let kept = self.kept();
+        kept.state.wakes.keys().any(|one| one.as_str() == member)
+    }
+
+    /// One tick over `due`, the last answer on what is due, none when there was none. It first ends the record of
     /// each wake an earlier ringer left whose claude no longer runs. Under the owner's hold it then ends the wakes that
     /// run and does nothing else. With no roster read it does nothing else either, so it neither wakes a member a hold
     /// may cover nor ends a wake no hold covers, and with no session records read it wakes no member whose session may
@@ -670,8 +706,21 @@ impl Ringer {
     /// rings no live session. A live session that sits idle on what it was rung for is rung a second time, and then the
     /// messages' senders are told; one idle after a turn its plan's limit ended is told to go on once the plan answers.
     /// Both wait [`IDLE_LIMIT`], which the loop's minute tick finds past. It reads the staff once, and the cuts once a
-    /// member it would wake is down, however many members are due.
-    pub fn tick(&self, due: Option<&DueSet>) -> Result<Tick, StateError> {
+    /// member it would wake is down, however many members are due. One that panics leaves the state as it was saved last, so
+    /// the next one claims anew what it had claimed.
+    pub fn tick(&self, due: Option<&DueSet>) -> Result<Tick, TickError> {
+        let ticked = panic::catch_unwind(AssertUnwindSafe(|| self.ticks(due)));
+        match ticked {
+            Ok(tick) => Ok(tick?),
+            Err(_) => {
+                let mut kept = self.kept();
+                kept.state = kept.file.state().clone();
+                Err(TickError::Panicked)
+            }
+        }
+    }
+
+    fn ticks(&self, due: Option<&DueSet>) -> Result<Tick, StateError> {
         self.kept().ticked = Some(self.clock.now());
         self.settle();
         let staff = self.staff.read();
@@ -857,14 +906,22 @@ impl Ringer {
             return Err(error);
         }
         drop(kept);
-        for ask in unheard {
-            self.tell_senders(&ask);
-        }
-        for (member, since) in stopped {
-            self.go_on(&member, since);
-        }
-        for ask in uncalled {
-            self.tell_uncalled(&ask);
+        let tells = || {
+            for ask in unheard {
+                self.tell_senders(&ask);
+            }
+            for (member, since) in stopped {
+                self.go_on(&member, since);
+            }
+            for chat in uncalled {
+                self.tell_uncalled(&chat);
+            }
+        };
+        // The wakes are claimed and saved: they start whatever becomes of a word to others.
+        if panic::catch_unwind(AssertUnwindSafe(tells)).is_err() {
+            tracing::error!(
+                "co_watch::ring: a notice panicked; a later tick tells what is left"
+            );
         }
         Ok(tick)
     }
@@ -878,7 +935,7 @@ impl Ringer {
         tick: &mut Tick,
         member: &CompanySession,
         ids: &[MessageId],
-    ) -> Option<UnheardAsk> {
+    ) -> Option<UnheardOf> {
         let now = self.clock.now();
         let rung = kept.state.rung.get_mut(member)?;
         let untold = |id: &&MessageId| rung.ids.contains(id) && !rung.told.contains(id);
@@ -901,7 +958,7 @@ impl Ringer {
                 }
                 None
             }
-            Step::Again => Some(UnheardAsk {
+            Step::Again => Some(UnheardOf {
                 member: member.clone(),
                 ids: waiting,
             }),

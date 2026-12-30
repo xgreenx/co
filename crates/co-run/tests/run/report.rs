@@ -32,7 +32,7 @@ use flate2::{
 use tempfile::TempDir;
 
 use crate::{
-    Tar,
+    Plain,
     away::{
         Bench,
         Outcome,
@@ -89,16 +89,14 @@ impl Programs {
         let words = shlex::try_join(words.iter().map(String::as_str))?;
         let folder = self.folder().display();
         let call = self.folder().join("call.sh");
-        let word = "0123456789abcdef0123456789abcdef";
         fs::write(
             &call,
             format!(
-                "echo 'started 7 {word}'\ncd '{folder}'\nexport PATH='{folder}':\"$PATH\" SECONDS={seconds}\n\
-                 {words} < /dev/null 2>&1\ncode=$?\necho\necho \"ended {word} $code 9\"\nexit $code\n"
+                "echo begins\ncd '{folder}'\nexport PATH='{folder}':\"$PATH\" SECONDS={seconds}\n\
+                 {words} < /dev/null 2>&1\nexit $?\n"
             ),
         )?;
         let machine = Machine {
-            program: None,
             call: Reach::Program(vec!["/bin/sh".to_owned(), call.display().to_string()]),
             opens: Duration::from_secs(20),
             silent: Duration::from_secs(60),
@@ -107,7 +105,7 @@ impl Programs {
         let mut log = Vec::new();
         let ends = machine.run(
             &job,
-            &Tar(b"the files"),
+            &Plain(b"the files"),
             &self.folder().join("7.waits"),
             &mut [Part {
                 command: &job.command,

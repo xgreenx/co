@@ -5,6 +5,7 @@
 
 mod action;
 mod alone;
+mod assignments;
 mod back;
 mod beside;
 mod board;

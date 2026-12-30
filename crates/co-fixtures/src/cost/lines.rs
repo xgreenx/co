@@ -184,8 +184,8 @@ const LINES: &[Line] = &[
             STAMP,
             Grows {
                 what: What::Asked,
-                each: 2,
-                why: "the head and the ends of each approved request, each kind in one call",
+                each: 3,
+                why: "the head, the files and the ends of each approved request, each kind in one call",
             },
             TALLY,
         ],
@@ -193,12 +193,12 @@ const LINES: &[Line] = &[
             Grows {
                 what: What::Calls,
                 each: 0,
-                why: "one call for the heads and one for the bases, which can move",
+                why: "one call for the heads, one for the files and one for the bases, which can move",
             },
             Grows {
                 what: What::Asked,
-                each: 2,
-                why: "the head and the base of each approved request",
+                each: 3,
+                why: "the head, the files and the base of each approved request",
             },
             TALLY,
         ],
@@ -236,7 +236,12 @@ const LINES: &[Line] = &[
         of: "calls",
         first: &[
             LOG,
-            STAMP,
+            Grows {
+                what: What::Looks,
+                each: 2,
+                why: "the staff's copy of the store and the look at who has which seat each ask for the time of each log, where the \
+                      program does not write the store alone",
+            },
             Grows {
                 what: What::Asked,
                 each: 3,
@@ -248,7 +253,11 @@ const LINES: &[Line] = &[
                 why: "the verdicts at each head, and what each reviewer has still to read",
             },
         ],
-        again: &[],
+        again: &[Grows {
+            what: What::Looks,
+            each: 1,
+            why: "who has which seat is read from the logs in each pass",
+        }],
     },
     Line {
         of: "overtime",

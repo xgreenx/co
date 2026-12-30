@@ -47,6 +47,7 @@ mod tree;
 mod turn;
 
 pub use away::{
+    AtDoor,
     Away,
     Branches,
     Calls,
@@ -58,13 +59,12 @@ pub use away::{
     Held,
     Host,
     Hosted,
-    JOB,
+    Install,
     Job,
     Leaves,
     Look,
     Machine,
     Offers,
-    PROGRAM,
     Pack,
     Part,
     Reach,

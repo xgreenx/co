@@ -13,7 +13,9 @@ use co_core::{
     Group,
     MANAGER,
     MergeTable,
+    NamesChange,
     PullRequestRef,
+    Repo,
     Sha,
 };
 use co_github::{
@@ -57,13 +59,7 @@ pub trait ChangedPaths {
 impl<G: GitHub> ChangedPaths for G {
     fn paths(&self, pr: &PullRequestRef) -> Result<Option<Vec<String>>, GitHubError> {
         let files = self.whole_files(pr)?;
-        Ok(files.map(|files| {
-            files
-                .iter()
-                .flat_map(FileDiff::paths)
-                .map(str::to_owned)
-                .collect()
-        }))
+        Ok(files.as_deref().map(FileDiff::all_paths))
     }
 }
 
@@ -76,6 +72,8 @@ pub struct OwnChecks<'a, F> {
     pub files: &'a F,
     /// Whether the merge table lets its tasks do so ([`OwnChecks::allowed`]).
     pub allowed: bool,
+    /// Whether it is merged: it needed what its reviews wrote down, whatever the settings ask for since.
+    pub is_merged: bool,
 }
 
 impl<F> OwnChecks<'_, F> {
@@ -89,6 +87,22 @@ impl<F> OwnChecks<'_, F> {
         let mut links = links.into_iter().peekable();
         links.peek().is_some()
             && links.all(|task| task.open() && table.on_own_checks(&pr.repo, &task.id))
+    }
+}
+
+impl Task {
+    /// The groups that `change` of `repo`, which changes `paths`, needs to merge: by the settings `config` and by the tags as
+    /// both stand now. Its merge and the call of its reviewers go by this one list. A merge takes no manager's verdict.
+    pub fn needs(
+        &self,
+        config: &Config,
+        (change, repo): (&impl NamesChange, &Repo),
+        paths: &[String],
+    ) -> Vec<Group> {
+        let tags: Vec<Group> = self.tagged_groups(change).into_iter().cloned().collect();
+        let mut groups = config.required(repo, paths, GateName::Merge, &tags);
+        groups.retain(|group| *group != [MANAGER]);
+        groups
     }
 }
 
@@ -112,22 +126,27 @@ impl<F: ChangedPaths> OwnChecks<'_, F> {
         ))
     }
 
-    /// The groups `pr` of `task` needs by the paths it changes now and by its tags, as [`Task::required_at`] tells them where
-    /// they were recorded. None where GitHub's list of its files may be cut short.
+    /// The groups that `pr` of `task` needs, by [`Task::needs`]; `recorded`, which its reviews wrote down, where it is merged,
+    /// where GitHub's list of its files may be cut short, and for a change of a file with a pinned line alone, whose reviews
+    /// judged the line.
     fn required(
         &self,
         pr: &PullRequestRef,
         task: &Task,
-    ) -> Result<Option<Vec<Group>>, GitHubError> {
+        recorded: Vec<Group>,
+    ) -> Result<Vec<Group>, GitHubError> {
+        if self.is_merged && !recorded.is_empty() {
+            return Ok(recorded);
+        }
         let Some(paths) = self.files.paths(pr)? else {
-            return Ok(None);
+            return Ok(recorded);
         };
-        let tags: Vec<Group> = task.tagged_groups(pr).into_iter().cloned().collect();
-        let mut groups = self
-            .config
-            .required(&pr.repo, &paths, GateName::Merge, &tags);
-        groups.retain(|group| *group != [MANAGER]);
-        Ok(Some(groups))
+        let mut pins = self.config.approvals.merge.pins.iter();
+        let is_pinned = pins.any(|pin| pin.repo == pr.repo && *paths == [&*pin.path]);
+        Ok(match is_pinned && !recorded.is_empty() {
+            true => recorded,
+            false => task.needs(self.config, (pr, &pr.repo), &paths),
+        })
     }
 
     /// The `missing` groups of `pr` in `task`, those a path of it or a tag asks for before those every PR needs.
@@ -147,10 +166,9 @@ impl<F: ChangedPaths> OwnChecks<'_, F> {
 }
 
 impl<C: Carries + ?Sized> Turns<'_, '_, C> {
-    /// The review groups `pr` needs that no approve counted at `sha` meets: those recorded there, else those recorded
-    /// where the last approve counted there was given, since a merge of the base records none. An approve
-    /// given on the push that the request was opened from names no group: where no other names one, the files tell them.
-    /// None while no approve counts there or the groups are not known. Where `own` allows it, the author's approve meets
+    /// The review groups `pr` needs that no approve counted at `sha` meets, by the settings and the tags of now. None while no
+    /// approve counts there, or none was given that names a group, or that was given on the push that the request was opened
+    /// from. Where `own` allows it, the author's approve meets
     /// the groups every PR needs, but for those a path it changes or a tag asks for too.
     pub fn missing<F: ChangedPaths>(
         &mut self,
@@ -172,12 +190,10 @@ impl<C: Carries + ?Sized> Turns<'_, '_, C> {
             .chain(approves().map(|(_, verdict)| verdict.sha.as_ref()))
             .map(|sha| task.required_at(&subject, &thread, sha))
             .find(|required| !required.is_empty());
+        let of_push = || approves().any(|(_, verdict)| verdict.subject.push().is_some());
         let required = match required {
-            Some(required) => required,
-            None if approves().any(|(_, verdict)| verdict.subject.push().is_some()) => {
-                own.required(pr, task)?.unwrap_or_default()
-            }
-            None => Vec::new(),
+            None if !of_push() => Vec::new(),
+            recorded => own.required(pr, task, recorded.unwrap_or_default())?,
         };
         if required.is_empty() {
             return Ok(None);

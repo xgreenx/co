@@ -591,11 +591,13 @@ impl Desk {
             .unwrap_or_else(|e| panic!("{e}"))
     }
 
-    /// The developer's turn ends, as its Stop hook says.
+    /// The developer's turn ends, as its Stop hook says; it counts as a plan that answers.
     fn end(&self) {
         let asking = As(JOINED).asking(&CALLER).unwrap_or_else(|e| panic!("{e}"));
+        let served = self.room.served();
         Answer::<EndedRoute>::answer(&self.reading(), &asking, ())
             .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(self.room.served(), served + 1);
     }
 
     /// The conversation's transcript file.

@@ -154,13 +154,11 @@ impl Desk {
 
     /// The next piece of each member whose conversation is over.
     fn over(&self) -> Outcome<Vec<String>> {
-        let due = self
-            .co("dev-row")
-            .due_fresh(&Roster::of(self.store())?, None)?;
-        Ok(due
-            .into_values()
-            .map(|took| format!("took {took}"))
-            .collect())
+        let (co, roster) = (self.co("dev-row"), Roster::of(self.store())?);
+        let members = roster.members().iter();
+        let next = members.map(|member| co.next_row(&roster, &member.session));
+        let next = next.collect::<Result<Vec<_>, _>>()?.into_iter().flatten();
+        Ok(next.map(|took| format!("took {took}")).collect())
     }
 
     /// The conversation that `key` runs is given the work on `rows`, as their take writes it down.
@@ -937,9 +935,11 @@ fn a_row_that_its_member_has_still_brings_its_conversation_back() -> Outcome {
         assert!(!desk.begins_anew("A")?);
         desk.stand(&["A"], &Next::Approve(Vec::new()))?;
         assert_eq!(desk.begins_anew("C")?, comes_back);
-        let ahead = desk.co("dev-row").row_ahead("local_dev-row")?;
-        let ahead = ahead.map(|ahead| ahead.row);
-        assert_eq!(ahead.as_deref(), comes_back.then_some("C"));
+        let expected: &[&str] = if comes_back { &["C"] } else { &[] };
+        let over = expected
+            .iter()
+            .map(|row| format!("took row `{row}` of {}", desk.task));
+        assert_eq!(desk.over()?, over.collect::<Vec<_>>());
         // The content goes for that of C under the same name, or a cleared one begins.
         let next = if stored { "c-1" } else { "c-2" };
         desk.begins("dev-row", next, "2026-12-17T11:01:00+00:00", true)?;

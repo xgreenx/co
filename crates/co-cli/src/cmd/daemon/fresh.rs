@@ -1,6 +1,9 @@
 //! Whether a member begins a new conversation now, as the daemon answers it.
 
-use std::sync::Arc;
+use std::{
+    collections::BTreeSet,
+    sync::Arc,
+};
 
 use co_core::{
     Build,
@@ -47,7 +50,6 @@ use co_store::{
     store::Store,
 };
 use co_watch::{
-    calls::CallBoard,
     conversations::{
         ActionRoute,
         Conversations,
@@ -61,10 +63,7 @@ use serde_json::value::RawValue;
 
 use super::{
     exchanging::ChatProcesses,
-    pressing::{
-        GoesOnWith,
-        LiveLooks,
-    },
+    pressing::LiveLooks,
 };
 use crate::cmd::hook::longrun::{
     BehindRoute,
@@ -85,8 +84,6 @@ pub struct Freshness {
     pub home: Home,
     /// The store's id, which names the folder of the conversations that no chat holds.
     pub id: StoreId,
-    /// The review seats, which tell whose chat goes on with a review in the conversation of that review.
-    pub board: CallBoard,
     /// The processes that run the members' chats.
     pub processes: ChatProcesses,
     /// Rings when a chat's next piece begins whose conversation is exchanged.
@@ -133,11 +130,11 @@ impl Freshness {
             }
             return Ok(None);
         }
-        let ahead = self.looks.ahead(&self.board, &roster, Some(session))?;
+        let have = self.looks.assignments(&roster)?;
         let left_open = || self.room.read(|mailroom| mailroom.left_open(session));
-        if let Some(ahead) = ahead.into_values().next() {
+        if let Some(ahead) = have.next(session) {
             // One at rest goes on with its next row once its rest ended.
-            let is_row = matches!(ahead, GoesOnWith::Row(_));
+            let is_row = ahead.group.is_none();
             if is_row && roster.rest_of(&member.name).is_some() {
                 return Ok(None);
             }
@@ -146,7 +143,8 @@ impl Freshness {
                 self.next.ring();
                 return Ok(None);
             }
-            return Ok(Due::from(Over::from(ahead)).leaving(left_open()));
+            let over = Over::next(ahead);
+            return Ok(over.and_then(|over| Due::from(over).leaving(left_open())));
         }
         let leads = FreshReviews::of(company.build)?.and_then(|rule| rule.leads);
         let done = || self.room.read(|mailroom| mailroom.has_done(session));
@@ -168,7 +166,9 @@ impl Freshness {
         roster: &Roster,
         began: Began,
     ) -> Result<(), Refusal> {
-        let runs = self.identify.conversation(caller, &roster.after(&began));
+        let runs = self
+            .identify
+            .conversation(caller, &roster.after(began.clone()));
         if runs.as_ref() != Some(&began.conversation) {
             tracing::warn!(
                 session = began.session,
@@ -234,13 +234,14 @@ impl Freshness {
             let request = self.pulls.on_branch((repo, branch), now)?;
             on.changes.extend(request.map(ChangeName::from));
         }
-        let has_seat = |change: &ChangeName| {
-            let followed = self.board.seats(change);
-            followed.is_some_and(|one| {
-                let mut seats = one.seats.iter();
-                seats.any(|seat| seat.to.as_deref() == Some(session))
-            })
-        };
+        let have = self.looks.assignments(&roster)?;
+        let mut endings = Endings::of(self.store.reading());
+        let mut seats: BTreeSet<ChangeName> = BTreeSet::new();
+        for one in have.iter().filter(|one| one.session == session) {
+            let names = endings.names(&one.action)?.into_iter();
+            seats.extend(names.filter_map(|name| name.act.change().cloned()));
+        }
+        let has_seat = |change: &ChangeName| seats.contains(change);
         let company = self.looks.company(&set);
         let to = match company.strange_to((member, &roster), &on, has_seat)? {
             GoesOn::Elsewhere(to) => to,

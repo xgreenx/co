@@ -52,7 +52,6 @@ use co_store::{
     roster::{
         Directory,
         DirectoryError,
-        RosterError,
     },
     store::ReadStore,
 };
@@ -184,13 +183,11 @@ pub struct Resume {
     pub folder: PathBuf,
     /// The home whose claude and session profile the wake starts with.
     pub home: Home,
-    /// The build whose `roles.toml` sets the effort and the servers of each role.
+    /// The build whose `roles.toml` sets the effort of each role, and whose `wake.toml` the tool servers of each wake.
     pub build: Build,
     /// The settings file each wake is given beside the user's own; without one a wake starts with the user's alone,
     /// and while it does not exist none starts.
     pub settings: Option<PathBuf>,
-    /// The tool servers each wake is handed.
-    pub servers: WakeServers,
     /// The watcher's environment, of which a wake keeps [`KEPT`].
     pub env: Vec<(OsString, OsString)>,
     /// How long a wake runs before it is stopped.
@@ -210,20 +207,24 @@ impl Resume {
         }
     }
 
-    /// The flags of the wake of the member whose session is `session`, as `store`'s staff has it; none for a session the
-    /// staff does not hold.
+    /// The flags of the wake of the member whose session is `session`, as `store`'s staff has it, with the tool servers that the
+    /// build names now; none for a session the staff does not hold.
     fn flags(
         &self,
         store: &ReadStore,
         session: &str,
-    ) -> Result<Vec<OsString>, RosterError> {
-        let roster = store.roster()?;
-        Ok(roster
-            .by_session(session)
-            .map(|member| {
-                Profile::of(member, &self.build).argv(&self.home, &self.servers)
-            })
-            .unwrap_or_default())
+    ) -> Result<Vec<OsString>, WakeError> {
+        let unread = |why: &dyn std::fmt::Display| {
+            WakeError::Failed(format!(
+                "the session profile of {session} did not read: {why}"
+            ))
+        };
+        let roster = store.roster().map_err(|error| unread(&error))?;
+        let Some(member) = roster.by_session(session) else {
+            return Ok(Vec::new());
+        };
+        let servers = WakeServers::of(&self.build).map_err(|error| unread(&error))?;
+        Ok(Profile::of(member, &self.build).argv(&self.home, &servers))
     }
 
     /// Whether no conversation lies under the name `claude`.
@@ -254,12 +255,7 @@ impl Resume {
                 wake.member
             ))
         })?;
-        let flags = self.flags(store, wake.member).map_err(|e| {
-            WakeError::Failed(format!(
-                "the session profile of {} did not read: {e}",
-                wake.member
-            ))
-        })?;
+        let flags = self.flags(store, wake.member)?;
         let ids: Vec<&str> = wake.unread.iter().map(String::as_str).collect();
         let prompt = OsString::from(Summon { ids, co: &self.co }.to_string());
         let goes_on = match wake.empty {

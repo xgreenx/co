@@ -31,10 +31,7 @@ use co_session::{
     session::SessionId,
     summon::WAKE_LIMIT,
 };
-use co_staff::{
-    servers::WakeServers,
-    wake::Resume,
-};
+use co_staff::wake::Resume;
 use co_store::{
     roster::FOLDER,
     store::{
@@ -92,7 +89,6 @@ impl Fake {
             home: Home::at("/Users/someone"),
             build: Build::compiled(),
             settings: None,
-            servers: WakeServers::default(),
             env: vec![(OsString::from("PATH"), OsString::from(path))],
             deadline: WAKE_LIMIT.unsigned_abs(),
         };

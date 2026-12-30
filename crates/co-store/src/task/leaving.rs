@@ -5,7 +5,10 @@ use std::collections::{
     BTreeSet,
 };
 
-use co_core::Body;
+use co_core::{
+    At,
+    Body,
+};
 
 use super::Task;
 use crate::{
@@ -38,34 +41,47 @@ impl Task {
         same.map(|(row, _)| *row).chain([*first]).collect()
     }
 
+    /// The last take of `row` since the conversation began that its taker's chat is `running`, or its last way back to the row's
+    /// own one: when, which conversation it left, and the row that it joined. A take from before tells of an earlier
+    /// conversation, which may have had the same name.
+    fn last_left(
+        &self,
+        row: &str,
+        running: &Running,
+    ) -> Option<(At, Option<&str>, Option<&str>)> {
+        let events = self.events.iter().rev();
+        let mut since = events.take_while(|event| event.at > running.since);
+        since.find_map(|event| match &event.body {
+            Body::Taken(taken) if Row::id_of(&taken.row) == row => Some((
+                event.at,
+                taken.leaves.as_deref(),
+                taken.said.joins.as_deref(),
+            )),
+            Body::WentBack(back) if back.row == row => {
+                Some((event.at, Some(back.leaves.as_str()), None))
+            }
+            _ => None,
+        })
+    }
+
+    /// When the chat of who has `row` left the conversation that it is `running` for that row, by the row's own last take.
+    pub fn left_for(&self, row: &str, running: &Running) -> Option<At> {
+        let (at, left, _) = self.last_left(row, running)?;
+        (left == Some(&running.conversation)).then_some(at)
+    }
+
     /// Whether `row` begins in another conversation than the one that its taker's chat is `running`, by its last take, or by that
-    /// of the row which it was taken with. A take from before the conversation began tells of an earlier one, which may have had
-    /// the same name. `plan` is the task's, which tells whether that row is still ahead.
+    /// of the row which it was taken with. `plan` is the task's, which tells whether that row is still ahead.
     pub fn leaves_for(&self, plan: &Plan, row: &str, running: &Running) -> bool {
-        let last = |row: &str| {
-            let events = self.events.iter().rev();
-            let mut since = events.take_while(|event| event.at > running.since);
-            since.find_map(|event| match &event.body {
-                Body::Taken(taken) if Row::id_of(&taken.row) == row => {
-                    Some((taken.leaves.as_deref(), &taken.said.joins))
-                }
-                Body::WentBack(back) if back.row == row => {
-                    Some((Some(back.leaves.as_str()), &None))
-                }
-                _ => None,
-            })
-        };
-        let leaves = |(left, _): (Option<&str>, &Option<String>)| {
-            left == Some(&running.conversation)
-        };
-        let Some(own) = last(row) else {
+        let Some((_, _, joins)) = self.last_left(row, running) else {
             return false;
         };
-        let first = own.1.as_deref().filter(|first| {
+        let first = joins.filter(|first| {
             // The rows of a piece whose first one was let go, or is over, begin with nothing.
             let ahead = |first: Row| self.take_of(&first).is_some();
             *first != row && plan.open_row(first).is_some_and(ahead)
         });
-        leaves(own) || first.and_then(last).is_some_and(leaves)
+        let mut rows = [Some(row), first].into_iter().flatten();
+        rows.any(|row| self.left_for(row, running).is_some())
     }
 }

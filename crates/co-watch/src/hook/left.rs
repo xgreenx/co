@@ -118,6 +118,7 @@ impl Reviewed {
             config: words.config,
             files,
             allowed: self.own,
+            is_merged: false,
         };
         let mut turns = self.task.turns(carry);
         let ballots = turns

@@ -41,6 +41,7 @@ mod door;
 mod files;
 mod git;
 mod hosted;
+mod install;
 mod machine;
 mod macos;
 mod nextest;
@@ -53,8 +54,7 @@ mod sends;
 mod words;
 
 pub use door::{
-    JOB,
-    PROGRAM,
+    AtDoor,
     Relayed,
 };
 pub use files::Carries;
@@ -68,6 +68,7 @@ pub use hosted::{
     Tests,
     Whole,
 };
+pub use install::Install;
 pub use machine::{
     Ended,
     Machine,
@@ -103,13 +104,16 @@ pub(crate) use sends::{
     Sent,
 };
 pub(crate) use words::{
+    Asks,
     BEGINS,
     Fate,
     HOLDS,
     LACKS,
+    NOT_THERE,
     NOTHING,
     Order,
     REFUSES,
+    Reading,
     TOOK,
     WAITS_ONE,
 };
@@ -277,6 +281,14 @@ impl Stays {
         }
     }
 
+    /// The last `lines` of `log` that hold a word, in no more than `signs`, as the reason of a failure.
+    fn last_of(log: &str, (lines, signs): (usize, usize)) -> String {
+        let words = log.lines().rev().filter(|line| !line.trim().is_empty());
+        let mut last: Vec<&str> = words.take(lines).collect();
+        last.reverse();
+        last.join(" / ").chars().take(signs).collect()
+    }
+
     /// That git did not read a commit, for `error`.
     fn unread(error: impl fmt::Display) -> Stays {
         Stays::Here(format!("git does not read the commit: {error}"))
@@ -340,28 +352,6 @@ impl Job {
             command,
             ..first.clone()
         })
-    }
-
-    /// What the other machine is asked: how many words follow and each of them.
-    fn order(&self) -> io::Result<Vec<u8>> {
-        let names = [self.repo.as_str(), &self.branch];
-        let words = names
-            .into_iter()
-            .chain(self.command.iter().map(String::as_str));
-        Job::said(&words.collect::<Vec<_>>())
-    }
-
-    /// `words` as the other machine reads them: how many follow, and each of them.
-    fn said(words: &[&str]) -> io::Result<Vec<u8>> {
-        if words.iter().any(|word| word.contains('\0')) {
-            return Err(io::Error::other("a word holds a zero byte"));
-        }
-        let mut order = format!("{}\n", words.len());
-        for word in words {
-            order.push_str(word);
-            order.push('\0');
-        }
-        Ok(order.into_bytes())
     }
 
     /// The tests and their modules that a member's `command` picks and macOS alone runs: the other machine leaves them out.

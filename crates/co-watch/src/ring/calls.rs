@@ -12,11 +12,9 @@ use co_core::{
     At,
     CompanySession,
     Sessions,
-    daemon,
 };
-use co_messages::envelope::{
-    UncalledAsk,
-    UncalledRoute,
+use co_messages::msg::notices::{
+    UncalledChat,
     Unstarted,
 };
 use jiff::{
@@ -34,7 +32,6 @@ use super::{
     Ringer,
     Staffed,
     Wake,
-    notices::NOTICE,
 };
 
 /// How long a called chat has to start before the next call. One that starts has its process within two seconds, and seldom
@@ -224,7 +221,7 @@ impl Ringer {
     }
 
     /// The members whose chats none of their calls started, and whose managers do not know it, each with since when and why.
-    pub(crate) fn uncalled(&self, kept: &Kept) -> Vec<UncalledAsk> {
+    pub(crate) fn uncalled(&self, kept: &Kept) -> Vec<UncalledChat> {
         let now = self.clock.now();
         let RingState { called, down, .. } = &kept.state;
         let vain = called.iter().filter(|(_, called)| called.in_vain(now));
@@ -235,7 +232,7 @@ impl Ringer {
             .collect();
         untold
             .into_iter()
-            .map(|member| UncalledAsk {
+            .map(|member| UncalledChat {
                 member: member.clone(),
                 since: down.get(member).map(|down| down.since),
                 why: self.unstarted(&kept.state, member),
@@ -243,11 +240,10 @@ impl Ringer {
             .collect()
     }
 
-    /// Tells the managers what `ask` says of a chat that no call started, once for those calls, and again at a later tick when
-    /// the daemon did not answer.
-    pub(crate) fn tell_uncalled(&self, ask: &UncalledAsk) {
-        let member = &ask.member;
-        match daemon::ask::<UncalledRoute>(&*self.daemon, ask, NOTICE) {
+    /// Tells the managers of `chat`, once for its calls, and again at a later tick where that failed.
+    pub(crate) fn tell_uncalled(&self, chat: &UncalledChat) {
+        let member = &chat.member;
+        match self.notices.uncalled(chat) {
             Ok(sent) => {
                 tracing::warn!(
                     member = member.as_str(),
@@ -273,7 +269,7 @@ impl Ringer {
             Err(error) => tracing::warn!(
                 member = member.as_str(),
                 %error,
-                "co_watch::ring: the managers were not told of the chat that did not start; a later tick asks again"
+                "co_watch::ring: the managers were not told of the chat that did not start; a later tick tells them"
             ),
         }
     }

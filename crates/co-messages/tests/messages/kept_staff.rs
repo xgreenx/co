@@ -26,7 +26,6 @@ use co_core::{
     Blocker,
     Body,
     Build,
-    ChangeShown,
     CompanySession,
     Created,
     Decision,
@@ -56,6 +55,7 @@ use co_fixtures::{
         hired,
     },
     tasks::{
+        numbered,
         subject,
         verdict_of,
     },
@@ -69,7 +69,6 @@ use co_messages::{
     members::{
         KeptBlockers,
         KeptStaff,
-        Sits,
         Staff,
         Standing,
     },
@@ -95,6 +94,7 @@ use co_store::{
     action::Action,
     log::LogRow as _,
     roster::{
+        self,
         Began,
         Change,
         Holds,
@@ -692,6 +692,26 @@ impl Logs {
         self.by(session, verdict.into());
     }
 
+    /// The member of `session` opened the seventh request.
+    fn links(&self, session: &str) {
+        let linked = PrLinked {
+            url: SEVENTH.parse::<PullRequestRef>().expect("a link").into(),
+            author: String::new(),
+        };
+        self.by(session, linked.into());
+    }
+
+    /// The member of `session` has its review as a developer since `at`.
+    fn reads_since(&self, session: &str, at: &str) {
+        let assigned = Change::Assigned(roster::Assigned {
+            at: at.parse().expect("a moment"),
+            action: REVIEW.parse().expect("an action"),
+            session: session.to_owned(),
+            group: vec!["developer".to_owned()],
+        });
+        self.append("staff", &serde_json::to_string(&assigned).expect("a line"));
+    }
+
     /// `body` as a line of T-0001 that `session` writes.
     fn by(&self, session: &str, body: Body) {
         let event = Event {
@@ -705,25 +725,16 @@ impl Logs {
         KeptStaff::of(Arc::clone(self.store.reading()))
     }
 
-    /// Whose chat runs what beside `seats`, each action as its key.
-    fn runs(&self, seats: &[Sits]) -> Vec<(String, String)> {
+    /// Whose chat runs what beside the seats that are `free`, each action as its key.
+    fn runs(&self, free: &[Action]) -> Vec<(String, String)> {
         let runs = self
             .kept()
-            .runs(Some(seats), &settings(StaffLimits::default()).now());
+            .runs(Some(free), &settings(StaffLimits::default()).now());
         let runs = runs.unwrap_or_else(|e| panic!("{e}"));
         let texts = runs
             .all()
             .map(|(action, member)| (action.to_string(), member.to_owned()));
         texts.collect()
-    }
-}
-
-/// The seat of the developer's review of `change`, which `session` has; an open one without.
-fn seat(change: &str, session: Option<&str>) -> Sits {
-    Sits {
-        action: Action::review("developer", change.parse().expect("a change")),
-        session: session.map(str::to_owned),
-        ahead: false,
     }
 }
 
@@ -746,8 +757,9 @@ fn an_action_is_run_by_the_chat_that_has_its_conversation_open() {
     logs.hire("local_rev", "rev");
     logs.plans(&[("Held", TAKEN), ("Meant", "dev")]);
     logs.take("T-0001", "Held", "o/held");
-    let seats = [seat(SEVENTH, Some("local_rev"))];
-    let runs = || logs.runs(&seats);
+    logs.links("local_dev");
+    logs.reads_since("local_rev", AT);
+    let runs = || logs.runs(&[]);
     let review = run_by(REVIEW, "local_rev");
     let held = run_by(HELD, "local_dev");
     assert_eq!(runs(), [held.clone(), review.clone()]);
@@ -1032,13 +1044,9 @@ fn what_a_chat_has_yet_to_go_to_is_run_by_nobody() {
     let logs = Logs::open();
     logs.task("T-0001", "local_dev");
     logs.hire("local_rev", "rev");
-    let there = seat(SEVENTH, Some("local_rev"));
-    let ahead = Sits {
-        ahead: true,
-        ..there.clone()
-    };
-    assert_eq!(logs.runs(&[ahead]), []);
-    assert_eq!(logs.runs(&[there]), [run_by(REVIEW, "local_rev")]);
+    logs.links("local_dev");
+    logs.reads_since("local_rev", AT);
+    assert_eq!(logs.runs(&[]), [run_by(REVIEW, "local_rev")]);
 }
 
 /// Break: tell the room once it is open, and an answer in between knows of nobody.
@@ -1046,7 +1054,7 @@ fn what_a_chat_has_yet_to_go_to_is_run_by_nobody() {
 fn a_room_opens_knowing_who_runs_what() {
     struct NoSeats;
     impl Sitting for NoSeats {
-        fn sits(&self) -> Option<Vec<Sits>> {
+        fn open(&self) -> Option<Vec<Action>> {
             Some(Vec::new())
         }
     }
@@ -1106,17 +1114,12 @@ fn a_review_without_a_seat_stays_with_who_gave_its_last_verdict() {
     logs.task("T-0001", "local_dev");
     logs.hire("local_dev", "dev");
     logs.hire("local_rev", "rev");
-    let linked = PrLinked {
-        url: SEVENTH.parse::<PullRequestRef>().expect("a link").into(),
-        author: String::new(),
-    };
-    logs.by("local_dev", linked.into());
+    logs.links("local_dev");
     logs.judges("local_rev", SEVENTH);
     logs.judges("local_dev", SEVENTH);
     assert_eq!(logs.runs(&[]), [run_by(REVIEW, "local_rev")]);
-    assert_eq!(logs.runs(&[seat(SEVENTH, None)]), []);
-    let taken = logs.runs(&[seat(SEVENTH, Some("local_dev"))]);
-    assert_eq!(taken, [run_by(REVIEW, "local_dev")]);
+    let free = REVIEW.parse().expect("an action");
+    assert_eq!(logs.runs(slice::from_ref(&free)), []);
     let unseen = logs
         .kept()
         .runs(None, &settings(StaffLimits::default()).now())
@@ -1140,12 +1143,12 @@ fn a_review_is_run_under_each_name_of_its_change() {
     let logs = Logs::open();
     logs.task("T-0001", "local_dev");
     logs.hire("local_rev", "rev");
-    let shown = ChangeShown {
-        change: "C-0001".parse().expect("a number"),
-        url: SEVENTH.parse().expect("a link"),
-    };
-    logs.event("T-0001", shown.into());
-    let runs = logs.runs(&[seat(SEVENTH, Some("local_rev"))]);
+    for body in numbered(SEVENTH) {
+        logs.event("T-0001", body);
+    }
+    logs.links("local_dev");
+    logs.reads_since("local_rev", AT);
+    let runs = logs.runs(&[]);
     let by_number = run_by("developer/review/C-0001", "local_rev");
     assert_eq!(runs, [by_number, run_by(REVIEW, "local_rev")]);
 }

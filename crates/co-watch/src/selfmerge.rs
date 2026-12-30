@@ -585,11 +585,8 @@ where
             if !self.is_on() {
                 break;
             }
-            if !self
-                .sending
-                .room
-                .read(|mailroom| mailroom.line_stands(&line))
-            {
+            let stands = |mailroom: &Mailroom| mailroom.line_stands(&line);
+            if !self.sending.room.read(stands) || self.is_over(&line.pr)? {
                 // It was merged or taken back while it was judged.
                 self.judged.reads.remove(&line.pr);
                 continue;
@@ -665,12 +662,22 @@ impl<G, J, A> SelfMerging<G, J, A> {
         for line in asked {
             let authors = followed.get(&line.pr).and_then(Subject::line);
             if authors.is_none_or(|authors| authors.id == line.id)
+                && !self.is_over(&line.pr)?
                 && let Some(subject) = followed.remove(&line.pr)
             {
                 lines.push((line, subject));
             }
         }
         Ok(lines)
+    }
+
+    /// Whether its task has `pr` as merged or closed. A line of the daemon's own stands until the log of the messages tells of
+    /// that too.
+    fn is_over(&self, pr: &PullRequestRef) -> Result<bool, Refusal> {
+        self.staff.read(|index, _| {
+            let task = index.task_of(&pr.into()).ok().flatten();
+            task.is_some_and(|task| task.recorded_state(pr) != PrState::Open)
+        })
     }
 
     /// Whether a merge in `repo` was started and has not ended.

@@ -285,6 +285,18 @@ impl Row {
         self.cell().map(OwnerCell::meant_for).unwrap_or_default()
     }
 
+    /// The names of the members who work on it: those that it is for alone, and who took it from them.
+    pub fn workers(&self) -> Vec<&str> {
+        match self.cell() {
+            Some(OwnerCell::Only(names)) => names,
+            Some(OwnerCell::Took { by, was }) => match OwnerCell::try_from(was) {
+                Ok(OwnerCell::Only(names)) => names.into_iter().chain([by]).collect(),
+                _ => vec![by],
+            },
+            _ => Vec::new(),
+        }
+    }
+
     /// Whether the owner cell names the member anywhere, as an owner, a peer or a reviewer.
     pub fn names(&self, name: &str) -> bool {
         holds_name(&self.owner, name)

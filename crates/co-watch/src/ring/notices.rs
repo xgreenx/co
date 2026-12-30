@@ -1,26 +1,16 @@
-//! The ringer's notices through the daemon. Once a wake ended: the hand-over to its member's session that ran beside
-//! it, and the managers' word of a wake that read more context than a compacted one does, or the team leads' word of one that failed. For a live session that sits
-//! idle: the word to go on after a turn its plan's limit ended, and the word to the
-//! senders of messages it did not read.
-
-use std::time::Duration;
+//! What the ringer has others told. Once a wake ended: the hand-over to its member's session that ran beside it, and the
+//! managers' word of a wake that read more context than a compacted one does, or the team leads' word of one that failed. For
+//! a live session that sits idle: the word to go on after a turn its plan's limit ended, and the word to the senders of
+//! messages it did not read.
 
 use co_core::{
     At,
     CompanySession,
-    daemon,
 };
-use co_messages::envelope::{
-    HandoverAsk,
-    HandoverRoute,
-    LimitedAsk,
-    LimitedRoute,
-    SizedAsk,
-    SizedRoute,
-    UnheardAsk,
-    UnheardRoute,
-    UnwokenAsk,
-    UnwokenRoute,
+use co_messages::msg::notices::{
+    EndedWake,
+    LargeWake,
+    UnheardOf,
     WOKEN_LIMIT,
 };
 use jiff::Timestamp;
@@ -29,9 +19,6 @@ use super::{
     Ringer,
     Wake,
 };
-
-/// How long the daemon has to take and answer one notice.
-pub(crate) const NOTICE: Duration = Duration::from_secs(10);
 
 impl Ringer {
     /// Once `wake` ended, however it ended, tells its member's session that runs now, if one
@@ -55,12 +42,12 @@ impl Ringer {
         if !self.live(&records, &wake.member, Some(&wake.claude)) {
             return;
         }
-        let ask = HandoverAsk {
+        let ended = EndedWake {
             member: wake.member.clone(),
             woken: wake.unread.iter().take(WOKEN_LIMIT).copied().collect(),
             since,
         };
-        match daemon::ask::<HandoverRoute>(&*self.daemon, &ask, NOTICE) {
+        match self.notices.handover(ended) {
             Ok(handed) => tracing::info!(
                 member = wake.member.as_str(),
                 notice = %handed.notice.id,
@@ -76,8 +63,8 @@ impl Ringer {
     }
 
     /// Tells the managers once when `member`'s wake read more tokens in its last call than its
-    /// conversation is compacted at, and again only after a wake of it read no more. A notice the daemon did not answer is asked again
-    /// after the member's next wake past it.
+    /// conversation is compacted at, and again only after a wake of it read no more. One that was not posted is told after the
+    /// member's next wake past it.
     pub(crate) fn sized(&self, member: &CompanySession) {
         let (Some(tokens), Some(limit)) =
             (self.waker.context(member), self.waker.compacted_at(member))
@@ -103,12 +90,12 @@ impl Ringer {
         if told {
             return;
         }
-        let ask = SizedAsk {
+        let large = LargeWake {
             member: member.clone(),
             tokens,
             limit,
         };
-        match daemon::ask::<SizedRoute>(&*self.daemon, &ask, NOTICE) {
+        match self.notices.sized(large) {
             Ok(sent) => {
                 tracing::info!(
                     member = member.as_str(),
@@ -136,13 +123,10 @@ impl Ringer {
         }
     }
 
-    /// Tells the team leads that `member`'s wake failed because of `why`. A notice the daemon did not answer is asked
-    /// again at the next wake that fails for it.
+    /// Tells the team leads that `member`'s wake failed because of `why`. One that was not posted is posted
+    /// at the next wake that fails for it.
     pub(crate) fn unwoken(&self, member: &CompanySession, why: &str) {
-        let ask = UnwokenAsk {
-            member: member.clone(),
-        };
-        match daemon::ask::<UnwokenRoute>(&*self.daemon, &ask, NOTICE) {
+        match self.notices.unwoken(member) {
             Ok(sent) => tracing::info!(
                 member = member.as_str(),
                 notice = %sent.id,
@@ -160,12 +144,9 @@ impl Ringer {
     }
 
     /// Tells `member`, idle since `since` after a turn its plan's limit ended, to go on: once for that stop, and again
-    /// at a later tick when the daemon did not answer.
+    /// at a later tick when that notice was not posted.
     pub(crate) fn go_on(&self, member: &CompanySession, since: Timestamp) {
-        let ask = LimitedAsk {
-            member: member.clone(),
-        };
-        match daemon::ask::<LimitedRoute>(&*self.daemon, &ask, NOTICE) {
+        match self.notices.limited(member) {
             Ok(sent) => {
                 tracing::info!(
                     member = member.as_str(),
@@ -182,24 +163,24 @@ impl Ringer {
         }
     }
 
-    /// Tells the senders of `ask.ids` that `ask.member` sits idle on them after two rings, once for those rings, and
-    /// again at a later tick when the daemon did not answer.
-    pub(crate) fn tell_senders(&self, ask: &UnheardAsk) {
-        match daemon::ask::<UnheardRoute>(&*self.daemon, ask, NOTICE) {
+    /// Tells the senders of what a member sits idle on after two rings, once for those rings, and again at a later tick
+    /// where that failed.
+    pub(crate) fn tell_senders(&self, unheard: &UnheardOf) {
+        match self.notices.unheard(unheard.clone()) {
             Ok(told) => {
                 tracing::warn!(
-                    member = ask.member.as_str(),
-                    messages = ask.ids.len(),
+                    member = unheard.member.as_str(),
+                    messages = unheard.ids.len(),
                     senders = told.len(),
                     "co_watch::ring: a session rung twice sits idle; its messages' senders are told"
                 );
                 let mut kept = self.kept();
-                if let Some(rung) = kept.state.rung.get_mut(&ask.member) {
-                    rung.told_of(&ask.ids, At::from(self.clock.now()));
+                if let Some(rung) = kept.state.rung.get_mut(&unheard.member) {
+                    rung.told_of(&unheard.ids, At::from(self.clock.now()));
                 }
                 if let Err(error) = kept.save() {
                     tracing::warn!(
-                        member = ask.member.as_str(),
+                        member = unheard.member.as_str(),
                         %error,
                         "co_watch::ring: the word to the senders was not saved; a restarted ringer tells them again"
                     );
@@ -207,9 +188,9 @@ impl Ringer {
                 drop(kept);
             }
             Err(error) => tracing::warn!(
-                member = ask.member.as_str(),
+                member = unheard.member.as_str(),
                 %error,
-                "co_watch::ring: the senders were not told; a later tick asks again"
+                "co_watch::ring: the senders were not told; a later tick tells them"
             ),
         }
     }

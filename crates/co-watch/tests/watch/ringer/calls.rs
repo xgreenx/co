@@ -9,8 +9,8 @@ use std::{
     },
 };
 
-use co_messages::envelope::{
-    UncalledAsk,
+use co_messages::msg::notices::{
+    UncalledChat,
     Unstarted,
 };
 use co_watch::ring::{
@@ -138,7 +138,7 @@ fn after_three_calls_in_vain_the_managers_hear_it_and_the_wake_runs() {
     bench.mail.owes("peer", &[("M-200002", false)]);
     assert_eq!(bench.tick(&ringer).len(), 1);
     assert_eq!(bench.passed().len(), CALLS);
-    let told = UncalledAsk {
+    let told = UncalledChat {
         member: member(PEER),
         since: Some(Bench::now()),
         why: None,
@@ -315,7 +315,7 @@ fn a_chat_that_holds_another_conversation_than_the_member_s_is_not_called() {
             assert_eq!(bench.tick(&ringer).len(), 1);
         }
         assert_eq!(bench.passed(), []);
-        let told = UncalledAsk {
+        let told = UncalledChat {
             member: member(PEER),
             since: Some(Bench::now()),
             why: Some(Unstarted::Elsewhere {

@@ -289,13 +289,15 @@ fn a_verdict_that_leaves_no_line_fails_the_trial() {
     fails("verdict", "exit 0", "verdict: ");
 }
 
-/// Break: start the ringer and wait for nothing.
+/// A program of before the daemon rang has a ringer of its own. Break: start that and wait for nothing.
 #[test]
 fn a_ringer_that_ends_fails_the_trial() {
-    fails(
-        "msg ring",
-        "exit 0",
-        "ringer: `co msg ring` ended before it said",
+    let named = ("commands", "real commands; echo 'msg ring'");
+    let why = Tried::other(&[named, ("msg ring", "exit 0")]).run();
+    let why = why.expect_err("its ringer says nothing");
+    assert!(
+        why.contains("ringer: `co msg ring` ended before it said"),
+        "{why}"
     );
 }
 

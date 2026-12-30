@@ -24,7 +24,10 @@ use co_core::{
 };
 
 use super::ServerError;
-use crate::away::Order;
+use crate::away::{
+    Asks,
+    Order,
+};
 
 /// How long the copy of a folder may take.
 const COPIES: Duration = Duration::from_secs(10 * 60);
@@ -40,6 +43,8 @@ const MADE: &str = ".made";
 const LOCK: &str = ".lock";
 const NEW: &str = ".new";
 const BEGUN: &str = "begun";
+/// The folder of the readings beside those of the owners.
+pub(crate) const READINGS: &str = ".lints";
 
 /// Where a run works.
 pub(crate) struct Place {
@@ -55,9 +60,15 @@ pub(crate) struct Place {
 }
 
 impl Place {
-    /// That of `order` below the folder `work`.
+    /// That of `order` below the folder `work`. A reading has a folder of its own, so it goes beside the tests of its branch.
     pub(crate) fn of(work: &Path, order: &Order) -> Place {
-        Place::named(&work.join(order.repo.as_str()), &order.line())
+        let repo = order.repo.as_str();
+        let all = match order.asks {
+            // No owner's name holds a dot.
+            Asks::Read(_) => work.join(READINGS).join(repo.replacen('/', ".", 1)),
+            Asks::Run(_) | Asks::Give(_) | Asks::Forget(_) => work.join(repo),
+        };
+        Place::named(&all, &order.line())
     }
 
     /// Whether `name` is that of what stands beside a branch's folder.

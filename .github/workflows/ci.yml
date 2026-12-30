@@ -358,8 +358,6 @@ jobs:
               cargo test --locked --doc
               # Built with the tests. Fails where a sample is not what its route answers.
               target/debug/examples/samples --check
-              # What the scripts of the build server make of a run, with stand-ins for ssh and rsync.
-              bash server/test.sh
               # What a project's own trial.toml makes of its versions, with a stand-in for GitHub.
               python3 -I trial/trial_test.py
     steps: *steps

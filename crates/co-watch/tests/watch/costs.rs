@@ -761,7 +761,7 @@ impl Company {
         let drafts = Arc::new(Seats::drafts(&self.desk, &staff, &board, &news));
         Calls {
             staff,
-            store: Arc::clone(self.desk.store.reading()),
+            store: Arc::clone(&self.desk.store),
             sends: self.desk.duties.sends.clone(),
             checks: Arc::new(HeadChecks::of(
                 Arc::clone(&self.github),

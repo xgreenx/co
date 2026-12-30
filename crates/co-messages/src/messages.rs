@@ -54,6 +54,7 @@ use serde::Serialize;
 use record::{
     Awaited,
     AwaitedLater,
+    CALLS,
     EXCHANGE,
     Ending,
     Merge,
@@ -404,6 +405,13 @@ impl Sent {
     pub fn is_told(&self, duty: &str, since: At) -> bool {
         let told = self.teller.as_ref().map(|teller| &*teller.duty);
         self.at >= since && told == Some(duty)
+    }
+
+    /// Whether it calls its reader to a seat of a change: the ask of the duty that does so, or of the take of the seat, which no
+    /// duty tells.
+    pub(crate) fn is_call(&self) -> bool {
+        let told = self.teller.as_ref().map(|teller| &*teller.duty);
+        self.sender == WATCHER && !self.notice && told.is_none_or(|duty| duty == CALLS)
     }
 
     /// Whether a chat hears it that holds a conversation lent at `since`: what that is asked, the owner's word and the

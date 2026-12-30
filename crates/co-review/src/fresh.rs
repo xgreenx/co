@@ -54,6 +54,10 @@ use crate::company::{
     CompanyError,
 };
 use co_store::{
+    assignments::{
+        Assignment,
+        Assignments,
+    },
     exchanges::Exchanges,
     fresh_reviews::{
         FreshLeads,
@@ -71,6 +75,17 @@ pub struct TookRow {
 }
 
 impl TookRow {
+    /// That of `next`; none for another piece than a row.
+    fn of(next: &Assignment) -> Option<TookRow> {
+        let Act::Work(row) = &next.action.act else {
+            return None;
+        };
+        Some(TookRow {
+            row: row.clone(),
+            at: next.took,
+        })
+    }
+
     /// What tells its member to end the turn: while that runs, the chat keeps its conversation.
     pub fn ends_turn(&self) -> String {
         format!("You took {self}. End your turn now: `co` goes on by itself.")
@@ -97,23 +112,17 @@ pub struct TookSeat {
 pub(crate) struct WorkedOn {
     /// Each row that it wrote something for, with when it last did; none that it let go, whose account went with it.
     pub(crate) rows: BTreeMap<Subtask, At>,
-    /// The last piece that it took to begin it in another conversation, of those that it has still and that are not over.
-    pub(crate) next: Option<TookRow>,
 }
 
 impl WorkedOn {
     /// What `events` tell, a member's own with their tasks, the oldest first, after its `conversation` began with the rows
-    /// `began`; `store` has the plans, which tell whether a piece is still ahead.
+    /// `began`. A row that it took to begin it in another conversation is none of these.
     fn of(
-        store: &impl Tasks,
         began: BTreeMap<Subtask, At>,
         events: &[(&Task, &Event)],
         conversation: Option<&str>,
-    ) -> Result<WorkedOn, StoreError> {
-        let mut worked = WorkedOn {
-            rows: began,
-            next: None,
-        };
+    ) -> WorkedOn {
+        let mut worked = WorkedOn { rows: began };
         for (task, event) in events {
             let Ok(id) = task.id.parse() else {
                 continue;
@@ -122,28 +131,17 @@ impl WorkedOn {
                 task: TaskId::clone(&id),
                 row: row.clone(),
             };
-            let leaves = match &event.body {
-                Body::Taken(taken) => taken.leaves.as_ref().zip(Some(&taken.row)),
-                Body::WentBack(back) => Some((&back.leaves, &back.row)),
-                _ => None,
-            };
-            if let Some((left, row)) = leaves
-                && Some(left.as_str()) == conversation
-            {
-                let row = named(row);
-                if WorkedOn::is_ahead(store, (task, event), &row)? {
-                    worked.next = Some(TookRow { row, at: event.at });
-                }
-                continue;
-            }
             let rows: Vec<String> = match &event.body {
-                Body::Taken(_) if worked.next.is_some() => continue,
+                Body::Taken(taken)
+                    if conversation.is_some()
+                        && taken.leaves.as_deref() == conversation =>
+                {
+                    continue;
+                }
                 Body::Taken(taken) => vec![taken.row.clone()],
                 Body::WentBack(_) => continue,
                 Body::Left(left) => {
-                    let row = named(&left.row);
-                    worked.next.take_if(|next| next.row == row);
-                    worked.rows.remove(&row);
+                    worked.rows.remove(&named(&left.row));
                     continue;
                 }
                 _ => WorkedOn::rows_of(task, event),
@@ -152,23 +150,7 @@ impl WorkedOn {
                 worked.rows.insert(named(row), event.at);
             }
         }
-        Ok(worked)
-    }
-
-    /// Whether `row`, which the member that wrote `event` of `task` left its conversation for, is not over by its plan, and
-    /// is that member's by the same take still: others end a row too, and take one back.
-    fn is_ahead(
-        store: &impl Tasks,
-        (task, event): (&Task, &Event),
-        row: &Subtask,
-    ) -> Result<bool, StoreError> {
-        let plan = store.plan(&task.id)?;
-        let Some(planned) = plan.open_row(&row.row) else {
-            return Ok(false);
-        };
-        let own = task.names.get(task.member_id(&event.session));
-        let take = task.take_of(&planned);
-        Ok(take.is_some_and(|take| own == Some(&take.name) && take.at <= event.at))
+        worked
     }
 
     /// The rows of `task` that a member worked on where the log has `event` of it, a take and a let-go aside. Its verdict on
@@ -276,6 +258,20 @@ pub enum Over {
     Seat(TookSeat),
     /// It leads, and each call reads too much.
     Long(Long),
+}
+
+impl Over {
+    /// Its chat goes on with `next` in another conversation; none for a piece that is neither a row nor a review.
+    pub fn next(next: &Assignment) -> Option<Over> {
+        let seat = || {
+            let (change, _) = next.action.reviewed()?;
+            Some(Over::Seat(TookSeat {
+                change: change.clone(),
+                at: next.took,
+            }))
+        };
+        TookRow::of(next).map(Over::Took).or_else(seat)
+    }
 }
 
 impl fmt::Display for Over {
@@ -484,15 +480,14 @@ impl FreshStart<'_> {
         !given.unwrap_or_default().iter().any(is_one)
     }
 
-    /// The conversation that `member`, who did what `worked` tells in it, leaves as it takes `row` again, which it has still. None
-    /// where the one that it runs knows the row, or is left for another.
+    /// The conversation that `member`, who did what `worked` tells in it and leaves it for no other piece yet, leaves as it takes
+    /// `row` again, which it has still. None where the one that it runs knows the row.
     pub(crate) fn goes_back(
         &self,
         (member, worked): (&Member, &WorkedOn),
         row: &Subtask,
     ) -> Option<String> {
-        let comes_back = worked.next.is_none()
-            && self.begins((member, &worked.rows), row) == Begins::Anew;
+        let comes_back = self.begins((member, &worked.rows), row) == Begins::Anew;
         let left = self.running(&member.session).filter(|_| comes_back)?;
         Some(left.to_owned())
     }
@@ -527,13 +522,12 @@ impl FreshStart<'_> {
     }
 
     /// What each of them did for rows since its conversation began, by session, as `tasks` tell; of `one` alone, where that
-    /// names a session. `store` has their plans.
+    /// names a session.
     pub(crate) fn worked_in(
         &self,
-        store: &impl Tasks,
         tasks: &[Arc<Task>],
         one: Option<&str>,
-    ) -> Result<BTreeMap<String, WorkedOn>, StoreError> {
+    ) -> BTreeMap<String, WorkedOn> {
         let mut own: BTreeMap<&str, Vec<(&Task, &Event)>> = BTreeMap::new();
         self.told(
             (tasks, one),
@@ -548,46 +542,40 @@ impl FreshStart<'_> {
             events.reverse();
             events.sort_by_key(|(_, event)| event.at);
             let began = WorkedOn::began_with(tasks, session, since);
-            let worked = WorkedOn::of(store, began, &events, self.running(session))?;
-            Ok((session.to_owned(), worked))
+            let worked = WorkedOn::of(began, &events, self.running(session));
+            (session.to_owned(), worked)
         });
         worked.collect()
     }
 
-    /// The next piece of each of them that took one and leaves its conversation for it, by session; of `one` alone, where that
-    /// names a session.
-    pub fn due(
+    /// The row that `session` took and goes on with in another conversation than it runs, by the logs `tasks` and the plans of
+    /// `store`; none for a chat that nobody exchanges.
+    pub fn next(
         &self,
-        store: &ReadStore,
-        one: Option<&str>,
-    ) -> Result<BTreeMap<String, TookRow>, CompanyError> {
-        let tasks = store.tasks()?.tasks;
-        let worked = self.worked_in(store, &tasks, one)?.into_iter();
-        let took = worked.filter_map(|(session, worked)| Some((session, worked.next?)));
-        Ok(took.collect())
+        store: &impl Tasks,
+        tasks: &[Arc<Task>],
+        session: &str,
+    ) -> Result<Option<TookRow>, StoreError> {
+        let chats = self.exchanges.map(|set| set.of_staff(self.roster));
+        let chats = chats.unwrap_or_default();
+        let have = Assignments::rows(store, tasks, (self.roster, &chats))?;
+        Ok(have.next(session).and_then(TookRow::of))
     }
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// The rows that members took and that their chats go on with in the conversations of those, once the turn is over, as
-    /// [`FreshStart::due`] finds them; of `one` alone, where that names a session.
-    pub fn due_fresh(
+    /// The row that the chat of `session` goes on with once the turn is over, as [`FreshStart::next`] finds it.
+    pub fn next_row(
         &self,
         roster: &Roster,
-        one: Option<&str>,
-    ) -> Result<BTreeMap<String, TookRow>, CompanyError> {
+        session: &str,
+    ) -> Result<Option<TookRow>, CompanyError> {
         let exchanges = Exchanges::of(self.build)?;
         let fresh = FreshStart {
             roster,
             exchanges: exchanges.as_ref(),
         };
-        fresh.due(self.store.as_ref(), one)
-    }
-
-    /// The row that `session` took and that its chat goes on with so; none for one whose conversation is not exchanged.
-    pub fn row_ahead(&self, session: &str) -> Result<Option<Subtask>, CompanyError> {
-        let roster = self.store.as_ref().roster()?;
-        let took = self.due_fresh(&roster, Some(session))?.remove(session);
-        Ok(took.map(|took| took.row))
+        let store = self.store.as_ref();
+        Ok(fresh.next(store, &store.tasks()?.tasks, session)?)
     }
 }

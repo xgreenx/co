@@ -3,13 +3,8 @@
 use std::{
     error::Error,
     fs,
-    io::Write as _,
-    os::unix::fs::PermissionsExt as _,
     path::PathBuf,
-    process::{
-        Command,
-        Stdio,
-    },
+    process::Command,
     slice,
     time::{
         Duration,
@@ -31,14 +26,14 @@ use co_run::{
 use tempfile::TempDir;
 
 use super::{
+    Plain,
     TAKES,
-    Tar,
+    TAKES_ALL,
 };
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
-const WORD: &str = "0123456789abcdef0123456789abcdef";
-const STARTED: &str = "started 7 0123456789abcdef0123456789abcdef";
+const STARTED: &str = "begins";
 const PASSED: &str = "test result: ok. 3 passed; 0 failed; 0 ignored";
 const COMMIT: &str = "1111111111111111111111111111111111111111";
 
@@ -83,7 +78,6 @@ impl Bench {
                 "/bin/bash".to_owned(),
                 path.display().to_string(),
             ]),
-            program: None,
             opens: Duration::from_secs(20),
             silent: Duration::from_secs(20),
             kept: self.kept,
@@ -116,7 +110,7 @@ impl Bench {
         let mut log = Vec::new();
         let ended = machine.run(
             &self.job,
-            &Tar(files),
+            &Plain(files),
             &self.waits(),
             &mut [Part {
                 command: &self.job.command,
@@ -136,12 +130,12 @@ impl Bench {
             .iter()
             .map(|line| format!("printf '%b\\n' '{line}'\n"))
             .collect();
-        let machine = self.machine(&format!("{TAKES}\n{said}exit {code}\n"))?;
+        let machine = self.machine(&format!("{TAKES_ALL}\n{said}exit {code}\n"))?;
         let script = ["python3".to_owned(), "check.py".to_owned()];
         let (mut first, mut second) = (Vec::new(), Vec::new());
         let ends = machine.run(
             &self.job,
-            &Tar(b"the files"),
+            &Plain(b"the files"),
             &self.waits(),
             &mut [
                 Part {
@@ -193,7 +187,6 @@ fn each_command_of_a_job_has_its_own_log_and_end() -> Outcome {
         marks("2 begins"),
         "a change without a line".to_owned(),
         marks("2 ended 3 1"),
-        ended(1),
     ];
     let (ends, [first, second]) = bench.both(&lines, 1)?;
     assert_eq!(ends, Ok(vec![Ok(0), Ok(3)]));
@@ -225,7 +218,6 @@ fn a_command_of_a_job_that_ran_no_test_did_not_pass() -> Outcome {
         marks("2 begins"),
         PASSED.to_owned(),
         marks("2 ended 0 2"),
-        ended(0),
     ];
     let (ends, _) = bench.both(&lines, 0)?;
     let none = here("no test ran on the other machine\'s Linux");
@@ -242,7 +234,6 @@ fn a_job_without_the_end_of_each_command_is_lost() -> Outcome {
         marks("1 begins"),
         PASSED.to_owned(),
         marks("1 ended 0 2"),
-        ended(0),
     ];
     let (ends, _) = bench.both(&lines, 0)?;
     assert_eq!(ends, Err(Stays::Lost(vec![PASSED.to_owned()])));
@@ -260,7 +251,6 @@ fn commands_that_ended_keep_their_ends_though_the_script_fails_after_them() -> O
         marks("1 ended 0 2"),
         marks("2 begins"),
         marks("2 ended 0 2"),
-        ended(1),
     ];
     let (ends, _) = bench.both(&lines, 1)?;
     assert_eq!(ends, Ok(vec![Ok(0), Ok(0)]));
@@ -276,35 +266,25 @@ fn a_job_whose_own_script_fails_fails_each_command_that_never_began() -> Outcome
     let said = ["cp: no space".to_owned(), "no folder for it".to_owned()];
     let passed = [marks("1 begins"), PASSED.to_owned(), marks("1 ended 0 2")];
     let fault = "away: ended with 2 before it began, in the script of the other machine; its last lines: ";
-    let before = [slice::from_ref(&started), &said[..], &[ended(2)]].concat();
+    let before = [slice::from_ref(&started), &said[..]].concat();
     let (ends, logs) = bench.both(&before, 2)?;
     assert_eq!(ends, Ok(vec![Ok(2), Ok(2)]));
     for log in &logs {
         let why = format!("{fault}{} / {}\n", said[0], said[1]);
         assert!(log.ends_with(&why), "{log}");
     }
-    let between = [
-        slice::from_ref(&started),
-        &passed[..],
-        &said[..],
-        &[ended(2)],
-    ]
-    .concat();
+    let between = [slice::from_ref(&started), &passed[..], &said[..]].concat();
     let (ends, [first, second]) = bench.both(&between, 2)?;
     assert_eq!(ends, Ok(vec![Ok(0), Ok(2)]));
     assert!(!first.contains(fault), "{first}");
     assert!(second.contains(fault), "{second}");
-    let not_now = [slice::from_ref(&started), &said[..], &[ended(75)]].concat();
+    let not_now = [slice::from_ref(&started), &said[..]].concat();
     let (ends, _) = bench.both(&not_now, 75)?;
     assert_eq!(ends, Err(Stays::Lost(said.to_vec())));
     let broken = [&[started], &said[..]].concat();
-    let (ends, _) = bench.both(&broken, 2)?;
+    let (ends, _) = bench.both(&broken, 255)?;
     assert_eq!(ends, Err(Stays::Lost(said.to_vec())));
     Ok(())
-}
-
-fn ended(code: i32) -> String {
-    format!("ended {WORD} {code} 9")
 }
 
 fn here(why: &str) -> Result<i32, Stays> {
@@ -327,10 +307,11 @@ fn lost(told: &[&str]) -> Result<i32, Stays> {
 #[test]
 fn the_job_and_its_files_go_and_nothing_of_the_session() -> Outcome {
     let bench = Bench::cargo()?;
-    let (end, _) = bench.says(&[STARTED, PASSED, &ended(0)], 0)?;
+    let (end, _) = bench.says(&[STARTED, PASSED], 0)?;
     assert_eq!(end, Ok(0));
     let sent = fs::read_to_string(bench.folder.path().join("sent"))?;
-    assert_eq!(sent, "acme/tool|work|cargo|test|\nthe files");
+    let order = r#"{"repo":"acme/tool","branch":"work","asks":{"run":["cargo","test"]}}"#;
+    assert_eq!(sent, format!("{order}\nthe files"));
     let env = fs::read_to_string(bench.folder.path().join("env"))?;
     // The shell of the stand-in sets some of its own.
     let own = ["PATH=/usr/bin:/bin", "HOME=/var/empty"];
@@ -345,42 +326,23 @@ fn the_job_and_its_files_go_and_nothing_of_the_session() -> Outcome {
     Ok(())
 }
 
+/// Breaks: read an end from what the job prints; or take a call that broke off for a good end.
 #[test]
-fn the_end_is_the_last_line_with_the_word_of_the_first() -> Outcome {
+fn the_exit_code_alone_tells_the_end() -> Outcome {
     let bench = Bench::cargo()?;
-    let printed = format!("ended {WORD} 0 1");
-    let (end, log) = bench.says(&[STARTED, &printed, PASSED, &ended(101)], 101)?;
+    let (end, log) = bench.says(&[STARTED, STARTED, PASSED, "exit 0"], 101)?;
     assert_eq!(end, Ok(101));
     let lines = [
-        format!("away: on the other machine, commit {COMMIT}"),
-        printed,
-        PASSED.to_owned(),
-        "away: ended with 101, on Linux: code for macOS alone was not built".to_owned(),
+        &format!("away: on the other machine, commit {COMMIT}"),
+        STARTED,
+        PASSED,
+        "exit 0",
+        "away: ended with 101, on Linux: code for macOS alone was not built",
     ];
     assert_eq!(log.lines().collect::<Vec<_>>(), lines);
-    for forged in [
-        "ended 0 1",
-        "ended 00000000000000000000000000000000 0 1",
-        &format!("ended {WORD} 256 1"),
-    ] {
-        assert_eq!(
-            bench.says(&[STARTED, PASSED, forged], 0)?.0,
-            lost(&[PASSED, forged]),
-            "{forged}"
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn an_end_that_the_call_does_not_confirm_is_none() -> Outcome {
-    let bench = Bench::cargo()?;
-    let end = ended(0);
-    assert_eq!(
-        bench.says(&[STARTED, PASSED, &end], 255)?.0,
-        lost(&[PASSED, &end])
-    );
-    let (none, log) = bench.says(&[STARTED, "one", "two", "", "three", "four"], 0)?;
+    let (none, _) = bench.says(&[STARTED, PASSED], 255)?;
+    assert_eq!(none, lost(&[PASSED]));
+    let (none, log) = bench.says(&[STARTED, "one", "two", "", "three", "four"], 255)?;
     assert_eq!(none, lost(&["two", "three", "four"]));
     assert!(log.ends_with("three\nfour\n"), "{log}");
     Ok(())
@@ -389,15 +351,7 @@ fn an_end_that_the_call_does_not_confirm_is_none() -> Outcome {
 #[test]
 fn a_run_waits_for_its_place_and_says_so_once_for_each_count() -> Outcome {
     let bench = Bench::cargo()?;
-    let lines = [
-        "waits 2",
-        "waits 2",
-        "waits 0",
-        STARTED,
-        PASSED,
-        "waits 1",
-        &ended(0),
-    ];
+    let lines = ["waits 2", "waits 2", "waits 0", STARTED, PASSED, "waits 1"];
     let (end, log) = bench.says(&lines, 0)?;
     assert_eq!(end, Ok(0));
     let told: Vec<&str> = log.lines().filter(|line| line.contains("waits")).collect();
@@ -418,8 +372,7 @@ fn a_file_stands_while_a_run_waits_for_its_place() -> Outcome {
     // It goes on once the file stands, and tells whether that is gone once the job began.
     let script = format!(
         "echo 'waits 1'\nwhile [ ! -e '{waits}' ]; do :; done\necho '{STARTED}'\nwhile [ -e '{waits}' ]; do :; done\n\
-         echo '{PASSED}'\necho '{}'\n",
-        ended(0)
+         echo '{PASSED}'\n"
     );
     assert_eq!(bench.run(&bench.machine(&script)?)?.0, Ok(0));
     Ok(())
@@ -429,10 +382,7 @@ fn a_file_stands_while_a_run_waits_for_its_place() -> Outcome {
 fn a_machine_that_is_closed_or_silent_ran_nothing() -> Outcome {
     let bench = Bench::cargo()?;
     assert_eq!(bench.says(&[], 75)?.0, closed());
-    assert_eq!(
-        bench.says(&["started 1", PASSED, "ended 0 1"], 0)?.0,
-        closed()
-    );
+    assert_eq!(bench.says(&["started 1", PASSED], 0)?.0, closed());
     let silent = Machine {
         opens: Duration::from_millis(200),
         ..bench.machine("exec sleep 30\n")?
@@ -455,11 +405,10 @@ fn a_machine_that_is_closed_or_silent_ran_nothing() -> Outcome {
 fn a_call_that_stays_after_its_last_line_has_no_end() -> Outcome {
     let bench = Bench::cargo()?;
     let stays = bench.machine(&format!(
-        "{TAKES}\necho '{STARTED}'\necho '{PASSED}'\necho '{}'\nexec > /dev/null\nexec sleep 60\n",
-        ended(0)
+        "{TAKES}\necho '{STARTED}'\necho '{PASSED}'\nexec > /dev/null\nexec sleep 60\n"
     ))?;
     let began = Instant::now();
-    assert_eq!(bench.run(&stays)?.0, lost(&[PASSED, &ended(0)]));
+    assert_eq!(bench.run(&stays)?.0, lost(&[PASSED]));
     assert!(began.elapsed() < Duration::from_secs(30));
     Ok(())
 }
@@ -468,8 +417,9 @@ fn a_call_that_stays_after_its_last_line_has_no_end() -> Outcome {
 #[test]
 fn a_call_that_takes_no_files_says_why() -> Outcome {
     let bench = Bench::cargo()?;
-    let machine =
-        bench.machine(&format!("echo '{STARTED}'\necho Compiling\nexit 1\n"))?;
+    let machine = bench.machine(
+        "read -r order\necho 'holds nothing'\necho begins\necho Compiling\nexit 255\n",
+    )?;
     // More than a pipe holds, so the write is under way when the call ends.
     let files = vec![b'x'; 4_000_000];
     let why = "the files did not all go over: Broken pipe (os error 32)";
@@ -477,25 +427,15 @@ fn a_call_that_takes_no_files_says_why() -> Outcome {
     Ok(())
 }
 
-/// The answers are those of `server/send.sh`, to a red run and to an order that the server does not take. Breaks: read the end
-/// from another line; call a machine that refuses closed.
+/// Break: call a machine that refuses an order closed.
 #[test]
-fn the_server_s_own_words_are_read() -> Outcome {
+fn a_refused_order_says_why() -> Outcome {
     let bench = Bench::cargo()?;
-    let red = "started 71011 4162e06460dee061873f94ced2ce9904\ntest result: FAILED. 3 passed; 1 failed\n\nended \
-               4162e06460dee061873f94ced2ce9904 101 0";
-    assert_eq!(bench.says(&[red], 101)?.0, Ok(101));
-    assert_eq!(
-        bench
-            .says(
-                &["refused: no name of a repository or a line of work: tool work"],
-                1
-            )?
-            .0,
-        here(
-            "the other machine refuses the job: no name of a repository or a line of work: tool work"
-        )
-    );
+    let refuses = "refused: no name of a repository: tool";
+    let why = here("the other machine refuses the job: no name of a repository: tool");
+    assert_eq!(bench.says(&[refuses], 2)?.0, why);
+    let at_once = bench.machine(&format!("echo '{refuses}'\nexit 2\n"))?;
+    assert_eq!(bench.run(&at_once)?.0, why);
     Ok(())
 }
 
@@ -503,10 +443,7 @@ fn the_server_s_own_words_are_read() -> Outcome {
 #[test]
 fn a_run_waits_for_its_place_longer_than_a_machine_has_to_open() -> Outcome {
     let bench = Bench::cargo()?;
-    let script = format!(
-        "echo 'waits 1'\nsleep 3\necho '{STARTED}'\necho '{PASSED}'\necho '{}'\n",
-        ended(0)
-    );
+    let script = format!("echo 'waits 1'\nsleep 3\necho '{STARTED}'\necho '{PASSED}'\n");
     let slow = Machine {
         opens: Duration::from_secs(2),
         ..bench.machine(&script)?
@@ -515,18 +452,13 @@ fn a_run_waits_for_its_place_longer_than_a_machine_has_to_open() -> Outcome {
     Ok(())
 }
 
-/// Breaks: call a run that the machine ended at a limit lost, failed by its own code, or one for this machine; or take the
-/// machine's word for it from the job.
+/// Break: call a run that the machine ended at a limit lost, failed by its own code, or one for this machine.
 #[test]
 fn a_job_ended_at_a_limit_says_which() -> Outcome {
     let bench = Bench::cargo()?;
-    for (name, limit) in [("memory", Limit::Memory), ("time", Limit::Time)] {
-        let told = format!("ended {WORD} {name} 9");
-        let cut = [STARTED, "test shop::opens ... ", &told];
-        assert_eq!(bench.says(&cut, 252)?.0, Err(Stays::Cut(limit)));
-        let forged = format!("ended {} {name} 9", "0".repeat(32));
-        let red = [STARTED, &forged, "error: it broke", &ended(101)];
-        assert_eq!(bench.says(&red, 101)?.0, Ok(101));
+    let cut = [STARTED, "test shop::opens ... "];
+    for (code, limit) in [(253, Limit::Memory), (252, Limit::Time)] {
+        assert_eq!(bench.says(&cut, code)?.0, Err(Stays::Cut(limit)));
     }
     Ok(())
 }
@@ -536,10 +468,10 @@ fn what_the_machine_cannot_answer_runs_here() -> Outcome {
     let none = || here("no test ran on the other machine's Linux");
     let cargo = Bench::cargo()?;
     let empty = tested("test result: ok. 0 passed; 0 failed; 9 filtered out");
-    assert_eq!(cargo.says(&[STARTED, &empty, &ended(0)], 0)?.0, none());
-    let absent = ["just: No such file or directory", &ended(127)];
+    assert_eq!(cargo.says(&[STARTED, &empty], 0)?.0, none());
+    let absent = "just: No such file or directory";
     assert_eq!(
-        cargo.says(&[STARTED, absent[0], absent[1]], 127)?.0,
+        cargo.says(&[STARTED, absent], 127)?.0,
         here("the other machine lacks a program of it")
     );
     Ok(())
@@ -549,15 +481,13 @@ fn what_the_machine_cannot_answer_runs_here() -> Outcome {
 fn the_log_comes_cut_and_without_terminal_codes() -> Outcome {
     let bench = Bench::cargo()?;
     let coloured = r"\033[31mred\033[0m \033]0;title\007and\rback\0342\0200\0256";
-    let (_, log) = bench.says(&[STARTED, coloured, PASSED, &ended(0)], 0)?;
+    let (_, log) = bench.says(&[STARTED, coloured, PASSED], 0)?;
     assert!(log.contains("\nred andback\n"), "{log}");
     let bench = Bench { kept: 100, ..bench };
     let lines: Vec<String> = (0..200).map(|line| format!("line {line}")).collect();
-    let end = ended(0);
     let all: Vec<&str> = [STARTED]
         .into_iter()
         .chain(lines.iter().map(String::as_str))
-        .chain([end.as_str()])
         .collect();
     let (_, log) = bench.says(&all, 0)?;
     assert!(
@@ -574,73 +504,42 @@ fn the_log_comes_cut_and_without_terminal_codes() -> Outcome {
 fn the_call_goes_to_an_address_and_trusts_the_pinned_key_alone() -> Outcome {
     let folder = tempfile::tempdir()?;
     let address = folder.path().join("address");
+    let co = COMMIT.parse()?;
+    assert_eq!(
+        Machine::of(folder.path(), Some(&co)),
+        Err(Stays::Shut("there is no other machine".to_owned()))
+    );
+    // Whoever has no other machine hears that, not which program it would lack.
     assert_eq!(
         Machine::of(folder.path(), None),
-        Err(Stays::Shut("there is no other machine".to_owned()))
+        Machine::of(folder.path(), Some(&co))
     );
     for no_address in ["-oProxyCommand=x\n", "example.com\n", ""] {
         fs::write(&address, no_address)?;
         let refused =
             Stays::Here("the other machine's address is no IP address".to_owned());
         assert_eq!(
-            Machine::of(folder.path(), None),
+            Machine::of(folder.path(), Some(&co)),
             Err(refused),
             "{no_address:?}"
         );
     }
     fs::write(&address, "192.0.2.7\n")?;
-    let Reach::Program(call) = Machine::of(folder.path(), None)?.call else {
+    assert!(matches!(
+        Machine::of(folder.path(), None),
+        Err(Stays::Here(why)) if why.contains("built from no commit")
+    ));
+    let Reach::Program(call) = Machine::of(folder.path(), Some(&co))?.call else {
         panic!("a program makes the call");
     };
-    // The program that the call starts by its name says how it was called.
-    let programs = folder.path().join("programs");
-    fs::create_dir(&programs)?;
     fs::write(folder.path().join("run-key"), "")?;
-    let ssh = programs.join("ssh");
-    fs::write(&ssh, "#!/bin/bash\n/usr/bin/ssh -G \"$@\" >&2\n")?;
-    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755))?;
-    let called: Vec<String> = call
-        .iter()
-        .map(|word| {
-            word.replace(
-                "PATH=/usr/bin:/bin",
-                &format!("PATH={}:/usr/bin:/bin", programs.display()),
-            )
-        })
-        .collect();
-    let order = b"3\nacme/tool\0work\0true\0".to_vec();
-    let tar = Command::new("tar")
-        .args(["-cf", "-", "-C"])
-        .arg(&programs)
-        .arg("ssh")
-        .output()?
-        .stdout;
-    let mut child = Command::new(&called[0])
-        .args(&called[1..])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let mut input = child.stdin.take().ok_or("no input")?;
-    input.write_all(&order)?;
-    input.write_all(format!("{}\n", tar.len()).as_bytes())?;
-    input.write_all(&tar)?;
-    let done = child.wait_with_output()?;
-    drop(input);
-    let said = String::from_utf8(done.stderr)?;
     let known = format!("userknownhostsfile {}/known_hosts", folder.path().display());
     let key = format!("identityfile {}/run-key", folder.path().display());
-    // The same of the call to the program there.
-    let co = COMMIT.parse()?;
-    let Some(Reach::Program(call)) = Machine::of(folder.path(), Some(&co))?.program
-    else {
-        panic!("ssh makes the call");
-    };
     let line = call.last().ok_or("no words")?;
     let starts = format!("exec programs/{COMMIT}/co server run --memory 40");
     assert!(line.ends_with(&starts), "{line}");
-    let known_there = Command::new(&call[0]).arg("-G").args(&call[1..]).output()?;
-    let known_there = String::from_utf8(known_there.stdout)?;
+    let said = Command::new(&call[0]).arg("-G").args(&call[1..]).output()?;
+    let said = String::from_utf8(said.stdout)?;
     for line in [
         "user dev",
         "hostname 192.0.2.7",
@@ -653,28 +552,17 @@ fn the_call_goes_to_an_address_and_trusts_the_pinned_key_alone() -> Outcome {
         known.as_str(),
         key.as_str(),
     ] {
-        for said in [&said, &known_there] {
-            assert!(said.lines().any(|has| has == line), "{line}: {said}");
-        }
+        assert!(said.lines().any(|has| has == line), "{line}: {said}");
     }
     Ok(())
 }
 
-/// Breaks: call a machine without the program of this version closed; or lose the job on the way to the scripts.
+/// Break: call a machine closed that lacks the program of this version, where no daemon brings it.
 #[test]
-fn the_scripts_take_a_job_where_the_program_is_not_there() -> Outcome {
+fn a_machine_that_lacks_this_version_says_so() -> Outcome {
     let bench = Bench::cargo()?;
-    let end = ended(0);
-    let scripts = bench.machine(&format!(
-        "{TAKES}\nhead -c \"$size\" > /dev/null\necho '{STARTED}'\necho '{PASSED}'\necho '{end}'\n"
-    ))?;
-    let lacks = ["/bin/echo", "lacks the program"].map(str::to_owned);
-    let machine = Machine {
-        program: Some(Reach::Program(lacks.into())),
-        ..scripts
-    };
-    let (ended, log) = bench.run(&machine)?;
-    assert_eq!(ended, Ok(0));
-    assert_eq!(log.matches("on the other machine").count(), 1, "{log}");
+    let lacks = bench.machine("echo 'lacks the program'\nexit 3\n")?;
+    let why = "the other machine lacks this version of co, which the daemon brings there";
+    assert_eq!(bench.run(&lacks)?.0, here(why));
     Ok(())
 }

@@ -76,7 +76,7 @@ impl Starting<'_> {
         } = self.common;
         let calls = Calls {
             staff: Arc::clone(staff),
-            store: Arc::clone(daemon.store.reading()),
+            store: Arc::clone(&daemon.store),
             sends: self.duties.sends.clone(),
             github: daemon.github(),
             checks: Arc::clone(checks),

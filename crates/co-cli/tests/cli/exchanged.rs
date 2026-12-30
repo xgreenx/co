@@ -28,6 +28,10 @@ use co_cli::cmd::{
         hearing::StoreHearing,
         locked::LockedSessions,
         pressing::LiveLooks,
+        ringer::{
+            LiveRinger,
+            OwnRinger,
+        },
     },
     hook::longrun::BehindRoute,
 };
@@ -61,6 +65,7 @@ use co_fixtures::{
         TaskFolder,
         URL,
         linked,
+        numbered,
         pull,
         session,
         takes,
@@ -83,7 +88,9 @@ use co_messages::{
         room::Room,
     },
     msg::{
+        asleep::Sleepers,
         decisions::LogEnd,
+        due::Dues,
         notices::WatcherSends,
     },
 };
@@ -108,6 +115,7 @@ use co_store::{
         Action,
     },
     roster::{
+        Assigned,
         Began,
         Change,
         Holds,
@@ -133,6 +141,10 @@ use co_watch::{
         Passed,
         Records,
         news::Bell,
+    },
+    ring::{
+        RingState,
+        Waking,
     },
 };
 use serde_json::value::to_raw_value;
@@ -263,15 +275,30 @@ impl Case {
         self.has_seats_of(&pull(URL).into(), author, since)
     }
 
-    /// The same of `change`.
+    /// The same of `change`, as the staff log and the board of the duty have it.
     pub(crate) fn has_seats_of(
         &self,
         change: &ChangeName,
         author: &str,
         since: &[At],
     ) -> Outcome {
+        let [opened, _] = numbered(URL);
+        let brings = match change {
+            ChangeName::PullRequest(pr) => linked(&pr.to_string()),
+            ChangeName::Number(_) => opened,
+        };
+        if !since.is_empty() {
+            let author = session(author);
+            self.folder.append(&self.task, &author, brings, None)?;
+        }
         let mut seats = Vec::new();
         for since in since {
+            self.logs(Change::Assigned(Assigned {
+                at: *since,
+                action: Action::review("developer", change.clone()),
+                session: DEV.to_owned(),
+                group: vec!["developer".to_owned()],
+            }))?;
             let seat =
                 format!(r#"{{"group":["developer"],"name":null,"since":"{since}"}}"#);
             let mut seat: OpenSeat = serde_json::from_str(&seat)?;
@@ -309,7 +336,7 @@ impl Case {
             },
             news: CallNews::of(Arc::clone(&self.room)),
             movers: Arc::new(FoundLast::of(None)),
-            rows: Arc::new(self.looks()),
+            store: Arc::clone(self.folder.shared()),
             staff: Arc::clone(&self.staff),
         })
     }
@@ -354,7 +381,6 @@ impl Case {
             identify: Arc::new(Runs),
             home: Home::at(self.home.path()),
             id: StoreId::of(self.folder.root())?,
-            board: self.board.clone(),
             processes: self.chats().processes,
             next: Bell::hung().0,
             pulls: Arc::new(OpenPulls::of(Arc::new(github))),
@@ -404,7 +430,25 @@ impl Case {
                 hearing: Arc::new(hearing),
                 home,
             },
+            ringer: None,
         }
+    }
+
+    /// Its daemon's ringer, which starts with the wakes of `state`.
+    fn ringer(&self, state: &RingState) -> Outcome<OwnRinger> {
+        let home = Home::at(self.home.path());
+        fs::create_dir_all(home.watcher())?;
+        fs::write(RingState::file(&home), serde_json::to_vec(state)?)?;
+        let build = Build::at(self.folder.suite().root().join("settings"));
+        let daemon = Daemon::at(&build, home, Some(self.folder.root().to_owned()))?;
+        let dues = Dues {
+            room: Arc::clone(&self.room),
+            staff: Arc::clone(&self.staff) as _,
+            sleepers: Sleepers::of(Arc::clone(&self.room), Arc::new(self.looks())),
+            clock: Arc::new(SystemClock),
+        };
+        let ringer = OwnRinger::of(&daemon.ringing(), &self.staff, dues);
+        ringer.ok_or_else(|| "it does not ring".into())
     }
 
     pub(crate) fn roster(&self) -> Outcome<Arc<Roster>> {
@@ -422,6 +466,43 @@ fn a_member_is_written_down_for_the_conversation_that_its_processes_run() -> Out
     let roster = case.roster()?;
     let running = roster.running.get(DEV).ok_or("it is not written down")?;
     assert_eq!(running.conversation, RUNS);
+    Ok(())
+}
+
+/// The exchange noted that it is under way, and a tick had claimed a wake before. Breaks: end the chat beside the wake, or
+/// while no ringer is open that could tell; or refuse the end where another member is woken.
+#[test]
+fn a_chat_whose_member_is_being_woken_does_not_end() -> Outcome {
+    let case = Case::open()?;
+    let ends = |member: &str| -> Outcome<bool> {
+        let waking = Waking {
+            unread: Vec::new(),
+            claude: RUNS.parse()?,
+            empty: false,
+            cwd: "/work".into(),
+            held: false,
+            held_at: None,
+            pid: None,
+            proc_start: None,
+            at: None,
+            stopped: false,
+        };
+        let state = RingState {
+            wakes: BTreeMap::from([(member.parse()?, waking)]),
+            ..RingState::default()
+        };
+        let chats = LiveChats {
+            ringer: Some(case.ringer(&state)?.live()),
+            ..case.chats()
+        };
+        Ok(chats.end(DEV).is_ok())
+    };
+    assert_eq!((ends(DEV)?, ends("local_other")?), (false, true));
+    let unopened = LiveChats {
+        ringer: Some(LiveRinger::default()),
+        ..case.chats()
+    };
+    assert!(unopened.end(DEV).is_err(), "an older ringer's may run");
     Ok(())
 }
 

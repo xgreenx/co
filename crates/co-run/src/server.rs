@@ -26,6 +26,7 @@ use std::{
         PathBuf,
     },
     process::Command,
+    slice,
     sync::mpsc::{
         self,
         RecvTimeoutError,
@@ -49,6 +50,7 @@ use co_core::{
 use rustix::process::getuid;
 
 use crate::away::{
+    Asks,
     BEGINS,
     Fate,
     HOLDS,
@@ -64,6 +66,7 @@ use crate::away::{
 mod fence;
 mod order;
 mod place;
+mod reading;
 
 use fence::Fence;
 use place::Place;
@@ -126,6 +129,10 @@ pub struct Server {
     pub fence: PathBuf,
     /// The program that sets what a repository needs, and starts the command.
     pub prepares: PathBuf,
+    /// The folder of this program, which has the name of the commit that it is built from.
+    pub program: PathBuf,
+    /// The folder with a folder for each version of Foundry.
+    pub foundry: PathBuf,
     /// The kernel's count of what met the memory limit of this process.
     pub events: PathBuf,
     /// How long a command may run.
@@ -145,20 +152,33 @@ impl<R: Read> Caller<R> {
         writeln!(self.output, "{line}").map_err(ServerError::Caller)
     }
 
-    /// Takes the lock of `path`, and says each `says` that another has it.
-    fn turn(&mut self, path: &Path, says: Duration) -> Result<File, ServerError> {
-        let lock = File::create(path).map_err(ServerError::at(path))?;
-        match lock.try_lock() {
-            Ok(()) => return Ok(lock),
-            Err(TryLockError::WouldBlock) => {}
-            Err(TryLockError::Error(error)) => return Err(ServerError::at(path)(error)),
+    /// Takes the first of the locks at `paths` that no other has, and says each `says` that all are taken.
+    fn one_of(&mut self, paths: &[PathBuf], says: Duration) -> Result<File, ServerError> {
+        let mut taken = Vec::new();
+        for path in paths {
+            let lock = File::create(path).map_err(ServerError::at(path))?;
+            match lock.try_lock() {
+                Ok(()) => return Ok(lock),
+                Err(TryLockError::WouldBlock) => taken.push((path.clone(), lock)),
+                Err(TryLockError::Error(error)) => {
+                    return Err(ServerError::at(path)(error));
+                }
+            }
         }
         let (told, tells) = mpsc::sync_channel(1);
-        thread::spawn(move || told.send(lock.lock().map(|()| lock)));
+        for (path, lock) in taken {
+            let told = told.clone();
+            // One that comes later finds nobody who waits, and lets its lock go.
+            thread::spawn(move || {
+                let locked = lock.lock().map(|()| lock);
+                told.send(locked.map_err(ServerError::at(&path)))
+            });
+        }
+        drop(told);
         loop {
             self.says(WAITS_ONE)?;
             match tells.recv_timeout(says) {
-                Ok(lock) => return lock.map_err(ServerError::at(path)),
+                Ok(lock) => return lock,
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return Err(ServerError::Left),
             }
@@ -192,6 +212,8 @@ impl Server {
     pub fn here() -> Result<Server, ServerError> {
         let home =
             Home::of_env().map_err(ServerError::at(Path::new("the home folder")))?;
+        let program = env::current_exe();
+        let program = program.map_err(ServerError::at(Path::new("this program")))?;
         let own = Path::new("/proc/self/cgroup");
         // A system without control groups counts nothing there.
         let groups = fs::read_to_string(own)
@@ -203,6 +225,8 @@ impl Server {
             home: home.path().to_owned(),
             fence: "bwrap".into(),
             prepares: "/usr/local/bin/build-repositories".into(),
+            program: program.parent().unwrap_or(&program).to_owned(),
+            foundry: "/opt/foundry".into(),
             events: Path::new("/sys/fs/cgroup")
                 .join(group.unwrap_or_default())
                 .join("memory.events"),
@@ -275,13 +299,29 @@ impl Server {
         runner: &dyn CommandRunner,
     ) -> Result<Fate, ServerError> {
         let order = Order::read(&mut caller.input)?;
+        let answer = match &order.asks {
+            Asks::Run(_) => None,
+            Asks::Read(reading) | Asks::Give(reading) | Asks::Forget(reading) => {
+                Some(self.answer(&order.repo, reading)?)
+            }
+        };
+        match (&order.asks, &answer) {
+            (Asks::Give(_), Some(answer)) => return answer.goes_to(&mut caller.output),
+            (Asks::Forget(_), Some(answer)) => return answer.is_let_go(),
+            (Asks::Read(_), Some(answer)) if answer.is_there() => {
+                caller.says(BEGINS)?;
+                caller.says("it was read before")?;
+                return Ok(Fate::Ended(0));
+            }
+            _ => {}
+        }
         if !self.prepares.is_file() {
             let why = format!("the machine has no {}", self.prepares.display());
             return Err(ServerError::Refused(why));
         }
         let place = Place::of(&self.home.join("work"), &order);
         fs::create_dir_all(&place.all).map_err(ServerError::at(&place.all))?;
-        let lock = caller.turn(&place.lock, self.says)?;
+        let lock = caller.one_of(slice::from_ref(&place.lock), self.says)?;
         // By its age an old folder is found.
         lock.set_modified(SystemTime::now())
             .map_err(ServerError::at(&place.lock))?;
@@ -293,25 +333,36 @@ impl Server {
         let taken = began.elapsed();
         let began = Instant::now();
         let (tree, pack) = caller.files(folder.held())?;
-        if let Err(error) = folder.lay(&tree, pack) {
-            // What it says it holds may not all be there: it begins anew at the next run.
-            place.forgets();
-            return Err(error.into());
-        }
+        // What it says it holds may not all be there: it begins anew at the next run.
+        let commit = folder.lay(&tree, pack).inspect_err(|_| place.forgets())?;
         let laid = began.elapsed();
-        let first = [self.prepares.display().to_string(), order.repo.to_string()];
-        let words: Vec<String> = first.into_iter().chain(order.command).collect();
         let fence = Fence {
             server: self,
             place: &place,
         };
         fence.made()?;
-        let command = fence.around(&words);
+        let (command, turn) = match (order.asks, &answer) {
+            (Asks::Run(words), _) => {
+                let first = [self.prepares.display().to_string(), order.repo.to_string()];
+                let words: Vec<String> = first.into_iter().chain(words).collect();
+                (fence.around(&[], &words), None)
+            }
+            (Asks::Read(reading), _) => {
+                let command = fence.reads(&order.repo, &reading, &commit)?;
+                let turn = caller.one_of(&self.readings(), self.says)?;
+                (command, Some(turn))
+            }
+            (Asks::Give(_) | Asks::Forget(_), _) => return Err(ServerError::Left),
+        };
         place.runs()?;
         let (taken, laid) = (taken.as_millis(), laid.as_millis());
         caller.says(&format!("{TOOK}{taken} {laid}"))?;
         caller.says(BEGINS)?;
         let fate = self.runs(command, &caller.output, caller.input);
+        drop(turn);
+        if let (Ok(Fate::Ended(0)), Some(answer)) = (&fate, &answer) {
+            answer.keeps(&place)?;
+        }
         drop(lock);
         fate
     }

@@ -146,6 +146,7 @@ use co_lints::{
 use co_messages::{
     envelope::{
         AnsweredBy,
+        EndedRoute,
         Envelope,
         Kind,
         LentRoute,
@@ -354,6 +355,8 @@ struct Queue {
     open: Vec<Item>,
     /// Whether its chat holds a lent conversation.
     lent: bool,
+    /// How many of its turns were told to have ended.
+    ended: usize,
     /// Each resolution the daemon took.
     resolved: Vec<Resolve>,
     /// Each message marked taken.
@@ -656,6 +659,10 @@ impl Case {
         stand_in.serve(
             move |asked: Request<Option<Written>>| match (asked.route.as_str(), asked.ask, &refusal) {
                 (StandsRoute::NAME, _, _) => Answer::of(&stands),
+                (EndedRoute::NAME, _, _) => {
+                    taken.1.lock().expect("the queue").ended += 1;
+                    Answer::of(&())
+                }
                 (LentRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").lent),
                 (HandsRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").hands),
                 (SendRoute::NAME, Some(_), Some(refusal)) => Answer::refused(refusal),
