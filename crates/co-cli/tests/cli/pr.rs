@@ -3973,7 +3973,7 @@ fn a_manager_outside_the_task_reads_who_merges_its_change() -> Result<(), Box<dy
         Change::Rest(rest("dry-team-lead", NOON)).line()?,
     ];
     store.log(FOLDER, "staff", |_| Ok::<_, StoreError>(staff.to_vec()))?;
-    let (task, roster) = (store.load(id)?, Roster::of(&store)?);
+    let (task, roster) = (store.load(id)?, Roster::of(store)?);
     let gone = roster.gone(&Build::compiled().limits()?);
     let change = "C-0001".parse()?;
     let told = |to| {
