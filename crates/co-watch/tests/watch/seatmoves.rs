@@ -33,10 +33,16 @@ use co_fixtures::tasks::{
 use co_ledger::times::Waits;
 use co_messages::{
     envelope::Received,
-    members::KeptStaff,
-    messages::record::{
-        MessageId,
-        Wake,
+    members::{
+        KeptStaff,
+        Sits,
+    },
+    messages::{
+        mailroom::Runners,
+        record::{
+            MessageId,
+            Wake,
+        },
     },
     msg::runs::Sitting as _,
 };
@@ -296,13 +302,24 @@ impl Case {
         self.seats.taken_from(session, name, Some(URL))
     }
 
-    /// The same, while another ask reads the staff and lets go of it only after the take began.
+    /// The same, while another ask reads the staff.
     fn takes_while_read(&self, session: &str) -> Outcome<Taken> {
         let talk = TALKS.iter().find(|one| one.0 == session).ok_or("a chat")?;
-        let (seats, staff) = (self.seats.takes(), &self.seats.duty.staff);
+        let seats = self.seats.takes();
+        let took = self.while_read(move || {
+            let runs = talk.1.to_owned();
+            let took = seats.take(&asking(session), &runs, Some(pull(URL).into()));
+            took.map_err(|why| why.to_string())
+        })?;
+        Ok(took?)
+    }
+
+    /// What `asks` gives while another ask reads the staff, which lets go of it only after `asks` began.
+    fn while_read<T: Send>(&self, asks: impl FnOnce() -> T + Send) -> Outcome<T> {
+        let staff = &self.seats.duty.staff;
         let (holding, held) = mpsc::channel();
         let (release, released) = mpsc::channel::<()>();
-        let (taking, taken) = mpsc::channel();
+        let (telling, told) = mpsc::channel();
         thread::scope(|scope| {
             scope.spawn(move || {
                 staff.read(|_, _| {
@@ -311,22 +328,22 @@ impl Case {
                 })
             });
             held.recv()?;
-            scope.spawn(move || {
-                let runs = talk.1.to_owned();
-                let took = seats.take(&asking(session), &runs, Some(pull(URL).into()));
-                taking.send(took.map_err(|why| why.to_string())).ok();
-            });
-            // Nothing tells that the take waits for the staff: one that does not is over within this time.
-            let early = taken.recv_timeout(Duration::from_millis(300));
+            scope.spawn(move || telling.send(asks()).ok());
+            // Nothing tells that it waits for the staff: one that does not is over within this time.
+            let early = told.recv_timeout(Duration::from_millis(300));
             release.send(()).ok();
-            Ok(early.or_else(|_| taken.recv())??)
+            Ok(early.or_else(|_| told.recv())?)
         })
     }
 
     /// What waits at the review and the chat of the peer would read now.
     fn reads_at_review(&self) -> Outcome<Vec<String>> {
         let sits = self.seats.takes().sits();
-        let runners = self.seats.duty.staff.runs(sits.as_deref())?;
+        self.reads_by(self.seats.duty.staff.runs(sits.as_deref())?)
+    }
+
+    /// The same, where `runners` tell who runs what.
+    fn reads_by(&self, runners: Runners) -> Outcome<Vec<String>> {
         self.seats.desk.knows(runners);
         Ok(self.seats.desk.room.read(|mailroom| {
             let unread = mailroom.inbox(FIRST).unread();
@@ -649,6 +666,41 @@ fn a_chat_that_just_came_to_a_review_is_there_while_others_read_the_staff() -> O
     assert!(case.takes_while_read(FIRST)?.moves, "it is at its row");
     assert_eq!(case.pass(6)?.len(), 1);
     assert!(!case.takes_while_read(FIRST)?.moves, "a later look");
+    Ok(())
+}
+
+/// Break: go by the staff as it was before a chat came to a review, in what the seats say or in who runs the review, and the review
+/// is laid there without the asks that wait at it.
+#[test]
+fn what_waits_at_a_review_is_known_there_while_others_read_the_staff() -> Outcome {
+    let review = Action::review("developer", pull(URL).into());
+    for by_seats in [true, false] {
+        let mut case = Case::open()?;
+        case.seats.is(FIRST, "developer", Presence::Idle);
+        case.seats.called();
+        case.seats
+            .sends(&review.to_string(), "before the take", asks())?;
+        assert!(case.takes(FIRST)?.moves);
+        assert_eq!(case.pass(1)?.len(), 1);
+        let is_there = Sits {
+            action: review.clone(),
+            session: Some(FIRST.to_owned()),
+            ahead: false,
+        };
+        let seats = case.seats.takes();
+        // Each alone: whichever reads the staff first has it read anew for the other.
+        let sits = match by_seats {
+            true => case.while_read(move || seats.sits())?.ok_or("seats")?,
+            false => vec![is_there],
+        };
+        let staff = Arc::clone(&case.seats.duty.staff);
+        let runners = match by_seats {
+            true => staff.runs(Some(&sits))?,
+            false => case.while_read(move || staff.runs(Some(&sits)))??,
+        };
+        let reads = case.reads_by(runners)?;
+        assert_eq!(reads, ["before the take"], "by the seats: {by_seats}");
+    }
     Ok(())
 }
 
