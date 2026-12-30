@@ -103,7 +103,7 @@ impl fmt::Display for TookRow {
     }
 }
 
-/// A review that a member took while its conversation is of something else.
+/// A review that a member has while its conversation is of something else.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TookSeat {
     /// The change.
@@ -302,7 +302,7 @@ pub struct Long {
 pub enum Over {
     /// It worked on one piece and took the next, which goes into another request.
     Took(TookRow),
-    /// It took a review, which its chat goes on with in the conversation of that review.
+    /// It has a review, which its chat goes on with in the conversation of that review.
     Seat(TookSeat),
     /// It judged as many requests as the company says.
     Reviews(Reviewed),
@@ -329,7 +329,7 @@ impl fmt::Display for Over {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Over::Took(took) => write!(f, "took {took}"),
-            Over::Seat(took) => write!(f, "took the review of {}", took.change),
+            Over::Seat(took) => write!(f, "have the review of {}", took.change),
             Over::Reviews(Reviewed { requests: 1, .. }) => {
                 f.write_str("reviewed a request")
             }
@@ -1063,6 +1063,25 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             ..self.fresh_start(roster)
         };
         fresh.due(self.store.as_ref(), self.tells(), bounds, one)
+    }
+
+    /// The row that this session took and that its chat goes on with in the conversation of that row, once the turn is over;
+    /// none for one whose conversation is not exchanged.
+    pub fn row_ahead(&self) -> Result<Option<Subtask>, CompanyError> {
+        let roster = self.store.as_ref().roster()?;
+        let exchanges = Exchanges::of(self.build)?;
+        let fresh = FreshStart {
+            exchanges: exchanges.as_ref(),
+            ..self.fresh_start(&roster)
+        };
+        let session = &*self.session.id;
+        let member = roster.by_session(session);
+        if !member.is_some_and(|member| fresh.is_exchanged(member)) {
+            return Ok(None);
+        }
+        let tasks = self.store.as_ref().tasks()?.tasks;
+        let worked = fresh.worked_in(&tasks, Some(session)).remove(session);
+        Ok(worked.and_then(|worked| Some(worked.next?.row)))
     }
 
     /// The member with `session` of `roster`, whose long conversation came to rest, `cold` where the cache holds it no

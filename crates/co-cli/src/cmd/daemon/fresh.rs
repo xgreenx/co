@@ -123,7 +123,7 @@ impl Freshness {
             return Ok(None);
         }
         // The chat keeps the name of its conversation, so nothing is cleared.
-        if let Some(took) = self.board.moving(&roster).remove(session) {
+        if let Some(took) = self.board.moving(&set, &roster)?.remove(session) {
             if clears {
                 self.next.ring();
                 return Ok(None);

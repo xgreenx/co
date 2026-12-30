@@ -231,9 +231,11 @@ impl Chats for LiveChats {
         let roster = company.store.reading().roster()?;
         let due = company.due_fresh(&roster, None)?;
         let mut next = Vec::new();
-        for (session, took) in self.board.moving(&roster) {
-            // Its turn may give the review back still.
-            if self.processes.rests(&session)? {
+        for (session, took) in self.board.moving(&set, &roster)? {
+            let row = due.get(&session).map(|due| &due.over);
+            // A row that waits goes first: once another conversation began, nothing tells that it was to have its own. The turn
+            // may give the review back still.
+            if !matches!(row, Some(Over::Took(_))) && self.processes.rests(&session)? {
                 next.push(Next {
                     session,
                     action: took.action,
