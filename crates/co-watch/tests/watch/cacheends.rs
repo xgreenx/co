@@ -35,6 +35,7 @@ use co_fixtures::{
     tasks::{
         URL,
         pull,
+        takes,
     },
 };
 use co_store::{
@@ -103,6 +104,7 @@ impl Case {
             author: String::new(),
         };
         case.writes_as("local_team-lead", "08:00:00", linked.into())?;
+        case.writes_as(DEVELOPER, "08:00:00", takes("A"))?;
         case.given(DEVELOPER, NAME, &[WORK, &REVIEW])?;
         case.turn("08:59:00", "09:00:00", 200_000)?;
         Ok(case)

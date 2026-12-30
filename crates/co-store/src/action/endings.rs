@@ -95,8 +95,8 @@ impl<'s> Endings<'s> {
     }
 
     /// Whether the member with `session` may say how far what `named` names is, whose log is that of `task`: `roster` tells
-    /// that its chat was given that last, and it is an act of the member's position. Of a row it is the work on it since its
-    /// last take, whoever took it; of a change nobody says it who wrote a part of that.
+    /// that its chat was given that last, and it is an act of the member's position. Of a row only who took it last says it; of
+    /// a change nobody who wrote a part of that.
     pub fn lets_sum_up(
         &mut self,
         (roster, session): (&Roster, &str),
@@ -125,10 +125,11 @@ impl<'s> Endings<'s> {
                 continue;
             }
             let lets = match &action.act {
-                // Not every take is written down as given.
+                // A member writes down by itself what it was given, so the take tells whose the row is.
                 Act::Work(row) => {
+                    let own = task.name_of(task.member_id(session), roster);
                     let take = task.row_takes.get(&row.row);
-                    take.is_none_or(|take| take.at <= one.since)
+                    take.is_some_and(|take| [own, &member.name].contains(&&*take.name))
                 }
                 Act::Review { change, .. } | Act::Cover(change) => {
                     let own = task.member_id(session);
