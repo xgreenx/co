@@ -338,7 +338,9 @@ impl Command for SeatArgs {
             change,
             said,
             reads,
+            action,
         } = ask::<TakeRoute>(place.daemon()?, &self.url, ANSWER)?;
+        place.given(store, action);
         let ChangeName::PullRequest(pr) = &change else {
             ctx.out.print(format_args!("{said}\n"))?;
             return Ok(ExitCode::SUCCESS);

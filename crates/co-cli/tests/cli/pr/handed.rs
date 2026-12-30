@@ -452,6 +452,21 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
     assert!(unread.contains("The change does not read: "), "{unread}");
     let told = case.takes(&checkout.path());
     let again = case.takes(&checkout.path());
+    // Twice taken, and one line says who holds it: its conversation is the same.
+    let staff = case.folder.store().read_log("staff")?;
+    let holds: Vec<&str> = staff
+        .lines()
+        .filter(|line| line.contains(r#""kind": "holds""#))
+        .collect();
+    let [holds] = holds[..] else {
+        return Err(format!("{holds:?}").into());
+    };
+    let action = format!(
+        r#""session": "local_peer", "conversation": "claude-peer", "actions": ["developer/review/{}"]"#,
+        NEW.replacen("https://github.com/", "", 1)
+            .replacen("/pull/", "#", 1)
+    );
+    assert!(holds.contains(&action), "{holds}");
     assert!(
         again.contains(&format!("`co pr take {NEW} --part 1` prints it again")),
         "{again}"

@@ -271,6 +271,11 @@ fn a_line_of_another_log_names_nobody_else() -> Outcome {
             r#"{{"v":1,"kind":"began","at":"{AT}","session":"local_{key}","conversation":"0b2f4c1e-0000-4000-8000-000000000001","empty":true}}"#
         )
     };
+    let holds = |key: &str| {
+        format!(
+            r#"{{"v":1,"kind":"holds","at":"{AT}","session":"local_{key}","conversation":"c-1","actions":["developer/work/T-0001/Menu"]}}"#
+        )
+    };
     let rest = |by: &str| {
         format!(
             r#"{{"v":1,"kind":"rest","at":"{AT}","name":"dev-x","by":"{by}","why":"Its plan is used up."}}"#
@@ -306,6 +311,8 @@ fn a_line_of_another_log_names_nobody_else() -> Outcome {
         ("developer", "staff", called("developer"), false),
         ("developer", "staff", began("developer"), true),
         ("developer", "staff", began("manager"), false),
+        ("developer", "staff", holds("developer"), true),
+        ("developer", "staff", holds("manager"), false),
         ("manager", "messages", again("manager"), false),
         ("developer", "notes", "no line".to_owned(), false),
     ];

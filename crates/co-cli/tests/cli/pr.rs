@@ -173,6 +173,7 @@ use co_run::{
     What,
 };
 use co_store::{
+    action::Action,
     log::LogRow as _,
     raised::TaskQuestions,
     roster::{
@@ -410,6 +411,7 @@ impl Case {
                     change: pull(NEW).into(),
                     said: TAKEN.to_owned(),
                     reads: Scope::Whole,
+                    action: Some(Action::review("developer", pull(NEW).into())),
                 });
             }
             if asked.route == TokenRoute::NAME && hands.load(Ordering::Relaxed) {

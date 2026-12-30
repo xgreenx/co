@@ -25,6 +25,7 @@ pub mod calls;
 pub mod checks;
 pub mod clonetexts;
 pub mod conflicts;
+pub mod conversations;
 pub mod costs;
 pub mod crowded;
 mod day;

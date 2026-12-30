@@ -1,6 +1,7 @@
 //! co-review's suite: the change a seat reviews and its typed findings, the task actions and the verdict, the hand
 //! files a task's manager or team lead writes, and a session that left the staff, which writes none of them.
 
+mod action;
 mod advance;
 mod allowance;
 mod answers;

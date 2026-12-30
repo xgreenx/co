@@ -1,0 +1,99 @@
+//! `co action`: which conversations know an action.
+
+use std::process::ExitCode;
+
+use clap::Args;
+use co_core::{
+    Refusal,
+    daemon::ask,
+};
+use co_messages::queue::QueueCheck;
+use co_store::{
+    action::{
+        Action,
+        NamedAction,
+    },
+    store::Store,
+};
+use co_watch::conversations::{
+    ActionRoute,
+    Which,
+};
+
+use crate::{
+    Checked,
+    Command,
+    Company,
+    Context,
+    cmd::msg::{
+        ANSWER,
+        Print,
+    },
+};
+
+/// Print which conversations know an action, the last one first: where each lies and since when, how long it is, and until
+/// when the cache holds it. Without an action, for all that this conversation knows.
+#[derive(Debug, Args)]
+pub struct ActionArgs {
+    /// A row, T-0001/Menu, or a review: the link of its request with the role behind a #,
+    /// https://github.com/acme/shop/pull/7#developer; or the key that this command prints.
+    action: Option<NamedAction>,
+    /// For every action that a conversation was given and that is not over.
+    #[arg(long, conflicts_with = "action")]
+    all: bool,
+}
+
+impl Command for ActionArgs {
+    fn queue(&self) -> QueueCheck {
+        QueueCheck::Read
+    }
+
+    fn run(self, ctx: &mut Context<'_>, _: Checked<Self>) -> Result<ExitCode, Refusal> {
+        let place = &ctx.company;
+        let which = match self.action {
+            _ if self.all => Which::Open,
+            Some(named) => Which::Named(named),
+            None => {
+                let own = place.conversation(place.reader()?)?;
+                Which::Own(own.ok_or_else(|| {
+                    Refusal::new(
+                        "no conversation runs this command: name an action, or say --all",
+                    )
+                })?)
+            }
+        };
+        let held = ask::<ActionRoute>(place.daemon()?, &which, ANSWER)?;
+        if held.is_empty() {
+            ctx.out.print(match which {
+                Which::Named(named) => format!("{named}: no conversation knows it\n"),
+                Which::Own(_) => "this conversation was given no action\n".to_owned(),
+                Which::Open => {
+                    "no conversation knows an action that is not over\n".to_owned()
+                }
+            })?;
+        }
+        for one in held {
+            ctx.out.print(format_args!("{one}\n"))?;
+        }
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+impl Company<'_> {
+    /// Writes down that the conversation of the command was given `actions`. They are taken by then: a line that is not
+    /// written leaves them so, and the next take of the same ones writes it.
+    pub(crate) fn given(&self, store: &Store, actions: impl IntoIterator<Item = Action>) {
+        let written = || -> Result<(), Refusal> {
+            if self.nested()? {
+                return Ok(());
+            }
+            let Some(conversation) = self.conversation(store.reading())? else {
+                return Ok(());
+            };
+            Ok(self.acting(store)?.given_to(&conversation, actions)?)
+        };
+        if let Err(error) = written() {
+            tracing::warn!(%error, "which conversation was given what is taken is not written down");
+        }
+    }
+}

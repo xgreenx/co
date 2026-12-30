@@ -84,7 +84,6 @@ use co_review::{
         FreshStart,
         Tells,
     },
-    fresh_reviews::FreshReviews,
     holds::{
         TellsMoves,
         TellsStages,
@@ -103,6 +102,7 @@ use co_staff::{
     wake::Resume,
 };
 use co_store::{
+    fresh_reviews::FreshReviews,
     raised::{
         TaskQuestions,
         TellsQuestions,

@@ -333,7 +333,9 @@ impl Hands {
     fn of_log(folder: &str, kind: &str) -> Hands {
         match (folder, kind) {
             ("gripes", "ended") => Hands::Manager,
-            ("notes" | "gripes" | "reminders", _) | ("staff", "began") => Hands::Any,
+            ("notes" | "gripes" | "reminders", _) | ("staff", "began" | "holds") => {
+                Hands::Any
+            }
             ("staff", "held" | "lifted" | "rest" | "rest-end")
             | ("decisions", "wanted" | "confirmed" | "agreed") => Hands::Leads,
             // Any other line of a decision holds the owner's words.
@@ -773,7 +775,8 @@ impl Giver<'_> {
             _ => return self.holds(Hands::Daemon, path, ""),
         }
         let said: Said = NotHanded::reads(path, line)?;
-        if folder != "staff" || said.kind.as_deref() == Some("began") {
+        let of_a_chat = matches!(said.kind.as_deref(), Some("began" | "holds"));
+        if folder != "staff" || of_a_chat {
             said.session.iter().try_for_each(|by| self.is(path, by))?;
         }
         if let Some(by) = &said.by {

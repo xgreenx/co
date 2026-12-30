@@ -22,7 +22,7 @@ co-session.workspace = true
 co-sys.workspace = true
 hex.workspace = true
 indexmap.workspace = true
-jiff.workspace = true
+jiff = { workspace = true, features = ["serde"] }
 # libc: the O_NOFOLLOW, O_NONBLOCK and ELOOP constants only; the workspace forbids `unsafe` calls.
 libc.workspace = true
 # rustix: two folders change places in one step.

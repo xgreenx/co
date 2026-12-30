@@ -231,6 +231,7 @@ use co_store::{
         FOLDER,
         InHand,
         Rest,
+        Roster,
     },
     store::{
         Store,
@@ -252,6 +253,11 @@ use co_watch::{
         CallsRoute,
         HearRoute,
         ReadingRoute,
+    },
+    conversations::{
+        ActionRoute,
+        HeldAction,
+        Which,
     },
     duty::{
         Duty,
@@ -371,6 +377,8 @@ fn piece() -> GivenPiece {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Written {
+    /// Of which actions the conversations are asked for.
+    Held(Which),
     Decisions(DecisionsAsk),
     Message(Outgoing),
     Approved(PullRequestRef),
@@ -634,6 +642,14 @@ impl Case {
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(piece())),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::KeptGoing)), _) => Answer::of(&None::<GivenPiece>),
                 (MovesRoute::NAME, _, _) => Answer::of(&Moves::default()),
+                (ActionRoute::NAME, Some(Written::Held(Which::Own(conversation))), _) => {
+                    let about = format!("developer/ask/{conversation}");
+                    Answer::of(&[HeldAction {
+                        action: about.parse().expect("an action"),
+                        over: false,
+                        known_by: Vec::new(),
+                    }])
+                }
                 (RestRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").rest),
                 (NewsRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").news),
                 (AskRoute::NAME, Some(Written::Question(question)), _) if question.what == "Which docs?" => {
@@ -940,6 +956,20 @@ fn a_note_s_file_comes_from_the_member_s_folder_and_needs_room() {
     case.plan("| task | owner | state |\n|---|---|---|\n| A. the oven | free (developer) | open |\n");
     let took = case.co("dev-9", &["take", &case.task, "A"], "");
     assert_eq!(took.code, Some(0), "{}", took.err);
+    let roster = Roster::of(case.folder.store()).expect("the staff");
+    let row = format!("developer/work/{}/A", case.task);
+    let row = row.parse().expect("an action");
+    let holding = roster.holding(&row);
+    let told: Vec<&str> = holding.iter().map(|one| one.conversation).collect();
+    assert_eq!(told, ["claude-dev-9"]);
+    let action = case.co("dev-9", &["action"], "");
+    let own = "developer/ask/claude-dev-9: no conversation knows it\n";
+    assert_eq!(
+        (action.code, action.out.as_str()),
+        (Some(0), own),
+        "{}",
+        action.err
+    );
     let own = Home::at(case.home.path()).work().join("dev-9");
     fs::create_dir_all(&own).expect("its folder");
     let picture = own.join("oven.png");

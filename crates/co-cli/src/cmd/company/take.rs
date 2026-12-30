@@ -9,6 +9,7 @@ use std::{
 use clap::Args;
 use co_core::{
     AnsweredPoint,
+    CompanyRoles,
     Left,
     MANAGER,
     PointId,
@@ -49,6 +50,7 @@ use co_review::{
 };
 use co_store::{
     Row,
+    action::Action,
     called::{
         self,
         called,
@@ -202,6 +204,19 @@ impl Command for TakeArgs {
             out.print(format_args!("Left out: {}\n", gone.reason()))?;
         }
         let Took { task, row, .. } = &took;
+        // The rows of an empty conversation are taken again in it.
+        if !took.anew {
+            let rows = [row].into_iter().chain(&took.joined).map(|row| Subtask {
+                task: id.clone(),
+                row: row.id().to_owned(),
+            });
+            // The key of a row is that of the role which works on it.
+            let member = roster.by_session(&co.session.id);
+            let role = member.map(|member| CompanyRoles::position_of(&member.role));
+            let work = |role: &str| rows.map(|row| Action::work(role, row)).collect();
+            let work: Vec<Action> = role.map(work).unwrap_or_default();
+            place.given(store, work);
+        }
         for row in [row].into_iter().chain(&took.joined) {
             let mut post = Post {
                 place,
