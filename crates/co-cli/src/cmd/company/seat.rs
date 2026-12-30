@@ -251,12 +251,15 @@ impl SeatArgs {
                 "It may lack a trace of the change: `co pr take {pr}` writes it anew and keeps what you filled in.\n{lacks}"
             ),
         };
+        let line = form.line().map(|line| {
+            format!("With nothing to change, one call does it without an edit:\n{line}\n")
+        });
         Ok(format!(
             "{FORM}Your review's form: {path}\n{}{lacks}{filled}\nFill in that file, then `co verdict \
-             {pr}` hands it in.\nWith nothing to change, one line does it without an edit:\n{}\n{ENTRIES}\nThe diff stands above, so run no `gh pr diff` and no `co pr diff`.\nOther code at this head: `git \
+             {pr}` hands it in.\n{}{ENTRIES}\nThe diff stands above, so run no `gh pr diff` and no `co pr diff`.\nOther code at this head: `git \
              show '{}:<path>'`\n",
             form.look_again(),
-            form.line(),
+            line.unwrap_or_default(),
             form.head()
         ))
     }
