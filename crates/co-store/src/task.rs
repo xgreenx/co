@@ -1954,15 +1954,11 @@ impl Task {
     }
 
     /// Whether `member` may decide for the task: its first team lead who has not left the staff of `roster`, else its
-    /// manager. A lead who is switched off or at rest keeps this right; while it rests, the first one at work has it too.
-    pub fn decided_by(&self, member: &str, roster: &Roster) -> bool {
-        let stays = |lead: &str| !roster.fired.contains(lead);
-        let rests = |lead: &str| {
-            let lead = roster.by_session(lead);
-            lead.is_some_and(|lead| roster.rest_of(&lead.name).is_some())
-        };
-        self.first_lead(stays) == Some(member)
-            || self.first_lead(|lead| stays(lead) && !rests(lead)) == Some(member)
+    /// manager. One who is switched off or at rest keeps this right, and whoever leads the task by `gone` meanwhile has it
+    /// too.
+    pub fn decided_by(&self, member: &str, roster: &Roster, gone: &Absent) -> bool {
+        self.first_lead(|lead| !roster.fired.contains(lead)) == Some(member)
+            || self.lead(gone) == Some(member)
     }
 
     /// The first of those who may lead the task that `counts`.
