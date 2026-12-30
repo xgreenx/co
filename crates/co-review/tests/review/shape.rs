@@ -10,7 +10,6 @@ use co_core::{
     PrLinked,
     PrOutside,
     PrRow,
-    Repo,
     ReposAdded,
     RouteName,
     Routed,
