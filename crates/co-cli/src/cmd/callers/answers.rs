@@ -25,14 +25,14 @@ use co_core::{
 
 /// A commit of a repository, by the names that the machine which asks knows them by.
 #[derive(Clone, Debug)]
-pub struct Answers {
+pub(crate) struct Answers {
     repo: Repo,
     commit: Sha,
 }
 
 /// Why a text names no commit of a repository.
 #[derive(Debug, thiserror::Error)]
-pub enum NoAnswers {
+pub(crate) enum NoAnswers {
     /// It has no `@`.
     #[error("it is not `<owner>/<name>@<commit>`")]
     Form,
@@ -59,7 +59,7 @@ impl FromStr for Answers {
 impl Answers {
     /// Writes to `file` what came of the commit with `features` on. Whoever reads it may keep it for good, so what another try
     /// may give is refused.
-    pub fn write(
+    pub(crate) fn write(
         &self,
         index: Result<Index, NoPart>,
         features: &BTreeSet<Feature>,
