@@ -32,6 +32,7 @@ mod diskspace;
 mod dockerkeep;
 mod dockertests;
 mod duties;
+mod exchange;
 mod fencetests;
 mod finishedfolders;
 mod followmain;

@@ -2,8 +2,16 @@
 //! itself, the conversation's next hook asks what took so long. A command that waits, or may, is asked about nothing.
 
 use std::{
-    fs,
-    io,
+    collections::BTreeSet,
+    fs::{
+        self,
+        File,
+    },
+    io::{
+        self,
+        BufRead as _,
+        BufReader,
+    },
     path::{
         Path,
         PathBuf,
@@ -183,6 +191,40 @@ impl LongRuns {
             folder: home.cache(BEHIND).join(conversation.as_str()),
             home: home.path().to_owned(),
         }
+    }
+
+    /// Whether one that `conversation` started since `since` runs under `home`: its end stands in no line of `transcript`.
+    pub(crate) fn any_of(
+        home: &Home,
+        conversation: &str,
+        transcript: &Path,
+        since: Timestamp,
+    ) -> io::Result<bool> {
+        let folder = home.cache(BEHIND).join(conversation);
+        let Some(entries) = fs::read_dir(folder).if_there()? else {
+            return Ok(false);
+        };
+        let mut running = BTreeSet::new();
+        for entry in entries {
+            let entry = entry?;
+            let Some(text) = fs::read(entry.path()).if_there()? else {
+                continue;
+            };
+            let behind: Behind = serde_json::from_slice(&text)?;
+            // What an earlier process of the chat started ended with that.
+            if behind.start >= since {
+                running.insert(entry.file_name().to_string_lossy().into_owned());
+            }
+        }
+        if running.is_empty() {
+            return Ok(false);
+        }
+        for line in BufReader::new(File::open(transcript)?).split(b'\n') {
+            if let Some(ended) = Ended::of(&String::from_utf8_lossy(&line?)) {
+                running.remove(&ended.call.0);
+            }
+        }
+        Ok(!running.is_empty())
     }
 
     /// Keeps the command of `call`, made as `id` from `folder`, when it went to the background: it began `before` ago. A

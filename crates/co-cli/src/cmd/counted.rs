@@ -61,16 +61,22 @@ impl Counted {
     /// The staff that a cut is judged over, with `roster`'s lifts: their transcripts lie in the folder `projects`, and
     /// `co` is the command that a summons names.
     pub(crate) fn staff(self, roster: &Roster, projects: PathBuf, co: String) -> Staff {
-        let lifted = roster.lifted.iter();
+        let mut lifted: HashMap<String, SystemTime> = roster
+            .lifted
+            .iter()
+            .map(|(member, at)| (member.clone(), SystemTime::from(Timestamp::from(*at))))
+            .collect();
+        // A stop from before the chat came to its conversation was of the chat that ran it then.
+        for (member, running) in &roster.running {
+            let since = SystemTime::from(Timestamp::from(running.since));
+            let last = lifted.entry(member.clone()).or_insert(since);
+            *last = since.max(*last);
+        }
         Staff {
             projects,
             sessions: self.sessions,
             counted: self.members,
-            lifted: lifted
-                .map(|(member, at)| {
-                    (member.clone(), SystemTime::from(Timestamp::from(*at)))
-                })
-                .collect(),
+            lifted,
             co,
         }
     }

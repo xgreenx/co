@@ -101,7 +101,10 @@ use co_watch::{
         DockerHeard,
         DockerKeep,
     },
-    duty::news::BellNews,
+    duty::news::{
+        Bell,
+        BellNews,
+    },
     fencetests::ChecksNews,
     followmain::MainNews,
     headchecks::HeadChecks,
@@ -245,6 +248,10 @@ pub struct Common<'d> {
     pub main: Arc<MainNews>,
     /// What it heard, for the duty.
     pub main_heard: BellNews,
+    /// Rings when a chat's next piece begins, whose conversation is exchanged.
+    pub next: Bell,
+    /// What it heard, for the duty.
+    pub next_heard: BellNews,
     /// What hears of a pull request with a merge line, and what puts a merge on the owner's list.
     pub offers: OfferNews,
     /// The same for the lines that merge by themselves: each duty takes what it hears.
@@ -302,6 +309,7 @@ impl<'d> Common<'d> {
         let (proven, proven_heard) =
             ChecksNews::of(PROGRAM_REPOSITORY.parse()?, Commit::checks());
         let (main, main_heard) = MainNews::of(REPOSITORY.parse()?);
+        let (next, next_heard) = Bell::hung();
         let clock = Arc::new(SystemClock);
         let line = Arc::new(PlaceLine::open(
             daemon.home.state_dir(&daemon.id).join(PlaceLine::FILE),
@@ -482,6 +490,8 @@ impl<'d> Common<'d> {
             proven_heard,
             main: Arc::new(main),
             main_heard,
+            next,
+            next_heard,
             offers: OfferNews::of(Arc::clone(&room)),
             merges: OfferNews::of(Arc::clone(&room)),
             approvals: ApprovalNews::of(Arc::clone(&room)),

@@ -20,6 +20,7 @@ mod design_drafts;
 mod disk_clean;
 mod disk_space;
 mod draft_reviews;
+mod exchange;
 mod fence_tests;
 mod finished_folders;
 mod first_looks;
@@ -175,6 +176,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["draft-reviews"],
         start: |starting| starting.draft_reviews(),
+    },
+    Timed {
+        names: &["exchange"],
+        start: |starting| starting.exchange(),
     },
     Timed {
         names: &["fence-tests"],

@@ -1,0 +1,313 @@
+//! A chat goes on with its next piece in the conversation of that piece.
+
+use std::{
+    error::Error,
+    fs,
+    os::unix::fs::MetadataExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
+
+use co_core::{
+    Build,
+    Home,
+    Refusal,
+    daemon::StoreId,
+};
+use co_fixtures::{
+    tasks::TaskFolder,
+    two_chats::{
+        READER,
+        WORKER,
+        staff_log,
+    },
+};
+use co_store::{
+    action::Action,
+    log::LogRow as _,
+    roster::{
+        Began,
+        Change,
+    },
+};
+use co_watch::{
+    conversations::{
+        Conversations,
+        exchange::{
+            Chats,
+            Exchange,
+            Next,
+            Told,
+        },
+    },
+    duty::{
+        Duty as _,
+        Tell,
+        news::Bell,
+    },
+};
+use tempfile::TempDir;
+
+type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+
+/// What the settings' sample begins a conversation as.
+const BEGINS: &str = r#"{"type":"user","sessionId":"{conversation}","timestamp":"{at}"}"#;
+const NOW: &str = "2026-12-17T12:10:00Z";
+
+/// The chats as a test sets them.
+#[derive(Clone, Default)]
+struct Fake(Arc<Mutex<State>>);
+
+#[derive(Default)]
+struct State {
+    next: Vec<Next>,
+    keeps: Option<String>,
+    /// Why no process ends.
+    stays: Option<String>,
+    up: bool,
+    /// How often processes were ended.
+    ended: usize,
+}
+
+impl Chats for Fake {
+    fn next(&self) -> Result<Vec<Next>, Refusal> {
+        Ok(self.0.lock().expect("no panic").next.clone())
+    }
+
+    fn keeps(&self, _: &str) -> Result<Option<String>, Refusal> {
+        Ok(self.0.lock().expect("no panic").keeps.clone())
+    }
+
+    fn runs(&self, _: &str) -> Result<bool, Refusal> {
+        Ok(self.0.lock().expect("no panic").up)
+    }
+
+    fn end(&self, _: &str) -> Result<(), Refusal> {
+        let mut state = self.0.lock().expect("no panic");
+        if let Some(why) = &state.stays {
+            return Err(Refusal::new(why.clone()));
+        }
+        state.up = false;
+        state.ended += 1;
+        Ok(())
+    }
+}
+
+/// Two chats of one role, whose members the settings name.
+struct Case {
+    folder: TaskFolder,
+    home: TempDir,
+    build: TempDir,
+    chats: Fake,
+    duty: Exchange<Fake>,
+    told: Told,
+}
+
+impl Case {
+    fn open() -> Outcome<Case> {
+        let (folder, home, build) =
+            (TaskFolder::open(), TempDir::new()?, TempDir::new()?);
+        fs::write(
+            build.path().join("exchange.toml"),
+            "for = [\"developer\"]\nbegins = \"begins.jsonl\"\n",
+        )?;
+        fs::write(build.path().join("begins.jsonl"), BEGINS)?;
+        let at = Home::at(home.path());
+        let mut lines: Vec<String> = staff_log().lines().map(str::to_owned).collect();
+        for chat in [WORKER, READER] {
+            chat.talk(&at)?;
+            let began = Change::Began(Began {
+                at: "2026-12-17T09:30:00+00:00".parse()?,
+                session: chat.session.to_owned(),
+                conversation: chat.conversation.to_owned(),
+                empty: true,
+            });
+            lines.push(began.line()?);
+        }
+        folder
+            .store()
+            .write(|write| write.add_lines("staff", &lines, "staff"))?;
+        let chats = Fake::default();
+        let duty = Exchange {
+            store: Arc::clone(folder.shared()),
+            id: StoreId::of(home.path())?,
+            home: at,
+            build: Build::at(build.path()),
+            chats: chats.clone(),
+            rung: Bell::hung().1,
+            waits: false,
+        };
+        Ok(Case {
+            folder,
+            home,
+            build,
+            chats,
+            duty,
+            told: Told::default(),
+        })
+    }
+
+    fn set(&self, change: impl FnOnce(&mut State)) {
+        change(&mut self.chats.0.lock().expect("no panic"));
+    }
+
+    /// The worker's chat goes on with `action`, and its process runs.
+    fn next(&self, action: &str) -> Outcome {
+        let action: Action = action.parse()?;
+        self.set(|state| {
+            state.up = true;
+            state.next = vec![Next {
+                session: WORKER.session.to_owned(),
+                action,
+            }];
+        });
+        Ok(())
+    }
+
+    /// One pass at `now`. What was told of is no news any more, as in the members' own store.
+    fn pass(&mut self, now: &str) -> Outcome<Vec<Tell>> {
+        let tells = self.duty.pass(&mut self.told, now.parse()?)?;
+        if tells.iter().any(|tell| tell.address == WORKER.session) {
+            self.set(|state| state.next.clear());
+        }
+        Ok(tells)
+    }
+
+    /// Where the worker's chat reads its conversation.
+    fn file(&self) -> PathBuf {
+        WORKER.transcript(&Home::at(self.home.path()))
+    }
+
+    fn stored(&self, action: &str) -> Outcome<PathBuf> {
+        let home = Home::at(self.home.path());
+        let id = StoreId::of(self.home.path())?;
+        let build = Build::at(self.build.path());
+        Ok(Conversations::of(&home, &id, &build)?.stored(&action.parse()?))
+    }
+
+    /// What the worker's conversation knows by the staff log.
+    fn knows(&self) -> Outcome<Vec<String>> {
+        let roster = self.folder.store().reading().roster()?;
+        let known = roster.actions_of(WORKER.session);
+        Ok(known.iter().map(Action::to_string).collect())
+    }
+}
+
+/// The file at a path by its text and by what the disk knows it as.
+fn found(path: &Path) -> Outcome<(String, u64)> {
+    Ok((fs::read_to_string(path)?, fs::metadata(path)?.ino()))
+}
+
+const BELL: &str = "developer/work/T-0001/Bell";
+
+/// The worker begins a new row, and goes back to the first one. Breaks: copy a conversation; lay it under another name; leave
+/// the staff log without what the chat knows now; start the chat twice, or before its conversation lies there; or forget which
+/// conversation a row had.
+#[test]
+fn a_chat_goes_to_a_new_row_and_comes_back() -> Outcome {
+    let mut case = Case::open()?;
+    let talk = found(&case.file())?;
+    case.next(BELL)?;
+    let tells = case.pass(NOW)?;
+    let [tell] = &tells[..] else {
+        return Err(format!("{tells:?}").into());
+    };
+    assert_eq!(
+        (tell.address.as_str(), tell.notice),
+        (WORKER.session, false)
+    );
+    assert!(
+        tell.text.starts_with("You are dev-1, developer. ")
+            && tell.text.contains("`co take T-0001 Bell`"),
+        "{}",
+        tell.text
+    );
+    assert_eq!(found(&case.stored(WORKER.action)?)?, talk);
+    let begins = BEGINS
+        .replace("{conversation}", WORKER.conversation)
+        .replace("{at}", "2026-12-17T12:10:00.000Z");
+    assert_eq!(fs::read_to_string(case.file())?, begins);
+    assert_eq!(case.knows()?, [BELL]);
+    assert_eq!(case.pass("2026-12-17T12:11:00Z")?, []);
+
+    case.next(WORKER.action)?;
+    assert_eq!(case.pass("2026-12-17T12:20:00Z")?.len(), 1);
+    assert_eq!(found(&case.file())?, talk);
+    assert_eq!(fs::read_to_string(case.stored(BELL)?)?, begins);
+    assert!(!case.stored(WORKER.action)?.exists());
+    assert_eq!(case.knows()?, [WORKER.action]);
+    assert_eq!(case.pass("2026-12-17T12:21:00Z")?, []);
+    let ended = case.chats.0.lock().expect("no panic").ended;
+    assert_eq!(ended, 2);
+    Ok(())
+}
+
+/// The daemon stops behind each step, and the next one goes on from there. Breaks: begin again from the first step, lose the
+/// conversation that lies in no chat, or tell the lead of the same thing at each pass.
+#[test]
+fn a_stop_between_two_steps_loses_nothing() -> Outcome {
+    let mut case = Case::open()?;
+    let talk = found(&case.file())?;
+    case.next(BELL)?;
+    case.set(|state| state.stays = Some("it runs still".to_owned()));
+    let tells = case.pass(NOW)?;
+    assert!(tells[0].address == "team-lead" && tells[0].text.contains("it runs still"));
+    assert_eq!(found(&case.file())?, talk);
+    assert_eq!(case.pass(NOW)?, [], "the lead knows");
+
+    // Behind the first move: the conversation lies in the store, and the log does not say so.
+    let stored = case.stored(WORKER.action)?;
+    fs::create_dir_all(stored.parent().ok_or("a folder")?)?;
+    fs::rename(case.file(), &stored)?;
+    fs::remove_file(case.build.path().join("begins.jsonl"))?;
+    case.set(|state| (state.stays, state.up) = (None, false));
+    let tells = case.pass(NOW)?;
+    assert!(tells[0].text.contains("begins.jsonl"), "{tells:?}");
+
+    // Behind the line in the log: no conversation lies in the chat.
+    assert_eq!(case.knows()?, [BELL]);
+    assert!(!case.file().exists());
+    fs::write(case.build.path().join("begins.jsonl"), BEGINS)?;
+    case.set(|state| state.next.clear());
+    case.told = Told::default();
+    let tells = case.pass("2026-12-17T12:15:00Z")?;
+    assert_eq!(tells[0].address, WORKER.session);
+    assert!(case.file().exists());
+    assert_eq!(found(&stored)?, talk);
+    Ok(())
+}
+
+/// Breaks: end a chat in which a turn runs or a person typed; write over a conversation that came up in between; or exchange
+/// that of a member whom the settings do not name.
+#[test]
+fn a_chat_that_something_keeps_stays_as_it_is() -> Outcome {
+    let mut case = Case::open()?;
+    let talk = found(&case.file())?;
+    case.next(BELL)?;
+    case.set(|state| state.keeps = Some("a turn runs in it".to_owned()));
+    assert_eq!(case.pass(NOW)?, []);
+    assert!(case.duty.waits && case.chats.0.lock().expect("no panic").up);
+    assert_eq!(found(&case.file())?, talk);
+
+    case.set(|state| state.keeps = None);
+    fs::remove_file(case.build.path().join("begins.jsonl"))?;
+    case.pass(NOW)?;
+    case.set(|state| state.up = true);
+    let tells = case.pass(NOW)?;
+    assert!(tells[0].text.contains("came up"), "{tells:?}");
+    assert!(!case.file().exists());
+
+    let mut other = Case::open()?;
+    let set = "for = [\"architect\"]\nbegins = \"begins.jsonl\"\n";
+    fs::write(other.build.path().join("exchange.toml"), set)?;
+    other.next(BELL)?;
+    assert_eq!(other.pass(NOW)?, []);
+    assert!(other.chats.0.lock().expect("no panic").up);
+    Ok(())
+}
