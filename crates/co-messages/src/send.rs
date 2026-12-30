@@ -43,6 +43,7 @@ use co_store::{
     },
     called::called,
     exchanges::Exchanges,
+    order::Subtask,
     roster::Directory,
     settings::{
         Settings,
@@ -614,6 +615,9 @@ impl Sending {
             }
             Standing::Unknown => return Err(unknown()),
         }
+        if let Act::Research(subject) = &action.act {
+            self.is_written_as_known(&action, subject)?;
+        }
         let is_leads = [MANAGER, TEAM_LEAD].contains(&action.role.as_str());
         match (&action.act, instead) {
             (Act::Work(_), Some(name)) => Err(Refusal::new(format!(
@@ -629,6 +633,37 @@ impl Sending {
             (_, None) => Err(Refusal::new(format!(
                 "nobody reads {typed}, and no seat of that role is open there: write to a member by name"
             ))),
+        }
+    }
+
+    /// Refuses `research` on `subject` where only case tells its name from that of one that is known, or of a row: a disk may
+    /// take the files of both for one.
+    fn is_written_as_known(
+        &self,
+        research: &Action,
+        subject: &Subtask,
+    ) -> Result<(), Refusal> {
+        let mut known = self.staff.researches()?;
+        known.extend(self.room.read(Mailroom::researches));
+        if known.contains(research) {
+            return Ok(());
+        }
+        let mut meant = known.into_iter().find(|one| one.is_miswritten(research));
+        if meant.is_none() {
+            let rows = self.staff.rows(&subject.task)?;
+            if !rows.contains(&subject.row) {
+                let rows = rows.into_iter().map(|row| {
+                    let task = subject.task.clone();
+                    Action::research(research.role.clone(), Subtask { task, row })
+                });
+                meant = rows.into_iter().find(|one| one.is_miswritten(research));
+            }
+        }
+        match meant {
+            Some(meant) => Err(Refusal::new(format!(
+                "{research} differs only in case from {meant}, which is known: write to that one, or take another name"
+            ))),
+            None => Ok(()),
         }
     }
 
@@ -713,6 +748,18 @@ impl Reach {
                 "{WATCHER} reads no message: do what its ask names, or say that you have it with `co msg taken <id>`."
             )));
         }
+        let research = address.split_once("/research/");
+        let name = research.and_then(|(_, on)| on.split_once('/'));
+        if let Some((_, name)) = name
+            && Reach::typed(address).is_none()
+            && !Act::names_research(name)
+        {
+            return Err(Refusal::new(format!(
+                "{name:?} names no research: its name has letters, digits, `.`, `-` and `_` of ASCII, begins with a letter or a \
+                 digit, and has at most {} signs",
+                Act::RESEARCH_NAME
+            )));
+        }
         match address.parse::<ChatTaskId>() {
             Ok(task) => Err(Refusal::new(format!(
                 "{task} came from a chat, and nobody there reads a message: `co slack say {task} --body-file -` says something \
@@ -745,7 +792,8 @@ impl Reach {
     }
 
     /// Where a question for the role of `research` goes: there, where the chat of a member of that role is one of `exchanged`,
-    /// which alone come to it; else to the role. Refused where `roles` has that role and nobody holds it.
+    /// which alone come to it, and its row can name a research; else to the role. Refused where `roles` has that role and nobody
+    /// holds it.
     pub fn asks_at(
         &self,
         research: &Action,
@@ -753,9 +801,14 @@ impl Reach {
         roles: &CompanyRoles,
     ) -> Result<String, Refusal> {
         let role = research.role.as_str();
-        if self
-            .standing_in(role)
-            .any(|member| exchanged.contains(member))
+        let is_named = research
+            .act
+            .row()
+            .is_some_and(|on| Act::names_research(&on.row));
+        if is_named
+            && self
+                .standing_in(role)
+                .any(|member| exchanged.contains(member))
         {
             return Ok(research.to_string());
         }

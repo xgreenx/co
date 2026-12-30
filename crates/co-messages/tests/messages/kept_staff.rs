@@ -785,6 +785,10 @@ fn a_research_is_run_by_the_chat_whose_conversation_was_begun_for_it() {
     };
     begun(&[RESEARCH]);
     assert_eq!(logs.runs(&[]), [run_by(RESEARCH, "local_dev")]);
+    let researches = logs.kept().researches().expect("the staff log");
+    assert_eq!(researches, [RESEARCH.parse().expect("an action")].into());
+    let rows = logs.kept().rows(&"T-0001".parse().expect("a task"));
+    assert_eq!(rows.expect("the plan"), ["Held"]);
     begun(&[RESEARCH, "developer/work/T-0001/Oven"]);
     assert_eq!(logs.runs(&[]), []);
     begun(&["architect/research/T-0001/Held"]);

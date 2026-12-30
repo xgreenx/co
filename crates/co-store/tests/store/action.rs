@@ -19,6 +19,7 @@ use co_fixtures::tasks::{
 };
 use co_store::{
     action::{
+        Act,
         Action,
         Endings,
         NamedAction,
@@ -79,6 +80,12 @@ fn an_action_has_one_text() {
         "developer/work/T-0001/Menu/",
         "../work/T-0001/Menu",
         "developer/research/T-0001/a word",
+        "developer/research/T-0001/a/b",
+        "developer/research/T-0001/$(id)",
+        "developer/research/T-0001/`id`",
+        "developer/research/T-0001/a;b",
+        "developer/research/T-0001/--help",
+        "developer/research/T-0001/Меню",
         "/work/T-0001/Menu",
         "a developer/work/T-0001/Menu",
         "developer/review/acme/shop",
@@ -92,6 +99,17 @@ fn an_action_has_one_text() {
         let refused = text.parse::<Action>().expect_err(text);
         assert!(refused.to_string().contains("names no action"), "{refused}");
     }
+}
+
+/// Break: let a name of any length pass, and the disk refuses the file of the conversation once its chat's process has ended.
+#[test]
+fn the_name_of_a_research_is_short() {
+    let named = |length: usize| {
+        let name = "a".repeat(length);
+        format!("developer/research/T-0001/{name}").parse::<Action>()
+    };
+    named(Act::RESEARCH_NAME).expect("the longest name");
+    named(Act::RESEARCH_NAME + 1).expect_err("a longer one");
 }
 
 /// Breaks: build a key that does not read back, and the line of who was given it is refused.
