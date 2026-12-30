@@ -28,19 +28,31 @@ use serde::{
 
 use super::{
     Kept,
+    RingState,
     Ringer,
     Staffed,
     notices::NOTICE,
 };
 
-/// How long a called chat has to start before the next call.
-pub const CALL_WAIT: SignedDuration = SignedDuration::from_secs(60);
+/// How long a called chat has to start before the next call. One that starts has its process within two seconds, and seldom
+/// needs ten.
+pub const CALL_WAIT: SignedDuration = SignedDuration::from_secs(20);
 
 /// How many calls a chat gets before the managers are told and its member is woken headless.
 pub const CALLS: usize = 3;
 
 /// How long after its last call a chat that did not start is called anew.
 pub const CALLED_KEPT: SignedDuration = SignedDuration::from_hours(24);
+
+/// The process of a member's chat that a call went through. One that runs since before its mod could pass a call on takes the
+/// call, and starts nothing.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Passer {
+    /// The member's session.
+    pub chat: CompanySession,
+    /// Its process.
+    pub pid: i32,
+}
 
 /// The calls made of a chat that has not run since.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +61,9 @@ pub struct Called {
     pub at: At,
     /// How many were made.
     pub tries: usize,
+    /// What the last one went through, until its time is over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<Passer>,
     /// Whether the managers were told that none started it.
     #[serde(default)]
     pub told: bool,
@@ -72,12 +87,16 @@ impl Called {
 }
 
 impl Ringer {
-    /// Forgets the calls older than [`CALLED_KEPT`].
+    /// Forgets the calls older than [`CALLED_KEPT`], and notes through what the last call of a chat went that did not start in
+    /// its time.
     pub(crate) fn expire_calls(&self, kept: &mut Kept) {
         let now = self.clock.now();
-        kept.state.called.retain(|_, called| {
+        let RingState { called, lost, .. } = &mut kept.state;
+        called.retain(|_, called| {
             now.duration_since(Timestamp::from(called.at)) < CALLED_KEPT
         });
+        let over = called.values_mut().filter(|called| !called.waits(now));
+        lost.extend(over.filter_map(|called| called.by.take()));
     }
 
     /// Calls `member`'s chat through one of `staff` that runs, each try through another where more than one does. False
@@ -97,50 +116,54 @@ impl Ringer {
         if tries >= CALLS {
             return false;
         }
-        let mut up = self.up(records, staff);
-        if !up.is_empty() {
-            let first = tries % up.len();
-            up.rotate_left(first);
-        }
-        let Some(by) = up.iter().find(|by| self.doorbell.pass(by, member)) else {
+        let up = self.up(records, staff, &kept.state.lost);
+        let mut up = up.into_iter();
+        let Some(by) = up.find(|by| self.doorbell.pass(&by.chat, member)) else {
             return false;
         };
         tracing::info!(
             member = member.as_str(),
-            by = by.as_str(),
+            by = by.chat.as_str(),
             tries = tries + 1,
             "co_watch::ring: called a chat whose process ended, through one that runs"
         );
         let called = Called {
             at: At::from(self.clock.now()),
             tries: tries + 1,
+            by: Some(by),
             told: false,
         };
         kept.state.called.insert(member.clone(), called);
         true
     }
 
-    /// The members' chats that run now, the one last at work first, and those at rest or off after all others. A chat
-    /// of no member is private: the app sends the call in the name of the chat that passes it on.
-    fn up(&self, records: &Sessions, staff: &dyn Staffed) -> Vec<CompanySession> {
-        let mut live: Vec<(CompanySession, _)> = records
+    /// The members' chats that run now, the one last at work first, those at rest or off after all others, and last those through
+    /// which a call was `lost`. A chat of no member is private: the app sends the call in the name of the chat that passes it on.
+    fn up(
+        &self,
+        records: &Sessions,
+        staff: &dyn Staffed,
+        lost: &BTreeSet<Passer>,
+    ) -> Vec<Passer> {
+        let mut live: Vec<(Passer, _)> = records
             .0
             .iter()
             .filter(|record| self.processes.alive(record))
             .filter_map(|record| {
                 let chat = record.host_session_id.as_deref()?.parse().ok()?;
-                Some((chat, record.updated_at))
+                let pid = record.pid?;
+                Some((Passer { chat, pid }, record.updated_at))
             })
-            .filter(|(chat, _)| staff.is_member(chat))
+            .filter(|(by, _)| staff.is_member(&by.chat))
             .collect();
-        live.sort_by_key(|(chat, updated)| {
-            let away = staff.off(chat) || !staff.takes_work(chat);
-            (away, Reverse(*updated))
+        live.sort_by_key(|(by, updated)| {
+            let away = staff.off(&by.chat) || !staff.takes_work(&by.chat);
+            (lost.contains(by), away, Reverse(*updated))
         });
         let mut seen = BTreeSet::new();
         live.into_iter()
-            .map(|(chat, _)| chat)
-            .filter(|chat| seen.insert(chat.clone()))
+            .map(|(by, _)| by)
+            .filter(|by| seen.insert(by.chat.clone()))
             .collect()
     }
 

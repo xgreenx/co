@@ -131,6 +131,58 @@ fn after_three_calls_in_vain_the_managers_hear_it_and_the_wake_runs() {
     assert_eq!(*bench.notices.uncalled.lock().unwrap(), [told]);
 }
 
+/// Breaks: call through the chat last at work whatever became of its calls; keep it last once its process began anew; or forget
+/// what was lost as the ringer starts again.
+#[test]
+fn a_chat_whose_call_started_nothing_is_asked_last_until_its_process_begins_anew() {
+    let up = [UP, ALSO_UP];
+    let bench = Bench::chat_down(Bench::staff_of_peer(), Doorbell::default(), &up);
+    let ringer = bench.ringer();
+    bench.tick(&ringer);
+    bench.later(CALL_WAIT);
+    bench.tick(&ringer);
+    assert_eq!(bench.passed(), [ALSO_UP, UP].map(|by| bench.passes(by)));
+
+    let comes_and_goes = |ringer: &Ringer| {
+        bench.machine.runs(77, Some(PEER), CONVERSATION);
+        bench.tick(ringer);
+        bench.machine.running.lock().unwrap().remove(&77);
+    };
+    comes_and_goes(&ringer);
+    drop(ringer);
+    let ringer = bench.ringer();
+    bench.mail.owes("peer", &[("M-200002", false)]);
+    bench.tick(&ringer);
+    assert_eq!(
+        bench.passed()[2..],
+        [bench.passes(UP)],
+        "the other was last at work"
+    );
+
+    comes_and_goes(&ringer);
+    bench.machine.running.lock().unwrap().remove(&81);
+    bench.machine.runs(82, Some(ALSO_UP), NEWER);
+    bench.mail.owes("peer", &[("M-200003", false)]);
+    bench.tick(&ringer);
+    assert_eq!(bench.passed()[3..], [bench.passes(ALSO_UP)], "it runs anew");
+}
+
+/// Break: count a call as lost for good though the chat came up after its time.
+#[test]
+fn a_chat_that_started_one_again_is_asked_first_again() {
+    let up = [UP, ALSO_UP];
+    let bench = Bench::chat_down(Bench::staff_of_peer(), Doorbell::default(), &up);
+    let ringer = bench.ringer();
+    bench.calls_in_vain(&ringer);
+    // The third call went through the one last at work once more.
+    bench.machine.runs(77, Some(PEER), CONVERSATION);
+    bench.tick(&ringer);
+    bench.machine.running.lock().unwrap().remove(&77);
+    bench.mail.owes("peer", &[("M-200002", false)]);
+    bench.tick(&ringer);
+    assert_eq!(bench.passed()[CALLS..], [bench.passes(ALSO_UP)]);
+}
+
 /// Break: count the managers as told although the daemon refused.
 #[test]
 fn a_word_to_the_managers_that_the_daemon_refused_is_asked_again() {
