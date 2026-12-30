@@ -44,6 +44,7 @@ use co_messages::{
         record::Sent,
     },
     msg::{
+        asleep::Sleepers,
         held::Present,
         prompt::SLOW_POST,
         stands::Stops,
@@ -173,6 +174,8 @@ pub struct StoreHearing {
     reads: Reads,
     /// The wakes the session records' processes run, each process's environment read once.
     wakes: Wakes,
+    /// Which members sleep; none outside the daemon, where nobody is told to.
+    sleepers: Option<Sleepers>,
 }
 
 impl StoreHearing {
@@ -191,12 +194,21 @@ impl StoreHearing {
             clock,
             reads: Reads::default(),
             wakes: Wakes::default(),
+            sleepers: None,
         }
     }
 
     /// The hearing with `reads` as what earlier looks read of the transcripts, as [`StoreHearing::save`] left them.
     pub fn keeping(self, reads: Reads) -> StoreHearing {
         StoreHearing { reads, ..self }
+    }
+
+    /// The hearing with `sleepers` to tell which members sleep.
+    pub fn knowing(self, sleepers: Sleepers) -> StoreHearing {
+        StoreHearing {
+            sleepers: Some(sleepers),
+            ..self
+        }
     }
 
     /// Saves what its looks read of the transcripts to `file`, for the next daemon to keep.
@@ -406,6 +418,14 @@ impl Heard for Look<'_> {
                 .stop_in(self.company.clone(), self.records(), member),
             Stop::Free
         )
+    }
+
+    fn asleep(&self, member: &CompanySession) -> bool {
+        let sleepers = self.hearing.sleepers.as_ref().zip(self.company.as_ref());
+        sleepers.is_some_and(|(sleepers, company)| {
+            let one = [member.as_str()];
+            !sleepers.among(&company.directory, one).is_empty()
+        })
     }
 
     /// A wake that runs, or one that cannot be told: the member is kept from its mail either way.

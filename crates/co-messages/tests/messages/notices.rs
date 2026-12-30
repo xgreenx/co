@@ -31,6 +31,10 @@ use co_core::{
 use co_fixtures::{
     member_name,
     settings::settings,
+    staff::{
+        NOON,
+        rest,
+    },
     store::{
         command,
         repository,
@@ -996,9 +1000,8 @@ fn a_watcher_s_message_to_a_role_that_rests_whole_goes_to_the_managers() {
     let mut directory = directory();
     let role = directory.staff[ME].clone();
     let name = directory.label(ME).to_owned();
-    let rest =
-        |member: &String| (member.clone(), "at rest since noon (a test)".to_owned());
-    directory.rests = directory.staff.keys().map(rest).collect();
+    let rests = |member: &String| (member.clone(), rest(member, NOON));
+    directory.rests = directory.staff.keys().map(rests).collect();
     let sends = desk.watcher(Reach {
         directory: Arc::new(directory),
     });

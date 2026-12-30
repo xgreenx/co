@@ -38,6 +38,7 @@ use co_messages::{
     },
     messages::room::Room,
     msg::{
+        asleep::Sleepers,
         begun::Begun,
         delivered::Deliveries,
         question::{
@@ -180,6 +181,8 @@ pub struct Common<'d> {
     pub deliveries: Arc<Deliveries>,
     /// The judgements of members' stops.
     pub hearing: Arc<StoreHearing>,
+    /// Which members sleep.
+    pub sleepers: Sleepers,
     /// What the routes have read of GitHub to tell which earlier verdicts count.
     pub carry: Arc<KeptCarry>,
     /// The judge of what the owner's page shows.
@@ -306,9 +309,14 @@ impl<'d> Common<'d> {
             clock.clone(),
         )?);
         let (indexes, indexes_heard) = IndexNews::of(Arc::clone(&room), line.bell());
-        let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone())
-            .keeping(daemon.saved_reads());
         let github = daemon.github();
+        let sleepers = Sleepers::of(
+            Arc::clone(&room),
+            Arc::new(daemon.looks(&room, &github, Arc::clone(&staff) as _)),
+        );
+        let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone())
+            .keeping(daemon.saved_reads())
+            .knowing(sleepers.clone());
         let callers = Callers {
             records: SessionRecords(daemon.home.claude_sessions()),
             launchers: LauncherRoots::of(&daemon.home, Arc::new(System::default())),
@@ -491,6 +499,7 @@ impl<'d> Common<'d> {
             github,
             clock,
             hearing: Arc::new(hearing),
+            sleepers,
             screens,
             begun: Arc::default(),
             disk,

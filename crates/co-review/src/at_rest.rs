@@ -22,6 +22,7 @@ use co_messages::messages::{
 use co_store::{
     Label,
     roster::{
+        InHand,
         Member,
         Roster,
     },
@@ -396,6 +397,35 @@ impl Company<'_> {
             at: board.now,
             ends: roster.members().iter().flat_map(of).collect(),
         })
+    }
+
+    /// What the plans and the requests say that each member of `roster` has in hand, by its session, and what a plan means
+    /// for it.
+    pub fn in_hand(
+        &self,
+        roster: &Roster,
+    ) -> Result<BTreeMap<String, InHand>, CompanyError> {
+        let board = self.board(roster)?;
+        let members = roster.members().iter().map(|member| {
+            let now = board.now(member);
+            let mut hand = InHand {
+                request: now.has_request(),
+                ..InHand::default()
+            };
+            for one in &now.parked {
+                hand.rows.push(one.row.subtask()?);
+            }
+            for row in now.remembered() {
+                let took = board.take(row).is_some_and(|take| take.name == member.name);
+                let one = row.subtask()?;
+                match took {
+                    true => hand.rows.push(one),
+                    false => hand.meant.push(one),
+                }
+            }
+            Ok((member.session.clone(), hand))
+        });
+        members.collect()
     }
 
     /// The rows `member` took that it can work on now and that nothing moves on: none with an open request or a wait, and

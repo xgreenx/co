@@ -36,6 +36,7 @@ mod repository;
 mod roster;
 mod settings;
 mod shares;
+mod size;
 mod snapshot;
 mod stage;
 mod steps;

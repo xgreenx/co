@@ -5,8 +5,23 @@ use co_store::{
     roster::{
         CLAUDE,
         Change,
+        Rest,
     },
 };
+
+/// A noon, since when a member rests.
+pub const NOON: &str = "2026-12-17T12:00:00+00:00";
+
+/// The rest that a manager put `name` to at `since`, for a test.
+pub fn rest(name: &str, since: &str) -> Rest {
+    Rest {
+        at: since.parse().expect("a moment"),
+        name: name.to_owned(),
+        by: "local_manager".to_owned(),
+        why: "a test".to_owned(),
+        size: None,
+    }
+}
 
 /// `session` hired at `at` as `name` in `role`, in Claude Code.
 pub fn hired(at: &str, session: &str, name: &str, role: &str) -> String {

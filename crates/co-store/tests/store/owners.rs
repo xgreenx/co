@@ -39,6 +39,10 @@ use co_fixtures::{
         Batch,
         FakeGitHub,
     },
+    staff::{
+        hired,
+        rest,
+    },
     tasks::{
         assigned,
         commit_id,
@@ -61,13 +65,17 @@ use co_store::{
     Plan,
     Row,
     called::called,
+    log::LogRow as _,
     raised::{
         Raised,
         RaisedId,
         Stands,
         TaskQuestions,
     },
-    roster::Roster,
+    roster::{
+        Change,
+        Roster,
+    },
     task::{
         MergeState,
         Merger,
@@ -1014,6 +1022,31 @@ fn a_lead_who_is_off_still_decides_and_one_who_left_does_not() {
     assert_eq!(deciding(&roster), [true, false, false]);
     roster.fired.insert(LEAD.to_owned());
     assert_eq!(deciding(&roster), [false, true, false]);
+}
+
+/// Breaks: leave what the lead decides to nobody while it rests; or tell a lead at rest what somebody at work has to hear.
+#[test]
+fn while_a_lead_rests_whoever_is_at_work_decides_and_hears_too() {
+    let task = task([]);
+    let hired = |session: &str, name: &str, role: &str| hired(AT, session, name, role);
+    let staff = [
+        hired(LEAD, "lead-1", "team-lead"),
+        hired(MGR, "mia", "manager"),
+    ];
+    let rests = |name: &str| Change::Rest(rest(name, AT)).line().expect("a line");
+    let stands = |rests: &[String]| {
+        let log = [&staff[..], rests].concat().join("\n");
+        let roster: Roster = log.parse().expect("the staff");
+        let decides = [LEAD, MGR, DEV].map(|member| task.decided_by(member, &roster));
+        let hears = task.leads_at_work(&roster.gone(&StaffLimits::default()));
+        let hears: Vec<String> = hears.into_iter().map(str::to_owned).collect();
+        (decides, hears)
+    };
+    assert_eq!(stands(&[]), ([true, false, false], vec![LEAD.to_owned()]));
+    let lead = rests("lead-1");
+    let both = [lead.clone(), rests("mia")];
+    assert_eq!(stands(&[lead]), ([true, true, false], vec![MGR.to_owned()]));
+    assert_eq!(stands(&both).1, [MANAGER]);
 }
 
 #[test]

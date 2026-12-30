@@ -274,6 +274,7 @@ pub(super) const TYPED: &[Typed] = &[
         .may(&[LOGS, STAMPS]),
     typed("manager", "staff rest dev-7 --because sick").may(&[LOGS, STAMPS]),
     typed("manager", "staff rest dev-7 --end").may(&[LOGS, STAMPS]),
+    typed("manager", "staff size full").may(&[LOGS, STAMPS]),
     typed("manager", "staff fire dev-7").may(&[LOGS, STAMPS]),
     typed("developer", "pr state $PR").may(&[LOGS, STAMPS_TWICE, VERDICTS, ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("architect", "pr diff $PR").may(&[LOGS, STAMPS_TWICE, ASKED_OF_GITHUB, GH_AND_GIT]),

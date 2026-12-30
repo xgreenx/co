@@ -3238,6 +3238,30 @@ fn a_word_of_the_lock_is_a_role_or_a_member() -> Outcome {
     Ok(())
 }
 
+/// Breaks: take a role that the company lacks, and the size it stands in leaves out whom it was written for; or a size at
+/// which no team lead works.
+#[test]
+fn a_size_names_roles_of_the_company_alone() -> Outcome {
+    let checkout = Checkout::open()?;
+    let root = checkout.0.path();
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    let small = "[small]\nothers = 0\nroles = { manager = 1, develper = 2 }\n";
+    fs::write(root.join("build/sizes.toml"), small)?;
+    let roles = root.join("build/roles.toml");
+    let lead = "\n[role.team-lead]\ncard = \"manager\"\nmodel = \"opus\"\ntools = []\ndescription = \"Leads.\"\nread = []\n";
+    fs::write(&roles, fs::read_to_string(&roles)? + lead)?;
+    let found = Found::at(root, &home, &env, &StaffRoll::Unread)?;
+    let sizes = |fault: &&String| fault.contains("sizes.toml");
+    assert_eq!(
+        found.wrong().iter().filter(sizes).collect::<Vec<_>>(),
+        [
+            "build/sizes.toml: small has no place for a team-lead, who hears what no other member at work can",
+            "build/sizes.toml: small names develper, no role of build/roles.toml"
+        ]
+    );
+    Ok(())
+}
+
 /// Each word of a list of `routing.toml` is a role or a member, as one of the lock. Break: leave out one of the lists, and
 /// those whom a misspelt word is for hear nothing.
 #[test]

@@ -1443,6 +1443,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "research agree wallet --dollars 1",
                 "staff quiet on",
                 "staff rest dev-1 --because w",
+                "staff size small",
                 "pr design T-0001/Menu --role security-auditor",
                 "change open T-0001 --body-file -",
                 "change merge C-0001",

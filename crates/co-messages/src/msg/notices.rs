@@ -560,7 +560,7 @@ impl WatcherSends {
             to => (address, to?),
         };
         let set = self.settings.now();
-        // By its name a notice reaches who rests; by a role that rests whole it would reach nobody.
+        // By its name a notice waits for who rests; by a role that rests whole it would reach nobody.
         let rests = |to: &[String]| {
             reach.directory.is_role(address)
                 && !to.is_empty()

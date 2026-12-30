@@ -833,7 +833,7 @@ impl Post<'_, '_> {
         self.out.print(format_args!("{text}\n"))?;
         let task = co.store.load(at.task_id)?;
         let author = task.member_id(&co.session.id);
-        let leads = task.holding(&[TEAM_LEAD], &co.gone()?).into_iter();
+        let leads = task.leads_at_work(&co.gone()?).into_iter();
         for lead in leads.filter(|lead| *lead != author) {
             Post::landed(
                 self.tell(lead, text.clone(), Kind::Notice),
@@ -903,7 +903,9 @@ impl Post<'_, '_> {
             self.out.print(format_args!("{text}\n"))?;
             // A lead that writes the plan has read it here.
             if task.role_of(&co.session) != Some(TEAM_LEAD) {
-                for lead in task.holding(&[TEAM_LEAD], &co.gone()?) {
+                let writer = task.member_id(&co.session.id);
+                let leads = task.leads_at_work(&co.gone()?).into_iter();
+                for lead in leads.filter(|lead| *lead != writer) {
                     Post::landed(
                         self.tell(lead, text.clone(), Kind::Notice),
                         format!("the notice to {lead} of rows without a feature"),

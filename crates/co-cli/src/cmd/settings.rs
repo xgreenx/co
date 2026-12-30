@@ -101,9 +101,12 @@ use co_shown::{
 };
 use co_slack::SlackSettings;
 use co_staff::servers::WakeServers;
-use co_store::hooks::{
-    HookFolder,
-    Laying,
+use co_store::{
+    hooks::{
+        HookFolder,
+        Laying,
+    },
+    roster::Sizes,
 };
 use co_usage::prices::{
     self,
@@ -574,6 +577,8 @@ pub enum Setting {
     Shape,
     /// The members whose containers get a label, the paths no Bash line may name, and the lock of macOS.
     Shell,
+    /// The sizes of the company.
+    Sizes,
     /// Who may ask and give tasks through the application in Slack, and what an answer may draw on and cost.
     Slack,
     /// How the runners of tests print how many ran.
@@ -604,7 +609,7 @@ pub enum Read {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 45] = [
+    pub const ALL: [Setting; 46] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -643,6 +648,7 @@ impl Setting {
         Setting::SecondLook,
         Setting::Shape,
         Setting::Shell,
+        Setting::Sizes,
         Setting::Slack,
         Setting::Tests,
         Setting::Times,
@@ -693,6 +699,7 @@ impl Setting {
             Setting::Scopes => "scopes.toml",
             Setting::Shape => "shape.toml",
             Setting::Shell => "shell.toml",
+            Setting::Sizes => Sizes::FILE,
             Setting::Slack => "slack.toml",
             Setting::Tests => "tests.toml",
             Setting::Times => "times.toml",
@@ -726,6 +733,7 @@ impl Setting {
             | Setting::Scopes
             | Setting::Shape
             | Setting::Shell
+            | Setting::Sizes
             | Setting::Slack
             | Setting::Tests
             | Setting::Triggers
@@ -833,6 +841,7 @@ impl Setting {
             | Setting::Runs
             | Setting::Scopes
             | Setting::Shape
+            | Setting::Sizes
             | Setting::Tests
             | Setting::Times
             | Setting::Unreleased
@@ -935,6 +944,7 @@ impl Setting {
             Setting::Runs => drop(WatchedRows::of(build)?),
             Setting::Shape => drop(ShapeToml::of(build)?),
             Setting::Shell => drop(ShellToml::of(build)?),
+            Setting::Sizes => drop(Sizes::of(build)?),
             Setting::Slack => drop(build.read::<SlackSettings>(self.file())?),
             Setting::Tests => drop(Runners::of(build)?),
             Setting::Times => drop(Times::of(build)?),

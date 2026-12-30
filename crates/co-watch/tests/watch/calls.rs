@@ -1685,6 +1685,20 @@ fn a_take_without_a_link_gets_the_seat_that_waited_longest() {
     assert_eq!(links, [&tenth, URL]);
 }
 
+/// Break: tell the lead of the task though it rests, and nobody reads that the seat stays empty.
+#[test]
+fn a_seat_that_nobody_can_fill_is_told_to_somebody_at_work_while_its_lead_rests() {
+    let mut seats = Seats::of(READY);
+    seats.other_lead();
+    seats.is(FIRST, "developer", Presence::Off);
+    seats.desk.rests(&name(LEAD));
+    let nobody = format!("Nobody can review {URL} as developer");
+    let calls = seats.turn();
+    let told = calls.iter().filter(|(_, text)| text.starts_with(&nobody));
+    let told: Vec<&str> = told.map(|(to, _)| to.as_str()).collect();
+    assert_eq!(told, [MANAGER], "{calls:?}");
+}
+
 /// Breaks: call a member whose limits say that it takes no review; or leave a seat that nobody can fill without a word,
 /// or with one at each pass; or take the word about it for the lead's own call, which is then taken back; or show the
 /// page that the seat is free.

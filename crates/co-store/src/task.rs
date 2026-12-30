@@ -1920,29 +1920,50 @@ impl Task {
         }
     }
 
-    /// The members, not among `gone`, whose role is one of `roles`.
+    /// The members, neither among `gone` nor at rest, whose role is one of `roles`.
     pub fn holding(&self, roles: &[&str], gone: &Absent) -> Vec<&str> {
-        let present = self
-            .members
-            .iter()
-            .filter(|(member, role)| roles.contains(&role.as_str()) && !gone.has(member));
+        let present = self.members.iter().filter(|(member, role)| {
+            roles.contains(&role.as_str()) && !gone.runs_nothing(member)
+        });
         present.map(|(member, _)| member.as_str()).collect()
     }
 
-    /// Who runs the task: its first team lead not among `gone`, else its manager.
+    /// Who hears what is for the team leads of the task: those at work, else its managers at work, else every manager.
+    pub fn leads_at_work(&self, gone: &Absent) -> Vec<&str> {
+        let leads = self.leading(|member| !gone.runs_nothing(member));
+        match leads.is_empty() {
+            true => vec![MANAGER],
+            false => leads,
+        }
+    }
+
+    /// Who runs the task: its first team lead neither among `gone` nor at rest, else its manager. Where all of them rest, the
+    /// first of them.
     pub fn lead(&self, gone: &Absent) -> Option<&str> {
-        self.first_lead(|member| !gone.has(member))
+        self.lead_of(|_| true, gone)
     }
 
     /// The same but for `author`, who does not take the merge line of its own request.
     pub fn lead_beside(&self, author: &str, gone: &Absent) -> Option<&str> {
-        self.first_lead(|member| member != author && !gone.has(member))
+        self.lead_of(|member| member != author, gone)
+    }
+
+    /// The same among those that `counts`.
+    fn lead_of(&self, counts: impl Fn(&str) -> bool, gone: &Absent) -> Option<&str> {
+        self.first_lead(|member| counts(member) && !gone.runs_nothing(member))
+            .or_else(|| self.first_lead(|member| counts(member) && !gone.has(member)))
     }
 
     /// Whether `member` may decide for the task: its first team lead who has not left the staff of `roster`, else its
-    /// manager. A lead who is switched off keeps this right, though its notices go to whoever runs the task meanwhile.
+    /// manager. A lead who is switched off or at rest keeps this right; while it rests, the first one at work has it too.
     pub fn decided_by(&self, member: &str, roster: &Roster) -> bool {
-        self.first_lead(|lead| !roster.fired.contains(lead)) == Some(member)
+        let stays = |lead: &str| !roster.fired.contains(lead);
+        let rests = |lead: &str| {
+            let lead = roster.by_session(lead);
+            lead.is_some_and(|lead| roster.rest_of(&lead.name).is_some())
+        };
+        self.first_lead(stays) == Some(member)
+            || self.first_lead(|lead| stays(lead) && !rests(lead)) == Some(member)
     }
 
     /// The first of those who may lead the task that `counts`.

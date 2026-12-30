@@ -374,7 +374,7 @@ pub struct Recipient {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub due: Option<At>,
     /// What the sender reads for a recipient that hears nothing yet, printed as `<name> was <this>`: co-session's
-    /// `Stopped::deaf` for a person's stop, or that it left the staff.
+    /// `Stopped::deaf` for a person's stop, that it left the staff, or that it sleeps.
     pub deaf: Option<String>,
 }
 

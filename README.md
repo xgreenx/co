@@ -215,6 +215,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`times.toml`](crates/co-fixtures/build/times.toml) | how long a row may take, by its points, and how long a call for a review waits |
 | [`triggers.toml`](crates/co-fixtures/build/triggers.toml) | the hints a session gets at a certain command or output |
 | [`shell.toml`](crates/co-fixtures/build/shell.toml) | whose containers get labels, where programs are looked for, which commands are refused, and the folders macOS keeps from them |
+| [`sizes.toml`](crates/co-fixtures/build/sizes.toml) | the sizes of the company, `co staff size`: how many members of each role take work, and the others rest |
 | [`slack.toml`](crates/co-fixtures/build/slack.toml) | who may ask and give tasks through the company's application in Slack |
 | [`memory.toml`](crates/co-fixtures/build/memory.toml), [`notes.toml`](crates/co-fixtures/build/notes.toml), [`reader.toml`](crates/co-fixtures/build/reader.toml) | the notes that members leave each other |
 | [`outside.toml`](crates/co-fixtures/build/outside.toml) | the questions about calls to other services |

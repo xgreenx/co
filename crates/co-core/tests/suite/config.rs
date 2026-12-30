@@ -1474,6 +1474,7 @@ fn a_file_that_guards_something_leaves_out_no_key_but_a_switch_at_its_top() {
         "lanes.toml",
         "limits.toml",
         "page.toml",
+        "sizes.toml",
         "slack.toml",
         "wake.toml",
         "web.toml",

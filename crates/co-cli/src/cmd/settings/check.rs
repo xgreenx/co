@@ -42,6 +42,7 @@ use co_core::{
     Refusal,
     Routing,
     SettingsStamp,
+    TEAM_LEAD,
     company::{
         OWNER,
         Settings,
@@ -66,7 +67,10 @@ use co_run::{
     RECORDER,
 };
 use co_slack::SlackSettings;
-use co_store::hooks::HookFolder;
+use co_store::{
+    hooks::HookFolder,
+    roster::Sizes,
+};
 use co_usage::{
     Prices,
     prices::Unpriced,
@@ -191,6 +195,7 @@ impl Found {
         found.tables(&build, expected.as_ref())?;
         found.unreleased(&build);
         found.members(&build, expected.as_ref(), staff);
+        found.sizes(&build);
         found.recorder(&build);
         found.programs(&build);
         found.started(&root, &build);
@@ -370,6 +375,29 @@ impl Found {
         let gone = unreleased.gone(&switched).into_iter();
         self.told
             .extend(gone.map(|entry| format!("{file}: {entry}")));
+    }
+
+    /// Each role that a size of the company names is one of its roles, and each size keeps a team lead where there is one.
+    fn sizes(&mut self, build: &Build) {
+        // A file that does not read is told where the files are.
+        let (Ok(Some(sizes)), Ok(roles)) = (Sizes::of(build), build.roles()) else {
+            return;
+        };
+        let leaderless = sizes.without(TEAM_LEAD).filter(|_| roles.has(TEAM_LEAD));
+        self.wrong.extend(leaderless.map(|size| {
+            format!(
+                "build/{}: {size} has no place for a {TEAM_LEAD}, who hears what no other member at work can",
+                Sizes::FILE
+            )
+        }));
+        let unknown = sizes.named_roles().filter(|(_, role)| !roles.has(role));
+        self.wrong.extend(unknown.map(|(size, role)| {
+            format!(
+                "build/{}: {size} names {role}, no role of build/{}",
+                Sizes::FILE,
+                Build::ROLES
+            )
+        }));
     }
 
     /// Tells each member that `limits.toml` or a `[[limits]]` line names and `staff` lacks, and each in `limits.toml`
