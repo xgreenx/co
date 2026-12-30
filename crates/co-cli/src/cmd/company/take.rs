@@ -14,6 +14,7 @@ use co_core::{
     CompanyRoles,
     Left,
     MANAGER,
+    NamesChange as _,
     PointId,
     PullRequestRef,
     PushRef,
@@ -70,6 +71,7 @@ use co_store::{
     task::{
         Of,
         Task,
+        Tasks as _,
     },
 };
 use co_watch::alsochanged::{
@@ -559,8 +561,11 @@ impl fmt::Display for BeforeCode<'_> {
                 Some(open) => writeln!(f, "Open request: {open}")?,
                 None => writeln!(f, "Open request: {request}")?,
             }
-            let change = request.first();
-            write!(f, "{}", StillAsked { task, change })?;
+            let asked = StillAsked {
+                task,
+                change: request,
+            };
+            write!(f, "{asked}")?;
         }
         for question in self.questions {
             writeln!(f, "Open question: {}", question.what)?;
