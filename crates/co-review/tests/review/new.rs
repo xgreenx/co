@@ -4,6 +4,7 @@
 use std::{
     fs,
     path::Path,
+    slice,
 };
 
 use co_core::{
@@ -346,7 +347,7 @@ fn a_message_of_a_chat_opens_one_task() -> Outcome {
         .co("manager")
         .new_task(&new, &github(), Path::new("main"))?;
     let read = desk.store().load(&opened.id)?;
-    assert_eq!(read.chatted, [chatted]);
+    assert_eq!(read.chatted, slice::from_ref(&chatted));
     let bodies: Vec<&Body> = read.events.iter().map(|event| &event.body).collect();
     assert!(
         matches!(
