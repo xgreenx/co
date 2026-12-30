@@ -832,19 +832,11 @@ impl CalledSends {
             return Ok(None);
         };
         let positions = Turn::positions(slice::from_ref(&seat.group));
-        let id = seat.readers.iter().find_map(|member| {
-            let room = &self.sending.room;
-            room.read(|mailroom| {
-                mailroom
-                    .inbox(member)
-                    .told(&[&seat.text])
-                    .map(|sent| sent.id)
-            })
-        });
-        let stands = match (&seat.name, id) {
-            (Some(name), Some(id)) => {
+        let stands = match (&seat.name, seat.group.first()) {
+            (Some(name), Some(role)) => {
+                let at = Action::review(role.as_str(), pr.clone());
                 format!(
-                    "{name} has it. A question about it: `co msg send {name} --re {id}`."
+                    "{name} has it. A question about it: `co msg send {at} --ask --body-file -`."
                 )
             }
             (Some(name), None) => format!("{name} has it."),
