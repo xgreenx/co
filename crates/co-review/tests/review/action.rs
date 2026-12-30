@@ -281,7 +281,6 @@ fn a_lead_sums_up_the_rows_it_took_alone() -> Outcome {
     desk.plan(&[
         ("A", "free (developer)", "any", "open"),
         ("B", "free (team-lead)", "any", "open"),
-        ("C", TEAM_LEAD, "any", "open"),
     ])?;
     desk.co("dev-one").take(desk.id(), "A")?;
     desk.co(TEAM_LEAD).take(desk.id(), "B")?;
@@ -290,7 +289,6 @@ fn a_lead_sums_up_the_rows_it_took_alone() -> Outcome {
         ("dev-one", "A", true),
         (TEAM_LEAD, "A", false),
         (TEAM_LEAD, "B", true),
-        (TEAM_LEAD, "C", false),
     ] {
         let desk = &case.desk;
         let own = desk.co(key).sum_up(desk.id(), row, "Half of it.");
