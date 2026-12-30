@@ -410,7 +410,7 @@ fn an_own_row_comes_before_a_free_one() -> Outcome {
     desk.plan(&rows)?;
     let running = Beside {
         moves: Moves {
-            work: BTreeSet::from([(desk.id().clone(), None)]),
+            runs: BTreeSet::from([(desk.id().clone(), None)]),
             ..Moves::default()
         },
         ..Beside::default()
@@ -490,11 +490,11 @@ fn open_ask(at: At, about: Option<&Subtask>) -> Outcome<OpenAsk> {
 }
 
 /// What a turn's end names, `co take` lists and gives; what it refuses, neither names. A begun row keeps its member from
-/// another one, but for one that waits for an answer, a run or a question that is about it.
-/// Breaks: count an ask, a run or a question for another row, or an ask that tells none, as one for this row; count none
-/// of them for it; or let the three answer by rules of their own.
+/// another one, a run for it too, but for one that waits for an answer or a question that is about it.
+/// Breaks: let a run free its member; count an ask or a question for another row, or an ask that tells none, as one for this
+/// row; count none of them for it; or let the three answer by rules of their own.
 #[test]
-fn who_waits_for_an_answer_or_a_run_is_named_the_row_that_a_take_gives() -> Outcome {
+fn who_waits_for_an_answer_is_named_the_row_that_a_take_gives() -> Outcome {
     let row = |desk: &Desk, id: &str| -> Outcome<Subtask> {
         Ok(format!("{}/{id}", desk.task).parse()?)
     };
@@ -505,13 +505,17 @@ fn who_waits_for_an_answer_or_a_run_is_named_the_row_that_a_take_gives() -> Outc
         work: BTreeSet::from([(desk.id().clone(), of.map(str::to_owned))]),
         ..Moves::default()
     };
+    let runs = |desk: &Desk, of: Option<&str>| Moves {
+        runs: BTreeSet::from([(desk.id().clone(), of.map(str::to_owned))]),
+        ..Moves::default()
+    };
     let asks = |ask: OpenAsk| Moves {
         asks: BTreeSet::from([ask]),
         ..Moves::default()
     };
     type Waits<'a> = &'a dyn Fn(&Desk) -> Outcome<Moves>;
     // What waits, why its member is free, and what a refused take says beside the row in work.
-    let cases: [(Waits<'_>, Result<&str, &str>); 7] = [
+    let cases: [(Waits<'_>, Result<&str, &str>); 9] = [
         (&|_| Ok(Moves::default()), Err("")),
         (
             &|desk| Ok(asks(open_ask(after(desk)?, Some(&row(desk, "A")?))?)),
@@ -525,14 +529,10 @@ fn who_waits_for_an_answer_or_a_run_is_named_the_row_that_a_take_gives() -> Outc
             &|desk| Ok(asks(open_ask(after(desk)?, None)?)),
             Err("M-0007 waits for an answer and tells no row"),
         ),
-        (
-            &|desk| Ok(work(desk, Some("A"))),
-            Ok("a run or a question of yours"),
-        ),
-        (
-            &|desk| Ok(work(desk, None)),
-            Ok("a run or a question of yours"),
-        ),
+        (&|desk| Ok(work(desk, Some("A"))), Ok("a question of yours")),
+        (&|desk| Ok(work(desk, None)), Ok("a question of yours")),
+        (&|desk| Ok(runs(desk, Some("A"))), Err("")),
+        (&|desk| Ok(runs(desk, None)), Err("")),
         (&|desk| Ok(work(desk, Some("B"))), Err("")),
     ];
     // Both rows are free, or the plan means them for the member.
@@ -578,10 +578,10 @@ fn who_waits_for_an_answer_or_a_run_is_named_the_row_that_a_take_gives() -> Outc
     Ok(())
 }
 
-/// Break: let a run or a question that names a task alone excuse each row that its member holds there, and one of them
+/// Break: let a question that names a task alone excuse each row that its member holds there, and one of them
 /// gathers all the rows of the task.
 #[test]
-fn a_run_for_the_whole_task_excuses_the_only_row_held_there() -> Outcome {
+fn a_question_for_the_whole_task_excuses_the_only_row_held_there() -> Outcome {
     let desk = desk()?;
     let free = "free (developer)";
     desk.plan(&[

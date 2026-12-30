@@ -54,6 +54,7 @@ use crate::{
         CompanyError,
         Named as _,
     },
+    free::FreeRow,
     fresh_reviews::{
         FreshLeads,
         FreshReviews,
@@ -809,9 +810,8 @@ impl FreshStart<'_> {
         self.unneeded(store, over, tells, allowance)
     }
 
-    /// Those of `over` whose memory nothing needs any more. The next piece ends it whatever stands of the one before. After
-    /// anything else it is none that still writes a row which it can work on now, or could without a hold of the owner's:
-    /// at a row's end that is one it took in the same conversation; reviews and a rest end none in the middle of any row.
+    /// Those of `over` whose memory nothing needs any more: none that still writes a row which it can work on now, or could
+    /// without a hold of the owner's. The next piece itself is no such row, nor is one taken with it.
     /// What waits for others needs no memory. `tells` says what rows wait for and how far they are: a question it does not
     /// know would pass for a wait, and a half-written row for nothing to remember.
     fn unneeded(
@@ -834,10 +834,14 @@ impl FreshStart<'_> {
         let mut due = BTreeMap::new();
         for (session, over) in over {
             let keeps = match &over {
-                Over::Took(_) => false,
-                Over::Row(_) => self.keeps_memory(&board, &session, false),
-                Over::Reviews(_) | Over::Rested(_) | Over::Long(_) => {
-                    self.keeps_memory(&board, &session, true)
+                Over::Took(_) => {
+                    let worked = self.worked_in(&listing.tasks, Some(&session));
+                    let worked = worked.get(&session);
+                    worked
+                        .is_some_and(|worked| self.keeps_before(&board, &session, worked))
+                }
+                Over::Row(_) | Over::Reviews(_) | Over::Rested(_) | Over::Long(_) => {
+                    self.keeps_memory(&board, &session)
                 }
             };
             let Some(member) = roster.by_session(&session).filter(|_| !keeps) else {
@@ -897,13 +901,33 @@ impl FreshStart<'_> {
         Ok((unsummed, summed))
     }
 
-    /// Whether `session`, whose conversation ended by an ended row or else (`between_rows`), still writes a row on
-    /// `board` (a held one too) that its memory is needed for, or is not running on the roster.
-    pub(crate) fn keeps_memory(
+    /// Whether `session` still writes a row on `board` that it took (a held one too), so that its memory is needed, or is not
+    /// running on the roster.
+    pub(crate) fn keeps_memory(&self, board: &Board<'_>, session: &str) -> bool {
+        self.writes_one(board, session, |_, _| true)
+    }
+
+    /// The same of the rows before its next piece: those it `worked` on in its conversation or took before that began.
+    pub(crate) fn keeps_before(
         &self,
         board: &Board<'_>,
         session: &str,
-        between_rows: bool,
+        worked: &WorkedOn,
+    ) -> bool {
+        self.writes_one(board, session, |row, before| {
+            let is =
+                |one: &Subtask| one.task.as_str() == row.task && one.row == row.row.id();
+            before || worked.rows.keys().any(is)
+        })
+    }
+
+    /// Whether `session` writes a row on `board` that it took and that `counts`, told whether the take came before its
+    /// conversation; true for one that is not running on the roster.
+    fn writes_one(
+        &self,
+        board: &Board<'_>,
+        session: &str,
+        counts: impl Fn(&FreeRow, bool) -> bool,
     ) -> bool {
         let Some((member, running)) = self
             .roster
@@ -914,7 +938,7 @@ impl FreshStart<'_> {
         };
         board.now(member).to_start_past_hold().any(|row| {
             let take = board.take(row).filter(|take| take.name == member.name);
-            take.is_some_and(|take| take.at > running.since || between_rows)
+            take.is_some_and(|take| counts(row, take.at <= running.since))
         })
     }
 }

@@ -1108,21 +1108,21 @@ impl Company<'_> {
                 stages: stages.clone(),
             };
             let board = co.board_of(write, open, &roster, known)?;
-            if let Some(took) = &worked.next {
+            let goes_on = fresh.keeps_before(&board, &member.session, &worked);
+            if let Some(took) = worked.next.as_ref().filter(|_| !goes_on) {
                 return Err(Refusal::new(format!(
                     "you took {took} and begin it in an empty conversation: take the next row there."
                 ))
                 .into());
             }
-            if let Some(ended) = ended {
-                let fresh = co.fresh_start(&roster, None);
-                if !fresh.keeps_memory(&board, &member.session, false) {
-                    return Err(Refusal::new(format!(
-                        "you ended row {} of {}: begin an empty conversation first, then take the next row.",
-                        ended.row, ended.task
-                    ))
-                    .into());
-                }
+            if let Some(ended) = ended
+                && !fresh.keeps_memory(&board, &member.session)
+            {
+                return Err(Refusal::new(format!(
+                    "you ended row {} of {}: begin an empty conversation first, then take the next row.",
+                    ended.row, ended.task
+                ))
+                .into());
             }
             let taking = Taking {
                 member,
@@ -1134,7 +1134,8 @@ impl Company<'_> {
                 asked,
             };
             let took = co.take_in(write, task_id, &taking)?;
-            let anew = wanted.said.joins.is_none() && !worked.rows.is_empty();
+            let anew =
+                wanted.said.joins.is_none() && !worked.rows.is_empty() && !goes_on;
             Ok(Took { anew, ..took })
         })
     }

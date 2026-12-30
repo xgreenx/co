@@ -155,8 +155,11 @@ impl Route for MovesRoute {
 /// What moves a member's rows on beside its own work, so none of them is its to start.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Moves {
-    /// What its runs that wait or go on, and the open questions it asked, are for: a task, and one row of it where they
-    /// name one.
+    /// What its runs that wait or go on are for: a task, and one row of it where they name one. They excuse a row from a
+    /// reminder and free nobody.
+    #[serde(default)]
+    pub runs: BTreeSet<(TaskId, Option<String>)>,
+    /// What the open questions it asked are for, in the same way.
     pub work: BTreeSet<(TaskId, Option<String>)>,
     /// Its asks that somebody owes it an answer to.
     pub asks: BTreeSet<OpenAsk>,
@@ -167,14 +170,16 @@ pub struct Moves {
 pub(crate) enum Moved {
     /// The answer to this ask, which is about the row.
     Answer(MessageId),
-    /// A run or a question for it.
+    /// A question for it.
     Work,
     /// Perhaps the answer to this ask, which tells no row. It excuses the row from a reminder, and lets its member take no
     /// other.
     PerhapsAnswer(MessageId),
-    /// Perhaps a run or a question for its task, which names none of the rows that the member holds there. It excuses the
-    /// row as far as such an ask does.
+    /// Perhaps a question for its task, which names none of the rows that the member holds there. It excuses the row as far
+    /// as such an ask does.
     PerhapsWork,
+    /// A run, for it or for its task. Its member stays with the row until the run ends.
+    Run,
 }
 
 impl Moved {
@@ -182,7 +187,7 @@ impl Moved {
     fn is_known(self) -> bool {
         match self {
             Moved::Answer(_) | Moved::Work => true,
-            Moved::PerhapsAnswer(_) | Moved::PerhapsWork => false,
+            Moved::PerhapsAnswer(_) | Moved::PerhapsWork | Moved::Run => false,
         }
     }
 }
@@ -193,9 +198,8 @@ impl fmt::Display for Moved {
             Moved::Answer(id) | Moved::PerhapsAnswer(id) => {
                 write!(f, "the answer to {id}")
             }
-            Moved::Work | Moved::PerhapsWork => {
-                f.write_str("a run or a question of yours")
-            }
+            Moved::Work | Moved::PerhapsWork => f.write_str("a question of yours"),
+            Moved::Run => f.write_str("a run of yours"),
         }
     }
 }
@@ -250,8 +254,11 @@ impl Moves {
         if let Some(ask) = asks().find(|ask| ask.about.is_none()) {
             return Some(Moved::PerhapsAnswer(ask.id));
         }
-        let unnamed = self.work.iter().any(perhaps);
-        unnamed.then_some(Moved::PerhapsWork)
+        if self.work.iter().any(perhaps) {
+            return Some(Moved::PerhapsWork);
+        }
+        let runs = self.runs.iter().any(|run| works(run) || perhaps(run));
+        runs.then_some(Moved::Run)
     }
 }
 
@@ -294,10 +301,9 @@ impl Board<'_> {
                      `--row {task}/{row}`."
                 )),
                 Moved::PerhapsWork => Some(format!(
-                    " A run or a question of yours for {task} names no row: one that names {row} lets you take another \
-                     meanwhile."
+                    " A question of yours for {task} names no row: one that names {row} lets you take another meanwhile."
                 )),
-                Moved::Answer(_) | Moved::Work => None,
+                Moved::Answer(_) | Moved::Work | Moved::Run => None,
             }
         });
         each.next().unwrap_or_default()
