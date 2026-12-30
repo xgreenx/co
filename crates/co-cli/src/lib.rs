@@ -707,7 +707,7 @@ impl Cli {
         let build = Settings::check().is_ok().then(Build::compiled);
         let (cli, words) = Cli::of(args, build.as_ref()).unwrap_or_else(|error| {
             // Help and a version are no failure.
-            if let Some(build) = build.filter(|_| error.use_stderr()) {
+            if let Some(build) = build.clone().filter(|_| error.use_stderr()) {
                 Company::new(&Env::current(), build, SystemClock).note_goes_on();
             }
             error.exit()
