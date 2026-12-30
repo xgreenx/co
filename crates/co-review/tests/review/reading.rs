@@ -710,6 +710,7 @@ fn callers_stand_whole_up_to_the_level_that_is_set() -> Outcome {
         let command = match callers {
             WholeSteps::UpTo(0) => "`co code near by_trait far top`",
             WholeSteps::UpTo(1) => "`co code far top`",
+            WholeSteps::UpTo(2) => "`co code top`",
             _ => "",
         };
         let clone = format!(", typed in a clone of {} at {}", at.pr.repo, at.head);
