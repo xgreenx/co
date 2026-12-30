@@ -59,6 +59,7 @@ use co_messages::{
         MessageId,
     },
 };
+use co_review::state::Brief;
 use co_store::{
     action::Action,
     log::LogRow as _,
@@ -219,7 +220,7 @@ fn a_review_that_goes_on_elsewhere_ends_the_turn() -> Result<(), Box<dyn Error>>
 
 /// Breaks: write to GitHub or into the store while the form has a gap; leave out a step; or open the request to its
 /// reviewers before its review and its merge line stand. Of `--last`: end the turn with a call that wrote a form alone or was
-/// refused, or let it go on after the hand-in.
+/// refused, or let it go on after the hand-in. Of how it stands: tell what the daemon still says of another head or of the draft.
 #[test]
 fn a_request_is_handed_in_by_its_form_alone() -> Result<(), Box<dyn Error>> {
     let case = Case::new();
@@ -309,6 +310,30 @@ fn a_request_is_handed_in_by_its_form_alone() -> Result<(), Box<dyn Error>> {
     assert_eq!(written.len(), 2, "{written:?}");
     assert!(written[0].starts_with("pr edit "), "{written:?}");
     assert_eq!(written[1], format!("pr ready {NEW}"));
+    drop(sent);
+
+    let now = format!("now: {NEW}: 1 passed\n");
+    for (at, draft, told) in [
+        (&base, false, false),
+        (&head, true, false),
+        (&head, false, true),
+    ] {
+        *case.briefs.lock().expect("the briefs") = vec![Brief {
+            pr: request.clone(),
+            head: at.parse()?,
+            draft,
+            next: None,
+            stands: "1 passed".to_owned(),
+        }];
+        let again = hand();
+        assert_eq!(again.code, Some(0), "{}{}", again.out, again.err);
+        assert_eq!(
+            again.out.contains(&now),
+            told,
+            "{at}, {draft}: {}",
+            again.out
+        );
+    }
     Ok(())
 }
 

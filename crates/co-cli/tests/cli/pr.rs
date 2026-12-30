@@ -182,6 +182,8 @@ use co_review::{
         MergeRequest,
     },
     state::{
+        Brief,
+        BriefsRoute,
         Head,
         Remembered,
         StateRoute,
@@ -327,6 +329,8 @@ pub(crate) struct Case {
     hands: Arc<AtomicBool>,
     /// Whether the chat of who takes a review goes on with it in another conversation.
     moves: Arc<AtomicBool>,
+    /// How the daemon tells that requests stand.
+    briefs: Arc<Mutex<Vec<Brief>>>,
 }
 
 /// The id of the message that the stand-in daemon took after `at` others.
@@ -382,6 +386,7 @@ impl Case {
             put: Arc::default(),
             hands: Arc::default(),
             moves: Arc::default(),
+            briefs: Arc::default(),
         }
     }
 
@@ -403,6 +408,7 @@ impl Case {
         let moves = Arc::clone(&self.moves);
         let gh = self.tools.path().join("gh");
         let put = Arc::clone(&self.put);
+        let briefs = Arc::clone(&self.briefs);
         stand_in.serve(move |asked: Request<Box<RawValue>>| {
             if asked.route == ChangeRoute::NAME {
                 let change = serde_json::from_str(asked.ask.get()).expect("a change");
@@ -413,6 +419,9 @@ impl Case {
                     members: Vec::new(),
                     item: Some(1),
                 });
+            }
+            if asked.route == BriefsRoute::NAME {
+                return Answer::of(&*briefs.lock().expect("the briefs"));
             }
             if asked.route == StandsRoute::NAME {
                 return Answer::of(&None::<String>);

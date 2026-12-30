@@ -658,23 +658,18 @@ impl PostHook {
                                 &messages,
                                 room,
                             );
-                            if let Some(line) = &heard {
-                                room.take(&format!("{line}{GAP}"));
-                            }
+                            room.take(&format!(
+                                "{}{GAP}",
+                                heard.as_deref().unwrap_or_default()
+                            ));
                             added.push(messages);
                             added.extend(heard);
                         }
                         let texts = shown.whole.iter().map(|one| &*one.message.text);
                         let named =
                             Named::of(input.prompt.as_deref().into_iter().chain(texts));
-                        match self.stand(ctx, &named) {
-                            Ok(stand) => {
-                                added.extend(stand.filter(|stand| room.take(stand)));
-                            }
-                            Err(why) => {
-                                tracing::warn!(%why, "co hook post: how the requests stand is not told");
-                            }
-                        }
+                        let stand = self.stand(ctx, &named);
+                        added.extend(stand.filter(|stand| room.take(stand)));
                     }
                     Err(skipped) => {
                         writeln!(
@@ -739,14 +734,21 @@ impl PostHook {
         after.map_err(Refusal::of)
     }
 
-    /// How the requests `named` stand; none where there is none, or the daemon keeps none of them.
-    fn stand(&self, ctx: &Context<'_>, named: &Named) -> Result<Option<String>, Skipped> {
+    /// How the requests `named` stand; none where there is none, or the daemon keeps none of them or does not answer, which is
+    /// logged.
+    fn stand(&self, ctx: &Context<'_>, named: &Named) -> Option<String> {
         if named.is_empty() {
-            return Ok(None);
+            return None;
         }
-        let desk = Desk::of(ctx.company.env(), ctx.company.build())?;
-        let daemon = desk.daemon()?.restarting_within(Duration::ZERO);
-        named.stand(&daemon, DEADLINE).map_err(Skipped::Unanswered)
+        let ask = || -> Result<Option<String>, Skipped> {
+            let desk = Desk::of(ctx.company.env(), ctx.company.build())?;
+            let daemon = desk.daemon()?.restarting_within(Duration::ZERO);
+            named.stand(&daemon, DEADLINE).map_err(Skipped::Unanswered)
+        };
+        ask().unwrap_or_else(|why| {
+            tracing::warn!(%why, "co hook post: how the requests stand is not told");
+            None
+        })
     }
 
     /// The messages `asked` for; none when nothing is new. A call that names pull requests asks the daemon even then,

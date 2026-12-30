@@ -81,7 +81,7 @@ fn a_request_that_a_message_or_its_prompt_names_comes_with_how_it_stands()
     fs::write(&log, "")?;
     let posted = Posted {
         shown: Shown {
-            whole: vec![received("000007", Sort::Notice, &words)],
+            whole: vec![received("M-74001", Sort::Notice, &words)],
             named: Vec::new(),
         },
         pending: true,
