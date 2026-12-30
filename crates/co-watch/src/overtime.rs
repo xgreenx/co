@@ -78,6 +78,7 @@ use crate::{
         News,
         PassError,
         Tell,
+        To,
         news::CountNews,
     },
     placeline::PlaceLine,
@@ -431,8 +432,9 @@ impl Duty for Overtime {
                     gone,
                 };
                 let text = used.to_string();
+                let to = To::piece(&take.name, own.iter().map(name));
                 tells.push(match gone {
-                    Gone::Half => Tell::notice(take.name.clone(), text, Wake::Ride),
+                    Gone::Half => Tell::notice(to, text, Wake::Ride),
                     Gone::All => {
                         told.unanswered.insert(
                             key,
@@ -445,7 +447,7 @@ impl Duty for Overtime {
                                 lead: false,
                             },
                         );
-                        Tell::owed(take.name.clone(), text, Wake::Now)
+                        Tell::owed(to, text, Wake::Now)
                     }
                 });
             }

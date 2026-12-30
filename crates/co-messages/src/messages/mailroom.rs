@@ -1400,32 +1400,51 @@ impl Written {
         Ok(())
     }
 
-    /// Who heard each text the watcher ever sent, from the whole log; [`Mailroom::watcher_lines`] has those of late.
+    /// Who heard each text the watcher ever sent, from the whole log: whom it went to, each action it lies at, and who read
+    /// it there. [`Mailroom::watcher_lines`] has those of late.
     pub fn told(&self) -> Result<HashMap<String, HashSet<String>>, MailroomError> {
         let mut told: HashMap<String, HashSet<String>> = HashMap::new();
-        self.each(|sent| {
-            if sent.sender == WATCHER {
+        let mut at_actions: HashMap<MessageId, String> = HashMap::new();
+        self.records(|record| match record {
+            Record::Sent(sent) if sent.sender == WATCHER => {
+                if sent.action().is_some() {
+                    at_actions.insert(sent.id, sent.text.clone());
+                }
                 told.entry(sent.text).or_default().extend(sent.to);
             }
+            Record::Read(read) => {
+                if let Some(text) = at_actions.get(&read.id) {
+                    told.entry(text.clone()).or_default().insert(read.reader);
+                }
+            }
+            _ => {}
         })?;
         Ok(told)
     }
 
-    /// Runs `each` on every message of the history, then of the daemon's own file up to `end`.
+    /// Runs `each` on every message of the history, then of the daemon's own file up to `end`, as
+    /// [`Written::records`] reads them.
+    pub fn each(&self, mut each: impl FnMut(Sent)) -> Result<(), MailroomError> {
+        self.records(|record| {
+            if let Record::Sent(sent) = record {
+                each(sent);
+            }
+        })
+    }
+
+    /// Runs `each` on every record of the history, then of the daemon's own file up to `end`.
     /// Both files are checked as a start checks them before any message is read: the own file's chain line by line,
     /// and the history against the hash its genesis line names, so a line rewritten in place refuses the read. Each
-    /// file is read a line at a time, once to check it and once for its messages.
-    pub fn each(&self, mut each: impl FnMut(Sent)) -> Result<(), MailroomError> {
+    /// file is read a line at a time, once to check it and once for its records.
+    fn records(&self, mut each: impl FnMut(Record)) -> Result<(), MailroomError> {
         self.check()?;
         for (file, end) in [(&self.history, None), (&self.own, Some(self.end))] {
             let mut number = 0;
             file.scan(end, |line| {
                 number += 1;
                 let line = line.strip_suffix(b"\n").unwrap_or(line);
-                if !line.trim_ascii().is_empty()
-                    && let Record::Sent(sent) = file.logged(line, number)?
-                {
-                    each(sent);
+                if !line.trim_ascii().is_empty() {
+                    each(file.logged(line, number)?);
                 }
                 Ok(true)
             })?;

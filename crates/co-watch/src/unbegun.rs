@@ -76,6 +76,7 @@ use crate::{
         News,
         PassError,
         Tell,
+        To,
         news::CountNews,
     },
 };
@@ -477,9 +478,10 @@ impl<A: Attendance> Unbegun<A> {
         let waits = format!("{asked} waits unbegun for ten minutes: {pr}{blocked}.");
         let stands =
             format!("{first} has not begun {pr} after ten minutes and is {doing}.");
+        let piece = |one: &StaffRow| To::piece(&one.session, [pr.clone()]);
         vec![
-            Tell::notice(&reader.session, waits, Wake::Now).of(of.clone()),
-            Tell::notice(&asker.session, stands, Wake::Ride).of(of),
+            Tell::notice(piece(reader), waits, Wake::Now).of(of.clone()),
+            Tell::notice(piece(asker), stands, Wake::Ride).of(of),
         ]
     }
 }

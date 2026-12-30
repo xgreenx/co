@@ -68,7 +68,10 @@ use co_messages::{
         },
     },
     msg::{
-        acted::AskedAct,
+        acted::{
+            AskedAct,
+            Named,
+        },
         notices::{
             NoticeError,
             WatcherSends,
@@ -146,27 +149,66 @@ pub struct Tell {
     pub of: Option<Matter>,
     /// The writes of its reader's that the duty waits for.
     pub acts: Vec<AskedAct>,
-    /// Whether it is for the member itself, whatever it works on now. Any other that is about one piece of its reader's waits
-    /// there, for whoever works on that.
-    pub personal: bool,
+    /// The rows and requests that it is about, for whoever works on them ([`To::piece`]).
+    pub on: BTreeSet<Named>,
+}
+
+/// Whom a duty's message is for. An address alone is its reader itself: a role, a lead, or a member that has to know it or
+/// to say something whatever it works on now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct To {
+    address: String,
+    on: BTreeSet<Named>,
+}
+
+impl To {
+    /// Whoever works on the piece of `member`'s that `on` names, where it waits for them; `member` itself where that names
+    /// none of its pieces or more than one.
+    pub fn piece(
+        member: impl Into<String>,
+        on: impl IntoIterator<Item: Into<Named>>,
+    ) -> To {
+        To {
+            address: member.into(),
+            on: on.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<String> for To {
+    fn from(address: String) -> To {
+        To {
+            address,
+            on: BTreeSet::new(),
+        }
+    }
+}
+
+impl From<&String> for To {
+    fn from(address: &String) -> To {
+        To::from(address.clone())
+    }
+}
+
+impl From<&str> for To {
+    fn from(address: &str) -> To {
+        To::from(address.to_owned())
+    }
 }
 
 impl Tell {
-    /// A notice to `address`, which asks no answer, reaching it as `wake` says.
-    pub fn notice(
-        address: impl Into<String>,
-        text: impl Into<String>,
-        wake: Wake,
-    ) -> Tell {
+    /// A notice to `to`, which asks no answer, reaching it as `wake` says.
+    pub fn notice(to: impl Into<To>, text: impl Into<String>, wake: Wake) -> Tell {
+        let To { address, on } = to.into();
         Tell {
-            address: address.into(),
+            address,
+            on,
             text: text.into(),
             notice: true,
             owed: false,
             wake,
             of: None,
             acts: Vec::new(),
-            personal: false,
         }
     }
 
@@ -175,30 +217,27 @@ impl Tell {
         [MANAGER, TEAM_LEAD].map(|address| Tell::notice(address, text, Wake::Now))
     }
 
-    /// A message that `address` acts on, reaching it as `wake` says. It leaves its reader's queue once read: the duty sees
+    /// A message that `to` acts on, reaching it as `wake` says. It leaves its reader's queue once read: the duty sees
     /// by its own source whether they acted.
-    pub fn act(address: impl Into<String>, text: impl Into<String>, wake: Wake) -> Tell {
+    pub fn act(to: impl Into<To>, text: impl Into<String>, wake: Wake) -> Tell {
+        let To { address, on } = to.into();
         Tell {
-            address: address.into(),
+            address,
+            on,
             text: text.into(),
             notice: false,
             owed: false,
             wake,
             of: None,
             acts: Vec::new(),
-            personal: false,
         }
     }
 
     /// [`Tell::act`], held in its reader's queue until they answer it or the duty takes it back.
-    pub(crate) fn owed(
-        address: impl Into<String>,
-        text: impl Into<String>,
-        wake: Wake,
-    ) -> Tell {
+    pub(crate) fn owed(to: impl Into<To>, text: impl Into<String>, wake: Wake) -> Tell {
         Tell {
             owed: true,
-            ..Tell::act(address, text, wake)
+            ..Tell::act(to, text, wake)
         }
     }
 
@@ -206,14 +245,6 @@ impl Tell {
     pub(crate) fn answered_by(self, acts: &[AskedAct]) -> Tell {
         Tell {
             acts: acts.to_vec(),
-            ..self
-        }
-    }
-
-    /// This message, for the member itself: it has to know it or to say something, whatever it works on now.
-    pub fn personal(self) -> Tell {
-        Tell {
-            personal: true,
             ..self
         }
     }
@@ -244,10 +275,7 @@ impl Tell {
             teller: Some(teller.clone()),
             ..sent
         };
-        match self.personal {
-            true => sends.tell_member(address, text, self.wake, shaped),
-            false => sends.tell(address, text, self.wake, shaped),
-        }
+        sends.tell((address, &self.on), text, self.wake, shaped)
     }
 }
 

@@ -168,6 +168,7 @@ use crate::{
         PassError,
         STORE_REST,
         Tell,
+        To,
     },
     headchecks::HeadChecks,
     recalls::{
@@ -1632,7 +1633,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             // An open seat is only taken.
             late.extend(had);
             call.text = words.ask(vacant.last.as_ref().is_some_and(|last| last.by == to));
-            let ask = Tell::owed(&to, &call.text, Wake::Now);
+            let on = words.acts.iter().map(AskedAct::on);
+            let on = on.chain([round.open.change.clone().into()]);
+            let ask = Tell::owed(To::piece(&to, on), &call.text, Wake::Now);
             tells.push(ask.answered_by(&words.acts));
             call.to = Some(to);
         } else if sitters.nobody {

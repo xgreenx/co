@@ -644,6 +644,13 @@ impl Roster {
         records.conversation(chain, began)
     }
 
+    /// The roster once `began` is written.
+    pub fn after(&self, began: &Began) -> Roster {
+        let mut after = self.clone();
+        after.apply(Change::Began(began.clone()));
+        after
+    }
+
     fn apply(&mut self, change: Change) {
         match change {
             Change::Hired {

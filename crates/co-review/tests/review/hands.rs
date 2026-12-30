@@ -294,7 +294,7 @@ fn a_line_of_another_log_names_nobody_else() -> Outcome {
     );
     let began = |key: &str| {
         format!(
-            r#"{{"v":1,"kind":"began","at":"{AT}","session":"local_{key}","conversation":"0b2f4c1e-0000-4000-8000-000000000001","empty":true}}"#
+            r#"{{"v":1,"kind":"began","at":"{AT}","session":"local_{key}","conversation":"c-1","empty":true}}"#
         )
     };
     let holds = |key: &str| {
@@ -1129,7 +1129,9 @@ fn an_author_points_at_no_conversation_that_was_begun_for_a_review() -> Outcome 
             empty: false,
         });
         let line = points.line()?;
-        assert_eq!(case.adds("developer", "staff/events.jsonl", &line)?, Ok(()));
+        let taken = case.adds("developer", "staff/events.jsonl", &line)?;
+        assert_eq!(taken.is_ok(), runs == "c-review", "{runs}: {taken:?}");
+        // One of a line that an older version took.
         case.desk.staff(points)?;
         let review = Verdict {
             act: Some(VerdictAct::Review),
@@ -1193,32 +1195,12 @@ fn a_member_tells_of_its_own_rows_in_the_conversation_that_it_runs() -> Outcome 
     Ok(())
 }
 
-/// Breaks: look at the member that a line names alone, and one takes the conversation of another, whose row nobody reads the mail
-/// of then; or keep the conversation with a member that left the staff.
+/// Breaks: look at the member that a line names alone, and one takes the conversation of another, whose row nobody reads the
+/// mail of then; go by who named a conversation first, and the member whose chat runs it can't write that down; or let one
+/// name a conversation that nobody runs yet.
 #[test]
-fn a_member_names_no_conversation_of_another() -> Outcome {
+fn a_member_names_the_conversation_that_its_own_chat_runs_alone() -> Outcome {
     let desk = Desk::open()?;
-    let menu: Action = format!("developer/work/{}/Menu", desk.task).parse()?;
-    let line = |key: &str, begins: bool| -> Outcome<Change> {
-        let (at, session) = (AT.parse::<At>()?, format!("local_{key}"));
-        let conversation = "c-1".to_owned();
-        Ok(match begins {
-            true => Change::Began(Began {
-                at,
-                session,
-                conversation,
-                empty: false,
-            }),
-            false => Change::Holds(Holds {
-                at,
-                session,
-                conversation,
-                actions: vec![menu.clone()],
-                begun: false,
-                given: Vec::new(),
-            }),
-        })
-    };
     for key in ["dev-one", "dev-two"] {
         desk.hire(key, "developer", "claude")?;
     }
@@ -1233,29 +1215,45 @@ fn a_member_names_no_conversation_of_another() -> Outcome {
         said: TakeSaid::default(),
     };
     desk.write_as("dev-one", taken)?;
+    let menu: Action = format!("developer/work/{}/Menu", desk.task).parse()?;
+    let line = |key: &str, begins: bool| -> Outcome<Change> {
+        let (at, session) = (AT.parse::<At>()?, format!("local_{key}"));
+        let conversation = "c-new".to_owned();
+        Ok(match begins {
+            true => Change::Began(Began {
+                at,
+                session,
+                conversation,
+                empty: true,
+            }),
+            false => Change::Holds(Holds {
+                at,
+                session,
+                conversation,
+                actions: vec![menu.clone()],
+                begun: false,
+                given: Vec::new(),
+            }),
+        })
+    };
     let mut case = Case::of(desk)?;
-    case.runs = Some("c-1");
     let adds = |case: &Case, key: &str, begins| -> Outcome<Result<(), NotHanded>> {
         case.adds(key, "staff/events.jsonl", &line(key, begins)?.line()?)
     };
-    for owns in [true, false] {
-        assert_eq!(adds(&case, "dev-one", owns)?, Ok(()));
-        case.desk.staff(line("dev-one", owns)?)?;
-        for begins in [true, false] {
-            assert_eq!(adds(&case, "dev-one", begins)?, Ok(()));
-            let refused = adds(&case, "dev-two", begins)?;
-            assert!(
-                matches!(refused, Err(NotHanded::Conversation { .. })),
-                "{owns} {begins}: {refused:?}"
-            );
-        }
+    for begins in [true, false] {
+        case.runs = Some("c-two");
+        let refused = adds(&case, "dev-two", begins)?;
+        assert!(
+            matches!(refused, Err(NotHanded::Conversation { .. })),
+            "{begins}: {refused:?}"
+        );
     }
-    case.desk.staff(Change::Fired {
-        at: AT.parse()?,
-        name: "dev-one".to_owned(),
-    })?;
-    case = Case::of(case.desk)?;
-    assert_eq!(adds(&case, "dev-two", true)?, Ok(()));
+    // An older line of the other one stands in nobody's way.
+    case.desk.staff(line("dev-two", false)?)?;
+    case.runs = Some("c-new");
+    for begins in [true, false] {
+        assert_eq!(adds(&case, "dev-one", begins)?, Ok(()), "{begins}");
+    }
     Ok(())
 }
 

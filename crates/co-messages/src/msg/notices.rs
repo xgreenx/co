@@ -6,6 +6,7 @@
 use std::{
     collections::{
         BTreeMap,
+        BTreeSet,
         HashSet,
     },
     fmt,
@@ -97,7 +98,10 @@ use crate::{
         },
         room::Room,
     },
-    msg::acted::AskedAct,
+    msg::acted::{
+        AskedAct,
+        Named,
+    },
     send::Dispatched,
 };
 use co_store::roster::Directory;
@@ -442,8 +446,10 @@ pub struct WatcherSends {
 /// Where a message of the watcher's to one member lies.
 #[derive(Clone, Copy, Debug)]
 enum Place<'a> {
-    /// At the piece of theirs that it is about, for whoever works on that; with the member where it is about none.
-    Piece,
+    /// At the piece of theirs that these name, for whoever works on that; with the member where they name none.
+    Piece(&'a BTreeSet<Named>),
+    /// The same, by what the message itself names.
+    Said,
     /// At the action, which the member just took.
     Taken(&'a Action),
     /// With the member.
@@ -454,7 +460,8 @@ impl Place<'_> {
     /// The action at which `sent` to `to` lies; none for one that lies with its members.
     fn of(self, mailroom: &Mailroom, to: &[String], sent: &Sent) -> Option<Action> {
         match (self, to) {
-            (Place::Piece, [member]) => mailroom.piece_of(member, sent),
+            (Place::Piece(on), [member]) => mailroom.piece_on(member, on, &sent.acts),
+            (Place::Said, [member]) => mailroom.piece_of(member, sent),
             (Place::Taken(action), [_]) => {
                 mailroom.knows_runners().then(|| action.clone())
             }
@@ -478,7 +485,9 @@ impl WatcherSends {
         notice: bool,
         wake: Wake,
     ) -> Result<MessageId, NoticeError> {
-        self.tell(address, text, wake, |sent| Sent { notice, ..sent })
+        self.log((address, Place::Said), text, wake, |sent| {
+            (Sent { notice, ..sent }, None)
+        })
     }
 
     /// [`WatcherSends::send`], an ask that stays in its recipient's queue until they answer it or the watcher takes it
@@ -490,11 +499,14 @@ impl WatcherSends {
         acts: &[AskedAct],
         wake: Wake,
     ) -> Result<MessageId, NoticeError> {
-        self.tell(address, text, wake, |sent| Sent {
-            notice: false,
-            asks_back: true,
-            acts: acts.to_vec(),
-            ..sent
+        self.log((address, Place::Said), text, wake, |sent| {
+            let ask = Sent {
+                notice: false,
+                asks_back: true,
+                acts: acts.to_vec(),
+                ..sent
+            };
+            (ask, None)
         })
     }
 
@@ -525,28 +537,15 @@ impl WatcherSends {
     }
 
     /// Logs what `shaped` makes of the watcher's notice `text` to `address`, reaching its recipients as `wake` says, and
-    /// answers its id.
+    /// answers its id. It lies at the piece of its one reader's that `on` names, and with them where that is empty.
     pub fn tell(
         &self,
-        address: &str,
+        (address, on): (&str, &BTreeSet<Named>),
         text: &str,
         wake: Wake,
         shaped: impl Fn(Sent) -> Sent,
     ) -> Result<MessageId, NoticeError> {
-        self.log((address, Place::Piece), text, wake, |sent| {
-            (shaped(sent), None)
-        })
-    }
-
-    /// [`WatcherSends::tell`], of what the member itself has to know or to say, whatever it works on now.
-    pub fn tell_member(
-        &self,
-        address: &str,
-        text: &str,
-        wake: Wake,
-        shaped: impl Fn(Sent) -> Sent,
-    ) -> Result<MessageId, NoticeError> {
-        self.log((address, Place::Member), text, wake, |sent| {
+        self.log((address, Place::Piece(on)), text, wake, |sent| {
             (shaped(sent), None)
         })
     }

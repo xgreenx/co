@@ -78,6 +78,7 @@ use crate::{
         News,
         PassError,
         Tell,
+        To,
         news::{
             Bell,
             BellNews,
@@ -744,9 +745,10 @@ impl<G: GitHub> Conflicts<G> {
                 item: button(&pr),
             }
             .to_string();
+            let to = To::piece(owned.to.as_str(), [pr]);
             Some(match request.draft {
-                true => Tell::notice(owned.to.as_str(), text, Wake::Ride),
-                false => Tell::act(owned.to.as_str(), text, Wake::Now),
+                true => Tell::notice(to, text, Wake::Ride),
+                false => Tell::act(to, text, Wake::Now),
             })
         };
         let mut all: Vec<Tell> = tells.into_iter().filter_map(tell).collect();
@@ -776,7 +778,8 @@ impl<G: GitHub> Conflicts<G> {
                     .and_then(|(ready, ..)| told.0.get(*ready)?.branch.as_deref()),
                 meets,
             };
-            all.push(Tell::notice(own.to.as_str(), text.to_string(), Wake::Ride));
+            let to = To::piece(own.to.as_str(), [pr.clone()]);
+            all.push(Tell::notice(to, text.to_string(), Wake::Ride));
         }
         Ok(all)
     }
