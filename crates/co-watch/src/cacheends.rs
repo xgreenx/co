@@ -240,7 +240,7 @@ impl<C: Idling> Duty for CacheEnds<C> {
             let from = ends.checked_sub(before).unwrap_or(Timestamp::MIN);
             if from > now {
                 next = next.min(from);
-            } else if ends > now && one.last.tokens > rest.over {
+            } else if ends > now {
                 let last = asked.get(name).copied();
                 match one.is_summed(name, last, (store, &conversations)) {
                     Ok(true) => {}

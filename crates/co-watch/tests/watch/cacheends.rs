@@ -230,12 +230,15 @@ fn a_pause_brings_one_ask() -> Outcome {
     Ok(())
 }
 
-/// Breaks: ask for what stands written already; count a summary of one action for all; or keep one that new work made old.
+/// Breaks: ask for no short conversation; ask for what stands written already; count a summary of one action for all; or keep one that new work made old.
 #[test]
 fn a_summary_stands_until_the_next_prompt() -> Outcome {
     let whole = Case::open()?;
     whole.sums_up("08:59:30", true)?;
     assert_eq!(whole.pass("09:51:00", true)?.0.len(), 0);
+    let short = Case::open()?;
+    short.turn("09:00:10", "09:00:20", 9_000)?;
+    assert_eq!(short.pass("09:51:00", true)?.0.len(), 1);
     let half = Case::open()?;
     half.sums_up("08:59:30", false)?;
     assert_eq!(half.pass("09:51:00", true)?.0.len(), 1);
@@ -245,16 +248,13 @@ fn a_summary_stands_until_the_next_prompt() -> Outcome {
     Ok(())
 }
 
-/// Breaks: ask where the company does not say when; ask for a short conversation, which costs little to read again; ask for
+/// Breaks: ask where the company does not say when; ask for
 /// what is over, or for a review that no task keeps; or ask a chat for what another one was given since.
 #[test]
 fn nobody_is_asked_for_what_needs_no_summary() -> Outcome {
     let silent = Case::open()?;
     silent.rules("")?;
     assert_eq!(silent.pass("09:51:00", true)?, (Vec::new(), 60 * MINUTE));
-    let short = Case::open()?;
-    short.turn("09:00:10", "09:00:20", 90_000)?;
-    assert_eq!(short.pass("09:51:00", true)?.0.len(), 0);
     let over = Case::open()?;
     let merged = PrSettled {
         url: pull(URL).into(),
