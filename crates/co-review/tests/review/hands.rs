@@ -1110,9 +1110,7 @@ fn an_author_points_at_no_conversation_that_was_begun_for_a_review() -> Outcome 
             empty: false,
         });
         let line = points.line()?;
-        // A log from before the refusal can hold the line of another chat's conversation all the same.
-        let added = case.adds("developer", "staff/events.jsonl", &line)?;
-        assert_eq!(added.is_ok(), whose == "local_developer", "{added:?}");
+        assert_eq!(case.adds("developer", "staff/events.jsonl", &line)?, Ok(()));
         case.desk.staff(points)?;
         let review = Verdict {
             act: Some(VerdictAct::Review),
