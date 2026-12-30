@@ -63,7 +63,9 @@ pub struct ToldCode {
 
 /// A list that an answer holds beside the code.
 pub struct List {
+    /// What names it where it stands above already.
     pub title: String,
+    /// How many it holds.
     pub count: usize,
     /// It under its head.
     pub text: String,
