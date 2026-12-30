@@ -291,6 +291,29 @@ fn a_chat_that_holds_another_conversation_than_the_member_s_is_not_called() {
     assert_eq!(bench.told_why(), [Some(why)], "told once");
 }
 
+/// Break: tell the managers of calls in vain that nobody made, as the member begins another conversation than its chat's.
+#[test]
+fn a_member_that_only_begins_another_conversation_is_told_of_at_the_wake_after() {
+    let mut bench = Bench::chat_down(Bench::staff_of_peer(), Doorbell::default(), &[]);
+    let staff = Arc::get_mut(&mut bench.staff).unwrap();
+    staff.cleared.insert(PEER.into(), NEWER.into());
+    let machine = Arc::get_mut(&mut bench.machine).unwrap();
+    machine.removed = BTreeSet::from([NEWER.to_owned()]);
+    let ringer = bench.ringer();
+    assert!(bench.tick(&ringer)[0].0.empty);
+    assert_eq!(bench.told_why(), []);
+    drop(ringer);
+
+    Arc::get_mut(&mut bench.machine).unwrap().removed.clear();
+    bench.mail.owes("peer", &[("M-200002", false)]);
+    assert_eq!(bench.tick(&bench.ringer()).len(), 1);
+    let why = Unstarted::Elsewhere {
+        opens: conversation(CONVERSATION),
+        runs: conversation(NEWER),
+    };
+    assert_eq!(bench.told_why(), [Some(why)]);
+}
+
 /// Break: call the chat, whose first turn would read the whole conversation it is about to leave.
 #[test]
 fn a_member_that_begins_an_empty_conversation_is_not_called() {

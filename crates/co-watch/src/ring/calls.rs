@@ -90,10 +90,10 @@ impl Called {
 
 impl RingState {
     /// Notes at `now` that `wake` leaves its member's chat behind, which opens another conversation: no call starts that, so
-    /// the managers hear it as after calls in vain.
+    /// the managers hear it as after calls in vain. A conversation that only begins is told of at the wake after it.
     pub(crate) fn leaves(&mut self, wake: &Wake, now: Timestamp) {
         let opens = self.chats.get(&wake.member);
-        if opens.is_none_or(|opens| *opens == wake.claude) {
+        if wake.empty || opens.is_none_or(|opens| *opens == wake.claude) {
             return;
         }
         self.called.entry(wake.member.clone()).or_insert(Called {
