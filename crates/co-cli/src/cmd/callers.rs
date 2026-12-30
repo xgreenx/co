@@ -609,16 +609,19 @@ fn part(text: &str) -> Result<Duration, jiff::Error> {
 impl MakeArgs {
     /// Writes what came of it: the index, or why there is none, which may pass where this machine lacks the network or the
     /// program that would read the code. A build that was stopped writes nothing.
-    fn make(&self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
-        self.made(ctx).inspect_err(|why| {
-            let came = Came::Failed(why.to_string());
-            if let Err(error) = came.write(&self.came, None) {
-                tracing::warn!(%error, "why a build failed is not written");
-            }
-        })
+    pub(crate) fn run(&self) -> ExitCode {
+        let Err(why) = self.made() else {
+            return ExitCode::SUCCESS;
+        };
+        if let Err(error) = Came::Failed(why.to_string()).write(&self.came, None) {
+            tracing::warn!(%error, "why a build failed is not written");
+        }
+        // Standard error may be closed; the exit code still says that it failed.
+        writeln!(io::stderr(), "co: {why}").ok();
+        ExitCode::FAILURE
     }
 
-    fn made(&self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
+    fn made(&self) -> Result<(), Refusal> {
         let refused = |path: &Path| {
             let path = path.display().to_string();
             move |error| Refusal::new(format!("co callers: {path}: {error}"))
@@ -640,6 +643,8 @@ impl MakeArgs {
             features: self.feature.iter().cloned().collect(),
             limits,
         };
+        let no_home = || refused(Path::new("the home folder"));
+        let of_env = Home::of_env().map_err(no_home())?;
         let build = Compiling {
             read_by: &read_by,
             clone: Path::new("."),
@@ -648,7 +653,7 @@ impl MakeArgs {
             clippy: &clippy,
             compiler: Compiler::SERVES,
             toolchain: self.toolchain.as_deref(),
-            typescript: &ScriptPrograms::place(ctx.company.home()?.path()),
+            typescript: &ScriptPrograms::place(of_env.path()),
             whose: match (self.others, self.in_a_fence) {
                 (true, _) => Whose::Others(bounds),
                 (false, true) => Whose::Within(bounds),
@@ -659,7 +664,7 @@ impl MakeArgs {
                 reads: &self.reads,
             },
         };
-        let home = Home::of_user().map_err(refused(Path::new("the home folder")))?;
+        let home = Home::of_user().map_err(no_home())?;
         let readers = Readers::of(build, home.path());
         let index = match readers.index(&self.commit, &System::default()) {
             Ok(index) => index,
@@ -671,8 +676,7 @@ impl MakeArgs {
                     }
                     why @ NoPart::ForNow(_) => return Err(why.into()),
                 };
-                came.write(&self.came, None).map_err(refused(&self.came))?;
-                return Ok(ExitCode::SUCCESS);
+                return came.write(&self.came, None).map_err(refused(&self.came));
             }
         };
         let index = index
@@ -681,7 +685,7 @@ impl MakeArgs {
         let came = Came::Index.write(&self.came, Some(&index));
         came.map_err(refused(&self.came))?;
         drop(laid);
-        Ok(ExitCode::SUCCESS)
+        Ok(())
     }
 
     fn limits(&self) -> Limits {
@@ -727,7 +731,7 @@ impl Command for CallersArgs {
             CallersArgs::Lints(lints) => lints.text(ctx)?,
             CallersArgs::Tests(tests) => tests.text(ctx)?,
             CallersArgs::Keep(keep) => keep.keep(ctx)?,
-            CallersArgs::Make(make) => return make.make(ctx),
+            CallersArgs::Make(make) => return Ok(make.run()),
         };
         ctx.out
             .write_all(text.as_bytes())

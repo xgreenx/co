@@ -11,6 +11,15 @@
 # It says `waits 1` each minute while another run has the folder and `folder <path>` once that is its own. The caller then brings the files
 # and the names there by rsync, writes a line `go`, and keeps this one's input open: when that ends, the command and all that it
 # started end too. After the line `begins` comes what the command says, on both of its outputs. `refused: <why>`: never here.
+# Three commands are for our lints, and `co-lints` is the first word of each. <co> is the commit that the `co` comes from:
+#   co-lints program <co>             builds that `co` and its clippy from the files, which are that commit's, and keeps both in
+#                                     /home/dev/programs/<co>
+#   co-lints make <co> <commit> [words of `co callers make`]   reads the files, which are that commit's, with it. The branch has a
+#                                     folder of its own for this, so it goes beside its tests. One that was read already is
+#                                     not read again: the run ends well before it takes files
+#   co-lints give <co> <commit>       prints what `make` wrote of the commit, and nothing else. It takes no folder and no files, and
+#                                     exits with 3 where nothing was written
+#
 # It exits with the command's code. 253 says that the run met its memory limit, 252 that the time was over, and 255, as ssh's own,
 # that the run was lost, as where the runs together took too much memory; a command's own 252, 253 and 255 become 254.
 set -euo pipefail
@@ -34,14 +43,31 @@ shift 2
 [[ $repository =~ ^[a-z0-9-]+/[a-z0-9_-][a-z0-9._-]*$ && $line =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]] ||
   { echo "refused: no name of a repository or a line of work: $repository $line"; exit 2; }
 all=/home/dev/work/$repository
+programs=/home/dev/programs answers=/home/dev/answers lints=
+if [ "$1" = co-lints ]; then
+  lints=${2:-} co=${3:-} commit=${4:-${3:-}}
+  [[ $co =~ ^[0-9a-f]{40}$ && $commit =~ ^[0-9a-f]{40}$ ]] || { echo "refused: co-lints takes full commits: $*"; exit 2; }
+  answer=$answers/$repository/$commit/$co-$(uname -s -m | tr 'A-Z ' 'a-z-')
+  case "$lints $#" in
+    "give 4") [ -f "$answer" ] || exit 3; exec cat "$answer" ;;
+    "program 3") [ "$repository" = xgreenx/co ] || { echo "refused: $repository holds no co"; exit 2; } ;;
+    "make "*) [ $# -ge 4 ] && [ -x "$programs/$co/co" ] || { echo "refused: the server has no co of $co"; exit 2; }
+      [ ! -f "$answer" ] || { echo begins; echo "it was read before"; exit; }
+      all=/home/dev/lints/$repository
+      shift 4 ;;
+    *) echo "refused: no such order: co-lints $lints"; exit 2 ;;
+  esac
+fi
 folder=$all/$line
-mkdir -p "$all"
+mkdir -p "$all" "$programs" "$answers"
+now() { echo "$((${EPOCHREALTIME/[.,]/} / 1000))"; }
 
 exec 9> "$folder.lock"
 touch "$folder.lock"
 # Said each minute, since a caller that hears nothing takes the server for lost.
 flock -n 9 || { echo "waits 1"; until flock -w 60 9; do echo "waits 1"; done; }
 
+began=$(now)
 if [ ! -e "$folder/.git" ]; then
   # A new line of work begins with what the last run of its repository built, in the newest whole folder that no run has now.
   rm -rf "$folder" "$folder.made" "$folder.new"
@@ -66,8 +92,11 @@ mkdir -p "$folder.made"
 rm -f "$folder.made/begun"
 # A git that was killed leaves these, and no other works in this folder now.
 rm -f "$folder/.git/"{index,HEAD,refs/heads/main}.lock
+echo "took $(($(now) - began)) ms: the folder"
 echo "folder $folder"
+began=$(now)
 read -r word && [ "$word" = go ] || { echo "the files did not come" >&2; exit 2; }
+echo "took $(($(now) - began)) ms: its files"
 
 cd "$folder"
 # What the last run's files had and these lack goes; what was built stays.
@@ -97,14 +126,36 @@ memory() { # memory <event>: how often it came to this run: `oom_kill`, the kern
   group=$(sed -n 's/^0:://p' /proc/self/cgroup)
   sed -n "s/^$1 //p" "/sys/fs/cgroup$group/memory.events" 2> /dev/null || true
 }
+within=() command=(/usr/local/bin/build-repositories "$repository" "$@")
+case $lints in
+  program) command=(/usr/local/bin/build-repositories "$repository" cargo build --release --locked -p co-cli --bin co) ;;
+  make)
+    # Cargo compiles a crate again where the build or the program before the compiler has another path. So the build lies at one
+    # path for all branches, and the program at one for each clippy.
+    clippy=$(cat "$programs/$co/clippy") fixed=/home/dev/reading
+    mkdir -p "$folder.made/lints" "$fixed"
+    touch "$programs/$co"
+    rm -f "$folder.made/answer"
+    within=(--tmpfs "$fixed" --bind "$folder.made/lints" "$fixed/build" --ro-bind "$programs/$co" "$fixed/$clippy"
+      --clearenv --setenv HOME /home/dev --setenv LANG C.UTF-8 --setenv RUST_LOG "warn,co_callers=info"
+      --setenv PATH /home/dev/.cargo/bin:/usr/local/bin:/usr/bin:/bin)
+    # The newest forge, which some projects' build scripts start.
+    for forge in $(printf '%s\n' /opt/foundry/*/bin | sort -V | tail -n 1); do
+      [ ! -x "$forge/forge" ] || set -- "$@" "--starts=$forge"
+    done
+    command=("$fixed/$clippy/co" callers make "$fixed/build" "$(git rev-parse HEAD)" "$folder.made/answer"
+      --in-a-fence --answers "$repository@$commit" "$@")
+    ;;
+esac
 kills=$(memory oom_kill) limits=$(memory oom)
 touch "$folder.made/begun"
 echo begins
 SECONDS=0
 bwrap --dev-bind / / --bind "$folder" /home/dev/checkout --tmpfs /tmp --proc /proc --ro-bind /sys /sys \
   --tmpfs /run/user --unsetenv XDG_RUNTIME_DIR --unsetenv DBUS_SESSION_BUS_ADDRESS --unshare-pid --die-with-parent \
+  --ro-bind "$programs" "$programs" --ro-bind "$answers" "$answers" ${within[@]+"${within[@]}"} \
   --chdir /home/dev/checkout --setenv MADE "$folder.made" --setenv GIT_DISCOVERY_ACROSS_FILESYSTEM 1 \
-  timeout --kill-after=10 "$longest" /usr/local/bin/build-repositories "$repository" "$@" < /dev/null 2>&1 3<&- &
+  timeout --kill-after=10 "$longest" "${command[@]}" < /dev/null 2>&1 3<&- &
 run=$!
 # `read` is no program of its own: one that outlived the run would hold the connection open.
 { while read -r _ <&3; do :; done; kill -KILL "$run"; } > /dev/null 2>&1 9>&- &
@@ -114,6 +165,23 @@ wait "$run" || code=$?
 kill "$heard" 2> /dev/null || true
 
 took=$SECONDS
+# Under its own name only once it is whole; a run that goes on keeps the files that it has open.
+if [ "$code$lints" = 0program ]; then
+  new=$programs/$co.new
+  rm -rf "$new"
+  mkdir "$new"
+  cp target/release/co "$new/co"
+  for built in clippy/*/target/release/co-clippy; do
+    version=${built#clippy/}
+    cp "$built" "$new/co-clippy-${version%%/*}"
+  done
+  sha256sum "$new"/co-clippy-* | sed 's/ .*//' | sha256sum | cut -c1-16 > "$new/clippy"
+  rm -rf "${programs:?}/$co"
+  mv "$new" "$programs/$co"
+elif [ "$code$lints" = 0make ] && [ -f "$folder.made/answer" ] && [ ! -L "$folder.made/answer" ]; then
+  mkdir -p "${answer%/*}"
+  mv "$folder.made/answer" "$answer"
+fi
 case $code in 252 | 253 | 255) code=254 ;; esac
 if [ "$code" != 0 ] && [ "$(memory oom)" != "$limits" ]; then
   code=253
