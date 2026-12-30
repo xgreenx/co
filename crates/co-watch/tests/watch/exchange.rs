@@ -1211,6 +1211,63 @@ fn a_row_goes_on_in_the_conversation_that_was_begun_for_it() -> Outcome {
     Ok(())
 }
 
+/// A version before stored the conversation of a review by the row that was taken in it, and the row's own one stepped aside. Breaks:
+/// leave either there; lose one, or what the hooks know of it; go on past a stop between the two from the start; or look again
+/// later, and take a row's own one for that of the review.
+#[test]
+fn a_conversation_under_the_name_of_another_action_is_put_right_once() -> Outcome {
+    for is_stopped in [false, true] {
+        let mut case = Case::open()?;
+        let (row, review) = (case.stored(BELL)?, case.stored(READS)?);
+        let aside = row.with_extension("1798638514767.jsonl");
+        let older = row.with_extension("1798638000000.jsonl");
+        let mixed = holds_line(READER.session, "c-x", &[READS, BELL])?;
+        case.logs(&[
+            holds_line(READER.session, "c-x", &[BELL])?,
+            holds_line(READER.session, "c-x", &[READS])?,
+            mixed.clone(),
+            holds_line(READER.session, "c-x", &["developer/work/T-0001/Shelf"])?,
+        ])?;
+        fs::create_dir_all(row.parent().ok_or("a folder")?)?;
+        for (file, text) in [(&older, "older"), (&aside, "the row")] {
+            fs::write(file, text)?;
+        }
+        fs::write(aside.with_extension("co-seen"), "seen of the row")?;
+        match is_stopped {
+            false => fs::write(&row, "the review")?,
+            true => {
+                fs::create_dir_all(review.parent().ok_or("a folder")?)?;
+                fs::write(&review, "the review")?;
+                let stored = row.ancestors().nth(4).ok_or("the store's folder")?;
+                let one = |from: &Path, to: &Path| {
+                    format!(r#"{{"from":"{}","to":"{}"}}"#, from.display(), to.display())
+                };
+                let renames = [one(&row, &review), one(&aside, &row)].join(",");
+                fs::write(stored.join(".renames.json"), format!("[{renames}]"))?;
+            }
+        }
+        let is_right = || -> Outcome {
+            assert_eq!(fs::read_to_string(&review)?, "the review", "{is_stopped}");
+            assert_eq!(fs::read_to_string(&row)?, "the row", "{is_stopped}");
+            let seen = fs::read_to_string(row.with_extension("co-seen"))?;
+            assert_eq!(seen, "seen of the row", "{is_stopped}");
+            assert_eq!(fs::read_to_string(&older)?, "older", "{is_stopped}");
+            assert!(!aside.exists(), "{is_stopped}");
+            Ok(())
+        };
+        assert_eq!(case.pass(NOW)?, []);
+        is_right()?;
+        // The review goes on in a chat, and its place in the store is empty.
+        let gone = review.with_extension("in-a-chat");
+        fs::rename(&review, &gone)?;
+        case.logs(&[holds_line(READER.session, "c-x", &[BELL])?, mixed])?;
+        case.pass("2026-12-17T12:11:00Z")?;
+        fs::rename(&gone, &review)?;
+        is_right()?;
+    }
+    Ok(())
+}
+
 /// The worker's earlier conversation knows its row and a review, and the one that it runs the row alone. Break: keep the earlier
 /// one by the row still as it goes on with the review, and it lies where that of the row goes.
 #[test]

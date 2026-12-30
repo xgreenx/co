@@ -645,7 +645,7 @@ impl<C: Chats> Exchange<C> {
 
     /// Moves the conversation at `from` to `to`, and what the hooks know of it before: that lies beside a stored one, and in the
     /// cache under the former name of one that a chat left.
-    fn carry(&self, from: &Path, to: &Path) -> Result<(), Refusal> {
+    pub(crate) fn carry(&self, from: &Path, to: &Path) -> Result<(), Refusal> {
         let is_left = from.starts_with(self.home.claude_projects());
         let left = from.file_stem().filter(|_| is_left);
         for folder in &self.noted {
@@ -673,7 +673,7 @@ impl<C: Chats> Exchange<C> {
     }
 
     /// A free name beside the conversation in the store at `stored`, by the moment `now`.
-    fn beside(stored: &Path, now: Timestamp) -> Result<PathBuf, Refusal> {
+    pub(crate) fn beside(stored: &Path, now: Timestamp) -> Result<PathBuf, Refusal> {
         let mut names = (now.as_millisecond()..)
             .map(|at| stored.with_extension(format!("{at}.jsonl")));
         let free = names.find(|name| !name.exists());
@@ -1279,6 +1279,16 @@ impl<C: Chats> Duty for Exchange<C> {
         }
         told.back.clear();
         told.lent.retain(|session, _| loans.contains_key(session));
+        let moved = moves.values();
+        let moved = moved.flat_map(|one| one.kept_by.iter().chain([&one.action]));
+        let busy = moved.chain(loans.values().map(|one| &one.keeper));
+        let busy: BTreeSet<Action> = busy.cloned().collect();
+        self.waits |= self
+            .puts_right(&conversations, &roster, &busy, now)
+            .unwrap_or_else(|why| {
+                tracing::warn!(%why, "a stored conversation keeps the name of another action");
+                true
+            });
         let mut waiting = BTreeMap::new();
         moves.retain(|session, one| {
             let stays = one.is_written(session, &roster) || !one.lies();
