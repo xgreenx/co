@@ -39,11 +39,14 @@ use co_messages::{
         },
         self_merges::StartedMerge,
     },
-    msg::self_merge::{
-        Complete,
-        MergeEnd,
-        NotStarted,
-        Standing,
+    msg::{
+        acted::AskedAct,
+        self_merge::{
+            Complete,
+            MergeEnd,
+            NotStarted,
+            Standing,
+        },
     },
     send::Sending,
 };
@@ -615,7 +618,9 @@ where
         };
         let compare = |((reader, pr), again): ((String, PullRequestRef), Vec<String>)| {
             let text = format!("{MOVED}\n{}", again.join("\n"));
-            Tell::notice(To::piece(reader, [pr]), text, Wake::Now)
+            // A verdict answers it, so it never goes to the work of the request's author.
+            let acts = [AskedAct::Verdict(pr.clone().into())];
+            Tell::notice(To::piece(reader, [pr]), text, Wake::Now).answered_by(&acts)
         };
         let compare = again.into_iter().map(compare);
         Ok(left.into_iter().map(tell).chain(compare).collect())

@@ -808,22 +808,37 @@ fn a_pass_with_nothing_to_say_reads_no_steps() {
     assert_eq!((told, cost.used.files), (vec![], 0));
 }
 
-/// Breaks: ask the builder by name, and their chat reads it at another row; or leave it at the row while they are on another one,
-/// and the row ends before anybody hears the question.
+/// Breaks: let the time run while the builder is on another row, and it ends unheard as done; ask them by name, and their chat
+/// reads it at the other row; end the row as soon as they are back; or wait for them for ever.
 #[test]
-fn the_question_goes_to_the_lead_while_the_builder_is_on_another_row() {
+fn the_question_waits_at_its_row_for_a_builder_that_is_on_another_one() {
     let menu = "developer/work/T-0001/Menu";
     let till = "developer/work/T-0001/Till";
-    for (runs, asked) in [(menu, menu), (till, "local_team-lead")] {
+    let runs = |case: &Case, row: &str| {
+        case.desk
+            .works(&[(menu, PEER), (till, PEER)], &[(row, PEER)]);
+    };
+    for comes_back in [true, false] {
         let mut case = Case::merged();
         case.steps(&["Write the page", "Print it", "live: the page is seen"], 1);
-        case.desk
-            .works(&[(menu, PEER), (till, PEER)], &[(runs, PEER)]);
-        let told = case.told();
-        let to: Vec<&str> = told.iter().map(|(to, _)| to.as_str()).collect();
-        assert_eq!(to, [asked]);
-        let in_place = told[0].1.starts_with("dry-peer built this");
-        assert_eq!(in_place, runs == till, "{}", told[0].1);
+        runs(&case, till);
+        let to: Vec<String> = case.told().into_iter().map(|(to, _)| to).collect();
+        assert_eq!(to, [menu]);
+        let mut at = |clock: &str| {
+            case.desk.at(&format!("2026-12-17T{clock}:00Z"));
+            assert_eq!(case.told(), []);
+            case.ended()
+        };
+        assert!(!at("10:15") && !at("10:50"));
+        if comes_back {
+            runs(&case, menu);
+            case.desk.at("2026-12-17T10:55:00Z");
+            assert_eq!((case.told(), case.ended()), (vec![], false));
+            case.desk.at("2026-12-17T11:00:00Z");
+        } else {
+            case.desk.at("2026-12-17T11:05:00Z");
+        }
+        assert_eq!((case.told(), case.ended()), (vec![], true), "{comes_back}");
     }
 }
 

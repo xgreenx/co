@@ -81,9 +81,12 @@ use co_messages::{
         },
         room::Room,
     },
-    msg::self_merge::{
-        Complete,
-        Standing,
+    msg::{
+        acted::AskedAct,
+        self_merge::{
+            Complete,
+            Standing,
+        },
     },
     send::Sending,
 };
@@ -1127,6 +1130,10 @@ fn the_reviewer_that_has_to_compare_again_hears_it_too() {
     assert_eq!(author.address, "local_developer");
     assert!(!author.text.contains(its) && author.text.contains(theirs));
     assert_eq!(reviewer.address, "local_peer");
+    let acts = [AskedAct::Verdict(
+        URL.parse::<PullRequestRef>().unwrap().into(),
+    )];
+    assert_eq!(reviewer.acts, acts, "it is for a reader of the request");
     assert!(!reviewer.text.contains(its), "{}", reviewer.text);
     assert!(
         reviewer
