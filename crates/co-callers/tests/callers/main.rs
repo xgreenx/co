@@ -969,7 +969,7 @@ fn a_changed_type_reaches_who_names_it() {
         &[("struct Settings", "Settings#", Some("pub struct Settings"))],
     ));
     assert_eq!(name, "Settings");
-    assert_eq!(ways, ["FileForm read_settings, untested: read_settings?"]);
+    assert_eq!(ways, ["FileForm read_settings, untested: read_settings"]);
     let flag = (
         "pub struct SendArgs {}",
         "pub struct SendArgs {\n    loud: bool,\n}",
@@ -1097,6 +1097,30 @@ fn the_functions_above_a_change_are_told_step_by_step() {
     let (steps, users) = told("LIMIT: u32 = 3", "LIMIT: u32 = 4");
     assert_eq!(steps, Vec::<Vec<String>>::new());
     assert_eq!(users, ["deliver > LIMIT"]);
+}
+
+/// Breaks: tell who names the type of a changed function as one who uses a changed type; or take who names a changed type for
+/// unsure, as if a trait stood between.
+#[test]
+fn who_uses_a_changed_type_is_sure_and_who_may_run_a_function_by_its_type_is_not() {
+    let told = |change: (&str, &str), names: &[Name]| {
+        let post = Post::new();
+        let head = post.change_with(&[change], names);
+        let reaches = post.reaches(&post.base, head);
+        let names = |namers: &[Namer]| -> Vec<(String, bool)> {
+            let one = |one: &Namer| (one.step.name.clone(), one.step.unsure);
+            namers.iter().map(one).collect()
+        };
+        (names(&reaches.users), names(&reaches.by_type))
+    };
+    let reads = |unsure: bool| vec![("read_settings".to_owned(), unsure)];
+    let of_type = told(
+        ("pub struct Settings {}", "pub struct Settings(u8);"),
+        &[("struct Settings", "Settings#", Some("pub struct Settings"))],
+    );
+    assert_eq!(of_type, (reads(false), Vec::new()));
+    let of_function = told(("        3;", "        6;"), &[]);
+    assert_eq!(of_function, (Vec::new(), reads(true)));
 }
 
 /// A module of tests inside the program, a function for tests alone and a new benchmark are no callers and no change;

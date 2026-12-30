@@ -911,7 +911,7 @@ impl Pushes {
     fn keeps(&self, commit: &str, lints: &str) {
         let item = |name: &str, line: u32| {
             format!(
-                r#"{{"name":"{name}","at":{{"file":"src/lamp.rs","line":{line}}},"first":{line},"last":{},"is_type":false,
+                r#"{{"name":"{name}","at":{{"file":"src/lamp.rs","line":{line}}},"first":{line},"last":{},"what":"function",
                     "test":false,"entry":["command","{name}"],"tested":false,"callers":[]}}"#,
                 line + 2
             )

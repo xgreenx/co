@@ -21,6 +21,7 @@ use co_core::{
 };
 
 use super::{
+    BY_TYPE,
     Group,
     Head,
     LINES,
@@ -402,6 +403,7 @@ impl<'a> Group<'a> {
                 "What uses it",
                 reaches.users.iter().map(Piece::namer).collect(),
             ),
+            of(BY_TYPE, reaches.by_type.iter().map(Piece::namer).collect()),
             of("What it calls or reads", used.map(Piece::named).collect()),
             of("Tests by way of these helpers", by_helpers.collect()),
         ];

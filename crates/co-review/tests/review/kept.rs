@@ -138,6 +138,7 @@ impl Case {
                 types: Vec::new(),
             }],
             users: Vec::new(),
+            by_type: Vec::new(),
             gaps: Vec::new(),
         });
         let at = Head {
