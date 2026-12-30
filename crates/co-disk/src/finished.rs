@@ -21,6 +21,7 @@ use std::{
 use co_core::{
     At,
     GitDir,
+    Home,
     IfThere as _,
     PrState,
     PullRequestRef,
@@ -241,6 +242,8 @@ enum Unread {
     Git(#[from] RunError),
     #[error("git names a commit that is none")]
     NoCommit,
+    #[error("git lists a file in another form")]
+    NoEntry,
 }
 
 /// What one folder is.
@@ -379,7 +382,7 @@ impl Finished<'_> {
         let mut checkouts = Vec::new();
         for (owner, path) in folders {
             let name = self.disk.name(&path);
-            let folder = self.folder(&path, &name);
+            let folder = self.folder(&path, (&owner, &name));
             let judged = match folder {
                 Err(error) => Err(error.into()),
                 Ok(Folder::Checkout(checkout)) => {
@@ -535,9 +538,10 @@ impl Finished<'_> {
             if let Some(why) = checkout.serves()? {
                 return Ok(Judged::Stays(why));
             }
-            if let Some(why) = checkout.lends(borrowed)? {
-                return Ok(Judged::Stays(why));
-            }
+        }
+        // The owner's word speaks for their own work, and a clone may stand deeper in the folder.
+        if let Some(why) = Finished::lends(&fs::canonicalize(path)?, borrowed)? {
+            return Ok(Judged::Stays(why));
         }
         Ok(match self.walked(path, SignedDuration::ZERO)? {
             Walked::Closed => Judged::Stays(CLOSED.to_owned()),
@@ -559,7 +563,7 @@ impl Finished<'_> {
     }
 
     /// What stands directly in each folder of `clones`, with that folder's name. A name that begins with a dot is a
-    /// program's.
+    /// program's, and the folder of forms is `co`'s own.
     fn folders(&self) -> io::Result<Vec<(String, PathBuf)>> {
         let mut folders = Vec::new();
         for beside in &self.disk.rules.clones {
@@ -567,8 +571,9 @@ impl Finished<'_> {
             let beside = self.disk.home.join(beside);
             for entry in fs::read_dir(&beside).if_there()?.into_iter().flatten() {
                 let entry = entry?;
-                let hidden = entry.file_name().to_string_lossy().starts_with('.');
-                if !hidden && entry.file_type()?.is_dir() {
+                let last = entry.file_name();
+                let own = last == Home::FORMS || last.to_string_lossy().starts_with('.');
+                if !own && entry.file_type()?.is_dir() {
                     folders.push((owner.clone().into_owned(), entry.path()));
                 }
             }
@@ -577,8 +582,8 @@ impl Finished<'_> {
         Ok(folders)
     }
 
-    /// What stands at `path`.
-    fn folder(&self, path: &Path, name: &str) -> io::Result<Folder> {
+    /// What stands at `path`, the folder of `owner` with this name from the home on.
+    fn folder(&self, path: &Path, (owner, name): (&str, &str)) -> io::Result<Folder> {
         if let Some(why) = self.disk.fenced(path)? {
             return Ok(Folder::Stays(why));
         }
@@ -588,7 +593,9 @@ impl Finished<'_> {
                 return Ok(Folder::Stays(format!("its owner keeps it: {why}")));
             }
         }
-        if self.work.rows.iter().any(|row| row.contains(name)) {
+        let last = path.file_name().unwrap_or_default().to_string_lossy();
+        let mut rows = self.work.rows.iter();
+        if rows.any(|row| Finished::is_named(row, (owner, &last))) {
             return Ok(Folder::Stays("an open row names it".to_owned()));
         }
         let top = fs::canonicalize(path)?;
@@ -777,7 +784,9 @@ impl Finished<'_> {
         (empty, borrowed): (&LentRepo<'_>, &Borrowed<'_>),
     ) -> Result<Judged, Unread> {
         // Asked first: somebody may work there in the minutes that it takes.
-        if let Some(why) = checkout.lends(borrowed)? {
+        if !checkout.is_linked()
+            && let Some(why) = Finished::lends(&checkout.top, borrowed)?
+        {
             return Ok(Judged::Stays(why));
         }
         let (lent, _) = empty.borrows_of(&checkout.top)?;
@@ -818,14 +827,19 @@ impl Finished<'_> {
     }
 
     /// Whether anything in `folder` changed within `rests`, or is closed to members. The objects of a clone say nothing: a
-    /// fetch writes them too.
+    /// fetch writes them too. Refused where another disk is mounted in it, which no deletion takes.
     fn walked(&self, folder: &Path, rests: SignedDuration) -> io::Result<Walked> {
         let mut left = vec![folder.to_owned()];
         let git = folder.join(".git");
+        let disk = fs::symlink_metadata(folder)?.dev();
         while let Some(path) = left.pop() {
             let Some(held) = fs::symlink_metadata(&path).if_there()? else {
                 continue;
             };
+            if held.dev() != disk {
+                let path = path.display();
+                return Err(io::Error::other(format!("{path} stands on another disk")));
+            }
             if (self.closed)(&path) {
                 return Ok(Walked::Closed);
             }
@@ -867,7 +881,6 @@ impl Finished<'_> {
             ino: held.ino(),
             paths: vec![top.to_owned()],
         };
-        let bytes = Size::of(&[top.to_owned()])?;
         let tree = checkout.filter(|checkout| checkout.is_linked());
         let owned = match tree {
             Some(tree) if tree.owns_git()? => Some(tree.git.own()),
@@ -878,8 +891,7 @@ impl Finished<'_> {
         if let Some(owned) = owned {
             owned.remove_own()?;
         }
-        log.delete(&take)?;
-        Ok(bytes)
+        log.delete(&take)
     }
 }
 

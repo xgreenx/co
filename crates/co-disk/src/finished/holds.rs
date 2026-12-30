@@ -3,6 +3,7 @@
 use std::{
     collections::BTreeSet,
     fs,
+    io,
     path::Path,
 };
 
@@ -36,6 +37,32 @@ const UNDER_WAY: [&str; 6] = [
 
 /// How many paths a reason names at most.
 const NAMED: usize = 3;
+
+/// A file that the index of a checkout lists.
+struct Listed {
+    path: String,
+    /// What it holds there.
+    object: String,
+    /// Whether it is the commit of another repository.
+    is_module: bool,
+    /// Whether git was told to take it for unchanged: it compares none of these.
+    is_passed_over: bool,
+}
+
+impl Listed {
+    /// An `entry` of `git ls-files -v --stage`: `<tag> <mode> <object> <stage>`, a tab and the path.
+    fn of(entry: &str) -> Option<Listed> {
+        let (told, path) = entry.split_once('\t')?;
+        let mut told = told.split(' ');
+        let (tag, mode, object) = (told.next()?, told.next()?, told.next()?);
+        Some(Listed {
+            path: path.to_owned(),
+            object: object.to_owned(),
+            is_module: mode == "160000",
+            is_passed_over: tag == "S" || tag.chars().all(char::is_lowercase),
+        })
+    }
+}
 
 impl Finished<'_> {
     /// The commits that go with `checkout`, by the names that hold them: a work tree leaves its clone's.
@@ -81,9 +108,8 @@ impl Finished<'_> {
         if let Some(step) = UNDER_WAY.iter().find(|step| own.join(step).exists()) {
             return Ok(Some(format!("a step of git waits in it: `{step}`")));
         }
-        if checkout.top.join(".gitmodules").exists()
-            && let Some(module) = Finished::module(&checkout.top, &lent)?
-        {
+        let listed = Finished::listed(&lent)?;
+        if let Some(module) = Finished::module(&checkout.top, &listed)? {
             return Ok(Some(format!(
                 "it holds a repository of its own: `{module}`"
             )));
@@ -99,7 +125,8 @@ impl Finished<'_> {
             return Ok(Some(format!("GitHub lacks commits of {names}")));
         }
         let lent = lent.over(&checkout.top);
-        let changed = self.changed(checkout, &lent)?;
+        let mut changed = self.changed(checkout, &lent)?;
+        changed.extend(Finished::passed_over(&checkout.top, &listed, &lent)?);
         Ok((!changed.is_empty()).then(|| {
             let names = Finished::names(changed.iter().map(String::as_str));
             format!("in no commit: {names}")
@@ -175,24 +202,54 @@ impl Finished<'_> {
         Ok(changed)
     }
 
-    /// The first submodule of the checkout at `top` that holds anything.
-    fn module(top: &Path, lent: &LentRepo<'_>) -> Result<Option<String>, Unread> {
-        let listed = lent.git(&["ls-files", "-z", "--stage"])?.checked()?;
+    /// What the index of the checkout that `lent` borrows from lists, with what git was told of each.
+    fn listed(lent: &LentRepo<'_>) -> Result<Vec<Listed>, Unread> {
+        let listed = lent.git(&["ls-files", "-v", "--stage", "-z"])?.checked()?;
         let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
-        // `<mode> <commit> <stage>`, a tab and the path.
-        for entry in listed.split_terminator('\0') {
-            let Some(path) = entry
-                .strip_prefix("160000 ")
-                .and_then(|entry| Some(entry.split_once('\t')?.1))
-            else {
-                continue;
-            };
-            let holds = fs::read_dir(top.join(path)).if_there()?;
+        let listed = listed.split_terminator('\0');
+        listed
+            .map(|entry| Listed::of(entry).ok_or(Unread::NoEntry))
+            .collect()
+    }
+
+    /// The first repository of its own that the checkout at `top` holds by what its index has `listed`, and that holds anything.
+    fn module<'l>(top: &Path, listed: &'l [Listed]) -> io::Result<Option<&'l str>> {
+        for module in listed.iter().filter(|one| one.is_module) {
+            let holds = fs::read_dir(top.join(&module.path)).if_there()?;
             if holds.is_some_and(|mut holds| holds.next().is_some()) {
-                return Ok(Some(path.to_owned()));
+                return Ok(Some(&module.path));
             }
         }
         Ok(None)
+    }
+
+    /// The files at `top` that git passes over, by what the index has `listed`, and that are not as it has them.
+    fn passed_over(
+        top: &Path,
+        listed: &[Listed],
+        lent: &LentRepo<'_>,
+    ) -> Result<Vec<String>, Unread> {
+        let (mut edited, mut asked) = (Vec::new(), Vec::new());
+        for one in listed.iter().filter(|one| one.is_passed_over) {
+            match fs::symlink_metadata(top.join(&one.path)).if_there()? {
+                None => {}
+                Some(held) if held.is_file() => asked.push(one),
+                // Git would read what a link leads to.
+                Some(_) => edited.push(one.path.clone()),
+            }
+        }
+        if asked.is_empty() {
+            return Ok(edited);
+        }
+        let paths: String = asked.iter().map(|one| format!("{}\n", one.path)).collect();
+        let hashed = lent.fed(&["hash-object", "--stdin-paths"], paths)?;
+        let hashed = String::from_utf8_lossy(&hashed.checked()?.stdout).into_owned();
+        let mut hashed = hashed.lines();
+        let differ = asked
+            .into_iter()
+            .filter(|one| hashed.next() != Some(&*one.object));
+        edited.extend(differ.map(|one| one.path.clone()));
+        Ok(edited)
     }
 
     /// The first few of `names`, and how many more there are.

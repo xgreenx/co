@@ -4,13 +4,8 @@ use std::{
     cell::LazyCell,
     fs,
     io,
-    path::{
-        Path,
-        PathBuf,
-    },
+    path::Path,
 };
-
-use co_core::IfThere as _;
 
 use super::{
     Checkout,
@@ -18,7 +13,10 @@ use super::{
     Judged,
 };
 use crate::{
-    lent::Lent,
+    lent::{
+        Lent,
+        Note,
+    },
     look::Disk,
 };
 
@@ -27,30 +25,14 @@ pub(super) type Borrowed<'f> =
     LazyCell<Result<Lent, String>, Box<dyn FnOnce() -> Result<Lent, String> + 'f>>;
 
 impl Checkout {
-    /// Why a clone that borrows from it by `lent` needs its git folder; none where none does. Of a work tree none does.
-    pub(super) fn lends(&self, lent: &Borrowed<'_>) -> io::Result<Option<String>> {
-        if self.is_linked() {
-            return Ok(None);
-        }
-        let lent = lent.as_ref().map_err(|why| io::Error::other(why.clone()))?;
-        let is_lent = lent.to_others(&self.common.join("objects"), &self.top);
-        Ok(is_lent.then(|| "another clone borrows its objects".to_owned()))
-    }
-
     /// Which work tree stands on its git folder; none where none does. On a work tree none does.
     pub(super) fn serves(&self) -> io::Result<Option<String>> {
         if self.is_linked() {
             return Ok(None);
         }
-        let Some(trees) = fs::read_dir(self.common.join("worktrees")).if_there()? else {
-            return Ok(None);
-        };
-        for tree in trees {
-            let at = fs::read_to_string(tree?.path().join("gitdir")).if_there()?;
-            let at = at.map(|at| PathBuf::from(at.trim_end()));
-            if let Some(at) = at.filter(|at| at.exists()) {
-                let at = at.parent().unwrap_or(&at).display().to_string();
-                return Ok(Some(format!("the work tree {at} stands on it")));
+        for note in Note::all(&self.common)? {
+            if let Some(tree) = note.tree()? {
+                return Ok(Some(Note::stands(&tree)));
             }
         }
         Ok(None)
@@ -65,6 +47,29 @@ impl Finished<'_> {
             Lent::below(clones.map(|beside| self.disk.home.join(beside)))
                 .map_err(|why| format!("we can't tell which clones borrow: {why}"))
         }))
+    }
+
+    /// Why somebody outside the folder `top`, a path without links, needs what is in it, by what is `borrowed`; none where nobody
+    /// does.
+    pub(super) fn lends(
+        top: &Path,
+        borrowed: &Borrowed<'_>,
+    ) -> io::Result<Option<String>> {
+        let lent = borrowed.as_ref();
+        lent.map_err(|why| io::Error::other(why.clone()))?
+            .needs(top)
+    }
+
+    /// Whether `row` names the folder `name` of `owner`, by whatever path leads to it.
+    pub(super) fn is_named(row: &str, (owner, name): (&str, &str)) -> bool {
+        let folder = format!("{owner}/{name}");
+        let goes_on = |next: char| next.is_alphanumeric() || matches!(next, '-' | '_');
+        row.match_indices(&folder).any(|(at, _)| {
+            let before = row[..at].chars().next_back();
+            let after = row[at + folder.len()..].chars().next();
+            !before.is_some_and(|before| goes_on(before) || before == '.')
+                && !after.is_some_and(goes_on)
+        })
     }
 
     /// That the folder at `path` goes for the reason `why`, unless a program uses it.

@@ -13,6 +13,7 @@ use co_core::{
     AnsweredPoint,
     ChangeName,
     Decision,
+    Home,
     PullRequestRef,
     Refusal,
     Sha,
@@ -47,7 +48,6 @@ use super::{
     Check,
     Entries,
     Entry as _,
-    FOLDER,
     Filled,
     Form,
     FormError,
@@ -367,7 +367,7 @@ impl RequestForm {
     pub fn path(folder: &Path, request: &PullRequestRef) -> PathBuf {
         let repo = request.repo.as_str().replace('/', "-");
         folder
-            .join(FOLDER)
+            .join(Home::FORMS)
             .join(format!("request-{repo}-{}.json", request.number))
     }
 

@@ -1,4 +1,4 @@
-//! Which repositories read the objects of another one.
+//! Which repositories read the objects of another one, and which work trees stand on one.
 
 use std::{
     ffi::OsStr,
@@ -10,7 +10,10 @@ use std::{
     },
 };
 
-use co_core::IfThere as _;
+use co_core::{
+    IfThere as _,
+    Realpath as _,
+};
 
 /// A folder of objects that another one reads.
 struct Loan {
@@ -34,15 +37,47 @@ impl Loan {
     }
 }
 
-/// The folders of objects from which others borrow.
-pub(crate) struct Lent(Vec<Loan>);
+/// The folder in which git notes a work tree of a repository.
+pub(crate) struct Note(PathBuf);
+
+impl Note {
+    /// Those of the repository with the git folder `git`.
+    pub(crate) fn all(git: &Path) -> io::Result<Vec<Note>> {
+        let notes = fs::read_dir(git.join("worktrees")).if_there()?;
+        let notes = notes.into_iter().flatten();
+        notes.map(|note| Ok(Note(note?.path()))).collect()
+    }
+
+    /// The work tree, where it stands, or is locked because it may be away.
+    pub(crate) fn tree(&self) -> io::Result<Option<PathBuf>> {
+        let Some(at) = fs::read_to_string(self.0.join("gitdir")).if_there()? else {
+            return Ok(None);
+        };
+        // Git may write the path from the note's own folder on.
+        let at = self.0.join(at.trim_end()).realpath();
+        let stands = at.try_exists()? || self.0.join("locked").try_exists()?;
+        Ok(stands.then(|| at.parent().unwrap_or(&at).to_owned()))
+    }
+
+    /// That `tree` stands on a repository, as the owner of that one reads it.
+    pub(crate) fn stands(tree: &Path) -> String {
+        format!("the work tree {} stands on it", tree.display())
+    }
+}
+
+/// What repositories lend to others.
+pub(crate) struct Lent {
+    loans: Vec<Loan>,
+    /// The work trees of each.
+    notes: Vec<Note>,
+}
 
 impl Lent {
-    /// Those that a repository at any depth below `folders` borrows from, a bare one too. A folder that does not read is an
-    /// error: a borrower may stand in it.
+    /// What each repository at any depth below `folders` borrows, a bare one too, and which work trees it has. A folder that does
+    /// not read is an error: a borrower may stand in it.
     pub(crate) fn below(folders: impl Iterator<Item = PathBuf>) -> io::Result<Lent> {
         let mut left: Vec<PathBuf> = folders.collect();
-        let mut loans = Vec::new();
+        let (mut loans, mut notes) = (Vec::new(), Vec::new());
         while let Some(path) = left.pop() {
             let named = |error: io::Error| {
                 io::Error::new(error.kind(), format!("{}: {error}", path.display()))
@@ -54,6 +89,13 @@ impl Lent {
                     continue;
                 }
             }
+            if path.file_name() == Some(OsStr::new("worktrees"))
+                && path.with_file_name("HEAD").is_file()
+            {
+                let git = path.parent().unwrap_or(&path);
+                let git = fs::canonicalize(git).map_err(named)?;
+                notes.extend(Note::all(&git).map_err(named)?);
+            }
             let entries = fs::read_dir(&path).if_there().map_err(named)?;
             for entry in entries.into_iter().flatten() {
                 let entry = entry.map_err(named)?;
@@ -62,12 +104,24 @@ impl Lent {
                 }
             }
         }
-        Ok(Lent(loans))
+        Ok(Lent { loans, notes })
     }
 
-    /// Whether a repository outside the folder `top` reads `objects`: one inside it goes with it.
-    pub(crate) fn to_others(&self, objects: &Path, top: &Path) -> bool {
-        let mut loans = self.0.iter();
-        loans.any(|loan| loan.lender == objects && !loan.borrower.starts_with(top))
+    /// Why somebody outside the folder `top`, a path without links, needs a repository in it, at any depth; none where nobody
+    /// does. One inside it goes with it.
+    pub(crate) fn needs(&self, top: &Path) -> io::Result<Option<String>> {
+        let is_lent = self
+            .loans
+            .iter()
+            .any(|loan| loan.lender.starts_with(top) && !loan.borrower.starts_with(top));
+        if is_lent {
+            return Ok(Some("another clone borrows its objects".to_owned()));
+        }
+        for note in self.notes.iter().filter(|note| note.0.starts_with(top)) {
+            if let Some(tree) = note.tree()?.filter(|tree| !tree.starts_with(top)) {
+                return Ok(Some(Note::stands(&tree)));
+            }
+        }
+        Ok(None)
     }
 }
