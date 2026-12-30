@@ -56,8 +56,12 @@ const NO_PROGRAM: Wording = Wording::new(
 /// How many of the last lines of an order tell why it failed, and how many signs of them.
 const TOLD: (usize, usize) = (3, 400);
 
-/// What stands in each line by which it tells of a step of a reading, and how many of them are told on.
-const STEP: &str = "a fenced step ended";
+/// What stands in each line by which it tells of a step of a reading.
+const STEP: Wording = Wording::new(
+    "a fenced step ended",
+    "a reading tells of its steps in its log alone, which people read",
+);
+/// How many of them are told on.
 const STEPS: usize = 20;
 
 /// A commit in a repository on this machine.
@@ -195,7 +199,7 @@ impl Reads<'_> {
             let began = Instant::now();
             let log = self.does((of, &tree), line, &make)?;
             let (repo, commit, took) = (of.repo, of.commit, began.elapsed());
-            for step in log.lines().filter(|line| line.contains(STEP)).take(STEPS) {
+            for step in log.lines().filter(|line| STEP.is_in(line)).take(STEPS) {
                 let step: String = step.chars().take(TOLD.1).collect();
                 tracing::info!(%repo, %commit, step, "a step of the other machine");
             }
