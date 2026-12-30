@@ -170,6 +170,7 @@ fn a_chat_is_exchanged_until_the_staff_log_has_its_next_conversation()
         at: began.parse()?,
         session: "local_peer".to_owned(),
         folder: None,
+        anew: false,
     });
     assert!(!is_exchanging(&[&HIRED, &laid.line()?])?, "it is there");
     fs::write(&file, "no exchange")?;
