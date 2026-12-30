@@ -221,7 +221,6 @@ impl Running {
         let left_out = |action: &Action| {
             asked.is_some_and(|asked| {
                 asked.actions.contains(action)
-                    && summed.get(action).is_none_or(|at| *at < asked.at)
                     // The ask itself is a prompt.
                     && after(&begun.prompts, asked.at) <= 1
                     && Timestamp::from(self.last.at) <= asked.at + before

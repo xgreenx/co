@@ -390,3 +390,22 @@ fn nobody_is_asked_for_what_it_may_not_write() -> Outcome {
     );
     Ok(())
 }
+
+/// Break: count a call behind the last summary of the turn that the ask began for new work.
+#[test]
+fn a_call_behind_the_last_summary_brings_no_further_ask() -> Outcome {
+    let case = Case::open()?;
+    let mut asked = Vec::new();
+    for (hour, minute) in [(9, 51), (10, 42), (11, 33), (12, 24)] {
+        let at = |second: u32| format!("{hour:02}:{minute}:{second:02}");
+        let told = case.pass(&at(0), true)?.0.len();
+        asked.push(told);
+        if told > 0 {
+            case.turn(&at(5), &at(20), 200_000)?;
+            case.sums_up(&at(21), true)?;
+            case.calls(&at(40), 200_000)?;
+        }
+    }
+    assert_eq!(asked, [1, 0, 0, 0]);
+    Ok(())
+}
