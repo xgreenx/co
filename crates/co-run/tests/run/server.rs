@@ -69,10 +69,13 @@ echo "$*" > "$5"
 cat built 2> /dev/null
 echo read >> built
 "#;
-/// The call: its input and output are those of the server's thread, which leaves its code in the third pipe.
+/// The call: its input and output are those of the server's thread, which leaves its code in the third pipe. Its input
+/// ends before it takes the code: the thread goes on to the next call then, and would hear this one's end in its place.
 const CALL: &str = r#"#!/bin/bash
 cat <&0 > "$1/in" &
 cat "$1/out"
+kill $! 2> /dev/null
+wait $! 2> /dev/null
 read -r code < "$1/code"
 exit "$code"
 "#;
