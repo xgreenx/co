@@ -18,12 +18,9 @@ use co_github::{
     Compare,
     FileDiff,
 };
-use co_store::{
-    action::Action,
-    roster::{
-        Began,
-        Holds,
-    },
+use co_store::roster::{
+    Began,
+    Holds,
 };
 
 use super::*;
