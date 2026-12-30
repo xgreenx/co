@@ -50,6 +50,8 @@ pub struct Runners {
     places: BTreeMap<String, Runs>,
     /// The places of the reviews and drafts whose seat is open to its role.
     open: BTreeSet<String>,
+    /// The members whose chats are on their way to an action, by its place: they read there what waits once they are there.
+    coming: BTreeMap<String, BTreeSet<String>>,
     /// What each member has, whatever its chat runs now.
     has: BTreeMap<String, BTreeSet<Action>>,
     /// The work that each request or change is of.
@@ -77,6 +79,12 @@ impl Runners {
     /// Notes that a member of its role can take `action`, a review or a draft.
     pub fn opens(&mut self, action: &Action) {
         self.open.insert(action.place());
+    }
+
+    /// Notes that the chat of `member` goes on with `action` in another conversation than it runs now.
+    pub fn comes(&mut self, action: &Action, member: impl Into<String>) {
+        let coming = self.coming.entry(action.place()).or_default();
+        coming.insert(member.into());
     }
 
     /// Notes that `member` has `action`, whether its chat runs it or not.
@@ -162,13 +170,21 @@ impl Mailroom {
         self.runner(action) == Some(member)
     }
 
-    /// Whether somebody reads what waits at `action`, or will once they take it: the work on a row goes on until its end,
-    /// and a review or a draft while somebody has it or its seat is open. All do while it is not known yet who works on what.
+    /// Whether the chat of `member` runs `action`, or is on its way to the conversation of it.
+    fn is_read_by(&self, action: &Action, member: &str) -> bool {
+        let coming = self.runners.coming.get(&action.place());
+        self.is_run_by(action, member)
+            || coming.is_some_and(|coming| coming.contains(member))
+    }
+
+    /// Whether somebody reads what waits at `action`, or will once they take it or are there: the work on a row goes on until
+    /// its end, and a review or a draft while somebody has it or its seat is open. All do while it is not known yet who works on what.
     pub fn goes_on(&self, action: &Action) -> bool {
         let place = action.place();
         matches!(action.act, Act::Work(_))
             || self.staff.is_none()
             || self.runners.open.contains(&place)
+            || self.runners.coming.contains_key(&place)
             || self.runners.at(&place).is_some()
     }
 
@@ -217,7 +233,7 @@ impl Mailroom {
     }
 
     /// The one piece of `member`'s that `named` tells of, for a message that `acts` answer. None where that is no piece of
-    /// theirs or more than one, for a review that their chat does not run, and while it is not known yet who works on what.
+    /// theirs or more than one, for a review that their chat neither runs nor is on its way to, and while it is not known yet who works on what.
     pub fn piece_on(
         &self,
         member: &str,
@@ -241,7 +257,7 @@ impl Mailroom {
         let is_review = |action: &&Action| {
             let change = action.act.change();
             change.is_some_and(|change| named.contains(&Named::Request(change.clone())))
-                && self.is_run_by(action, member)
+                && self.is_read_by(action, member)
         };
         let own = self.runners.has.get(member)?;
         let mut pieces: Vec<&Action> = match judges {
@@ -273,17 +289,18 @@ impl Mailroom {
     }
 
     /// The first open ask of the watcher's that says one of `texts` and is `member`'s: one of its own mail, or one that it
-    /// read at `action`, though its chat may run something else by now.
+    /// read at `action`, though its chat may run something else by now, or will read there.
     pub fn called(
         &self,
         member: &str,
         action: Option<&Action>,
         texts: &[&str],
     ) -> Option<&Sent> {
+        let reads = action.is_some_and(|action| self.is_read_by(action, member));
         let read = |sent: &&Sent| {
             sent.sender == WATCHER
                 && texts.contains(&sent.text.as_str())
-                && self.index.traffic.received(member, sent.id)
+                && (reads || self.index.traffic.received(member, sent.id))
         };
         let there = || {
             let inbox = self.index.inboxes.get(&action?.place())?;

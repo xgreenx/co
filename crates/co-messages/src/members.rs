@@ -677,6 +677,11 @@ impl KeptStaff {
             // No take of a lead's is written down as given.
             let is_open = directory.leads_work(&session)
                 || (!ahead && known.is_open(&names, &session));
+            if reads && ahead {
+                for name in &names {
+                    runners.comes(name, session.clone());
+                }
+            }
             if reads && is_open {
                 for name in names {
                     runners.runs(name, session.clone());
