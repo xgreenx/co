@@ -804,6 +804,7 @@ impl Ringer {
             if chat && self.call(&mut kept, &records, &*staff, &wake.member) {
                 continue;
             }
+            kept.state.leaves(&wake, now);
             kept.state.wakes.insert(
                 wake.member.clone(),
                 Waking {
@@ -843,8 +844,8 @@ impl Ringer {
         for (member, since) in stopped {
             self.go_on(&member, since);
         }
-        for member in uncalled {
-            self.tell_uncalled(&member);
+        for ask in uncalled {
+            self.tell_uncalled(&ask);
         }
         Ok(tick)
     }
@@ -1312,6 +1313,11 @@ impl Kept {
         let ran = match ended {
             Ok(continued) => {
                 self.failed.remove(&wake.member);
+                // The conversation that the chat opens lies there again: it can be called.
+                if wake.empty && continued.as_ref() == self.state.chats.get(&wake.member)
+                {
+                    self.state.called.remove(&wake.member);
+                }
                 if let Some(continued) = continued.filter(|c| *c != wake.claude) {
                     tracing::info!(
                         member = wake.member.as_str(),

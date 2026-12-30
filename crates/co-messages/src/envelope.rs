@@ -841,6 +841,30 @@ impl Route for UnwokenRoute {
 pub struct UncalledAsk {
     /// The member whose chat did not start.
     pub member: CompanySession,
+    /// Since when nothing calls it any more; none from a ringer that does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<At>,
+    /// Why, as far as the ringer sees it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<Unstarted>,
+}
+
+/// Why a member's chat does not start.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum Unstarted {
+    /// The chat opens `opens`, of which no history lies on this machine.
+    Gone {
+        /// The conversation that the chat opens.
+        opens: SessionId,
+    },
+    /// The chat opens `opens`, and its member goes on in `runs`: a call would start it in the one that the member left.
+    Elsewhere {
+        /// The conversation that the chat opens.
+        opens: SessionId,
+        /// The one that its member goes on in.
+        runs: SessionId,
+    },
 }
 
 /// `msg.uncalled`: tells the managers that a member's chat did not start, in a notice from `co-watch`. Served to any

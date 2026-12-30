@@ -16,6 +16,7 @@ use co_core::{
 use co_messages::envelope::{
     UncalledAsk,
     UncalledRoute,
+    Unstarted,
 };
 use jiff::{
     SignedDuration,
@@ -31,6 +32,7 @@ use super::{
     RingState,
     Ringer,
     Staffed,
+    Wake,
     notices::NOTICE,
 };
 
@@ -86,7 +88,39 @@ impl Called {
     }
 }
 
+impl RingState {
+    /// Notes at `now` that `wake` leaves its member's chat behind, which opens another conversation: no call starts that, so
+    /// the managers hear it as after calls in vain.
+    pub(crate) fn leaves(&mut self, wake: &Wake, now: Timestamp) {
+        let opens = self.chats.get(&wake.member);
+        if opens.is_none_or(|opens| *opens == wake.claude) {
+            return;
+        }
+        self.called.entry(wake.member.clone()).or_insert(Called {
+            at: At::from(now - CALL_WAIT),
+            tries: CALLS,
+            by: None,
+            told: false,
+        });
+    }
+}
+
 impl Ringer {
+    /// Why the chat of `member` does not start, as far as the state and the machine tell.
+    fn unstarted(&self, state: &RingState, member: &CompanySession) -> Option<Unstarted> {
+        let opens = state.chats.get(member)?.clone();
+        match state.resumed.get(member) {
+            Some(runs) if *runs != opens => Some(Unstarted::Elsewhere {
+                opens,
+                runs: runs.clone(),
+            }),
+            _ => {
+                let is_gone = self.processes.folder(&opens).is_none();
+                is_gone.then_some(Unstarted::Gone { opens })
+            }
+        }
+    }
+
     /// Forgets the calls older than [`CALLED_KEPT`], and notes through what the last call of a chat went that did not start in
     /// its time.
     pub(crate) fn expire_calls(&self, kept: &mut Kept) {
@@ -167,24 +201,27 @@ impl Ringer {
             .collect()
     }
 
-    /// The members whose chats none of their calls started, and whose managers do not know it.
-    pub(crate) fn uncalled(&self, kept: &Kept) -> Vec<CompanySession> {
+    /// The members whose chats none of their calls started, and whose managers do not know it, each with since when and why.
+    pub(crate) fn uncalled(&self, kept: &Kept) -> Vec<UncalledAsk> {
         let now = self.clock.now();
         let vain = kept
             .state
             .called
             .iter()
             .filter(|(_, called)| called.in_vain(now));
-        vain.map(|(member, _)| member.clone()).collect()
+        vain.map(|(member, called)| UncalledAsk {
+            member: member.clone(),
+            since: Some(called.at),
+            why: self.unstarted(&kept.state, member),
+        })
+        .collect()
     }
 
-    /// Tells the managers that no call started `member`'s chat, once for those calls, and again at a later tick when
+    /// Tells the managers what `ask` says of a chat that no call started, once for those calls, and again at a later tick when
     /// the daemon did not answer.
-    pub(crate) fn tell_uncalled(&self, member: &CompanySession) {
-        let ask = UncalledAsk {
-            member: member.clone(),
-        };
-        match daemon::ask::<UncalledRoute>(&*self.daemon, &ask, NOTICE) {
+    pub(crate) fn tell_uncalled(&self, ask: &UncalledAsk) {
+        let member = &ask.member;
+        match daemon::ask::<UncalledRoute>(&*self.daemon, ask, NOTICE) {
             Ok(sent) => {
                 tracing::warn!(
                     member = member.as_str(),
