@@ -145,6 +145,16 @@ impl Checked {
         self.0.get(rev).copied()
     }
 
+    /// How those of `commit` stand, which GitHub is asked for alone where it is not among the newest.
+    pub fn standing(
+        &self,
+        commit: &Commit,
+        github: &(impl GitHub + ?Sized),
+    ) -> Result<Standing, CommitError> {
+        self.of(&commit.rev)
+            .map_or_else(|| commit.old_standing(github), Ok)
+    }
+
     /// The one of `later`, commits of main, newest first, to build a program of: one whose checks go on, else the newest
     /// that passed. Of several that go on it is the oldest, for GitHub checks one commit of main at a time and drops one that
     /// waits for a newer one. Where the checks of a commit after the newest that passed failed, that one comes first: the

@@ -105,7 +105,7 @@ impl Drives for LiveDrives {
             .collect();
         let merges = match laid.is_empty() {
             true => format!(
-                "It merges by itself once every review is in; `co pr hold {pr}` keeps it from that."
+                "It merges by itself once every review is in and the checks of its commit passed; `co pr hold {pr}` keeps it from that."
             ),
             false => format!(
                 "A manager merges it once every review is in, for it changes more than the pin, the texts that this \
