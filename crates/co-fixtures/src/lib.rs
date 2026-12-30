@@ -53,6 +53,8 @@ mod suite;
 pub mod tasks;
 #[cfg(feature = "test-helpers")]
 pub mod transcript;
+#[cfg(feature = "test-helpers")]
+pub mod two_chats;
 
 #[cfg(feature = "test-helpers")]
 pub use alike::written_out;

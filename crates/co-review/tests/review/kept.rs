@@ -23,13 +23,21 @@ use co_fixtures::{
     Suite,
     github::Repo as _,
     tasks::commit_id,
+    two_chats::{
+        MARK,
+        PART,
+        READER,
+        Versions,
+    },
 };
 use co_review::{
     change::Checkout,
     kept::{
         Held,
+        Kept,
         Look,
         NotCarried,
+        mark,
     },
     reading::{
         Head,
@@ -473,5 +481,25 @@ fn another_function_of_the_same_name_is_told() -> Outcome {
     let last = case.commit(&[("b.rs", &function("fmt"))])?;
     let (told, _) = case.reads(&last, vec![caller("fmt", "b.rs", 1)], Some(&look))?;
     assert!(told.contains("Gone from the code: `fmt` b.rs"), "{told}");
+    Ok(())
+}
+
+/// Break: change how a look is kept, and the suites that move one go on with a file that nothing reads.
+#[test]
+fn the_prepared_look_is_one_that_is_kept() -> Outcome {
+    let suite = Suite::open()?;
+    let folder = suite.root().join("clone");
+    let versions = Versions::commit(&folder)?;
+    let path = suite.root().join("7.kept");
+    fs::write(&path, versions.kept())?;
+    let kept = Kept::read(&path).ok_or("a kept look")?;
+    assert_eq!(kept.conversation, READER.conversation);
+    assert_eq!(kept.last.parts, [[MARK.to_owned()].into()]);
+    assert_eq!(mark(PART), MARK);
+    let clone = Checkout::at(&*folder);
+    let (base, second) = (&versions.base, &versions.second);
+    let diff = clone.tree_diff(base.as_str(), second.as_str())?;
+    let diff = String::from_utf8_lossy(&diff);
+    Held::at(&kept.last, &clone, (base, second), &diff)?;
     Ok(())
 }
