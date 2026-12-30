@@ -49,6 +49,7 @@ use co_fixtures::{
     },
     transcript::StopMark,
 };
+use co_ledger::gripes::Minutes;
 use co_messages::{
     envelope::{
         HeldRoute,
@@ -69,7 +70,10 @@ use co_messages::{
         Word,
     },
 };
-use co_review::holds::Untold;
+use co_review::{
+    allowance::Bounds,
+    holds::Untold,
+};
 use co_staff::card::{
     Card,
     Hears,
@@ -266,9 +270,13 @@ impl Case {
             limits: StaffLimits::default(),
             fresh_start: ForWhom::default(),
             fresh_reviews: None,
-            allowance: 5,
+            bounds: Bounds {
+                allowance: 5,
+                stuck: Minutes(15),
+            },
             questions: Box::new(Untold),
             stages: Box::new(Untold),
+            moves: Box::new(Untold),
         }
         .read()
         .held()

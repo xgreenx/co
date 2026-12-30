@@ -177,6 +177,10 @@ pub struct Standing {
     pub helps: Vec<HelpGiven>,
     /// When something of it last changed in the tasks' logs.
     pub moved: Option<At>,
+    /// When the daemon first saw it wait for what its plan names; none for one that waits for nothing there, and in the
+    /// answer of an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_since: Option<At>,
 }
 
 /// How many of a row's steps are done.
@@ -227,6 +231,7 @@ impl Standing {
             requests: requests.into_iter().map(|one| one.pr.clone()).collect(),
             helps: Vec::new(),
             moved: stood.moved,
+            waits_since: None,
         }
     }
 

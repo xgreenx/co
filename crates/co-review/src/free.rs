@@ -180,7 +180,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let roster = store.roster()?;
         let needs = self.offer_needs(store, &open);
         let plan = |id: &str| Ok(Arc::new(Plan::from(snapshot.planned(id)?.as_str())));
-        let board = Board::of(self.crew(&roster), open, plan, &told)?
+        let board = Board::of(self.crew(&roster)?, open, plan, &told)?
             .offering(needs)
             .told(self.stages.stages());
         let mut rows =

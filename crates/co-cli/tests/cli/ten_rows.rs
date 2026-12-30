@@ -3,7 +3,10 @@
 //! next, with nobody typing a state.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs,
     os::unix::fs::symlink,
     path::Path,
@@ -127,8 +130,12 @@ use co_watch::{
         ResolvedTold,
     },
     rowfree::TakesBack as _,
+    waitends::Staying as _,
 };
-use jiff::Timestamp;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use serde::{
     Deserialize,
     de::IgnoredAny,
@@ -542,17 +549,22 @@ impl Sent for Outgoing {
 /// The room that keeps the members' questions.
 trait Questions {
     /// Puts dev-2's question to the task's lead.
-    fn ask(&self, asking: Asking) -> Placed;
+    fn ask(&self, asking: Asking) -> Placed {
+        self.asked_at(asking, Timestamp::now())
+    }
+
+    /// The same, asked at `at`.
+    fn asked_at(&self, asking: Asking, at: Timestamp) -> Placed;
 
     /// Ends a question with the lead's answer.
     fn answer(&self, answering: Answering) -> Answered;
 }
 
 impl Questions for Room {
-    fn ask(&self, asking: Asking) -> Placed {
+    fn asked_at(&self, asking: Asking, at: Timestamp) -> Placed {
         let question = Question {
             id: "Q-0001".parse().expect("an id"),
-            at: Timestamp::now().into(),
+            at: at.into(),
             asker: "local_dev-2".to_owned(),
             about: asking.about,
             what: asking.what,
@@ -601,6 +613,73 @@ impl Questions for Room {
             nobody: Vec::new(),
         }
     }
+}
+
+/// The daemon's own company hears of the question that a member asked about its row. Break: let it know no moves, and no
+/// wait of a member ends for the daemon.
+#[test]
+fn the_daemon_knows_until_when_a_member_stays_with_its_row() {
+    let case = Case::new();
+    let row = "| Fee: its part | free (developer) | | 1 | open |\n";
+    let plan = format!(
+        "| task | owner | after | points | state |\n|---|---|---|---|---|\n{row}"
+    );
+    assert_eq!(case.plans(&plan).code, Some(0));
+    case.takes("dev-2", "Fee");
+    let ends = || case.duty.offers.ends().expect("the waits").ends;
+    assert_eq!(ends(), BTreeSet::new());
+    let about = format!("{}/Fee", case.task);
+    case.co(
+        "dev-2",
+        &[
+            "ask",
+            &about,
+            "May the fee be zero?",
+            "--why",
+            "Two readings.",
+        ],
+    );
+    let members: Vec<String> = ends().into_iter().map(|(_, member)| member).collect();
+    assert_eq!(members, ["local_dev-2"]);
+}
+
+/// A member that asked 20 minutes ago and does nothing else is named another row by the daemon, once. Breaks: name none
+/// while the answer is open, or the same row at each look.
+#[test]
+fn a_member_whose_wait_is_over_is_named_another_row() {
+    let case = Case::new();
+    let plan = "| task | owner | after | points | state |\n|---|---|---|---|---|\n\
+                | Fee: its part | free (developer) | | 1 | open |\n\
+                | Page: its part | free (developer) | | 1 | open |\n";
+    assert_eq!(case.plans(plan).code, Some(0));
+    case.takes("dev-2", "Fee");
+    let asking = |minutes: i64| {
+        let asking = Asking {
+            about: format!("{}/Fee", case.task).parse().expect("a row"),
+            what: "May the fee be zero?".to_owned(),
+            why: "Two readings.".to_owned(),
+            choices: Vec::new(),
+            recommend: None,
+            because: None,
+            topic: None,
+            kept_by: None,
+            needs: Vec::new(),
+            told: Vec::new(),
+            owner: None,
+            unlike: Vec::new(),
+            blocks: false,
+        };
+        let at = Timestamp::now() - SignedDuration::from_mins(minutes);
+        case.duty.room.asked_at(asking, at);
+    };
+    let named = || {
+        let after = case.duty.offers.after("local_dev-2", Timestamp::now());
+        after.expect("a look")
+    };
+    asking(20);
+    let line = named().expect("another row");
+    assert!(line.contains("Page"), "{line}");
+    assert_eq!(named(), None);
 }
 
 /// Breaks: offer a row that waits; keep a row for the member who is gone; hold a row past the answer or the merge it waits
@@ -664,18 +743,20 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
     );
     case.takes("arch-1", "Shape");
     case.takes("dev-1", "Store");
-    case.takes("dev-2", "Fee");
+    // Who parks a row stays with it at first, so this one leaves the staff and dev-2 takes what comes next.
+    case.hire("dev-4", "developer");
+    case.takes("dev-4", "Fee");
     case.takes("dev-3", "Clean");
     case.then(&[
         "Shape is taken by arch-1",
         "Store is taken by dev-1",
-        "Fee is taken by dev-2",
+        "Fee is taken by dev-4",
         "Clean is taken by dev-3",
     ]);
 
     let row = format!("{task}/Fee");
     case.co(
-        "dev-2",
+        "dev-4",
         &[
             "leave",
             &row,
@@ -699,6 +780,10 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
             "what is written",
         ],
     );
+    case.staff(&Change::Fired {
+        at: moment(),
+        name: "dev-4".to_owned(),
+    });
     case.then(&["Fee waits for `Q-0001`"]);
 
     case.finishes("arch-1", "Shape");
@@ -870,10 +955,10 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
     case.then(&[]);
 }
 
-/// Dev-1 has `Bell` and asks the lead about it. Breaks: take what a member waits for from anything but the daemon, or tell
-/// that member's asks without the row; and it gets no other row before the answer.
+/// Dev-1 has `Bell` and asks the lead about it: the daemon tells the ask with the row and when it was sent, and the member
+/// stays with the row at first. Breaks: tell that member's asks without the row; or give another one at once.
 #[test]
-fn who_asks_about_its_row_takes_another_one_before_the_answer() {
+fn who_asks_about_its_row_stays_with_it_at_first() {
     let case = Case::new();
     let plan = "| task | owner | after | points | state |\n|---|---|---|---|---|\n\
                 | Bell: its part | free (developer) | | 1 | open |\n\
@@ -915,5 +1000,15 @@ fn who_asks_about_its_row_takes_another_one_before_the_answer() {
         .room
         .add(vec![Record::Sent(ask)])
         .expect("the ask");
-    case.co("dev-1", &menu);
+    let refused = case.run("dev-1", &menu, "");
+    assert!(refused.err.contains("Bell in work"), "{}", refused.err);
+    let roster = Roster::of(case.folder.store()).expect("the staff");
+    let member = roster.by_session("local_dev-1").expect("dev-1");
+    let told = case.moving().of(member).expect("what it waits for");
+    let rows: Vec<&str> = told
+        .asks
+        .iter()
+        .filter_map(|ask| Some(ask.about.as_ref()?.row.as_str()))
+        .collect();
+    assert_eq!(rows, ["Bell"]);
 }

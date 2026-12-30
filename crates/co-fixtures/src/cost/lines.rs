@@ -582,6 +582,10 @@ const UNMEASURED: &[(&str, &str)] = &[
     ),
     ("unmerged", "it reads nothing and turns one switch off"),
     (
+        "wait-ends",
+        "it stands in `co-cli`, out of reach of the tests that count; it reads each open plan once, at most once a minute",
+    ),
+    (
         "weekly-pace",
         "it reads what the accounts used, out of transcripts",
     ),

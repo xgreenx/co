@@ -79,6 +79,7 @@ use co_review::{
     at_rest::{
         EachMoves,
         Moves,
+        OpenQuestion,
     },
     company::{
         Company,
@@ -112,6 +113,7 @@ use co_review::{
 use co_store::{
     Next,
     Stood,
+    Wait,
     log::LogRow as _,
     order::Subtask,
     raised::{
@@ -162,6 +164,9 @@ pub(crate) fn stuck(to: &str) -> Blocker {
 
 /// A test's result: any error fails it with its message.
 pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+
+/// Longer ago than a wait keeps its member.
+const LONG_AGO: &str = "2026-12-17T09:00:00+00:00";
 
 /// An hour after a desk opens.
 pub(crate) const LATER: &str = "2026-12-17T11:00:00+00:00";
@@ -867,13 +872,17 @@ impl Desk {
         )
     }
 
-    /// From now on a question of the member `key` is open for `row` of the task, or for the task alone.
+    /// From now on a question that the member `key` asked long ago is open for `row` of the task, or for the task alone.
     pub(crate) fn asks_for(&self, key: &str, row: Option<&str>) -> Outcome {
-        let work = [(self.task.parse()?, row.map(str::to_owned))].into();
+        let asked = OpenQuestion {
+            task: self.task.parse()?,
+            row: row.map(str::to_owned),
+            at: LONG_AGO.parse()?,
+        };
         self.moved_by(
             key,
             Moves {
-                work,
+                questions: [asked].into(),
                 ..Moves::default()
             },
         )
@@ -904,7 +913,19 @@ impl Desk {
         Ok(())
     }
 
-    fn moved_by(&self, key: &str, moves: Moves) -> Outcome {
+    /// From now on the daemon tells that `row` waits, as its plan has it, since `since`.
+    pub(crate) fn waits_since(&self, row: &str, since: Timestamp) -> Outcome {
+        self.stand(&[row], &Next::Come(Wait::State("waiting".to_owned())))?;
+        let mut stages = self.stages.0.borrow_mut();
+        let rows = stages
+            .iter_mut()
+            .flat_map(|stages| stages.rows.values_mut());
+        rows.for_each(|standing| standing.waits_since = Some(since.into()));
+        Ok(())
+    }
+
+    /// From now on `moves` goes on beside the work of the member `key`.
+    pub(crate) fn moved_by(&self, key: &str, moves: Moves) -> Outcome {
         let session = member(key).id;
         *self.moves.0.borrow_mut() = EachMoves([(session, moves)].into());
         Ok(())

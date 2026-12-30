@@ -1316,6 +1316,37 @@ fn a_start_knows_how_far_each_row_was() {
     assert_eq!((&after.rows[&oven], &after.before), (stood, &[].into()));
 }
 
+/// Breaks: count a wait anew at each answer or at a start; or go on counting once the row waits no more.
+#[test]
+fn a_row_waits_since_it_was_first_told_to() {
+    let epic = Epic::open();
+    let sign = Subtask {
+        task: epic.task.parse().expect("a task"),
+        row: "Sign".to_owned(),
+    };
+    let since = |minutes: i64| {
+        let mut reads = epic.reads(github());
+        let now =
+            AT.parse::<Timestamp>().expect("a time") + SignedDuration::from_mins(minutes);
+        reads.clock = Arc::new(Hands::at(now));
+        let told = reads.serve(Ask::default()).expect("the store reads");
+        told.rows[&sign].waits_since
+    };
+    let first = Some(AT.parse().expect("a time"));
+    assert_eq!(since(0), first);
+    assert_eq!(since(40), first, "a new daemon, later");
+    let plan = epic
+        .folder
+        .root()
+        .join(&epic.task)
+        .join(TaskFile::Plan.to_string());
+    let waits = fs::read_to_string(&plan).expect("a plan");
+    fs::write(&plan, waits.replacen("| Door |", "| |", 1)).expect("a plan");
+    assert_eq!(since(41), None);
+    fs::write(&plan, waits).expect("a plan");
+    assert_ne!(since(42), first, "it waits anew");
+}
+
 /// Breaks: forget the rows of the other tasks at an ask about one; keep a row that is not open any more.
 #[test]
 fn what_was_last_known_goes_with_its_row_alone() {

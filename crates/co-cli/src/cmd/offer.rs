@@ -25,6 +25,7 @@ use co_core::{
     Refusal,
     TaskId,
 };
+use co_ledger::times::WaitsEnd;
 use co_messages::messages::record::{
     Matter,
     Wake,
@@ -41,6 +42,11 @@ use co_review::{
         Turn,
     },
     member_now::MemberNow,
+    next_piece::{
+        Looking,
+        OnTheWay,
+        PieceAsk,
+    },
     plan::Freed,
     untaken::{
         self,
@@ -70,7 +76,9 @@ use co_watch::{
         Cuts,
         Processes as _,
     },
+    waitends::Staying,
 };
+use jiff::Timestamp;
 
 use super::{
     daemon::pressing::LiveLooks,
@@ -79,6 +87,8 @@ use super::{
 
 /// So many rows one member hears of at once, as when the owner's hold ends: it hears of the others as its turns end.
 const AT_ONCE: usize = 5;
+/// What a member hears that begins an empty conversation once its wait is over.
+const WAITED: &str = "What your row waits for has not come yet, so you may take another one: `co take` lists the free rows.";
 
 /// The offer of a freed row: the row, its role and its take line, then the row
 /// as written, then the small rows for the same pull request, and who else hears of it.
@@ -284,6 +294,52 @@ impl RowEnds for LiveOffers {
             .into_iter()
             .map(|word| Tell::notice(word.member, word.text, Wake::Ride));
         Ok(tells.collect())
+    }
+}
+
+impl Staying for LiveOffers {
+    fn ends(&self) -> Result<WaitsEnd, Refusal> {
+        let set = self.looks.settings();
+        let roster = self.store.reading().roster()?;
+        Ok(self.looks.company(&set).waits_end(&roster)?)
+    }
+
+    fn after(&self, member: &str, now: Timestamp) -> Result<Option<String>, Refusal> {
+        let sessions = self.machine.records().map_err(Refusal::of)?;
+        let cut = |session: CompanySession| self.machine.cuts().cut(&session);
+        match self.machine.presence(member, &sessions) {
+            Presence::Idle | Presence::Headless | Presence::Down => {}
+            Presence::Working | Presence::Stuck | Presence::Off => return Ok(None),
+        }
+        let roster = self.store.reading().roster()?;
+        let Some(member) = roster.by_session(member) else {
+            return Ok(None);
+        };
+        if member.session.parse().is_ok_and(cut) {
+            return Ok(None);
+        }
+        let set = self.looks.settings();
+        let mut company = self.looks.company(&set);
+        // Any message has it begin the empty conversation, in which it hears of its next piece.
+        if !company
+            .awaiting_fresh(&roster, Some(&member.session))?
+            .is_empty()
+        {
+            return Ok(Some(WAITED.to_owned()));
+        }
+        let each = company.moves.moves();
+        let piece = company.next_piece(&Looking {
+            member,
+            ask: PieceAsk::Ended,
+            moves: &each.of(member),
+            on_the_way: &OnTheWay::default(),
+            now,
+        })?;
+        let Some(piece) = piece.map(|piece| piece.given(member)) else {
+            return Ok(None);
+        };
+        company.piece_reached(&piece)?;
+        Ok(Some(piece.line))
     }
 }
 

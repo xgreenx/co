@@ -1110,7 +1110,7 @@ impl Company<'_> {
             let board = co.board_of(write, open, &roster, known)?;
             let beside =
                 wanted.said.joins.is_none() && !worked.rows.is_empty();
-            let goes_on = beside && board.goes_on_beside(member, &wanted.moves);
+            let goes_on = beside && board.keeps(member, &wanted.moves);
             if let Some(took) = &worked.next {
                 return Err(Refusal::new(format!(
                     "you took {took} and begin it in an empty conversation: take the next row there."
@@ -1118,7 +1118,7 @@ impl Company<'_> {
                 .into());
             }
             if let Some(ended) = ended
-                && !fresh.keeps_memory(&board, &member.session)
+                && !fresh.keeps_memory(&board, &wanted.moves, &member.session)
             {
                 return Err(Refusal::new(format!(
                     "you ended row {} of {}: begin an empty conversation first, then take the next row.",

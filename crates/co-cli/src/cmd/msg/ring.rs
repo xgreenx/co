@@ -59,10 +59,13 @@ use co_core::{
         ask,
     },
 };
-use co_ledger::stages::{
-    self,
-    Stages,
-    StagesRoute,
+use co_ledger::{
+    stages::{
+        self,
+        Stages,
+        StagesRoute,
+    },
+    times::Waits,
 };
 use co_messages::{
     members::{
@@ -72,12 +75,20 @@ use co_messages::{
     question::RaisedRoute,
 };
 use co_review::{
+    allowance::Bounds,
+    at_rest::{
+        EachMoves,
+        EachMovesRoute,
+    },
     fresh::{
         FreshStart,
         Tells,
     },
     fresh_reviews::FreshReviews,
-    holds::TellsStages,
+    holds::{
+        TellsMoves,
+        TellsStages,
+    },
 };
 use co_session::{
     conversation::Reads,
@@ -195,9 +206,13 @@ impl Ring {
             limits,
             fresh_start: routing.fresh_start,
             fresh_reviews: FreshReviews::of(build).map_err(|e| refused(&e))?,
-            allowance: routing.allowance,
+            bounds: Bounds {
+                allowance: routing.allowance,
+                stuck: Waits::of(build).map_err(|e| refused(&e))?.stuck,
+            },
             questions: Box::new(Asked(daemon.clone())),
             stages: Box::new(Asked(daemon.clone())),
+            moves: Box::new(Asked(daemon.clone())),
         };
         // The owner's hold is appended to the staff log and sends the daemon nothing, so the loop hears that file
         // itself.
@@ -262,15 +277,17 @@ pub struct Company {
     pub fresh_start: ForWhom,
     /// For whom reviews end one too, and how many.
     pub fresh_reviews: Option<FreshReviews>,
-    /// The points a member may hold.
-    pub allowance: u8,
+    /// What a member may hold.
+    pub bounds: Bounds,
     /// The questions that rows wait for.
     pub questions: Box<dyn TellsQuestions + Send + Sync>,
     /// How far the open rows are.
     pub stages: Box<dyn TellsStages + Send + Sync>,
+    /// What moves the members' rows on beside their own work.
+    pub moves: Box<dyn TellsMoves + Send + Sync>,
 }
 
-/// The questions and the stages as the daemon at the socket tells them.
+/// The questions, the stages and the moves as the daemon at the socket tells them.
 struct Asked(Arc<Socket>);
 
 impl TellsQuestions for Asked {
@@ -288,6 +305,14 @@ impl TellsStages for Asked {
         asked
             .inspect_err(|error| tracing::warn!(%error, "co_cli::cmd::msg::ring: how far the rows are did not read"))
             .ok()
+    }
+}
+
+impl TellsMoves for Asked {
+    fn moves(&self) -> EachMoves {
+        ask::<EachMovesRoute>(&*self.0, &(), ANSWER)
+            .inspect_err(|error| tracing::warn!(%error, "co_cli::cmd::msg::ring: whose rows wait for an answer or a run did not read"))
+            .unwrap_or_default()
     }
 }
 
@@ -341,7 +366,8 @@ impl Read<'_> {
             store,
             questions,
             stages,
-            allowance,
+            moves,
+            bounds,
             fresh_start: served,
             fresh_reviews: reviews,
             ..
@@ -354,8 +380,9 @@ impl Read<'_> {
         let tells = Tells {
             questions: &**questions,
             stages: &**stages,
+            moves: &**moves,
         };
-        let due = fresh.due(store, tells, *allowance, None);
+        let due = fresh.due(store, tells, *bounds, None);
         due.inspect_err(|error| tracing::warn!(%error, "co_cli::cmd::msg::ring: who begins anew did not read"))
             .unwrap_or_default()
             .into_iter()

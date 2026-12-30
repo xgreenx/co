@@ -35,12 +35,17 @@ use co_fixtures::tasks::{
     subject,
     verdict_of,
 };
+use co_ledger::gripes::Minutes;
 use co_messages::messages::left_open::{
     LeftOpen,
     Owed,
 };
 use co_review::{
-    at_rest::Moves,
+    allowance::Bounds,
+    at_rest::{
+        Moves,
+        OpenQuestion,
+    },
     fresh::{
         Due,
         EndedRow,
@@ -145,8 +150,13 @@ impl Desk {
         let tells = Tells {
             questions: &self.questions,
             stages: &&self.stages,
+            moves: &&self.moves,
         };
-        Ok(fresh.due(self.store().as_ref(), tells, 8, None)?)
+        let bounds = Bounds {
+            allowance: 8,
+            stuck: Minutes(15),
+        };
+        Ok(fresh.due(self.store().as_ref(), tells, bounds, None)?)
     }
 
     /// The members whose conversation is over, each with by what.
@@ -318,14 +328,14 @@ fn nobody_waits_who_is_not_told_to_begin_anew() -> Outcome {
 
 /// Breaks: begin anew at the first end, and what the member knows of its half-written row goes; or read the plan
 /// without the questions, and a row whose question is answered passes for one that waits; or with the owner's hold, and
-/// the row goes on after it without what the member knew.
+/// the row goes on after it without what the member knew; or let a wait of a moment free it.
 #[test]
 fn a_member_keeps_its_memory_while_it_writes_a_row_it_took_beside() -> Outcome {
-    let desk = desk(ForWhom::Every(Every::All))?;
+    let mut desk = desk(ForWhom::Every(Every::All))?;
     let free = "free (developer)";
     desk.plan(&[("A", free, "any", "open"), ("B", free, "any", "open")])?;
     desk.begins("dev-row", "c-1", HEARD, false)?;
-    let desk = desk.later();
+    desk = desk.later();
     // It takes B with it: both fit into what a member may hold.
     desk.co("dev-row").take(desk.id(), "A")?;
     desk.logs_end("dev-row", "A", None)?;
@@ -333,7 +343,7 @@ fn a_member_keeps_its_memory_while_it_writes_a_row_it_took_beside() -> Outcome {
         desk.path("plan.md"),
         desk.file("plan.md").replacen("| open |", "| done |", 1),
     )?;
-    let begins = || -> Outcome<Vec<String>> {
+    let begins = |desk: &Desk| -> Outcome<Vec<String>> {
         let roster = Roster::of(desk.store())?;
         let due = desk.co("dev-row").due_fresh(&roster, None)?;
         Ok(due
@@ -344,7 +354,7 @@ fn a_member_keeps_its_memory_while_it_writes_a_row_it_took_beside() -> Outcome {
             })
             .collect())
     };
-    assert_eq!(begins()?, [""; 0], "it writes B");
+    assert_eq!(begins(&desk)?, [""; 0], "it writes B");
     assert_eq!(
         desk.awaiting()?,
         [],
@@ -356,32 +366,76 @@ fn a_member_keeps_its_memory_while_it_writes_a_row_it_took_beside() -> Outcome {
         words: "stop all but F".to_owned(),
         except: [format!("{}/F", desk.task)].into(),
     })?;
-    assert_eq!(begins()?, [""; 0], "B goes on after the hold");
+    assert_eq!(begins(&desk)?, [""; 0], "B goes on after the hold");
     let plan = desk.file("plan.md");
     let (before, after) = plan.rsplit_once("| any |").ok_or("B waits for nothing")?;
     fs::write(desk.path("plan.md"), format!("{before}| Q-0001 |{after}"))?;
     desk.questions.0.replace(None);
-    begins().expect_err("nobody tells the questions");
+    begins(&desk).expect_err("nobody tells the questions");
     let open = Stands::Open {
         asker: "local_dev".to_owned(),
         what: "Which colour?".to_owned(),
         beside: Vec::new(),
     };
-    for (stands, begun) in [
-        (open, vec!["A".to_owned()]),
-        (Stands::Ended(HEARD.parse()?), Vec::new()),
+    let start: Timestamp = LATER.parse()?;
+    for (minutes, stands, begun) in [
+        (14, open.clone(), Vec::new()),
+        (16, open, vec!["A".to_owned()]),
+        (16, Stands::Ended(HEARD.parse()?), Vec::new()),
     ] {
+        desk.go_to(start + Duration::from_secs(minutes * 60));
         desk.questions
             .0
             .replace(Some(vec![question("Q-0001", stands)?]));
         assert_eq!(
-            begins()?,
+            begins(&desk)?,
             begun,
-            "B waits for a question that is open, then answered"
+            "B waits for a question for {minutes} minutes, then it is answered"
         );
     }
     desk.linked_to(&desk.task, "https://github.com/acme/shop/pull/12")?;
-    assert_eq!(begins()?, ["A"], "B is in review");
+    assert_eq!(begins(&desk)?, ["A"], "B is in review");
+    Ok(())
+}
+
+/// A member ended A and asked about B, which it took with it. Break: let the take count the question and the daemon not,
+/// and the member may take no row before an empty conversation that nobody begins.
+#[test]
+fn a_take_and_the_daemon_agree_on_a_row_that_waits_for_an_answer() -> Outcome {
+    let start: Timestamp = LATER.parse()?;
+    for (minutes, begins) in [(14, false), (16, true)] {
+        let mut desk = desk(ForWhom::Every(Every::All))?;
+        let free = "free (developer)";
+        desk.plan(&[("A", free, "any", "open"), ("B", free, "any", "open")])?;
+        desk.begins("dev-row", "c-1", HEARD, false)?;
+        desk = desk.later();
+        desk.co("dev-row").take(desk.id(), "A")?;
+        desk.logs_end("dev-row", "A", None)?;
+        let plan = desk.file("plan.md").replacen("| open |", "| done |", 1);
+        fs::write(
+            desk.path("plan.md"),
+            format!("{}\n| F | {free} | any | open |\n", plan.trim_end()),
+        )?;
+        let asked = OpenQuestion {
+            task: desk.id().clone(),
+            row: Some("B".to_owned()),
+            at: start.into(),
+        };
+        let moves = Moves {
+            questions: [asked].into(),
+            ..Moves::default()
+        };
+        desk.moved_by("dev-row", moves.clone())?;
+        desk.go_to(start + Duration::from_secs(minutes * 60));
+        assert_eq!(desk.due(None)?.len(), usize::from(begins), "{minutes}");
+        let wanted = Wanted {
+            moves,
+            ..Wanted::from("F")
+        };
+        let refused = desk.co("dev-row").take(desk.id(), wanted).refused();
+        let anew = refused.starts_with("you ended row A of ");
+        assert_eq!(anew, begins, "after {minutes} minutes: {refused}");
+    }
     Ok(())
 }
 
@@ -553,11 +607,12 @@ fn the_next_piece_begins_in_an_empty_conversation() -> Outcome {
     Ok(())
 }
 
-/// A piece that a member takes while the one before waits for somebody else begins in an empty conversation; beside one
-/// with a test that goes on, it goes on in the same. Break: ask what is in work without what moves it on.
+/// A piece that a member takes while the one before has long waited for somebody else begins in an empty conversation;
+/// beside one that waits since a moment ago, or with a test that goes on, it goes on in the same. Breaks: ask what is in
+/// work without what moves it on; or without for how long.
 #[test]
 fn a_piece_taken_while_another_waits_begins_in_an_empty_conversation() -> Outcome {
-    let anew = |waits: fn(Moves) -> Moves| -> Outcome<(bool, usize)> {
+    let anew = |waits: &dyn Fn(TaskId) -> Outcome<Moves>| -> Outcome<(bool, usize)> {
         let desk = desk(ForWhom::Every(Every::All))?;
         let free = "free (developer)";
         desk.plan(&[("A", free, "any", "open"), ("B", free, "any", "open")])?;
@@ -571,27 +626,43 @@ fn a_piece_taken_while_another_waits_begins_in_an_empty_conversation() -> Outcom
             ..Wanted::from("A")
         };
         desk.co("dev-row").take(desk.id(), first)?;
-        let of_a = [(desk.id().clone(), Some("A".to_owned()))].into();
         let next = Wanted {
             said: TakeSaid {
                 mend: Some("the bell".to_owned()),
                 ..TakeSaid::default()
             },
-            moves: waits(Moves {
-                work: of_a,
-                ..Moves::default()
-            }),
+            moves: waits(desk.id().clone())?,
             ..Wanted::from("B")
         };
         let took = desk.co("dev-row").take(desk.id(), next)?;
         Ok((took.anew, desk.over(None)?.len()))
     };
-    assert_eq!(anew(|question| question)?, (true, 1));
-    let run = |moves: Moves| Moves {
-        runs: moves.work,
-        ..Moves::default()
+    let question = |task: TaskId, at: &str| -> Outcome<Moves> {
+        let asked = OpenQuestion {
+            task,
+            row: Some("A".to_owned()),
+            at: at.parse()?,
+        };
+        Ok(Moves {
+            questions: [asked].into(),
+            ..Moves::default()
+        })
     };
-    assert_eq!(anew(run)?, (false, 0));
+    assert_eq!(
+        anew(&|task| question(task, "2026-12-17T10:40:00+00:00"))?,
+        (true, 1)
+    );
+    assert_eq!(
+        anew(&|task| question(task, "2026-12-17T10:50:00+00:00"))?,
+        (false, 0)
+    );
+    let run = |task| {
+        Ok(Moves {
+            runs: [(task, Some("A".to_owned()))].into(),
+            ..Moves::default()
+        })
+    };
+    assert_eq!(anew(&run)?, (false, 0));
     Ok(())
 }
 
@@ -854,7 +925,7 @@ const REST: FreshRest = FreshRest {
 };
 
 /// Breaks: end a short conversation, a team lead's or one whose member writes a row it took; clear one that the cache still
-/// holds; or keep one whose account reached its limit.
+/// holds; keep one whose account reached its limit; or end one whose member waits for an answer since a moment ago.
 #[test]
 fn a_long_conversation_at_rest_ends_once_its_cache_does() -> Outcome {
     let desk = desk(ForWhom::Every(Every::All))?;
@@ -903,6 +974,20 @@ fn a_long_conversation_at_rest_ends_once_its_cache_does() -> Outcome {
     assert_eq!(due("dev-row", cold)?, None, "it writes row A");
     desk.begins("dev-row", "c-2", CLEARED, true)?;
     assert_eq!(due("dev-row", cold)?, None, "it took A before this one");
+    let asked = OpenQuestion {
+        task: desk.id().clone(),
+        row: Some("A".to_owned()),
+        at: "2026-12-17T10:50:00+00:00".parse()?,
+    };
+    let moves = Moves {
+        questions: [asked].into(),
+        ..Moves::default()
+    };
+    desk.moved_by("dev-row", moves)?;
+    let limited = ago(1, 100_001, true);
+    assert_eq!(due("dev-row", limited)?, None, "it stays with A");
+    desk.asks_for("dev-row", Some("A"))?;
+    assert!(due("dev-row", limited)?.is_some(), "A has waited long");
     Ok(())
 }
 
