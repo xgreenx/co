@@ -19,7 +19,6 @@ use co_slack::{
     SlackPlace,
     SlackRight,
     SlackSettings,
-    SlackStanding,
 };
 use jiff::{
     Timestamp,
