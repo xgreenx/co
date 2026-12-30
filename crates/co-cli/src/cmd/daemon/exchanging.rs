@@ -33,7 +33,6 @@ use co_messages::{
     msg::held::Present as _,
 };
 use co_review::fresh::Over;
-use co_session::transcript::Transcript;
 use co_store::{
     action::Action,
     roster::Roster,
@@ -49,7 +48,6 @@ use co_watch::{
     kernel::Kernel,
     watcher::Input,
 };
-use jiff::Timestamp;
 use rustix::process::{
     Pid,
     Signal,
@@ -119,19 +117,10 @@ impl ChatProcesses {
             return Ok(Some("a person typed in it a moment ago".to_owned()));
         }
         for record in &live {
-            let ran = record.session_id.as_deref();
-            let since = record.pid.and_then(|pid| OwnPid(pid).read());
-            let since = since.and_then(|own| Timestamp::from_second(own.since).ok());
-            let (Some(conversation), Some(since)) = (ran, since) else {
+            let (Some(conversation), Some(pid)) = (&record.session_id, record.pid) else {
                 return Ok(Some("its process does not say what it runs".to_owned()));
             };
-            let id = conversation.parse().map_err(Refusal::of)?;
-            let found = Transcript::of_session(&self.home.claude_projects(), &id);
-            let Some(transcript) = found.map_err(Refusal::of)? else {
-                continue;
-            };
-            let path = transcript.path();
-            if LongRuns::any_of(&self.home, conversation, path, since)
+            if LongRuns::any_of(&self.home, conversation, OwnPid(pid))
                 .map_err(Refusal::of)?
             {
                 return Ok(Some("a command runs in its background".to_owned()));

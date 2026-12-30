@@ -2,17 +2,9 @@
 //! itself, the conversation's next hook asks what took so long. A command that waits, or may, is asked about nothing.
 
 use std::{
-    collections::BTreeSet,
     ffi::OsStr,
-    fs::{
-        self,
-        File,
-    },
-    io::{
-        self,
-        BufRead as _,
-        BufReader,
-    },
+    fs,
+    io,
     path::{
         Path,
         PathBuf,
@@ -28,6 +20,8 @@ use co_core::{
     HookRoom,
     IfThere as _,
     OneLine as _,
+    Pid,
+    Proc,
     ToolUseId,
     pattern,
 };
@@ -67,6 +61,10 @@ const BEHIND: &str = "co/long-run";
 const NAMED: usize = 100;
 /// The longest script that is read, in bytes.
 const LONGEST: u64 = 1 << 20;
+/// How many seconds before the start in its record a command's process may have begun: the hook that writes it comes later.
+const EARLIER: i64 = 3;
+/// How many after it.
+const LATER: i64 = 1;
 /// What stands in the transcript's line of a message that Claude Code brings to a conversation.
 const QUEUED: &str = r#""operation":"enqueue""#;
 
@@ -140,6 +138,12 @@ struct Behind {
 }
 
 impl Behind {
+    /// Whether `process`, one right below the chat's, runs it: they began together, as far as the record tells.
+    fn is_run_by(&self, process: &Proc) -> bool {
+        let start = self.start.as_second();
+        (start - EARLIER..=start + LATER).contains(&process.since)
+    }
+
     /// Whether it does nothing but wait for the member's messages: `co msg wait`, whatever folder it goes into first.
     fn is_message_wait(&self) -> bool {
         let mut waits = false;
@@ -222,39 +226,36 @@ impl LongRuns {
         }
     }
 
-    /// Whether one that `conversation` started since `since` runs under `home`: its end stands in no line of `transcript`.
-    /// A wait for messages is none: the chat has nothing under way in it, and starts it anew.
+    /// Whether one that `conversation` started runs below its process `claude`, by the records under `home`. The process alone
+    /// tells its end: the transcript names none that a member stopped. A wait for messages is none: the chat has nothing under
+    /// way in it, and starts it anew.
     pub(crate) fn any_of(
         home: &Home,
         conversation: &str,
-        transcript: &Path,
-        since: Timestamp,
+        claude: Pid,
     ) -> io::Result<bool> {
         let folder = home.cache(BEHIND).join(conversation);
         let Some(entries) = fs::read_dir(folder).if_there()? else {
             return Ok(false);
         };
-        let mut running = BTreeSet::new();
+        let mut kept = Vec::new();
         for entry in entries {
-            let entry = entry?;
-            let Some(text) = fs::read(entry.path()).if_there()? else {
+            let Some(text) = fs::read(entry?.path()).if_there()? else {
                 continue;
             };
             let behind: Behind = serde_json::from_slice(&text)?;
-            // What an earlier process of the chat started ended with that.
-            if behind.start >= since && !behind.is_message_wait() {
-                running.insert(entry.file_name().to_string_lossy().into_owned());
+            if !behind.is_message_wait() {
+                kept.push(behind);
             }
         }
-        if running.is_empty() {
+        if kept.is_empty() {
             return Ok(false);
         }
-        for line in BufReader::new(File::open(transcript)?).split(b'\n') {
-            if let Some(ended) = Ended::of(&String::from_utf8_lossy(&line?)) {
-                running.remove(&ended.call.0);
-            }
-        }
-        Ok(!running.is_empty())
+        let every = Proc::every().into_iter();
+        let below: Vec<Proc> = every.filter(|process| process.ppid == claude).collect();
+        Ok(kept
+            .iter()
+            .any(|behind| below.iter().any(|process| behind.is_run_by(process))))
     }
 
     /// Keeps the command of `call`, made as `id` from `folder`, when it went to the background: it began `before` ago. A
