@@ -104,29 +104,50 @@ impl Pack {
             }
             objects.push(from);
         }
-        let mut repo = empty.borrows_all(&objects).map_err(Stays::unread)?;
-        let has_modules = objects.len() > 1;
-        if has_modules {
-            match fs::create_dir_all(joined) {
-                Ok(()) => repo = repo.keeps_in(joined),
-                Err(error) => {
-                    tracing::warn!(path = %joined.display(), %error, "all files of a repository with submodules go again at the next run");
-                }
-            }
+        let own = empty.borrows_all(&objects).map_err(Stays::unread)?;
+        if objects.len() == 1 {
+            return Pack::lacking(&own, tree.clone(), held);
         }
-        let told = |words: &[&str], input: String| {
-            let done = repo.fed(words, input).and_then(|done| done.checked());
-            done.map(|done| done.stdout).map_err(Stays::unread)
-        };
-        let tree = match has_modules {
-            false => tree.clone(),
-            true => {
-                told(&["update-index", "-z", "--index-info"], files)?;
-                let tree = told(&["write-tree"], String::new())?;
-                let tree = String::from_utf8_lossy(&tree);
-                tree.trim().parse().map_err(Stays::unread)?
+        let keeps = || -> Result<Pack, Stays> {
+            fs::create_dir_all(joined).map_err(Stays::unread)?;
+            let repo = empty.borrows_all(&objects).map_err(Stays::unread)?;
+            let repo = repo.keeps_in(joined);
+            let pack = Pack::joining(&repo, files.clone(), held)?;
+            // What was written again counts as new.
+            if let Err(why) = Pack::told(&repo, &["prune", RESTS], String::new()) {
+                tracing::warn!(path = %joined.display(), %why, "old trees of submodules stay");
             }
+            Ok(pack)
         };
+        keeps().or_else(|why| {
+            tracing::warn!(path = %joined.display(), %why, "the trees kept of submodules go: all files of the repository go again");
+            // A damaged one would fail each later run too.
+            if let Err(error) = fs::remove_dir_all(joined) {
+                tracing::warn!(path = %joined.display(), %error, "the trees kept of submodules stay");
+            }
+            Pack::joining(&own, files, held)
+        })
+    }
+
+    /// The pack of the tree of `files`, as `git update-index` reads them, which `repo` writes.
+    fn joining(
+        repo: &LentRepo<'_>,
+        files: String,
+        held: Option<&Sha>,
+    ) -> Result<Pack, Stays> {
+        Pack::told(repo, &["update-index", "-z", "--index-info"], files)?;
+        let tree = Pack::told(repo, &["write-tree"], String::new())?;
+        let tree = String::from_utf8_lossy(&tree);
+        let tree = tree.trim().parse().map_err(Stays::unread)?;
+        Pack::lacking(repo, tree, held)
+    }
+
+    /// The pack of what `held` lacks of `tree`, both read in `repo`.
+    fn lacking(
+        repo: &LentRepo<'_>,
+        tree: Sha,
+        held: Option<&Sha>,
+    ) -> Result<Pack, Stays> {
         let mut asked = format!("{tree}\n");
         if let Some(held) = held {
             let name = format!("{held}^{{tree}}");
@@ -142,13 +163,17 @@ impl Pack {
             "--delta-base-offset",
             "--stdout",
         ];
-        let bytes = told(&packs, asked)?;
-        if has_modules {
-            // What was written again counts as new.
-            if let Err(why) = told(&["prune", RESTS], String::new()) {
-                tracing::warn!(path = %joined.display(), %why, "old trees of submodules stay");
-            }
-        }
+        let bytes = Pack::told(repo, &packs, asked)?;
         Ok(Pack { tree, bytes })
+    }
+
+    /// What git prints for `words` in `repo`, which reads `input`.
+    fn told(
+        repo: &LentRepo<'_>,
+        words: &[&str],
+        input: String,
+    ) -> Result<Vec<u8>, Stays> {
+        let done = repo.fed(words, input).and_then(|done| done.checked());
+        done.map(|done| done.stdout).map_err(Stays::unread)
     }
 }
