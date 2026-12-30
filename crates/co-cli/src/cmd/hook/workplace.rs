@@ -23,10 +23,7 @@ use co_core::{
 
 use crate::cmd::hook::{
     call::ToolCall,
-    heard::{
-        Tail,
-        commands,
-    },
+    heard::Tail,
     triggers::Told,
 };
 
@@ -119,39 +116,31 @@ impl Workplace {
             }))
     }
 
-    /// Where `call` works: by the folder it goes to, else by another path it names, else by a repository or a pull
-    /// request it names. A command another machine runs over `ssh` names none of ours.
+    /// Where `call` works: by the folder it goes to, else by another path it gives a program, else by a repository or a
+    /// pull request it names. A line that starts `ssh` names paths of another machine.
     pub fn of_call(call: &ToolCall, home: &Home) -> Option<Workplace> {
         let given = &call.tool_input;
-        let ran: Vec<_> = given.command.as_deref().map(commands).unwrap_or_default();
-        let ours = || {
-            ran.iter()
-                .filter(|inner| !inner.within.contains("ssh "))
-                .map(|inner| &inner.ran)
+        let words: Vec<&str> = given.typed().filter(|word| !word.is_empty()).collect();
+        let ours = if words.contains(&"ssh") {
+            &[]
+        } else {
+            &words[..]
         };
         let after = |options: &'static [&'static str]| {
-            ours().flat_map(move |ran| {
-                let pairs = ran
-                    .args
-                    .windows(2)
-                    .filter(|pair| options.contains(&pair[0].as_str()));
-                pairs.map(|pair| pair[1].as_str())
-            })
+            let pairs = ours.windows(2);
+            pairs
+                .filter(|pair| options.contains(&pair[0]))
+                .map(|pair| pair[1])
         };
-        let gone = ours()
-            .filter(|ran| ran.program == "cd")
-            .filter_map(|ran| ran.args.first().map(String::as_str));
-        let args = ours()
-            .flat_map(|ran| &ran.args)
-            .map(|arg| arg.trim_start_matches(['>', '<']));
         let named = [&given.file_path, &given.path]
             .into_iter()
             .flatten()
             .map(String::as_str);
+        let arguments = given.arguments().filter(|_| !ours.is_empty());
         let by_path = named
-            .chain(gone)
+            .chain(after(&["cd"]))
             .chain(after(&FOLDERS))
-            .chain(args)
+            .chain(arguments)
             .find_map(|path| {
                 let path = Self::path(path, home)?;
                 Some(Workplace {

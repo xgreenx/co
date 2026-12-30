@@ -11,9 +11,17 @@
 # It says `waits 1` each minute while another run has the folder and `folder <path>` once that is its own. The caller then brings the files
 # and the names there by rsync, writes a line `go`, and keeps this one's input open: when that ends, the command and all that it
 # started end too. After the line `begins` comes what the command says, on both of its outputs. `refused: <why>`: never here.
-# It exits with the command's code. 253 says that the kernel ended a process of the run for want of memory, 252 that the time was
-# over; a command's own 252, 253 and 255, which is ssh's own, become 254.
+# It exits with the command's code. 253 says that the run met its memory limit, 252 that the time was over, and 255, as ssh's own,
+# that the run was lost, as where the runs together took too much memory; a command's own 252, 253 and 255 become 254.
 set -euo pipefail
+# It starts itself anew under a memory limit of its own, so one run that takes too much ends no other. Two at their limit still fit
+# into what the user may take; three may not. At a limit the kernel ends one process, and systemd leaves the others alone.
+if [ "${1:-}" != limited ]; then
+  export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+  limited=(systemd-run --user --scope -q -p MemoryMax=40% -p MemorySwapMax=0 -p OOMPolicy=continue)
+  why=$("${limited[@]}" true 2>&1 < /dev/null) || { echo "refused: a run gets no memory limit of its own: ${why//$'\n'/ }"; exit 2; }
+  exec "${limited[@]}" "$BASH" "$0" limited
+fi
 words=()
 read -r count
 while [ "${#words[@]}" -lt "$count" ]; do
@@ -81,19 +89,20 @@ git diff --cached --quiet HEAD 2> /dev/null || git commit -q --allow-empty --no-
 git clean -ffdq || true
 
 # Every folder is built at one path, so what one has built counts in its copies. A /tmp of its own, in memory, and all of its
-# processes go with the run.
+# processes go with the run. It can neither write its limits nor reach the systemd manager, which would start a program outside.
 exec 3<&0
 longest=${LONGEST:-1800}
-killed() { # how many processes of this connection the kernel ended for want of memory
+memory() { # memory <event>: how often it came to this run: `oom_kill`, the kernel ended a process of it; `oom`, it met its own limit
   local group
   group=$(sed -n 's/^0:://p' /proc/self/cgroup)
-  sed -n 's/^oom_kill //p' "/sys/fs/cgroup$group/memory.events" 2> /dev/null || true
+  sed -n "s/^$1 //p" "/sys/fs/cgroup$group/memory.events" 2> /dev/null || true
 }
-before=$(killed)
+kills=$(memory oom_kill) limits=$(memory oom)
 touch "$folder.made/begun"
 echo begins
 SECONDS=0
-bwrap --dev-bind / / --bind "$folder" /home/dev/checkout --tmpfs /tmp --proc /proc --unshare-pid --die-with-parent \
+bwrap --dev-bind / / --bind "$folder" /home/dev/checkout --tmpfs /tmp --proc /proc --ro-bind /sys /sys \
+  --tmpfs /run/user --unsetenv XDG_RUNTIME_DIR --unsetenv DBUS_SESSION_BUS_ADDRESS --unshare-pid --die-with-parent \
   --chdir /home/dev/checkout --setenv MADE "$folder.made" --setenv GIT_DISCOVERY_ACROSS_FILESYSTEM 1 \
   timeout --kill-after=10 "$longest" /usr/local/bin/build-repositories "$repository" "$@" < /dev/null 2>&1 3<&- &
 run=$!
@@ -106,8 +115,10 @@ kill "$heard" 2> /dev/null || true
 
 took=$SECONDS
 case $code in 252 | 253 | 255) code=254 ;; esac
-if [ "$code" != 0 ] && [ "$(killed)" != "$before" ]; then
+if [ "$code" != 0 ] && [ "$(memory oom)" != "$limits" ]; then
   code=253
+elif [ "$code" != 0 ] && [ "$(memory oom_kill)" != "$kills" ]; then
+  code=255
 elif [ "$code" != 0 ] && [ "$took" -ge "$longest" ]; then
   code=252
 fi

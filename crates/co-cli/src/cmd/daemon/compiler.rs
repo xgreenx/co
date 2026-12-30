@@ -1,5 +1,5 @@
-//! Makes an index of who calls whom on this machine: by this program itself, started at a low priority in a session of its
-//! own, that has cargo compile the code in a sandbox. It goes on where the daemon ends, and the next one takes what came
+//! Makes an index of who calls whom on this machine: by this program itself, started in a session of its own,
+//! that has cargo compile the code in a sandbox. It goes on where the daemon ends, and the next one takes what came
 //! of it.
 
 use std::{

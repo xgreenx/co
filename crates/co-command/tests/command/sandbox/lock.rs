@@ -550,6 +550,7 @@ impl Drop for Attached {
 /// Mounts the volume its first word names over the folder its second names, by the system's disk arbitration, as diskutil
 /// does. diskutil itself first asks for every disk of the machine, and on GitHub's macOS machines no answer comes.
 /// It waits ten seconds for the answer, a hundred times what a mount takes outside the lock.
+/// A refusal says its status, which tells the lock's from another of macOS.
 #[cfg(target_os = "macos")]
 const MOUNT: &str = r#"
 import ctypes, os, sys
@@ -573,7 +574,8 @@ call(da, "DASessionScheduleWithRunLoop", None, ref, ref, ref)(session, loop, mod
 said = []
 @done
 def ended(disk, refused, _):
-    said.append("refused" if refused else "mounted")
+    status = refused and call(da, "DADissenterGetStatus", ctypes.c_uint32, ref)(refused)
+    said.append(f"refused: {status:#x}" if refused else "mounted")
     call(cf, "CFRunLoopStop", None, ref)(loop)
 call(da, "DADiskMountWithArguments", None, ref, ref, ctypes.c_uint32, done, ref, ref)(disk, url, 0, ended, None, None)
 call(cf, "CFRunLoopRunInMode", ctypes.c_int32, ref, ctypes.c_double, ctypes.c_bool)(mode, 10, False)

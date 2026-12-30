@@ -513,6 +513,26 @@ pub struct Stop {
     pub why: String,
     /// Who lifts it, where its cause says more than its kind.
     by: Option<Mover>,
+    /// The part of `why` that stays while it stands; none where that is all of it.
+    fault: Option<String>,
+}
+
+/// What the checks of a request still owe.
+struct OwedChecks {
+    /// What is wrong with those that ended, or that some run.
+    fault: String,
+    /// Those that run beside a fault.
+    running: Vec<String>,
+}
+
+impl fmt::Display for OwedChecks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.fault)?;
+        if !self.running.is_empty() {
+            write!(f, "; still running: {}", self.running.join(", "))?;
+        }
+        Ok(())
+    }
 }
 
 impl Stop {
@@ -521,7 +541,21 @@ impl Stop {
             kind,
             why,
             by: None,
+            fault: None,
         }
+    }
+
+    /// The stop of this `kind` for what the checks owe.
+    fn checks(kind: StopKind, owed: OwedChecks) -> Stop {
+        Stop {
+            fault: Some(owed.fault.clone()),
+            ..Stop::new(kind, owed.to_string())
+        }
+    }
+
+    /// The part of `why` that stays while it stands.
+    pub(crate) fn fault(&self) -> &str {
+        self.fault.as_deref().unwrap_or(&self.why)
     }
 
     /// The same, which `mover` lifts; as its kind says where there is none.
@@ -632,7 +666,6 @@ impl Mergeable<'_> {
                 approved: false,
                 trunk: None,
                 files: None,
-                answered: None,
             }),
             Seen::NotDone { why } | Seen::Waits { why, .. } => {
                 Err(Refusal::new(format!("{pr} is not merged as asked: {why}.")))
@@ -671,8 +704,6 @@ pub struct Merged {
     pub trunk: Option<String>,
     /// What [`HeadFiles`] tells of the files it made, where that did not stop it.
     pub files: Option<String>,
-    /// What became of the answer to what it asked of the company; none where it asked nothing.
-    pub answered: Option<String>,
 }
 
 /// What became of one request.
@@ -766,7 +797,7 @@ impl State {
     }
 
     /// What its checks still owe, but for what came before the look they `read`.
-    fn unread_checks(&self, read: Option<At>) -> Option<String> {
+    fn unread_checks(&self, read: Option<At>) -> Option<OwedChecks> {
         // Any look read a check GitHub gives no time for.
         self.owed_checks()
             .filter(|_| match self.standing.ci.last_owed {
@@ -777,7 +808,7 @@ impl State {
 
     /// What the checks still owe: the failed ones by name, those that GitHub never started apart and those billing kept from
     /// starting aside, that they failed where GitHub names none, or that some run.
-    fn owed_checks(&self) -> Option<String> {
+    fn owed_checks(&self) -> Option<OwedChecks> {
         let ci = &self.standing.ci;
         let (unstarted, failed): (Vec<&str>, Vec<&str>) = ci
             .failing
@@ -789,21 +820,25 @@ impl State {
             ("these checks failed", failed),
             ("GitHub never started these", unstarted),
         ];
-        let mut owed: Vec<String> = named
+        let owed: Vec<String> = named
             .into_iter()
             .filter(|(_, names)| !names.is_empty())
             .map(|(what, names)| format!("{what}: {}", names.join(", ")))
             .collect();
-        if !owed.is_empty() && !ci.running.is_empty() {
-            owed.push(format!("still running: {}", ci.running.join(", ")));
-        }
+        let alone = |fault: &str| OwedChecks {
+            fault: fault.to_owned(),
+            running: Vec::new(),
+        };
         match ci.state {
-            _ if !owed.is_empty() => Some(owed.join("; ")),
+            _ if !owed.is_empty() => Some(OwedChecks {
+                fault: owed.join("; "),
+                running: ci.running.clone(),
+            }),
             _ if ci.red() => {
-                Some("its checks failed, and GitHub doesn't say which".to_owned())
+                Some(alone("its checks failed, and GitHub doesn't say which"))
             }
             Some(RollupState::Pending | RollupState::Expected) => {
-                Some("checks still running".to_owned())
+                Some(alone("checks still running"))
             }
             _ => None,
         }
@@ -871,8 +906,8 @@ impl Company<'_, Store> {
     }
 
     /// Merges what `mergeable` holds once the files its merge makes pass, or their faults have the owner's yes, and what it
-    /// asks of the company is answered: `before` hears how as it is about to start, then the store is read last for a stop,
-    /// and a pinned line that moves on its facts has them written into its thread. The answer is kept after the merge.
+    /// asks of the company is answered: `before` hears how as it is about to start, the answer is kept, then the store is read
+    /// last for a stop, and a pinned line that moves on its facts has them written into its thread.
     fn land<G: GitHub, A: Acting>(
         &mut self,
         by: &Merging<'_, G, A>,
@@ -886,6 +921,14 @@ impl Company<'_, Store> {
         let merged = mergeable.merge(by, |method, yes| {
             // It may take seconds, in which a stop can come.
             before(request, method);
+            if let Some((asks, asked)) = by.asks.zip(asked) {
+                asks.keeps(&asked).map_err(|why| {
+                    let pr = &request.pr;
+                    Refusal::new(format!(
+                        "{pr} is not merged: its answer is not kept: {why}"
+                    ))
+                })?;
+            }
             let yes = self.unstopped(by.github, request, yes)?;
             if let Some((task_id, proven)) = pinned {
                 self.proven(request, &task_id, &proven)?;
@@ -893,12 +936,9 @@ impl Company<'_, Store> {
             Ok(yes)
         })?;
         let yes = merged.yes.or(over);
-        let kept = by.asks.zip(asked);
-        let answered = kept.map(|(asks, asked)| asks.keeps(request, &asked));
         Ok(Merged {
             files,
             yes,
-            answered,
             ..merged
         })
     }
@@ -1386,7 +1426,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         };
         let checks = state.unread_checks(request.look(state.at));
         let by = state.standing.checks_mover();
-        stops.extend(checks.map(|why| Stop::new(kind.clone(), why).by(by.clone())));
+        stops.extend(checks.map(|owed| Stop::checks(kind, owed).by(by)));
         // Read last and only where nothing else stops it for sure, since an unread head is read from GitHub.
         let may_pass = stops
             .iter()

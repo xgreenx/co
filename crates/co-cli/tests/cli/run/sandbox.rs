@@ -59,17 +59,31 @@ fn a_run_reads_no_file_that_the_sandbox_of_whoever_adds_it_closes() {
     }
 }
 
-/// Breaks: queue it with `--mac` where a sandbox holds whoever adds it, as its run would be; or queue it nowhere.
+/// Breaks: queue it with `--mac` where a sandbox holds whoever adds it, as its run would be; queue it nowhere; or queue it
+/// for a member where another machine takes the rest.
 #[test]
 fn a_test_that_starts_a_sandbox_is_queued_outside_of_one_alone() {
-    let (_company, case) = Case::with_a_door();
+    let (company, case) = Case::with_a_door();
     let words = ["add", "--mac", "macos", "--", "cargo", "test", "stays_shut"];
     let add = || case.command(&case.path("clone"), "ada", &words);
-    let held = add().in_sandbox("(version 1)(allow default)").output();
-    let held = held.expect("co runs");
-    let said = String::from_utf8_lossy(&held.stderr);
-    assert!(!held.status.success(), "{said}");
-    assert!(said.contains("co msg send manager"), "{said}");
+    let refused = |mut add: Command, why: &str| {
+        let ran = add.output().expect("co runs");
+        let said = String::from_utf8_lossy(&ran.stderr);
+        assert!(!ran.status.success(), "{said}");
+        assert!(said.contains(why), "{said}");
+        assert!(said.contains("co msg send manager"), "{said}");
+    };
+    let held = || add().in_sandbox("(version 1)(allow default)");
+    for add in [held(), add()] {
+        refused(add, "what cannot run on Linux is the chef's");
+    }
+
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let machine = "machine = \"work/other\"\n";
+    assert!(settings.contains(machine), "{settings}");
+    fs::write(&lanes, settings.replacen(machine, "", 1)).expect("the settings");
+    refused(held(), "a test of it starts a sandbox");
     assert!(add().status().expect("co runs").success());
     case.ended(1);
 }
@@ -91,6 +105,24 @@ fn a_commits_test_that_a_sandbox_holds_is_not_the_managers() {
     let said = String::from_utf8_lossy(&held.stderr);
     assert!(!held.status.success(), "{said}");
     assert!(said.contains("run inside a Claude Code session"), "{said}");
+}
+
+/// Break: take the test of a commit from the manager's session where a sandbox holds it.
+#[test]
+fn a_commits_test_is_refused_to_the_managers_session_in_a_sandbox() {
+    let (_company, case, commit) = Case::with_a_commit();
+    let words = Case::of_commit(&commit);
+    let held = case
+        .command(&case.path("clone"), "manager", &words)
+        .in_sandbox("(version 1)(allow default)")
+        .output()
+        .expect("co runs");
+    let said = String::from_utf8_lossy(&held.stderr);
+    assert!(!held.status.success(), "{said}");
+    assert!(
+        said.contains("what cannot run on Linux is the chef's"),
+        "{said}"
+    );
 }
 
 /// Breaks: leave the folder of Apple's compilers off the PATH, or the variable that has them asked for anew.

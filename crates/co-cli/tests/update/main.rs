@@ -192,7 +192,6 @@ use co_core::{
 use co_fixtures::{
     Prepared,
     Program,
-    TELLS_LEVEL,
     daemon::Played,
     github::{
         FakeGitHub,
@@ -200,7 +199,6 @@ use co_fixtures::{
         ci_at,
         opened,
     },
-    level_behind,
     renamed::Renamed,
     settings::settings,
     staff::hired,
@@ -212,7 +210,6 @@ use co_fixtures::{
 };
 use co_github::{
     ActionsRun,
-    AskAgain,
     CheckStands,
     Commit,
     Conclusion,
@@ -250,16 +247,15 @@ use co_review::merge::{
     MergeRequest,
 };
 use co_run::{
-    Over,
+    Places,
     Runs,
-    Standing,
 };
 use co_store::{
     order::Subtask,
     origin::NAMED,
     store::Store,
 };
-use co_sys::Behind;
+use co_sys::FileLock;
 use co_watch::{
     duty::Records,
     fencetests,
@@ -306,7 +302,6 @@ mod sandbox;
 const CARGO: &str = r#"#!/bin/sh
 echo build >> "$BUILDS"
 echo "$PWD $*" > "$SETTINGS.argv"
-sh -c "$TELLS_LEVEL" > "$SETTINGS.level"
 [ -z "$SLOW" ] || sleep "$SLOW"
 out="${CARGO_TARGET_DIR:-target}/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release"
 [ "$1" != install ] || out=$CARGO_INSTALL_ROOT/bin
@@ -592,7 +587,6 @@ impl Checkout {
             ("LAUNCHES", launches.clone().into_os_string()),
             ("SETTINGS", folder.path().join("settings").into_os_string()),
             ("LAID", folder.path().join("laid").into_os_string()),
-            ("TELLS_LEVEL", TELLS_LEVEL.into()),
         ] {
             env.0.insert(OsString::from(name), value);
         }
@@ -848,13 +842,6 @@ impl Checkout {
     /// Where the last build ran, and its arguments.
     fn built_with(&self) -> String {
         fs::read_to_string(self._folder.path().join("settings.argv")).expect("a build")
-    }
-
-    /// How the last build stood among the programs of this machine.
-    fn level(&self) -> String {
-        let level = self._folder.path().join("settings.level");
-        let level = fs::read_to_string(level).expect("a build");
-        level.trim().to_owned()
     }
 
     /// The settings the last build was given.
@@ -1260,7 +1247,7 @@ impl Jobs for ActionsRun {
 }
 
 /// The way there and back: a revert of the pin serves the kept binary of build/rust, and the pin again its own, with
-/// no build and no question to GitHub.
+/// no build and no question to GitHub. Break: leave what cargo compiled and installed.
 #[test]
 fn builds_the_pinned_commit_and_goes_back_with_the_pin() {
     let checkout = Checkout::open();
@@ -1277,6 +1264,11 @@ fn builds_the_pinned_commit_and_goes_back_with_the_pin() {
     let pinned = checkout.pinned(&rev);
     assert_eq!(checkout.current(), format!("co-{pinned}"));
     assert_eq!(checkout.serves(), format!("built {pinned}"));
+    let left = ["target", "out"].map(|name| {
+        let builds = checkout._folder.path().join("co-update");
+        builds.join(name).exists()
+    });
+    assert_eq!(left, [false; 2]);
     assert_eq!(checkout.settings(), "one");
     assert_eq!(checkout.tables(), checkout.root.join("build"));
     let (folder, argv) = checkout
@@ -1337,14 +1329,6 @@ fn an_update_builds_past_the_stand_in_of_cargo() {
 
     assert_eq!(ran.result, Ok(()), "{}", ran.err);
     assert_eq!(checkout.builds(), 1);
-}
-
-/// Break: build beside what somebody waits for.
-#[test]
-fn an_update_builds_behind_what_somebody_waits_for() {
-    let checkout = Checkout::open();
-    assert_eq!(checkout.update(&[]).result, Ok(()));
-    assert_eq!(checkout.level(), level_behind(Behind::Awaited.words()));
 }
 
 /// The program that serves lays git's hooks at each update, one that builds nothing too, so a hook that went missing
@@ -3438,15 +3422,12 @@ fn a_slip_in_a_switch_is_told() {
     let sample = Sample::copied();
     let build = Build::at(sample.0.path());
     let unsaid = |setting: Setting| setting.unsaid(&build).expect("the file reads");
-    let slips = [
-        (
-            Setting::Routing,
-            "asks_split = false",
-            "ask_split = true",
-            "asks_split",
-        ),
-        (Setting::Shell, "closed = false", "close = true", "closed"),
-    ];
+    let slips = [(
+        Setting::Routing,
+        "asks_split = false",
+        "ask_split = true",
+        "asks_split",
+    )];
     for (setting, line, slip, switch) in slips {
         let mut left_out = unsaid(setting);
         assert!(!left_out.iter().any(|key| key == switch), "{setting}");
@@ -3481,7 +3462,7 @@ fn a_slip_in_a_switch_is_told() {
         unsaid(Setting::Page),
         ["site.sign_in.providers", "speech", "stumbles"]
     );
-    let shell = "closed = false\nrefuse_crashed = false\n[lock]\non = false\nwho = { only = [\"one\"] }\nplaces = []\n";
+    let shell = "[lock]\non = false\nwho = { only = [\"one\"] }\nplaces = []\n";
     fs::write(sample.0.path().join(Setting::Shell.file()), shell).expect("the file");
     assert_eq!(unsaid(Setting::Shell), Vec::<String>::new());
 
@@ -5318,6 +5299,8 @@ struct ByMachine {
     checking: Vec<usize>,
     /// The places of those that GitHub's list of the newest runs lacks: the runs of the commit alone tell.
     old: Vec<usize>,
+    /// Whether GitHub refuses that list.
+    refused: bool,
     /// Whether the checks that went on failed meanwhile.
     fell: AtomicBool,
     /// Why builds were ended that went on.
@@ -5539,43 +5522,31 @@ impl Versions {
         }
     }
 
-    /// What `ask` makes of the notes of a merge whose call says `done`.
-    fn asks_at_merge<T>(
-        &self,
-        done: Option<&str>,
-        ask: impl FnOnce(&MergeNotes<'_>) -> T,
-    ) -> T {
+    /// What a merge of `head` whose call says `done` asks of the company; its answer is kept as before the merge starts.
+    fn asked_at_merge(&self, head: &str, done: Option<&str>) -> Result<(), String> {
         let (_, env) = self.world();
         let builds = self.checkout._folder.path().join("co-update");
-        let again = AskAgain {
-            times: 1,
-            apart: Duration::ZERO,
-        };
-        ask(&MergeNotes::of(
-            (&self.checkout.root, &env, &builds),
-            done,
-            again,
-        ))
+        let notes = MergeNotes::of((&self.checkout.root, &env, &builds), done);
+        let asked = notes.lets(&Versions::merge_of(head));
+        let asked = asked.map_err(|why| why.to_string())?;
+        let asked = asked.ok_or("it asked nothing")?;
+        notes.keeps(&asked).map_err(|why| why.to_string())
     }
 
-    /// Merges `head` into co's main as a call that says `done` does: what became of the answer, or why it stopped.
-    fn at_merge(&self, head: &str, done: Option<&str>) -> Result<String, String> {
-        let request = Versions::merge_of(head);
-        self.asks_at_merge(done, |notes| {
-            let asked = notes.lets(&request).map_err(|why| why.to_string())?;
-            let program = self.checkout._folder.path().join("program");
-            let user = ["-c", "user.name=t", "-c", "user.email=t@t"];
-            let merge = match self.squashes {
-                true => vec!["merge", "-q", "--squash", head],
-                false => vec!["merge", "-q", "--no-ff", "-m", "merged", head],
-            };
-            program.run(&[&user[..], &merge].concat());
-            if self.squashes {
-                program.commit_all("merged");
-            }
-            let asked = asked.ok_or("it asked nothing")?;
-            Ok(notes.keeps(&request, &asked))
-        })
+    /// Merges `head` into co's main as a call that says `done` does, or why it stopped.
+    fn at_merge(&self, head: &str, done: Option<&str>) -> Result<(), String> {
+        self.asked_at_merge(head, done)?;
+        let program = self.checkout._folder.path().join("program");
+        let user = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        let merge = match self.squashes {
+            true => vec!["merge", "-q", "--squash", head],
+            false => vec!["merge", "-q", "--no-ff", "-m", "merged", head],
+        };
+        program.run(&[&user[..], &merge].concat());
+        if self.squashes {
+            program.commit_all("merged");
+        }
+        Ok(())
     }
 
     /// 0.5.0 comes out, with a note on what the company has to do.
@@ -5932,6 +5903,10 @@ impl ByMachine {
         let asked = [repo, "ci.yml", "push", "main"].map(str::to_owned);
         let known = github.workflow_runs.get_mut().expect("its runs");
         known.insert(asked, runs.collect());
+        if self.refused {
+            let gone = github.gone_workflows.get_mut().expect("what is gone");
+            gone.insert("ci.yml".to_owned());
+        }
     }
 
     /// The commits that were built since the last look.
@@ -5962,10 +5937,10 @@ impl Versions {
     }
 }
 
-/// A version waits for its program and for the tests that macOS alone runs, so those two go at once where the lane has a place
-/// for each. Break: give both one clone.
+/// Breaks: give both one clone, so that a build waits though a place is free; let it wait behind the tests, unseen; or end
+/// what somebody else asked for.
 #[test]
-fn a_version_is_built_beside_the_tests_of_macos_alone() {
+fn a_build_waits_for_the_tests_of_macos_alone_only_where_no_place_is_free() {
     let folder = tempfile::tempdir().expect("a folder");
     let versions = folder.path().join("versions");
     let queue = Runs::at(folder.path().join("runs")).expect("the queue");
@@ -5980,11 +5955,25 @@ fn a_version_is_built_beside_the_tests_of_macos_alone() {
     let two = NonZeroUsize::new(2).expect("two places");
     let now = || SystemClock.now().into();
     let tests = Work::Tests.run(&wanted("fence-tests"));
-    let _tests = queue.add(tests, now()).expect("a place");
+    let words = tests.command.clone();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let tests = queue.add(tests, now()).expect("a place");
+    let same = co_run::What::of("ada", versions.join("ada"), words.clone());
+    let same = queue.add(same, now()).expect("a place");
+    let own = queue.added_by_co(&words).expect("a look");
+    let own: Vec<u64> = own.iter().map(|seen| seen.entry.id).collect();
+    assert_eq!(own, [tests.id()]);
+    drop(same);
+
     let build = Work::Build.run(&wanted("own/build"));
     let build = queue.add(build, now()).expect("a place");
-    let standing = queue.standing(build.entry(), two, &mut Over::default());
-    assert!(matches!(standing.expect("a look"), Standing::First(_)));
+    let (mut build, _log) = build.taken(&queue).expect("its turn");
+    let main = |main| Places {
+        main,
+        ..Places::default()
+    };
+    assert!(!build.is_behind(main(two)).expect("a look"));
+    assert!(build.is_behind(main(NonZeroUsize::MIN)).expect("a look"));
 }
 
 impl Builds for Versions {
@@ -6311,7 +6300,7 @@ fn the_tests_of_a_fence_run_once_at_the_newest_commit_that_passed() {
 
 /// Each commit passes its checks and changes one file. Breaks: run them for each commit; pass by a change of a test for macOS
 /// alone, of the code that they answer for, or of a file that says how a sandbox starts, also where the change takes that out;
-/// pass by the commit after one at which a test failed; or run them again at one commit.
+/// run them again after a test failed, where nothing of theirs changed; or run them again at one commit.
 #[test]
 fn the_tests_of_a_fence_run_only_where_a_change_touches_them() {
     let mut versions = Versions::without_releases([true; 3]);
@@ -6342,16 +6331,32 @@ fn the_tests_of_a_fence_run_only_where_a_change_touches_them() {
     }
     versions.here.results.red =
         ["co-callers callers sandbox::fence::closes".into()].into();
-    for (file, runs) in [("crates/co-sys/src/lib.rs", 1), ("a.md", 1), ("b.md", 1)] {
+    for (file, runs) in [
+        ("crates/co-sys/src/lib.rs", 1),
+        ("a.md", 0),
+        ("crates/co-sys/src/lib.rs", 1),
+    ] {
         let path = program.join(file);
         fs::create_dir_all(path.parent().expect("its folder")).expect("a folder");
-        fs::write(&path, "// another").expect("a file");
+        fs::write(&path, format!("// {}", versions.commits.len())).expect("a file");
         versions.commits.push(program.commit_all("a change"));
         versions.here.passed.push(true);
         versions.fences();
         versions.fences();
         assert_eq!(versions.here.taken().len(), runs, "{file}");
     }
+}
+
+/// Breaks: tell of tests that gave way to a build as of ones that do not run; or leave their commit for good.
+#[test]
+fn tests_of_a_fence_that_gave_way_to_a_build_are_tried_again() {
+    let versions = Versions::without_releases([true; 3]);
+    versions.here.fails.lock().whole().push(Unbuilt::GivesWay);
+    assert_eq!(versions.fences(), None);
+    versions.here.taken();
+    let end = versions.fences();
+    assert!(matches!(end, Some(fencetests::End::Ran { .. })), "{end:?}");
+    assert_eq!(versions.here.taken(), [versions.commits[2].clone()]);
 }
 
 /// Breaks: take a build that did not come for tests that passed, or for ones that ran; or leave the commit for good.
@@ -6372,15 +6377,19 @@ fn tests_of_a_fence_that_did_not_run_are_tried_again() {
     assert_eq!(versions.here.taken(), [versions.commits[2].clone()]);
 }
 
-/// Breaks: build a commit that did not pass its checks; build where the settings do not say so.
+/// Breaks: build a commit that did not pass its checks; build where the settings do not say so; or stop there at a list of
+/// runs that nothing needs.
 #[test]
 fn a_commit_is_built_once_its_checks_passed_and_where_the_settings_say_so() {
     let mut versions = Versions::without_releases([true, false, false]);
     let settings = versions.checkout.root.join("build/version.toml");
     let held = fs::read_to_string(&settings).expect("the settings");
     fs::write(&settings, held.replace("here = true\n", "")).expect("the settings");
+    versions.here.refused = true;
     assert_eq!(versions.end(), End::Newest);
     fs::write(&settings, held).expect("the settings");
+    assert!(matches!(versions.end(), End::Missed(_)));
+    versions.here.refused = false;
     versions.here.passed = vec![false; 3];
     assert_eq!(versions.end(), End::Newest);
     assert_eq!(versions.here.taken(), [""; 0]);
@@ -7489,7 +7498,8 @@ fn next_waits_until_the_company_did_what_a_note_says() {
 
 /// The merge into co's repository asks what its note says, and the version stops for no note that was answered there.
 /// Breaks: let a merge with a note pass without an answer, or one with an answer to nothing; take the notes that main has
-/// already for its own; key the answer by the branch's commit; or keep it for each note of the version.
+/// already for its own; key the answer by a commit; keep it for each note of the version; or say nothing of the answer as
+/// the version passes it.
 #[test]
 fn a_note_answered_at_its_merge_stops_no_version() {
     for squashes in [false, true] {
@@ -7512,7 +7522,9 @@ fn a_note_answered_at_its_merge_stops_no_version() {
             .at_merge(&plain, Some("named it"))
             .expect_err("it asks nothing");
         let waits = versions.at_merge(&head, None).expect_err("no answer yet");
-        let told = versions.at_merge(&head, Some("named it")).expect("merged");
+        versions
+            .at_merge(&head, Some("lead-1 names it"))
+            .expect("merged");
         versions.commits[1] = program.run(&["rev-parse", "main"]).trim().to_owned();
         program.run(&["tag", "0.5.0"]);
         let open = versions.go("next").expect_err("one is open").to_string();
@@ -7526,34 +7538,69 @@ fn a_note_answered_at_its_merge_stops_no_version() {
                 && !waits.contains("Lay the lock"),
             "{waits}"
         );
-        assert!(told.starts_with("the answer is kept"), "{told}");
         assert!(
             open.contains("Lay the lock") && !open.contains("Name a key"),
             "{open}"
         );
         assert!(opened.starts_with("next: `co version 0.5.0`\n"), "{opened}");
+        let answered = "- **Name a key** in `x.toml`.\n  - Answer: lead-1 names it\n";
+        let request = versions.requests.lock().whole()[0].1.clone();
+        for text in [&opened, &request] {
+            assert!(text.contains(answered), "{text}");
+        }
     }
 }
 
-/// Main may show a merge late. Breaks: say that an answer is kept that is not; or keep it for another commit.
+/// A later merge may ask more by a note that main has already. Breaks: ask of new notes alone, at the merge or at the
+/// version; key an answer by the path alone; or print an older text of the note.
 #[test]
-fn an_answer_to_a_merge_that_main_does_not_show_is_not_kept() {
-    let versions = Versions::open("");
+fn a_changed_note_is_asked_again() {
+    let mut versions = Versions::open("");
+    let program = versions.checkout._folder.path().join("program");
+    let first = "- **Name a key** in `x.toml`.\n";
+    let more = format!("{first}- **Delete the old one.**\n");
+    let on_branch = |name: &str, text: &str| {
+        program.run(&["checkout", "-q", "-b", name]);
+        fs::create_dir_all(program.join("changes")).expect("a folder");
+        fs::write(program.join("changes/a-key.do.md"), text).expect("a note");
+        let head = program.commit_all(name);
+        program.run(&["checkout", "-q", "main"]);
+        head
+    };
+    let one = on_branch("one", first);
+    versions.at_merge(&one, Some("named it")).expect("merged");
+    let two = on_branch("two", &more);
+
+    let waits = versions.at_merge(&two, None).expect_err("it asks more");
+    // It merges on GitHub, where nobody is asked.
+    program.run(&["merge", "-q", "--ff-only", &two]);
+    versions.commits[1] = two;
+    program.run(&["tag", "0.5.0"]);
+    let open = versions.go("next").expect_err("no answer yet").to_string();
+    versions.done("deleted it").expect("a request");
+
+    assert!(waits.contains(&more), "{waits}");
+    assert!(open.contains(&more), "{open}");
+    assert_eq!(open.matches("Name a key").count(), 1, "{open}");
+}
+
+/// GitHub may leave it open how a merge ended. Break: keep the answer once the merge is known.
+#[test]
+fn an_answer_outlasts_a_merge_whose_end_is_not_known() {
+    let mut versions = Versions::open("");
     let program = versions.checkout._folder.path().join("program");
     program.run(&["checkout", "-q", "-b", "a-key"]);
     let head = versions.noted();
     program.run(&["checkout", "-q", "main"]);
-    let request = Versions::merge_of(&head);
 
-    let told = versions.asks_at_merge(Some("named it"), |notes| {
-        let asked = notes.lets(&request).expect("an answer").expect("a note");
-        notes.keeps(&request, &asked)
-    });
+    versions
+        .asked_at_merge(&head, Some("named it"))
+        .expect("an answer");
+    program.run(&["merge", "-q", "--ff-only", &head]);
+    versions.commits[1] = head;
+    let opened = versions.go("next").expect("a request");
 
-    assert!(
-        told.starts_with("the answer is not kept") && told.contains("asks for it"),
-        "{told}"
-    );
+    assert!(opened.contains("  - Answer: named it\n"), "{opened}");
 }
 
 /// The session of who answers may start no sandbox. Breaks: try the version in the call that answers; tell the daemon
@@ -7910,6 +7957,84 @@ fn a_program_that_this_machine_built_goes_once_nothing_leads_to_it() {
     versions.requests.lock().whole()[2].0.clear();
     versions.go("0.4.0").expect("a look at the one that serves");
     assert_eq!(stay(), [false, true, true]);
+}
+
+/// Breaks: keep each folder for good; count from a version that is not on main; or remove one of the last ten, that of the
+/// version before, that of an open request, or a compiler that one of them names or that a build or the tests may use.
+#[test]
+fn what_old_versions_left_goes_once_ten_newer_ones_are_there() {
+    let mut versions = Versions::open("");
+    versions.approved = true;
+    let folder = versions.checkout._folder.path().to_owned();
+    let program = folder.join("program");
+    let toolchains = folder.join("co-update/toolchains");
+    for name in ["1.100.1", "1.101.0", "cargo-home"] {
+        fs::create_dir_all(toolchains.join(name)).expect("a folder");
+    }
+    let bin = toolchains.join(Compiler::SERVES.version()).join("bin");
+    fs::create_dir(&bin).expect("a folder");
+    let cargo = folder.join("tools/cargo");
+    let cargo = format!("#!/bin/sh\nexec '{}' \"$@\"\n", cargo.display());
+    bin.join("cargo").script(&cargo).expect("its cargo");
+    bin.join("rustc").script("#!/bin/sh\n").expect("its rustc");
+    versions.checkout.toolchains = Some(OwnToolchains {
+        folder: toolchains.clone(),
+        compiler: Compiler::SERVES,
+        archives: &[],
+    });
+    // The oldest of the last ten names the compiler before.
+    for (at, compiler) in ["1.100.1"].into_iter().chain(["1.101.0"; 9]).enumerate() {
+        let named = format!("[toolchain]\nchannel = \"{compiler}\"\n");
+        fs::write(program.join("rust-toolchain.toml"), named).expect("a file");
+        fs::write(program.join("co"), format!("later {at}")).expect("a file");
+        versions.commits.push(program.commit_all("later"));
+    }
+    program.run(&["tag", "0.5.0"]);
+    let of = |rev: &str| folder.join("co-update/versions").join(rev);
+    for rev in &versions.commits {
+        fs::create_dir_all(of(rev).join("checkout")).expect("a folder");
+    }
+    let newest = versions.commits.last().expect("a commit").clone();
+    versions.checkout.keeps(&newest, ("0.5.0", HERE), RELEASED);
+    let request = serde_json::to_vec(&Origin::link(2)).expect("a request");
+    fs::write(of(&versions.commits[1]).join("request.json"), request)
+        .expect("its request");
+
+    versions.go("0.5.0").expect("a request");
+    let open = ("co-0.3.0".to_owned(), String::new());
+    versions.requests.lock().whole().push(open);
+    versions.origin.run(&["branch", "co-0.3.0", "main"]);
+    versions.go("0.5.0").expect("live");
+    let gone = |versions: &Versions| -> Vec<usize> {
+        let all = versions.commits.iter().enumerate();
+        all.filter(|(_, rev)| !of(rev).exists())
+            .map(|(at, _)| at)
+            .collect()
+    };
+    // The first serves before, the request of the second is open, and ten came after the third.
+    assert_eq!(gone(&versions), [2]);
+    assert!(toolchains.join("1.100.1").exists());
+
+    versions.requests.lock().whole()[1].0.clear();
+    versions.go("0.5.0").expect("a look at the one that serves");
+    assert_eq!(gone(&versions), [1, 2]);
+
+    fs::remove_dir_all(of(&versions.commits[3])).expect("a folder");
+    for lock in ["build.lock", "fence-tests.lock"] {
+        let lock = folder.join("co-update/versions").join(lock);
+        let held = FileLock::try_open(&lock).expect("a lock").expect("free");
+        versions.go("0.5.0").expect("a look at the one that serves");
+        assert!(toolchains.join("1.100.1").exists(), "{}", lock.display());
+        drop(held);
+    }
+    versions.go("0.5.0").expect("a look at the one that serves");
+    assert_eq!(gone(&versions), [1, 2, 3]);
+    let mut left: Vec<_> = fs::read_dir(&toolchains)
+        .expect("the compilers")
+        .map(|entry| entry.expect("one").file_name())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["1.101.0", "cargo-home", "lock"]);
 }
 
 /// A version's request says how to link it, or is linked to the row that the call names; either way it says what its author

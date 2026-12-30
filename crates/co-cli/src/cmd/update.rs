@@ -155,7 +155,6 @@ pub mod notes;
 pub mod own;
 pub(crate) mod pin;
 pub mod proofs;
-pub mod stepsback;
 mod stopped;
 pub(crate) mod swapped;
 pub mod trial;
@@ -792,6 +791,7 @@ impl Update<'_> {
             self.restart(&bin, &tree, out, err);
         }
         Update::prune(&bin, &tree, moved.then_some(previous.as_deref()), err);
+        self.clear_builds(err);
         // One of launchd's that did not restart keeps its marker, and was told of.
         if !bin.join(Job::Daemon.marker()).exists() {
             self.left(&binary, out, err);

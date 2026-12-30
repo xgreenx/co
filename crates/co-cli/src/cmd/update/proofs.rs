@@ -68,6 +68,9 @@ const PROGRAM: &str = "program";
 pub(crate) struct Versions(PathBuf);
 
 impl Versions {
+    /// How many of the newest keep their folders, the one that serves among them.
+    pub(crate) const STAY: usize = 10;
+
     /// Those in the update's folder `builds`.
     pub(crate) fn of(builds: &Path) -> Versions {
         Versions(builds.join("versions"))
@@ -101,11 +104,17 @@ impl Versions {
         Ok(None)
     }
 
-    /// The commits of the versions whose program, built by this machine, is kept.
-    pub(crate) fn built(&self) -> Result<Vec<Sha>, Refusal> {
-        let mut commits = self.commits()?;
-        commits.retain(|rev| self.program(rev).symlink_metadata().is_ok());
-        Ok(commits)
+    /// Whether a program of `rev`, built by this machine, is kept.
+    pub(crate) fn has_built(&self, rev: &Sha) -> bool {
+        self.program(rev).symlink_metadata().is_ok()
+    }
+
+    /// Removes the folder of the version of `rev`, with the checkout of its trial where a stop left one.
+    pub(crate) fn forget(&self, rev: &Sha) -> Result<(), Refusal> {
+        let own = self.folder(rev);
+        let gone = fs::remove_dir_all(&own).if_there();
+        gone.map(drop)
+            .map_err(|e| Refusal::new(format!("{}: {e}", own.display())))
     }
 
     /// Keeps `built`, the program that this machine built of `rev`, and its record last: a program without one was never

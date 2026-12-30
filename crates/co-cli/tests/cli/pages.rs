@@ -195,6 +195,40 @@ fn the_order_of_a_task_that_stays_with_its_members_tells_not_what_its_rows_share
     }
 }
 
+/// Each row keeps the number of its place. Breaks: list by place alone; or take a row that waits, that is for one member
+/// alone, that somebody took, or that stays with the members of its task for one that anybody can take.
+#[test]
+fn the_rows_that_somebody_can_take_come_first() {
+    let folder = TaskFolder::open();
+    let open = folder.staffed().id;
+    folder.create_up_to("T-0008", "Sealed", &session("local_manager"));
+    let sealed = "| Vault: its door | free (developer) | 1 | any | open |\n";
+    let rows = "| Alone: it is one's | only dev-2 | 1 | any | open |\n\
+                | Taken: it is made | dev-1 (took; was free (developer)) | 1 | any | open |\n\
+                | Held: it rests | free (developer) | 1 | any | held (until noon) |\n\
+                | After: it follows | free (developer) | 1 | Taken | open |\n\
+                | Free: it is anybody's | free (developer) | 1 | any | open |\n\
+                | Wish: it is meant for one | dev-1 | 1 | any | open |\n";
+    for (task, rows) in [("T-0008", sealed), (open.as_str(), rows)] {
+        let plan = format!(
+            "| task | owner | points | after | state |\n|---|---|---|---|---|\n{rows}"
+        );
+        fs::write(folder.root().join(task).join("plan.md"), plan).expect("a plan");
+    }
+    let mail = tempfile::tempdir().expect("a folder");
+    let orders = TellsOrders(folder.kept(mail.path()));
+    let placed = orders.serve(Which::AllRows).expect("the order").text;
+    let next = orders.next_rows().expect("the rows");
+    let is_free = |line: &&str| {
+        ["/Free", "/Wish"]
+            .iter()
+            .any(|row| line.starts_with(&format!("{open}{row}")))
+    };
+    let (first, rest): (Vec<&str>, Vec<&str>) = placed.lines().skip(1).partition(is_free);
+    assert_eq!(first.len(), 2, "{placed}");
+    assert_eq!(next, [first, rest].concat());
+}
+
 /// A page rests on the tasks that the store keeps read, so a line still being written to the log hides nothing. Break:
 /// load the task from its log for its page.
 #[test]

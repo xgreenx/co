@@ -68,8 +68,8 @@ pub struct Lanes {
     #[serde(default)]
     programs: Vec<Program>,
     /// What a member may start past the queue all the same: programs of the queue, and scripts by their file's name.
-    /// Without the list each may be.
-    by_hand: Option<Vec<Program>>,
+    #[serde(default)]
+    by_hand: Vec<Program>,
     /// How many runs of the main lane go at once.
     #[serde(default = "Lanes::one")]
     main: NonZeroUsize,
@@ -836,12 +836,6 @@ impl Lanes {
             || self.programs.iter().any(|program| program.starts(command))
     }
 
-    /// Whether a member starts `command` through the queue alone, where the settings name what is started by hand: as
-    /// [`Lanes::queues`] says.
-    pub fn queued_only(&self, command: &[String]) -> bool {
-        self.by_hand.is_some() && self.queues(command)
-    }
-
     /// Whether `command` goes into the queue: the queue starts it, or the build in it, and the settings don't leave it to
     /// be started by hand. One that asks for its help, its version or a list of its tests is free.
     pub fn queues(&self, command: &[String]) -> bool {
@@ -852,8 +846,7 @@ impl Lanes {
 
     /// Whether the settings leave `command`, a program or a script by its name, to be started by hand.
     pub fn free(&self, command: &[String]) -> bool {
-        let free = self.by_hand.iter().flatten();
-        free.into_iter().any(|program| program.starts(command))
+        self.by_hand.iter().any(|program| program.starts(command))
     }
 
     /// How a run with this reason goes ahead of the others.

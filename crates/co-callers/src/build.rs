@@ -151,8 +151,9 @@ impl Rules {
 
     /// Those that `texts` of a commit hold, each by its path; the usual ones where they hold none.
     fn among(texts: &Texts) -> Result<Rules, BuildError> {
-        let rules = texts.get(RULES).map(|rules| toml::from_str(rules));
-        Ok(rules.transpose()?.unwrap_or_default())
+        let rules = texts.get(RULES).map(|rules| toml::from_str::<Rules>(rules));
+        let rules = rules.transpose()?.map(Rules::with_usual);
+        Ok(rules.unwrap_or_default())
     }
 }
 
@@ -924,6 +925,7 @@ impl<'c, 's> Items<'c, 's> {
         let doors = Doors {
             items: &self,
             spoken: &spoken,
+            rules,
         };
         let mut doors = doors.all();
         let page = Page {

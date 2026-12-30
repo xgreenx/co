@@ -13,6 +13,7 @@ mod corpus;
 mod details;
 mod env;
 mod event;
+mod file_stamp;
 mod git_dir;
 mod globs;
 mod hook_room;

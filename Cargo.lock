@@ -1043,7 +1043,6 @@ name = "co-usage"
 version = "0.1.0"
 dependencies = [
  "co-core",
- "co-shlex",
  "co-store",
  "co-sys",
  "co-usage",

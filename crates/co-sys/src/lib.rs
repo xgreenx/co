@@ -13,7 +13,6 @@
     clippy::unwrap_used
 )]
 
-mod behind;
 mod file;
 mod folder;
 mod load;
@@ -27,7 +26,6 @@ mod space;
 mod thread;
 mod used;
 
-pub use behind::Behind;
 pub use file::{
     OpenedFile,
     PlainFile,

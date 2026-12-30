@@ -137,6 +137,22 @@ impl Leaving {
         })
     }
 
+    /// What its member says in it, in their own words.
+    fn said(&self) -> impl Iterator<Item = &str> {
+        let HowFar {
+            done,
+            left,
+            tried,
+            known,
+            changes,
+        } = &self.summary;
+        let why = self.back.as_ref().map(|back| &back.why);
+        [done, left, tried, known, changes]
+            .into_iter()
+            .chain(why)
+            .map(String::as_str)
+    }
+
     /// It with the row waiting for the answer to `question`.
     pub fn waiting(mut self, question: &QuestionId) -> Leaving {
         self.waits.push(question.to_string());
@@ -205,15 +221,26 @@ impl Leaving {
 }
 
 impl Company<'_> {
-    /// Refused where this session took no open row of the task that `named` gives: asked before anything is written,
-    /// so a let-go that cannot land asks no question.
-    pub fn may_leave(&self, task_id: &TaskId, named: &str) -> Result<(), CompanyError> {
+    /// Refused where this session took no open row of the task that `named` gives, and where `leaving` holds a
+    /// credential: asked before anything is written, so a let-go that cannot land asks no question.
+    pub fn may_leave(
+        &self,
+        task_id: &TaskId,
+        named: &str,
+        leaving: &Leaving,
+    ) -> Result<(), CompanyError> {
+        self.clean_words(leaving)?;
         let words: Vec<&str> = named.split_whitespace().collect();
         let task = self.store.load(task_id.as_str())?;
         let plan = self.store.plan(&task.id)?;
         let name = self.name_in(&task)?;
         Company::taken(task_id, &plan, &words, &name)?;
         Ok(())
+    }
+
+    /// Refused where a text of `leaving` holds a credential.
+    fn clean_words(&self, leaving: &Leaving) -> Result<(), Refusal> {
+        leaving.said().try_for_each(|text| self.clean(text))
     }
 
     /// This session's name in `task`, refused where it holds no role there.
@@ -250,13 +277,14 @@ impl Company<'_> {
     /// session's take wrote: its owner cell reads again what the take replaced, and the task records the let-go with
     /// its summary and what the row waits for, in one write. An open request that is for other rows too goes on without
     /// this one; one for this row alone stays its request, for whoever takes it next. Refused where the owner's stop
-    /// holds the row and such a request would go on without it.
+    /// holds the row and such a request would go on without it, and where a text of `leaving` holds a credential.
     pub fn leave(
         &mut self,
         task_id: &TaskId,
         named: &str,
         leaving: Leaving,
     ) -> Result<(Task, Row), CompanyError> {
+        self.clean_words(&leaving)?;
         let store = self.store;
         store.write(|write| {
             // A stop is written under the same lock, so none comes between this read and the let-go.
@@ -287,7 +315,6 @@ impl Company<'_> {
             let plan = write.plan(task_id.as_str())?;
             let (going, _) = Company::taken(task_id, &plan, &words, &left.name)?;
             if let Some(Back { why, goes_on }) = back {
-                self.clean(&why)?;
                 left.handed_on =
                     self.handed_on(&task, &roster, going.id(), goes_on)?.into();
                 left.back = Some(why);
@@ -371,13 +398,17 @@ impl Company<'_> {
     }
 
     /// Gives back the row that the take of `left.name` at `taken` holds: its owner cell reads again what the take
-    /// replaced, and the task records `left`, in one write; refused where that take no longer holds it.
+    /// replaced, and the task records `left`, in one write; refused where that take no longer holds it. The command of a run
+    /// may hold a credential: what is done then stands without it.
     pub fn take_back(
         &mut self,
         task_id: &TaskId,
         taken: Option<At>,
-        left: Left,
+        mut left: Left,
     ) -> Result<(Task, Row), CompanyError> {
+        if self.clean(&left.done).is_err() {
+            left.done = "what `co` knows of it holds a credential".to_owned();
+        }
         let store = self.store;
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
