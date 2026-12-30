@@ -64,6 +64,7 @@ mod macos {
 }
 mod member;
 mod merged;
+mod moves;
 mod msg;
 mod names;
 mod note_reader;

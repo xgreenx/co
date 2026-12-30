@@ -459,17 +459,12 @@ fn a_run_for_one_row_hides_only_what_is_not_begun() -> Outcome {
     Ok(())
 }
 
-/// By the plan a row waits for another one, or for a run: the first frees its member after as long as the times say, the
-/// second never. Breaks: let either free it at once; or let the time free it from its own run.
+/// By the plan a row waits for another one, or for a run: the first frees its member at once, the second never. Breaks: let
+/// either do what the other does.
 #[test]
-fn a_row_that_waits_by_the_plan_keeps_its_member_for_a_while() -> Outcome {
-    for (waits, minutes, expected) in [
-        ("`C`", 14, None),
-        ("`C`", 16, Some("B")),
-        ("`run 128`", 16, None),
-    ] {
-        let case = format!("{waits} after {minutes} minutes");
-        let mut desk = desk()?;
+fn a_row_that_waits_by_the_plan_keeps_its_member_for_its_run_alone() -> Outcome {
+    for (waits, expected) in [("`C`", Some("B")), ("`run 128`", None)] {
+        let desk = desk()?;
         let free = "free (developer)";
         desk.plan(&[
             ("A", free, "any", "open"),
@@ -481,91 +476,13 @@ fn a_row_that_waits_by_the_plan_keeps_its_member_for_a_while() -> Outcome {
         let plan = desk.file("plan.md");
         let plan = plan.replacen("| any |", &format!("| {waits} |"), 1);
         fs::write(desk.path("plan.md"), plan)?;
-        desk.go_to(AT.parse::<Timestamp>()? + Duration::from_secs(minutes * 60));
         let named = desk.piece("dev-row", Ended)?;
-        assert_eq!(named.as_deref(), expected, "{case}");
+        assert_eq!(named.as_deref(), expected, "{waits}");
         let took = desk
             .co("dev-row")
             .take(desk.id(), alone("B", Moves::default()));
-        assert_eq!(took.is_ok(), expected.is_some(), "{case}");
+        assert_eq!(took.is_ok(), expected.is_some(), "{waits}");
     }
-    Ok(())
-}
-
-/// A member writes a row for 20 minutes, then its plan has it wait for another one. Break: count the wait from the take,
-/// and the member is free at once.
-#[test]
-fn a_wait_that_the_plan_gets_later_counts_from_its_own_beginning() -> Outcome {
-    let start: Timestamp = AT.parse()?;
-    let after = |minutes: u64| start + Duration::from_secs(minutes * 60);
-    for (minutes, free) in [(21, false), (34, false), (36, true)] {
-        let mut desk = desk()?;
-        let owner = "free (developer)";
-        desk.plan(&[
-            ("A", owner, "any", "open"),
-            ("B", owner, "any", "open"),
-            ("C", "dev-two", "any", "open"),
-        ])?;
-        desk.co("dev-row")
-            .take(desk.id(), alone("A", Moves::default()))?;
-        let plan = desk.file("plan.md").replacen("| any |", "| `C` |", 1);
-        fs::write(desk.path("plan.md"), plan)?;
-        desk.waits_since("A", after(20))?;
-        desk.go_to(after(minutes));
-        let took = desk
-            .co("dev-row")
-            .take(desk.id(), alone("B", Moves::default()));
-        assert_eq!(took.is_ok(), free, "after {minutes} minutes");
-    }
-    Ok(())
-}
-
-/// Until when a member stays with a row it asked about, and with one that waits by its plan. Breaks: leave one of the two
-/// out; tell of a run, which ends by itself; or of a wait that is over.
-#[test]
-fn the_end_of_each_wait_is_told() -> Outcome {
-    let start: Timestamp = AT.parse()?;
-    let after = |minutes: u64| start + Duration::from_secs(minutes * 60);
-    let ends = |minutes: u64, asked: bool, runs: bool| -> Outcome<Vec<Timestamp>> {
-        let mut desk = desk()?;
-        desk.plan(&[("A", "free (developer)", "any", "open")])?;
-        desk.co("dev-row").take(desk.id(), "A")?;
-        let row = Some("A".to_owned());
-        let question = OpenQuestion {
-            task: desk.id().clone(),
-            row: row.clone(),
-            at: start.into(),
-        };
-        let moves = Moves {
-            questions: asked.then_some(question).into_iter().collect(),
-            runs: runs.then(|| (desk.id().clone(), row)).into_iter().collect(),
-            ..Moves::default()
-        };
-        desk.moved_by("dev-row", moves)?;
-        desk.go_to(after(minutes));
-        let told = desk.co("dev-row").waits_end(&Roster::of(desk.store())?)?;
-        assert_eq!(told.at, after(minutes));
-        Ok(told.ends.into_iter().map(|(end, _)| end).collect())
-    };
-    assert_eq!(ends(5, true, false)?, [after(15)]);
-    assert_eq!(ends(16, true, false)?, []);
-    assert_eq!(ends(5, true, true)?, [], "the run keeps it");
-    assert_eq!(ends(5, false, false)?, []);
-
-    let mut desk = desk()?;
-    desk.plan(&[
-        ("A", "free (developer)", "any", "open"),
-        ("C", "dev-two", "any", "open"),
-    ])?;
-    desk.co("dev-row")
-        .take(desk.id(), alone("A", Moves::default()))?;
-    let plan = desk.file("plan.md").replacen("| any |", "| `C` |", 1);
-    fs::write(desk.path("plan.md"), plan)?;
-    desk.waits_since("A", after(3))?;
-    desk.go_to(after(5));
-    let told = desk.co("dev-row").waits_end(&Roster::of(desk.store())?)?;
-    let member = "local_dev-row".to_owned();
-    assert_eq!(told.ends, BTreeSet::from([(after(18), member)]));
     Ok(())
 }
 
@@ -640,8 +557,8 @@ fn open_ask(at: At, about: Option<&Subtask>) -> Outcome<OpenAsk> {
 }
 
 /// What a turn's end names, `co take` lists and gives; what it refuses, neither names. A begun row keeps its member from
-/// another one, a run for it too, but for one that has waited for an answer or a question about it for as long as the times
-/// say. Breaks: let a wait free its member at once, or never; let a run free its member; count an ask or a question for another row, or an ask that tells none, as one for this
+/// another one, a run for it too, but for one that waits for an answer or a question about it. Breaks: let a wait free its
+/// member never; let a run free its member; count an ask or a question for another row, or an ask that tells none, as one for this
 /// row; count none of them for it; or let the three answer by rules of their own.
 #[test]
 fn who_waits_for_an_answer_is_named_the_row_that_a_take_gives() -> Outcome {
@@ -691,25 +608,14 @@ fn who_waits_for_an_answer_is_named_the_row_that_a_take_gives() -> Outcome {
         (&|desk| Ok(runs(desk, None)), Err("")),
         (&|desk| question(desk, Some("B")), Err("")),
     ];
-    // Both rows are free, or the plan means them for the member; and it waits for less than the times say, or for longer.
-    let places = [
-        ("free (developer)", 10),
-        ("free (developer)", 20),
-        ("dev-row", 10),
-        ("dev-row", 20),
-    ];
-    for (owner, minutes) in places {
+    // Both rows are free, or the plan means them for the member.
+    for owner in ["free (developer)", "dev-row"] {
         for (number, (waits, expected)) in cases.iter().enumerate() {
-            let case = format!("case {number}, for {owner}, after {minutes} minutes");
-            let expected = match expected {
-                Ok(_) if minutes < 15 => &Err(""),
-                expected => expected,
-            };
-            let mut desk = desk()?;
+            let case = format!("case {number}, for {owner}");
+            let desk = desk()?;
             desk.plan(&[("A", owner, "any", "open"), ("B", owner, "any", "open")])?;
             desk.co("dev-row")
                 .take(desk.id(), alone("A", Moves::default()))?;
-            desk.go_to(AT.parse::<Timestamp>()? + Duration::from_secs(minutes * 60));
             let beside = Beside {
                 moves: waits(&desk)?,
                 ..Beside::default()
