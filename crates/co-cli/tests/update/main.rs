@@ -3364,8 +3364,9 @@ struct Sample(TempDir);
 impl Sample {
     fn copied() -> Sample {
         let sample = Sample(tempfile::tempdir().expect("a folder"));
-        for setting in Setting::ALL {
-            let file = setting.file();
+        // Beside the settings, the file that one of them names.
+        let files = Setting::ALL.map(Setting::file);
+        for file in files.into_iter().chain(["exchange-begins.jsonl"]) {
             let folder = sample.0.path().join(file);
             fs::create_dir_all(folder.parent().expect("a folder")).expect("its folder");
             fs::copy(
@@ -3537,6 +3538,7 @@ fn only_the_files_the_services_read_once_restart_them() {
             "buttons.toml",
             "consents.toml",
             "disk.toml",
+            "exchange.toml",
             "fresh.toml",
             "harness.toml",
             "lanes.toml",
