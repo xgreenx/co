@@ -25,15 +25,67 @@ use std::{
 
 use co_core::{
     Exited,
+    Sha,
     StartsAlone as _,
     Whole as _,
 };
 
-/// What a caller says first: that it hands in a job for the scripts of the other machine.
-pub const JOB: &[u8; 4] = b"job\n";
-/// The same of a job for the program there. The commit that this program is built from follows, by its 40 digits: the caller's
-/// own, since both sides of a job have to speak alike.
-pub const PROGRAM: &[u8; 4] = b"run\n";
+use super::Stays;
+
+/// The words by which a caller begins, one for each of [`AtDoor`].
+const RUNS: [u8; 4] = *b"run\n";
+const INSTALLS: [u8; 4] = *b"has\n";
+/// The digits of a commit.
+const COMMIT: usize = 40;
+
+/// What a caller at the door asks for first: a word, and behind it the commit that its own program is built from, since both
+/// sides of a job have to speak alike.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AtDoor {
+    /// A call to the program there, for a job.
+    Runs(Sha),
+    /// That the program is brought there. The answer is one side: nothing where it stands there now, else why it does not.
+    Installs(Sha),
+}
+
+impl AtDoor {
+    /// The one that comes by `from`; none for other words.
+    pub fn read(from: &mut impl Read) -> io::Result<Option<AtDoor>> {
+        let (mut word, mut commit) = ([0; RUNS.len()], [0; COMMIT]);
+        from.read_exact(&mut word)?;
+        let asked = match word {
+            RUNS => AtDoor::Runs,
+            INSTALLS => AtDoor::Installs,
+            _ => return Ok(None),
+        };
+        from.read_exact(&mut commit)?;
+        let commit = str::from_utf8(&commit).ok();
+        let commit = commit.and_then(|commit| commit.parse().ok());
+        Ok(commit.map(asked))
+    }
+
+    /// Says it to whoever listens at `to`.
+    pub(crate) fn goes_to(&self, to: &mut impl Write) -> io::Result<()> {
+        let (word, commit) = match self {
+            AtDoor::Runs(commit) => (RUNS, commit),
+            AtDoor::Installs(commit) => (INSTALLS, commit),
+        };
+        to.write_all(&word)?;
+        to.write_all(commit.as_str().as_bytes())
+    }
+
+    /// Answers [`AtDoor::Installs`] to the caller at `to`.
+    pub fn installed(to: impl Write, came: Result<(), Stays>) -> io::Result<()> {
+        let mut side = Pieces(to);
+        match came {
+            Ok(()) => side.end(0),
+            Err(why) => {
+                side.write_all(why.to_string().as_bytes())?;
+                side.end(1)
+            }
+        }
+    }
+}
 
 /// How a caller's side ends where the other machine refused the sign-in: no exit code of a program.
 pub(crate) const REFUSED: i32 = -2;

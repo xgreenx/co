@@ -57,15 +57,17 @@ use super::{
     },
 };
 
-pub(crate) const STARTED: &str = "echo 'started 7 0123456789abcdef0123456789abcdef'";
+pub(crate) const STARTED: &str = "echo begins";
 const PASSED: &str = "report=$(printf '%s' \"$order\" | grep -o 'report on [0-9a-f]*:' | head -n 1)\necho \"$report starts cargo\"\n\
                       echo 'test result: ok. 3 passed; 0 failed; 0 ignored'\necho \"$report ended 0\"";
 
 impl Bench {
-    /// What reads the words of an order into `order` and keeps them in `sent`, on one line before the files.
+    /// What keeps an order in `sent`, on one line before a tar of its files.
     pub(crate) fn hears(&self) -> String {
         format!(
-            "{TAKES}\n{{ printf '%s\\n' \"${{order//$'\\n'/ }}\"; head -c \"$size\"; }} > '{}'",
+            "{TAKES}\nfiles=$(mktemp -d); git init --quiet --bare \"$files\"; cd \"$files\"\n\
+             head -c \"$size\" | git index-pack --stdin > /dev/null\n\
+             {{ printf '%s\\n' \"$order\"; git archive \"$tree\"; }} > '{}'; cd /; rm -rf \"$files\"",
             self.folder().join("sent").display()
         )
     }
@@ -101,7 +103,7 @@ impl Bench {
         let queue = Queue::new();
         let closed = self.folder().join("closed");
         let call = format!(
-            "[ -e '{}' ] && exit 255\n{}\n{STARTED}\necho 'the image lacks its compiler'\nexit 75",
+            "[ -e '{}' ] && exit 255\n{}\n{STARTED}\necho 'the image lacks its compiler'\nexit 255",
             closed.display(),
             self.hears()
         );
@@ -143,9 +145,9 @@ impl Bench {
     }
 }
 
-/// The line and the exit code by which a job ends with `code`.
+/// How a job ends with `code`.
 pub(crate) fn ends(code: i32) -> String {
-    format!("echo 'ended 0123456789abcdef0123456789abcdef {code} 9'\nexit {code}")
+    format!("exit {code}")
 }
 
 /// What a Clippy run of [`TOOL`] printed, `cargo clippy --all-targets --message-format=json --keep-going -- -D warnings`: an
@@ -750,7 +752,9 @@ fn what_clippy_calls_safe_goes_into_the_files_as_they_stand() -> Outcome {
     }
     .run(&queue, &bench, "")?;
     assert!(
-        order.contains("cargo|clippy|--message-format=json|--keep-going|--workspace"),
+        order.contains(
+            r#""cargo","clippy","--message-format=json","--keep-going","--workspace""#
+        ),
         "{order}"
     );
     let log = queue.output(id);
@@ -1143,8 +1147,7 @@ fn a_job_ended_past_its_time_ends_in_the_command_under_way() -> Outcome {
         "{}\n{}\n{STARTED}\necho \"$mark 1 begins\"\necho \"$mark 1 ended 0 3\"\necho \"$mark 2 begins\"\necho 'of the test'\n{}",
         bench.hears(),
         Bench::marks(),
-        "echo 'ended 0123456789abcdef0123456789abcdef time 9'
-exit 252"
+        ends(252)
     );
     let id = queue.sent_by(&bench, what, &call)?;
     assert_eq!(

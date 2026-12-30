@@ -279,9 +279,9 @@ pub enum RunCommand {
 /// `co run call`.
 #[derive(Clone, Debug, Args)]
 pub struct CallArgs {
-    /// The commit whose program there takes the job; without it the scripts do.
+    /// The commit whose program there takes the job.
     #[arg(long, value_name = "COMMIT")]
-    program: Option<Sha>,
+    program: Sha,
 }
 
 /// `co run add`.
@@ -895,14 +895,16 @@ impl<'c, 'e> Queue<'c, 'e> {
             .filter(|_| lane == Lane::Away)
             .and_then(|repo| lanes.sends(repo))
         {
-            let co = provenance::whole_commit();
-            let co = co.as_ref();
-            let machine = match folder {
-                Some(folder) => match self.company.calls()? {
+            let machine = match (folder, provenance::whole_commit()) {
+                (Some(folder), Some(co)) => match self.company.calls()? {
                     Some(door) => Ok(Machine::through(door, co)),
-                    None => Machine::of(&self.company.home()?.path().join(folder), co),
+                    None => Machine::of(&self.company.home()?.path().join(folder), &co),
                 },
-                None => Err(Stays::Here(
+                (Some(_), None) => Err(Stays::Here(
+                    "this co is built from no commit, so the other machine has no part of it"
+                        .to_owned(),
+                )),
+                (None, _) => Err(Stays::Here(
                     "`machine` of `[leaves]` names no other machine".to_owned(),
                 )),
             };
@@ -989,12 +991,8 @@ impl<'c, 'e> Queue<'c, 'e> {
             Refusal::new("`machine` of `[leaves]` names no other machine")
         })?;
         let folder = self.company.home()?.path().join(folder);
-        let machine = match &args.program {
-            Some(co) => Machine::program(&folder, co),
-            None => Machine::of(&folder, None),
-        };
-        let machine =
-            machine.map_err(|why| Refusal::new(format!("co run call: {why}")))?;
+        let machine = Machine::of(&folder, &args.program)
+            .map_err(|why| Refusal::new(format!("co run call: {why}")))?;
         let caller = io::stdin()
             .as_fd()
             .try_clone_to_owned()

@@ -54,18 +54,19 @@ use co_core::{
 use regex::Regex;
 
 use super::{
+    Asks,
     BEGINS,
     Carries,
     Fate,
     HOLDS,
     Job,
     LACKS,
+    NOT_THERE,
     Offers,
     Order,
     Stays,
     door::{
-        JOB,
-        PROGRAM,
+        AtDoor,
         Pieces,
         REFUSED,
         Relay as _,
@@ -90,24 +91,15 @@ use crate::{
 
 /// What the machine says while every place is taken: how many calls came earlier.
 static WAITS: LazyLock<Regex> = pattern!(r"^waits ([0-9]{1,4})$");
-/// The machine's first line of a job and its last. Both hold one word, new for each job, that the job never sees: it could
-/// print an end of its own.
-static STARTED: LazyLock<Regex> = pattern!(r"^started [0-9]+ ([0-9a-f]{32})$");
 /// Its word that it does not take a call, and why.
 static UNTAKEN: LazyLock<Regex> = pattern!(r"^refused: (?<why>.*)$");
-static ENDED: LazyLock<Regex> = pattern!(
-    r"^ended (?<word>[0-9a-f]{32}) (?:(?<code>[0-9]{1,3})|(?<limit>memory|time)) [0-9]+$"
-);
-
 /// How long the folder and the files took there, in milliseconds.
 static TAKEN: LazyLock<Regex> =
     pattern!(r"^took (?<folder>[0-9]{1,9}) (?<files>[0-9]{1,9})$");
 
-/// The program that brings a job's files to the machine and has it run there, where that has none of its own.
-const SEND: &str = include_str!("../../../../server/send.sh");
 /// How much of its memory one run may take, in percent. Two at their limit still fit into what the runs may take together; three
 /// may not.
-const MEMORY: u8 = 40;
+pub(super) const MEMORY: u8 = 40;
 /// How the log begins once the machine works on the job; the commit follows.
 const BEGUN: &str = "away: on the other machine, commit ";
 
@@ -130,18 +122,15 @@ const TOLD_LINE: usize = 200;
 pub enum Reach {
     /// The program of the call and its words.
     Program(Vec<String>),
-    /// The socket of whoever makes the call for this process, to the program there of this commit or, without one, to the
-    /// scripts.
-    Door(PathBuf, Option<Sha>),
+    /// The socket of whoever makes the call for this process, to the program there of this commit.
+    Door(PathBuf, Sha),
 }
 
 /// Another machine, and how a call reaches it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Machine {
-    /// The way there by the scripts.
+    /// The way to its program.
     pub call: Reach,
-    /// The way to its own program, which is asked first; none where this one was built from no commit.
-    pub program: Option<Reach>,
     /// How long it may take to say its first line.
     pub opens: Duration,
     /// How long it may then say nothing: a proof is silent until its end.
@@ -172,40 +161,23 @@ impl Machine {
     }
 
     /// The machine whose `address`, host key in `known_hosts` and `run-key` lie in `folder`, with its program built from `co`.
-    pub fn of(folder: &Path, co: Option<&Sha>) -> Result<Machine, Stays> {
-        Machine::address(folder)?;
-        let server = format!("BUILD_SERVER={}", folder.display());
-        let call = ["/usr/bin/env", &server, "/bin/bash", "-c", SEND, "send.sh"]
-            .map(str::to_owned)
-            .to_vec();
-        let program = co.map(|co| Machine::starts(folder, co)).transpose()?;
-        Ok(Machine {
-            program: program.map(Reach::Program),
-            ..Machine::by(Reach::Program(call))
-        })
-    }
-
-    /// The same machine, called for its program built from `co` alone.
-    pub fn program(folder: &Path, co: &Sha) -> Result<Machine, Stays> {
+    pub fn of(folder: &Path, co: &Sha) -> Result<Machine, Stays> {
         let call = Machine::starts(folder, co)?;
         Ok(Machine::by(Reach::Program(call)))
     }
 
     /// The machine that whoever listens at `socket` calls, with its program built from `co`.
-    pub fn through(socket: PathBuf, co: Option<&Sha>) -> Machine {
-        Machine {
-            program: co.map(|co| Reach::Door(socket.clone(), Some(co.clone()))),
-            ..Machine::by(Reach::Door(socket, None))
-        }
+    pub fn through(socket: PathBuf, co: Sha) -> Machine {
+        Machine::by(Reach::Door(socket, co))
     }
 
     /// The call of ssh that starts the program built from `co` on the machine that `folder` describes. One that has none says so.
-    fn starts(folder: &Path, co: &Sha) -> Result<Vec<String>, Stays> {
+    pub(super) fn starts(folder: &Path, co: &Sha) -> Result<Vec<String>, Stays> {
         let program = format!("programs/{co}/co");
         Machine::ssh(
             folder,
             format!(
-                "[ -x {program} ] || {{ echo '{LACKS}'; exit; }}; exec {program} server run --memory {MEMORY}"
+                "[ -x {program} ] || {{ echo '{LACKS}'; exit {NOT_THERE}; }}; exec {program} server run --memory {MEMORY}"
             ),
         )
     }
@@ -237,10 +209,9 @@ impl Machine {
         Ok(call)
     }
 
-    fn by(call: Reach) -> Machine {
+    pub(super) fn by(call: Reach) -> Machine {
         Machine {
             call,
-            program: None,
             // The files go over before it. A machine that does not answer ends the call within seconds.
             opens: Duration::from_secs(10 * 60),
             // Its jobs end after 30 minutes.
@@ -286,17 +257,10 @@ impl Machine {
 
     /// A call that has asked for nothing yet. It takes a second to get there, in which its caller finds out what to ask.
     pub(crate) fn call(&self) -> Result<Opened<'_>, Stays> {
-        self.opened(self.program.as_ref())
-    }
-
-    /// The call by `program`, or by the scripts where there is none.
-    fn opened(&self, program: Option<&Reach>) -> Result<Opened<'_>, Stays> {
-        let reach = program.unwrap_or(&self.call);
-        let started = reach.start();
-        let (call, to, lines) = started.map_err(|error| reach.unstarted(&error))?;
+        let started = self.call.start();
+        let (call, to, lines) = started.map_err(|error| self.call.unstarted(&error))?;
         Ok(Opened {
             machine: self,
-            to_program: program.is_some(),
             call,
             to,
             lines,
@@ -323,8 +287,6 @@ impl Machine {
 /// A call that has begun, before anything went over.
 pub(crate) struct Opened<'m> {
     machine: &'m Machine,
-    /// Whether it goes to the program there, and not to the scripts.
-    to_program: bool,
     call: Call,
     /// Where the job goes in.
     to: Input,
@@ -332,8 +294,22 @@ pub(crate) struct Opened<'m> {
     lines: Receiver<String>,
 }
 
+/// Why a job has no end of its own.
+pub(super) enum Unrun {
+    /// The machine lacks the program of this version, and has taken nothing.
+    Lacks,
+    /// Anything else.
+    Stays(Stays),
+}
+
+impl From<Stays> for Unrun {
+    fn from(why: Stays) -> Unrun {
+        Unrun::Stays(why)
+    }
+}
+
 impl Opened<'_> {
-    /// [`Machine::run`] by this call.
+    /// [`Machine::run`] by this call. A machine that lacks the program gets it first, and the job goes there once more.
     pub(crate) fn run(
         self,
         job: &Job,
@@ -341,9 +317,38 @@ impl Opened<'_> {
         waits: &Path,
         parts: &mut [Part<'_>],
     ) -> Result<Vec<Result<Ended, Stays>>, Stays> {
+        let machine = self.machine;
+        let asks = || Asks::Run(job.command.clone());
+        match self.asks(job, asks(), files, waits, parts) {
+            Ok(ends) => return Ok(ends),
+            Err(Unrun::Stays(why)) => return Err(why),
+            Err(Unrun::Lacks) => {}
+        }
+        for part in &mut *parts {
+            let mut log = Log::of(&mut *part.log, machine.kept);
+            log.say("away: the other machine builds its part of this version first");
+        }
+        let stands = Waits::at(waits);
+        machine.call.installs()?;
+        drop(stands);
+        let again = machine.call()?.asks(job, asks(), files, waits, parts);
+        again.map_err(|why| match why {
+            Unrun::Lacks => Stays::here("the other machine still lacks this version"),
+            Unrun::Stays(why) => why,
+        })
+    }
+
+    /// Has the machine do `asks`, for the names of `job`.
+    pub(super) fn asks(
+        self,
+        job: &Job,
+        asks: Asks,
+        files: &dyn Carries,
+        waits: &Path,
+        parts: &mut [Part<'_>],
+    ) -> Result<Vec<Result<Ended, Stays>>, Unrun> {
         let Opened {
             machine,
-            to_program,
             mut call,
             mut to,
             lines,
@@ -379,48 +384,34 @@ impl Opened<'_> {
                 went = to.write_all(bytes).and_then(|()| to.flush());
             }
         };
-        let came = match to_program {
-            false => {
-                let order = job.order();
-                let order = order.map_err(|error| Stays::here(error.to_string()))?;
-                let tar = files.tar()?;
-                goes(&[&order, format!("{}\n", tar.len()).as_bytes(), &tar].concat());
-                heard.by_scripts(&mut call, waits, &begun)
-            }
-            true => {
-                let order = Order {
-                    repo: job.repo.clone(),
-                    branch: job.branch.clone(),
-                    command: job.command.clone(),
-                };
-                let mut order = serde_json::to_vec(&order)
-                    .map_err(|error| Stays::here(error.to_string()))?;
-                order.push(b'\n');
-                goes(&order);
-                let held = match heard.answer(&call, waits)? {
-                    Answer::Lacks => {
-                        drop(heard);
-                        tracing::info!(
-                            "the other machine has no program of this version: its scripts take the job"
-                        );
-                        return machine.opened(None)?.run(job, files, waits, parts);
-                    }
-                    Answer::Holds(held) => held,
-                };
+        let order = Order {
+            repo: job.repo.clone(),
+            branch: job.branch.clone(),
+            asks,
+        };
+        goes(&order.said()?);
+        let begins = match heard.answer(&call, waits)? {
+            Answer::Lacks => return Err(Unrun::Lacks),
+            Answer::Begins => Ok(()),
+            Answer::Holds(held) => {
                 let pack = files.pack(held.as_ref())?;
                 goes(format!("{} {}\n", pack.tree, pack.bytes.len()).as_bytes());
                 goes(&pack.bytes);
-                let begins = heard.begins(&call, waits);
-                begins.map(|()| heard.by_program(&mut call, &begun))
+                heard.begins(&call, waits)
             }
         };
-        let ends = came.and_then(|came| heard.ends(came));
+        let ends = begins.and_then(|()| {
+            let came = heard.comes(&mut call, &begun);
+            heard.ends(came)
+        });
         if let Err(error) = to.end() {
             tracing::debug!(%error, "co run: a call ended before its input");
         }
-        ends.map_err(|stays| match went {
-            Ok(()) => stays,
-            Err(error) => stays.without_files(&error),
+        ends.map_err(|stays| {
+            Unrun::Stays(match went {
+                Ok(()) => stays,
+                Err(error) => stays.without_files(&error),
+            })
         })
     }
 }
@@ -431,6 +422,8 @@ enum Answer {
     Lacks,
     /// It takes the files, and has those of this tree already.
     Holds(Option<Sha>),
+    /// It needs none.
+    Begins,
 }
 
 /// How a call came to its end; neither for one that was lost.
@@ -465,6 +458,30 @@ impl Reach {
         }
     }
 
+    /// Has whoever listens at the door bring the program there, and waits until it stands.
+    fn installs(&self) -> Result<(), Stays> {
+        let Reach::Door(socket, co) = self else {
+            return Err(Stays::here(
+                "the other machine lacks this version of co, which the daemon brings there",
+            ));
+        };
+        let asked = Reach::knock(socket).and_then(|mut stream| {
+            AtDoor::Installs(co.clone()).goes_to(&mut stream)?;
+            Ok(Side::of(stream))
+        });
+        let mut said = asked.map_err(|error| self.unstarted(&error))?;
+        let (mut why, code) = (String::new(), said.code());
+        // No time is over for it: the door closes with whoever listens there.
+        let read = said.read_to_string(&mut why);
+        let code = *code.lock().whole();
+        match (read, code) {
+            (Ok(_), Some(0)) => Ok(()),
+            (Ok(_), Some(_)) => Err(Stays::Here(why)),
+            (Ok(_), None) => Err(Machine::closed()),
+            (Err(error), _) => Err(self.unstarted(&error)),
+        }
+    }
+
     /// Why a call that `error` stopped sends the run elsewhere: a door that is shut opens again.
     fn unstarted(&self, error: &io::Error) -> Stays {
         let why = format!("the call does not start: {error}");
@@ -492,15 +509,9 @@ impl Reach {
                 let lines = Call::lines(output);
                 Ok((Call::Child(child), Input::Child(input), lines))
             }
-            Reach::Door(socket, program) => {
+            Reach::Door(socket, co) => {
                 let mut stream = Reach::knock(socket)?;
-                match program {
-                    Some(co) => {
-                        stream.write_all(PROGRAM)?;
-                        stream.write_all(co.as_str().as_bytes())?;
-                    }
-                    None => stream.write_all(JOB)?,
-                }
+                AtDoor::Runs(co.clone()).goes_to(&mut stream)?;
                 let side = Side::of(stream.try_clone()?);
                 let input = Input::Door(Pieces(stream.try_clone()?));
                 let code = side.code();
@@ -641,6 +652,13 @@ impl Said {
 /// The file that stands while a run waits for its place, by which the queue's list tells it from one that runs.
 struct Waits<'a>(&'a Path);
 
+impl<'a> Waits<'a> {
+    /// The one at `path`; none where it is not written.
+    fn at(path: &'a Path) -> Option<Waits<'a>> {
+        fs::write(path, "").is_ok().then_some(Waits(path))
+    }
+}
+
 impl Drop for Waits<'_> {
     fn drop(&mut self) {
         if let Err(error) = fs::remove_file(self.0) {
@@ -725,8 +743,8 @@ impl Heard<'_> {
             else {
                 return Some(line);
             };
-            if stands.is_none() && fs::write(waits, "").is_ok() {
-                stands = Some(Waits(waits));
+            if stands.is_none() {
+                stands = Waits::at(waits);
             }
             if before.replace(count) != Some(count) {
                 self.say(&format!(
@@ -773,6 +791,7 @@ impl Heard<'_> {
         let line = self.place(waits).ok_or_else(|| call.closed())?;
         match (line.as_str(), line.strip_prefix(HOLDS)) {
             (LACKS, _) => Ok(Answer::Lacks),
+            (BEGINS, _) => Ok(Answer::Begins),
             (_, Some(held)) => Ok(Answer::Holds(held.parse().ok())),
             _ => Err(Machine::untaken(&line)),
         }
@@ -797,7 +816,7 @@ impl Heard<'_> {
 
     /// Reads what a job says that the program there began, up to its end, which the call's own code tells: the job can print
     /// none.
-    fn by_program(&mut self, call: &mut Call, begun: &str) -> CameTo {
+    fn comes(&mut self, call: &mut Call, begun: &str) -> CameTo {
         if self.each.is_none() {
             self.say(begun);
         }
@@ -822,59 +841,6 @@ impl Heard<'_> {
                 limit: None,
             },
         }
-    }
-
-    /// Reads all that the scripts there say of the job.
-    fn by_scripts(
-        &mut self,
-        call: &mut Call,
-        waits: &Path,
-        begun: &str,
-    ) -> Result<CameTo, Stays> {
-        let first = self.place(waits).ok_or_else(|| call.closed())?;
-        let started = STARTED
-            .captures(&first)
-            .ok_or_else(|| Machine::untaken(&first))?;
-        let word = &started[1];
-        if self.each.is_none() {
-            self.say(begun);
-        }
-        // The machine's own end is its last line, which is no part of the log.
-        let mut held: Option<String> = None;
-        let last = loop {
-            match self.said.next() {
-                Ok(line) => {
-                    if let Some(line) = held.replace(line) {
-                        self.keeps(&line, begun);
-                    }
-                }
-                Err(RecvTimeoutError::Disconnected) => break held,
-                Err(RecvTimeoutError::Timeout) => {
-                    if let Some(line) = held.take() {
-                        self.keeps(&line, begun);
-                    }
-                    break None;
-                }
-            }
-        };
-        let end = last
-            .as_deref()
-            .and_then(|last| ENDED.captures(last))
-            .filter(|end| end["word"] == *word);
-        let code = end
-            .as_ref()
-            .and_then(|end| end.name("code")?.as_str().parse::<u8>().ok())
-            .map(i32::from);
-        let limit = end.and_then(|end| match end.name("limit")?.as_str() {
-            "memory" => Some(Limit::Memory),
-            _ => Some(Limit::Time),
-        });
-        // The call ends with the job's code too.
-        let ended = code.filter(|code| call.code() == Some(*code));
-        if let Some(last) = last.filter(|_| ended.is_none() && limit.is_none()) {
-            self.keeps(&last, begun);
-        }
-        Ok(CameTo { code: ended, limit })
     }
 
     /// The end of each part of a job that `came` to its end.

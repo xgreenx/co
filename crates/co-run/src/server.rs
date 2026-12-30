@@ -49,6 +49,7 @@ use co_core::{
 use rustix::process::getuid;
 
 use crate::away::{
+    Asks,
     BEGINS,
     Fate,
     HOLDS,
@@ -64,12 +65,15 @@ use crate::away::{
 mod fence;
 mod order;
 mod place;
+mod reading;
 
 use fence::Fence;
 use place::Place;
 
 /// The exit code of an order that never runs here.
 const NEVER: u8 = 2;
+/// How long until a run that waits for one of several locks tries them again.
+const TRIES: Duration = Duration::from_secs(1);
 
 /// Why an order did not run to an end of its own.
 #[derive(Debug, thiserror::Error)]
@@ -126,6 +130,10 @@ pub struct Server {
     pub fence: PathBuf,
     /// The program that sets what a repository needs, and starts the command.
     pub prepares: PathBuf,
+    /// The folder of this program, which has the name of the commit that it is built from.
+    pub program: PathBuf,
+    /// The folder with a folder for each version of Foundry.
+    pub foundry: PathBuf,
     /// The kernel's count of what met the memory limit of this process.
     pub events: PathBuf,
     /// How long a command may run.
@@ -143,6 +151,29 @@ struct Caller<R> {
 impl<R: Read> Caller<R> {
     fn says(&mut self, line: &str) -> Result<(), ServerError> {
         writeln!(self.output, "{line}").map_err(ServerError::Caller)
+    }
+
+    /// Takes one of `locks` that no other has, and says each `says` that all are taken.
+    fn one_of(&mut self, locks: &[PathBuf], says: Duration) -> Result<File, ServerError> {
+        let mut told: Option<Instant> = None;
+        // Nothing tells which of them is let go first, so all are tried again and again.
+        loop {
+            for path in locks {
+                let lock = File::create(path).map_err(ServerError::at(path))?;
+                match lock.try_lock() {
+                    Ok(()) => return Ok(lock),
+                    Err(TryLockError::WouldBlock) => {}
+                    Err(TryLockError::Error(error)) => {
+                        return Err(ServerError::at(path)(error));
+                    }
+                }
+            }
+            if told.is_none_or(|told| told.elapsed() >= says) {
+                self.says(WAITS_ONE)?;
+                told = Some(Instant::now());
+            }
+            thread::sleep(TRIES.min(says));
+        }
     }
 
     /// Takes the lock of `path`, and says each `says` that another has it.
@@ -193,6 +224,7 @@ impl Server {
         let home =
             Home::of_env().map_err(ServerError::at(Path::new("the home folder")))?;
         let own = Path::new("/proc/self/cgroup");
+        let program = env::current_exe().map_err(ServerError::at(own))?;
         // A system without control groups counts nothing there.
         let groups = fs::read_to_string(own)
             .if_there()
@@ -203,6 +235,8 @@ impl Server {
             home: home.path().to_owned(),
             fence: "bwrap".into(),
             prepares: "/usr/local/bin/build-repositories".into(),
+            program: program.parent().unwrap_or(&program).to_owned(),
+            foundry: "/opt/foundry".into(),
             events: Path::new("/sys/fs/cgroup")
                 .join(group.unwrap_or_default())
                 .join("memory.events"),
@@ -275,6 +309,22 @@ impl Server {
         runner: &dyn CommandRunner,
     ) -> Result<Fate, ServerError> {
         let order = Order::read(&mut caller.input)?;
+        let answer = match &order.asks {
+            Asks::Run(_) => None,
+            Asks::Read(reading) | Asks::Give(reading) | Asks::Forget(reading) => {
+                Some(self.answer(&order.repo, reading)?)
+            }
+        };
+        match (&order.asks, &answer) {
+            (Asks::Give(_), Some(answer)) => return answer.goes_to(&mut caller.output),
+            (Asks::Forget(_), Some(answer)) => return answer.is_let_go(),
+            (Asks::Read(_), Some(answer)) if answer.is_there() => {
+                caller.says(BEGINS)?;
+                caller.says("it was read before")?;
+                return Ok(Fate::Ended(0));
+            }
+            _ => {}
+        }
         if !self.prepares.is_file() {
             let why = format!("the machine has no {}", self.prepares.display());
             return Err(ServerError::Refused(why));
@@ -293,25 +343,36 @@ impl Server {
         let taken = began.elapsed();
         let began = Instant::now();
         let (tree, pack) = caller.files(folder.held())?;
-        if let Err(error) = folder.lay(&tree, pack) {
-            // What it says it holds may not all be there: it begins anew at the next run.
-            place.forgets();
-            return Err(error.into());
-        }
+        // What it says it holds may not all be there: it begins anew at the next run.
+        let commit = folder.lay(&tree, pack).inspect_err(|_| place.forgets())?;
         let laid = began.elapsed();
-        let first = [self.prepares.display().to_string(), order.repo.to_string()];
-        let words: Vec<String> = first.into_iter().chain(order.command).collect();
         let fence = Fence {
             server: self,
             place: &place,
         };
         fence.made()?;
-        let command = fence.around(&words);
+        let (command, turn) = match (order.asks, &answer) {
+            (Asks::Run(words), _) => {
+                let first = [self.prepares.display().to_string(), order.repo.to_string()];
+                let words: Vec<String> = first.into_iter().chain(words).collect();
+                (fence.around(&[], &words), None)
+            }
+            (Asks::Read(reading), _) => {
+                let command = fence.reads(&order.repo, &reading, &commit)?;
+                let turn = caller.one_of(&self.readings(), self.says)?;
+                (command, Some(turn))
+            }
+            (Asks::Give(_) | Asks::Forget(_), _) => return Err(ServerError::Left),
+        };
         place.runs()?;
         let (taken, laid) = (taken.as_millis(), laid.as_millis());
         caller.says(&format!("{TOOK}{taken} {laid}"))?;
         caller.says(BEGINS)?;
         let fate = self.runs(command, &caller.output, caller.input);
+        drop(turn);
+        if let (Ok(Fate::Ended(0)), Some(answer)) = (&fate, &answer) {
+            answer.keeps(&place)?;
+        }
         drop(lock);
         fate
     }

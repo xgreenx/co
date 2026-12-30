@@ -75,7 +75,6 @@ use co_usage::{
 use co_watch::{
     appapprovals::ApprovalNews,
     callersindex::{
-        Compiles,
         IndexHeard,
         IndexNews,
     },
@@ -237,7 +236,7 @@ pub struct Common<'d> {
     /// What it heard, for the duty.
     pub indexes_heard: IndexHeard,
     /// What makes those indexes, for the duty and for what is about to be pushed.
-    pub compiler: Arc<dyn Compiles>,
+    pub compiler: Arc<AwayCompiler>,
     /// What hears that GitHub ended the tests of a run on its Mac; none where the queue's folder can't be had.
     pub hosted: Option<Arc<HostedNews>>,
     /// What it heard, for the duty.

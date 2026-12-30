@@ -3,6 +3,7 @@
 //! would start a program outside.
 
 use std::{
+    ffi::OsString,
     fs::{
         self,
         File,
@@ -40,7 +41,11 @@ use crate::away::Fate;
 /// Where the files of each run stand, below the home folder.
 const CHECKOUT: &str = "checkout";
 /// What of the home folder a run reads and never writes: the programs that the lints start, and what they read of a commit.
-const KEPT: [&str; 2] = ["programs", "answers"];
+const KEPT: [&str; 2] = [PROGRAMS, ANSWERS];
+/// The programs of `co`, each in a folder named by its commit.
+const PROGRAMS: &str = "programs";
+/// What was read, by repository and commit.
+pub(crate) const ANSWERS: &str = "answers";
 
 /// The fence of one run.
 pub(crate) struct Fence<'a> {
@@ -58,8 +63,8 @@ impl Fence<'_> {
         Ok(())
     }
 
-    /// `words` within it.
-    pub(crate) fn around(&self, words: &[String]) -> Command {
+    /// `words` within it, where `more` are further words of the fence's own.
+    pub(crate) fn around(&self, more: &[OsString], words: &[String]) -> Command {
         let home = &self.server.home;
         let at = home.join(CHECKOUT);
         let mut command = Command::new(&self.server.fence);
@@ -72,6 +77,7 @@ impl Fence<'_> {
             command.arg("--ro-bind").args([&kept, &kept]);
         }
         command
+            .args(more)
             .args(["--unsetenv", "XDG_RUNTIME_DIR"])
             .args(["--unsetenv", "DBUS_SESSION_BUS_ADDRESS"])
             .args(["--unshare-pid", "--die-with-parent"])

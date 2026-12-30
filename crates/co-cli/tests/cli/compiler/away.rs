@@ -1,4 +1,4 @@
-//! The index that the daemon has another machine make: two scripts stand in for the calls to it, and one for this machine's own
+//! The index that the daemon has another machine make: a script stands in for the calls to it, and one for this machine's own
 //! build, which says that it was started.
 
 use std::{
@@ -18,7 +18,6 @@ use std::{
         Mutex,
     },
     thread,
-    time::Duration,
 };
 
 use co_callers::{
@@ -45,11 +44,7 @@ use co_github::{
     Mirrors,
     Source,
 };
-use co_run::{
-    Calls,
-    Machine,
-    Reach,
-};
+use co_run::Calls;
 use co_watch::callersindex::{
     Compiles as _,
     Left,
@@ -78,30 +73,27 @@ threads = 4
 /// What the search before a push refuses.
 const REFUSED: &str = "[threads]\nrefuse = ['ghp_[A-Za-z0-9]{36,}']\n[notes]\nrefuse = ['(?i)token=(?P<mixed>\\w{8,})']\n";
 
-/// What the other machine does with an order: it keeps it, and has read the commit a moment later.
-const ORDERS: &str = r#"at=$(dirname "$0")
-read -r count
-order=
-for ((n = 0; n < count; n++)); do IFS= read -r -d '' word; order+="$word|"; done
-read -r size
-head -c "$size" > /dev/null
-sleep 0.2
-echo "$order" >> "$at/orders"
-[ ! -e "$at/lacking" ] || { echo 'refused: it is full'; exit 2; }
-touch "$at/read"
-echo 'started 7 0123456789abcdef0123456789abcdef'
-printf '\nended 0123456789abcdef0123456789abcdef 0 1\n'
-"#;
-
-/// What it does with a question for an answer. One that it forgets is another the next time, where that lies beside it.
-const GIVES: &str = r#"at=$(dirname "$0")
-case $(tr '\0' '|') in *'|co-lints|forget|'*)
-  rm "$at/read"
-  [ ! -e "$at/next" ] || mv "$at/next" "$at/answer"
-  exit ;;
+/// What the other machine does with an order: it notes each commit that it reads, and has read it a moment later. An answer that
+/// it forgets is another the next time, where that lies beside it.
+const PROGRAM: &str = r#"at=$(dirname "$0")
+read -r order
+case $order in
+  *'"asks":{"give"'*)
+    [ -e "$at/read" ] || exit 3
+    cat "$at/answer" ;;
+  *'"asks":{"forget"'*)
+    rm "$at/read"
+    [ ! -e "$at/next" ] || mv "$at/next" "$at/answer" ;;
+  *'"asks":{"read"'*)
+    echo 'holds nothing'
+    read -r tree size
+    head -c "$size" > /dev/null
+    sleep 0.2
+    echo "$order" >> "$at/orders"
+    [ ! -e "$at/lacking" ] || { echo 'refused: it is full'; exit 2; }
+    touch "$at/read"
+    echo begins ;;
 esac
-[ -e "$at/read" ] || exit 3
-cat "$at/answer"
 "#;
 
 /// A home folder with a clone of a repository that GitHub shows.
@@ -134,8 +126,7 @@ impl World {
             ("build/lanes.toml", LANES),
             ("build/company.words", "Xyzzy\n"),
             ("build/approvals.toml", REFUSED),
-            ("server/order", ORDERS),
-            ("server/give", GIVES),
+            ("server/program", PROGRAM),
         ] {
             fs::write(home.path().join(file), text)?;
         }
@@ -179,19 +170,10 @@ impl World {
     }
 
     fn calls(folder: &Path) -> Calls {
-        let by = |script: &str| {
-            let script = folder.join(script).display().to_string();
-            vec!["/bin/bash".to_owned(), script]
-        };
+        let program = folder.join("program").display().to_string();
         Calls {
-            machine: Machine {
-                call: Reach::Program(by("order")),
-                program: None,
-                opens: Duration::from_secs(20),
-                silent: Duration::from_secs(20),
-                kept: 1000,
-            },
-            gives: by("give"),
+            program: vec!["/bin/bash".to_owned(), program],
+            installs: vec!["/usr/bin/false".to_owned()],
         }
     }
 
@@ -211,7 +193,7 @@ impl World {
                 source: Source::github(FetchLogin::Nobody),
                 forks: Arc::default(),
             },
-            calls: |folder| Ok(World::calls(folder)),
+            calls: |folder, _| Ok(World::calls(folder)),
             github: format!("file://{}", self.at("github").display()),
             searched: self.at("searched"),
             building: Mutex::default(),

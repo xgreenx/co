@@ -277,7 +277,7 @@ impl Common<'_> {
                     ),
                     self.daemon.mirrors(CopyUse::Pushes),
                     Arc::clone(&self.open_changes) as Arc<dyn Reviewed>,
-                    Arc::clone(&self.compiler),
+                    self.compiler.clone(),
                     Arc::clone(&self.indexes),
                 )),
                 waiting: AtomicUsize::default(),

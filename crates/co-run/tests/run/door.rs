@@ -5,14 +5,16 @@ use std::{
     fs,
     io::{
         self,
-        Read as _,
         Write as _,
     },
     os::unix::net::{
         UnixListener,
         UnixStream,
     },
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
     sync::mpsc,
     thread,
     time::Duration,
@@ -20,7 +22,7 @@ use std::{
 
 use co_fixtures::Program as _;
 use co_run::{
-    JOB,
+    AtDoor,
     Job,
     Machine,
     Offers,
@@ -37,13 +39,14 @@ use nix::{
 use tempfile::TempDir;
 
 use super::{
+    Plain,
     TAKES,
-    Tar,
 };
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
-const WORD: &str = "0123456789abcdef0123456789abcdef";
+/// The commit of the caller's program.
+const CO: &str = "3333333333333333333333333333333333333333";
 
 /// A door behind which `script` is the call.
 struct Door {
@@ -54,6 +57,14 @@ struct Door {
 
 impl Door {
     fn of(script: &str) -> Outcome<Door> {
+        Door::with(script, |_| Err(Stays::Here("nobody asks".to_owned())))
+    }
+
+    /// The same, where `installs` brings the program there: it gets the folder of `script`.
+    fn with(
+        script: &str,
+        installs: impl Fn(&Path) -> Result<(), Stays> + Send + 'static,
+    ) -> Outcome<Door> {
         let (came_to, relayed) = mpsc::channel();
         let door = Door {
             folder: tempfile::tempdir()?,
@@ -64,15 +75,21 @@ impl Door {
         let listener = UnixListener::bind(door.socket())?;
         let machine = Machine {
             call: Reach::Program(vec![call.display().to_string()]),
-            ..Machine::through(PathBuf::new(), None)
+            ..Machine::through(PathBuf::new(), CO.parse()?)
         };
+        let folder = door.folder.path().to_owned();
         thread::spawn(move || {
             while let Ok((mut caller, _)) = listener.accept() {
-                let mut word = [0; JOB.len()];
-                let named = caller.read_exact(&mut word).is_ok() && word == *JOB;
-                if named {
-                    let (machine, came_to) = (machine.clone(), came_to.clone());
-                    thread::spawn(move || came_to.send(machine.relays(&caller)));
+                match AtDoor::read(&mut caller) {
+                    Ok(Some(AtDoor::Runs(_))) => {
+                        let (machine, came_to) = (machine.clone(), came_to.clone());
+                        thread::spawn(move || came_to.send(machine.relays(&caller)));
+                    }
+                    Ok(Some(AtDoor::Installs(_))) => {
+                        // A caller that is gone hears nothing.
+                        let _ = AtDoor::installed(caller, installs(&folder));
+                    }
+                    Ok(None) | Err(_) => {}
                 }
             }
         });
@@ -105,13 +122,13 @@ impl Door {
         };
         let machine = Machine {
             silent,
-            ..Machine::through(self.socket(), None)
+            ..Machine::through(self.socket(), CO.parse()?)
         };
         let mut log = Vec::new();
         let waits = self.folder.path().join("waits");
         let ended = machine.run(
             &job,
-            &Tar(files),
+            &Plain(files),
             &waits,
             &mut [Part {
                 command: &job.command,
@@ -132,8 +149,8 @@ fn a_job_goes_through_the_door_whole_and_its_end_comes_back() -> Outcome {
     let long = "x".repeat(300_000);
     for code in [0, 101] {
         let door = Door::of(&format!(
-            "{TAKES}\nhead -c \"$size\" > \"$(dirname \"$0\")/sent\"\necho 'started 7 {WORD}'\necho 'test result: ok. 3 passed; 0 failed'\nhead -c \
-             300000 /dev/zero | tr '\\0' y\necho\necho 'ended {WORD} {code} 9'\nexit {code}\n"
+            "{TAKES}\nhead -c \"$size\" > \"$(dirname \"$0\")/sent\"\necho begins\necho 'test result: ok. 3 passed; 0 failed'\nhead -c \
+             300000 /dev/zero | tr '\\0' y\nexit {code}\n"
         ))?;
         let (ended, log) = door.run(long.as_bytes(), Duration::from_secs(20))?;
         assert_eq!(ended, Ok(code));
@@ -144,11 +161,11 @@ fn a_job_goes_through_the_door_whole_and_its_end_comes_back() -> Outcome {
     Ok(())
 }
 
-/// The machine's last line counts only with the call's own code. Break: take a side without an end for a good one.
+/// Break: take a call that broke off for a good end.
 #[test]
-fn an_end_that_the_call_does_not_confirm_is_a_lost_machine() -> Outcome {
+fn a_call_that_breaks_off_is_a_lost_machine() -> Outcome {
     let door = Door::of(&format!(
-        "{TAKES}\necho 'started 7 {WORD}'\necho 'test result: ok. 3 passed; 0 failed'\necho 'ended {WORD} 0 9'\nexit 255\n"
+        "{TAKES}\necho begins\necho 'test result: ok. 3 passed; 0 failed'\nexit 255\n"
     ))?;
     let (ended, _) = door.run(b"files", Duration::from_secs(20))?;
     assert!(matches!(ended, Err(Stays::Lost(_))), "{ended:?}");
@@ -161,7 +178,7 @@ fn an_end_that_the_call_does_not_confirm_is_a_lost_machine() -> Outcome {
 fn a_caller_that_is_gone_ends_the_call() -> Outcome {
     for output in ["", "exec >&-\n"] {
         let door = Door::of(&format!(
-            "exec 9> \"$(dirname \"$0\")/lives\"\n{TAKES}\necho 'started 7 {WORD}'\n{output}exec sleep 60\n"
+            "exec 9> \"$(dirname \"$0\")/lives\"\n{TAKES}\necho begins\n{output}exec sleep 60\n"
         ))?;
         let lives = door.folder.path().join("lives");
         mkfifo(&lives, Mode::S_IRWXU)?;
@@ -187,10 +204,10 @@ fn a_call_that_talks_on_and_takes_no_files_ends_with_its_caller() -> Outcome {
     // It reads to its end once the call, which holds it open, is gone.
     thread::spawn(move || ended.send(fs::read(lives)));
     let mut caller = UnixStream::connect(door.socket())?;
-    caller.write_all(JOB)?;
+    caller.write_all(format!("run\n{CO}").as_bytes())?;
     caller.write_all(&u32::try_from(files.len())?.to_be_bytes())?;
     caller.write_all(&files)?;
-    caller.read_exact(&mut vec![0; 0x1_0000])?;
+    io::Read::read_exact(&mut caller, &mut vec![0; 0x1_0000])?;
     drop(caller);
     end.recv_timeout(Duration::from_secs(20))??;
     Ok(())
@@ -235,7 +252,7 @@ fn a_refused_sign_in_is_no_closed_machine() -> Outcome {
         assert_eq!(door.relays()?, relayed, "{says} {code}");
     }
     let door = Door::of(&format!(
-        "{TAKES}\necho 'started 7 {WORD}'\necho 'job: Permission denied (publickey).' >&2\nexit 255\n"
+        "{TAKES}\necho begins\necho 'job: Permission denied (publickey).' >&2\nexit 255\n"
     ))?;
     let (ended, _) = door.run(b"files", Duration::from_secs(20))?;
     assert_eq!(ended, Err(Stays::Lost(Vec::new())));
@@ -247,7 +264,7 @@ fn a_refused_sign_in_is_no_closed_machine() -> Outcome {
 #[test]
 fn a_shut_door_is_no_reason_to_run_here() -> Outcome {
     let folder = tempfile::tempdir()?;
-    let nowhere = Machine::through(folder.path().join("none/door"), None);
+    let nowhere = Machine::through(folder.path().join("none/door"), CO.parse()?);
     let job = Job {
         repo: "ada/tool".parse()?,
         commit: "1".repeat(40).parse()?,
@@ -260,7 +277,7 @@ fn a_shut_door_is_no_reason_to_run_here() -> Outcome {
     let waits = folder.path().join("waits");
     let ended = nowhere.run(
         &job,
-        &Tar(&[]),
+        &Plain(&[]),
         &waits,
         &mut [Part {
             command: &job.command,
@@ -269,5 +286,40 @@ fn a_shut_door_is_no_reason_to_run_here() -> Outcome {
         }],
     );
     assert!(matches!(ended, Err(Stays::Shut(_))), "{ended:?}");
+    Ok(())
+}
+
+/// Breaks: send a job elsewhere, or call it lost, where the machine lacks this version; bring that there for each job; send it
+/// again and again; or leave out why it did not come.
+#[test]
+fn a_machine_that_lacks_this_version_gets_it_before_the_job() -> Outcome {
+    let script = format!(
+        "[ -e \"${{0%/*}}/there\" ] || {{ echo 'lacks the program'; exit 3; }}\n{TAKES}\necho begins\necho 'test result: ok. 3 \
+         passed; 0 failed'\nexit 0\n"
+    );
+    let silent = Duration::from_secs(20);
+    let door = Door::with(&script, |folder| {
+        let there = folder.join("there");
+        assert!(!there.exists(), "it is brought twice");
+        fs::write(there, "").map_err(|error| Stays::Here(error.to_string()))
+    })?;
+    let (ended, log) = door.run(b"files", silent)?;
+    assert_eq!(ended, Ok(0));
+    assert_eq!(
+        log.matches("builds its part of this version first").count(),
+        1
+    );
+    let (ended, log) = door.run(b"files", silent)?;
+    assert_eq!(ended, Ok(0));
+    assert!(!log.contains("this version"), "{log}");
+
+    let why = Stays::Here("no space is left".to_owned());
+    let fails = why.clone();
+    let door = Door::with(&script, move |_| Err(fails.clone()))?;
+    assert_eq!(door.run(b"files", silent)?.0, Err(why));
+    let door = Door::with(&script, |_| Ok(()))?;
+    let (ended, _) = door.run(b"files", silent)?;
+    let still = "the other machine still lacks this version";
+    assert_eq!(ended, Err(Stays::Here(still.to_owned())));
     Ok(())
 }

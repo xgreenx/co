@@ -952,7 +952,7 @@ impl Daemon {
         let runs = common.runs_told();
         let slack = chat.map(|chat| self.slack_door(chat)).transpose()?;
         let sends = self.sends(&common.room, &common.staff, Arc::clone(&common.clock));
-        let calls = self.calls_door(Arc::clone(&common.identify), sends)?;
+        let calls = self.calls_door(&common, sends)?;
         tracing::debug!(
             "co daemon: bound {} ms after its start",
             began.elapsed().as_millis()
@@ -997,7 +997,7 @@ impl Daemon {
     /// The door to the other machine; none but in the company's own daemon.
     fn calls_door(
         &self,
-        identify: Arc<dyn Identify>,
+        common: &Common,
         sends: WatcherSends,
     ) -> Result<Option<(Calls, UnixListener)>, Refusal> {
         if self.serves != Serves::Company {
@@ -1005,13 +1005,17 @@ impl Daemon {
         }
         let program = env::current_exe()
             .map_err(|e| Refusal::new(format!("co daemon: this binary's path: {e}")))?;
+        let compiler = Arc::clone(&common.compiler);
         let calls = Calls {
             refusals: Refusals {
                 sends,
                 told: AtomicBool::new(false),
             },
-            installed: Installed { identify },
+            installed: Installed {
+                identify: Arc::clone(&common.identify),
+            },
             program,
+            brings: Arc::new(move |co| compiler.brings(co)),
         };
         let listener = Listening {
             command: "co daemon",
@@ -1019,6 +1023,10 @@ impl Daemon {
             socket: Calls::socket(&self.home, &self.id),
         }
         .bind()?;
+        let begun = Arc::clone(&common.compiler).begins();
+        begun.map_err(|e| {
+            Refusal::new(format!("co daemon: what brings the program there: {e}"))
+        })?;
         Ok(Some((calls, listener)))
     }
 

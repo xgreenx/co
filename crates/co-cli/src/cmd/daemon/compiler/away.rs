@@ -6,6 +6,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    io,
     path::{
         Path,
         PathBuf,
@@ -14,6 +15,8 @@ use std::{
         Arc,
         Mutex,
     },
+    thread,
+    time::Instant,
 };
 
 use co_callers::{
@@ -42,6 +45,7 @@ use co_run::{
     Away,
     Calls,
     Held,
+    Install,
     Lanes,
     Leaves,
     Reads,
@@ -80,13 +84,13 @@ pub struct AwayCompiler {
     pub co: Option<Sha>,
     /// Where the files of that commit come from.
     pub source: Mirrors,
-    /// How the machine is called that a folder describes: [`Calls::of`].
-    pub calls: fn(&Path) -> Result<Calls, Stays>,
+    /// How the machine is called that a folder describes, for the program of a commit: [`Calls::of`].
+    pub calls: fn(&Path, &Sha) -> Result<Calls, Stays>,
     /// Where strangers read the repositories.
     pub github: String,
     /// The folder that keeps which commits the search passed.
     pub searched: PathBuf,
-    /// Held while the other machine builds the `co` of this version.
+    /// Held while the other machine builds the `co` of this version, so that whoever waits for it asks once it stands.
     pub building: Mutex<()>,
     /// The commits that are read now: whoever wants one of them too waits, and finds its answer.
     pub under_way: Mutex<UnderWay>,
@@ -202,8 +206,7 @@ impl AwayCompiler {
         let folder = own.home.path().join(folder);
         let reads = Reads {
             away: self.away((leaves, &runners), &search, &git),
-            calls: (self.calls)(&folder)?,
-            building: &self.building,
+            program: (self.calls)(&folder, co)?.program,
         };
         let line = OwnCompiler::name(place);
         let words = OwnCompiler::words(read.by);
@@ -229,12 +232,65 @@ impl AwayCompiler {
                 }
             }
         }
-        reads.read(&wanted, || self.program(co))?;
+        reads.read(&wanted, || self.brings(co))?;
         let packed = reads.given(&wanted, MOST_PACKED)?;
         let packed = packed.ok_or_else(|| {
             Refusal::new("the other machine read it, and has no answer of it")
         })?;
         Ok(reads_as(&packed)?)
+    }
+
+    /// Has the other machine build the program of this version, unless it stands there. No other commit's is built for a caller
+    /// that names one.
+    pub fn brings(&self, co: &Sha) -> Result<(), Stays> {
+        if self.co.as_ref() != Some(co) {
+            return Err(Stays::Shut(
+                "the daemon is of another version than this program".to_owned(),
+            ));
+        }
+        let own = &self.own;
+        let unread = |error: String| Stays::Here(error);
+        let nowhere = || Stays::Here("the settings name no other machine".to_owned());
+        let lanes = Lanes::if_there(&own.build);
+        let lanes = lanes.map_err(|error| unread(error.to_string()))?;
+        let lanes = lanes.ok_or_else(nowhere)?;
+        let (leaves, folder) =
+            lanes.leaving().zip(lanes.machine()).ok_or_else(nowhere)?;
+        let calls = (self.calls)(&own.home.path().join(folder), co)?;
+        let names = Names::of(&own.build, &own.home, own.env.clone());
+        let search = NameSearch(names.map_err(|error| unread(error.to_string()))?);
+        let git = System::default();
+        let runners = Runners::readable(&own.build);
+        let building = self.building.lock().whole();
+        let began = Instant::now();
+        let (repo, git_dir) = self.program(co)?;
+        let install = Install {
+            away: self.away((leaves, &runners), &search, &git),
+            of: Held {
+                repo: &repo,
+                git_dir: &git_dir,
+                commit: co,
+                base: None,
+            },
+        };
+        install.goes(&calls.installs)?;
+        drop(building);
+        tracing::info!(%co, took = ?began.elapsed(), "the other machine has the program of this version");
+        Ok(())
+    }
+
+    /// Has it brought there at once, beside all else.
+    pub fn begins(self: Arc<Self>) -> io::Result<()> {
+        let Some(co) = self.co.clone() else {
+            return Ok(());
+        };
+        let brings = move || {
+            if let Err(why) = self.brings(&co) {
+                tracing::warn!(%why, "the first run brings this version to the other machine");
+            }
+        };
+        let thread = thread::Builder::new().name("co install".to_owned());
+        thread.spawn(brings).map(drop)
     }
 
     /// What may leave for it.
