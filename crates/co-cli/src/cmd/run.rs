@@ -5,13 +5,17 @@ use std::{
         Cell,
         OnceCell,
     },
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     fs,
     io::{
         self,
         Write as _,
     },
+    iter,
     os::{
         fd::AsFd as _,
         unix::net::UnixStream,
@@ -600,6 +604,31 @@ impl<'c, 'e> Queue<'c, 'e> {
                 Ok(())
             }
         }
+    }
+
+    /// Of `owners`, those whom no message tells the end of a run. The tasks are read only where the staff does not tell.
+    fn unreached<'o>(
+        &self,
+        owners: impl Iterator<Item = &'o str>,
+    ) -> Result<BTreeSet<&'o str>, Refusal> {
+        let store = self.company.reader()?;
+        let roster = store.roster()?;
+        let mut off: BTreeSet<_> = owners
+            .filter(|owner| roster.member(owner).is_none())
+            .collect();
+        if !off.is_empty() {
+            let directory = Directory::load(store)?;
+            off.retain(|owner| directory.hears(owner).is_none());
+        }
+        Ok(off)
+    }
+
+    /// What tells the end of run `id` where no message does.
+    fn end_unsent(id: u64) -> String {
+        format!(
+            "No message tells the end of run {id}, whose owner is not on the staff: `co run show {id}` prints it once the \
+             run is over.\n"
+        )
     }
 
     /// Adds a run and starts its process, which waits for the turn.
@@ -1357,11 +1386,17 @@ impl AddArgs {
                     before,
                     waits,
                 } = ready;
+                let is_reached =
+                    queue.unreached(iter::once(what.owner.as_str()))?.is_empty();
                 let id = queue.start(*what)?;
-                Added::Queued(format!(
-                    "{before}run {id} {waits}. Its end comes to you as a message with each place that failed: go on with \
-                     other work, or end your turn. `co run show {id}` prints it too, once the run is over.\n"
-                ))
+                let end = match is_reached {
+                    true => format!(
+                        "Its end comes to you as a message with each place that failed: go on with other work, or end your \
+                         turn. `co run show {id}` prints it too, once the run is over.\n"
+                    ),
+                    false => Queue::end_unsent(id),
+                };
+                Added::Queued(format!("{before}run {id} {waits}. {end}"))
             }
             Found::Answered(answer) => Added::Answered(answer),
             Found::Nothing(said) => Added::Nothing(said),
@@ -1687,9 +1722,16 @@ impl ListArgs {
             let named = self.ids.iter().map(|id| queue.runs.one(*id));
             let named = named.collect::<Result<Vec<_>, _>>()?;
             let mut told = lines(&named, &|push| queue.runs.checks_of(push))?;
-            if named.iter().any(|seen| seen.state.open()) {
+            let open: Vec<_> = named.iter().filter(|seen| seen.state.open()).collect();
+            let unreached = queue
+                .unreached(open.iter().map(|seen| seen.entry.what.owner.as_str()))?;
+            let (asked, heard): (Vec<_>, Vec<_>) = open
+                .into_iter()
+                .partition(|seen| unreached.contains(seen.entry.what.owner.as_str()));
+            if !heard.is_empty() {
                 told.push_str("A message tells the owner of a run its end: nobody asks for it here.\n");
             }
+            told.extend(asked.iter().map(|seen| Queue::end_unsent(seen.entry.id)));
             return Ok(told);
         }
         let mut seen = match self.all {
