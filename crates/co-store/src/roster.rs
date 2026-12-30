@@ -264,6 +264,20 @@ pub struct Laid {
     /// Whether it began empty, where a stored one goes on otherwise.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub anew: bool,
+    /// When a stored one that goes on began empty: `Some(None)` where nobody knows it, none where the line does not say.
+    #[serde(
+        default,
+        deserialize_with = "Laid::said",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub began: Option<Option<At>>,
+}
+
+impl Laid {
+    /// What a line says of the beginning: a `null` there says that nobody knows it.
+    fn said<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Option<At>>, D::Error> {
+        Option::deserialize(from).map(Some)
+    }
 }
 
 /// The conversation that lies in a chat for the summaries of its actions alone. The daemon alone writes it: it lets the member
@@ -816,10 +830,11 @@ impl Roster {
                 session,
                 folder,
                 anew,
+                began,
             }) => {
                 if let Some(running) = self.running.get(&session) {
                     self.holdings
-                        .laid(&running.conversation, anew.then_some(at));
+                        .laid(&running.conversation, anew.then_some(Some(at)).or(began));
                 }
                 if let Some(folder) = folder {
                     self.folders.insert(session.clone(), folder);

@@ -366,6 +366,8 @@ struct Found {
     knows: Vec<Action>,
     /// Whether the daemon began it.
     begun: bool,
+    /// When it began empty; none for a new one, and where the log does not tell it.
+    began: Option<At>,
     /// Where it lies; a new one begins where none lies, or one that the cache holds no more.
     lies: Option<PathBuf>,
     /// The one in the store that a new one begins in the place of.
@@ -382,6 +384,8 @@ struct Written {
     laid: bool,
     /// Whether that one begins empty.
     anew: bool,
+    /// When it began, where it is a stored one; none where the log does not tell it.
+    began: Option<At>,
     /// What the one that the chat ran knows and whether the daemon began it, where the log says something else of what the store
     /// has by the same action.
     left: Option<(Vec<Action>, bool)>,
@@ -605,6 +609,7 @@ impl Conversations {
         let mut found = Found {
             knows: vec![action.clone()],
             begun: false,
+            began: roster.began(action),
             lies: (own.is_file() && one.fits(roster.content(action)))
                 .then(|| own.clone()),
             past: None,
@@ -612,6 +617,7 @@ impl Conversations {
         if let Some((first, stored)) = kept {
             let (known, begun) = roster.content(first);
             found.begun = begun;
+            found.began = roster.began(first);
             // The chat's own one takes that place.
             found.knows = match stored == away {
                 true => under_own(known),
@@ -627,6 +633,7 @@ impl Conversations {
             found.lies = found.lies.or(lies.map(|lies| lies.path().to_owned()));
             found.knows = under_own(known);
             found.begun = begun && found.knows == known;
+            found.began = roster.conversation_began(left.conversation);
         }
         if let Some(lies) = &found.lies {
             let transcript = Transcript::at(lies.clone());
@@ -639,6 +646,7 @@ impl Conversations {
         }
         if found.lies.is_none() {
             (found.knows, found.begun) = (vec![action.clone()], true);
+            found.began = None;
         }
         Ok(found)
     }
@@ -977,6 +985,7 @@ impl<C: Chats> Exchange<C> {
                 knows: known,
                 laid: false,
                 anew: false,
+                began: None,
                 left: None,
             }));
         }
@@ -1031,13 +1040,17 @@ impl<C: Chats> Exchange<C> {
             self.notes(&one.conversation, &away, Way::Away)?;
             one.file.move_to(&away)?;
         }
-        let kept = Action::keeper(&known).map(|keeper| roster.content(keeper));
-        let is_told_else = kept.is_some_and(|kept| kept != (&*known, begun));
+        // Another one that the same action keeps may know the same: when each began tells them apart.
+        let is_told_else = Action::keeper(&known).is_some_and(|keeper| {
+            roster.content(keeper) != (&*known, begun)
+                || roster.began(keeper) != roster.conversation_began(&one.conversation)
+        });
         Ok(Some(Written {
             knows: found.knows,
             begun: found.begun,
             laid: true,
             anew: found.lies.is_none(),
+            began: found.began,
             left: is_told_else.then_some((known, begun)),
         }))
     }
@@ -1078,6 +1091,7 @@ impl<C: Chats> Exchange<C> {
             session: session.to_owned(),
             folder: Some(one.folder.clone()),
             anew: written.anew,
+            began: (!written.anew).then_some(written.began),
         });
         let laid = written.laid.then_some(laid);
         let exchanged = left.into_iter().chain([began, holds]).chain(laid);

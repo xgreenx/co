@@ -185,6 +185,7 @@ impl Company {
             session: format!("local_{key}"),
             folder: None,
             anew: true,
+            began: None,
         });
         let store = self.folder.store();
         store.write(|write| write.add_rows(slice::from_ref(&laid), "staff"))?;
@@ -683,6 +684,32 @@ fn a_row_that_goes_back_to_its_own_conversation_is_told_what_that_lacks() -> Out
     assert_eq!(daemon.new_for("developer")?, ["all is plain"]);
 
     company.goes_on("developer", "of-b", &[])?;
+    let daemon = company.daemon()?;
+    daemon.works("local_developer", &[&b])?;
+    assert_eq!(daemon.new_for("developer")?, ["all is plain"]);
+    assert_eq!(daemon.new_for("developer")?, [""; 0], "once");
+    Ok(())
+}
+
+/// Break: go by the beginning of what the row that is left keeps by itself, and what that one was told counts for this one.
+#[test]
+fn a_conversation_that_lost_its_first_row_is_told_what_it_lacks() -> Outcome {
+    let company = Company::open()?;
+    company.begins("developer", "developer")?;
+    let daemon = company.daemon()?;
+    let b = company.work_on("B");
+    for (conversation, rows) in [("of-b", &["B"][..]), ("of-a", &["A", "B"])] {
+        company.goes_on("developer", conversation, rows)?;
+        daemon.works("local_developer", &[&b])?;
+        assert_eq!(daemon.new_for("developer")?, [""; 0]);
+    }
+    company.goes_on("developer", "of-b", &[])?;
+    let standing = Reach::of(Level::Company, Ends::Replaced)?;
+    company.decide_for("all is plain", standing, None)?;
+    assert_eq!(daemon.new_for("developer")?, ["all is plain"]);
+
+    // Another member took the other row.
+    company.goes_on("developer", "of-a", &["B"])?;
     let daemon = company.daemon()?;
     daemon.works("local_developer", &[&b])?;
     assert_eq!(daemon.new_for("developer")?, ["all is plain"]);
