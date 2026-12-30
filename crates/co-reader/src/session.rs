@@ -620,7 +620,7 @@ impl Reader<'_> {
             prompt: &prompt,
             tools: "",
         };
-        Ok(session.argv(&[&["--effort", "high"], &bounds.flags()[..]].concat()))
+        Ok(session.argv(&[&["--effort", "medium"], &bounds.flags()[..]].concat()))
     }
 
     fn session(&self) -> Env {
