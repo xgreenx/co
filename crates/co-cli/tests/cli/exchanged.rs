@@ -39,6 +39,7 @@ use co_core::{
     Pid,
     Refusal,
     SessionRecord,
+    SessionRecords,
     StaffLimits,
     SystemClock,
     Taken,
@@ -100,7 +101,10 @@ use co_watch::{
         Followed,
         OpenSeat,
     },
-    conversations::exchange::Chats as _,
+    conversations::{
+        exchange::Chats as _,
+        stirs::Stirs,
+    },
     duty::news::Bell,
 };
 use serde_json::value::to_raw_value;
@@ -321,7 +325,9 @@ impl Case {
         let home = Home::at(self.home.path());
         let hearing =
             StoreHearing::of(&home, Arc::clone(&self.staff), Arc::new(SystemClock));
+        let records = SessionRecords(home.claude_sessions());
         LiveChats {
+            stirs: Stirs::of(records, Bell::hung().0).expect("a listener"),
             looks: self.looks(),
             board: self.board.clone(),
             processes: ChatProcesses {

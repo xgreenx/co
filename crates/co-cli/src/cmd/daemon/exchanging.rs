@@ -56,6 +56,7 @@ use co_watch::{
             Next,
         },
         research::Offers,
+        stirs::Stirs,
     },
     duty::Duty as _,
     kernel::Kernel,
@@ -80,6 +81,8 @@ pub struct LiveChats {
     pub board: CallBoard,
     /// Their processes.
     pub processes: ChatProcesses,
+    /// What tells the exchange that one of them rests or ended.
+    pub stirs: Stirs,
 }
 
 /// The processes that run the members' chats.
@@ -292,6 +295,13 @@ impl Chats for LiveChats {
 
     fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
         self.processes.keeps(session)
+    }
+
+    fn awaits(&self, session: &str) -> Result<(), Refusal> {
+        for record in self.processes.live(session)? {
+            self.stirs.awaits(record);
+        }
+        Ok(())
     }
 
     fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {
