@@ -681,6 +681,85 @@ fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
     Ok(())
 }
 
+/// Breaks: leave a caller that changed too untold, or call a function its own caller; say that all callers of a name are here
+/// where one is not, or where they are not known; or hide in the first lines that callers are left out, how many, or what
+/// prints them.
+#[test]
+fn the_first_lines_say_whose_callers_are_all_here() -> Outcome {
+    let long = |line: usize| format!("step({line});{}\n", "x".repeat(2000));
+    let at = Shop::of(&(0..100).map(long).collect::<String>())?;
+    let by = |name: &str, line| Caller {
+        step: namer(name, line, &[]).step,
+        way: None,
+    };
+    let changed = |name: &str, line: u32, off, callers| Changed {
+        name: name.to_owned(),
+        new: false,
+        off,
+        at: self::at(line),
+        body: line..line + 3,
+        callers,
+        above: 0,
+        ways: Vec::new(),
+    };
+    let of = Reaches {
+        changed: vec![
+            changed("asks", 1, false, vec![by("near", 11)]),
+            // It calls itself, and a function of the same name elsewhere calls it too.
+            changed("inner", 4, false, vec![by("asks", 1), by("inner", 4)]),
+            changed("twin", 7, false, vec![by("asks", 1), by("asks", 44)]),
+            changed("unbuilt", 95, true, vec![by("asks", 1)]),
+        ],
+        gaps: Vec::new(),
+        ..reached()?
+    };
+    let shown = |of: Reaches, left: usize| {
+        let taken = ReviewLength::default().bytes() - left;
+        at.beside("", Some(&Answer::Reaches(of)), room(taken))
+    };
+    let beside = shown(of.clone(), 100_000)?;
+    let callers = beside.callers.concat();
+    assert!(
+        callers.contains(
+            "above in the change: 1\n- `asks` a.rs:2 uses `inner`, `twin`, `unbuilt`\n"
+        ),
+        "{callers}"
+    );
+    let told = &beside.callers_here;
+    assert!(
+        told.contains("search for none: `asks`, `inner`.\n"),
+        "{told}"
+    );
+    assert!(!told.contains("Left out"), "{told}");
+    let text = Reading::of("about", "", &beside, whole()).parts().concat();
+    assert!(text.find(told) < text.find("about"), "{text}");
+
+    // Without room for their code the callers that did not change stand by a line.
+    let told = shown(of.clone(), 10_000)?.callers_here;
+    assert!(told.contains("search for none: `inner`.\n"), "{told}");
+    assert!(
+        told.contains("the code of 2 direct callers. `co")
+            && told
+                .contains("`co callers of https://github.com/acme/shop/pull/7 --names`"),
+        "{told}"
+    );
+    let told = shown(of.clone(), 0)?.callers_here;
+    // The user of a changed type has no line either.
+    assert!(
+        told.contains("the code of 2 direct callers; 3 that call or use"),
+        "{told}"
+    );
+    assert!(!told.contains("search for none"), "{told}");
+
+    let gaps = vec!["a crate was not read".to_owned()];
+    let told = shown(Reaches { gaps, ..of }, 100_000)?.callers_here;
+    assert!(
+        told.contains("What the index does not read is told under"),
+        "{told}"
+    );
+    Ok(())
+}
+
 /// Breaks: tell each of the many that use a changed type, and no room is left for the callers' code; or hide that some are
 /// not told.
 #[test]

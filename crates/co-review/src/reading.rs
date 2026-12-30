@@ -407,7 +407,7 @@ impl Reading {
     pub fn of(about: &str, diff: &str, beside: &Beside, printed: Printed) -> Reading {
         let mut parts = Parts::empty(printed.part());
         parts.begin(Section::About);
-        parts.add(&[&beside.too_long, about].concat());
+        parts.add(&[&beside.too_long, &beside.callers_here, about].concat());
         let (tests, code): (Vec<OfFile<'_>>, Vec<OfFile<'_>>) = OfFile::all(diff)
             .into_iter()
             .partition(|file| file.path.is_test());
@@ -559,6 +559,9 @@ impl Reading {
 pub struct Beside {
     /// That the change alone is longer than a review may be; else empty.
     pub too_long: String,
+    /// Which changed names have all their callers here, and how many callers are left out for the length; empty where
+    /// there is neither.
+    pub callers_here: String,
     /// The functions that its added lines call.
     pub called: Vec<String>,
     /// The functions that call what it touches, and what of that is not known.
@@ -657,9 +660,28 @@ impl Head<'_> {
         let mut shown = Shown::of(&changed);
         let users = reaches.and_then(Group::users);
         let free = most.saturating_sub(own + NAMED - small);
+        let mut unnamed: usize =
+            users.iter().map(|group| group.unnamed(free / LINES)).sum();
         let users = Group::all_in_lines(users.as_slice(), free / LINES);
-        let left = free.saturating_sub(users.iter().map(String::len).sum());
+        let changed_callers = reaches.map(Reaches::changed_callers).unwrap_or_default();
+        let changed_callers = Group::changed_callers(&changed_callers);
+        let changed_callers =
+            Group::all_in_lines(changed_callers.as_slice(), free / LINES);
+        let complete = |with_near| {
+            reaches.and_then(|reaches| Head::complete(reaches, with_near, free / LINES))
+        };
+        let taken = users.iter().chain(&changed_callers).map(String::len);
+        let taken = taken.sum::<usize>() + complete(true).map_or(0, |told| told.len());
+        let left = free.saturating_sub(taken);
         let (whole, short) = shown.whole(groups, &texts, left);
+        // It is the first of all groups, so the lines of no other take its room.
+        let near = short
+            .iter()
+            .find(|group| group.step == Some(OfStep::Callers(1)));
+        unnamed += near.map_or(0, |group| group.unnamed(left / LINES));
+        let without_code = near.map_or(0, |group| group.pieces.len());
+        let callers_here = [complete(near.is_none()), self.cut(without_code, unnamed)];
+        let callers_here = callers_here.into_iter().flatten().collect();
 
         // Each takes from the lines what those before it show, in the order of the text.
         let of = |section: Section, shown: &mut Shown| -> Vec<String> {
@@ -677,6 +699,7 @@ impl Head<'_> {
             }
             (None, None) => vec![self.untold(&"nobody follows this repository's code")],
         };
+        callers.extend(changed_callers);
         callers.extend(of(Section::Callers, &mut shown));
         let types = of(Section::Types, &mut shown);
         let named = named.into_iter().filter_map(|path| {
@@ -704,6 +727,7 @@ impl Head<'_> {
         }
         Ok(Beside {
             too_long,
+            callers_here,
             called,
             callers,
             types,
@@ -732,6 +756,54 @@ impl Head<'_> {
             ));
         }
         told
+    }
+
+    /// Which changed names have all their callers here, those one step up among them where `with_near`, as many as `left`
+    /// bytes take; none where there is no such name or no room.
+    fn complete(reaches: &Reaches, with_near: bool, mut left: usize) -> Option<String> {
+        let all = reaches.with_all_callers(with_near);
+        let names = all.iter().map_while(|one| {
+            let name = format!("`{}`", one.name);
+            left = left.checked_sub(name.len() + 2)?;
+            Some(name)
+        });
+        let names: Vec<String> = names.collect();
+        if names.is_empty() {
+            return None;
+        }
+        let more = match all.len() - names.len() {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        let lacks = match reaches.gaps.is_empty() {
+            true => String::new(),
+            false => format!(
+                " What the index does not read is told under \"{}\".",
+                Section::Callers
+            ),
+        };
+        Some(format!(
+            "Every caller outside tests that the index knows of these stands here with its code, so search for none: {}{more}.\
+             {lacks}\n\n",
+            names.join(", ")
+        ))
+    }
+
+    /// That the code of so many callers is left out for the length, and that so many are not even named; none where all is
+    /// here.
+    fn cut(&self, without_code: usize, unnamed: usize) -> Option<String> {
+        let code = format!("the code of {without_code} direct callers");
+        let lines = format!("{unnamed} that call or use what changes, not even named");
+        let left_out = [(without_code, code), (unnamed, lines)];
+        let left_out = left_out.into_iter().filter(|(count, _)| *count > 0);
+        let left_out: Vec<String> = left_out.map(|(_, told)| told).collect();
+        (!left_out.is_empty()).then(|| {
+            format!(
+                "Left out for the length of a review: {}. `co callers of {} --names` prints all of them.\n\n",
+                left_out.join("; "),
+                self.pr
+            )
+        })
     }
 
     /// What stands in the place of the callers, `why` they are not known.
@@ -997,6 +1069,17 @@ impl<'a> Group<'a> {
         })
     }
 
+    /// The `callers` that changed too: their code is in the change. None where there are none.
+    fn changed_callers(callers: &'a [Namer]) -> Option<Group<'a>> {
+        (!callers.is_empty()).then(|| Group {
+            section: Section::Callers,
+            title: "Callers that changed too, whose code stands above in the change"
+                .to_owned(),
+            step: None,
+            pieces: callers.iter().map(Piece::namer).collect(),
+        })
+    }
+
     fn head(&self) -> String {
         format!("\n### {}: {}\n", self.title, self.pieces.len())
     }
@@ -1036,17 +1119,27 @@ impl<'a> Group<'a> {
     }
 
     /// A line for each piece, and how many further ones there are where they would take more than `left` bytes.
-    fn in_lines(&self, mut left: usize) -> Vec<String> {
+    fn in_lines(&self, left: usize) -> Vec<String> {
         let mut told = vec![self.head()];
-        let lines = self.pieces.iter().map(|piece| format!("- {piece}\n"));
-        told.extend(lines.map_while(|line| {
-            left = left.checked_sub(line.len())?;
-            Some(line)
-        }));
-        let more = self.pieces.len() + 1 - told.len();
+        told.extend(self.lines(left));
+        let more = self.unnamed(left);
         if more > 0 {
             told.push(format!("- {more} more\n"));
         }
         told
+    }
+
+    /// A line for each piece, as many as `left` bytes take.
+    fn lines(&self, mut left: usize) -> impl Iterator<Item = String> {
+        let lines = self.pieces.iter().map(|piece| format!("- {piece}\n"));
+        lines.map_while(move |line| {
+            left = left.checked_sub(line.len())?;
+            Some(line)
+        })
+    }
+
+    /// How many pieces have no line within `left` bytes.
+    fn unnamed(&self, left: usize) -> usize {
+        self.pieces.len() - self.lines(left).count()
     }
 }
