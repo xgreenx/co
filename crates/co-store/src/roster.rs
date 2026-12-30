@@ -264,6 +264,9 @@ pub struct Laid {
     /// Whether it began empty, where a stored one goes on otherwise.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub anew: bool,
+    /// When a stored one that goes on began empty; none where the log did not tell it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub began: Option<At>,
 }
 
 /// The conversation that lies in a chat for the summaries of its actions alone. The daemon alone writes it: it lets the member
@@ -816,10 +819,11 @@ impl Roster {
                 session,
                 folder,
                 anew,
+                began,
             }) => {
                 if let Some(running) = self.running.get(&session) {
                     self.holdings
-                        .laid(&running.conversation, anew.then_some(at));
+                        .laid(&running.conversation, anew.then_some(at).or(began));
                 }
                 if let Some(folder) = folder {
                     self.folders.insert(session.clone(), folder);

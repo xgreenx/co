@@ -259,7 +259,7 @@ impl StoreDecisions {
         let running = roster.running.get(session).filter(|_| exchanged);
         let known = running.map(|one| roster.known_to(session, &one.conversation));
         let keeper = known.and_then(Action::keeper);
-        let began = keeper.and_then(|keeper| roster.began(keeper));
+        let began = running.and_then(|one| roster.conversation_began(&one.conversation));
         let (last, runs, mark) = self.room.read(|mailroom| {
             let last = mailroom.decisions_shown(session).cloned();
             let runs: Vec<Action> = mailroom.run_by(session).cloned().collect();
