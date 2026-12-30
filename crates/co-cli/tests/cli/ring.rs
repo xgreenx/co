@@ -10,6 +10,7 @@ use std::{
         Read,
         Write as _,
     },
+    num::NonZeroU8,
     os::unix::{
         fs::PermissionsExt,
         process::{
@@ -44,6 +45,8 @@ use co_cli::cmd::msg::ring::{
     Machine,
 };
 use co_core::{
+    Build,
+    Decision,
     Every,
     ForWhom,
     Home,
@@ -63,6 +66,11 @@ use co_fixtures::{
         hired,
     },
     store::GitStore,
+    tasks::{
+        TaskFolder,
+        session,
+        verdict_of,
+    },
 };
 use co_messages::members::KeptStaff;
 use co_review::{
@@ -71,6 +79,8 @@ use co_review::{
 };
 use co_session::session::SessionId;
 use co_store::{
+    exchanges::Exchanges,
+    fresh_reviews::FreshReviews,
     log::LogRow as _,
     roster::{
         Began,
@@ -127,13 +137,62 @@ fn limited(lines: &[&str], limits: StaffLimits) -> (GitStore, Company) {
         limits,
         fresh_start: ForWhom::Every(Every::All),
         fresh_reviews: None,
-        exchanges: None,
+        build: Build::compiled(),
         bounds: Bounds { allowance: 5 },
         questions: Box::new(Untold),
         stages: Box::new(Untold),
         moves: Box::new(Untold),
     };
     (git, company)
+}
+
+/// The ringer runs on while the owner changes `exchange.toml`. Breaks: go by the file of its start, and a member whose chat keeps
+/// its conversation is woken in an empty one without a window; or go by none where the file does not read.
+#[test]
+fn whose_chats_are_exchanged_is_read_at_each_look() -> Result<(), Box<dyn Error>> {
+    let folder = TaskFolder::open();
+    let task = folder.staffed();
+    let began = Change::Began(Began {
+        at: "2026-12-17T00:00:00+00:00".parse()?,
+        session: "local_peer".to_owned(),
+        conversation: CONVERSATION.to_owned(),
+        empty: false,
+    });
+    let lines = [HIRED.to_owned(), began.line()?];
+    folder
+        .store()
+        .write(|write| write.add_lines("staff", &lines, "staff"))?;
+    let verdict = verdict_of("developer", Decision::Approve);
+    folder.append(&task.id, &session("local_peer"), verdict.into(), None)?;
+    let build = tempfile::tempdir()?;
+    let store = folder.shared();
+    let one = NonZeroU8::MIN;
+    let company = Company {
+        store: Arc::clone(store.reading()),
+        kept: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
+        limits: StaffLimits::default(),
+        fresh_start: ForWhom::Every(Every::All),
+        fresh_reviews: Some(FreshReviews {
+            members: ForWhom::Every(Every::All),
+            after: one,
+            latest: one,
+            rest: None,
+            leads: None,
+        }),
+        build: Build::at(build.path()),
+        bounds: Bounds { allowance: 5 },
+        questions: Box::new(Untold),
+        stages: Box::new(Untold),
+        moves: Box::new(Untold),
+    };
+    let begins_empty = || company.read().begins_empty(&company_session("local_peer"));
+    assert!(begins_empty(), "its reviews end its conversation");
+    let set = build.path().join(Exchanges::FILE);
+    fs::write(&set, "for = \"all\"\nbegins = \"begins.jsonl\"\n")?;
+    assert!(!begins_empty(), "its chat is exchanged now");
+    fs::write(&set, "for = 7\n")?;
+    assert!(!begins_empty(), "nobody knows whose are");
+    Ok(())
 }
 
 /// A standing member's session is a member; a session the tasks and the roster never named is none.

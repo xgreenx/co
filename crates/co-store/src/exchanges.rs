@@ -36,6 +36,8 @@ use crate::{
 
 /// What stands for the conversation's name in the file that a new one begins as.
 const CONVERSATION: &str = "{conversation}";
+/// What stands for the chat's folder there, as the whole of a line's `cwd`.
+const FOLDER: &str = "{cwd}";
 /// How the app names the chats it starts.
 const OF_THE_APP: &str = "local_";
 
@@ -46,9 +48,18 @@ pub struct Exchanges {
     /// Whose.
     #[serde(rename = "for")]
     pub members: ForWhom,
-    /// The file beside the settings that a new conversation begins as. `{conversation}` stands for its name there, `{at}`
-    /// for the moment. A chat does not start on every file: this one has to be tried.
+    /// The file beside the settings that a new conversation begins as. `{conversation}` stands for its name there, `{cwd}` for
+    /// the chat's folder and `{at}` for the moment. A chat does not start on every file: this one has to be tried.
     pub begins: PathBuf,
+}
+
+/// A line of a conversation: the folder that it names, by which a chat without a process is found again.
+#[derive(Deserialize)]
+struct Line {
+    cwd: Option<String>,
+    /// Read as a map, so that no list passes for a line.
+    #[serde(flatten)]
+    _rest: BTreeMap<String, IgnoredAny>,
 }
 
 impl Exchanges {
@@ -60,17 +71,20 @@ impl Exchanges {
         build.read_if_there(Exchanges::FILE)
     }
 
-    /// The text that the conversation `name` begins as at `now`.
+    /// The text that the conversation `name` of a chat in `folder` begins as at `now`.
     pub fn begins(
         &self,
         build: &Build,
-        name: &str,
+        (name, folder): (&str, &str),
         now: Timestamp,
     ) -> Result<String, BeginsError> {
         let text = self.beginning(build)?;
+        let folder = serde_json::to_string(folder).map_err(BeginsError::Folder)?;
+        // The folder last: its name may hold any text.
         Ok(text
             .replace(CONVERSATION, name)
-            .replace("{at}", &format!("{now:.3}")))
+            .replace("{at}", &format!("{now:.3}"))
+            .replace(&format!("\"{FOLDER}\""), &folder))
     }
 
     /// The text that a new conversation begins as, from the file beside those of `build`; refused where no chat could read it.
@@ -80,16 +94,22 @@ impl Exchanges {
             Ok(text) => text,
             Err(source) => return Err(BeginsError::Unread { path, source }),
         };
+        let mut folder = None;
         for (line, one) in text.lines().enumerate() {
-            let read = serde_json::from_str::<BTreeMap<String, IgnoredAny>>(one);
-            if let Err(source) = read {
-                let line = line + 1;
-                return Err(BeginsError::Line { path, line, source });
+            match serde_json::from_str::<Line>(one) {
+                Ok(read) => folder = folder.or(read.cwd),
+                Err(source) => {
+                    let line = line + 1;
+                    return Err(BeginsError::Line { path, line, source });
+                }
             }
         }
-        match text.contains(CONVERSATION) {
-            true => Ok(text),
-            false => Err(BeginsError::Nameless(path)),
+        if !text.contains(CONVERSATION) {
+            return Err(BeginsError::Nameless(path));
+        }
+        match folder.as_deref() {
+            Some(FOLDER) => Ok(text),
+            _ => Err(BeginsError::Homeless(path)),
         }
     }
 
@@ -144,6 +164,12 @@ pub enum BeginsError {
     /// It does not say where the conversation's name goes.
     #[error("{} names the conversation nowhere: write `{CONVERSATION}` where its name goes", .0.display())]
     Nameless(PathBuf),
+    /// It does not say where the chat's folder goes, without which nothing starts the chat again.
+    #[error("{} does not name the chat's folder: write `\"cwd\": \"{FOLDER}\"` into its first line", .0.display())]
+    Homeless(PathBuf),
+    /// The chat's folder has no form in JSON.
+    #[error("the chat's folder can't be written down: {0}")]
+    Folder(serde_json::Error),
 }
 
 impl Switches for Exchanges {

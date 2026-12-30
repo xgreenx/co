@@ -137,12 +137,24 @@ impl ChatProcesses {
 
     /// The conversation that the processes of the chat run; none where none runs, or they do not name one and the same.
     pub fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {
+        self.same(session, |record| record.session_id.as_ref())
+    }
+
+    /// The folder that the processes of the chat were started in; none where none runs, or they do not name one and the same.
+    pub fn folder(&self, session: &str) -> Result<Option<String>, Refusal> {
+        self.same(session, |record| record.cwd.as_ref())
+    }
+
+    /// What `field` is in the record of each process of the chat; none where none runs, or two differ.
+    fn same(
+        &self,
+        session: &str,
+        field: fn(&SessionRecord) -> Option<&String>,
+    ) -> Result<Option<String>, Refusal> {
         let live = self.live(session)?;
-        let first = live.first().and_then(|record| record.session_id.clone());
-        Ok(first.filter(|first| {
-            live.iter()
-                .all(|record| record.session_id.as_ref() == Some(first))
-        }))
+        let first = live.first().and_then(field);
+        let is_same = live.iter().all(|record| field(record) == first);
+        Ok(first.filter(|_| is_same).cloned())
     }
 
     /// Whether a process of any chat, a member's or a person's own, names `conversation` as the one that it runs.
@@ -246,6 +258,10 @@ impl Chats for LiveChats {
 
     fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {
         self.processes.conversation(session)
+    }
+
+    fn folder(&self, session: &str) -> Result<Option<String>, Refusal> {
+        self.processes.folder(session)
     }
 
     fn is_live(&self, conversation: &str) -> Result<bool, Refusal> {

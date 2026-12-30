@@ -102,6 +102,9 @@ pub trait Chats: Send + 'static {
     /// The conversation that the processes of the chat run; none where none runs, or they do not name one and the same.
     fn conversation(&self, session: &str) -> Result<Option<String>, Refusal>;
 
+    /// The folder that the processes of the chat were started in; none where none runs, or they do not name one and the same.
+    fn folder(&self, session: &str) -> Result<Option<String>, Refusal>;
+
     /// Whether a process of any chat names `conversation` as the one that it runs.
     fn is_live(&self, conversation: &str) -> Result<bool, Refusal>;
 
@@ -119,6 +122,8 @@ struct Move {
     at: At,
     /// The name of the chat's conversation.
     conversation: String,
+    /// The chat's folder, which a new conversation names: another member's one that came into the chat names another folder.
+    folder: String,
     /// The transcript of that name. While none lies there nothing else tells in which folder it belongs.
     file: PathBuf,
     /// What the disk knows that transcript by, whichever name it has.
@@ -180,7 +185,7 @@ impl Move {
 pub struct Told {
     /// The exchanges whose chats were started, by session, each by the moment it began.
     started: BTreeMap<String, At>,
-    /// Why an exchange does not go on, by session.
+    /// What the lead was told of an exchange that does not go on, by session.
     stuck: BTreeMap<String, String>,
 }
 
@@ -614,10 +619,18 @@ impl<C: Chats> Exchange<C> {
         let Some(transcript) = self.transcript(conversation)? else {
             return Ok(None);
         };
+        let Some(folder) = self.chats.folder(session)? else {
+            tracing::warn!(
+                session,
+                "a chat's process does not say in which folder it runs: it is not exchanged"
+            );
+            return Ok(None);
+        };
         let known = self.own(roster, session, conversation)?;
         let mut one = Move {
             at: now.into(),
             conversation: conversation.clone(),
+            folder,
             file: transcript.path().to_owned(),
             inode: fs::metadata(transcript.path())
                 .map_err(|error| {
@@ -814,7 +827,7 @@ impl<C: Chats> Exchange<C> {
                     Exchanges::FILE
                 ))
             })?;
-        set.begins(&self.build, &one.conversation, now)
+        set.begins(&self.build, (&one.conversation, &one.folder), now)
             .map_err(Refusal::of)
     }
 
@@ -934,6 +947,8 @@ impl<C: Chats> Duty for Exchange<C> {
         for session in waiting.keys() {
             conversations.end_move(session)?;
         }
+        // A chat without one has nothing that is stuck: the same fault at a later piece is a new one.
+        told.stuck.retain(|session, _| moves.contains_key(session));
         let mut tells = Vec::new();
         for (session, one) in &moves {
             match self.go(&conversations, (session, one), now) {
@@ -951,14 +966,16 @@ impl<C: Chats> Duty for Exchange<C> {
                         why,
                         "the exchange of a chat's conversation does not go on"
                     );
-                    if told.stuck.get(session) != Some(&why) {
-                        let text = format!(
-                            "The chat {session} does not come to the conversation of {}: {why}. Both conversations are kept, \
-                             and it is tried again each minute.",
-                            one.action
-                        );
-                        tells.push(Tell::act(TEAM_LEAD, text, Wake::Now));
-                        told.stuck.insert(session.clone(), why);
+                    let member = roster.by_session(session);
+                    let text = format!(
+                        "The chat of {} does not come to the conversation of {}: {why}. Both conversations are kept, and it \
+                         is tried again each minute.",
+                        member.map_or(session.as_str(), |member| &member.name),
+                        one.action
+                    );
+                    if told.stuck.get(session) != Some(&text) {
+                        tells.push(Tell::act(TEAM_LEAD, text.clone(), Wake::Now));
+                        told.stuck.insert(session.clone(), text);
                     }
                 }
             }

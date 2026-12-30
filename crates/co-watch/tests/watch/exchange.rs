@@ -71,7 +71,10 @@ use tempfile::TempDir;
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
 /// What the settings' sample begins a conversation as.
-const BEGINS: &str = r#"{"type":"user","sessionId":"{conversation}","timestamp":"{at}"}"#;
+const BEGINS: &str =
+    r#"{"type":"user","sessionId":"{conversation}","cwd":"{cwd}","timestamp":"{at}"}"#;
+/// The folder that the worker's process was started in.
+const FOLDER: &str = "/work/dev-1";
 const NOW: &str = "2026-12-17T12:10:00Z";
 /// What the worker read since its last summary.
 const MESSAGE: &str = "M-0007";
@@ -111,6 +114,11 @@ impl Chats for Fake {
             .find(|chat| chat.session == session);
         let own = own.map(|chat| chat.conversation.to_owned());
         Ok(state.live.clone().or(own).filter(|_| state.up))
+    }
+
+    fn folder(&self, _: &str) -> Result<Option<String>, Refusal> {
+        let up = self.0.lock().expect("no panic").up;
+        Ok(up.then(|| FOLDER.to_owned()))
     }
 
     fn is_live(&self, conversation: &str) -> Result<bool, Refusal> {
@@ -277,6 +285,7 @@ fn a_chat_goes_to_a_new_row_and_comes_back() -> Outcome {
     assert_eq!(found(&case.stored(WORKER.action)?)?, talk);
     let begins = BEGINS
         .replace("{conversation}", WORKER.conversation)
+        .replace("{cwd}", FOLDER)
         .replace("{at}", "2026-12-17T12:10:00.000Z");
     assert_eq!(fs::read_to_string(case.file())?, begins);
     assert_eq!(case.knows()?, [BELL]);
@@ -447,6 +456,14 @@ fn a_beginning_that_no_chat_reads_leaves_the_chat_as_it_is() -> Outcome {
             "names the conversation nowhere",
         ),
         (Some("{\"a\":\"{conversation}\"}\n[]\n"), ":2 is no object"),
+        (
+            Some("{\"a\":\"{conversation} {cwd}\"}\n"),
+            "does not name the chat's folder",
+        ),
+        (
+            Some("{\"a\":\"{conversation}\",\"cwd\":\"/work\"}\n{\"cwd\":\"{cwd}\"}\n"),
+            "does not name the chat's folder",
+        ),
     ] {
         match text {
             Some(text) => fs::write(&begins, text)?,
@@ -456,13 +473,33 @@ fn a_beginning_that_no_chat_reads_leaves_the_chat_as_it_is() -> Outcome {
         let set = Exchanges::of(&build)?.ok_or("the settings")?;
         let refused = set.beginning(&build).err().ok_or("it is refused")?;
         assert!(refused.to_string().contains(why), "{refused}");
+        case.told = Told::default();
         let tells = case.pass(NOW)?;
         assert!(tells[0].text.contains(why), "{tells:?}");
+        assert!(tells[0].text.starts_with("The chat of dev-1 "), "{tells:?}");
         assert_eq!(found(&case.file())?, talk);
         assert!(case.chats.0.lock().expect("no panic").up);
     }
     fs::write(&begins, BEGINS)?;
     assert_eq!(case.pass(NOW)?[0].address, WORKER.session);
+    Ok(())
+}
+
+/// Breaks: take the fault of an earlier row for known at a later one, or at the same one a day later.
+#[test]
+fn the_lead_hears_of_the_same_fault_at_a_later_row() -> Outcome {
+    let mut case = Case::open()?;
+    fs::remove_file(case.build.path().join("begins.jsonl"))?;
+    case.next(BELL)?;
+    assert_eq!(case.pass(NOW)?.len(), 1);
+    assert_eq!(case.pass(NOW)?, [], "the lead knows");
+    case.set(|state| state.next.clear());
+    assert_eq!(case.pass("2026-12-17T12:11:00Z")?, []);
+    case.next(BELL)?;
+    assert_eq!(case.pass("2026-12-18T12:11:00Z")?.len(), 1, "a day later");
+    case.next("developer/work/T-0001/Fee")?;
+    let tells = case.pass("2026-12-18T12:12:00Z")?;
+    assert!(tells[0].text.contains("T-0001/Fee"), "{tells:?}");
     Ok(())
 }
 

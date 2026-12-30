@@ -2,7 +2,8 @@
 # the store of conversations, the one of the row or review takes its place under the same name, and a message starts the chat
 # again.
 # `for`, a list of members or roles, or `"all"`; those of `fresh_start` in `routing.toml` alone.
-# `begins`, the file beside this one that a new conversation begins as. `{conversation}` stands for the conversation's name and
-# `{at}` for the moment. A chat does not start on every file, and one that failed waits for a person: try it first.
+# `begins`, the file beside this one that a new conversation begins as. `{conversation}` stands for the conversation's name,
+# `{cwd}` for the chat's folder, by which the chat is found to be started again, and `{at}` for the moment. A chat does not start
+# on every file, and one that failed waits for a person: try it first.
 for = []
 begins = "exchange-begins.jsonl"

@@ -50,21 +50,27 @@ use co_cli::cmd::{
         locked::LockedSessions,
         staffed::StoreStaffed,
     },
-    msg::ANSWER,
+    msg::{
+        ANSWER,
+        ring::Machine,
+    },
 };
 use co_command::lock::{
     LockFolder,
     LockedPath,
 };
 use co_core::{
+    Build,
     Home,
     Joined,
     Pid,
+    Refusal,
     SessionRecord,
     StaffLimits,
     SystemClock,
     TEAM_LEAD,
     company::OWNER,
+    daemon::StoreId,
 };
 use co_fixtures::{
     company_session,
@@ -97,11 +103,29 @@ use co_messages::{
     },
 };
 use co_session::conversation::Reads;
-use co_store::store::Store;
+use co_store::{
+    exchanges::Exchanges,
+    log::LogRow as _,
+    roster::{
+        Began,
+        Change,
+    },
+    store::Store,
+};
 use co_watch::{
     cacheends::Idling as _,
-    duty::Duty as _,
+    conversations::exchange::{
+        Chats,
+        Exchange,
+        Next,
+        Told,
+    },
+    duty::{
+        Duty as _,
+        news::Bell,
+    },
     ring::{
+        Processes as _,
         RingState,
         Waking,
     },
@@ -787,6 +811,111 @@ fn a_chat_is_kept_by_what_goes_on_in_it_and_ends_otherwise() -> Result<(), Box<d
 
     chat.end(DEV)?;
     assert!(!chat.runs(DEV)?);
+    Ok(())
+}
+
+/// Real processes of a chat, whose next piece is `next`.
+struct Exchanged {
+    chat: ChatProcesses,
+    next: Vec<Next>,
+}
+
+impl Chats for Exchanged {
+    fn next(&self) -> Result<Vec<Next>, Refusal> {
+        Ok(self.next.clone())
+    }
+
+    fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
+        self.chat.keeps(session)
+    }
+
+    fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {
+        self.chat.conversation(session)
+    }
+
+    fn folder(&self, session: &str) -> Result<Option<String>, Refusal> {
+        self.chat.folder(session)
+    }
+
+    fn is_live(&self, conversation: &str) -> Result<bool, Refusal> {
+        self.chat.is_live(conversation)
+    }
+
+    fn runs(&self, session: &str) -> Result<bool, Refusal> {
+        self.chat.runs(session)
+    }
+
+    fn end(&self, session: &str) -> Result<(), Refusal> {
+        self.chat.end(session)
+    }
+}
+
+/// The ringer starts no chat whose conversation names no folder. Breaks: begin a new conversation without one; or with that of
+/// the conversation before it, which may be another member's.
+#[test]
+fn the_ringer_finds_the_folder_of_a_chat_that_was_exchanged() -> Result<(), Box<dyn Error>>
+{
+    let company = Company::new();
+    let (own, others) = (company.path("a \"chat\""), company.path("others"));
+    for folder in [&own, &others] {
+        fs::create_dir_all(folder)?;
+    }
+    let before = format!(r#"{{"type":"user","cwd":"{}"}}"#, others.display());
+    let transcript = company.conversation(&format!("{before}\n"));
+    let running = company.claude(&[]);
+    let pid = running.0.id();
+    let record = company.path(&format!(".claude/sessions/{pid}.json"));
+    let record = SessionRecord {
+        status: Some("idle".to_owned()),
+        cwd: Some(own.display().to_string()),
+        ..serde_json::from_slice(&fs::read(record)?)?
+    };
+    company.record(pid, &record);
+
+    let build = tempfile::tempdir()?;
+    let shipped = Build::compiled();
+    let begins = "exchange-begins.jsonl";
+    fs::copy(shipped.path().join(begins), build.path().join(begins))?;
+    let set = format!("for = [\"developer\"]\nbegins = \"{begins}\"\n");
+    fs::write(build.path().join(Exchanges::FILE), set)?;
+    let store = Arc::new(Store::folder(company.path("tasks")));
+    let began = Change::Began(Began {
+        at: "2026-12-17T10:34:00+00:00".parse()?,
+        session: DEV.to_owned(),
+        conversation: CLAUDE.to_owned(),
+        empty: true,
+    });
+    let began = [began.line()?];
+    store.write(|write| write.add_lines("staff", &began, "staff"))?;
+    let home = Home::at(company.home.path());
+    let mut duty = Exchange {
+        store: Arc::clone(&store),
+        home: home.clone(),
+        id: StoreId::of(store.root())?,
+        build: Build::at(build.path()),
+        chats: Exchanged {
+            chat: ChatProcesses {
+                hearing: Arc::new(company.hearing()),
+                home: home.clone(),
+            },
+            next: vec![Next {
+                session: DEV.to_owned(),
+                action: "developer/work/T-0001/Menu".parse()?,
+                read: Vec::new(),
+            }],
+        },
+        noted: Vec::new(),
+        rung: Bell::hung().1,
+        waits: false,
+    };
+    let tells = duty.pass(&mut Told::default(), Timestamp::now())?;
+    assert_eq!(tells.len(), 1, "{tells:?}");
+    assert_eq!(tells[0].address, DEV, "{tells:?}");
+    assert_ne!(fs::read_to_string(transcript)?, format!("{before}\n"));
+
+    let kept = Arc::new(KeptStaff::of(Arc::clone(store.reading())));
+    let machine = Machine::of(home, kept, Arc::new(SystemClock));
+    assert_eq!(machine.folder(&CLAUDE.parse()?), Some(own));
     Ok(())
 }
 

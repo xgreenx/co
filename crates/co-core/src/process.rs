@@ -254,6 +254,10 @@ pub struct SessionRecord {
     pub session_id: Option<String>,
     /// The app's id of the member it runs for.
     pub host_session_id: Option<String>,
+    /// The folder that it was started in. None where claude writes it in a shape co does not read, so a change of it hides
+    /// no session.
+    #[serde(default, deserialize_with = "Lenient::option")]
+    pub cwd: Option<String>,
     /// When claude last wrote it, in milliseconds since 1970.
     pub updated_at: Option<i64>,
     /// `busy` while its claude runs a turn, `waiting` while a question in its window holds the turn up.

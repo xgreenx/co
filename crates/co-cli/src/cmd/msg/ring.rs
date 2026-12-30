@@ -204,7 +204,7 @@ impl Ring {
             limits,
             fresh_start: routing.fresh_start,
             fresh_reviews: FreshReviews::of(build).map_err(|e| refused(&e))?,
-            exchanges: Exchanges::of(build).map_err(|e| refused(&e))?,
+            build: build.clone(),
             bounds: Bounds {
                 allowance: routing.allowance,
             },
@@ -275,8 +275,8 @@ pub struct Company {
     pub fresh_start: ForWhom,
     /// For whom reviews end one too, and how many.
     pub fresh_reviews: Option<FreshReviews>,
-    /// Whose chats change their conversation for the one that knows their row.
-    pub exchanges: Option<Exchanges>,
+    /// The settings that are read again at each look: whose chats change their conversation for the one that knows their row.
+    pub build: Build,
     /// What a member may hold.
     pub bounds: Bounds,
     /// The questions that rows wait for.
@@ -356,8 +356,8 @@ struct Read<'c> {
 }
 
 impl Read<'_> {
-    /// The sessions that begin an empty conversation before anything new; none where the roster or the tasks do not
-    /// read.
+    /// The sessions that begin an empty conversation before anything new; none where the roster, the tasks or
+    /// `exchange.toml` do not read.
     fn awaiting(&self) -> BTreeSet<String> {
         let Some(roster) = &self.roster else {
             return BTreeSet::new();
@@ -370,9 +370,16 @@ impl Read<'_> {
             bounds,
             fresh_start: served,
             fresh_reviews: reviews,
-            exchanges,
+            build,
             ..
         } = &self.company;
+        let exchanges = match Exchanges::of(build) {
+            Ok(exchanges) => exchanges,
+            Err(error) => {
+                tracing::warn!(%error, "co_cli::cmd::msg::ring: whose chats are exchanged did not read; nobody begins anew");
+                return BTreeSet::new();
+            }
+        };
         let fresh = FreshStart {
             served,
             roster,
