@@ -19,7 +19,7 @@ pub struct ShowArgs {
 
 impl ShowArgs {
     /// The end of each run that is over, then the line of the list for each that is not.
-    pub(super) fn run(self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
+    pub(crate) fn run(self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
         let (mut said, mut open) = (String::new(), Vec::new());
         for id in self.ids {
             let seen = queue.runs.one(id)?;
