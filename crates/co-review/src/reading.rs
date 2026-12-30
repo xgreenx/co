@@ -954,7 +954,10 @@ impl Head<'_> {
         known.changed = OfFile::touched(&changed).map(str::to_owned).collect();
         let mut begins = String::new();
         if let Some(mut since) = shown.since {
-            callers.extend(since.follows(&view, &texts, &mut shown.lines));
+            // Nothing is known here of what stands around a change that is shown alone.
+            if !is_alone {
+                callers.extend(since.follows(&view, &texts, &mut shown.lines));
+            }
             let paths: BTreeSet<&str> = OfFile::touched(&changed).collect();
             callers.extend(since.taken_back(&paths));
             known.pieces = since.pieces(&view, known.pieces);
@@ -1038,10 +1041,11 @@ impl Head<'_> {
         ))
     }
 
-    /// The command that prints the code of the first of `names`, ready to run.
+    /// The command that prints the code of the first of `names`, ready to run. The reviewed code chose them, so the shell gets
+    /// each as one word; one that can't be a word is left out.
     fn code_of<'n>(names: impl Iterator<Item = &'n str>) -> String {
-        let names: Vec<String> =
-            names.take(USES).map(|name| format!("'{name}'")).collect();
+        let names = names.filter_map(|name| shlex::try_quote(name).ok());
+        let names: Vec<_> = names.take(USES).collect();
         match names.is_empty() {
             true => "`co code <name>`".to_owned(),
             false => format!("`co code {}`", names.join(" ")),
