@@ -46,10 +46,7 @@ mod unhold;
 mod verdict;
 
 use std::{
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
+    collections::BTreeSet,
     convert::Infallible,
     fmt,
     io::{
@@ -105,14 +102,9 @@ use co_review::{
     company::{
         Assignment,
         Company,
-        CompanyError,
         Took,
     },
     finish::Closed,
-    last_row::{
-        AfterEnded,
-        LastRow,
-    },
     next_piece::{
         PieceAsk,
         PieceRoute,
@@ -562,20 +554,13 @@ impl Post<'_, '_> {
         Ok(())
     }
 
-    /// Tells the team leads of `id`, else its managers, that `member` has no row left to start, once for its rows: in
-    /// a notice, or in a line of this command's output for a lead who writes. The write before it has landed, so a
-    /// failure is only said.
-    fn last_row(
-        &mut self,
-        co: &mut Company<'_>,
-        id: &TaskId,
-        member: &str,
-        ended: &[String],
-    ) {
-        let told = self.tell_last_row(co, id, member, ended);
+    /// Tells `member`, whose pull request was linked to `id`, the free rows where it has none left to start, once for
+    /// its rows; one who leads `id` hears nothing. The link has landed, so a failure is only said.
+    fn last_row(&mut self, co: &mut Company<'_>, id: &TaskId, member: &str) {
+        let told = self.tell_last_row(co, id, member);
         Post::landed(
             told,
-            format!("the word to the leads of {id} that {member} has no row left"),
+            format!("the word to {member} that it has no row left on {id}"),
         );
     }
 
@@ -584,44 +569,20 @@ impl Post<'_, '_> {
         co: &mut Company<'_>,
         id: &TaskId,
         member: &str,
-        ended: &[String],
     ) -> Result<(), Refusal> {
         let task = co.store.load(id.as_str())?;
         let writer = Writer::of(&task, &co.session);
         if writer.leads && writer.session == member {
             return Ok(());
         }
-        let Some(last) = co.last_row(id, member, ended)? else {
+        if !co.last_row(id, member)? {
             return Ok(());
-        };
-        // One whose rows ended hears the free ones with that.
-        if ended.is_empty() {
-            self.tell_free(
-                co,
-                member,
-                format!("{id}: no other row of yours is left to work on."),
-            )?;
         }
-        let roster = co.store.roster()?;
-        self.notify_last_row(&task, &roster, &writer, &last)
-    }
-
-    /// Prints `last` for a writer who leads `task`, else notifies its leads or managers.
-    fn notify_last_row(
-        &mut self,
-        task: &Task,
-        roster: &Roster,
-        writer: &Writer,
-        last: &LastRow,
-    ) -> Result<(), Refusal> {
-        let text = format!("{}: {last}", task.id);
-        if writer.leads {
-            return self.out.print(format_args!("{text}\n"));
-        }
-        for lead in task.above(roster, &writer.session) {
-            self.tell(lead, text.clone(), Kind::Notice)?;
-        }
-        Ok(())
+        self.tell_free(
+            co,
+            member,
+            format!("{id}: no other row of yours is left to work on."),
+        )
     }
 
     /// Tells `member` `first` and the free rows it can take now, which wakes it; one put to rest hears `first` alone.
@@ -1050,8 +1011,7 @@ impl Post<'_, '_> {
     }
 
     /// Asks each owner of a row the write ended as done for a note and its clean-up, in a notice, or in a line of this
-    /// command's output for the writer. One with no row to work on now hears the free ones too ([`Post::tell_free`]), and
-    /// the leads of one left without a row hear it.
+    /// command's output for the writer. One with no row to work on now hears the free ones too ([`Post::tell_free`]).
     fn rows_ended(
         &mut self,
         co: &mut Company<'_>,
@@ -1063,41 +1023,22 @@ impl Post<'_, '_> {
         if ended.is_empty() {
             return Ok(());
         }
-        let task = &closed.task;
-        let writer = Writer::of(task, &co.session);
-        let skip_last = writer.leads.then_some(writer.session.as_str());
-        let after = co
-            .after_ended(id, &ended, skip_last, closed.questions.clone())
+        let now = co
+            .after_ended(id, &ended, closed.questions.clone())
             .or_else(|error| {
-                let what = format!(
-                    "the word to the leads of {id} that a member has no row left"
-                );
+                let what = format!("the record that a member has no row left on {id}");
                 Post::landed(Err(error.into()), what);
-                let now = co.each_now(&roster)?;
-                Ok::<_, CompanyError>(AfterEnded {
-                    now,
-                    last: BTreeMap::new(),
-                })
+                co.each_now(&roster)
             })?;
         for ended in ended {
             let text = format!("{id} {ended}");
             match (
-                after.now.get(&ended.member).is_some_and(|now| !now.rests()),
+                now.get(&ended.member).is_some_and(|now| !now.rests()),
                 ended.member == co.session.id,
             ) {
                 (false, _) => self.tell_free(co, &ended.member, text)?,
                 (true, true) => self.out.print(format_args!("{text}\n"))?,
                 (true, false) => self.tell(&ended.member, text, Kind::Notice)?,
-            }
-            if let Some(last) = after.last.get(&ended.member) {
-                let told = self.notify_last_row(task, &roster, &writer, last);
-                Post::landed(
-                    told,
-                    format!(
-                        "the word to the leads of {id} that {} has no row left",
-                        ended.member
-                    ),
-                );
             }
         }
         Ok(())

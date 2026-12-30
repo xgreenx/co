@@ -716,7 +716,7 @@ impl Left {
     }
 }
 
-/// The task's leads heard that a member has no row to start after these.
+/// A member has no row to start after these, which it is told once.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LastRows {
     /// The member's session.

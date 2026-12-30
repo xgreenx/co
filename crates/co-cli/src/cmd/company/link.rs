@@ -344,7 +344,7 @@ impl Command for LinkArgs {
             decided(co, &mut post)?;
         }
         let author = co.session.id.clone();
-        post.last_row(co, &id, &author, &[]);
+        post.last_row(co, &id, &author);
         if let Linking::Corrects(before) = linking {
             let name = |member: &str| {
                 task.names

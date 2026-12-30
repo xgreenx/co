@@ -219,7 +219,7 @@ fn no_rest_begins_before_the_ask_to_end_its_commands_went_out() {
 
 /// Break: end the messages with the failure, and the member whose row ended hears neither that nor what is free.
 #[test]
-fn a_word_to_the_leads_that_cannot_be_written_keeps_nothing_from_the_member() {
+fn a_record_that_cannot_be_written_keeps_nothing_from_the_member() {
     let desk = Desk::answering(None);
     let case = &desk.case;
     case.hire("dev-ring", "developer");
@@ -234,7 +234,7 @@ fn a_word_to_the_leads_that_cannot_be_written_keeps_nothing_from_the_member() {
         .expect("the row ended");
     assert!(
         !case.file("events.jsonl").contains(r#""kind":"last-rows""#),
-        "the word is not written"
+        "the record is not written"
     );
     let heard = desk.sent.mail("dev-ring");
     let free = format!("- `co take {} C`: Ring", case.task);
@@ -430,7 +430,7 @@ fn a_finish_asks_about_the_red_runs_of_its_row_and_counts_what_its_runs_waited()
 }
 
 /// Breaks: drop the ask from `co finish`, and nobody hears that its row is done; send the writer's to its inbox, and it
-/// reads its own write as a message.
+/// reads its own write as a message; or tell the lead that a member has no row left.
 #[test]
 fn a_row_the_lead_ends_asks_its_owner_and_prints_the_leads_own() {
     let case = Case::new();
@@ -469,19 +469,6 @@ fn a_row_the_lead_ends_asks_its_owner_and_prints_the_leads_own() {
         .filter(|(kind, text)| *kind == Kind::Notice && text.starts_with(&asked));
     assert_eq!(asks.count(), 1, "{mail:?}");
     assert_eq!(post.waiting(), 0, "{}", ran.out);
-    let last = format!(
-        "{}: dev-ring owns no open row. Free rows that fit: none.",
-        case.task
-    );
-    let said: Vec<&str> = other
-        .out
-        .lines()
-        .chain(ran.out.lines())
-        .filter(|line| line.contains(" owns no open row"))
-        .collect();
-    assert_eq!(
-        said,
-        [last],
-        "the lead who writes reads of dev-ring, and not of itself"
-    );
+    let said = [other.out, ran.out].concat();
+    assert!(!said.contains("dev-ring owns"), "{said}");
 }

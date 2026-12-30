@@ -211,7 +211,7 @@ impl Company<'_> {
         Ok(merged.iter().map(|(pr, _)| (*pr).clone()).collect())
     }
 
-    /// What the owner of the row that `closed` ended by the merges of `requests` hears of it, and what the leads hear where that member has no row left.
+    /// What the owner of the row that `closed` ended by the merges of `requests` hears of it.
     fn end_words(
         &mut self,
         task_id: &TaskId,
@@ -225,29 +225,11 @@ impl Company<'_> {
             shown.map_or_else(|| one.to_string(), ToString::to_string)
         });
         let merged = names.collect::<Vec<_>>().join(", ");
-        let mut words: Vec<EndWord> = ended
-            .iter()
-            .map(|one| EndWord {
-                member: one.member.clone(),
-                text: format!("{merged} merged. {task_id} {one}"),
-            })
-            .collect();
-        // The end is written: a word to the leads that fails takes the owner's with it no more.
-        match self.after_ended(task_id, &ended, None, closed.questions.clone()) {
-            Ok(after) => {
-                for last in after.last.values() {
-                    let leads = closed.task.above(&roster, &self.session.id);
-                    words.extend(leads.into_iter().map(|lead| EndWord {
-                        member: lead.to_owned(),
-                        text: format!("{task_id}: {last}"),
-                    }));
-                }
-            }
-            Err(why) => {
-                tracing::warn!(task = %task_id, %why, "co-review: the leads do not hear that a member has no row left")
-            }
-        }
-        Ok(words)
+        let words = ended.iter().map(|one| EndWord {
+            member: one.member.clone(),
+            text: format!("{merged} merged. {task_id} {one}"),
+        });
+        Ok(words.collect())
     }
 
     /// The end of `row` with each sentence of its text done, by its merged `results`.
