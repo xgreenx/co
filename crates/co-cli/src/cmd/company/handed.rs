@@ -30,6 +30,12 @@ macro_rules! handed {
                 }
             }
 
+            fn acts_on(&self) -> Option<ActOn> {
+                match self {
+                    $($args::$command(args) => args.acts_on()),+
+                }
+            }
+
             fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
                 match self {
                     $($args::$command(args) => checked.hand(ctx, args)),+

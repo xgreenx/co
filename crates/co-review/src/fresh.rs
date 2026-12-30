@@ -581,7 +581,7 @@ impl FreshStart<'_> {
     }
 
     /// Whether the conversations of `member` are stored and come back.
-    fn is_exchanged(&self, member: &Member) -> bool {
+    pub(crate) fn is_exchanged(&self, member: &Member) -> bool {
         self.exchanges.is_some_and(|set| set.serves(member))
     }
 
@@ -637,7 +637,21 @@ impl FreshStart<'_> {
         running.is_some_and(|running| task.leaves_for(row, running))
     }
 
-    /// Whether the chat of `member`, whose conversations are exchanged, runs one that was given none of `rows`.
+    /// What the conversation was given that the chat of `member` runs, the one that is lent to it for a summary included; none
+    /// for a chat that nobody exchanges.
+    pub(crate) fn given(&self, member: &Member) -> Option<&[Action]> {
+        let session = &*member.session;
+        if !self.is_exchanged(member) || !self.since().contains_key(session) {
+            return None;
+        }
+        if let Some(lent) = self.roster.lent.get(session) {
+            return Some(&lent.actions);
+        }
+        Some(self.roster.known_to(session, self.running(session)?))
+    }
+
+    /// Whether the chat of `member`, whose conversations [are exchanged](FreshStart::is_exchanged), runs one that was given none
+    /// of `rows`.
     pub(crate) fn is_strange_to(
         &self,
         member: &Member,
@@ -648,7 +662,7 @@ impl FreshStart<'_> {
         let given = running.map(|running| self.roster.known_to(session, running));
         let is_one =
             |action: &Action| matches!(&action.act, Act::Work(row) if rows.contains(row));
-        self.is_exchanged(member) && !given.unwrap_or_default().iter().any(is_one)
+        !given.unwrap_or_default().iter().any(is_one)
     }
 
     /// The conversation that `member`, who did what `worked` tells in it, leaves as it takes `row` again, which it has still. None

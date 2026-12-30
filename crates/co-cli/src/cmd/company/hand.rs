@@ -97,6 +97,7 @@ use crate::{
         run::Queue,
     },
 };
+use co_review::own_piece::ActOn;
 
 /// Hand in an open PR of yours, from the checkout of its branch. The first call writes a form with all that is still to say
 /// of it: its text, how to see each row live, the questions on the change, your own review and the merge. Once you filled it
@@ -280,6 +281,14 @@ impl Command for HandArgs {
         Some(About::requests([&self.url]))
     }
 
+    fn acts_on(&self) -> Option<ActOn> {
+        let work = ActOn::work().change(self.url.clone().into());
+        Some(ActOn {
+            rows: self.row.clone(),
+            ..work
+        })
+    }
+
     fn run(
         self,
         ctx: &mut Context<'_>,
@@ -306,6 +315,10 @@ impl Command for HandArgs {
             Err(broken) => return Err(broken.into()),
         };
         let (task, rows) = self.rows(&co, old.as_ref())?;
+        if self.row.is_empty() {
+            let own = rows.iter().map(String::as_str);
+            place.in_chat_of((&task, own), Some(url.clone().into()))?;
+        }
 
         let head = &opened.read.head_sha;
         // What they refuse holds the request a draft at the last step all the same.

@@ -37,6 +37,7 @@ use crate::{
     },
     row_runs::QueueRuns,
 };
+use co_review::own_piece::ActOn;
 
 /// End a plan row of yours: it reads `done`, and the rows that waited for it can start. The task's team lead or
 /// manager may end any row, or give one up.
@@ -80,6 +81,11 @@ impl Command for FinishArgs {
 
     fn about(&self) -> Option<About> {
         Some(About::default().rows(self.row.first()).within(&self.id))
+    }
+
+    fn acts_on(&self) -> Option<ActOn> {
+        // Who gives a row up leads its task.
+        (!self.dropped).then(|| ActOn::work().rows(&self.id, self.row.first()))
     }
 
     fn run(

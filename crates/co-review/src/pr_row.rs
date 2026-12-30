@@ -81,6 +81,11 @@ pub struct OpenRow {
 }
 
 impl OpenRow {
+    /// Its id.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
     /// This row, and `rows`, which the request is for too.
     #[must_use]
     pub fn beside(self, rows: &[String]) -> OpenRow {

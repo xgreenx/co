@@ -311,6 +311,15 @@ impl Case {
         Ok(Conversations::of(&home, &id, &build)?.stored(&action.parse()?))
     }
 
+    /// Whether the exchange of the worker's chat began and does not end.
+    fn is_stuck(&self) -> Outcome<bool> {
+        let home = Home::at(self.home.path());
+        let id = StoreId::of(self.home.path())?;
+        let conversations = Conversations::of(&home, &id, &Build::at(self.build.path()))?;
+        let roster = self.folder.store().reading().roster()?;
+        Ok(conversations.is_stuck(&roster, WORKER.session)?)
+    }
+
     /// What the worker's conversation knows by the staff log.
     fn knows(&self) -> Outcome<Vec<String>> {
         let roster = self.folder.store().reading().roster()?;
@@ -516,6 +525,10 @@ fn a_stop_between_two_steps_loses_nothing() -> Outcome {
     case.set(|state| state.stays = Some("it runs still".to_owned()));
     let tells = case.pass(NOW)?;
     assert!(tells[0].address == "team-lead" && tells[0].text.contains("it runs still"));
+    assert!(
+        case.is_stuck()?,
+        "it began, and the chat runs what it was to leave"
+    );
     assert_eq!(found(&case.file())?, talk);
     assert_eq!(case.pass(NOW)?, [], "the lead knows");
 
@@ -675,9 +688,11 @@ fn a_beginning_that_no_chat_reads_leaves_the_chat_as_it_is() -> Outcome {
         assert!(tells[0].text.starts_with("The chat of dev-1 "), "{tells:?}");
         assert_eq!(found(&case.file())?, talk);
         assert!(case.chats.0.lock().expect("no panic").up);
+        assert!(!case.is_stuck()?, "it did not begin");
     }
     fs::write(&begins, BEGINS)?;
     assert_eq!(case.pass(NOW)?[0].address, WORKER.session);
+    assert!(!case.is_stuck()?, "it came there");
     Ok(())
 }
 
