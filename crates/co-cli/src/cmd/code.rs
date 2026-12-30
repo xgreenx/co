@@ -759,7 +759,7 @@ impl Text<'_> {
 
     /// The first of `lines` and the one behind the last, without blank ones at both ends; none where all are blank.
     fn trimmed(&self, lines: Range<u32>) -> Option<(u32, u32)> {
-        let there = lines.clone().take_while(|line| self.has(*line));
+        let there = lines.take_while(|line| self.has(*line));
         let mut full = there
             .filter(|line| self.line(*line).is_some_and(|text| !text.trim().is_empty()));
         let first = full.next()?;
