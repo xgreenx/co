@@ -969,7 +969,7 @@ fn a_changed_type_reaches_who_names_it() {
         &[("struct Settings", "Settings#", Some("pub struct Settings"))],
     ));
     assert_eq!(name, "Settings");
-    assert_eq!(ways, ["FileForm read_settings, untested: read_settings?"]);
+    assert_eq!(ways, ["FileForm read_settings, untested: read_settings"]);
     let flag = (
         "pub struct SendArgs {}",
         "pub struct SendArgs {\n    loud: bool,\n}",

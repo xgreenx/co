@@ -657,7 +657,7 @@ fn each_caller_stands_whole_at_each_step_up() -> Outcome {
     let told = beside.lines.concat();
     assert!(told.contains("- `reader` a.rs:92 uses `Kept`\n"), "{told}");
     assert!(
-        told.contains("as a `drop`: 1\n\n- `holder` a.rs:96 uses `Lock::drop`\n"),
+        told.contains("as a `drop`: 1\n- `holder` a.rs:96 uses `Lock::drop`\n"),
         "{told}"
     );
     let none = Answer::NoIndex {
@@ -1052,9 +1052,9 @@ fn the_first_lines_say_whose_callers_are_all_here() -> Outcome {
         "{told}"
     );
     let told = shown(of.clone(), 0)?.callers_here;
-    // The user of a changed type has no line either.
+    // Neither the user of a changed type nor who may run the `drop` has a line.
     assert!(
-        told.contains("the code of 2 direct callers; 3 that call or use"),
+        told.contains("the code of 2 direct callers; 4 that call or use"),
         "{told}"
     );
     assert!(!told.contains("search for none"), "{told}");
