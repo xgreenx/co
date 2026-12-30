@@ -12,6 +12,10 @@ use std::{
         Arc,
         Mutex,
     },
+    time::{
+        Duration,
+        SystemTime,
+    },
 };
 
 use co_core::{
@@ -80,6 +84,8 @@ struct State {
     up: bool,
     /// What the chat's process says that it runs; else what the fixtures have it run.
     live: Option<String>,
+    /// What the processes of chats beside it run.
+    others: Vec<String>,
     /// How often processes were ended.
     ended: usize,
 }
@@ -100,6 +106,11 @@ impl Chats for Fake {
             .find(|chat| chat.session == session);
         let own = own.map(|chat| chat.conversation.to_owned());
         Ok(state.live.clone().or(own).filter(|_| state.up))
+    }
+
+    fn is_live(&self, conversation: &str) -> Result<bool, Refusal> {
+        let state = self.0.lock().expect("no panic");
+        Ok(state.others.iter().any(|one| one == conversation))
     }
 
     fn runs(&self, _: &str) -> Result<bool, Refusal> {
@@ -584,29 +595,6 @@ fn a_row_left_in_a_cleared_conversation_with_another_one() -> Outcome {
     Ok(())
 }
 
-/// Break: go by the action's key alone, and a new conversation passes for having read what the one past its cache did.
-#[test]
-fn a_new_conversation_after_one_that_came_back_past_its_cache_has_read_nothing() -> Outcome
-{
-    let mut case = Case::open()?;
-    let rule = format!(
-        "for = []\nafter = 13\nlatest = 15\n[rest]\nover = {}\ncached = \"12h\"\n",
-        u64::from(WORKER.tokens) - 1
-    );
-    fs::write(case.build.path().join("fresh.toml"), rule)?;
-    let seen = case.duty.home.cache("co/seen").join(WORKER.conversation);
-    fs::write(&seen, "what it read")?;
-    let talk = found(&case.file())?;
-    case.next(BELL)?;
-    case.pass(NOW)?;
-    assert!(!seen.exists());
-    case.next(WORKER.action)?;
-    case.pass("2026-12-18T12:20:00Z")?;
-    assert_ne!(found(&case.file())?, talk, "a new one began");
-    assert!(!seen.exists());
-    Ok(())
-}
-
 /// A stop behind the first move, then a file that comes up in the chat before the staff log has its line. Break: take that for
 /// the conversation of the row, and keep it by the row's key.
 #[test]
@@ -662,5 +650,133 @@ fn the_message_that_starts_the_chat_names_what_was_read_last() -> Outcome {
         !tells[0].text.contains(&read),
         "it goes on itself: {tells:?}"
     );
+    Ok(())
+}
+
+/// The line of a member of `session` that `conversation` knows `actions`.
+fn holds_line(session: &str, conversation: &str, actions: &[&str]) -> Outcome<String> {
+    let actions: Result<Vec<Action>, _> = actions.iter().map(|one| one.parse()).collect();
+    let holds = Change::Holds(Holds {
+        at: "2026-12-17T11:00:00+00:00".parse()?,
+        session: session.to_owned(),
+        conversation: conversation.to_owned(),
+        actions: actions?,
+        begun: false,
+        given: Vec::new(),
+    });
+    Ok(holds.line()?)
+}
+
+/// The line of the worker that its chat runs `conversation` since `at`.
+fn runs_line(at: &str, conversation: &str) -> Outcome<String> {
+    let began = Change::Began(Began {
+        at: at.parse()?,
+        session: WORKER.session.to_owned(),
+        conversation: conversation.to_owned(),
+        empty: false,
+    });
+    Ok(began.line()?)
+}
+
+impl Case {
+    fn logs(&self, lines: &[String]) -> Outcome {
+        let store = self.folder.store();
+        store.write(|write| write.add_lines("staff", lines, "staff"))?;
+        Ok(())
+    }
+}
+
+/// A person's stop holds a chat that knows its next row, and one that nothing keeps is only told to go on. Breaks: write that a
+/// conversation was laid there, by which the stop ends; not ask what keeps it; or tell it nothing after a stop of the daemon.
+#[test]
+fn a_chat_that_knows_its_next_row_keeps_a_persons_stop() -> Outcome {
+    let mut case = Case::open()?;
+    let line = holds_line(WORKER.session, WORKER.conversation, &[WORKER.action, BELL])?;
+    case.logs(&[line])?;
+    let talk = found(&case.file())?;
+    let laid = |case: &Case| -> Outcome<bool> {
+        let roster = case.folder.store().reading().roster()?;
+        Ok(roster.laid.contains_key(WORKER.session))
+    };
+    case.next(BELL)?;
+    case.set(|state| state.keeps = Some("a person stopped it".to_owned()));
+    assert_eq!(case.pass(NOW)?, []);
+    assert!(case.duty.waits && !laid(&case)?);
+
+    case.set(|state| state.keeps = None);
+    let tells = case.pass("2026-12-17T12:15:00Z")?;
+    assert_eq!(tells[0].address, WORKER.session);
+    assert!(!laid(&case)?, "nothing was laid");
+    assert_eq!(found(&case.file())?, talk);
+    // The message is not known to be out.
+    case.told = Told::default();
+    assert_eq!(case.pass("2026-12-17T12:16:00Z")?, tells);
+    assert_eq!(case.pass("2026-12-17T12:17:00Z")?, []);
+    Ok(())
+}
+
+/// A member writes that the conversation of another chat knows its row. Breaks: take it for one that its own chat left, though
+/// the log has another member run it, or a process does whose chat no line names.
+#[test]
+fn a_row_given_to_the_conversation_of_another_chat_leaves_it_there() -> Outcome {
+    let given = holds_line(WORKER.session, READER.conversation, &[BELL])?;
+    let known = holds_line(READER.session, READER.conversation, &[READER.action, BELL])?;
+    let named = [
+        known,
+        runs_line("2026-12-17T11:10:00+00:00", READER.conversation)?,
+        runs_line("2026-12-17T11:11:00+00:00", WORKER.conversation)?,
+    ];
+    for lines in [&[given][..], &named] {
+        let mut case = Case::open()?;
+        let file = READER.transcript(&Home::at(case.home.path()));
+        let review = found(&file)?;
+        case.logs(lines)?;
+        case.next(BELL)?;
+        let tells = case.pass(NOW)?;
+        assert_eq!(tells[0].address, WORKER.session, "{lines:?}");
+        assert_eq!(found(&file)?, review, "{lines:?}");
+        assert_ne!(found(&case.file())?, review, "{lines:?}");
+    }
+
+    let mut case = Case::open()?;
+    let person = "00000000-0000-4000-8000-00000000c1ea";
+    let file = case.file().with_file_name(format!("{person}.jsonl"));
+    fs::write(&file, "a person's")?;
+    case.logs(&[holds_line(WORKER.session, person, &[BELL])?])?;
+    case.next(BELL)?;
+    case.set(|state| state.others = vec![person.to_owned()]);
+    case.pass(NOW)?;
+    assert_eq!(fs::read_to_string(&file)?, "a person's");
+    assert_eq!(case.knows()?, [BELL]);
+    Ok(())
+}
+
+/// Break: move the newer of two stored ones to where the older one lies, and each pass is refused while the chat has no process.
+#[test]
+fn an_older_stored_one_makes_room_for_the_next() -> Outcome {
+    let mut case = Case::open()?;
+    case.logs(&[
+        holds_line(READER.session, "c-y", &[BELL])?,
+        holds_line(READER.session, "c-x", &[WORKER.action, BELL])?,
+    ])?;
+    let (alone, both) = (case.stored(BELL)?, case.stored(WORKER.action)?);
+    let talk = found(&case.file())?;
+    fs::create_dir_all(alone.parent().ok_or("a folder")?)?;
+    for (file, text, at) in [(&alone, "alone", 1), (&both, "both", 2)] {
+        fs::write(file, text)?;
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(at);
+        fs::File::open(file)?.set_modified(at)?;
+    }
+    case.next(BELL)?;
+    let tells = case.pass(NOW)?;
+    assert_eq!(tells[0].address, WORKER.session, "{tells:?}");
+    assert_eq!(fs::read_to_string(case.file())?, "both");
+    assert_eq!(found(&both)?, talk);
+    let kept = fs::read_dir(alone.parent().ok_or("a folder")?)?;
+    let kept = kept.collect::<Result<Vec<_>, _>>()?;
+    let texts = kept
+        .iter()
+        .filter_map(|file| fs::read_to_string(file.path()).ok());
+    assert!(texts.into_iter().any(|text| text == "alone"), "it is kept");
     Ok(())
 }

@@ -1196,6 +1196,27 @@ fn a_next_row_taken_twice_still_begins_anew() -> Outcome {
     Ok(())
 }
 
+/// Break: go by the name of the conversation alone, which an exchange keeps, and the chat never reads what its row is.
+#[test]
+fn a_row_taken_again_under_the_name_of_the_old_conversation_is_read() -> Outcome {
+    let desk = desk(ForWhom::Every(Every::All))?;
+    let free = "free (developer)";
+    desk.plan(&[("A", free, "any", "open"), ("F", free, "any", "open")])?;
+    desk.begins("dev-row", "c-1", HEARD, false)?;
+    let desk = desk.later();
+    desk.write_as("dev-row", takes("A"))?;
+    desk.write_as("dev-row", moves_on("F", "c-1"))?;
+    desk.plan(&[("F", "dev-row (took; was free (developer))", "any", "open")])?;
+    let again = || -> Outcome<bool> {
+        let took = desk.co("dev-row").has_taken(desk.id(), "F")?;
+        Ok(took.ok_or("it is taken")?.anew)
+    };
+    assert!(again()?, "in the old one");
+    desk.begins("dev-row", "c-1", LATER, true)?;
+    assert!(!again()?, "in the one that was laid under its name");
+    Ok(())
+}
+
 /// Break: go by the first row of the next piece alone, and the others begin over the memory of the old conversation.
 #[test]
 fn each_row_of_the_next_piece_begins_anew() -> Outcome {
@@ -1218,39 +1239,6 @@ fn each_row_of_the_next_piece_begins_anew() -> Outcome {
     for (row, anew) in [("F", true), ("G", true), ("A", false)] {
         let took = desk.co("dev-row").has_taken(desk.id(), row)?;
         assert_eq!(took.ok_or("it is taken")?.anew, anew, "{row}");
-    }
-    Ok(())
-}
-
-/// A row of its own comes back to a chat whose conversation is of another one. Breaks: ask what the conversation knows of a
-/// first take alone; or have the log not say what the chat leaves, and nobody exchanges it.
-#[test]
-fn an_own_row_that_comes_back_waits_for_its_stored_conversation() -> Outcome {
-    let taken = "dev-row (took; was free (developer))";
-    for (members, comes_back) in [("\"all\"", true), ("[]", false)] {
-        let build = tempfile::tempdir()?;
-        let set = format!("for = {members}\nbegins = \"exchange-begins.jsonl\"\n");
-        let desk = desk(ForWhom::Every(Every::All))?;
-        let desk = desk.with_settings(build.path(), "exchange.toml", &set)?;
-        desk.plan(&[("A", taken, "any", "open"), ("C", taken, "any", "open")])?;
-        desk.write_as("dev-row", takes("A"))?;
-        desk.begins("dev-row", "c-1", HEARD, false)?;
-        desk.gives("dev-row", &["A"])?;
-        desk.write_as("dev-row", moves_on("C", "c-1"))?;
-        desk.begins("dev-row", "c-2", HEARD, true)?;
-        desk.gives("dev-row", &["C"])?;
-        let desk = desk.later();
-        let anew = |row: &str| -> Outcome<bool> {
-            let took = desk.co("dev-row").has_taken(desk.id(), row)?;
-            Ok(took.ok_or("it is taken")?.anew)
-        };
-        assert!(!anew("C")?, "{members}: it knows C");
-        assert_eq!(anew("A")?, comes_back, "{members}");
-        let took = [format!("took row `A` of {}", desk.task)];
-        let took = if comes_back { &took[..] } else { &[] };
-        assert_eq!(desk.over(None)?, took, "{members}");
-        desk.begins("dev-row", "c-1", "2026-12-17T12:30:00+00:00", false)?;
-        assert!(!anew("A")?, "{members}: in the one that knows it");
     }
     Ok(())
 }

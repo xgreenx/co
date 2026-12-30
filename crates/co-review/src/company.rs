@@ -1477,11 +1477,10 @@ impl Company<'_> {
         })
     }
 
-    /// The open row of `task_id` that `named` gives, where this session's member has it already: as a take of it alone. It
-    /// still begins in an empty conversation where its first take did. One that comes back to a chat whose conversations are
-    /// stored, and that knows it not, goes on in the conversation that does: the log then holds a take for that.
+    /// The open row of `task_id` that `named` gives, where this session's member has it already: as a take of it alone, which
+    /// still begins it in an empty conversation where its first one did.
     pub fn has_taken(
-        &mut self,
+        &self,
         task_id: &TaskId,
         named: &str,
     ) -> Result<Option<Took>, CompanyError> {
@@ -1495,57 +1494,15 @@ impl Company<'_> {
             return Ok(None);
         }
         let roster = self.staff()?;
-        let exchanges = Exchanges::of(self.build)?;
-        let fresh = FreshStart {
-            exchanges: exchanges.as_ref(),
-            ..self.fresh_start(&roster)
-        };
-        let session = &self.session.id;
-        let worked = fresh
-            .worked_in(&store.tasks()?.tasks, Some(session))
-            .remove(session)
-            .unwrap_or_default();
-        let subtask = Subtask {
-            task: task_id.clone(),
-            row: row.id().to_owned(),
-        };
-        let took = |task: Task, anew: bool| Took {
-            task,
+        let fresh = self.fresh_start(&roster);
+        let anew = fresh.leaves_for(&task, &self.session.id, row.id());
+        Ok(Some(Took {
+            task: Task::clone(&task),
             row: row.clone(),
             joined: Vec::new(),
             gone: Vec::new(),
             anew,
-        };
-        if worked.is_next(&subtask) {
-            return Ok(Some(took(Task::clone(&task), true)));
-        }
-        let comes_back = roster.by_session(session).is_some_and(|member| {
-            // Whether it writes another row counts only for a conversation that would be lost.
-            fresh.is_exchanged(member)
-                && fresh.begins((member, &worked.rows), &subtask, false) == Begins::Anew
-        });
-        let last = task
-            .events
-            .iter()
-            .rev()
-            .find_map(|event| match &event.body {
-                Body::Taken(taken) if Row::id_of(&taken.row) == row.id() => Some(taken),
-                _ => None,
-            });
-        let (Some(last), Some(leaves), true) = (last, fresh.running(session), comes_back)
-        else {
-            return Ok(Some(took(Task::clone(&task), false)));
-        };
-        let again = Taken {
-            leaves: Some(leaves.to_owned()),
-            word: None,
-            said: TakeSaid::default(),
-            ..Taken::clone(last)
-        };
-        let task = store.write(|write| {
-            self.append(write, task_id.as_str(), again.clone().into(), None)
-        })?;
-        Ok(Some(took(task, true)))
+        }))
     }
 
     /// Opens the task `new`, which this session manages. Only the manager of an open task opens one; an empty store takes
