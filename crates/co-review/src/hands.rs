@@ -83,7 +83,6 @@ use crate::{
     opened::Opener,
     plan::HandFile,
     step::AUTO,
-    summary,
 };
 
 /// The folder of a task's threads.
@@ -463,7 +462,11 @@ impl Giver<'_> {
                     row: summed.row.clone(),
                 });
                 let has = match row {
-                    Ok(row) => self.has_last(path, &NamedAction::Row(row))?,
+                    Ok(row) => {
+                        let of = self.store.shared(task);
+                        let of = of.map_err(|error| NotHanded::unread(path, error))?;
+                        self.lets_sum_up(path, &of, &NamedAction::Row(row))?
+                    }
                     Err(_) => false,
                 };
                 if !has {
@@ -545,13 +548,18 @@ impl Giver<'_> {
         }
     }
 
-    /// Whether what `named` names was given to this member's chat last.
-    fn has_last(&self, path: &str, named: &NamedAction) -> Result<bool, NotHanded> {
+    /// Whether this member may say how far what `named` names is, whose log is that of `task`.
+    fn lets_sum_up(
+        &self,
+        path: &str,
+        task: &Task,
+        named: &NamedAction,
+    ) -> Result<bool, NotHanded> {
         let roster = self.store.roster();
         let roster = roster.map_err(|error| NotHanded::unread(path, error))?;
-        let own = self.asking.member.as_str();
-        let has = Endings::of(self.store).has_last(&roster, own, named);
-        has.map_err(|error| NotHanded::unread(path, error))
+        let by = (&*roster, self.asking.member.as_str());
+        let lets = Endings::of(self.store).lets_sum_up(by, task, named);
+        lets.map_err(|error| NotHanded::unread(path, error))
     }
 
     /// Refused where this member may not say how far `action` is, or another task holds what is said of it.
@@ -561,12 +569,10 @@ impl Giver<'_> {
             .map_err(|error| NotHanded::unread(path, error))?;
         let of = action.task(self.store);
         let of = of.map_err(|error| NotHanded::unread(path, error))?;
-        if let Some(of) = of.filter(|of| of.id == task) {
-            let own = self.asking.member.as_str();
-            let may = summary::may_sum_up(self.store, &of, own, &action);
-            if may.map_err(|error| NotHanded::unread(path, error))? {
-                return Ok(());
-            }
+        if let Some(of) = of.filter(|of| of.id == task)
+            && self.lets_sum_up(path, &of, &NamedAction::Key(action.clone()))?
+        {
+            return Ok(());
         }
         let task = self.store.shared(task);
         let task = task.map_err(|error| NotHanded::unread(path, error))?;

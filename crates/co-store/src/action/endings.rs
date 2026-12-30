@@ -94,14 +94,15 @@ impl<'s> Endings<'s> {
         Ok(shown)
     }
 
-    /// Whether what `named` names was given to the chat of `session` last, as `roster` tells, and is an act of its member's
-    /// position: of a row the work on it since its last take, whoever took it.
-    pub fn has_last(
+    /// Whether the member with `session` may say how far what `named` names is, whose log is that of `task`: `roster` tells
+    /// that its chat was given that last, and it is an act of the member's position. Of a row it is the work on it since its
+    /// last take, whoever took it; of a change nobody says it who wrote a part of that.
+    pub fn lets_sum_up(
         &mut self,
-        roster: &Roster,
-        session: &str,
+        (roster, session): (&Roster, &str),
+        task: &Task,
         named: &NamedAction,
-    ) -> Result<bool, LoadError> {
+    ) -> Result<bool, StoreError> {
         let Some(member) = roster.by_session(session) else {
             return Ok(false);
         };
@@ -119,21 +120,22 @@ impl<'s> Endings<'s> {
                 last.insert(shown, one);
             }
         }
-        for (action, one) in last {
-            if one.session != session || action.role.as_str() != position {
-                continue;
-            }
-            let Act::Work(row) = &action.act else {
-                return Ok(true);
-            };
-            // Not every take is written down as given.
-            let task = self.store.shared(row.task.as_str())?;
-            let take = task.row_takes.get(&row.row);
-            if take.is_none_or(|take| take.at <= one.since) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        Ok(last.into_iter().any(|(action, one)| {
+            one.session == session
+                && action.role.as_str() == position
+                && match &action.act {
+                    // Not every take is written down as given.
+                    Act::Work(row) => {
+                        let take = task.row_takes.get(&row.row);
+                        take.is_none_or(|take| take.at <= one.since)
+                    }
+                    Act::Review { change, .. } | Act::Cover(change) => {
+                        let own = task.member_id(session);
+                        !task.writers(change).any(|member| member == own)
+                    }
+                    _ => true,
+                }
+        }))
     }
 
     fn changes(&mut self) -> Result<&Changes, StoreError> {

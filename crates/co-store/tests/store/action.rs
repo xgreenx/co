@@ -230,8 +230,10 @@ fn a_review_keeps_its_summary_and_its_holder_once_a_request_shows_it()
     let roster: Roster = staff.parse()?;
     for (chat, has) in [("local_0", false), ("local_1", true)] {
         for named in [numbered.to_owned(), format!("{URL}#architect")] {
-            let last = Endings::of(store).has_last(&roster, chat, &named.parse()?)?;
-            assert_eq!(last, has, "{chat} {named}");
+            let of = request.task(store)?.ok_or("its task")?;
+            let by = (&roster, chat);
+            let lets = Endings::of(store).lets_sum_up(by, &of, &named.parse()?)?;
+            assert_eq!(lets, has, "{chat} {named}");
         }
     }
     Ok(())

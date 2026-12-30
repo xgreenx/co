@@ -87,7 +87,7 @@ fn who_takes_a_review_again_has_it_last() -> Outcome {
         let first = roster.holding(&review).into_iter().next();
         Ok(first.ok_or("nobody has it")?.session.to_owned())
     };
-    let all = [review.clone(), other.clone()];
+    let all = [review.clone(), other];
     desk.co("dev-one").given_to("c-1", all.clone())?;
     desk.co("dev-two").given_to("c-2", [review.clone()])?;
     assert_eq!(first()?, "local_dev-two");

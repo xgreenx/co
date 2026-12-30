@@ -97,28 +97,6 @@ impl fmt::Display for SummaryOf {
     }
 }
 
-/// Whether the member with `session` may write how far `action` of `task` is: it was given that last, and wrote nothing of the
-/// change that it judges.
-pub(crate) fn may_sum_up(
-    store: &ReadStore,
-    task: &Task,
-    session: &str,
-    action: &Action,
-) -> Result<bool, CompanyError> {
-    let roster = store.roster()?;
-    let named = NamedAction::Key(action.clone());
-    if !Endings::of(store).has_last(&roster, session, &named)? {
-        return Ok(false);
-    }
-    Ok(match &action.act {
-        Act::Review { change, .. } | Act::Cover(change) => {
-            let own = task.member_id(session);
-            !task.writers(change).any(|member| member == own)
-        }
-        _ => true,
-    })
-}
-
 impl Company<'_> {
     /// Writes how far this session's member is with the row of `task_id` that `named` gives, in place of what stood there;
     /// refused for a row that another took last, unless the work on it was given to this member's chat since.
@@ -143,7 +121,7 @@ impl Company<'_> {
             };
             let named = NamedAction::Row(of.clone());
             let mut endings = Endings::of(store.reading());
-            if !endings.has_last(&roster, &own, &named)? {
+            if !endings.lets_sum_up((&roster, &own), &task, &named)? {
                 self.its_builder(&task, &row)?;
             }
             let summed = Summed {
@@ -175,7 +153,10 @@ impl Company<'_> {
                 "no task holds {action}, so nothing keeps a summary of it."
             ))
         })?;
-        if !may_sum_up(store.reading(), &task, &self.session.id, action)? {
+        let roster = store.reading().roster()?;
+        let by = (&*roster, self.session.id.as_str());
+        let named = NamedAction::Key(action.clone());
+        if !Endings::of(store.reading()).lets_sum_up(by, &task, &named)? {
             return Err(Refusal::new(format!(
                 "{action} was not given to you last, or you wrote a part of it: only its reader says how far it is."
             ))
