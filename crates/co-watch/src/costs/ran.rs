@@ -11,13 +11,17 @@ use std::{
         self,
         Write as _,
     },
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
     time::Duration,
 };
 
 use co_core::{
     Home,
     IfThere as _,
+    daemon::StoreId,
 };
 
 use super::FOLDER;
@@ -45,11 +49,25 @@ pub struct Ran {
 }
 
 impl Ran {
-    /// Those of the commands under `home`.
-    pub fn of(home: &Home) -> Ran {
+    /// Those of the commands of the company whose store is `id`, under `home`: in its members' folder, since a member's
+    /// command writes there.
+    pub fn of(home: &Home, id: &StoreId) -> Ran {
         Ran {
-            folder: home.state().join(FOLDER),
+            folder: home.members_dir(id).join(FOLDER),
         }
+    }
+
+    /// Makes the folder, from when on commands add to it.
+    pub(crate) fn open(&self) -> io::Result<()> {
+        fs::create_dir_all(&self.folder)
+    }
+
+    /// Removes the lines in `folder`, which no command adds to any more.
+    pub(crate) fn clear(folder: &Path) -> io::Result<()> {
+        for lines in [LINES, TAKEN] {
+            fs::remove_file(folder.join(lines)).if_there()?;
+        }
+        Ok(())
     }
 
     /// Adds that `command` of the program `version` ran for `time`, and whether it ended `well`. Without a daemon that made

@@ -604,20 +604,27 @@ pub struct Timed {
     /// Its name, without what it was given: `pr state`; none for one that waits.
     name: Option<String>,
     began: Instant,
+    /// Tells whose command it is; none without settings that read.
+    build: Option<Build>,
 }
 
 impl Timed {
+    /// The record of the company that the command ran in.
+    fn record(build: &Build) -> Result<Ran, Refusal> {
+        let id = StoreId::of(&Desk::tasks(&Env::current(), build)?)?;
+        Ok(Ran::of(&Home::of_env().map_err(Refusal::of)?, &id))
+    }
+
     /// Adds how long it ran to the record, and whether it ended with `code` for a success. That it can't stops no command.
     pub fn note(self, code: ExitCode) {
-        let Some(name) = self.name else { return };
-        let noted = Home::of_env().and_then(|home| {
+        let (Some(name), Some(build)) = (self.name, self.build) else {
+            return;
+        };
+        let time = self.began.elapsed();
+        let noted = Timed::record(&build).and_then(|ran| {
             let version = Provenance::here().to_string();
-            Ran::of(&home).note(
-                &version,
-                &name,
-                self.began.elapsed(),
-                code == ExitCode::SUCCESS,
-            )
+            ran.note(&version, &name, time, code == ExitCode::SUCCESS)
+                .map_err(Refusal::of)
         });
         if let Err(error) = noted {
             tracing::debug!(%error, "how long the command ran was not written down");
@@ -635,7 +642,7 @@ impl Cli {
         let (cli, words) =
             Cli::of(args, build.as_ref()).unwrap_or_else(|error| error.exit());
         let name = (!cli.waits()).then(|| words.join(" "));
-        (cli, Timed { name, began })
+        (cli, Timed { name, began, build })
     }
 
     /// The command line `args`, this program's name first, and the words that name its command. `lanes.toml` of `build` is

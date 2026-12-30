@@ -41,6 +41,7 @@ use co_core::{
         DAILY_ALERT,
         OWNER,
     },
+    daemon::StoreId,
 };
 use co_fixtures::{
     clock::Hands,
@@ -135,6 +136,12 @@ use crate::{
         row,
     },
 };
+
+/// The id of a company's store, `digit` over and over.
+pub(crate) fn store_id(digit: char) -> StoreId {
+    let digits: String = iter::repeat_n(digit, StoreId::LEN).collect();
+    digits.parse().expect("an id")
+}
 
 /// `build/alerts.toml`'s shape, with two clusters and two names.
 const ALERTS: &str = r#"

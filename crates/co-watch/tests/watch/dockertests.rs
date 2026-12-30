@@ -53,6 +53,8 @@ use jiff::{
     Timestamp,
 };
 
+use crate::duties::store_id;
+
 /// What Docker holds, what it was asked, and what it was told to remove.
 #[derive(Default)]
 struct Held {
@@ -223,7 +225,7 @@ impl Company {
             Env::current(),
             OwnChecks {
                 tests,
-                costs: Box::new(OwnCosts::of(&Home::at("/nowhere"))),
+                costs: Box::new(OwnCosts::of(&Home::at("/nowhere"), &store_id('0'))),
                 github: Arc::new(FakeGitHub::default()),
             },
         );
@@ -465,7 +467,7 @@ fn it_waits_where_nothing_is_heard_of_docker() {
         Env::current(),
         OwnChecks {
             tests,
-            costs: Box::new(OwnCosts::of(&Home::at("/nowhere"))),
+            costs: Box::new(OwnCosts::of(&Home::at("/nowhere"), &store_id('0'))),
             github: Arc::new(FakeGitHub::default()),
         },
     );
