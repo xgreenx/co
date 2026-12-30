@@ -147,6 +147,7 @@ use cmd::{
     lock::LockArgs,
     memory::MemoryArgs,
     msg::{
+        Desk,
         Msg,
         MsgArgs,
         MsgCommand,
