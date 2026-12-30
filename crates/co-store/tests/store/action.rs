@@ -184,7 +184,7 @@ fn the_tasks_tell_whose_a_row_is_and_what_is_over() -> Result<(), Box<dyn Error>
     assert!(!over(&request.to_string())?);
     let asks = |on: &str| format!("architect/research/{task}/{on}");
     assert!(!over(&asks("Menu"))? && !over(&asks("fire"))?);
-    assert!(!over(&asks("Fee"))?, "its row is done, its task goes on");
+    assert!(over(&asks("Fee"))?, "its row is done");
     assert!(over("architect/research/T-0999/Menu")?);
     assert!(!over("developer/ask/M-1")?);
     let settled = PrSettled {

@@ -69,9 +69,12 @@ use co_messages::{
         mailroom::{
             History,
             Mailroom,
+            Runners,
         },
+        record::Record,
         room::Room,
     },
+    msg::decisions::LogEnd,
 };
 use co_review::fresh::{
     Due,
@@ -80,7 +83,10 @@ use co_review::fresh::{
     Over,
 };
 use co_store::{
-    action::Act,
+    action::{
+        Act,
+        Action,
+    },
     roster::{
         Began,
         Change,
@@ -448,6 +454,62 @@ fn a_member_hears_what_keeps_its_chat_where_that_is_exchanged() -> Outcome {
             "{told}"
         );
     }
+    Ok(())
+}
+
+/// Breaks: offer a question to a chat that is not exchanged, or to one that has a question open, whose place it would lose; or
+/// keep one from a chat that is free.
+#[test]
+fn a_question_goes_to_the_chat_that_is_free_for_it() -> Outcome {
+    let case = Case::open()?;
+    case.runs()?;
+    case.board.show(BTreeMap::new(), BTreeMap::new());
+    let research = |name: &str| format!("developer/research/{}/{name}", case.task);
+    let asks = |name: &str| -> Outcome {
+        let id = case.room.read(Mailroom::next_id);
+        let (at, to) = (jiff::Timestamp::now(), research(name));
+        let ask = format!(
+            r#"{{"id":"{id}","at":"{at}","sender":"local_peer","name":"dry-peer","to":["{to}"],"address":"{to}","text":"Which base?","asks_back":true}}"#
+        );
+        case.room
+            .add(vec![Record::Sent(serde_json::from_str(&ask)?)])?;
+        Ok(())
+    };
+    let runs = |runners: Runners| {
+        let file = "staff/events.jsonl".into();
+        case.room.run(runners, Some(LogEnd { file, end: 0 }));
+    };
+    let next = || -> Outcome<Vec<(String, String)>> {
+        let next = case.chats().next(&BTreeMap::new())?.into_iter();
+        Ok(next
+            .map(|next| (next.session, next.action.to_string()))
+            .collect())
+    };
+    runs(Runners::default());
+    asks("Page")?;
+    let exchange = case.folder.suite().root().join("settings/exchange.toml");
+    let set = fs::read_to_string(&exchange)?;
+    fs::write(&exchange, "for = []\nbegins = \"begins.jsonl\"\n")?;
+    assert_eq!(next()?, [], "its chat is not exchanged");
+    fs::write(&exchange, set)?;
+    assert_eq!(next()?, [(DEV.to_owned(), research("Page"))]);
+
+    let page: Action = research("Page").parse()?;
+    case.logs(Change::Holds(Holds {
+        at: jiff::Timestamp::now().into(),
+        session: DEV.to_owned(),
+        conversation: RUNS.to_owned(),
+        actions: vec![page.clone()],
+        begun: true,
+        given: Vec::new(),
+    }))?;
+    let mut runners = Runners::default();
+    runners.runs(page, DEV);
+    runs(runners);
+    asks("Wire")?;
+    let wire: Action = research("Wire").parse()?;
+    assert_eq!(case.looks().unrun_research(), [wire]);
+    assert_eq!(next()?, [], "it has an open question");
     Ok(())
 }
 

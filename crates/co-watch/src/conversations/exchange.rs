@@ -676,16 +676,20 @@ impl<C: Chats> Exchange<C> {
         now: Timestamp,
     ) -> Result<(), Refusal> {
         match stored.exists() {
-            true => self.carry(stored, &Self::beside(stored, now)?),
+            true => self.carry(stored, &Self::beside(stored, now, |_| false)?),
             false => Ok(()),
         }
     }
 
-    /// A free name beside the conversation in the store at `stored`, by the moment `now`.
-    pub(crate) fn beside(stored: &Path, now: Timestamp) -> Result<PathBuf, Refusal> {
+    /// A free name beside the conversation in the store at `stored`, by the moment `now`: none that `is_meant` for another one.
+    pub(crate) fn beside(
+        stored: &Path,
+        now: Timestamp,
+        is_meant: impl Fn(&Path) -> bool,
+    ) -> Result<PathBuf, Refusal> {
         let mut names = (now.as_millisecond()..)
             .map(|at| stored.with_extension(format!("{at}.jsonl")));
-        let free = names.find(|name| !name.exists());
+        let free = names.find(|name| !name.exists() && !is_meant(name));
         free.ok_or_else(|| {
             Refusal::new(format!("no name is free beside {}", stored.display()))
         })
@@ -973,7 +977,7 @@ impl<C: Chats> Exchange<C> {
         if lies {
             let away = if away == place {
                 // The same action keeps the one that the chat goes on with, which has that place.
-                Self::beside(&away, now)?
+                Self::beside(&away, now, |_| false)?
             } else {
                 // One that lies there under the same action is older.
                 self.step_aside(&away, now)?;

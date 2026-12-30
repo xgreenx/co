@@ -8,6 +8,7 @@ use std::{
 };
 
 use co_core::{
+    CompanyRoles,
     PullRequestRef,
     Refusal,
 };
@@ -51,9 +52,12 @@ use co_messages::{
     },
     queue::Resolve,
 };
-use co_store::action::{
-    Action,
-    NamedAction,
+use co_store::{
+    action::{
+        Action,
+        NamedAction,
+    },
+    settings::SettingsSet,
 };
 
 use crate::resolve::{
@@ -78,11 +82,19 @@ const RESEARCH: &str = "developer/research/T-0001/Menu";
 
 /// The staff of a desk, with [`OVER`] ended, no row called `Nowhere`, and every other action open. A lead has the row
 /// `Led`, and `other` gave the last verdict of [`REVIEW`].
-struct Tasks(Arc<dyn Staff>);
+struct Tasks {
+    staff: Arc<dyn Staff>,
+    /// Whose chats change their conversation.
+    exchanged: &'static [&'static str],
+}
 
 impl Staff for Tasks {
     fn reach(&self) -> Result<Reach, Refusal> {
-        self.0.reach()
+        self.staff.reach()
+    }
+
+    fn exchanged(&self, _: &SettingsSet) -> Result<BTreeSet<String>, Refusal> {
+        Ok(self.exchanged.iter().map(ToString::to_string).collect())
     }
 
     fn key(&self, typed: NamedAction) -> Result<Option<Action>, Refusal> {
@@ -116,8 +128,16 @@ fn action_of(text: &str) -> Action {
 }
 
 fn desk() -> Desk {
+    exchanging(&[ME, OTHER])
+}
+
+/// A desk where the chats of `exchanged` change their conversation.
+fn exchanging(exchanged: &'static [&'static str]) -> Desk {
     let mut desk = Desk::new();
-    desk.sending.staff = Arc::new(Tasks(Arc::clone(&desk.sending.staff)));
+    desk.sending.staff = Arc::new(Tasks {
+        staff: Arc::clone(&desk.sending.staff),
+        exchanged,
+    });
     desk
 }
 
@@ -596,7 +616,7 @@ fn a_message_where_nobody_will_read_it_is_refused_with_whom_to_write_to() {
 }
 
 /// Breaks: refuse a question where nobody works on it yet; ring somebody at other work for it; keep it from who comes to it;
-/// or let one wait for a role that nobody has.
+/// or let one wait for a role that nobody has, or whose chats never change their conversation.
 #[test]
 fn a_question_waits_for_its_role_in_a_place_of_its_own() {
     let desk = desk();
@@ -613,6 +633,27 @@ fn a_question_waits_for_its_role_in_a_place_of_its_own() {
     let refused = desk.to(LEAD, "baker/research/T-0001/Menu", words());
     let refused = refused.expect_err("nobody has the role");
     assert!(refused.contains("the staff has no baker"), "{refused}");
+    let desk = exchanging(&[LEAD]);
+    let refused = desk.to(LEAD, RESEARCH, words());
+    let refused = refused.expect_err("no chat of the role comes to it");
+    assert!(refused.contains("exchange.toml"), "{refused}");
+}
+
+/// Breaks: have a question wait where no chat comes to it; or let it be asked, and paid for, where nobody has the role.
+#[test]
+fn a_question_goes_to_the_role_where_none_of_its_chats_is_exchanged() {
+    let reach = desk().sending.staff.reach().expect("the staff");
+    let roles = CompanyRoles::default();
+    let at = |on: &str, exchanged: &[&str]| {
+        let exchanged = exchanged.iter().map(ToString::to_string).collect();
+        let at = reach.asks_at(&action_of(on), &exchanged, &roles);
+        at.map_err(|refused| refused.to_string())
+    };
+    assert_eq!(at(RESEARCH, &[ME]).as_deref(), Ok(RESEARCH));
+    assert_eq!(at(RESEARCH, &[LEAD]).as_deref(), Ok("developer"));
+    let refused = at("baker/research/T-0001/Menu", &[ME]);
+    let refused = refused.expect_err("nobody has the role");
+    assert!(refused.contains("nobody is"), "{refused}");
 }
 
 /// Break: let whoever read it end it, and the one who has the row now loses it.
