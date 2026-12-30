@@ -1228,7 +1228,8 @@ impl Company<'_> {
             if let Some(refusal) = last.refusal(text) {
                 return Err(refusal.into());
             }
-            let refusal = |row: &Row| {
+            // Why `row` can't be taken in one piece with the rows `beside` it.
+            let refusal = |row: &Row, beside: &[&Row]| {
                 let taker = Taker {
                     member,
                     session: &session,
@@ -1247,8 +1248,10 @@ impl Company<'_> {
                     RowState::Held(_) => true,
                     // Its member builds the rows of one feature in their order, in one request.
                     RowState::Waits { ref wait, .. }
-                        if wait
-                            .is_for(task_id, |id| plan.took_beside(&name, id, row)) =>
+                        if wait.is_for(task_id, |id| {
+                            plan.took_beside(&name, id, row)
+                                || beside.iter().any(|one| one.id() == id)
+                        }) =>
                     {
                         false
                     }
@@ -1269,7 +1272,7 @@ impl Company<'_> {
                 Some(Refusal::of(hold))
             };
             for (words, row) in named {
-                match refusal(&row) {
+                match refusal(&row, &[]) {
                     Some(refusal) => gone.push(refusal),
                     None if given.iter().any(|(_, one)| one.line == row.line) => {}
                     None => given.push((words, row)),
@@ -1341,6 +1344,12 @@ impl Company<'_> {
                     })
                     .cloned()
                     .collect();
+                let named = given.iter().map(|(_, row)| row);
+                let piece: Vec<&Row> = named.chain(&along).collect();
+                let refused = along.iter().find_map(|row| refusal(row, &piece));
+                if let Some(refused) = refused {
+                    return Err(refused.into());
+                }
                 joined.extend(along);
                 free.retain(|row| !joined.iter().any(|one| one.line == row.line));
                 let area = Area::of(first, &task.repos);

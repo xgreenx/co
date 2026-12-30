@@ -468,52 +468,59 @@ fn a_parked_row_of_one_member_keeps_it_too() -> Outcome {
     Ok(())
 }
 
-/// A request of dev-9's for the rows A and D, which its reviewers send back. Breaks: hand it on while it is its author's only
-/// piece, and nobody mends it who knows it; give it with one of its rows alone; leave it with its author, who then answers
-/// for what another one pushes; or hand on a row that is one member's alone.
+/// A take of `row` alone, beside whatever its member has in work.
+fn one(row: &str) -> Wanted {
+    Wanted {
+        said: TakeSaid {
+            alone: Some("one at a time".to_owned()),
+            mend: Some("the bell".to_owned()),
+            ..TakeSaid::default()
+        },
+        ..Wanted::from(row)
+    }
+}
+
+/// A request of dev-9's for the rows A and D of `owner`, D after A, which its reviewers send back; dev-9 has row C in work
+/// too where `next` says so.
+fn sent_back(owner: &str, next: bool) -> Outcome<(Desk, HandedOver)> {
+    let desk = Desk::open()?;
+    let plan = format!(
+        "| row | owner | after | feature | state | points |\n|---|---|---|---|---|---|\n| A. the gate | {owner} |  | Gate | open | 1 |\n\
+         | D. the hinge | {owner} | A | Gate | open | 1 |\n| C. the bell | free (developer) |  | Bell | open | 1 |\n"
+    );
+    fs::write(desk.path("plan.md"), plan)?;
+    desk.hire("dev-9", "developer", "claude")?;
+    desk.hire("dev-10", "developer", "claude")?;
+    for row in ["A", "D"] {
+        desk.co("dev-9").take(desk.id(), one(row))?;
+    }
+    let url = pull(pr!(21));
+    let link = PrLinked {
+        url: url.clone().into(),
+        author: String::new(),
+    };
+    desk.write_to(&desk.task, "dev-9", link)?;
+    let rows = PrRow {
+        url: url.into(),
+        row: "A".into(),
+        beside: vec!["D".into()],
+    };
+    desk.write_to(&desk.task, "dev-9", rows)?;
+    if next {
+        desk.co("dev-9").take(desk.id(), one("C"))?;
+    }
+    let change = ChangeName::from(pull(pr!(21)));
+    let handed = desk
+        .co("dev-9")
+        .hand_over(desk.id(), &change, "answer the changes")?;
+    Ok((desk, handed))
+}
+
+/// Breaks: hand a request on while it is its author's only piece, and nobody mends it who knows it; give it with one of its
+/// rows alone, or refuse the one that waits for the other; leave it with its author, who then answers for what another one
+/// pushes; or hand on a row that is one member's alone.
 #[test]
 fn a_request_sent_back_goes_to_whoever_is_free() -> Outcome {
-    let sent_back = |owner: &str, next: bool| -> Outcome<(Desk, HandedOver)> {
-        let desk = Desk::open()?;
-        let plan = format!(
-            "| row | owner | state | points |\n|---|---|---|---|\n| A. the gate | {owner} | open | 1 |\n\
-             | D. the hinge | {owner} | open | 1 |\n| C. the bell | free (developer) | open | 1 |\n"
-        );
-        fs::write(desk.path("plan.md"), plan)?;
-        desk.hire("dev-9", "developer", "claude")?;
-        desk.hire("dev-10", "developer", "claude")?;
-        let one = |row: &str| Wanted {
-            said: TakeSaid {
-                alone: Some("one at a time".to_owned()),
-                mend: Some("the bell".to_owned()),
-                ..TakeSaid::default()
-            },
-            ..Wanted::from(row)
-        };
-        for row in ["A", "D"] {
-            desk.co("dev-9").take(desk.id(), one(row))?;
-        }
-        let url = pull(pr!(21));
-        let link = PrLinked {
-            url: url.clone().into(),
-            author: String::new(),
-        };
-        desk.write_to(&desk.task, "dev-9", link)?;
-        let rows = PrRow {
-            url: url.into(),
-            row: "A".into(),
-            beside: vec!["D".into()],
-        };
-        desk.write_to(&desk.task, "dev-9", rows)?;
-        if next {
-            desk.co("dev-9").take(desk.id(), one("C"))?;
-        }
-        let change = ChangeName::from(pull(pr!(21)));
-        let handed =
-            desk.co("dev-9")
-                .hand_over(desk.id(), &change, "answer the changes")?;
-        Ok((desk, handed))
-    };
     let free = "free (developer)";
     assert_eq!(sent_back(free, false)?.1, HandedOver::Stays);
     assert_eq!(sent_back("only dev-9", true)?.1, HandedOver::Stays);
@@ -535,6 +542,39 @@ fn a_request_sent_back_goes_to_whoever_is_free() -> Outcome {
         .collect();
     assert_eq!(rows, ["A", "D"].into());
     assert_eq!(task.row_lefts["A"].left, "answer the changes");
+    Ok(())
+}
+
+/// Break: let what was handed on once count as let go after its author took it again, and nobody hears of the next
+/// `changes`.
+#[test]
+fn a_request_that_its_author_takes_again_is_theirs() -> Outcome {
+    let (desk, handed) = sent_back("dev-9", true)?;
+    assert_eq!(handed, HandedOver::Now);
+    let change = ChangeName::from(pull(pr!(21)));
+    assert!(desk.store().load(&desk.task)?.is_let_go(&change));
+    desk.co("dev-9").take(desk.id(), one("A"))?;
+    assert!(!desk.store().load(&desk.task)?.is_let_go(&change));
+    let again = desk.co("dev-9").hand_over(desk.id(), &change, "the next")?;
+    assert_eq!(again, HandedOver::Now);
+    Ok(())
+}
+
+/// Break: give the other rows of a request without asking what stops them, and a take of A gives D past the hold.
+#[test]
+fn no_row_goes_along_past_a_hold() -> Outcome {
+    let (desk, handed) = sent_back("dev-9", true)?;
+    assert_eq!(handed, HandedOver::Now);
+    desk.staff(Change::Held {
+        at: "2026-12-17T10:00:00+00:00".parse()?,
+        entry: "P-1".to_owned(),
+        words: "stop all but A".to_owned(),
+        except: [format!("{}/A", desk.id())].into(),
+    })?;
+    let refused = desk.co("dev-10").take(desk.id(), "A").refused();
+    assert!(refused.starts_with("held by"), "{refused}");
+    let task = desk.store().load(&desk.task)?;
+    assert!(!task.row_takes.contains_key("A"), "neither row is taken");
     Ok(())
 }
 
