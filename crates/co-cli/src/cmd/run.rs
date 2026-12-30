@@ -1698,14 +1698,7 @@ impl ListArgs {
         }?;
         let parts = Parts::of(&seen);
         seen.retain(|seen| self.all || seen.state.open());
-        let away = seen
-            .iter()
-            .filter(|seen| seen.state.open())
-            .map(|seen| &seen.entry);
-        let away = away.filter(|entry| entry.what.takes_place_there());
-        let (going, waiting): (Vec<_>, Vec<_>) =
-            away.partition(|entry| entry.started.is_some());
-        let turns = parts.fair(going, waiting).into_iter().map(|entry| entry.id);
+        let turns = parts.turns_there(&seen).into_iter().map(|entry| entry.id);
         let turns: BTreeMap<_, _> = turns.zip(0_usize..).collect();
         // What runs, then what waits, in the order the turns come.
         seen.sort_by_key(|seen| {

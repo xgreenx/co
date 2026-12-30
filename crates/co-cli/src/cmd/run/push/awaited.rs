@@ -20,6 +20,7 @@ use co_core::{
 };
 use co_run::{
     End,
+    Parts,
     Reader,
     Runs,
     RunsError,
@@ -59,17 +60,13 @@ impl Step<'_> {
         self.check.state == State::Waiting
     }
 
-    /// How many runs that were added before it wait for a place there too.
+    /// How many of the runs that wait for a place there have their turn before it.
     fn before(&self) -> Result<usize, RunsError> {
-        let own = &self.check.entry;
-        let mut waiting = self.runs.unsettled()?;
-        waiting.retain(|seen| {
-            seen.state == State::Waiting
-                && seen.entry.id < own.id
-                && seen.entry.what.lane == own.what.lane
-                && seen.entry.what.takes_place_there()
-        });
-        Ok(waiting.len())
+        let seen = self.runs.unsettled()?;
+        let turns = Parts::of(&seen).turns_there(&seen);
+        let own = turns.iter().position(|run| run.id == self.check.entry.id);
+        // Its turn may have come meanwhile.
+        Ok(own.unwrap_or_default())
     }
 }
 
