@@ -47,7 +47,10 @@ use co_fixtures::{
         session,
     },
 };
-use co_messages::messages::record::ByItself;
+use co_messages::messages::record::{
+    ByItself,
+    MessageId,
+};
 use co_store::{
     action::Action,
     log::LogRow as _,
@@ -56,6 +59,7 @@ use co_store::{
         Change,
         FOLDER,
         Holds,
+        Roster,
     },
     store::StoreError,
     task::{
@@ -1013,6 +1017,14 @@ impl exchange::Chats for Chats {
         Ok(self.conversations.values().any(|one| one == conversation))
     }
 
+    fn free(&self, _: &Roster) -> Result<BTreeSet<String>, Refusal> {
+        Ok(BTreeSet::new())
+    }
+
+    fn read_since(&self, _: &str, _: At) -> Result<Vec<MessageId>, Refusal> {
+        Ok(Vec::new())
+    }
+
     fn runs(&self, _: &str) -> Result<bool, Refusal> {
         Ok(self.up.load(Ordering::Relaxed))
     }
@@ -1071,6 +1083,7 @@ impl Daemon {
             noted: NOTED.to_vec(),
             rung: Bell::hung().1,
             waits: false,
+            ends: None,
         };
         let tells = duty.pass(&mut self.told, at.parse()?)?;
         let [tell] = &tells[..] else {
