@@ -191,7 +191,7 @@ fn a_conversation_reviews_apart_where_it_was_begun_for_the_review_alone()
     };
     let holds = |conversation: &str, actions: &[&str]| {
         format!(
-            r#"{{"v": 1, "kind": "holds", "at": "2026-12-17T10:35:00+00:00", "session": "{own}", "conversation": "{conversation}", "actions": {actions:?}}}"#
+            r#"{{"v": 1, "kind": "holds", "at": "2026-12-17T10:35:00+00:00", "session": "{own}", "conversation": "{conversation}", "actions": {actions:?}, "begun": true}}"#
         )
     };
     let review = Action::review("developer", pull(URL).into()).to_string();
@@ -211,6 +211,10 @@ fn a_conversation_reviews_apart_where_it_was_begun_for_the_review_alone()
         vec![began("c-1"), holds("c-1", &[work, &review])],
         vec![began("c-1"), holds("c-1", &[&auditors])],
         vec![began("c-1"), holds("c-1", &[&review]), began("c-2")],
+        vec![
+            began("c-1"),
+            holds("c-1", &[&review]).replace(r#", "begun": true"#, ""),
+        ],
     ] {
         assert!(!apart(&lines)?, "{lines:?}");
     }

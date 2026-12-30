@@ -283,6 +283,7 @@ fn a_conversation_knows_what_its_newest_line_says() {
             session: chat.to_owned(),
             conversation: conversation.to_owned(),
             actions: rows.iter().map(|row| action(row)).collect(),
+            begun: false,
         })
     };
     let in_chat =

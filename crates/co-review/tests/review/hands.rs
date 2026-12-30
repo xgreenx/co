@@ -1010,8 +1010,8 @@ fn a_review_is_handed_in_from_a_conversation_without_the_work() -> Outcome {
     let hands = |key: &str, act| -> Outcome<Result<(), NotHanded>> {
         case.adds(key, &case.log(), &case.event(key, given(act))?)
     };
-    let knows = |key: &str, conversation: &str, actions: &[&str]| -> Outcome {
-        let (at, session) = (AT.parse::<At>()?, format!("local_{key}"));
+    let knows = |conversation: &str, actions: &[&str], begun| -> Outcome {
+        let (at, session) = (AT.parse::<At>()?, "local_developer".to_owned());
         let began = Began {
             at,
             session: session.clone(),
@@ -1025,6 +1025,7 @@ fn a_review_is_handed_in_from_a_conversation_without_the_work() -> Outcome {
             session,
             conversation: conversation.to_owned(),
             actions: actions.collect::<Result<_, _>>()?,
+            begun,
         }))
     };
     let own = Err(NotHanded::NotApart(URL.to_owned()));
@@ -1033,20 +1034,50 @@ fn a_review_is_handed_in_from_a_conversation_without_the_work() -> Outcome {
         own,
         "none is known"
     );
-    knows("developer", "c-1", &[&of_row])?;
+    knows("c-1", &[&of_row], true)?;
     assert_eq!(hands("developer", VerdictAct::Review)?, own);
     assert_eq!(
         hands("developer", VerdictAct::Work)?,
         Ok(()),
         "a self-review"
     );
-    knows("developer", "c-1", &[&of_row, &of_review])?;
+    knows("c-1", &[&of_row, &of_review], true)?;
     assert_eq!(
         hands("developer", VerdictAct::Review)?,
         own,
         "it knows both"
     );
-    knows("developer", "c-2", &[&of_review])?;
+    knows("c-2", &[&of_review], false)?;
+    assert_eq!(
+        hands("developer", VerdictAct::Review)?,
+        own,
+        "a take says nothing of what it held"
+    );
+    knows("c-3", &[&of_review], true)?;
     assert_eq!(hands("developer", VerdictAct::Review)?, Ok(()));
+    Ok(())
+}
+
+/// Break: let a member hand in the daemon's word that it began their conversation, and they write their own proof.
+#[test]
+fn the_daemon_alone_says_that_it_began_a_conversation() -> Outcome {
+    let case = Case::open()?;
+    let line = |begun| -> Outcome<String> {
+        let holds = Holds {
+            at: AT.parse::<At>()?,
+            session: "local_developer".to_owned(),
+            conversation: "c-1".to_owned(),
+            actions: vec![Action::review("developer", pull(URL).into())],
+            begun,
+        };
+        Ok(Change::Holds(holds).line()?)
+    };
+    let path = "staff/events.jsonl";
+    assert_eq!(case.adds("developer", path, &line(false)?)?, Ok(()));
+    let refused = case.adds("developer", path, &line(true)?)?;
+    assert!(
+        matches!(refused, Err(NotHanded::Kind { .. })),
+        "{refused:?}"
+    );
     Ok(())
 }

@@ -789,10 +789,13 @@ impl Giver<'_> {
     fn may_said(&self, folder: &str, path: &str, line: &str) -> Result<(), NotHanded> {
         match folder {
             roster::Change::FOLDER => {
-                if NotHanded::reads::<roster::Change>(path, line)?
-                    == roster::Change::Other
-                {
-                    return Err(NotHanded::unknown(path));
+                match NotHanded::reads::<roster::Change>(path, line)? {
+                    roster::Change::Other => return Err(NotHanded::unknown(path)),
+                    // The daemon alone says what it began: a member would write its own proof.
+                    roster::Change::Holds(holds) if holds.begun => {
+                        return self.holds(Hands::Daemon, path, "holds");
+                    }
+                    _ => {}
                 }
             }
             order::Change::FOLDER => drop(NotHanded::reads::<order::Change>(path, line)?),

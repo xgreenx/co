@@ -3,6 +3,7 @@
 use std::{
     cmp::Reverse,
     collections::BTreeMap,
+    ops::Not,
 };
 
 use co_core::{
@@ -32,6 +33,10 @@ pub struct Holds {
     pub conversation: String,
     /// The actions. The content is kept by the first one, wherever it lies.
     pub actions: Vec<Action>,
+    /// Whether the daemon began the conversation, empty, for the action. A line of what a member took says nothing of what the
+    /// conversation held before.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub begun: bool,
 }
 
 /// A conversation that knows an action.
@@ -161,21 +166,15 @@ impl Roster {
             .is_some_and(|(of, as_role)| *as_role == *role && task.is_one(change, of))
     }
 
-    /// What the conversation that the chat of `session` runs was begun for; none where it knows more than that, and for a
-    /// chat whose conversation nobody wrote down.
+    /// What the conversation that the chat of `session` runs was begun for, by the daemon's own word; none where it knows more
+    /// than that, and for a chat whose conversation nobody wrote down.
     pub fn begun_for(&self, session: &str) -> Option<&Action> {
-        match self.known_now(session) {
-            [action] => Some(action),
+        let running = self.running.get(session)?;
+        let holds = &self.holdings.known.get(&running.conversation)?.holds;
+        match &*holds.actions {
+            [action] if holds.begun && holds.session == session => Some(action),
             _ => None,
         }
-    }
-
-    /// What the conversation knows that the staff log says the chat of `session` runs.
-    fn known_now(&self, session: &str) -> &[Action] {
-        let running = self.running.get(session);
-        running
-            .map(|running| self.known_to(session, &running.conversation))
-            .unwrap_or_default()
     }
 
     /// The conversation that the chat of `session` runs: where nobody wrote down which, the last that was given an action.

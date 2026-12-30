@@ -2280,6 +2280,7 @@ fn an_author_reads_its_own_request_while_nobody_else_is_free() {
             session: AUTHOR.to_owned(),
             conversation: conversation.to_owned(),
             actions: actions.iter().map(|one| one.parse().unwrap()).collect(),
+            begun: true,
         };
         seats.desk.roster(Change::Holds(holds), "holds");
     };

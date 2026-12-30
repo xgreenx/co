@@ -574,6 +574,7 @@ fn an_author_works_reviews_apart_and_goes_back_to_its_work() -> Outcome {
             session: author.to_owned(),
             conversation: conversation.to_owned(),
             actions: actions.collect::<Result<_, _>>()?,
+            begun: true,
         });
         for change in [began, holds] {
             let line = change.line()?;
