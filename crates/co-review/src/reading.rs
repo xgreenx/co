@@ -943,9 +943,8 @@ impl Head<'_> {
         let mut begins = String::new();
         if let Some(mut since) = shown.since {
             // Nothing is known here of what stands around a change that is shown alone.
-            if !is_alone {
-                callers.extend(since.follows(&view, &texts, &mut shown.lines));
-            }
+            let around = (!is_alone).then_some(&*view);
+            callers.extend(since.follows(around, &texts, &mut shown.lines));
             let paths: BTreeSet<&str> = OfFile::touched(&changed).collect();
             callers.extend(since.taken_back(&paths));
             known.pieces = since.pieces(&view, known.pieces);
