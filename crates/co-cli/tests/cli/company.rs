@@ -213,6 +213,11 @@ use co_review::{
         Form as _,
         ReviewForm,
     },
+    fresh::{
+        Due,
+        FreshAsk,
+        FreshRoute,
+    },
     merge::FilesRoute,
     news::{
         GivenNews,
@@ -363,6 +368,8 @@ struct Queue {
     requests: Vec<OpenRequest>,
     /// The asks that were read at the action which the caller runs, and not answered.
     owed: Vec<Owed>,
+    /// What leaves the caller's conversation to nobody.
+    due: Option<Due>,
 }
 
 /// The line of a next piece.
@@ -403,6 +410,7 @@ enum Written {
     Lints(LintAsk),
     Point(PointAsk),
     Action(NamedAction),
+    Fresh(FreshAsk),
 }
 
 impl Post {
@@ -655,6 +663,7 @@ impl Case {
                     Answer::of(&taken.1.lock().expect("the queue").owed)
                 }
                 (MovesRoute::NAME, _, _) => Answer::of(&Moves::default()),
+                (FreshRoute::NAME, Some(Written::Fresh(asked)), _) if !asked.clears => Answer::of(&taken.1.lock().expect("the queue").due),
                 (ActionRoute::NAME, Some(Written::Held(Which::Own(conversation))), _) => {
                     let about = format!("developer/ask/{conversation}");
                     Answer::of(&[HeldAction {

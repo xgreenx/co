@@ -519,6 +519,11 @@ impl Due {
         self.is_summed() && !cached
     }
 
+    /// Whether its next piece is known and goes on in another conversation than this one.
+    pub fn moves(&self) -> bool {
+        matches!(self.over, Over::Took(_) | Over::Seat(_))
+    }
+
     /// From when on the messages it read stand in no summary.
     pub fn unsaid_since(&self) -> At {
         self.summed.unwrap_or_else(|| self.over.at())
