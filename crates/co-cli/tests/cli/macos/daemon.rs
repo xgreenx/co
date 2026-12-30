@@ -3058,7 +3058,7 @@ fn the_first_ask_of_a_mod_that_clears_writes_down_the_conversation()
 #[test]
 fn an_action_tells_its_conversation_and_how_long_the_cache_holds_it()
 -> Result<(), Box<dyn Error>> {
-    let rule = "[rest]\ncached = \"1h\"\n";
+    let rule = "[rest]\nover = 100000\ncached = \"1h\"\n";
     let lab = Lab::installed_with(|build| fs::write(build.join("fresh.toml"), rule))?;
     let serving = lab.serving_build(OWN_BUILD, &lab.home.path().join("main/build"));
     let task = lab.opens(

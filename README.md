@@ -223,7 +223,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`questions.toml`](crates/co-fixtures/build/questions.toml) | the questions about a whole change |
 | [`scopes.toml`](crates/co-fixtures/build/scopes.toml) | what a change touches, such as SQL, a lock or a stored shape |
 | [`unreleased.toml`](crates/co-fixtures/build/unreleased.toml) | why each switch that is off is off, what it needs and who turns it on, and each trial's last day and lead |
-| [`fresh.toml`](crates/co-fixtures/build/fresh.toml) | how long the cache holds a conversation, how long before that ends its summaries are asked for, and from what length a team lead's begins anew |
+| [`fresh.toml`](crates/co-fixtures/build/fresh.toml) | how long the cache holds a conversation, how long before that ends its summaries are asked for, from what length one past it is not gone on with, and from what length a team lead's begins anew |
 | [`exchange.toml`](crates/co-fixtures/build/exchange.toml) | whose chats go on with their next row or review in the conversation of that one, under the name of the one before, and as what a new one begins |
 | [`page.toml`](crates/co-fixtures/build/page.toml) | what the owner's page shows and who gets in |
 | [`version.toml`](crates/co-fixtures/build/version.toml) | what `co version` tries before a version serves and looks at after it |

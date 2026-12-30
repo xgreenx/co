@@ -1139,17 +1139,16 @@ fn the_settings_say_when_a_summary_is_asked_for_and_how_long_a_lead_goes_on() ->
     let read = || FreshReviews::of(&Build::at(build.path().to_owned()));
     let write = |text: &str| fs::write(build.path().join("fresh.toml"), text);
     assert_eq!(read()?, None);
-    let good =
-        "[rest]\ncached = \"1h\"\nsummed_before = \"10m\"\n[leads]\nover = 200000\n";
+    let good = "[rest]\nover = 100000\ncached = \"1h\"\nsummed_before = \"10m\"\n[leads]\nover = 200000\n";
     let rule = FreshReviews {
         rest: Some(FreshRest {
+            over: 100_000,
             cached: Duration::from_secs(3600),
             summed_before: Some(Duration::from_secs(600)),
         }),
         leads: Some(FreshLeads { over: 200_000 }),
     };
-    let rest = good.replace("[rest]\n", "[rest]\nover = 100000\n");
-    let earlier = format!("for = [\"ada-1\"]\nafter = 7\nlatest = 10\n{rest}");
+    let earlier = format!("for = [\"ada-1\"]\nafter = 7\nlatest = 10\n{good}");
     for text in [good, &earlier] {
         write(text)?;
         assert_eq!(read()?.as_ref(), Some(&rule), "{text}");

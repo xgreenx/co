@@ -3764,7 +3764,7 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
         mode("mode = \"held\"\n"),
     );
     let fresh = Build::compiled().text("fresh.toml")?;
-    let rests = format!("{fresh}[rest]\ncached = \"1h\"\n");
+    let rests = format!("{fresh}[rest]\nover = 100000\ncached = \"1h\"\n");
     let summed = format!("{rests}summed_before = \"10m\"\n");
     let lanes = Build::compiled().text("lanes.toml")?;
     let (silent, room) = (
@@ -3857,6 +3857,8 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
             "asked = false\n",
             SwitchPosition::Off,
         ),
+        ("fresh.toml", "rest", &fresh, SwitchPosition::Off),
+        ("fresh.toml", "rest", &rests, SwitchPosition::On),
         (
             "fresh.toml",
             "rest.summed_before",

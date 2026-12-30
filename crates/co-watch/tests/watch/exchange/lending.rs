@@ -27,7 +27,7 @@ use co_store::{
 use super::*;
 
 /// The cache of the worker's conversation ends an hour after its last call, at 13:00.
-const RULE: &str = "[rest]\ncached = \"1h\"\nsummed_before = \"10m\"\n";
+const RULE: &str = "[rest]\nover = 1000\ncached = \"1h\"\nsummed_before = \"10m\"\n";
 /// Within the last ten minutes of it.
 const LATE: &str = "2026-12-17T12:51:00Z";
 

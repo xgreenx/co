@@ -119,7 +119,7 @@ const PEER_RUNS: &str = "7d0c1f9e-5b2a-4c3d-8e4f-000000000003";
 /// The row of the author.
 const ROW: &str = "Page";
 /// The cache of a conversation ends an hour after its last call, and it is summed up in the last ten minutes of it.
-const REST: &str = "[rest]\ncached = \"1h\"\nsummed_before = \"10m\"\n";
+const REST: &str = "[rest]\nover = 1000\ncached = \"1h\"\nsummed_before = \"10m\"\n";
 /// More passes than any move has steps.
 const PASSES: usize = 200;
 

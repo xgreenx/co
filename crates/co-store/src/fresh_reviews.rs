@@ -28,7 +28,7 @@ const FRESH: &str = "fresh.toml";
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "Written")]
 pub struct FreshReviews {
-    /// How long the cache holds a conversation; not known where the company does not say.
+    /// How long the cache holds a conversation, and what follows from it; nothing where the company does not say.
     pub rest: Option<FreshRest>,
     /// When a team lead begins an empty conversation; never where the company does not say.
     pub leads: Option<FreshLeads>,
@@ -38,6 +38,7 @@ impl Switches for FreshReviews {
     fn switches(&self) -> Positions {
         let FreshReviews { rest, leads } = self;
         [
+            ("rest", rest.is_some()),
             (
                 "rest.summed_before",
                 rest.is_some_and(|rest| rest.summed_before.is_some()),
@@ -49,13 +50,17 @@ impl Switches for FreshReviews {
     }
 }
 
-/// `[rest]`: the cache of a conversation while its chat rests.
+/// `[rest]`: the cache of a conversation, and from which length on one past it is not gone on with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(from = "WrittenRest")]
+#[serde(deny_unknown_fields)]
 pub struct FreshRest {
+    /// The tokens above which a new conversation takes the place of a stored one that the cache holds no more.
+    pub over: u64,
     /// How long after its last call the cache holds it.
+    #[serde(deserialize_with = "unsigned_duration::required::deserialize")]
     pub cached: Duration,
     /// How long before the cache ends an unfinished action's summary is asked for; never where the company does not say.
+    #[serde(default, deserialize_with = "unsigned_duration::optional::deserialize")]
     pub summed_before: Option<Duration>,
 }
 
@@ -118,32 +123,6 @@ struct Written {
     rest: Option<FreshRest>,
     #[serde(default)]
     leads: Option<FreshLeads>,
-}
-
-/// `[rest]` as it is written. Versions before this one refuse it without `over`, which says nothing here.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WrittenRest {
-    #[serde(default, rename = "over")]
-    _over: IgnoredAny,
-    #[serde(deserialize_with = "unsigned_duration::required::deserialize")]
-    cached: Duration,
-    #[serde(default, deserialize_with = "unsigned_duration::optional::deserialize")]
-    summed_before: Option<Duration>,
-}
-
-impl From<WrittenRest> for FreshRest {
-    fn from(written: WrittenRest) -> FreshRest {
-        let WrittenRest {
-            _over,
-            cached,
-            summed_before,
-        } = written;
-        FreshRest {
-            cached,
-            summed_before,
-        }
-    }
 }
 
 /// Why the numbers of the file do not go together.

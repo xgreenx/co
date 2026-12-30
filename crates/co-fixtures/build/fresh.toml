@@ -1,6 +1,6 @@
-# `[rest]`, for a chat whose turn ended: `cached`, how long the cache holds its conversation after the last call; and
-# `summed_before`, how long before that ends the chat is asked how far its unfinished work and reviews are; without it nobody
-# is asked.
+# `[rest]`: `cached`, how long the cache holds a conversation after its last call; `over`, the tokens above which work that comes
+# back begins a new conversation in place of its stored one that the cache holds no more; and `summed_before`, how long before
+# the end of the cache an idle chat is asked how far its unfinished work and reviews are; without it nobody is asked.
 # `[leads]`, with `over`, the tokens in a call from which a team lead's conversation ends between two pieces of work: of the
 # leads that `fresh_start` in `routing.toml` names, no others. A first call reads tens of thousands of tokens, so `over`
 # stands well above them: below, each conversation would end after its first turn.
