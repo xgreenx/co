@@ -61,7 +61,9 @@ use co_store::{
         Stands,
     },
     roster::{
+        Began,
         Change,
+        Holds,
         Roster,
     },
     task::{
@@ -528,6 +530,87 @@ fn a_request_sent_back_goes_to_whoever_is_free() -> Outcome {
         .collect();
     assert_eq!(rows, ["A", "D"].into());
     assert_eq!(task.row_lefts["A"].left, "answer the changes");
+    Ok(())
+}
+
+/// The chat of dev-9 runs a conversation that was given the work on `row` last.
+fn runs(desk: &Desk, row: &str) -> Outcome {
+    let (at, session) = (LATER.parse()?, "local_dev-9".to_owned());
+    let conversation = "c-9".to_owned();
+    let work = format!("developer/work/{}/{row}", desk.id()).parse()?;
+    desk.staff(Change::Began(Began {
+        at,
+        session: session.clone(),
+        conversation: conversation.clone(),
+        empty: true,
+    }))?;
+    desk.staff(Change::Holds(Holds {
+        at,
+        session,
+        conversation,
+        actions: vec![work],
+        begun: false,
+        given: Vec::new(),
+    }))
+}
+
+/// Breaks: give a request away while its author's chat is on one of its rows; or keep it with an author whose chat went on to
+/// another row.
+#[test]
+fn a_request_stays_with_the_author_whose_chat_is_on_it() -> Outcome {
+    let (desk, handed) = sent_back("dev-9", true)?;
+    assert_eq!(handed, HandedOver::Now);
+    desk.co("dev-9").take(desk.id(), one("A"))?;
+    let change = ChangeName::from(pull(pr!(21)));
+    let hand_over = || desk.co("dev-9").hand_over(desk.id(), &change, "the next");
+    for row in ["A", "D"] {
+        runs(&desk, row)?;
+        assert_eq!(hand_over()?, HandedOver::Stays, "{row}");
+    }
+    runs(&desk, "C")?;
+    assert_eq!(hand_over()?, HandedOver::Now);
+    Ok(())
+}
+
+/// Break: count a row whose one request is merged as a piece begun, and its member loses the request it could mend.
+#[test]
+fn a_merged_row_takes_no_request_from_its_author() -> Outcome {
+    let (desk, handed) = sent_back("dev-9", true)?;
+    assert_eq!(handed, HandedOver::Now);
+    desk.co("dev-9").take(desk.id(), one("A"))?;
+    let url = pull(pr!(22));
+    let linked = PrLinked {
+        url: url.clone().into(),
+        author: String::new(),
+    };
+    desk.write_to(&desk.task, "dev-9", linked)?;
+    let its_row = PrRow {
+        url: url.clone().into(),
+        row: "C".to_owned(),
+        beside: Vec::new(),
+    };
+    desk.write_to(&desk.task, "dev-9", its_row)?;
+    let merged = PrSettled {
+        url: url.into(),
+        state: PrState::Merged,
+    };
+    desk.write_to(&desk.task, "manager", merged)?;
+    let change = ChangeName::from(pull(pr!(21)));
+    let handed = desk.co("dev-9").hand_over(desk.id(), &change, "the next")?;
+    assert_eq!(handed, HandedOver::Stays);
+    Ok(())
+}
+
+/// Break: refuse a row to the member whose chat is on it because of another one it has in work.
+#[test]
+fn who_is_on_a_row_takes_it_back_beside_another() -> Outcome {
+    let (desk, handed) = sent_back("dev-9", true)?;
+    assert_eq!(handed, HandedOver::Now);
+    let take = || desk.co("dev-9").take(desk.id(), "A");
+    let refused = take().refused();
+    assert!(refused.contains("in work"), "{refused}");
+    runs(&desk, "A")?;
+    assert_eq!(take()?.row.id(), "A");
     Ok(())
 }
 

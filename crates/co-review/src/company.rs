@@ -1306,10 +1306,13 @@ impl Company<'_> {
                 let hand = board.in_hand(member, &wanted.moves);
                 let before =
                     rows().fold(hand, |sum, row| sum.without(task_id.as_str(), row));
+                // Whose chat is on the row goes on with it, whatever else they have.
+                let is_on = |row: &Row| roster.is_on(member, task_id, row.id());
                 if wanted.said.mend.is_none()
                     && joins.is_none()
-                    && let Some(refusal) =
-                        rows().find_map(|row| before.refuses(&task, row))
+                    && let Some(refusal) = rows()
+                        .filter(|row| !is_on(row))
+                        .find_map(|row| before.refuses(&task, row))
                 {
                     let unnamed = board.unnamed(&before, member, &wanted.moves);
                     return Err(

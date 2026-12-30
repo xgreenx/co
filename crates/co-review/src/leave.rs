@@ -419,17 +419,18 @@ impl Company<'_> {
 
     /// Gives the rows of the open request `change` of `task_id` to whoever is free, once its reviewers sent it back and its
     /// author has begun another piece: each is let go with the request and with `left`, what is still to do. It stays with
-    /// its author where that is their only piece, where another member has a row in it, and where a row is theirs alone.
+    /// its author where their chat is on one of the rows, where that is their only piece, where another member has a row in
+    /// it, and where a row is theirs alone.
     pub fn hand_over(
         &mut self,
         task_id: &TaskId,
         change: &ChangeName,
         left: &str,
     ) -> Result<HandedOver, CompanyError> {
-        let roster = self.staff()?;
         let Handing { known, moves } = self.handing_now()?;
         let store = self.store;
         store.write(|write| {
+            let roster = self.staff()?;
             let task = write.load(task_id.as_str())?;
             let ids: Vec<String> = task.rows_of(change, Of::Any).to_vec();
             if ids.is_empty() {
@@ -444,6 +445,9 @@ impl Company<'_> {
             let Some((member, author)) = author else {
                 return Ok(HandedOver::Stays);
             };
+            if ids.iter().any(|id| roster.is_on(member, task_id, id)) {
+                return Ok(HandedOver::Stays);
+            }
             let name = task.names.get(author).unwrap_or(&member.name).clone();
             let plan = write.plan(task_id.as_str())?;
             let rows = plan.open_rows();

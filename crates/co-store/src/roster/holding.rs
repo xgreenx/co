@@ -11,6 +11,7 @@ use std::{
 
 use co_core::{
     At,
+    CompanyRoles,
     NamesChange,
     TaskId,
 };
@@ -19,12 +20,16 @@ use serde::{
     Serialize,
 };
 
-use super::Roster;
+use super::{
+    Member,
+    Roster,
+};
 use crate::{
     action::{
         Act,
         Action,
     },
+    order::Subtask,
     task::Task,
 };
 
@@ -213,6 +218,24 @@ impl Roster {
             let mut all = self.holdings.known.values();
             since.is_some_and(|since| known.last() == Some(*since))
                 && all.all(|one| one.since.get(action) <= since)
+        })
+    }
+
+    /// Whether the conversation that the chat of `member` runs was given the work on `row` of `task` last, whoever else was
+    /// given it since.
+    pub fn is_on(&self, member: &Member, task: &TaskId, row: &str) -> bool {
+        let row = Subtask {
+            task: task.clone(),
+            row: row.to_owned(),
+        };
+        let work = Action::work(CompanyRoles::position_of(&member.role), row);
+        let known = self
+            .runs(&member.session)
+            .and_then(|runs| self.holdings.known.get(runs));
+        let known = known.filter(|one| one.holds.session == member.session);
+        known.is_some_and(|known| {
+            let since = known.since.get(&work);
+            since.is_some_and(|since| known.last() == Some(*since))
         })
     }
 
