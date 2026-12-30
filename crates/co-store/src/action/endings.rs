@@ -259,15 +259,12 @@ impl Action {
         let Act::Work(row) = &self.act else {
             return Ok(false);
         };
-        let listing = store.tasks()?;
-        let task = listing
-            .tasks
-            .iter()
-            .find(|task| row.task.as_str() == task.id);
-        Ok(task.is_some_and(|task| {
-            let taker = task.last_taker(&row.row);
-            taker.is_some_and(|taker| taker != task.member_id(session))
-        }))
+        let task = match store.shared(row.task.as_str()) {
+            Err(LoadError::NoTask { .. }) => return Ok(false),
+            task => task?,
+        };
+        let taker = task.last_taker(&row.row);
+        Ok(taker.is_some_and(|taker| taker != task.member_id(session)))
     }
 }
 
