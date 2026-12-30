@@ -44,6 +44,7 @@ use co_store::{
     },
     store::StoreError,
 };
+use jiff::Timestamp;
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
@@ -102,14 +103,14 @@ impl Way {
             .map(|row| format!("| {row}: its part | free (developer) | 5 | open |\n"));
         let head = "| task | owner | points | state |\n|---|---|---|---|\n";
         fs::write(way.plan(), head.to_owned() + &rows.concat())?;
-        way.begins(FIRST, "2026-12-22T08:01:00+00:00")?;
+        way.begins(FIRST)?;
         Ok(way)
     }
 
-    /// The member runs the empty `conversation` since `at`.
-    fn begins(&self, conversation: &str, at: &str) -> Outcome {
+    /// The member runs the empty `conversation` from now on.
+    fn begins(&self, conversation: &str) -> Outcome {
         self.staff(&Change::Began(Began {
-            at: at.parse()?,
+            at: Timestamp::now().into(),
             session: SESSION.to_owned(),
             conversation: conversation.to_owned(),
             empty: true,
@@ -136,8 +137,9 @@ impl Way {
         Ok(())
     }
 
-    /// The member's own `body` in the task's log.
+    /// The member's own `body` in the task's log, now as its commands write there.
     fn writes(&self, body: impl Into<Body>) -> Outcome {
+        self.folder.clock().set(Timestamp::now());
         self.folder
             .append(&self.task, &session(SESSION), body.into(), None)?;
         Ok(())
@@ -159,7 +161,7 @@ impl Way {
         let mut actions = self.known(FIRST)?;
         actions.push(REVIEW.parse()?);
         self.staff(&Change::Holds(Holds {
-            at: self.folder.store().now().into(),
+            at: Timestamp::now().into(),
             session: SESSION.to_owned(),
             conversation: FIRST.to_owned(),
             actions,
@@ -202,7 +204,7 @@ fn what_comes_back_finds_the_conversation_that_knows_it() -> Outcome {
 
     let page = way.takes(FIRST, "Page")?;
     assert!(page.contains(ANEW), "{page}");
-    way.begins(SECOND, "2026-12-22T09:00:00+00:00")?;
+    way.begins(SECOND)?;
     let page = way.takes(SECOND, "Page")?;
     assert!(!page.contains(ANEW), "{page}");
     assert_eq!(known(FIRST)?, first);
