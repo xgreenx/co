@@ -22,6 +22,7 @@ use std::{
 use co_core::{
     Acts,
     ActsError,
+    At,
     Build,
     ChangeName,
     Config,
@@ -65,7 +66,10 @@ use co_messages::{
     },
     messages::{
         mailroom::Mailroom,
-        record::MergeLine,
+        record::{
+            MergeLine,
+            MessageId,
+        },
         room::Room,
     },
     msg::{
