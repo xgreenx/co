@@ -257,8 +257,50 @@ fn who_did_not_take_a_row_says_nothing_of_it() -> Outcome {
             begun: false,
             given: Vec::new(),
         });
-        let taken = case.adds("dev-two", "staff/events.jsonl", &holds.line()?)?;
-        assert_eq!(taken.is_ok(), may, "{at}: {taken:?}");
+        // It gives what the conversation of another knows to the writer's chat.
+        let began = Change::Began(Began {
+            at: at.into(),
+            session: "local_dev-two".to_owned(),
+            conversation: "c-1".to_owned(),
+            empty: false,
+        });
+        for line in [holds, began] {
+            let taken = case.adds("dev-two", "staff/events.jsonl", &line.line()?)?;
+            assert_eq!(taken.is_ok(), may, "{line:?}: {taken:?}");
+        }
+    }
+    Ok(())
+}
+
+/// Breaks: let a lead write over the words of who took a row, which the command refuses; or refuse them to a lead that took it.
+#[test]
+fn a_lead_sums_up_the_rows_it_took_alone() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-one", "developer", "claude")?;
+    desk.hire(TEAM_LEAD, TEAM_LEAD, "claude")?;
+    desk.plan(&[
+        ("A", "free (developer)", "any", "open"),
+        ("B", "free (team-lead)", "any", "open"),
+        ("C", TEAM_LEAD, "any", "open"),
+    ])?;
+    desk.co("dev-one").take(desk.id(), "A")?;
+    desk.co(TEAM_LEAD).take(desk.id(), "B")?;
+    let case = Case::of(desk)?;
+    for (key, row, may) in [
+        ("dev-one", "A", true),
+        (TEAM_LEAD, "A", false),
+        (TEAM_LEAD, "B", true),
+        (TEAM_LEAD, "C", false),
+    ] {
+        let desk = &case.desk;
+        let own = desk.co(key).sum_up(desk.id(), row, "Half of it.");
+        assert_eq!(own.is_ok(), may, "{key} {row}: {own:?}");
+        let summed = Summed {
+            row: row.to_owned(),
+            text: "Half of it.".to_owned(),
+        };
+        let handed = case.adds(key, &case.log(), &case.event(key, summed)?)?;
+        assert_eq!(handed.is_ok(), may, "{key} {row}: {handed:?}");
     }
     Ok(())
 }
