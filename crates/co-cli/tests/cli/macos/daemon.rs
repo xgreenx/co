@@ -2468,28 +2468,24 @@ fn a_standing_member_s_shell_passes_on_a_pattern_that_matches_no_file()
 }
 
 /// `co staff card --hook` writes to the staff log that a member's session began an empty conversation, once, and the
-/// card by hand writes nothing. The sample's settings name dev-2 for a fresh start, and not dev-1.
-/// Break: write it without `--hook`, for every member, or again for the conversation that runs.
+/// card by hand writes nothing. Break: write it without `--hook`, or again for the conversation that runs.
 #[test]
 fn a_cleared_session_s_start_is_in_the_staff_log() -> Result<(), Box<dyn Error>> {
     let lab = Lab::installed()?;
     let log = lab.store.root().join("staff").join("events.jsonl");
-    let heard = |session: &str| {
-        Change::Began(Began {
-            at: At::from(Timestamp::UNIX_EPOCH),
-            session: session.to_owned(),
-            conversation: "c-1".to_owned(),
-            empty: false,
-        })
-    };
-    let known = [heard("local_peer").line()?, heard("local_dev").line()?];
-    fs::write(&log, format!("{}{}\n", *STAFF, known.join("\n")))?;
+    let known = Change::Began(Began {
+        at: At::from(Timestamp::UNIX_EPOCH),
+        session: "local_peer".to_owned(),
+        conversation: "c-1".to_owned(),
+        empty: false,
+    });
+    fs::write(&log, format!("{}{}\n", *STAFF, known.line()?))?;
     lab.store
         .git(&["commit", "-q", "-a", "-m", "conversations"]);
     let serving = lab.serving_by_home();
-    let start = |session: &str, args: &[&str]| -> Result<Vec<Began>, Box<dyn Error>> {
+    let start = |args: &[&str]| -> Result<Vec<Began>, Box<dyn Error>> {
         let ran = Ran::of(&mut lab.co(
-            session,
+            "local_peer",
             r#"{"session_id": "c-2", "source": "clear"}"#,
             args,
         ));
@@ -2504,10 +2500,9 @@ fn a_cleared_session_s_start_is_in_the_staff_log() -> Result<(), Box<dyn Error>>
         Ok(began.collect::<Result<_, _>>()?)
     };
     let hook = ["staff", "card", "--hook"];
-    assert_eq!(start("local_peer", &["staff", "card"])?, [], "by hand");
-    assert_eq!(start("local_dev", &hook)?, [], "not named");
+    assert_eq!(start(&["staff", "card"])?, [], "by hand");
     for time in ["the clear", "the same conversation again"] {
-        let began = start("local_peer", &hook)?;
+        let began = start(&hook)?;
         let said: Vec<_> = began
             .iter()
             .map(|one| (one.session.as_str(), one.conversation.as_str()))
