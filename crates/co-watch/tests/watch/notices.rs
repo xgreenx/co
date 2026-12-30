@@ -4589,6 +4589,37 @@ fn a_pr_whose_linker_was_fired_goes_past_a_lead_at_rest() {
     assert_eq!(watched.next(), watched.merge_to("local_manager"));
 }
 
+/// Break: go back to those of the task who rest while a manager of the company works.
+#[test]
+fn a_pr_whose_task_rests_whole_goes_to_the_manager_at_work() {
+    let watched = Watched::with(merged(), false, |folder, _| {
+        let manager = |session: &str| Change::Hired {
+            at: AT.parse().expect("co's form of a time"),
+            session: session.into(),
+            name: session.into(),
+            role: MANAGER.into(),
+            harness: "claude".into(),
+        };
+        let rests = |name: &str| Change::Rest(staff::rest(name, AT));
+        folder.log_staff(&[
+            hired("local_developer"),
+            Change::Fired {
+                at: AT.parse().expect("co's form of a time"),
+                name: "local_developer".into(),
+            },
+            hired("local_team-lead"),
+            manager("local_manager"),
+            manager("local_second"),
+            rests("local_team-lead"),
+            rests("local_manager"),
+        ]);
+    });
+
+    watched.event(Kind::PullRequest, Some(9));
+
+    assert_eq!(watched.next(), watched.merge_to("local_second"));
+}
+
 #[test]
 fn a_fired_team_lead_s_notices_go_to_the_manager() {
     let fired = |folder: &TaskFolder, _: &Task| {
