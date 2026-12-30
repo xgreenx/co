@@ -169,17 +169,13 @@ impl<G: Send + Sync> Answer<RequestsRoute> for Arc<Overviews<G>> {
             .filter(|(task, pr)| task.developer(*pr, &gone) == Some(member))
             .map(|(_, pr)| pr);
         let own: BTreeSet<&PullRequestRef> = own.collect();
-        let lines = own.into_iter().map(|pr| {
-            let stands = match self.states.told_state(&company, &told, pr) {
-                Ok(Some((state, old))) => state.for_its_author(&old),
-                Ok(None) => "not told yet".to_owned(),
-                Err(why) => format!("not read: {why}"),
-            };
-            let next = self.states.movers.mover(pr);
-            let next =
-                next.map_or_else(String::new, |next| format!("waits for {next}; "));
-            format!("{pr}: {next}{stands}")
-        });
+        let lines =
+            own.into_iter()
+                .map(|pr| match self.states.brief(&company, &told, pr) {
+                    Ok(Some(brief)) => brief.to_string(),
+                    Ok(None) => format!("{pr}: not told yet"),
+                    Err(why) => format!("{pr}: not read: {why}"),
+                });
         Ok(Part::of(
             "Your open requests as they stand now, so ask for none of it; `co pr state <link>` has the rest of a line that ends with `…`",
             Some("pr state <link>"),
