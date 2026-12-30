@@ -73,6 +73,9 @@ const UNCHECKED: &str = "unchecked=";
 /// How long git and the hook that searches the commits have to say what a push would send.
 const TIMEOUT: Duration = Duration::from_secs(300);
 
+/// The name under which git is asked for the address that it makes of a text.
+const ASKED: &str = "co-asks";
+
 /// An option as git reads it, with the next word where that is its value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Given {
@@ -432,8 +435,7 @@ impl GitShim<'_> {
         Ok(())
     }
 
-    /// Each address that the push `call` goes to where it names `remote`, or git's own choice for none. A text that is no
-    /// remote of the clone is the address itself.
+    /// Each address that the push `call` goes to where it names `remote`, or git's own choice for none, as git rewrites it.
     fn push_addresses(
         &self,
         call: &GitCall,
@@ -445,13 +447,33 @@ impl GitShim<'_> {
         };
         let asks = ["remote", "get-url", "--push", "--all", "--", &remote];
         let told = self.ask(call, &asks)?;
-        Ok(match told.succeeded() {
-            true => String::from_utf8_lossy(&told.stdout)
-                .lines()
-                .map(str::to_owned)
-                .collect(),
-            false => vec![remote],
-        })
+        if told.succeeded() {
+            let told = String::from_utf8_lossy(&told.stdout);
+            return Ok(told.lines().map(str::to_owned).collect());
+        }
+        self.unsaved_addresses(call, remote)
+    }
+
+    /// Each address that the push `call` goes to for `remote`, which the clone's own settings do not name: a remote of the
+    /// call or of the user's settings, or else an address. `git remote get-url` knows neither.
+    fn unsaved_addresses(
+        &self,
+        call: &GitCall,
+        remote: String,
+    ) -> Result<Vec<String>, GitShimError> {
+        let asked = format!("remote.{ASKED}.url={remote}");
+        let told = self.ask(call, &["-c", &asked, "remote", "-v"])?;
+        let told = String::from_utf8_lossy(&told.stdout);
+        let of = |name: &str| -> Vec<String> {
+            told.lines()
+                .filter_map(|line| line.strip_suffix(" (push)")?.split_once('\t'))
+                .filter(|(named, _)| *named == name)
+                .map(|(_, address)| address.to_owned())
+                .collect()
+        };
+        let addresses = [of(&remote), of(ASKED)];
+        let found = addresses.into_iter().find(|found| !found.is_empty());
+        Ok(found.unwrap_or_else(|| vec![remote]))
     }
 
     /// The repositories of GitHub that the push `call` goes to where it names `remote`, or git's own choice for none, and
