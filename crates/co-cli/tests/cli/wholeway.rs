@@ -378,7 +378,7 @@ impl Way {
     }
 
     /// The author writes `body` into the task's log at `time`.
-    fn writes(&self, time: &str, body: impl Into<co_core::Body>) -> Outcome {
+    fn writes(&self, time: &str, body: impl Into<Body>) -> Outcome {
         let folder = &self.case.folder;
         folder.clock().set(at(time)?.into());
         folder.append(&self.case.task, &session(DEV), body.into(), None)?;
