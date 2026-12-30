@@ -8,6 +8,7 @@ use std::{
         BTreeSet,
     },
     convert::Infallible,
+    iter,
     time::Duration,
 };
 
@@ -2069,4 +2070,25 @@ fn a_reviewer_that_becomes_the_author_has_yet_to_review_itself() {
     assert_eq!(own(&case), None);
     approve("peer", &mut case);
     assert_eq!(own(&case), Some(Decision::Approve));
+}
+
+/// A role's word is read from its reviews alone.
+#[test]
+fn a_role_s_word_is_read_from_its_reviews_alone() {
+    let says = |role: &str, checks: &[&str]| Verdict {
+        checks: checks.iter().map(|one| (*one).to_owned()).collect(),
+        ..On::pr(HEAD, DEVELOPER_AND_AUDITOR).ballot(role, Decision::Approve)
+    };
+    let mut case = Case::new();
+    case.by("peer", says("security-auditor", &["read"]));
+    case.by("developer", says("security-auditor", &["tried"]));
+    case.by("developer", says("developer", &["read"]));
+    let task = case.task();
+    assert_eq!(task.self_reviewer(&pull(URL)), Some("local_developer"));
+    let Ok(said) =
+        task.turns(&mut NoCarry)
+            .said(&pull(URL), Some(&commit_id(HEAD)), iter::empty());
+    assert!(said.holds("security-auditor", "read"));
+    assert!(!said.holds("security-auditor", "tried"));
+    assert!(!said.holds("developer", "read"));
 }

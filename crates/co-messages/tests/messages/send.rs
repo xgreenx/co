@@ -378,18 +378,11 @@ impl Desk {
         waiter
     }
 
-    fn send(
-        &self,
-        address: &str,
-        text: &str,
-        kind: Kind,
-        no_deadline: bool,
-    ) -> Result<SentTo, String> {
+    fn send(&self, address: &str, text: &str, kind: Kind) -> Result<SentTo, String> {
         let ask = Outgoing {
             address: address.to_owned(),
             text: text.to_owned(),
             kind,
-            no_deadline,
             about: None,
         };
         self.send_as(&ask)
@@ -407,7 +400,7 @@ impl Desk {
     }
 
     fn ask(&self, address: &str, text: &str) -> Result<SentTo, String> {
-        self.send(address, text, Kind::Ask(AnsweredBy::Words), false)
+        self.send(address, text, Kind::Ask(AnsweredBy::Words))
     }
 
     /// `key` holds `role` in an open task, under the name `key`, as a row written before members had ids does.
@@ -560,7 +553,7 @@ fn each_kind_logs_its_own_flags() {
         (Kind::Offer, false, true),
     ] {
         let text = format!("{kind:?}");
-        desk.send("dev-a", &text, kind, false)
+        desk.send("dev-a", &text, kind)
             .unwrap_or_else(|e| panic!("{e}"));
         let logged = desk.unread(DEV_A).into_iter().find(|m| m.text == text);
         let flags = logged.map(|m| (m.notice, m.offer, m.answer, m.reply, m.meeting));
@@ -626,7 +619,6 @@ fn an_ask_keeps_the_row_that_waits_for_its_answer() {
             address: "dev-a".to_owned(),
             text: "Which bell?".to_owned(),
             kind: Kind::Ask(AnsweredBy::Words),
-            no_deadline: false,
             about: about.map(|row| row.parse().expect("a row")),
         };
         desk.send_as(&outgoing).expect("it goes out").id
@@ -672,7 +664,6 @@ fn a_send_naming_another_sender_is_refused_and_logs_nothing() {
             address: "dev-a".into(),
             text: format!("From {OWNER}."),
             kind: Kind::Ask(AnsweredBy::Words),
-            no_deadline: false,
             about: None,
         },
         from: &PANEL,
@@ -689,7 +680,7 @@ fn a_prompt_wakes_its_recipient_and_asks_no_answer() {
     let desk = Desk::new();
     for (kind, prompts) in [(Kind::Notice, false), (Kind::Prompt, true)] {
         let text = format!("{kind:?}");
-        desk.send("dev-a", &text, kind, false)
+        desk.send("dev-a", &text, kind)
             .unwrap_or_else(|e| panic!("{e}"));
         let logged = desk.unread(DEV_A).into_iter().find(|m| m.text == text);
         let wakes = logged.map(|m| (m.prompts(), m.asks_answer()));
@@ -710,7 +701,7 @@ fn a_message_that_prompts_rings_only_a_session_whose_wait_is_parked() {
         Some(sent.id)
     );
     let notice = desk
-        .send("dev-b", "fyi", Kind::Notice, false)
+        .send("dev-b", "fyi", Kind::Notice)
         .unwrap_or_else(|e| panic!("{e}"));
     let unparked = desk
         .ask("dev-b", "nobody waits")
@@ -883,7 +874,6 @@ fn a_send_answers_while_another_connections_handler_is_held() {
         address: "dev-a".to_owned(),
         text: "while it sleeps".to_owned(),
         kind: Kind::Ask(AnsweredBy::Words),
-        no_deadline: false,
         about: None,
     };
     sending
@@ -998,7 +988,6 @@ fn a_merge_line_waits_on_its_pull_request_until_its_merge_answers_it() {
             unnamed: Some(vec!["cargo test".to_owned()]),
             by_itself: Some(by_itself.clone()),
         })),
-        no_deadline: false,
         about: None,
     };
     let sent = desk.send_as(&merge).unwrap_or_else(|e| panic!("{e}"));
@@ -1119,7 +1108,7 @@ fn a_review_ask_passes_over_a_member_that_takes_no_reviews() {
         .unwrap_or_else(|e| panic!("{e}"));
     let over = vec!["dev-a takes no reviews (a test)".to_owned()];
     assert_eq!(
-        dispatched(desk.send("developer", review, Kind::Ask(AnsweredBy::Words), false)),
+        dispatched(desk.send("developer", review, Kind::Ask(AnsweredBy::Words))),
         (vec!["dev-b".to_owned()], over)
     );
     assert_eq!(
@@ -1239,7 +1228,7 @@ fn an_ask_on_a_change_passes_over_who_wrote_it_while_another_can_answer() {
     desk.ask("dev-b", "first, this one")
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
-        dispatched(desk.send("developer", &ask, Kind::Notice, false)),
+        dispatched(desk.send("developer", &ask, Kind::Notice)),
         (names("dev-a"), Vec::new()),
         "a notice"
     );

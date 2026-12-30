@@ -269,7 +269,8 @@ fn no_program_that_a_clone_or_a_run_names_starts() -> Outcome {
 }
 
 /// Breaks: send the tree as it is, with a submodule as the name of a commit alone; send all of its files after each change;
-/// keep each tree for good; or let no run go where the trees can't be kept.
+/// keep each tree for good; let no run go where the trees can't be kept; or go on with kept trees that are damaged, and no
+/// later run goes.
 #[test]
 fn the_files_of_submodules_stand_in_the_one_tree() -> Outcome {
     let bench = Bench::new()?;
@@ -314,6 +315,15 @@ fn the_files_of_submodules_stand_in_the_one_tree() -> Outcome {
         first.iter().any(|file| !file.exists()),
         "the old tree stays"
     );
+    for file in bench.joined()? {
+        fs::remove_file(&file)?;
+        fs::write(&file, "")?;
+    }
+    let mended = bench.pack("clone", &tree, None)?;
+    assert_eq!(mended.tree, pack.tree);
+    let again = bench.pack("clone", &tree, None)?;
+    assert_eq!(again.objects(), mended.objects());
+    assert!(!bench.joined()?.is_empty());
     fs::remove_dir_all(bench.at("joined"))?;
     fs::write(bench.at("joined"), "no folder")?;
     let whole = bench.pack("clone", &tree, Some(&pack.tree))?;

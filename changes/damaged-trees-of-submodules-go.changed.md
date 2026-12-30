@@ -1,0 +1,1 @@
+- **Damaged files that `co` keeps of a repository with submodules go by themselves,** and its runs still reach the other machine.

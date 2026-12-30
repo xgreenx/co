@@ -85,13 +85,12 @@ fn a_send_names_what_it_asks_of_its_recipients() {
         address: "dev-3".into(),
         text: "T-0071 M2b is free".into(),
         kind: Kind::Offer,
-        no_deadline: false,
         about: None,
     };
     let written = serde_json::to_string(&offer).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
         written,
-        r#"{"address":"dev-3","text":"T-0071 M2b is free","kind":"offer","no_deadline":false}"#
+        r#"{"address":"dev-3","text":"T-0071 M2b is free","kind":"offer"}"#
     );
     for (kind, text) in [
         (Kind::Ask(AnsweredBy::Words), r#"{"ask":"words"}"#),
@@ -113,7 +112,7 @@ fn a_send_names_what_it_asks_of_its_recipients() {
 fn a_new_message_that_does_not_say_what_answers_it_is_no_message() {
     let sent = |kind: &str| {
         serde_json::from_str::<Outgoing>(&format!(
-            r#"{{"address":"dev-3","text":"Which one?"{kind},"no_deadline":false}}"#
+            r#"{{"address":"dev-3","text":"Which one?"{kind}}}"#
         ))
     };
     assert!(sent(r#","kind":{"ask":"words"}"#).is_ok());

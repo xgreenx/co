@@ -387,7 +387,6 @@ impl crate::Company<'_> {
             address: member.to_owned(),
             text,
             kind,
-            no_deadline: false,
             about: None,
         })
     }

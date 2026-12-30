@@ -133,19 +133,20 @@ impl Said {
 }
 
 impl<C: Carries + ?Sized> Turns<'_, '_, C> {
-    /// What counts at `sha` of `pr`: the checks each role's last verdict there says, where it approves of what the request
-    /// changes there and of nothing less, and the
-    /// reason of the first of `tasks`, open or closed, that links it and asks the owner about its merge.
+    /// What counts at `sha` of `pr`: the checks that the last review of each role says there, where it approves of what the
+    /// request changes there and of nothing less, and the reason of the first of `tasks`, open or closed, that links it and
+    /// asks the owner about its merge.
     pub fn said<'a>(
         &mut self,
         pr: &impl NamesChange,
         sha: Option<&Sha>,
         tasks: impl IntoIterator<Item = &'a Task>,
     ) -> Result<Said, C::Error> {
+        let author = self.task.self_reviewer(pr);
         let tally = self.tally(&pr.subject(), sha, None)?;
-        let last: IndexMap<&str, &Verdict> = tally
-            .whole
-            .iter()
+        let reviews = tally.whole.iter();
+        let last: IndexMap<&str, &Verdict> = reviews
+            .filter(|((voice, _), _)| !voice.is_authors(author))
             .map(|((_, role), verdict)| (*role, *verdict))
             .collect();
         let approves = last

@@ -300,7 +300,6 @@ fn msg_send_on_the_binary_asks_the_store_s_daemon_and_prints_its_answer()
                 kind: Kind::Ask(AnsweredBy::Words),
                 address: "dev-1".to_owned(),
                 text: "hello\n".to_owned(),
-                no_deadline: false,
                 about: None,
             },
         }

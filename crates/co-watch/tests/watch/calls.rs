@@ -797,7 +797,6 @@ impl Seats {
             address: to.to_owned(),
             text: text.to_owned(),
             kind,
-            no_deadline: false,
             about: None,
         };
         called.answer(&asking(AUTHOR), ask)

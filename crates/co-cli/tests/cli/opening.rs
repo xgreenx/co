@@ -6,7 +6,13 @@ use std::{
     fs,
     process,
     slice,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{
+            AtomicUsize,
+            Ordering,
+        },
+    },
 };
 
 use co_cli::cmd::daemon::opening::{
@@ -251,18 +257,23 @@ fn a_review_that_goes_on_elsewhere_is_not_opened() -> Outcome {
     Ok(())
 }
 
-/// Opens each action with these calls.
-struct Gives(Vec<ShownCall>);
+/// Opens each action with these calls, and counts how often they were written down.
+#[derive(Default)]
+struct Gives {
+    calls: Vec<ShownCall>,
+    landed: AtomicUsize,
+}
 
 impl Opens for Gives {
     fn opens(&self, _: Came<'_>) -> Result<Opened, Refusal> {
         Ok(Opened {
-            calls: self.0.clone(),
+            calls: self.calls.clone(),
             ..Opened::default()
         })
     }
 
     fn lands(&self, _: Came<'_>, _: &LaidCalls) -> Result<(), Refusal> {
+        self.landed.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 }
@@ -304,16 +315,24 @@ impl Case {
     /// What lies in the chat of the member that comes to `action`, which `calls` open: each command with what it printed. The
     /// chat holds it from then on.
     fn lays(&self, action: &str, calls: &[ShownCall]) -> Outcome<Vec<ShownCall>> {
-        let opens = WithRules {
-            opens: Gives(calls.to_vec()),
-            store: Arc::clone(self.folder.shared()),
-            build: Build::at(self.home.path()),
-            home: Home::at(self.home.path()),
-        };
+        let opens = self.behind_rules(calls);
         let action: Action = action.parse()?;
         let opened = opens.opens(action.comes())?;
         opens.lands(action.comes(), &opened.laid())?;
         Ok(opened.calls)
+    }
+
+    /// Opens each action with `calls` behind its rules.
+    fn behind_rules(&self, calls: &[ShownCall]) -> WithRules<Gives> {
+        WithRules {
+            opens: Gives {
+                calls: calls.to_vec(),
+                ..Gives::default()
+            },
+            store: Arc::clone(self.folder.shared()),
+            build: Build::at(self.home.path()),
+            home: Home::at(self.home.path()),
+        }
     }
 }
 
@@ -395,5 +414,21 @@ fn a_review_is_opened_where_the_rules_do_not_read() -> Outcome {
     let case = Case::open()?;
     let code = [shown("co pr take 7", "diff --git a/a.rs b/a.rs\n")];
     assert_eq!(case.lays("developer/review/xgreenx/co#7", &code)?, code);
+    Ok(())
+}
+
+/// Breaks: write the marks of the rules first, and one that does not write leaves out that the chat holds its review; or
+/// stop at that one, and the chat reads the other rules again.
+#[test]
+fn a_review_is_written_down_where_a_rule_s_mark_does_not_write() -> Outcome {
+    let case = with_rules()?;
+    let action: Action = "developer/review/xgreenx/co#7".parse()?;
+    let opens = case.behind_rules(&[shown("co pr take 7", "diff --git a/a.rs b/a.rs\n")]);
+    let mut laid = opens.opens(action.comes())?.laid();
+    // No file can have this name.
+    laid.marks.rules.insert(0, "x".repeat(300));
+    opens.lands(action.comes(), &laid)?;
+    assert_eq!(opens.opens.landed.load(Ordering::Relaxed), 1);
+    assert_eq!(opens.opens(action.comes())?.calls.len(), 1);
     Ok(())
 }

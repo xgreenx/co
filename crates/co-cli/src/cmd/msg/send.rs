@@ -374,7 +374,6 @@ impl Send {
                     kind: self.kind(merge)?,
                     address: self.to.clone(),
                     text,
-                    no_deadline: false,
                     about: waits.told().cloned(),
                 };
                 let told = aimless.then_some(Told::Aimless);

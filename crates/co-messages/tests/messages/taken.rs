@@ -188,7 +188,6 @@ fn a_merge_line_stands_until_its_merge_and_takes_no_mark() {
             unnamed: None,
             by_itself: None,
         })),
-        no_deadline: false,
         about: None,
     };
     let line = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &line)
@@ -301,7 +300,6 @@ fn the_last_merge_line_of_a_member_takes_the_place_of_those_before_it() {
                 unnamed: None,
                 by_itself,
             })),
-            no_deadline: false,
             about: None,
         };
         let sent = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &line);
@@ -349,7 +347,6 @@ fn a_notice_leaves_a_merge_line_open_and_an_answer_ends_it() {
             unnamed: None,
             by_itself: None,
         })),
-        no_deadline: false,
         about: None,
     };
     let line = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &line)
@@ -398,7 +395,6 @@ fn a_line_a_notice_answered_stays_a_person_s_to_merge_before_and_after_a_hand() 
                 unnamed: None,
                 by_itself: Some(ByItself { after: Vec::new() }),
             })),
-            no_deadline: false,
             about: None,
         };
         let line = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &line)

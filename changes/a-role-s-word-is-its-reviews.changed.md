@@ -1,0 +1,1 @@
+- **A role's word on a change is read from its reviews alone,** its checks included, as its votes are.
