@@ -32,6 +32,7 @@ use co_slack::{
     Asked,
     Cancelled,
     Cancels,
+    ChatContext,
     ChatTask,
     ChatWords,
     Handover,
@@ -82,7 +83,6 @@ const DAY: SignedDuration = SignedDuration::from_hours(24);
 
 /// A message somebody handed in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Given {
     /// Its number, by which a task is named until it is open.
     pub id: ChatTaskId,
@@ -101,6 +101,9 @@ pub struct Given {
     /// Whether the manager hears by it that the day is full: of a day's messages refused as one task too many, the
     /// first.
     pub tells_full: bool,
+    /// What was said before it; none where it was refused.
+    #[serde(flatten)]
+    pub context: ChatContext,
     /// Its files; none where it was refused.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<Posted>,
@@ -363,6 +366,15 @@ impl Handed {
         tasks.find(|given| given.thread == *thread)
     }
 
+    /// The last message of `thread` whose words went to the team.
+    fn last_in(&self, thread: &ChatMessage) -> Option<&ChatMessage> {
+        let went = self.given.iter().filter(|given| {
+            given.thread == *thread
+                && matches!(given.answer, Handover::Taken | Handover::Added { .. })
+        });
+        went.map(|given| &given.message).last()
+    }
+
     /// The number of the task that `given` adds to.
     pub fn task_of(&self, given: &Given) -> Option<ChatTaskId> {
         self.task_in(&given.thread).map(|task| task.id)
@@ -396,6 +408,15 @@ impl Handed {
             true => terms.keeps.keep(&task.files)?,
             false => Vec::new(),
         };
+        let context = match answer {
+            Handover::Taken => task.context.clone(),
+            // What stands before the last words that went to the team, they have.
+            Handover::Added { .. } => match self.last_in(&task.thread) {
+                Some(last) => task.context.clone().since(last),
+                None => task.context.clone(),
+            },
+            _ => ChatContext::default(),
+        };
         let tells_full = answer == Handover::TooMany
             && !self.within_a_day(now).any(|before| before.tells_full);
         let id = self.next();
@@ -408,6 +429,7 @@ impl Handed {
             words: is_kept.then(|| task.words.clone()),
             answer: answer.clone(),
             tells_full,
+            context: context.kept(terms.keeps.approvals),
             files,
         });
         Ok(answer)
@@ -590,8 +612,9 @@ impl Handed {
         self.told.push(Told { id, at, what });
     }
 
-    /// Lets go of the words and the files of each of `messages` and has the application forget it. Of what went on, an
-    /// addition goes under its own number, and under its task's each time that comes again.
+    /// Lets go of the words and the files of each of `messages`, and of each talk before a message that one of them
+    /// stands in, and has the application forget it. Of what went on, an addition goes under its own number, and under its
+    /// task's each time that comes again.
     pub fn forget(
         &mut self,
         messages: impl IntoIterator<Item = ChatMessage>,
@@ -611,10 +634,28 @@ impl Handed {
                 .filter(|given| given.message == message)
             {
                 given.words = None;
+                given.context = ChatContext::default();
                 given.files.clear();
                 if matches!(given.answer, Handover::Taken | Handover::Added { .. }) {
                     passed_on.push((given.id, given.at));
                 }
+            }
+            let quoting: BTreeSet<ChatTaskId> = self
+                .given
+                .iter_mut()
+                .filter_map(|given| given.context.forget(&message).then_some(given.id))
+                .collect();
+            for given in self
+                .given
+                .iter()
+                .filter(|given| quoting.contains(&given.id))
+            {
+                let task = match given.answer {
+                    Handover::Added { id: None } => self.task_of(given),
+                    _ => None,
+                };
+                passed_on.push((given.id, given.at));
+                passed_on.extend(task.map(|task| (task, given.at)));
             }
             for question in self
                 .asked
@@ -746,6 +787,7 @@ impl Handed {
                 return true;
             }
             given.words = None;
+            given.context.let_words_go();
             !given.files.is_empty()
         });
         self.asked.retain_mut(|question| {

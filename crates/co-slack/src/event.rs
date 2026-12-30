@@ -149,8 +149,83 @@ pub(crate) struct Event {
     app_id: Option<IgnoredAny>,
     #[serde(default)]
     pub(crate) files: Vec<Entry>,
+    #[serde(default)]
+    attachments: Vec<Known<Attachment>>,
+    #[serde(default)]
+    blocks: Vec<Known<Block>>,
     /// What the program that posted it put beside it.
     metadata: Option<Beside>,
+}
+
+/// A part of a message that Slack documents loosely: one of another form counts for nothing.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Known<T> {
+    Read(T),
+    Other(IgnoredAny),
+}
+
+impl<T> Known<T> {
+    fn read(&self) -> Option<&T> {
+        match self {
+            Known::Read(part) => Some(part),
+            Known::Other(IgnoredAny) => None,
+        }
+    }
+}
+
+/// What a program, or a message passed on, has beside its text.
+#[derive(Deserialize)]
+struct Attachment {
+    pretext: Option<String>,
+    title: Option<String>,
+    title_link: Option<String>,
+    text: Option<String>,
+    /// The same in plain words.
+    fallback: Option<String>,
+}
+
+impl Attachment {
+    fn lines(&self) -> Vec<&str> {
+        let parts = [&self.pretext, &self.title, &self.title_link, &self.text];
+        let is_there = |line: &&str| !line.trim().is_empty();
+        let lines: Vec<&str> = parts
+            .into_iter()
+            .filter_map(Option::as_deref)
+            .filter(is_there)
+            .collect();
+        match lines.is_empty() {
+            true => self
+                .fallback
+                .as_deref()
+                .filter(is_there)
+                .into_iter()
+                .collect(),
+            false => lines,
+        }
+    }
+}
+
+/// A block of a program's post, of which its texts are read.
+#[derive(Deserialize)]
+struct Block {
+    text: Option<Known<BlockText>>,
+    #[serde(default)]
+    fields: Vec<Known<BlockText>>,
+    #[serde(default)]
+    elements: Vec<Known<BlockText>>,
+}
+
+#[derive(Deserialize)]
+struct BlockText {
+    text: String,
+}
+
+impl Block {
+    fn lines(&self) -> impl Iterator<Item = &str> {
+        let all = self.text.iter().chain(&self.fields).chain(&self.elements);
+        all.filter_map(Known::read).map(|part| part.text.as_str())
+    }
 }
 
 /// What stands unseen beside a post.
@@ -220,6 +295,26 @@ impl Event {
             || self.text.as_ref().is_some_and(mentions)
     }
 
+    /// Whether a program posted it, which may do so in the name of a person.
+    pub(crate) fn is_programs(&self) -> bool {
+        self.bot_id.is_some() || self.bot_profile.is_some() || self.app_id.is_some()
+    }
+
+    /// All that a reader sees of its words: its text, or its blocks' where it has none, and what is attached.
+    pub(crate) fn words(&self) -> String {
+        let text = self.text.as_deref().filter(|text| !text.trim().is_empty());
+        let mut lines: Vec<&str> = match text {
+            Some(text) => vec![text],
+            None => {
+                let blocks = self.blocks.iter().filter_map(Known::read);
+                blocks.flat_map(Block::lines).collect()
+            }
+        };
+        let attached = self.attachments.iter().filter_map(Known::read);
+        lines.extend(attached.flat_map(Attachment::lines));
+        written(&lines.join("\n"))
+    }
+
     /// Whether the application that is `own` posted it with `mark`.
     pub(crate) fn is_marked(&self, own: &SlackSelf, mark: &Mark) -> bool {
         self.user.as_deref() == Some(own.user.user())
@@ -232,7 +327,7 @@ impl Event {
         conversation: &SlackConversation,
         own: &SlackSelf,
     ) -> Result<Heard, Ignored> {
-        if self.bot_id.is_some() || self.bot_profile.is_some() || self.app_id.is_some() {
+        if self.is_programs() {
             return Err(Ignored::Program);
         }
         match self.subtype.as_deref() {

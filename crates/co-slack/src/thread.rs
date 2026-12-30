@@ -6,6 +6,11 @@ use co_core::{
     SlackConversation,
     SlackPerson,
     SlackTime,
+    SlackWorkspace,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
 };
 use serde::Deserialize;
 
@@ -19,7 +24,6 @@ use crate::{
         Event,
         Heard,
         Mark,
-        written,
     },
     files::SlackFile,
     room::{
@@ -30,14 +34,19 @@ use crate::{
     say::Spot,
 };
 
+/// How many messages of a place are read before one that stands in no thread.
+const NEAR: &str = "20";
+/// How old they are at most.
+const DAY: SignedDuration = SignedDuration::from_hours(24);
+
 /// Who said something in a thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Speaker {
     /// The application itself.
     Own,
-    /// Somebody, or a program that posts as a user of its own.
+    /// Somebody.
     Other(SlackPerson),
-    /// A program without a user.
+    /// Another program, also where it posts in somebody's name.
     Program,
 }
 
@@ -52,6 +61,33 @@ pub struct Remark {
     pub words: String,
     /// The files beside it.
     pub files: Vec<SlackFile>,
+}
+
+impl Remark {
+    /// What `event` says, which was posted at `time` in `workspace`.
+    fn of(
+        event: Event,
+        time: SlackTime,
+        workspace: &SlackWorkspace,
+        own: &SlackSelf,
+    ) -> Remark {
+        let (words, is_programs) = (event.words(), event.is_programs());
+        let by = event
+            .user
+            .as_deref()
+            .map(|user| SlackPerson::of(workspace, user));
+        let by = match by {
+            Some(Ok(person)) if person == own.user => Speaker::Own,
+            Some(Ok(person)) if !is_programs => Speaker::Other(person),
+            Some(_) | None => Speaker::Program,
+        };
+        Remark {
+            time,
+            by,
+            words,
+            files: event.files.into_iter().map(SlackFile::from).collect(),
+        }
+    }
 }
 
 /// A message's files, and the talk before it.
@@ -85,32 +121,40 @@ impl Slack {
         let workspace = heard.conversation.workspace();
         let mut talk = Talk::default();
         for event in self.replies(&heard.conversation, heard.thread, None)? {
-            let files = event.files.into_iter().map(SlackFile::from).collect();
-            let time = match event.ts {
-                Some(time) if time < heard.time => time,
-                Some(time) if time == heard.time => {
-                    talk.files = files;
-                    continue;
+            match event.ts {
+                Some(time) if time < heard.time => {
+                    talk.before.push(Remark::of(event, time, workspace, own));
                 }
-                _ => continue,
-            };
-            let by = event
-                .user
-                .as_deref()
-                .map(|user| SlackPerson::of(workspace, user));
-            let by = match by {
-                Some(Ok(person)) if person == own.user => Speaker::Own,
-                Some(Ok(person)) => Speaker::Other(person),
-                Some(Err(_)) | None => Speaker::Program,
-            };
-            talk.before.push(Remark {
-                time,
-                by,
-                words: written(&event.text.unwrap_or_default()),
-                files,
-            });
+                Some(time) if time == heard.time => {
+                    talk.files = event.files.into_iter().map(SlackFile::from).collect();
+                }
+                _ => {}
+            }
         }
         Ok(talk)
+    }
+
+    /// What was said just before `heard` where it stands, outside every thread: the last [`NEAR`] messages of a day.
+    pub fn just_before(
+        &self,
+        heard: &Heard,
+        own: &SlackSelf,
+    ) -> Result<Vec<Remark>, SlackCallError> {
+        let latest = heard.time.to_string();
+        let asked = [
+            ("channel", heard.conversation.id()),
+            ("latest", &latest),
+            ("limit", NEAR),
+        ];
+        // The newest come first, and one page has all that is wanted.
+        let Messages { messages, .. } = self.read("conversations.history", &asked)?;
+        let since = Timestamp::from(heard.time) - DAY;
+        let near = messages.into_iter().rev().filter_map(|event| {
+            let time = event.ts?;
+            let is_near = time < heard.time && Timestamp::from(time) >= since;
+            is_near.then(|| Remark::of(event, time, heard.conversation.workspace(), own))
+        });
+        Ok(near.collect())
     }
 
     /// The application's own post at `spot`.
