@@ -697,8 +697,10 @@ fn an_answer_that_answers_nothing_reaches_no_worker_by_name() {
     let desk = desk();
     desk.room.runs(&[(ROW, ME)]);
     let asked = desk.to(ME, "lead-1", words()).expect("an ask").id;
+    let told = desk.says(ME, "lead-1", Kind::Notice, "The oven is hot.");
+    let told = told.expect("a notice").id;
     let rides = Resolve::Re {
-        item: asked,
+        item: told,
         to: "other".to_owned(),
         text: "main".to_owned(),
         notice: true,

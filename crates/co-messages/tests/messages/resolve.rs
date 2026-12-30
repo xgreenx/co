@@ -209,6 +209,7 @@ fn directory() -> Directory {
                 [ME, OTHER].map(str::to_owned).into(),
             ),
             ("manager".to_owned(), [BOSS].map(str::to_owned).into()),
+            ("team-lead".to_owned(), [LEAD].map(str::to_owned).into()),
         ]
         .into(),
         aliases: Default::default(),
