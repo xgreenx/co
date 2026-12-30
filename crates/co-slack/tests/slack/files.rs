@@ -328,14 +328,17 @@ fn later() -> Heard {
     }
 }
 
-/// Slack shows it still, and what was said after it may repeat it. Breaks: give the model all that Slack shows; go by the record
-/// or by the team alone; leave out the words and load the files; or keep the forgotten message's name from the team.
+/// What was said after it may repeat it. Breaks: give the model all that Slack shows; go by the record or by the team alone;
+/// look only for a message that Slack still shows; leave out the words and load the files; or keep the forgotten message's
+/// name from the team.
 #[test]
 fn nothing_said_since_a_forgotten_message_reaches_a_model() {
     enum Forgot {
         Nobody,
         Record,
         Team,
+        /// The team, a reply that Slack shows no more.
+        Deleted,
     }
     let said = |by: &str, text: &str| Earlier {
         by: by.to_owned(),
@@ -346,6 +349,7 @@ fn nothing_said_since_a_forgotten_message_reaches_a_model() {
         (Forgot::Nobody, all, 1),
         (Forgot::Record, Vec::new(), 0),
         (Forgot::Team, Vec::new(), 0),
+        (Forgot::Deleted, Vec::new(), 0),
     ] {
         let (slack, mut office) = (talk(), Office::that_reads(Ask::Question));
         office.knows = false;
@@ -358,6 +362,7 @@ fn nothing_said_since_a_forgotten_message_reaches_a_model() {
                 forgets.expect("forgotten");
             }
             Forgot::Team => office.forgotten.push(first.clone()),
+            Forgot::Deleted => office.forgotten.push(heard("U0ADA", "", 3).message()),
         }
         let came = Came::of(slack, office, &later());
         assert_eq!(came.office.threads(), [thread]);

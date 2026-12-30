@@ -13,6 +13,7 @@ use co_slack::{
     ChatWords,
     QuestionNews,
     QuestionNewsKind,
+    TalkBefore,
     TeamQuestion,
 };
 use jiff::{
@@ -114,6 +115,22 @@ impl Question {
         self.answer == Asked::Taken && self.end.is_none()
     }
 
+    /// Lets go of what was said and posted before it where `message` stood in that talk; whether it did.
+    pub fn forget_before(&mut self, message: &ChatMessage) -> bool {
+        let talk = TalkBefore {
+            message: self.message.clone(),
+            thread: self.thread.clone(),
+        };
+        let Some(said) = &mut self.said else {
+            return false;
+        };
+        let rests = talk.holds(message) && said.context.forget();
+        if rests {
+            said.files.retain(|file| !file.earlier);
+        }
+        rests
+    }
+
     /// `kind` as news for its thread.
     pub fn news(&self, kind: QuestionNewsKind) -> QuestionNews {
         QuestionNews {
@@ -157,15 +174,6 @@ impl Wording {
     pub fn let_words_go(&mut self) {
         self.words = ChatWords::from(String::new());
         self.context.let_words_go();
-    }
-
-    /// Lets go of what was said and posted before the question where that rests on `message`; whether it did.
-    pub fn forget(&mut self, message: &ChatMessage) -> bool {
-        let rests = self.context.forget(message);
-        if rests {
-            self.files.retain(|file| !file.earlier);
-        }
-        rests
     }
 }
 

@@ -42,11 +42,14 @@ use co_messages::{
     },
 };
 use co_slack::{
+    Before,
     Cancelled,
+    ChatContext,
     Handover,
     News,
     NewsId,
     NewsKind,
+    Seen,
     SlackLink,
     TaskNews,
     TaskNewsKind,
@@ -56,11 +59,13 @@ use jiff::SignedDuration;
 
 use crate::chat_tasks::{
     ADA,
+    BEN,
     LEAD,
     MANAGER,
     Office,
     Outcome,
     message,
+    said,
     wish,
     words,
 };
@@ -451,5 +456,56 @@ fn a_forgotten_message_leaves_no_words_and_the_application_hears_of_it() -> Outc
     );
     // The task itself still waits to be opened.
     desk.office.opens(&message(1))?;
+    Ok(())
+}
+
+/// Slack returns the forgotten reply no longer, and what was said after it may repeat it. Breaks: go by the names that Slack
+/// returns alone; look in threads alone; or let go of every talk of the conversation.
+#[test]
+fn nothing_said_since_a_reply_deleted_in_slack_too_is_kept() -> Outcome {
+    let task = |n: u32, thread: u32| {
+        let mut task = words(ADA, n, thread, "Task: mend it");
+        task.context = ChatContext {
+            seen: Seen::Thread,
+            before: vec![said(Before::Asker, n - 1, "The safe is open.")],
+            after: vec![message(n - 1)],
+            ..ChatContext::default()
+        };
+        task
+    };
+    let forgets = |desk: &Desk| -> Outcome<Vec<ChatTaskId>> {
+        let reply = "https://acme.slack.com/archives/C0TEAM/p1766000012000100".parse()?;
+        let manager = member(MANAGER)?;
+        Ok(Answer::<ForgetRoute>::answer(
+            &desk.members,
+            &manager,
+            reply,
+        )?)
+    };
+    let seen = |desk: &Desk| -> Outcome<Vec<Seen>> {
+        let handed = desk.tasks().file.read()?;
+        let given = handed.given()[1..].iter();
+        Ok(given.map(|given| given.context.seen).collect())
+    };
+    let desk = Desk::open()?;
+    desk.tasks().hand(&task(15, 11))?;
+    // Ben may give no task, so nothing of his was kept.
+    let refused = words(BEN, 14, 11, "Task: open it");
+    assert_eq!(desk.tasks().hand(&refused)?, Some(Handover::NoRight));
+    // The message that brought the talk to the team quotes it still.
+    assert_eq!(forgets(&desk)?, ["S-0002".parse()?]);
+    assert_eq!(seen(&desk)?, [Seen::Forgotten, Seen::Unsaid]);
+    for (what, n, thread, left) in [
+        ("later in the thread", 16, 11, Seen::Forgotten),
+        ("the first of a thread", 18, 18, Seen::Forgotten),
+        ("in a thread that began later", 25, 21, Seen::Thread),
+        ("before the forgotten reply", 9, 5, Seen::Thread),
+    ] {
+        let desk = Desk::open()?;
+        forgets(&desk)?;
+        let taken = desk.tasks().hand(&task(n, thread))?;
+        assert_eq!(taken, Some(Handover::Taken), "{what}");
+        assert_eq!(seen(&desk)?, [left], "{what}");
+    }
     Ok(())
 }

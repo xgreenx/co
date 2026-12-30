@@ -44,6 +44,7 @@ use co_slack::{
     News,
     NewsId,
     SlackSettings,
+    TalkBefore,
     Team,
     TeamQuestion,
     TeamShut,
@@ -296,6 +297,10 @@ impl Team for &Office {
 
     fn forgot_any(&self, messages: &[ChatMessage]) -> Result<bool, TeamShut> {
         Ok(messages.iter().any(|one| self.forgotten.contains(one)))
+    }
+
+    fn forgot_talk(&self, talk: &TalkBefore) -> Result<bool, TeamShut> {
+        Ok(self.forgotten.iter().any(|one| talk.holds(one)))
     }
 
     fn hand(&self, task: &ChatTask) -> Result<Option<Handover>, TeamShut> {

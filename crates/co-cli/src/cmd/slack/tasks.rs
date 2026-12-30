@@ -48,6 +48,7 @@ use co_slack::{
     ChatTask,
     ChatWords,
     ForgottenRoute,
+    ForgottenTalkRoute,
     HandRoute,
     Handover,
     NEWS_WAIT,
@@ -56,6 +57,7 @@ use co_slack::{
     NewsRoute,
     SlackPlace,
     SlackSettings,
+    TalkBefore,
     TeamQuestion,
 };
 use co_store::{
@@ -717,6 +719,18 @@ impl Serves for TellsForgotten {
     fn serve(&self, messages: Vec<ChatMessage>) -> Result<bool, HandedError> {
         let handed = self.0.file.read()?;
         Ok(messages.iter().any(|message| handed.is_forgotten(message)))
+    }
+}
+
+/// Tells the application whether a message of the talk before another is forgotten.
+pub struct TellsForgottenTalk(pub Arc<ChatTasks>);
+
+impl Serves for TellsForgottenTalk {
+    type Route = ForgottenTalkRoute;
+    type Error = HandedError;
+
+    fn serve(&self, talk: TalkBefore) -> Result<bool, HandedError> {
+        Ok(self.0.file.read()?.is_talk_forgotten(&talk))
     }
 }
 

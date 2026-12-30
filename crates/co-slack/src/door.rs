@@ -35,6 +35,7 @@ use serde::{
 use serde_json::value::RawValue;
 
 use crate::{
+    context::TalkBefore,
     settings::SlackSettings,
     team::{
         Asked,
@@ -91,6 +92,16 @@ pub struct ForgottenRoute;
 impl Route for ForgottenRoute {
     const NAME: &'static str = "slack.forgotten";
     type Ask = Vec<ChatMessage>;
+    type Answer = bool;
+    const WRITES: bool = false;
+}
+
+/// Whether a message of the talk before another is forgotten.
+pub struct ForgottenTalkRoute;
+
+impl Route for ForgottenTalkRoute {
+    const NAME: &'static str = "slack.forgotten_talk";
+    type Ask = TalkBefore;
     type Answer = bool;
     const WRITES: bool = false;
 }
@@ -229,6 +240,10 @@ impl<D: Daemon + Send + Sync> Team for Door<D> {
 
     fn forgot_any(&self, messages: &[ChatMessage]) -> Result<bool, TeamShut> {
         self.call::<ForgottenRoute>(&messages.to_vec(), ANSWER)
+    }
+
+    fn forgot_talk(&self, talk: &TalkBefore) -> Result<bool, TeamShut> {
+        self.call::<ForgottenTalkRoute>(talk, ANSWER)
     }
 
     fn news(&self, after: Option<NewsId>) -> Result<Vec<News>, TeamShut> {
