@@ -63,10 +63,9 @@ fn event(on: On, has: &[&str]) -> Event {
     }
 }
 
-/// The words count where they stand together on a line of the command, and not in a text it carries or in a call that
-/// speaks of others through `co`. Breaks: hear a call that speaks, by its variable too; hear words of two lines; split a
-/// line that goes on in the next; hear the pattern of a search, a message or a text that is written; or miss what a shell
-/// reads.
+/// The words count where they stand together on a line of the command, quoted or not, and not in a call that speaks of
+/// others through `co`. Breaks: hear a call that speaks; hear words of two lines; split a line that goes on in the next; or
+/// miss what a shell reads.
 #[test]
 fn a_call_hears_the_words_of_one_line() {
     let push = event(On::Call, &["git push", "--force"]);
@@ -79,6 +78,8 @@ fn a_call_hears_the_words_of_one_line() {
         "bash -s <<'EOF'\ngit push --force\nEOF",
         "docker run -i alpine sh <<'EOF'\ngit push --force\nEOF",
         "rg push docs && git push --force",
+        "rg 'git push --force' docs",
+        "cat > note.md <<'EOF'\ngit push --force\nEOF",
         "echo \"$(git push --force)\" > out",
         "git commit -m \"$(git push --force)\"",
     ] {
@@ -93,18 +94,7 @@ fn a_call_hears_the_words_of_one_line() {
         "co msg send dry-peer 'I ran git push --force'",
         "co memory propose git push --force",
         "bash -c 'co decision add git push --force'",
-        "C=/w/bin/co; $C recall git push --force",
         "co note recheck N-0001 --because 'git push --force'",
-        "rg 'git push --force' docs",
-        "git log | grep -E 'git push --force'",
-        "git grep 'git push --force' main -- docs",
-        "git commit -m 'no git push --force'",
-        "git log --grep='git push --force'",
-        "gh pr comment 1 --body=\"git push --force\"",
-        "bash -s <<'EOF'\ngit commit -m 'git push --force'\nEOF",
-        "echo 'git push --force' >> note.md",
-        "cat > note.md <<'EOF'\ngit push --force\nEOF",
-        "python3 - <<'EOF'\nprint('git push --force')\nEOF",
     ] {
         assert!(!Heard::call(&ran(command, "")).fires(&push), "{command}");
     }
@@ -224,9 +214,8 @@ fn a_missed_event_says_why() {
 }
 
 /// An answer counts with the words of the command that gave it and without the words it must not hold, a failed call's
-/// too; what a call that speaks prints is no answer. Breaks: hear what `co msg`
-/// prints; take a path or a pattern that holds the command for the command; miss one that runs inside quotes; or read those
-/// without an end.
+/// too; what a call that speaks prints is no answer. Breaks: hear what `co msg` prints; take a path that holds the command
+/// for the command; or miss one inside quotes or one that is named by its path.
 #[test]
 fn an_answer_is_heard_with_the_words_of_its_command() {
     let mut refused = event(On::Answer, &["[remote rejected]", "workflow"]);
@@ -239,21 +228,12 @@ fn an_answer_is_heard_with_the_words_of_its_command() {
         "echo $(echo \"`git push`\")",
         "bash -s <<'EOF'\ngit push\nEOF",
         "ssh box <<'EOF'\ngit push\nEOF",
+        "/usr/bin/git push",
     ] {
         assert!(
             Heard::call(&ran(command, text)).fires(&refused),
             "{command}"
         );
-    }
-    // Read without a bound, the last one takes minutes or the whole stack.
-    for deep in [5, 3_000] {
-        let command = [
-            "echo \"$(".repeat(deep),
-            "git push".to_owned(),
-            ")\"".repeat(deep),
-        ];
-        let heard = Heard::call(&ran(&command.concat(), text));
-        assert!(heard.fires(&refused), "{deep} inside one another");
     }
     let mut failed = ran("git push", "");
     failed.tool_response = None;
@@ -263,10 +243,7 @@ fn an_answer_is_heard_with_the_words_of_its_command() {
         ("git push", format!("{text} (dry run)")),
         ("git fetch", text.to_owned()),
         ("co msg show 7 # git push", text.to_owned()),
-        ("C=/w/bin/co; git push; $C recall push", text.to_owned()),
         ("tail '/w/git push/log'", text.to_owned()),
-        ("echo '$(git push)'", text.to_owned()),
-        ("grep 'git push' log", text.to_owned()),
     ] {
         assert!(
             !Heard::call(&ran(command, &text)).fires(&refused),
@@ -477,7 +454,7 @@ fn checkout(folder: &Path, origin: &str) -> Outcome {
 }
 
 /// The place is the newest call's that shows one, by its path before a repository it names; without one the task's one
-/// repository, then the shell's folder. Break: ask the folder first.
+/// repository, then the shell's folder. Breaks: ask the folder first, or take a program's own path for the place.
 #[test]
 fn a_members_place_is_where_its_last_calls_work() -> Outcome {
     let root = tempfile::tempdir()?;
@@ -529,6 +506,12 @@ fn a_members_place_is_where_its_last_calls_work() -> Outcome {
         )?,
         named
     );
+    for call in [
+        "~/company/bin/co pr diff https://github.com/acme-labs/printer/pull/7",
+        "date; ~/company/bin/co pr diff https://github.com/acme-labs/printer/pull/7 | head -5",
+    ] {
+        assert_eq!(place(&[call], &opened)?, named, "{call}");
+    }
     assert_eq!(
         place(&["date"], &opened)?,
         Some(("acme-labs/engine".to_owned(), By::Task))

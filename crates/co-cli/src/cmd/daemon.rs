@@ -305,7 +305,7 @@ use crate::{
     Context,
     cmd::{
         doers::FetchesAs as _,
-        hook::closed::SETTINGS as CLAUDE_SETTINGS,
+        hook::settings::SETTINGS as CLAUDE_SETTINGS,
         lints::FreeFunctionsArgs,
         msg::Print,
         update::Job,

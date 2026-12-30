@@ -882,6 +882,17 @@ impl Way<'_> {
             // Before the trial, which every call would run in vain.
             self.has_place(&main.repository()?, out)?;
         }
+        let answered = match next.made {
+            Made::Release(_) => {
+                self.answered(&next.named, &next.commit).at(Stage::Pin)?
+            }
+            Made::Merge(_) => String::new(),
+        };
+        if !answered.is_empty() {
+            out.print(format_args!(
+                "asked of the company, and answered:\n{answered}"
+            ))?;
+        }
         let own = self.proofs().own(&next.commit);
         let checkout = own.join(CHECKOUT);
         let bin = checkout.join("bin");
@@ -1073,6 +1084,7 @@ impl Way<'_> {
                 took,
                 ours: ours.is_some(),
                 unpassed: next.unpassed(self.update.github),
+                answered,
             },
         );
         let offer = Offer {
@@ -1280,8 +1292,8 @@ impl Way<'_> {
             at: Timestamp::now(),
         };
         self.proofs().keep(version, LIVE, &passed).at(Stage::Look)?;
-        if let Err(why) = self.drops_built(version) {
-            out.print(format_args!("each program built here stays: {why}\n"))?;
+        if let Err(why) = self.drops_old(version) {
+            out.print(format_args!("what old versions left stays: {why}\n"))?;
         }
         out.print(format_args!("live: {version}\n"))?;
         Ok(())
@@ -1446,6 +1458,8 @@ struct Shown<'a> {
     ours: bool,
     /// The lines on the checks that did not pass at its commit.
     unpassed: String,
+    /// The notes on what it asks of the company, each with its answer.
+    answered: String,
 }
 
 /// The version to go to.
@@ -1579,7 +1593,12 @@ impl Next {
             took,
             ours,
             unpassed,
+            answered,
         } = shown;
+        let answered = match answered.as_str() {
+            "" => String::new(),
+            answered => format!("**Asked of the company**\n{answered}\n"),
+        };
         let (why, changes) = match &self.made {
             Made::Release(version) => (
                 format!("The company's `co` moves to version {version}."),
@@ -1616,7 +1635,7 @@ impl Next {
             .collect();
         format!(
             "{why}\n\n**Changes**\n- `{PIN}` names {}/commit/{} in place of `{}`. {changes}{laid}\n\n\
-             **Verified**\n- The commit is on `main` of its repository, and its `ci` passed there.\n- The program reads \
+             {answered}**Verified**\n- The commit is on `main` of its repository, and its `ci` passed there.\n- The program reads \
              the settings of this request.\n{served}{passed}\n**Not verified**\n{unpassed}{unsigned}- The program on the live store: `co version` \
              looks at it once it serves.\n",
             self.commit.url(),

@@ -37,7 +37,6 @@ use serde::{
 
 use crate::cmd::hook::{
     call::ToolCall,
-    pastqueue::ScriptText as _,
     post::{
         Conversation,
         GAP,
@@ -54,6 +53,8 @@ use crate::cmd::hook::{
 const BEHIND: &str = "co/long-run";
 /// The most characters of a command that the question names.
 const NAMED: usize = 100;
+/// The longest script that is read, in bytes.
+const LONGEST: u64 = 1 << 20;
 /// What stands in the transcript's line of a message that Claude Code brings to a conversation.
 const QUEUED: &str = r#""operation":"enqueue""#;
 
@@ -141,13 +142,21 @@ impl Behind {
             .collect();
         let waits = |script: &str| {
             WAITER.is_match(script)
-                || match at(home, &folder, script).script_text() {
+                || match Behind::script(&at(home, &folder, script)) {
                     Some(text) => WAITS.is_match(&text),
                     None => started.contains(&script),
                 }
         };
         WAITS.is_match(&self.command)
             || SCRIPT.find_iter(&line).any(|script| waits(script.as_str()))
+    }
+
+    /// What the script at `path` holds; none where it is no plain file of a script's length.
+    fn script(path: &Path) -> Option<String> {
+        // A pipe would keep the call waiting.
+        let found = fs::metadata(path).ok()?;
+        let reads = found.is_file() && found.len() <= LONGEST;
+        reads.then(|| fs::read_to_string(path).ok())?
     }
 
     /// The question about it, `ran` long, with `say` at its end.

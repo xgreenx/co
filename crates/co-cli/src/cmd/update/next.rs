@@ -5,7 +5,10 @@
 //! and where a note says that a company has something to do.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     fs,
     io::Write,
@@ -18,6 +21,7 @@ use std::{
     sync::mpsc,
 };
 
+use co_callers::Compiler;
 use co_core::{
     IfThere as _,
     PrState,
@@ -47,13 +51,20 @@ use serde::{
 };
 
 use super::{
+    fencetests,
     fetch::Version,
     notes::{
         Kept,
         Note,
     },
-    own::OnMain,
-    proofs::Proofs,
+    own::{
+        COMPILER,
+        OnMain,
+    },
+    proofs::{
+        Proofs,
+        Versions,
+    },
     version::{
         At as _,
         BRANCH,
@@ -84,7 +95,7 @@ const KNOCK: &str = "knock";
 pub(crate) struct Known {
     /// The versions that no way goes to again, by their commits.
     left: BTreeMap<Sha, Left>,
-    /// What was done about each note, by the commit that brought it to main and its path.
+    /// What was done about each note, by [`Note::key`].
     notes: BTreeMap<String, String>,
 }
 
@@ -626,8 +637,23 @@ impl Way<'_> {
                 open.join("\n")
             )));
         };
-        known.answers(open, what);
+        known.answers(open.iter().map(Note::key), what);
         self.kept().keep_known(known)
+    }
+
+    /// Each note between `named` and `next` that was answered, with its answer.
+    pub(crate) fn answered(
+        &self,
+        named: &Commit,
+        next: &Commit,
+    ) -> Result<String, Refusal> {
+        let known = self.kept().known()?;
+        let notes = self.kept().notes(named, next.rev.as_str())?;
+        let answered = notes.iter().filter_map(|note| {
+            let done = known.notes.get(&note.key())?;
+            Some(format!("{note}\n  - Answer: {done}\n"))
+        });
+        Ok(answered.collect())
     }
 
     /// The newest commit on the main of the repository of `of`; none where it has no main.
@@ -757,48 +783,87 @@ impl Way<'_> {
         }
     }
 
-    /// Removes each program that this machine built of a version before `serves`, but that of the version to which a way
-    /// back leads, and that of one whose request is open. Refused where GitHub does not tell of a request.
-    pub(crate) fn drops_built(&self, serves: &Commit) -> Result<(), Refusal> {
+    /// Removes what the versions before `serves` left: the program that this machine built of each, the whole folder of one
+    /// that [`Versions::STAY`] newer ones came after, and each compiler that no version with a folder names. The version to
+    /// which a way back leads keeps its folder and its program, and so does one whose request is open. Refused where GitHub
+    /// does not tell of a request.
+    pub(crate) fn drops_old(&self, serves: &Commit) -> Result<(), Refusal> {
         let proofs = self.proofs();
-        let mut old = proofs.versions().built()?;
-        old.retain(|rev| *rev != serves.rev);
-        if old.is_empty() {
+        let versions = proofs.versions();
+        let there: BTreeSet<Sha> = versions.commits()?.into_iter().collect();
+        if there.iter().all(|rev| *rev == serves.rev) {
             return Ok(());
         }
         let main = self.main();
         let head = main.commit(&ORIGIN_MAIN)?;
-        let back = Next::of(&To::Back, &main, proofs.versions(), (&head, serves))?;
+        let back = Next::of(&To::Back, &main, versions, (&head, serves))?;
         let history = self.history(serves)?;
-        let beyond = format!("^{}", serves.rev);
-        let newer = ["rev-list", &beyond]
-            .into_iter()
-            .chain(old.iter().map(Sha::as_str))
-            .collect::<Vec<_>>();
-        let newer = GitIn::of(&history, self.update.env).git(&newer)?;
-        old.retain(|rev| {
-            *rev != back.commit.rev && !newer.lines().any(|line| line == rev.as_str())
-        });
-        let mut requests = BTreeMap::new();
-        for rev in old {
+        let history = GitIn::of(&history, self.update.env);
+        // Those that serve no more, the newest first: a newer one than `serves` is not among them.
+        let past = history.git(&["rev-list", "--topo-order", serves.rev.as_str()])?;
+        let past = past.lines().filter_map(|line| line.parse::<Sha>().ok());
+        let past = past.filter(|rev| *rev != serves.rev && there.contains(rev));
+        let mut old = Vec::new();
+        for (newer, rev) in (1..).zip(past) {
+            let goes = match newer >= Versions::STAY {
+                true => Goes::Folder,
+                false => Goes::Program,
+            };
+            let has_any = goes == Goes::Folder || versions.has_built(&rev);
+            if rev == back.commit.rev || !has_any {
+                continue;
+            }
             let commit = Commit {
                 repo: serves.repo.clone(),
                 rev,
             };
             let request = proofs.kept::<PullRequestRef>(&commit, REQUEST)?;
-            requests.insert(commit.rev, request);
+            old.push((commit.rev, goes, request));
         }
-        let asked: Vec<_> = requests.values().flatten().cloned().collect();
+        let asked: Vec<_> = old.iter().filter_map(|(.., pr)| pr.clone()).collect();
         let states = self.update.github.pr_states(&asked);
         let states = states.and_then(Answers::whole).map_err(Refusal::of)?;
-        for (rev, request) in &requests {
-            let over = request.as_ref().is_none_or(|request| {
+        for (rev, goes, request) in &old {
+            let is_over = request.as_ref().is_none_or(|request| {
                 matches!(states.get(request), Some(PrState::Closed | PrState::Merged))
             });
-            if over {
-                proofs.versions().drop_built(rev)?;
+            match goes {
+                _ if !is_over => {}
+                Goes::Folder => versions.forget(rev)?,
+                Goes::Program => versions.drop_built(rev)?,
             }
         }
+        self.drops_compilers(&history)
+    }
+
+    /// Removes each compiler that no version with a folder names in its commit, by `history`. All stay while a build or the
+    /// tests for macOS go on: the commit of these may have no folder yet.
+    fn drops_compilers(&self, history: &GitIn<'_>) -> Result<(), Refusal> {
+        let Some(toolchains) = &self.update.toolchains else {
+            return Ok(());
+        };
+        let (Some(build), Some(tests)) =
+            (self.locks_build()?, self.locks_free(fencetests::LOCK)?)
+        else {
+            return Ok(());
+        };
+        let kept = self.proofs().versions().commits()?;
+        let files: String = kept
+            .iter()
+            .map(|rev| format!("{rev}:{COMPILER}\n"))
+            .collect();
+        let told = history.fed(&["cat-file", "--batch-check=%(objectname)"], &files)?;
+        // Git tells of a commit without the file in words, and most commits have the same one.
+        let texts: BTreeSet<Sha> =
+            told.lines().filter_map(|line| line.parse().ok()).collect();
+        let mut named = Vec::new();
+        for text in &texts {
+            let text = history.git(&["cat-file", "blob", text.as_str()])?;
+            // This program brings no other, so it left none either.
+            named.extend(Compiler::named_in(&text).ok());
+        }
+        toolchains.keep(&named).map_err(Refusal::of)?;
+        drop((build, tests));
         Ok(())
     }
 
@@ -813,6 +878,15 @@ impl Way<'_> {
     }
 }
 
+/// What of a version before the one that serves is removed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Goes {
+    /// All that is kept of it.
+    Folder,
+    /// The program that this machine built of it.
+    Program,
+}
+
 /// The refusal of an answer that nothing asked for.
 const NO_QUESTION: &str = "nothing waits for --done or --again";
 /// How the way goes on past a version that was left.
@@ -820,10 +894,9 @@ const WAITS: &str = "nothing newer comes before `co version next --done \"<what 
                      `co version next --again`, which tries it anew";
 
 impl Known {
-    /// Keeps `what` as what was done about each of `notes`.
-    pub(crate) fn answers(&mut self, notes: Vec<Note>, what: &str) {
-        let answered = notes.iter().map(|note| (note.key(), what.to_owned()));
-        self.notes.extend(answered);
+    /// Keeps `what` as what was done about the note of each of `keys`.
+    pub(crate) fn answers(&mut self, keys: impl Iterator<Item = String>, what: &str) {
+        self.notes.extend(keys.map(|key| (key, what.to_owned())));
     }
 
     /// Leaves `version` for `why`, unless it was left before.

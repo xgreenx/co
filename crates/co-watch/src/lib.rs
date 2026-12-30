@@ -50,6 +50,7 @@ pub mod hook;
 pub mod hostedends;
 pub mod kernel;
 pub mod lastmerge;
+pub mod launchers;
 pub mod leadlast;
 pub mod leadless;
 pub mod leftapprovals;

@@ -7,13 +7,12 @@
 //! member's unread messages beside its next prompt, and `hook post` to its next tool result. `hook failed` says when a
 //! failed command's output lost its end.
 //! `hook compact` puts a compaction off until the conversation has the size of its member's role.
-//! `hook write` refuses a write into Claude Code's own memory folders, and a command that the settings close.
+//! `hook write` refuses a write into Claude Code's own memory folders.
 //! `hook triggers` prints where the plain trigger rules of `build/triggers.toml` fire in a conversation's transcript.
 //! `hook settings` prints the settings that call them, and `hook clones` git's settings for the clones of the
 //! repositories strangers read.
 
 pub mod call;
-pub mod closed;
 pub mod compact;
 pub mod failed;
 pub mod heard;
@@ -21,7 +20,6 @@ pub mod lines;
 pub mod longrun;
 pub mod mac;
 pub mod notes;
-pub mod pastqueue;
 pub mod post;
 pub mod refused;
 pub mod settings;
@@ -159,8 +157,7 @@ pub enum Hook {
     /// name records no message as posted: Claude Code refuses a prompt's text that names a tool's event.
     Prompt(PostHook),
     /// Claude Code's PreToolUse hook: reads its input on standard input. While `build/memory.toml` has `only_way = true`,
-    /// it refuses a call that writes into Claude Code's own memory folders; while `build/shell.toml` has `closed = true`,
-    /// a command that names a path `.claude/settings.json` closes. Else nothing.
+    /// it refuses a file tool's write into Claude Code's own memory folders. Else nothing.
     Write(WriteHook),
     /// Reads a Claude Code transcript and prints, one JSON line each, where each rule of `build/triggers.toml` first
     /// fires in the lines asked: the line that fired it, the line its facts reach the conversation at, and the facts.

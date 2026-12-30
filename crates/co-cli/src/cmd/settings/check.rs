@@ -101,9 +101,9 @@ use crate::{
             Refused,
         },
         hook::{
-            closed::SETTINGS,
             settings::{
                 Printed,
+                SETTINGS,
                 Standings,
             },
             shelltoml::{

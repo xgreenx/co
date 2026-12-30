@@ -419,6 +419,17 @@ impl Standing {
         reads.into_iter().flatten().min()
     }
 
+    /// When it was read whether it merges, and when its checks were: each where that is five minutes or longer before `now`.
+    pub fn old_reads(&self, now: Timestamp) -> (Option<Timestamp>, Option<Timestamp>) {
+        let old = |read: Option<Timestamp>| {
+            read.filter(|at| now.duration_since(*at).unsigned_abs() >= PERIOD)
+        };
+        (
+            old(self.state.as_ref().map(|kept| kept.read)),
+            old(self.ci_read),
+        )
+    }
+
     /// The checks with when they were read.
     fn kept_ci(&self) -> Option<Kept<Ci>> {
         Some(Kept::asked(self.ci.clone()?, self.ci_read?))

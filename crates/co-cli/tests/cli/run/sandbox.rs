@@ -107,6 +107,24 @@ fn a_commits_test_that_a_sandbox_holds_is_not_the_managers() {
     assert!(said.contains("run inside a Claude Code session"), "{said}");
 }
 
+/// Break: take the test of a commit from the manager's session where a sandbox holds it.
+#[test]
+fn a_commits_test_is_refused_to_the_managers_session_in_a_sandbox() {
+    let (_company, case, commit) = Case::with_a_commit();
+    let words = Case::of_commit(&commit);
+    let held = case
+        .command(&case.path("clone"), "manager", &words)
+        .in_sandbox("(version 1)(allow default)")
+        .output()
+        .expect("co runs");
+    let said = String::from_utf8_lossy(&held.stderr);
+    assert!(!held.status.success(), "{said}");
+    assert!(
+        said.contains("what cannot run on Linux is the chef's"),
+        "{said}"
+    );
+}
+
 /// Breaks: leave the folder of Apple's compilers off the PATH, or the variable that has them asked for anew.
 #[test]
 fn a_run_of_a_commit_starts_the_tools_of_the_developer_folder() {

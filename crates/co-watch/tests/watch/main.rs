@@ -42,6 +42,7 @@ mod hostedends;
 mod judge;
 mod kernel;
 mod lastmerge;
+mod launchers;
 mod leadlast;
 mod leadless;
 mod leftapprovals;
