@@ -582,8 +582,9 @@ pub struct Task {
     pub without_owner: Option<bool>,
     /// Whether it may be told of in a chat, as somebody said last; none before anybody did, and then it may not.
     pub telling: Option<Telling>,
-    /// The message of a chat that gave it; none for any other task.
-    pub chatted: Option<Chatted>,
+    /// The messages of a chat that gave it work, in the order it took them, each as it was written last; none for a task that
+    /// no chat gave.
+    pub chatted: Vec<Chatted>,
     /// The security auditor who kept it back since it was released last.
     pub kept_by: Option<String>,
     /// Every event, in order, shared with the task as it stood before a later write.
@@ -1089,7 +1090,13 @@ impl Task {
                     self.action_summaries.insert(action, summary);
                 }
             }
-            Body::Chatted(chatted) => self.chatted = Some((**chatted).clone()),
+            Body::Chatted(chatted) => {
+                let mut taken = self.chatted.iter_mut();
+                match taken.find(|taken| taken.message == chatted.message) {
+                    Some(taken) => *taken = (**chatted).clone(),
+                    None => self.chatted.push((**chatted).clone()),
+                }
+            }
             Body::ReposAdded(added) => self.repos.extend(named(&added.repos)),
             Body::ReposRemoved(removed) => {
                 let removed: Vec<Repo> = named(&removed.repos).collect();
@@ -1112,6 +1119,7 @@ impl Task {
             | Body::ReviewsJudged(_)
             | Body::LookOpened(_)
             | Body::LookLater(_)
+            | Body::RowOpened(_)
             | Body::WentBack(_)
             | Body::LookTaken(_)
             | Body::LookGiven(_)

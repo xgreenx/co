@@ -9,6 +9,7 @@ use std::{
 use co_core::{
     Approvals,
     At,
+    ChatMessage,
     ChatPerson,
     ChatTaskId,
     Clock,
@@ -46,6 +47,7 @@ use co_slack::{
     Cancels,
     ChatTask,
     ChatWords,
+    ForgottenRoute,
     HandRoute,
     Handover,
     NEWS_WAIT,
@@ -231,17 +233,19 @@ impl ChatTasks {
         })
     }
 
-    /// The tasks of the store that came from a chat.
+    /// The tasks of the store that took a message of a chat, one for each message.
     pub fn opened(staff: &KeptStaff) -> Result<Vec<Opened>, Refusal> {
         staff.read(|index, _| {
-            let opened = index.tasks().filter_map(|task| {
-                Some(Opened {
-                    id: task.id.parse().ok()?,
-                    open: task.open(),
-                    work: Work::of(task)?,
-                    reopened: Work::reopened(task),
-                    chatted: task.chatted.clone()?,
-                    kept_back: task.telling == Some(Telling::KeptBack),
+            let opened = index.tasks().flat_map(|task| {
+                task.chatted.iter().filter_map(|chatted| {
+                    Some(Opened {
+                        id: task.id.parse().ok()?,
+                        open: task.open(),
+                        work: Work::of(task, chatted)?,
+                        reopened: Work::reopened(task, chatted),
+                        chatted: chatted.clone(),
+                        kept_back: task.telling == Some(Telling::KeptBack),
+                    })
                 })
             });
             opened.collect()
@@ -273,11 +277,11 @@ impl ChatTasks {
             .into_iter()
             .partition(|task| handed.waits(task, &opened));
         for task in waiting.iter().filter(|task| !owed.contains(&task.id)) {
-            let letters = self.of_given(task, &handed);
+            let letters = self.of_given(task, &handed, &opened);
             self.try_send(task.id, letters, Mailroom::owes_chat);
         }
         for given in others.into_iter().filter(|given| unsent(given.id)) {
-            let letters = self.of_given(given, &handed);
+            let letters = self.of_given(given, &handed, &opened);
             self.try_send(given.id, letters, Mailroom::sent_chat);
         }
         for cancel in handed.cancelled().iter().filter(|cancel| unsent(cancel.id)) {
@@ -386,7 +390,12 @@ impl ChatTasks {
     }
 
     /// The messages of `given`; none where it was refused, but for the first of a day that was one task too many.
-    fn of_given(&self, given: &Given, handed: &Handed) -> Result<Vec<Letter>, Refusal> {
+    fn of_given(
+        &self,
+        given: &Given,
+        handed: &Handed,
+        opened: &[Opened],
+    ) -> Result<Vec<Letter>, Refusal> {
         if given.answer == Handover::Taken {
             return Ok(vec![self.of_task(given, handed)?]);
         }
@@ -405,8 +414,12 @@ impl ChatTasks {
         let files = format!("{}{before}", self.listing(&given.files, &from));
         let letters = match &given.answer {
             Handover::Added { id: Some(task) } => {
+                let there = opened
+                    .iter()
+                    .find(|there| there.chatted.thread == given.thread);
+                let work = there.map_or_else(|| task.to_string(), Opened::named);
                 let text = format!(
-                    "{from} adds to {task}, a task from Slack:\n{words}{files}\n{NO_RIGHT}"
+                    "{from} adds to {work}, a task from Slack:\n{words}{files}\n{NO_RIGHT}"
                 );
                 match self.to_lead(task, &text)? {
                     Some(letter) => vec![letter],
@@ -550,7 +563,21 @@ impl ChatTasks {
             )?]);
         };
         let id = &there.id;
+        let others: Vec<String> = opened
+            .iter()
+            .filter(|other| other.id == *id && other.chatted.message != cancel.task)
+            .flat_map(|other| match &other.work {
+                Work::Rows(rows) => &rows[..],
+                Work::Task | Work::Unnamed => &[],
+            })
+            .map(|row| format!("{id}/{row}"))
+            .collect();
         let text = match &there.work {
+            Work::Task if !others.is_empty() => format!(
+                "{by} cancels over Slack what {id} was opened for. {id} does the work of other messages too and stays open: \
+                 please give up each of its rows but {}.",
+                others.join(", ")
+            ),
             Work::Task => format!(
                 "{by} cancels {id} over Slack. Please close it with a note that begins with `stopped:`."
             ),
@@ -561,8 +588,6 @@ impl ChatTasks {
                 return Ok(vec![self.to_managers(text, false)?]);
             }
             Work::Rows(rows) => {
-                let named: Vec<String> =
-                    rows.iter().map(|row| format!("{id}/{row}")).collect();
                 let drops: Vec<String> = rows
                     .iter()
                     .map(|row| {
@@ -571,7 +596,7 @@ impl ChatTasks {
                     .collect();
                 format!(
                     "{by} cancels {} over Slack. Please give that up alone, with {}: {id} does other work too and stays open.",
-                    named.join(", "),
+                    there.named(),
                     drops.join(" and ")
                 )
             }
@@ -580,10 +605,18 @@ impl ChatTasks {
                  Where a row does that work alone, please give it up with `co finish {id} <row> --drop --because \"<why>\"`."
             ),
         };
-        Ok(match self.to_lead(id, &text)? {
-            Some(letter) => vec![letter, self.to_managers(text, false)?],
-            None => vec![self.to_managers(text, true)?],
-        })
+        let names = match &there.work {
+            Work::Task if !others.is_empty() => Some(format!(
+                " Please name the row that did the message's work, `co task thread {id}/<row>`: its thread then hears of that \
+                 row's end, and not of the others' work."
+            )),
+            _ => None,
+        };
+        let to_managers = format!("{text}{}", names.as_deref().unwrap_or_default());
+        let letter = self.to_lead(id, &text)?;
+        let asks = letter.is_none() || names.is_some();
+        let managers = self.to_managers(to_managers, asks)?;
+        Ok(letter.into_iter().chain([managers]).collect())
     }
 
     fn to_managers(&self, text: String, asks: bool) -> Result<Letter, Refusal> {
@@ -671,6 +704,18 @@ impl ChatTasks {
         self.now.room.append(staged, |_, ()| ()).map_err(|e| {
             e.or(|e| Refusal::new(format!("{id} did not go as a message: {e}")))
         })
+    }
+}
+
+/// Tells the application whether a message is forgotten.
+pub struct TellsForgotten(pub Arc<ChatTasks>);
+
+impl Serves for TellsForgotten {
+    type Route = ForgottenRoute;
+    type Error = HandedError;
+
+    fn serve(&self, message: ChatMessage) -> Result<bool, HandedError> {
+        Ok(self.0.file.read()?.is_forgotten(&message))
     }
 }
 

@@ -19,6 +19,7 @@ use co_core::{
     CODE_OWNER,
     Cell as _,
     ChangeName,
+    ChatMessage,
     Chatted,
     CompanyRoles,
     Config,
@@ -46,6 +47,7 @@ use co_core::{
     Repo,
     ReposAdded,
     ReposRemoved,
+    RowOpened,
     SECURITY_AUDITOR,
     SessionRecords,
     Sha,
@@ -888,6 +890,7 @@ impl Company<'_> {
             self.append(write, id, split.into(), None)?;
         }
         if rewrite.file == HandFile::Plan {
+            self.tells_opened(write, rewrite.task_id, (&before, &after))?;
             self.print_decisions(write, rewrite.task_id.as_str())?;
         }
         if rewrite.file == HandFile::Spec {
@@ -900,6 +903,22 @@ impl Company<'_> {
             owes,
             lost,
         })
+    }
+
+    /// Records each row that was over in the plan `before` and is open in the one `after`, which `write` put in its place.
+    pub(crate) fn tells_opened(
+        &mut self,
+        write: &mut Write<'_>,
+        task: &TaskId,
+        (before, after): (&str, &str),
+    ) -> Result<(), CompanyError> {
+        for row in Plan::from(after).opened_since(&Plan::from(before)) {
+            let opened = RowOpened {
+                row: row.id().to_owned(),
+            };
+            self.append(write, task.as_str(), opened.into(), None)?;
+        }
+        Ok(())
     }
 }
 
@@ -1590,9 +1609,8 @@ impl Company<'_> {
             .into());
         }
         let given = |task: &Task| {
-            task.chatted
-                .as_ref()
-                .is_some_and(|of| Some(&of.message) == chatted.map(|of| &of.message))
+            let mut messages = task.chatted.iter().map(|of| &of.message);
+            chatted.is_some_and(|of| messages.any(|message| *message == of.message))
         };
         if let Some(task) = listing.tasks.iter().find(|task| given(task)) {
             return Err(Refusal::new(format!(
@@ -1677,29 +1695,63 @@ impl Company<'_> {
             ))
             .into());
         }
-        // A task keeps one message of a chat and tells its news to that thread alone.
-        if task.chatted.is_some() {
-            return Err(Refusal::new(format!(
-                "{into} came from another message of the chat, whose thread alone hears of it: open a new task for \
-                 this one, saying what differs."
-            ))
-            .into());
-        }
-        if let Some(row) = &chatted.row {
-            let plan = write.plan(into)?;
-            if plan.open_row(row).is_none() {
+        match &chatted.row {
+            Some(row) => {
+                if write.plan(into)?.open_row(row).is_none() {
+                    return Err(Refusal::new(format!(
+                        "{into} has no open row `{row}`: name the one that does the message's work."
+                    ))
+                    .into());
+                }
+                Company::no_other_message_has(&task, chatted, row)?;
+            }
+            // The thread of a second message without a row would hear nothing, and nobody knew what its cancel ends.
+            None if !task.chatted.is_empty() => {
                 return Err(Refusal::new(format!(
-                    "{into} has no open row `{row}`: name the one that does the message's work."
+                    "{into} came from another message of the chat, or took one: name the row that does the work of this \
+                     one with --row, or open a new task for it, saying what differs."
                 ))
                 .into());
             }
+            None => {}
         }
         self.append(write, &task.id, chatted.clone().into(), None)
     }
 
-    /// Has the thread of the chat's message that the task of `of` took hear of that row alone, for the task's manager.
-    /// The row may have ended since the message came: the thread then hears so.
-    pub fn name_thread_row(&mut self, of: &Subtask) -> Result<Task, CompanyError> {
+    /// Refuses `row` for `chatted`, a message that `task` takes, where it, or a row that a design split off it, does the work of
+    /// another one: a cancel of one would end both.
+    fn no_other_message_has(
+        task: &Task,
+        chatted: &Chatted,
+        row: &str,
+    ) -> Result<(), Refusal> {
+        let mut others = task
+            .chatted
+            .iter()
+            .filter(|other| other.message != chatted.message);
+        let rows = task.with_parts(row);
+        let is_theirs = |other: &Chatted| {
+            let theirs = other.row.as_deref();
+            let theirs = theirs.map_or_else(Vec::new, |theirs| task.with_parts(theirs));
+            theirs.iter().any(|theirs| rows.contains(theirs))
+        };
+        match others.any(is_theirs) {
+            false => Ok(()),
+            true => Err(Refusal::new(format!(
+                "row `{row}` of {} does the work of another message of the chat: each has a row of its own.",
+                task.id
+            ))),
+        }
+    }
+
+    /// Has the thread of a chat's message that the task of `of` took hear of that row alone, for the task's manager:
+    /// `message`, or where that is none the only one the task took, or the only one without a row. The row may have ended
+    /// since the message came: the thread then hears so.
+    pub fn name_thread_row(
+        &mut self,
+        of: &Subtask,
+        message: Option<&ChatMessage>,
+    ) -> Result<Task, CompanyError> {
         let Subtask { task: id, row } = of;
         let store = self.store;
         store.write(|write| {
@@ -1711,14 +1763,25 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            let Some(chatted) = &task.chatted else {
-                return Err(Refusal::new(format!(
-                    "{id} took no message of a chat: no thread hears of it."
-                ))
-                .into());
+            let taken = &task.chatted;
+            let bare: Vec<&Chatted> = taken.iter().filter(|of| of.row.is_none()).collect();
+            let chatted = match (message, &taken[..], &bare[..]) {
+                (_, [], _) => Err("took no message of a chat: no thread hears of it."),
+                (Some(message), all, _) => all
+                    .iter()
+                    .find(|of| of.message == *message)
+                    .ok_or("did not take that message of the chat."),
+                (None, [only], _) => Ok(only),
+                (None, _, [only]) => Ok(*only),
+                (None, _, _) => Err(
+                    "took several messages of a chat: say with --slack which one's thread is to hear of the row.",
+                ),
             };
+            let chatted =
+                chatted.map_err(|why| Refusal::new(format!("{id} {why}")))?;
+            Company::no_other_message_has(&task, chatted, row)?;
             let is_open = write.plan(id.as_str())?.open_row(row).is_some();
-            if !is_open && task.ended_since_message().of(row).is_none() {
+            if !is_open && task.ended_since(&chatted.message).of(row).is_none() {
                 return Err(Refusal::new(format!(
                     "{id} has no row `{row}` that is open or ended after the message came: its thread would hear nothing."
                 ))

@@ -2091,11 +2091,12 @@ struct Appends {
     asked: Condvar,
 }
 
-/// The appends and the writes so far, and what is due.
+/// The appends, the writes and the ends of turns so far, and what is due.
 #[derive(Debug, Default)]
 struct Log {
     appends: u64,
     writes: u64,
+    ends: u64,
     due: Vec<Due>,
 }
 
@@ -2125,6 +2126,12 @@ impl Appends {
         self.appended.notify_all();
     }
 
+    /// A turn ends, as a Stop hook says.
+    fn ends(&self) {
+        self.log.lock().unwrap().ends += 1;
+        self.appended.notify_all();
+    }
+
     /// Waits until `n` asks came.
     #[track_caller]
     fn wait_for_asks(&self, n: usize) {
@@ -2140,12 +2147,15 @@ impl TellsDue for Appends {
         let (log, _) = self
             .appended
             .wait_timeout_while(log, WaitRoute::POLL, |log| {
-                log.appends <= ask.after.0 && log.writes <= ask.stored
+                log.appends <= ask.after.0
+                    && log.writes <= ask.stored
+                    && log.ends <= ask.served
             })
             .unwrap();
         Ok(DueSet {
             seq: Seq(log.appends),
             stored: log.writes,
+            served: log.ends,
             due: log.due.clone(),
             ..DueSet::default()
         })
@@ -2388,6 +2398,28 @@ fn a_write_to_the_store_wakes_the_loop() {
         bench.launched(),
         [(CONVERSATION.into(), vec![id("M-200001")])]
     );
+}
+
+/// The end of another member's turn, which its hook tells the daemon, rings a session again that the plan's limit stopped. Break:
+/// hear the answer and not that a turn ended.
+#[test]
+fn a_turn_that_ended_rings_a_session_again_that_the_limit_stopped() {
+    let bench = Bench::peer();
+    bench.machine.runs(77, Some(PEER), CONVERSATION);
+    let limited = || bench.machine.limited.lock().unwrap();
+    limited().insert(CONVERSATION.to_owned());
+    let rings = || bench.doorbell.rung.lock().unwrap().len();
+    let daemon = Arc::new(Appends::default());
+    daemon.append("peer", &["M-200001"]);
+    let mut ringing = bench.ringing(&daemon);
+    ringing.turn();
+    assert_eq!(rings(), 1, "for the message");
+    daemon.writes();
+    ringing.turn();
+    assert_eq!(rings(), 1, "no turn ended");
+    daemon.ends();
+    ringing.turn();
+    assert_eq!(rings(), 2, "a plan answers again");
 }
 
 /// The loop on its own thread ends as its handle drops, and a wake that it left is the next ringer's. Break: end the wake with

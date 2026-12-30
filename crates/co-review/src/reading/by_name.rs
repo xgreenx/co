@@ -6,9 +6,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
-    fs,
     mem,
-    path::Path,
 };
 
 use co_callers::{
@@ -17,7 +15,6 @@ use co_callers::{
     NearTests,
 };
 use co_core::{
-    IfThere as _,
     Refusal,
     Repo,
     WholeSteps,
@@ -47,9 +44,19 @@ use crate::kept::{
 /// The most bytes that one command prints of code: about 30,000 tokens.
 const MOST: usize = 75_000;
 
-/// Items of a folder that are asked for by name, each with what stands around it.
+/// Code that somebody asks for.
+pub struct Wanted {
+    /// What stands above it.
+    pub head: String,
+    /// It, with what stands around it.
+    pub around: Around,
+    /// The command that prints it by itself.
+    pub again: String,
+}
+
+/// Code that is asked for by name or by its place, each with what stands around it.
 pub struct ByName<'a> {
-    items: &'a [(String, Around)],
+    items: &'a [Wanted],
     /// Up to which step callers stand whole.
     callers: WholeSteps,
     /// The code of all their files.
@@ -86,8 +93,7 @@ impl ToldCode {
 
 /// One of the items, as it is told.
 struct Asked<'a> {
-    head: &'a str,
-    around: &'a Around,
+    wanted: &'a Wanted,
     /// The bytes of its own code.
     size: usize,
     /// Whether that stands whole.
@@ -102,17 +108,17 @@ struct Telling<'a> {
 }
 
 impl<'a> ByName<'a> {
-    /// The `items` of the clone at `folder`, each below its head, with callers whole up to the step `callers`, within what is
-    /// `printed` at once and `taken` is not.
+    /// The `items`, each below its head, with callers whole up to the step `callers`, within what is `printed` at once and
+    /// `taken` is not. `texts` gives the text of each file that is there.
     pub fn of(
-        folder: &Path,
-        items: &'a [(String, Around)],
+        items: &'a [Wanted],
         callers: WholeSteps,
         (printed, taken): (Printed, usize),
+        texts: impl FnOnce(BTreeSet<&str>) -> Result<BTreeMap<String, String>, Refusal>,
     ) -> Result<ByName<'a>, Refusal> {
         let groups = items
             .iter()
-            .flat_map(|(_, around)| Group::around(around, callers));
+            .flat_map(|wanted| Group::around(&wanted.around, callers));
         let files: BTreeSet<&str> = groups
             .flat_map(|group| group.pieces)
             .map(|piece| &*piece.at.file)
@@ -120,7 +126,7 @@ impl<'a> ByName<'a> {
         Ok(ByName {
             items,
             callers,
-            texts: Self::texts(folder, files)?,
+            texts: texts(files)?,
             room: printed.part().min(MOST).saturating_sub(taken),
         })
     }
@@ -138,17 +144,31 @@ impl<'a> ByName<'a> {
             left: self.room,
         };
         telling.shown.above = Some(above).filter(|above| !above.is_empty());
+        // Where not all has room, a line stands for each that has none.
+        let own = |wanted: &'a Wanted| {
+            let groups = Group::around(&wanted.around, self.callers).into_iter();
+            groups.filter(|group| group.section == Section::Change)
+        };
+        let sizes = self.items.iter().flat_map(own);
+        let sizes = sizes.map(|group| telling.shown.size(&group, &self.texts));
+        if sizes.sum::<usize>() > self.room {
+            let lines = self.items.iter().map(|wanted| {
+                let pieces = own(wanted).flat_map(|group| group.pieces);
+                let lines = pieces.map(|one| one.has_no_room(false, &wanted.again).len());
+                wanted.head.len() + lines.sum::<usize>()
+            });
+            telling.left = telling.left.saturating_sub(lines.sum());
+        }
         let mut asked = Vec::new();
-        for (head, around) in self.items {
-            let groups = Group::around(around, self.callers);
+        for wanted in self.items {
+            let groups = Group::around(&wanted.around, self.callers);
             let own = groups.iter().find(|group| group.section == Section::Change);
             let size = own.map_or(0, |own| telling.shown.size(own, &self.texts));
-            let size = size + head.len();
+            let size = size + wanted.head.len();
             let left = telling.left.checked_sub(size);
             telling.left = left.unwrap_or(telling.left);
             asked.push(Asked {
-                head,
-                around,
+                wanted,
                 size,
                 stands: left.is_some(),
             });
@@ -182,21 +202,33 @@ impl<'a> ByName<'a> {
     ) -> String {
         let texts = &self.texts;
         let left = *all / (to_come + 1);
-        let around = asked.around;
+        let Wanted {
+            head,
+            around,
+            again,
+        } = asked.wanted;
         let (own, groups): (Vec<_>, Vec<_>) = Group::around(around, self.callers)
             .into_iter()
             .partition(|group| group.section == Section::Change);
-        let mut item = asked.head.to_owned();
+        let mut item = head.clone();
         for group in &own {
             if asked.stands {
                 // It stands below its own name, and needs no other head.
                 item.extend(group.told(texts, shown).into_iter().skip(1));
             } else {
                 let is_long = asked.size > self.room;
-                item.extend(group.pieces.iter().map(|one| one.has_no_room(is_long)));
+                item.extend(
+                    group
+                        .pieces
+                        .iter()
+                        .map(|one| one.has_no_room(is_long, again)),
+                );
             }
         }
-        let mut told: String = Head::unknown(&around.reaches).concat();
+        let mut told = match around.is_alone {
+            true => String::new(),
+            false => Head::unknown(&around.reaches).concat(),
+        };
         let lists = Group::in_lines_around(around, self.callers);
         let item_at = own.iter().flat_map(|group| &group.pieces).next();
         let item_at = item_at.and_then(|piece| {
@@ -255,34 +287,12 @@ impl<'a> ByName<'a> {
         *all = all.saturating_sub(told.len());
         item + &told
     }
-
-    /// The text of each of `files` that is there. A link that leads out of the folder is no code of it.
-    fn texts(
-        folder: &Path,
-        files: BTreeSet<&str>,
-    ) -> Result<BTreeMap<String, String>, Refusal> {
-        let failed = |path: &Path| {
-            let path = path.display().to_string();
-            move |error| Refusal::new(format!("{path}: {error}"))
-        };
-        let top = folder.canonicalize().map_err(failed(folder))?;
-        let mut texts = BTreeMap::new();
-        for file in files {
-            let path = top.join(file);
-            let real = path.canonicalize().if_there().map_err(failed(&path))?;
-            if let Some(real) = real.filter(|real| real.starts_with(&top)) {
-                let text = fs::read(&real).map_err(failed(&real))?;
-                let text = String::from_utf8_lossy(&text).into_owned();
-                texts.insert(file.to_owned(), text);
-            }
-        }
-        Ok(texts)
-    }
 }
 
 impl<'a> Piece<'a> {
     /// What stands in the place of its code, which `is_long` for any one command, or has no room beside what else was asked for.
-    fn has_no_room(&self, is_long: bool) -> String {
+    /// The command `again` prints it by itself.
+    fn has_no_room(&self, is_long: bool, again: &str) -> String {
         let (name, file, lines) = (self.name, &self.at.file, self.lines());
         match is_long {
             true => format!(
@@ -290,15 +300,9 @@ impl<'a> Piece<'a> {
                 lines.start,
                 lines.end.saturating_sub(1)
             ),
-            false => {
-                // Whoever wrote the code chose the path, and a reader types this line.
-                let place = format!("{file}:{}", self.at.line);
-                let place =
-                    shlex::try_quote(&place).unwrap_or_else(|_| "<file>:<line>".into());
-                format!(
-                    "\nNo room is left for `{name}` beside the others: `co code {place}` prints it by itself.\n"
-                )
-            }
+            false => format!(
+                "\nNo room is left for `{name}` beside the others: `{again}` prints it by itself.\n"
+            ),
         }
     }
 

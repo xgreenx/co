@@ -354,6 +354,7 @@ impl Hands {
             | Body::Finished(_)
             | Body::ReviewsJudged(_)
             | Body::LookLater(_)
+            | Body::RowOpened(_)
             | Body::WentBack(_)
             | Body::Summed(_)
             | Body::ActionSummed(_)
@@ -496,6 +497,7 @@ impl Giver<'_> {
                 }
                 may => may?,
             },
+            Body::RowOpened(opened) => self.may_end(task, path, &opened.row)?,
             Body::WentBack(back) => {
                 self.not_ahead(path, event.at)?;
                 self.may_sum_up_row(task, path, &back.row)?;

@@ -4,6 +4,7 @@
 use std::{
     fs,
     path::Path,
+    slice,
 };
 
 use co_core::{
@@ -14,6 +15,7 @@ use co_core::{
     Chatted,
     MANAGER,
     RowCancelled,
+    RowsDesigned,
     Sha,
     WordId,
 };
@@ -346,7 +348,7 @@ fn a_message_of_a_chat_opens_one_task() -> Outcome {
         .co("manager")
         .new_task(&new, &github(), Path::new("main"))?;
     let read = desk.store().load(&opened.id)?;
-    assert_eq!(read.chatted.as_ref(), Some(&chatted));
+    assert_eq!(read.chatted, slice::from_ref(&chatted));
     let bodies: Vec<&Body> = read.events.iter().map(|event| &event.body).collect();
     assert!(
         matches!(
@@ -473,7 +475,7 @@ fn a_message_goes_into_an_open_task_in_place_of_a_new_one() -> Outcome {
 
     let into = desk.opened(ASKED, None, Some(&first.id), Some(&message))?;
     assert_eq!(into.id, first.id);
-    assert_eq!(into.chatted.as_ref(), Some(&message));
+    assert_eq!(into.chatted, [message]);
     assert_eq!(desk.count()?, count);
     let refused = desk.opened(ASKED, None, Some(&first.id), None).refused();
     assert!(
@@ -483,25 +485,55 @@ fn a_message_goes_into_an_open_task_in_place_of_a_new_one() -> Outcome {
     Ok(())
 }
 
-/// A task that one message of the chat gave takes no second, whose thread would hear nothing of it and take the news
-/// from the first. Break: let `--into` pass for it.
+/// Breaks: take a second message without a row, whose thread would hear nothing; give two messages one row, and a cancel of
+/// one ends both, also by a row that a design split off; let the second take the first one's place; or guess which one's thread a row is named for.
 #[test]
-fn a_task_one_message_gave_takes_no_second_message() -> Outcome {
+fn a_task_takes_several_messages_each_with_a_row_of_its_own() -> Outcome {
     let desk = Desk::open()?;
     let first = chatted("1766000003.000100")?;
     let task = desk.opened(QUESTIONS, None, None, Some(&first))?;
-    let second = chatted("1766000004.000100")?;
-    let refused = desk
-        .opened(ASKED, None, Some(&task.id), Some(&second))
-        .refused();
-    assert!(
-        refused.starts_with(&format!(
-            "{} came from another message of the chat",
-            task.id
-        )),
-        "{refused}"
-    );
-    assert_eq!(desk.store().load(&task.id)?.chatted, Some(first));
+    let plan = "| task | owner | state |\n|---|---|---|\n| Door | free (developer) | open |\n\
+                | Wall | free (developer) | open |\n| Roof | free (developer) | open |\n";
+    fs::write(desk.store().root().join(&task.id).join("plan.md"), plan)?;
+    let of = |time: &str, row: &str| -> Outcome<Chatted> {
+        Ok(Chatted {
+            row: Some(row.to_owned()),
+            ..chatted(time)?
+        })
+    };
+    let into =
+        |message: &Chatted| desk.opened(ASKED, None, Some(&task.id), Some(message));
+    let refused = into(&chatted("1766000004.000100")?).refused();
+    assert!(refused.contains("with --row"), "{refused}");
+    let door = of("1766000004.000100", "Door")?;
+    assert_eq!(into(&door)?.chatted, [first, door.clone()]);
+    let refused = into(&of("1766000005.000100", "Door")?).refused();
+    assert!(refused.contains("another message"), "{refused}");
+
+    let row = |row: &str| Subtask {
+        task: task.id.parse().expect("a task"),
+        row: row.to_owned(),
+    };
+    let mut manager = desk.co("manager");
+    let refused = manager.name_thread_row(&row("Door"), None).refused();
+    assert!(refused.contains("another message"), "{refused}");
+    let wall = of("1766000003.000100", "Wall")?;
+    let named = manager.name_thread_row(&row("Wall"), None)?;
+    assert_eq!(named.chatted, [wall.clone(), door.clone()]);
+    let refused = manager.name_thread_row(&row("Roof"), None).refused();
+    assert!(refused.contains("--slack"), "{refused}");
+    let named = manager.name_thread_row(&row("Roof"), Some(&door.message))?;
+    assert_eq!(named.chatted, [wall, of("1766000004.000100", "Roof")?]);
+
+    let split = RowsDesigned {
+        rows: vec!["Door".to_owned()],
+        of: "Roof".to_owned(),
+        url: "https://github.com/acme/shop/pull/7".parse()?,
+        commit: PIN.parse()?,
+    };
+    desk.write_to(&task.id, "manager", split)?;
+    let refused = into(&of("1766000005.000100", "Door")?).refused();
+    assert!(refused.contains("another message"), "{refused}");
     Ok(())
 }
 
@@ -523,10 +555,10 @@ fn a_thread_s_row_may_be_cancelled_and_its_task_not_closed() -> Outcome {
         word: WordId::after(0),
     };
     desk.write_as("manager", cancelled)?;
-    let named = desk.co("manager").name_thread_row(&of)?;
-    assert_eq!(named.chatted.and_then(|of| of.row).as_deref(), Some("Wall"));
+    let named = desk.co("manager").name_thread_row(&of, None)?;
+    assert_eq!(named.chatted[0].row.as_deref(), Some("Wall"));
     desk.write_as("manager", step(Step::Done, "painted"))?;
-    let refused = desk.co("manager").name_thread_row(&of).refused();
+    let refused = desk.co("manager").name_thread_row(&of, None).refused();
     assert!(refused.contains("is closed"), "{refused}");
     Ok(())
 }
@@ -544,7 +576,7 @@ fn a_thread_s_row_is_an_open_one_that_the_manager_names() -> Outcome {
     let plan = "| task | owner | state |\n|---|---|---|\n| Door | free (developer) | open |\n\
                 | Wall | free (developer) | done |\n";
     fs::write(desk.path("plan.md"), plan)?;
-    let refused = manager.name_thread_row(&of("Door")).refused();
+    let refused = manager.name_thread_row(&of("Door"), None).refused();
     assert!(refused.contains("took no message"), "{refused}");
     let message = |row: &str| -> Outcome<Chatted> {
         Ok(Chatted {
@@ -561,11 +593,15 @@ fn a_thread_s_row_is_an_open_one_that_the_manager_names() -> Outcome {
     }
     desk.opened(ASKED, None, into, Some(&chatted("1766000003.000100")?))?;
     for row in ["Wall", "Roof"] {
-        let refused = manager.name_thread_row(&of(row)).refused();
+        let refused = manager.name_thread_row(&of(row), None).refused();
         assert!(refused.contains("would hear nothing"), "{refused}");
     }
-    assert!(desk.co("team-lead").name_thread_row(&of("Door")).is_err());
-    let named = manager.name_thread_row(&of("Door"))?;
-    assert_eq!(named.chatted, Some(message("Door")?));
+    assert!(
+        desk.co("team-lead")
+            .name_thread_row(&of("Door"), None)
+            .is_err()
+    );
+    let named = manager.name_thread_row(&of("Door"), None)?;
+    assert_eq!(named.chatted, [message("Door")?]);
     Ok(())
 }

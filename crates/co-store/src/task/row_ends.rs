@@ -1,8 +1,11 @@
-//! How the rows of a task's plan stand ended, as its log tells it.
+//! What a task's log tells of its plan's rows: what each was split into, and how it stands ended.
 
 use std::collections::BTreeMap;
 
-use co_core::Body;
+use co_core::{
+    Body,
+    ChatMessage,
+};
 
 use super::Task;
 use crate::Row;
@@ -34,6 +37,9 @@ impl<'t> RowEnds<'t> {
             ),
             Body::LookEnded(look) if look.found.fails() => (&look.row, None),
             Body::LookLater(later) => (&later.row, None),
+            Body::RowOpened(opened) => (&opened.row, None),
+            // An older log tells of a row that a lead opened in the plan by its take alone.
+            Body::Taken(taken) => (&taken.row, None),
             _ => return,
         };
         let row = Row::id_of(row);
@@ -50,12 +56,30 @@ impl<'t> RowEnds<'t> {
 }
 
 impl Task {
-    /// The rows that ended since the task took the message of a chat; none where it took none.
-    pub fn ended_since_message(&self) -> RowEnds<'_> {
+    /// The ids of the row `named` and of all that merged designs split it into.
+    pub fn with_parts<'t>(&'t self, named: &'t str) -> Vec<&'t str> {
+        let mut rows = vec![Row::id_of(named)];
+        let mut next = 0;
+        while let Some(&large) = rows.get(next) {
+            let parts = self
+                .designed
+                .iter()
+                .filter(|(_, design)| Row::id_of(&design.of) == large)
+                .map(|(row, _)| row.as_str());
+            let new: Vec<&str> = parts.filter(|row| !rows.contains(row)).collect();
+            rows.extend(new);
+            next += 1;
+        }
+        rows
+    }
+
+    /// The rows that ended since the task took `message` of a chat; none where it did not take it.
+    pub fn ended_since(&self, message: &ChatMessage) -> RowEnds<'_> {
+        let is_taken = |body: &Body| matches!(body, Body::Chatted(chatted) if chatted.message == *message);
         let since = self
             .events
             .iter()
-            .skip_while(|event| !matches!(event.body, Body::Chatted(_)));
+            .skip_while(|event| !is_taken(&event.body));
         let mut ends = RowEnds::default();
         for event in since {
             ends.hear(&event.body);

@@ -273,6 +273,10 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         if steps.last().is_none_or(|last| last.step.is_last()) {
             return Ok(());
         }
+        // The news of it waits behind older news, and whoever was away may meet the message before it.
+        if self.team.is_forgotten(&message)? {
+            return self.forget(&message, now);
+        }
         if self.book().written_by(&heard.from, heard.time, MINUTE) > A_MINUTE {
             return self.done(&message, None, now);
         }
@@ -376,7 +380,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
     }
 
     /// Forgets `message`: its answer first, so that a failure leaves something to try again.
-    fn forget(&self, message: &ChatMessage) -> Result<(), Unsettled> {
+    fn forget(&self, message: &ChatMessage, now: At) -> Result<(), Unsettled> {
         self.read.lock().whole().remove(message);
         let steps = self.book().steps(message).to_vec();
         if Self::may_stand(&steps)
@@ -402,7 +406,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
                 match left.cloned() {
                     Some(answer) => answer,
                     None => {
-                        book.forget(message)?;
+                        book.forget(message, now)?;
                         return Ok(());
                     }
                 }
@@ -483,7 +487,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         if has(&ChatStep::Passed) {
             let talk = beside.talk?;
             let files = self.cleaned(&heard.message()).unwrap_or_else(|| {
-                let files = self.slack.files(&talk, &heard.from, &self.approvals);
+                let files = self.files(&talk, &heard.from, &settings);
                 files.theirs()
             });
             let asked = Passing {
@@ -619,6 +623,12 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         }
     }
 
+    /// The files of `talk`, whose last message `from` wrote, without those that cost too much to read.
+    fn files(&self, talk: &Talk, from: &SlackPerson, settings: &SlackSettings) -> Files {
+        let files = self.slack.files(talk, from, &self.approvals);
+        files.without(|files| self.mind.weigh(files, settings))
+    }
+
     /// The files of `message` as an earlier try to hand it over cleaned them; none before the first.
     fn cleaned(&self, message: &ChatMessage) -> Option<Vec<GivenFile>> {
         match self.read.lock().whole().get(message) {
@@ -668,7 +678,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         };
         let context = self.context(heard, room, before)?;
         let files = self.cleaned(&message).unwrap_or_else(|| {
-            let files = self.slack.files(&own, &heard.from, &self.approvals);
+            let files = self.files(&own, &heard.from, settings);
             files.theirs()
         });
         let files = self.clean(&message, files, settings);
@@ -681,7 +691,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             files: files.clone(),
         })?;
         let Some(handover) = handover else {
-            self.forget(&message)?;
+            self.forget(&message, now)?;
             return Ok(None);
         };
         let taken = match handover {
@@ -736,7 +746,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         settings: &SlackSettings,
     ) -> Result<Answered, Unsettled> {
         let talk = talk?;
-        let files = self.slack.files(&talk, &heard.from, &self.approvals);
+        let files = self.files(&talk, &heard.from, settings);
         let before = talk.before;
         let thread: Vec<Earlier> = before
             .iter()
@@ -879,7 +889,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             files: files.clone(),
         })?;
         let Some(asked) = asked else {
-            self.forget(&message)?;
+            self.forget(&message, now)?;
             return Ok(None);
         };
         Ok(Some(match asked {
@@ -901,7 +911,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         match &news.what {
             NewsKind::Task(task) => self.say(news.id, task),
             NewsKind::Question(question) => self.bring(news.id, question, now),
-            NewsKind::Forget { message } => self.forget(message),
+            NewsKind::Forget { message } => self.forget(message, now),
         }
     }
 

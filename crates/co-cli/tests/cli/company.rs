@@ -1292,6 +1292,17 @@ impl Desk {
         plan.expect("the plan")
     }
 
+    /// The rows that its log says are open again, each as often as it says so.
+    pub(crate) fn opened_rows(&self) -> Vec<String> {
+        let task = self.case.folder.store().load(&self.case.task);
+        let events = &task.expect("the task").events;
+        let opened = events.iter().filter_map(|event| match &event.body {
+            Body::RowOpened(opened) => Some(opened.row.clone()),
+            _ => None,
+        });
+        opened.collect()
+    }
+
     /// What `co task show` prints of it.
     pub(crate) fn shown(&self) -> String {
         let shown = self

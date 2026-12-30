@@ -263,6 +263,7 @@ impl Desk {
             payer: Payer::Key {
                 key: KEY.parse().expect("a key"),
                 home: self.home.path().to_owned(),
+                curl: PathBuf::from("curl"),
             },
             folder: self.home.path().to_owned(),
             env: Env::default(),

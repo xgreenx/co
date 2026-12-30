@@ -207,6 +207,7 @@ pub use event::{
     Routed,
     RowCancelled,
     RowMoved,
+    RowOpened,
     RowsDesigned,
     RunGranted,
     RunOver,

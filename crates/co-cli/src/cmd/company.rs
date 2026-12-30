@@ -1021,7 +1021,7 @@ impl Post<'_, '_> {
         Ok(())
     }
 
-    /// Says that a row whose end the thread of `task`'s message waits for is open no more in the plan, where nothing ended
+    /// Says that a row whose end the thread of a message of `task` waits for is open no more in the plan, where nothing ended
     /// it: to the writer, and to the managers, who name another.
     fn tell_thread_left(
         &mut self,
@@ -1029,20 +1029,17 @@ impl Post<'_, '_> {
         task: &Task,
         planned: &Planned,
     ) -> Result<(), Refusal> {
-        let Some(rows) = ThreadRows::of(task) else {
-            return Ok(());
-        };
         let [before, after] =
             [&planned.before, &planned.after].map(|text| Plan::from(text.as_str()));
-        let left: Vec<&str> = rows
-            .waiting()
+        let left: Vec<&str> = ThreadRows::all(task)
+            .flat_map(|rows| rows.waiting().collect::<Vec<_>>())
             .filter(|row| before.open_row(row).is_some() && after.open_row(row).is_none())
             .collect();
         if left.is_empty() {
             return Ok(());
         }
         let text = format!(
-            "{0}: {1} is open no more in the plan, and the thread in Slack that {0} took its message from waits for its \
+            "{0}: {1} is open no more in the plan, and the thread in Slack of its message waits for its \
              end: `co task thread {0}/<row>` names the row that does the work now.",
             task.id,
             left.join(", ")

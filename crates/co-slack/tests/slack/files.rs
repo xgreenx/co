@@ -259,6 +259,26 @@ fn a_picture_with_a_credential_goes_to_no_task() {
     );
 }
 
+/// Break: weigh the files of an answer alone, or of what goes to the team, and a model reads a heavy one in the other.
+#[test]
+fn a_file_that_costs_too_much_is_given_to_nobody() {
+    let left = FileContent::Left(LeftOut::Heavy);
+    for (ask, words) in [(Ask::Question, "Why?"), (Ask::Task, "Task: mend this")] {
+        let slack = slack(&[(REPLIES, &[thread("U0ADA", &kept("a.png", PICTURE))])])
+            .holding("a.png", PICTURE);
+        let mut office = Office::that_reads(ask);
+        office.heavy = vec![1];
+        let came = Came::of(slack, office, &first(words));
+        let content = match ask {
+            Ask::Question => came.read(),
+            _ => came.handed().remove(0).content,
+        };
+        assert_eq!(content, left, "{words}");
+        let told = "I left out file 1: it holds too much";
+        assert!(came.said[0].contains(told), "{:?}", came.said);
+    }
+}
+
 /// Break: send every file of the thread to the team, and somebody without a right there writes to it.
 #[test]
 fn somebody_else_s_file_helps_an_answer_and_never_reaches_the_team() {

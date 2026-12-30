@@ -190,6 +190,46 @@ fn what_was_said_in_the_meantime_is_heard_in_channel_and_thread() {
     assert_eq!(threads, [Some(second), Some(first)]);
 }
 
+/// Breaks: hear a message that was forgotten while nobody listened, as a question or as a cancel; or take its name for the last
+/// one heard in its place, and what was said before it is lost.
+#[test]
+fn a_message_forgotten_in_the_meantime_is_never_read() {
+    let (first, second, third) = (ago(60), ago(50), ago(40));
+    for (ask, words) in [
+        (Ask::Question, "When is it shut?"),
+        (Ask::Cancel, "Leave it"),
+    ] {
+        let both = format!(
+            r#"{{"ok":true,"messages":[{{"type":"message","user":"U0ADA","text":"<@U0BOT> {words}","ts":"{third}"}},{{"type":"message","user":"U0ADA","text":"<@U0BOT> Task: paint","ts":"{second}"}}]}}"#
+        );
+        let slack = slack(&[
+            (since(None, &first), &[Reply(200, "", both.leak())]),
+            (since(Some(&first), &first), &[EMPTY]),
+        ]);
+        let desk = slack.desk(Office::that_reads(ask));
+        desk.heard_at(&first, true);
+        let forgotten = Heard {
+            time: third.parse().expect("a time"),
+            ..heard("U0ADA", words, 0)
+        }
+        .message();
+        let news = News {
+            id: NewsId(1),
+            what: NewsKind::Forget {
+                message: forgotten.clone(),
+            },
+        };
+        desk.tell(&news, Timestamp::now().into())
+            .expect("forgotten");
+        slack.start(&desk);
+        // Both came with one look, and the later one would have been heard by the answer to the other.
+        assert_eq!(slack.post().thread_ts, Some(second.clone()));
+        let book = desk.book();
+        let steps: Vec<_> = book.steps(&forgotten).iter().map(|one| &one.step).collect();
+        assert_eq!(steps, [&ChatStep::Forgotten], "{words}");
+    }
+}
+
 /// Break: begin with the first thread again after a refusal, or look through one that was met with silence.
 #[test]
 fn a_limit_of_slacks_makes_nothing_be_looked_through_twice() {

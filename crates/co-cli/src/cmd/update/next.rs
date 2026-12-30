@@ -258,9 +258,10 @@ impl Way<'_> {
         let went = self.to(To::Version(next.version), stands, args, out);
         let lock = self.kept().locks_known()?;
         let mut known = self.kept().known()?;
-        let tried = went
-            .as_ref()
-            .map_or_else(|halt| halt.stage == Some(Stage::Trial), |_| true);
+        let tried = went.as_ref().map_or_else(
+            |halt| halt.stage == Some(Stage::Trial),
+            |end| *end != End::Newest,
+        );
         if tried && known.tried() {
             self.kept().keep_known(&known)?;
         }
@@ -398,13 +399,14 @@ impl Way<'_> {
         Ok(self.pinned(&stands.head)?.map(To::Version).or(open))
     }
 
-    /// Where the open request goes; none once it is closed for the checks of its version. One from before the company went
-    /// back holds the fault that it went back for: it waits as a new version does, until somebody said what was done about it.
+    /// Where the open request goes; none once it is closed, for the checks of its version or as one that lies behind what main
+    /// names. One from before the company went back holds the fault that it went back for: it waits as a new version does,
+    /// until somebody said what was done about it.
     fn begun(&self, stands: &Stands) -> Result<Option<To>, Refusal> {
         let Some(open) = self.open(stands)? else {
             return Ok(None);
         };
-        if self.closes_failed(stands, &open)? {
+        if self.closes_behind(stands, &open)? || self.closes_failed(stands, &open)? {
             return Ok(None);
         }
         let Open { to, head, .. } = open;
@@ -422,19 +424,49 @@ impl Way<'_> {
         Ok(answered.then_some(to))
     }
 
+    /// Closes the request `open` of a version that lies behind the one that main names, and says whether it did. The way then
+    /// goes on by itself.
+    fn closes_behind(&self, stands: &Stands, open: &Open) -> Result<bool, Refusal> {
+        let Some(commit) = self.commit_of(stands, open)? else {
+            return Ok(false);
+        };
+        let named = &stands.named;
+        if !self.kept().is_behind(&commit, named)? {
+            return Ok(false);
+        }
+        self.closes(
+            open,
+            &commit,
+            &format!("Main names {named} by now, which is newer than {commit} and holds all of it."),
+        )?;
+        Ok(true)
+    }
+
+    /// The commit of the version that the request `open` names; none for a way back, or where this machine keeps no such
+    /// version.
+    fn commit_of(&self, stands: &Stands, open: &Open) -> Result<Option<Commit>, Refusal> {
+        let To::Version(version) = &open.to else {
+            return Ok(None);
+        };
+        let rev = self.proofs().versions().commit(version)?;
+        Ok(rev.map(|rev| Commit {
+            repo: stands.named.repo.clone(),
+            rev,
+        }))
+    }
+
+    /// Closes the request `open` of `commit`, saying `why` there.
+    fn closes(&self, open: &Open, commit: &Commit, why: &str) -> Result<(), Refusal> {
+        // First, for a request that is closed while its record stands counts as somebody's no.
+        self.proofs().forget(commit, REQUEST)?;
+        self.requests.close(&open.pr, why)
+    }
+
     /// Closes the request `open` of a version that this machine built once its checks on main ended without passing, and says
     /// whether it did. The way then goes on by itself.
     fn closes_failed(&self, stands: &Stands, open: &Open) -> Result<bool, Refusal> {
-        let To::Version(version) = &open.to else {
+        let Some(commit) = self.commit_of(stands, open)? else {
             return Ok(false);
-        };
-        let proofs = self.proofs();
-        let Some(rev) = proofs.versions().commit(version)? else {
-            return Ok(false);
-        };
-        let commit = Commit {
-            repo: stands.named.repo.clone(),
-            rev,
         };
         if self.ours(&commit)?.is_none() {
             return Ok(false);
@@ -444,10 +476,9 @@ impl Way<'_> {
             Standing::Failed => "failed",
             Standing::Dropped => "were dropped",
         };
-        // First, for a request that is closed while its record stands counts as somebody's no.
-        proofs.forget(&commit, REQUEST)?;
-        self.requests.close(
-            &open.pr,
+        self.closes(
+            open,
+            &commit,
             &format!(
                 "The checks of {commit} on `main` {ended}, so this version does not come. The next one gets a request of its own."
             ),
@@ -537,7 +568,7 @@ impl Way<'_> {
     }
 
     /// Has a call that waits look again for a newer version.
-    fn knocks(&self) -> Result<(), Refusal> {
+    pub(crate) fn knocks(&self) -> Result<(), Refusal> {
         self.writes(KNOCK, &Timestamp::now())
     }
 
@@ -919,7 +950,7 @@ impl Way<'_> {
     }
 
     /// What this machine keeps of what stopped the way.
-    fn kept(&self) -> Kept<'_> {
+    pub(crate) fn kept(&self) -> Kept<'_> {
         Kept::of(&self.update.checkout, self.update.env, &self.update.builds)
     }
 }
