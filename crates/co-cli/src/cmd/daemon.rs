@@ -260,6 +260,7 @@ use super::{
             TakesQuestions,
             TakesTasks,
             TellsForgotten,
+            TellsForgottenTalk,
             TellsNews,
         },
         try_answers::{
@@ -1079,6 +1080,7 @@ impl Daemon {
             kept(TakesQuestions(Arc::clone(&tasks))),
             kept(CancelsTasks(Arc::clone(&tasks))),
             kept(TellsForgotten(Arc::clone(&tasks))),
+            kept(TellsForgottenTalk(Arc::clone(&tasks))),
             kept(TellsNews(Arc::clone(&tasks))),
         ];
         let server = Server::of(handlers, DOOR)

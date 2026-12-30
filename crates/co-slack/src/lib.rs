@@ -57,6 +57,7 @@ pub use context::{
     ChatContext,
     SaidBefore,
     Seen,
+    TalkBefore,
 };
 pub use door::{
     AskRoute,
@@ -65,6 +66,7 @@ pub use door::{
     Door,
     Doorkeeper,
     ForgottenRoute,
+    ForgottenTalkRoute,
     HandRoute,
     NEWS_WAIT,
     NewsRoute,

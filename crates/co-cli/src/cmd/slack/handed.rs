@@ -42,6 +42,7 @@ use co_slack::{
     QuestionNewsKind,
     Seen,
     SlackSettings,
+    TalkBefore,
     TaskNews,
     TaskNewsKind,
     TeamQuestion,
@@ -111,6 +112,14 @@ pub struct Given {
 }
 
 impl Given {
+    /// The talk before it.
+    fn talk(&self) -> TalkBefore {
+        TalkBefore {
+            message: self.message.clone(),
+            thread: self.thread.clone(),
+        }
+    }
+
     /// `kind` as news for its thread.
     pub fn news(&self, kind: TaskNewsKind) -> TaskNews {
         TaskNews {
@@ -333,7 +342,11 @@ impl Handed {
         }
         let mut judged = terms.judge(ask, &self.asked, now);
         if let Ok(said) = &mut judged {
-            let rests = self.let_go(&mut said.context);
+            let talk = TalkBefore {
+                message: ask.message.clone(),
+                thread: ask.thread.clone(),
+            };
+            let rests = self.is_talk_forgotten(&talk) && said.context.forget();
             let files = ask.files.iter().filter(|file| !(rests && file.earlier));
             let files: Vec<_> = files.cloned().collect();
             said.files = terms.keeps.keep(&files)?;
@@ -407,9 +420,9 @@ impl Handed {
         went.next_back()
     }
 
-    /// Lets go of `context` where a forgotten message stands in it; whether one does.
-    fn let_go(&self, context: &mut ChatContext) -> bool {
-        self.forgotten.iter().any(|message| context.forget(message))
+    /// Whether a message of `talk` is forgotten.
+    pub fn is_talk_forgotten(&self, talk: &TalkBefore) -> bool {
+        self.forgotten.iter().any(|message| talk.holds(message))
     }
 
     /// The number of the task that `given` adds to.
@@ -453,7 +466,13 @@ impl Handed {
             true => task.context.clone(),
             false => ChatContext::default(),
         };
-        self.let_go(&mut context);
+        let talk = TalkBefore {
+            message: task.message.clone(),
+            thread: task.thread.clone(),
+        };
+        if self.is_talk_forgotten(&talk) {
+            context.forget();
+        }
         // What stands before the last words that went to the team with their thread, it has.
         if let (Handover::Added { .. }, Seen::Thread, Some(last)) =
             (&answer, context.seen, self.last_in(&task.thread))
@@ -656,7 +675,7 @@ impl Handed {
     }
 
     /// Lets go of the words and the files of each of `messages`, and of each talk before a message that one of them
-    /// stands in, and has the application forget it. Nothing that rests on one is kept from now on. Of what went on, an
+    /// stood in, and has the application forget it. Nothing that rests on one is kept from now on. Of what went on, an
     /// addition goes under its own number, and under its task's each time that comes again.
     pub fn forget(
         &mut self,
@@ -686,7 +705,10 @@ impl Handed {
             let quoting: BTreeSet<ChatTaskId> = self
                 .given
                 .iter_mut()
-                .filter_map(|given| given.context.forget(&message).then_some(given.id))
+                .filter_map(|given| {
+                    let rests = given.talk().holds(&message) && given.context.forget();
+                    rests.then_some(given.id)
+                })
                 .collect();
             for given in self
                 .given
@@ -714,8 +736,7 @@ impl Handed {
                 }
             }
             for question in &mut self.asked {
-                let said = question.said.as_mut();
-                if said.is_some_and(|said| said.forget(&message)) {
+                if question.forget_before(&message) {
                     passed_on.push((question.id, question.at));
                 }
             }

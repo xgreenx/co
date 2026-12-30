@@ -212,7 +212,7 @@ impl fmt::Display for Shown<'_> {
             Seen::Forgotten => {
                 return write!(
                     f,
-                    "\nWhat was said before {id} is let go: a message of it was forgotten."
+                    "\nWhat was said before {id} is let go: a message of that time was forgotten."
                 );
             }
             Seen::Unsaid | Seen::Thread => "in its thread",

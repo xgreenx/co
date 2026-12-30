@@ -8,10 +8,7 @@ use co_core::{
     SlackTime,
     SlackWorkspace,
 };
-use jiff::{
-    SignedDuration,
-    Timestamp,
-};
+use jiff::Timestamp;
 use serde::Deserialize;
 
 use crate::{
@@ -20,6 +17,7 @@ use crate::{
         SlackCallError,
         SlackSelf,
     },
+    context::DAY,
     event::{
         Event,
         Heard,
@@ -36,8 +34,6 @@ use crate::{
 
 /// How many messages of a place are read before one that stands in no thread.
 const NEAR: &str = "20";
-/// How old they are at most.
-const DAY: SignedDuration = SignedDuration::from_hours(24);
 
 /// Who said something in a thread.
 #[derive(Clone, Debug, PartialEq, Eq)]

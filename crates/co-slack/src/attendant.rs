@@ -49,6 +49,7 @@ use crate::{
         ChatContext,
         SaidBefore,
         Seen,
+        TalkBefore,
     },
     event::Heard,
     files::{
@@ -628,7 +629,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
     }
 
     /// `talk` beside `heard` as a model may read it. Once an earlier message of it is forgotten, nothing said before `heard`
-    /// is left: what was said after that message may repeat it. This holds while Slack still shows the forgotten message.
+    /// is left: what was said after that message may repeat it, also where Slack shows the message itself no more.
     fn readable(&self, heard: &Heard, talk: &Talk) -> Result<Talk, TeamShut> {
         let is_here = |remark: &Remark| remark.time == heard.time;
         let earlier = talk.before.iter().filter(|remark| !is_here(remark));
@@ -637,7 +638,10 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         earlier.dedup();
         let is_forgotten = !earlier.is_empty()
             && (earlier.iter().any(|message| self.book().forgot(message))
-                || self.team.forgot_any(&earlier)?);
+                || self.team.forgot_talk(&TalkBefore {
+                    message: heard.message(),
+                    thread: heard.thread(),
+                })?);
         let mut talk = talk.clone();
         if is_forgotten {
             talk.before.retain(is_here);
@@ -850,7 +854,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         // What is attached to a message has its time.
         after.dedup();
         // Slack still shows a message that was forgotten here alone, and what was said after it may repeat it.
-        // This holds for the messages in `after` alone.
+        // The team looks for one that Slack shows no more.
         if after.iter().any(|message| self.book().forgot(message)) {
             return Ok(ChatContext {
                 seen: Seen::Forgotten,
