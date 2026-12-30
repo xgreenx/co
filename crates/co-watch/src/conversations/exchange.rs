@@ -600,6 +600,26 @@ impl<C: Chats> Exchange<C> {
         Ok(is_own)
     }
 
+    /// The folder that the chat of `session` runs in: as its processes say, or where it has none, as the daemon last wrote it
+    /// down, else the one that its `transcript` names, which nobody changed then.
+    fn folder(
+        &self,
+        roster: &Roster,
+        session: &str,
+        transcript: &Transcript,
+    ) -> Result<Option<String>, Refusal> {
+        if self.chats.runs(session)? {
+            return self.chats.folder(session);
+        }
+        match roster.folders.get(session) {
+            Some(folder) => Ok(Some(folder.clone())),
+            None => transcript.folder().map_err(|error| {
+                let path = transcript.path().display();
+                Refusal::new(format!("{path} does not read: {error}"))
+            }),
+        }
+    }
+
     /// The exchange of the chat of `next`, of which nothing is done yet; none where it said nothing yet, or where the staff log
     /// and its processes differ on the conversation that it runs.
     fn begin(
@@ -619,10 +639,10 @@ impl<C: Chats> Exchange<C> {
         let Some(transcript) = self.transcript(conversation)? else {
             return Ok(None);
         };
-        let Some(folder) = self.chats.folder(session)? else {
+        let Some(folder) = self.folder(roster, session, &transcript)? else {
             tracing::warn!(
                 session,
-                "a chat's process does not say in which folder it runs: it is not exchanged"
+                "nothing says in which folder a chat runs: it is not exchanged"
             );
             return Ok(None);
         };
@@ -764,6 +784,7 @@ impl<C: Chats> Exchange<C> {
         let laid = Change::Laid(Laid {
             at: one.at,
             session: session.to_owned(),
+            folder: Some(one.folder.clone()),
         });
         let laid = written.laid.then_some(laid);
         let exchanged = left.into_iter().chain([began, holds]).chain(laid);

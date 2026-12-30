@@ -525,11 +525,16 @@ fn a_chat_that_something_keeps_stays_as_it_is() -> Outcome {
 
 /// The member takes its next row, and its process ends before the next pass; at first the process of another chat still runs the
 /// conversation. Breaks: ask a process that is gone what it ran, and the member stands still until somebody writes to it; or go
-/// by the staff log alone, and the other chat loses what it runs.
+/// by the staff log alone, and the other chat loses what it runs. Or go by the folder that a conversation of another member
+/// names, and the chat works there.
 #[test]
 fn a_chat_whose_process_is_gone_goes_on_all_the_same() -> Outcome {
     let mut case = Case::open()?;
-    let talk = fs::read_to_string(case.file())?;
+    let talk = format!(
+        "{{\"cwd\":\"{FOLDER}\"}}\n{}",
+        fs::read_to_string(case.file())?
+    );
+    fs::write(case.file(), &talk)?;
     case.next(BELL)?;
     case.set(|state| {
         state.up = false;
@@ -547,7 +552,15 @@ fn a_chat_whose_process_is_gone_goes_on_all_the_same() -> Outcome {
         return Err(format!("{tells:?}").into());
     };
     assert_eq!(tell.address, WORKER.session);
-    assert!(case.file().exists() && fs::read_to_string(case.file())? != talk);
+    let begun = fs::read_to_string(case.file())?;
+    assert!(begun != talk && begun.contains(FOLDER), "{begun}");
+    fs::write(case.file(), "{\"cwd\":\"/work/dev-2\"}\n")?;
+    case.next(WORKER.action)?;
+    case.pass("2026-12-17T12:32:00Z")?;
+    assert_eq!(fs::read_to_string(case.file())?, talk);
+    let roster = case.folder.store().reading().roster()?;
+    let runs_in = roster.folders.get(WORKER.session).map(String::as_str);
+    assert_eq!(runs_in, Some(FOLDER));
     Ok(())
 }
 

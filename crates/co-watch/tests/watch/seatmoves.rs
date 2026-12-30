@@ -65,13 +65,22 @@ use crate::calls::{
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
 /// What a new conversation begins as.
-const BEGINS: &str = r#"{"type":"user","sessionId":"{conversation}","timestamp":"{at}"}"#;
+const BEGINS: &str =
+    r#"{"type":"user","sessionId":"{conversation}","cwd":"{cwd}","timestamp":"{at}"}"#;
 /// The work of the author.
 const WORK: &str = "developer/work/T-0001/Menu";
 /// What the author's conversation and the peer's hold at first.
 const TALKS: [(&str, &str, &str); 2] = [
-    (AUTHOR, "7d0c1f9e-5b2a-4c3d-8e4f-000000000001", "the work"),
-    (FIRST, "7d0c1f9e-5b2a-4c3d-8e4f-000000000002", "another row"),
+    (
+        AUTHOR,
+        "7d0c1f9e-5b2a-4c3d-8e4f-000000000001",
+        r#"{"cwd":"/work/author","text":"the work"}"#,
+    ),
+    (
+        FIRST,
+        "7d0c1f9e-5b2a-4c3d-8e4f-000000000002",
+        r#"{"cwd":"/work/first","text":"another row"}"#,
+    ),
 ];
 
 /// Chats at rest, each with its conversation of [`TALKS`], which go on as the seats say.
@@ -101,6 +110,10 @@ impl Chats for AtRest {
     fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {
         let own = TALKS.iter().find(|one| one.0 == session);
         Ok(own.map(|(_, conversation, _)| (*conversation).to_owned()))
+    }
+
+    fn folder(&self, _: &str) -> Result<Option<String>, Refusal> {
+        Ok(None)
     }
 
     fn is_live(&self, _: &str) -> Result<bool, Refusal> {

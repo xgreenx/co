@@ -15,8 +15,6 @@ use std::{
     },
     io::{
         self,
-        BufRead,
-        BufReader,
         Read as _,
         Seek,
         SeekFrom,
@@ -438,6 +436,11 @@ impl Staffed for Read<'_> {
         running.after(last.as_deref()).parse().ok()
     }
 
+    fn folder(&self, session: &CompanySession) -> Option<PathBuf> {
+        let folder = self.roster.as_ref()?.folders.get(session.as_str());
+        folder.map(PathBuf::from).filter(|folder| folder.is_dir())
+    }
+
     fn takes_work(&self, session: &CompanySession) -> bool {
         self.roster.as_ref().is_some_and(|roster| {
             let member = roster.by_session(session.as_str());
@@ -465,12 +468,6 @@ pub struct Machine {
     reads: Reads,
     /// The clock a cut is judged at.
     clock: Arc<dyn Clock + Send + Sync>,
-}
-
-/// A transcript line's working folder.
-#[derive(Deserialize)]
-struct Cwd {
-    cwd: Option<String>,
 }
 
 /// How much of a transcript's end is read for its last turn's ending: the entries after the last answer are a few
@@ -571,20 +568,6 @@ impl Machine {
         sizes.max()
     }
 
-    /// The first `cwd` the transcript at `path` records.
-    fn first_cwd(path: &Path) -> io::Result<Option<String>> {
-        for line in BufReader::new(File::open(path)?).lines() {
-            let line = line?;
-            if !line.contains("\"cwd\":") {
-                continue;
-            }
-            if let Ok(Cwd { cwd: Some(cwd) }) = serde_json::from_str(&line) {
-                return Ok(Some(cwd));
-            }
-        }
-        Ok(None)
-    }
-
     /// The cuts as they stand: over the standing members and the managers, as the ringer's kept staff last read them,
     /// each judged in its current conversation.
     fn kept_staff(&self) -> Result<cuts::Staff, Refusal> {
@@ -683,7 +666,8 @@ impl Processes for Machine {
         self.transcripts(conversation)
             .into_iter()
             .filter_map(|path| {
-                Self::first_cwd(&path)
+                Transcript::at(path.clone())
+                    .folder()
                     .inspect_err(|error| {
                         tracing::warn!(path = %path.display(), %error, "co_cli::cmd::msg::ring: the transcript did not read");
                     })

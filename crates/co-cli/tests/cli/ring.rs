@@ -87,6 +87,7 @@ use co_store::{
         Change,
         Directory,
         FOLDER,
+        Laid,
         Roster,
     },
     store::StoreError,
@@ -192,6 +193,24 @@ fn whose_chats_are_exchanged_is_read_at_each_look() -> Result<(), Box<dyn Error>
     assert!(!begins_empty(), "its chat is exchanged now");
     fs::write(&set, "for = 7\n")?;
     assert!(!begins_empty(), "nobody knows whose are");
+    Ok(())
+}
+
+/// Breaks: name a folder that is gone, and no wake of the member starts.
+#[test]
+fn a_chat_runs_in_the_folder_that_the_daemon_laid_its_conversation_in()
+-> Result<(), Box<dyn Error>> {
+    let folder = tempfile::tempdir()?;
+    let laid = Change::Laid(Laid {
+        at: "2026-12-17T10:40:00+00:00".parse()?,
+        session: "local_peer".to_owned(),
+        folder: Some(folder.path().display().to_string()),
+    });
+    let (_git, company) = company(&[&HIRED, &laid.line()?]);
+    let runs_in = || company.read().folder(&company_session("local_peer"));
+    assert_eq!(runs_in().as_deref(), Some(folder.path()));
+    folder.close()?;
+    assert_eq!(runs_in(), None);
     Ok(())
 }
 

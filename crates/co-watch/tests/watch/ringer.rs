@@ -222,6 +222,8 @@ struct Roster {
     resting: BTreeSet<String>,
     /// By session, the conversation it began empty, which it left every other one for.
     cleared: BTreeMap<String, String>,
+    /// By session, the folder that its chat runs in, where the daemon laid a conversation there.
+    folders: BTreeMap<String, PathBuf>,
     /// The sessions that begin an empty conversation before anything new.
     awaiting: BTreeSet<String>,
     hold: Mutex<bool>,
@@ -261,6 +263,10 @@ impl Staffed for &Roster {
     ) -> Option<SessionId> {
         let cleared = self.cleared.get(session.as_str());
         cleared.map_or(last.cloned(), |cleared| Some(conversation(cleared)))
+    }
+
+    fn folder(&self, session: &CompanySession) -> Option<PathBuf> {
+        self.folders.get(session.as_str()).cloned()
     }
 
     fn takes_work(&self, session: &CompanySession) -> bool {
@@ -900,6 +906,23 @@ fn a_wake_resumes_the_conversation_a_member_began_and_never_the_one_it_left() {
         assert_eq!(bench.tick(&ringer), [(wake, Ran::Woke)], "after the wait");
         assert_eq!(bench.ring().resumed[&member(PEER)], conversation(began_in));
     }
+}
+
+/// Breaks: go by the folder that the conversation names, and a member whose chat goes on in another one's works in that one's
+/// folder.
+#[test]
+fn a_member_wakes_in_the_folder_of_its_own_chat() {
+    let mut bench = Bench::peer();
+    let own = PathBuf::from("/work/own");
+    Arc::get_mut(&mut bench.staff)
+        .unwrap()
+        .folders
+        .insert(PEER.into(), own.clone());
+    let ringer = bench.ringer();
+    bench.mail.owes("peer", &[("M-200001", false)]);
+    let ticked = bench.tick(&ringer).into_iter();
+    let folders: Vec<_> = ticked.map(|(wake, _)| wake.cwd).collect();
+    assert_eq!(folders, [own]);
 }
 
 /// Break: resume it all the same, and a member that ended a row takes the next one with the memory of the last.
