@@ -61,6 +61,7 @@ use co_store::{
         Began,
         Change,
         Holds,
+        Laid,
         Roster,
     },
 };
@@ -1018,6 +1019,65 @@ fn a_row_left_in_a_cleared_conversation_with_another_one() -> Outcome {
     let roster = case.folder.store().reading().roster()?;
     let began = roster.began(&BELL.parse()?);
     assert_eq!(began, Some("2026-12-17T10:41:00+00:00".parse()?));
+    Ok(())
+}
+
+/// The worker's conversation lost its first row, and another one that knows the row which is left began at another time. Break:
+/// take the two for one, and what only that one was told counts as told here.
+#[test]
+fn a_conversation_that_lost_its_first_row_keeps_its_own_beginning() -> Outcome {
+    let mut case = Case::open()?;
+    case.folder.create("Shop", &session("local_manager"));
+    let other = "00000000-0000-4000-8000-00000000c1ea";
+    case.takes(&WORKER, "Menu")?;
+    case.takes(&WORKER, "Bell")?;
+    case.takes(&READER, "Menu")?;
+    case.logs(&[
+        holds_line(WORKER.session, WORKER.conversation, &[WORKER.action, BELL])?,
+        holds_line(READER.session, other, &[BELL])?,
+    ])?;
+    let bell: Action = BELL.parse()?;
+    let roster = case.folder.store().reading().roster()?;
+    let own = roster.conversation_began(WORKER.conversation);
+    assert_ne!(roster.began(&bell), own);
+    case.next("developer/work/T-0001/Fee")?;
+    assert_eq!(case.pass(NOW)?.len(), 1);
+    let roster = case.folder.store().reading().roster()?;
+    assert_eq!(roster.content(&bell), (&[bell.clone()][..], false));
+    assert_eq!(roster.began(&bell), own);
+    Ok(())
+}
+
+/// Break: give a conversation whose beginning nobody knows that of another one, which the same action kept before.
+#[test]
+fn a_conversation_of_no_known_beginning_gets_none_of_another_one() -> Outcome {
+    let mut case = Case::open()?;
+    let old = "00000000-0000-4000-8000-00000000c1ea";
+    let other = "00000000-0000-4000-8000-00000000be11";
+    let laid = Change::Laid(Laid {
+        at: "2026-12-17T11:01:00+00:00".parse()?,
+        session: WORKER.session.to_owned(),
+        folder: None,
+        anew: false,
+        began: None,
+    });
+    case.logs(&[
+        holds_line(READER.session, other, &[BELL])?,
+        runs_line("2026-12-17T11:00:00+00:00", old)?,
+        holds_line(WORKER.session, old, &["developer/work/T-0001/Fee", BELL])?,
+        laid.line()?,
+        runs_line("2026-12-17T11:02:00+00:00", WORKER.conversation)?,
+    ])?;
+    fs::write(case.file().with_file_name(format!("{old}.jsonl")), "old")?;
+    let bell: Action = BELL.parse()?;
+    let roster = case.folder.store().reading().roster()?;
+    assert_eq!(roster.conversation_began(old), None);
+    assert!(roster.began(&bell).is_some());
+    case.next(BELL)?;
+    case.pass(NOW)?;
+    assert_eq!(fs::read_to_string(case.file())?, "old");
+    let roster = case.folder.store().reading().roster()?;
+    assert_eq!(roster.began(&bell), None);
     Ok(())
 }
 
