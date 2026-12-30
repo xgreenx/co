@@ -2616,12 +2616,7 @@ fn a_join_asks_whether_both_go_together() {
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     assert!(!ran.out.contains("not checked"), "{}", ran.out);
     assert_ne!(joining.theirs(), before);
-    let told = joining.case.inbox("team-lead");
-    assert!(
-        matches!(told.as_slice(), [one] if one.contains(because)),
-        "{told:?} {}",
-        ran.err
-    );
+    assert!(ran.out.contains(because), "{} {}", ran.out, ran.err);
 }
 
 /// Breaks: refuse a large one; push nothing; leave out the piece in the text; tell the author nothing, or by a notice that
@@ -2655,16 +2650,13 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
         body,
         format!("{why}\n\n**Joined**\n\n- Keep the order, from {NEW}\n")
     );
-    let told = joining.case.inbox("team-lead");
+    // The request is for no row, and who joins leads the task: they read here what is told of it.
     assert!(
-        matches!(told.as_slice(), [one] if one.contains("- c.txt") && one.contains(NEW)),
-        "{told:?}"
+        ran.out.contains("- c.txt") && ran.out.contains(NEW),
+        "{}",
+        ran.out
     );
-    let sent = joining.case.sent.lock().expect("the messages");
-    let to_author = sent.iter().filter(|one| one.address == "local_team-lead");
-    let kinds: Vec<&Kind> = to_author.map(|one| &one.kind).collect();
-    assert_eq!(kinds, [&Kind::Prompt], "it wakes an author who sits idle");
-    drop(sent);
+    assert_eq!(joining.case.inbox("developer"), [""; 0]);
     assert!(
         ran.out.contains(&format!("{URL} is for Bread too now")),
         "{}",
@@ -3990,14 +3982,14 @@ fn a_verdict_that_is_recorded_can_end_the_turn() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Break: tell the author at each approve, complete or not.
+/// Breaks: tell at each approve, complete or not; or write to the author by name where the change is for no row.
 #[test]
-fn the_author_of_a_branch_hears_once_when_its_last_review_is_in() {
+fn the_lead_hears_once_when_the_last_review_of_a_branch_is_in() {
     let case = Case::new();
     let change = case.unshown();
     assert_eq!(change.heard_after("developer"), [""; 0]);
     assert_eq!(change.heard_after("team-lead"), [""; 0]);
-    assert_eq!(change.heard_after("peer"), ["local_developer"]);
+    assert_eq!(change.heard_after("peer"), ["local_team-lead"]);
 }
 
 /// Break: tell nobody where the author left while the task's lead and manager rest.
