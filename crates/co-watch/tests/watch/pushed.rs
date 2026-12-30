@@ -733,6 +733,49 @@ fn a_push_and_its_base_are_read_side_by_side_where_they_can_be() {
     assert_eq!(built[head.as_str()], of_branch);
 }
 
+/// Breaks: read the base of a push in main's folder, where the next push stops it, though this machine builds a commit with
+/// submodules; look for one in the push's own commit alone, or in its base alone; or have the push wait for a head that merges.
+#[test]
+fn a_push_with_a_submodule_and_its_base_are_read_one_after_the_other() {
+    for is_in_base in [false, true] {
+        let clone = Clone::new();
+        let compiler = &clone.desk.compiler;
+        compiler.remarks(NOTHING);
+        compiler.goes_beside();
+        let old = &clone.pushed.change.base;
+        let info = format!("160000,{old},lib/oil");
+        let adds = ["update-index", "--add", "--cacheinfo", &info];
+        clone.path.run(&adds);
+        clone.path.run(&["commit", "-q", "-m", "a library"]);
+        let with: Sha = clone.path.head().parse().expect("a commit");
+        let (base, head) = match is_in_base {
+            true => {
+                clone.path.run(&["checkout", "-q", "-B", "wider"]);
+                clone.path.run(&["rm", "-q", "--cached", "lib/oil"]);
+                clone.path.run(&["commit", "-q", "-m", "no library"]);
+                let head = clone.path.head().parse().expect("a commit");
+                clone.path.run(&["checkout", "-q", "trunk"]);
+                (with, head)
+            }
+            false => {
+                clone.path.run(&["branch", "-f", "wider", with.as_str()]);
+                clone.path.run(&["reset", "-q", "--hard", old.as_str()]);
+                (old.clone(), with)
+            }
+        };
+        let mut pushed = clone.at(&head);
+        pushed.change.base = base.clone();
+        pushed.commits = [head.clone()].into();
+        let merges = Desk::head(&clone.path, 3);
+        clone.waits_to_merge(&merges);
+        let looked = clone.pushes(&pushed);
+        assert!(matches!(looked, Looked::Said(_)), "{looked:?}");
+        assert_eq!(clone.built()[..2], [&base, &head].map(Sha::to_string));
+        let of_branch = Place::Branch(BranchFolder::of("mend"));
+        assert_eq!(clone.places()[..2], [of_branch, of_branch]);
+    }
+}
+
 /// Breaks: ring for the push's own commit alone, and a draft in line that waits for the base, or for the head that merges,
 /// waits on.
 #[test]

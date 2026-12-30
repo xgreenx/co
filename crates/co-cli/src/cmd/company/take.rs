@@ -466,17 +466,22 @@ impl BeforeCode<'_> {
             handed_on,
             ..
         } = left;
+        let sums_left = self.task.sums_left(self.row.id());
+        let name = &left.name;
         match (because, back) {
-            (Some(why), _) => writeln!(
-                f,
-                "{} had it and {why}. What `co` knows of the work:",
-                left.name
-            )?,
-            (None, Some(back)) => writeln!(f, "{} gave it back: {back}", left.name)?,
-            (None, None) => writeln!(f, "{} let it go:", left.name)?,
+            (Some(why), _) if sums_left => {
+                writeln!(f, "{name} had it and {why}; its summary stands below.")?
+            }
+            (Some(why), _) => {
+                writeln!(f, "{name} had it and {why}. What `co` knows of the work:")?
+            }
+            (None, Some(back)) => writeln!(f, "{name} gave it back: {back}")?,
+            (None, None) if sums_left => {
+                writeln!(f, "{name} let it go; its summary stands below.")?
+            }
+            (None, None) => writeln!(f, "{name} let it go:")?,
         }
-        // The row's summary stands below.
-        if !self.task.sums_left(self.row.id()) {
+        if !sums_left {
             for (what, said) in left.parts() {
                 writeln!(f, "  {what}: {said}")?;
             }

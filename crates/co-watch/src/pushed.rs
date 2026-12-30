@@ -511,7 +511,8 @@ impl PushBuilds {
     /// else goes in its place, so that no push waits for more than one build beside its own. A newer commit of the branch that
     /// came meanwhile takes its place.
     ///
-    /// Where the builds go side by side, that commit of main is read beside the push's own instead, in main's folder.
+    /// Where the builds go side by side, that commit of main is read beside the push's own instead, in main's folder. Not where
+    /// one of the two has a submodule: this machine may build it then, and the next push stops what is built here for main.
     fn head(
         &self,
         (branch, job): (&Branch, &Arc<Job>),
@@ -529,12 +530,29 @@ impl PushBuilds {
         let place = Place::Branch(branch.1);
         let base = (base != head).then_some(base);
         let goes_beside = self.compiler.goes_beside(repo);
-        if !goes_beside {
+        let has_submodule = |commit: &Sha| {
+            let (clone, runner) = (&*copy.git_dir, &System::default());
+            let files = Files {
+                clone,
+                commit,
+                runner,
+            };
+            files.has_submodule()
+        };
+        let reads_both = match base {
+            Some(base) if goes_beside => !has_submodule(head)? && !has_submodule(base)?,
+            _ => false,
+        };
+        if !reads_both {
             let is_read = match base {
                 Some(base) => self.read_base(repo, (place, &copy.git_dir), base)?,
                 None => true,
             };
-            if is_read && let Err(error) = self.read_merge(repo) {
+            // Where they go side by side it is read after the answer.
+            if is_read
+                && !goes_beside
+                && let Err(error) = self.read_merge(repo)
+            {
                 tracing::warn!(%repo, %error, "the head whose merge waits was not read before a push");
             }
             if !job.is_last(branch, &self.jobs.lock().whole()) {
@@ -549,7 +567,7 @@ impl PushBuilds {
             by: shelf.read_by(),
         };
         let own = || self.compiler.index(repo, place, &copy.git_dir, read);
-        let made = match base.filter(|_| goes_beside) {
+        let made = match base.filter(|_| reads_both) {
             // Main holds it, as `ClippyServed::foreign` saw.
             Some(base) => thread::scope(|scope| {
                 let of_main = (Place::Main, &*copy.git_dir);
