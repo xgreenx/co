@@ -134,29 +134,24 @@ impl WorkedOn {
                 task: TaskId::clone(&id),
                 row: row.clone(),
             };
+            let leaves = match &event.body {
+                Body::Taken(taken) => taken.leaves.as_ref().zip(Some(&taken.row)),
+                Body::WentBack(back) => Some((&back.leaves, &back.row)),
+                _ => None,
+            };
+            if let Some((left, row)) = leaves
+                && Some(left.as_str()) == conversation
+            {
+                let row = named(row);
+                if WorkedOn::is_ahead(store, (task, event), &row)? {
+                    worked.next = Some(TookRow { row, at: event.at });
+                }
+                continue;
+            }
             let rows: Vec<String> = match &event.body {
-                Body::Taken(taken) => {
-                    let row = named(&taken.row);
-                    if taken.leaves.is_some() && taken.leaves.as_deref() == conversation {
-                        if WorkedOn::is_ahead(store, (task, event), &row)? {
-                            worked.next = Some(TookRow { row, at: event.at });
-                        }
-                        continue;
-                    }
-                    if worked.next.is_some() {
-                        continue;
-                    }
-                    vec![taken.row.clone()]
-                }
-                Body::WentBack(back) => {
-                    let row = named(&back.row);
-                    if Some(&*back.leaves) == conversation
-                        && WorkedOn::is_ahead(store, (task, event), &row)?
-                    {
-                        worked.next = Some(TookRow { row, at: event.at });
-                    }
-                    continue;
-                }
+                Body::Taken(_) if worked.next.is_some() => continue,
+                Body::Taken(taken) => vec![taken.row.clone()],
+                Body::WentBack(_) => continue,
                 Body::Left(left) => {
                     let row = named(&left.row);
                     worked.next.take_if(|next| next.row == row);
