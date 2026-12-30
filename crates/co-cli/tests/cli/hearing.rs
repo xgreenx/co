@@ -52,6 +52,7 @@ use co_cli::cmd::{
         locked::LockedSessions,
         staffed::StoreStaffed,
     },
+    hook::longrun::InBackground,
     msg::{
         ANSWER,
         ring::Machine,
@@ -64,6 +65,7 @@ use co_command::lock::{
 use co_core::{
     At,
     Build,
+    FormerName,
     Home,
     Joined,
     Pid,
@@ -872,6 +874,56 @@ fn a_chat_is_kept_by_what_goes_on_in_it_and_ends_otherwise() -> Result<(), Box<d
 
     chat.end(DEV)?;
     assert!(!chat.runs(DEV)?);
+    Ok(())
+}
+
+/// Breaks: end a chat over a command from before a `/clear`; name a command that ended; or name one without the task that stops
+/// it, where that is kept.
+#[test]
+fn what_runs_in_the_background_of_a_chat_is_named_until_it_ends()
+-> Result<(), Box<dyn Error>> {
+    const BEFORE: &str = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f";
+    let company = Company::new();
+    let chat = ChatProcesses {
+        hearing: Arc::new(company.hearing()),
+        home: Home::at(company.home.path()),
+    };
+    let mut running = company.claude(&[]);
+    let pid = running.0.id();
+    let record = company.path(&format!(".claude/sessions/{pid}.json"));
+    let own: SessionRecord = serde_json::from_slice(&fs::read(&record)?)?;
+    let cleared = SessionRecord {
+        former_names: vec![FormerName {
+            session_id: Some(BEFORE.to_owned()),
+        }],
+        ..own
+    };
+    company.record(pid, &cleared);
+    running.told(STARTS);
+    let began = Timestamp::now();
+    for (conversation, command, at, task) in [
+        (BEFORE, "make cleared", began, r#","task":"b1""#),
+        (
+            CLAUDE,
+            "make over",
+            began - SignedDuration::from_mins(1),
+            "",
+        ),
+    ] {
+        let kept = company.path(&format!(".cache/co/long-run/{conversation}/toolu_1"));
+        let text =
+            format!(r#"{{"command":"{command}","folder":"/w","start":"{at}"{task}}}"#);
+        Company::write(&kept, &text);
+    }
+    let named = || chat.behind(DEV).map(Option::unwrap_or_default);
+    let cleared = InBackground {
+        command: "make cleared".to_owned(),
+        start: began,
+        task: Some("b1".to_owned()),
+    };
+    assert_eq!(named()?, [cleared]);
+    running.told("end");
+    assert_eq!(named()?, []);
     Ok(())
 }
 

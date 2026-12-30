@@ -72,6 +72,7 @@ use crate::{
         doers::FetchesAs as _,
         hook::{
             long::Whole,
+            longrun::KeepsChat,
             post::Conversation,
             seen::{
                 Lost,
@@ -354,6 +355,9 @@ impl Command for SeatArgs {
                 "{said}\nThis chat goes on with that review in the conversation of the review, so do nothing for it in this one. End \
                  your turn now: a message starts you there.\n"
             ))?;
+            if let Some(keeps) = KeepsChat::told_by(place.daemon()?, ANSWER) {
+                ctx.out.print(format_args!("{keeps}\n"))?;
+            }
             return Ok(ExitCode::SUCCESS);
         }
         // The seat is taken by now, and the review can go on without it.

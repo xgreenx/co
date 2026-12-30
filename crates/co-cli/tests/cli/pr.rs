@@ -49,6 +49,11 @@ use co_cli::cmd::{
     },
     hook::{
         lines::Lines,
+        longrun::{
+            BehindRoute,
+            InBackground,
+            KeepsChat,
+        },
         post::Conversation,
     },
     run::start::QUEUED,
@@ -440,6 +445,13 @@ impl Case {
                     action: Some(Action::review("developer", pull(NEW).into())),
                     moves: moves.load(Ordering::Relaxed),
                 });
+            }
+            if asked.route == BehindRoute::NAME {
+                return Answer::of(&KeepsChat(vec![InBackground {
+                    command: "make all".to_owned(),
+                    start: Timestamp::UNIX_EPOCH,
+                    task: Some("b1".to_owned()),
+                }]));
             }
             if asked.route == OwedAtRoute::NAME {
                 return Answer::of(&[Owed {

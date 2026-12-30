@@ -2,7 +2,9 @@
 //! itself, the conversation's next hook asks what took so long. A command that waits, or may, is asked about nothing.
 
 use std::{
+    collections::HashSet,
     ffi::OsStr,
+    fmt,
     fs,
     io,
     path::{
@@ -22,9 +24,16 @@ use co_core::{
     OneLine as _,
     Pid,
     Proc,
+    Refusal,
     ToolUseId,
+    daemon::{
+        Daemon,
+        Route,
+        ask,
+    },
     pattern,
 };
+use co_session::session::SessionId;
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -57,7 +66,9 @@ use crate::cmd::hook::{
 
 /// The folder in the home's cache of the commands in the background: a folder per conversation, a file per call.
 const BEHIND: &str = "co/long-run";
-/// The most characters of a command that the question names.
+/// The tool whose command watches in the background.
+const MONITOR: &str = "Monitor";
+/// The most characters of a command that a text names.
 const NAMED: usize = 100;
 /// The longest script that is read, in bytes.
 const LONGEST: u64 = 1 << 20;
@@ -135,6 +146,74 @@ struct Behind {
     /// The folder that the session stood in.
     folder: PathBuf,
     start: Timestamp,
+    /// The id that Claude Code stops it by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    task: Option<String>,
+    /// Whether a Monitor runs it, which watches for as long as it takes.
+    #[serde(default)]
+    watches: bool,
+}
+
+/// A command that runs in the background of a chat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InBackground {
+    /// Its line.
+    pub command: String,
+    /// When it began.
+    pub start: Timestamp,
+    /// The id that Claude Code stops it by; none for one that `co` kept before it wrote that down.
+    pub task: Option<String>,
+}
+
+impl fmt::Display for InBackground {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let command = Behind::named(&self.command);
+        let start = self.start.strftime("%d %B, %H:%MZ");
+        write!(f, "- `{command}`, since {start}")?;
+        match &self.task {
+            Some(task) => write!(f, ": TaskStop with task_id `{task}` stops it"),
+            None => Ok(()),
+        }
+    }
+}
+
+/// `chat.behind`: what runs in the background of the caller's chat and keeps it from the conversation of its next piece; none
+/// for a chat whose conversation is not exchanged.
+pub struct BehindRoute;
+
+impl Route for BehindRoute {
+    const NAME: &'static str = "chat.behind";
+    type Ask = ();
+    type Answer = KeepsChat;
+    const WRITES: bool = false;
+}
+
+/// The commands that keep a chat as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct KeepsChat(pub Vec<InBackground>);
+
+impl KeepsChat {
+    /// What the caller reads of its own; none where nothing runs, or the daemon did not say.
+    pub(crate) fn told_by(daemon: &dyn Daemon, within: Duration) -> Option<String> {
+        ask::<BehindRoute>(daemon, &(), within)
+            .inspect_err(|error| tracing::warn!(%error, "what keeps the chat from its next piece was not read"))
+            .ok()?
+            .told()
+    }
+
+    /// What the member reads of them; none where nothing runs.
+    pub fn told(&self) -> Option<String> {
+        let commands: Vec<String> = self.0.iter().map(InBackground::to_string).collect();
+        (!commands.is_empty()).then(|| {
+            format!(
+                "This chat goes on with its next piece only once nothing runs in its background. Still running:\n{}\nStop each \
+                 that you need no more before you end your turn. One whose result you need may run on: the chat goes on after \
+                 its end.",
+                commands.join("\n")
+            )
+        })
+    }
 }
 
 impl Behind {
@@ -142,6 +221,11 @@ impl Behind {
     fn is_run_by(&self, process: &Proc) -> bool {
         let start = self.start.as_second();
         (start - EARLIER..=start + LATER).contains(&process.since)
+    }
+
+    /// The line `command` as a member reads it: without the step into a folder, by its beginning.
+    fn named(command: &str) -> String {
+        MOVE.replace(command, "").one_line().beginning(NAMED)
     }
 
     /// Whether it does nothing but wait for the member's messages: `co msg wait`, whatever folder it goes into first.
@@ -202,7 +286,7 @@ impl Behind {
 
     /// The question about it, `ran` long, with `say` at its end.
     fn question(&self, ran: SignedDuration, say: &str) -> String {
-        let command = MOVE.replace(&self.command, "").one_line().beginning(NAMED);
+        let command = Behind::named(&self.command);
         let start = self.start.strftime("%H:%MZ");
         let minutes = ran.as_mins();
         format!(
@@ -226,40 +310,48 @@ impl LongRuns {
         }
     }
 
-    /// Whether one that `conversation` started runs below its process `claude`, by the records under `home`. The process alone
-    /// tells its end: the transcript names none that a member stopped. A wait for messages is none: the chat has nothing under
-    /// way in it, and starts it anew.
-    pub(crate) fn any_of(
+    /// Those that run below a chat's process `claude`, by the records under `home` of each of its `conversations`: a `/clear` ends
+    /// none. The process alone tells the end of one: the transcript names none that a member stopped. A wait for messages is
+    /// none: the chat has nothing under way in it, and starts it anew.
+    pub(crate) fn running(
         home: &Home,
-        conversation: &str,
+        conversations: &HashSet<SessionId>,
         claude: Pid,
-    ) -> io::Result<bool> {
-        let folder = home.cache(BEHIND).join(conversation);
-        let Some(entries) = fs::read_dir(folder).if_there()? else {
-            return Ok(false);
-        };
+    ) -> Result<Vec<InBackground>, Refusal> {
         let mut kept = Vec::new();
-        for entry in entries {
-            let Some(text) = fs::read(entry?.path()).if_there()? else {
-                continue;
-            };
-            let behind: Behind = serde_json::from_slice(&text)?;
-            if !behind.is_message_wait() {
-                kept.push(behind);
+        for conversation in conversations {
+            let folder = home.cache(BEHIND).join(conversation.to_string());
+            let entries = fs::read_dir(folder).if_there().map_err(Refusal::of)?;
+            for entry in entries.into_iter().flatten() {
+                let entry = entry.map_err(Refusal::of)?;
+                let text = fs::read(entry.path()).if_there().map_err(Refusal::of)?;
+                let Some(text) = text else {
+                    continue;
+                };
+                let behind: Behind =
+                    serde_json::from_slice(&text).map_err(Refusal::of)?;
+                if !behind.is_message_wait() {
+                    kept.push(behind);
+                }
             }
         }
         if kept.is_empty() {
-            return Ok(false);
+            return Ok(Vec::new());
         }
         let every = Proc::every().into_iter();
         let below: Vec<Proc> = every.filter(|process| process.ppid == claude).collect();
-        Ok(kept
-            .iter()
-            .any(|behind| below.iter().any(|process| behind.is_run_by(process))))
+        kept.retain(|behind| below.iter().any(|process| behind.is_run_by(process)));
+        kept.sort_by_key(|behind| behind.start);
+        let running = kept.into_iter().map(|behind| InBackground {
+            command: behind.command,
+            start: behind.start,
+            task: behind.task,
+        });
+        Ok(running.collect())
     }
 
-    /// Keeps the command of `call`, made as `id` from `folder`, when it went to the background: it began `before` ago. A
-    /// file that does not write is logged, and its command is asked about nothing.
+    /// Keeps the command of `call`, made as `id` from `folder`, when it went to the background or is a Monitor's: it began
+    /// `before` ago. A file that does not write is logged, and its command is asked about nothing.
     pub(crate) fn keep(
         &self,
         id: &ToolUseId,
@@ -267,17 +359,25 @@ impl LongRuns {
         folder: &str,
         before: Duration,
     ) {
-        let behind = call
-            .tool_response
-            .as_ref()
-            .and_then(|answer| answer.background_task_id.as_ref());
-        let (Some(_), Some(command)) = (behind, &call.tool_input.command) else {
+        let (Some(answer), Some(command)) =
+            (&call.tool_response, &call.tool_input.command)
+        else {
             return;
         };
+        let watches = call.tool_name == MONITOR;
+        let task = match watches {
+            true => &answer.task_id,
+            false => &answer.background_task_id,
+        };
+        if task.is_none() {
+            return;
+        }
         let behind = Behind {
             command: command.clone(),
             folder: folder.into(),
             start: Timestamp::now() - before,
+            task: task.clone(),
+            watches,
         };
         let kept = serde_json::to_vec(&behind).map_err(io::Error::other);
         if let Err(error) =
@@ -307,7 +407,9 @@ impl LongRuns {
             return Vec::new();
         };
         ran.into_iter()
-            .filter(|(behind, ran)| *ran >= after && !behind.waits(&self.home))
+            .filter(|(behind, ran)| {
+                *ran >= after && !behind.watches && !behind.waits(&self.home)
+            })
             .map(|(behind, ran)| behind.question(ran, &say))
             .filter(|question| room.take(&format!("{question}{GAP}")))
             .collect()

@@ -249,7 +249,7 @@ fn a_stopped_member_takes_no_row() {
 }
 
 /// Breaks: tell nobody, and the member that the row named goes on to begin it; tell it again at the second take of a row that
-/// begins in an empty conversation; leave the row as it is
+/// begins in an empty conversation; say nothing of a command that keeps the chat from that one; leave the row as it is
 /// without a moment in the settings, and nobody but that member ever takes it.
 #[test]
 fn who_a_taken_row_named_hears_who_took_it() {
@@ -265,7 +265,9 @@ fn who_a_taken_row_named_hears_who_took_it() {
             company: co_cli::Company::new(&env, Build::at(&desk.build), SystemClock),
             out: &mut out,
         };
-        ctx.run(action(&["take", &desk.case.task, "A"]))
+        let ended = ctx.run(action(&["take", &desk.case.task, "A"]))?;
+        assert_eq!(ended, ExitCode::SUCCESS);
+        Ok::<_, Refusal>(String::from_utf8(out).expect("words"))
     };
     take().expect_err("a row that waits for dev-8");
     assert_eq!(desk.inbox("dev-8"), Vec::<String>::new());
@@ -293,7 +295,8 @@ fn who_a_taken_row_named_hears_who_took_it() {
         begun: false,
         given: Vec::new(),
     }));
-    assert_eq!(take().expect("the row"), ExitCode::SUCCESS);
+    let said = take().expect("the row");
+    assert!(!said.contains("in its background"), "{said}");
 
     let told = [format!(
         "{}: dev-9 took row A. It named you.",
@@ -318,7 +321,11 @@ fn who_a_taken_row_named_hears_who_took_it() {
         last.expect("a take")
     };
     assert_eq!(last().as_deref(), Some("c-1"));
-    assert_eq!(take().expect("its own row"), ExitCode::SUCCESS);
+    desk.sent.1.lock().expect("the queue").behind = KeepsChat(vec![in_background()]);
+    let said = take().expect("its own row");
+    let command =
+        "- `make all`, since 01 January, 00:00Z: TaskStop with task_id `b1` stops it";
+    assert!(said.contains(command), "{said}");
     assert_eq!(desk.inbox("dev-8"), Vec::<String>::new(), "told once");
     assert_eq!(desk.inbox("team-lead"), Vec::<String>::new());
 }
