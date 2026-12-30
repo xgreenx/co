@@ -855,13 +855,11 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         after.dedup();
         // Slack still shows a message that was forgotten here alone, and what was said after it may repeat it.
         // The team looks for one that Slack shows no more.
-        if after.iter().any(|message| self.book().forgot(message)) {
-            return Ok(ChatContext {
-                seen: Seen::Forgotten,
-                after,
-                ..ChatContext::default()
-            });
-        }
+        let (seen, before) = match after.iter().any(|message| self.book().forgot(message))
+        {
+            true => (Seen::Forgotten, Vec::new()),
+            false => (seen, before),
+        };
         let said = before.into_iter().chain(here).map(|remark| SaidBefore {
             by: match remark.by {
                 Speaker::Attached if is_here(&remark) => Before::AttachedHere,

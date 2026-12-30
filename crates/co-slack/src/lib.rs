@@ -58,6 +58,7 @@ pub use context::{
     SaidBefore,
     Seen,
     TalkBefore,
+    Threaded,
 };
 pub use door::{
     AskRoute,
