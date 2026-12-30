@@ -1277,7 +1277,7 @@ fn a_message_on_a_fenced_repository_passes_over_its_member() {
     assert_eq!(
         none.ask("reviewer", "look at o/deployment").map(|_| ()),
         Err(
-            "no standing reviewer takes this: rev-1 takes nothing on o/deployment (a test); send it to a member by name."
+            "no standing reviewer takes this: rev-1 takes nothing on o/deployment (a test); send it to the manager."
                 .to_owned()
         )
     );

@@ -106,6 +106,7 @@ use co_store::{
     task::{
         Carries,
         CarryError,
+        Of,
         ROUND,
         Task,
         Tasks as _,
@@ -1278,8 +1279,11 @@ impl Written<'_> {
             hears.filter(|to| *to != writer && verdict.body.decision == Decision::Changes)
         {
             let named = self.named(to);
+            let rows = self.task.rows_of(self.change, Of::Work);
+            let piece = rows.first().map(|row| format!("{}/{row}", self.task.id));
+            let at = piece.as_deref().unwrap_or(MANAGER);
             out.print(format_args!(
-                "{named} was not told of your changes: write to it with `co msg send {to} --ask --body-file -`\n"
+                "{named} was not told of your changes: write to it with `co msg send {at} --ask --body-file -`\n"
             ))?;
             return Ok(Leaves::More);
         }

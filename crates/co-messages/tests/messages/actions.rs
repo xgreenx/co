@@ -582,8 +582,11 @@ fn a_message_where_nobody_will_read_it_is_refused_with_whom_to_write_to() {
     let desk = desk();
     desk.room.runs(&[]);
     for (to, why) in [
-        (REVIEW, "send it to other"),
-        ("developer/review/ada/company#13", "no seat of that role"),
+        (
+            REVIEW,
+            "by other: write to lead-1, the team lead of its task",
+        ),
+        ("developer/review/ada/company#13", "write to lead-1"),
         ("T-0001/Led", "send it to lead-1"),
     ] {
         let refused = desk.to(ME, to, words()).expect_err(to);
@@ -637,7 +640,12 @@ fn an_action_that_is_over_or_unknown_or_ones_own_takes_no_message() {
     let desk = desk();
     desk.room.runs(&[(ROW, ME)]);
     for (from, to, why) in [
-        (LEAD, OVER, "is over"),
+        (LEAD, OVER, "write to the manager"),
+        (
+            ME,
+            OVER,
+            "is over, so nobody would read it there: write to lead-1",
+        ),
         (LEAD, "T-0001/Nowhere", "no plan has such a row"),
         (ME, ROW, "you work on"),
         (LEAD, "developer/agree/T-0001", "is none"),
@@ -646,6 +654,62 @@ fn an_action_that_is_over_or_unknown_or_ones_own_takes_no_message() {
         let refused = desk.to(from, to, words()).expect_err(to);
         assert!(refused.contains(why), "{refused}");
     }
+}
+
+/// Breaks: let a member's message to a worker through; name no piece to write to; or refuse one to a lead or the manager.
+#[test]
+fn a_message_to_a_worker_by_name_is_refused_with_the_piece_to_write_to() {
+    let desk = desk();
+    let writes = |from, to: &str| {
+        let outgoing = Outgoing {
+            by_hand: true,
+            ..Outgoing::notice(to, format!("The base moved, {to}."))
+        };
+        Desk::ask::<SendRoute, _>(desk.sending.clone(), from, &outgoing)
+    };
+    desk.room.runs(&[(ROW, OTHER)]);
+    for from in [ME, LEAD, BOSS] {
+        for to in ["other", OTHER] {
+            let refused = writes(from, to).expect_err("a worker by name");
+            assert!(
+                refused.contains("other works on T-0001/Menu now: send it there"),
+                "{refused}"
+            );
+            assert!(refused.contains("/research/<task>/"), "{refused}");
+        }
+    }
+    desk.room.runs(&[]);
+    let refused = writes(LEAD, "other").expect_err("a worker by name");
+    assert!(refused.contains("other works on none now"), "{refused}");
+    let refused = writes(LEAD, "developer").expect_err("a role");
+    assert!(
+        refused.contains("not to a role") && refused.contains("developer/research/"),
+        "{refused}"
+    );
+    assert_eq!(desk.unread(OTHER), []);
+    for to in ["lead-1", "manager", ROW, RESEARCH] {
+        writes(ME, to).expect(to);
+    }
+}
+
+/// Break: let `--re` name any message of anybody, and it is a way to a worker by name.
+#[test]
+fn an_answer_that_answers_nothing_reaches_no_worker_by_name() {
+    let desk = desk();
+    desk.room.runs(&[(ROW, ME)]);
+    let asked = desk.to(ME, "lead-1", words()).expect("an ask").id;
+    let rides = Resolve::Re {
+        item: asked,
+        to: "other".to_owned(),
+        text: "main".to_owned(),
+        notice: true,
+        ask: None,
+        files: Vec::new(),
+        about: None,
+    };
+    let refused = desk.resolve(LEAD, rides).expect_err("a worker by name");
+    assert!(refused.contains("not to a worker by name"), "{refused}");
+    desk.resolved(LEAD, re(asked, "me"));
 }
 
 /// Break: open it by its address alone, and whoever works on it is refused; or to everybody.
