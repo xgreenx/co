@@ -1123,7 +1123,7 @@ fn a_closed_seat_says_why_by_each_name_and_in_each_task() {
         .desk
         .tasks
         .create_up_to("T-0002", "Mend the brakes", &session(LEAD));
-    let link = linked(URL).into();
+    let link = linked(URL);
     let linked = seats
         .desk
         .tasks
