@@ -9,7 +9,6 @@ use std::{
     },
 };
 
-use co_core::At;
 use co_messages::envelope::{
     UncalledAsk,
     Unstarted,
@@ -23,6 +22,7 @@ use co_watch::ring::{
         CALL_WAIT,
         CALLED_KEPT,
         CALLS,
+        Called,
     },
 };
 use jiff::{
@@ -138,39 +138,54 @@ fn after_three_calls_in_vain_the_managers_hear_it_and_the_wake_runs() {
     bench.mail.owes("peer", &[("M-200002", false)]);
     assert_eq!(bench.tick(&ringer).len(), 1);
     assert_eq!(bench.passed().len(), CALLS);
-    let last = Timestamp::from(Bench::now()) + CALL_WAIT * 2;
     let told = UncalledAsk {
         member: member(PEER),
-        since: Some(At::from(last)),
+        since: Some(Bench::now()),
         why: None,
     };
     assert_eq!(*bench.notices.uncalled.lock().unwrap(), [told]);
 }
 
-/// Break: leave the calls counted once the conversation that the chat opens lies there again.
+/// Breaks: leave the calls counted once the conversation that the chat opens lies there again; or give them back only after a
+/// wake that ended well.
 #[test]
 fn a_chat_whose_history_was_gone_is_called_again_once_a_wake_began_it_anew() {
-    let mut bench = Bench::chat_down(Bench::staff_of_peer(), Doorbell::default(), &[UP]);
-    let ringer = bench.ringer();
-    bench.calls_in_vain(&ringer);
-    drop(ringer);
-    let machine = Arc::get_mut(&mut bench.machine).unwrap();
-    machine.removed = BTreeSet::from([CONVERSATION.to_owned()]);
-    let staff = Arc::get_mut(&mut bench.staff).unwrap();
-    staff.folders.insert(PEER.into(), "/work/own".into());
-    let ringer = bench.ringer();
-    let ran = bench.tick(&ringer);
-    assert!(ran[0].0.empty, "{ran:?}");
-    let why = Unstarted::Gone {
-        opens: conversation(CONVERSATION),
-    };
-    assert_eq!(bench.told_why(), [Some(why)]);
-    drop(ringer);
+    let ends = [
+        None,
+        Some(WakeEnd::Failed("the plan's limit".into())),
+        Some(WakeEnd::Cut("no result".into())),
+    ];
+    for end in ends {
+        let mut bench =
+            Bench::chat_down(Bench::staff_of_peer(), Doorbell::default(), &[UP]);
+        let ringer = bench.ringer();
+        bench.calls_in_vain(&ringer);
+        drop(ringer);
+        let machine = Arc::get_mut(&mut bench.machine).unwrap();
+        machine.removed = BTreeSet::from([CONVERSATION.to_owned()]);
+        let staff = Arc::get_mut(&mut bench.staff).unwrap();
+        staff.folders.insert(PEER.into(), "/work/own".into());
+        let ended = end.clone().map(Err);
+        bench.launch.ends.lock().unwrap().extend(ended);
+        let ringer = bench.ringer();
+        let ran = bench.tick(&ringer);
+        assert!(ran[0].0.empty, "{ran:?}");
+        let why = Unstarted::Gone {
+            opens: conversation(CONVERSATION),
+        };
+        assert_eq!(bench.told_why(), [Some(why)]);
+        drop(ringer);
 
-    Arc::get_mut(&mut bench.machine).unwrap().removed.clear();
-    bench.mail.owes("peer", &[("M-200002", false)]);
-    assert_eq!(bench.tick(&bench.ringer()), [], "the chat is called");
-    assert_eq!(bench.passed().len(), CALLS + 1);
+        Arc::get_mut(&mut bench.machine).unwrap().removed.clear();
+        bench.mail.owes("peer", &[("M-200002", false)]);
+        bench.later(RETRY);
+        assert_eq!(
+            bench.tick(&bench.ringer()),
+            [],
+            "{end:?}: the chat is called"
+        );
+        assert_eq!(bench.passed().len(), CALLS + 1, "{end:?}");
+    }
 }
 
 /// Breaks: call through the chat last at work whatever became of its calls; keep it last once its process began anew; or forget
@@ -272,23 +287,44 @@ fn with_no_chat_to_pass_the_call_on_the_member_is_woken_headless() {
     assert!(bench.ring().called.is_empty());
 }
 
-/// Breaks: call a chat whatever conversation it holds; tell nobody of it, or at each wake.
+/// Breaks: call a chat whatever conversation it holds; tell nobody of it, or at each wake; pass over one that was called once
+/// before; or tell the moment of the wake for the one since which the chat is down.
 #[test]
 fn a_chat_that_holds_another_conversation_than_the_member_s_is_not_called() {
-    let bench = Bench::chat_down(Bench::staff_of_peer(), Doorbell::default(), &[UP]);
-    let mut state = bench.ring();
-    state.chats.insert(member(PEER), conversation(NEWER));
-    bench.starts_from(&state);
-    let ringer = bench.ringer();
-    assert_eq!(bench.tick(&ringer).len(), 1);
-    bench.mail.owes("peer", &[("M-200002", false)]);
-    assert_eq!(bench.tick(&ringer).len(), 1);
-    assert_eq!(bench.passed(), []);
-    let why = Unstarted::Elsewhere {
-        opens: conversation(NEWER),
-        runs: conversation(CONVERSATION),
+    let once = Called {
+        at: Bench::now(),
+        tries: 1,
+        by: None,
+        told: false,
     };
-    assert_eq!(bench.told_why(), [Some(why)], "told once");
+    for called in [None, Some(once)] {
+        let bench = Bench::chat_down(Bench::staff_of_peer(), Doorbell::default(), &[UP]);
+        let mut state = bench.ring();
+        state.chats.insert(member(PEER), conversation(NEWER));
+        let before = called.map(|called| (member(PEER), called));
+        state.called.extend(before);
+        bench.starts_from(&state);
+        let ringer = bench.ringer();
+        bench.mail.owes("peer", &[]);
+        assert_eq!(bench.tick(&ringer), []);
+        assert_eq!(bench.told_why(), [], "nothing woke it");
+
+        bench.later(SignedDuration::from_hours(1));
+        for id in ["M-200001", "M-200002"] {
+            bench.mail.owes("peer", &[(id, false)]);
+            assert_eq!(bench.tick(&ringer).len(), 1);
+        }
+        assert_eq!(bench.passed(), []);
+        let told = UncalledAsk {
+            member: member(PEER),
+            since: Some(Bench::now()),
+            why: Some(Unstarted::Elsewhere {
+                opens: conversation(NEWER),
+                runs: conversation(CONVERSATION),
+            }),
+        };
+        assert_eq!(*bench.notices.uncalled.lock().unwrap(), [told], "once");
+    }
 }
 
 /// Break: tell the managers of calls in vain that nobody made, as the member begins another conversation than its chat's.

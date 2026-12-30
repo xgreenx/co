@@ -838,7 +838,7 @@ impl Route for UnwokenRoute {
 pub struct UncalledAsk {
     /// The member whose chat did not start.
     pub member: CompanySession,
-    /// Since when nothing calls it any more; none from a ringer that does not say.
+    /// Since when it has no process, as the ringer first found it; none from one that does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<At>,
     /// Why, as far as the ringer sees it.

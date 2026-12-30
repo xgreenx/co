@@ -67,6 +67,7 @@ use crate::state::{
 
 use calls::{
     Called,
+    Down,
     Passer,
 };
 
@@ -283,6 +284,9 @@ pub struct RingState {
     /// By member's session, the calls of its chat since that last ran.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub called: BTreeMap<CompanySession, Called>,
+    /// By member's session, its chat that has no process.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub down: BTreeMap<CompanySession, Down>,
     /// The processes that run through which the last call started nothing.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub lost: BTreeSet<Passer>,
@@ -468,8 +472,9 @@ impl RingState {
             .ok()
     }
 
-    /// Forgets the calls of `member`'s chat, which runs: what the last one went through passes calls on.
+    /// Forgets that `member`'s chat was down, and its calls, as it runs: what the last one went through passes calls on.
     fn came_up(&mut self, member: &CompanySession) {
+        self.down.remove(member);
         let called = self.called.remove(member);
         if let Some(by) = called.and_then(|called| called.by) {
             self.lost.remove(&by);
@@ -478,10 +483,11 @@ impl RingState {
 
     /// Notes each Claude member's conversation its newest live record in `records` names, `alive` telling which
     /// records live and `claude` which sessions are Claude members. Where no wake runs it, its chat does: that is
-    /// noted too, and the calls of the chat are forgotten.
+    /// noted too, and the calls of the chat are forgotten. Every other chat is down, since `now` where it was not before.
     fn note(
         &mut self,
         records: &Sessions,
+        now: Timestamp,
         alive: impl Fn(&SessionRecord) -> bool,
         claude: impl Fn(&CompanySession) -> bool,
     ) {
@@ -502,6 +508,7 @@ impl RingState {
                 newest.insert(member, record);
             }
         }
+        let mut up = BTreeSet::new();
         for (member, record) in newest {
             if let Some(conversation) = record
                 .session_id
@@ -512,9 +519,15 @@ impl RingState {
                 if chat && !self.wakes.contains_key(&member) {
                     self.chats.insert(member.clone(), conversation.clone());
                     self.came_up(&member);
+                    up.insert(member.clone());
                 }
                 self.resumed.insert(member, conversation);
             }
+        }
+        for member in self.chats.keys().filter(|member| !up.contains(*member)) {
+            self.down
+                .entry(member.clone())
+                .or_insert_with(|| Down::since(now));
         }
     }
 
@@ -687,6 +700,7 @@ impl Ringer {
         let serves = std::mem::take(&mut kept.serves);
         kept.state.note(
             &records,
+            self.clock.now(),
             |record| self.processes.alive(record),
             |member| staff.is_member(member) && staff.is_claude(member),
         );
@@ -808,7 +822,7 @@ impl Ringer {
             if chat && self.call(&mut kept, &records, &*staff, &wake.member) {
                 continue;
             }
-            kept.state.leaves(&wake, now);
+            kept.state.leaves(&wake);
             kept.state.wakes.insert(
                 wake.member.clone(),
                 Waking {
@@ -1314,14 +1328,18 @@ impl Kept {
         now: Timestamp,
     ) -> Ran {
         let held = self.held(&wake.member);
+        let is_elsewhere =
+            matches!(&ended, Ok(Some(continued)) if *continued != wake.claude);
+        // However it ended, the history that the chat opens may lie there again. The chat is called only where it does.
+        if wake.empty
+            && !is_elsewhere
+            && self.state.chats.get(&wake.member) == Some(&wake.claude)
+        {
+            self.state.called.remove(&wake.member);
+        }
         let ran = match ended {
             Ok(continued) => {
                 self.failed.remove(&wake.member);
-                // The conversation that the chat opens lies there again: it can be called.
-                if wake.empty && continued.as_ref() == self.state.chats.get(&wake.member)
-                {
-                    self.state.called.remove(&wake.member);
-                }
                 if let Some(continued) = continued.filter(|c| *c != wake.claude) {
                     tracing::info!(
                         member = wake.member.as_str(),

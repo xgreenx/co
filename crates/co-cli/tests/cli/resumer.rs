@@ -180,9 +180,10 @@ fn a_wake_resumes_its_conversation_and_answers_the_one_it_printed() {
     );
 }
 
-/// Break: name the conversation all the same, and a member that begins anew reads all of its last one again.
+/// Breaks: resume the conversation, and a member that begins anew reads all of its last one again; or name none, and its chat
+/// opens one that nobody goes on in.
 #[test]
-fn a_wake_of_a_member_that_begins_anew_names_no_conversation() {
+fn a_wake_of_a_member_that_begins_anew_begins_under_the_name_of_its_conversation() {
     let fake = Fake::claude(&printing(&format!(r#"{{"session_id": "{CONTINUED}"}}"#)));
     let wake = Wake {
         empty: true,
@@ -190,7 +191,9 @@ fn a_wake_of_a_member_that_begins_anew_names_no_conversation() {
     };
     let answer = fake.waker().launch(&wake, &mut |_| Ok(()));
     assert_eq!(answer, Ok(Some(CONTINUED.parse().expect("a session id"))));
-    assert_eq!(fake.argv()[..2], ["-p", "--model"]);
+    let argv = fake.argv();
+    assert_eq!(argv[..3], ["-p", "--session-id", RESUMED]);
+    assert!(!argv.iter().any(|flag| flag == "--resume"), "{argv:?}");
 }
 
 #[test]
