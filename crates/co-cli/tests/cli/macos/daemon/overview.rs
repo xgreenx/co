@@ -71,7 +71,7 @@ fn the_overview_tells_each_part_once() -> Result<(), Box<dyn Error>> {
     let state = Home::at(lab.home.path()).state_dir(&StoreId::of(lab.store.root())?);
     fs::create_dir_all(&state)?;
     let judged = format!(
-        r#"{{"{OVEN}":{{"text":"a check failed","mover":{{"author":"mend"}},"at":"2026-01-02T03:04:05Z"}}}}"#
+        r#"{{"{OVEN}":{{"text":"a check failed","mover":{{"author":"mend"}},"at":"2026-01-02T03:04:05+00:00"}}}}"#
     );
     fs::write(state.join("merge-looks.json"), judged)?;
     let serving = lab.serving_by_home();

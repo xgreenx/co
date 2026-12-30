@@ -1,7 +1,7 @@
 //! `staff`, `harness` and `join`: members and their sessions.
 
 mod last_turn;
-mod manager;
+pub(crate) mod manager;
 pub mod overview;
 
 use clap::{
