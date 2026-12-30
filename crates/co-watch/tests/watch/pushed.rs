@@ -492,6 +492,85 @@ fn a_newer_commit_of_the_branch_takes_the_place_of_one_that_waits() {
     assert!(built.iter().all(|(_, commit)| commit != second));
 }
 
+/// Breaks: have the push of one branch wait for that of another where their builds go side by side; or begin it beside that one
+/// where they do not.
+#[test]
+fn pushes_of_two_branches_wait_for_each_other_only_in_one_place() {
+    for goes_beside in [true, false] {
+        let clone = Clone::new();
+        let compiler = &clone.desk.compiler;
+        compiler.remarks(NOTHING);
+        if goes_beside {
+            compiler.goes_beside();
+        }
+        let first = clone.pushed.change.head.clone();
+        let other = Pushed {
+            branch: "other".to_owned(),
+            ..clone.at(&Desk::head(&clone.path, 3))
+        };
+        for pushed in [&clone.pushed, &other] {
+            clone.hands_over(pushed);
+        }
+        compiler.halts(Some(&first));
+        thread::scope(|scope| {
+            let one = scope.spawn(|| clone.asks(&clone.pushed));
+            compiler.begins(&first);
+            let two = scope.spawn(|| clone.asks(&other));
+            if goes_beside {
+                let two = two.join().expect("the second");
+                assert!(matches!(two, Looked::Said(_)), "{two:?}");
+                compiler.halts(None);
+            } else {
+                compiler.halts(None);
+                let two = two.join().expect("the second");
+                assert!(matches!(two, Looked::Said(_)), "{two:?}");
+            }
+            let one = one.join().expect("the first");
+            assert!(matches!(one, Looked::Said(_)), "{one:?}");
+        });
+    }
+}
+
+/// Break: have a commit read that GitHub may not know without the word which commit of main it changes; or say one of a commit
+/// of main.
+#[test]
+fn a_build_is_told_what_a_push_changes() {
+    let clone = Clone::new();
+    clone.desk.compiler.remarks(NOTHING);
+    clone.pushes(&clone.pushed);
+    let base = clone.pushed.change.base.clone();
+    assert_eq!(clone.desk.compiler.bases(), [None, Some(base)]);
+}
+
+/// Breaks: leave a push to the queue whose repository another machine reads for the lints; or build one here that this
+/// machine alone reads, for its submodules, where its row asks for none.
+#[test]
+fn a_repository_that_another_machine_reads_needs_no_row() {
+    let clone = Clone::new();
+    clone.desk.compiler.remarks(NOTHING);
+    let leaves = "programs = [\"cargo\"]\n[leaves]\nmachine = \"server\"\nunseen = []\nthreads = 4\n";
+    let settings = clone.desk.state.path().join("settings/lanes.toml");
+    fs::write(&settings, leaves).expect("written");
+    let looked = clone.pushes(&clone.pushed);
+    assert!(matches!(looked, Looked::Said(_)), "{looked:?}");
+
+    let entry = format!("160000,{},lib", "1".repeat(40));
+    fs::create_dir(clone.path.join("lib")).expect("a folder");
+    clone
+        .path
+        .run(&["update-index", "--add", "--cacheinfo", &entry]);
+    let base = Desk::merged(&clone.path, 4);
+    let pushed = clone.from(&base, 5);
+    let Looked::NotHere(why) = clone.pushes(&pushed) else {
+        panic!("it was looked at");
+    };
+    assert!(why.contains("submodules"), "{why}");
+    let row = format!("{leaves}[repo.\"o/r\"]\nclippy = \"here\"\n");
+    fs::write(&settings, row).expect("written");
+    let looked = clone.pushes(&pushed);
+    assert!(matches!(looked, Looked::Said(_)), "{looked:?}");
+}
+
 /// Break: build any repository that a caller names, as our own code.
 #[test]
 fn a_repository_that_the_settings_do_not_name_is_not_built() {

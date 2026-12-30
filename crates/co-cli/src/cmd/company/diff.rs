@@ -48,6 +48,7 @@ use co_review::{
         Head,
         Printed,
         Reading,
+        Room,
     },
 };
 use co_run::{
@@ -139,7 +140,7 @@ impl Command for DiffArgs {
             let printed = Printed::of(place.env());
             let github = place.github()?.with_reserve();
             let pull = github.pull_request(Some(&pr.to_string()), None, &cwd)?;
-            let (reading, _) = self.reading(place, pull, "", printed)?;
+            let (reading, _) = self.reading(place, pull, "", (printed, 0))?;
             for file in reading.write(&cwd.join(folder)).map_err(Refusal::of)? {
                 ctx.out.print(format_args!("{}\n", file.display()))?;
             }
@@ -194,7 +195,7 @@ impl Asked {
         self,
         said: &str,
         followed: Option<InClone>,
-        printed: Printed,
+        (printed, room): (Printed, Room),
     ) -> Result<(Reading, Scope), Refusal> {
         let Asked { pull, clone, told } = self;
         let clone = clone.checkout();
@@ -212,8 +213,12 @@ impl Asked {
             commit: head,
             pr,
         };
-        let beside = head.beside(&told.shown.diff, answer.as_ref())?;
         let about = format!("{said}{}", told.about());
+        let room = Room {
+            taken: room.taken + about.len(),
+            ..room
+        };
+        let beside = head.beside(&told.shown.diff, answer.as_ref(), room)?;
         let scope = match told.shown.since {
             Some(_) => Scope::Since,
             None => Scope::Whole,
@@ -253,12 +258,12 @@ impl DiffArgs {
     }
 
     /// `pull` as its reader reads it behind `said`, and how much of it that is: all of it by `wanted`, else what changed since
-    /// their last verdict where that is enough.
+    /// their last verdict where that is enough. `behind` says how much one command prints, and the bytes of what follows.
     pub(crate) fn to_read(
         place: &crate::Company<'_>,
         pull: PullRequest,
         (said, wanted): (&str, Scope),
-        printed: Printed,
+        behind: (Printed, usize),
     ) -> Result<(Reading, Scope), Refusal> {
         let asked = DiffArgs {
             change: ChangeName::PullRequest(pull.reference.clone()),
@@ -267,7 +272,7 @@ impl DiffArgs {
             on_behalf: None,
             into: Some(PathBuf::new()),
         };
-        asked.reading(place, pull, said, printed)
+        asked.reading(place, pull, said, behind)
     }
 
     /// `pull` as [`Asked::reading`] gives it.
@@ -276,7 +281,7 @@ impl DiffArgs {
         place: &crate::Company<'_>,
         pull: PullRequest,
         said: &str,
-        printed: Printed,
+        (printed, taken): (Printed, usize),
     ) -> Result<(Reading, Scope), Refusal> {
         let cwd = env::current_dir()
             .map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
@@ -295,7 +300,8 @@ impl DiffArgs {
             (&github, &source),
             (&cwd, &state, linted, &runs),
         )?;
-        asked.reading(said, followed, printed)
+        let length = place.build().review_length()?;
+        asked.reading(said, followed, (printed, Room { length, taken }))
     }
 
     /// What was named; a number whose change has a pull request stands for that one.

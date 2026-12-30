@@ -309,7 +309,7 @@ impl Bench {
         })
     }
 
-    fn asks<T>(
+    pub(crate) fn asks<T>(
         &self,
         search: &dyn Search,
         runner: &dyn CommandRunner,
@@ -505,6 +505,7 @@ fn a_look_that_began_early_is_the_one_question_to_github() -> Outcome {
     };
     let repo = "acme/tool".parse()?;
     let there = sends(Ok(Machine {
+        program: None,
         call: Reach::Program(Vec::new()),
         opens: Duration::ZERO,
         silent: Duration::ZERO,

@@ -540,12 +540,17 @@ impl Shelf {
     /// What the commits gave that a command pointed at in a clone. Whoever wrote them is not known, so nothing else is told by
     /// them.
     pub fn pointed(&self) -> Shelf {
+        // This machine alone builds them.
+        let read_by = ReadBy {
+            target: None,
+            ..self.read_by.clone()
+        };
         Shelf {
             folder: self.folder.join(POINTED),
             bases: None,
             source: self.source,
-            read_by: self.read_by.clone(),
-            maker: self.maker.clone(),
+            maker: read_by.maker(),
+            read_by,
         }
     }
 

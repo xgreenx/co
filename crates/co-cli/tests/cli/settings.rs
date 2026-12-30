@@ -1843,7 +1843,7 @@ fn the_tests_app_is_the_one_the_sample_names() {
 }
 
 /// One that anyone downloaded, under the name they gave it, and one `co update` installed. Break: refuse the sample to a
-/// program `co update` named alone, and one called `co` serves it; or look for a mistyped command in the tables of a company
+/// program `co update` named alone, and one called `co` serves it; ask one that only reads a commit for settings; or look for a mistyped command in the tables of a company
 /// that is not there.
 #[test]
 fn a_program_without_settings_says_what_is_missing_and_what_comes_next() -> Outcome {
@@ -1865,6 +1865,15 @@ fn a_program_without_settings_says_what_is_missing_and_what_comes_next() -> Outc
         }
         let mistyped = Command::new(installed.program()?).arg("tsak").output()?;
         assert_eq!(mistyped.status.code(), Some(2), "{mistyped:?}");
+        // A machine that only reads code has no company.
+        let commit = "a".repeat(40);
+        let came = installed.program()?.with_file_name("came");
+        let make = Command::new(installed.program()?)
+            .args(["callers", "make", "/nowhere", &commit])
+            .arg(&came)
+            .output()?;
+        let said = String::from_utf8(make.stderr)?;
+        assert!(said.contains("/nowhere") && came.exists(), "{said}");
     }
     Ok(())
 }

@@ -263,6 +263,26 @@ impl Tests {
         self
     }
 
+    /// Each file whose code it names.
+    pub(crate) fn code_files(&self) -> impl Iterator<Item = &str> {
+        let pieces = self.links.pieces.iter().map(|piece| &piece.file);
+        let homes = self.links.packages.values();
+        let targets = homes.flat_map(|home| home.targets.keys());
+        let left_out = self.left_out.iter().map(|(file, _)| file);
+        let files = pieces.chain(targets).chain(left_out).chain(&self.files);
+        files.map(String::as_str)
+    }
+
+    /// Each folder that it names, and each path that code may read: not all of these are files of the commit.
+    pub(crate) fn places(&self) -> impl Iterator<Item = &str> {
+        let pieces = self.links.pieces.iter().flat_map(|piece| &piece.reads);
+        let reads = pieces.chain(self.scripts.values().flatten());
+        let homes = self.links.packages.iter();
+        let homes = homes.flat_map(|(folder, home)| [folder, &home.workspace]);
+        let places = reads.map(|reads| &reads.path).chain(homes);
+        places.map(String::as_str)
+    }
+
     /// The names and the paths in it.
     fn texts(&self) -> impl Iterator<Item = &str> {
         let pieces = self.links.pieces.iter().flat_map(|piece| {

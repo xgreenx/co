@@ -8,6 +8,7 @@ use std::{
     io::Write as _,
     path::PathBuf,
     sync::Arc,
+    thread,
 };
 
 use co_core::{
@@ -29,6 +30,7 @@ use co_messages::messages::{
         Sent,
         Wake,
     },
+    room::Part,
 };
 use co_run::Runs;
 use co_store::{
@@ -41,7 +43,10 @@ use co_store::{
     },
 };
 use co_watch::{
-    duty::Passed,
+    duty::{
+        Duty as _,
+        Passed,
+    },
     overtime::Overtime,
     placeline::PlaceLine,
     rowruns::RowRuns,
@@ -147,6 +152,15 @@ impl Desk {
     /// What a pass at `clock` sent, each with its readers and whether it is a notice.
     fn sends(&self, clock: &str) -> Vec<(Vec<String>, bool, String)> {
         self.at(&format!("2026-12-17T{clock}:00Z"));
+        let Passed::Told(ids) = self.duties.turn(&mut self.overtime()) else {
+            panic!("the turn did not run")
+        };
+        let sent = ids.into_iter().map(|id| self.room.logged(id));
+        sent.map(|sent| (sent.to, sent.notice, sent.text)).collect()
+    }
+
+    /// The duty as a pass now finds it.
+    fn overtime(&self) -> Overtime {
         let [build, queue] = ["build", "queue"].map(|name| self.tasks.root().join(name));
         for folder in [&build, &queue] {
             fs::create_dir_all(folder).unwrap();
@@ -164,19 +178,14 @@ impl Desk {
         .unwrap();
         let runs = RowRuns::of(Some(Runs::at(queue).unwrap()));
         runs.renew(self.tasks.clock().now()).unwrap();
-        let mut duty = Overtime {
+        Overtime {
             store: Arc::clone(self.store.reading()),
             room: Arc::clone(&self.room),
             runs: Arc::new(runs),
             line: Arc::new(line),
             build: Build::at(build),
             sends: self.duties.sends.clone(),
-        };
-        let Passed::Told(ids) = self.duties.turn(&mut duty) else {
-            panic!("the turn did not run")
-        };
-        let sent = ids.into_iter().map(|id| self.room.logged(id));
-        sent.map(|sent| (sent.to, sent.notice, sent.text)).collect()
+        }
     }
 }
 
@@ -341,6 +350,24 @@ fn the_lead_hears_of_a_question_at_the_end_that_nobody_answers() {
     answered.answers("10:45", "Oven", "reviews");
     assert_eq!(answered.sends("10:50"), []);
     assert_eq!(answered.open(COOK), 0);
+}
+
+/// Break: look at the duty's pace alone, and an answered question keeps its member for minutes.
+#[test]
+fn an_answer_in_the_talk_has_the_duty_look_at_once() {
+    let desk = Desk::kitchen(&[OVEN]);
+    desk.takes("10:00", "Oven");
+    let news = desk.overtime().news().expect("its news");
+    let mut news = news.expect("it hears of answers");
+    news.wait().expect("the first look");
+    thread::scope(|scope| {
+        let waits = scope.spawn(move || news.wait());
+        desk.requests("10:10", "Oven");
+        desk.room.moved(Part::Store);
+        desk.answers("10:45", "Oven", "reviews");
+        desk.room.moved(Part::Store);
+        waits.join().expect("the wait").expect("the answer");
+    });
 }
 
 /// A question at the end of a time is over once its row is no longer its member's: it is taken back, and the lead hears

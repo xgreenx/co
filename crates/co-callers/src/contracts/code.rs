@@ -197,6 +197,12 @@ impl<'t> Code<'t> {
         self.declared.get(&id).is_some_and(|one| one.node.is_type())
     }
 
+    /// Whether the declaration `id` is a variable or a constant.
+    pub(crate) fn is_value(&self, id: Id) -> bool {
+        let declared = self.declared.get(&id);
+        declared.is_some_and(|one| one.node.is("VariableDeclaration"))
+    }
+
     /// The contract that declares `id`.
     pub(crate) fn around(&self, id: Id) -> Option<&Contract<'t>> {
         self.contracts.get(&self.declared.get(&id)?.of?)

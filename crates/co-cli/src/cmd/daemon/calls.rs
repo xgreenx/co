@@ -33,6 +33,7 @@ use std::{
 use co_core::{
     Home,
     Refusal,
+    Sha,
     StartsAlone as _,
     TEAM_LEAD,
     daemon::{
@@ -48,6 +49,7 @@ use co_messages::{
 };
 use co_run::{
     JOB,
+    PROGRAM,
     Relayed,
 };
 use co_sys::NewSession as _;
@@ -56,6 +58,8 @@ use super::installed::Installed;
 
 /// How long a caller has to say what it wants.
 const SAYS: Duration = Duration::from_secs(5);
+/// How many digits a commit has.
+const COMMIT: usize = 40;
 /// How many calls stand at once; one more is closed. The other machine has fewer places, and a run may wait for one.
 const MOST: usize = 64;
 
@@ -144,15 +148,28 @@ impl Calls {
         stream.set_read_timeout(Some(SAYS)).map_err(lost)?;
         let mut word = [0; JOB.len()];
         stream.read_exact(&mut word).map_err(lost)?;
-        if word != *JOB {
-            return Err(Refusal::new(format!("{asker} names no call")));
-        }
+        let nothing = || Refusal::new(format!("{asker} names no call"));
+        // The caller names its own commit, since a job and the program that does it speak alike only then.
+        let program = match &word {
+            JOB => None,
+            PROGRAM => {
+                let mut commit = [0; COMMIT];
+                stream.read_exact(&mut commit).map_err(lost)?;
+                let commit = str::from_utf8(&commit).ok();
+                let commit = commit.and_then(|commit| commit.parse::<Sha>().ok());
+                Some(commit.ok_or_else(nothing)?)
+            }
+            _ => return Err(nothing()),
+        };
         stream.set_read_timeout(None).map_err(lost)?;
         tracing::info!(%asker, "co daemon: a run is handed to the other machine");
         // In a session of its own it outlives this daemon, and the run with it.
         let mut call = Command::new(&self.program);
-        call.args(["run", "call"])
-            .stdin(OwnedFd::from(stream))
+        call.args(["run", "call"]);
+        if let Some(commit) = program {
+            call.args(["--program", commit.as_str()]);
+        }
+        call.stdin(OwnedFd::from(stream))
             .stdout(Stdio::null())
             .new_session();
         call.start_alone()

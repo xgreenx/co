@@ -12,6 +12,7 @@
 )]
 
 mod alone;
+mod answered;
 mod arguments;
 mod build;
 mod cases;
@@ -67,6 +68,12 @@ mod walk;
 mod workspaces;
 
 pub use alone::Alone;
+pub use answered::{
+    Answered,
+    MOST_PACKED,
+    NotRead,
+    Question,
+};
 pub use build::BuildError;
 pub use co_facts::Find;
 pub use compiled::{
@@ -126,11 +133,13 @@ pub use reaches::{
     EntryTraces,
     Kind,
     Named,
+    Namer,
     Place,
     Reaches,
     Source,
     Step,
     Trace,
+    Upward,
     WIDE,
     Way,
 };

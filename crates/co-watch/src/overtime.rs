@@ -8,6 +8,7 @@ use std::{
         BTreeSet,
     },
     fmt,
+    io,
     sync::Arc,
     time::Duration,
 };
@@ -49,7 +50,10 @@ use co_store::{
         Absent,
         Roster,
     },
-    store::ReadStore,
+    store::{
+        ReadStore,
+        StoreError,
+    },
     task::{
         Clock,
         Helped,
@@ -70,8 +74,10 @@ use serde::{
 use crate::{
     duty::{
         Duty,
+        News,
         PassError,
         Tell,
+        news::CountNews,
     },
     placeline::PlaceLine,
     rowruns::RowRuns,
@@ -81,7 +87,7 @@ use crate::{
     },
 };
 
-/// How often the duty looks: often enough beside the least time that points give.
+/// How often the duty looks: often enough beside the least time that points give. An answer has it look at once.
 const PACE: Duration = Duration::from_secs(5 * 60);
 
 /// The duty: a pass over the taken rows of the open tasks.
@@ -264,11 +270,56 @@ impl Look {
     }
 }
 
+/// The answers in the rows' talks to why a time ran out: each new one ends the question to its member.
+struct AnswerNews {
+    /// The changes of the store.
+    changes: Box<dyn News>,
+    store: Arc<ReadStore>,
+    /// How many there were at the last look; none before the first.
+    seen: Option<usize>,
+}
+
+impl AnswerNews {
+    fn count(&self) -> Result<usize, StoreError> {
+        let tasks = self.store.tasks()?.tasks;
+        let open = tasks.iter().filter(|task| task.open());
+        let late = |task: &Arc<Task>| {
+            let answers = task.notes().filter(|note| note.told.late.is_some());
+            answers.count()
+        };
+        Ok(open.map(late).sum())
+    }
+}
+
+impl News for AnswerNews {
+    fn wait(&mut self) -> io::Result<()> {
+        loop {
+            self.changes.wait()?;
+            // An error here would end the news for good; the pace still brings a pass.
+            let now = self.count().inspect_err(
+                |error| tracing::warn!(%error, "co_watch::overtime: whether a member answered did not read"),
+            );
+            let Ok(now) = now else { continue };
+            if self.seen.replace(now) != Some(now) {
+                return Ok(());
+            }
+        }
+    }
+}
+
 impl Duty for Overtime {
     const NAME: &'static str = "overtime";
     const EVERY: Duration = PACE;
     type Told = OvertimeTold;
     type Error = PassError;
+
+    fn news(&self) -> io::Result<Option<Box<dyn News>>> {
+        Ok(Some(Box::new(AnswerNews {
+            changes: Box::new(CountNews::of_the_store(&self.room)),
+            store: Arc::clone(&self.store),
+            seen: None,
+        })))
+    }
 
     fn pass(
         &mut self,
