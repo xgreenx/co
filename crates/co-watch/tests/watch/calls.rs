@@ -1168,7 +1168,8 @@ fn a_push_gives_the_seat_to_its_last_reader_while_free_and_else_to_the_role() {
                 panic!("one hears at {checks:?}: {calls:?}")
             };
             assert_eq!(to, told, "{decision:?} {state:?}");
-            let again = text.contains("your review again") && text.contains("--since");
+            let again = text.contains("your review again")
+                && text.contains("since your last verdict");
             assert_eq!(again, told == FIRST, "{text}");
             if told == SECOND {
                 let ask = seats.take(SECOND, None).unwrap();
@@ -1192,7 +1193,7 @@ fn a_reader_asked_again_hears_nothing_of_whom_it_replaced() {
     let told = seats.turn();
     let (_, ask) = told.iter().find(|(to, _)| to == SECOND).unwrap();
     assert!(
-        ask.contains("your review again") && ask.contains("--since"),
+        ask.contains("your review again") && ask.contains("since your last verdict"),
         "{ask}"
     );
     assert!(!ask.contains(&name(FIRST)), "{ask}");
@@ -1213,7 +1214,7 @@ fn a_reader_asked_again_hears_whose_changes_stand_beside_its_own() {
     let told = seats.turn();
     let (_, ask) = told.iter().find(|(to, _)| to == ARCHITECT).unwrap();
     assert!(
-        ask.contains("your review again") && !ask.contains("--since"),
+        ask.contains("your review again") && !ask.contains("since your last verdict"),
         "{ask}"
     );
     assert!(

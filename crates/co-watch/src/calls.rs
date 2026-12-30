@@ -805,9 +805,13 @@ impl Words {
             })
             .collect();
         let ask = |what: &str, since: bool| {
+            let written = match since {
+                true => "what changed since your last verdict",
+                false => "the change",
+            };
             let read = match pr {
                 ChangeName::PullRequest(_) => format!(
-                    "{take} writes the change and the form of your review to files, and `co verdict {pr}` hands the form in \
+                    "{take} writes {written} and the form of your review to files, and `co verdict {pr}` hands the form in \
                      and ends this ask."
                 ),
                 ChangeName::Number(_) => format!(
