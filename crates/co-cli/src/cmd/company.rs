@@ -122,6 +122,7 @@ use co_review::{
 };
 use co_store::{
     Plan,
+    Row,
     called::called,
     order::Subtask,
     roster::{
