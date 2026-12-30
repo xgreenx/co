@@ -6,6 +6,7 @@ use std::{
 };
 
 use co_core::{
+    ActionSummed,
     PrSettled,
     PrState,
 };
@@ -177,5 +178,63 @@ fn the_tasks_tell_whose_a_row_is_and_what_is_over() -> Result<(), Box<dyn Error>
     let by_number: Action = "architect/review/C-0001".parse()?;
     assert!(endings.is_over(&by_number)?);
     assert_eq!(endings.shown(&by_number)?, request);
+    Ok(())
+}
+
+/// Breaks: lose the summary of a review once a request shows its change; read an older one; or go by the name that the change
+/// was given under, and whoever had it before counts as the last.
+#[test]
+fn a_review_keeps_its_summary_and_its_holder_once_a_request_shows_it()
+-> Result<(), Box<dyn Error>> {
+    let folder = TaskFolder::open();
+    let task = folder.staffed().id;
+    let (numbered, request) = (
+        "architect/review/C-0001",
+        Action::review("architect", pull(URL).into()),
+    );
+    let sums_up = |action: &str, text: &str| {
+        let summed = ActionSummed {
+            action: action.to_owned(),
+            text: text.to_owned(),
+        };
+        folder.append(&task, &session("local_architect"), summed.into(), None)
+    };
+    sums_up(numbered, "Half of it.")?;
+    folder.numbers(&task, "local_developer");
+    let store = folder.store().reading();
+    let text = || -> Result<Option<String>, Box<dyn Error>> {
+        let task = request.task(store)?.ok_or("its task")?;
+        Ok(task.summary_of(&request).map(|one| one.text.clone()))
+    };
+    assert_eq!(text()?.as_deref(), Some("Half of it."));
+    sums_up(numbered, "All of it.")?;
+    assert_eq!(text()?.as_deref(), Some("All of it."));
+
+    let holds = |at: u8, action: &str| {
+        format!(
+            r#"{{"v": 1, "kind": "holds", "at": "2026-12-17T1{at}:00:00+00:00", "session": "local_{at}", "conversation": "c-{at}", "actions": ["{action}"]}}"#
+        )
+    };
+    let hired = |chat: u8| {
+        format!(
+            r#"{{"v": 1, "kind": "hired", "at": "2026-12-17T09:00:00+00:00", "session": "local_{chat}", "name": "arch-{chat}", "role": "architect"}}"#
+        )
+    };
+    let staff = [
+        hired(0),
+        hired(1),
+        holds(0, &request.to_string()),
+        holds(1, numbered),
+    ];
+    let staff = staff.join("\n");
+    let roster: Roster = staff.parse()?;
+    for (chat, has) in [("local_0", false), ("local_1", true)] {
+        for named in [numbered.to_owned(), format!("{URL}#architect")] {
+            let of = request.task(store)?.ok_or("its task")?;
+            let by = (&roster, chat);
+            let lets = Endings::of(store).lets_sum_up(by, &of, &named.parse()?)?;
+            assert_eq!(lets, has, "{chat} {named}");
+        }
+    }
     Ok(())
 }

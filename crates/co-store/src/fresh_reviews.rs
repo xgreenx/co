@@ -55,6 +55,10 @@ impl Switches for FreshReviews {
         [
             ("for", members.is_anybody()),
             ("rest", rest.is_some()),
+            (
+                "rest.summed_before",
+                rest.is_some_and(|rest| rest.summed_before.is_some()),
+            ),
             ("leads", leads.is_some()),
         ]
         .map(|(key, is_on)| (key.to_owned(), is_on.into()))
@@ -71,6 +75,9 @@ pub struct FreshRest {
     /// How long after its last call the cache holds it.
     #[serde(deserialize_with = "unsigned_duration::required::deserialize")]
     pub cached: Duration,
+    /// How long before the cache ends an unfinished action's summary is asked for; never where the company does not say.
+    #[serde(default, deserialize_with = "unsigned_duration::optional::deserialize")]
+    pub summed_before: Option<Duration>,
 }
 
 /// `[leads]`: the conversation of a team lead that is too long to read again at each call.
@@ -141,18 +148,21 @@ struct Written {
     leads: Option<FreshLeads>,
 }
 
-/// Numbers of reviews of which the latest comes first.
+/// Why the numbers of the file do not go together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
-#[error("`latest` is {latest}, less than `after`, {after}")]
-struct LatestFirst {
-    after: NonZeroU8,
-    latest: NonZeroU8,
+enum Amiss {
+    /// The latest number of reviews comes first.
+    #[error("`latest` is {latest}, less than `after`, {after}")]
+    LatestFirst { after: NonZeroU8, latest: NonZeroU8 },
+    /// A summary would be asked for as soon as a turn ends.
+    #[error("`summed_before` is {before:?}, no less than `cached`, {cached:?}")]
+    SummedAtOnce { before: Duration, cached: Duration },
 }
 
 impl TryFrom<Written> for FreshReviews {
-    type Error = LatestFirst;
+    type Error = Amiss;
 
-    fn try_from(written: Written) -> Result<FreshReviews, LatestFirst> {
+    fn try_from(written: Written) -> Result<FreshReviews, Amiss> {
         let Written {
             members,
             after,
@@ -160,8 +170,17 @@ impl TryFrom<Written> for FreshReviews {
             rest,
             leads,
         } = written;
+        if let Some(FreshRest {
+            cached,
+            summed_before: Some(before),
+            ..
+        }) = rest
+            && before >= cached
+        {
+            return Err(Amiss::SummedAtOnce { before, cached });
+        }
         match latest < after {
-            true => Err(LatestFirst { after, latest }),
+            true => Err(Amiss::LatestFirst { after, latest }),
             false => Ok(FreshReviews {
                 members,
                 after,

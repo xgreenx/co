@@ -482,6 +482,7 @@ const UNMEASURED: &[(&str, &str)] = &[
     ("conflicts", "git tries each merge in a clone"),
     ("costs", "it reads the hours that a version served"),
     ("daily", "it reads the numbers of a cluster"),
+    ("cache-ends", "it reads transcripts"),
     ("dayreader", "it reads transcripts"),
     (
         "deploys",

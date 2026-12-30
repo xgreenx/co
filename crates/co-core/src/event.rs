@@ -400,6 +400,15 @@ pub struct Summed {
     pub text: String,
 }
 
+/// How far a member came with an action that is no work on a plan row, such as a review, for whoever goes on with it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionSummed {
+    /// The action's key.
+    pub action: String,
+    /// The text.
+    pub text: String,
+}
+
 /// How a plan row builds a point of the owner: the newest answer of a row to a point holds.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PointAnswered {
@@ -1919,6 +1928,7 @@ bodies! {
     Leftover => "leftover",
     LookLater => "look-later",
     Summed => "summed",
+    ActionSummed => "action-summed",
     LookTaken => "look-taken",
     LookGiven => "look-given",
     LookWaits => "look-waits",
