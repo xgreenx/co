@@ -109,7 +109,7 @@ enum Step {
 /// A stored conversation whose cache is about to end.
 struct Due {
     keeper: Action,
-    /// All that it knows and that is not over.
+    /// What it knows best of all and that is not over.
     all: Vec<Action>,
     /// Those of them that have no summary of what it knows.
     unsummed: Vec<Action>,
@@ -269,18 +269,14 @@ impl<C: Chats> Exchange<C> {
         Ok((due, next))
     }
 
-    /// Whether `member` can say how far `action` is: it stands in its role, and wrote no part of the change that it reviews.
-    fn can_sum_up(&self, member: &Member, action: &Action) -> Result<bool, Refusal> {
-        let position = CompanyRoles::position_of;
-        if position(&member.role) != position(action.role.as_str()) {
-            return Ok(false);
-        }
+    /// Whether `member` may read what a conversation knows of `action`: it wrote no part of the change that this reviews.
+    fn may_read(&self, member: &Member, action: &Action) -> Result<bool, Refusal> {
         let (Act::Review { change, .. } | Act::Cover(change)) = &action.act else {
             return Ok(true);
         };
         let store = self.store.reading();
         let Some(task) = action.task(store).map_err(Refusal::of)? else {
-            return Ok(false);
+            return Ok(true);
         };
         let own = task.member_id(&member.session);
         let tasks = store.tasks().map_err(Refusal::of)?;
@@ -322,10 +318,13 @@ impl<C: Chats> Exchange<C> {
                 {
                     continue;
                 }
-                let mut can = true;
-                // It reads all of them, not those alone that it writes of.
-                for action in &one.all {
-                    can &= self.can_sum_up(member, action)?;
+                let position = CompanyRoles::position_of;
+                let stands =
+                    |one: &Action| position(one.role.as_str()) == position(&member.role);
+                let mut can = one.unsummed.iter().all(stands);
+                // It reads all that lies there, not that alone which it writes of.
+                for action in known {
+                    can &= self.may_read(member, action)?;
                 }
                 if can {
                     let loan = self.loan((conversations, roster), session, &one, now)?;
@@ -518,9 +517,12 @@ impl<C: Chats> Exchange<C> {
             self.notes(&loan.conversation, own, Way::Back)?;
             own.move_to(&loan.file)?;
         }
-        let lines = [loan.line(session, now.into(), &[])];
-        self.store
-            .write(|write| write.add_rows(&lines, "returned"))?;
+        // Once: a person's stop from before the line holds the chat no more.
+        if self.store.reading().roster()?.lent.contains_key(session) {
+            let lines = [loan.line(session, now.into(), &[])];
+            self.store
+                .write(|write| write.add_rows(&lines, "returned"))?;
+        }
         let read = self.chats.read_since(session, loan.at)?;
         let tell = Loan::returns(session, &read);
         if tell.is_none() {

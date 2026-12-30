@@ -8,6 +8,8 @@ use std::{
 use co_core::{
     ActionSummed,
     PrLinked,
+    PrSettled,
+    PrState,
     Summed,
 };
 use co_fixtures::{
@@ -137,6 +139,9 @@ fn a_free_chat_sums_up_a_stored_conversation_and_gets_its_own_back() -> Outcome 
     // The message is not known to be out.
     case.told = told;
     assert_eq!(case.pass("2026-12-17T12:54:00Z")?, tells);
+    let staff = case.folder.store().read_log("staff")?;
+    let lines = staff.lines().filter(|line| line.contains(r#""lent""#));
+    assert_eq!(lines.count(), 2, "a stop given since the first one holds");
     assert_eq!(case.pass("2026-12-17T12:55:00Z")?, []);
     assert!(tells[0].address == READER.session && tells[0].text.contains(MESSAGE));
     let (text, inode) = found(&stored)?;
@@ -215,10 +220,15 @@ fn who_wrote_a_change_gets_no_conversation_of_its_review() -> Outcome {
     Ok(())
 }
 
-/// Break: go by what the author would write alone, and it reads the review of its change, which has its summary, beside a row.
+/// Break: go by what the author would write alone, and it reads the review of its change, which has its summary or
+/// is over, beside a row.
 #[test]
 fn who_wrote_a_change_gets_no_conversation_that_knows_its_review_too() -> Outcome {
-    for (author, asks) in [(WORKER, false), (READER, true)] {
+    for (author, merged, asks) in [
+        (WORKER, false, false),
+        (WORKER, true, false),
+        (READER, false, true),
+    ] {
         let mut case = Case::open()?;
         fs::write(case.build.path().join("fresh.toml"), RULE)?;
         case.folder.create("Shop", &session("local_manager"));
@@ -240,6 +250,13 @@ fn who_wrote_a_change_gets_no_conversation_that_knows_its_review_too() -> Outcom
         };
         let reader = session(READER.session);
         case.folder.append("T-0001", &reader, summed.into(), None)?;
+        if merged {
+            let merged = PrSettled {
+                url: pull(REQUEST).into(),
+                state: PrState::Merged,
+            };
+            case.folder.append("T-0001", &reader, merged.into(), None)?;
+        }
         case.next_of(&READER, BELL)?;
         assert_eq!(case.pass(NOW)?.len(), 1);
         case.pass("2026-12-17T12:11:00Z")?;
