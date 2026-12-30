@@ -78,7 +78,12 @@ use co_messages::{
 };
 use co_review::fresh::FreshStart;
 use co_roles::roles::TaskPin;
-use co_session::prompt::Prompted;
+use co_session::{
+    course::Assigned,
+    prompt::Prompted,
+    session::SessionId,
+    transcript::Transcript,
+};
 use co_staff::{
     card::{
         Card,
@@ -137,6 +142,7 @@ use serde::{
 };
 use std::{
     collections::BTreeMap,
+    error::Error,
     ffi::OsStr,
     fmt,
     io::{
@@ -293,7 +299,7 @@ pub enum StaffCommand {
 #[derive(Debug, Args)]
 pub struct ListArgs {
     /// each member's session, name, role, hire time, state, unread count, and the action of its chat with what that waits
-    /// for, as JSON
+    /// for, as JSON; in the caller's own row also what its chat is to run on, and whether its last call ran on something else
     #[arg(long)]
     pub json: bool,
 }
@@ -316,14 +322,33 @@ struct WithChat {
     /// What that waits for; left out where the move is the member's.
     #[serde(skip_serializing_if = "Option::is_none")]
     waits: Option<String>,
+    /// In the caller's own row: what its chat is to run on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    runs_on: Option<RunsOn>,
+}
+
+/// What a chat is to run on.
+#[derive(Serialize)]
+struct RunsOn {
+    #[serde(flatten)]
+    assigned: Assigned,
+    /// Whether its last call ran on something else.
+    astray: bool,
 }
 
 impl WithChats {
-    /// `list` with what `chats` tells, by session.
-    fn of(list: StaffList, chats: &BTreeMap<String, InChat>) -> WithChats {
+    /// `list` with what `chats` tells, by session, and what the chat of the caller's session `runs_on`.
+    fn of(
+        list: StaffList,
+        chats: &BTreeMap<String, InChat>,
+        mut runs_on: Option<(String, RunsOn)>,
+    ) -> WithChats {
         let staff = list.staff.into_iter().map(|member| {
             let chat = chats.get(&member.session);
             WithChat {
+                runs_on: runs_on
+                    .take_if(|(session, _)| *session == member.session)
+                    .map(|(_, runs_on)| runs_on),
                 action: chat.map(|chat| chat.action.act.short()),
                 waits: chat.and_then(|chat| chat.waits.clone()),
                 member,
@@ -337,6 +362,41 @@ impl WithChats {
 
     fn to_json(&self) -> Result<String, serde_json::Error> {
         StoreJson { ascii: false }.write(self)
+    }
+}
+
+impl Company<'_> {
+    /// The caller's session with what its chat is to run on; none for a caller outside a session, or one that `list` does not hold. A conversation
+    /// without a call yet strays from nothing.
+    fn runs_on(
+        &self,
+        list: &StaffList,
+        store: &ReadStore,
+    ) -> Result<Option<(String, RunsOn)>, Refusal> {
+        let unread = |error: &dyn Error| Refusal::new(error.to_string());
+        let Ok(Session { id: session, .. }) = self.session() else {
+            return Ok(None);
+        };
+        let Some(member) = list.staff.iter().find(|row| row.session == *session) else {
+            return Ok(None);
+        };
+        let settings = self.build().role_settings().map_err(|e| unread(&e))?;
+        let Some(settings) = settings.get(&member.role) else {
+            return Ok(None);
+        };
+        let assigned = Assigned::of(settings);
+        let transcript = match self.conversation(store)? {
+            Some(conversation) => {
+                let id: SessionId = conversation.parse().map_err(|e| unread(&e))?;
+                let projects = self.home()?.claude_projects();
+                Transcript::of_session(&projects, &id).map_err(|e| unread(&e))?
+            }
+            None => None,
+        };
+        let last = transcript.map(|transcript| transcript.last_on());
+        let last = last.transpose().map_err(|e| unread(&e))?.flatten();
+        let astray = last.is_some_and(|on| !assigned.is(&on));
+        Ok(Some((session.clone(), RunsOn { assigned, astray })))
     }
 }
 
@@ -387,7 +447,15 @@ impl CliCommand for StaffArgs {
                                 tracing::warn!(%error, "co staff list: what each chat holds did not read, so the list says nothing of it");
                                 BTreeMap::new()
                             });
-                    WithChats::of(staff, &chats)
+                    let runs_on = ctx
+                        .company
+                        .reader()
+                        .and_then(|store| ctx.company.runs_on(&staff, store));
+                    let runs_on = runs_on.unwrap_or_else(|error| {
+                        tracing::warn!(%error, "co staff list: what the caller's chat is to run on did not read, so the list says nothing of it");
+                        None
+                    });
+                    WithChats::of(staff, &chats, runs_on)
                         .to_json()
                         .map_err(|e| Refusal::new(format!("co staff list: {e}")))?
                         + "\n"

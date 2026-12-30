@@ -3,6 +3,7 @@
 mod asked;
 mod call;
 mod company;
+mod course;
 mod cut;
 mod fixture;
 mod kept;

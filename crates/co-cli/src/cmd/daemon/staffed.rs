@@ -2,7 +2,10 @@
 //! session as the hearing finds it, and the open rows each owns in the open tasks' plans.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     path::PathBuf,
     sync::Arc,
 };
@@ -14,7 +17,10 @@ use co_core::{
     SessionRecords,
 };
 use co_messages::members::KeptStaff;
-use co_session::transcript::Transcript;
+use co_session::{
+    course::Assigned,
+    transcript::Transcript,
+};
 use co_staff::servers::WakeServers;
 use co_store::{
     Plan,
@@ -22,6 +28,7 @@ use co_store::{
     store::ReadStore,
 };
 use co_watch::{
+    astray::Assigns,
     ring::RingState,
     safeguards::{
         Row,
@@ -179,5 +186,49 @@ impl Given for WakeGiven {
             WakeServers::default()
         });
         servers.names().map(str::to_owned).collect()
+    }
+}
+
+/// What `roles.toml` in this build folder gives each member that Claude Code runs.
+pub struct RoleAssigns {
+    /// The build folder.
+    pub build: Build,
+    /// The members.
+    pub staff: Arc<KeptStaff>,
+}
+
+impl Assigns for RoleAssigns {
+    fn assigned(&self) -> BTreeMap<String, Assigned> {
+        let settings = match self.build.role_settings() {
+            Ok(settings) => settings,
+            Err(error) => {
+                tracing::warn!(%error, "co daemon: what each chat is to run on does not read");
+                return BTreeMap::new();
+            }
+        };
+        let members = match self.staff.members() {
+            Ok(members) => members,
+            Err(why) => {
+                tracing::warn!(
+                    "co daemon: what each chat is to run on does not read: {why}"
+                );
+                return BTreeMap::new();
+            }
+        };
+        let directory = &members.directory;
+        let standing = directory
+            .staff
+            .iter()
+            .map(|(session, role)| (session.as_str(), role.as_str()));
+        // The manager may hold the role in the tasks alone.
+        let manager = directory.manager().map(|session| (session, MANAGER));
+        standing
+            .chain(manager)
+            .filter(|(session, _)| !directory.launched.contains(*session))
+            .filter_map(|(session, role)| {
+                let assigned = Assigned::of(settings.get(role)?);
+                Some((directory.label(session).to_owned(), assigned))
+            })
+            .collect()
     }
 }

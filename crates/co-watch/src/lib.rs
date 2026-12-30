@@ -16,6 +16,7 @@ pub mod alone;
 pub mod alsochanged;
 pub mod appapprovals;
 pub mod approved;
+pub mod astray;
 pub mod authorless;
 pub mod authors;
 mod awaited;
