@@ -217,9 +217,15 @@ impl Command for TakeArgs {
         let Took { task, row, .. } = &took;
         // The rows of an empty conversation are taken again in it.
         if !took.anew {
-            let rows = [row].into_iter().chain(&took.joined).map(|row| Subtask {
+            let rows = [row].into_iter().chain(&took.joined).map(Row::id);
+            // The conversation of a row that is taken again is that of all it was taken with.
+            let own = task.row_takes.get(row.id()).map(|take| &take.name);
+            let piece = task.piece_of(row.id()).into_iter().filter(|one| {
+                again && task.row_takes.get(*one).map(|take| &take.name) == own
+            });
+            let rows = rows.chain(piece).map(|row| Subtask {
                 task: id.clone(),
-                row: row.id().to_owned(),
+                row: row.to_owned(),
             });
             // The key of a row is that of the role which works on it.
             let member = roster.by_session(&co.session.id);

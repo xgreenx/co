@@ -104,7 +104,7 @@ use crate::{
 };
 
 /// The folder beside the conversations of a file for each chat whose exchange is under way, by its session.
-const MOVES: &str = ".moves";
+pub(crate) const MOVES: &str = ".moves";
 /// How soon a chat is looked at again that something keeps as it is.
 const AGAIN: Duration = Duration::from_secs(60);
 /// The room that the message which starts a chat keeps for its own words, among those that its last conversation read: a hook
@@ -282,6 +282,9 @@ pub struct Told {
     /// The stored conversations that were asked, by the actions that keep them.
     #[serde(default)]
     pub(crate) asked: BTreeMap<Action, Asked>,
+    /// When old stored conversations were looked for last.
+    #[serde(default)]
+    pub(crate) looked: Option<Timestamp>,
 }
 
 /// The duty that exchanges the conversations of chats.
@@ -533,26 +536,23 @@ impl Conversations {
         now: Timestamp,
     ) -> Result<Found, Refusal> {
         let action = &one.action;
-        // An action may stand in several: the one that was laid there last goes on.
+        // An action may stand in several: the one that was begun for it goes on, else the one that was laid there last.
         let kept = roster
             .kept_by(action)
             .filter(|first| one.fits(roster.content(first)))
             .map(|first| (first, self.stored(first)))
             .filter(|(_, stored)| stored.is_file() && !(is_away && stored == away))
-            .max_by_key(|(_, stored)| {
-                fs::metadata(stored).and_then(|file| file.modified()).ok()
+            .max_by_key(|(first, stored)| {
+                let laid = fs::metadata(stored).and_then(|file| file.modified());
+                (*first == action, laid.ok())
             });
-        // By its own key first, where it can stay under the one that it has no more. The row that keeps the chat's conversation
-        // is left to that one.
+        // By its own key, where it can stay under the one that it has no more. What keeps the chat's conversation is left to that
+        // one.
         let under_own = |known: &[Action]| -> Vec<Action> {
             let taken = one.kept_by.as_ref();
             let others = known.iter().filter(|one| *one != action);
-            let own = [action].into_iter().chain(others).cloned();
-            let mut own: Vec<Action> = own.collect();
-            if taken != Some(action) && Action::keeper(&own) == taken {
-                own.retain(|one| Some(one) != taken);
-            }
-            own
+            let others = others.filter(|one| Some(*one) != taken);
+            [action].into_iter().chain(others).cloned().collect()
         };
         let own = self.stored(action);
         let mut found = Found {
@@ -626,6 +626,11 @@ pub(crate) enum Way {
 }
 
 impl<C: Chats> Exchange<C> {
+    /// The extension that each of the [noted](Exchange::noted) has beside a conversation in the store.
+    pub(crate) fn beside_stored(&self) -> impl Iterator<Item = String> {
+        self.noted.iter().map(|folder| folder.replace('/', "-"))
+    }
+
     /// Moves what the hooks know of `conversation`, which lies in a chat, beside the one in the store at `stored`, or back. It
     /// goes before the conversation, so after a stop in between too little is known of one, never what another one read.
     pub(crate) fn notes(
@@ -648,7 +653,7 @@ impl<C: Chats> Exchange<C> {
 
     /// Moves the conversation at `from` to `to`, and what the hooks know of it before: that lies beside a stored one, and in the
     /// cache under the former name of one that a chat left.
-    fn carry(&self, from: &Path, to: &Path) -> Result<(), Refusal> {
+    pub(crate) fn carry(&self, from: &Path, to: &Path) -> Result<(), Refusal> {
         let is_left = from.starts_with(self.home.claude_projects());
         let left = from.file_stem().filter(|_| is_left);
         for folder in &self.noted {
@@ -676,7 +681,7 @@ impl<C: Chats> Exchange<C> {
     }
 
     /// A free name beside the conversation in the store at `stored`, by the moment `now`.
-    fn beside(stored: &Path, now: Timestamp) -> Result<PathBuf, Refusal> {
+    pub(crate) fn beside(stored: &Path, now: Timestamp) -> Result<PathBuf, Refusal> {
         let mut names = (now.as_millisecond()..)
             .map(|at| stored.with_extension(format!("{at}.jsonl")));
         let free = names.find(|name| !name.exists());
@@ -1282,6 +1287,17 @@ impl<C: Chats> Duty for Exchange<C> {
         }
         told.back.clear();
         told.lent.retain(|session, _| loans.contains_key(session));
+        let moved = moves.values();
+        let moved = moved.flat_map(|one| one.kept_by.iter().chain([&one.action]));
+        let busy = moved.chain(loans.values().map(|one| &one.keeper));
+        let busy: BTreeSet<Action> = busy.cloned().collect();
+        let is_misfiled = self
+            .puts_right(&conversations, &roster, &busy, now)
+            .unwrap_or_else(|why| {
+                tracing::warn!(%why, "a stored conversation keeps the name of another action");
+                true
+            });
+        self.waits |= is_misfiled;
         let mut waiting = BTreeMap::new();
         moves.retain(|session, one| {
             let stays = one.is_written(session, &roster) || !one.lies();
@@ -1364,6 +1380,13 @@ impl<C: Chats> Duty for Exchange<C> {
             }
         }
         tells.extend(self.go_on_all(&conversations, (&roster, told), &mut loans, now));
+        // What an exchange has moved is not all in the staff log yet, and what stepped aside for a misfiled one may be a row's own.
+        if !is_misfiled
+            && moves.is_empty()
+            && let Err(why) = self.deletes_old(&conversations, (&roster, told), now)
+        {
+            tracing::warn!(%why, "old stored conversations are not looked for");
+        }
         // The files of those that were started go at the next pass, which knows that the messages are out.
         self.waits |= !told.started.is_empty();
         Ok(tells)
