@@ -27,7 +27,7 @@ use co_store::store::ReadStore;
 
 use super::{
     have::Have,
-    witness::Around,
+    witness::Steps,
 };
 use crate::{
     Company,
@@ -116,40 +116,41 @@ impl Opening<'_> {
             };
             shown.opened.push(source.shown(&self.screen));
         }
-        for (what, place) in named {
-            shown.opened.push(self.opened(what, place).map_err(unread)?);
-        }
+        let mut came: Vec<Place> = Vec::new();
         if let Some(event) = event {
             let firings = Firings::of(event, self.transcripts).map_err(unread)?;
             shown.fired = Some(u32::try_from(firings.count).unwrap_or(u32::MAX));
-            for fired in firings.places {
-                let place = Place {
-                    session: fired.session,
-                    entry: fired.entry,
-                    quote: fired.text,
-                };
-                shown
-                    .places
-                    .push(self.opened("came at", &place).map_err(unread)?);
-            }
+            came.extend(firings.places.into_iter().map(|fired| Place {
+                session: fired.session,
+                entry: fired.entry,
+                quote: fired.text,
+            }));
         }
+        let all = named.iter().map(|(_, place)| *place).chain(&came);
+        let all = all.map(|place| (&*place.session, &*place.entry));
+        let steps = Steps::of(self.transcripts, all).map_err(unread)?;
+        let named = named.into_iter();
+        let opened = named.map(|(what, place)| self.opened(&steps, what, place));
+        shown.opened.extend(opened);
+        let came = came.iter();
+        shown.places = came
+            .map(|place| self.opened(&steps, "came at", place))
+            .collect();
         Ok(shown)
     }
 
-    fn opened(&self, what: &str, place: &Place) -> io::Result<Opened> {
-        let around = Around::entry(self.transcripts, &place.session, &place.entry)?;
-        let left_out = around
-            .as_ref()
-            .and_then(|around| around.left_out(&self.screen));
+    fn opened(&self, steps: &Steps<'_>, what: &str, place: &Place) -> Opened {
+        let around = steps.at(&place.session, &place.entry);
+        let left_out = around.and_then(|around| around.left_out(&self.screen));
         let quote =
             left_out.unwrap_or_else(|| self.screen.shown(format!("\"{}\"", place.quote)));
-        Ok(Opened {
+        Opened {
             place: format!("{what}: {quote}"),
             text: around.map_or_else(
                 || GONE.to_owned(),
-                |around| around.shown(&self.screen).to_string(),
+                |around| around.clone().shown(&self.screen).to_string(),
             ),
-        })
+        }
     }
 
     fn message(&self, id: &str) -> String {

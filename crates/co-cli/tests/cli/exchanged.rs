@@ -1,0 +1,352 @@
+//! What the daemon answers and does for a member whose chat changes its conversation, over a store and the records of its
+//! processes.
+
+use std::{
+    collections::BTreeMap,
+    error::Error,
+    fs,
+    process,
+    slice,
+    sync::Arc,
+};
+
+use co_cli::cmd::daemon::{
+    Daemon,
+    exchanging::{
+        ChatProcesses,
+        LiveChats,
+    },
+    fresh::Freshness,
+    hearing::StoreHearing,
+    pressing::LiveLooks,
+};
+use co_core::{
+    At,
+    Body,
+    Build,
+    ChangeName,
+    Home,
+    Pid,
+    Refusal,
+    SessionRecord,
+    SystemClock,
+    Taken,
+    daemon::{
+        Caller,
+        Handler as _,
+        Reply,
+        Route as _,
+        StoreId,
+    },
+};
+use co_fixtures::{
+    store::git,
+    tasks::{
+        TaskFolder,
+        URL,
+        pull,
+        session,
+        takes,
+    },
+};
+use co_ledger::times::Waits;
+use co_messages::{
+    answer::Identify,
+    envelope::Asking,
+    members::KeptStaff,
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        room::Room,
+    },
+};
+use co_review::fresh::{
+    Due,
+    FreshAsk,
+    FreshRoute,
+    Over,
+};
+use co_store::{
+    action::Act,
+    roster::{
+        Began,
+        Change,
+        Holds,
+        Roster,
+    },
+};
+use co_watch::{
+    calls::{
+        CallBoard,
+        Followed,
+        OpenSeat,
+    },
+    conversations::exchange::Chats as _,
+    duty::news::Bell,
+};
+use serde_json::value::to_raw_value;
+use tempfile::TempDir;
+
+use crate::{
+    ran::short_home,
+    ten_rows::link_sample,
+    writes::{
+        CALLER,
+        Seat,
+    },
+};
+
+type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+
+/// The member of the staffed task whose chat it is.
+const DEV: &str = "local_developer";
+/// The conversation that its processes run.
+const RUNS: &str = "7d0c1f9e-5b2a-4c3d-8e4f-000000000001";
+/// Another one, of nobody's processes.
+const OTHER: &str = "7d0c1f9e-5b2a-4c3d-8e4f-000000000002";
+/// When the first began, before all that the task's log tells.
+const BEGAN: &str = "2026-01-01T09:00:00+00:00";
+
+/// A caller of the member, whose processes run [`RUNS`].
+struct Runs;
+
+impl Identify for Runs {
+    fn asking(&self, caller: &Caller) -> Result<Asking, Refusal> {
+        Seat(Some(DEV)).asking(caller)
+    }
+
+    fn conversation(&self, _: &Caller, _: &Roster) -> Option<String> {
+        Some(RUNS.to_owned())
+    }
+}
+
+/// The staffed task in a company that exchanges the chats of its developers.
+struct Case {
+    folder: TaskFolder,
+    home: TempDir,
+    task: String,
+    daemon: Daemon,
+    room: Arc<Room>,
+    staff: Arc<KeptStaff>,
+    board: CallBoard,
+}
+
+impl Case {
+    fn open() -> Outcome<Case> {
+        let folder = TaskFolder::open();
+        let task = folder.staffed().id;
+        let home = short_home();
+        git(folder.suite().root(), &["init", "-q", "-b", "tasks"]);
+        fs::write(folder.root().join(".git"), "gitdir: ../.git\n")?;
+        let build = folder.suite().root().join("settings");
+        link_sample(&build);
+        let routing = build.join("routing.toml");
+        let table = fs::read_to_string(&routing)?;
+        fs::remove_file(&routing)?;
+        let anew =
+            table.replacen("fresh_start = [\"dev-2\"]", "fresh_start = \"all\"", 1);
+        assert_ne!(anew, table);
+        fs::write(&routing, anew)?;
+        let set = "for = [\"developer\"]\nbegins = \"begins.jsonl\"\n";
+        fs::write(build.join("exchange.toml"), set)?;
+        fs::write(
+            build.join("begins.jsonl"),
+            r#"{"sessionId":"{conversation}","cwd":"{cwd}"}"#,
+        )?;
+        let daemon = Daemon::at(
+            &Build::at(&build),
+            Home::at(home.path()),
+            Some(folder.root().to_owned()),
+        )?;
+        let history = History {
+            tasks: "9a8b7c".into(),
+            log: Vec::new(),
+        };
+        let mailroom =
+            Mailroom::start(&home.path().join("messages"), &history, BEGAN.parse()?)?;
+        let staff = Arc::new(KeptStaff::of(Arc::clone(folder.shared().reading())));
+        let case = Case {
+            room: Arc::new(Room::of(mailroom)),
+            staff,
+            board: CallBoard::of(Waits::default().into()),
+            folder,
+            home,
+            task,
+            daemon,
+        };
+        case.logs(Change::Hired {
+            at: BEGAN.parse()?,
+            session: DEV.to_owned(),
+            name: "dry-developer".to_owned(),
+            role: "developer".to_owned(),
+            harness: "claude".to_owned(),
+        })?;
+        Ok(case)
+    }
+
+    fn logs(&self, change: Change) -> Outcome {
+        let store = self.folder.store();
+        store.write(|write| write.add_rows(slice::from_ref(&change), "staff"))?;
+        Ok(())
+    }
+
+    /// The staff log says that the member runs [`RUNS`], which knows the row `Page`.
+    fn runs(&self) -> Outcome {
+        self.logs(Change::Began(Began {
+            at: BEGAN.parse()?,
+            session: DEV.to_owned(),
+            conversation: RUNS.to_owned(),
+            empty: true,
+        }))?;
+        self.logs(Change::Holds(Holds {
+            at: BEGAN.parse()?,
+            session: DEV.to_owned(),
+            conversation: RUNS.to_owned(),
+            actions: vec![format!("developer/work/{}/Page", self.task).parse()?],
+            begun: false,
+            given: Vec::new(),
+        }))
+    }
+
+    /// The member has the seat of a review that its conversation does not know.
+    fn has_a_seat(&self) -> Outcome {
+        let since: At = jiff::Timestamp::now().into();
+        let seat = format!(r#"{{"group":["developer"],"name":null,"since":"{since}"}}"#);
+        let change = ChangeName::from(pull(URL));
+        let mut seat: OpenSeat = serde_json::from_str(&seat)?;
+        seat.to = Some(DEV.to_owned());
+        seat.act = Some(Act::Review {
+            change: change.clone(),
+            seat: None,
+        });
+        let followed = Followed {
+            task: self.task.clone(),
+            author: "local_peer".to_owned(),
+            seats: vec![seat],
+            ..Followed::default()
+        };
+        self.board
+            .show(BTreeMap::from([(change, followed)]), BTreeMap::new());
+        Ok(())
+    }
+
+    fn looks(&self) -> LiveLooks {
+        let staff = Arc::clone(&self.staff) as _;
+        self.daemon.looks(&self.room, &self.daemon.github(), staff)
+    }
+
+    /// What the daemon answers the member, whose program names `conversation` and `clears` it.
+    fn due(&self, conversation: &str, clears: bool) -> Outcome<Option<Due>> {
+        let freshness = Freshness {
+            looks: self.looks(),
+            room: Arc::clone(&self.room),
+            store: Arc::clone(self.folder.shared()),
+            identify: Arc::new(Runs),
+            home: Home::at(self.home.path()),
+            id: StoreId::of(self.folder.root())?,
+            board: self.board.clone(),
+            next: Bell::hung().0,
+        };
+        let ask = to_raw_value(&FreshAsk {
+            conversation: conversation.to_owned(),
+            clears,
+        })?;
+        match freshness.handle(&CALLER, FreshRoute::NAME, &ask) {
+            Reply::Answer(answer) => Ok(serde_json::from_str(answer.get())?),
+            Reply::Refused(why) => Err(why.into()),
+        }
+    }
+
+    /// The members' chats, of which this process runs the member's, in the state `status`.
+    fn chats(&self, status: &str) -> Outcome<LiveChats> {
+        let home = Home::at(self.home.path());
+        let pid = i32::try_from(process::id())?;
+        let own = Pid(pid).read().ok_or("this process")?;
+        let record = SessionRecord {
+            pid: Some(pid),
+            proc_start: Some(own.start().started),
+            session_id: Some(RUNS.to_owned()),
+            host_session_id: Some(DEV.to_owned()),
+            status: Some(status.to_owned()),
+            ..SessionRecord::default()
+        };
+        let records = home.claude_sessions();
+        fs::create_dir_all(&records)?;
+        let record = serde_json::to_vec(&record)?;
+        fs::write(records.join(format!("{pid}.json")), record)?;
+        let hearing =
+            StoreHearing::of(&home, Arc::clone(&self.staff), Arc::new(SystemClock));
+        Ok(LiveChats {
+            looks: self.looks(),
+            board: self.board.clone(),
+            processes: ChatProcesses {
+                hearing: Arc::new(hearing),
+                home,
+            },
+        })
+    }
+
+    fn roster(&self) -> Outcome<Arc<Roster>> {
+        Ok(self.folder.store().reading().roster()?)
+    }
+}
+
+/// Break: write down whatever conversation a member's program names, and the daemon exchanges one that is not the member's.
+#[test]
+fn a_member_is_written_down_for_the_conversation_that_its_processes_run() -> Outcome {
+    let case = Case::open()?;
+    assert_eq!(case.due(OTHER, true)?, None);
+    assert_eq!(case.roster()?.running.get(DEV), None);
+    assert_eq!(case.due(RUNS, true)?, None);
+    let roster = case.roster()?;
+    let running = roster.running.get(DEV).ok_or("it is not written down")?;
+    assert_eq!(running.conversation, RUNS);
+    Ok(())
+}
+
+/// The member worked on a row, took the next one and has a review too. Break: answer the review first, which asks for no
+/// summary: the row waits for one, the review for the row, and nothing starts the chat again.
+#[test]
+fn a_next_row_is_summed_up_for_before_a_review_goes_on() -> Outcome {
+    let case = Case::open()?;
+    let plan = "| row | owner | state |\n|---|---|---|\n\
+                | **Page. one** | dry-developer (took; was free (developer)) | open |\n\
+                | **Wire. two** | dry-developer (took; was free (developer)) | open |\n";
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
+    case.runs()?;
+    let Body::Taken(next) = takes("Wire") else {
+        return Err("a take".into());
+    };
+    let next = Taken {
+        leaves: Some(RUNS.to_owned()),
+        ..*next
+    };
+    for body in [takes("Page"), next.into()] {
+        case.folder.append(&case.task, &session(DEV), body, None)?;
+    }
+    case.has_a_seat()?;
+    let due = case.due(RUNS, false)?.ok_or("nothing is due")?;
+    assert!(matches!(due.over, Over::Took(_)), "{:?}", due.over);
+    let unsummed: Vec<String> = due.unsummed.iter().map(|row| row.row.clone()).collect();
+    assert_eq!(unsummed, ["Page"]);
+    Ok(())
+}
+
+/// Break: leave a chat out while its turn runs, and the exchange looks again after ten minutes, not one.
+#[test]
+fn a_review_that_goes_on_elsewhere_is_named_while_the_turn_runs() -> Outcome {
+    let case = Case::open()?;
+    case.runs()?;
+    case.has_a_seat()?;
+    for status in ["idle", "busy"] {
+        let chats = case.chats(status)?;
+        let next = chats.next()?;
+        let named: Vec<&str> = next.iter().map(|next| &*next.session).collect();
+        assert_eq!(named, [DEV], "{status}");
+        let is_kept = chats.keeps(DEV)?.is_some();
+        assert_eq!(is_kept, status == "busy", "{status}");
+    }
+    Ok(())
+}

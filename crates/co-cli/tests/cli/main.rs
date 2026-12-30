@@ -35,6 +35,7 @@ mod docker;
 mod done;
 mod draftreviews;
 mod duties;
+mod exchanged;
 mod git;
 mod gitssh;
 mod guardruns;

@@ -313,6 +313,12 @@ pub enum Over {
 }
 
 impl Over {
+    /// Whether the chat goes on with it before any review that it has: once another conversation began, nothing tells that a
+    /// row was to have its own.
+    pub fn is_before_reviews(&self) -> bool {
+        matches!(self, Over::Took(_))
+    }
+
     /// When that was.
     pub fn at(&self) -> At {
         match self {

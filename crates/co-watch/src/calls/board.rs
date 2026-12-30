@@ -303,8 +303,9 @@ struct HasSeat {
 impl HasSeat {
     /// The review `action` of the change that has `names`, by the name under which a conversation was given it, and whether the
     /// chat of `member` goes on with it in another conversation than it runs now: in one that knows the review, or for who wrote
-    /// a part of the change in one that knows nothing else. A conversation that began since the reader took the seat last is the
-    /// one that it came to, or chose itself.
+    /// a part of the change in one that knows nothing else. One that knows nothing yet does for a review that no stored one
+    /// knows, but for who wrote a part: only the daemon's word tells that theirs was begun for the review. A conversation that
+    /// began since the reader took the seat last is the one that it came to, or chose itself.
     fn place(
         &self,
         roster: &Roster,
@@ -317,7 +318,8 @@ impl HasSeat {
         let running = roster.running.get(member);
         let is_it = |one: &&Action| one.reviews(names) == Some(&action.role);
         let known = running.map(|running| roster.known_to(member, &running.conversation));
-        let known = known.unwrap_or_default().iter().find(is_it).cloned();
+        let all = known.unwrap_or_default();
+        let known = all.iter().find(is_it).cloned();
         let knows = match self.wrote {
             true => roster.begun_for(member).is_some_and(|one| is_it(&one)),
             false => known.is_some(),
@@ -327,8 +329,11 @@ impl HasSeat {
             true => None,
             false => given.into_iter().find(is_it).cloned(),
         };
-        let moves = !knows && running.is_some_and(|running| running.since < self.took);
-        (known.or(given).unwrap_or(action), moves)
+        let action = known.or(given).unwrap_or(action);
+        let is_new = !self.wrote && all.is_empty() && !roster.is_stored(&action);
+        let moves =
+            !knows && !is_new && running.is_some_and(|running| running.since < self.took);
+        (action, moves)
     }
 }
 

@@ -95,11 +95,6 @@ impl ChatProcesses {
         states.any(|state| state != Some("idle"))
     }
 
-    /// Whether the chat of `session` is at rest: no turn runs in it.
-    pub fn rests(&self, session: &str) -> Result<bool, Refusal> {
-        Ok(!ChatProcesses::work(&self.live(session)?))
-    }
-
     /// What keeps the chat of `session` as it is now; none where nothing does.
     pub fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
         let live = self.live(session)?;
@@ -234,10 +229,11 @@ impl Chats for LiveChats {
         let due = company.due_fresh(&roster, None)?;
         let mut next = Vec::new();
         for (session, took) in self.board.moving(&set, &roster)? {
-            let row = due.get(&session).map(|due| &due.over);
-            // A row that waits goes first: once another conversation began, nothing tells that it was to have its own. The turn
-            // may give the review back still.
-            if !matches!(row, Some(Over::Took(_))) && self.processes.rests(&session)? {
+            // Also while a turn runs there, which keeps the chat: the exchange looks again soon only for one that is named.
+            if !due
+                .get(&session)
+                .is_some_and(|due| due.over.is_before_reviews())
+            {
                 next.push(Next {
                     session,
                     action: took.action,
