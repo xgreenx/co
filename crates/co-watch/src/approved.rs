@@ -455,19 +455,27 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
             yes: &*self.yes,
             config: &set.config,
         };
-        // Whose merge it is, whose word it lacks for that, and the decision that holds for it. Whoever opened one from
+        // Whose merge it is, whose word it lacks for that, the decision that holds for it, and the roles that may still leave
+        // it to the company. Whoever opened one from
         // outside merges it, whatever the table says of the repository.
         let whose = |one: &Followed, head: &Head, said: &Said| {
             if head.outside() {
-                return Ok((Whose::Company, None, None));
+                return Ok((Whose::Company, None, None, Vec::new()));
             }
             let pr = &one.pr;
             let files = self.github.whole_files(pr).map_err(Refusal::of)?;
             let ruling = judge.over(pr, said, files.as_deref(), &NoReviews);
-            match ruling.map_err(Refusal::of)? {
-                Ruling::Company => return Ok((Whose::Company, None, None)),
-                Ruling::Manager(_) => return Ok((Whose::Manager, None, None)),
+            let ruling = ruling.map_err(Refusal::of)?;
+            match ruling {
+                Ruling::Company => return Ok((Whose::Company, None, None, Vec::new())),
+                Ruling::Manager(_) => {
+                    return Ok((Whose::Manager, None, None, Vec::new()));
+                }
                 Ruling::Owner(_) => {}
+            }
+            let awaited = judge.awaited(pr, said, files.as_deref());
+            if !awaited.is_empty() {
+                return Ok((Whose::Company, None, None, awaited));
             }
             let files = || Ok(files.as_deref());
             let unsaid = words.unsaid(&one.task, (pr, &head.sha), said, files)?;
@@ -476,7 +484,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
                 Some(id) if self.yes.holds(pr, id)? => Some(id),
                 _ => None,
             };
-            Ok::<_, Refusal>((Whose::Owner, unsaid, decided))
+            Ok::<_, Refusal>((Whose::Owner, unsaid, decided, awaited))
         };
         let mut seen = BTreeMap::new();
         let mut due = Vec::new();
@@ -531,7 +539,12 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
         self.unread |= !unread.is_empty();
         let directory = self.staff.reach()?.directory;
         let mut lines: BTreeMap<&str, String> = BTreeMap::new();
-        for (one, head, Standing { at, missing, .. }, (whose, unsaid, decided)) in due {
+        for (one, head, standing, (whose, unsaid, decided, awaited)) in due {
+            let Standing {
+                at, mut missing, ..
+            } = standing;
+            missing.extend(awaited);
+            missing.dedup();
             if unread.why(&one.pr).is_some() {
                 // The next pass tells of it, with whether it conflicts.
                 if let Some(kept) = seen.get_mut(&one.pr.to_string()) {

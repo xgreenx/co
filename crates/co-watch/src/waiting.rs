@@ -43,6 +43,7 @@ use co_github::{
     Activity,
     Answers,
     ByPr,
+    FileDiff,
     GitHub,
     GitHubError,
     KeptCarry,
@@ -695,12 +696,20 @@ impl Tells for Look<'_> {
         let listed = requests
             .fresh(pr, self.now)
             .and_then(|(standing, _)| standing.whole_files());
-        let ruling = match listed {
-            Some(files) => judge.over(pr, said, files, &NoReviews),
-            None => judge.ruling(pr, said, &NoReviews),
+        let owners = |files: Option<&[FileDiff]>| {
+            let ruling = judge.over(pr, said, files, &NoReviews)?;
+            // A role that did not approve this commit yet may still leave it to the company.
+            Ok(ruling.is_owners() && judge.awaited(pr, said, files).is_empty())
         };
-        let owners = match ruling {
-            Ok(ruling) => Ok(ruling.is_owners()),
+        let owners = match listed {
+            Some(files) => owners(files),
+            None => outside
+                .github
+                .whole_files(pr)
+                .and_then(|files| owners(files.as_deref())),
+        };
+        let owners = match owners {
+            Ok(owners) => Ok(owners),
             Err(error) if error.limited() => Err(Arc::new(error)),
             Err(error) => return Err(error),
         };

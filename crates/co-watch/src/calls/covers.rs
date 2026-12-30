@@ -4,6 +4,7 @@
 use co_core::{
     Config,
     DecisionId,
+    Group,
     PullRequestRef,
     company::OWNER,
 };
@@ -13,6 +14,7 @@ use co_github::{
 };
 use co_store::task::{
     Lacks,
+    Pin,
     Said,
     Task,
     WordAsked,
@@ -112,6 +114,41 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 )
             })
             .collect())
+    }
+
+    /// The roles whose check may leave the merge of `open` to the company and that did not approve `live`'s commit yet, by
+    /// what the approves that count say, `said`: an approve of an older commit says nothing of this one. None for a proven
+    /// move of a pinned line, which waits for no check.
+    pub(crate) fn silent(
+        &self,
+        config: &Config,
+        (open, live): (&Open, &Live),
+        said: &Said,
+    ) -> Result<Vec<Group>, GitHubError> {
+        let table = &config.approvals.merge;
+        let Some(pr) = open.change.pull_request() else {
+            return Ok(Vec::new());
+        };
+        if open.outside.is_some() && !live.ours {
+            return Ok(Vec::new());
+        }
+        let paths = live.files.iter().map(String::as_str);
+        let mut silent = said.silent(table, &pr.repo, paths);
+        silent.retain(|group| group.iter().all(|role| config.roles.has(role)));
+        if silent.is_empty() || !table.pins.iter().any(|pin| pin.repo == pr.repo) {
+            return Ok(silent);
+        }
+        let now = self.sends.clock.now();
+        let sha = Some(&live.sha);
+        let listed = self.looked.files.list(&*self.github, pr, sha, now)?;
+        let pin = match listed.files() {
+            Some(files) => self.yes.pin(&pr.repo, files)?,
+            None => Pin::Not,
+        };
+        Ok(match pin.groups() {
+            Some(_) => Vec::new(),
+            None => silent,
+        })
     }
 
     /// Whether the merge of `pr` at `live`'s commit is the owner's, whatever the roles say there that did not approve yet.

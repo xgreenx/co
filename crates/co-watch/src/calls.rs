@@ -1302,6 +1302,14 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                     }),
                 }
             }
+            for group in self.silent(config, (open, live), &said)? {
+                let called = vacant
+                    .iter()
+                    .any(|seat| group.iter().all(|role| seat.group.contains(role)));
+                if !called && !answered(&group) {
+                    vacant.push(seat(group));
+                }
+            }
             for role in Self::awaited(task, pr) {
                 let group = vec![role.as_str().to_owned()];
                 let called = vacant.iter().any(|seat| role.is_in(&seat.group));
