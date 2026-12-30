@@ -41,6 +41,9 @@ const MOST: usize = 4;
 pub trait Searches {
     /// The names that it looks for in files, as code writes them. A search in what another program prints has none.
     fn searched(&self) -> Vec<String>;
+
+    /// The folder that it works in, by its own words, else `cwd`, where its shell stands.
+    fn works_in(&self, cwd: Option<&str>, home: &Home) -> Option<PathBuf>;
 }
 
 impl Searches for ToolCall {
@@ -62,6 +65,17 @@ impl Searches for ToolCall {
         }
         names.truncate(MOST);
         names
+    }
+
+    fn works_in(&self, cwd: Option<&str>, home: &Home) -> Option<PathBuf> {
+        let shown = Workplace::of_call(self, home).and_then(|place| match place.by {
+            Shown::Path(path) => Some(path),
+            Shown::Named | Shown::Task | Shown::Folder => None,
+        });
+        let path = shown.or_else(|| cwd.map(PathBuf::from))?;
+        path.ancestors()
+            .find(|part| part.is_dir())
+            .map(Path::to_owned)
     }
 }
 
@@ -124,18 +138,6 @@ fn is_sign(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// The folder that `call` works in, by its own words, else the one its shell stands in.
-fn folder(call: &ToolCall, cwd: Option<&str>, home: &Home) -> Option<PathBuf> {
-    let shown = Workplace::of_call(call, home).and_then(|place| match place.by {
-        Shown::Path(path) => Some(path),
-        Shown::Named | Shown::Task | Shown::Folder => None,
-    });
-    let path = shown.or_else(|| cwd.map(PathBuf::from))?;
-    path.ancestors()
-        .find(|part| part.is_dir())
-        .map(Path::to_owned)
-}
-
 impl Lines {
     /// The line that names `co code`, where `call` searches the clone that it works in for a name which its index holds, and
     /// `conversation` was not told and never used it. What does not read says nothing, logged.
@@ -157,7 +159,7 @@ impl Lines {
         let told = match uses {
             true => None,
             false => {
-                let folder = folder(call, cwd, home)?;
+                let folder = call.works_in(cwd, home)?;
                 let indexed = Indexed::at(&folder, company, |_| None)
                     .inspect_err(|error| {
                         tracing::debug!(%error, "co hook: no index tells the searched names");

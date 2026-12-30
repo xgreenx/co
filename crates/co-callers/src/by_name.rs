@@ -355,6 +355,35 @@ enum Moved {
 }
 
 impl Graph<'_> {
+    /// Who names one of `items`, tests too, those that are `met` left out. A type is named and never called, so what names one
+    /// counts for `start` alone.
+    fn namers(
+        &self,
+        items: &[u32],
+        start: u32,
+        met: &HashSet<u32>,
+    ) -> BTreeMap<u32, Namer> {
+        let mut over: BTreeMap<u32, Namer> = BTreeMap::new();
+        let all = items.iter().flat_map(|item| {
+            let callers = self.all_callers(*item);
+            callers.map(move |names| (*item, names))
+        });
+        let counts = |(item, names): &(u32, Names)| {
+            (names.how != How::Type || *item == start) && !met.contains(&names.by)
+        };
+        for (item, names) in all.filter(counts) {
+            let one = over.entry(names.by).or_insert_with(|| Namer {
+                step: self.step(&names),
+                uses: Vec::new(),
+            });
+            let name = self.name(item);
+            if !one.uses.iter().any(|known| known == name) {
+                one.uses.push(name.to_owned());
+            }
+        }
+        over
+    }
+
     /// The tests that are nearest to `start`.
     fn tests(&self, start: u32) -> NearTests {
         let mut tests = NearTests::default();
@@ -363,23 +392,7 @@ impl Graph<'_> {
         let mut steps = 0;
         while !below.is_empty() {
             steps += 1;
-            let mut over: BTreeMap<u32, Namer> = BTreeMap::new();
-            for item in &below {
-                // A type is named and never called.
-                let counts = |names: &Names| {
-                    (names.how != How::Type || *item == start) && !met.contains(&names.by)
-                };
-                for names in self.all_callers(*item).filter(counts) {
-                    let one = over.entry(names.by).or_insert_with(|| Namer {
-                        step: self.step(&names),
-                        uses: Vec::new(),
-                    });
-                    let name = self.name(*item);
-                    if !one.uses.iter().any(|known| known == name) {
-                        one.uses.push(name.to_owned());
-                    }
-                }
-            }
+            let mut over = self.namers(&below, start, &met);
             met.extend(over.keys());
             if tests.steps > 0 || over.keys().any(|by| self.is_test(*by)) {
                 over.retain(|by, _| self.is_test(*by));
