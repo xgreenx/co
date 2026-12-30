@@ -10,10 +10,7 @@ use std::{
     path::PathBuf,
 };
 
-use co_core::{
-    MANAGER,
-    TEAM_LEAD,
-};
+use co_core::TEAM_LEAD;
 use co_messages::messages::record::Wake;
 use co_session::transcript::Transcript;
 use co_watch::{
@@ -66,7 +63,7 @@ fn listed(fields: &str) -> String {
     )
 }
 
-/// The duty over ada, whose transcript is a file, and the record it keeps.
+/// The duty over ada and bert, whose transcripts are files, and the record it keeps.
 struct Shop {
     folder: TempDir,
     duty: Toolless<Desks, Till>,
@@ -76,11 +73,14 @@ struct Shop {
 impl Shop {
     fn open() -> Shop {
         let folder = tempfile::tempdir().expect("a folder");
-        let ada = folder.path().join("ada.jsonl");
-        fs::write(&ada, "").expect("a transcript");
+        let desks = ["ada", "bert"].map(|member| {
+            let path = folder.path().join(format!("{member}.jsonl"));
+            fs::write(&path, "").expect("a transcript");
+            (member, path)
+        });
         Shop {
             duty: Toolless {
-                staff: Desks(vec![("ada", ada)]),
+                staff: Desks(desks.into()),
                 given: Till,
                 read: Read::default(),
             },
@@ -89,15 +89,19 @@ impl Shop {
         }
     }
 
-    /// What a pass tells after `line` was added.
+    /// What a pass tells after `line` was added to ada's.
     fn after(&mut self, line: &str) -> Vec<Tell> {
-        let path = self.folder.path().join("ada.jsonl");
+        self.add("ada", line);
+        self.pass()
+    }
+
+    fn add(&self, member: &str, line: &str) {
+        let path = self.folder.path().join(format!("{member}.jsonl"));
         let mut file = OpenOptions::new()
             .append(true)
             .open(path)
             .expect("the transcript");
         writeln!(file, "{line}").expect("a line");
-        self.pass()
     }
 
     fn pass(&mut self) -> Vec<Tell> {
@@ -106,43 +110,49 @@ impl Shop {
     }
 }
 
-/// Breaks: tell at the first pass that misses the tool, or at each; forget that the leads heard; tell of one whose
-/// transcript lists no tools yet.
+const CAME: &str = r#""addedNames":["mcp__till__open"]"#;
+const WENT: &str = r#""removedNames":["mcp__till__open"]"#;
+const REFUSED: &str =
+    r#""failedMcpServers":[{"name":"till","errorCode":"503","error":"100 are open"}]"#;
+
+/// Breaks: tell at the first pass that misses the tool, or at each; tell of each member alone; leave out what the
+/// server answered; tell of one whose transcript lists no tools yet.
 #[test]
-fn the_leads_hear_once_of_a_member_whose_session_stays_without_a_given_tool() {
+fn a_lead_hears_once_of_a_server_with_every_member_that_lacks_its_tools() {
     let mut shop = Shop::open();
     assert_eq!(shop.pass(), [], "nothing listed yet");
-    assert_eq!(
-        shop.after(&listed(r#""addedNames":["WebSearch"]"#)),
-        [],
-        "it may be late"
-    );
+    shop.add("bert", &listed(REFUSED));
+    assert_eq!(shop.after(&listed(REFUSED)), [], "it may be late");
 
     let tells = shop.pass();
-    let to: Vec<&str> = tells.iter().map(|tell| tell.address.as_str()).collect();
-    assert_eq!(to, [MANAGER, TEAM_LEAD]);
-    for tell in &tells {
-        assert!(tell.notice && tell.wake == Wake::Now, "{tell:?}");
-        assert!(
-            tell.text.contains("ada") && tell.text.contains("`till`"),
-            "{}",
-            tell.text
-        );
+    let [tell] = &tells[..] else {
+        panic!("one message: {tells:?}");
+    };
+    assert_eq!(tell.address, TEAM_LEAD);
+    assert!(!tell.notice && tell.wake == Wake::Now, "{tell:?}");
+    for part in ["ada, bert", "`till`", "100 are open"] {
+        assert!(tell.text.contains(part), "{part}: {}", tell.text);
     }
     assert_eq!(shop.pass(), [], "told once");
+}
 
-    assert_eq!(
-        shop.after(&listed(r#""addedNames":["mcp__till__open"]"#)),
-        [],
-        "it has it"
-    );
-    assert_eq!(
-        shop.after(&listed(
-            r#""addedNames":[],"removedNames":["mcp__till__open"]"#
-        )),
-        []
-    );
-    assert_eq!(shop.pass().len(), 2, "lost again");
+/// Breaks: tell again for a member that comes to lack the tools while another does, also where the one that was told
+/// of has them again; never tell again once all had them.
+#[test]
+fn a_lead_hears_again_only_after_every_member_had_the_tools() {
+    let mut shop = Shop::open();
+    shop.add("bert", &listed(CAME));
+    assert_eq!(shop.after(&listed(REFUSED)), []);
+    assert_eq!(shop.pass().len(), 1, "ada lacks it");
+
+    shop.add("bert", &listed(WENT));
+    assert_eq!(shop.after(&listed(CAME)), [], "bert lacks it now");
+    assert_eq!(shop.pass(), [], "the server was told of");
+
+    shop.add("bert", &listed(CAME));
+    assert_eq!(shop.pass(), [], "all have it");
+    assert_eq!(shop.after(&listed(WENT)), [], "it may be late");
+    assert_eq!(shop.pass().len(), 1, "lost again");
 }
 
 /// Breaks: read a transcript again that did not grow; keep what one said that grew.
@@ -162,5 +172,5 @@ fn a_transcript_that_did_not_grow_is_not_read_again() {
     assert_eq!(shop.pass(), [], "it says what it said");
 
     assert_eq!(shop.after(""), [], "read again, it may be late");
-    assert_eq!(shop.pass().len(), 2, "it lacks the tool");
+    assert_eq!(shop.pass().len(), 1, "it lacks the tool");
 }

@@ -35,3 +35,23 @@ fn the_last_entry_that_names_a_tool_says_whether_the_session_has_it() {
         );
     }
 }
+
+/// Breaks: take the answer of another server, or the first that a server gave.
+#[test]
+fn the_last_answer_of_a_server_that_a_session_did_not_reach_is_read() {
+    let refused = |server: &str, error: &str| {
+        format!(
+            r#"{{"type":"attachment","attachment":{{"type":"deferred_tools_delta","failedMcpServers":[{{"name":"{server}","errorCode":"503","error":"{error}"}}]}}}}"#
+        )
+    };
+    let lines = [
+        refused("till", "closed"),
+        refused("till", "full"),
+        refused("tray", "gone"),
+    ];
+    let transcripts = Transcripts::new();
+    let transcript = transcripts.recorded(&lines.each_ref().map(String::as_str));
+    let answer = |server| transcript.failure_of(server).expect("it reads");
+    assert_eq!(answer("till").as_deref(), Some("full"));
+    assert_eq!(answer("oven"), None);
+}

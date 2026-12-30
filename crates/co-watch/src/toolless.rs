@@ -1,6 +1,6 @@
-//! Members whose session lacks the tools of a server that each member is given: the leads hear of one once, as it still
-//! lacks them a pass later, and once more only after it had them again. A server answers seconds after a session began,
-//! so what the first pass misses may only be late.
+//! Members whose session lacks the tools of a server that each member is given: a team lead hears of a server once, with
+//! every member that still lacks its tools a pass later and with what the server answered, and once more only after no
+//! member lacked them. A server answers seconds after a session began, so what the first pass misses may only be late.
 
 use std::{
     collections::{
@@ -15,7 +15,11 @@ use std::{
     time::Duration,
 };
 
-use co_core::IfThere as _;
+use co_core::{
+    IfThere as _,
+    TEAM_LEAD,
+};
+use co_messages::messages::record::Wake;
 use co_session::transcript::Transcript;
 use jiff::Timestamp;
 use serde::{
@@ -79,7 +83,7 @@ impl Read {
     }
 }
 
-/// Each member and server whose tools a pass missed, with whether the leads heard.
+/// Each member and server whose tools a pass missed, with whether a lead heard of that server since all had its tools.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToollessTold(BTreeMap<String, BTreeMap<String, bool>>);
 
@@ -95,39 +99,63 @@ impl<S: Staffed + Send + 'static, G: Given + Send + 'static> Duty for Toolless<S
         told: &mut ToollessTold,
         _: Timestamp,
     ) -> Result<Vec<Tell>, Infallible> {
-        let servers = self.given.servers();
-        let mut before = mem::take(&mut told.0);
+        let before = mem::take(&mut told.0);
         let last = mem::take(&mut self.read);
+        let members = self.staff.transcripts();
         let mut tells = Vec::new();
-        for (member, transcript) in self.staff.transcripts() {
-            let mut kept = before.remove(&member).unwrap_or_default();
-            kept.retain(|server, _| servers.contains(server));
-            for server in &servers {
-                let has = self.read.has(&last, &transcript, server).unwrap_or_else(|error| {
+        for server in self.given.servers() {
+            let missed =
+                |member: &str| before.get(member).and_then(|kept| kept.get(&server));
+            let mut lacking = Vec::new();
+            for (member, transcript) in &members {
+                let has = self.read.has(&last, transcript, &server).unwrap_or_else(|error| {
                     tracing::warn!(%error, path = %transcript.path().display(), "co daemon: a transcript's tools do not read");
                     None
                 });
-                match has {
-                    None => {}
-                    Some(true) => drop(kept.remove(server)),
-                    Some(false) => match kept.get_mut(server) {
-                        None => drop(kept.insert(server.clone(), false)),
-                        Some(heard) if !*heard => {
-                            *heard = true;
-                            tells.extend(Tell::leads(&format!(
-                                "**{member}'s session has no tool of `{server}`**, which `wake.toml` gives each member. \
-                                 A session gets its tools as it starts: look whether the server answers, then start \
-                                 the session anew."
-                            )));
-                        }
-                        Some(_) => {}
-                    },
+                if !has.unwrap_or(missed(member).is_none()) {
+                    lacking.push((member, transcript));
                 }
             }
-            if !kept.is_empty() {
-                told.0.insert(member, kept);
+            let mut heard = before.values().any(|kept| kept.get(&server) == Some(&true));
+            let still: Vec<_> = lacking
+                .iter()
+                .filter(|(member, _)| missed(member).is_some())
+                .collect();
+            if !heard && let Some((_, latest)) = still.last() {
+                let names: Vec<&str> =
+                    still.iter().map(|(member, _)| member.as_str()).collect();
+                tells.push(lacks(&server, &names, latest));
+                heard = true;
+            }
+            for (member, _) in lacking {
+                told.0
+                    .entry(member.clone())
+                    .or_default()
+                    .insert(server.clone(), heard);
             }
         }
         Ok(tells)
     }
+}
+
+/// The word that `members` lack the tools of `server`, with what it answered the session of `transcript`.
+fn lacks(server: &str, members: &[&str], transcript: &Transcript) -> Tell {
+    let answer = transcript.failure_of(server).unwrap_or_else(|error| {
+        tracing::warn!(%error, path = %transcript.path().display(), "co daemon: a server's answer does not read");
+        None
+    });
+    let why = answer.map_or_else(
+        || "Their transcripts name no error of it".to_owned(),
+        |answer| format!("It answered: `{}`", answer.replace('`', "'")),
+    );
+    Tell::act(
+        TEAM_LEAD,
+        format!(
+            "**No tool of `{server}` in the sessions of {}**, which `wake.toml` gives each member. {why}. Mend the \
+             server: a session reaches it again by itself or at its next start. You hear of it again only after every \
+             session had its tools.",
+            members.join(", ")
+        ),
+        Wake::Now,
+    )
 }
