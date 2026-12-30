@@ -39,4 +39,6 @@ for commit in "$folder"/clippy/*/commit; do
   cp "$version/target/release/co-clippy" "$new/co-clippy-${version##*/}"
 done
 sha256sum "$new"/co-clippy-* | sed 's/ .*//' | sha256sum | cut -c1-16 > "$new/clippy"
+# A folder without its `co` stands there where somebody cleaned files: `mv` would lay the new one into it.
+rm -rf "${programs:?}/$co"
 mv "$new" "$programs/$co"

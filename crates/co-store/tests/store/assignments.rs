@@ -301,6 +301,11 @@ fn a_change_has_one_reader_under_both_names() -> Outcome {
     case.assigns(READER, NUMBER)?;
     case.releases(READER, other)?;
     assert_eq!(case.reads()?, None);
+    for name in [NUMBER, other] {
+        case.assigns(READER, name)?;
+    }
+    case.releases(READER, other)?;
+    assert_eq!(case.reads()?, None, "it had the seat under both");
     Ok(())
 }
 

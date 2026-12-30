@@ -505,21 +505,30 @@ fn the_call_goes_to_an_address_and_trusts_the_pinned_key_alone() -> Outcome {
     let address = folder.path().join("address");
     let co = COMMIT.parse()?;
     assert_eq!(
-        Machine::of(folder.path(), &co),
+        Machine::of(folder.path(), Some(&co)),
         Err(Stays::Shut("there is no other machine".to_owned()))
+    );
+    // Whoever has no other machine hears that, not which program it would lack.
+    assert_eq!(
+        Machine::of(folder.path(), None),
+        Machine::of(folder.path(), Some(&co))
     );
     for no_address in ["-oProxyCommand=x\n", "example.com\n", ""] {
         fs::write(&address, no_address)?;
         let refused =
             Stays::Here("the other machine's address is no IP address".to_owned());
         assert_eq!(
-            Machine::of(folder.path(), &co),
+            Machine::of(folder.path(), Some(&co)),
             Err(refused),
             "{no_address:?}"
         );
     }
     fs::write(&address, "192.0.2.7\n")?;
-    let Reach::Program(call) = Machine::of(folder.path(), &co)?.call else {
+    assert!(matches!(
+        Machine::of(folder.path(), None),
+        Err(Stays::Here(why)) if why.contains("built from no commit")
+    ));
+    let Reach::Program(call) = Machine::of(folder.path(), Some(&co))?.call else {
         panic!("a program makes the call");
     };
     fs::write(folder.path().join("run-key"), "")?;

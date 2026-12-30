@@ -2118,7 +2118,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         let have = self.staff.seats(&set)?;
         let moved = self.moved(&open, &have)?;
         // What the staff log hears of this pass, and the seats that it judged nothing of.
-        let (mut lines, mut unjudged) = (Vec::new(), BTreeSet::new());
+        let (mut assigned, mut unjudged) = (Vec::new(), BTreeSet::new());
         // What the asks say that stay out.
         let mut stand = BTreeSet::new();
         for one in &open {
@@ -2200,7 +2200,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 }
                 seen.push(seated.shows);
                 tells.extend(seated.tells);
-                lines.extend(seated.assigned.map(Change::from));
+                assigned.extend(seated.assigned.map(Change::from));
             }
             if let ([call], [seat]) = (out.as_mut_slice(), seen.as_slice())
                 && changes.is_empty()
@@ -2222,7 +2222,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
             );
             calls.insert(url, out);
         }
-        lines.extend(Self::released(&have, (&open, &calls), &unjudged, now));
+        // A release ends each seat that its member has of the change, so it stands before what this pass gives.
+        let mut lines = Self::released(&have, (&open, &calls), &unjudged, now);
+        lines.extend(assigned);
         let writes = |write: &mut Write<'_>| write.add_rows(&lines, "seats");
         if !lines.is_empty() {
             self.store.write(writes)?;

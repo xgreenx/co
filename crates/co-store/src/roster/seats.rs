@@ -121,8 +121,9 @@ pub(crate) struct Given {
 pub(crate) struct Seats {
     /// The last member of each.
     given: BTreeMap<(SeatOf, Group), Given>,
-    /// The releases of a seat that was assigned under another name: a change has its number before a request shows it.
-    renamed: Vec<(SeatOf, String, At)>,
+    /// The last release of each by each member. The seat may stand here under another name too: a change has its number before a
+    /// request shows it.
+    released: BTreeMap<(SeatOf, String), At>,
 }
 
 impl Seats {
@@ -153,12 +154,9 @@ impl Seats {
         let Some(of) = SeatOf::act(&released.action.act) else {
             return;
         };
-        let before = self.given.len();
         self.given
             .retain(|(seat, _), given| *seat != of || given.session != released.session);
-        if self.given.len() == before {
-            self.renamed.push((of, released.session, released.at));
-        }
+        self.released.insert((of, released.session), released.at);
     }
 
     /// Each with its group, once under the name that `shown` gives what it is of.
@@ -173,10 +171,10 @@ impl Seats {
                 ..given.clone()
             };
             let of = SeatOf::act(&given.action.act);
-            for (seat, session, at) in &self.renamed {
-                if of.as_ref() == Some(seat) && *session == given.session {
-                    given.at.retain(|given| given > at);
-                }
+            let released = of.clone().zip(Some(given.session.clone()));
+            if let Some(at) = released.and_then(|by| self.released.get(&by)) {
+                // One pass releases a seat before it gives the next, at one time.
+                given.at.retain(|given| given >= at);
             }
             let key = (of, group.clone());
             let Some(other) = seats.get_mut(&key) else {

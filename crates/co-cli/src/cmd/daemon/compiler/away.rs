@@ -279,11 +279,16 @@ impl AwayCompiler {
         Ok(())
     }
 
-    /// Has it brought there at once, beside all else.
+    /// Has it brought there at once, beside all else, where the settings name another machine.
     pub fn begins(self: Arc<Self>) -> io::Result<()> {
         let Some(co) = self.co.clone() else {
             return Ok(());
         };
+        if let Ok(lanes) = Lanes::if_there(&self.own.build)
+            && lanes.as_ref().and_then(Lanes::machine).is_none()
+        {
+            return Ok(());
+        }
         let brings = move || {
             if let Err(why) = self.brings(&co) {
                 tracing::warn!(%why, "the first run brings this version to the other machine");
