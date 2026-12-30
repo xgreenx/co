@@ -122,6 +122,7 @@ use co_review::{
 };
 use co_store::{
     Plan,
+    Row,
     called::called,
     order::Subtask,
     roster::{
@@ -746,6 +747,10 @@ impl Post<'_, '_> {
             row,
         })?;
         if let RowOfPr::Taken(taken) = row {
+            let staff = co.store.roster()?;
+            let member = staff.by_session(&co.session.id);
+            let rows = [&taken.row].into_iter().chain(&taken.joined).map(Row::id);
+            self.place.given_rows(co.store, member, task, rows);
             self.puts_points(co, task, taken.row.id())?;
             self.taken(co, taken, taken.task.member_id(&co.session.id))?;
         }

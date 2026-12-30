@@ -4,7 +4,9 @@ use std::process::ExitCode;
 
 use clap::Args;
 use co_core::{
+    CompanyRoles,
     Refusal,
+    TaskId,
     daemon::ask,
 };
 use co_messages::{
@@ -17,6 +19,8 @@ use co_store::{
         Action,
         NamedAction,
     },
+    order::Subtask,
+    roster::Member,
     store::Store,
 };
 use co_watch::conversations::{
@@ -84,6 +88,29 @@ impl Command for ActionArgs {
 }
 
 impl Company<'_> {
+    /// Writes down that the conversation of the command was given the work on `rows` of `task`, which `member` took: the key of a
+    /// row is that of the role which works on it. Nothing for who is no member.
+    pub(crate) fn given_rows<'r>(
+        &self,
+        store: &Store,
+        member: Option<&Member>,
+        task: &TaskId,
+        rows: impl IntoIterator<Item = &'r str>,
+    ) {
+        let Some(member) = member else {
+            return;
+        };
+        let role = CompanyRoles::position_of(&member.role);
+        let work = rows.into_iter().map(|row| {
+            let row = Subtask {
+                task: task.clone(),
+                row: row.to_owned(),
+            };
+            Action::work(role, row)
+        });
+        self.given(store, work);
+    }
+
     /// Writes down that the conversation of the command was given `actions`. They are taken by then: a line that is not
     /// written leaves them so, and the next take of the same ones writes it.
     pub(crate) fn given(&self, store: &Store, actions: impl IntoIterator<Item = Action>) {
