@@ -8,10 +8,7 @@ use co_core::{
     SlackTime,
     SlackWorkspace,
 };
-use jiff::{
-    SignedDuration,
-    Timestamp,
-};
+use jiff::Timestamp;
 use serde::Deserialize;
 
 use crate::{
