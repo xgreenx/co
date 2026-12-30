@@ -1118,7 +1118,7 @@ impl Company<'_> {
                 exchanges: exchanges.as_ref(),
             };
             let worked = fresh
-                .worked_in(&listing.tasks, Some(&member.session))
+                .worked_in(&*write, &listing.tasks, Some(&member.session))?
                 .remove(&member.session)
                 .filter(|_| wanted.said.joins.is_none())
                 .unwrap_or_default();

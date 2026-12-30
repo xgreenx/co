@@ -433,7 +433,10 @@ impl Company<'_> {
         }
         let session = &member.session;
         let tasks = self.store.tasks()?.tasks;
-        let worked = fresh.worked_in(&tasks, Some(session)).remove(session);
+        let store = self.store.as_ref();
+        let worked = fresh
+            .worked_in(store, &tasks, Some(session))?
+            .remove(session);
         let worked = worked.unwrap_or_default();
         let elsewhere = kept.into_iter().filter_map(|row| {
             let left = fresh.goes_back((member, &worked), &row)?;

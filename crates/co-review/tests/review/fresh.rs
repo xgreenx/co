@@ -315,8 +315,8 @@ fn nobody_begins_anew_whom_the_company_does_not_name() -> Outcome {
     ] {
         let desk = desk(served)?;
         desk.hire("dev-row", role, "claude")?;
-        let free = format!("free ({role})");
-        desk.plan(&[("A", &free, "any", "done"), ("B", &free, "any", "open")])?;
+        let taken = format!("dev-row (took; was free ({role}))");
+        desk.plan(&[("A", &taken, "any", "done"), ("B", &taken, "any", "open")])?;
         if known {
             desk.begins("dev-row", "c-1", HEARD, false)?;
             desk.gives("dev-row", &["A"])?;
@@ -650,8 +650,8 @@ fn a_conversation_that_began_with_a_piece_ends_at_the_next_one() -> Outcome {
 #[test]
 fn a_next_piece_let_go_ends_no_conversation() -> Outcome {
     let desk = desk(ForWhom::Every(Every::All))?;
-    let free = "free (developer)";
-    desk.plan(&[("A", free, "any", "open"), ("B", free, "any", "open")])?;
+    let taken = "dev-row (took; was free (developer))";
+    desk.plan(&[("A", taken, "any", "open"), ("B", taken, "any", "open")])?;
     desk.begins("dev-row", "c-1", HEARD, false)?;
     let desk = desk.later();
     desk.write_as("dev-row", takes("A"))?;
@@ -666,6 +666,47 @@ fn a_next_piece_let_go_ends_no_conversation() -> Outcome {
     };
     desk.write_as("dev-row", by_word)?;
     assert_eq!(desk.over()?, [""; 0], "A may be in work");
+    Ok(())
+}
+
+/// A next piece that a team lead drops, ends or takes back before the turn is over is nobody's next one: the chat stays in its
+/// conversation, and another piece may be taken. Break: go by the member's own let-go alone.
+#[test]
+fn a_next_piece_that_a_lead_ends_ends_no_conversation() -> Outcome {
+    let (free, taken) = ("free (developer)", "dev-row (took; was free (developer))");
+    for (owner, state, back) in [
+        (taken, "dropped", false),
+        (taken, "done", false),
+        (free, "open", true),
+    ] {
+        let desk = desk(ForWhom::Every(Every::All))?;
+        desk.hire("lead", TEAM_LEAD, "claude")?;
+        let plan = |desk: &Desk, owner, state| {
+            desk.plan(&[
+                ("A", taken, "any", "open"),
+                ("B", owner, "any", state),
+                ("C", free, "any", "open"),
+            ])
+        };
+        plan(&desk, taken, "open")?;
+        desk.begins("dev-row", "c-1", HEARD, false)?;
+        let desk = desk.later();
+        desk.write_as("dev-row", takes("A"))?;
+        desk.write_as("dev-row", moves_on("B", "c-1"))?;
+        assert_eq!(desk.over()?, [format!("took row `B` of {}", desk.task)]);
+        match back {
+            true => desk.write_as("lead", leaves("B", None))?,
+            false => {
+                let dropped = (state == "dropped").then_some("it moves on");
+                desk.logs_end("lead", "B", dropped)?;
+            }
+        }
+        plan(&desk, owner, state)?;
+        assert_eq!(desk.over()?, [""; 0], "{owner}, {state}");
+        desk.stand(&["A"], &Next::Approve(Vec::new()))?;
+        assert!(desk.begins_anew("C")?, "{owner}, {state}");
+        assert_eq!(desk.over()?, [format!("took row `C` of {}", desk.task)]);
+    }
     Ok(())
 }
 
@@ -1195,6 +1236,8 @@ fn reviews_end_no_conversation() -> Outcome {
 #[test]
 fn the_next_conversation_hears_what_is_open() -> Outcome {
     let desk = desk(ForWhom::Every(Every::All))?;
+    let taken = "dev-row (took; was free (developer))";
+    desk.plan(&[("A", taken, "any", "open")])?;
     desk.begins("dev-row", "c-1", HEARD, false)?;
     let desk = desk.later();
     desk.write_as("dev-row", moves_on("A", "c-1"))?;
