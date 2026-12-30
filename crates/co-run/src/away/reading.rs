@@ -100,44 +100,8 @@ impl Calls {
     pub fn of(folder: &Path) -> Result<Calls, Stays> {
         Ok(Calls {
             machine: Machine::of(folder, None)?,
-            gives: Calls::gives(folder)?,
+            gives: Machine::ssh(folder, "build-run".to_owned())?,
         })
-    }
-
-    fn gives(folder: &Path) -> Result<Vec<String>, Stays> {
-        let address = Machine::address(folder)?;
-        let own = |name: &str| folder.join(name).display().to_string();
-        let (key, hosts) = (own("run-key"), own("known_hosts"));
-        let settings = [
-            "IdentitiesOnly=yes".to_owned(),
-            "BatchMode=yes".to_owned(),
-            "ConnectTimeout=10".to_owned(),
-            "StrictHostKeyChecking=yes".to_owned(),
-            format!("UserKnownHostsFile=\"{hosts}\""),
-            "HostKeyAlias=build-server".to_owned(),
-            "HostKeyAlgorithms=ssh-ed25519".to_owned(),
-            "ServerAliveInterval=15".to_owned(),
-            "ServerAliveCountMax=4".to_owned(),
-        ];
-        let mut call: Vec<String> = [
-            "/usr/bin/ssh",
-            "-F",
-            "/dev/null",
-            "-T",
-            "-a",
-            "-x",
-            "-i",
-            &key,
-        ]
-        .map(str::to_owned)
-        .into();
-        call.extend(
-            settings
-                .into_iter()
-                .flat_map(|setting| ["-o".to_owned(), setting]),
-        );
-        call.extend([format!("dev@{address}"), "build-run".to_owned()]);
-        Ok(call)
     }
 }
 
@@ -149,7 +113,7 @@ impl Reads<'_> {
         most: u64,
     ) -> Result<Option<Vec<u8>>, Stays> {
         let Held { repo, commit, .. } = wanted.of;
-        let words = [
+        let mut words = vec![
             repo.as_str(),
             wanted.line,
             ORDER,
@@ -157,6 +121,8 @@ impl Reads<'_> {
             wanted.co.as_str(),
             commit.as_str(),
         ];
+        // An answer is known by the words that it was made by, too.
+        words.extend(wanted.words.iter().map(String::as_str));
         let order = Job::said(&words).map_err(|error| Stays::here(error.to_string()))?;
         let env = [("PATH", "/usr/bin:/bin"), ("HOME", "/var/empty")];
         let env = Env(env.map(|(name, value)| (name.into(), value.into())).into());

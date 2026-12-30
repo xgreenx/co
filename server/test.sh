@@ -293,8 +293,18 @@ MAKES
   is "where they lie" "$(cd "$tmp/work/.lints/ada.loom" && LC_ALL=C ls -d -- */ | tr '\n' ' ')" "main.made/ main/ "
   is "what the lints of a branch begin with" "$(runs seven co-lints make "$one" "$one" | tr '\n' ' ')" "lints "
   is "what a tests folder begins with after them" "$(adds seven)" "main one one one "
-  is "a commit that was read before" "$(orders ada/loom main co-lints make "$one" "$two")" $'begins\nit was read before'
-  said=$(orders ada/loom main co-lints give "$one" "$two")
+  is "a commit that was read before" "$(orders ada/loom main co-lints make "$one" "$two" --part=30m)" $'begins\nit was read before'
+  # A feature that was turned on, and a limit that was raised, have the commit read again.
+  for words in "--part=30m --feature=e2e" "--part=1h"; do
+    read -ra words <<< "$words"
+    code=0
+    orders ada/loom main co-lints give "$one" "$two" "${words[@]}" || code=$?
+    is "an answer by other words, ${words[*]}" "$code" 3
+    runs main co-lints make "$one" "$two" "${words[@]}" > /dev/null
+    said=$(orders ada/loom main co-lints give "$one" "$two" "${words[@]}")
+    [[ $said == *" ${words[*]}"* ]] || fails "the answer by ${words[*]}: $said"
+  done
+  said=$(orders ada/loom main co-lints give "$one" "$two" --part=30m)
   [[ $said == "callers make $tmp/reading/build "*" --in-a-fence --answers ada/loom@$two"* ]] || fails "the answer: $said"
   touch "$tmp/limitless"
   code=0

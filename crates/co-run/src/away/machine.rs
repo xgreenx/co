@@ -201,6 +201,17 @@ impl Machine {
 
     /// The call of ssh that starts the program built from `co` on the machine that `folder` describes. One that has none says so.
     fn starts(folder: &Path, co: &Sha) -> Result<Vec<String>, Stays> {
+        let program = format!("programs/{co}/co");
+        Machine::ssh(
+            folder,
+            format!(
+                "[ -x {program} ] || {{ echo '{LACKS}'; exit; }}; exec {program} server run --memory {MEMORY}"
+            ),
+        )
+    }
+
+    /// The call of ssh that has the shell of the machine that `folder` describes do `words`. It trusts the pinned key alone.
+    pub(crate) fn ssh(folder: &Path, words: String) -> Result<Vec<String>, Stays> {
         let address = Machine::address(folder)?;
         let own = |name: &str| folder.join(name).display().to_string();
         let (key, hosts) = (own("run-key"), own("known_hosts"));
@@ -222,13 +233,7 @@ impl Machine {
         for setting in settings {
             call.extend(["-o".to_owned(), setting]);
         }
-        let program = format!("programs/{co}/co");
-        call.extend([
-            format!("dev@{address}"),
-            format!(
-                "[ -x {program} ] || {{ echo '{LACKS}'; exit; }}; exec {program} server run --memory {MEMORY}"
-            ),
-        ]);
+        call.extend([format!("dev@{address}"), words]);
         Ok(call)
     }
 

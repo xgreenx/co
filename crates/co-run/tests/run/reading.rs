@@ -67,7 +67,9 @@ echo 'started 7 0123456789abcdef0123456789abcdef'
 printf '\nended 0123456789abcdef0123456789abcdef 0 1\n'
 "#
         );
-        let give = format!("[ -e '{at}/read' ] || exit 3\nprintf 'a\\0b\\n'\n");
+        let give = format!(
+            "tr '\\0' '|' > '{at}/asked'\n[ -e '{at}/read' ] || exit 3\nprintf 'a\\0b\\n'\n"
+        );
         fs::write(bench.folder().join("order"), order)?;
         fs::write(bench.folder().join("give"), give)?;
         let by = |script: &str| ["/bin/bash".to_owned(), format!("{at}/{script}")].into();
@@ -137,7 +139,8 @@ printf '\nended 0123456789abcdef0123456789abcdef 0 1\n'
     }
 }
 
-/// Breaks: read a commit before the machine has the `co` that reads it; build that for each commit; take an answer for text; or
+/// Breaks: read a commit before the machine has the `co` that reads it; build that for each commit; ask for an answer by other
+/// words than those it is made by; take an answer for text; or
 /// call it none where the machine has none yet.
 #[test]
 fn a_commit_is_read_there_by_the_same_co() -> Outcome {
@@ -158,6 +161,9 @@ fn a_commit_is_read_there_by_the_same_co() -> Outcome {
     assert_eq!(given()??, Some(b"a\0b\n".to_vec()));
     let (main, head) = (&there.main, &there.head);
     let make = format!("acme/tool|branch-1|co-lints|make|{main}|{head}|--part=30m|\n");
+    let asked = fs::read_to_string(there.bench.folder().join("asked"))?;
+    let give = format!("7\nacme/tool|branch-1|co-lints|give|{main}|{head}|--part=30m|");
+    assert_eq!(asked, give);
     let program = format!("acme/co|program|co-lints|program|{main}|\n");
     let orders = fs::read_to_string(there.orders())?;
     assert_eq!(orders, format!("{make}{make}{program}{make}"));

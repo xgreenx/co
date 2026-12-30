@@ -15,9 +15,9 @@
 #   co-lints program <co>             builds that `co` and its clippy from the files, which are that commit's, and keeps both in
 #                                     /home/dev/programs/<co>
 #   co-lints make <co> <commit> [words of `co callers make`]   reads the files, which are that commit's, with it. The branch has a
-#                                     folder of its own for this, so it goes beside its tests. One that was read already is
-#                                     not read again: the run ends well before it takes files
-#   co-lints give <co> <commit>       prints what `make` wrote of the commit, and nothing else. It takes no folder and no files, and
+#                                     folder of its own for this, so it goes beside its tests. One that was read already by
+#                                     the same words is not read again: the run ends well before it takes files
+#   co-lints give <co> <commit> [the same words]   prints what `make` wrote of the commit by them, and nothing else. It takes no folder and no files, and
 #                                     exits with 3 where nothing was written
 #
 # It exits with the command's code. 253 says that the run met its memory limit, 252 that the time was over, and 255, as ssh's own,
@@ -47,9 +47,11 @@ programs=/home/dev/programs answers=/home/dev/answers lints=
 if [ "$1" = co-lints ]; then
   lints=${2:-} co=${3:-} commit=${4:-${3:-}}
   [[ $co =~ ^[0-9a-f]{40}$ && $commit =~ ^[0-9a-f]{40}$ ]] || { echo "refused: co-lints takes full commits: $*"; exit 2; }
-  answer=$answers/$repository/$commit/$co-$(uname -s -m | tr 'A-Z ' 'a-z-')
+  # Other words read other code of the commit, or more of it, so each set of them has an answer of its own.
+  asked=$(printf '%s\0' "${@:5}" | sha256sum | cut -c1-16)
+  answer=$answers/$repository/$commit/$co-$(uname -s -m | tr 'A-Z ' 'a-z-')-$asked
   case "$lints $#" in
-    "give 4") [ -f "$answer" ] || exit 3; exec cat "$answer" ;;
+    "give "*) [ $# -ge 4 ] && [ -f "$answer" ] || exit 3; exec cat "$answer" ;;
     "program 3") [ "$repository" = xgreenx/co ] || { echo "refused: $repository holds no co"; exit 2; } ;;
     "make "*) [ $# -ge 4 ] && [ -x "$programs/$co/co" ] || { echo "refused: the server has no co of $co"; exit 2; }
       [ ! -f "$answer" ] || { echo begins; echo "it was read before"; exit; }
