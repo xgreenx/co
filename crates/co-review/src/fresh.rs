@@ -23,6 +23,7 @@ use co_core::{
     PullRequestRef,
     TEAM_LEAD,
     TaskId,
+    VerdictAct,
     daemon::Route,
 };
 use co_messages::messages::{
@@ -106,9 +107,17 @@ pub(crate) struct WorkedOn {
     pub(crate) rows: BTreeMap<Subtask, At>,
     /// The last piece that it took to begin it in an empty conversation; none once it let that go.
     pub(crate) next: Option<TookRow>,
+    /// The rows that came with that piece.
+    with_next: Vec<Subtask>,
 }
 
 impl WorkedOn {
+    /// Whether `row` is of the piece that begins in an empty conversation.
+    pub(crate) fn is_next(&self, row: &Subtask) -> bool {
+        let next = self.next.as_ref();
+        next.is_some_and(|next| next.row == *row || self.with_next.contains(row))
+    }
+
     /// What `events` tell, a member's own with their tasks, the oldest first, after its `conversation` began with the rows
     /// `began`.
     fn of(
@@ -119,6 +128,7 @@ impl WorkedOn {
         let mut worked = WorkedOn {
             rows: began,
             next: None,
+            with_next: Vec::new(),
         };
         for (task, event) in events {
             let Ok(id) = task.id.parse() else {
@@ -133,9 +143,14 @@ impl WorkedOn {
                     let row = named(&taken.row);
                     if taken.leaves.is_some() && taken.leaves.as_deref() == conversation {
                         worked.next = Some(TookRow { row, at: event.at });
+                        worked.with_next.clear();
                         continue;
                     }
                     if worked.next.is_some() {
+                        let joins = taken.said.joins.as_ref().map(named);
+                        if joins.is_some_and(|joined| worked.is_next(&joined)) {
+                            worked.with_next.push(row);
+                        }
                         continue;
                     }
                     vec![taken.row.clone()]
@@ -143,6 +158,7 @@ impl WorkedOn {
                 Body::Left(left) => {
                     let row = named(&left.row);
                     worked.next.take_if(|next| next.row == row);
+                    worked.with_next.retain(|with| *with != row);
                     worked.rows.remove(&row);
                     continue;
                 }
@@ -169,7 +185,11 @@ impl WorkedOn {
                 task.rows_of(&*pr, Of::Any).to_vec()
             }
             Body::Verdict(verdict) => match verdict.subject.of(task).link() {
-                Some(pr) if Judged::is_own(task, event, pr) => {
+                // The review that who wrote a change gives on it from a conversation of its own is no work on the row.
+                Some(pr)
+                    if verdict.act != Some(VerdictAct::Review)
+                        && Judged::is_own(task, event, pr) =>
+                {
                     task.rows_of(pr, Of::Any).to_vec()
                 }
                 _ => Vec::new(),
@@ -650,7 +670,7 @@ impl FreshStart<'_> {
     }
 
     /// Whether the conversations of `member` are stored and come back.
-    fn is_exchanged(&self, member: &Member) -> bool {
+    pub(crate) fn is_exchanged(&self, member: &Member) -> bool {
         self.exchanges.is_some_and(|set| set.serves(member))
     }
 
@@ -867,7 +887,7 @@ impl FreshStart<'_> {
             .get(session)
             .map(|running| running.since);
         let worked = self.worked_in(tasks, Some(session)).remove(session);
-        let WorkedOn { mut rows, next } = worked.unwrap_or_default();
+        let WorkedOn { mut rows, next, .. } = worked.unwrap_or_default();
         let conversation = self.running(session).unwrap_or_default();
         for action in self.roster.known_to(session, conversation) {
             let Act::Work(row) = &action.act else {
@@ -879,7 +899,7 @@ impl FreshStart<'_> {
             let holding = self.roster.holding(action).into_iter();
             let mut given = holding.filter(|one| one.conversation == conversation);
             if let Some(given) = given.next() {
-                // A second take writes nothing in the task's log.
+                // A second take in the conversation that knows the row writes nothing in the task's log.
                 rows.entry(row.clone()).or_insert(given.since);
             }
         }

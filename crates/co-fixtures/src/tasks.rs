@@ -379,7 +379,6 @@ pub fn takes(row: &str) -> Body {
         row: row.to_owned(),
         repos: Vec::new(),
         word: None,
-        goes_on: false,
         leaves: None,
         said: TakeSaid::default(),
     }

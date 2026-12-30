@@ -1467,7 +1467,6 @@ fn a_push_s_verdict_goes_once_its_member_s_row_of_another_task_went_in() -> Outc
         row: "Roof".to_owned(),
         repos: vec![REPO.to_owned()],
         word: None,
-        goes_on: false,
         leaves: None,
         said: TakeSaid::default(),
     };

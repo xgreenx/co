@@ -250,7 +250,6 @@ fn no_work_of_a_row_is_in_its_design() -> Outcome {
         row: "Menu".to_owned(),
         repos: Vec::new(),
         word: None,
-        goes_on: false,
         leaves: None,
         said: TakeSaid::default(),
     };

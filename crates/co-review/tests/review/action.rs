@@ -373,7 +373,6 @@ fn who_wrote_a_part_by_another_task_says_nothing_of_the_review() -> Outcome {
         row: "Roof".to_owned(),
         repos: vec![REPO.to_owned()],
         word: None,
-        goes_on: false,
         leaves: None,
         said: TakeSaid::default(),
     };

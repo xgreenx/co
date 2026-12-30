@@ -79,7 +79,6 @@ pub(crate) fn sample() -> Outcome<Day> {
         row: "Map".into(),
         repos: Vec::new(),
         word: None,
-        goes_on: false,
         leaves: None,
         said: TakeSaid::default(),
     };

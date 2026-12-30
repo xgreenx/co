@@ -365,7 +365,6 @@ fn takes(key: &str, row: &str) -> Body {
         row: row.into(),
         repos: Vec::new(),
         word: None,
-        goes_on: false,
         leaves: None,
         said: TakeSaid::default(),
     }
