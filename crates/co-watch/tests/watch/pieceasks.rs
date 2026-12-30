@@ -44,6 +44,7 @@ const ROW: &str = "developer/work/T-0001/Menu";
 struct Stands {
     staff: Arc<dyn Staff>,
     standing: Mutex<Standing>,
+    lead: Option<&'static str>,
 }
 
 impl Staff for Stands {
@@ -54,7 +55,7 @@ impl Staff for Stands {
     fn told(&self, _: &Action) -> Result<Told, Refusal> {
         Ok(Told {
             standing: *self.standing.lock().expect("a standing"),
-            lead: Some("local_team-lead".to_owned()),
+            lead: self.lead.map(str::to_owned),
             instead: None,
         })
     }
@@ -75,6 +76,7 @@ fn a_lead_hears_once_of_an_ask_that_waits_long_and_its_sender_of_the_end() {
     let staff = Arc::new(Stands {
         staff: desk.staff.clone(),
         standing: Mutex::new(Standing::Open),
+        lead: Some("local_team-lead"),
     });
     let mut duty = PieceAsks {
         sends: desk.duties.sends.clone(),
@@ -121,6 +123,48 @@ fn a_lead_hears_once_of_an_ask_that_waits_long_and_its_sender_of_the_end() {
     });
 }
 
+/// Break: quote the words to the role, and each lead of the company reads what stays with the members of one task.
+#[test]
+fn without_a_lead_of_its_task_an_ask_that_waits_is_told_without_its_words() {
+    let desk = Desk::new();
+    desk.at("2026-12-17T10:00:00Z");
+    let ask = desk.room.read(Mailroom::next_id);
+    let line = format!(
+        r#"{{"id":"{ask}","at":"2026-12-17T10:00:00+00:00","sender":"local_developer","name":"dry-developer","to":["{ROW}"],"address":"{ROW}","text":"Which base?","asks_back":true}}"#
+    );
+    let sent: Sent = serde_json::from_str(&line).expect("an ask");
+    desk.room.add(vec![Record::Sent(sent)]).expect("a send");
+    let staff_log = LogEnd {
+        file: PathBuf::from("staff/events.jsonl"),
+        end: 0,
+    };
+    desk.room.run(Runners::default(), Some(staff_log));
+    let mut duty = PieceAsks {
+        sends: desk.duties.sends.clone(),
+        staff: Arc::new(Stands {
+            staff: desk.staff.clone(),
+            standing: Mutex::new(Standing::Open),
+            lead: None,
+        }),
+        tasks: desk.staff.clone(),
+        next: None,
+    };
+    desk.at("2026-12-17T10:31:00Z");
+    let Passed::Told(told) = desk.duties.turn(&mut duty) else {
+        panic!("the turn did not run")
+    };
+    let [told] = told[..] else {
+        panic!("one word: {told:?}")
+    };
+    let told = desk.room.logged(told);
+    assert_eq!(told.to, ["local_team-lead"]);
+    assert!(
+        told.text.contains(&ask.to_string()) && !told.text.contains("Which base?"),
+        "{}",
+        told.text
+    );
+}
+
 /// Break: tell the lead, or nobody, and who asked waits for an answer that lies there.
 #[test]
 fn who_asked_hears_of_an_answer_that_waits_long_where_nobody_works() {
@@ -155,6 +199,7 @@ fn who_asked_hears_of_an_answer_that_waits_long_where_nobody_works() {
         staff: Arc::new(Stands {
             staff: desk.staff.clone(),
             standing: Mutex::new(Standing::Open),
+            lead: Some("local_team-lead"),
         }),
         tasks: desk.staff.clone(),
         next: None,

@@ -584,11 +584,9 @@ impl CalledSends {
             let Some(action) = self.sending.staff.key(typed)? else {
                 return Ok(Vec::new());
             };
-            let runners = |mailroom: &Mailroom| {
-                let runners = mailroom.runners(&action).into_iter();
-                runners.map(str::to_owned).collect()
-            };
-            return Ok(self.sending.room.read(runners));
+            let runner =
+                |mailroom: &Mailroom| mailroom.runner(&action).map(str::to_owned);
+            return Ok(self.sending.room.read(runner).into_iter().collect());
         }
         self.sending.staff.reach()?.directory.resolve(address)
     }

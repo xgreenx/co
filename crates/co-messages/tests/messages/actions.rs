@@ -63,6 +63,7 @@ const ROW: &str = "developer/work/T-0001/Menu";
 const SECOND: &str = "developer/work/T-0001/Till";
 const OVER: &str = "developer/work/T-0001/Old";
 const REVIEW: &str = "developer/review/ada/company#12";
+const DRAFT: &str = "architect/draft/T-0001/Menu/1";
 
 /// The staff of a desk, with [`OVER`] ended, no row called `Nowhere`, and every other action open. A lead has the row
 /// `Led`, and `other` gave the last verdict of [`REVIEW`].
@@ -497,17 +498,49 @@ fn mail_of_a_row_is_read_whatever_role_its_key_names() {
     assert_eq!(desk.unread(ME), [ask]);
 }
 
-/// Break: keep one member for an action, and the other reader of its role gets nothing.
+/// Breaks: give the mail of a review to two readers of one role, and who reads it first takes it from the other; or have what
+/// the second one asks answered there.
 #[test]
-fn two_readers_of_one_role_both_get_the_mail_of_the_review() {
+fn of_two_readers_of_one_role_the_first_has_the_mail_and_the_second_its_answers() {
     let desk = desk();
     desk.room.runs(&[(REVIEW, ME), (REVIEW, OTHER)]);
     let ask = desk.to(LEAD, REVIEW, words()).expect("an ask");
-    assert_eq!(ask.names(), ["me", "other"]);
+    assert_eq!(ask.names(), ["me"]);
+    assert_eq!(desk.unread(OTHER), []);
+    let text = "Who calls https://github.com/ada/company/pull/12?";
+    let asked = desk
+        .says(OTHER, "lead-1", words(), text)
+        .expect("an ask")
+        .id;
+    let answer = desk.resolved(LEAD, re(asked, "other")).id;
+    desk.reads(ME, ask.id);
     assert_eq!(
         (desk.unread(ME), desk.unread(OTHER)),
-        (vec![ask.id], vec![ask.id])
+        (vec![], vec![answer])
     );
+}
+
+/// Breaks: ask from no draft, and the answer goes into whatever conversation its author runs then; refuse a message to one that
+/// somebody writes; or leave it at a draft that is in.
+#[test]
+fn a_draft_of_a_design_has_its_mail_while_somebody_writes_it() {
+    let desk = desk();
+    desk.room.runs(&[(DRAFT, ME)]);
+    let ask = desk.names_its_row(TYPED);
+    let sent = desk.to(LEAD, DRAFT, words()).expect("an ask").id;
+    assert_eq!(desk.unread(ME), [sent]);
+    desk.room.runs_beside(&[], &[DRAFT]);
+    let answer = desk.resolved(OTHER, re(ask, "me"));
+    assert_eq!(answer.action, Some(action_of(DRAFT)));
+    assert_eq!(desk.unread(ME), []);
+
+    desk.room.runs(&[(DRAFT, ME)]);
+    let ask = desk.names_its_row(TYPED);
+    desk.room.runs(&[]);
+    let refused = desk.to(LEAD, DRAFT, words()).expect_err("it is in");
+    assert!(refused.contains("nobody reads"), "{refused}");
+    let answer = desk.resolved(OTHER, re(ask, "me")).id;
+    assert_eq!(desk.unread(ME), [answer]);
 }
 
 /// Break: let it wait, and nobody reads it before the next push, which its author holds back for the answer.
@@ -554,7 +587,7 @@ fn an_action_that_is_over_or_unknown_or_ones_own_takes_no_message() {
         (LEAD, OVER, "is over"),
         (LEAD, "T-0001/Nowhere", "no plan has such a row"),
         (ME, ROW, "you work on"),
-        (LEAD, "developer/look/T-0001/Menu", "is neither"),
+        (LEAD, "developer/look/T-0001/Menu", "is none"),
     ] {
         let refused = desk.to(from, to, words()).expect_err(to);
         assert!(refused.contains(why), "{refused}");

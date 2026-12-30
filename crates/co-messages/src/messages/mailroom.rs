@@ -564,7 +564,7 @@ impl Mailroom {
     fn members(&self) -> impl Iterator<Item = (&str, Mail<'_>)> {
         let addresses = self.index.inboxes.keys();
         let members: BTreeSet<&str> = addresses
-            .flat_map(|address| self.readers(address))
+            .filter_map(|address| self.reader(address))
             .collect();
         members
             .into_iter()
@@ -834,11 +834,11 @@ impl Mailroom {
             records.iter().any(|record| match record {
                 Record::Sent(sent) => {
                     sent.answer
-                        && (self.readers(member).any(|one| one == sent.sender)
+                        && (self.reader(member) == Some(sent.sender.as_str())
                             || sent.to.iter().any(|to| Action::place_of(to) == member)
                                 && sent.prompts())
                 }
-                Record::Taken(taken) => self.readers(member).any(|one| one == taken.by),
+                Record::Taken(taken) => self.reader(member) == Some(taken.by.as_str()),
                 _ => false,
             })
         };
@@ -1205,7 +1205,7 @@ impl Mailroom {
         let inboxes = self.index.inboxes.iter();
         let owing = inboxes.filter(|(_, inbox)| inbox.ask(id).is_some());
         owing
-            .flat_map(|(address, _)| self.readers(address).map(str::to_owned))
+            .filter_map(|(address, _)| self.reader(address).map(str::to_owned))
             .collect()
     }
 

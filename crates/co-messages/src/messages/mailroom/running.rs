@@ -39,49 +39,48 @@ use crate::{
 pub struct Runners {
     /// Each action that somebody works on, by its place.
     places: BTreeMap<String, Runs>,
-    /// The places of the reviews whose seat is open to its role.
+    /// The places of the reviews and drafts whose seat is open to its role.
     open: BTreeSet<String>,
 }
 
-/// An action, and whose chats run it.
+/// An action, and whose chat runs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Runs {
     action: Action,
-    members: BTreeSet<String>,
+    member: String,
 }
 
 impl Runners {
-    /// Notes that the chat of `member` runs `action`. Two members of one role can each have a seat of one change.
+    /// Notes that the chat of `member` runs `action`. An action has one read mark, so of two members the first one noted
+    /// reads its mail, and what the other asks is answered by name.
     pub fn runs(&mut self, action: Action, member: impl Into<String>) {
         let place = self.places.entry(action.place());
-        let members = BTreeSet::new();
-        let one = place.or_insert(Runs { action, members });
-        one.members.insert(member.into());
+        place.or_insert_with(|| Runs {
+            action,
+            member: member.into(),
+        });
     }
 
-    /// Notes that a member of its role can take the review `action`.
+    /// Notes that a member of its role can take `action`, a review or a draft.
     pub fn opens(&mut self, action: &Action) {
         self.open.insert(action.place());
     }
 
     /// Each action with a member whose chat runs it.
     pub fn all(&self) -> impl Iterator<Item = (&Action, &str)> {
-        self.places.values().flat_map(|one| {
-            let members = one.members.iter();
-            members.map(|member| (&one.action, member.as_str()))
-        })
+        let all = self.places.values();
+        all.map(|one| (&one.action, one.member.as_str()))
     }
 
-    /// Those whose chats run what lies at `place`.
-    fn at(&self, place: &str) -> impl Iterator<Item = &str> {
-        let members = self.places.get(place).map(|one| &one.members);
-        members.into_iter().flatten().map(String::as_str)
+    /// Whose chat runs what lies at `place`.
+    fn at(&self, place: &str) -> Option<&str> {
+        self.places.get(place).map(|one| one.member.as_str())
     }
 
     /// The places of what the chat of `member` runs.
     pub(crate) fn places_of(&self, member: &str) -> impl Iterator<Item = &str> {
         let own = self.places.iter();
-        let own = own.filter(move |(_, one)| one.members.contains(member));
+        let own = own.filter(move |(_, one)| one.member == member);
         own.map(|(place, _)| place.as_str())
     }
 }
@@ -98,7 +97,7 @@ impl Mailroom {
         let moved = inboxes.any(|(address, inbox)| {
             Action::is_named(address)
                 && !inbox.is_empty()
-                && !before.at(address).eq(self.runners.at(address))
+                && before.at(address) != self.runners.at(address)
         });
         let moved = first || moved;
         self.turns += u64::from(moved);
@@ -120,24 +119,24 @@ impl Mailroom {
             .collect()
     }
 
-    /// The members whose chats run `action`; none while nobody works on it.
-    pub fn runners(&self, action: &Action) -> Vec<&str> {
-        self.runners.at(&action.place()).collect()
+    /// The member whose chat runs `action`; none while nobody works on it.
+    pub fn runner(&self, action: &Action) -> Option<&str> {
+        self.runners.at(&action.place())
     }
 
     /// Whether the chat of `member` runs `action`.
     pub fn is_run_by(&self, action: &Action, member: &str) -> bool {
-        self.runners.at(&action.place()).any(|one| one == member)
+        self.runner(action) == Some(member)
     }
 
     /// Whether somebody reads what waits at `action`, or will once they take it: the work on a row goes on until its end,
-    /// and a review while it has a reader or an open seat. All do while it is not known yet who works on what.
+    /// and a review or a draft while somebody has it or its seat is open. All do while it is not known yet who works on what.
     pub fn goes_on(&self, action: &Action) -> bool {
         let place = action.place();
         matches!(action.act, Act::Work(_))
             || self.staff.is_none()
             || self.runners.open.contains(&place)
-            || self.runners.at(&place).next().is_some()
+            || self.runners.at(&place).is_some()
     }
 
     /// The action that `member` asks from: the one its chat runs of the row `about`, else the only one whose row or change
@@ -153,7 +152,9 @@ impl Mailroom {
             None => Named::in_text(text),
         };
         let is_named = |action: &&Action| match &action.act {
-            Act::Work(row) => named.contains(&Named::Row(row.clone())),
+            Act::Work(row) | Act::Draft { row, .. } => {
+                named.contains(&Named::Row(row.clone()))
+            }
             Act::Review { change, .. } => named.contains(&Named::Request(change.clone())),
             _ => false,
         };
@@ -173,14 +174,13 @@ impl Mailroom {
         asked().map_or_else(|| address.to_owned(), |action| action.to_string())
     }
 
-    /// Who reads what `address` gets: the member itself, or those whose chats run the action; nobody for an action that
+    /// Who reads what `address` gets: the member itself, or the one whose chat runs the action; nobody for an action that
     /// nobody works on.
-    pub(crate) fn readers<'a>(
-        &'a self,
-        address: &'a str,
-    ) -> impl Iterator<Item = &'a str> {
-        let member = (!Action::is_named(address)).then_some(address);
-        member.into_iter().chain(self.runners.at(address))
+    pub(crate) fn reader<'a>(&'a self, address: &'a str) -> Option<&'a str> {
+        match Action::is_named(address) {
+            true => self.runners.at(address),
+            false => Some(address),
+        }
     }
 
     /// What waits in `inbox`, one of an action, for whoever works on it next: its open asks, and each unread message that
@@ -200,7 +200,7 @@ impl Mailroom {
         }
         let inboxes = self.index.inboxes.iter();
         let mut waiting: Vec<(Action, &Sent)> = inboxes
-            .filter(|(address, _)| self.readers(address).next().is_none())
+            .filter(|(address, _)| self.reader(address).is_none())
             .flat_map(|(_, inbox)| self.waiting(inbox))
             .filter_map(|sent| Some((sent.action()?, sent)))
             .collect();
@@ -234,7 +234,7 @@ impl Mailroom {
     /// Whether the message `id` is `member`'s to end: sent to it, or to an action that its chat runs now.
     pub(crate) fn has(&self, member: &str, id: MessageId) -> bool {
         match self.lies_at(id) {
-            Some(place) => self.runners.at(place).any(|one| one == member),
+            Some(place) => self.runners.at(place) == Some(member),
             None => self.index.traffic.received(member, id),
         }
     }

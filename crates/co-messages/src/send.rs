@@ -404,10 +404,8 @@ impl Sending {
                 let readers = |sent: &Sent| -> Result<Vec<CompanySession>, Refusal> {
                     match sent.action() {
                         Some(action) => {
-                            let runners = mailroom.runners(&action).into_iter();
-                            let runners: Vec<String> =
-                                runners.map(str::to_owned).collect();
-                            Reach::sessions(&runners)
+                            let runner = mailroom.runner(&action).map(str::to_owned);
+                            Reach::sessions(runner.as_slice())
                         }
                         None => Reach::sessions(&sent.to),
                     }
@@ -536,8 +534,8 @@ impl Sending {
     }
 
     /// The action that `typed` means, which a message may wait at. Refused where no plan holds its row or no task its
-    /// request, where it is neither a row nor a review, and where nobody would read it there: it is over, a lead has it, or
-    /// the review has neither a reader nor an open seat of that role.
+    /// request, where it is neither a row, a draft nor a review, and where nobody would read it there: it is over, a lead has
+    /// it, or the review or draft has neither a member nor an open seat of that role.
     fn open_action(&self, typed: NamedAction) -> Result<Action, Refusal> {
         let unknown = || {
             Refusal::new(format!(
@@ -545,9 +543,13 @@ impl Sending {
             ))
         };
         let action = self.staff.key(typed.clone())?.ok_or_else(unknown)?;
-        if !matches!(action.act, Act::Work(_) | Act::Review { .. }) {
+        let waits = matches!(
+            action.act,
+            Act::Work(_) | Act::Review { .. } | Act::Draft { .. }
+        );
+        if !waits {
             return Err(Refusal::new(format!(
-                "a message waits at a row or at a review of a request, and {typed} is neither: write to a member by name"
+                "a message waits at a row, at a draft of its design or at a review of a request, and {typed} is none: write to a member by name"
             )));
         }
         let Told {
@@ -581,8 +583,8 @@ impl Sending {
     }
 
     /// Where the answer that `by` gives to `asked` goes, which its sender asked from an action: there, while somebody goes on
-    /// with it, and once it is over to the lead of its task. None where the message names no action, where its review has
-    /// neither a reader nor an open seat, and where `by` would read it alone: then to its sender.
+    /// with it, and once it is over to the lead of its task. None where the message names no action, where its review or draft
+    /// has neither a member nor an open seat, and where `by` would read it alone: then to its sender.
     pub(crate) fn answers_at(
         &self,
         asked: &Sent,

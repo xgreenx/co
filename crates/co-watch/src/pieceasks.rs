@@ -141,14 +141,16 @@ impl Duty for PieceAsks {
                         "{id} from {from} answers what you asked from {action}, where nobody works since: `co msg show {id}`."
                     ),
                 ),
-                None => (
-                    lead.unwrap_or_else(|| TEAM_LEAD.to_owned()),
-                    format!(
+                None => {
+                    // The words open to a lead of the task alone: the role reaches those of every other task.
+                    let words = lead.as_ref().map(|_| Owed::from(&sent).to_string());
+                    let text = format!(
                         "Nobody works on {action}, and {id} from {from} waits there since {since} UTC. Who takes it on reads \
                          it then.{}",
-                        Owed::from(&sent)
-                    ),
-                ),
+                        words.unwrap_or_default()
+                    );
+                    (lead.unwrap_or_else(|| TEAM_LEAD.to_owned()), text)
+                }
             };
             Tell::notice(to, text, Wake::Now)
         });
