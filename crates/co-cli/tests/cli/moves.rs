@@ -179,11 +179,6 @@ impl Way {
 
     /// The same at `at`, where the company exchanges the member's conversations.
     fn takes_exchanged(&self, at: Timestamp, row: &str) -> Outcome<String> {
-        self.exchanged(at, &["take", &self.task, row])
-    }
-
-    /// What the command of `words` prints at `at`, where the company exchanges the member's conversations.
-    fn exchanged(&self, at: Timestamp, words: &[&str]) -> Outcome<String> {
         let build = self.folder.suite().root().join("build");
         if !build.exists() {
             link_sample(&build);
@@ -204,7 +199,7 @@ impl Way {
             company: Company::new(&env, Build::at(&build), StoppedAt(at)),
             out: &mut out,
         };
-        let ran = ctx.run(action(words))?;
+        let ran = ctx.run(action(&["take", &self.task, row]))?;
         assert_eq!(ran, ExitCode::SUCCESS);
         Ok(String::from_utf8(out)?)
     }
@@ -289,7 +284,7 @@ fn what_comes_back_finds_the_conversation_that_knows_it() -> Outcome {
 
 /// Menu is in review, Page is taken, and Menu comes back while the chat runs the conversation of Page. Breaks: work on Menu over
 /// the memory of Page, and have that pass for the conversation of Menu; or send the member away again once the conversation of its
-/// row is there, which has the name of the one that it left. Or take a review while Page waits, whose conversation comes first then.
+/// row is there, which has the name of the one that it left.
 #[test]
 fn a_row_that_comes_back_past_the_next_one_brings_its_conversation() -> Outcome {
     let way = Way::open()?;
@@ -306,10 +301,6 @@ fn a_row_that_comes_back_past_the_next_one_brings_its_conversation() -> Outcome 
     let page = way.takes(FIRST, "Page")?;
     assert!(page.contains(ANEW), "{page}");
     let after = |minutes: i64| Timestamp::now() + SignedDuration::from_mins(minutes);
-    let review = pull(MENU).to_string();
-    let refused = way.exchanged(after(1), &["pr", "take", &review]);
-    let refused = refused.expect_err("Page waits for its conversation");
-    assert!(refused.to_string().contains("End your turn"), "{refused}");
     way.exchanges(after(1), "Page")?;
     let page = way.takes_exchanged(after(2), "Page")?;
     assert!(!page.contains(ANEW) && !page.contains(BACK), "{page}");

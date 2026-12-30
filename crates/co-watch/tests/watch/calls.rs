@@ -141,6 +141,7 @@ use co_store::{
     Does,
     Mover,
     action::Action,
+    order::Subtask,
     roster::{
         Began,
         Change,
@@ -161,6 +162,7 @@ use co_watch::{
         LeaveRoute,
         Looked,
         ReadingRoute,
+        RowsAhead,
         SeatTakes,
         Taken as TakenSeat,
     },
@@ -307,6 +309,23 @@ impl Told {
     }
 }
 
+/// The row that each chat goes on with next, by hand.
+#[derive(Default)]
+pub(crate) struct Ahead(Mutex<Option<Subtask>>);
+
+impl Ahead {
+    /// `row` waits for its conversation from now on.
+    pub(crate) fn waits(&self, row: Option<Subtask>) {
+        *self.0.lock().unwrap() = row;
+    }
+}
+
+impl RowsAhead for Ahead {
+    fn row_ahead(&self, _: &str) -> Result<Option<Subtask>, Refusal> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+}
+
 /// A desk with the staffed task, whose developer wrote PR 9, and the duty over it.
 pub(crate) struct Seats {
     pub(crate) desk: Desk,
@@ -314,6 +333,8 @@ pub(crate) struct Seats {
     pub(crate) duty: Calls<FakeGitHub, Rows>,
     /// Whose move each request waits for.
     movers: Arc<FoundLast>,
+    /// The row that each chat goes on with next.
+    pub(crate) ahead: Arc<Ahead>,
 }
 
 impl Seats {
@@ -405,6 +426,7 @@ impl Seats {
             rows,
             duty,
             movers: Arc::new(FoundLast::of(None)),
+            ahead: Arc::default(),
         };
         seats.is(AUTHOR, "developer", Presence::Working);
         seats.is(LEAD, "team-lead", Presence::Idle);
@@ -576,6 +598,7 @@ impl Seats {
             },
             news: self.duty.news.clone(),
             movers: self.movers.clone(),
+            rows: self.ahead.clone(),
             staff: Arc::clone(&self.duty.staff),
         }
     }

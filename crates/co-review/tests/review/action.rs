@@ -126,7 +126,10 @@ fn another_action_ends_the_word_that_a_conversation_was_begun_for_one() -> Outco
     co.given_to("c-1", [review.clone()])?;
     assert_eq!(begun()?.as_ref(), Some(&review), "it was given it again");
     let roster = Roster::of(desk.store())?;
-    assert!(roster.content(&review).1, "so has whoever goes on in it");
+    assert!(
+        !roster.content(&review).1,
+        "its take tells nothing of another's"
+    );
     co.given_to("c-1", [menu])?;
     assert_eq!(begun()?, None);
     desk.staff(Change::Holds(Holds {

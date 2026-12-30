@@ -110,10 +110,13 @@ impl Holdings {
         let before = self.known.remove(&holds.conversation);
         let before = before.filter(|one| one.holds.session == holds.session);
         // A take of the same again puts nothing into it.
-        holds.begun |= before
-            .as_ref()
-            .is_some_and(|one| one.holds.begun && one.holds.actions == holds.actions);
-        if let Some(keeper) = Action::keeper(&holds.actions) {
+        let is_same = !holds.begun
+            && before
+                .as_ref()
+                .is_some_and(|one| one.holds.begun && one.holds.actions == holds.actions);
+        holds.begun |= is_same;
+        // That says nothing of another content which the same action keeps, and which may lie in the store meanwhile.
+        if !is_same && let Some(keeper) = Action::keeper(&holds.actions) {
             self.contents.insert(keeper.clone(), holds.actions.clone());
             match holds.begun {
                 true => self.begun.insert(keeper.clone()),
@@ -240,9 +243,15 @@ impl Roster {
 
     /// What `conversation` knows in the chat of `session`.
     pub fn known_to(&self, session: &str, conversation: &str) -> &[Action] {
+        self.told_of(session, conversation).0
+    }
+
+    /// All that `conversation` knows in the chat of `session`, and whether the daemon began it: by its own newest line, where
+    /// [`Roster::content`] goes by the newest of all that one action keeps.
+    pub fn told_of(&self, session: &str, conversation: &str) -> (&[Action], bool) {
         let known = self.holdings.known.get(conversation);
         let known = known.filter(|one| one.holds.session == session);
-        known.map(|one| &*one.holds.actions).unwrap_or_default()
+        known.map_or((&[], false), |one| (&one.holds.actions, one.holds.begun))
     }
 
     /// Whether a command of the chat of `session`, whose conversation `runs` tells, comes from the one that was begun for the

@@ -151,6 +151,7 @@ pub use board::{
     NotTaken,
     OpenSeat,
     ReadingRoute,
+    RowsAhead,
     SeatMove,
     SeatTakes,
     ServedTakes,
@@ -441,6 +442,9 @@ pub(crate) struct Call {
     /// Whether its reader asked for as long again.
     #[serde(default)]
     longer: bool,
+    /// When its reader last took it again, to go on with it in another conversation.
+    #[serde(default)]
+    again: Option<At>,
     /// Who heard that the seat is open.
     #[serde(default)]
     heard: BTreeSet<String>,
@@ -469,6 +473,7 @@ impl Call {
             at,
             text: String::new(),
             longer: false,
+            again: None,
             ..self.clone()
         }
     }
@@ -1626,6 +1631,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             nobody: false,
             draft: round.calling == Calling::Designs,
             longer: false,
+            again: None,
             heard: BTreeSet::new(),
             rode: BTreeSet::new(),
             asked: None,
@@ -1728,6 +1734,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             since: call.at,
             text: call.text.clone(),
             longer: call.longer,
+            again: call.again,
             alone,
             heard: call.heard.clone(),
             asked: call.asked,
@@ -1812,12 +1819,14 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             let sits = to == MANAGER || round.readers(vacant).contains(&to);
             (sits && !round.off(&to)).then(|| (to, last.at, last.text.clone()))
         })?;
-        let longer =
-            last.is_some_and(|last| last.longer && last.to.as_ref() == Some(&to));
+        let last = last.filter(|last| last.to.as_ref() == Some(&to));
+        let longer = last.is_some_and(|last| last.longer);
+        let again = self.board.again(pr, group, &to);
         Some(Call {
             group: group.clone(),
             draft: round.calling == Calling::Designs,
             longer: longer || self.board.keeps(pr, group, &to),
+            again: again.max(last.and_then(|last| last.again)),
             to: Some(to),
             at,
             text,
