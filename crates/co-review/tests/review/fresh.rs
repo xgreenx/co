@@ -25,6 +25,7 @@ use co_core::{
     Taken,
     TaskId,
     Verdict,
+    VerdictAct,
 };
 use co_fixtures::tasks::{
     commit_id,
@@ -58,6 +59,7 @@ use co_review::{
 use co_store::{
     Next,
     action::Action,
+    exchanges::Exchanges,
     fresh_reviews::{
         Cache,
         FreshLeads,
@@ -88,6 +90,14 @@ use crate::fixture::{
 
 /// When `co` first heard of a conversation, before [`LATER`].
 const HEARD: &str = "2026-12-17T10:30:00+00:00";
+/// The rule that exchanges the chats of `members`.
+fn exchanged(members: ForWhom) -> Exchanges {
+    Exchanges {
+        members,
+        begins: "begins.jsonl".into(),
+    }
+}
+
 /// When a member began an empty one, after it.
 const CLEARED: &str = "2026-12-17T11:30:00+00:00";
 
@@ -152,7 +162,13 @@ impl Desk {
             served: &co.config.routing.fresh_start,
             roster: &roster,
             reviews,
+            exchanges: None,
         };
+        self.due_by(&fresh)
+    }
+
+    /// The same as `fresh` says.
+    fn due_by(&self, fresh: &FreshStart<'_>) -> Outcome<BTreeMap<String, Due>> {
         let tells = Tells {
             questions: &self.questions,
             stages: &&self.stages,
@@ -259,7 +275,6 @@ fn takes(row: &str) -> Taken {
         row: row.to_owned(),
         repos: Vec::new(),
         word: None,
-        goes_on: false,
         leaves: None,
         said: TakeSaid::default(),
     }
@@ -439,21 +454,84 @@ fn a_stored_conversation_is_left_at_any_row_that_it_does_not_know() -> Outcome {
         }
         let roster = Roster::of(desk.store())?;
         let member = roster.by_session("local_dev-row").ok_or("no member")?;
-        let fresh = FreshStart {
-            served: &ForWhom::Every(Every::All),
-            roster: &roster,
-            reviews: None,
-        };
         let next = format!("{}/B", desk.task).parse()?;
         let worked = BTreeMap::new();
-        for (kept, expected) in [
+        for (whose, expected) in [
             (Some(named("dev-row")), stored),
             (Some(named("dev-two")), other),
             (None, other),
         ] {
-            let found = fresh.begins((member, &worked), &next, writes, kept.as_ref());
-            assert_eq!(found, expected, "knows {knows}, writes: {writes}, {kept:?}");
+            let exchanges = whose.map(exchanged);
+            let fresh = FreshStart {
+                served: &ForWhom::Every(Every::All),
+                roster: &roster,
+                reviews: None,
+                exchanges: exchanges.as_ref(),
+            };
+            let found = fresh.begins((member, &worked), &next, writes);
+            assert_eq!(
+                found, expected,
+                "knows {knows}, writes: {writes}, {exchanges:?}"
+            );
         }
+    }
+    Ok(())
+}
+
+/// Dev-two goes on in an empty conversation and takes the row of dev-row, whose chat left the conversation that knows it. Breaks:
+/// ask what the taker's own conversation knows, and the stored one never comes back; take one that a chat runs still for a
+/// stored one; or bring one to a chat that nobody exchanges.
+#[test]
+fn a_first_take_is_for_the_stored_conversation_that_knows_its_row() -> Outcome {
+    let every = || ForWhom::Every(Every::All);
+    let other = || ForWhom::Members(vec!["dev-row".to_owned()]);
+    for (left, whose, begins) in [
+        (true, Some(every()), Begins::Anew),
+        (false, Some(every()), Begins::First),
+        (true, None, Begins::First),
+        (true, Some(other()), Begins::First),
+    ] {
+        let desk = desk(every())?;
+        desk.begins("dev-row", "c-1", HEARD, false)?;
+        desk.gives("dev-row", &["A"])?;
+        if left {
+            desk.begins("dev-row", "c-2", HEARD, true)?;
+        }
+        desk.begins("dev-two", "c-3", HEARD, true)?;
+        let roster = Roster::of(desk.store())?;
+        let member = roster.by_session("local_dev-two").ok_or("no member")?;
+        let exchanges = whose.map(exchanged);
+        let fresh = FreshStart {
+            served: &every(),
+            roster: &roster,
+            reviews: None,
+            exchanges: exchanges.as_ref(),
+        };
+        let row = format!("{}/A", desk.task).parse()?;
+        let found = fresh.begins((member, &BTreeMap::new()), &row, false);
+        assert_eq!(found, begins, "left: {left}, {exchanges:?}");
+    }
+    Ok(())
+}
+
+/// Dev-row goes on in an empty conversation and takes a row that the one before knows. Breaks: read the settings nowhere on the
+/// way to the take; or have the take not say what it leaves, and nobody exchanges the chat.
+#[test]
+fn a_take_by_the_settings_waits_for_the_stored_conversation() -> Outcome {
+    for (members, comes_back) in [("\"all\"", true), ("[]", false)] {
+        let build = tempfile::tempdir()?;
+        let set = format!("for = {members}\nbegins = \"exchange-begins.jsonl\"\n");
+        let desk = desk(ForWhom::Every(Every::All))?;
+        let desk = desk.with_settings(build.path(), "exchange.toml", &set)?;
+        desk.plan(&[("A", "free (developer)", "any", "open")])?;
+        desk.begins("dev-row", "c-1", HEARD, false)?;
+        desk.gives("dev-row", &["A"])?;
+        desk.begins("dev-row", "c-2", HEARD, true)?;
+        let desk = desk.later();
+        assert_eq!(desk.begins_anew("A")?, comes_back, "{members}");
+        let took = [format!("took row `A` of {}", desk.task)];
+        let took = if comes_back { &took[..] } else { &[] };
+        assert_eq!(desk.over(None)?, took, "{members}");
     }
     Ok(())
 }
@@ -929,7 +1007,8 @@ fn a_team_leads_long_conversation_ends_without_a_note() -> Outcome {
     Ok(())
 }
 
-/// Breaks: end it by reviews where the settings give no number, or for a member they do not name; count a request twice, or the member's own; end it a review
+/// Breaks: end it by reviews where the settings give no number, or for a member they do not name, or whose chat is
+/// exchanged; count a request twice, or the member's own; end it a review
 /// early.
 #[test]
 fn enough_reviews_of_others_requests_end_a_conversation() -> Outcome {
@@ -955,6 +1034,16 @@ fn enough_reviews_of_others_requests_end_a_conversation() -> Outcome {
         );
         desk.judges("dev-row", 22, "a")?;
         assert_eq!(desk.over(reviews)?, over, "{named:?}");
+        let (co, roster) = (desk.co("dev-row"), Roster::of(desk.store())?);
+        let exchanges = exchanged(ForWhom::Every(Every::All));
+        let fresh = FreshStart {
+            served: &co.config.routing.fresh_start,
+            roster: &roster,
+            reviews,
+            exchanges: Some(&exchanges),
+        };
+        let due = desk.due_by(&fresh)?;
+        assert!(due.is_empty(), "an exchanged chat keeps them: {due:?}");
     }
     Ok(())
 }
@@ -1102,6 +1191,90 @@ fn a_next_row_taken_twice_still_begins_anew() -> Outcome {
     assert!(again()?, "in the old conversation");
     desk.begins("dev-row", "c-2", LATER, true)?;
     assert!(!again()?, "in the empty one");
+    desk.begins("dev-row", "c-1", "2026-12-17T12:30:00+00:00", false)?;
+    assert!(!again()?, "in the old one, once it goes on");
+    Ok(())
+}
+
+/// Break: go by the name of the conversation alone, which an exchange keeps, and the chat never reads what its row is.
+#[test]
+fn a_row_taken_again_under_the_name_of_the_old_conversation_is_read() -> Outcome {
+    let desk = desk(ForWhom::Every(Every::All))?;
+    let free = "free (developer)";
+    desk.plan(&[("A", free, "any", "open"), ("F", free, "any", "open")])?;
+    desk.begins("dev-row", "c-1", HEARD, false)?;
+    let desk = desk.later();
+    desk.write_as("dev-row", takes("A"))?;
+    desk.write_as("dev-row", moves_on("F", "c-1"))?;
+    desk.plan(&[("F", "dev-row (took; was free (developer))", "any", "open")])?;
+    let again = || -> Outcome<bool> {
+        let took = desk.co("dev-row").has_taken(desk.id(), "F")?;
+        Ok(took.ok_or("it is taken")?.anew)
+    };
+    assert!(again()?, "in the old one");
+    desk.begins("dev-row", "c-1", LATER, true)?;
+    assert!(!again()?, "in the one that was laid under its name");
+    Ok(())
+}
+
+/// Break: go by the first row of the next piece alone, and the others begin over the memory of the old conversation.
+#[test]
+fn each_row_of_the_next_piece_begins_anew() -> Outcome {
+    let desk = desk(ForWhom::Every(Every::All))?;
+    let taken = "dev-row (took; was free (developer))";
+    desk.plan(&[
+        ("A", taken, "any", "open"),
+        ("F", taken, "any", "open"),
+        ("G", taken, "any", "open"),
+    ])?;
+    desk.begins("dev-row", "c-1", HEARD, false)?;
+    let desk = desk.later();
+    desk.write_as("dev-row", takes("A"))?;
+    desk.write_as("dev-row", moves_on("F", "c-1"))?;
+    let said = TakeSaid {
+        joins: Some("F".to_owned()),
+        ..TakeSaid::default()
+    };
+    desk.write_as("dev-row", Taken { said, ..takes("G") })?;
+    for (row, anew) in [("F", true), ("G", true), ("A", false)] {
+        let took = desk.co("dev-row").has_taken(desk.id(), row)?;
+        assert_eq!(took.ok_or("it is taken")?.anew, anew, "{row}");
+    }
+    Ok(())
+}
+
+/// The author of a change reviews it from a conversation begun for that, and takes the next row there. Break: count each verdict
+/// of an author as work on the row.
+#[test]
+fn an_authors_review_from_its_own_conversation_is_no_work_on_the_row() -> Outcome {
+    let url = "https://github.com/acme/shop/pull/12";
+    for (act, anew) in [(VerdictAct::Review, false), (VerdictAct::Work, true)] {
+        let desk = desk(ForWhom::Every(Every::All))?;
+        desk.plan(&[
+            ("A", "dev-row (took; was free (developer))", "any", "open"),
+            ("C", "free (developer)", "any", "open"),
+        ])?;
+        desk.write_as("dev-row", takes("A"))?;
+        desk.write_as("dev-row", linked(url))?;
+        let row = PrRow {
+            url: pull(url).into(),
+            row: "A".to_owned(),
+            beside: Vec::new(),
+        };
+        desk.write_as("dev-row", row)?;
+        desk.begins("dev-row", "c-1", HEARD, true)?;
+        let desk = desk.later();
+        desk.gives_actions("dev-row", vec!["developer/review/acme/shop#12".parse()?])?;
+        let verdict = Verdict {
+            subject: subject(url).into(),
+            sha: Some(commit_id(&"a".repeat(40))),
+            act: Some(act),
+            ..verdict_of("developer", Decision::Approve)
+        };
+        desk.write_as("dev-row", verdict)?;
+        desk.stand(&["A"], &Next::Approve(Vec::new()))?;
+        assert_eq!(desk.begins_anew("C")?, anew, "{act:?}");
+    }
     Ok(())
 }
 

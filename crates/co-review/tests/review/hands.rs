@@ -26,6 +26,8 @@ use co_core::{
     PushLetGo,
     PushRef,
     ScopePlaces,
+    TakeSaid,
+    Taken,
     Verdict,
     VerdictAct,
     WATCHER,
@@ -81,7 +83,7 @@ pub(crate) struct Case {
     pub(crate) desk: Desk,
     directory: Directory,
     /// The conversation that each asks from; none for the one that the staff log says.
-    runs: Option<&'static str>,
+    pub(crate) runs: Option<&'static str>,
 }
 
 impl Case {
@@ -260,7 +262,9 @@ fn a_kind_comes_from_the_roles_that_may_hand_it_in() -> Outcome {
 /// Breaks: read no line outside the tasks; take a member's name for a program's; or let the owner's name pass.
 #[test]
 fn a_line_of_another_log_names_nobody_else() -> Outcome {
-    let case = Case::open()?;
+    let mut case = Case::open()?;
+    case.desk.write_as("developer", takes("Menu"))?;
+    case.runs = Some("c-1");
     let moved = |by: &str| {
         format!(
             r#"{{"v":1,"kind":"moved","id":"N-0001","at":"{AT}","by":"{by}","to":{{"kind":"ended","why":"refused"}},"because":"It is over."}}"#
@@ -1001,6 +1005,21 @@ fn an_author_hands_in_from_a_session_that_joined_as_it() -> Outcome {
     Ok(())
 }
 
+/// Breaks: take a member's word that its conversation begins later than now, or that the daemon laid one in its chat, which ends a
+/// person's stop.
+#[test]
+fn a_member_hands_in_no_moment_to_come_and_no_word_of_the_daemon() -> Outcome {
+    let case = Case::open()?;
+    let line = r#"{"at":"2099-01-01T00:00:00+00:00","kind":"began","session":"local_developer","conversation":"00000000-0000-4000-8000-00000000c1ea","empty":true}"#;
+    let taken = case.adds("developer", "staff/events.jsonl", line)?;
+    assert!(taken.is_err(), "{taken:?}");
+    let laid =
+        r#"{"at":"2026-12-17T10:00:00+00:00","kind":"laid","session":"local_developer"}"#;
+    let taken = case.adds("developer", "staff/events.jsonl", laid)?;
+    assert!(taken.is_err(), "{taken:?}");
+    Ok(())
+}
+
 /// Breaks: take the word of the command that it is a review apart from the work; or let a conversation give it that knows more
 /// than the review.
 #[test]
@@ -1126,11 +1145,60 @@ fn an_author_points_at_no_conversation_that_was_begun_for_a_review() -> Outcome 
     Ok(())
 }
 
+/// Breaks: take a member's word on what another conversation knows, such as one that a person closed; or on a row that another
+/// member took last, or nobody did, and whoever goes on with it gets this one's conversation.
+#[test]
+fn a_member_tells_of_its_own_rows_in_the_conversation_that_it_runs() -> Outcome {
+    let desk = Desk::open()?;
+    for row in ["Menu", "Bell"] {
+        desk.write_as("developer", takes(row))?;
+    }
+    let anothers = Taken {
+        role: "developer".to_owned(),
+        member: "local_peer".to_owned(),
+        name: "dry-peer".to_owned(),
+        row: "Bell".to_owned(),
+        repos: Vec::new(),
+        word: None,
+        leaves: None,
+        said: TakeSaid::default(),
+    };
+    desk.write_as("peer", anothers)?;
+    let mut case = Case::of(desk)?;
+    let hands = |case: &Case, conversation: &str, rows: &[&str]| -> Outcome<bool> {
+        let of = |row: &&str| format!("developer/work/{}/{row}", case.desk.task).parse();
+        let holds = Change::Holds(Holds {
+            at: AT.parse::<At>()?,
+            session: "local_developer".to_owned(),
+            conversation: conversation.to_owned(),
+            actions: rows.iter().map(of).collect::<Result<_, _>>()?,
+            begun: false,
+            given: Vec::new(),
+        });
+        let taken = case.adds("developer", "staff/events.jsonl", &holds.line()?)?;
+        Ok(taken.is_ok())
+    };
+    assert!(
+        !hands(&case, "c-1", &["Menu"])?,
+        "nobody knows what it runs"
+    );
+    case.runs = Some("c-1");
+    assert!(hands(&case, "c-1", &["Menu"])?);
+    assert!(
+        !hands(&case, "c-person", &["Menu"])?,
+        "another conversation"
+    );
+    assert!(!hands(&case, "c-1", &["Bell", "Menu"])?, "taken by another");
+    assert!(!hands(&case, "c-1", &["Menu", "Roof"])?, "taken by nobody");
+    Ok(())
+}
+
 /// Breaks: look at the member that a line names alone, and one takes the conversation of another, whose row nobody reads the mail
 /// of then; or keep the conversation with a member that left the staff.
 #[test]
 fn a_member_names_no_conversation_of_another() -> Outcome {
     let desk = Desk::open()?;
+    let menu: Action = format!("developer/work/{}/Menu", desk.task).parse()?;
     let line = |key: &str, begins: bool| -> Outcome<Change> {
         let (at, session) = (AT.parse::<At>()?, format!("local_{key}"));
         let conversation = "c-1".to_owned();
@@ -1145,7 +1213,7 @@ fn a_member_names_no_conversation_of_another() -> Outcome {
                 at,
                 session,
                 conversation,
-                actions: vec!["developer/work/T-0001/Menu".parse()?],
+                actions: vec![menu.clone()],
                 begun: false,
                 given: Vec::new(),
             }),
@@ -1154,7 +1222,19 @@ fn a_member_names_no_conversation_of_another() -> Outcome {
     for key in ["dev-one", "dev-two"] {
         desk.hire(key, "developer", "claude")?;
     }
+    let taken = Taken {
+        role: "developer".to_owned(),
+        member: "local_dev-one".to_owned(),
+        name: "dev-one".to_owned(),
+        row: "Menu".to_owned(),
+        repos: Vec::new(),
+        word: None,
+        leaves: None,
+        said: TakeSaid::default(),
+    };
+    desk.write_as("dev-one", taken)?;
     let mut case = Case::of(desk)?;
+    case.runs = Some("c-1");
     let adds = |case: &Case, key: &str, begins| -> Outcome<Result<(), NotHanded>> {
         case.adds(key, "staff/events.jsonl", &line(key, begins)?.line()?)
     };
@@ -1182,7 +1262,8 @@ fn a_member_names_no_conversation_of_another() -> Outcome {
 /// Break: let a member hand in the daemon's word that it began their conversation, and they write their own proof.
 #[test]
 fn the_daemon_alone_says_that_it_began_a_conversation() -> Outcome {
-    let case = Case::open()?;
+    let mut case = Case::open()?;
+    case.runs = Some("c-1");
     let line = |begun| -> Outcome<String> {
         let holds = Holds {
             at: AT.parse::<At>()?,

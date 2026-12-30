@@ -119,7 +119,6 @@ impl Takes for TaskFolder {
             row: "Shelf".to_owned(),
             repos: Vec::new(),
             word: None,
-            goes_on: false,
             leaves: None,
             said: TakeSaid::default(),
         };

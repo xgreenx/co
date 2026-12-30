@@ -184,7 +184,7 @@ impl Company<'_> {
     /// Refuses whoever did not build `row` of `task`: only its builder knows what its requests hold and how far it is.
     pub(crate) fn its_builder(&self, task: &Task, row: &Row) -> Result<(), CompanyError> {
         let (_, name) = self.looker(task, &*self.staff()?);
-        if task.take_of(row).is_some_and(|take| take.name == name) {
+        if task.is_taken_by(row, &name) {
             return Ok(());
         }
         Err(Refusal::new(format!(

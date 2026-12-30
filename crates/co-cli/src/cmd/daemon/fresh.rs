@@ -28,6 +28,7 @@ use co_review::fresh::{
 };
 use co_store::{
     action::Endings,
+    exchanges::Exchanges,
     fresh_reviews::{
         FreshRest,
         FreshReviews,
@@ -38,11 +39,14 @@ use co_store::{
     },
     store::Store,
 };
-use co_watch::conversations::{
-    ActionRoute,
-    Conversations,
-    HeldAction,
-    Which,
+use co_watch::{
+    conversations::{
+        ActionRoute,
+        Conversations,
+        HeldAction,
+        Which,
+    },
+    duty::news::Bell,
 };
 use jiff::Timestamp;
 use serde_json::value::RawValue;
@@ -63,6 +67,8 @@ pub struct Freshness {
     pub home: Home,
     /// The store's id, which names the folder of the conversations that no chat holds.
     pub id: StoreId,
+    /// Rings when a chat's next piece begins whose conversation is exchanged.
+    pub next: Bell,
 }
 
 impl Freshness {
@@ -147,6 +153,14 @@ impl Freshness {
         let Some(mut due) = due.and_then(|due| due.leaving(left_open)) else {
             return Ok(None);
         };
+        if clears && due.clears() && matches!(due.over, Over::Took(_)) {
+            let exchanges = Exchanges::of(company.build)?;
+            if exchanges.is_some_and(|set| set.serves(member)) {
+                // The chat keeps the name of its conversation: a clear would give it another.
+                self.next.ring();
+                return Ok(None);
+            }
+        }
         if !matches!(due.over, Over::Rested(_) | Over::Long(_)) || due.summed.is_some() {
             let since = due.unsaid_since();
             due.read = self

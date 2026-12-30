@@ -232,12 +232,13 @@ fn who_did_not_take_a_row_says_nothing_of_it() -> Outcome {
     desk.co("dev-one").take(desk.id(), "A")?;
     let row: Action = format!("developer/work/{}/A", desk.id()).parse()?;
     desk.co("dev-one").given_to("c-1", [row.clone()])?;
-    desk.co("dev-two").given_to("c-2", [row.clone()])?;
+    desk.co("dev-two").given_to("c-2", [row])?;
     let refused = desk
         .co("dev-two")
         .sum_up(desk.id(), "A", "Nothing is left.");
     refused.expect_err("another took it");
-    let case = Case::of(desk)?;
+    let mut case = Case::of(desk)?;
+    case.runs = Some("c-2");
     let summed = Summed {
         row: "A".to_owned(),
         text: "Half of it.".to_owned(),
@@ -253,12 +254,51 @@ fn who_did_not_take_a_row_says_nothing_of_it() -> Outcome {
             at: at.into(),
             session: "local_dev-two".to_owned(),
             conversation: "c-2".to_owned(),
-            actions: vec![row.clone()],
+            actions: vec![Action::review("developer", pull(URL).into())],
             begun: false,
             given: Vec::new(),
         });
-        let taken = case.adds("dev-two", "staff/events.jsonl", &holds.line()?)?;
-        assert_eq!(taken.is_ok(), may, "{at}: {taken:?}");
+        let began = Change::Began(Began {
+            at: at.into(),
+            session: "local_dev-two".to_owned(),
+            conversation: "c-2".to_owned(),
+            empty: false,
+        });
+        for line in [holds, began] {
+            let taken = case.adds("dev-two", "staff/events.jsonl", &line.line()?)?;
+            assert_eq!(taken.is_ok(), may, "{line:?}: {taken:?}");
+        }
+    }
+    Ok(())
+}
+
+/// Breaks: let a lead write over the words of who took a row, which the command refuses; or refuse them to a lead that took it.
+#[test]
+fn a_lead_sums_up_the_rows_it_took_alone() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-one", "developer", "claude")?;
+    desk.hire(TEAM_LEAD, TEAM_LEAD, "claude")?;
+    desk.plan(&[
+        ("A", "free (developer)", "any", "open"),
+        ("B", "free (team-lead)", "any", "open"),
+    ])?;
+    desk.co("dev-one").take(desk.id(), "A")?;
+    desk.co(TEAM_LEAD).take(desk.id(), "B")?;
+    let case = Case::of(desk)?;
+    for (key, row, may) in [
+        ("dev-one", "A", true),
+        (TEAM_LEAD, "A", false),
+        (TEAM_LEAD, "B", true),
+    ] {
+        let desk = &case.desk;
+        let own = desk.co(key).sum_up(desk.id(), row, "Half of it.");
+        assert_eq!(own.is_ok(), may, "{key} {row}: {own:?}");
+        let summed = Summed {
+            row: row.to_owned(),
+            text: "Half of it.".to_owned(),
+        };
+        let handed = case.adds(key, &case.log(), &case.event(key, summed)?)?;
+        assert_eq!(handed.is_ok(), may, "{key} {row}: {handed:?}");
     }
     Ok(())
 }
@@ -271,15 +311,16 @@ fn nobody_speaks_into_the_review_of_another() -> Outcome {
     desk.hire("dev-two", "developer", "claude")?;
     desk.write_as("developer", linked())?;
     let of = |role: &str| Action::review(role, pull(URL).into());
-    let case = Case::of(desk)?;
+    let mut case = Case::of(desk)?;
+    case.runs = Some("c-1");
     for (role, may) in [("developer", true), ("security-auditor", false)] {
         let holds = Change::Holds(Holds {
             at: AT.parse()?,
             session: "local_dev-two".to_owned(),
             conversation: "c-1".to_owned(),
             actions: vec![of(role)],
-            given: Vec::new(),
             begun: false,
+            given: Vec::new(),
         });
         let taken = case.adds("dev-two", "staff/events.jsonl", &holds.line()?)?;
         assert_eq!(taken.is_ok(), may, "{role}: {taken:?}");
@@ -333,7 +374,6 @@ fn who_wrote_a_part_by_another_task_says_nothing_of_the_review() -> Outcome {
         row: "Roof".to_owned(),
         repos: vec![REPO.to_owned()],
         word: None,
-        goes_on: false,
         leaves: None,
         said: TakeSaid::default(),
     };

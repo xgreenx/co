@@ -237,7 +237,9 @@ impl Command for TakeArgs {
             if let Some(due) = co.due_fresh(&roster, Some(session))?.remove(session) {
                 out.print(format_args!("{}\n", due.asks_summary()))?;
             }
-            Post::landed(Post { place, out }.taken(&co, &took, taker), what);
+            if !again {
+                Post::landed(Post { place, out }.taken(&co, &took, taker), what);
+            }
             return Ok(ExitCode::SUCCESS);
         }
         let questions = Question::open(store, &[task])?;

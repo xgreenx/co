@@ -86,7 +86,7 @@ const READ_MAIL: &str = "messages.read";
 /// The mark that a call of the conversation started a workflow by our gh, until the hook of a call takes it.
 const STARTS: &str = "workflow.started";
 /// The folder in the home's cache where the lines added to each conversation are marked: a folder per conversation.
-const TOLD: &str = "co/lines";
+pub(crate) const TOLD: &str = "co/lines";
 
 /// What each conversation was told: a folder per conversation, an empty file per rule.
 pub struct Lines {

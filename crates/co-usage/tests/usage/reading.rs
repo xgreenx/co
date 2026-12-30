@@ -8,6 +8,7 @@ use std::{
 use co_store::board::Listed;
 use co_usage::{
     Ask,
+    Tally,
     Tokens,
     log::{
         Cursor,
@@ -178,6 +179,36 @@ fn a_rewritten_transcript_is_read_from_the_start() {
         tally.answer(&ask, Timestamp::UNIX_EPOCH).inputs(),
         vec![("T-0001".to_owned(), 5)]
     );
+}
+
+/// Breaks: tell a log by its path and length alone, and what the conversation before cost stays with the one that took its
+/// place; or forget which file was read once the daemon starts again.
+#[test]
+fn another_file_under_the_same_name_is_another_transcript() {
+    let company = Company::new();
+    let transcript = company.transcript("d");
+    transcript.write(&[
+        Line::user("T-0001", "12:00"),
+        Line::assistant("a1", 1, vec![], ""),
+    ]);
+    let ask = developer();
+    let first = company.tally();
+    first.first_pass();
+    let inputs = |tally: &Tally| tally.answer(&ask, Timestamp::UNIX_EPOCH).inputs();
+    assert_eq!(inputs(&first), vec![("T-0001".to_owned(), 1)]);
+
+    let longer = Log(transcript.0.with_extension("new"));
+    longer.write(&[
+        Line::user("T-0002", "12:00"),
+        Line::assistant("b1", 5, vec![], ""),
+        Line::assistant("b2", 7, vec![], ""),
+    ]);
+    fs::rename(&longer.0, &transcript.0).expect("moved");
+    let other = vec![("T-0002".to_owned(), 12)];
+    let again = company.tally();
+    again.first_pass();
+    assert_eq!(inputs(&again), other);
+    assert_eq!(inputs(&first), other);
 }
 
 #[test]

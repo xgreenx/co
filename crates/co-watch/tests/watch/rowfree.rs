@@ -280,7 +280,6 @@ impl Case {
             row: "Menu".to_owned(),
             repos: repos.iter().map(ToString::to_string).collect(),
             word: None,
-            goes_on: false,
             leaves: None,
             said: TakeSaid::default(),
         });

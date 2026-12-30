@@ -16,12 +16,15 @@ use co_core::{
     At,
     Body,
     ChangeName,
+    CompanyRoles,
     Event,
     ForWhom,
     MANAGER,
     PullRequestRef,
     TEAM_LEAD,
+    Taken,
     TaskId,
+    VerdictAct,
     daemon::Route,
 };
 use co_messages::messages::{
@@ -30,7 +33,10 @@ use co_messages::messages::{
 };
 use co_store::{
     Row,
-    action::Act,
+    action::{
+        Act,
+        Action,
+    },
     order::Subtask,
     raised::TellsQuestions,
     roster::{
@@ -71,10 +77,13 @@ use crate::{
         Open,
     },
 };
-use co_store::fresh_reviews::{
-    FreshLeads,
-    FreshReviews,
-    LastCall,
+use co_store::{
+    exchanges::Exchanges,
+    fresh_reviews::{
+        FreshLeads,
+        FreshReviews,
+        LastCall,
+    },
 };
 
 /// The next piece of a member, taken while its conversation held another.
@@ -162,7 +171,11 @@ impl WorkedOn {
                 task.rows_of(&*pr, Of::Any).to_vec()
             }
             Body::Verdict(verdict) => match verdict.subject.of(task).link() {
-                Some(pr) if Judged::is_own(task, event, pr) => {
+                // The review that who wrote a change gives on it from a conversation of its own is no work on the row.
+                Some(pr)
+                    if verdict.act != Some(VerdictAct::Review)
+                        && Judged::is_own(task, event, pr) =>
+                {
                     task.rows_of(pr, Of::Any).to_vec()
                 }
                 _ => Vec::new(),
@@ -613,6 +626,8 @@ pub struct FreshStart<'a> {
     pub roster: &'a Roster,
     /// For whom reviews end a conversation too, and how many; for nobody where the company does not say.
     pub reviews: Option<&'a FreshReviews>,
+    /// Whose chats change their conversation for the one that knows their row; nobody's where the company does not say.
+    pub exchanges: Option<&'a Exchanges>,
 }
 
 impl FreshStart<'_> {
@@ -640,24 +655,28 @@ impl FreshStart<'_> {
         Some(&running.conversation)
     }
 
-    /// Where `member`, which worked on the rows of `worked` in its conversation, begins `row` as it takes that: a row that its conversation
-    /// does not know in another one, so that no row is worked on over the memory of another. It knows what it was given and
-    /// what its member wrote something for. The conversations of those whom `kept` names are stored and come back with their
-    /// rows. Any other would be lost, so it goes on where it knows reviews alone, and while its member `writes` a row.
+    /// Whether the conversations of `member` are stored and come back.
+    fn is_exchanged(&self, member: &Member) -> bool {
+        self.exchanges.is_some_and(|set| set.serves(member))
+    }
+
+    /// Where `member`, which worked on the rows of `worked` in its conversation, begins `row` as it takes that: a row that its
+    /// conversation does not know in another one, so that no row is worked on over the memory of another. It knows what it was
+    /// given and what its member wrote something for. The conversations of those whose chats are exchanged are stored and come
+    /// back with their rows, also to one that knows nothing yet. Any other would be lost, so it goes on where it knows reviews
+    /// alone, and while its member `writes` a row.
     pub fn begins(
         &self,
         (member, worked): (&Member, &BTreeMap<Subtask, At>),
         row: &Subtask,
         writes: bool,
-        kept: Option<&ForWhom>,
     ) -> Begins {
         let session = &*member.session;
         let given = self
             .running(session)
             .map(|conversation| self.roster.known_to(session, conversation));
         let given = given.unwrap_or_default();
-        let is_new = given.is_empty() && worked.is_empty();
-        if is_new || !self.since().contains_key(session) {
+        if !self.since().contains_key(session) {
             return Begins::First;
         }
         let rows = given.iter().filter_map(|action| match &action.act {
@@ -668,11 +687,46 @@ impl FreshStart<'_> {
         if rows.contains(row) {
             return Begins::Beside;
         }
-        let is_kept = kept.is_some_and(|kept| kept.serves(&member.name, &member.role));
-        match is_kept || (!rows.is_empty() && !writes) {
+        let is_exchanged = self.is_exchanged(member);
+        if given.is_empty() && worked.is_empty() {
+            let work = Action::work(CompanyRoles::position_of(&member.role), row.clone());
+            return match is_exchanged && self.roster.is_stored(&work) {
+                true => Begins::Anew,
+                false => Begins::First,
+            };
+        }
+        match is_exchanged || (!rows.is_empty() && !writes) {
             true => Begins::Anew,
             false => Begins::Beside,
         }
+    }
+
+    /// Whether `row` of `task` begins in another conversation than `session` runs, by its last take, or by that of the row which
+    /// it was taken with. A take from before the conversation began tells of an earlier one, which may have had the same name.
+    pub(crate) fn leaves_for(&self, task: &Task, session: &str, row: &str) -> bool {
+        let Some(running) = self.roster.running.get(session) else {
+            return false;
+        };
+        let last = |row: &str| {
+            let mut events = task.events.iter().rev();
+            events.find_map(|event| match &event.body {
+                Body::Taken(taken) if Row::id_of(&taken.row) == row => {
+                    Some((event.at, &**taken))
+                }
+                _ => None,
+            })
+        };
+        let leaves = |(at, taken): (At, &Taken)| {
+            at > running.since && taken.leaves.as_ref() == Some(&running.conversation)
+        };
+        let Some(own) = last(row) else {
+            return false;
+        };
+        let first = own.1.said.joins.as_deref().filter(|first| {
+            // The rows of a piece whose first one was let go begin with nothing.
+            *first != row && task.row_takes.contains_key(*first)
+        });
+        leaves(own) || (own.0 > running.since && first.and_then(last).is_some_and(leaves))
     }
 
     /// Goes through what the events of `tasks` tell of each of them since its conversation began, of `one` alone where that
@@ -753,10 +807,11 @@ impl FreshStart<'_> {
             |session, (task, event)| judged.entry(session).or_default().take(task, event),
         );
         for (session, judged) in judged {
-            let named = self
-                .roster
-                .by_session(session)
-                .is_some_and(|member| rule.members.serves(&member.name, &member.role));
+            // An exchanged chat leaves its conversation at the next row, and its reviews stay with it.
+            let named = self.roster.by_session(session).is_some_and(|member| {
+                rule.members.serves(&member.name, &member.role)
+                    && !self.is_exchanged(member)
+            });
             if named
                 && !over.contains_key(session)
                 && let Some(reviews) = judged.over(rule)
@@ -930,12 +985,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<BTreeMap<String, Due>, CompanyError> {
         let bounds = self.bounds();
         let reviews = FreshReviews::of(self.build)?;
-        self.fresh_start(roster, reviews.as_ref()).due(
-            self.store.as_ref(),
-            self.tells(),
-            bounds,
-            one,
-        )
+        let exchanges = Exchanges::of(self.build)?;
+        let fresh = FreshStart {
+            reviews: reviews.as_ref(),
+            exchanges: exchanges.as_ref(),
+            ..self.fresh_start(roster)
+        };
+        fresh.due(self.store.as_ref(), self.tells(), bounds, one)
     }
 
     /// The member with `session` of `roster`, whose long conversation came to rest, `cold` where the cache holds it no
@@ -946,7 +1002,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         session: &str,
         cold: bool,
     ) -> Result<Option<Due>, CompanyError> {
-        let fresh = self.fresh_start(roster, None);
+        let fresh = self.fresh_start(roster);
         let Some(since) = fresh.since().get(session).copied() else {
             return Ok(None);
         };
@@ -965,15 +1021,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
     }
 
-    pub(crate) fn fresh_start<'a>(
-        &'a self,
-        roster: &'a Roster,
-        reviews: Option<&'a FreshReviews>,
-    ) -> FreshStart<'a> {
+    pub(crate) fn fresh_start<'a>(&'a self, roster: &'a Roster) -> FreshStart<'a> {
         FreshStart {
             served: &self.config.routing.fresh_start,
             roster,
-            reviews,
+            reviews: None,
+            exchanges: None,
         }
     }
 }

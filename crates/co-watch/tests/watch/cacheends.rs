@@ -126,8 +126,8 @@ impl Case {
             session: session.to_owned(),
             conversation: conversation.to_owned(),
             actions: actions?,
-            given: Vec::new(),
             begun: false,
+            given: Vec::new(),
         });
         self.desk.roster(holds, "holds");
         Ok(())
@@ -377,7 +377,6 @@ fn nobody_is_asked_for_what_it_may_not_write() -> Outcome {
         row: "A".to_owned(),
         repos: Vec::new(),
         word: None,
-        goes_on: false,
         leaves: None,
         said: TakeSaid::default(),
     };

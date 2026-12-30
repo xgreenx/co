@@ -101,6 +101,7 @@ use co_shown::{
 use co_slack::SlackSettings;
 use co_staff::servers::WakeServers;
 use co_store::{
+    exchanges::Exchanges,
     fresh_reviews::FreshReviews,
     hooks::{
         HookFolder,
@@ -527,6 +528,8 @@ pub enum Setting {
     Disk,
     /// The virtual machine Docker runs in.
     Docker,
+    /// Whose chats change their conversation by an exchange of its content.
+    Exchange,
     /// After how many reviews a member begins an empty conversation.
     Fresh,
     /// The members that run another vendor's program.
@@ -609,7 +612,7 @@ pub enum Read {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 46] = [
+    pub const ALL: [Setting; 47] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -623,6 +626,7 @@ impl Setting {
         Setting::Deploys,
         Setting::Disk,
         Setting::Docker,
+        Setting::Exchange,
         Setting::Fresh,
         Setting::Harness,
         Setting::Issues,
@@ -674,6 +678,7 @@ impl Setting {
             Setting::Deploys => "deploys.toml",
             Setting::Disk => "disk.toml",
             Setting::Docker => "docker.toml",
+            Setting::Exchange => Exchanges::FILE,
             Setting::Fresh => "fresh.toml",
             Setting::Harness => "harness.toml",
             Setting::Issues => "issues.toml",
@@ -718,6 +723,7 @@ impl Setting {
             | Setting::Buttons
             | Setting::Consents
             | Setting::Disk
+            | Setting::Exchange
             | Setting::Fresh
             | Setting::Harness
             | Setting::Lanes
@@ -794,6 +800,9 @@ impl Setting {
         Ok(Some(match self {
             Setting::Approvals => Config::load(build)?.approvals.merge.switches(),
             Setting::Disk => DiskRules::of(build)?.switches(),
+            Setting::Exchange => {
+                return Ok(Exchanges::of(build)?.map(|exchange| exchange.switches()));
+            }
             Setting::Fresh => {
                 return Ok(FreshReviews::of(build)?.map(|fresh| fresh.switches()));
             }
@@ -918,6 +927,11 @@ impl Setting {
             Setting::Deploys => drop(DeployRow::all(build)?),
             Setting::Disk => drop(DiskRules::of(build)?),
             Setting::Docker => drop(DockerRules::of(build)?),
+            Setting::Exchange => {
+                if let Some(set) = Exchanges::of(build)? {
+                    set.beginning(build)?;
+                }
+            }
             Setting::Fresh => drop(FreshReviews::of(build)?),
             Setting::Harness => drop(HarnessToml::of(build)?),
             Setting::Issues => drop(IssueWatch::all(build)?),

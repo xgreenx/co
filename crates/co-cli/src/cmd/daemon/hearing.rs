@@ -62,6 +62,7 @@ use co_session::{
         Reads,
     },
     cuts::{
+        Cuts,
         Spent,
         Stopped,
     },
@@ -87,6 +88,19 @@ enum Stop {
     Stands(Stopped, Arc<Members>),
     /// It cannot be told: a fact it is judged from does not read.
     Unread(Untold),
+}
+
+impl Stop {
+    /// What it says of itself, each member named as the directory names it; none while none stands.
+    fn line(self) -> Option<String> {
+        match self {
+            Stop::Free => None,
+            Stop::Unread(why) => Some(Stopped::unread(why)),
+            Stop::Stands(stopped, company) => {
+                Some(stopped.line(|one| company.directory.label(one).to_owned()))
+            }
+        }
+    }
 }
 
 /// Why a person's stop cannot be told.
@@ -243,13 +257,14 @@ impl StoreHearing {
     /// What `msg.stands` says of a person's stop of `member`: the stop's line, each member named as the
     /// directory names it; a line saying so when the stop cannot be read; none while no stop stands.
     pub fn stop_line(&self, member: &CompanySession) -> Option<String> {
-        match self.stop(member) {
-            Stop::Free => None,
-            Stop::Unread(why) => Some(Stopped::unread(why)),
-            Stop::Stands(stopped, company) => {
-                Some(stopped.line(|one| company.directory.label(one).to_owned()))
-            }
-        }
+        self.stop(member).line()
+    }
+
+    /// The same line, also of a stop of this moment, of which nobody can tell yet whether the whole staff was cut with it.
+    pub fn newest_stop_line(&self, member: &CompanySession) -> Option<String> {
+        let settled = SystemTime::from(self.clock.now()) + Cuts::SETTLE;
+        self.stop_in(self.company(), self.records.all().as_ref(), member, settled)
+            .line()
     }
 
     /// When a person's stop of `member`, named `name`, began; none while no stop stands. Refused while it cannot be
@@ -305,16 +320,18 @@ impl StoreHearing {
 
     /// A person's stop of `member`, judged over the company as it stands now.
     fn stop(&self, member: &CompanySession) -> Stop {
-        self.stop_in(self.company(), self.records.all().as_ref(), member)
+        let now = SystemTime::from(self.clock.now());
+        self.stop_in(self.company(), self.records.all().as_ref(), member, now)
     }
 
-    /// A person's stop of `member`, judged over `company`'s standing members and managers, each in its current Claude
+    /// A person's stop of `member` as it can be told at `now`, judged over `company`'s standing members and managers, each in its current Claude
     /// session as `records` name it; unread when either did not read.
     fn stop_in(
         &self,
         company: Option<Arc<Members>>,
         records: Result<&Sessions, &SessionsError>,
         member: &CompanySession,
+        now: SystemTime,
     ) -> Stop {
         let Some(company) = company else {
             return Stop::Unread(Untold::Store(self.staff.root().to_owned()));
@@ -339,7 +356,6 @@ impl StoreHearing {
         parts.ring = parts.lap();
         let staff =
             counted.staff(&company.roster, self.projects.clone(), self.co.clone());
-        let now = SystemTime::from(self.clock.now());
         parts.staff = parts.lap();
         let cuts = staff.at(now, &self.reads);
         let stopped = cuts.stopped(member.as_str());
@@ -416,11 +432,10 @@ impl Heard for Look<'_> {
 
     /// A stop that stands, or one that cannot be told: the member is kept from its mail either way.
     fn stopped(&self, member: &CompanySession) -> bool {
-        !matches!(
-            self.hearing
-                .stop_in(self.company.clone(), self.records(), member),
-            Stop::Free
-        )
+        let now = SystemTime::from(self.hearing.clock.now());
+        let (company, records) = (self.company.clone(), self.records());
+        let stop = self.hearing.stop_in(company, records, member, now);
+        !matches!(stop, Stop::Free)
     }
 
     fn asleep(&self, member: &CompanySession) -> bool {

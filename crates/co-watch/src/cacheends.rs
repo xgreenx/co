@@ -24,7 +24,6 @@ use co_store::{
         Act,
         Action,
         Endings,
-        NamedAction,
     },
     fresh_reviews::{
         Cache,
@@ -166,7 +165,7 @@ impl Running {
                 && endings.lets_sum_up(
                     (roster, (&session, &conversation)),
                     &task,
-                    &NamedAction::Key(action.clone()),
+                    &action,
                 )?
             {
                 let one = running.entry(conversation).or_insert_with(|| Running {

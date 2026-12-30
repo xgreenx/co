@@ -1238,6 +1238,16 @@ impl Task {
         places.filter_map(|&at| Some((at, &**self.events.get(at)?)))
     }
 
+    /// The id of the member who took the plan row with the id `row` last, whoever has it now; none where nobody took it.
+    pub fn last_taker(&self, row: &str) -> Option<&str> {
+        self.events_of(row)
+            .rev()
+            .find_map(|(_, event)| match &event.body {
+                Body::Taken(taken) => Some(self.member_id(&taken.member)),
+                _ => None,
+            })
+    }
+
     /// The step it is at; a task with no step yet is at its intake.
     pub fn step(&self) -> Step {
         self.steps.last().map_or(Step::Intake, |s| s.step)
@@ -1912,6 +1922,11 @@ impl Task {
     /// The take that wrote the owner cell of `row`; none where the plan names its owner itself.
     pub fn take_of(&self, row: &Row) -> Option<&Take> {
         row.taken_in(&self.row_takes)
+    }
+
+    /// Whether the member called `name` took `row` last, and has it.
+    pub fn is_taken_by(&self, row: &Row, name: &str) -> bool {
+        self.take_of(row).is_some_and(|take| take.name == name)
     }
 
     /// The task's repos an open plan row works in: for a row a take wrote, those that take recorded, so neither a

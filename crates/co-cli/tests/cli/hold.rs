@@ -82,10 +82,12 @@ use co_staff::card::{
 use co_store::{
     log::LogRow as _,
     roster::{
+        Began,
         Change,
         Directory,
         FOLDER,
         InHand,
+        Laid,
         Roster,
     },
     store::{
@@ -264,6 +266,15 @@ impl Case {
         )
     }
 
+    /// Writes `change` to the staff log.
+    fn writes(&self, change: Change) {
+        let line = change.line().expect("a roster line");
+        self.folder
+            .store()
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
+            .expect("the line");
+    }
+
     fn roster(&self) -> Roster {
         Roster::of(self.folder.store()).expect("the roster")
     }
@@ -277,6 +288,7 @@ impl Case {
             limits: StaffLimits::default(),
             fresh_start: ForWhom::default(),
             fresh_reviews: None,
+            build: Build::compiled(),
             bounds: Bounds { allowance: 5 },
             questions: Box::new(Untold),
             stages: Box::new(Untold),
@@ -1264,5 +1276,51 @@ fn pinned() -> Pinned {
     Pinned {
         pin: "0123456789abcdef0123456789abcdef01234567".to_owned(),
         file: None,
+    }
+}
+
+/// Breaks: hold a chat by a stop that was given to another one in the conversation which it goes on in now; or let a stop go
+/// that a person gave since.
+#[test]
+fn a_stop_from_before_the_conversation_came_to_the_chat_holds_it_no_more() {
+    let case = Case::new();
+    case.hire();
+    let ago = |seconds| SignedDuration::from_secs(seconds);
+    let laid = |since: SignedDuration| {
+        case.writes(Change::Laid(Laid {
+            at: (Timestamp::now() - since).into(),
+            session: "local_developer".to_owned(),
+        }));
+    };
+    let developer = "local_developer".parse().expect("a session");
+    case.stop(ago(120));
+    laid(ago(180));
+    assert!(case.hearing().stop_line(&developer).is_some());
+    laid(ago(60));
+    assert_eq!(case.hearing().stop_line(&developer), None);
+}
+
+/// Breaks: end a person's stop by a line that a member writes of its conversation, whatever moment that names; or by the first
+/// line of a conversation that ran before.
+#[test]
+fn a_line_of_a_member_on_its_conversation_ends_no_stop() {
+    for (began, empty) in [
+        (SignedDuration::from_hours(24), true),
+        (SignedDuration::from_secs(-60), false),
+    ] {
+        let case = Case::new();
+        case.hire();
+        let developer = "local_developer".parse().expect("a session");
+        case.stop(SignedDuration::from_secs(120));
+        case.writes(Change::Began(Began {
+            at: (Timestamp::now() + began).into(),
+            session: "local_developer".to_owned(),
+            conversation: DEV_CLAUDE.to_owned(),
+            empty,
+        }));
+        assert!(case.hearing().stop_line(&developer).is_some(), "{began}");
+        // Stopped again, after the line was written.
+        case.stop(SignedDuration::from_secs(30));
+        assert!(case.hearing().stop_line(&developer).is_some(), "{began}");
     }
 }

@@ -32,7 +32,7 @@ use crate::cmd::hook::post::{
 };
 
 /// The folder in the home's cache of one file per Claude conversation: the parts that it has.
-const SEEN: &str = "co/seen";
+pub(crate) const SEEN: &str = "co/seen";
 /// What the line of a transcript holds that tells of a compaction, of all or of the old results of tools alone. A text that
 /// quotes it has its quotes escaped.
 const COMPACTED: [&str; 2] = [

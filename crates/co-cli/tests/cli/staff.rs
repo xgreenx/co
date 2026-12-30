@@ -832,6 +832,7 @@ fn a_session_s_start_tells_which_conversation_began() -> Outcome {
             served,
             roster: &roster,
             reviews: None,
+            exchanges: None,
         };
         let input: StartInput = serde_json::from_str(json)?;
         Ok(input.began(&fresh, "local_developer", at))

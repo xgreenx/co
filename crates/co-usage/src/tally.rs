@@ -451,7 +451,7 @@ impl Tally {
         listing
     }
 
-    /// Lists the logs: a log gone is forgotten, a new one held, a shorter one read again from its start; one under a
+    /// Lists the logs: a log gone is forgotten, a new one held, a shorter one or another file read from its start; one under a
     /// folder or file the listing could not read stands as last read. Returns those with bytes past what was read, and
     /// the new ones.
     fn look(&self, inner: &mut Inner, at: Timestamp) -> Vec<PathBuf> {
@@ -478,13 +478,15 @@ impl Tally {
                 todo.push(found.path.clone());
                 Held::new(found.kind)
             });
-            held.log.changed = found.changed;
-            let offset = held.log.cursor.offset();
-            if found.size < offset {
+            let another = held.log.file.is_some_and(|file| file != found.file);
+            if another || found.size < held.log.cursor.offset() {
                 *held = Held::new(found.kind);
-                held.log.changed = found.changed;
-                todo.push(found.path);
-            } else if found.size > offset && todo.last() != Some(&found.path) {
+            }
+            held.log.file = Some(found.file);
+            held.log.changed = found.changed;
+            if (another || found.size != held.log.cursor.offset())
+                && todo.last() != Some(&found.path)
+            {
                 todo.push(found.path);
             }
         }

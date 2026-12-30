@@ -82,6 +82,7 @@ use co_store::{
     Waits,
     What,
     called::called,
+    exchanges::Exchanges,
     goal::Goal,
     order::{
         OrderError,
@@ -1104,6 +1105,7 @@ impl Company<'_> {
             self.build.limits_by(&self.config.routing)?,
         );
         let stages = self.stages.stages();
+        let exchanges = Exchanges::of(self.build)?;
         self.write_with_questions(|co, write, asked| {
             let open = Open::of(write)?;
             let questions = asked.for_tasks(write.question_tasks(open.tasks())?)?;
@@ -1113,6 +1115,7 @@ impl Company<'_> {
                 served: &served,
                 roster: &roster,
                 reviews: None,
+                exchanges: exchanges.as_ref(),
             };
             let worked = fresh
                 .worked_in(&listing.tasks, Some(&member.session))
@@ -1407,7 +1410,7 @@ impl Company<'_> {
                     row: rows[0].id().to_owned(),
                 };
                 let writes = board.keeps(member, &wanted.moves);
-                fresh.begins((member, &worked.rows), &first, writes, None)
+                fresh.begins((member, &worked.rows), &first, writes)
             }
             _ => Begins::First,
         };
@@ -1428,7 +1431,6 @@ impl Company<'_> {
                     .map(Repo::to_string)
                     .collect(),
                 word: None,
-                goes_on: begins == Begins::Beside,
                 leaves: left.take(),
                 said: TakeSaid {
                     alone: said.alone.take(),
@@ -1492,22 +1494,8 @@ impl Company<'_> {
             return Ok(None);
         }
         let roster = self.staff()?;
-        let fresh = FreshStart {
-            served: &self.config.routing.fresh_start,
-            roster: &roster,
-            reviews: None,
-        };
-        // Its last take alone tells it, in the log of its own task.
-        let last = task
-            .events
-            .iter()
-            .rev()
-            .find_map(|event| match &event.body {
-                Body::Taken(taken) if Row::id_of(&taken.row) == row.id() => Some(taken),
-                _ => None,
-            });
-        let left = last.and_then(|taken| taken.leaves.as_deref());
-        let anew = left.is_some() && left == fresh.running(&self.session.id);
+        let fresh = self.fresh_start(&roster);
+        let anew = fresh.leaves_for(&task, &self.session.id, row.id());
         Ok(Some(Took {
             task: Task::clone(&task),
             row: row.clone(),

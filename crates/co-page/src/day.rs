@@ -387,7 +387,6 @@ impl Reader {
                     row,
                     repos: named,
                     word: _,
-                    goes_on: _,
                     leaves: _,
                     said: _,
                 } = &**taken;

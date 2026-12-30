@@ -11,6 +11,7 @@ pub mod deciding;
 pub mod designs;
 pub mod draftreviews;
 pub mod duties;
+pub mod exchanging;
 pub mod fencetests;
 pub mod free;
 pub mod fresh;

@@ -259,7 +259,6 @@ impl Logs {
             row: row.into(),
             repos: vec![repo.into()],
             word: None,
-            goes_on: false,
             leaves: None,
             said: TakeSaid::default(),
         };
@@ -634,7 +633,6 @@ impl Logs {
             row: "Held".into(),
             repos: Vec::new(),
             word: None,
-            goes_on: false,
             leaves: None,
             said: TakeSaid::default(),
         };

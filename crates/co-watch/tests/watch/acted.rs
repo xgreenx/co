@@ -200,7 +200,6 @@ impl Asks {
             row: "Menu".into(),
             repos: Vec::new(),
             word: None,
-            goes_on: false,
             leaves: None,
             said: TakeSaid::default(),
         };

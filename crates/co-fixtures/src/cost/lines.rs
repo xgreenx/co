@@ -496,6 +496,10 @@ const UNMEASURED: &[(&str, &str)] = &[
         "disk-clean",
         "it reads the disk's folders, whatever tasks there are",
     ),
+    (
+        "exchange",
+        "it looks at the chats whose next piece begins, and at the few exchanges under way",
+    ),
     ("fence-tests", "it reads one file and starts a program"),
     (
         "finished-folders",
