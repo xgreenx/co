@@ -144,13 +144,17 @@ impl Case {
         link_sample(&build);
         let routing = build.join("routing.toml");
         let table = fs::read_to_string(&routing)?;
-        fs::remove_file(&routing)?;
+        let exchange = build.join("exchange.toml");
+        // A write through a link would change the sample of all tests.
+        for linked in [&routing, &exchange] {
+            fs::remove_file(linked)?;
+        }
         let anew =
             table.replacen("fresh_start = [\"dev-2\"]", "fresh_start = \"all\"", 1);
         assert_ne!(anew, table);
         fs::write(&routing, anew)?;
         let set = "for = [\"developer\"]\nbegins = \"begins.jsonl\"\n";
-        fs::write(build.join("exchange.toml"), set)?;
+        fs::write(&exchange, set)?;
         fs::write(
             build.join("begins.jsonl"),
             r#"{"sessionId":"{conversation}","cwd":"{cwd}"}"#,
