@@ -210,15 +210,12 @@ fn a_shape_waits_in_a_place_of_its_own_where_an_architect_s_chat_comes_to_it() {
         fs::remove_file(desk.build.join(file)).expect("the link");
         fs::write(desk.build.join(file), text).expect("a setting");
     }
-    let began = Change::Began(Began {
+    desk.case.staff(Change::Began(Began {
         at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
         session: "local_arch-5".to_owned(),
         conversation: "7d0c1f9e-5b2a-4c3d-8e4f-000000000001".to_owned(),
         empty: true,
-    });
-    let store = desk.case.folder.store();
-    let logged = store.write(|write| write.add_rows(&[began], "staff"));
-    logged.expect("the staff log");
+    }));
     desk.words_to("architect").expect("an answer");
     assert_eq!(desk.sent.inbox("architect"), [""; 0]);
     let place = format!("architect/research/{}/Oven", desk.task());

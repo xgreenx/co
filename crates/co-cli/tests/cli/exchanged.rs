@@ -467,7 +467,7 @@ fn a_question_goes_to_the_chat_that_is_free_for_it() -> Outcome {
     let research = |name: &str| format!("developer/research/{}/{name}", case.task);
     let asks = |name: &str| -> Outcome {
         let id = case.room.read(Mailroom::next_id);
-        let (at, to) = (jiff::Timestamp::now(), research(name));
+        let (at, to) = (At::from(jiff::Timestamp::now()), research(name));
         let ask = format!(
             r#"{{"id":"{id}","at":"{at}","sender":"local_peer","name":"dry-peer","to":["{to}"],"address":"{to}","text":"Which base?","asks_back":true}}"#
         );
