@@ -223,6 +223,8 @@ pub struct LostEntriesTold {
 impl Duty for LostEntries {
     const NAME: &'static str = "lost-page-entries";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
 
     type Told = LostEntriesTold;
     type Error = Refusal;

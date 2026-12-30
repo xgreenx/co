@@ -568,6 +568,8 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
     /// remembers of a bar stops no check of that version.
     const NAME: &'static str = "company-checks";
     const EVERY: Duration = DAY;
+    /// The settings name who hears it; a word for a worker waits in its record.
+    const WAITS: bool = false;
     type Told = ChecksTold;
     type Error = Infallible;
 

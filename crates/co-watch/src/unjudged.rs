@@ -118,6 +118,8 @@ impl<A: Attendance> Unjudged<A> {
 impl<A: Attendance> Duty for Unjudged<A> {
     const NAME: &'static str = "unjudged-notes";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = Option<Handed>;
     type Error = PassError;
 

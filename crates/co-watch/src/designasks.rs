@@ -170,6 +170,8 @@ impl DesignAsks {
 impl Duty for DesignAsks {
     const NAME: &'static str = "design-asks";
     const EVERY: Duration = EVERY;
+    /// It tells nobody.
+    const WAITS: bool = false;
     type Told = AsksTold;
     type Error = Infallible;
 

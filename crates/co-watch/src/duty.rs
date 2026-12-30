@@ -344,8 +344,7 @@ pub trait Duty: Send + 'static {
 
     /// Whether it waits until it is known who works on what: a pass may write down what it has to say before the word can go out,
     /// and a later one would not say it again. That is known once the seats of the reviews are read, so the duty that reads them
-    /// goes on, and one goes on beside it for either of two reasons: its words go to leads and managers alone, or it needs no seats
-    /// and tells a chat only that it came to a piece.
+    /// goes on, and one goes on beside it for either of two reasons: it tells nobody, or it tells leads and managers alone.
     const WAITS: bool = true;
 
     /// What the duty keeps between passes; a duty with no record yet starts from its default.

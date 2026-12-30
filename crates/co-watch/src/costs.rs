@@ -622,6 +622,8 @@ impl<G: GitHub> Costs<G> {
 impl<G: GitHub + Send + Sync + 'static> Duty for Costs<G> {
     const NAME: &'static str = "costs";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = CostsTold;
     type Error = CostsError;
 

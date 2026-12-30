@@ -212,6 +212,8 @@ impl fmt::Display for Named<'_> {
 impl<A: Attendance, S: Staffed + Send + 'static> Duty for Stuck<A, S> {
     const NAME: &'static str = "stuck";
     const EVERY: Duration = IDLE;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = StuckTold;
     type Error = Refusal;
 

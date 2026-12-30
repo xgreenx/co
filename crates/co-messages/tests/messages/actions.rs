@@ -1276,6 +1276,21 @@ fn a_lead_reads_the_words_of_a_workers_message_that_nobody_read() {
     assert!(told.text.contains("> Which base?"), "{}", told.text);
 }
 
+/// Break: leave the words out where the action that is over names no row, though the lead of the sender's own row hears of it.
+#[test]
+fn a_lead_reads_the_words_of_a_message_to_a_review_from_a_row_that_its_sender_left() {
+    let desk = desk();
+    desk.room.has(&[(ROW, ME)], &[(ROW, ME)]);
+    let sent = desk.to(ME, REVIEW, words()).expect("a message").id;
+    assert_eq!(desk.room.logged(sent).from, Some(action_of(ROW)));
+    desk.has_a_worker(false);
+    let ends = desk.sends().end_at(&[action_of(REVIEW)].into());
+    ends.expect("the end");
+    let told = desk.room.logged(sent.next());
+    assert_eq!(told.to, [LEAD]);
+    assert!(told.text.contains("> Which base?"), "{}", told.text);
+}
+
 /// Break: know a piece before it is known who works on what, and the message lies where nobody was found to look.
 #[test]
 fn before_it_is_known_who_works_on_what_the_member_itself_hears() {

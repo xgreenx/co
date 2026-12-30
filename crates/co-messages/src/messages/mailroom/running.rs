@@ -286,13 +286,6 @@ impl Mailroom {
         self.placed(notice, &named.collect(), row.map(|row| &row.task))
     }
 
-    /// Whether `member` leads the task that `action` is of.
-    pub(crate) fn is_led_by(&self, action: &Action, member: &str) -> bool {
-        let row = action.act.row();
-        row.and_then(|row| self.runners.leads.get(&row.task))
-            .is_some_and(|lead| lead == member)
-    }
-
     /// `notice`, which is for one member, of `item` on the owner's list: at the row that its question is about, or the work on its
     /// request, where the member has that.
     pub(crate) fn of_item(&self, notice: WatcherNotice, item: &Awaited) -> WatcherNotice {

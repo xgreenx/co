@@ -65,6 +65,8 @@ impl Launchers {
 impl Duty for Launchers {
     const NAME: &'static str = "launchers";
     const EVERY: Duration = Duration::from_secs(60);
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     /// Written before the launcher is unloaded, so that a pass which is cut leaves the next one its file.
     type Told = BTreeMap<MemberName, Unstarted>;
     type Error = io::Error;

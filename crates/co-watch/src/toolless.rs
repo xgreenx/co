@@ -86,6 +86,8 @@ pub struct ToollessTold(BTreeMap<String, BTreeMap<String, bool>>);
 impl<S: Staffed + Send + 'static, G: Given + Send + 'static> Duty for Toolless<S, G> {
     const NAME: &'static str = "toolless";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = ToollessTold;
     type Error = Infallible;
 

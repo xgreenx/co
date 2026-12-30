@@ -384,6 +384,8 @@ pub struct RanOut(BTreeMap<String, i64>);
 impl Duty for GitHubCalls {
     const NAME: &'static str = "github-calls";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = RanOut;
     type Error = io::Error;
 

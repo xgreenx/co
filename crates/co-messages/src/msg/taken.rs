@@ -164,7 +164,8 @@ impl Mailroom {
 
 impl Mailroom {
     /// What is told at `at` of `sent`, which lies at `action` that is over: its sender hears that nobody answered it, or read it.
-    /// It opens to its sender alone, so a lead of the task who hears it in their place reads its words here.
+    /// It opens to its sender alone, so a lead who hears it in their place reads its words here; all
+    /// leads together read none.
     fn unread_there(&self, action: &Action, sent: &Sent, at: At) -> WatcherNotice {
         let (id, from) = (sent.id, called(sent.sender_name()));
         let what = match self.is_open(id) {
@@ -178,8 +179,10 @@ impl Mailroom {
         let text = format!("{action} is over, and {what}");
         let notice = WatcherNotice::to_member(&sent.sender, text, at, Wake::Now);
         let mut notice = self.of_asked(notice, sent);
-        let is_lead = |to: &String| *to != sent.sender && self.is_led_by(action, to);
-        if notice.to.iter().all(is_lead) {
+        if let [to] = notice.to.as_slice()
+            && *to != sent.sender
+            && !Action::is_named(to)
+        {
             notice.text += &Owed::from(sent).to_string();
         }
         notice

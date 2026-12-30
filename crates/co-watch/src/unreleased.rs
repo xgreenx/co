@@ -385,6 +385,8 @@ pub enum TrialsError {
 impl Duty for Trials {
     const NAME: &'static str = "trials";
     const EVERY: Duration = DAY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = BTreeSet<Asked>;
     type Error = TrialsError;
 

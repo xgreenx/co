@@ -87,6 +87,8 @@ impl ClosedPlaces {
 impl Duty for ClosedPlaces {
     const NAME: &'static str = "closed places";
     const EVERY: Duration = EVERY;
+    /// It tells nobody.
+    const WAITS: bool = false;
     type Told = ();
     type Error = Refusal;
 

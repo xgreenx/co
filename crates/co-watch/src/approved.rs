@@ -387,6 +387,8 @@ impl fmt::Display for Waits<'_> {
 impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
     const NAME: &'static str = "approved";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = ApprovedTold;
     type Error = PassError;
 

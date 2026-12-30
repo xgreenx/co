@@ -372,6 +372,8 @@ where
     const REST: Duration = STORE_REST;
     const NAME: &'static str = "app-approvals";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = Kept;
     type Error = PassError;
 

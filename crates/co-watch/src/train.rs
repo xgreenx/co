@@ -269,6 +269,8 @@ impl<D: Drives> Train<D> {
 impl<D: Drives> Duty for Train<D> {
     const NAME: &'static str = "train";
     const EVERY: Duration = PACE;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = TrainTold;
     type Error = TrainError;
 

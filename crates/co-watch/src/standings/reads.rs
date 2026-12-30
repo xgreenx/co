@@ -42,6 +42,8 @@ impl Duty for RequestReads {
     const REST: Duration = Duration::from_secs(60);
     const NAME: &'static str = "request-reads";
     const EVERY: Duration = Duration::from_secs(60 * 60);
+    /// It tells nobody.
+    const WAITS: bool = false;
     type Told = ();
     type Error = Infallible;
 

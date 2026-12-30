@@ -110,6 +110,8 @@ impl fmt::Display for Listed<'_> {
 impl Duty for LeftRows {
     const NAME: &'static str = "left-rows";
     const EVERY: Duration = DAY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = LeftTold;
     type Error = PassError;
 
