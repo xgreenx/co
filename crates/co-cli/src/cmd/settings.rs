@@ -927,7 +927,11 @@ impl Setting {
             Setting::Deploys => drop(DeployRow::all(build)?),
             Setting::Disk => drop(DiskRules::of(build)?),
             Setting::Docker => drop(DockerRules::of(build)?),
-            Setting::Exchange => drop(Exchanges::of(build)?),
+            Setting::Exchange => {
+                if let Some(set) = Exchanges::of(build)? {
+                    set.beginning(build)?;
+                }
+            }
             Setting::Fresh => drop(FreshReviews::of(build)?),
             Setting::Harness => drop(HarnessToml::of(build)?),
             Setting::Issues => drop(IssueWatch::all(build)?),

@@ -53,7 +53,9 @@ use rustix::fs::{
 use serde::{
     Deserialize,
     Serialize,
+    de::IgnoredAny,
 };
+use thiserror::Error;
 
 use super::Conversations;
 use crate::duty::{
@@ -67,6 +69,8 @@ use crate::duty::{
 const MOVES: &str = ".moves";
 /// The folder of the conversations that were given no action, by the session of the chat that ran them.
 const UNNAMED: &str = ".unnamed";
+/// What stands for the conversation's name in the file that a new one begins as.
+const CONVERSATION: &str = "{conversation}";
 /// How soon a chat is looked at again that something keeps as it is.
 const AGAIN: Duration = Duration::from_secs(60);
 
@@ -90,6 +94,52 @@ impl Exchanges {
     pub fn of(build: &Build) -> Result<Option<Exchanges>, ConfigError> {
         build.read_if_there(Exchanges::FILE)
     }
+
+    /// The text that a new conversation begins as, from the file beside those of `build`; refused where no chat could read it.
+    pub fn beginning(&self, build: &Build) -> Result<String, BeginsError> {
+        let path = build.path().join(&self.begins);
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(source) => return Err(BeginsError::Unread { path, source }),
+        };
+        for (line, one) in text.lines().enumerate() {
+            let read = serde_json::from_str::<BTreeMap<String, IgnoredAny>>(one);
+            if let Err(source) = read {
+                let line = line + 1;
+                return Err(BeginsError::Line { path, line, source });
+            }
+        }
+        match text.contains(CONVERSATION) {
+            true => Ok(text),
+            false => Err(BeginsError::Nameless(path)),
+        }
+    }
+}
+
+/// Why no chat can start on the file that a new conversation begins as.
+#[derive(Debug, Error)]
+pub enum BeginsError {
+    /// It does not read.
+    #[error("{} does not read: {source}", path.display())]
+    Unread {
+        /// The file.
+        path: PathBuf,
+        /// Why.
+        source: io::Error,
+    },
+    /// A line is no object of JSON.
+    #[error("{}:{line} is no object of JSON: {source}", path.display())]
+    Line {
+        /// The file.
+        path: PathBuf,
+        /// The line's number.
+        line: usize,
+        /// Why.
+        source: serde_json::Error,
+    },
+    /// It does not say where the conversation's name goes.
+    #[error("{} names the conversation nowhere: write `{CONVERSATION}` where its name goes", .0.display())]
+    Nameless(PathBuf),
 }
 
 impl Switches for Exchanges {
@@ -421,6 +471,16 @@ impl<C: Chats> Exchange<C> {
         Ok(Some(one))
     }
 
+    /// Ends the processes of the chat of `session`; false where something keeps it as it is.
+    fn ends(&self, session: &str) -> Result<bool, Refusal> {
+        if let Some(why) = self.chats.keeps(session)? {
+            tracing::debug!(session, why, "a chat keeps its conversation for now");
+            return Ok(false);
+        }
+        self.chats.end(session)?;
+        Ok(true)
+    }
+
     /// Puts the conversation that the chat of `session` ran into the store, and says what the one that comes in its place knows
     /// and whether the daemon began that. None where something keeps the chat as it is.
     fn put_away(
@@ -440,11 +500,11 @@ impl<C: Chats> Exchange<C> {
             return Ok(Some((known.to_vec(), roster.content(kept_by).1)));
         }
         if one.file.exists() {
-            if let Some(why) = self.chats.keeps(session)? {
-                tracing::debug!(session, why, "a chat keeps its conversation for now");
+            // Read while the chat still has its conversation: what is wrong there leaves it as it is.
+            self.begins(one, now)?;
+            if !self.ends(session)? {
                 return Ok(None);
             }
-            self.chats.end(session)?;
             let stored = conversations.place_of(session, one);
             // One that lies there under the same action is older.
             stored.step_aside(now)?;
@@ -507,10 +567,9 @@ impl<C: Chats> Exchange<C> {
         };
         let kept_by = kept_by.as_ref().unwrap_or(&one.action);
         if !one.file.exists() {
-            if self.chats.runs(session)? {
-                return Err(Refusal::new(
-                    "a process of the chat came up while no conversation lay in it",
-                ));
+            // One that came up while no conversation lay in the chat.
+            if self.chats.runs(session)? && !self.ends(session)? {
+                return Ok(None);
             }
             self.notes(one, &conversations.stored(kept_by), Way::Back)?;
             conversations.lay(session, one, kept_by, || self.begins(one, now))?;
@@ -533,12 +592,9 @@ impl<C: Chats> Exchange<C> {
                     Exchanges::FILE
                 ))
             })?;
-        let path = self.build.path().join(&set.begins);
-        let text = fs::read_to_string(&path).map_err(|error| {
-            Refusal::new(format!("{} does not read: {error}", path.display()))
-        })?;
+        let text = set.beginning(&self.build).map_err(Refusal::of)?;
         Ok(text
-            .replace("{conversation}", &one.conversation)
+            .replace(CONVERSATION, &one.conversation)
             .replace("{at}", &format!("{now:.3}")))
     }
 

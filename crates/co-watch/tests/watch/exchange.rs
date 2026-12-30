@@ -44,6 +44,7 @@ use co_watch::{
         exchange::{
             Chats,
             Exchange,
+            Exchanges,
             Next,
             Told,
         },
@@ -281,21 +282,21 @@ fn a_stop_between_two_steps_loses_nothing() -> Outcome {
     let stored = case.stored(WORKER.action)?;
     fs::create_dir_all(stored.parent().ok_or("a folder")?)?;
     fs::rename(case.file(), &stored)?;
-    fs::remove_file(case.build.path().join("begins.jsonl"))?;
-    case.set(|state| (state.stays, state.up) = (None, false));
+    case.set(|state| state.stays = Some("another one came up".to_owned()));
     let tells = case.pass(NOW)?;
-    assert!(tells[0].text.contains("begins.jsonl"), "{tells:?}");
+    assert!(tells[0].text.contains("another one came up"), "{tells:?}");
 
     // Behind the line in the log: no conversation lies in the chat.
     assert_eq!(case.knows()?, [BELL]);
     assert!(!case.file().exists());
-    fs::write(case.build.path().join("begins.jsonl"), BEGINS)?;
-    case.set(|state| state.next.clear());
+    case.set(|state| (state.stays, state.next) = (None, Vec::new()));
     case.told = Told::default();
     let tells = case.pass("2026-12-17T12:15:00Z")?;
     assert_eq!(tells[0].address, WORKER.session);
     let begun = found(&case.file())?;
     assert_eq!(found(&stored)?, talk);
+    let ended = case.chats.0.lock().expect("no panic").ended;
+    assert_eq!(ended, 1, "the one that came up in between");
 
     // Behind the last move: the message that starts the chat is not known to be out.
     case.told = Told::default();
@@ -397,8 +398,41 @@ fn a_chat_that_was_cleared_meanwhile_is_exchanged_as_it_is_now() -> Outcome {
     Ok(())
 }
 
-/// Breaks: end a chat in which a turn runs or a person typed; write over a conversation that came up in between; or exchange
-/// that of a member whom the settings do not name.
+/// Breaks: take a chat's conversation away before it is known that a new one can begin; or let the settings' check pass a file that
+/// no chat reads, or that would begin every conversation under the same name.
+#[test]
+fn a_beginning_that_no_chat_reads_leaves_the_chat_as_it_is() -> Outcome {
+    let mut case = Case::open()?;
+    let talk = found(&case.file())?;
+    case.next(BELL)?;
+    let begins = case.build.path().join("begins.jsonl");
+    for (text, why) in [
+        (None, "does not read"),
+        (
+            Some("{\"type\":\"user\"}\n"),
+            "names the conversation nowhere",
+        ),
+        (Some("{\"a\":\"{conversation}\"}\n[]\n"), ":2 is no object"),
+    ] {
+        match text {
+            Some(text) => fs::write(&begins, text)?,
+            None => fs::remove_file(&begins)?,
+        }
+        let build = Build::at(case.build.path());
+        let set = Exchanges::of(&build)?.ok_or("the settings")?;
+        let refused = set.beginning(&build).err().ok_or("it is refused")?;
+        assert!(refused.to_string().contains(why), "{refused}");
+        let tells = case.pass(NOW)?;
+        assert!(tells[0].text.contains(why), "{tells:?}");
+        assert_eq!(found(&case.file())?, talk);
+        assert!(case.chats.0.lock().expect("no panic").up);
+    }
+    fs::write(&begins, BEGINS)?;
+    assert_eq!(case.pass(NOW)?[0].address, WORKER.session);
+    Ok(())
+}
+
+/// Breaks: end a chat in which a turn runs or a person typed; or exchange that of a member whom the settings do not name.
 #[test]
 fn a_chat_that_something_keeps_stays_as_it_is() -> Outcome {
     let mut case = Case::open()?;
@@ -408,14 +442,6 @@ fn a_chat_that_something_keeps_stays_as_it_is() -> Outcome {
     assert_eq!(case.pass(NOW)?, []);
     assert!(case.duty.waits && case.chats.0.lock().expect("no panic").up);
     assert_eq!(found(&case.file())?, talk);
-
-    case.set(|state| state.keeps = None);
-    fs::remove_file(case.build.path().join("begins.jsonl"))?;
-    case.pass(NOW)?;
-    case.set(|state| state.up = true);
-    let tells = case.pass(NOW)?;
-    assert!(tells[0].text.contains("came up"), "{tells:?}");
-    assert!(!case.file().exists());
 
     let mut other = Case::open()?;
     let set = "for = [\"architect\"]\nbegins = \"begins.jsonl\"\n";
