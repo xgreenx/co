@@ -267,9 +267,8 @@ impl<'a> ByName<'a> {
             lines += &format!("\nFurther up the call stack stand {unnamed} more.\n");
         }
         let room = left.saturating_sub(told.len() + lines.len());
-        // One caller of many that has no room leaves it to the others.
-        let single = groups.into_iter().flat_map(Group::split).collect();
-        let (whole, short) = shown.whole(single, texts, (room, room / LINES));
+        // They stand at no step, so one caller of many that has no room leaves it to the others.
+        let (whole, short) = shown.whole(groups, texts, (room, room / LINES));
         let short = Group::joined(short);
         for group in Group::joined(whole) {
             told.extend(group.told(texts, shown, &short));
