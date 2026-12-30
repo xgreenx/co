@@ -344,7 +344,8 @@ fn a_member_is_written_down_for_the_conversation_that_its_processes_run() -> Out
 }
 
 /// The member worked on a row, took the next one and has a review too. Breaks: answer the review first, and nothing starts the
-/// chat again; ask for a summary of the row whose conversation is stored, or a member at rest for one; or ask for none where
+/// chat again; ask for a summary of the row whose conversation is stored, or a member at rest for one; wake a member at rest
+/// for its next piece; or ask for none where
 /// nobody exchanges the chat and its conversation is lost.
 #[test]
 fn a_next_row_goes_on_before_a_review_and_asks_for_no_summary() -> Outcome {
@@ -380,11 +381,21 @@ fn a_next_row_goes_on_before_a_review_and_asks_for_no_summary() -> Outcome {
         };
         assert_eq!(unsummed, expected);
         assert_eq!(due.clears(), is_exchanged);
+        let moves = || -> Outcome<Vec<String>> {
+            let next = case.chats().next()?.into_iter();
+            Ok(next.map(|next| next.session).collect())
+        };
+        let moving: &[&str] = match is_exchanged {
+            true => &[DEV],
+            false => &[],
+        };
+        assert_eq!(moves()?, moving);
         let roster = case.roster()?;
         let now = jiff::Timestamp::now();
         let rest = (now, &StaffLimits::default());
         case.logs(roster.put_to_rest("dry-developer", "local_lead", "a test", rest)?)?;
         assert_eq!(case.due(RUNS, false)?, None, "one at rest is asked nothing");
+        assert_eq!(moves()?, [""; 0], "nobody wakes one at rest");
     }
     Ok(())
 }
