@@ -213,7 +213,7 @@ impl Company<'_> {
 
     /// What the owner of the row that `closed` ended by the merges of `requests` hears of it.
     fn end_words(
-        &mut self,
+        &self,
         task_id: &TaskId,
         requests: &BTreeSet<ChangeName>,
         closed: &Closed,
