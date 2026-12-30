@@ -591,6 +591,39 @@ impl Checkout {
         self.git(&numstat, Checkout::literal())
     }
 
+    /// The changed lines alone of each of `paths` that differs between the commits `from` and `to`. A file that git takes for
+    /// a binary one has its lines too.
+    pub(crate) fn lines_between(
+        &self,
+        from: &Sha,
+        to: &Sha,
+        paths: &BTreeSet<&str>,
+    ) -> Result<String, ChangeError> {
+        let fixed = [
+            "-c",
+            "core.quotePath=false",
+            "--literal-pathspecs",
+            "diff-tree",
+            "-r",
+            "-p",
+            "-U0",
+            "--inter-hunk-context=0",
+            "--text",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            from.as_str(),
+            to.as_str(),
+            "--",
+        ];
+        let args: Vec<&str> = fixed.into_iter().chain(paths.iter().copied()).collect();
+        let done = self.git(&args, Checkout::literal())?.checked()?;
+        Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+    }
+
     /// Whether it is a clone of `repo`, by its origin.
     fn is_of(&self, repo: &Repo) -> bool {
         let origin = GitDir::of(&self.path).and_then(|git| git.github_origin());

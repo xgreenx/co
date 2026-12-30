@@ -81,6 +81,10 @@ use crate::{
                 Showable,
             },
             refused::Gained,
+            seen::{
+                Seen,
+                SeenPart,
+            },
             settings::SETTINGS,
         },
         msg::Desk,
@@ -527,6 +531,16 @@ impl PostHook {
         match placed {
             Ok(None) => {}
             Ok(Some((conversation, input, home))) => {
+                let seen = Seen::of(&home, &conversation);
+                for part in SeenPart::all(text) {
+                    if let Err(error) = seen.add(&part) {
+                        writeln!(
+                            io::stderr(),
+                            "co hook post: the part of a review is not noted, so it is printed again: {error}"
+                        )
+                        .ok();
+                    }
+                }
                 let lines = Lines::of(&home);
                 if let Some(call) = &call {
                     // A file that does not read is named with all.

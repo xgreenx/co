@@ -5,6 +5,7 @@
 use std::{
     collections::BTreeMap,
     fmt,
+    fs,
     ops::Range,
     path::{
         Path,
@@ -13,7 +14,10 @@ use std::{
 };
 
 use co_core::ToolUseId;
-use co_review::reading::Printed;
+use co_review::{
+    kept::mark,
+    reading::Printed,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -29,6 +33,7 @@ use crate::cmd::hook::{
         Event,
         Kept,
     },
+    seen::SeenPart,
 };
 
 /// The characters that stay at each end of what is cut.
@@ -146,6 +151,38 @@ impl LongInput {
         let words = ToolInput::split(line).filter(|word| !word.is_empty());
         let words: Vec<&str> = words.collect();
         words.windows(2).any(|two| two == ["pr", "take"])
+    }
+}
+
+impl SeenPart {
+    /// The parts of reviews that stand whole in the answer that the hook's input `text` tells of; none where Claude Code
+    /// wrote the output to a file.
+    pub(crate) fn all(text: &str) -> Vec<SeenPart> {
+        if !text.contains(LINE.0) {
+            return Vec::new();
+        }
+        let Ok(input) = serde_json::from_str::<LongInput>(text) else {
+            return Vec::new();
+        };
+        if input.tool_name != "Bash"
+            || input.hook_event_name != Event::PostToolUse
+            || input.tool_response.0.contains_key(Answered::FILE)
+            || !input.takes_a_review()
+        {
+            return Vec::new();
+        }
+        let output = input.tool_response.printed().unwrap_or_default();
+        let length = fs::metadata(&input.transcript_path).map(|of| of.len());
+        let length = length.unwrap_or_default();
+        let parts = Whole::all(&output).into_iter().filter_map(|part| {
+            let (_, review) = output.get(part)?.split_once('\n')?;
+            Some(SeenPart {
+                mark: mark(review),
+                transcript: input.transcript_path.clone(),
+                length,
+            })
+        });
+        parts.collect()
     }
 }
 

@@ -44,6 +44,10 @@ use co_review::{
         Shown,
         Whole,
     },
+    kept::{
+        Held,
+        Look,
+    },
     reading::{
         Head,
         Printed,
@@ -140,7 +144,8 @@ impl Command for DiffArgs {
             let printed = Printed::of(place.env());
             let github = place.github()?.with_reserve();
             let pull = github.pull_request(Some(&pr.to_string()), None, &cwd)?;
-            let (reading, _) = self.reading(place, pull, "", (printed, 0))?;
+            let ToRead { reading, .. } =
+                self.reading(place, pull, "", (printed, 0), None)?;
             for file in reading.write(&cwd.join(folder)).map_err(Refusal::of)? {
                 ctx.out.print(format_args!("{}\n", file.display()))?;
             }
@@ -175,9 +180,22 @@ enum Found {
     Request(PullRequestRef),
 }
 
+/// A change as its reviewer reads it.
+pub(crate) struct ToRead {
+    pub(crate) reading: Reading,
+    /// How much of the change its reader has with it.
+    pub(crate) scope: Scope,
+    /// What its reader has of the change once they read all its parts, which it does not name.
+    pub(crate) look: Look,
+    /// Whether it rests on the look that it was given.
+    pub(crate) rests: bool,
+}
+
 /// A change as it was read, with what its reader is told beside it.
 struct Told {
     shown: Shown,
+    /// The commit where the whole change begins.
+    start: Sha,
     /// What it is for, or why that did not read; none for its author, and for who has no role in its task.
     handed: Option<String>,
 }
@@ -190,13 +208,15 @@ struct Asked {
 }
 
 impl Asked {
-    /// Its text with `said` before it, and with who calls what it changes as `followed` knows.
+    /// Its text with `said` before it, and with who calls what it changes as `followed` knows; only what is new to its
+    /// reader, where `look` is an earlier one that they have.
     fn reading(
         self,
         said: &str,
         followed: Option<InClone>,
         (printed, room): (Printed, Room),
-    ) -> Result<(Reading, Scope), Refusal> {
+        look: Option<&Look>,
+    ) -> Result<ToRead, Refusal> {
         let Asked { pull, clone, told } = self;
         let clone = clone.checkout();
         let (pr, head) = (&pull.reference, &pull.head_sha);
@@ -208,25 +228,44 @@ impl Asked {
             }
             .reaches(pr, head)
         });
-        let head = Head {
+        let base = match &told.shown.since {
+            Some(since) => since.clone(),
+            None => told.start.clone(),
+        };
+        let held = look.map(|look| {
+            let held = Held::at(look, clone, (&base, head), &told.shown.diff);
+            held.map_err(|why| look.told_whole(&why))
+        });
+        let (held, why) = match held.transpose() {
+            Ok(held) => (held, String::new()),
+            Err(why) => (None, why),
+        };
+        let at = Head {
             clone,
             commit: head,
             pr,
         };
-        let about = format!("{said}{}", told.about());
+        let about = format!("{why}{said}{}", told.about());
         let room = Room {
             taken: room.taken + about.len(),
             ..room
         };
-        let beside = head.beside(&told.shown.diff, answer.as_ref(), room)?;
+        let beside = at.beside(&told.shown.diff, answer.as_ref(), room, held.as_ref())?;
         let scope = match told.shown.since {
             Some(_) => Scope::Since,
             None => Scope::Whole,
         };
-        Ok((
-            Reading::of(&about, &told.shown.diff, &beside, printed),
+        Ok(ToRead {
+            reading: Reading::of(&about, &told.shown.diff, &beside, printed),
             scope,
-        ))
+            look: Look {
+                head: head.clone(),
+                base,
+                known: beside.known,
+                parts: Vec::new(),
+            },
+            rests: held.is_some(),
+        })
     }
 }
 
@@ -257,22 +296,24 @@ impl DiffArgs {
         )
     }
 
-    /// `pull` as its reader reads it behind `said`, and how much of it that is: all of it by `wanted`, else what changed since
-    /// their last verdict where that is enough. `behind` says how much one command prints, and the bytes of what follows.
+    /// `pull` as its reader reads it behind `said`: only what is new to them, where they have the earlier `look`; else all of
+    /// it by `wanted`, or what changed since their last verdict where that is enough. `behind` says how much one command
+    /// prints, and the bytes of what follows.
     pub(crate) fn to_read(
         place: &crate::Company<'_>,
         pull: PullRequest,
         (said, wanted): (&str, Scope),
         behind: (Printed, usize),
-    ) -> Result<(Reading, Scope), Refusal> {
+        look: Option<&Look>,
+    ) -> Result<ToRead, Refusal> {
         let asked = DiffArgs {
             change: ChangeName::PullRequest(pull.reference.clone()),
             clone: PathBuf::from("."),
-            since: wanted == Scope::Since,
+            since: look.is_none() && wanted == Scope::Since,
             on_behalf: None,
             into: Some(PathBuf::new()),
         };
-        asked.reading(place, pull, said, behind)
+        asked.reading(place, pull, said, behind, look)
     }
 
     /// `pull` as [`Asked::reading`] gives it.
@@ -282,7 +323,8 @@ impl DiffArgs {
         pull: PullRequest,
         said: &str,
         (printed, taken): (Printed, usize),
-    ) -> Result<(Reading, Scope), Refusal> {
+        look: Option<&Look>,
+    ) -> Result<ToRead, Refusal> {
         let cwd = env::current_dir()
             .map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
         let state = place.state_dir()?;
@@ -301,7 +343,7 @@ impl DiffArgs {
             (&cwd, &state, linted, &runs),
         )?;
         let length = place.build().review_length()?;
-        asked.reading(said, followed, (printed, Room { length, taken }))
+        asked.reading(said, followed, (printed, Room { length, taken }), look)
     }
 
     /// What was named; a number whose change has a pull request stands for that one.
@@ -350,7 +392,11 @@ impl DiffArgs {
             )),
             (handed, _) => handed,
         };
-        Ok(Told { shown, handed })
+        Ok(Told {
+            shown,
+            start: whole.start().map_err(Refusal::of)?,
+            handed,
+        })
     }
 
     /// A PR link or a change's number; a push is sent to the command that prints its change.

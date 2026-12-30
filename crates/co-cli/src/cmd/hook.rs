@@ -23,6 +23,7 @@ pub mod mac;
 pub mod notes;
 pub mod post;
 pub mod refused;
+pub mod seen;
 pub mod settings;
 pub mod shelltoml;
 pub mod triggers;

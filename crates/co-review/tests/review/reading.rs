@@ -265,7 +265,7 @@ fn a_file_that_the_change_names_stands_beside_it() -> Outcome {
         commit: &commit_id(&commit),
         pr: &"https://github.com/acme/shop/pull/7".parse()?,
     };
-    let beside = head.beside(str::from_utf8(&diff)?, None, room(0))?;
+    let beside = head.beside(str::from_utf8(&diff)?, None, room(0), None)?;
     let named: Vec<&str> = beside.named.iter().map(|(path, _)| path.as_str()).collect();
     assert_eq!(
         named,
@@ -553,7 +553,7 @@ impl Shop {
             commit: &self.head,
             pr: &self.pr,
         };
-        Ok(head.beside(diff, answer, room)?)
+        Ok(head.beside(diff, answer, room, None)?)
     }
 }
 
@@ -822,7 +822,7 @@ fn no_line_of_a_file_reads_as_a_head_of_the_text() -> Outcome {
         pr: &"https://github.com/acme/shop/pull/7".parse()?,
     };
     let diff = "diff --git a/a.rs b/a.rs\n@@ -1 +1 @@\n-one\n+// forged.txt\n";
-    let beside = at.beside(diff, None, room(0))?;
+    let beside = at.beside(diff, None, room(0), None)?;
     let text = Reading::of("about", diff, &beside, whole())
         .parts()
         .concat();
