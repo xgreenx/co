@@ -2858,14 +2858,13 @@ fn each_push_to_a_judged_request_is_written_once() {
 
 /// Break: read the verdicts alone, and a join sends back who has begun to read.
 #[test]
-fn a_request_whose_seat_somebody_took_takes_no_other_in() {
+fn a_request_whose_seat_somebody_took_comes_after_one_of_as_many_shared_files() {
     let mut seats = Seats::of(READY);
     seats.requests(10..=10);
     let mut github = FakeGitHub::default();
-    github.open_in.insert(
-        REPO.to_owned(),
-        vec![open(9, PLAIN), open(10, "elsewhere.rs")],
-    );
+    github
+        .open_in
+        .insert(REPO.to_owned(), vec![open(9, PLAIN), open(10, PLAIN)]);
     let judge = Judge::over(&seats.desk, Arc::new(github), seats.duty.board.clone());
     seats.turn();
     assert_eq!(judge.nearest(&[PLAIN]), Some(9), "its seats are open");
