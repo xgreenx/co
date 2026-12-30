@@ -2910,11 +2910,9 @@ struct Logged {
     said: Said,
 }
 
-/// The line `co msg prompt --clears` prints.
+/// What the line that `co msg prompt --clears` prints says of the conversation's end.
 #[derive(Debug, Deserialize)]
 struct Prompted {
-    ids: Vec<MessageId>,
-    wait_s: u64,
     clear: Option<String>,
 }
 
