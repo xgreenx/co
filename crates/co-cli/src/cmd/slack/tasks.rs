@@ -275,11 +275,11 @@ impl ChatTasks {
             .into_iter()
             .partition(|task| handed.waits(task, &opened));
         for task in waiting.iter().filter(|task| !owed.contains(&task.id)) {
-            let letters = self.of_given(task, &handed);
+            let letters = self.of_given(task, &handed, &opened);
             self.try_send(task.id, letters, Mailroom::owes_chat);
         }
         for given in others.into_iter().filter(|given| unsent(given.id)) {
-            let letters = self.of_given(given, &handed);
+            let letters = self.of_given(given, &handed, &opened);
             self.try_send(given.id, letters, Mailroom::sent_chat);
         }
         for cancel in handed.cancelled().iter().filter(|cancel| unsent(cancel.id)) {
@@ -388,7 +388,12 @@ impl ChatTasks {
     }
 
     /// The messages of `given`; none where it was refused, but for the first of a day that was one task too many.
-    fn of_given(&self, given: &Given, handed: &Handed) -> Result<Vec<Letter>, Refusal> {
+    fn of_given(
+        &self,
+        given: &Given,
+        handed: &Handed,
+        opened: &[Opened],
+    ) -> Result<Vec<Letter>, Refusal> {
         if given.answer == Handover::Taken {
             return Ok(vec![self.of_task(given, handed)?]);
         }
@@ -407,8 +412,12 @@ impl ChatTasks {
         let files = format!("{}{before}", self.listing(&given.files, &from));
         let letters = match &given.answer {
             Handover::Added { id: Some(task) } => {
+                let there = opened
+                    .iter()
+                    .find(|there| there.chatted.thread == given.thread);
+                let work = there.map_or_else(|| task.to_string(), Opened::named);
                 let text = format!(
-                    "{from} adds to {task}, a task from Slack:\n{words}{files}\n{NO_RIGHT}"
+                    "{from} adds to {work}, a task from Slack:\n{words}{files}\n{NO_RIGHT}"
                 );
                 match self.to_lead(task, &text)? {
                     Some(letter) => vec![letter],
@@ -577,8 +586,6 @@ impl ChatTasks {
                 return Ok(vec![self.to_managers(text, false)?]);
             }
             Work::Rows(rows) => {
-                let named: Vec<String> =
-                    rows.iter().map(|row| format!("{id}/{row}")).collect();
                 let drops: Vec<String> = rows
                     .iter()
                     .map(|row| {
@@ -587,7 +594,7 @@ impl ChatTasks {
                     .collect();
                 format!(
                     "{by} cancels {} over Slack. Please give that up alone, with {}: {id} does other work too and stays open.",
-                    named.join(", "),
+                    there.named(),
                     drops.join(" and ")
                 )
             }

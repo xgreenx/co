@@ -745,7 +745,8 @@ fn a_cancel_ends_the_work_of_its_message_alone() -> Outcome {
 }
 
 /// Two messages gave one task work: the first opened it, the second has a row there. Breaks: tell a thread of the other one's
-/// request or end; ask for the end of both where one is cancelled; or say that all is over once one is.
+/// request or end; ask for the end of both where one is cancelled; say that all is over once one is; or leave out for which
+/// of them words were added.
 #[test]
 fn two_messages_of_one_task_are_a_matter_each() -> Outcome {
     let office = Office::open()?;
@@ -775,6 +776,13 @@ fn two_messages_of_one_task_are_a_matter_each() -> Outcome {
     }
     heard.sort();
     assert_eq!(heard, [(message(1), 5), (message(2), 6)]);
+
+    office.tasks.hand(&words(ADA, 3, 2, "In blue"))?;
+    let added = office.got(MANAGER)?.pop().ok_or("no message")?.text;
+    assert!(
+        added.starts_with(&format!("Ada adds to {id}/Door, ")),
+        "{added}"
+    );
 
     let cancels = |n| -> Outcome<String> {
         assert_eq!(office.tasks.cancel(&wish(ADA, n))?, Cancelled::Cancelled);

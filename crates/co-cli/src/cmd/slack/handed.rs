@@ -217,6 +217,19 @@ pub struct Opened {
     pub kept_back: bool,
 }
 
+impl Opened {
+    /// The rows that still do the work of its message, as `T-0001/Menu`; the task alone where none is named or left.
+    pub fn named(&self) -> String {
+        match &self.work {
+            Work::Rows(rows) if !rows.is_empty() => {
+                let rows = rows.iter().map(|row| format!("{}/{row}", self.id));
+                rows.collect::<Vec<_>>().join(", ")
+            }
+            Work::Rows(_) | Work::Task | Work::Unnamed => self.id.to_string(),
+        }
+    }
+}
+
 /// What went on of forgotten messages.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Forgotten {
