@@ -28,12 +28,15 @@ use co_core::{
     Body,
     Build,
     ChangeId,
+    ChangeName,
     ChangeOpened,
     Clock as _,
     Config,
     Decision,
+    Left,
     MergesWithoutOwner,
     Message,
+    PrRow,
     PrSettled,
     PrState,
     PullRequestRef,
@@ -821,6 +824,51 @@ fn an_author_owes_a_fix_after_changes() {
     desk.verdict("security-auditor", Decision::Approve);
     assert_eq!(desk.moves("developer"), [desk.on_pr("its author")]);
     assert_eq!(desk.moves("team-lead"), []);
+}
+
+/// Break: name a request to its author that went with its row to whoever is free, and two members mend it.
+#[test]
+fn an_author_owes_no_fix_of_a_request_that_was_handed_on() {
+    let desk = Desk::open();
+    let taken = RowTake {
+        role: "developer".to_owned(),
+        member: "local_developer".to_owned(),
+        name: "dry-developer".to_owned(),
+        row: "A".to_owned(),
+        repos: Vec::new(),
+        word: None,
+        goes_on: false,
+        said: TakeSaid::default(),
+    };
+    desk.write("developer", taken);
+    let row = PrRow {
+        url: pull(URL).into(),
+        row: "A".to_owned(),
+        beside: Vec::new(),
+    };
+    desk.write("developer", row);
+    desk.self_review(HEAD);
+    desk.verdict("team-lead", Decision::Changes);
+    desk.verdict("security-auditor", Decision::Approve);
+    assert_eq!(desk.moves("developer"), [desk.on_pr("its author")]);
+    let handed: BTreeMap<ChangeName, String> =
+        [(pull(URL).into(), "dry-developer".to_owned())].into();
+    let left = Left {
+        name: "dry-developer".to_owned(),
+        row: "A".to_owned(),
+        waits: Vec::new(),
+        branch: None,
+        done: String::new(),
+        left: "answer the changes".to_owned(),
+        tried: String::new(),
+        known: String::new(),
+        changes: String::new(),
+        because: Some("is on the next piece".to_owned()),
+        back: None,
+        handed_on: handed.into(),
+    };
+    desk.write("manager", left);
+    assert_eq!(desk.moves("developer"), []);
 }
 
 /// A branch that no request shows is named by its number: to who judges it, to its author after changes, and to the

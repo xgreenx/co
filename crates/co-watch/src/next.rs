@@ -895,6 +895,11 @@ impl Next {
             };
             let owners = task.turns(&mut carry).next_owners(&moves);
             let on = owners.on.get(member).into_iter().flatten();
+            // What went on to whoever is free is no move of its author's.
+            let is_theirs = |pr: &ChangeName| {
+                task.self_reviewer(pr) != Some(member) || !task.is_let_go(pr)
+            };
+            let on = on.filter(|(pr, _)| pr.as_ref().is_none_or(is_theirs));
             next.moves.extend(on.map(|(pr, why)| Move {
                 task: task.id.clone(),
                 pr: pr.clone(),

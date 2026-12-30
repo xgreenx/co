@@ -187,6 +187,7 @@ pub use turn::{
     Cast,
     Earlier,
     Entry,
+    HandedOver,
     OpenFinding,
     ROUND,
     Round,
@@ -1662,6 +1663,12 @@ impl Task {
                 left.handed_on.of(self).any(|(one, _)| *one.first() == **pr)
             });
         open.map(|(pr, _)| pr.clone()).collect()
+    }
+
+    /// Whether the open request `change` goes with its rows to whoever takes them, so that nobody has to mend it until then.
+    pub fn is_let_go(&self, change: &ChangeName) -> bool {
+        let rows = self.rows_of(change, Of::Any);
+        !rows.is_empty() && rows.iter().all(|row| self.goes_with(row).contains(change))
     }
 
     /// Whether its close left the member with session `member` owing its answer on what it learned, not given since.

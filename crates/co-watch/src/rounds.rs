@@ -1,6 +1,7 @@
 //! Rounds of review: the author of a change hears of the `changes` asked at a commit in one message, once the round there
 //! is over. It is over with a verdict of each seat, [`ROUND`] after the first `changes`, or with a newer commit; `changes`
-//! that come later are told at once.
+//! that come later are told at once. An author who is on the next piece by then keeps that, and whoever is free goes on with
+//! the request.
 //!
 //! The team lead's approve ends the `changes` given before it, so those are told to nobody.
 
@@ -23,8 +24,10 @@ use co_core::{
     Decision,
     Group,
     NamesChange as _,
+    Refusal,
     Sha,
     ShortSha as _,
+    TaskId,
 };
 use co_github::{
     Carry,
@@ -45,6 +48,7 @@ use co_store::{
     settings::Settings,
     task::{
         Entry,
+        HandedOver,
         Of,
         ROUND,
         Task,
@@ -76,8 +80,21 @@ const BEFORE: Duration = Duration::from_secs(24 * 60 * 60);
 /// How soon a request is read again whose verdicts could not be compared with its commit.
 const AGAIN: Duration = Duration::from_secs(5 * 60);
 
+/// Who gives a request that was sent back to whoever is free.
+pub trait HandsOver: Send + 'static {
+    /// Lets go of the rows of `change` of `task`, with `left` to do, where its author is on another piece.
+    fn hand_over(
+        &self,
+        task: &TaskId,
+        change: &ChangeName,
+        left: &str,
+    ) -> Result<HandedOver, Refusal>;
+}
+
 /// The duty: one pass at each change of a task.
-pub struct RoundTells {
+pub struct RoundTells<H> {
+    /// Gives a request on whose author is on another piece.
+    pub hands: H,
     /// The staff, whose tasks and roster the pass reads.
     pub staff: Arc<KeptStaff>,
     /// The mailroom, whose store tells of each change of a task.
@@ -160,6 +177,8 @@ enum End<'e> {
 struct Found {
     round: Round,
     texts: Vec<String>,
+    /// Whether one of them is of the newest commit, so that somebody has to mend it.
+    sent_back: bool,
     /// Who hears them; none where nobody is left to.
     to: Option<String>,
     /// When the round that goes on is over.
@@ -299,6 +318,7 @@ impl Open {
         let (task, change) = (&self.task, &self.change);
         let mut turns = task.turns(carry);
         let (mut texts, mut due) = (Vec::new(), None);
+        let mut sent_back = false;
         let thread = task.thread(&change.subject());
         let head = task.head_of(&change.subject(), &thread);
         let to = task.developer(change, gone);
@@ -332,8 +352,10 @@ impl Open {
                 let seats = turns.unanswered(change)?;
                 if seats.is_empty() {
                     tell(&mut round, head, asked, End::Whole);
+                    sent_back = true;
                 } else if over <= now {
                     tell(&mut round, head, asked, End::Late(&seats));
+                    sent_back = true;
                 } else {
                     due = Some(over);
                 }
@@ -342,13 +364,52 @@ impl Open {
         Ok(Found {
             round,
             texts,
+            sent_back,
             to: to.map(str::to_owned),
             due,
         })
     }
 }
 
-impl Duty for RoundTells {
+impl Open {
+    /// Those of `texts` that the author hears although whoever is free may go on with the request by now.
+    fn told_author(
+        &self,
+        hands: &impl HandsOver,
+        root: &Path,
+        texts: Vec<String>,
+    ) -> Vec<String> {
+        let (id, change) = (&self.task.id, &self.change);
+        let thread = root.join(id).join(Task::thread_path(change));
+        let rows = self.task.rows_of(change, Of::Any).iter();
+        let summed: String = rows
+            .filter(|row| self.task.summaries.contains_key(*row))
+            .map(|row| format!("; how far {row} was: `co summary {id} {row}`"))
+            .collect();
+        let left = format!(
+            "answer the changes that its reviewers ask for: {}{summed}",
+            thread.display()
+        );
+        let handed = match id.parse() {
+            Ok(task) => hands.hand_over(&task, change, &left),
+            Err(_) => Ok(HandedOver::Stays),
+        };
+        match handed {
+            Ok(HandedOver::Stays) => texts,
+            Ok(HandedOver::Before) => Vec::new(),
+            Ok(HandedOver::Now) => vec![format!(
+                "{id}: its reviewers ask for changes on {change}. You are on the next piece, so whoever is free goes on with \
+                 it from your summary: stay with yours."
+            )],
+            Err(error) => {
+                tracing::warn!(%error, %change, "co_watch::rounds: a request that was sent back stays with its author");
+                texts
+            }
+        }
+    }
+}
+
+impl<H: HandsOver> Duty for RoundTells<H> {
     const REST: Duration = STORE_REST;
     const NAME: &'static str = "rounds";
     const EVERY: Duration = EVERY;
@@ -419,7 +480,11 @@ impl Duty for RoundTells {
                     let Some(to) = found.to else {
                         continue;
                     };
-                    let texts = found.texts.into_iter();
+                    let texts = match found.sent_back {
+                        true => one.told_author(&self.hands, &root, found.texts),
+                        false => found.texts,
+                    };
+                    let texts = texts.into_iter();
                     tells.extend(texts.map(|text| Tell::notice(&to, text, Wake::Now)));
                     let rests = Rests {
                         events,

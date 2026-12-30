@@ -320,6 +320,12 @@ impl Staying for LiveOffers {
         }
         let set = self.looks.settings();
         let mut company = self.looks.company(&set);
+        let named = &set.config.routing.next_piece;
+        if roster.rest_of(&member.name).is_some()
+            || !named.serves(&member.name, &member.role)
+        {
+            return Ok(None);
+        }
         // Any message has it begin the empty conversation, in which it hears of its next piece.
         if !company
             .awaiting_fresh(&roster, Some(&member.session))?

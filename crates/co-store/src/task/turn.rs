@@ -246,6 +246,17 @@ pub struct SinceSize<'r> {
 /// How long the first `changes` at a commit wait for the seats that are still open.
 pub const ROUND: Duration = Duration::from_secs(15 * 60);
 
+/// What came of a request that its reviewers sent back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HandedOver {
+    /// Its author mends it.
+    Stays,
+    /// Its rows are free now, and whoever takes one goes on with it.
+    Now,
+    /// They were let go before, and nobody took them yet.
+    Before,
+}
+
 /// What the review of a PR waits for at its head.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
