@@ -100,6 +100,7 @@ use co_store::{
         Roster,
         Session,
     },
+    settings::SettingsSet,
     store::{
         JOURNAL,
         Store,
@@ -785,6 +786,60 @@ fn a_member_in_another_program_runs_the_row_that_it_took() {
     );
 }
 
+/// The settings that keep nobody from anything.
+fn set() -> Arc<SettingsSet> {
+    settings(StaffLimits::default()).now()
+}
+
+/// Breaks: name the first lead of a task or of all while they rest, and a word that was for a worker is read by nobody; or name
+/// nobody at work where a manager is.
+#[test]
+fn a_lead_at_rest_hears_nothing_for_a_worker() {
+    let logs = Logs::open();
+    logs.task("T-0001", "local_dev");
+    for (key, role) in [
+        ("one", "team-lead"),
+        ("two", "team-lead"),
+        ("boss", "manager"),
+    ] {
+        let session = format!("local_{key}");
+        logs.append("staff", &hired(AT, &session, key, role));
+        let assigned = Assigned {
+            role: role.into(),
+            member: session,
+            name: key.into(),
+            repo: None,
+            reviews: String::new(),
+        };
+        logs.event("T-0001", assigned.into());
+    }
+    let hears = |lead: &str, of_none: &str| {
+        let mut runners = Runners::default();
+        runners.leads("T-0001".parse().expect("a task"), lead);
+        runners.all_leads(vec![of_none.to_owned()]);
+        let runs = logs.kept().runs(Some(&[]), &set());
+        assert_eq!(runs.expect("who runs what"), runners);
+        let action: Action = HELD.parse().expect("an action");
+        let told = logs.kept().told(&action, &set());
+        assert_eq!(told.expect("how it stands").lead.as_deref(), Some(lead));
+    };
+    let cases = [
+        ("one", "local_two", "local_two"),
+        ("two", "local_lead", "local_boss"),
+    ];
+    for (rests, lead, of_none) in cases {
+        let rest = Change::Rest(Rest {
+            at: AT.parse().expect("a moment"),
+            name: rests.to_owned(),
+            by: "local_boss".to_owned(),
+            why: "the night".to_owned(),
+            size: None,
+        });
+        logs.append("staff", &serde_json::to_string(&rest).expect("a line"));
+        hears(lead, of_none);
+    }
+}
+
 /// Break: count each member whose conversation the staff log names, and one whose chat nobody exchanges hears of its own work through
 /// a lead.
 #[test]
@@ -958,7 +1013,9 @@ fn a_review_without_a_seat_stays_with_who_gave_its_last_verdict() {
     logs.holds("local_rev", "one", REVIEW);
     logs.began("local_rev", "two");
     assert_eq!(logs.runs(&[]), []);
-    let told = logs.kept().told(&REVIEW.parse().expect("an action"));
+    let told = logs
+        .kept()
+        .told(&REVIEW.parse().expect("an action"), &set());
     let told = told.unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(told.instead.as_deref(), Some("rev"));
 }
@@ -986,7 +1043,7 @@ fn a_row_of_a_lead_names_the_lead_to_write_to() {
     logs.task("T-0001", "local_dev");
     logs.append("staff", &hired(AT, "local_boss", "boss", "team-lead"));
     logs.plans(&[("Held", "boss")]);
-    let told = logs.kept().told(&HELD.parse().expect("an action"));
+    let told = logs.kept().told(&HELD.parse().expect("an action"), &set());
     let told = told.unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(told.instead.as_deref(), Some("boss"));
 
@@ -1063,7 +1120,12 @@ fn a_later_look_is_an_action_of_who_wrote_it_until_it_is_taken() {
     logs.task("T-0001", "local_dev");
     logs.hire("local_dev", "dev");
     let action: Action = "developer/look/T-0001/Oven".parse().expect("an action");
-    let stands = || logs.kept().told(&action).expect("how it stands").standing;
+    let stands = || {
+        logs.kept()
+            .told(&action, &set())
+            .expect("how it stands")
+            .standing
+    };
     assert_eq!(stands(), Standing::Over);
     let at = AT.parse().expect("a moment");
     let look = Look {

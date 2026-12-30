@@ -931,6 +931,16 @@ fn who_reads_a_change_keeps_the_seat_once_a_request_shows_it() {
     assert_eq!(seats.open(FIRST), 1, "its ask stands");
 }
 
+/// Break: have the duty that reads the seats wait for who works on what, which is known by them alone, and no duty ever goes on.
+#[test]
+fn the_seats_are_read_while_all_others_wait_for_them() {
+    let mut seats = Seats::of(READY);
+    let duties = seats.desk.exchanging(&[FIRST]);
+    let passed = duties.turn(&mut seats.duty);
+    assert!(matches!(passed, Passed::Told(_)), "{passed:?}");
+    assert!(seats.takes().sits().is_some());
+}
+
 /// Breaks: take a board that no pass has filled for one without a seat; tell of an open seat as of one that is read.
 #[test]
 fn the_taken_seats_are_known_from_the_first_pass_on() {

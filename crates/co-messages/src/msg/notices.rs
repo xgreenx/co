@@ -488,17 +488,18 @@ pub enum GoesTo {
 impl About {
     /// Where a word about this goes that is for `member`, or for whoever works on the action of that key, and that `acts` answer. Asked with no lock of the room held: it reads
     /// the tasks. While it is not known yet who works on what, it goes to the member.
-    pub fn goes_to(
+    fn goes_to(
         &self,
-        (room, staff): (&Room, &dyn Staff),
+        sends: &WatcherSends,
         member: &str,
         acts: &[AskedAct],
     ) -> Result<GoesTo, Refusal> {
+        let (room, staff) = (&*sends.room, &*sends.staff);
         // Who read a notice at an action is told of what became of it there.
         if let Ok(action) = member.parse::<Action>() {
             return match room.read(|mailroom| mailroom.goes_on(&action)) {
                 true => Ok(GoesTo::Action(action)),
-                false => About::lead_of(staff, [action]),
+                false => About::lead_of(sends, [action]),
             };
         }
         let own = || GoesTo::Address(member.to_owned());
@@ -507,11 +508,11 @@ impl About {
             About::Named(on) => on,
             About::Soon(on) => {
                 let named = About::Named(on.clone());
-                return match named.goes_to((room, staff), member, acts)? {
+                return match named.goes_to(sends, member, acts)? {
                     GoesTo::Action(piece)
                         if !room.read(|mailroom| mailroom.is_read(&piece)) =>
                     {
-                        About::lead_of(staff, [piece])
+                        About::lead_of(sends, [piece])
                     }
                     to => Ok(to),
                 };
@@ -526,7 +527,7 @@ impl About {
                 if About::stays_with(room, staff, member)? {
                     return Ok(own());
                 }
-                return About::lead_of(staff, [action.clone()]);
+                return About::lead_of(sends, [action.clone()]);
             }
             About::Call(_) => return Ok(own()),
         };
@@ -560,11 +561,11 @@ impl About {
         let mut works = works.into_iter();
         if !judges
             && let (Some(only), None) = (works.next(), works.next())
-            && staff.told(&only)?.standing == Standing::Open
+            && staff.told(&only, &sends.settings.now())?.standing == Standing::Open
         {
             return Ok(GoesTo::Action(only));
         }
-        About::lead_of(staff, asked)
+        About::lead_of(sends, asked)
     }
 
     /// Whether a word that lies at no piece stays with `member`: one that leads work is written to by name, and nobody else
@@ -576,11 +577,12 @@ impl About {
 
     /// The lead of the first task that `actions` are of; a free lead where that has none.
     fn lead_of(
-        staff: &dyn Staff,
+        sends: &WatcherSends,
         actions: impl IntoIterator<Item = Action>,
     ) -> Result<GoesTo, Refusal> {
+        let set = sends.settings.now();
         for action in actions {
-            if let Some(lead) = staff.told(&action)?.lead {
+            if let Some(lead) = sends.staff.told(&action, &set)?.lead {
                 return Ok(GoesTo::Address(lead));
             }
         }
@@ -751,12 +753,8 @@ impl WatcherSends {
                 tracing::info!(%address, "co-watch: a word that names no piece of work goes to a lead");
                 GoesTo::Address(TEAM_LEAD.to_owned())
             }
-            Ok([action]) if Action::is_named(action) => {
-                on.goes_to((&self.room, &*self.staff), action, acts)?
-            }
-            Ok([member]) if *on != About::default() => {
-                on.goes_to((&self.room, &*self.staff), member, acts)?
-            }
+            Ok([action]) if Action::is_named(action) => on.goes_to(self, action, acts)?,
+            Ok([member]) if *on != About::default() => on.goes_to(self, member, acts)?,
             _ => GoesTo::Address(address.to_owned()),
         })
     }

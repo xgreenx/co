@@ -366,8 +366,8 @@ impl Staff for Exchanging {
         self.staff.key(typed)
     }
 
-    fn told(&self, action: &Action) -> Result<Told, Refusal> {
-        self.staff.told(action)
+    fn told(&self, action: &Action, set: &SettingsSet) -> Result<Told, Refusal> {
+        self.staff.told(action, set)
     }
 }
 

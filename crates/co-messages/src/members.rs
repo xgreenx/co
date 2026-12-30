@@ -130,8 +130,8 @@ pub trait Staff: Send + Sync {
         Ok(BTreeMap::new())
     }
 
-    /// How `action` stands now. A staff that reads no tasks knows none.
-    fn told(&self, _action: &Action) -> Result<Told, Refusal> {
+    /// How `action` stands now, and who leads its task by the settings `set`. A staff that reads no tasks knows none.
+    fn told(&self, _action: &Action, _set: &SettingsSet) -> Result<Told, Refusal> {
         Ok(Told {
             standing: Standing::Unknown,
             lead: None,
@@ -459,7 +459,7 @@ impl Staff for KeptStaff {
         }))
     }
 
-    fn told(&self, action: &Action) -> Result<Told, Refusal> {
+    fn told(&self, action: &Action, set: &SettingsSet) -> Result<Told, Refusal> {
         let mut endings = Endings::of(&self.store);
         let action = &endings.shown(action).map_err(Refusal::of)?;
         let of = |task: &&Arc<Task>| match &action.act {
@@ -495,7 +495,8 @@ impl Staff for KeptStaff {
             (true, true) => Standing::Over,
             (true, false) => Standing::Open,
         };
-        let lead = task.and_then(|task| task.team_leads().next().map(str::to_owned));
+        let gone = self.members()?.roster.gone(&set.limits);
+        let lead = task.and_then(|task| task.lead(&gone).map(str::to_owned));
         let instead = self.instead_of(action, &mut endings)?;
         Ok(Told {
             standing,
@@ -685,9 +686,20 @@ impl KeptStaff {
                 runners.is_worker(session);
             }
         }
-        runners.all_leads(directory.resolve(TEAM_LEAD).unwrap_or_default());
+        // What is for a lead goes to one at work, else to a manager who is.
+        let gone = roster.gone(&set.limits);
+        let leads = directory.resolve(TEAM_LEAD).unwrap_or_default();
+        let (resting, mut at_work): (Vec<String>, Vec<String>) =
+            leads.into_iter().partition(|lead| gone.runs_nothing(lead));
+        if at_work.is_empty() {
+            at_work.extend(roster.managers_at_work(&gone).next().map(str::to_owned));
+        }
+        runners.all_leads(match at_work.is_empty() {
+            true => resting,
+            false => at_work,
+        });
         for task in &open {
-            if let (Ok(id), Some(lead)) = (task.id.parse(), task.team_leads().next()) {
+            if let (Ok(id), Some(lead)) = (task.id.parse(), task.lead(&gone)) {
                 runners.leads(id, lead);
             }
         }

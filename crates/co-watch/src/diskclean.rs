@@ -101,6 +101,8 @@ pub enum CleanError {
 impl<D: Disk> Duty for DiskClean<D> {
     const NAME: &'static str = "disk-clean";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
 
     type Told = DiskCleanTold;
     type Error = CleanError;
