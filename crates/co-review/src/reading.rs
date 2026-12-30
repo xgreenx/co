@@ -71,6 +71,7 @@ mod by_name;
 
 pub use by_name::{
     ByName,
+    Level,
     ToldCode,
     Wanted,
 };

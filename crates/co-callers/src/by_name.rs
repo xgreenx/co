@@ -125,6 +125,11 @@ impl Item {
         self.at.line > 0
     }
 
+    /// Whether it has a line, in one of `files` where these are some.
+    fn is_within(&self, files: Option<&BTreeSet<String>>) -> bool {
+        self.is_there() && files.is_none_or(|files| files.contains(&self.at.file))
+    }
+
     /// The innermost of `items` of one file on its `line`.
     fn innermost<'i>(items: &[(u32, &'i Item)], line: u32) -> Option<(u32, &'i Item)> {
         let holds = items.iter().copied();
@@ -143,8 +148,9 @@ impl Item {
 }
 
 impl Index {
-    /// What `word` means: a file by its path or the end of that, a line of one as `<file>:<line>`, or a name by its last parts.
-    pub fn meant(&self, word: &str) -> Meant {
+    /// What `word` means in `files`, or in all where these are none: a file by its path or the end of that, a line of one as
+    /// `<file>:<line>`, or a name by its last parts.
+    pub fn meant(&self, word: &str, files: Option<&BTreeSet<String>>) -> Meant {
         let word = word.trim_start_matches("./");
         if word.is_empty() {
             return Meant::Nothing;
@@ -152,19 +158,20 @@ impl Index {
         if let Some((file, line)) = word.rsplit_once(':')
             && let Ok(line) = line.parse()
         {
-            return self.at_line(file, line);
+            return self.at_line((file, line), files);
         }
-        let mut files = self.files_called(word);
-        match (files.pop(), files.is_empty()) {
+        let mut called = self.files_called(word, files);
+        match (called.pop(), called.is_empty()) {
             (Some(file), true) => return Meant::File(file.to_owned(), self.held_by(file)),
             (Some(last), false) => {
-                files.push(last);
-                return Meant::Files(files.into_iter().map(str::to_owned).collect());
+                called.push(last);
+                return Meant::Files(called.into_iter().map(str::to_owned).collect());
             }
             (None, _) => {}
         }
         let named = (0..).zip(&self.items);
-        let named = named.filter(|(_, item)| item.is_there() && item.is_named(word));
+        let named =
+            named.filter(|(_, item)| item.is_within(files) && item.is_named(word));
         let mut named: Vec<(usize, Listed)> = named
             .map(|(number, item)| {
                 // A test's helper, or a program of the tests, may have the name of what it tests.
@@ -189,12 +196,12 @@ impl Index {
         }
     }
 
-    /// The files with code whose paths are `word` or end with it.
-    fn files_called(&self, word: &str) -> Vec<&str> {
+    /// The files with code, those `within` where these are some, whose paths are `word` or end with it.
+    fn files_called(&self, word: &str, within: Option<&BTreeSet<String>>) -> Vec<&str> {
         if !word.contains(['.', '/']) {
             return Vec::new();
         }
-        let items = self.items.iter().filter(|item| item.is_there());
+        let items = self.items.iter().filter(|item| item.is_within(within));
         let files: BTreeSet<&str> = items.map(|item| &*item.at.file).collect();
         if let Some(whole) = files.get(word) {
             return vec![whole];
@@ -215,8 +222,12 @@ impl Index {
     }
 
     /// The innermost item on the `line` of the file that `word` names.
-    fn at_line(&self, word: &str, line: u32) -> Meant {
-        let files = self.files_called(word);
+    fn at_line(
+        &self,
+        (word, line): (&str, u32),
+        within: Option<&BTreeSet<String>>,
+    ) -> Meant {
+        let files = self.files_called(word, within);
         let [file] = files[..] else {
             return match files.is_empty() {
                 true => Meant::Nothing,

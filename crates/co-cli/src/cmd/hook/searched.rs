@@ -191,10 +191,12 @@ impl Lines {
                     })
                     .ok()??;
                 let mut names = names.into_iter();
-                let name = names.find(|name| indexed.meant(name) != Meant::Nothing)?;
+                let name =
+                    names.find(|name| indexed.meant(name, None) != Meant::Nothing)?;
                 let line = format!(
-                    "`co code {name}`, typed in the clone, prints it whole with who calls it, its types and its tests, in one call. \
-                     It takes several names, and of a file it prints the outline."
+                    "`co code {name}`, typed in the clone, prints it whole with the places that call it, in one call. `--in <file or \
+                     folder>` looks there alone, for a text too, and `--around` adds its types and its tests. It takes several names, \
+                     and of a file it prints the outline."
                 );
                 Some(Some(line).filter(|line| fits(line))?)
             }
