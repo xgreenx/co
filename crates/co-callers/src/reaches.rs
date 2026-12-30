@@ -97,17 +97,16 @@ impl Reaches {
         self.gaps.iter().cloned().chain(off).collect()
     }
 
-    /// The changed functions and types in `files`.
-    fn changed_in(&self, files: &HashSet<&str>) -> HashSet<Code<'_>> {
-        let changed = self.changed.iter();
-        let changed = changed.filter(|one| files.contains(one.at.file.as_str()));
+    /// The changed functions and types that are `among` those asked for.
+    fn changed_among(&self, among: impl Fn(&Changed) -> bool) -> HashSet<Code<'_>> {
+        let changed = self.changed.iter().filter(|one| among(one));
         changed.map(Changed::code).collect()
     }
 
-    /// The callers of changed names that changed too, in one of `files`, which [`Reaches::steps`] leaves out, by file and
-    /// line, each with those of the names that it uses. What calls itself alone is none.
-    pub fn changed_callers(&self, files: &HashSet<&str>) -> Vec<Namer> {
-        let changed = self.changed_in(files);
+    /// The callers of changed names that changed too and are `among` those asked for, which [`Reaches::steps`] leaves out, by
+    /// file and line, each with those of the names that it uses. What calls itself alone is none.
+    pub fn changed_callers(&self, among: impl Fn(&Changed) -> bool) -> Vec<Namer> {
+        let changed = self.changed_among(among);
         let mut callers: HashMap<Code<'_>, Namer> = HashMap::new();
         for one in &self.changed {
             let others = one.callers.iter().map(|caller| &caller.step);
@@ -130,16 +129,16 @@ impl Reaches {
         callers
     }
 
-    /// The changed names that have callers, each of which changed too, in one of `files`, or, where `with_near`, stands one
-    /// step up. None is told whose callers are not known.
+    /// The changed names that have callers, each of which changed too and is `among` those asked for, or, where `with_near`,
+    /// stands one step up. None is told whose callers are not known.
     pub fn with_all_callers(
         &self,
-        files: &HashSet<&str>,
+        among: impl Fn(&Changed) -> bool,
         with_near: bool,
     ) -> Vec<&Changed> {
         let near = self.steps.first().filter(|_| with_near).into_iter();
         let near = near.flat_map(|step| &step.callers);
-        let mut stands = self.changed_in(files);
+        let mut stands = self.changed_among(among);
         stands.extend(near.map(|one| one.step.code()));
         let changed = self.changed.iter();
         let known = changed.filter(|one| !one.off && !one.callers.is_empty());
