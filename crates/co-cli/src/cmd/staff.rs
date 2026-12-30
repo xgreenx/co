@@ -175,6 +175,8 @@ use crate::{
                 Overview,
                 OverviewArgs,
                 OverviewRoute,
+                Part,
+                RequestsRoute,
             },
         },
     },
@@ -1628,6 +1630,9 @@ pub trait Stands {
 
     /// What goes on now.
     fn overview(&self) -> Result<Overview, Refusal>;
+
+    /// How the open requests stand that the member goes on with.
+    fn requests(&self) -> Result<Part, Refusal>;
 }
 
 impl Stands for Company<'_> {
@@ -1655,6 +1660,10 @@ impl Stands for Company<'_> {
 
     fn overview(&self) -> Result<Overview, Refusal> {
         Ok(daemon::ask::<OverviewRoute>(self.daemon()?, &(), ANSWER)?)
+    }
+
+    fn requests(&self) -> Result<Part, Refusal> {
+        Ok(daemon::ask::<RequestsRoute>(self.daemon()?, &(), ANSWER)?)
     }
 }
 
@@ -1731,6 +1740,18 @@ impl CardArgs {
                     let page = format!("{GAP}{page}");
                     room.take(&page);
                     text.push_str(&page);
+                } else {
+                    let own = match desk.stands.requests() {
+                        Ok(own) if own.is_empty() => String::new(),
+                        Ok(own) => {
+                            format!("{GAP}{}", own.within(room.less(DECISIONS), co))
+                        }
+                        Err(why) => format!(
+                            "{GAP}How your open requests stand was not read: {why}. `{co} pr state <link>` prints one.\n"
+                        ),
+                    };
+                    room.take(&own);
+                    text.push_str(&own);
                 }
                 match desk.stands.decided(room) {
                     Ok(None) => {}
@@ -1781,7 +1802,7 @@ impl CardArgs {
     }
 }
 
-/// The characters of a lead's start that its page leaves for the owner's decisions.
+/// The characters of a start that its page or the member's requests leave for the owner's decisions.
 const DECISIONS: usize = 1_000;
 
 impl Desk<'_> {

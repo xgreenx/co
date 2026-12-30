@@ -3,6 +3,7 @@
 use std::{
     collections::BTreeSet,
     iter,
+    sync::Arc,
 };
 
 use co_core::{
@@ -37,6 +38,7 @@ use crate::cmd::{
         Overview,
         OverviewRoute,
         Part,
+        RequestsRoute,
     },
 };
 
@@ -152,7 +154,41 @@ impl<G: Send + Sync> Overviews<G> {
     }
 }
 
-impl<G: Send + Sync> Answer<OverviewRoute> for Overviews<G> {
+impl<G: Send + Sync> Answer<RequestsRoute> for Arc<Overviews<G>> {
+    fn answer(&self, asking: &Asking, (): ()) -> Result<Part, Refusal> {
+        let set = self.states.looks.settings();
+        let company = self.states.looks.company(&set);
+        let gone = self.nexts.store.roster()?.gone(&set.limits);
+        let kept = self.nexts.staff.read(|index, _| index.shared())?;
+        let told = self.states.standings.told();
+        let member = asking.member.as_str();
+        let open = kept.iter().filter(|task| task.open());
+        let requests =
+            open.flat_map(|task| task.unsettled_prs().map(move |pr| (task, pr)));
+        let own = requests
+            .filter(|(task, pr)| task.developer(*pr, &gone) == Some(member))
+            .map(|(_, pr)| pr);
+        let own: BTreeSet<&PullRequestRef> = own.collect();
+        let lines = own.into_iter().map(|pr| {
+            let stands = match self.states.told_state(&company, &told, pr) {
+                Ok(Some((state, old))) => state.for_its_author(&old),
+                Ok(None) => "not told yet".to_owned(),
+                Err(why) => format!("not read: {why}"),
+            };
+            let next = self.states.movers.mover(pr);
+            let next =
+                next.map_or_else(String::new, |next| format!("waits for {next}; "));
+            format!("{pr}: {next}{stands}")
+        });
+        Ok(Part::of(
+            "Your open requests as they stand now, so ask for none of it",
+            Some("pr state <link>"),
+            Ok(lines.collect()),
+        ))
+    }
+}
+
+impl<G: Send + Sync> Answer<OverviewRoute> for Arc<Overviews<G>> {
     fn answer(&self, asking: &Asking, (): ()) -> Result<Overview, Refusal> {
         let member = asking.member.as_str();
         let store = &self.nexts.store;

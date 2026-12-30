@@ -40,6 +40,16 @@ impl Route for OverviewRoute {
     const WRITES: bool = false;
 }
 
+/// `staff.requests`: how the open requests stand that the member who asks goes on with, by what the daemon keeps of them.
+pub struct RequestsRoute;
+
+impl Route for RequestsRoute {
+    const NAME: &'static str = "staff.requests";
+    type Ask = ();
+    type Answer = Part;
+    const WRITES: bool = false;
+}
+
 /// `co staff overview`.
 #[derive(Debug, Args)]
 pub struct OverviewArgs {}
@@ -84,8 +94,13 @@ impl Part {
         }
     }
 
+    /// Whether it has no entry.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.section.lines.is_empty()
+    }
+
     /// The first entries that fit `room`, with the number of the others.
-    fn within(&self, mut room: HookRoom, co: &str) -> String {
+    pub(crate) fn within(&self, mut room: HookRoom, co: &str) -> String {
         if self.section.lines.is_empty() {
             return format!("{} none\n", self.section.heading);
         }

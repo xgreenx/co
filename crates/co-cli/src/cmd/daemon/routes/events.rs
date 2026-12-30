@@ -90,7 +90,10 @@ use crate::{
             TellsOrders,
             TellsPages,
         },
-        staff::overview::OverviewRoute,
+        staff::overview::{
+            OverviewRoute,
+            RequestsRoute,
+        },
     },
     main_head::MainSettings,
 };
@@ -274,6 +277,11 @@ impl Common<'_> {
         ];
         sources.extend(beside);
         let streams = Streams::of(sources, self.room.clone(), self.clock.clone());
+        let overviews = Arc::new(Overviews {
+            states: self.states(),
+            nexts: self.nexts(),
+            orders: TellsOrders(Arc::clone(&pages)),
+        });
         Ok(vec![
             Arc::new(arrivals),
             Arc::new(approves),
@@ -283,11 +291,11 @@ impl Common<'_> {
             Arc::new(TellsPages(Arc::clone(&pages))),
             Arc::new(TellsOrders(Arc::clone(&pages))),
             Arc::new(Served::<OverviewRoute, _>::of(
-                Overviews {
-                    states: self.states(),
-                    nexts: self.nexts(),
-                    orders: TellsOrders(pages),
-                },
+                Arc::clone(&overviews),
+                self.identify.clone(),
+            )),
+            Arc::new(Served::<RequestsRoute, _>::of(
+                overviews,
                 self.identify.clone(),
             )),
             Arc::new(TellsNeeds {
