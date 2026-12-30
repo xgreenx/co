@@ -601,13 +601,25 @@ impl Indexed {
                 return Ok((told, found));
             }
         }
-        let mut left = room;
-        let mut unnamed: BTreeMap<&str, usize> = BTreeMap::new();
-        for (file, lines) in &files {
+        told += &self.each(word, &files, room);
+        Ok((told, Vec::new()))
+    }
+
+    /// The lines of `files` that hold `word`, each with the item that it stands in, as many as `left` bytes take.
+    fn each(
+        &self,
+        word: &str,
+        files: &BTreeMap<&str, BTreeMap<u32, &str>>,
+        mut left: usize,
+    ) -> String {
+        let mut told = String::new();
+        let mut unnamed: BTreeMap<&str, Vec<u32>> = BTreeMap::new();
+        for (file, lines) in files {
             let mut is_begun = false;
             for (line, text) in lines {
-                if left == 0 {
-                    *unnamed.entry(file).or_default() += 1;
+                // What has no line leaves none to those behind it.
+                if !unnamed.is_empty() {
+                    unnamed.entry(file).or_default().push(*line);
                     continue;
                 }
                 let text: String = text.chars().take(LINE).collect();
@@ -622,25 +634,29 @@ impl Indexed {
                         (left, is_begun) = (rest, true);
                         told += &one;
                     }
-                    None => {
-                        // What has no line leaves none to those behind it.
-                        left = 0;
-                        *unnamed.entry(file).or_default() += 1;
-                    }
+                    None => unnamed.entry(file).or_default().push(*line),
                 }
             }
         }
-        if let Some((file, _)) = unnamed.first_key_value() {
+        if let Some((file, lines)) = unnamed.first_key_value() {
+            let is_begun = files.get(file).is_some_and(|all| all.len() > lines.len());
+            let ends = lines.first().zip(lines.last());
+            let command = match ends.filter(|_| is_begun) {
+                // By the word the same first ones would come again.
+                Some((first, last)) => {
+                    self.command(&[&Asked::written(file, &(*first..last + 1))])
+                }
+                None => self.command(&["--in", file, "--", word]),
+            };
+            let count: usize = unnamed.values().map(Vec::len).sum();
             writeln!(
                 told,
-                "- {} more lines in {} files: `{}` prints those of one.",
-                unnamed.values().sum::<usize>(),
+                "- {count} more lines, files with such: {}. `{command}` goes on with the first of these.",
                 unnamed.len(),
-                self.command(&["--in", file, "--", word]),
             )
             .ok();
         }
-        Ok((told, Vec::new()))
+        told
     }
 
     /// The bytes that the code of `all` takes in an answer.

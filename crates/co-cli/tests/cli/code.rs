@@ -1256,8 +1256,9 @@ fn what_many_functions_hold_stays_within_one_output() -> Outcome {
     assert!(text.contains(&first), "{text}");
     let lines = text.matches("    // xxx").count();
     let more = format!(
-        "- {} more lines in 1 files: `co code --in src/main.rs -- '// xxx'` prints",
-        300 - lines
+        "- {} more lines, files with such: 1. `co code src/main.rs:{}-899` goes on",
+        300 - lines,
+        lines * 3 + 2
     );
     assert!(text.contains(&more), "{more}: {text}");
     let lines = world.code(&["src/main.rs:1-900"])?.stdout;
