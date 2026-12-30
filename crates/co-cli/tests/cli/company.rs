@@ -61,6 +61,11 @@ use co_cli::{
             Daemon,
             untaken::LeftFree,
         },
+        hook::longrun::{
+            BehindRoute,
+            InBackground,
+            KeepsChat,
+        },
         offer::LiveOffers,
     },
     piped::{
@@ -370,6 +375,17 @@ struct Queue {
     owed: Vec<Owed>,
     /// What leaves the caller's conversation to nobody.
     due: Option<Due>,
+    /// What runs in the background of the caller's chat.
+    behind: KeepsChat,
+}
+
+/// A command that runs in the background of a chat.
+fn in_background() -> InBackground {
+    InBackground {
+        command: "make all".to_owned(),
+        start: Timestamp::UNIX_EPOCH,
+        task: Some("b1".to_owned()),
+    }
 }
 
 /// The line of a next piece.
@@ -664,6 +680,7 @@ impl Case {
                 }
                 (MovesRoute::NAME, _, _) => Answer::of(&Moves::default()),
                 (FreshRoute::NAME, Some(Written::Fresh(asked)), _) if !asked.clears => Answer::of(&taken.1.lock().expect("the queue").due),
+                (BehindRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").behind),
                 (ActionRoute::NAME, Some(Written::Held(Which::Own(conversation))), _) => {
                     let about = format!("developer/ask/{conversation}");
                     Answer::of(&[HeldAction {

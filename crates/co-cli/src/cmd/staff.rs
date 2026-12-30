@@ -736,7 +736,7 @@ impl RestArgs {
         };
         let before = store.reading().roster()?;
         let last_turns =
-            LastTurn::before(&[line(&before, company.now())?], &before, company)?;
+            LastTurn::before(&[line(&before, company.now())?], &before, company, store)?;
         for last_turn in &last_turns {
             last_turn.ask(company)?;
         }
@@ -807,8 +807,12 @@ impl SizeArgs {
             ctx.out.print(planned.to_string())?;
             return Ok(ExitCode::SUCCESS);
         }
-        let last_turns =
-            LastTurn::before(&planned.lines(&me, company.now()), &before, company)?;
+        let last_turns = LastTurn::before(
+            &planned.lines(&me, company.now()),
+            &before,
+            company,
+            store,
+        )?;
         for last_turn in &last_turns {
             last_turn.ask(company)?;
         }

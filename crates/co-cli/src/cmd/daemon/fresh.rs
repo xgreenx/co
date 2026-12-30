@@ -57,7 +57,14 @@ use co_watch::{
 use jiff::Timestamp;
 use serde_json::value::RawValue;
 
-use super::pressing::LiveLooks;
+use super::{
+    exchanging::ChatProcesses,
+    pressing::LiveLooks,
+};
+use crate::cmd::hook::longrun::{
+    BehindRoute,
+    KeepsChat,
+};
 
 /// Tells a member that nothing needs the memory of its conversation any more.
 pub struct Freshness {
@@ -75,6 +82,8 @@ pub struct Freshness {
     pub id: StoreId,
     /// The review seats, which tell whose chat goes on with a review in the conversation of that review.
     pub board: CallBoard,
+    /// The processes that run the members' chats.
+    pub processes: ChatProcesses,
     /// Rings when a chat's next piece begins whose conversation is exchanged.
     pub next: Bell,
 }
@@ -216,6 +225,18 @@ impl Freshness {
         Ok(())
     }
 
+    /// What runs in the background of the chat of `caller` and keeps it from its next piece.
+    fn behind(&self, caller: &Caller) -> Result<KeepsChat, Refusal> {
+        let session = self.identify.asking(caller)?.member;
+        let roster = self.store.reading().roster()?;
+        let chats = Exchanges::chats(&self.looks.settings(), &roster)?;
+        let behind = match chats.contains(session.as_str()) {
+            true => self.processes.behind(session.as_str())?,
+            false => None,
+        };
+        Ok(KeepsChat(behind.unwrap_or_default()))
+    }
+
     /// What is known of the actions that `caller` asks for.
     fn held(&self, caller: &Caller, asked: Which) -> Result<Vec<HeldAction>, Refusal> {
         let session = self.identify.asking(caller)?.member;
@@ -244,7 +265,7 @@ impl Freshness {
 
 impl Handler for Freshness {
     fn routes(&self) -> &'static [&'static str] {
-        &[FreshRoute::NAME, ActionRoute::NAME]
+        &[FreshRoute::NAME, ActionRoute::NAME, BehindRoute::NAME]
     }
 
     fn handle(
@@ -255,6 +276,7 @@ impl Handler for Freshness {
     ) -> Reply<Box<RawValue>> {
         match route {
             ActionRoute::NAME => ActionRoute::reply(ask, |ask| self.held(caller, ask)),
+            BehindRoute::NAME => BehindRoute::reply(ask, |()| self.behind(caller)),
             _ => FreshRoute::reply(ask, |ask| self.due(caller, ask)),
         }
     }

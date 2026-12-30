@@ -78,6 +78,9 @@ fn a_member_put_to_rest_hears_of_its_ended_row_alone() {
     assert!(!text.contains("co take"), "{text}");
 }
 
+/// The conversation of a chat whose member is put to rest.
+const CHAT: &str = "7d0c1f9e-5b2a-4c3d-8e4f-a1b2c3d4e5f6";
+
 /// A `cat` that a chat runs in its background, ended when dropped.
 struct Behind(Child);
 
@@ -89,7 +92,7 @@ impl Behind {
         let record = SessionRecord {
             pid: Some(own.0),
             proc_start: Some(shown.start().started),
-            session_id: Some(format!("claude-{key}")),
+            session_id: Some(CHAT.to_owned()),
             host_session_id: Some(format!("local_{key}")),
             ..SessionRecord::default()
         };
@@ -99,12 +102,13 @@ impl Behind {
         fs::write(sessions.join("1.json"), record).expect("the record");
         let cat = Command::new("cat").stdin(Stdio::piped()).spawn();
         let behind = Behind(cat.expect("a command"));
-        let folder = format!(".cache/co/long-run/claude-{key}");
+        let folder = format!(".cache/co/long-run/{CHAT}");
         let folder = case.home.path().join(folder);
         fs::create_dir_all(&folder).expect("the commands' folder");
         let start = Timestamp::now();
-        let kept =
-            format!(r#"{{"command":"{command}","folder":"/w","start":"{start}"}}"#);
+        let kept = format!(
+            r#"{{"command":"{command}","folder":"/w","start":"{start}","task":"b1"}}"#
+        );
         fs::write(folder.join("toolu_1"), kept).expect("the command");
         behind
     }
@@ -140,7 +144,7 @@ fn a_member_about_to_rest_is_asked_to_end_what_its_chat_runs() {
         "{out} {mail:?}"
     );
     let (out, mail) = rests("dev-ring");
-    let named = "- `sleep 900; make count`\n";
+    let named = "- `sleep 900; make count`, since ";
     assert!(
         out.contains(named) && out.contains("asked to end them first"),
         "{out}"
@@ -149,7 +153,9 @@ fn a_member_about_to_rest_is_asked_to_end_what_its_chat_runs() {
         panic!("{mail:?}");
     };
     assert!(
-        text.contains(named) && text.contains("start no other"),
+        text.contains(named)
+            && text.contains("task_id `b1`")
+            && text.contains("start no other"),
         "{text}"
     );
     let (out, mail) = rests("dev-ring");
@@ -164,7 +170,7 @@ fn a_member_about_to_rest_is_asked_to_end_what_its_chat_runs() {
     let _running = Behind::of(&case, "dev-bell", &format!("TOKEN={secret} make count"));
     let (out, _) = rests("dev-bell");
     assert!(
-        out.contains("- one that holds a credential, started at "),
+        out.contains("- `one that holds a credential`, since "),
         "{out}"
     );
     assert!(!out.contains(&secret), "{out}");

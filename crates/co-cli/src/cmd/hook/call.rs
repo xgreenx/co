@@ -14,6 +14,7 @@ use std::{
 };
 
 use co_core::{
+    Lenient,
     RunRef,
     pattern,
 };
@@ -133,6 +134,13 @@ pub struct ToolResponse {
     /// The id of the command where it went to the background.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_task_id: Option<String>,
+    /// The id of what a Monitor runs. Other tools give another thing this name.
+    #[serde(
+        default,
+        deserialize_with = "Lenient::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub task_id: Option<String>,
 }
 
 /// A pull request as a link or a ref's path names it.

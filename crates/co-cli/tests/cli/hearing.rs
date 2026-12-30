@@ -52,6 +52,7 @@ use co_cli::cmd::{
         locked::LockedSessions,
         staffed::StoreStaffed,
     },
+    hook::longrun::InBackground,
     msg::{
         ANSWER,
         ring::Machine,
@@ -64,6 +65,7 @@ use co_command::lock::{
 use co_core::{
     At,
     Build,
+    FormerName,
     Home,
     Joined,
     Pid,
@@ -170,6 +172,8 @@ const ASLEEP: &str = "hearing::a_claude_asleep";
 const RUNS: &str = "co-hearing-test: runs";
 /// The line that has it start a command.
 const STARTS: &str = "start";
+/// Before the line of a command that it starts by a shell, as Claude Code does.
+const EVALS: &str = "eval ";
 /// A line of an ordinary turn, which holds no marker.
 const TURN: &str = r#"{"type":"user","uuid":"2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e","timestamp":"2026-12-17T10:45:00.000Z","isSidechain":false,"message":{"content":[{"type":"text","text":"go on"}]}}"#;
 static HIRED: LazyLock<[String; 2]> = LazyLock::new(|| {
@@ -762,7 +766,8 @@ fn a_chat_idles_that_runs_no_turn_and_that_nobody_stopped() {
 }
 
 /// The claude [`Company::claude`] starts: it says that it runs, then starts a command
-/// below it at each line [`STARTS`] and ends that at any other, until the test ends it or is gone.
+/// below it at each line [`STARTS`], or the one that a line [`EVALS`] holds, and ends that at any other, until the test ends it
+/// or is gone.
 #[test]
 #[ignore = "Company::claude runs it, with the environment its test names"]
 fn a_claude_asleep() {
@@ -774,6 +779,13 @@ fn a_claude_asleep() {
             // It ends with this process at the latest, whose end closes its input.
             let mut cat = Command::new("cat");
             let begun = cat.stdin(Stdio::piped()).stdout(Stdio::null()).spawn();
+            command = Some(Running::of(begun.unwrap_or_else(|e| panic!("{e}"))));
+        } else if let Some(ran) = line.strip_prefix(EVALS) {
+            // The shell waits for its input, and that ends before the command would begin.
+            let ran = ran.replace('\'', r#"'"'"'"#);
+            let mut shell = Command::new("sh");
+            shell.args(["-c", &format!("read -r line && eval '{ran}' < /dev/null")]);
+            let begun = shell.stdin(Stdio::piped()).stdout(Stdio::null()).spawn();
             command = Some(Running::of(begun.unwrap_or_else(|e| panic!("{e}"))));
         } else {
             drop(command.take());
@@ -872,6 +884,89 @@ fn a_chat_is_kept_by_what_goes_on_in_it_and_ends_otherwise() -> Result<(), Box<d
 
     chat.end(DEV)?;
     assert!(!chat.runs(DEV)?);
+    Ok(())
+}
+
+/// Breaks: end a chat over a command from before a `/clear`; name a command that ended; or name one without the task that stops
+/// it, where that is kept.
+#[test]
+fn what_runs_in_the_background_of_a_chat_is_named_until_it_ends()
+-> Result<(), Box<dyn Error>> {
+    const BEFORE: &str = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f";
+    let company = Company::new();
+    let chat = ChatProcesses {
+        hearing: Arc::new(company.hearing()),
+        home: Home::at(company.home.path()),
+    };
+    let mut running = company.claude(&[]);
+    let pid = running.0.id();
+    let record = company.path(&format!(".claude/sessions/{pid}.json"));
+    let own: SessionRecord = serde_json::from_slice(&fs::read(&record)?)?;
+    let cleared = SessionRecord {
+        former_names: vec![FormerName {
+            session_id: Some(BEFORE.to_owned()),
+        }],
+        ..own
+    };
+    company.record(pid, &cleared);
+    running.told(STARTS);
+    let began = Timestamp::now();
+    for (conversation, command, at, task) in [
+        (BEFORE, "make cleared", began, r#","task":"b1""#),
+        (
+            CLAUDE,
+            "make over",
+            began - SignedDuration::from_mins(1),
+            "",
+        ),
+    ] {
+        let kept = company.path(&format!(".cache/co/long-run/{conversation}/toolu_1"));
+        let text =
+            format!(r#"{{"command":"{command}","folder":"/w","start":"{at}"{task}}}"#);
+        Company::write(&kept, &text);
+    }
+    let named = || chat.behind(DEV).map(Option::unwrap_or_default);
+    let cleared = InBackground {
+        command: "make cleared".to_owned(),
+        start: began,
+        task: Some("b1".to_owned()),
+    };
+    assert_eq!(named()?, [cleared]);
+    running.told("end");
+    assert_eq!(named()?, []);
+    Ok(())
+}
+
+/// Breaks: take the process of a wait for messages for a command that began beside it and was stopped; or take that of the
+/// command for the wait's, and end the chat over it.
+#[test]
+fn a_wait_for_messages_stands_for_no_command_that_began_beside_it()
+-> Result<(), Box<dyn Error>> {
+    const MAKE: &str = "make all && echo 'co msg wait'";
+    let company = Company::new();
+    let chat = ChatProcesses {
+        hearing: Arc::new(company.hearing()),
+        home: Home::at(company.home.path()),
+    };
+    let mut running = company.claude(&[]);
+    let named = || -> Result<Vec<String>, Refusal> {
+        let behind = chat.behind(DEV)?.unwrap_or_default();
+        Ok(behind.into_iter().map(|one| one.command).collect())
+    };
+    for wait in ["/c/bin/co msg wait", "cd '/c' && bin/co msg wait"] {
+        for (runs, keeps) in [(wait, None), (MAKE, Some(MAKE))] {
+            running.told(&format!("{EVALS}{runs}"));
+            let began = Timestamp::now();
+            for (call, command) in [("toolu_1", MAKE), ("toolu_2", wait)] {
+                let kept = company.path(&format!(".cache/co/long-run/{CLAUDE}/{call}"));
+                let text = format!(
+                    r#"{{"command":"{command}","folder":"/w","start":"{began}"}}"#
+                );
+                Company::write(&kept, &text);
+            }
+            assert_eq!(named()?, Vec::from_iter(keeps), "{wait}: {runs} runs");
+        }
+    }
     Ok(())
 }
 
