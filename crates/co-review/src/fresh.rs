@@ -581,7 +581,7 @@ impl FreshStart<'_> {
     }
 
     /// Whether the conversations of `member` are stored and come back.
-    fn is_exchanged(&self, member: &Member) -> bool {
+    pub(crate) fn is_exchanged(&self, member: &Member) -> bool {
         self.exchanges.is_some_and(|set| set.serves(member))
     }
 
