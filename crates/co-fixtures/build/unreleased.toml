@@ -55,6 +55,14 @@ by = "manager"
 switch = { file = "disk.toml", key = "by_itself" }
 
 [[feature]]
+name = "folders of finished work"
+does = "removes a member's folder once the work in it is merged or given up and nothing in it would be lost"
+why = "nobody has read yet which folders it would remove on the company's machine"
+needs = "`[finished]` with `only_names`, a round whose list somebody read, then the table without it"
+by = "manager"
+switch = { file = "disk.toml", key = "finished" }
+
+[[feature]]
 name = "notes in one place"
 does = "refuses a write into Claude's own memory folders, so a note goes through `co memory propose` alone"
 why = "a new company's notes still stand in those folders"

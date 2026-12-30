@@ -250,6 +250,27 @@ impl Company<'_> {
         rows.collect()
     }
 
+    /// The open rows of `task_id` that `pr` is for already and that this session may link it for. A join brings rows along,
+    /// those of other members among them, which are left out.
+    pub fn own_rows_of(
+        &self,
+        task_id: &TaskId,
+        pr: &PullRequestRef,
+    ) -> Result<Vec<String>, CompanyError> {
+        let task = self.store.load(task_id.as_str())?;
+        let plan = self.store.plan(task_id.as_str())?;
+        let roster = self.staff()?;
+        let mut own = Vec::new();
+        for row in task.rows_of(pr, Of::Any) {
+            match self.row_to_link((&task, &roster), &plan, row) {
+                Ok(row) => own.push(row.id),
+                Err(CompanyError::Refused(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(own)
+    }
+
     /// The row `named` of `plan`, that of `task`, where this session may link a request to it.
     fn row_to_link(
         &self,

@@ -5,7 +5,10 @@ use std::{
     fs,
 };
 
-use co_core::Decision;
+use co_core::{
+    Decision,
+    TaskId,
+};
 use co_fixtures::tasks::{
     URL,
     pull,
@@ -16,6 +19,7 @@ use co_review::{
         NoCallers,
     },
     form::{
+        DraftWords,
         Form as _,
         FormAt,
         Moved,
@@ -85,7 +89,7 @@ impl Case {
     }
 
     /// The same, with what it asks to be answered.
-    fn form_asking(
+    pub(crate) fn form_asking(
         &self,
         key: &str,
         callers: &dyn Callers,
@@ -111,8 +115,32 @@ impl Case {
         Ok((form, to_answer))
     }
 
+    /// `old`, a form of an earlier head, brought to the head now by a push that changed `file`: its text.
+    pub(crate) fn brought(
+        &self,
+        key: &str,
+        old: &ReviewForm,
+        callers: &dyn Callers,
+        file: &str,
+    ) -> Outcome<String> {
+        let (fresh, to_answer) = self.form_asking(key, callers)?;
+        let heads = (&old.head, &self.head);
+        let co = self.desk.co(key);
+        let to_answer =
+            co.numbered_before(to_answer, (&fresh.task, &fresh.request), heads)?;
+        let kept = fresh.keeping(old.clone(), &to_answer, Some(&files(file)))?;
+        let path =
+            ReviewForm::path(&self.desk.store().root().join("new"), &kept.request, None);
+        kept.write(&path)?;
+        Ok(fs::read_to_string(&path)?)
+    }
+
     /// `form` as its reviewer leaves it: each text of `filled` once in place of the blank before it.
-    fn filled(&self, form: &ReviewForm, filled: &[(&str, &str)]) -> Outcome<ReviewForm> {
+    pub(crate) fn filled(
+        &self,
+        form: &ReviewForm,
+        filled: &[(&str, &str)],
+    ) -> Outcome<ReviewForm> {
         let folder = self.desk.store().root().join("member");
         let path = ReviewForm::path(&folder, &form.request, None);
         form.write(&path)?;
@@ -252,6 +280,46 @@ fn an_answer_goes_to_no_other_trace_of_its_number() -> Outcome {
         "{refused}"
     );
     assert_eq!(case.recorded("traces-answered")?.len(), 0);
+    Ok(())
+}
+
+/// Breaks: lose the findings that were given on a draft, or read them into other fields; drop its other words when the form is
+/// made anew; or hand it in while they stand outside the fields.
+#[test]
+fn what_was_said_of_a_draft_stands_in_its_form() -> Outcome {
+    let case = Case::by_role()?;
+    let words = DraftWords {
+        sha: case.head.clone(),
+        decision: None,
+        note: String::new(),
+        text: None,
+        findings: Some(format!(
+            r#"{{"decision": "approve", "read": "whole", "findings": [], {HELD}}}"#
+        )),
+    };
+    let task: TaskId = "T-0001".parse()?;
+    let typed = words.clone().form(task.clone(), &pull(URL), None)?;
+    assert!(typed.draft);
+    let filled = typed.filled().map_err(|gaps| gaps.to_string())?;
+    assert_eq!(filled.findings.decision(), Decision::Approve);
+
+    let bare = DraftWords {
+        decision: Some(Decision::Changes),
+        note: "a race".to_owned(),
+        text: Some("It stands in the menu.".to_owned()),
+        findings: None,
+        ..words
+    };
+    let (fresh, to_answer) = case.form_asking("peer", &NoCallers)?;
+    let bare = bare.form(task, &pull(URL), None)?;
+    let again = fresh.keeping(bare, &to_answer, None)?;
+    assert_eq!(again.decision(), Some(Decision::Changes));
+    let gaps = again.filled().err().ok_or("no gap")?.to_string();
+    assert!(gaps.contains("the findings.words: "), "{gaps}");
+    let path = case.desk.store().root().join("form.json");
+    again.write(&path)?;
+    let text = fs::read_to_string(&path)?;
+    assert!(text.contains(r"a race\n\nIt stands in the menu."), "{text}");
     Ok(())
 }
 
@@ -475,5 +543,60 @@ fn a_form_of_another_request_is_refused() -> Outcome {
     let said = format!("is of {URL}, not of {other}");
     assert!(refused.to_string().contains(&said), "{refused}");
     ReviewForm::of(&path, &pull(URL))?;
+    Ok(())
+}
+
+/// Breaks: ask about every trace again after each push; keep an answer by its number alone, which is another trace's now; keep
+/// it where the changed function, a file of the callers or the file that it names is another one; or lose the one that
+/// answers several.
+#[test]
+fn an_answer_about_a_trace_stays_while_neither_side_changes() -> Outcome {
+    let mut case = Case::of_traces()?;
+    let [one, two] = [way("co one", 10, &[]), way("co two", 20, &[])];
+    let index = reaches(&[("rule::typed", &[one, two.clone()])]);
+    let blank = case.form("peer", &index)?;
+    case.filled(&blank, &[])?;
+    let folder = case.desk.store().root().join("member");
+    let path = ReviewForm::path(&folder, &blank.request, None);
+    let text = fs::read_to_string(&path)?;
+    let (above, traces) = text.split_once(r#""traces": ["#).ok_or("no trace")?;
+    let (_, below) = traces.split_once(']').ok_or("no end")?;
+    let answered = |entries: &str| -> Outcome<ReviewForm> {
+        fs::write(&path, format!(r#"{above}"traces": [{entries}]{below}"#))?;
+        Ok(ReviewForm::read(&path)?)
+    };
+    let both = answered(r#"{"trace": [1, 2], "cannot": "it reads nothing"}"#)?;
+    let named = answered(
+        r#"{"trace": 1, "shown": "src/net.rs:1"}, {"trace": 2, "shown": "src/two.rs:1", "finding": 1}"#,
+    )?;
+
+    // Beside the function: the second trace is the first one now, and a new one comes behind it.
+    let index = reaches(&[("rule::typed", &[two, way("co zed", 30, &[])])]);
+    case.push(LATER, &["fn go() {}", "fn test_of_go() { go() }"]);
+    let answers = |old: &ReviewForm, file: &str| -> Outcome<Vec<bool>> {
+        let text = case.brought("peer", old, &index, file)?;
+        let entries = (1..=2).map(|number| {
+            let begins = format!(r#"{{"trace":{number},"#);
+            let entry = text.split_once(&begins).map(|(_, rest)| rest);
+            let entry = entry.and_then(|rest| Some(rest.split_once('}')?.0));
+            entry.map(|entry| !entry.contains(r#""shown":"""#))
+        });
+        let entries: Option<Vec<bool>> = entries.collect();
+        Ok(entries.ok_or(text)?)
+    };
+    assert_eq!(answers(&both, "src/net.rs")?, [true, false]);
+    assert_eq!(answers(&both, "src/cmd.rs")?, [false, false]);
+    assert_eq!(answers(&named, "src/net.rs")?, [true, false]);
+    assert_eq!(answers(&named, "src/two.rs")?, [false, false]);
+    let kept = case.brought("peer", &named, &index, "src/net.rs")?;
+    assert!(
+        kept.contains(r#""shown":"src/two.rs:1","finding":1}"#),
+        "{kept}"
+    );
+
+    // In the function.
+    case.push(&"d".repeat(40), &["fn go() { strict() }", "fn test() {}"]);
+    let text = case.brought("peer", &both, &index, "src/net.rs")?;
+    assert_eq!(text.matches(r#""shown":"""#).count(), 2, "{text}");
     Ok(())
 }

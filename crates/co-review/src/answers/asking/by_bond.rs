@@ -65,6 +65,7 @@ impl ToCompare<'_> {
         let puts = self.open().map(|(number, point)| Asks {
             number,
             asks: Asks::words(&point.place, self.text),
+            before: None,
         });
         puts.collect()
     }

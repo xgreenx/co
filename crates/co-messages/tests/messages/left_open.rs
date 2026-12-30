@@ -42,34 +42,42 @@ impl Asked for Room {
     }
 }
 
-/// Breaks: let one rest that owes an answer to an ask it read, that waits for an answer, or that has one to read; or keep
-/// one from it for an ask that it has not read, which is what wakes it.
+/// Breaks: let one rest that has just read an ask; or keep one from it for an ask that it read long ago, that it has not
+/// read, which is what wakes it, or that it parked, for an ask of its own that nobody answers, or for an answer to read.
 #[test]
-fn a_member_rests_while_no_message_needs_what_it_knows() {
+fn a_member_rests_while_it_has_no_ask_in_hand() {
     const PEER: &str = "local_peer";
     let room = Log::started().opened();
-    let rests = |member: &str| room.read(|mailroom| mailroom.at_rest(member));
-    assert!(rests(PEER));
-    room.add(vec![sent(5, LEAD, PEER)]).expect("an append");
-    assert!(rests(PEER), "it has not read the ask");
-    room.add(vec![read(5, PEER)]).expect("an append");
-    assert!(!rests(PEER), "it owes an answer");
-    let answers = |n: u32, from: &str, to: &str, ask: u32| {
-        let Record::Sent(mut answer) = sent(n, from, to) else {
-            unreachable!("a message")
-        };
-        answer.answer = true;
-        answer.reply = Some(id(ask));
-        Record::Sent(answer)
+    let rests_since = |since: &str| {
+        let since = since.parse().expect("a moment");
+        room.read(|mailroom| mailroom.at_rest(PEER, since))
     };
-    room.add(vec![answers(6, PEER, LEAD, 5), sent(7, PEER, LEAD)])
-        .expect("an append");
-    assert!(!rests(PEER), "it waits for an answer");
-    room.add(vec![answers(8, LEAD, PEER, 7)])
-        .expect("an append");
-    assert!(!rests(PEER), "the answer waits for it");
-    room.add(vec![read(8, PEER)]).expect("an append");
-    assert!(rests(PEER));
+    let rests = || rests_since("2026-12-01T00:00:00+00:00");
+    let add = |record: Record| room.add(vec![record]).expect("an append");
+    assert!(rests());
+    add(sent(5, LEAD, PEER));
+    assert!(rests(), "it has not read the ask");
+    add(read(5, PEER));
+    assert!(!rests(), "it owes an answer");
+    assert!(
+        rests_since("2027-01-01T00:00:00+00:00"),
+        "it read the ask long ago"
+    );
+    add(sent(7, PEER, LEAD));
+    add(Record::Parked(Parked {
+        id: id(5),
+        by: PEER.to_owned(),
+        at: "2026-12-17T16:00:00+00:00".parse().expect("a moment"),
+        until: Until::Answer(id(7)),
+        reason: "Waits for the lead.".to_owned(),
+    }));
+    assert!(rests(), "it parked the ask, and its own waits for the lead");
+    let Record::Sent(mut answer) = sent(8, LEAD, PEER) else {
+        unreachable!("a message")
+    };
+    answer.answer = true;
+    add(Record::Sent(answer));
+    assert!(rests(), "an answer to another ask wakes it");
 }
 
 /// Breaks: call a member done that has a message to read or an ask in hand; or keep it from that for an ask that it parked,

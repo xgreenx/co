@@ -202,10 +202,9 @@ use co_review::{
         RestRoute,
     },
     at_work::SENT_BACK,
-    early::{
-        EarlyAsk,
-        EarlyRoute,
-        EarlyWords,
+    form::{
+        Form as _,
+        ReviewForm,
     },
     merge::FilesRoute,
     news::{
@@ -363,7 +362,6 @@ fn piece() -> GivenPiece {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Written {
-    Early(EarlyAsk),
     Decisions(DecisionsAsk),
     Message(Outgoing),
     Approved(PullRequestRef),
@@ -580,7 +578,6 @@ impl Case {
         let tasks = self.folder.root().to_owned();
         let members = Home::at(self.home.path())
             .members_dir(&StoreId::of(&tasks).expect("the store"));
-        let words = EarlyWords::of(&self.home.path().join("words"));
         // A notice's ask is the message, a resolution's the resolution and a shown message's its id, a read mark's the
         // ids, the questions' the tasks; every other route asks nothing.
         stand_in.serve(
@@ -641,9 +638,6 @@ impl Case {
                         true => Answer::refused("the page may not show hidden.txt"),
                         false => Answer::of(&()),
                     }
-                }
-                (EarlyRoute::NAME, Some(Written::Early(ask)), _) => {
-                    Answer::of(&words.does("local_peer", &ask).expect("the words of a draft"))
                 }
                 (TakeFileRoute::NAME, Some(Written::Laid(name)), _) => {
                     let picture = Stored {

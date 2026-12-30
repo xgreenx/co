@@ -9,6 +9,8 @@
 //!              {"set": "calls", "place": 1, "question": "refusing", "finding": 2}]}
 //! ```
 //!
+//! `shown` takes a reason in words too, where no line fits: it says the same as in `cannot`.
+//!
 //! An entry of the set `bonds` holds `compared` instead: what of the other side its author compared. One of the set
 //! `points` holds `shown` where the owner's point is built as he asked, `"changed": {"proposed": "…", "why": "…"}`, or
 //! `"in": {"row": "…", "why": "…"}` where another row builds it.
@@ -54,6 +56,7 @@ use co_github::GitHub;
 use serde::{
     Deserialize,
     Deserializer,
+    Serialize,
     de::IgnoredAny,
 };
 use thiserror::Error;
@@ -313,14 +316,41 @@ impl TryFrom<BondFields> for GivenBond {
     }
 }
 
+/// Why an entry about a point of the owner is refused that gives a reason alone.
+const UNBUILT: &str = "an entry of `points` answers with shown, one `file:line`, where it is built as asked, changed with \
+                       proposed and why, or in with row and why; not with cannot, nor with a reason alone";
+
 impl GivenGrounds {
+    /// Those that `text`, the field `shown` of an entry, gives: a line, or a reason of several words. One word that is no
+    /// `file:line` is a line written wrong.
+    fn shown(text: Line) -> Result<GivenGrounds, String> {
+        let place = text.as_str().rsplit_once(':').and_then(|(file, line)| {
+            let line = line.parse().ok().filter(|line| *line > 0)?;
+            let is_path = !file.is_empty() && !file.contains(char::is_whitespace);
+            is_path.then(|| GivenGrounds::Shown {
+                file: file.to_owned(),
+                line,
+            })
+        });
+        match place {
+            Some(place) => Ok(place),
+            None if text.as_str().split_whitespace().nth(1).is_some() => {
+                Ok(GivenGrounds::Cannot(text))
+            }
+            None => Err(format!(
+                "shown is one `file:line`, or a reason in words where no line fits, not {:?}",
+                text.as_str()
+            )),
+        }
+    }
+
     /// Those of an entry with one of the two fields; none for both or neither.
     fn either(
         shown: Option<Line>,
         cannot: Option<Line>,
     ) -> Option<Result<GivenGrounds, String>> {
         match (shown, cannot) {
-            (Some(shown), None) => Some(shown.to_string().parse()),
+            (Some(shown), None) => Some(GivenGrounds::shown(shown)),
             (None, Some(why)) => Some(Ok(GivenGrounds::Cannot(why))),
             _ => None,
         }
@@ -349,7 +379,7 @@ struct Fields {
 }
 
 /// The places of an entry, by their numbers.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(untagged)]
 pub(crate) enum Places {
     One(usize),
@@ -400,17 +430,14 @@ impl TryFrom<Fields> for Entry {
             }
         };
         if points && fields.cannot.is_some() {
-            return Err(
-                "an entry of `points` answers with shown where it is built as asked, changed with proposed and why, or \
-                 in with row and why; not with cannot"
-                    .to_owned(),
-            );
+            return Err(UNBUILT.to_owned());
         }
         let words = fields.cannot.or(fields.compared);
         let says = match (fields.shown, words, point, fields.held, fields.finding) {
-            (Some(shown), None, None, None, None) => {
-                Says::Answer(shown.to_string().parse()?)
-            }
+            (Some(shown), None, None, None, None) => match GivenGrounds::shown(shown)? {
+                GivenGrounds::Cannot(_) if points => return Err(UNBUILT.to_owned()),
+                grounds => Says::Answer(grounds),
+            },
             (None, Some(why), None, None, None) => {
                 Says::Answer(GivenGrounds::Cannot(why))
             }
@@ -452,21 +479,6 @@ impl GivenGrounds {
             GivenGrounds::Point(answer) => Some(answer.clone()),
             GivenGrounds::Cannot(_) => None,
         }
-    }
-}
-
-impl FromStr for GivenGrounds {
-    type Err = String;
-
-    fn from_str(text: &str) -> Result<GivenGrounds, String> {
-        let place = text.rsplit_once(':').and_then(|(file, line)| {
-            let line = line.parse().ok().filter(|line| *line > 0)?;
-            (!file.is_empty()).then(|| GivenGrounds::Shown {
-                file: file.to_owned(),
-                line,
-            })
-        });
-        place.ok_or_else(|| format!("shown is one `file:line`, not {text:?}"))
     }
 }
 

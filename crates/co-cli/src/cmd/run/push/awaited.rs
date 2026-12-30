@@ -9,11 +9,15 @@ use std::{
     process::ExitCode,
     sync::mpsc::{
         self,
+        Receiver,
         RecvTimeoutError,
     },
 };
 
-use co_core::Refusal;
+use co_core::{
+    Refusal,
+    Repo,
+};
 use co_run::{
     End,
     Reader,
@@ -22,9 +26,13 @@ use co_run::{
     Seen,
     State,
 };
-use co_watch::kernel::Kernel;
+use co_watch::{
+    kernel::Kernel,
+    watcher::Input,
+};
 
 use super::LOOK;
+use crate::cmd::run::Queue;
 
 /// A push that this process waits for.
 pub(crate) struct Awaited<'q> {
@@ -115,14 +123,7 @@ impl Awaited<'_> {
     /// The run once it is over, and what was printed of its finds. Each step that it comes to is printed as it begins, and
     /// what it found once it is over.
     fn over(&self) -> Result<(Seen, String), Refusal> {
-        let (inputs, heard) = mpsc::channel();
-        let unheard = |error: &dyn fmt::Display| {
-            Refusal::new(format!("the queue is not followed: {error}"))
-        };
-        let kernel = Kernel::start(inputs).map_err(|error| unheard(&error))?;
-        kernel
-            .follow(self.runs.folder())
-            .map_err(|error| unheard(&error))?;
+        let changes = QueueChanges::of(self.runs)?;
         let (mut told, mut shown) = (Vec::new(), String::new());
         loop {
             let seen = self.runs.one(self.id)?;
@@ -148,12 +149,68 @@ impl Awaited<'_> {
                 told.push(step.key());
                 writeln!(io::stderr(), "co: the push waits for {step}").ok();
             }
-            match heard.recv_timeout(LOOK) {
-                Ok(_) | Err(RecvTimeoutError::Timeout) => {}
-                Err(error @ RecvTimeoutError::Disconnected) => {
-                    return Err(unheard(&error))
-                }
+            changes.next()?;
+        }
+    }
+}
+
+/// What changes in the folder of the queue, as it happens.
+struct QueueChanges {
+    heard: Receiver<Input>,
+    /// It tells of them as long as it lives.
+    _kernel: Kernel,
+}
+
+impl QueueChanges {
+    fn of(runs: &Runs) -> Result<QueueChanges, Refusal> {
+        let (inputs, heard) = mpsc::channel();
+        let kernel = Kernel::start(inputs).map_err(QueueChanges::unheard)?;
+        kernel
+            .follow(runs.folder())
+            .map_err(QueueChanges::unheard)?;
+        Ok(QueueChanges {
+            heard,
+            _kernel: kernel,
+        })
+    }
+
+    /// Waits for the next one, or until it is time for a look without news.
+    fn next(&self) -> Result<(), Refusal> {
+        match self.heard.recv_timeout(LOOK) {
+            Ok(_) | Err(RecvTimeoutError::Timeout) => Ok(()),
+            Err(error @ RecvTimeoutError::Disconnected) => {
+                Err(QueueChanges::unheard(error))
             }
         }
+    }
+
+    fn unheard(error: impl fmt::Display) -> Refusal {
+        Refusal::new(format!("the queue is not followed: {error}"))
+    }
+}
+
+impl Queue<'_, '_> {
+    /// Waits until no run has a commit checked for a push to `branch` of `repo` any more, and says which one it waits for:
+    /// whether there was one. What was read of the branch before is old then.
+    pub(crate) fn pushes_end(&self, repo: &Repo, branch: &str) -> Result<bool, Refusal> {
+        if self.runs.pushing_to(repo, branch)?.is_empty() {
+            return Ok(false);
+        }
+        let changes = QueueChanges::of(&self.runs)?;
+        let mut told = None;
+        while let Some(push) = self.runs.pushing_to(repo, branch)?.first() {
+            let (id, owner) = (push.entry.id, &push.entry.what.owner);
+            if told.replace(id) != Some(id) {
+                // Standard error may be closed; the wait goes on.
+                writeln!(
+                    io::stderr(),
+                    "co: run {id} of {owner} still checks a push to {branch}. This call waits for its end and goes on by \
+                     itself. Cut off, it loses nothing: run it again."
+                )
+                .ok();
+            }
+            changes.next()?;
+        }
+        Ok(true)
     }
 }

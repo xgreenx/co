@@ -32,6 +32,7 @@ mod dockerkeep;
 mod dockertests;
 mod duties;
 mod fencetests;
+mod finishedfolders;
 mod followmain;
 mod githubcalls;
 mod gripes;

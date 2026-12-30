@@ -11,11 +11,16 @@ use std::{
 
 use co_core::{
     Decision,
+    PrRow,
     PullRequestRef,
 };
 use co_fixtures::{
     store::git,
-    tasks::REPO,
+    tasks::{
+        REPO,
+        pull,
+        session,
+    },
 };
 use co_messages::messages::record::ByItself;
 use co_store::task::{
@@ -30,6 +35,7 @@ use super::{
     Checkout,
     LATER,
     NEW,
+    QUESTIONS,
     TAKEN,
 };
 use crate::ran::Ran;
@@ -206,6 +212,84 @@ fn a_request_is_handed_in_by_its_form_alone() -> Result<(), Box<dyn Error>> {
     assert_eq!(written.len(), 2, "{written:?}");
     assert!(written[0].starts_with("pr edit "), "{written:?}");
     assert_eq!(written[1], format!("pr ready {NEW}"));
+    Ok(())
+}
+
+/// Breaks: name the gaps of the form alone, and what else keeps the request back only once they are filled in; or write to
+/// GitHub before a row that another member brought says how to see it live.
+#[test]
+fn a_blank_form_is_told_with_what_else_keeps_the_request_back()
+-> Result<(), Box<dyn Error>> {
+    let (case, _company) = Case::new().set("questions.toml", QUESTIONS)?;
+    case.hires_developers()?;
+    let plan = "| task | owner | files it owns | after | state |\n|---|---|---|---|---|\n\
+                | Lock. one key | dry-developer (took; was free (developer)) | a.rs | | open |\n\
+                | Bread. bake | dry-team-lead (took; was free (developer)) | b.rs | | open |\n";
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    let head = checkout.commit("a.txt", "two\n");
+    case.gh(&head, &base);
+    case.tells_of_a_draft()?;
+    case.linked(NEW);
+    let brought = PrRow {
+        url: pull(NEW).into(),
+        row: "Bread".to_owned(),
+        beside: Vec::new(),
+    };
+    let author = session("local_developer");
+    case.folder
+        .append(&case.task, &author, brought.into(), None)?;
+    let row = format!("{}/Lock", case.task);
+    let words = ["pr", "hand", NEW, "--row", &row];
+    let hand = || case.co("developer", &words, &checkout.path());
+    let first = hand();
+    let gaps = ["the form.text: is empty", "- Bread, dry-team-lead's: "];
+    for gap in gaps {
+        assert!(first.out.contains(gap), "{gap}: {}{}", first.out, first.err);
+    }
+    let told = first.out.lines();
+    let mut told = told.filter_map(|line| line.split_once(" is the form of "));
+    let (form, _) = told.next().ok_or("no form")?;
+    let mut text = fs::read_to_string(form)?;
+    for (blank, said) in SAID {
+        text = text.replace(blank, said);
+    }
+    fs::write(form, text)?;
+    let filled = hand();
+    assert_ne!(filled.code, Some(0), "{}", filled.out);
+    assert!(filled.err.contains(gaps[1]), "{}", filled.err);
+    assert_eq!(case.written(), Vec::<String>::new());
+    assert!(case.sent.lock().expect("the messages").is_empty());
+    Ok(())
+}
+
+/// Breaks: hand a request in at the head before a push to its branch whose checks go on.
+#[test]
+fn a_hand_in_waits_for_a_push_to_its_branch() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    case.plans_a_lock()?;
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    let head = checkout.commit("a.txt", "two\n");
+    case.gh(&head, &base);
+    case.tells_of_a_draft()?;
+    let push = case.pushes_to(checkout.path(), BRANCH);
+    let row = format!("{}/Lock", case.task);
+    let words = ["pr", "hand", NEW, "--row", &row];
+    let call = case.call("developer", &words, &checkout.path());
+    let mut pushed = String::new();
+    let ran = case.waited(call, push, || {
+        pushed = checkout.commit("a.txt", "three\n");
+        case.gh(&pushed, &base);
+        case.tells_of_a_draft().expect("the draft at its new head");
+    });
+    assert_eq!(ran.code, Some(0), "{}{}", ran.out, ran.err);
+    let told = ran.out.lines();
+    let mut told = told.filter_map(|line| line.split_once(" is the form of "));
+    let (form, _) = told.next().ok_or("no form")?;
+    assert!(fs::read_to_string(form)?.contains(&pushed), "the old head");
     Ok(())
 }
 

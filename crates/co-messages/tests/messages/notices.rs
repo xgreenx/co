@@ -510,7 +510,7 @@ fn a_taken_over_wake_is_handed_over_as_python_s_watcher_does() {
 }
 
 /// The managers are told of a wake past the window, in digit groups, from `co-watch`; a count at the window itself, or
-/// a stranger, is refused. Break: `tokens < limit` (the count at the window posted).
+/// a stranger, is refused. Breaks: `tokens < limit` (the count at the window posted); or begin a turn of theirs for it.
 #[test]
 fn sized_tells_the_managers_of_a_wake_past_the_window() {
     let desk = Desk::new();
@@ -533,9 +533,10 @@ fn sized_tells_the_managers_of_a_wake_past_the_window() {
         (
             notice.sender.as_str(),
             notice.address.as_str(),
-            notice.notice
+            notice.notice,
+            notice.wakes()
         ),
-        (WATCHER, "manager", true)
+        (WATCHER, "manager", true, Wake::Ride)
     );
     assert!(matches!(
         desk.notices.sized(SizedAsk {

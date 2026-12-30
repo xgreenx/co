@@ -136,7 +136,7 @@ impl Keeps<'_> {
         if let Err(why) = left.take(bytes.as_ref().len() as u64) {
             return Ok(PostedContent::Left(why));
         }
-        match FileContent::of(bytes.clone(), self.approvals) {
+        match FileContent::of(bytes.clone(), left, self.approvals) {
             FileContent::Left(why) => Ok(PostedContent::Left(why)),
             FileContent::Read(bytes) => {
                 let stored = self.words.store(bytes.as_ref()).map_err(Refusal::of)?;

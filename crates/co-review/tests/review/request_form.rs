@@ -132,6 +132,7 @@ fn a_request_s_form_asks_all_at_once_and_writes_nothing() -> Outcome {
         "the form.answers[1]: is empty",
         "the form's review.decision: ",
         "the form's review.read: ",
+        "the form's review.components: is empty",
         "the form.merge.what: is empty",
         "the form.merge.by_itself: is empty",
     ] {
@@ -284,5 +285,44 @@ fn an_answer_to_a_finding_outlasts_a_push() -> Outcome {
         let text = serde_json::to_string(&kept)?;
         assert_eq!(text.matches("it has a limit").count(), 1, "{text}");
     }
+    Ok(())
+}
+
+/// Breaks: refuse a reason where no line fits; take a word that names no line, or a reason alone about a point of the
+/// owner; or name the first answer alone that does not stand.
+#[test]
+fn a_reason_stands_where_no_line_fits_and_each_wrong_answer_is_named() -> Outcome {
+    let case = Case::open("held")?;
+    let pr = pull(URL);
+    let co = case.desk.co("developer");
+    let form = case.request_form()?;
+    let says = |shown: &str| {
+        let said = [&[("src/net.rs:3", shown)], SAID].concat();
+        case.filled_in(&form, &said)
+    };
+    let reason = says("I searched the callers and found none")?.filled()?;
+    let given = reason.answers.ok_or("no answer")?.given;
+    co.may_answer(&case.github, case.at(&pr), &reason.rows, &given)?;
+
+    let word = says("src/net.rs")?.filled().err().ok_or("no line")?;
+    let word = word.to_string();
+    assert_eq!(word.matches("or a reason in words").count(), 2, "{word}");
+
+    let gone = says("src/net.rs:99")?.filled()?;
+    let given = gone.answers.ok_or("no answer")?.given;
+    let refused = co.may_answer(&case.github, case.at(&pr), &gone.rows, &given);
+    let refused = refused.err().ok_or("no such line")?.to_string();
+    assert_eq!(
+        refused.matches("is no line with text").count(),
+        2,
+        "{refused}"
+    );
+
+    let case = Case::unnamed("off")?;
+    let form = case.form_for(&rows("Stream"))?;
+    let said = [&[("src/net.rs:3", "it is built as he asked")], SAID].concat();
+    let gaps = case.filled_in(&form, &said)?.filled();
+    let gaps = gaps.err().ok_or("a reason alone")?.to_string();
+    assert_eq!(gaps.matches("nor with a reason alone").count(), 2, "{gaps}");
     Ok(())
 }

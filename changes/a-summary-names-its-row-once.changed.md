@@ -1,0 +1,1 @@
+- **`co summary` names the row that it wrote once.** The line that said so named its task twice.
