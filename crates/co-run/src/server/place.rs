@@ -33,19 +33,19 @@ const MADE: &str = ".made";
 const BEGUN: &str = "begun";
 
 /// Where a run works.
-pub(super) struct Place {
+pub(crate) struct Place {
     /// The folder with those of all branches of its repository.
-    pub(super) all: PathBuf,
+    pub(crate) all: PathBuf,
     /// The files.
-    pub(super) top: PathBuf,
+    pub(crate) top: PathBuf,
     /// The notes on what was made there.
-    pub(super) made: PathBuf,
-    pub(super) lock: PathBuf,
+    pub(crate) made: PathBuf,
+    pub(crate) lock: PathBuf,
 }
 
 impl Place {
     /// That of `order` below the folder `work`.
-    pub(super) fn of(work: &Path, order: &Order) -> Place {
+    pub(crate) fn of(work: &Path, order: &Order) -> Place {
         Place::named(&work.join(order.repo.as_str()), &order.line())
     }
 
@@ -70,7 +70,7 @@ impl Place {
 
     /// Has it ready for the files of a run. A new one begins with what the last run of its repository built, in the newest whole
     /// folder that no run has now.
-    pub(super) fn begins(&self, runner: &dyn CommandRunner) -> Result<(), ServerError> {
+    pub(crate) fn begins(&self, runner: &dyn CommandRunner) -> Result<(), ServerError> {
         if !self.is_whole() {
             let new = self.all.join(".new");
             let new = Place::named(&new, "copy");
@@ -129,7 +129,7 @@ impl Place {
     }
 
     /// Notes that a run begins on whole files.
-    pub(super) fn runs(&self) -> Result<(), ServerError> {
+    pub(crate) fn runs(&self) -> Result<(), ServerError> {
         let begun = self.made.join(BEGUN);
         File::create(&begun)
             .map(drop)
@@ -137,7 +137,7 @@ impl Place {
     }
 
     /// Lets its files go for the next run, which begins with another folder's.
-    pub(super) fn forgets(&self) {
+    pub(crate) fn forgets(&self) {
         let git = self.top.join(".git");
         if let Err(error) = fs::remove_dir_all(&git) {
             tracing::warn!(path = %git.display(), %error, "a folder that takes no files stays as it is");

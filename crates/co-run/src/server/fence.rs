@@ -43,14 +43,14 @@ const CHECKOUT: &str = "checkout";
 const KEPT: [&str; 2] = ["programs", "answers"];
 
 /// The fence of one run.
-pub(super) struct Fence<'a> {
-    pub(super) server: &'a Server,
-    pub(super) place: &'a Place,
+pub(crate) struct Fence<'a> {
+    pub(crate) server: &'a Server,
+    pub(crate) place: &'a Place,
 }
 
 impl Fence<'_> {
     /// Makes the folders that it opens, where one is missing.
-    pub(super) fn made(&self) -> Result<(), ServerError> {
+    pub(crate) fn made(&self) -> Result<(), ServerError> {
         for name in KEPT.into_iter().chain([CHECKOUT]) {
             let folder = self.server.home.join(name);
             fs::create_dir_all(&folder).map_err(ServerError::at(&folder))?;
@@ -59,7 +59,7 @@ impl Fence<'_> {
     }
 
     /// `words` within it.
-    pub(super) fn around(&self, words: &[String]) -> Command {
+    pub(crate) fn around(&self, words: &[String]) -> Command {
         let home = &self.server.home;
         let at = home.join(CHECKOUT);
         let mut command = Command::new(&self.server.fence);
@@ -88,7 +88,7 @@ impl Fence<'_> {
 impl Server {
     /// Runs `command` to its end, or to that of its time or of `input`, and gives the exit code for the caller, who hears both of
     /// its outputs by `output`.
-    pub(super) fn runs(
+    pub(crate) fn runs(
         &self,
         mut command: Command,
         output: &File,

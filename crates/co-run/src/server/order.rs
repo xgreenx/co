@@ -18,7 +18,7 @@ const MOST: u64 = 16 << 20;
 
 impl Order {
     /// The one that comes by `from`, as one line.
-    pub(super) fn read(from: &mut impl BufRead) -> Result<Order, ServerError> {
+    pub(crate) fn read(from: &mut impl BufRead) -> Result<Order, ServerError> {
         let refused = |why: String| ServerError::Refused(why);
         let mut line = String::new();
         from.by_ref()
@@ -44,7 +44,7 @@ impl Order {
     }
 
     /// The name of its branch as a folder has it: with a word of its own where a sign had to go.
-    pub(super) fn line(&self) -> String {
+    pub(crate) fn line(&self) -> String {
         let stays = |byte: u8| byte.is_ascii_alphanumeric() || b"._-".contains(&byte);
         let signs = self.branch.bytes().map(|byte| match stays(byte) {
             true => char::from(byte),
