@@ -57,10 +57,7 @@ use co_core::{
 use co_fixtures::{
     clock::Hands,
     member_name,
-    settings::{
-        SettingsSet,
-        configured,
-    },
+    settings::configured,
     staff::{
         NOON,
         rest,
@@ -132,6 +129,7 @@ use serde_json::value::{
 use tempfile::TempDir;
 
 use crate::reads::Me;
+use co_store::settings::SettingsSet;
 
 const ME: &str = "local_me";
 const DEV_A: &str = "local_dev-a";
