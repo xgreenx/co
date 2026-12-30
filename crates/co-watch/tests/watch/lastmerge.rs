@@ -804,3 +804,25 @@ fn a_pass_with_nothing_to_say_reads_no_steps() {
     let (told, cost) = Cost::of(&FakeGitHub::new(), || case.told());
     assert_eq!((told, cost.used.files), (vec![], 0));
 }
+
+/// Break: tell nobody of a merged design while the task's lead and manager rest.
+#[test]
+fn a_merged_design_is_told_to_a_manager_while_nobody_of_the_task_is_at_work() {
+    let mut case = Case::new();
+    case.desk.hire("local_second", "second", "manager");
+    for (session, role) in [
+        ("local_team-lead", "team-lead"),
+        ("local_manager", "manager"),
+    ] {
+        let name = format!("first-{role}");
+        case.desk.hire(session, &name, role);
+        let rest = co_fixtures::staff::rest(&name, "2026-12-17T10:00:00+00:00");
+        case.desk.roster(Change::Rest(rest), "staff rest");
+    }
+    case.plan("| Menu: the page | free (developer) | | open |");
+    case.links(URL);
+    case.log(designs(URL));
+    case.settles(URL, PrState::Merged);
+    let to: Vec<String> = case.told().into_iter().map(|(to, _)| to).collect();
+    assert_eq!(to, ["local_manager local_second"]);
+}

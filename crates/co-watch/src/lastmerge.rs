@@ -27,6 +27,7 @@ use std::{
 use co_core::{
     At,
     ChangeName,
+    MANAGER,
     PullRequestRef,
     Refusal,
     TaskId,
@@ -236,13 +237,7 @@ struct Round {
 
 impl Round {
     /// Tells `lead` of the merged designs of `row`, once for the same ones.
-    fn design(
-        &mut self,
-        task: &Task,
-        row: &Row,
-        lead: Option<&str>,
-        told: &LastMergeTold,
-    ) {
+    fn design(&mut self, task: &Task, row: &Row, lead: &str, told: &LastMergeTold) {
         let of_row = |(pr, rows): &(&ChangeName, &[String])| {
             rows.iter().any(|one| one == row.id()) && task.merged(*pr)
         };
@@ -251,7 +246,7 @@ impl Round {
             .filter(of_row)
             .map(|(pr, _)| pr.clone());
         let merged: BTreeSet<ChangeName> = merged.collect();
-        let (Some(last), Some(lead)) = (task.merged_design(row.id()), lead) else {
+        let Some(last) = task.merged_design(row.id()) else {
             return;
         };
         let (id, name) = (&task.id, LastMergeTold::design_of(row.id()));
@@ -467,7 +462,7 @@ impl<E: RowEnds> Duty for LastMerge<E> {
             };
             let held =
                 |row: &Row| hold.as_ref().is_some_and(|hold| hold.stops(task, row));
-            let lead = task.lead(&gone);
+            let lead = task.lead(&gone).unwrap_or(MANAGER);
             for row in plan.open_rows().iter().filter(|row| !held(row)) {
                 round.design(task, row, lead, told);
             }

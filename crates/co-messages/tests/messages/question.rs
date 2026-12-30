@@ -960,3 +960,40 @@ fn a_closed_tasks_question_tells_its_texts_to_the_tasks_members_alone() {
     });
     assert_eq!(named, [true, false]);
 }
+
+/// Break: let whoever was handed a manager's question do what only a manager may.
+#[test]
+fn a_member_handed_the_managers_question_puts_nothing_on_the_owners_list() {
+    let kitchen = Kitchen::new();
+    let staff = kitchen.folder.root().join("staff");
+    fs::create_dir_all(&staff).expect("the staff's folder");
+    let hire = hired(AT, ARCHITECT, "arch-1", "architect");
+    fs::write(staff.join("events.jsonl"), hire + "\n").expect("the staff");
+    let id = kitchen.asked();
+    kitchen.act(LEAD, id, up("Wait.")).expect("it goes up");
+    let item = kitchen.queued(MANAGER)[0];
+    let resolving = Resolving {
+        sending: kitchen.questioning.sending.clone(),
+        ..kitchen.desk.resolving()
+    };
+    let hand = Resolve::Hand {
+        item,
+        to: "arch-1".parse().expect("a member"),
+        text: "You know the printer.".to_owned(),
+    };
+    Desk::ask::<ResolveRoute, _>(resolving, MANAGER, &hand).expect("a hand");
+    let put = kitchen.act(
+        ARCHITECT,
+        id,
+        Reply::Up {
+            advice: "The printer comes tomorrow.".to_owned(),
+            details: Box::new(beside()),
+            recommend: None,
+            unlike: Vec::new(),
+        },
+    );
+    assert!(
+        put.is_err(),
+        "no manager put it on the owner's list: {put:?}"
+    );
+}

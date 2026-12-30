@@ -986,6 +986,14 @@ impl Roster {
         }
     }
 
+    /// The standing managers neither among `gone` nor at rest, by session.
+    pub fn managers_at_work(&self, gone: &Absent) -> impl Iterator<Item = &str> {
+        let managers = self.members.iter().filter(|member| member.role == MANAGER);
+        managers
+            .map(|member| member.session.as_str())
+            .filter(|session| !gone.runs_nothing(session))
+    }
+
     /// Whether `session` runs in Claude Code: every session but a standing member's in another harness.
     pub fn is_claude(&self, session: &str) -> bool {
         self.by_session(session).is_none_or(|m| m.harness == CLAUDE)

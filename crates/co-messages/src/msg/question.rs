@@ -1433,7 +1433,9 @@ impl Answer<AnswerRoute> for Questioning {
                 unlike,
             } => {
                 let bare = *details == Draft::default() && recommend.is_none();
-                match (open.to == MANAGER || manages && !bare, bare) {
+                // Whom a manager handed its question may answer it, and puts nothing on the owner's list.
+                let to_owner = open.to == MANAGER || !bare;
+                match (manages && to_owner, to_owner) {
                     (true, _) => {
                         let details = *details;
                         self.to_owner(
@@ -1448,8 +1450,8 @@ impl Answer<AnswerRoute> for Questioning {
                             },
                         )
                     }
-                    (false, true) => self.up(by, &scene, &open, advice),
-                    (false, false) => Err(QuestionError::NotToOwner(id, open.to).into()),
+                    (false, false) => self.up(by, &scene, &open, advice),
+                    (false, true) => Err(QuestionError::NotToOwner(id, open.to).into()),
                 }
             }
             Reply::Same { item } => self.same(by, &scene, &open, item),

@@ -62,13 +62,14 @@ impl Linked {
     }
 
     /// Who hears of a PR `by` linked in `task`, or of a release it approved there: the first a notice reaches of `by`
-    /// while on the task, its team leads and its managers, those fired or off aside; the first of them when it reaches
-    /// none.
+    /// while on the task, its team leads and its managers, those fired or off aside, and of the last two those at work before
+    /// those at rest; the first of them when it reaches none.
     pub(crate) fn of(task: &Task, by: &str, present: &Present<'_>) -> Option<Linked> {
         let linker = task.members.get_key_value(by);
         let linker = linker.map(|(member, _)| member.as_str());
-        let heirs = linker.into_iter().chain(task.heads());
         let gone = present.roster.gone(present.limits);
+        let at_work = task.heads().filter(|head| !gone.runs_nothing(head));
+        let heirs = linker.into_iter().chain(at_work).chain(task.heads());
         let mut staffed = heirs.filter(|member| !gone.has(member));
         let first = staffed.next()?;
         let to = iter::once(first)
