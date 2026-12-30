@@ -306,12 +306,17 @@ impl Roster {
     pub fn in_chats(&self) -> impl Iterator<Item = (&str, Vec<&Action>)> {
         self.members().iter().filter_map(|member| {
             let session = member.session.as_str();
-            let known = self.holdings.known.get(self.runs(session)?)?;
-            let known = Some(known).filter(|one| one.holds.session == session)?;
-            let mut actions: Vec<&Action> = known.holds.actions.iter().collect();
-            actions.sort_by_key(|action| Reverse(known.since.get(*action)));
-            Some((session, actions))
+            Some((session, self.in_chat(session)?))
         })
+    }
+
+    /// The same of the chat of `session`; none where no conversation of it was given an action.
+    fn in_chat(&self, session: &str) -> Option<Vec<&Action>> {
+        let known = self.holdings.known.get(self.runs(session)?)?;
+        let known = Some(known).filter(|one| one.holds.session == session)?;
+        let mut actions: Vec<&Action> = known.holds.actions.iter().collect();
+        actions.sort_by_key(|action| Reverse(known.since.get(*action)));
+        Some(actions)
     }
 
     /// When the conversation that the chat of `session` runs was given the last of its actions.
@@ -373,18 +378,25 @@ impl Roster {
         }
     }
 
-    /// The action that a command of the member `name` is started from, by what the conversation of its chat was begun for; none where
-    /// that is the work on another row than `row`, which the command names, and for one that is no member.
-    pub fn started_from(
+    /// The actions that a command of the member `name` may be started from: those that the conversation of its chat knows, the
+    /// one that it was given last first, without the work on another row than `row`, which the command names. None for a chat
+    /// whose conversation nobody wrote down, while another one lies there for its summary, and for one that is no member.
+    pub(crate) fn may_start(
         &self,
         name: &str,
         row: Option<(&TaskId, &str)>,
-    ) -> Option<&Action> {
-        self.begun_for(&self.member(name)?.session)
-            .filter(|action| match (&action.act, row) {
-                (Act::Work(on), Some((task, row))) => on.task == *task && on.row == row,
-                _ => true,
-            })
+    ) -> Vec<&Action> {
+        let session = self.member(name).map(|member| member.session.as_str());
+        let session = session.filter(|session| {
+            self.running.contains_key(*session) && !self.lent.contains_key(*session)
+        });
+        let known = session.and_then(|session| self.in_chat(session));
+        let mut known = known.unwrap_or_default();
+        known.retain(|action| match (&action.act, row) {
+            (Act::Work(on), Some((task, row))) => on.task == *task && on.row == row,
+            _ => true,
+        });
+        known
     }
 
     /// Whether a content that knows `action` lies in no chat that runs: another chat can go on in it.

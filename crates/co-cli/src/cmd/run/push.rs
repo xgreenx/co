@@ -62,6 +62,7 @@ use co_run::{
     Unsent,
     What,
 };
+use co_store::action::Endings;
 use co_watch::{
     kernel::Kernel,
     runends::RunEnd,
@@ -453,10 +454,9 @@ impl Queue<'_, '_> {
         let row = Stopped::one_row(store, &owner)?;
         let (task, row) = row.unzip();
         let of = task.as_ref().zip(row.as_deref());
-        let action = store
-            .roster()?
-            .started_from(&owner, of)
-            .map(ToString::to_string);
+        let action = Endings::of(store)
+            .started_from(&store.roster()?, &owner, of)?
+            .map(|action| action.to_string());
         Ok(What {
             owner,
             task,

@@ -13,6 +13,7 @@ use co_core::{
     ChangeName,
     CompanyRoles,
     RoleKey,
+    TaskId,
 };
 
 use super::{
@@ -86,6 +87,22 @@ impl<'s> Endings<'s> {
             }
             Act::Agree(_) | Act::Look(_) | Act::Other { .. } => false,
         })
+    }
+
+    /// The action that a command of the member `name`, which may name a `row`, is started from: of those that the conversation of
+    /// its chat knows, by `roster`, the one given last that is not over. None where nobody can tell.
+    pub fn started_from(
+        &mut self,
+        roster: &Roster,
+        name: &str,
+        row: Option<(&TaskId, &str)>,
+    ) -> Result<Option<Action>, StoreError> {
+        for action in roster.may_start(name, row) {
+            if !self.is_over(action)? {
+                return Ok(Some(action.clone()));
+            }
+        }
+        Ok(None)
     }
 
     /// Whether `row` is over by its plan; none where that has no such row.

@@ -135,6 +135,7 @@ use co_run::{
 };
 use co_shown::PageFile;
 use co_store::{
+    action::Endings,
     called::called,
     roster::{
         CLAUDE,
@@ -1516,10 +1517,9 @@ impl AddArgs {
             .member(&owner)
             .map(|member| RoleKey::from(member.role.as_str()));
         let row = self.task.as_ref().zip(self.row.as_deref());
-        let action = store
-            .roster()?
-            .started_from(&owner, row)
-            .map(ToString::to_string);
+        let action = Endings::of(store)
+            .started_from(&store.roster()?, &owner, row)?
+            .map(|action| action.to_string());
         // The clone may stand on another branch by now than the one that its push sends.
         let pushed = self.push.as_ref().and_then(|push| push.branch.clone());
         let branch = pushed.or_else(|| files.branch());
