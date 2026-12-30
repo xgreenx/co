@@ -2,6 +2,7 @@
 //! itself, the conversation's next hook asks what took so long. A command that waits, or may, is asked about nothing.
 
 use std::{
+    cmp::Reverse,
     collections::{
         BTreeSet,
         HashSet,
@@ -300,24 +301,28 @@ impl Behind {
             .then(|| start.abs_diff(process.since))
     }
 
-    /// Those of `kept` that one of `processes` runs. Each process runs one command, the one that began nearest to it, and of two
-    /// that began as near the one that is no wait for messages.
-    fn run_by(kept: Vec<Behind>, processes: &[Proc]) -> Vec<Behind> {
-        let mut pairs = Vec::new();
+    /// Those of `kept` that one of `processes` runs, by their start: as many as can have a process of their own, and of the ways to
+    /// give them out the one that puts them nearest to each other. To name one that was stopped costs a word; to leave out one
+    /// that runs costs its work.
+    fn run_by(mut kept: Vec<Behind>, mut processes: Vec<Proc>) -> Vec<Behind> {
+        kept.sort_by_key(|behind| behind.start);
+        processes.sort_by_key(|process| process.since);
+        // For the first so many processes the best way so far: how many commands have one, how far apart they are, and which.
+        // Each window has one length, so that no two pairs need to cross.
+        let mut best = vec![(Reverse(0), 0, Vec::new()); processes.len() + 1];
         for (at, behind) in kept.iter().enumerate() {
-            let waits = behind.is_message_wait();
-            let near = processes.iter().filter_map(|process| {
-                Some((behind.apart(process)?, waits, at, process.pid.0))
-            });
-            pairs.extend(near);
-        }
-        pairs.sort_unstable();
-        let (mut run, mut taken) = (HashSet::new(), HashSet::new());
-        for (_, _, at, process) in pairs {
-            if !run.contains(&at) && taken.insert(process) {
-                run.insert(at);
+            let before = best.clone();
+            for (own, process) in processes.iter().enumerate() {
+                let mut ways = vec![before[own + 1].clone(), best[own].clone()];
+                if let Some(apart) = behind.apart(process) {
+                    let (Reverse(count), far, mut run) = before[own].clone();
+                    run.push(at);
+                    ways.push((Reverse(count + 1), far + apart, run));
+                }
+                best[own + 1] = ways.into_iter().min().unwrap_or_default();
             }
         }
+        let (_, _, run) = best.pop().unwrap_or_default();
         let kept = kept.into_iter().enumerate();
         kept.filter_map(|(at, behind)| run.contains(&at).then_some(behind))
             .collect()
@@ -481,15 +486,10 @@ impl LongRuns {
                 && waits.iter().any(|wait| wait.apart(process).is_some())
         };
         let every = Proc::every().into_iter();
-        let below = every.filter(|process| process.ppid == claude);
-        let (own, below): (Vec<_>, Vec<_>) = below.partition(is_wait);
-        // A wait whose process is known has no other.
-        let known = Behind::run_by(waits.clone(), &own);
-        let unknown = waits.into_iter().filter(|wait| !known.contains(wait));
-        let every = others.into_iter().chain(unknown).collect();
-        let mut kept = Behind::run_by(every, &below);
-        kept.retain(|behind| !behind.is_message_wait());
-        kept.sort_by_key(|behind| behind.start);
+        let below = every
+            .filter(|process| process.ppid == claude && !is_wait(process))
+            .collect();
+        let kept = Behind::run_by(others, below);
         let running = kept.into_iter().map(|behind| InBackground {
             command: behind.command,
             start: behind.start,

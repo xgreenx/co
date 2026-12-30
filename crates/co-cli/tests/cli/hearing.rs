@@ -70,6 +70,7 @@ use co_core::{
     Joined,
     Own,
     Pid,
+    Proc,
     Refusal,
     SessionRecord,
     StaffLimits,
@@ -809,20 +810,20 @@ fn a_chat_idles_that_runs_no_turn_and_that_nobody_stopped() {
 }
 
 /// The claude [`Company::claude`] starts: it says that it runs, then starts a command
-/// below it at each line [`STARTS`], or the one that a line [`EVALS`] holds, and ends that at any other, until the test ends it
+/// below it at each line [`STARTS`], or the one that a line [`EVALS`] holds, and ends them all at any other, until the test ends it
 /// or is gone.
 #[test]
 #[ignore = "Company::claude runs it, with the environment its test names"]
 fn a_claude_asleep() {
     println!("{RUNS}");
-    let mut command = None;
+    let mut commands = Vec::new();
     for line in io::stdin().lines() {
         let line = line.unwrap_or_else(|e| panic!("{e}"));
         if line == STARTS {
             // It ends with this process at the latest, whose end closes its input.
             let mut cat = Command::new("cat");
             let begun = cat.stdin(Stdio::piped()).stdout(Stdio::null()).spawn();
-            command = Some(Running::of(begun.unwrap_or_else(|e| panic!("{e}"))));
+            commands.push(Running::of(begun.unwrap_or_else(|e| panic!("{e}"))));
         } else if let Some(ran) = line.strip_prefix(EVALS) {
             let ran = ran.replace('\'', r#"'"'"'"#);
             let mut shell = Command::new("sh");
@@ -832,12 +833,14 @@ fn a_claude_asleep() {
             let said = begun.stdout.take().map(BufReader::new);
             let mut shell = Running(begun, said);
             shell.says_so();
-            command = Some(shell);
-        } else if let Some(mut ends) = command.take() {
-            // What a shell started lives until its input closes, and has its output open until then.
-            drop(ends.0.stdin.take());
-            if let Some(said) = &mut ends.1 {
-                io::copy(said, &mut io::sink()).unwrap_or_else(|e| panic!("{e}"));
+            commands.push(shell);
+        } else {
+            for mut ends in commands.drain(..) {
+                // What a shell started lives until its input closes, and has its output open until then.
+                drop(ends.0.stdin.take());
+                if let Some(said) = &mut ends.1 {
+                    io::copy(said, &mut io::sink()).unwrap_or_else(|e| panic!("{e}"));
+                }
             }
         }
         println!("{RUNS}");
@@ -1052,8 +1055,8 @@ fn a_wait_for_messages_stands_for_no_command_that_began_beside_it()
     Ok(())
 }
 
-/// Breaks: name a command that was stopped for the process of another, or of a wait for messages, that began a moment beside it; or
-/// name one of two that run.
+/// Breaks: name a command that was stopped for the process of another that began a moment beside it; or give the process of one that
+/// runs to a wait for messages that is over, and the chat is ended over it.
 #[test]
 fn a_process_stands_for_the_one_command_that_began_nearest_to_it()
 -> Result<(), Box<dyn Error>> {
@@ -1079,8 +1082,42 @@ fn a_process_stands_for_the_one_command_that_began_nearest_to_it()
     keeps("toolu_1", "make stopped", -2);
     keeps("toolu_2", "make all", 0);
     assert_eq!(named()?, ["make all"], "one process runs");
-    keeps("toolu_2", "co msg wait", 0);
-    assert_eq!(named()?, [""; 0], "the process is the wait's");
+    keeps("toolu_1", "co msg wait", 0);
+    keeps("toolu_2", "make all", -1);
+    assert_eq!(named()?, ["make all"], "the wait is over");
+    Ok(())
+}
+
+/// Break: give the first process to the second command, which began nearer to it, and the chat is ended over the first one.
+#[test]
+fn two_commands_that_run_are_both_named_though_one_process_is_near_to_both()
+-> Result<(), Box<dyn Error>> {
+    let company = Company::new();
+    let chat = ChatProcesses {
+        hearing: Arc::new(company.hearing()),
+        home: Home::at(company.home.path()),
+    };
+    let mut running = company.claude(&[]);
+    running.told(STARTS);
+    // The start of a process is told by the second alone.
+    thread::sleep(Duration::from_millis(1_100));
+    running.told(STARTS);
+    let claude = Pid(i32::try_from(running.0.id())?);
+    let below = Proc::every().into_iter();
+    let below = below.filter(|process| process.ppid == claude);
+    let mut since: Vec<i64> = below.map(|process| process.since).collect();
+    since.sort_unstable();
+    assert_eq!(since.len(), 2, "{since:?}");
+    for (call, since) in since.iter().enumerate() {
+        let start = Timestamp::from_second(since - 1)?;
+        let kept = company.path(&format!(".cache/co/long-run/{CLAUDE}/toolu_{call}"));
+        let text =
+            format!(r#"{{"command":"make {call}","folder":"/w","start":"{start}"}}"#);
+        Company::write(&kept, &text);
+    }
+    let behind = chat.behind(DEV)?.unwrap_or_default();
+    let named: Vec<String> = behind.into_iter().map(|one| one.command).collect();
+    assert_eq!(named, ["make 0", "make 1"], "{since:?}");
     Ok(())
 }
 
