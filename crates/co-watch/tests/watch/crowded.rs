@@ -81,6 +81,7 @@ use co_messages::{
     },
     doubles::Planted,
     members::KeptStaff,
+    messages::record::Sent,
 };
 use co_run::{
     Runs,
@@ -433,11 +434,18 @@ impl Crowding {
 
     /// Whom this turn told what.
     fn told(&mut self) -> Vec<(String, String)> {
+        let sent = self.sent().into_iter();
+        sent.map(|sent| (sent.to.join(" "), sent.text)).collect()
+    }
+
+    /// The messages of a pass.
+    fn sent(&mut self) -> Vec<Sent> {
         let Passed::Told(ids) = self.desk.duties.turn(&mut self.duty) else {
             panic!("the turn did not run")
         };
-        let sent = ids.into_iter().map(|id| self.desk.room.logged(id));
-        sent.map(|sent| (sent.to.join(" "), sent.text)).collect()
+        ids.into_iter()
+            .map(|id| self.desk.room.logged(id))
+            .collect()
     }
 
     /// Has the row of [`REPO`], the last of the settings, say `line` too.
@@ -1741,7 +1749,7 @@ fn a_push_that_github_does_not_tell_of_yet_waits_for_the_next_look() {
     assert_eq!(crowding.in_line(), ["change-9", "door"]);
 }
 
-/// Breaks: leave its author waiting without a word; tell them at each look; take it out of the line, though a later look
+/// Breaks: leave its author waiting without a word, or wake them for it; tell them at each look; take it out of the line, though a later look
 /// may read it; or read it again no sooner than for a place, since nothing announces that it would.
 #[test]
 fn an_author_hears_once_that_the_draft_was_not_read() {
@@ -1749,11 +1757,12 @@ fn an_author_hears_once_that_the_draft_was_not_read() {
     assert!(crowding.asks_ready(true).is_some());
     let unread = Err("git fetched no commit".to_owned());
     *crowding.marks.stands.lock().expect("how they stand") = unread;
-    let told = crowding.told();
-    let [(member, text)] = told.as_slice() else {
-        panic!("its author hears: {told:?}")
+    let sent = crowding.sent();
+    let [Sent { to, text, .. }] = sent.as_slice() else {
+        panic!("its author hears: {sent:?}")
     };
-    assert_eq!(member, "local_developer");
+    assert_eq!(to, &["local_developer"]);
+    assert!(!sent[0].prompts(), "it is looked at again by itself");
     assert!(
         text.contains("git fetched no commit") && text.contains("gh pr ready"),
         "{text}"

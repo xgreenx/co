@@ -1364,6 +1364,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "run add -- cargo test",
                 "run hand ./vendor.sh",
                 "run list",
+                "run show 1",
                 "run out 1 --because answered",
                 "run mend 1",
                 "run hold --front measurement --because quiet",
