@@ -318,10 +318,10 @@ impl Mailroom {
         places.map(str::to_owned).collect()
     }
 
-    /// What the chat of `member` runs now; none while it runs nothing.
-    pub(crate) fn run_by(&self, member: &str) -> Option<&Action> {
-        let mut all = self.runners.all();
-        all.find_map(|(action, one)| (one == member).then_some(action))
+    /// All that the chat of `member` runs now, in one conversation; none while it runs nothing.
+    pub(crate) fn run_by(&self, member: &str) -> impl Iterator<Item = &Action> {
+        let all = self.runners.all();
+        all.filter_map(move |(action, one)| (one == member).then_some(action))
     }
 
     /// Whether the chat of `member` runs `action`.

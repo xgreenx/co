@@ -146,8 +146,8 @@ pub struct StoreDecisions {
 struct Looked {
     /// The store's journal before it.
     journal: FileStamp,
-    /// What its chat ran.
-    action: Option<Action>,
+    /// All that its chat ran.
+    runs: Vec<Action>,
     log: Option<LogEnd>,
 }
 
@@ -160,10 +160,11 @@ struct Look {
     log: Option<LogEnd>,
     /// The line of the last time; none for a member nothing was ever shown to.
     last: Option<DecisionsShown>,
-    /// How far the conversation that its chat runs holds those wider than for one task: where no line tells of that one, or
-    /// the chat keeps one conversation for all, as far as the member was shown them anywhere. None where it never was.
+    /// How far the conversation that its chat runs holds those wider than for one task: the least that a line tells of what runs
+    /// there. Where none does, or the chat keeps one conversation for all, as far as the member was shown them anywhere. None
+    /// where it never was.
     wide: Option<u64>,
-    /// Whether a line tells how far that conversation holds them.
+    /// Whether a line tells it of all that runs there.
     is_marked: bool,
     shown: DecisionsShown,
     /// Its open rows that a stop of the owner's holds, whose decisions wait.
@@ -252,18 +253,22 @@ impl StoreDecisions {
     fn look(&self, member: &CompanySession, now: Timestamp) -> Result<Look, Refusal> {
         let (ledger, log) = self.ledger()?;
         let exchanged = self.is_exchanged(member)?;
-        let (last, action, marked) = self.room.read(|mailroom| {
+        let (last, runs, marks) = self.room.read(|mailroom| {
             let last = mailroom.decisions_shown(member.as_str()).cloned();
-            let action = mailroom.run_by(member.as_str()).cloned();
-            let marked = match &action {
-                Some(action) if exchanged => {
-                    mailroom.wide_shown_at(member.as_str(), action)
-                }
-                _ => last.as_ref().map(|last| last.wide),
+            let runs: Vec<Action> = mailroom.run_by(member.as_str()).cloned().collect();
+            let marks: Vec<Option<u64>> = match exchanged && !runs.is_empty() {
+                true => runs
+                    .iter()
+                    .map(|action| mailroom.wide_shown_at(member.as_str(), action))
+                    .collect(),
+                false => vec![last.as_ref().and_then(|last| last.wide)],
             };
-            (last, action, marked)
+            (last, runs, marks)
         });
-        let wide = marked.unwrap_or_else(|| last.as_ref()?.wide);
+        let is_marked = marks.iter().all(Option::is_some);
+        let least = marks.into_iter().flatten().min();
+        let wide = least.or_else(|| last.as_ref()?.wide);
+        let mut runs = runs.into_iter();
         let (mut rows, plans) = self.rows(member)?;
         let roster = self.store.roster()?;
         let stopped = match &roster.hold {
@@ -277,7 +282,8 @@ impl StoreDecisions {
             up_to: ledger.lines(),
             rows,
             wide: Some(ledger.lines()),
-            action,
+            action: runs.next(),
+            beside: runs.collect(),
             at: At::exact(now),
         };
         Ok(Look {
@@ -285,7 +291,7 @@ impl StoreDecisions {
             log,
             last,
             wide,
-            is_marked: marked.is_some(),
+            is_marked,
             shown,
             stopped,
             plans,
@@ -295,7 +301,7 @@ impl StoreDecisions {
     /// Whether the chat of `member`, which goes from piece to piece, runs none now. Any other one would wait for good.
     fn is_between_pieces(&self, member: &CompanySession) -> Result<bool, Refusal> {
         let runs_nothing = |mailroom: &Mailroom| {
-            mailroom.knows_runners() && mailroom.run_by(member.as_str()).is_none()
+            mailroom.knows_runners() && mailroom.run_by(member.as_str()).next().is_none()
         };
         if !self.room.read(runs_nothing) {
             return Ok(false);
@@ -357,7 +363,7 @@ impl StoreDecisions {
     }
 
     /// Logs `shown`, and with it a notice of each of `texts`, unless another look recorded one since `last` or the member's chat
-    /// went on to something else since; whether it did. The notice lies at what that chat runs, so that conversation holds it, and
+    /// went on to something else since; whether it did. The notice lies at the first that chat runs, so that conversation holds it, and
     /// with the member while it runs nothing.
     fn record(
         &self,
@@ -368,9 +374,8 @@ impl StoreDecisions {
         self.room
             .append(
                 |mailroom| {
-                    let runs = mailroom.run_by(&shown.member);
                     if mailroom.decisions_shown(&shown.member) != last
-                        || runs != shown.action.as_ref()
+                        || !mailroom.run_by(&shown.member).eq(shown.runs())
                     {
                         return Ok::<_, Refusal>((Vec::new(), false));
                     }
@@ -381,7 +386,7 @@ impl StoreDecisions {
                             shown.at,
                             Wake::Ride,
                         );
-                        match runs {
+                        match &shown.action {
                             Some(action) => notice.at_piece(action),
                             None => notice,
                         }
@@ -403,13 +408,13 @@ impl Decisions for StoreDecisions {
     /// read each time.
     fn tell(&self, member: &CompanySession) -> Result<Option<LogEnd>, Refusal> {
         let journal = self.journal()?;
-        let action = self
+        let runs: Vec<Action> = self
             .room
-            .read(|mailroom| mailroom.run_by(member.as_str()).cloned());
+            .read(|mailroom| mailroom.run_by(member.as_str()).cloned().collect());
         let looked = self.looked.lock().whole();
         if let Some(looked) = looked
             .get(member)
-            .filter(|last| Some(last.journal) == journal && last.action == action)
+            .filter(|last| Some(last.journal) == journal && last.runs == runs)
         {
             return Ok(looked.log.clone());
         }
@@ -430,17 +435,16 @@ impl Decisions for StoreDecisions {
         let texts: Vec<String> = texts.collect();
         // A row given up is no news, but a row that comes back to its owner is.
         let last = look.last.as_ref();
-        let kept = look.is_marked
-            && look.wide.is_some()
-            && last.is_some_and(|last| last.rows == look.shown.rows);
+        let kept =
+            look.is_marked && last.is_some_and(|last| last.rows == look.shown.rows);
         let news = !texts.is_empty() || !kept;
         // Where another look came first, which may have read less, the next post looks again.
-        let action = look.shown.action.clone();
+        let runs = look.shown.runs().cloned().collect();
         let told = !news || self.record(look.shown, look.last.as_ref(), texts)?;
         if let Some(journal) = journal.filter(|_| told) {
             let looked = Looked {
                 journal,
-                action,
+                runs,
                 log: look.log.clone(),
             };
             self.looked.lock().whole().insert(member.clone(), looked);

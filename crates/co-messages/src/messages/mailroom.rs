@@ -765,11 +765,7 @@ impl Mailroom {
 
     /// How far the conversation of `action` holds the owner's decisions wider than for one task, as `member` was shown them;
     /// none where nothing was shown there.
-    pub(crate) fn wide_shown_at(
-        &self,
-        member: &str,
-        action: &Action,
-    ) -> Option<Option<u64>> {
+    pub(crate) fn wide_shown_at(&self, member: &str, action: &Action) -> Option<u64> {
         self.index.decisions_shown.wide_at(member, action)
     }
 

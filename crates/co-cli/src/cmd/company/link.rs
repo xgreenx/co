@@ -308,6 +308,16 @@ impl Command for LinkArgs {
         if row.is_empty() {
             place.in_chat_of((&id, rows.iter().map(OpenRow::id)), Some(url.name()))?;
         }
+        // A link whose look is refused is no link either.
+        if let Some(words) = &words {
+            let named = rows.iter().map(OpenRow::id);
+            let mended = mended.iter().flat_map(|mended| &mended.rows);
+            let more: Vec<String> = named
+                .chain(mended.map(String::as_str))
+                .map(str::to_owned)
+                .collect();
+            co.row_to_see(&id, &url, &row, &more, words)?;
+        }
         let linking = co.may_link(id.as_str(), &url)?;
         if linking == Linking::Again && !co.awaits_link(&id, &url.repo)? {
             if decision.is_some() {

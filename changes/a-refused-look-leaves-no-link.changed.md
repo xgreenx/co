@@ -1,0 +1,3 @@
+- **A first `co pr link` whose `--look` is refused writes nothing,** neither the link nor its decision.
+- **A chat that is lent a conversation hears at once of a hold that lets some rows go on, and of rows let go on later.**
+- **A conversation that holds several rows is told a new decision once,** also after one of the rows has ended.

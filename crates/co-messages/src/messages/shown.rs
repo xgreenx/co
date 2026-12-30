@@ -29,6 +29,9 @@ pub struct DecisionsShown {
     /// The action that its chat ran, whose conversation holds what it was shown; none while it ran none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<Action>,
+    /// What its chat ran beside that, in the same conversation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beside: Vec<Action>,
     /// When.
     pub at: At,
 }
@@ -40,6 +43,11 @@ impl DecisionsShown {
             up_to: self.up_to,
             rows: &self.rows,
         }
+    }
+
+    /// All that its chat ran.
+    pub fn runs(&self) -> impl Iterator<Item = &Action> {
+        self.action.iter().chain(&self.beside)
     }
 }
 
@@ -53,7 +61,7 @@ struct Marks {
     /// Its last line.
     last: DecisionsShown,
     /// How far the conversation of each action holds those wider than for one task, by the action's place.
-    wide: HashMap<String, Option<u64>>,
+    wide: HashMap<String, u64>,
 }
 
 impl ShownTo {
@@ -64,8 +72,9 @@ impl ShownTo {
             wide: HashMap::new(),
         });
         marks.last = shown.clone();
-        if let Some(action) = &shown.action {
-            marks.wide.insert(action.place(), shown.wide);
+        if let Some(wide) = shown.wide {
+            let places = shown.runs().map(Action::place);
+            marks.wide.extend(places.map(|place| (place, wide)));
         }
     }
 
@@ -75,8 +84,8 @@ impl ShownTo {
     }
 
     /// How far the conversation of `action` holds those wider than for one task, as `member` was shown them; none where no
-    /// line names it.
-    pub(crate) fn wide_at(&self, member: &str, action: &Action) -> Option<Option<u64>> {
+    /// line tells it.
+    pub(crate) fn wide_at(&self, member: &str, action: &Action) -> Option<u64> {
         self.0.get(member)?.wide.get(&action.place()).copied()
     }
 }
