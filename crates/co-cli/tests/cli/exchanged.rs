@@ -729,6 +729,7 @@ fn a_review_that_goes_on_elsewhere_is_named_while_the_turn_runs() -> Outcome {
 #[test]
 fn the_lists_of_the_lock_are_written_before_it_is_known_who_works_on_what() -> Outcome {
     let case = Case::open()?;
+    case.runs()?;
     let sends = case.seat_takes()?.sends;
     assert!(sends.waits_for_runners()?);
     let build = case.home.path().join("build");
