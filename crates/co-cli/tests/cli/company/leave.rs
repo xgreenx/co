@@ -67,7 +67,8 @@ fn a_take_prints_what_is_known_of_a_row_let_go() {
     assert!(next.out.contains(told), "{}{}", next.out, next.err);
 }
 
-/// Breaks: print what a member said as it let its row go beside the summary that is made of it, or beside a newer one.
+/// Breaks: print what a member said as it let its row go beside the summary that is made of it, or beside a newer one; or
+/// leave a line with a colon that nothing follows.
 #[test]
 fn a_take_prints_what_a_member_said_of_its_row_once() {
     let case = Case::new();
@@ -105,7 +106,8 @@ fn a_take_prints_what_a_member_said_of_its_row_once() {
     fs::write(case.path("plan.md"), free).expect("the row free again");
 
     let told = take("dev-10");
-    assert!(told.contains("dev-9 let it go:\n"), "{told}");
+    let heading = "dev-9 let it go; its summary stands below.\n";
+    assert!(told.contains(heading), "{told}");
     let summary = ":\nDone: the first page\nLeft: the second page\n";
     assert!(told.contains(summary), "{told}");
     assert_eq!(told.matches("the first page").count(), 1, "{told}");
@@ -115,6 +117,7 @@ fn a_take_prints_what_a_member_said_of_its_row_once() {
     assert_eq!(wrote.code, Some(0), "{}", wrote.err);
     let told = take("dev-10");
     assert!(told.contains(":\nBoth pages stand.\n"), "{told}");
+    assert!(told.contains(heading), "{told}");
     assert!(!told.contains("the first page"), "{told}");
 }
 
