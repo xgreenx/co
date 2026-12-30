@@ -30,6 +30,8 @@ use co_core::{
     Sha,
     StepTaken,
     Subject,
+    TakeSaid,
+    Taken,
     Verdict,
 };
 use co_store::{
@@ -364,6 +366,21 @@ pub fn assigned(role: &str, member: &str, name: &str) -> Body {
         name: name.into(),
         repo: None,
         reviews: String::new(),
+    }
+    .into()
+}
+
+/// The staffed task's developer takes `row`.
+pub fn takes(row: &str) -> Body {
+    Taken {
+        role: "developer".to_owned(),
+        member: "local_developer".to_owned(),
+        name: "dry-developer".to_owned(),
+        row: row.to_owned(),
+        repos: Vec::new(),
+        word: None,
+        goes_on: false,
+        said: TakeSaid::default(),
     }
     .into()
 }

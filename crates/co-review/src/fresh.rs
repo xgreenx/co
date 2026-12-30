@@ -170,7 +170,10 @@ impl WorkedOn {
             let rows: Vec<String> = match &event.body {
                 Body::Taken(taken) => {
                     let row = named(&taken.row);
-                    let next = taken.said.joins.is_none() && !taken.goes_on;
+                    // Whom the owner's word puts on a row is asked nothing of the one before it.
+                    let next = taken.said.joins.is_none()
+                        && taken.word.is_none()
+                        && !taken.goes_on;
                     if next && !worked.rows.is_empty() {
                         worked.next = Some(TookRow { row, at: event.at });
                         continue;

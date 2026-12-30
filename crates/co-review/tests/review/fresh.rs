@@ -681,8 +681,8 @@ fn a_conversation_that_began_with_a_piece_ends_at_the_next_one() -> Outcome {
     Ok(())
 }
 
-/// A next piece that its member lets go again is none to begin with, and another may be taken in its place. Breaks: keep
-/// the piece once it was taken.
+/// A next piece that its member lets go again is none to begin with, and another may be taken in its place; one that the
+/// owner's word puts it on is none either. Breaks: keep the piece once it was taken; or end it at any take.
 #[test]
 fn a_next_piece_let_go_ends_no_conversation() -> Outcome {
     let desk = desk(ForWhom::Every(Every::All))?;
@@ -696,6 +696,12 @@ fn a_next_piece_let_go_ends_no_conversation() -> Outcome {
     assert_eq!(desk.over(None)?, [format!("took row `B` of {task}")]);
     desk.write_as("dev-row", leaves("B", None))?;
     assert_eq!(desk.over(None)?, [""; 0]);
+    let by_word = Taken {
+        word: Some("W-0001".parse()?),
+        ..takes("B")
+    };
+    desk.write_as("dev-row", by_word)?;
+    assert_eq!(desk.over(None)?, [""; 0], "A may be in work");
     Ok(())
 }
 

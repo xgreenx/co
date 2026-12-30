@@ -29,8 +29,6 @@ use co_core::{
     RowCancelled,
     Sha,
     StaffLimits,
-    TakeSaid,
-    Taken,
     Verdict,
     daemon::Serves as _,
 };
@@ -54,6 +52,7 @@ use co_fixtures::{
         linked,
         pull,
         session,
+        takes,
         verdict_of,
     },
 };
@@ -1998,18 +1997,8 @@ impl Crowding {
 
     /// The developer takes `row`.
     fn takes(&self, row: &str) {
-        let taken = Taken {
-            role: "developer".to_owned(),
-            member: "local_developer".to_owned(),
-            name: "dry-developer".to_owned(),
-            row: row.to_owned(),
-            repos: Vec::new(),
-            word: None,
-            goes_on: false,
-            said: TakeSaid::default(),
-        };
         let (tasks, by) = (&self.desk.tasks, session("local_developer"));
-        tasks.append(TASK, &by, taken.into(), None).expect("a take");
+        tasks.append(TASK, &by, takes(row), None).expect("a take");
     }
 
     /// One whose branches `door` and `sign` are to go into PR 9, a draft.

@@ -125,8 +125,8 @@ impl InWork {
         let begun: Vec<&FreeRow> = begun.collect();
         if !begun.is_empty() {
             return Some(Refusal::new(format!(
-                "you have {} in work: hand it in or park it with `co leave` before you take another row, or \
-                 add `--joins <that row>` for one that goes into its request.",
+                "you have {} in work: hand it in or park it with `co leave` before you take another row, but for one that \
+                 goes into its request (`--joins <that row>`) or mends what you broke live (`--mend \"<what broke>\"`).",
                 Hands(begun)
             )));
         }
