@@ -30,11 +30,11 @@ const OVEN: &str = "https://github.com/acme/widgets/pull/41";
 
 /// dev-1 holds a row whose request is open, so it is free for another one, as dev-2 is. It holds the request back and asks
 /// dev-2, who read that and promised something: the page of dev-2 says each once.
-/// Breaks, each in turn: no `staff.requests` handler; tell a member's start of a request of somebody else; no `staff.overview` handler; list the promises of all; leave the holds, the free members or the
-/// asks out.
+/// Breaks, each in turn: no `staff.overview` handler; list the promises of all; leave the holds, the free members or the
+/// asks out; no `staff.requests` handler; or tell a member's start of a request of somebody else.
 #[test]
 fn the_overview_tells_each_part_once() -> Result<(), Box<dyn Error>> {
-    let lab = Lab::open();
+    let lab = Lab::installed()?;
     let (store, build) = (lab.store.store(), Build::compiled());
     let routing = Config::load(&build)?.routing;
     let author = session("local_dev");
@@ -115,6 +115,9 @@ fn the_overview_tells_each_part_once() -> Result<(), Box<dyn Error>> {
         assert_eq!(page.out.matches(once).count(), 1, "{once}: {}", page.out);
     }
     assert!(!page.out.contains(other), "{}", page.out);
+    for card in [&start, &other_s] {
+        assert_eq!(card.code, Some(0), "{}", card.err);
+    }
     let own = format!(
         "Your open requests as they stand now, so ask for none of it:\n  {OVEN}: "
     );
