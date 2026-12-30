@@ -142,8 +142,7 @@ impl fmt::Display for Others<'_> {
                 .map_or("no commit", |sha| sha.short_sha());
             writeln!(f, "{} at {sha}:", called(verdict.role.as_str()))?;
             for (place, finding) in (1..).zip(&verdict.findings) {
-                let text = finding.text.trim().replace('\n', "\n   ");
-                writeln!(f, "{place}. {}: {text}", finding.place)?;
+                writeln!(f, "{}", finding.listed(place))?;
             }
             if verdict.findings.is_empty() {
                 writeln!(f, "{}", verdict.note.trim())?;

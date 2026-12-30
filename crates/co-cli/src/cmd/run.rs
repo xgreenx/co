@@ -1360,7 +1360,7 @@ impl AddArgs {
                 let id = queue.start(*what)?;
                 Added::Queued(format!(
                     "{before}run {id} {waits}. Its end comes to you as a message with each place that failed: go on with \
-                     other work, or end your turn.\n"
+                     other work, or end your turn. `co run show {id}` prints it too, once the run is over.\n"
                 ))
             }
             Found::Answered(answer) => Added::Answered(answer),

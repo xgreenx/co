@@ -280,14 +280,25 @@ impl Command for TakeArgs {
             open: &open,
             decided: &co.decided_for_all(task),
         })?;
-        let plan = store.plan(id.as_str())?;
-        for before in row.rows_before(&id).filter(|before| before.task == id) {
-            if let Some(before) = plan.every().iter().find(|row| row.id() == before.row) {
-                let line = called::row(&before.line).beginning(BEFORE);
-                out.print(format_args!("It was to wait for: {line}\n"))?;
-            }
-        }
         for row in [row].into_iter().chain(&took.joined) {
+            for before in row.rows_before(&id) {
+                // The row is taken, whatever the plan of the one before is.
+                let line = match store.plan(before.task.as_str()) {
+                    Ok(plan) => plan
+                        .every()
+                        .iter()
+                        .find(|row| row.id() == before.row)
+                        .map_or_else(
+                            || "its plan has no such row".to_owned(),
+                            |before| called::row(&before.line).beginning(BEFORE),
+                        ),
+                    Err(why) => format!("its plan was not read: {why}"),
+                };
+                out.print(format_args!(
+                    "{id}/{} was to wait for {before}: {line}\n",
+                    row.id()
+                ))?;
+            }
             let row = Subtask {
                 task: id.clone(),
                 row: row.id().to_owned(),
