@@ -20,7 +20,7 @@ use crate::company::{
 
 impl Company<'_> {
     /// Writes down that the caller's `conversation` was given `actions` beside what it knows; nothing where it was
-    /// given them all last. A team lead and the manager keep one conversation for all they do, so nothing is written of them.
+    /// given them all last. A row that another member took since is left out: theirs counts for it. A team lead and the manager keep one conversation for all they do, so nothing is written of them.
     pub fn given_to(
         &self,
         conversation: &str,
@@ -28,6 +28,13 @@ impl Company<'_> {
     ) -> Result<(), CompanyError> {
         let session = &self.session.id;
         let given: Vec<Action> = actions.into_iter().collect();
+        let store = self.store.reading();
+        let mut anothers: Vec<Action> = Vec::new();
+        for action in store.roster()?.known_to(session, conversation) {
+            if action.is_anothers(store, session)? {
+                anothers.push(action.clone());
+            }
+        }
         self.store.write(|write| {
             let roster: Roster = Roster::of(write)?;
             let keeps_one = |role: &str| [MANAGER, TEAM_LEAD].contains(&role);
@@ -51,6 +58,7 @@ impl Company<'_> {
                 return Ok(());
             }
             let mut actions = roster.known_to(session, conversation).to_vec();
+            actions.retain(|action| !anothers.contains(action));
             for action in &new {
                 if !actions.contains(action) {
                     actions.push(action.clone());

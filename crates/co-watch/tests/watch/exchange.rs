@@ -23,10 +23,15 @@ use co_core::{
     Home,
     Refusal,
     TEAM_LEAD,
+    TakeSaid,
+    Taken,
     daemon::StoreId,
 };
 use co_fixtures::{
-    tasks::TaskFolder,
+    tasks::{
+        TaskFolder,
+        session,
+    },
     two_chats::{
         Chat,
         READER,
@@ -748,6 +753,66 @@ fn a_row_given_to_the_conversation_of_another_chat_leaves_it_there() -> Outcome 
     case.pass(NOW)?;
     assert_eq!(fs::read_to_string(&file)?, "a person's");
     assert_eq!(case.knows()?, [BELL]);
+    Ok(())
+}
+
+impl Case {
+    /// The member of `chat` takes `row` of the first task.
+    fn takes(&self, chat: &Chat, row: &str) -> Outcome {
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: chat.session.to_owned(),
+            name: chat.name.to_owned(),
+            row: row.to_owned(),
+            repos: Vec::new(),
+            word: None,
+            leaves: None,
+            said: TakeSaid::default(),
+        };
+        self.folder
+            .append("T-0001", &session(chat.session), taken.into(), None)?;
+        Ok(())
+    }
+}
+
+/// The reader's conversation says first that it knows a row which the worker took last: it had it before, or its member only
+/// wrote that down. Break: keep it by that row as it goes to another one, and the worker goes on in it; or lose its other rows.
+#[test]
+fn a_row_goes_on_in_the_conversation_of_who_took_it_last() -> Outcome {
+    const FEE: &str = "developer/work/T-0001/Fee";
+    const ROOF: &str = "developer/work/T-0001/Roof";
+    for own in [&[][..], &[FEE, ROOF]] {
+        let mut case = Case::open()?;
+        case.folder.create("Shop", &session("local_manager"));
+        let talk = found(&case.file())?;
+        let reads = READER.transcript(&Home::at(case.home.path()));
+        let review = found(&reads)?;
+        case.takes(&READER, "Menu")?;
+        case.takes(&WORKER, "Menu")?;
+        case.takes(&READER, "Fee")?;
+        case.takes(&READER, "Roof")?;
+        let known = [&[WORKER.action], own].concat();
+        case.logs(&[
+            holds_line(READER.session, READER.conversation, &known)?,
+            holds_line(WORKER.session, WORKER.conversation, &[WORKER.action])?,
+        ])?;
+        case.next(BELL)?;
+        assert_eq!(case.pass(NOW)?.len(), 1);
+        case.pass("2026-12-17T12:11:00Z")?;
+        case.next_of(&READER, "developer/work/T-0001/Shelf")?;
+        assert_eq!(case.pass("2026-12-17T12:20:00Z")?.len(), 1);
+        case.pass("2026-12-17T12:21:00Z")?;
+
+        case.next(WORKER.action)?;
+        assert_eq!(case.pass("2026-12-17T12:30:00Z")?.len(), 1);
+        case.pass("2026-12-17T12:31:00Z")?;
+        assert_eq!(found(&case.file())?, talk, "{own:?}");
+        if !own.is_empty() {
+            case.next_of(&READER, ROOF)?;
+            assert_eq!(case.pass("2026-12-17T12:40:00Z")?.len(), 1);
+            assert_eq!(found(&reads)?, review, "it knows its second row");
+        }
+    }
     Ok(())
 }
 

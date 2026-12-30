@@ -1238,6 +1238,16 @@ impl Task {
         places.filter_map(|&at| Some((at, &**self.events.get(at)?)))
     }
 
+    /// The id of the member who took the plan row with the id `row` last, whoever has it now; none where nobody took it.
+    pub fn last_taker(&self, row: &str) -> Option<&str> {
+        self.events_of(row)
+            .rev()
+            .find_map(|(_, event)| match &event.body {
+                Body::Taken(taken) => Some(self.member_id(&taken.member)),
+                _ => None,
+            })
+    }
+
     /// The step it is at; a task with no step yet is at its intake.
     pub fn step(&self) -> Step {
         self.steps.last().map_or(Step::Intake, |s| s.step)

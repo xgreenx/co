@@ -237,7 +237,8 @@ fn who_did_not_take_a_row_says_nothing_of_it() -> Outcome {
         .co("dev-two")
         .sum_up(desk.id(), "A", "Nothing is left.");
     refused.expect_err("another took it");
-    let case = Case::of(desk)?;
+    let mut case = Case::of(desk)?;
+    case.runs = Some("c-2");
     let summed = Summed {
         row: "A".to_owned(),
         text: "Half of it.".to_owned(),
@@ -253,7 +254,7 @@ fn who_did_not_take_a_row_says_nothing_of_it() -> Outcome {
             at: at.into(),
             session: "local_dev-two".to_owned(),
             conversation: "c-2".to_owned(),
-            actions: vec![row.clone()],
+            actions: vec![Action::review("developer", pull(URL).into())],
             begun: false,
             given: Vec::new(),
         });
@@ -311,7 +312,8 @@ fn nobody_speaks_into_the_review_of_another() -> Outcome {
     desk.hire("dev-two", "developer", "claude")?;
     desk.write_as("developer", linked())?;
     let of = |role: &str| Action::review(role, pull(URL).into());
-    let case = Case::of(desk)?;
+    let mut case = Case::of(desk)?;
+    case.runs = Some("c-1");
     for (role, may) in [("developer", true), ("security-auditor", false)] {
         let holds = Change::Holds(Holds {
             at: AT.parse()?,

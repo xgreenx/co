@@ -206,6 +206,8 @@ struct Written {
     begun: bool,
     /// Whether it is another one than the chat ran: only then does a person's stop from before end.
     laid: bool,
+    /// What the one that the chat ran is kept with, where that is less than the log says; empty else.
+    left: Vec<Action>,
 }
 
 /// A file or folder that belongs to a conversation.
@@ -468,6 +470,24 @@ impl<C: Chats> Exchange<C> {
         })
     }
 
+    /// What `conversation` in the chat of `session` knows, but for the rows that another member took since: theirs is the
+    /// one that is kept for those.
+    fn own(
+        &self,
+        roster: &Roster,
+        session: &str,
+        conversation: &str,
+    ) -> Result<Vec<Action>, Refusal> {
+        let mut own = Vec::new();
+        for action in roster.known_to(session, conversation) {
+            let anothers = action.is_anothers(self.store.reading(), session);
+            if !anothers.map_err(Refusal::of)? {
+                own.push(action.clone());
+            }
+        }
+        Ok(own)
+    }
+
     /// The transcript of `conversation`; none where none lies in a chat.
     fn transcript(&self, conversation: &str) -> Result<Option<Transcript>, Refusal> {
         let id = conversation.parse().map_err(Refusal::of)?;
@@ -558,7 +578,7 @@ impl<C: Chats> Exchange<C> {
         let Some(transcript) = self.transcript(conversation)? else {
             return Ok(None);
         };
-        let known = roster.known_to(session, conversation);
+        let known = self.own(roster, session, conversation)?;
         let one = Move {
             at: now.into(),
             conversation: conversation.clone(),
@@ -598,7 +618,8 @@ impl<C: Chats> Exchange<C> {
         (session, one): (&str, &Move),
         now: Timestamp,
     ) -> Result<Option<Written>, Refusal> {
-        let known = roster.known_to(session, &one.conversation);
+        let known = self.own(roster, session, &one.conversation)?;
+        let is_whole = known == roster.known_to(session, &one.conversation);
         if known.contains(&one.action) {
             // It goes on in the chat, and what lies in the store under its action is older.
             let Some(kept_by) = known.first() else {
@@ -610,9 +631,10 @@ impl<C: Chats> Exchange<C> {
             self.step_aside(&conversations.stored(kept_by), now)?;
             conversations.write_move(session, one)?;
             return Ok(Some(Written {
-                knows: known.to_vec(),
-                begun: roster.content(kept_by).1,
+                begun: is_whole && roster.content(kept_by).1,
+                knows: known,
                 laid: false,
+                left: Vec::new(),
             }));
         }
         let away = conversations.place_of(session, one);
@@ -659,6 +681,7 @@ impl<C: Chats> Exchange<C> {
             knows: found.knows,
             begun: found.begun,
             laid: true,
+            left: if is_whole { Vec::new() } else { known },
         }))
     }
 
@@ -669,6 +692,16 @@ impl<C: Chats> Exchange<C> {
         one: &Move,
         written: Written,
     ) -> Result<(), Refusal> {
+        let left = (!written.left.is_empty()).then(|| {
+            Change::Holds(Holds {
+                at: one.at,
+                session: session.to_owned(),
+                conversation: one.conversation.clone(),
+                actions: written.left,
+                begun: false,
+                given: Vec::new(),
+            })
+        });
         let began = Change::Began(Began {
             at: one.at,
             session: session.to_owned(),
@@ -688,7 +721,8 @@ impl<C: Chats> Exchange<C> {
             session: session.to_owned(),
         });
         let laid = written.laid.then_some(laid);
-        let exchanged: Vec<Change> = [began, holds].into_iter().chain(laid).collect();
+        let exchanged = left.into_iter().chain([began, holds]).chain(laid);
+        let exchanged: Vec<Change> = exchanged.collect();
         self.store
             .write(|write| write.add_rows(&exchanged, "exchanged"))?;
         Ok(())

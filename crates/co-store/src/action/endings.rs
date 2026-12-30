@@ -248,6 +248,27 @@ impl Action {
         };
         store.shared(&id).map(Some)
     }
+
+    /// Whether it is the work on a row that another member than that of `session` took last: what they know of it counts, and
+    /// no longer what this one knew.
+    pub fn is_anothers(
+        &self,
+        store: &ReadStore,
+        session: &str,
+    ) -> Result<bool, LoadError> {
+        let Act::Work(row) = &self.act else {
+            return Ok(false);
+        };
+        let listing = store.tasks()?;
+        let task = listing
+            .tasks
+            .iter()
+            .find(|task| row.task.as_str() == task.id);
+        Ok(task.is_some_and(|task| {
+            let taker = task.last_taker(&row.row);
+            taker.is_some_and(|taker| taker != task.member_id(session))
+        }))
+    }
 }
 
 impl NamedAction {

@@ -44,6 +44,7 @@ use co_messages::answer::Asking;
 use co_store::{
     Row,
     action::{
+        Act,
         Action,
         Endings,
     },
@@ -190,6 +191,16 @@ pub enum NotHanded {
         path: String,
         /// Its date.
         at: At,
+    },
+    /// What a conversation knows, told by a command that another one runs.
+    #[error(
+        "a line of {path} tells what the conversation {conversation} knows, which does not hand it in"
+    )]
+    Elsewhere {
+        /// The file.
+        path: String,
+        /// The conversation.
+        conversation: String,
     },
     /// A line that does not read.
     #[error("a line of {path} does not read: {why}")]
@@ -629,6 +640,31 @@ impl Giver<'_> {
         Err(self.theirs(&task, action.to_string()))
     }
 
+    /// Refused where `holds` tells of another conversation than the one that hands it in, or of the work on a row that another
+    /// member took last, or nobody did: whoever goes on with the row gets the conversation that knows it.
+    fn may_know(&self, path: &str, holds: &roster::Holds) -> Result<(), NotHanded> {
+        let unread = |error: &dyn fmt::Display| NotHanded::unread(path, error);
+        let staff = self.store.roster().map_err(|error| unread(&error))?;
+        if self.conversation.conversation(&staff).as_ref() != Some(&holds.conversation) {
+            return Err(NotHanded::Elsewhere {
+                path: path.to_owned(),
+                conversation: holds.conversation.clone(),
+            });
+        }
+        for action in &holds.actions {
+            let Act::Work(row) = &action.act else {
+                continue;
+            };
+            let task = self.store.shared(row.task.as_str());
+            let task = task.map_err(|error| unread(&error))?;
+            let own = task.member_id(self.asking.member.as_str());
+            if task.last_taker(&row.row) != Some(own) {
+                return Err(self.theirs(&task, format!("row {}", row.row)));
+            }
+        }
+        Ok(())
+    }
+
     /// Refused where a line of the staff log is dated after now: its newest line says who has an action, so one dated ahead
     /// would keep that from everybody.
     fn not_ahead(&self, path: &str, at: At) -> Result<(), NotHanded> {
@@ -895,6 +931,7 @@ impl Giver<'_> {
                             return Err(self.poses(role));
                         }
                         self.not_ahead(path, holds.at)?;
+                        self.may_know(path, &holds)?;
                     }
                     // It gives all that the conversation knows to the chat, since that date.
                     roster::Change::Began(began) => self.not_ahead(path, began.at)?,
