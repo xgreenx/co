@@ -37,8 +37,6 @@ pub(crate) enum WaitsFor {
     Version,
     /// The end that its merge brings.
     End,
-    /// Its member, to mark its request ready.
-    Ready,
 }
 
 impl WaitsFor {
@@ -49,11 +47,12 @@ impl WaitsFor {
             | (Some(wait @ Wait::State(_)), None | Some(Stage::Stopped)) => {
                 WaitsFor::Plan(wait)
             }
-            (_, Some(Stage::Waiting | Stage::NotStarted)) => WaitsFor::Work,
+            (_, Some(Stage::Waiting | Stage::NotStarted | Stage::Working)) => {
+                WaitsFor::Work
+            }
             (_, Some(Stage::ReadyToMerge)) => WaitsFor::Merge,
             (_, Some(Stage::Unreleased)) => WaitsFor::Version,
             (_, Some(Stage::Merged | Stage::Live)) => WaitsFor::End,
-            (_, Some(Stage::Working)) => WaitsFor::Ready,
             (_, Some(Stage::InReview)) | (None, None | Some(Stage::Stopped)) => {
                 WaitsFor::Review
             }
@@ -73,7 +72,6 @@ impl fmt::Display for WaitsFor {
             WaitsFor::Merge => "its merge",
             WaitsFor::Version => "a version",
             WaitsFor::End => "its end",
-            WaitsFor::Ready => "you to mark it ready",
         })
     }
 }
@@ -214,12 +212,10 @@ impl MemberNow {
         AtRest(waits.collect())
     }
 
-    /// What `row` of its own waits for before the member goes on; none where the move is the member's, and for a row that it
-    /// does not have.
+    /// What `row` of its own waits for before the member goes on; none for one that it can work on now, and for one that it does
+    /// not have.
     pub(crate) fn waits_for(&self, row: &Subtask) -> Option<String> {
-        let own = self.own(row)?;
-        let is_own_move = !own.held && own.waits == Some(WaitsFor::Ready);
-        own.stopped_by().filter(|_| !is_own_move)
+        self.own(row)?.stopped_by()
     }
 
     /// Whether `row` is an unfinished one of its own.
