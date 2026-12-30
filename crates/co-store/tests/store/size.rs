@@ -275,7 +275,7 @@ fn a_manager_is_always_at_work() -> Outcome {
     Ok(())
 }
 
-/// Breaks: let a named member rest; take more names than there are places; or give a place to one whom the limits keep off.
+/// Breaks: let a named member rest; count a row as something to end before the rest, or say nothing of it; take more names than there are places; or give a place to one whom the limits keep off.
 #[test]
 fn a_named_member_stays_where_there_is_a_place() -> Outcome {
     let mut staff = Staff::new();
@@ -295,8 +295,9 @@ fn a_named_member_stays_where_there_is_a_place() -> Outcome {
     let kept = staff.sized("small", &["dev-4"])?.to_string();
     let told = "take work: dev-4, dev-1 (T-0001/Menu), mia\n";
     assert!(kept.contains(told), "{kept}");
-    let done = "rest once they are done: dev-2 (T-0001/Menu)\n";
-    assert!(kept.contains(done), "{kept}");
+    assert!(kept.contains("rest once they are done: nobody\n"), "{kept}");
+    let waits = "T-0001/Menu waits until the rest of dev-2 ends, unless `co plan` gives it to another\n";
+    assert!(kept.contains(waits), "{kept}");
     let refused = |keep: &[&str]| match staff.sized("small", keep) {
         Ok(resized) => format!("no refusal: {resized}"),
         Err(why) => why.to_string(),

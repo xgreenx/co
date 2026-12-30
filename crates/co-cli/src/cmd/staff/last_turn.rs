@@ -1,35 +1,27 @@
 //! The last turn of a member about to rest. The end of a command that its chat runs in the background would wake it, so
 //! it is asked to end each first.
 
-use std::{
-    fmt,
-    sync::Arc,
-};
+use std::fmt;
 
-use co_core::Refusal;
-use co_messages::{
-    envelope::{
-        AnsweredBy,
-        Kind,
-    },
-    members::KeptStaff,
+use co_core::{
+    Refusal,
+    SessionRecord,
+    SessionRecords,
 };
-use co_store::{
-    roster::{
-        Change,
-        Roster,
-    },
-    store::Store,
+use co_messages::envelope::{
+    AnsweredBy,
+    Kind,
+};
+use co_store::roster::{
+    Change,
+    Roster,
 };
 
 use crate::{
     Company,
-    cmd::{
-        daemon::{
-            exchanging::ChatProcesses,
-            hearing::StoreHearing,
-        },
-        hook::longrun::InBackground,
+    cmd::hook::longrun::{
+        InBackground,
+        LongRuns,
     },
 };
 
@@ -38,32 +30,39 @@ pub(crate) struct LastTurn {
     name: String,
     session: String,
     commands: Vec<InBackground>,
-    /// Whether it rests already: an ask would wait for the end of that rest.
-    rests: bool,
 }
 
 impl LastTurn {
-    /// Those whom `lines` puts to rest, as `roster` stands before them; none whose chat runs no command.
+    /// Those whom `lines` puts to rest, as `roster` stands before them; none whose chat runs no command. One that rests already
+    /// would read an ask at the end of its rest: the end of its next turn names its commands.
     pub(crate) fn before(
         lines: &[Change],
         roster: &Roster,
         company: &Company<'_>,
-        store: &Store,
     ) -> Result<Vec<LastTurn>, Refusal> {
         let home = company.records_home()?;
-        let staff = Arc::new(KeptStaff::of(Arc::clone(store.reading())));
-        let chats = ChatProcesses {
-            hearing: Arc::new(StoreHearing::of(&home, staff, company.clock())),
-            home,
-        };
+        let records = SessionRecords(home.claude_sessions()).all()?.0;
         let mut last_turns = Vec::new();
         for line in lines {
             let Change::Rest(rest) = line else {
                 continue;
             };
             let member = roster.on_staff(&rest.name)?;
+            if roster.rest_of(&member.name).is_some() {
+                continue;
+            }
+            let session = &member.session;
+            let live: Vec<SessionRecord> = records
+                .iter()
+                .filter(|record| record.runs_for(session) && record.alive())
+                .cloned()
+                .collect();
+            let left = roster.running.get(session);
+            let left = left
+                .map(|running| running.ended.clone())
+                .unwrap_or_default();
             // A chat whose process does not say what it runs names nothing to end.
-            let commands = chats.behind(&member.session)?.unwrap_or_default();
+            let commands = LongRuns::of_chat(&home, &live, &left)?.unwrap_or_default();
             if !commands.is_empty() {
                 last_turns.push(LastTurn {
                     name: member.name.clone(),
@@ -72,7 +71,6 @@ impl LastTurn {
                         .into_iter()
                         .map(|one| LastTurn::loggable(one, company))
                         .collect(),
-                    rests: roster.rest_of(&member.name).is_some(),
                 });
             }
         }
@@ -93,13 +91,9 @@ impl LastTurn {
 
     /// Asks the member to end them. Sent before its rest is written, the ask is of what the member still ends.
     pub(crate) fn ask(&self, company: &Company<'_>) -> Result<(), Refusal> {
-        if self.rests {
-            return Ok(());
-        }
         let text = format!(
-            "**You rest once your work in hand is done, and what your chat runs in its background would wake you.** End each \
-             of these now, and start no other:\n{}\nIf somebody needs what one waits for, \
-             say so in your answer.",
+            "**You are put to rest.** Your rows wait until it ends. What your chat runs in its background would wake you: end \
+             each of these now, and start no other:\n{}\nIf somebody needs what one waits for, say so in your answer.",
             self.list()
         );
         company.tell(&self.session, text, Kind::Ask(AnsweredBy::Words))?;
@@ -116,16 +110,10 @@ impl LastTurn {
 
 impl fmt::Display for LastTurn {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let LastTurn { name, rests, .. } = self;
-        let told = match rests {
-            true => format!(
-                "it rests already and was not asked to end them: `co staff rest {name} --end`, then put it to rest again"
-            ),
-            false => "it is asked to end them first".to_owned(),
-        };
         writeln!(
             f,
-            "the chat of {name} runs commands in its background, and the end of each wakes it; {told}:\n{}",
+            "the chat of {} runs commands in its background, and the end of each wakes it; it is asked to end them first:\n{}",
+            self.name,
             self.list()
         )
     }

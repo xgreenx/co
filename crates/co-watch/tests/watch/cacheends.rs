@@ -44,6 +44,8 @@ use co_store::{
         Change,
         Holds,
         Lent,
+        Rest,
+        RestEnd,
     },
 };
 use co_watch::{
@@ -392,6 +394,29 @@ fn nobody_is_asked_for_what_it_may_not_write() -> Outcome {
         !text.contains(&own) && !text.contains(WORK) && text.contains(&*REVIEW),
         "{text}"
     );
+    Ok(())
+}
+
+/// Break: ask a member at rest, which wakes it for a summary; or ask it no more once its rest ended.
+#[test]
+fn a_member_at_rest_is_asked_for_no_summary() -> Outcome {
+    let case = Case::open()?;
+    case.desk.hire(DEVELOPER, "dry-developer", "developer");
+    let at = "2026-12-17T09:30:00+00:00".parse()?;
+    let name = "dry-developer".to_owned();
+    let by = "local_team-lead".to_owned();
+    let rest = Rest {
+        at,
+        name: name.clone(),
+        by: by.clone(),
+        why: "a test".to_owned(),
+        size: None,
+    };
+    case.desk.roster(Change::Rest(rest), "rest");
+    assert_eq!(case.pass("09:51:00", true)?.0, Vec::<String>::new());
+    let end = RestEnd { at, name, by };
+    case.desk.roster(Change::RestEnd(end), "rest");
+    assert_eq!(case.pass("09:52:00", true)?.0.len(), 1);
     Ok(())
 }
 

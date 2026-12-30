@@ -21,7 +21,8 @@ use super::{
 };
 
 /// A member put to rest: it gets no look, no free row, no call for a review and no reminder of a later look. It
-/// ends what it has in hand; from then on its messages wait unread until its rest ends.
+/// ends its open requests and answers what it owes; from then on its messages wait unread until its rest ends, as its rows
+/// do from the start.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rest {
     /// Since when.

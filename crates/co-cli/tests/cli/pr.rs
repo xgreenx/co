@@ -443,11 +443,14 @@ impl Case {
                 });
             }
             if asked.route == BehindRoute::NAME {
-                return Answer::of(&KeepsChat(vec![InBackground {
-                    command: "make all".to_owned(),
-                    start: Timestamp::UNIX_EPOCH,
-                    task: Some("b1".to_owned()),
-                }]));
+                return Answer::of(&KeepsChat {
+                    commands: vec![InBackground {
+                        command: "make all".to_owned(),
+                        start: Timestamp::UNIX_EPOCH,
+                        task: Some("b1".to_owned()),
+                    }],
+                    rests: false,
+                });
             }
             if asked.route == OwedAtRoute::NAME {
                 return Answer::of(&[Owed {

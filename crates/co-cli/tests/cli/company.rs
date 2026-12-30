@@ -377,6 +377,8 @@ struct Queue {
     due: Option<Due>,
     /// What runs in the background of the caller's chat.
     behind: KeepsChat,
+    /// What each member has in hand.
+    hands: BTreeMap<String, InHand>,
 }
 
 /// A command that runs in the background of a chat.
@@ -635,7 +637,7 @@ impl Case {
         stand_in.serve(
             move |asked: Request<Option<Written>>| match (asked.route.as_str(), asked.ask, &refusal) {
                 (StandsRoute::NAME, _, _) => Answer::of(&stands),
-                (HandsRoute::NAME, _, _) => Answer::of(&BTreeMap::<String, InHand>::new()),
+                (HandsRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").hands),
                 (SendRoute::NAME, Some(_), Some(refusal)) => Answer::refused(refusal),
                 (SendRoute::NAME, Some(Written::Message(outgoing)), None) => Answer::of(&taken.take(outgoing)),
                 (ResolveRoute::NAME, Some(Written::Resolution(resolve)), None) => Answer::of(&taken.resolve(resolve)),

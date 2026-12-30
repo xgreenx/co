@@ -158,15 +158,13 @@ fn a_member_about_to_rest_is_asked_to_end_what_its_chat_runs() {
             && text.contains("start no other"),
         "{text}"
     );
-    let (out, mail) = rests("dev-ring");
-    assert!(
-        out.contains(named) && out.contains("rests already"),
-        "{out}"
-    );
-    assert!(mail.is_empty(), "{mail:?}");
+    let (_, mail) = rests("dev-ring");
+    assert!(mail.is_empty(), "it rests already: {mail:?}");
     drop(running);
 
     let secret = format!("ghp_{}", "a".repeat(36));
+    let ended = case.co("manager", &["staff", "rest", "dev-bell", "--end"], "");
+    assert_eq!(ended.code, Some(0), "{}", ended.err);
     let _running = Behind::of(&case, "dev-bell", &format!("TOKEN={secret} make count"));
     let (out, _) = rests("dev-bell");
     assert!(
@@ -174,6 +172,28 @@ fn a_member_about_to_rest_is_asked_to_end_what_its_chat_runs() {
         "{out}"
     );
     assert!(!out.contains(&secret), "{out}");
+}
+
+/// Break: say nothing of the rows that nobody goes on with while their member rests.
+#[test]
+fn a_rest_names_the_rows_that_wait_with_the_member() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-ring", "developer");
+    let hand = InHand {
+        rows: vec!["T-0001/Menu".parse().expect("a row")],
+        ..InHand::default()
+    };
+    post.1.lock().expect("the queue").hands =
+        BTreeMap::from([("local_dev-ring".to_owned(), hand)]);
+    let args = ["staff", "rest", "dev-ring", "--because", "a test"];
+    let ran = case.co("manager", &args, "");
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    let waits = "T-0001/Menu waits until the rest of dev-ring ends";
+    assert!(ran.out.contains(waits), "{}", ran.out);
+    let ran = case.co("manager", &["staff", "rest", "dev-ring", "--end"], "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(!ran.out.contains("waits"), "{}", ran.out);
 }
 
 /// Break: write the rest first, and the ask is of a time at which the member already sleeps, so that nothing wakes it for it.

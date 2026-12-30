@@ -409,17 +409,17 @@ fn an_ask_behind_the_log_answers_every_member_s_due_set_by_name_at_once() {
     );
 }
 
-/// Breaks: ring for a member at rest with nothing in hand, by an ask or by an old notice; or leave one at rest without
-/// its ring while it writes a row, or while nobody can tell who does.
+/// Breaks: ring for a member at rest, by an ask or by an old notice, also for one with a row, which waits; or leave one at rest
+/// without its ring while nobody can tell what it has in hand.
 #[test]
-fn a_member_that_sleeps_is_due_nothing_and_one_that_ends_its_row_is() {
+fn a_member_that_sleeps_is_due_nothing_and_its_row_waits() {
     let both = |due: &[&str], overdue: &[&str]| {
         let owned = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
         (owned(due), owned(overdue))
     };
     let of = |rows| Desk::resting(Rows(rows), BEFORE).now();
     assert_eq!(of(Some(&[])), both(&[GONE], &[]));
-    assert_eq!(of(Some(&[ME])), both(&[GONE, "me"], &[]));
+    assert_eq!(of(Some(&[ME])), both(&[GONE], &[]));
     assert_eq!(of(None), both(&[GONE, "me"], &["lead-1"]));
 }
 

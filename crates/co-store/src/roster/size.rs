@@ -208,7 +208,7 @@ impl Placed {
     fn ends(&self) -> bool {
         match &self.rest {
             Some(rest) => !self.hand.is_done(rest),
-            None => !self.hand.is_empty(),
+            None => self.hand.is_ended_first(),
         }
     }
 }
@@ -367,6 +367,7 @@ impl fmt::Display for Resized {
             )?;
         }
         for one in self.rest.iter().chain(&self.apart) {
+            f.write_str(&one.hand.waiting_with(&one.name))?;
             for row in &one.hand.meant {
                 writeln!(
                     f,

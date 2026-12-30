@@ -281,11 +281,11 @@ pub enum StaffCommand {
     Lift(LiftArgs),
     /// make this machine's builds slow, or fast again whoever slowed them (manager)
     Quiet(QuietArgs),
-    /// put a member to rest, or end its rest: at rest it gets no look, row, review or reminder of a later look (manager or
-    /// team lead)
+    /// put a member to rest, or end its rest: at rest it gets no look, row, review or reminder of a later look, and
+    /// its rows wait (manager or team lead)
     Rest(RestArgs),
-    /// make the company one of its sizes: so many members of each role take work, the others rest once they are done with
-    /// what they have in hand; without a name, the sizes (manager or team lead)
+    /// make the company one of its sizes: so many members of each role take work, the others rest once their requests are
+    /// done and they owe no answer; without a name, the sizes (manager or team lead)
     Size(SizeArgs),
 }
 
@@ -736,7 +736,15 @@ impl RestArgs {
         };
         let before = store.reading().roster()?;
         let last_turns =
-            LastTurn::before(&[line(&before, company.now())?], &before, company, store)?;
+            LastTurn::before(&[line(&before, company.now())?], &before, company)?;
+        let rows = match (because, before.member(name)) {
+            (Some(_), Some(member)) => {
+                daemon::ask::<HandsRoute>(company.daemon()?, &(), ANSWER)?
+                    .get(&member.session)
+                    .map(|hand| hand.waiting_with(name))
+            }
+            _ => None,
+        };
         for last_turn in &last_turns {
             last_turn.ask(company)?;
         }
@@ -746,10 +754,12 @@ impl RestArgs {
         })?;
         ctx.out.print(match because {
             Some(_) => format!(
-                "{name} rests once it is done with what it has in hand: its messages wait until `co staff rest {name} --end`\n"
+                "{name} rests once its requests are done and it owes no answer: its messages wait until `co staff rest {name} \
+                 --end`\n"
             ),
             None => format!("{name} gets work again\n"),
         })?;
+        ctx.out.print(rows.unwrap_or_default())?;
         for last_turn in &last_turns {
             ctx.out.print(last_turn.to_string())?;
         }
@@ -807,12 +817,8 @@ impl SizeArgs {
             ctx.out.print(planned.to_string())?;
             return Ok(ExitCode::SUCCESS);
         }
-        let last_turns = LastTurn::before(
-            &planned.lines(&me, company.now()),
-            &before,
-            company,
-            store,
-        )?;
+        let last_turns =
+            LastTurn::before(&planned.lines(&me, company.now()), &before, company)?;
         for last_turn in &last_turns {
             last_turn.ask(company)?;
         }

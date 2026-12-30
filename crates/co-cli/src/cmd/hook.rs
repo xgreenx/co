@@ -486,6 +486,7 @@ impl StopInput {
             .into_iter()
             .chain(piece)
             .chain(news)
+            .chain(KeepsChat::told_at_rest(daemon, DEADLINE))
             .collect()
     }
 

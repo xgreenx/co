@@ -377,7 +377,7 @@ fn a_next_row_is_summed_up_for_before_a_review_goes_on() -> Outcome {
 }
 
 /// Breaks: leave out a command from before a `/clear`, which the staff log alone tells of; or tell a member whose chat keeps its
-/// conversation of one.
+/// conversation of one, but for a member at rest, which it wakes.
 #[test]
 fn a_member_hears_what_keeps_its_chat_where_that_is_exchanged() -> Outcome {
     for is_exchanged in [true, false] {
@@ -404,8 +404,18 @@ fn a_member_hears_what_keeps_its_chat_where_that_is_exchanged() -> Outcome {
             format!(r#"{{"command":"make all","folder":"/w","start":"{start}"}}"#);
         fs::write(kept.join("toolu_1"), command)?;
         let told = case.asks::<BehindRoute>(&());
+        let roster = case.roster()?;
+        let rest = (jiff::Timestamp::now(), &StaffLimits::default());
+        let rest = roster.put_to_rest("dry-developer", "local_lead", "a test", rest)?;
+        case.logs(rest)?;
+        let at_rest = case.asks::<BehindRoute>(&());
         running.kill()?;
         running.wait()?;
+        let at_rest = at_rest?.told().unwrap_or_default();
+        assert!(
+            at_rest.starts_with("You rest, ") && at_rest.contains("- `make all`, since "),
+            "{at_rest}"
+        );
         let told = told?.told().unwrap_or_default();
         assert_eq!(
             told.contains("- `make all`, since "),
