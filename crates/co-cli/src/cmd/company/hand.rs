@@ -84,6 +84,7 @@ use crate::{
     about::About,
     cmd::{
         callers::InClone,
+        hook::last::LastAct,
         msg::{
             ANSWER,
             BodyFile,
@@ -111,6 +112,10 @@ pub struct HandArgs {
     /// without it.
     #[arg(long, value_name = "task/row")]
     row: Vec<Subtask>,
+    /// End your turn with this call once the request is handed in: write nothing after it. The turn goes on where something is
+    /// missing or still waits for you.
+    #[arg(long)]
+    last: bool,
 }
 
 /// What a hand-in writes, in this order: a request that is ready lacks none of it.
@@ -279,6 +284,7 @@ impl Command for HandArgs {
     ) -> Result<ExitCode, Refusal> {
         let url = &self.url;
         let place = &ctx.company;
+        let last = LastAct::begun(place, self.last);
         let store = place.store(&checked)?;
         let folder = env::current_dir()
             .map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
@@ -407,6 +413,9 @@ impl Command for HandArgs {
             "{url} is handed in at {} and marked ready for review. After a push, `co pr hand {url}` brings it to the new head.\n",
             hands_in.opened.read.head_sha
         ))?;
+        if let Some(last) = last {
+            last.note();
+        }
         Ok(ExitCode::SUCCESS)
     }
 }

@@ -1,7 +1,6 @@
 //! Which open pull request of a repository a change is best joined with, and how many of them there may be.
 
 use std::{
-    cmp::Reverse,
     collections::BTreeSet,
     fmt,
     mem,
@@ -195,7 +194,7 @@ impl Change<'_> {
     }
 
     /// How many of its folders `other` changes files in.
-    fn folders(&self, other: &OpenPull) -> usize {
+    pub fn folders(&self, other: &OpenPull) -> usize {
         let of = |files: &[String]| -> BTreeSet<String> {
             let folder = |path: &String| {
                 path.rsplit_once('/').map(|(folder, _)| folder.to_owned())
@@ -203,18 +202,6 @@ impl Change<'_> {
             files.iter().filter_map(folder).collect()
         };
         of(self.files).intersection(&of(&other.files)).count()
-    }
-
-    /// The one of `others` that it is best joined with: the one that shares the most files, then the most folders, the
-    /// oldest first.
-    pub fn nearest<'o>(&self, others: &[&'o OpenPull]) -> Option<&'o OpenPull> {
-        others.iter().copied().max_by_key(|one| {
-            (
-                self.shares(one).len(),
-                self.folders(one),
-                Reverse(one.opened),
-            )
-        })
     }
 }
 

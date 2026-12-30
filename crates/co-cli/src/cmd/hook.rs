@@ -6,6 +6,7 @@
 //! wait moves on. `hook prompt` adds the
 //! member's unread messages beside its next prompt, and `hook post` to its next tool result. `hook failed` says when a
 //! failed command's output lost its end.
+//! A call with `--last` that went through ends the turn there: `hook post` asks what `hook stop` would.
 //! `hook compact` puts a compaction off until the conversation has the size of its member's role.
 //! `hook write` refuses a write into Claude Code's own memory folders.
 //! `hook triggers` prints where the plain trigger rules of `build/triggers.toml` fire in a conversation's transcript.
@@ -16,6 +17,7 @@ pub mod call;
 pub mod compact;
 pub mod failed;
 pub mod heard;
+pub mod last;
 pub mod lines;
 pub mod long;
 pub mod longrun;
@@ -152,7 +154,8 @@ pub enum Hook {
     /// Claude Code's PostToolUse hook: reads its input on standard input and prints, as text added to the tool result,
     /// the caller's unread messages that this conversation holds no delivery of, each recorded as posted to it. In place of
     /// a command's long output it gives its two ends and the path of a file with all of it; a review that `co pr take`
-    /// printed in the call stays whole. Else nothing.
+    /// printed in the call stays whole. Where the call was the turn's last act, `--last`, and went through, it ends the turn,
+    /// or adds what the Stop hook would hold it for. Else nothing.
     Post(PostHook),
     /// Claude Code's PostToolUseFailure hook: reads its input on standard input and, when a failed command's output
     /// may have lost its end to what Claude Code keeps of one, says so beside it; else nothing.

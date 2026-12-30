@@ -59,6 +59,7 @@ use super::{
         Asking,
         Given,
         Judged,
+        Leaves,
         Said,
         VerdictReads,
     },
@@ -299,7 +300,7 @@ pub struct HandIn {
     path: PathBuf,
     form: ReviewForm,
     /// What the command adds to it.
-    said: Said,
+    pub(crate) said: Said,
 }
 
 impl HandIn {
@@ -345,7 +346,7 @@ impl HandIn {
         store: &Store,
         reads: VerdictReads<'_, impl GitHub>,
         out: &mut dyn Write,
-    ) -> Result<(), Refusal> {
+    ) -> Result<Leaves, Refusal> {
         let HandIn {
             path,
             mut form,
@@ -412,7 +413,7 @@ impl HandIn {
                 ..said
             },
         };
-        verdict.write(place, store, reads, out)?;
+        let leaves = verdict.write(place, store, reads, out)?;
         // The verdict is recorded, and a form that stays would hand it in twice.
         fs::remove_file(&path).if_there().map_err(|e| {
             Refusal::new(format!(
@@ -426,6 +427,7 @@ impl HandIn {
                 "the verdict is recorded, and the text of the change in {} stays: {e}",
                 text.display()
             ))
-        })
+        })?;
+        Ok(leaves)
     }
 }

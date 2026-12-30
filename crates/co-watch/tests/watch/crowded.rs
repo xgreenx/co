@@ -555,6 +555,18 @@ pub(crate) fn event(kind: Kind, change: Option<PrChange>) -> GitHubEvent {
 }
 
 impl Crowding {
+    /// The member `by` asks for changes in the request `n`.
+    fn judged(&self, n: u64, by: &str) {
+        let verdict = Verdict {
+            subject: (&open(n, "").pr).into(),
+            ..verdict_of("developer", Decision::Changes)
+        };
+        let tasks = &self.desk.tasks;
+        tasks
+            .append(TASK, &session(by), verdict.into(), None)
+            .expect("a verdict");
+    }
+
     /// The branches in line, the first one first.
     fn in_line(&self) -> Vec<String> {
         let waiting = self.judge.0.line.waiting();
@@ -3913,36 +3925,39 @@ fn the_nearest_shares_files_then_folders_and_takes_others_in() {
     assert_eq!(nearest(&[alone, none]), Some(4));
 }
 
-/// Breaks: leave out one that is large or that somebody read; or go by the files before the size, the readers or how many of
+/// Breaks: leave out one that is large or that somebody read; or go by the age before the size, the readers or how many of
 /// them there are.
 #[test]
-fn a_small_unread_request_comes_before_a_large_one_and_that_before_the_least_read() {
+fn of_as_many_shared_files_a_small_unread_request_comes_first_then_the_least_read() {
     let large = OpenPull {
         lines: 500,
-        ..open(5, "a.rs")
+        ..open(4, "a.rs")
     };
-    let crowding = Crowding::new(vec![open(12, "a.rs"), open(4, "elsewhere.rs"), large]);
+    let crowding = Crowding::new(vec![open(12, "a.rs"), open(5, "a.rs"), large]);
     let nearest = || crowding.judge.nearest(&["a.rs"]);
-    let judged = |n: u64, by: &str| {
-        let verdict = Verdict {
-            subject: (&open(n, "").pr).into(),
-            ..verdict_of("developer", Decision::Changes)
-        };
-        let tasks = &crowding.desk.tasks;
-        tasks
-            .append(TASK, &session(by), verdict.into(), None)
-            .expect("a verdict");
+    assert_eq!(nearest(), Some(5), "the older small one");
+    crowding.judged(5, "local_developer");
+    assert_eq!(nearest(), Some(12), "a join sends the reader of 5 back");
+    crowding.judged(12, "local_developer");
+    assert_eq!(nearest(), Some(4), "nobody reads the large one");
+    crowding.judged(4, "local_developer");
+    assert_eq!(nearest(), Some(4), "one reader each");
+    crowding.judged(4, "local_peer");
+    crowding.judged(5, "local_peer");
+    assert_eq!(nearest(), Some(12), "the others have two");
+}
+
+/// Break: go by the readers or the size before the files.
+#[test]
+fn a_ready_request_of_the_same_files_comes_first_though_it_is_large_and_read() {
+    let large = OpenPull {
+        lines: 500,
+        ..open(12, "a.rs")
     };
-    assert_eq!(nearest(), Some(12));
-    judged(12, "local_developer");
-    assert_eq!(nearest(), Some(4), "a join sends the reader of 12 back");
-    judged(4, "local_developer");
-    assert_eq!(nearest(), Some(5), "nobody reads the large one");
-    judged(5, "local_developer");
-    assert_eq!(nearest(), Some(5), "one reader each");
-    judged(5, "local_peer");
-    judged(12, "local_peer");
-    assert_eq!(nearest(), Some(4), "the others have two");
+    let crowding = Crowding::new(vec![large, open(4, "elsewhere.rs")]);
+    crowding.judged(12, "local_developer");
+    assert_eq!(crowding.judge.nearest(&["a.rs"]), Some(12));
+    assert_eq!(crowding.judge.nearest(&["b.rs"]), Some(4), "no file shared");
 }
 
 /// The checks of a head whose one test `stands`.
@@ -3958,8 +3973,9 @@ fn tests(state: RollupState, stands: CheckStands) -> Ci {
 }
 
 /// Tests take eight minutes here, as those of request 4 did, which goes in by itself. Breaks: name the one whose tests are more
-/// than half done, or not the one of the others whose tests are the least done; hold one back whose tests failed, which its
-/// author pushes to; send a change to one that merges within minutes where no other is open; or say nothing of the place.
+/// than half done; where none shares a file, not the one of the others whose tests are the least done; hold one back whose
+/// tests failed, which its author pushes to; send a change to one that merges within minutes where no other is open; or say
+/// nothing of the place.
 #[test]
 fn a_request_whose_tests_are_half_done_takes_no_other_in() {
     let at = |time: &str| -> Option<At> {
@@ -3978,7 +3994,7 @@ fn a_request_whose_tests_are_half_done_takes_no_other_in() {
         branch: "version-0.12.0".to_owned(),
         ..open(4, "a.rs")
     };
-    let requests = [alone, open(5, "a.rs"), open(12, "elsewhere.rs")];
+    let requests = [alone, open(5, "a.rs"), open(12, "net/a.rs")];
     let judge = |fifth: Ci, twelfth: Ci| {
         let mut crowding = Crowding::new(requests.to_vec());
         let mut github = Crowding::github(requests.to_vec());
@@ -4002,11 +4018,11 @@ fn a_request_whose_tests_are_half_done_takes_no_other_in() {
     assert_eq!(half.judge.through(12), None);
 
     let less = judge(since("10:02:00"), since("10:04:00"));
-    assert_eq!(less.judge.nearest(&["a.rs"]), Some(12), "one of eight");
+    assert_eq!(less.judge.nearest(&["b.rs"]), Some(12), "one of eight");
     let begun = judge(waits(), since("10:02:00"));
-    assert_eq!(begun.judge.nearest(&["elsewhere.rs"]), Some(5), "none yet");
+    assert_eq!(begun.judge.nearest(&["net/b.rs"]), Some(5), "none yet");
     let ahead = judge(since("10:06:00"), since("10:02:00"));
-    let named = ahead.judge.nearest(&["elsewhere.rs"]);
+    let named = ahead.judge.nearest(&["net/b.rs"]);
     assert_eq!(
         named,
         Some(5),
