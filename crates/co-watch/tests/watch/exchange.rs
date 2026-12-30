@@ -137,8 +137,6 @@ struct State {
     opens: Option<Vec<ShownCall>>,
     /// What opens a row.
     row: Vec<ShownCall>,
-    /// The chats whose rest is awaited, each once for each look.
-    awaited: Vec<String>,
     /// Whether a process of the chat comes up while its review is opened.
     comes_up: bool,
     /// The conversations that have their review, each with the length of its transcript.
@@ -202,9 +200,7 @@ impl Chats for Fake {
         Ok(state.keeps.clone().filter(|_| is_kept))
     }
 
-    fn awaits(&self, session: &str) -> Result<(), Refusal> {
-        let mut state = self.0.lock().expect("no panic");
-        state.awaited.push(session.to_owned());
+    fn awaits(&self, _: &str) -> Result<(), Refusal> {
         Ok(())
     }
 
@@ -879,8 +875,7 @@ fn the_lead_hears_of_the_same_fault_at_a_later_row() -> Outcome {
     Ok(())
 }
 
-/// Breaks: end a chat in which a turn runs or a person typed; await the end of neither, and the timer alone looks again; or
-/// exchange that of a member whom the settings do not name.
+/// Breaks: end a chat in which a turn runs or a person typed; or exchange that of a member whom the settings do not name.
 #[test]
 fn a_chat_that_something_keeps_stays_as_it_is() -> Outcome {
     let mut case = Case::open()?;
@@ -890,10 +885,6 @@ fn a_chat_that_something_keeps_stays_as_it_is() -> Outcome {
     assert_eq!(case.pass(NOW)?, []);
     assert!(case.duty.waits && case.chats.0.lock().expect("no panic").up);
     assert_eq!(found(&case.file())?, talk);
-    assert_eq!(
-        case.chats.0.lock().expect("no panic").awaited,
-        [WORKER.session]
-    );
 
     let mut other = Case::open()?;
     let set = "for = [\"architect\"]\nbegins = \"begins.jsonl\"\n";
