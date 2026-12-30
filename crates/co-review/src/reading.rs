@@ -74,6 +74,9 @@ const ENDING: &str = "-of-the-change.md";
 /// What the name of the file ends with that says of a part that it was printed: one for each, so that two calls that print
 /// at once write no file together.
 const PRINTED: &str = "-of-the-change.printed";
+/// The bytes of an output that no part takes: a shell may greet before it, and a line before and behind it tells which part
+/// it is.
+const AROUND: usize = 2_000;
 /// The most bytes that the files take which the change names and leaves as they are.
 const NAMED: usize = 30_000;
 /// The most bytes of a file that stands whole behind the change, and of the patch that takes a file away: its reader would
@@ -127,9 +130,9 @@ impl Printed {
         self.shown > limit.unwrap_or(Printed::LEAST).min(Printed::MOST)
     }
 
-    /// The most bytes of one part: a shell may greet before it, and a line before and behind it tells which part it is.
+    /// The most bytes of one part.
     pub fn part(self) -> usize {
-        self.shown - self.shown / 16
+        self.shown - AROUND
     }
 }
 
@@ -265,10 +268,36 @@ impl Parts {
         }
     }
 
-    /// The texts of all.
-    fn done(mut self) -> Vec<String> {
-        self.close();
-        self.whole
+    /// The same texts line by line, so that each part but the last is full.
+    fn filled(&self) -> Parts {
+        let mut filled = Parts::empty(self.most);
+        let texts = self.whole.iter().chain([&self.last]);
+        for line in texts.flat_map(|text| text.split_inclusive('\n')) {
+            filled.add(line);
+        }
+        filled
+    }
+
+    /// The one of the two that has fewer parts, `filled` where that saves one.
+    fn or_fewer(self, filled: Parts) -> Parts {
+        match filled.count() < self.count() {
+            true => filled,
+            false => self,
+        }
+    }
+
+    /// How many there are.
+    fn count(&self) -> usize {
+        self.whole.len() + usize::from(!self.last.is_empty())
+    }
+
+    /// The texts of all, in the fewest parts: each reading of one is a call. A text that fits into a part stands in two only
+    /// where that saves one.
+    fn done(self) -> Vec<String> {
+        let filled = self.filled();
+        let mut fewest = self.or_fewer(filled);
+        fewest.close();
+        fewest.whole
     }
 }
 
@@ -528,15 +557,19 @@ impl Reading {
         &self.parts
     }
 
-    /// The same with `text` behind it, which begins a part where the last has no room for it.
+    /// The same with `text` behind it, all in one part where it fits in one: it begins a part where the last has no room for it,
+    /// and the parts before are filled where that saves it one.
     pub fn ending(mut self, text: &str, printed: Printed) -> Reading {
         let mut parts = Parts::empty(printed.part());
         parts.last = self.parts.pop().unwrap_or_default();
         parts.whole = self.parts;
-        parts.add(text);
-        Reading {
-            parts: parts.done(),
+        let mut filled = parts.filled();
+        for parts in [&mut parts, &mut filled] {
+            parts.add(text);
         }
+        let mut parts = parts.or_fewer(filled);
+        parts.close();
+        Reading { parts: parts.whole }
     }
 
     /// The part `number`, from 1, of the text that lies in `folder`; none where it has none such.
@@ -626,7 +659,8 @@ impl Reading {
     }
 }
 
-/// What stands beside a change in the commit it leads to. Each text of a list stands in one part where it fits in one.
+/// What stands beside a change in the commit it leads to. Each text of a list stands in one part where it fits in one and that
+/// takes no part more.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Beside {
     /// For a reader who holds an earlier look: since when the text tells, and how it is read; else empty.

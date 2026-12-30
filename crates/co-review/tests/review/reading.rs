@@ -68,9 +68,9 @@ fn whole() -> Printed {
 #[test]
 fn a_part_is_of_a_size_that_its_session_shows_whole() {
     let part = |shown| printed(shown).part();
-    assert_eq!(part("128000"), 120_000);
+    assert_eq!(part("128000"), 126_000);
     assert_eq!(part("150000"), part("128000"));
-    assert_eq!(part("30000"), 28_125);
+    assert_eq!(part("30000"), 28_000);
     for unknown in ["", "many", "200"] {
         assert_eq!(part(unknown), part("30000"), "{unknown}");
     }
@@ -336,6 +336,51 @@ fn each_part_is_read_whole_and_nothing_is_lost() -> Outcome {
     });
     assert_eq!(more, [0, 1, 2]);
     Ok(())
+}
+
+/// Breaks: begin a part for a file that the one before has room for the most of, though that costs one more; cut a file where
+/// that saves none; lose, move or part a line; or part the text at the end.
+#[test]
+fn a_text_stands_in_the_fewest_parts() {
+    let limit = printed("30000");
+    let most = limit.part();
+    let of = |sizes: &[usize]| {
+        let patches = sizes.iter().enumerate();
+        let patches = patches.map(|(n, size)| patch(&format!("f{n}/a.rs"), *size));
+        Reading::of(
+            "about it\n",
+            &patches.collect::<String>(),
+            &Beside::default(),
+            limit,
+        )
+    };
+    let two_thirds = most * 2 / 3;
+    let three = of(&[two_thirds; 3]);
+    assert_eq!(
+        three.parts().len(),
+        3,
+        "each has a part, and two are too few"
+    );
+    let whole = |part: &String| part.matches("diff --git").count() == 1;
+    assert!(three.parts().iter().all(whole), "none is cut for nothing");
+
+    let sizes = [two_thirds; 4];
+    let four = of(&sizes);
+    assert_eq!(four.parts().len(), 3);
+    assert!(
+        four.parts()
+            .iter()
+            .all(|part| part.len() <= most && part.ends_with('\n'))
+    );
+    let text = four.parts().concat();
+    let patches = sizes.iter().enumerate();
+    let patches = patches.map(|(n, size)| patch(&format!("f{n}/a.rs"), *size));
+    assert!(text.ends_with(&patches.collect::<String>()));
+
+    let form = "- a question\n".repeat(most / 2 / 13);
+    let ended = of(&[two_thirds; 2]).ending(&form, limit);
+    assert_eq!(ended.parts().len(), 2, "the parts before are filled for it");
+    assert!(ended.parts()[1].ends_with(&form));
 }
 
 /// Breaks: make a part that one read does not take of a line longer than it; cut such a line without a word; or show the bytes
