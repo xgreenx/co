@@ -56,7 +56,7 @@ impl Common<'_> {
         let decisions = Arc::new(StoreDecisions::of(
             Arc::clone(self.daemon.store.reading()),
             self.staff.clone(),
-            self.daemon.build.clone(),
+            self.daemon.settings.clone(),
             self.room.clone(),
             self.clock.clone(),
         ));

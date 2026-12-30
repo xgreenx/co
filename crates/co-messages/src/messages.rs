@@ -54,6 +54,7 @@ use serde::Serialize;
 use record::{
     Awaited,
     AwaitedLater,
+    EXCHANGE,
     Ending,
     Merge,
     MergeLine,
@@ -398,6 +399,19 @@ impl Awaited {
 }
 
 impl Sent {
+    /// Whether the watcher's `duty` told it at `since` or later.
+    pub fn is_told(&self, duty: &str, since: At) -> bool {
+        let told = self.teller.as_ref().map(|teller| &*teller.duty);
+        self.at >= since && told == Some(duty)
+    }
+
+    /// Whether a chat hears it that holds a conversation lent at `since`: what that is asked, the owner's word and the
+    /// watcher's of a hold. All else is its member's own and waits.
+    pub fn reaches_lent(&self, since: At) -> bool {
+        let is_hold = self.sender == WATCHER && self.text == *HELD;
+        self.is_told(EXCHANGE, since) || self.word().is_some() || is_hold
+    }
+
     /// When it reaches its recipient: as logged, or for an older line as it did then, at once for a
     /// message, an answer and any notice of the watcher's.
     pub fn wakes(&self) -> Wake {

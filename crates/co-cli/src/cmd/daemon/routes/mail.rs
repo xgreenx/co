@@ -8,6 +8,7 @@ use co_messages::{
         EndedRoute,
         FindRoute,
         InboxRoute,
+        LentRoute,
         ReadRoute,
         ShowRoute,
     },
@@ -59,6 +60,10 @@ impl Common<'_> {
                 identify.clone(),
             )),
             Arc::new(Served::<EndedRoute, _>::of(
+                reading.clone(),
+                identify.clone(),
+            )),
+            Arc::new(Served::<LentRoute, _>::of(
                 reading.clone(),
                 identify.clone(),
             )),

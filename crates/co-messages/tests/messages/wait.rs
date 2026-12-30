@@ -221,7 +221,7 @@ impl Hearing for Ear {
 }
 
 impl Heard for &Ear {
-    fn heard(&self, sent: &Sent) -> bool {
+    fn heard(&self, _: &CompanySession, sent: &Sent) -> bool {
         self.managers
             .as_ref()
             .is_none_or(|managers| managers.contains(&sent.sender))

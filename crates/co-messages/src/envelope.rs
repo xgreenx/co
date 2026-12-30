@@ -911,6 +911,16 @@ pub struct Told {
     pub sent: SentTo,
 }
 
+/// `msg.lent`: whether the caller's chat holds a conversation that is lent to it for a summary.
+pub struct LentRoute;
+
+impl Route for LentRoute {
+    const NAME: &'static str = "msg.lent";
+    type Ask = ();
+    type Answer = bool;
+    const WRITES: bool = false;
+}
+
 /// `msg.stands`: the line the caller reads first while something keeps it from its work, which `co msg inbox` and
 /// `co msg wait` print before their own output: the owner's hold of the staff, else co-session's `Stopped::line` for a
 /// person's stop of the caller, with the staff's names.

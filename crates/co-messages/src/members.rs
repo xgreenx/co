@@ -17,11 +17,13 @@ use std::{
 };
 
 use co_core::{
+    At,
     Build,
     CompanyRoles,
     CompanySession,
     DEVELOPER,
     FileStamp,
+    MANAGER,
     Pid,
     Refusal,
     Repo,
@@ -122,6 +124,12 @@ pub trait Staff: Send + Sync {
         Ok(None)
     }
 
+    /// The members whose chats hold a conversation that is lent to them for a summary, by session, each since when. A staff that
+    /// reads no roster knows none.
+    fn lent(&self) -> Result<BTreeMap<String, At>, Refusal> {
+        Ok(BTreeMap::new())
+    }
+
     /// How `action` stands now. A staff that reads no tasks knows none.
     fn told(&self, _action: &Action) -> Result<Told, Refusal> {
         Ok(Told {
@@ -156,6 +164,11 @@ impl Staff for ReadStore {
         Ok(Reach {
             directory: Arc::new(Directory::of(listing.iter(), &roster)),
         })
+    }
+
+    fn researches(&self) -> Result<BTreeSet<Action>, Refusal> {
+        let roster = self.roster().map_err(Reach::unread)?;
+        Ok(roster.researches().cloned().collect())
     }
 
     fn exchanged(&self, set: &SettingsSet) -> Result<BTreeSet<String>, Refusal> {
@@ -405,14 +418,20 @@ impl Staff for KeptStaff {
 
     fn researches(&self) -> Result<BTreeSet<Action>, Refusal> {
         let roster = self.members()?.roster;
-        let given = roster.given().into_iter();
-        let given = given.filter(|action| matches!(action.act, Act::Research(_)));
-        Ok(given.cloned().collect())
+        Ok(roster.researches().cloned().collect())
     }
 
     fn rows(&self, task: &TaskId) -> Result<Vec<String>, Refusal> {
         let plan = self.store.plan(task.as_str()).map_err(Refusal::of)?;
         Ok(plan.rows().iter().map(|row| row.id().to_owned()).collect())
+    }
+
+    fn lent(&self) -> Result<BTreeMap<String, At>, Refusal> {
+        let roster = self.members()?.roster;
+        let lent = roster.lent.iter();
+        Ok(lent
+            .map(|(session, lent)| (session.clone(), lent.at))
+            .collect())
     }
 
     /// The work on a row is in the role of whoever has it, whichever one is typed; a change stands under its one name.
@@ -501,6 +520,15 @@ pub struct Sits {
 pub trait Holding {
     /// Who has `row`: who took it, else the first member that it is meant for.
     fn holder<'r>(&self, row: &Row, roster: &'r Roster) -> Option<&'r Member>;
+
+    /// Where a word about `planned`, which is open and called `row`, is read: with the team lead or manager who has it, by
+    /// session, since no message waits at a lead's row; else at the row.
+    fn reader_of(&self, planned: &Row, row: &str, roster: &Roster) -> String {
+        let holder = self.holder(planned, roster);
+        let lead =
+            holder.filter(|holder| [MANAGER, TEAM_LEAD].contains(&holder.role.as_str()));
+        lead.map_or_else(|| row.to_owned(), |lead| lead.session.clone())
+    }
 
     /// The work on `planned`, called `row`: in the role of whoever has it, else in the one that it is free for; a
     /// developer's where the plan tells neither.

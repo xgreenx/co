@@ -15,17 +15,12 @@ use std::{
 };
 
 use co_core::{
-    ARCHITECT,
     At,
-    Build,
     Clock,
     CompanySession,
-    DEVELOPER,
     FileStamp,
     HookRoom,
-    REVIEWER,
     Refusal,
-    SECURITY_AUDITOR,
     TaskId,
     Whole as _,
     company::OWNER,
@@ -50,7 +45,9 @@ use co_ledger::{
 };
 use co_store::{
     Plan,
+    action::Action,
     log::LogRow as _,
+    settings::Settings,
     stamp::UtcDay as _,
     store::{
         CURRENT,
@@ -135,8 +132,8 @@ pub struct StoreDecisions {
     store: Arc<ReadStore>,
     /// The tasks each member is on.
     staff: Arc<KeptStaff>,
-    /// Which project each repository is part of.
-    build: Build,
+    /// Which project each repository is part of, and whose chats go from piece to piece.
+    settings: Settings,
     /// The daemon's mailroom, which keeps how far each member was shown them.
     room: Arc<Room>,
     clock: Arc<dyn Clock + Send + Sync>,
@@ -149,6 +146,8 @@ pub struct StoreDecisions {
 struct Looked {
     /// The store's journal before it.
     journal: FileStamp,
+    /// What its chat ran.
+    action: Option<Action>,
     log: Option<LogEnd>,
 }
 
@@ -161,6 +160,11 @@ struct Look {
     log: Option<LogEnd>,
     /// The line of the last time; none for a member nothing was ever shown to.
     last: Option<DecisionsShown>,
+    /// How far the conversation that its chat runs holds those wider than for one task: where no line tells of that one, or
+    /// the chat keeps one conversation for all, as far as the member was shown them anywhere. None where it never was.
+    wide: Option<u64>,
+    /// Whether a line tells how far that conversation holds them.
+    is_marked: bool,
     shown: DecisionsShown,
     /// Its open rows that a stop of the owner's holds, whose decisions wait.
     stopped: OwnRows,
@@ -172,7 +176,7 @@ impl StoreDecisions {
     pub fn of(
         store: Arc<ReadStore>,
         staff: Arc<KeptStaff>,
-        build: Build,
+        settings: Settings,
         room: Arc<Room>,
         clock: Arc<dyn Clock + Send + Sync>,
     ) -> StoreDecisions {
@@ -180,7 +184,7 @@ impl StoreDecisions {
             ledger: KeptLedger::of(Arc::clone(&store)),
             store,
             staff,
-            build,
+            settings,
             room,
             clock,
             looked: Mutex::default(),
@@ -247,9 +251,19 @@ impl StoreDecisions {
     /// `member`'s look at `now`.
     fn look(&self, member: &CompanySession, now: Timestamp) -> Result<Look, Refusal> {
         let (ledger, log) = self.ledger()?;
-        let last = self
-            .room
-            .read(|mailroom| mailroom.decisions_shown(member.as_str()).cloned());
+        let exchanged = self.is_exchanged(member)?;
+        let (last, action, marked) = self.room.read(|mailroom| {
+            let last = mailroom.decisions_shown(member.as_str()).cloned();
+            let action = mailroom.run_by(member.as_str()).cloned();
+            let marked = match &action {
+                Some(action) if exchanged => {
+                    mailroom.wide_shown_at(member.as_str(), action)
+                }
+                _ => last.as_ref().map(|last| last.wide),
+            };
+            (last, action, marked)
+        });
+        let wide = marked.unwrap_or_else(|| last.as_ref()?.wide);
         let (mut rows, plans) = self.rows(member)?;
         let roster = self.store.roster()?;
         let stopped = match &roster.hold {
@@ -263,20 +277,22 @@ impl StoreDecisions {
             up_to: ledger.lines(),
             rows,
             wide: Some(ledger.lines()),
+            action,
             at: At::exact(now),
         };
         Ok(Look {
             ledger,
             log,
             last,
+            wide,
+            is_marked: marked.is_some(),
             shown,
             stopped,
             plans,
         })
     }
 
-    /// Whether the chat of `member`, whose role works on rows and reviews, runs none of them now. Any other role would wait for
-    /// good.
+    /// Whether the chat of `member`, which goes from piece to piece, runs none now. Any other one would wait for good.
     fn is_between_pieces(&self, member: &CompanySession) -> Result<bool, Refusal> {
         let runs_nothing = |mailroom: &Mailroom| {
             mailroom.knows_runners() && mailroom.run_by(member.as_str()).is_none()
@@ -284,11 +300,13 @@ impl StoreDecisions {
         if !self.room.read(runs_nothing) {
             return Ok(false);
         }
-        let directory = self.staff.reach()?.directory;
-        let mut roles = directory.held_by(member.as_str());
-        let has_pieces =
-            |role| [DEVELOPER, REVIEWER, ARCHITECT, SECURITY_AUDITOR].contains(&role);
-        Ok(!directory.leads_work(member.as_str()) && roles.any(has_pieces))
+        self.is_exchanged(member)
+    }
+
+    /// Whether the chat of `member` goes on with its next piece in the conversation of that piece.
+    fn is_exchanged(&self, member: &CompanySession) -> Result<bool, Refusal> {
+        let exchanged = self.staff.exchanged(&self.settings.now())?;
+        Ok(exchanged.contains(member.as_str()))
     }
 
     /// Of `look`'s decisions those that hold at `now` and were not shown by `since`.
@@ -310,19 +328,18 @@ impl StoreDecisions {
         )
     }
 
-    /// Of `look`'s decisions those that hold for `member` wider than for one task and came since it last heard of such
-    /// ones; none for a member that never did, whose start tells how many there are.
+    /// Of `look`'s decisions those that hold for `member` wider than for one task and came since the conversation that
+    /// its chat runs last had such ones; none for a member that never did, whose start tells how many there are.
     fn wide<'l>(
         &self,
         member: &CompanySession,
         look: &'l Look,
         now: Timestamp,
     ) -> Result<Vec<Held<'l>>, Refusal> {
-        let last = look.last.as_ref().and_then(|last| last.wide);
-        let Some(up_to) = last.filter(|up_to| *up_to < look.ledger.lines()) else {
+        let Some(up_to) = look.wide.filter(|up_to| *up_to < look.ledger.lines()) else {
             return Ok(Vec::new());
         };
-        let projects = Projects::of(&self.build)?;
+        let projects = Projects::of(&self.settings.now().build)?;
         let work = self.staff.read(|index, _| {
             Work::of(
                 index
@@ -339,8 +356,9 @@ impl StoreDecisions {
         Ok(look.ledger.unheard(&work, heard, &self.moment(look, now)))
     }
 
-    /// Logs `shown`, and with it a notice of each of `texts`, unless another look recorded one since `last`; whether it did. The
-    /// notice lies at what the member's chat runs, so that conversation holds it, and with the member while that runs nothing.
+    /// Logs `shown`, and with it a notice of each of `texts`, unless another look recorded one since `last` or the member's chat
+    /// went on to something else since; whether it did. The notice lies at what that chat runs, so that conversation holds it, and
+    /// with the member while it runs nothing.
     fn record(
         &self,
         shown: DecisionsShown,
@@ -350,10 +368,12 @@ impl StoreDecisions {
         self.room
             .append(
                 |mailroom| {
-                    if mailroom.decisions_shown(&shown.member) != last {
+                    let runs = mailroom.run_by(&shown.member);
+                    if mailroom.decisions_shown(&shown.member) != last
+                        || runs != shown.action.as_ref()
+                    {
                         return Ok::<_, Refusal>((Vec::new(), false));
                     }
-                    let runs = mailroom.run_by(&shown.member);
                     let notice = |text| {
                         let notice = WatcherNotice::to_member(
                             &shown.member,
@@ -378,14 +398,18 @@ impl StoreDecisions {
 }
 
 impl Decisions for StoreDecisions {
-    /// Of two looks at one moment only one sends the notice. While the store's journal stands as at the member's
-    /// last look, as at most commands it runs, nothing else is read. A store without a journal is read each time.
+    /// Of two looks at one moment only one sends the notice. While the store's journal stands and the member's
+    /// chat runs the same as at its last look, as at most commands it runs, nothing else is read. A store without a journal is
+    /// read each time.
     fn tell(&self, member: &CompanySession) -> Result<Option<LogEnd>, Refusal> {
         let journal = self.journal()?;
+        let action = self
+            .room
+            .read(|mailroom| mailroom.run_by(member.as_str()).cloned());
         let looked = self.looked.lock().whole();
         if let Some(looked) = looked
             .get(member)
-            .filter(|last| Some(last.journal) == journal)
+            .filter(|last| Some(last.journal) == journal && last.action == action)
         {
             return Ok(looked.log.clone());
         }
@@ -406,14 +430,17 @@ impl Decisions for StoreDecisions {
         let texts: Vec<String> = texts.collect();
         // A row given up is no news, but a row that comes back to its owner is.
         let last = look.last.as_ref();
-        let kept =
-            last.is_some_and(|last| last.rows == look.shown.rows && last.wide.is_some());
+        let kept = look.is_marked
+            && look.wide.is_some()
+            && last.is_some_and(|last| last.rows == look.shown.rows);
         let news = !texts.is_empty() || !kept;
         // Where another look came first, which may have read less, the next post looks again.
+        let action = look.shown.action.clone();
         let told = !news || self.record(look.shown, look.last.as_ref(), texts)?;
         if let Some(journal) = journal.filter(|_| told) {
             let looked = Looked {
                 journal,
+                action,
                 log: look.log.clone(),
             };
             self.looked.lock().whole().insert(member.clone(), looked);
@@ -429,9 +456,7 @@ impl Decisions for StoreDecisions {
         let now = self.clock.now();
         let mut look = self.look(member, now)?;
         // This text has none of the wider ones, so those that came since still come as a message.
-        if let Some(last) = &look.last {
-            look.shown.wide = last.wide.or(look.shown.wide);
-        }
+        look.shown.wide = look.wide.or(look.shown.wide);
         let held = self.held(&look, None, now);
         let list = List {
             which: Which::InForce,

@@ -809,7 +809,8 @@ fn a_pass_with_nothing_to_say_reads_no_steps() {
 }
 
 /// Breaks: let the time run while the builder is on another row, and it ends unheard as done; ask them by name, and their chat
-/// reads it at the other row; end the row as soon as they are back; or wait for them for ever.
+/// reads it at the other row; end the row as soon as they are back; wait for them for ever; or end it with no word of the open
+/// step, which nobody then misses.
 #[test]
 fn the_question_waits_at_its_row_for_a_builder_that_is_on_another_one() {
     let menu = "developer/work/T-0001/Menu";
@@ -820,6 +821,7 @@ fn the_question_waits_at_its_row_for_a_builder_that_is_on_another_one() {
     };
     for comes_back in [true, false] {
         let mut case = Case::merged();
+        *case.kept.word.lock().unwrap() = "It is done.".to_owned();
         case.steps(&["Write the page", "Print it", "live: the page is seen"], 1);
         runs(&case, till);
         let to: Vec<String> = case.told().into_iter().map(|(to, _)| to).collect();
@@ -838,7 +840,16 @@ fn the_question_waits_at_its_row_for_a_builder_that_is_on_another_one() {
         } else {
             case.desk.at("2026-12-17T11:05:00Z");
         }
-        assert_eq!((case.told(), case.ended()), (vec![], true), "{comes_back}");
+        let open = match comes_back {
+            true => "",
+            false => {
+                "\nIts builder went on to something else and did not say whether more is to come. This step is open: Print it\n\
+                 Is it missing? `bin/co look fails T-0001 Menu \"<what is missing>\"` frees the row again."
+            }
+        };
+        let said: Vec<String> = case.told().into_iter().map(|(_, text)| text).collect();
+        assert_eq!(said, [format!("It is done.{open}")]);
+        assert!(case.ended(), "{comes_back}");
     }
 }
 
