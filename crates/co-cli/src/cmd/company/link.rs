@@ -316,7 +316,7 @@ impl Command for LinkArgs {
                 .chain(mended.map(String::as_str))
                 .map(str::to_owned)
                 .collect();
-            co.row_to_see(&id, &url, &row, &more, words)?;
+            co.row_to_see(&id, &url, (&row, &more), words)?;
         }
         let linking = co.may_link(id.as_str(), &url)?;
         if linking == Linking::Again && !co.awaits_link(&id, &url.repo)? {

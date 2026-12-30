@@ -140,8 +140,7 @@ impl Company<'_> {
         &self,
         task_id: &TaskId,
         pr: &PullRequestRef,
-        named: &[String],
-        more: &[String],
+        (named, more): (&[String], &[String]),
         words: &LookWords,
     ) -> Result<String, CompanyError> {
         let LookWords { how, shows } = words;
@@ -181,7 +180,7 @@ impl Company<'_> {
         named: &[String],
         words: &LookWords,
     ) -> Result<(), CompanyError> {
-        let row = self.row_to_see(task_id, pr, named, &[], words)?;
+        let row = self.row_to_see(task_id, pr, (named, &[]), words)?;
         let LookWords { how, shows } = words;
         let look = PrLook {
             url: pr.clone().into(),
