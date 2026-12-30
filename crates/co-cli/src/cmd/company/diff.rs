@@ -308,7 +308,7 @@ impl DiffArgs {
     ) -> Result<ToRead, Refusal> {
         let asked = DiffArgs {
             change: ChangeName::PullRequest(pull.reference.clone()),
-            clone: PathBuf::from("."),
+            clone: place.folder().to_owned(),
             since: look.is_none() && wanted == Scope::Since,
             on_behalf: None,
             into: Some(PathBuf::new()),

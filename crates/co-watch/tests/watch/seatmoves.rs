@@ -32,6 +32,7 @@ use co_messages::{
     },
     msg::runs::Sitting as _,
 };
+use co_session::shown::ShownCall;
 use co_store::{
     action::Action,
     roster::{
@@ -50,9 +51,11 @@ use co_watch::{
     conversations::{
         Conversations,
         exchange::{
+            Came,
             Chats,
             Exchange,
             Next,
+            Opens,
             Told,
         },
     },
@@ -157,6 +160,19 @@ impl Chats for AtRest {
     }
 }
 
+/// Each member takes its review itself.
+struct Unopened;
+
+impl Opens for Unopened {
+    fn opens(&self, _: Came<'_>) -> Result<Vec<ShownCall>, Refusal> {
+        Ok(Vec::new())
+    }
+
+    fn has(&self, _: &str, _: &[ShownCall], _: u64) -> Result<(), Refusal> {
+        Ok(())
+    }
+}
+
 /// The seats of a request, and the chats of its author and of a peer.
 struct Case {
     seats: Seats,
@@ -193,6 +209,7 @@ impl Case {
                 settings: seats.duty.settings.now(),
                 row: None,
             },
+            opens: Box::new(Unopened),
             noted: Vec::new(),
             rung: Bell::hung().1,
             waits: false,

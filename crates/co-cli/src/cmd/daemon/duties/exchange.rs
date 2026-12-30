@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
-use co_core::Refusal;
+use co_core::{
+    Env,
+    Refusal,
+};
 use co_watch::conversations::exchange::Exchange;
 
 use super::Starting;
@@ -10,6 +13,10 @@ use crate::cmd::{
         exchanging::{
             ChatProcesses,
             LiveChats,
+        },
+        opening::{
+            Reader,
+            TakesReviews,
         },
         serves::Serves,
     },
@@ -45,6 +52,17 @@ impl Starting<'_> {
                     home: daemon.home.clone(),
                 },
             },
+            opens: Box::new(TakesReviews {
+                seats: self.common.seat_takes(),
+                runs: self.common.runs_told(),
+                reader: Reader {
+                    store: Arc::clone(&daemon.store),
+                    build: daemon.build.clone(),
+                    env: Env::current(),
+                },
+                seat: self.common.own_seat.clone(),
+                home: daemon.home.clone(),
+            }),
             noted: NOTED.to_vec(),
             rung: next_heard.clone(),
             waits: false,

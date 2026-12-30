@@ -78,6 +78,7 @@ use co_messages::{
         shown::Shown,
     },
 };
+use co_session::shown::ShownCall;
 use co_store::{
     action::Action,
     roster::{
@@ -91,9 +92,11 @@ use co_watch::{
     conversations::{
         Conversations,
         exchange::{
+            Came,
             Chats,
             Exchange,
             Next,
+            Opens,
             Told,
         },
     },
@@ -234,6 +237,19 @@ impl Chats for Stops {
     }
 }
 
+/// Each member takes its review itself.
+pub(crate) struct Unopened;
+
+impl Opens for Unopened {
+    fn opens(&self, _: Came<'_>) -> Result<Vec<ShownCall>, Refusal> {
+        Ok(Vec::new())
+    }
+
+    fn has(&self, _: &str, _: &[ShownCall], _: u64) -> Result<(), Refusal> {
+        Ok(())
+    }
+}
+
 /// The process of a chat, which ends with the test.
 struct Process(Child);
 
@@ -309,6 +325,7 @@ impl Way {
                 chats,
                 stop: Mutex::default(),
             },
+            opens: Box::new(Unopened),
             noted: NOTED.to_vec(),
             rung: Bell::hung().1,
             waits: false,

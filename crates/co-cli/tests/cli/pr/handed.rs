@@ -28,20 +28,25 @@ use std::{
     },
 };
 
-use co_cli::cmd::hook::{
-    NOTED,
-    lines::Lines,
-    post::Conversation,
+use co_cli::cmd::{
+    daemon::opening::Reader,
+    hook::{
+        NOTED,
+        lines::Lines,
+        post::Conversation,
+    },
 };
 use co_core::{
     At,
     Build,
     Decision,
+    Env,
     Home,
     MergesWithoutOwner,
     PrRow,
     PullRequestRef,
     Refusal,
+    Scope,
     daemon::StoreId,
 };
 use co_fixtures::{
@@ -76,8 +81,10 @@ use co_store::{
     },
 };
 use co_watch::{
+    calls::Taken,
     conversations::exchange::{
         self,
+        Came,
         Exchange,
         Next,
     },
@@ -99,7 +106,10 @@ use super::{
     QUESTIONS,
     TAKEN,
 };
-use crate::ran::Ran;
+use crate::{
+    ran::Ran,
+    wholeway::Unopened,
+};
 
 /// What the author writes in place of each blank.
 const SAID: &[(&str, &str)] = &[
@@ -935,6 +945,73 @@ fn a_later_take_prints_what_is_new_to_its_conversation() -> Result<(), Box<dyn E
     Ok(())
 }
 
+/// The daemon takes a review for the chat that came to it. Breaks: print another text than the member's own take; leave a part
+/// out; take the daemon for the reader; or say that a review stands there whose change could not be read.
+#[test]
+fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    let long: String = (0..9_000)
+        .map(|line| format!("line {line} of it\n"))
+        .collect();
+    case.gh(&checkout.commit("a.txt", &long), &base);
+    case.linked(NEW);
+    let origin = format!("https://github.com/{REPO}.git");
+    git(&checkout.path(), &["remote", "add", "origin", &origin]);
+    let heard = Heard::peer(&case);
+    heard.goes_on("{}")?;
+    let call = case.call("peer", &[], &checkout.path());
+    let env = call.get_envs();
+    let env = env.filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())));
+    // The daemon's own names no session.
+    let env = env.filter(|(name, _)| !name.to_string_lossy().starts_with("CLAUDE"));
+    let reader = Reader {
+        store: Arc::clone(case.folder.shared()),
+        build: Build::compiled(),
+        env: Env(env.collect()),
+    };
+    let action = Action::review("developer", pull(NEW).into());
+    let folder = checkout.path();
+    let session = heard.session();
+    let came = |folder| Came {
+        session: &session,
+        conversation: heard.conversation,
+        folder,
+        action: &action,
+    };
+    let taken = Taken {
+        change: pull(NEW).into(),
+        said: TAKEN.to_owned(),
+        reads: Scope::Whole,
+        action: Some(action.clone()),
+        moves: false,
+    };
+    let folder = folder.to_str().ok_or("a path")?;
+    let calls = reader.takes(came(folder), taken.clone(), &[])?;
+    let [first, .., last] = &calls[..] else {
+        return Err(format!("{} calls", calls.len()).into());
+    };
+    assert_eq!(first.command, format!("co pr take {NEW}"));
+    assert_eq!(
+        last.command,
+        format!("{} --part {}", first.command, calls.len())
+    );
+    assert!(first.printed.contains(TAKEN), "{}", first.printed);
+    assert!(
+        last.printed.contains("Your review's form: "),
+        "{}",
+        last.printed
+    );
+    let all: String = calls.iter().map(|call| call.printed.as_str()).collect();
+    assert!(all.contains("+line 0 of it\n") && all.contains("+line 8999 of it\n"));
+
+    fs::write(case.tools.path().join("gh"), "#!/bin/sh\nexit 1\n")?;
+    assert_eq!(reader.takes(came(folder), taken, &[])?, []);
+    Ok(())
+}
+
 /// Breaks: tell a new conversation that its member read the change before; print the summary to one that has the look still;
 /// leave it out for one that has nothing else;
 /// or say that a commit was printed to one which the other alone has.
@@ -1145,6 +1222,7 @@ impl Daemon {
                 conversations: conversations.into(),
                 up: AtomicBool::new(true),
             },
+            opens: Box::new(Unopened),
             noted: NOTED.to_vec(),
             rung: Bell::hung().1,
             waits: false,

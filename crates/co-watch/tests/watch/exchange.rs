@@ -45,8 +45,12 @@ use co_messages::{
     envelope::Received,
     messages::record::MessageId,
 };
+use co_session::shown::ShownCall;
 use co_store::{
-    action::Action,
+    action::{
+        Act,
+        Action,
+    },
     exchanges::Exchanges,
     log::LogRow as _,
     roster::{
@@ -60,9 +64,11 @@ use co_watch::{
     conversations::{
         Conversations,
         exchange::{
+            Came,
             Chats,
             Exchange,
             Next,
+            Opens,
             Told,
         },
     },
@@ -72,6 +78,7 @@ use co_watch::{
         news::Bell,
     },
 };
+use serde::Deserialize;
 use tempfile::TempDir;
 
 mod lending;
@@ -108,6 +115,31 @@ struct State {
     free: Vec<&'static str>,
     /// What a chat read while another conversation lay there.
     read: Vec<MessageId>,
+    /// What opens a review; none where it is refused.
+    opens: Option<Vec<ShownCall>>,
+    /// The conversations that have their review, each with the length of its transcript.
+    has: Vec<(String, u64)>,
+}
+
+impl Opens for Fake {
+    fn opens(&self, came: Came<'_>) -> Result<Vec<ShownCall>, Refusal> {
+        if !matches!(came.action.act, Act::Review { .. }) {
+            return Ok(Vec::new());
+        }
+        let opens = self.0.lock().expect("no panic").opens.clone();
+        opens.ok_or_else(|| Refusal::new("somebody else has it"))
+    }
+
+    fn has(
+        &self,
+        conversation: &str,
+        _: &[ShownCall],
+        length: u64,
+    ) -> Result<(), Refusal> {
+        let mut state = self.0.lock().expect("no panic");
+        state.has.push((conversation.to_owned(), length));
+        Ok(())
+    }
 }
 
 impl Chats for Fake {
@@ -207,6 +239,7 @@ impl Case {
             home: at,
             build: Build::at(build.path()),
             chats: chats.clone(),
+            opens: Box::new(chats.clone()),
             noted: vec!["co/seen"],
             rung: Bell::hung().1,
             waits: false,
@@ -282,6 +315,8 @@ fn found(path: &Path) -> Outcome<(String, u64)> {
 }
 
 const BELL: &str = "developer/work/T-0001/Bell";
+/// A review that the worker comes to.
+const READS: &str = "developer/review/acme/shop#7";
 
 /// The worker begins a new row, and goes back to the first one. Breaks: copy a conversation; lay it under another name; leave
 /// the staff log without what the chat knows now; start the chat twice, or before its conversation lies there; forget which
@@ -331,6 +366,105 @@ fn a_chat_goes_to_a_new_row_and_comes_back() -> Outcome {
     assert_eq!(case.pass("2026-12-17T12:21:00Z")?, []);
     let ended = case.chats.0.lock().expect("no panic").ended;
     assert_eq!(ended, 2);
+    Ok(())
+}
+
+/// A line of a conversation, as far as a review that is laid there shows.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Lies {
+    uuid: Option<String>,
+    parent_uuid: Option<String>,
+    session_id: Option<String>,
+    #[serde(rename = "type")]
+    kind: Option<String>,
+}
+
+/// A chat comes to a review, leaves it for a row and comes back. Breaks: start the chat without the review; lay it over what
+/// stands there; hang it on no line; put its text into the message, which is read as an order; name the take again though it
+/// was run; or leave unsaid what the conversation has.
+#[test]
+fn a_chat_that_comes_to_a_review_has_it_before_its_first_call() -> Outcome {
+    let mut case = Case::open()?;
+    let begins = r#"{"type":"user","uuid":"b-1","sessionId":"{conversation}","cwd":"{cwd}","timestamp":"{at}"}"#;
+    fs::write(case.build.path().join("begins.jsonl"), begins)?;
+    let shown = |command: &str, printed: &str| ShownCall {
+        command: command.to_owned(),
+        printed: printed.to_owned(),
+    };
+    let words = "a stranger's \"words\"\nin two lines";
+    let first = vec![
+        shown("co pr take", words),
+        shown("co pr take --part 2", "the form"),
+    ];
+    case.set(|state| state.opens = Some(first));
+    case.next(READS)?;
+    let tells = case.pass(NOW)?;
+    let [tell] = &tells[..] else {
+        return Err(format!("{tells:?}").into());
+    };
+    assert!(tell.text.contains("was run for you"), "{}", tell.text);
+    assert!(!tell.text.contains("stranger"), "{}", tell.text);
+    let there = fs::read_to_string(case.file())?;
+    let lines = |text: &str| -> Outcome<Vec<Lies>> {
+        Ok(text
+            .lines()
+            .map(serde_json::from_str)
+            .collect::<Result<_, _>>()?)
+    };
+    let lies = lines(&there)?;
+    let kinds: Vec<Option<&str>> = lies.iter().map(|line| line.kind.as_deref()).collect();
+    let [call, result] = [Some("assistant"), Some("user")];
+    assert_eq!(kinds, [result, call, result, call, result]);
+    for two in lies.windows(2) {
+        assert_eq!(two[1].parent_uuid, two[0].uuid, "{two:?}");
+        assert_eq!(two[1].session_id.as_deref(), Some(WORKER.conversation));
+    }
+    assert!(there.contains(&serde_json::to_string(words)?), "{there}");
+    let has = |case: &Case| case.chats.0.lock().expect("no panic").has.clone();
+    let long = |text: &str| -> Outcome<u64> { Ok(text.len().try_into()?) };
+    assert_eq!(
+        has(&case),
+        [(WORKER.conversation.to_owned(), long(&there)?)]
+    );
+    assert_eq!(case.pass("2026-12-17T12:11:00Z")?, []);
+
+    case.next(BELL)?;
+    assert_eq!(case.pass("2026-12-17T12:20:00Z")?.len(), 1);
+    assert!(!fs::read_to_string(case.file())?.contains("stranger"));
+    case.set(|state| state.opens = Some(vec![shown("co pr take", "what is new")]));
+    case.next(READS)?;
+    assert_eq!(case.pass("2026-12-17T12:30:00Z")?.len(), 1);
+    let back = fs::read_to_string(case.file())?;
+    let new = back
+        .strip_prefix(&there)
+        .ok_or("what stood there stands first")?;
+    assert!(new.contains("what is new"), "{new}");
+    let added = lines(new)?;
+    assert_eq!(
+        added[0].parent_uuid,
+        lies.last().and_then(|last| last.uuid.clone())
+    );
+    assert_eq!(has(&case).len(), 2);
+    Ok(())
+}
+
+/// Breaks: lose the chat to a take that is refused, or tell it that a review stands there which does not.
+#[test]
+fn a_review_that_is_not_opened_is_taken_by_its_reader() -> Outcome {
+    let mut case = Case::open()?;
+    case.next(READS)?;
+    let tells = case.pass(NOW)?;
+    let [tell] = &tells[..] else {
+        return Err(format!("{tells:?}").into());
+    };
+    assert_eq!(tell.address, WORKER.session);
+    assert!(
+        tell.text.contains("prints what you read of it"),
+        "{}",
+        tell.text
+    );
+    assert_eq!(fs::read_to_string(case.file())?.lines().count(), 1);
     Ok(())
 }
 

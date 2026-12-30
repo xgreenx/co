@@ -162,6 +162,8 @@ use nix::{
 };
 use tempfile::TempDir;
 
+use crate::wholeway::Unopened;
+
 const MANAGER: &str = "local_mgr";
 const DEV: &str = "local_dev";
 /// The Claude conversation the developer's session runs.
@@ -1118,6 +1120,7 @@ fn the_ringer_finds_the_folder_of_a_chat_that_was_exchanged() -> Result<(), Box<
                 read: Vec::new(),
             }],
         },
+        opens: Box::new(Unopened),
         noted: Vec::new(),
         rung: Bell::hung().1,
         waits: false,

@@ -101,17 +101,22 @@ impl Company<'_> {
         }
     }
 
+    /// The asks `owed` at `action` as lines to print.
+    pub(crate) fn owes(action: &NamedAction, owed: &[Owed]) -> String {
+        if owed.is_empty() {
+            return String::new();
+        }
+        let asks: String = owed.iter().map(Owed::to_string).collect();
+        format!(
+            "Asks at {action} that were read and not answered. They wait for you now:{asks}\n"
+        )
+    }
+
     /// The asks at `action`, which the caller just took, that were read there and not answered, as lines to print. One that
     /// nobody read comes with the next hook.
     pub(crate) fn owed_at(&self, action: &NamedAction) -> Result<String, Refusal> {
         Ok(match ask::<OwedAtRoute>(self.daemon()?, action, ANSWER) {
-            Ok(owed) if owed.is_empty() => String::new(),
-            Ok(owed) => {
-                let asks: String = owed.iter().map(Owed::to_string).collect();
-                format!(
-                    "Asks at {action} that were read and not answered. They wait for you now:{asks}\n"
-                )
-            }
+            Ok(owed) => Company::owes(action, &owed),
             // It is taken, and each stays in its queue.
             Err(why) => format!("Which asks wait at {action} is not known: {why}\n"),
         })
