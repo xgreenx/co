@@ -148,6 +148,7 @@ pub use board::{
     OpenSeat,
     ReadingRoute,
     SeatTakes,
+    ServedTakes,
     TakeRoute,
     Taken,
     WaitsForDesign,
@@ -1689,6 +1690,12 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         let shows = OpenSeat {
             group: group.clone(),
             readers: round.readers(vacant),
+            wrote: sitters
+                .able
+                .iter()
+                .filter(|session| round.wrote(session))
+                .cloned()
+                .collect(),
             able: sitters.able,
             name: call
                 .to
