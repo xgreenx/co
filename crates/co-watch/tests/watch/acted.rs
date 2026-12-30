@@ -66,7 +66,10 @@ use co_messages::{
 use co_store::order::Subtask;
 use co_watch::{
     acted::Acted,
-    duty::Passed,
+    duty::{
+        Passed,
+        news::Bell,
+    },
     pieceasks::PieceAsks,
 };
 
