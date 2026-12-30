@@ -350,6 +350,35 @@ impl Partly {
     }
 }
 
+impl Partly {
+    /// How it stands for whoever goes on with it, on one line: its head, [`Partly::in_short`], and each verdict that counts.
+    pub fn for_its_author(&self, old: &OldReads) -> String {
+        let head = &self.state.standing.ci.head;
+        let given = self.state.reviews.iter().flat_map(|(_, given)| given);
+        let given = given.filter(|one| one.counts()).map(|one| {
+            let at = one.sha.as_ref().filter(|sha| *sha != head);
+            let at = at.map(|sha| format!(" at {}", sha.short_sha()));
+            format!(
+                "{} {} {}{}",
+                called(one.role.as_str()),
+                one.by,
+                one.decision,
+                at.unwrap_or_default()
+            )
+        });
+        let given: Vec<String> = given.collect();
+        let verdicts = match given.is_empty() {
+            true => "none".to_owned(),
+            false => given.join(", "),
+        };
+        format!(
+            "at {}; {}; verdicts: {verdicts}",
+            head.short_sha(),
+            self.in_short(old)
+        )
+    }
+}
+
 /// `pr.state`: where a pull request stands by what the daemon keeps of it; none where GitHub has to be asked.
 pub struct StateRoute;
 

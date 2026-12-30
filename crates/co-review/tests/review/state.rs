@@ -527,6 +527,11 @@ fn what_is_told_stands_beside_the_names_of_what_is_not() -> Outcome {
             "draft; {told}, as told at {at}; {missing}; not told: the files it changes"
         )
     );
+    let short = &HEAD[..7];
+    assert_eq!(
+        partly.for_its_author(&old),
+        format!("at {short}; {}; verdicts: none", partly.in_short(&old))
+    );
     let open = passing("live/shop.yaml", false)?;
     let partly = desk.partly(&open, &url, &open, Untold)?;
     assert!(!partly.lacks_some());
@@ -541,6 +546,10 @@ fn what_is_told_stands_beside_the_names_of_what_is_not() -> Outcome {
     assert_eq!(
         (partly.lacks_some(), partly.in_short(&new)),
         (false, told.to_owned())
+    );
+    assert_eq!(
+        partly.for_its_author(&new),
+        format!("at {short}; {told}; verdicts: team-lead dry-team-lead approve")
     );
     let mut merged = passing("docs/shop.yaml", false)?;
     if let Some(state) = merged.merge_state.get_mut(&url) {

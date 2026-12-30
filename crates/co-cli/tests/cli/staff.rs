@@ -109,6 +109,7 @@ struct Said {
     decided: Result<Option<String>, String>,
     questions: Result<TaskQuestions, String>,
     overview: Result<Overview, String>,
+    requests: Result<Part, String>,
     asked: Cell<u32>,
 }
 
@@ -133,6 +134,16 @@ impl Stands for Said {
     fn overview(&self) -> Result<Overview, Refusal> {
         self.overview.clone().map_err(Refusal::new)
     }
+
+    fn requests(&self) -> Result<Part, Refusal> {
+        self.requests.clone().map_err(Refusal::new)
+    }
+}
+
+/// How a member's own requests stand.
+fn own_requests(lines: &[&str]) -> Part {
+    let lines = lines.iter().map(|line| (*line).to_owned()).collect();
+    Part::of("Your requests", Some("pr state <link>"), Ok(lines))
 }
 
 /// The staffed task folder, an empty home, which holds no live session and no transcript, and the daemon's word on a
@@ -155,6 +166,7 @@ impl Hall {
             decided: Ok(None),
             questions: Ok(TaskQuestions::default()),
             overview: Ok(Overview::default()),
+            requests: Ok(own_requests(&[])),
             asked: Cell::new(0),
         };
         Hall {
@@ -175,6 +187,7 @@ impl Hall {
             decided: Ok(None),
             questions: Ok(TaskQuestions::default()),
             overview: Ok(Overview::default()),
+            requests: Ok(own_requests(&[])),
             asked: Cell::new(0),
         };
         Hall { daemon, ..self }
@@ -761,6 +774,49 @@ fn a_lead_s_empty_conversation_begins_with_what_goes_on() -> Outcome {
     let lead = session("local_team-lead");
     let card = hall.begun(&lead, true, (Start::Same, true))?.text;
     let why = format!("not read: the daemon is down. `{CO} staff overview` prints it.");
+    assert!(card.contains(&why), "{card}");
+    Ok(())
+}
+
+/// A member reads at each start how its own requests stand, so that it asks for none of them.
+/// Breaks, each in turn: print them in an empty conversation alone; print a head where it has none; take the room of the owner's
+/// decisions, or go past one hook's output; leave out why they did not read; or print them to a lead beside the page, which has
+/// them.
+#[test]
+fn a_member_reads_at_each_start_how_its_requests_stand() -> Outcome {
+    let mut hall = Hall::open();
+    let hired: At = "2026-12-17T10:00:00+00:00".parse()?;
+    hall.hire(hired)?;
+    hall.hire_as("lead-1", TEAM_LEAD, hired)?;
+    let (member, lead) = (session("local_developer"), session("local_team-lead"));
+    assert!(!hall.card("developer", true)?.text.contains("requests"));
+
+    hall.daemon.requests = Ok(own_requests(&["the oven: at 0123456; checks: passed"]));
+    let block = "\nYour requests:\n  the oven: at 0123456; checks: passed\n";
+    for start in [Start::Same, Start::Compacted, Start::Other, Start::Empty] {
+        let card = hall.started(&member, true, start.clone())?.text;
+        assert_eq!(card.matches(block).count(), 1, "{start:?}: {card}");
+    }
+    let goes_on = hall.started(&lead, true, Start::Same)?.text;
+    assert!(goes_on.contains(block), "{goes_on}");
+    let page = hall.begun(&lead, true, (Start::Empty, true))?.text;
+    assert!(!page.contains(block), "{page}");
+
+    let long = "word ".repeat(70);
+    hall.daemon.requests = Ok(own_requests(&[long.as_str(); 100]));
+    hall.daemon.decided = Ok(Some("the owner's decisions".to_owned()));
+    let card = hall.card("developer", true)?.text;
+    let length = card.encode_utf16().count();
+    assert!(length <= HookRoom::KEPT, "{length} characters");
+    assert!(
+        card.contains(&format!(" more: `{CO} pr state <link>`\n")),
+        "{card}"
+    );
+    assert!(card.contains("the owner's decisions"), "{card}");
+
+    hall.daemon.requests = Err("the daemon is down".to_owned());
+    let card = hall.card("developer", true)?.text;
+    let why = format!("not read: the daemon is down. `{CO} pr state <link>`");
     assert!(card.contains(&why), "{card}");
     Ok(())
 }
