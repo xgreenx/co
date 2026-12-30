@@ -148,7 +148,7 @@ impl Case {
         };
         let room = Room {
             length: ReviewLength::default(),
-            callers: self.callers,
+            callers: Some(self.callers),
             taken: 0,
         };
         let beside = at.beside(&diff, Some(&answer), room, held.as_ref())?;

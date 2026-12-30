@@ -696,8 +696,9 @@ pub struct Beside {
 pub struct Room {
     /// The most of a whole review.
     pub length: ReviewLength,
-    /// Up to which step up the call stack callers stand whole.
-    pub callers: WholeSteps,
+    /// Up to which step up the call stack callers stand whole; none where the change stands alone, with nothing of the code
+    /// around it.
+    pub callers: Option<WholeSteps>,
     /// The bytes that its other texts take, such as the form.
     pub taken: usize,
 }
@@ -716,7 +717,7 @@ pub struct Head<'a> {
 impl Head<'_> {
     /// What stands there beside `diff`, by what `answer` says of its code. Where that lacks something the text says so: a name
     /// without callers may have some. The code beside it stands whole as far as `room` goes, what is nearest to the change first, and
-    /// callers up to the step that it names.
+    /// callers up to the step that it names; each caller further up is told by its place.
     /// It is chosen the same for a reader who has what is `held`, and only what is new to them is told.
     pub fn beside(
         &self,
@@ -726,23 +727,29 @@ impl Head<'_> {
         held: Option<&Held>,
     ) -> Result<Beside, Refusal> {
         let changed = OfFile::all(diff);
-        let reaches = match answer {
+        let is_alone = room.callers.is_none();
+        let steps = room.callers.unwrap_or(WholeSteps::UpTo(0));
+        let known = match answer {
             Some(Answer::Reaches(reaches)) => Some(reaches),
             Some(Answer::NoIndex { .. }) | None => None,
         };
+        let reaches = known.filter(|_| !is_alone);
         let groups = reaches
-            .map(|reaches| Group::all(reaches, room.callers))
+            .map(|reaches| Group::all(reaches, steps))
             .unwrap_or_default();
-        let is_beyond = |group: &Group<'_>| group.is_beyond(room.callers);
-        let calls = groups.iter().filter(|group| !is_beyond(group));
-        let calls = calls.flat_map(|group| &group.pieces);
+        let (beyond, groups): (Vec<_>, Vec<_>) =
+            groups.into_iter().partition(|group| group.is_beyond(steps));
+        let calls = groups.iter().flat_map(|group| &group.pieces);
         let at = Files {
             clone: self.clone.path(),
             commit: self.commit,
             runner: &System::default(),
         };
         let paths = Paths::of(at.paths().map_err(Refusal::of)?);
-        let named = Head::named(&changed, &paths);
+        let named = match is_alone {
+            true => Vec::new(),
+            false => Head::named(&changed, &paths),
+        };
         let sizes = at.sizes(named.iter().copied()).map_err(Refusal::of)?;
         let mut small = NAMED;
         let (named, left_out): (Vec<&str>, Vec<&str>) =
@@ -773,10 +780,14 @@ impl Head<'_> {
         let most = room.length.bytes();
         let too_long = match own > most {
             true => format!(
-                "The change and its form alone take about {} tokens, more than the {} of one review, so what stands around it is \
-                 told by a line each. A smaller request reads better.\n\n",
+                "The change and its form alone take about {} tokens, more than the {} of one review{}. A smaller request reads \
+                 better.\n\n",
                 room.length.tokens_in(own),
-                room.length.tokens_in(most)
+                room.length.tokens_in(most),
+                match is_alone {
+                    true => "",
+                    false => ", so what stands around it is told by a line each",
+                }
             ),
             false => String::new(),
         };
@@ -814,16 +825,27 @@ impl Head<'_> {
             .map(|one| one.text.len());
         let taken = taken.sum::<usize>() + complete(true).map_or(0, |told| told.len());
         let left = free.saturating_sub(taken);
-        let (whole, short) = shown.whole(groups, &texts, room.callers, left);
-        // It is the first of all groups, so the lines of no other take its room.
-        let near = short
+        // Each has its place told, so they take their room before any code does.
+        let further: Vec<&Group<'_>> = beyond
             .iter()
-            .find(|group| group.step == Some(OfStep::Callers(1)));
-        unnamed += near.map_or(0, |group| group.unnamed(left / LINES));
-        let without_code = near.map_or(0, |group| group.pieces.len());
+            .filter(|group| group.is_of_callers())
+            .collect();
+        let places = Group::all_in_lines(further.iter().copied(), left);
+        let told: usize = places.iter().map(|one| one.text.len()).sum();
+        let left_here = left.saturating_sub(told);
+        let (whole, short) = shown.whole(groups, &texts, left_here);
+        // It is the first of its groups, so the lines of no other take its room.
+        let is_near = |group: &&Group<'_>| group.step == Some(OfStep::Callers(1));
+        let near = short.iter().find(is_near);
+        let near_place = further.iter().copied().find(is_near);
+        unnamed += near.map_or(0, |group| group.unnamed(left_here / LINES));
+        unnamed += near_place.map_or(0, |group| group.unnamed(left));
+        let count = |group: Option<&Group<'_>>| group.map_or(0, |one| one.pieces.len());
         let callers_here = [
-            complete(near.is_none()),
-            self.cut(without_code, unnamed, room.callers),
+            is_alone.then(|| Head::alone(known)),
+            complete(near.or(near_place).is_none()),
+            Head::by_level(count(near_place)),
+            self.cut(count(near), unnamed),
         ];
         let callers_here: Vec<String> = callers_here.into_iter().flatten().collect();
 
@@ -854,6 +876,7 @@ impl Head<'_> {
         };
         let called = of(Section::Called, &mut shown);
         let callers = match (answer, reaches) {
+            _ if is_alone => Vec::new(),
             (_, Some(reaches)) => Head::unknown(reaches),
             (Some(Answer::NoIndex { why: Some(why), .. }), None) => {
                 vec![self.untold(why)]
@@ -875,32 +898,32 @@ impl Head<'_> {
         let named = named.collect();
         let above = of(Section::Above, &mut shown);
         let mut lines = users;
-        let (beyond, long): (Vec<_>, Vec<_>) =
-            short.iter().partition(|group| is_beyond(group));
-        if !long.is_empty() {
-            let from = long.iter().find_map(|group| match group.step {
+        if !short.is_empty() {
+            let from = short.iter().find_map(|group| match group.step {
                 Some(OfStep::Callers(step)) => Some(step),
                 Some(OfStep::Types(_)) | None => None,
             });
             let from = from.map(|step| format!(", callers from step {step} up on"));
             lines.push(format!(
-                "\nWith the code of all that follows the review would be longer than {} tokens, so a line stands for each as far as \
+                "\nWith the code of what follows the review would be longer than {} tokens, so a line stands for each as far as \
                  there is room{}. `co callers of {}` prints the ways up.\n",
                 room.length.tokens_in(most),
                 from.unwrap_or_default(),
                 self.pr
             )
             .into());
+            lines.extend(Group::all_in_lines(&short, left_here / LINES));
         }
-        if let (WholeSteps::UpTo(last), false) = (room.callers, beyond.is_empty()) {
+        if let (WholeSteps::UpTo(last), false) = (steps, further.is_empty()) {
+            let names = further.iter().flat_map(|group| &group.pieces);
             lines.push(format!(
-                "\nBy the settings callers stand whole up to step {last}, whatever room there is: a line stands for each further \
-                 up and for each type that those name. `co callers of {}` prints the ways up.\n",
-                self.pr
+                "\nCallers stand whole here up to step {last} by the level that is set, not for the length. Each one further up \
+                 stands by the place of its call: {} prints it whole.\n",
+                Head::code_of(names.map(|piece| piece.name))
             )
             .into());
+            lines.extend(places);
         }
-        lines.extend(Group::all_in_lines(&short, left / LINES));
         let lines = shown.untold(lines);
         let callers_here = shown.untold(callers_here.into_iter().map(Text::from));
         let callers_here = callers_here.concat();
@@ -912,7 +935,7 @@ impl Head<'_> {
             placed.map(KnownPiece::from).collect()
         };
         let whole_pieces = pieces(&whole);
-        let view = [whole_pieces.clone(), pieces(&short)].concat();
+        let view = [whole_pieces.clone(), pieces(&short), pieces(&beyond)].concat();
         known.pieces.extend(whole_pieces);
         known.told.extend(shown.known.told);
         known.placed = shown.known.placed;
@@ -1003,39 +1026,47 @@ impl Head<'_> {
         ))
     }
 
-    /// That the code of so many callers is left out, for the length or since `callers` takes none, and that so many are not even
-    /// named; none where all is here.
-    fn cut(
-        &self,
-        without_code: usize,
-        unnamed: usize,
-        callers: WholeSteps,
-    ) -> Option<String> {
-        let by_settings = match without_code > 0 && !callers.takes(1) {
-            true => format!(
-                "By the settings the code of {without_code} direct callers is left out. "
-            ),
-            false => String::new(),
-        };
-        let for_length = match by_settings.is_empty() {
-            true => without_code,
-            false => 0,
-        };
-        let code = format!("the code of {for_length} direct callers");
+    /// The command that prints the code of the first of `names`, ready to run.
+    fn code_of<'n>(names: impl Iterator<Item = &'n str>) -> String {
+        let names: Vec<String> =
+            names.take(USES).map(|name| format!("'{name}'")).collect();
+        match names.is_empty() {
+            true => "`co code <name>`".to_owned(),
+            false => format!("`co code {}`", names.join(" ")),
+        }
+    }
+
+    /// That nothing of the code around the change stands here, and what prints it for the names that `known` has.
+    fn alone(known: Option<&Reaches>) -> String {
+        let names = known.into_iter().flat_map(|reaches| &reaches.changed);
+        format!(
+            "The change stands here without the code around it: {} prints a function with its callers and its types.\n\n",
+            Head::code_of(names.map(|one| one.name.as_str()))
+        )
+    }
+
+    /// That so many direct callers stand by their places, since the level takes none whole.
+    fn by_level(places: usize) -> Option<String> {
+        (places > 0).then(|| {
+            format!(
+                "By the level that is set the code of {places} direct callers is left out: their places stand under \"{}\".\n\n",
+                Section::Lines
+            )
+        })
+    }
+
+    /// That the code of so many callers is left out for the length, and that so many are not even named; none where all is
+    /// here.
+    fn cut(&self, without_code: usize, unnamed: usize) -> Option<String> {
+        let code = format!("the code of {without_code} direct callers");
         let lines = format!("{unnamed} that call or use what changes, not even named");
-        let left_out = [(for_length, code), (unnamed, lines)];
+        let left_out = [(without_code, code), (unnamed, lines)];
         let left_out = left_out.into_iter().filter(|(count, _)| *count > 0);
         let left_out: Vec<String> = left_out.map(|(_, told)| told).collect();
-        let left_out = match left_out.is_empty() {
-            true => String::new(),
-            false => format!(
-                "Left out for the length of a review: {}. ",
-                left_out.join("; ")
-            ),
-        };
-        (without_code > 0 || unnamed > 0).then(|| {
+        (!left_out.is_empty()).then(|| {
             format!(
-                "{by_settings}{left_out}`co callers of {} --names` prints all of them.\n\n",
+                "Left out for the length of a review: {}. `co callers of {} --names` prints all of them.\n\n",
+                left_out.join("; "),
                 self.pr
             )
         })
@@ -1141,22 +1172,17 @@ impl<'h> Shown<'h> {
     }
 
     /// Those of `groups` that stand whole within `left` bytes, and the others, for each piece of which there is a line. What
-    /// has no room leaves it to those behind it, but nothing of a step up stands whole above one that does not, nor above those
-    /// that `callers` takes.
+    /// has no room leaves it to those behind it, but nothing of a step up stands whole above one that does not.
     fn whole<'g>(
         &self,
         groups: Vec<Group<'g>>,
         texts: &BTreeMap<String, String>,
-        callers: WholeSteps,
         left: usize,
     ) -> (Vec<Group<'g>>, Vec<Group<'g>>) {
         let mut lines: usize = groups.iter().map(Group::size_of_lines).sum();
         let mut taken = 0;
         let mut is_cut = false;
         groups.into_iter().partition(|group| {
-            if group.is_beyond(callers) {
-                return false;
-            }
             let others = lines - group.size_of_lines();
             let with = taken + self.size(group, texts);
             let fits = with + others.min(left / LINES) <= left;
@@ -1371,6 +1397,11 @@ impl<'a> Group<'a> {
         self.step.is_some_and(|step| !callers.takes(step.number()))
     }
 
+    /// Whether it holds the callers of a step.
+    fn is_of_callers(&self) -> bool {
+        matches!(self.step, Some(OfStep::Callers(_)))
+    }
+
     /// What uses a changed type or constant, which lines alone tell; none where nothing does.
     fn users(reaches: &'a Reaches) -> Option<Group<'a>> {
         (!reaches.users.is_empty()).then(|| Group {
@@ -1437,8 +1468,14 @@ impl<'a> Group<'a> {
     }
 
     /// Those of `groups`, one behind the other, within `left` bytes.
-    fn all_in_lines(groups: &[Group<'a>], mut left: usize) -> Vec<Text<'a>> {
-        let each = groups.iter().flat_map(|group| {
+    fn all_in_lines<'g>(
+        groups: impl IntoIterator<Item = &'g Group<'a>>,
+        mut left: usize,
+    ) -> Vec<Text<'a>>
+    where
+        'a: 'g,
+    {
+        let each = groups.into_iter().flat_map(|group| {
             let told = group.in_lines(left);
             left = left.saturating_sub(told.iter().map(|one| one.text.len()).sum());
             told
