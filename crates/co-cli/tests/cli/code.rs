@@ -473,24 +473,31 @@ fn of() {
 // They call.
 fn a() { of(); }
 fn b() { of(); }
+fn e() { of(); }
+fn f() { of(); }
 fn c() { of(); }
 fn d() { of(); }
 ";
 
 impl World {
-    /// That of `TWINS`: `a`, `b` and `c` call the first `of`, and `a`, `b` and `d` the second.
+    /// That of `TWINS`: all but `d` call the first `of`, and all but `c` the second.
     fn of_twins() -> Outcome<World> {
         const FILE: &str = "src/main.rs";
         let world = World::with(TWINS)?;
-        let first = [(2, 6, "Named"), (3, 7, "Named"), (4, 8, "Named")];
-        let second = [(2, 6, "Named"), (3, 7, "Named"), (5, 9, "Named")];
+        let both = [(2, 6), (3, 7), (4, 8), (5, 9)];
+        let of = |last| [&both[..], &[last]].concat();
+        let named = |(by, line)| (by, line, "Named");
+        let first: Vec<_> = of((6, 10)).into_iter().map(named).collect();
+        let second: Vec<_> = of((7, 11)).into_iter().map(named).collect();
         world.keeps(&[
             Of("of", FILE, [1, 1, 2], false, false, &first),
             Of("of", FILE, [3, 3, 4], false, false, &second),
             Of("a", FILE, [6, 6, 6], false, false, &[]),
             Of("b", FILE, [7, 7, 7], false, false, &[]),
-            Of("c", FILE, [8, 8, 8], false, false, &[]),
-            Of("d", FILE, [9, 9, 9], false, false, &[]),
+            Of("e", FILE, [8, 8, 8], false, false, &[]),
+            Of("f", FILE, [9, 9, 9], false, false, &[]),
+            Of("c", FILE, [10, 10, 10], false, false, &[]),
+            Of("d", FILE, [11, 11, 11], false, false, &[]),
         ])?;
         Ok(world)
     }
@@ -504,17 +511,17 @@ fn only_the_lines_that_moved_in_a_list_are_told() -> Outcome {
     asks.goes_on("{}")?;
     let ask = ["--callers", "0", "src/main.rs:1"];
     let first = asks.reads(&ask)?;
-    assert!(first.contains("### Who calls it: 3\n- `a` "), "{first}");
+    assert!(first.contains("### Who calls it: 5\n- `a` "), "{first}");
     let moved = TWINS.replace("fn c()", "// It calls.\nfn c()");
     fs::write(world.clone.join("src/main.rs"), moved)?;
     let since = asks.reads(&ask)?;
-    let news = "### Who calls it: 3, still the same as above: 2\n- `c` src/main.rs:9 uses `of`\n\
-                Gone since:\n- `c` src/main.rs:8 uses `of`\n";
+    let news = "### Who calls it: 5, still the same as above: 4\n- `c` src/main.rs:11 uses `of`\n\
+                Gone since:\n- `c` src/main.rs:10 uses `of`\n";
     assert!(since.contains(news), "{since}");
     assert!(since.contains("`--whole` prints all"), "{since}");
     let same = asks.reads(&ask)?;
     assert!(
-        same.contains("### Who calls it: still the same 3 as above\n"),
+        same.contains("### Who calls it: still the same 5 as above\n"),
         "{same}"
     );
     Ok(())
@@ -530,7 +537,7 @@ fn a_list_is_known_by_its_item() -> Outcome {
     let ask = |line: &str| asks.reads(&["--callers", "0", line]);
     ask("src/main.rs:1")?;
     let twin = ask("src/main.rs:3")?;
-    assert!(twin.contains("### Who calls it: 3\n- `a` "), "{twin}");
+    assert!(twin.contains("### Who calls it: 5\n- `a` "), "{twin}");
     assert!(!twin.contains("Gone since"), "{twin}");
     // Both move down by a line, and their callers stand where they did.
     let moved = format!("//\n{}", TWINS.replace("// They call.\n", ""));
@@ -538,7 +545,7 @@ fn a_list_is_known_by_its_item() -> Outcome {
     for line in ["src/main.rs:2", "src/main.rs:4"] {
         let same = ask(line)?;
         assert!(
-            same.contains("### Who calls it: still the same 3 as above\n"),
+            same.contains("### Who calls it: still the same 5 as above\n"),
             "{line}: {same}"
         );
     }
