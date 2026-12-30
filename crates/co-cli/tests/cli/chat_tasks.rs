@@ -8,6 +8,7 @@ use std::{
         Arc,
         Mutex,
     },
+    time::Instant,
 };
 
 use co_cli::cmd::{
@@ -37,6 +38,9 @@ use co_core::{
     Clock,
     Env,
     Finished,
+    PrLinked,
+    PrRow,
+    PullRequestRef,
     Refusal,
     RowCancelled,
     StaffLimits,
@@ -52,6 +56,7 @@ use co_fixtures::{
         TaskFolder,
         session,
         step,
+        takes,
     },
 };
 use co_messages::{
@@ -75,10 +80,13 @@ use co_slack::{
     ChatTask,
     ChatWords,
     Handover,
+    NewsKind,
     SaidBefore,
     Seen,
     SlackPlace,
     SlackStanding,
+    TaskNews,
+    TaskNewsKind,
 };
 use co_store::{
     log::LogRow as _,
@@ -207,6 +215,27 @@ impl Office {
         self.company
             .append(task, &session(MANAGER), body.into(), None)?;
         Ok(())
+    }
+
+    /// `task` links the request `number` of one repository for `row`.
+    fn links(&self, task: &str, number: u32, row: &str) -> Outcome {
+        let url: PullRequestRef =
+            format!("https://github.com/acme/doors/pull/{number}").parse()?;
+        self.writes(
+            task,
+            PrLinked {
+                url: url.clone().into(),
+                author: String::new(),
+            },
+        )?;
+        self.writes(
+            task,
+            PrRow {
+                url: url.into(),
+                row: row.to_owned(),
+                beside: Vec::new(),
+            },
+        )
     }
 
     /// The manager gives `task` its team lead.
@@ -656,7 +685,8 @@ fn whoever_leads_an_open_task_hears_that_it_is_cancelled() -> Outcome {
     Ok(())
 }
 
-/// Breaks: ask for the end of a task that was there before the message; or for that of a row that has ended.
+/// Breaks: ask for the end of a task that was there before the message; for that of a row that has ended; or
+/// for none of one that somebody took again since.
 #[test]
 fn a_cancel_ends_the_work_of_its_message_alone() -> Outcome {
     let filed = |row: Option<&str>| -> Outcome<(Office, String)> {
@@ -681,12 +711,14 @@ fn a_cancel_ends_the_work_of_its_message_alone() -> Outcome {
         let last = office.got(MANAGER)?.pop().ok_or("no message")?;
         Ok((last.text, last.notice))
     };
+    let whole_of_row = |id: &str| {
+        format!(
+            "Ada cancels {id}/Door over Slack. Please give that up alone, with `co finish {id} Door --drop --because \
+             \"<why>\"`: {id} does other work too and stays open."
+        )
+    };
     let (office, id) = filed(Some("Door"))?;
-    let whole = format!(
-        "Ada cancels {id}/Door over Slack. Please give that up alone, with `co finish {id} Door --drop --because \
-         \"<why>\"`: {id} does other work too and stays open."
-    );
-    assert_eq!(asked(&office)?, (whole, false));
+    assert_eq!(asked(&office)?, (whole_of_row(&id), false));
     let (office, id) = filed(None)?;
     let whole = format!(
         "Ada cancels over Slack what a message gave to {id}. {id} was there before the message and stays open. Where a \
@@ -707,6 +739,96 @@ fn a_cancel_ends_the_work_of_its_message_alone() -> Outcome {
     let before = office.got(MANAGER)?.len();
     assert_eq!(office.tasks.cancel(&wish(ADA, 1))?, Cancelled::Ended);
     assert_eq!(office.got(MANAGER)?.len(), before);
+    office.writes(&id, takes("Door"))?;
+    assert_eq!(asked(&office)?, (whole_of_row(&id), false), "taken again");
+    Ok(())
+}
+
+/// Two messages gave one task work: the first opened it, the second has a row there. Breaks: tell a thread of the other one's
+/// request or end; ask for the end of both where one is cancelled; say that all is over once one is; or leave out for which
+/// of them words were added.
+#[test]
+fn two_messages_of_one_task_are_a_matter_each() -> Outcome {
+    let office = Office::open()?;
+    for n in [1, 2] {
+        office.tasks.hand(&words(ADA, n, n, "Paint the door"))?;
+    }
+    let id = office.opens(&message(1))?.to_string();
+    let handed = office.tasks.file.read()?;
+    let second = handed.given().last().ok_or("nobody gave it")?.id;
+    let row = Some("Door".to_owned());
+    office.writes(
+        &id,
+        Chatted {
+            row,
+            ..handed.chatted(second)?
+        },
+    )?;
+    office.links(&id, 5, "Wall")?;
+    office.links(&id, 6, "Door")?;
+    let mut heard = Vec::new();
+    for news in office.tasks.news(None, Instant::now())? {
+        if let NewsKind::Task(TaskNews { thread, kind, .. }) = news.what
+            && let TaskNewsKind::RequestOpened { request } = kind
+        {
+            heard.push((thread, request.number));
+        }
+    }
+    heard.sort();
+    assert_eq!(heard, [(message(1), 5), (message(2), 6)]);
+
+    office.tasks.hand(&words(ADA, 3, 2, "In blue"))?;
+    let added = office.got(MANAGER)?.pop().ok_or("no message")?.text;
+    assert!(
+        added.starts_with(&format!("Ada adds to {id}/Door, ")),
+        "{added}"
+    );
+
+    let cancels = |n| -> Outcome<String> {
+        assert_eq!(office.tasks.cancel(&wish(ADA, n))?, Cancelled::Cancelled);
+        Ok(office.got(MANAGER)?.pop().ok_or("no message")?.text)
+    };
+    let first = cancels(1)?;
+    let kept = format!(
+        "stays open: please give up each of its rows but {id}/Door. Please name the row that did the message's work, \
+         `co task thread {id}/<row>`: its thread then hears of that row's end, and not of the others' work."
+    );
+    assert!(first.ends_with(&kept), "{first}");
+    let second = cancels(2)?;
+    assert!(
+        second.starts_with(&format!("Ada cancels {id}/Door over Slack.")),
+        "{second}"
+    );
+
+    let first = handed.given().first().ok_or("nobody gave it")?.id;
+    let of_wall = Chatted {
+        row: Some("Wall".to_owned()),
+        ..handed.chatted(first)?
+    };
+    office.writes(&id, of_wall)?;
+    let given_up = RowCancelled {
+        row: "Wall".to_owned(),
+        state: Some("open".to_owned()),
+        word: WordId::after(0),
+    };
+    office.writes(&id, given_up)?;
+    office.writes(&id, step(Step::Done, "painted"))?;
+    let mut ends = Vec::new();
+    for news in office.tasks.news(None, Instant::now())? {
+        if let NewsKind::Task(TaskNews { thread, kind, .. }) = news.what
+            && matches!(kind, TaskNewsKind::Done | TaskNewsKind::Dropped)
+        {
+            ends.push((thread, kind));
+        }
+    }
+    ends.sort_by_key(|(thread, _)| thread.clone());
+    assert_eq!(
+        ends,
+        [
+            (message(1), TaskNewsKind::Dropped),
+            (message(2), TaskNewsKind::Done)
+        ]
+    );
     Ok(())
 }
 

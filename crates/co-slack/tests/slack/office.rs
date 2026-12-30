@@ -190,8 +190,12 @@ pub struct Office {
     pub shut: Mutex<u32>,
     /// How often it takes no task and no question before it does.
     pub full: Mutex<u32>,
+    /// The messages that the team forgot.
+    pub forgotten: Vec<ChatMessage>,
     /// The numbers of the files that show a credential.
     pub credentials: Vec<u32>,
+    /// The numbers of the files that cost too much to read.
+    pub heavy: Vec<u32>,
     /// The files that each question came with, as the model got them.
     read: Mutex<Vec<Vec<GivenFile>>>,
     did: Mutex<Vec<Did>>,
@@ -221,7 +225,9 @@ impl Office {
             news: Mutex::default(),
             shut: Mutex::default(),
             full: Mutex::default(),
+            forgotten: Vec::new(),
             credentials: Vec::new(),
+            heavy: Vec::new(),
             read: Mutex::default(),
             did: Mutex::default(),
             looks: Mutex::default(),
@@ -279,6 +285,10 @@ impl Team for &Office {
         Ok(Arc::from("Name the unit."))
     }
 
+    fn is_forgotten(&self, message: &ChatMessage) -> Result<bool, TeamShut> {
+        Ok(self.forgotten.contains(message))
+    }
+
     fn hand(&self, task: &ChatTask) -> Result<Option<Handover>, TeamShut> {
         self.has_room()?;
         self.note(Did::Handed(task.clone()));
@@ -331,6 +341,14 @@ impl Mind for &Office {
             },
             spent: Default::default(),
         })
+    }
+
+    fn weigh(&self, files: &mut [GivenFile], _: &SlackSettings) {
+        for file in files {
+            if self.heavy.contains(&file.number) {
+                file.content = FileContent::Left(LeftOut::Heavy);
+            }
+        }
     }
 
     fn clean(&self, files: &mut [GivenFile], _: &SlackSettings) {

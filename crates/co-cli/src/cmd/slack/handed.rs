@@ -200,7 +200,7 @@ pub struct Terms<'t> {
     pub keeps: Keeps<'t>,
 }
 
-/// A task of the store that came from a chat.
+/// A task of the store that took a message of a chat. One that took several stands once for each.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Opened {
     /// Its id.
@@ -215,6 +215,19 @@ pub struct Opened {
     pub reopened: Option<At>,
     /// Whether it is kept back from the chat.
     pub kept_back: bool,
+}
+
+impl Opened {
+    /// The rows that still do the work of its message, as `T-0001/Menu`; the task alone where none is named or left.
+    pub fn named(&self) -> String {
+        match &self.work {
+            Work::Rows(rows) if !rows.is_empty() => {
+                let rows = rows.iter().map(|row| format!("{}/{row}", self.id));
+                rows.collect::<Vec<_>>().join(", ")
+            }
+            Work::Rows(_) | Work::Task | Work::Unnamed => self.id.to_string(),
+        }
+    }
 }
 
 /// What went on of forgotten messages.
@@ -308,7 +321,7 @@ impl Handed {
         terms: Terms<'_>,
         now: At,
     ) -> Result<Option<Asked>, Refusal> {
-        if self.forgotten.contains(&ask.message) {
+        if self.is_forgotten(&ask.message) {
             return Ok(None);
         }
         if let Some(before) = self
@@ -365,6 +378,11 @@ impl Handed {
         NewsId(self.next().number().into())
     }
 
+    /// Whether `message` is forgotten.
+    pub fn is_forgotten(&self, message: &ChatMessage) -> bool {
+        self.forgotten.contains(message)
+    }
+
     /// Whether somebody cancelled the task that `message` gave.
     fn is_cancelled(&self, message: &ChatMessage) -> bool {
         self.cancelled.iter().any(|cancel| cancel.task == *message)
@@ -409,7 +427,7 @@ impl Handed {
         opened: &[Opened],
         now: At,
     ) -> Result<Option<Handover>, Refusal> {
-        if self.forgotten.contains(&task.message) {
+        if self.is_forgotten(&task.message) {
             return Ok(None);
         }
         if let Some(given) = self

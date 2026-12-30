@@ -37,6 +37,7 @@ mod session;
 mod sites;
 mod source;
 mod sources;
+mod weigh;
 
 pub use asks::{
     Answerer,

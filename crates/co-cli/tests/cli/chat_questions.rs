@@ -31,6 +31,7 @@ use co_cli::cmd::slack::{
     tasks::{
         ChatTasks,
         TakesQuestions,
+        TellsForgotten,
         TellsNews,
     },
 };
@@ -71,6 +72,7 @@ use co_slack::{
     ChatContext,
     ChatWords,
     Door,
+    ForgottenRoute,
     News,
     NewsKind,
     NewsRoute,
@@ -681,6 +683,10 @@ impl Daemon for Through {
                 let takes = TakesQuestions(Arc::clone(&self.0));
                 AskRoute::reply(ask, |question| takes.serve(question))
             }
+            ForgottenRoute::NAME => {
+                let tells = TellsForgotten(Arc::clone(&self.0));
+                ForgottenRoute::reply(ask, |message| tells.serve(message))
+            }
             NewsRoute::NAME => {
                 let tells = TellsNews(Arc::clone(&self.0));
                 NewsRoute::reply(ask, |after| tells.serve(after))
@@ -713,6 +719,13 @@ fn a_question_goes_through_the_door_and_its_answer_comes_back() -> Outcome {
         panic!("{news:?}");
     };
     assert_eq!((&news.question, &news.from), (&ask.message, &ask.by.person));
+    let tasks = &desk.office.tasks;
+    assert!(!door.is_forgotten(&ask.message).expect("an answer"));
+    let now = tasks.clock.now().into();
+    tasks
+        .file
+        .change(|handed| handed.forget([ask.message.clone()], now))?;
+    assert!(door.is_forgotten(&ask.message).expect("an answer"));
     Ok(())
 }
 

@@ -125,6 +125,13 @@ impl SlackFile {
 pub(crate) struct Files(Vec<(bool, GivenFile)>);
 
 impl Files {
+    /// They once `leaves_out` went through all of them.
+    pub(crate) fn without(self, leaves_out: impl FnOnce(&mut [GivenFile])) -> Files {
+        let (theirs, mut given): (Vec<bool>, Vec<GivenFile>) = self.0.into_iter().unzip();
+        leaves_out(&mut given);
+        Files(theirs.into_iter().zip(given).collect())
+    }
+
     /// All of them.
     pub(crate) fn all(&self) -> Vec<GivenFile> {
         self.0.iter().map(|(_, file)| file.clone()).collect()

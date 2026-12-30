@@ -1078,6 +1078,17 @@ impl Plan {
         rows
     }
 
+    /// The rows open here of which `before` held one of the same id, and none of it open.
+    pub fn opened_since(&self, before: &Plan) -> Vec<Row> {
+        let old = before.rows();
+        let mut rows = self.open_rows();
+        rows.retain(|row| {
+            let mut held = old.iter().filter(|held| held.id() == row.id()).peekable();
+            held.peek().is_some() && held.all(Row::ended)
+        });
+        rows
+    }
+
     /// Each id that several rows carry here, more than in `before` and one of them open, with the line and the label of
     /// each of those rows.
     pub fn repeated_since(&self, before: &Plan) -> Vec<String> {

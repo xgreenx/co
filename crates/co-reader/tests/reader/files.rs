@@ -314,6 +314,98 @@ fn a_pdf_of_too_many_pages_is_left_out() {
     );
 }
 
+/// A PDF of some pages that hides them, by the words it puts for others in one of its objects.
+struct Hidden {
+    /// What it is, and the end of the file besides.
+    what: &'static str,
+    /// The place of the object among [`objects`], and the words that go.
+    object: usize,
+    was: &'static str,
+    now: &'static str,
+    besides: &'static str,
+}
+
+/// Breaks: read what a comment or a string says as the object's own words, or end the object with them; or go by the type that
+/// an object gives itself; or pass over a page that is named in an unusual form.
+#[test]
+fn a_pdf_that_hides_its_pages_is_left_out() {
+    const CATALOG: &str = "901 0 obj <</Type/Catalog/Pages 902 0 R>> endobj\n902 0 obj <</Type/Pages/Kids[903 0 R]>> \
+                           endobj\n903 0 obj <</Type/Page>> endobj\n";
+    const TOP: &str =
+        "2 0 obj <</Type/Pages/Kids[903 0 R]>> endobj\n903 0 obj <</Type/Page>> endobj\n";
+    let hidden = |what, object, was, now, besides| Hidden {
+        what,
+        object,
+        was,
+        now,
+        besides,
+    };
+    for Hidden {
+        what,
+        object,
+        was,
+        now,
+        besides,
+    } in [
+        hidden("a bracket in a comment", 1, "3 0 R ", "3 0 R %]\n", ""),
+        hidden("kids in a comment", 1, "<<", "<< %/Kids[3 0 R]\n", ""),
+        hidden("kids in a string", 1, "<<", "<</A(/Kids[3 0 R])", ""),
+        hidden("a top in a string", 0, "<<", "<</A(/Pages 3 0 R)", ""),
+        hidden(
+            "a page in a string",
+            1,
+            "<< /Type /Pages",
+            "<</A(/Type/Page)/Type%\n/Pages",
+            "",
+        ),
+        hidden(
+            "a comment in a type",
+            0,
+            "/Type /Catalog",
+            "/Type%\n/Catalog",
+            CATALOG,
+        ),
+        hidden(
+            "a string in a string",
+            1,
+            "<<",
+            "<</A(\\)(/Kids[3 0 R]))",
+            "",
+        ),
+        hidden("an end in a string", 1, "<<", "<</A(endobj)", TOP),
+        hidden(
+            "a zero in a type",
+            0,
+            "/Type /Catalog",
+            "/Type\0/Catalog",
+            CATALOG,
+        ),
+        hidden("a long generation", 1, "3 0 R", "3 000000 R", ""),
+        hidden("a top's long generation", 0, "2 0 R", "2 000000 R", CATALOG),
+        hidden("a branch without a type", 1, "/Type /Pages ", "", TOP),
+        hidden(
+            "a catalog without a type",
+            0,
+            "/Type /Catalog ",
+            "",
+            CATALOG,
+        ),
+    ] {
+        let file = |pages| {
+            let mut objects = objects(pages);
+            assert!(objects[object].contains(was), "{what}");
+            objects[object] = objects[object].replacen(was, now, 1);
+            [&plain(&objects)[..], besides.as_bytes()].concat()
+        };
+        assert_eq!(left(&file(30)), None, "{what}");
+        assert_eq!(left(&file(31)), Some(LeftOut::Long), "{what}");
+    }
+    let mut objects = objects(31);
+    objects[1] = objects[1].replacen("<<", "<</A(8 0 obj)", 1);
+    let split = [&plain(&objects)[..], TOP.as_bytes()].concat();
+    assert_eq!(left(&split), Some(LeftOut::Long), "an object in a string");
+}
+
 /// Breaks: believe the number that a PDF says of itself; count a page once that its tree names again and again; go round in
 /// a branch that holds itself; or read a PDF of which one state can be told and another one can't.
 #[test]
@@ -343,6 +435,9 @@ fn a_pdf_whose_pages_cannot_be_told_is_left_out() {
     for more in [
         "2 0 obj <</Type/Pages/Kids[77 0 R]>> endobj",
         "2 0 obj <</Type/Pages/Kids 77 0 R>> endobj",
+        "2 0 obj <</Type/Pages/Kids[3 0 R +3 0 R]>> endobj",
+        "9 0 obj <</Type/Catalog/Pages 99999999999 0 R>> endobj",
+        "9 0 obj <</Type/Catalog/Pages +2 0 R>> endobj",
         "9 0 obj <</Type/Catalog/Pages 77 0 R>> endobj",
         "9 0 obj <</Type/ObjStm/N 1/First 4/Filter/LZWDecode>>stream\nabc\nendstream endobj",
         "9 0 obj <</Type/ObjStm/N 1/Filter/FlateDecode>>stream\nabc\nendstream endobj",

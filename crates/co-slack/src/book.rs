@@ -296,12 +296,22 @@ impl Book {
         ours.map(|(thread, (newest, _))| (thread, newest)).collect()
     }
 
-    /// Each place in which something was heard, with the time of the newest message heard there.
+    /// Each place in which something was heard, with the time of the newest message heard there. A forgotten one may never
+    /// have been heard, so it counts only where the place has no other: the oldest then.
     pub(crate) fn places(&self) -> BTreeMap<SlackConversation, SlackTime> {
-        let mut places = BTreeMap::new();
-        for ChatMessage::Slack { conversation, time } in self.messages.keys() {
-            let newest = places.entry(conversation.clone()).or_insert(*time);
-            *newest = (*time).max(*newest);
+        let mut places: BTreeMap<SlackConversation, SlackTime> = BTreeMap::new();
+        let mut forgotten = BTreeMap::new();
+        for (ChatMessage::Slack { conversation, time }, steps) in &self.messages {
+            if Book::is_forgotten(steps) {
+                let oldest = forgotten.entry(conversation.clone()).or_insert(*time);
+                *oldest = (*time).min(*oldest);
+            } else {
+                let newest = places.entry(conversation.clone()).or_insert(*time);
+                *newest = (*time).max(*newest);
+            }
+        }
+        for (conversation, oldest) in forgotten {
+            places.entry(conversation).or_insert(oldest);
         }
         places
     }
@@ -373,9 +383,12 @@ impl Book {
     }
 
     /// Deletes who wrote `message`, what it says and what became of it. That it was heard stays as long as it would
-    /// have. Answers whether there was anything to delete.
-    pub fn forget(&mut self, message: &ChatMessage) -> Result<bool, BookError> {
+    /// have. One that was never heard is written down by its name at `now`, so that it is not heard when it comes. Answers
+    /// whether there was anything to delete.
+    pub fn forget(&mut self, message: &ChatMessage, now: At) -> Result<bool, BookError> {
         let Some([heard, ..]) = self.messages.get(message).map(Vec::as_slice) else {
+            let forgotten = ChatRecord::new(now, message.clone(), ChatStep::Forgotten);
+            self.write(forgotten)?;
             return Ok(false);
         };
         if heard.step == ChatStep::Forgotten {

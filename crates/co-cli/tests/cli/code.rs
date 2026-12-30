@@ -1,6 +1,7 @@
 //! `co code`: code by its name, as it stands in the folder, by the index of the last commit that has one.
 
 use std::{
+    env,
     error::Error,
     fs::{
         self,
@@ -31,7 +32,10 @@ use co_core::{
     Home,
     daemon::StoreId,
 };
-use co_fixtures::github::Repo as _;
+use co_fixtures::{
+    Program as _,
+    github::Repo as _,
+};
 use serde::Serialize;
 use tempfile::TempDir;
 
@@ -843,7 +847,7 @@ fn a_folder_that_changed_past_the_limit_is_refused() -> Outcome {
     Ok(())
 }
 
-/// Breaks: take one of several for the one that is meant, hide the others, or print no way to ask for each; lose a file or a
+/// Breaks: take one of several for the one that is meant, or hide the others; lose a file or a
 /// line of one; or take a name that nobody has for a success.
 #[test]
 fn a_word_names_a_file_a_line_or_an_item() -> Outcome {
@@ -851,7 +855,8 @@ fn a_word_names_a_file_a_line_or_an_item() -> Outcome {
     let several = world.code(&["ring"])?;
     for told in [
         "2 have a name that ends with `ring`",
-        "- `Rings::ring` src/main.rs:13, function\n- `Kept::ring` src/main.rs:17, function\n",
+        "    13      fn ring();\n",
+        "    17      fn ring() {}\n",
     ] {
         assert!(several.stdout.contains(told), "{told}: {several}");
     }
@@ -1010,4 +1015,231 @@ fn the_names_of_a_search_are_read_from_its_command() {
     ] {
         assert_eq!(of(command), names, "{command}");
     }
+}
+
+/// Breaks: print a function that encloses the lines twice, or what stands around it; say that nobody calls it, which was not
+/// asked; leave out lines that are in no item, or
+/// a function that is newer than the index; or take the lines of a long function for all of it, which no command prints.
+#[test]
+fn lines_bring_the_whole_functions_that_hold_them() -> Outcome {
+    let world = World::new()?;
+    let two = world.code(&["src/main.rs:3-7"])?.stdout;
+    for told in ["     2  fn start() {\n", "     8  }\n"] {
+        assert_eq!(two.matches(told).count(), 1, "{told}: {two}");
+    }
+    assert!(!two.contains("Who calls it"), "{two}");
+    assert!(!two.contains("no caller"), "{two}");
+    let nested = world.code(&["src/main.rs:12-13"])?.stdout;
+    assert_eq!(nested.matches("fn ring();").count(), 1, "{nested}");
+
+    let newer = MAIN.replace(
+        "struct Kept;",
+        "fn newer() {\n    stop();\n}\n\nstruct Kept;",
+    );
+    fs::write(world.clone.join("src/main.rs"), newer)?;
+    let whole = "    10  fn newer() {\n    11      stop();\n    12  }\n";
+    for asked in ["src/main.rs:10-12", "src/main.rs:11"] {
+        let new = world.code(&[asked])?;
+        assert_eq!(new.code, Some(0), "{new}");
+        assert!(new.stdout.contains(whole), "{asked}: {new}");
+    }
+
+    let long = format!(
+        "fn long() {{\n{}}}\n",
+        "    // a line of it\n".repeat(3_000)
+    );
+    fs::write(world.clone.join("src/main.rs"), long)?;
+    world.keeps(&[Of("long", "src/main.rs", [1, 1, 3_002], false, false, &[])])?;
+    let part = world.code(&["src/main.rs:40-90"])?.stdout;
+    assert_eq!(part.matches("a line of it").count(), 51, "{part}");
+
+    fs::create_dir(world.clone.join("other"))?;
+    for file in ["src/main.rs", "other/main.rs"] {
+        fs::write(world.clone.join(file), MAIN)?;
+    }
+    world.keeps(&[
+        Of("stop", "src/main.rs", [6, 6, 8], false, false, &[]),
+        Of("stop", "other/main.rs", [6, 6, 8], false, false, &[]),
+    ])?;
+    let files = world.code(&["main.rs:3-7"])?;
+    let told = "2 files end with `main.rs:3-7`:\n- other/main.rs\n- src/main.rs\n";
+    assert!(files.stdout.contains(told), "{files}");
+    Ok(())
+}
+
+/// Breaks: say of a file without code, or of a line past its end, that nothing is there or that all is well; or read one that
+/// git does not track, where a secret may stand.
+#[test]
+fn a_file_without_code_is_read_where_git_tracks_it() -> Outcome {
+    let world = World::new()?;
+    let settings = "[package]\nname = \"station\"\n";
+    fs::write(world.clone.join("Cargo.toml"), settings)?;
+    fs::write(world.clone.join(".env"), "TOKEN=hidden\n")?;
+    world.clone.run(&["add", "Cargo.toml"]);
+    let told = "     1  [package]\n     2  name = \"station\"\n";
+    for asked in ["Cargo.toml", "Cargo.toml:1-20", "./src/../Cargo.toml:1-2"] {
+        let file = world.code(&[asked])?;
+        assert!(file.stdout.contains(told), "{asked}: {file}");
+    }
+    let past = world.code(&["Cargo.toml:30"])?;
+    assert_eq!(past.code, Some(1), "{past}");
+    assert!(past.stdout.contains("no code stands there"), "{past}");
+    // Git tracks the first link, but not what it leads to; the other one leads to a file that git tracks.
+    symlink(".env", world.clone.join("notes.md"))?;
+    symlink("Cargo.toml", world.clone.join("same.toml"))?;
+    world.clone.run(&["add", "notes.md", "same.toml"]);
+    let same = world.code(&["same.toml"])?;
+    assert!(same.stdout.contains(told), "{same}");
+    for asked in [".env", ".env:1", "notes.md", "notes.md:1", "TOKEN="] {
+        let secret = world.code(&[asked])?;
+        assert_eq!(secret.code, Some(1), "{secret}");
+        assert!(!secret.stdout.contains("hidden"), "{asked}: {secret}");
+    }
+    Ok(())
+}
+
+/// Breaks: print the line of a text alone, or its function twice; read the text as a pattern or as an option of git; or pass
+/// over code that git does not track yet, or settings.
+#[test]
+fn a_text_brings_the_whole_functions_that_hold_it() -> Outcome {
+    let world = World::new()?;
+    fs::write(
+        world.clone.join("src/new.rs"),
+        "fn fresh() { let kept = 1; }\n",
+    )?;
+    fs::write(world.clone.join("set.toml"), "a = 1\nlet kept = 2\n")?;
+    world.clone.run(&["add", "set.toml"]);
+    let kept = world.code(&["let kept"])?;
+    assert_eq!(kept.code, Some(0), "{kept}");
+    for told in [
+        "holds no `let kept`. 3 lines hold that text:\n",
+        STOP,
+        "     1  fn fresh() { let kept = 1; }\n",
+        "     2  let kept = 2\n",
+    ] {
+        assert_eq!(kept.stdout.matches(told).count(), 1, "{told}: {kept}");
+    }
+    let none = world.code(&["--", "let.kept", "-kept"])?;
+    assert_eq!(none.code, Some(1), "{none}");
+    assert!(
+        none.stdout.contains("holds no `-kept`, and no line"),
+        "{none}"
+    );
+    Ok(())
+}
+
+/// Breaks: read the folder where a commit is asked for, in the code, in a text or in the command that prints one by itself;
+/// or answer for a commit that the clone lacks.
+#[test]
+fn code_is_read_at_the_commit_that_is_asked_for() -> Outcome {
+    let world = World::new()?;
+    fs::write(
+        world.clone.join("src/main.rs"),
+        MAIN.replace("kept", "held"),
+    )?;
+    fs::write(world.clone.join("old.toml"), "gone = true\n")?;
+    let then = world.clone.commit_all("another");
+    world.clone.run(&["tag", "then"]);
+    fs::write(
+        world.clone.join("src/main.rs"),
+        MAIN.replace("kept", "folder"),
+    )?;
+    fs::remove_file(world.clone.join("old.toml"))?;
+    let at = world.code(&["--at", "then", "stop", "gone =", "old.toml:1"])?;
+    for told in [
+        &*format!("The code of {}. Who calls whom is read at", &then[..7]),
+        "     7      let held = Kept;\n",
+        "     1  gone = true\n",
+    ] {
+        assert!(at.stdout.contains(told), "{told}: {at}");
+    }
+    let before = world.code(&["--at", "HEAD^", "stop"])?;
+    assert!(before.stdout.contains(STOP), "{before}");
+    let long = format!("fn long() {{\n    // {}\n}}\n", "x".repeat(18_000));
+    fs::write(world.clone.join("src/one.rs"), &long)?;
+    fs::write(world.clone.join("src/two.rs"), &long)?;
+    let last = world.clone.commit_all("two that are long");
+    let both = world.code(&["--at", "HEAD", "src/one.rs", "src/two.rs"])?;
+    let again = format!("`co code --at {} src/two.rs:1-3` prints it", &last[..7]);
+    assert!(both.stdout.contains(&again), "{again}: {both}");
+    let lacks = world.code(&["--at", "nowhere", "stop"])?;
+    assert_eq!(lacks.code, Some(1), "{lacks}");
+    assert!(lacks.stderr.contains("has no commit `nowhere`"), "{lacks}");
+    Ok(())
+}
+
+/// Breaks: refuse a commit that no index stands at or before, as few are kept; print each function that holds a common text;
+/// or let the lines of what has no room push an answer past what a session shows.
+#[test]
+fn what_many_functions_hold_stays_within_one_output() -> Outcome {
+    let world = World::new()?;
+    let before = world.code(&["--at", "HEAD", "stop"])?;
+    assert!(before.stdout.contains(STOP), "{before}");
+    let name = |nth: usize| format!("one_of_many_functions_with_a_long_name_{nth}");
+    let one = |nth| format!("fn {}() {{\n    // {}\n}}\n", name(nth), "x".repeat(300));
+    let first = world.head.clone();
+    fs::write(
+        world.clone.join("src/main.rs"),
+        (0..300).map(one).collect::<String>(),
+    )?;
+    let head = world.clone.commit_all("many functions");
+    let names: Vec<String> = (0..300).map(name).collect();
+    let items: Vec<Of<'_>> = (0..)
+        .zip(&names)
+        .map(|(nth, name)| {
+            let line = nth * 3 + 1;
+            Of(
+                name,
+                "src/main.rs",
+                [line, line, line + 2],
+                false,
+                false,
+                &[],
+            )
+        })
+        .collect();
+    let world = World { head, ..world };
+    let id = StoreId::of(&world.folder.path().join("tasks"))?;
+    let state = Home::at(world.folder.path()).state_dir(&id);
+    fs::remove_dir_all(state.join("indexes"))?;
+    world.keeps(&items)?;
+
+    let old = world.code(&["--at", &first, "src/main.rs:6-8"])?;
+    assert!(old.stdout.contains(STOP), "{old}");
+    let text = world.code(&["// xxx"])?.stdout;
+    assert_eq!(text.matches("    // xxx").count(), 8, "{text}");
+    assert!(text.contains("- `co code src/main.rs:25`\n"), "{text}");
+    assert!(text.contains("- 232 more in these files"), "{text}");
+    let lines = world.code(&["src/main.rs:1-900"])?.stdout;
+    assert!(lines.len() <= 30_000, "{} bytes", lines.len());
+    assert!(lines.contains("    // xxx"), "{lines}");
+    assert!(lines.contains("240 more places are left out"), "{lines}");
+    Ok(())
+}
+
+/// Break: ask git for the files of a text one by one.
+#[test]
+fn the_files_of_a_text_are_read_at_once() -> Outcome {
+    let world = World::new()?;
+    for nth in 0..20 {
+        let text = format!("one of many = {nth}\n");
+        fs::write(world.clone.join(format!("{nth}.toml")), text)?;
+    }
+    world.clone.commit_all("many files");
+    let bin = world.folder.path().join("bin");
+    let asked = world.folder.path().join("asked");
+    fs::create_dir(&bin)?;
+    bin.join("git").script(&format!(
+        "#!/bin/sh\nPATH=${{PATH#*:}}\necho \"$*\" >> '{}'\nexec git \"$@\"\n",
+        asked.display()
+    ))?;
+    let path = env::var_os("PATH").ok_or("no PATH")?;
+    let path = env::join_paths([bin].into_iter().chain(env::split_paths(&path)))?;
+    let mut command = world.command(&["code", "--at", "HEAD", "one of many"]);
+    let many = Done::of(command.env("PATH", path).output()?)?;
+    assert!(many.stdout.contains("20 lines hold that text"), "{many}");
+    let asked = fs::read_to_string(asked)?;
+    // The first asks for a file of that name.
+    assert_eq!(asked.matches("cat-file --batch").count(), 2, "{asked}");
+    Ok(())
 }
