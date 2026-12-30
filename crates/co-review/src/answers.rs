@@ -183,6 +183,9 @@ pub struct AnswerRow {
     session: String,
     url: PullRequestRef,
     sha: Sha,
+    /// The act that a reviewer's verdict names, in the line of what they answered with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    act: Option<VerdictAct>,
     #[serde(flatten)]
     body: RowBody,
 }
@@ -209,14 +212,8 @@ impl AnswerRow {
 
     /// The change and the role of a reviewer's answers that say they are a review apart from any work on it.
     pub(crate) fn reviews_apart(&self) -> Option<(&PullRequestRef, &RoleKey)> {
-        match &self.body {
-            RowBody::SidesAnswered {
-                role,
-                act: Some(VerdictAct::Review),
-                ..
-            } => Some((&self.url, role)),
-            _ => None,
-        }
+        let role = self.role()?;
+        (self.act == Some(VerdictAct::Review)).then_some((&self.url, role))
     }
 
     /// The role that a reviewer is asked or answers in; none in an author's line.
@@ -243,6 +240,21 @@ impl TaskRow for AnswerRow {
 
     fn file(&self) -> String {
         AnswerLog::file(&self.url)
+    }
+}
+
+/// Who answers what a reviewer is asked: a session by the act that its verdict names. What it answered by the one act says
+/// nothing of the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Answerer<'a> {
+    pub(crate) session: &'a str,
+    pub(crate) act: Option<VerdictAct>,
+}
+
+impl Answerer<'_> {
+    /// Whether `row` holds its own answers, or what was put to it.
+    pub(crate) fn wrote(self, row: &AnswerRow) -> bool {
+        row.session == self.session && row.act == self.act
     }
 }
 
@@ -330,9 +342,6 @@ enum RowBody {
     #[serde(rename = "sides-answered")]
     SidesAnswered {
         role: RoleKey,
-        /// The act that the verdict names.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        act: Option<VerdictAct>,
         answers: Vec<SideAnswered>,
     },
     /// A kind of a later version.
@@ -911,11 +920,11 @@ impl AnswerLog {
         })
     }
 
-    /// The answers of `session` that stand at `sha` for the questions `put` to it, the newest of each: one to a question
+    /// The answers of `who` that stand at `sha` for the questions `put` to it, the newest of each: one to a question
     /// for each review stands at its own head alone, any other at each later head too.
     fn own(
         &self,
-        session: &str,
+        who: Answerer<'_>,
         sha: &Sha,
         put: &[Picked<'_>],
     ) -> HashMap<&QuestionName, &OwnAnswered> {
@@ -924,8 +933,8 @@ impl AnswerLog {
             .filter(|picked| picked.question.each_review)
             .map(|picked| picked.question.name)
             .collect();
-        let of_session = self.0.iter().filter(|row| row.session == session);
-        let answers = of_session.filter_map(|row| match &row.body {
+        let mine = self.0.iter().filter(|row| who.wrote(row));
+        let answers = mine.filter_map(|row| match &row.body {
             RowBody::ReviewAnswered { answers, .. } => Some((row, answers)),
             _ => None,
         });
@@ -944,12 +953,10 @@ impl AnswerLog {
         })
     }
 
-    /// The traces put to `session` at `sha`; none where nobody put them yet.
-    fn traced(&self, session: &str, sha: &Sha) -> Option<&Traced> {
+    /// The traces put to `who` at `sha`; none where nobody put them yet.
+    fn traced(&self, who: Answerer<'_>, sha: &Sha) -> Option<&Traced> {
         self.0.iter().rev().find_map(|row| match &row.body {
-            RowBody::TracesPut { traced, .. }
-                if row.session == session && row.sha == *sha =>
-            {
+            RowBody::TracesPut { traced, .. } if who.wrote(row) && row.sha == *sha => {
                 Some(traced)
             }
             _ => None,

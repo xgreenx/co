@@ -989,6 +989,7 @@ fn a_lead_sees_the_rows_taken_in_the_last_hour() {
             name: format!("dry-{key}"),
             row: row.to_owned(),
             goes_on: false,
+            leaves: None,
             repos: Vec::new(),
             word: None,
             said: TakeSaid::default(),

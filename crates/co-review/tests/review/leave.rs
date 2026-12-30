@@ -8,7 +8,6 @@ use std::{
     },
     fs,
     path::Path,
-    time::Duration,
 };
 
 use co_core::{
@@ -70,7 +69,6 @@ use co_store::{
         Tasks as _,
     },
 };
-use jiff::Timestamp;
 
 use crate::fixture::{
     Desk,
@@ -374,156 +372,25 @@ fn a_take_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
     Ok(())
 }
 
-/// Who parks a row for an answer stays with it for as long as the times say: no other row and no empty conversation, then
-/// both. A row that was given back keeps nobody. Breaks: let a park free its member at once, or never.
+/// Who parks a row for an answer takes the next one at once. Break: keep its member with a row that it let go.
 #[test]
-fn a_parked_row_keeps_its_member_for_a_while() -> Outcome {
-    let start: Timestamp = LATER.parse()?;
-    let taken = |leaving: Leaving, minutes: u64| -> Outcome<Result<String, String>> {
-        let mut desk = desk()?;
-        let plan = desk.file("plan.md");
-        let third = "| C. the bell | free (developer) | open | 1 |\n";
-        fs::write(desk.path("plan.md"), format!("{plan}{third}"))?;
-        desk.go_to(start);
-        desk.co("dev-9").leave(desk.id(), "A", leaving)?;
-        desk.questions
-            .0
-            .replace(Some(vec![question("Q-0012", unanswered())?]));
-        desk.go_to(start + Duration::from_secs(minutes * 60));
-        let alone = Wanted {
-            said: TakeSaid {
-                alone: Some("the bell rings".to_owned()),
-                ..TakeSaid::default()
-            },
-            ..Wanted::from("C")
-        };
-        let told = desk.co("dev-9").waits_end(&Roster::of(desk.store())?)?;
-        let ends: Vec<Timestamp> = told.ends.into_iter().map(|(end, _)| end).collect();
-        let took = desk.co("dev-9").take(desk.id(), alone);
-        let stays = took
-            .is_err()
-            .then_some(start + Duration::from_secs(15 * 60));
-        assert_eq!(ends, Vec::from_iter(stays), "after {minutes} minutes");
-        Ok(took
-            .map(|took| took.row.id().to_owned())
-            .map_err(|refused| refused.to_string()))
+fn a_parked_row_frees_its_member_at_once() -> Outcome {
+    let desk = desk()?;
+    let plan = desk.file("plan.md");
+    let third = "| C. the bell | free (developer) | open | 1 |\n";
+    fs::write(desk.path("plan.md"), format!("{plan}{third}"))?;
+    desk.co("dev-9").leave(desk.id(), "A", leaving()?)?;
+    desk.questions
+        .0
+        .replace(Some(vec![question("Q-0012", unanswered())?]));
+    let alone = Wanted {
+        said: TakeSaid {
+            alone: Some("the bell rings".to_owned()),
+            ..TakeSaid::default()
+        },
+        ..Wanted::from("C")
     };
-    let refused = taken(leaving()?, 14)?.expect_err("it stays with A");
-    assert!(refused.contains("A in work"), "{refused}");
-    assert_eq!(taken(leaving()?, 16)?, Ok("C".to_owned()));
-    let back = Leaving::back("It needs a locksmith.".to_owned(), None)?;
-    assert_eq!(taken(back, 1)?, Ok("C".to_owned()));
-    Ok(())
-}
-
-/// A row let go for an answer, taken again and given back keeps its first member no more, nor does one that another member
-/// let go for an answer since. Break: look past the last let-go, and dev-9 stays with row A in both and is refused row C in
-/// the second.
-#[test]
-fn only_the_last_let_go_of_a_row_keeps_its_member() -> Outcome {
-    let start: Timestamp = LATER.parse()?;
-    for (then, last) in [
-        (
-            "dev-9",
-            Leaving::back("It needs a locksmith.".to_owned(), None)?,
-        ),
-        ("dev-10", leaving()?),
-    ] {
-        let mut desk = desk()?;
-        let plan = desk.file("plan.md");
-        let third = "| C. the bell | free (developer) | open | 1 |\n";
-        fs::write(desk.path("plan.md"), format!("{plan}{third}"))?;
-        let alone = |row: &str| Wanted {
-            said: TakeSaid {
-                alone: Some("one at a time".to_owned()),
-                ..TakeSaid::default()
-            },
-            ..Wanted::from(row)
-        };
-        let back = Leaving::back("Its door is another's.".to_owned(), None)?;
-        desk.co("dev-10").leave(desk.id(), "B", back)?;
-        desk.go_to(start);
-        desk.co("dev-9").leave(desk.id(), "A", leaving()?)?;
-        desk.questions.0.replace(Some(vec![question(
-            "Q-0012",
-            Stands::Ended(LATER.parse()?),
-        )?]));
-        desk.questions.1.replace(vec![(
-            "Q-0012".parse::<QuestionId>()?,
-            Answer::Words("one file".to_owned()),
-        )]);
-        desk.go_to(start + Duration::from_secs(60));
-        desk.co(then).take(desk.id(), alone("A"))?;
-        desk.go_to(start + Duration::from_secs(120));
-        desk.co(then).leave(desk.id(), "A", last)?;
-        desk.questions
-            .0
-            .replace(Some(vec![question("Q-0012", unanswered())?]));
-        desk.go_to(start + Duration::from_secs(180));
-        let told = desk.co("dev-9").waits_end(&Roster::of(desk.store())?)?;
-        let stays = told.ends.iter().any(|(_, member)| member == "local_dev-9");
-        assert!(!stays, "after {then}: {:?}", told.ends);
-        let took = desk.co("dev-9").take(desk.id(), alone("C"));
-        let took = took.map(|took| took.row.id().to_owned());
-        assert_eq!(
-            took.map_err(|refused| refused.to_string()),
-            Ok("C".to_owned()),
-            "after {then}"
-        );
-    }
-    Ok(())
-}
-
-/// A parked row that the plan means for its member alone, whose cell then names no taker. Breaks: read from that cell
-/// whether the member began it, and it takes another row at once, or reads that it should take the row that waits; or
-/// count one that the owner's hold stops.
-#[test]
-fn a_parked_row_of_one_member_keeps_it_too() -> Outcome {
-    let start: Timestamp = LATER.parse()?;
-    let taken = |other: &str,
-                 minutes: u64,
-                 held: bool|
-     -> Outcome<Result<String, String>> {
-        let mut desk = Desk::open()?;
-        let plan = format!(
-            "| row | owner | state | points |\n|---|---|---|---|\n| A. the gate | only dev-9 | open | 1 |\n\
-             | C. the bell | {other} | open | 1 |\n"
-        );
-        fs::write(desk.path("plan.md"), plan)?;
-        desk.hire("dev-9", "developer", "claude")?;
-        desk.go_to(start);
-        let alone = |row: &str| Wanted {
-            said: TakeSaid {
-                alone: Some("one at a time".to_owned()),
-                ..TakeSaid::default()
-            },
-            ..Wanted::from(row)
-        };
-        desk.co("dev-9").take(desk.id(), alone("A"))?;
-        desk.co("dev-9").leave(desk.id(), "A", leaving()?)?;
-        desk.questions
-            .0
-            .replace(Some(vec![question("Q-0012", unanswered())?]));
-        if held {
-            desk.staff(Change::Held {
-                at: LATER.parse()?,
-                entry: "W-0001".to_owned(),
-                words: "stop all but C".to_owned(),
-                except: [format!("{}/C", desk.task)].into(),
-            })?;
-        }
-        desk.go_to(start + Duration::from_secs(minutes * 60));
-        let took = desk.co("dev-9").take(desk.id(), alone("C"));
-        Ok(took
-            .map(|took| took.row.id().to_owned())
-            .map_err(|refused| refused.to_string()))
-    };
-    for other in ["only dev-9", "free (developer)"] {
-        let refused = taken(other, 1, false)?.expect_err("it stays with A");
-        assert!(refused.contains("A in work"), "{other}: {refused}");
-        assert_eq!(taken(other, 16, false)?, Ok("C".to_owned()), "{other}");
-        assert_eq!(taken(other, 1, true)?, Ok("C".to_owned()), "{other}, held");
-    }
+    assert_eq!(desk.co("dev-9").take(desk.id(), alone)?.row.id(), "C");
     Ok(())
 }
 

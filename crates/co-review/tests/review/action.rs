@@ -1,10 +1,13 @@
 //! What the conversation of a member was given, as the staff log holds it.
 
+use std::time::Duration;
+
 use co_core::{
     ActionSummed,
     At,
     PrJoined,
     PrLinked,
+    Summed,
     TEAM_LEAD,
     TakeSaid,
     Taken,
@@ -217,6 +220,49 @@ fn who_had_a_row_before_its_last_take_says_nothing_of_it() -> Outcome {
     Ok(())
 }
 
+/// Breaks: go by a line that a member wrote of its own chat, though another took the row; or take one that is dated ahead, which
+/// stays the newest.
+#[test]
+fn who_did_not_take_a_row_says_nothing_of_it() -> Outcome {
+    let desk = Desk::open()?;
+    for key in ["dev-one", "dev-two"] {
+        desk.hire(key, "developer", "claude")?;
+    }
+    desk.plan(&[("A", "free (developer)", "any", "open")])?;
+    desk.co("dev-one").take(desk.id(), "A")?;
+    let row: Action = format!("developer/work/{}/A", desk.id()).parse()?;
+    desk.co("dev-one").given_to("c-1", [row.clone()])?;
+    desk.co("dev-two").given_to("c-2", [row.clone()])?;
+    let refused = desk
+        .co("dev-two")
+        .sum_up(desk.id(), "A", "Nothing is left.");
+    refused.expect_err("another took it");
+    let case = Case::of(desk)?;
+    let summed = Summed {
+        row: "A".to_owned(),
+        text: "Half of it.".to_owned(),
+    };
+    for (key, may) in [("dev-one", true), ("dev-two", false)] {
+        let line = case.event(key, summed.clone())?;
+        let handed = case.adds(key, &case.log(), &line)?;
+        assert_eq!(handed.is_ok(), may, "{key}: {handed:?}");
+    }
+    let now = case.desk.store().reading().now();
+    for (at, may) in [(now, true), (now + Duration::from_secs(60), false)] {
+        let holds = Change::Holds(Holds {
+            at: at.into(),
+            session: "local_dev-two".to_owned(),
+            conversation: "c-2".to_owned(),
+            actions: vec![row.clone()],
+            begun: false,
+            given: Vec::new(),
+        });
+        let taken = case.adds("dev-two", "staff/events.jsonl", &holds.line()?)?;
+        assert_eq!(taken.is_ok(), may, "{at}: {taken:?}");
+    }
+    Ok(())
+}
+
 /// Breaks: take a line that gives a chat what is no act of its member's role; or let the author of a change, or another role,
 /// say how far its review is.
 #[test]
@@ -288,6 +334,7 @@ fn who_wrote_a_part_by_another_task_says_nothing_of_the_review() -> Outcome {
         repos: vec![REPO.to_owned()],
         word: None,
         goes_on: false,
+        leaves: None,
         said: TakeSaid::default(),
     };
     desk.write_to(&other, "dev-two", taken)?;

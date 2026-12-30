@@ -64,6 +64,7 @@ mod macos {
 }
 mod member;
 mod merged;
+mod moves;
 mod msg;
 mod names;
 mod note_reader;
@@ -106,6 +107,7 @@ mod shims;
 mod slack;
 mod small;
 mod staff;
+mod staff_list;
 mod stand_in;
 mod taking;
 mod task;

@@ -227,6 +227,7 @@ fn a_taken_row_is_bound_where_its_take_says() -> Outcome {
         repos: vec![SECOND_REPO.to_owned()],
         word: None,
         goes_on: false,
+        leaves: None,
         said: TakeSaid::default(),
     };
     desk.write_as("developer", took)?;

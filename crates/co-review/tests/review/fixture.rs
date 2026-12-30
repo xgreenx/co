@@ -36,6 +36,7 @@ use co_core::{
     MergeTable,
     PathRule,
     PinnedLine,
+    PrJoined,
     PullRequestRef,
     QuestionId,
     Refusal,
@@ -44,6 +45,8 @@ use co_core::{
     SECURITY_AUDITOR,
     ScopeRule,
     Sha,
+    TakeSaid,
+    Taken,
     TaskId,
     UnreadFiles,
     Verdict,
@@ -113,7 +116,6 @@ use co_review::{
 use co_store::{
     Next,
     Stood,
-    Wait,
     action::Action,
     log::LogRow as _,
     order::Subtask,
@@ -674,7 +676,7 @@ impl Desk {
         self
     }
 
-    /// The same desk where `served` begin an empty conversation once a row of theirs has ended.
+    /// The same desk where `served` begin an empty conversation for a row that theirs does not know.
     pub(crate) fn starting_fresh(mut self, served: ForWhom) -> Desk {
         self.config.routing.fresh_start = served;
         self
@@ -886,6 +888,28 @@ impl Desk {
         Ok(())
     }
 
+    /// The member `key` wrote a part of `pr`, by a row that went into it.
+    pub(crate) fn writes_a_part(&self, key: &str, pr: &PullRequestRef) -> Outcome {
+        let row = "Part".to_owned();
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: format!("local_{key}"),
+            name: format!("dry-{key}"),
+            row: row.clone(),
+            repos: Vec::new(),
+            word: None,
+            goes_on: false,
+            leaves: None,
+            said: TakeSaid::default(),
+        };
+        self.write_as(key, taken)?;
+        let joined = PrJoined {
+            url: pr.clone().into(),
+            rows: vec![row],
+        };
+        self.write_as(key, joined)
+    }
+
     /// The chat of `key` runs a new conversation, which the daemon began for the review of `pr` in `role`.
     pub(crate) fn begins_review(
         &self,
@@ -961,17 +985,6 @@ impl Desk {
             before: BTreeMap::new(),
             at: Some(LATER.parse()?),
         }));
-        Ok(())
-    }
-
-    /// From now on the daemon tells that `row` waits, as its plan has it, since `since`.
-    pub(crate) fn waits_since(&self, row: &str, since: Timestamp) -> Outcome {
-        self.stand(&[row], &Next::Come(Wait::State("waiting".to_owned())))?;
-        let mut stages = self.stages.0.borrow_mut();
-        let rows = stages
-            .iter_mut()
-            .flat_map(|stages| stages.rows.values_mut());
-        rows.for_each(|standing| standing.waits_since = Some(since.into()));
         Ok(())
     }
 

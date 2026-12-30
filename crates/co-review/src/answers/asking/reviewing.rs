@@ -201,16 +201,19 @@ pub(crate) struct Asker {
 
 impl Company<'_, Store> {
     /// `to_answer`, what this session is asked about `pr` at the head `now`, with the number that each trace and each other
-    /// side had at the head `earlier`, where it is the same there.
+    /// side had at the head `earlier`, where it is the same there. `on_behalf` is as [`Company::reviewer`] takes it.
     pub fn numbered_before(
         &self,
         mut to_answer: ToAnswer,
         (task_id, pr): (&TaskId, &PullRequestRef),
         (earlier, now): (&Sha, &Sha),
+        on_behalf: Option<&str>,
     ) -> Result<ToAnswer, CompanyError> {
         let log = AnswerLog::of(self.store, task_id.as_str(), pr)?;
         let of = &self.session.id;
-        if let (Some(then), Some(now)) = (log.traced(of, earlier), log.traced(of, now)) {
+        let who = self.answerer(self.reviewer(pr, on_behalf)?.act);
+        if let (Some(then), Some(now)) = (log.traced(who, earlier), log.traced(who, now))
+        {
             for put in &mut to_answer.traces {
                 put.before = now.before(put.number, then);
             }
@@ -264,7 +267,7 @@ impl Company<'_, Store> {
         let mut asked = self.put(at, &questions, &asker)?;
         let role = &asker.role;
         let fitting = !asked.is_empty();
-        self.keep_open(at, &mut asked)?;
+        self.keep_open(at, (&mut asked, asker.act))?;
         let put = self.traces_open(&mut texts, &questions, &asker);
         let untold = put.as_ref().map(Traces::untold).unwrap_or_default();
         let lacks = match &put {
@@ -370,7 +373,7 @@ impl Company<'_, Store> {
             return Ok(None);
         };
         let mut asked = self.put(at, &questions, &asker)?;
-        self.keep_open(at, &mut asked)?;
+        self.keep_open(at, (&mut asked, asker.act))?;
         let traces =
             self.traces_open(&mut texts, &questions, &asker).map(|put| {
                 match put.is_empty() {
@@ -442,14 +445,14 @@ impl Company<'_, Store> {
         }
     }
 
-    /// Leaves of `asked` what no answer of this session stands for at `at`.
+    /// Leaves of `asked` what no answer of this session by `act` stands for at `at`.
     fn keep_open(
         &self,
         at: AskedAt<'_>,
-        asked: &mut Vec<Picked<'_>>,
+        (asked, act): (&mut Vec<Picked<'_>>, Option<VerdictAct>),
     ) -> Result<(), CompanyError> {
         let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
-        let answered = log.own(&self.session.id, at.sha, asked);
+        let answered = log.own(self.answerer(act), at.sha, asked);
         asked.retain(|asked| !answered.contains_key(asked.question.name));
         Ok(())
     }
@@ -506,7 +509,7 @@ impl Company<'_, Store> {
         let parts = [
             self.weighed_own(&mut texts, asked, questions, &asker)?,
             self.weighed_sides(&mut texts, asked, questions, &asker)?,
-            self.weighed_traces(&mut texts, asked, questions, &asker.role)?,
+            self.weighed_traces(&mut texts, asked, questions, &asker)?,
         ];
         let (mut said, mut rows, mut open) = (String::new(), Vec::new(), Vec::new());
         for part in parts {
@@ -554,7 +557,7 @@ impl Company<'_, Store> {
         let asked_here = self.put(at, questions, asker)?;
         let mut rows: Vec<AnswerRow> = Vec::new();
         let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
-        let before = log.own(&self.session.id, at.sha, &asked_here);
+        let before = log.own(self.answerer(asker.act), at.sha, &asked_here);
         let findings = asked.typed.map_or(0, |typed| typed.tags().len());
         let mut said = String::new();
         let mut answers: IndexMap<&QuestionName, OwnAnswered> = IndexMap::new();
@@ -581,13 +584,11 @@ impl Company<'_, Store> {
             .filter(|answer| before.get(&answer.question) != Some(&answer))
             .collect();
         if !answers.is_empty() {
-            rows.push(self.row(
-                at,
-                RowBody::ReviewAnswered {
-                    role: asker.role.clone(),
-                    answers,
-                },
-            ));
+            let answered = RowBody::ReviewAnswered {
+                role: asker.role.clone(),
+                answers,
+            };
+            rows.push(self.answer_row(at, asker, answered));
         }
         Ok(Part {
             said,

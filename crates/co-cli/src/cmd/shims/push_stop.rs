@@ -54,7 +54,38 @@ struct Push {
     branches: Vec<Option<String>>,
 }
 
-/// What git's words are, for the stop.
+impl Company<'_> {
+    /// The repositories of GitHub that a push from `folder` to `remote`, or to its default one, goes to, and whether each
+    /// of its addresses is one.
+    pub(crate) fn push_repos(
+        &self,
+        folder: &Path,
+        remote: Option<&str>,
+    ) -> Result<(Vec<Repo>, bool), Refusal> {
+        let addresses = self.git()?.push_addresses(folder, remote)?;
+        let repos: Vec<Repo> = addresses
+            .iter()
+            .filter_map(|address| Repo::of_remote(address))
+            .collect();
+        let known = repos.len() == addresses.len();
+        Ok((repos, known))
+    }
+}
+
+impl Push {
+    /// The names of the branches it sends; an empty one for a folder on no branch.
+    fn names(&self, company: &Company<'_>) -> Result<Vec<String>, Refusal> {
+        let own = match self.branches.contains(&None) {
+            true => company.git()?.current_branch(&self.folder)?,
+            false => String::new(),
+        };
+        let names = self.branches.iter();
+        let names = names.map(|branch| branch.clone().unwrap_or_else(|| own.clone()));
+        Ok(names.collect())
+    }
+}
+
+/// What git's words are, as a push.
 #[derive(Debug, PartialEq, Eq)]
 enum Words {
     /// No push, or one that deletes or sends tags alone.
@@ -79,6 +110,12 @@ impl Words {
         }
         let text = |word: &OsString| word.to_string_lossy().into_owned();
         let refspecs: Vec<String> = words.refspecs.iter().map(text).collect();
+        if refspecs
+            .iter()
+            .any(|refspec| [":", "+:"].contains(&refspec.as_str()))
+        {
+            return Words::Unplaced("it sends each branch that both sides have");
+        }
         let branches = match refspecs.is_empty() {
             true => vec![None],
             false => refspecs
@@ -96,7 +133,7 @@ impl Words {
         }
     }
 
-    /// The branch `refspec` sends to: the folder's own for `HEAD`; nothing for a tag or a deletion.
+    /// The branch `refspec` sends to: the folder's own for `HEAD` or `@`; nothing for a tag or a deletion.
     fn branch(refspec: &str) -> Option<Option<String>> {
         let refspec = refspec.trim_start_matches('+');
         let to = refspec.rsplit_once(':').map_or(refspec, |(from, to)| {
@@ -108,8 +145,9 @@ impl Words {
         if to.is_empty() || to.starts_with("refs/tags/") {
             return None;
         }
-        let to = to.strip_prefix("refs/heads/").unwrap_or(to);
-        Some((to != "HEAD").then(|| to.to_owned()))
+        let whole = to.strip_prefix("refs/heads/");
+        let to = whole.or_else(|| to.strip_prefix("heads/")).unwrap_or(to);
+        Some((!["HEAD", "@"].contains(&to)).then(|| to.to_owned()))
     }
 }
 
@@ -267,14 +305,7 @@ impl Held {
         let Some(stopped) = Stopped::standing(store, &pusher.name)? else {
             return Ok(None);
         };
-        let addresses = company
-            .git()?
-            .push_addresses(&push.folder, push.remote.as_deref())?;
-        let repos: Vec<Repo> = addresses
-            .iter()
-            .filter_map(|address| Repo::of_remote(address))
-            .collect();
-        let known = repos.len() == addresses.len();
+        let (repos, known) = company.push_repos(&push.folder, push.remote.as_deref())?;
         let unknown =
             || Held::Unplaced("its remote is no GitHub repository co knows".to_owned());
         let (mut told, mut failed) = ((!known).then(unknown), None);
@@ -325,11 +356,7 @@ impl Held {
         let github = company.github()?;
         let listing = store.tasks().map_err(Refusal::from)?;
         let mut unplaced = None;
-        for branch in &push.branches {
-            let branch = match branch {
-                Some(branch) => branch.clone(),
-                None => company.git()?.current_branch(&push.folder)?,
-            };
+        for branch in push.names(company)? {
             if branch.is_empty() {
                 unplaced = Some(Held::Unplaced("the folder is on no branch".to_owned()));
                 continue;

@@ -242,6 +242,7 @@ impl Logs {
             repos: vec![repo.into()],
             word: None,
             goes_on: false,
+            leaves: None,
             said: TakeSaid::default(),
         };
         self.event(task, taken.into());
@@ -616,6 +617,7 @@ impl Logs {
             repos: Vec::new(),
             word: None,
             goes_on: false,
+            leaves: None,
             said: TakeSaid::default(),
         };
         self.event("T-0001", taken.into());

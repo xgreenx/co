@@ -59,13 +59,10 @@ use co_core::{
         ask,
     },
 };
-use co_ledger::{
-    stages::{
-        self,
-        Stages,
-        StagesRoute,
-    },
-    times::Waits,
+use co_ledger::stages::{
+    self,
+    Stages,
+    StagesRoute,
 };
 use co_messages::{
     members::{
@@ -208,7 +205,6 @@ impl Ring {
             fresh_reviews: FreshReviews::of(build).map_err(|e| refused(&e))?,
             bounds: Bounds {
                 allowance: routing.allowance,
-                stuck: Waits::of(build).map_err(|e| refused(&e))?.stuck,
             },
             questions: Box::new(Asked(daemon.clone())),
             stages: Box::new(Asked(daemon.clone())),
@@ -273,7 +269,7 @@ pub struct Company {
     pub kept: Arc<KeptStaff>,
     /// What each member never takes.
     pub limits: StaffLimits,
-    /// Whose sessions begin an empty conversation once a row of their own has ended.
+    /// Whose sessions begin an empty conversation for a row that the present one does not know.
     pub fresh_start: ForWhom,
     /// For whom reviews end one too, and how many.
     pub fresh_reviews: Option<FreshReviews>,
