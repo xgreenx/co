@@ -18,6 +18,7 @@ use co_core::{
     PullRequestRef,
     ReviewLength,
     Sha,
+    WholeSteps,
 };
 use co_fixtures::{
     Suite,
@@ -80,6 +81,8 @@ struct Case {
     path: PathBuf,
     base: Sha,
     pr: PullRequestRef,
+    /// Up to which step up the call stack callers stand whole.
+    callers: WholeSteps,
     _suite: Suite,
 }
 
@@ -96,6 +99,7 @@ impl Case {
         Ok(Case {
             base: commit_id(&path.commit_all("the base")),
             pr: "https://github.com/acme/shop/pull/7".parse()?,
+            callers: WholeSteps::UpTo(1),
             path,
             _suite: suite,
         })
@@ -144,6 +148,7 @@ impl Case {
         };
         let room = Room {
             length: ReviewLength::default(),
+            callers: self.callers,
             taken: 0,
         };
         let beside = at.beside(&diff, Some(&answer), room, held.as_ref())?;
@@ -341,6 +346,38 @@ fn lines_that_were_never_read_come_without_a_sign() -> Outcome {
     assert!(told.contains("     5      part(3);\n"), "{told}");
     assert!(told.contains("    10 +    other(8);\n"), "{told}");
     assert!(!told.contains("part(2)"), "{told}");
+    Ok(())
+}
+
+/// Breaks: count a caller as read that the settings left to a line, and its code is told at no look; or say that one whose code
+/// was read is gone from around the change, once the settings leave it to a line.
+#[test]
+fn a_caller_told_by_a_line_is_not_read() -> Outcome {
+    let mut case = Case::of(&[("a.rs", "one\n"), ("b.rs", &function("near"))])?;
+    let near = || vec![caller("near", "b.rs", 1)];
+    let head = case.commit(&[("a.rs", "two\n")])?;
+    case.callers = WholeSteps::UpTo(0);
+    let (first, look) = case.reads(&head, near(), None)?;
+    assert!(
+        first.contains("- `near` b.rs:1 uses `changed`\n") && !first.contains("near(3)"),
+        "{first}"
+    );
+    case.callers = WholeSteps::UpTo(1);
+    let next = case.commit(&[("a.rs", "three\n")])?;
+    let (second, look) = case.reads(&next, near(), Some(&look))?;
+    assert!(
+        second.contains("near(3)") && second.contains("near(9)"),
+        "{second}"
+    );
+    case.callers = WholeSteps::UpTo(0);
+    let changed = function("near").replace("near(5)", "other(5)");
+    let last = case.commit(&[("b.rs", &changed)])?;
+    let (third, _) = case.reads(&last, near(), Some(&look))?;
+    assert!(
+        third.contains("+    other(5);") && !third.contains("near(3)"),
+        "{third}"
+    );
+    assert!(!third.contains("No longer around"), "{third}");
     Ok(())
 }
 
