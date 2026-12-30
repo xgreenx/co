@@ -270,6 +270,12 @@ fn a_request_is_handed_in_by_its_form_alone() -> Result<(), Box<dyn Error>> {
         .find_map(|line| line.split_once(" is the form of "));
     let (form, _) = told.ok_or_else(|| format!("no form: {}", first.out))?;
     nothing_is_written(&first);
+    for takes in [
+        r#"- `findings`: {"where": "path:line", "text": "…", "severity": "low|medium|high""#,
+        r#"- `components`: {"name": "…", "held": true, "why": "…", "shown": ["path:line"]}"#,
+    ] {
+        assert!(first.out.contains(takes), "{takes}: {}", first.out);
+    }
 
     let blank = hand();
     assert_ne!(blank.code, Some(0), "{}", blank.out);

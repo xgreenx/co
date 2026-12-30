@@ -54,6 +54,7 @@ use crate::{
         SetName,
     },
     findings::{
+        COMPONENT,
         Findings,
         Place,
     },
@@ -85,8 +86,6 @@ pub use writing::FormAt;
 const FOLDER: &str = "forms";
 /// What a review is called where a field of it is wrong.
 const FINDINGS: &str = "the findings";
-/// What stands in a review's list of components, for who left it empty.
-const COMPONENTS: &str = r#"each component that the change can affect: {"name": "…", "held": true, "why": "…", "shown": ["path:line"]}"#;
 
 /// A field that is missing, unknown or of another type.
 #[derive(Debug, Error)]
@@ -496,7 +495,7 @@ impl ReviewForm {
         }
         if self.review.components.is_empty() && self.decision() == Some(Decision::Approve)
         {
-            gaps.empty(".components", COMPONENTS);
+            gaps.no_component();
         }
         if self
             .words
@@ -1284,10 +1283,26 @@ impl Gaps {
         name: &str,
         raw: &[Box<RawValue>],
     ) -> Vec<T> {
+        self.each(name, raw, Gaps::one)
+    }
+
+    /// Those of the entries `raw` of the list `name` that `read` takes, each at its place.
+    pub(crate) fn each<T>(
+        &mut self,
+        name: &str,
+        raw: &[Box<RawValue>],
+        read: impl Fn(&mut Gaps, &str, &RawValue) -> Option<T>,
+    ) -> Vec<T> {
         let entries = raw.iter().enumerate();
         entries
-            .filter_map(|(at, raw)| self.one(&format!(".{name}[{at}]"), raw))
+            .filter_map(|(at, raw)| read(self, &format!(".{name}[{at}]"), raw))
             .collect()
+    }
+
+    /// The review names no component.
+    fn no_component(&mut self) {
+        let wanted = format!("each component that the change can affect: {COMPONENT}");
+        self.empty(".components", &wanted);
     }
 
     /// The field at `at` holds none of `wanted`.
@@ -1296,7 +1311,7 @@ impl Gaps {
     }
 
     /// The entry at `at` is wrong, as `why` says.
-    fn wrong(&mut self, at: &str, why: impl fmt::Display) {
+    pub(crate) fn wrong(&mut self, at: &str, why: impl fmt::Display) {
         self.wrong.push(WrongField {
             of: self.of,
             at: at.to_owned(),
@@ -1309,6 +1324,67 @@ impl Gaps {
         match whole.filter(|_| self.wrong.is_empty()) {
             Some(whole) => Ok(whole),
             None => Err(WrongFields(self.wrong)),
+        }
+    }
+}
+
+/// Reads the fields of one entry, each by itself, and gathers what is wrong with them.
+pub(crate) struct Fields<'g> {
+    gaps: &'g mut Gaps,
+    /// The entry, from the document's root.
+    at: &'g str,
+    /// Those that it has to have and has not.
+    lacks: Vec<&'static str>,
+}
+
+impl<'g> Fields<'g> {
+    /// Those of the entry at `at`.
+    pub(crate) fn of(gaps: &'g mut Gaps, at: &'g str) -> Fields<'g> {
+        Fields {
+            gaps,
+            at,
+            lacks: Vec::new(),
+        }
+    }
+
+    /// The field `name`, which the entry has to have.
+    pub(crate) fn one<T: DeserializeOwned>(
+        &mut self,
+        name: &'static str,
+        raw: Option<&RawValue>,
+    ) -> Option<T> {
+        if raw.is_none() {
+            self.lacks.push(name);
+        }
+        self.given(name, raw)
+    }
+
+    /// The field `name`, where the entry has it.
+    pub(crate) fn given<T: DeserializeOwned>(
+        &mut self,
+        name: &str,
+        raw: Option<&RawValue>,
+    ) -> Option<T> {
+        self.gaps.one(&format!("{}.{name}", self.at), raw?)
+    }
+
+    /// Those of the list `name` that read, none where the entry has no such list.
+    pub(crate) fn list<T: DeserializeOwned>(
+        &mut self,
+        name: &str,
+        raw: Option<&RawValue>,
+    ) -> Vec<T> {
+        let raw: Vec<Box<RawValue>> = self.given(name, raw).unwrap_or_default();
+        let name = format!("{}.{name}", self.at.trim_start_matches('.'));
+        self.gaps.list(&name, &raw)
+    }
+
+    /// Names what the entry lacks, once each field was read; `takes` is how one is written.
+    pub(crate) fn end(self, takes: &str) {
+        if !self.lacks.is_empty() {
+            let lacks = self.lacks.join("`, `");
+            self.gaps
+                .wrong(self.at, format_args!("missing field `{lacks}` of {takes}"));
         }
     }
 }
