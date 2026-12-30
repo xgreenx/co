@@ -692,6 +692,36 @@ impl Desk {
     }
 }
 
+/// Break: name what a duty told a member itself among what it read beside that.
+#[test]
+fn what_a_member_read_beside_a_duty_leaves_out_the_words_of_that_duty() {
+    let desk = desk();
+    let told = desk.told_me("Write how far it is.", &[], &[]);
+    let (own, at) = (told.id, told.at);
+    let other = desk.to(LEAD, ME, words()).expect("a word").id;
+    desk.room.mark_read(ME, &[own, other], at).expect("read");
+    let beside = |duty| desk.room.read_beside(duty, ME, at).expect("they read");
+    assert_eq!(beside("a-duty"), [other]);
+    assert_eq!(beside("another"), [own, other]);
+}
+
+/// Break: leave out what the duty told it before that moment too: the word of an earlier loan names messages, and nobody else
+/// tells of them.
+#[test]
+fn an_earlier_word_of_the_duty_that_is_read_later_is_named() {
+    let desk = desk();
+    let earlier = desk.told_me("It read M-0007 meanwhile.", &[], &[]);
+    let since: co_core::At = "2099-01-01T00:00:00+00:00".parse().expect("a moment");
+    assert!(earlier.at < since);
+    let marked = desk.room.mark_read(ME, &[earlier.id], since);
+    assert_eq!(marked.expect("read"), [earlier.id]);
+    let read = desk
+        .room
+        .read_beside("a-duty", ME, since)
+        .expect("they read");
+    assert_eq!(read, [earlier.id]);
+}
+
 /// Breaks: send it to the member, whose chat works on something else; guess between two pieces; or go by the text of a duty
 /// that says itself whom its word is for.
 #[test]

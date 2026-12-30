@@ -1,6 +1,7 @@
 //! The chats whose conversation is exchanged, as the daemon knows them.
 
 use std::{
+    collections::BTreeSet,
     io,
     sync::{
         Arc,
@@ -19,6 +20,7 @@ use super::{
 };
 use crate::cmd::hook::longrun::LongRuns;
 use co_core::{
+    At,
     CompanyRoles,
     Home,
     Pid as OwnPid,
@@ -26,16 +28,24 @@ use co_core::{
     SessionRecord,
     SessionRecords,
 };
-use co_messages::msg::held::Present as _;
+use co_messages::{
+    messages::record::MessageId,
+    msg::held::Present as _,
+};
 use co_review::fresh::Over;
 use co_session::transcript::Transcript;
-use co_store::action::Action;
+use co_store::{
+    action::Action,
+    roster::Roster,
+};
 use co_watch::{
     calls::CallBoard,
     conversations::exchange::{
         Chats,
+        Exchange,
         Next,
     },
+    duty::Duty as _,
     kernel::Kernel,
     watcher::Input,
 };
@@ -268,6 +278,27 @@ impl Chats for LiveChats {
 
     fn is_live(&self, conversation: &str) -> Result<bool, Refusal> {
         self.processes.is_live(conversation)
+    }
+
+    fn free(&self, roster: &Roster) -> Result<BTreeSet<String>, Refusal> {
+        // Before the first pass of the calls nobody knows who reads.
+        let Some(taken) = self.board.taken() else {
+            return Ok(BTreeSet::new());
+        };
+        let seats = taken.iter().flat_map(|(_, one)| &one.seats);
+        let readers: BTreeSet<&String> =
+            seats.filter_map(|seat| seat.to.as_ref()).collect();
+        let set = self.looks.settings();
+        let hands = self.looks.company(&set).in_hand(roster)?;
+        let free = hands.into_iter().filter(|(session, hand)| {
+            hand.rows.is_empty() && hand.meant.is_empty() && !readers.contains(session)
+        });
+        Ok(free.map(|(session, _)| session).collect())
+    }
+
+    fn read_since(&self, session: &str, at: At) -> Result<Vec<MessageId>, Refusal> {
+        self.looks
+            .read_beside(Exchange::<LiveChats>::NAME, session, at)
     }
 
     fn runs(&self, session: &str) -> Result<bool, Refusal> {

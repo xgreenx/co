@@ -316,6 +316,27 @@ impl Room {
         look(&self.lock())
     }
 
+    /// The messages that `member` read at `at` or later, of the last ones it read, but for those that the watcher's `duty` sent
+    /// since then.
+    pub fn read_beside(
+        &self,
+        duty: &str,
+        member: &str,
+        at: At,
+    ) -> Result<Vec<MessageId>, Refusal> {
+        let mut beside = Vec::new();
+        for id in self.read(|mailroom| mailroom.inbox(member).read_since(at)) {
+            let sent = self.message(id)?;
+            let is_of_duty = sent.is_some_and(|sent| {
+                sent.at >= at && sent.teller.is_some_and(|teller| teller.duty == duty)
+            });
+            if !is_of_duty {
+                beside.push(id);
+            }
+        }
+        Ok(beside)
+    }
+
     /// The message `id`, read from the log; none where it holds none.
     pub(crate) fn message(&self, id: MessageId) -> Result<Option<Sent>, Refusal> {
         self.read(|mailroom| mailroom.line(id))

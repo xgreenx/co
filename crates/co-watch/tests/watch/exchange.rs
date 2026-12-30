@@ -1,6 +1,7 @@
 //! A chat goes on with its next piece in the conversation of that piece.
 
 use std::{
+    collections::BTreeSet,
     error::Error,
     fs,
     os::unix::fs::MetadataExt as _,
@@ -19,6 +20,7 @@ use std::{
 };
 
 use co_core::{
+    At,
     Build,
     Home,
     Refusal,
@@ -48,6 +50,7 @@ use co_store::{
         Began,
         Change,
         Holds,
+        Roster,
     },
 };
 use co_watch::{
@@ -67,6 +70,8 @@ use co_watch::{
     },
 };
 use tempfile::TempDir;
+
+mod lending;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -96,6 +101,10 @@ struct State {
     others: Vec<String>,
     /// How often processes were ended.
     ended: usize,
+    /// The chats with nothing to do.
+    free: Vec<&'static str>,
+    /// What a chat read while another conversation lay there.
+    read: Vec<MessageId>,
 }
 
 impl Chats for Fake {
@@ -124,6 +133,15 @@ impl Chats for Fake {
     fn is_live(&self, conversation: &str) -> Result<bool, Refusal> {
         let state = self.0.lock().expect("no panic");
         Ok(state.others.iter().any(|one| one == conversation))
+    }
+
+    fn free(&self, _: &Roster) -> Result<BTreeSet<String>, Refusal> {
+        let state = self.0.lock().expect("no panic");
+        Ok(state.free.iter().map(|one| (*one).to_owned()).collect())
+    }
+
+    fn read_since(&self, _: &str, _: At) -> Result<Vec<MessageId>, Refusal> {
+        Ok(self.0.lock().expect("no panic").read.clone())
     }
 
     fn runs(&self, _: &str) -> Result<bool, Refusal> {
@@ -185,6 +203,7 @@ impl Case {
             noted: vec!["co/seen"],
             rung: Bell::hung().1,
             waits: false,
+            ends: None,
         };
         Ok(Case {
             folder,

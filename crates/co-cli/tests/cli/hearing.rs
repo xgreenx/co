@@ -60,6 +60,7 @@ use co_command::lock::{
     LockedPath,
 };
 use co_core::{
+    At,
     Build,
     Home,
     Joined,
@@ -95,7 +96,10 @@ use co_messages::{
         LIFTED,
         PANEL,
         WATCHER,
-        record::Sent,
+        record::{
+            MessageId,
+            Sent,
+        },
     },
     msg::{
         held::Present,
@@ -109,6 +113,7 @@ use co_store::{
     roster::{
         Began,
         Change,
+        Roster,
     },
     store::Store,
 };
@@ -841,6 +846,14 @@ impl Chats for Exchanged {
         self.chat.is_live(conversation)
     }
 
+    fn free(&self, _: &Roster) -> Result<BTreeSet<String>, Refusal> {
+        Ok(BTreeSet::new())
+    }
+
+    fn read_since(&self, _: &str, _: At) -> Result<Vec<MessageId>, Refusal> {
+        Ok(Vec::new())
+    }
+
     fn runs(&self, session: &str) -> Result<bool, Refusal> {
         self.chat.runs(session)
     }
@@ -908,6 +921,7 @@ fn the_ringer_finds_the_folder_of_a_chat_that_was_exchanged() -> Result<(), Box<
         noted: Vec::new(),
         rung: Bell::hung().1,
         waits: false,
+        ends: None,
     };
     let tells = duty.pass(&mut Told::default(), Timestamp::now())?;
     assert_eq!(tells.len(), 1, "{tells:?}");

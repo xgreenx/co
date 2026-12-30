@@ -7,6 +7,7 @@ use std::{
         BTreeSet,
     },
     fmt,
+    io,
     sync::Arc,
     time::Duration,
 };
@@ -19,6 +20,7 @@ use co_core::{
     daemon::StoreId,
 };
 use co_messages::messages::record::Wake;
+use co_session::turns::Begun;
 use co_store::{
     action::{
         Act,
@@ -88,23 +90,28 @@ pub struct CacheEndsTold(BTreeMap<String, Asked>);
 
 /// An ask that a conversation got.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Asked {
-    at: Timestamp,
+pub(crate) struct Asked {
+    pub(crate) at: Timestamp,
     /// The unfinished actions of the conversation then: those that it named, and those whose summaries stood.
-    actions: BTreeSet<Action>,
+    pub(crate) actions: BTreeSet<Action>,
 }
 
-/// A conversation that its chat runs now, with the unfinished actions that were given to it last.
+/// A conversation at rest, with the unfinished actions that it knows best.
+pub(crate) struct Pause {
+    pub(crate) last: LastRead,
+    pub(crate) actions: Vec<Action>,
+}
+
+/// One that its chat runs now.
 struct Running {
     session: String,
-    last: LastRead,
-    actions: Vec<Action>,
+    pause: Pause,
 }
 
 /// What a chat is asked.
-struct SumUp<'r> {
-    actions: &'r [Action],
-    end: At,
+pub(crate) struct SumUp<'r> {
+    pub(crate) actions: &'r [Action],
+    pub(crate) end: At,
 }
 
 impl fmt::Display for SumUp<'_> {
@@ -142,12 +149,7 @@ impl Running {
             let HeldAction {
                 action, known_by, ..
             } = held;
-            // Any other act has no end that the tasks tell, or is not for others to read.
-            let lasts = matches!(
-                action.act,
-                Act::Work(_) | Act::Review { .. } | Act::Cover(_)
-            );
-            if !lasts {
+            if !Pause::lasts(&action) {
                 continue;
             }
             if let Some(KnownBy {
@@ -161,6 +163,8 @@ impl Running {
                     },
                 last: Some(last),
             }) = known_by.into_iter().next()
+                // Another conversation lies there for now.
+                && !roster.lent.contains_key(&session)
                 && let Some(task) = action.task(store)?
                 && endings.lets_sum_up(
                     (roster, (&session, &conversation)),
@@ -170,22 +174,34 @@ impl Running {
             {
                 let one = running.entry(conversation).or_insert_with(|| Running {
                     session,
-                    last,
-                    actions: Vec::new(),
+                    pause: Pause {
+                        last,
+                        actions: Vec::new(),
+                    },
                 });
-                one.actions.push(action);
+                one.pause.actions.push(action);
             }
         }
         Ok(running)
     }
+}
 
-    /// Those of its actions that `conversation`, this one, worked on since their summaries. Where it has only been `asked`
-    /// since, none that it had then: the turn that the ask began ends within `before`.
-    fn unsummed(
+impl Pause {
+    /// Whether a task tells the end of `action`, and others read how far it is.
+    pub(crate) fn lasts(action: &Action) -> bool {
+        matches!(
+            action.act,
+            Act::Work(_) | Act::Review { .. } | Act::Cover(_)
+        )
+    }
+
+    /// Those of its actions that the conversation worked on since their summaries, where `begun` tells what began in it after a
+    /// moment. Where it has only been `asked` since, none that it had then: the turn that the ask began ends within `before`.
+    pub(crate) fn unsummed(
         &self,
-        conversation: &str,
         (asked, before): (Option<&Asked>, Duration),
-        (store, conversations): (&ReadStore, &Conversations),
+        store: &ReadStore,
+        begun: impl FnOnce(Timestamp) -> io::Result<Begun>,
     ) -> Result<Vec<Action>, PassError> {
         let mut summed = BTreeMap::new();
         for action in &self.actions {
@@ -201,10 +217,7 @@ impl Running {
         let Some(first) = moments.min() else {
             return Ok(self.actions.clone());
         };
-        let begun = conversations.begun_after(conversation, first);
-        let begun = begun.map_err(|error| {
-            Refusal::new(format!("{conversation} does not read: {error}"))
-        })?;
+        let begun = begun(first).map_err(Refusal::of)?;
         let after = |all: &[Timestamp], since: Timestamp| {
             all.iter().filter(|at| **at > since).count()
         };
@@ -261,9 +274,13 @@ impl<C: Idling> Duty for CacheEnds<C> {
         asked.retain(|name, _| running.contains_key(name));
         // A call from now on keeps its conversation in the cache for longer than that.
         let mut next = now + rest.cached.saturating_sub(before).max(LOOK);
+        if !roster.lent.is_empty() {
+            // The own conversation of such a chat is back in a moment, and its cache may end soon.
+            next = next.min(now + LOOK);
+        }
         let mut due = Vec::new();
         for (name, one) in &running {
-            let Some(Cache::Until(end)) = one.last.cache else {
+            let Some(Cache::Until(end)) = one.pause.last.cache else {
                 continue;
             };
             let ends = Timestamp::from(end);
@@ -272,11 +289,12 @@ impl<C: Idling> Duty for CacheEnds<C> {
                 next = next.min(from);
             } else if ends > now {
                 let last = (asked.get(name), before);
-                match one.unsummed(name, last, (store, &conversations)) {
+                let begun = |since| conversations.begun_after(name, since);
+                match one.pause.unsummed(last, store, begun) {
                     Ok(actions) if actions.is_empty() => {}
                     Ok(actions) => due.push((name, &one.session, actions, end)),
                     Err(error) => {
-                        tracing::warn!(%error, "co_watch::cacheends: a conversation is not asked for its summary");
+                        tracing::warn!(%error, conversation = name, "co_watch::cacheends: a conversation is not asked for its summary");
                     }
                 }
             }
@@ -300,7 +318,10 @@ impl<C: Idling> Duty for CacheEnds<C> {
                 end,
             };
             tells.push(Tell::act(session, text.to_string(), Wake::Now));
-            let actions = running.get(name).into_iter().flat_map(|one| &one.actions);
+            let actions = running
+                .get(name)
+                .into_iter()
+                .flat_map(|one| &one.pause.actions);
             let actions = actions.cloned().collect();
             asked.insert(name.clone(), Asked { at: now, actions });
         }

@@ -48,6 +48,7 @@ impl Starting<'_> {
             noted: NOTED.to_vec(),
             rung: next_heard.clone(),
             waits: false,
+            ends: None,
         })
     }
 }

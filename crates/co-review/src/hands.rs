@@ -494,7 +494,9 @@ impl Giver<'_> {
                 may => may?,
             },
             Body::WentBack(back) => self.may_sum_up_row(task, path, &back.row)?,
-            Body::Summed(summed) => self.may_sum_up_row(task, path, &summed.row)?,
+            Body::Summed(summed) => {
+                self.may_sum_up_lent(task, path, &summed.row)?;
+            }
             Body::ActionSummed(summed) => self.may_sum_up(task, path, &summed.action)?,
             Body::LookOpened(look) => self.may_fail(handed, (task, path), &look.row)?,
             Body::LookTaken(look) => self.may_fail(handed, (task, path), &look.row)?,
@@ -625,6 +627,21 @@ impl Giver<'_> {
         match plan.rows().iter().any(takes) {
             true => Ok(()),
             false => Err(self.theirs(&task, format!("row {id}"))),
+        }
+    }
+
+    /// The same, but for who has the conversation of the row for its summary: it says how far that is, and nothing else of it.
+    fn may_sum_up_lent(
+        &self,
+        task: &str,
+        path: &str,
+        named: &str,
+    ) -> Result<(), NotHanded> {
+        let staff = self.store.roster();
+        let staff = staff.map_err(|error| NotHanded::unread(path, &error))?;
+        match staff.has_lent(self.asking.member.as_str(), task, Row::id_of(named)) {
+            true => Ok(()),
+            false => self.may_sum_up_row(task, path, named),
         }
     }
 
@@ -919,6 +936,10 @@ impl Giver<'_> {
                     // Whose stop is over goes by it.
                     roster::Change::Laid(_) => {
                         return self.holds(Hands::Daemon, path, "laid");
+                    }
+                    // Whoever has it may speak of what others were given.
+                    roster::Change::Lent(_) => {
+                        return self.holds(Hands::Daemon, path, "lent");
                     }
                     // The daemon alone says what it began: a member would write its own proof.
                     roster::Change::Holds(holds) if holds.begun => {

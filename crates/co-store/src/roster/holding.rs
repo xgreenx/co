@@ -20,7 +20,10 @@ use serde::{
 
 use super::Roster;
 use crate::{
-    action::Action,
+    action::{
+        Act,
+        Action,
+    },
     task::Task,
 };
 
@@ -277,8 +280,11 @@ impl Roster {
     }
 
     /// What the conversation that the chat of `session` runs was begun for, by the daemon's own word; none where it knows more
-    /// than that, and for a chat whose conversation nobody wrote down.
+    /// than that, for a chat whose conversation nobody wrote down, and while another one lies there for its summary.
     pub fn begun_for(&self, session: &str) -> Option<&Action> {
+        if self.lent.contains_key(session) {
+            return None;
+        }
         let running = self.running.get(session)?;
         let holds = &self.holdings.known.get(&running.conversation)?.holds;
         match &*holds.actions {
@@ -295,6 +301,16 @@ impl Roster {
         };
         self.kept_by(action).any(|keeper| !in_chats(keeper))
             || self.holding(action).iter().any(|one| !one.runs)
+    }
+
+    /// Whether the chat of `session` has a conversation for a summary of the work on row `row` of `task`.
+    pub fn has_lent(&self, session: &str, task: &str, row: &str) -> bool {
+        let lent = self.lent.get(session);
+        lent.is_some_and(|lent| {
+            lent.actions.iter().any(|action| {
+                matches!(&action.act, Act::Work(of) if of.task.as_str() == task && of.row == row)
+            })
+        })
     }
 
     /// The conversation that the chat of `session` runs: where nobody wrote down which, the last that was given an action.

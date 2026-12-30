@@ -41,6 +41,7 @@ use serde::{
 use thiserror::Error;
 
 use crate::{
+    action::Action,
     log::LogRow,
     raised::TaskQuestions,
     store::StoreError,
@@ -205,6 +206,8 @@ pub enum Change {
     Holds(Holds),
     /// The daemon laid another conversation in the chat of a member, under the name of the one before.
     Laid(Laid),
+    /// The daemon lent the chat of a member a conversation for the summaries of what it knows, or took it back.
+    Lent(Lent),
     /// A lead or the manager put a member to rest. An older co passes it over and goes on offering it work.
     Rest(Rest),
     /// The rest of a member ended.
@@ -239,6 +242,21 @@ pub struct Laid {
     /// The folder that the chat runs in, whichever one the conversation names: another member's may have been laid there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
+}
+
+/// The conversation that lies in a chat for the summaries of its actions alone. The daemon alone writes it: it lets the member
+/// write them, though others were given the actions. What the chat knows by the lines before counts still, as its own
+/// conversation comes back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lent {
+    /// When.
+    pub at: At,
+    /// The chat, by its member's session.
+    pub session: String,
+    /// The folder that the chat runs in.
+    pub folder: String,
+    /// What the member sums up; none once the conversation went back.
+    pub actions: Vec<Action>,
 }
 
 /// The conversation a member's session runs.
@@ -564,10 +582,12 @@ pub struct Roster {
     pub running: BTreeMap<String, Running>,
     /// Which actions each conversation knows.
     holdings: Holdings,
-    /// By session, when the daemon last laid another conversation in its chat.
+    /// By session, when the daemon last laid another conversation in its chat, one for its summary too.
     pub laid: BTreeMap<String, At>,
     /// By session, the folder that its chat ran in as the daemon last laid a conversation there.
     pub folders: BTreeMap<String, String>,
+    /// By session, what its chat has for a summary now.
+    pub lent: BTreeMap<String, Lent>,
     /// The prompts that lifted a hold or a stop.
     pub lifts: BTreeSet<String>,
     /// The prompts and words that let rows go on under a hold: none of them lifts the hold itself.
@@ -774,6 +794,18 @@ impl Roster {
                     self.folders.insert(session.clone(), folder);
                 }
                 self.laid.insert(session, at);
+            }
+            Change::Lent(lent) => {
+                self.folders
+                    .insert(lent.session.clone(), lent.folder.clone());
+                // A person's stop came along with the conversation, given to whoever ran it then.
+                match lent.actions.is_empty() {
+                    true => drop(self.lent.remove(&lent.session)),
+                    false => {
+                        self.laid.insert(lent.session.clone(), lent.at);
+                        self.lent.insert(lent.session.clone(), lent);
+                    }
+                }
             }
             Change::Revoked { at, entry, words } => {
                 let revoke = Prompted {
