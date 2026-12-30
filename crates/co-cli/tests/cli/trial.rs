@@ -304,9 +304,11 @@ fn a_ringer_that_ends_fails_the_trial() {
 fn a_program_without_a_ringer_of_its_own_rings_from_its_daemon() {
     let unnamed = ("commands", "real commands | grep -v '^msg ring$'");
     let gone = ("msg ring", "exit 2");
-    // The loop ends with the daemon, which takes the place of the shell.
-    let rings = "{ while sleep 1 && kill -0 $$; do echo 'no wake reaches this member trial-b' >&2; done; } & \
-                 exec \"${0%/*}/real/${0##*/}\" \"$@\"";
+    // It is told so by the last word, which this version does not know. The loop ends with the daemon, which takes the place
+    // of the shell.
+    let rings = "[ \"$4\" = --rings ] || exit 2; \
+                 { while sleep 1 && kill -0 $$; do echo 'no wake reaches this member trial-b' >&2; done; } & \
+                 exec \"${0%/*}/real/${0##*/}\" \"$1\" \"$2\" \"$3\"";
     let own = Tried::other(&[unnamed, gone, ("daemon", rings)]);
     assert_eq!(own.run(), Ok(()));
 }

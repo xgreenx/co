@@ -107,6 +107,8 @@ const END: Duration = Duration::from_secs(10);
 /// The two that run beside the steps.
 const DAEMON: [&str; 1] = ["daemon"];
 const RINGER: [&str; 2] = ["msg", "ring"];
+/// What has the daemon of a program ring by itself where that has no [`RINGER`].
+const RINGS: &str = "--rings";
 
 /// The task that the manager opens first.
 const TASK: &str = "T-0001";
@@ -525,18 +527,20 @@ impl Place<'_> {
     }
 
     fn daemon(&self) -> Result<Running<'_>, Refusal> {
-        let mut daemon = self.starts(&DAEMON)?;
+        let rings = (!self.knows(&RINGER)?).then_some(RINGS);
+        let mut daemon = self.starts(&DAEMON, rings)?;
         daemon.until(&[SERVES])?;
         Ok(daemon)
     }
 
-    /// Starts `co <args>` over the store; its log goes into the folder too.
-    fn starts(&self, args: &[&str]) -> Result<Running<'_>, Refusal> {
+    /// Starts `co <args>` over the store, with `flag` where one is given; its log goes into the folder too.
+    fn starts(&self, args: &[&str], flag: Option<&str>) -> Result<Running<'_>, Refusal> {
         let mut command = Process::new(&self.program);
         command
             .args(args)
             .arg("--tasks")
             .arg(self.store())
+            .args(flag)
             .current_dir(&self.folder)
             .env_clear()
             .envs(self.env().0);
@@ -656,7 +660,7 @@ impl Place<'_> {
     /// a command for it rings from its `daemon`.
     fn ringer(&self, daemon: &mut Running<'_>) -> Result<(), Refusal> {
         let says = ["no wake reaches this member", Who::Second.name()];
-        let own = self.knows(&RINGER)?.then(|| self.starts(&RINGER));
+        let own = self.knows(&RINGER)?.then(|| self.starts(&RINGER, None));
         let own = own.transpose()?;
         self.asked(Who::Second)?;
         let said = match own {
