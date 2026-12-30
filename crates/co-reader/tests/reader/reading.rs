@@ -217,6 +217,7 @@ fn a_note_that_passes_goes_live_and_its_cost_is_told() {
         Some(""),
         "the session has no tool but the look-ups"
     );
+    assert_eq!(after("--effort"), Some("medium"));
     assert_eq!(after("--allowedTools"), Some("mcp__look"));
     assert_eq!(after("--setting-sources"), Some(""));
     assert_eq!(

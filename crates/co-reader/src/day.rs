@@ -296,7 +296,7 @@ impl DayReader {
         let most = (dollars * ABOVE).to_string();
         let argv = session.argv(&[
             "--effort",
-            "high",
+            "medium",
             "--max-budget-usd",
             &most,
             "--output-format",
