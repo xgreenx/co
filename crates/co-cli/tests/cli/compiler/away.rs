@@ -156,9 +156,15 @@ impl World {
 
     /// Has the other machine answer this of the commit once it read it.
     fn answers(&self, answered: &Answered) -> Outcome {
+        self.answers_of("HEAD^{tree}", answered)
+    }
+
+    /// The same, where it says that it read the files of `tree`.
+    fn answers_of(&self, tree: &str, answered: &Answered) -> Outcome {
         let question = Question {
             repo: "acme/station".parse()?,
             commit: self.commit.clone(),
+            tree: self.clone.run(&["rev-parse", tree]).parse()?,
             maker: MAKER.to_owned(),
             features: BTreeSet::new(),
             lent: BTreeSet::new(),
@@ -257,8 +263,8 @@ fn a_commit_of_ours_is_read_once_and_on_the_other_machine() -> Outcome {
     Ok(())
 }
 
-/// Breaks: build here what the other machine does not read for now, or what it says of another commit; or try a commit again
-/// that gives no index; or leave out that this machine alone has a folder which its build may need.
+/// Breaks: build here what the other machine does not read for now, or what it says of another commit or of other files; or try
+/// a commit again that gives no index; or leave out that this machine alone has a folder which its build may need.
 #[test]
 fn what_the_other_machine_does_not_read_is_not_built_here() -> Outcome {
     let world = World::new()?;
@@ -290,6 +296,12 @@ fn what_the_other_machine_does_not_read_is_not_built_here() -> Outcome {
     assert!(
         matches!(&garbled, Err(Unmade::ForNow(why)) if why.contains("does not read")),
         "{garbled:?}"
+    );
+    world.answers_of("HEAD:src", &Answered::Index(world.index()?))?;
+    let other = made()?;
+    assert!(
+        matches!(&other, Err(Unmade::ForNow(why)) if why.contains("other files were read")),
+        "{other:?}"
     );
     Ok(())
 }

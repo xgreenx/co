@@ -57,17 +57,19 @@ impl FromStr for Answers {
 }
 
 impl Answers {
-    /// Writes to `file` what came of the commit with `features` on. Whoever reads it may keep it for good, so what another try
-    /// may give is refused.
+    /// Writes to `file` what came of the commit, whose files were those of `tree`, with `features` on. Whoever reads it may keep
+    /// it for good, so what another try may give is refused.
     pub(crate) fn write(
         &self,
         index: Result<Index, NoPart>,
         features: &BTreeSet<Feature>,
+        tree: Sha,
         file: &Path,
     ) -> Result<(), Refusal> {
         let question = Question {
             repo: self.repo.clone(),
             commit: self.commit.clone(),
+            tree,
             maker: MAKER.to_owned(),
             features: features.clone(),
             // What this machine lends a build is its own matter: the one that asks can't know it.

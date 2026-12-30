@@ -4,6 +4,7 @@ use co_core::{
     Command,
     CommandRunner,
     Env,
+    NotASha,
     RunError,
     Sha,
 };
@@ -138,6 +139,23 @@ impl Files<'_> {
             .env(Env::current().real().for_repo())
             .at_most("the paths of the commit", most);
         Ok(self.runner.run(&command)?.checked()?.stdout)
+    }
+
+    /// The id of their tree, which is the same wherever the same files stand.
+    pub fn root(&self) -> Result<Sha, RunError> {
+        let tree = format!("{}^{{tree}}", self.commit);
+        let command = Command::git(["rev-parse", "--verify", &tree], GIT)
+            .cwd(self.clone)
+            .env(Env::current().real().for_repo());
+        let done = self.runner.run(&command)?.checked()?;
+        let id = String::from_utf8_lossy(&done.stdout);
+        id.trim()
+            .parse()
+            .map_err(|error: NotASha| RunError::Failed {
+                program: "git rev-parse".to_owned(),
+                code: Some(0),
+                stderr: error.to_string(),
+            })
     }
 
     /// Whether a submodule stands among them.
