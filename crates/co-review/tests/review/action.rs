@@ -2,11 +2,15 @@
 
 use co_core::{
     ActionSummed,
+    PrJoined,
     PrLinked,
     TEAM_LEAD,
+    TakeSaid,
+    Taken,
 };
 use co_fixtures::tasks::{
     AT,
+    REPO,
     URL,
     pull,
 };
@@ -189,5 +193,35 @@ fn nobody_speaks_into_the_review_of_another() -> Outcome {
         let line = case.event(key, summed)?;
         assert!(case.adds(key, &case.log(), &line)?.is_err(), "{key}");
     }
+    Ok(())
+}
+
+/// Breaks: look for who wrote a part of a request in the task of the request alone, where a row of another task brought it.
+#[test]
+fn who_wrote_a_part_by_another_task_says_nothing_of_the_review() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-two", "developer", "claude")?;
+    desk.write_as("developer", linked())?;
+    let other = desk.open_task("Roofs")?;
+    let taken = Taken {
+        role: "developer".to_owned(),
+        member: "local_dev-two".to_owned(),
+        name: "dev-two".to_owned(),
+        row: "Roof".to_owned(),
+        repos: vec![REPO.to_owned()],
+        word: None,
+        goes_on: false,
+        said: TakeSaid::default(),
+    };
+    desk.write_to(&other, "dev-two", taken)?;
+    let joined = PrJoined {
+        url: pull(URL).into(),
+        rows: vec!["Roof".to_owned()],
+    };
+    desk.write_to(&other, "dev-two", joined)?;
+    let review = Action::review("developer", pull(URL).into());
+    desk.co("dev-two").given_to("c-1", [review.clone()])?;
+    let refused = desk.co("dev-two").sum_up_action(&review, "All is read.");
+    refused.expect_err("it wrote a part");
     Ok(())
 }
