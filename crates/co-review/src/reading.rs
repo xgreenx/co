@@ -86,19 +86,29 @@ impl Printed {
     /// `BASH_MAX_OUTPUT_LENGTH` raises nothing by itself, so it is no such word.
     pub const VARIABLE: &str = "CO_OUTPUT_SHOWN";
     /// What a session shows that does not say it.
-    const LEAST: usize = 30_000;
+    pub const LEAST: usize = 30_000;
     /// The most that Claude Code shows, whatever its settings say.
     const MOST: usize = 128_000;
 
     /// By what the session with the variables `env` says; the least where that is no number.
     pub fn of(env: &Env) -> Printed {
         let said = env.0.get(OsStr::new(Printed::VARIABLE));
-        let said = said.and_then(|said| said.to_str()?.trim().parse().ok());
+        Printed::said(said.and_then(|said| said.to_str()))
+    }
+
+    /// By the text `said` of the variable; the least where that is no number.
+    pub fn said(said: Option<&str>) -> Printed {
+        let said = said.and_then(|said| said.trim().parse().ok());
         Printed {
             shown: said
                 .unwrap_or(Printed::LEAST)
                 .clamp(Printed::LEAST, Printed::MOST),
         }
+    }
+
+    /// Whether a session whose settings give `limit` as Claude Code's `bashOutputMaxChars` shows less than this.
+    pub fn is_past(self, limit: Option<usize>) -> bool {
+        self.shown > limit.unwrap_or(Printed::LEAST).min(Printed::MOST)
     }
 
     /// The most bytes of one part: a shell may greet before it, and a line before and behind it tells which part it is.

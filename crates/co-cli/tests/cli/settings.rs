@@ -661,6 +661,36 @@ fn the_sizes_at_which_conversations_are_compacted_need_their_variable_and_hook()
     Ok(())
 }
 
+/// Breaks: let co print more at once than a session shows, by a variable without its setting or by a lower setting; or refuse
+/// the two where they fit.
+#[test]
+fn co_prints_no_more_at_once_than_a_session_shows() -> Outcome {
+    let checkout = Checkout::open()?;
+    let settings = checkout.0.path().join(".claude/settings.json");
+    let plain = fs::read_to_string(&settings)?;
+    let variable = r#""env": {"CO_OUTPUT_SHOWN": "128000"},"#;
+    let cases = [
+        (variable.to_owned(), false),
+        (
+            format!(r#""bashOutputMaxChars": 127999, {variable}"#),
+            false,
+        ),
+        (r#""bashOutputMaxChars": 29999,"#.to_owned(), false),
+        (format!(r#""bashOutputMaxChars": 128000, {variable}"#), true),
+        (r#""bashOutputMaxChars": 128000,"#.to_owned(), true),
+    ];
+    for (keys, fits) in cases {
+        fs::write(&settings, plain.replacen('{', &format!("{{{keys}"), 1))?;
+        let faults = checkout.faults()?;
+        let told = faults
+            .iter()
+            .any(|fault| fault.contains("`bashOutputMaxChars`"));
+        assert_eq!(told, !fits, "{keys}: {faults:?}");
+        assert_eq!(faults.is_empty(), fits, "{keys}: {faults:?}");
+    }
+    Ok(())
+}
+
 /// A session says by the stamp which settings it runs with, so a change of the file without a new stamp is refused. Breaks:
 /// sum the stamp too, and none ever fits; or write the file anew and lose how it is laid out.
 #[test]
