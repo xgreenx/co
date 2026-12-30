@@ -85,6 +85,7 @@ use co_fixtures::{
     },
     member_name,
     settings::configured,
+    staff,
     tasks::{
         AT,
         REPO,
@@ -4537,6 +4538,86 @@ fn a_review_request_whose_lead_is_off_goes_to_the_manager() {
 
     let (_, text, wake) = watched.requested(HEAD);
     assert_eq!(watched.next(), ("local_manager".to_owned(), text, wake));
+}
+
+/// Break: tell nobody of the request while the review task's lead and manager rest, though another manager works.
+#[test]
+fn a_review_request_whose_task_rests_whole_goes_to_the_manager_at_work() {
+    let folder = TaskFolder::open();
+    let task = folder.staffed().id;
+    let staff = folder.root().join("staff");
+    fs::create_dir_all(&staff).expect("the staff's folder");
+    let rests = |name: &str| Change::Rest(staff::rest(name, AT)).line().expect("a line");
+    let hired = staff::hired;
+    let lines = [
+        hired(AT, "local_team-lead", "lead-1", "team-lead"),
+        hired(AT, "local_manager", "mia", "manager"),
+        hired(AT, "local_second", "ben", "manager"),
+        rests("lead-1"),
+        rests("mia"),
+    ];
+    fs::write(staff.join("events.jsonl"), lines.join("\n") + "\n").expect("the staff");
+    let wiring = Wiring {
+        reviewing: Some(task.clone()),
+        ..Wiring::default()
+    };
+    let watched = Watched::over(folder, task, heads([(pr(12), asking())]), wiring);
+
+    watched.event(Kind::PullRequest, Some(12));
+
+    let (_, text, wake) = watched.requested(HEAD);
+    assert_eq!(watched.next(), ("local_second".to_owned(), text, wake));
+}
+
+/// Break: pass by the lead who rests as one who is at work, and the notice waits unread.
+#[test]
+fn a_pr_whose_linker_was_fired_goes_past_a_lead_at_rest() {
+    let watched = Watched::with(merged(), false, |folder, _| {
+        folder.log_staff(&[
+            hired("local_developer"),
+            Change::Fired {
+                at: AT.parse().expect("co's form of a time"),
+                name: "local_developer".into(),
+            },
+            hired("local_team-lead"),
+            Change::Rest(staff::rest("local_team-lead", AT)),
+        ]);
+    });
+
+    watched.event(Kind::PullRequest, Some(9));
+
+    assert_eq!(watched.next(), watched.merge_to("local_manager"));
+}
+
+/// Break: go back to those of the task who rest while a manager of the company works.
+#[test]
+fn a_pr_whose_task_rests_whole_goes_to_the_manager_at_work() {
+    let watched = Watched::with(merged(), false, |folder, _| {
+        let manager = |session: &str| Change::Hired {
+            at: AT.parse().expect("co's form of a time"),
+            session: session.into(),
+            name: session.into(),
+            role: MANAGER.into(),
+            harness: "claude".into(),
+        };
+        let rests = |name: &str| Change::Rest(staff::rest(name, AT));
+        folder.log_staff(&[
+            hired("local_developer"),
+            Change::Fired {
+                at: AT.parse().expect("co's form of a time"),
+                name: "local_developer".into(),
+            },
+            hired("local_team-lead"),
+            manager("local_manager"),
+            manager("local_second"),
+            rests("local_team-lead"),
+            rests("local_manager"),
+        ]);
+    });
+
+    watched.event(Kind::PullRequest, Some(9));
+
+    assert_eq!(watched.next(), watched.merge_to("local_second"));
 }
 
 #[test]

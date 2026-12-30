@@ -2008,8 +2008,8 @@ impl Task {
         }
     }
 
-    /// Who runs the task: its first team lead neither among `gone` nor at rest, else its manager. Where all of them rest, the
-    /// first of them.
+    /// Who runs the task: its first team lead neither among `gone` nor at rest, else its first manager
+    /// who is neither; none where nobody of them is at work, and what is for the lead goes to the company's managers.
     pub fn lead(&self, gone: &Absent) -> Option<&str> {
         self.lead_of(|_| true, gone)
     }
@@ -2022,19 +2022,14 @@ impl Task {
     /// The same among those that `counts`.
     fn lead_of(&self, counts: impl Fn(&str) -> bool, gone: &Absent) -> Option<&str> {
         self.first_lead(|member| counts(member) && !gone.runs_nothing(member))
-            .or_else(|| self.first_lead(|member| counts(member) && !gone.has(member)))
     }
 
     /// Whether `member` may decide for the task: its first team lead who has not left the staff of `roster`, else its
-    /// manager. A lead who is switched off or at rest keeps this right; while it rests, the first one at work has it too.
-    pub fn decided_by(&self, member: &str, roster: &Roster) -> bool {
-        let stays = |lead: &str| !roster.fired.contains(lead);
-        let rests = |lead: &str| {
-            let lead = roster.by_session(lead);
-            lead.is_some_and(|lead| roster.rest_of(&lead.name).is_some())
-        };
-        self.first_lead(stays) == Some(member)
-            || self.first_lead(|lead| stays(lead) && !rests(lead)) == Some(member)
+    /// manager. One who is switched off or at rest keeps this right, and whoever leads the task by `gone` meanwhile has it
+    /// too.
+    pub fn decided_by(&self, member: &str, roster: &Roster, gone: &Absent) -> bool {
+        self.first_lead(|lead| !roster.fired.contains(lead)) == Some(member)
+            || self.lead(gone) == Some(member)
     }
 
     /// The first of those who may lead the task that `counts`.

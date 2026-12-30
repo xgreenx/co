@@ -23,6 +23,7 @@ use co_core::{
     ChangeName,
     Decision,
     Group,
+    MANAGER,
     NamesChange as _,
     Refusal,
     Sha,
@@ -330,7 +331,9 @@ impl Open {
         let mut sent_back = false;
         let thread = task.thread(&change.subject());
         let head = task.head_of(&change.subject(), &thread);
-        let to = task.developer(change, gone);
+        // Of a request whose author left, while nobody of the task is at work.
+        let managers = || task.prs.contains_key(change).then_some(MANAGER);
+        let to = task.developer(change, gone).or_else(managers);
         if let (Some(to), Some(head)) = (to, head) {
             let mut tell =
                 |round: &mut Round, sha: &Sha, asked: Vec<(Given, String)>, end| {

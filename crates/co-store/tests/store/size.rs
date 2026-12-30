@@ -29,6 +29,7 @@ use co_store::{
         Sizes,
     },
 };
+use jiff::Timestamp;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -168,7 +169,8 @@ fn who_has_work_in_hand_stays_before_who_has_not() -> Outcome {
 }
 
 /// Breaks: leave a member at rest that a smaller size put there; give a place or work to one whom somebody put to rest,
-/// without its name; or write a line for who stands as it should.
+/// without its name; write a line for who stands as it should; or begin a rest anew that somebody gives another reason, so
+/// that an ask which waits for its end wakes the member.
 #[test]
 fn a_larger_size_brings_back_everybody_that_a_size_put_to_rest() -> Outcome {
     let mut staff = Staff::new();
@@ -192,6 +194,20 @@ fn a_larger_size_brings_back_everybody_that_a_size_put_to_rest() -> Outcome {
     assert!(full.to_string().contains(back), "{full}");
     staff.becomes(&full)?;
     assert_eq!(staff.resting()?, ["dev-1"]);
+    let later = "2026-12-17T13:00:00Z".parse()?;
+    let again = staff.roster()?.put_to_rest(
+        "dev-1",
+        BY,
+        "a longer pause",
+        (later, &staff.limits),
+    )?;
+    staff.log += &(again.line()? + "\n");
+    let rest = staff.roster()?.rest_of("dev-1").cloned().ok_or("a rest")?;
+    let since: Timestamp = NOW.parse()?;
+    assert_eq!(
+        (rest.at, rest.why.as_str()),
+        (since.into(), "a longer pause")
+    );
     let named = staff.sized("full", &["dev-1"])?;
     staff.becomes(&named)?;
     assert_eq!(staff.resting()?, Vec::<String>::new());

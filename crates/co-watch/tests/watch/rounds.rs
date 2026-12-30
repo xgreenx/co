@@ -24,6 +24,7 @@ use co_core::{
 use co_fixtures::{
     github::FakeGitHub,
     settings::settings,
+    staff,
     tasks::{
         HEAD,
         URL,
@@ -456,4 +457,25 @@ fn that_somebody_else_goes_on_is_told_to_the_author_and_not_at_the_row() {
     reviews.changes(PEER);
     let told = reviews.told(SOON);
     assert_eq!(told[0].0, AUTHOR, "{told:?}");
+}
+
+/// Break: tell nobody while the task's lead and manager rest, and the changes wait for a hand that never comes.
+#[test]
+fn a_manager_hears_the_changes_while_nobody_of_the_task_is_at_work() {
+    let mut reviews = Reviews::new();
+    reviews.fires();
+    reviews.desk.hire("local_second", "second", "manager");
+    for (session, role) in [
+        ("local_team-lead", "team-lead"),
+        ("local_manager", "manager"),
+    ] {
+        let name = format!("first-{role}");
+        reviews.desk.hire(session, &name, role);
+        let rest = staff::rest(&name, "2026-12-17T10:00:00+00:00");
+        reviews.desk.roster(Change::Rest(rest), "staff rest");
+    }
+    reviews.approve(&[PEER, AUDITOR, LEAD]);
+    reviews.changes(ARCHITECT);
+    let to: Vec<String> = reviews.told(OVER).into_iter().map(|(to, _)| to).collect();
+    assert_eq!(to, ["local_manager local_second"]);
 }
