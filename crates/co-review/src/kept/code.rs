@@ -123,7 +123,7 @@ impl List {
 
 /// A list that a reader had.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct KnownList {
+pub(crate) struct KnownList {
     /// The file and the line then of the item that it is about; none where it is about none.
     of: Option<(String, usize)>,
     list: List,
@@ -477,7 +477,7 @@ pub(crate) struct Printing {
     /// What it told beside the lines.
     pub(crate) known: Known,
     /// The lists that its reader has with it.
-    lists: Vec<KnownList>,
+    pub(crate) lists: Vec<KnownList>,
     /// Whether it left something out that stands above, or told what changed.
     pub(crate) spares: bool,
 }
