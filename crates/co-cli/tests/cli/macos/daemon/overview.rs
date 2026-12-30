@@ -10,11 +10,14 @@ use co_core::{
     Build,
     Config,
     Created,
+    Home,
+    daemon::StoreId,
 };
 use co_fixtures::tasks::{
     linked,
     session,
 };
+use co_review::state::Brief;
 use co_store::{
     store::Writer,
     task::{
@@ -31,7 +34,8 @@ const OVEN: &str = "https://github.com/acme/widgets/pull/41";
 /// dev-1 holds a row whose request is open, so it is free for another one, as dev-2 is. It holds the request back and asks
 /// dev-2, who read that and promised something: the page of dev-2 says each once.
 /// Breaks, each in turn: no `staff.overview` handler; list the promises of all; leave the holds, the free members or the
-/// asks out; no `staff.requests` handler; or tell a member's start of a request of somebody else.
+/// asks out; no `staff.requests` handler; tell a member's start of a request of somebody else; or leave out whom one waits for, as
+/// the daemon before kept it, while GitHub's word of it is untold.
 #[test]
 fn the_overview_tells_each_part_once() -> Result<(), Box<dyn Error>> {
     let lab = Lab::installed()?;
@@ -64,6 +68,12 @@ fn the_overview_tells_each_part_once() -> Result<(), Box<dyn Error>> {
     lab.store
         .git(&["update-ref", "refs/co/tasks-moved", "HEAD"]);
 
+    let state = Home::at(lab.home.path()).state_dir(&StoreId::of(lab.store.root())?);
+    fs::create_dir_all(&state)?;
+    let judged = format!(
+        r#"{{"{OVEN}":{{"text":"a check failed","mover":{{"author":"mend"}},"at":"2026-01-02T03:04:05+00:00"}}}}"#
+    );
+    fs::write(state.join("merge-looks.json"), judged)?;
     let serving = lab.serving_by_home();
     let ask = lab.home.path().join("ask.md");
     fs::write(&ask, "which tray?\n")?;
@@ -119,7 +129,8 @@ fn the_overview_tells_each_part_once() -> Result<(), Box<dyn Error>> {
         assert_eq!(card.code, Some(0), "{}", card.err);
     }
     let own = format!(
-        "Your open requests as they stand now, so ask for none of it; `co pr state <link>` has the rest of a line that ends with `…`:\n  {OVEN}: "
+        "{}:\n  {OVEN}: waits for its author: ",
+        Brief::heading("Your open requests")
     );
     assert!(start.out.contains(&own), "{}{}", start.out, start.err);
     assert!(!other_s.out.contains(OVEN), "{}", other_s.out);

@@ -7,6 +7,7 @@ use std::{
 };
 
 use co_core::{
+    OneLine as _,
     PullRequestRef,
     Refusal,
 };
@@ -15,7 +16,13 @@ use co_messages::answer::{
     Answer,
     Asking,
 };
-use co_review::crew_now::CrewNow;
+use co_review::{
+    crew_now::CrewNow,
+    state::{
+        Brief,
+        BriefStart,
+    },
+};
 use co_store::{
     roster::{
         Absent,
@@ -169,17 +176,20 @@ impl<G: Send + Sync> Answer<RequestsRoute> for Arc<Overviews<G>> {
             .filter(|(task, pr)| task.developer(*pr, &gone) == Some(member))
             .map(|(_, pr)| pr);
         let own: BTreeSet<&PullRequestRef> = own.collect();
-        let lines =
-            own.into_iter()
-                .map(|pr| match self.states.brief(&company, &told, pr) {
-                    Ok(Some(brief)) => brief.to_string(),
-                    Ok(None) => format!("{pr}: not told yet"),
-                    Err(why) => format!("{pr}: not read: {why}"),
-                });
-        Ok(Part::of(
-            "Your open requests as they stand now, so ask for none of it; `co pr state <link>` has the rest of a line that ends with `…`",
+        let lines = own.into_iter().map(|pr| {
+            let untold = match self.states.brief(&company, &told, pr) {
+                Ok(Some(brief)) => return brief.line(),
+                Ok(None) => "not told yet".to_owned(),
+                Err(why) => format!("not read: {}", why.to_string().one_line()),
+            };
+            let next = self.states.movers.mover(pr);
+            let next = next.as_ref();
+            format!("{}{untold}", BriefStart { pr, next })
+        });
+        Ok(Part::whole(
+            &Brief::heading("Your open requests"),
             Some("pr state <link>"),
-            Ok(lines.collect()),
+            lines.collect(),
         ))
     }
 }

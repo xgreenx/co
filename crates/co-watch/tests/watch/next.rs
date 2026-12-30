@@ -2536,7 +2536,7 @@ fn an_unmoved_request_is_asked_about_soon_once_an_event_was_missed() {
     assert_eq!([24, 30].map(|at| round.asks_at(at)), [[0, 0]; 2]);
 }
 
-/// Breaks: give a time of a part that was read just now; or none of one whose read is five minutes old.
+/// Breaks: give a time of what was read just now; or none of what is five minutes old, or of which no look has read all.
 #[test]
 fn an_old_part_of_what_was_told_has_the_time_of_its_read() {
     let desk = Desk::open();
@@ -2546,9 +2546,9 @@ fn an_old_part_of_what_was_told_has_the_time_of_its_read() {
     };
     let none = MovedRepos::default();
     let told = desk.look(&github, &mut NoCarry, &Told::default(), &none);
-    let standing = told.of(&pull(URL)).expect("it is told");
-    let after =
-        |minutes| standing.old_reads(desk.now + SignedDuration::from_mins(minutes));
+    let after = |minutes| {
+        told.old_reads(&pull(URL), desk.now + SignedDuration::from_mins(minutes))
+    };
     assert_eq!(after(4), (None, None));
     assert_eq!(after(5), (Some(desk.now), Some(desk.now)));
 }

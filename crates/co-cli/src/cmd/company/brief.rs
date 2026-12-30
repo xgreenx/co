@@ -4,8 +4,6 @@
 use std::time::Duration;
 
 use co_core::{
-    Beginning as _,
-    OneLine as _,
     PullRequestRef,
     Sha,
     daemon::{
@@ -21,18 +19,16 @@ use co_review::state::{
 
 use crate::{
     Context,
-    cmd::msg::Print as _,
+    cmd::{
+        msg::Print as _,
+        staff::manager::Section,
+    },
 };
 
 /// The most requests that are told: a message that names more is a list, which its reader does not go through.
 const MOST: usize = 5;
 /// How long the end of an act waits for the daemon.
 const SHORTLY: Duration = Duration::from_secs(2);
-/// The most characters of a line: `co pr state` has the rest.
-const LINE: usize = 600;
-/// What precedes the lines.
-const HEADING: &str = "The requests named here as they stand now, so ask for none of it; `co pr state <link>` has the rest of \
-                       a line that ends with `…`:";
 
 /// Pull requests that a text names, each once, in its order.
 #[derive(Debug, Default)]
@@ -58,18 +54,17 @@ impl Named {
         self.0.is_empty()
     }
 
-    /// How they stand, a line each, as `daemon` tells it within `deadline`; none where it keeps none of them.
+    /// How they stand, a line each, as `daemon` tells it within `deadline`; no line where it keeps none of them.
     pub(crate) fn stand(
         &self,
         daemon: &dyn Daemon,
         deadline: Duration,
-    ) -> Result<Option<String>, Unanswered> {
+    ) -> Result<Section, Unanswered> {
         let briefs = ask::<BriefsRoute>(daemon, &self.0, deadline)?;
-        let lines = briefs.iter().map(|brief| {
-            format!("\n- {}", brief.to_string().one_line().first_words(LINE))
-        });
-        let lines: String = lines.collect();
-        Ok((!lines.is_empty()).then(|| format!("{HEADING}{lines}")))
+        Ok(Section {
+            heading: format!("{}:", Brief::heading("The requests named here")),
+            lines: briefs.iter().map(Brief::line).collect(),
+        })
     }
 }
 
@@ -78,9 +73,12 @@ impl Context<'_> {
     /// daemon still tells of another head, or of the draft that it was. The act went through, so what fails here is only logged.
     pub(crate) fn tells_brief(&mut self, pr: &PullRequestRef, head: &Sha) {
         let asked = vec![pr.clone()];
-        let daemon = self.company.daemon();
-        let briefs =
-            daemon.and_then(|daemon| Ok(ask::<BriefsRoute>(daemon, &asked, SHORTLY)?));
+        let socket = self.company.socket();
+        let briefs = socket.and_then(|socket| {
+            // The act is done: a daemon that restarts is not waited for.
+            let daemon = socket.clone().restarting_within(Duration::ZERO);
+            Ok(ask::<BriefsRoute>(&daemon, &asked, SHORTLY)?)
+        });
         let briefs = briefs.unwrap_or_else(|why| {
             tracing::warn!(%pr, %why, "co_cli::cmd::company::brief: how the request stands is not told");
             Vec::new()
@@ -95,7 +93,7 @@ impl Context<'_> {
             next: None,
             ..brief
         };
-        if let Err(why) = self.out.print(format_args!("now: {brief}\n")) {
+        if let Err(why) = self.out.print(format_args!("now: {}\n", brief.line())) {
             tracing::warn!(%pr, %why, "co_cli::cmd::company::brief: how the request stands is not printed");
         }
     }

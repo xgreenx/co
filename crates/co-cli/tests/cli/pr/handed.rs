@@ -337,6 +337,40 @@ fn a_request_is_handed_in_by_its_form_alone() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Break: end the verdict of a form without how its request stands.
+#[test]
+fn a_form_of_a_review_ends_with_how_its_request_stands() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    let head = checkout.commit("a.txt", "two\n");
+    case.gh(&head, &base);
+    case.linked(NEW);
+    *case.briefs.lock().expect("the briefs") = vec![Brief {
+        pr: NEW.parse()?,
+        head: head.parse()?,
+        draft: false,
+        next: None,
+        stands: "1 passed".to_owned(),
+    }];
+    let told = case.takes(&checkout.path());
+    let form = told
+        .lines()
+        .find_map(|line| line.split_once("Your review's form: "));
+    let (_, form) = form.ok_or_else(|| format!("no form: {told}"))?;
+    let mut text = fs::read_to_string(form)?;
+    for (blank, said) in SAID {
+        text = text.replace(blank, said);
+    }
+    fs::write(form, &text)?;
+    let judged = case.co("peer", &["verdict", NEW], &checkout.path());
+    assert_eq!(judged.code, Some(0), "{}{}\n{text}", judged.out, judged.err);
+    let now = format!("now: {NEW}: 1 passed\n");
+    assert!(judged.out.contains(&now), "{}", judged.out);
+    Ok(())
+}
+
 /// Break: end the turn behind a review that asked its author for the owner's decision.
 #[test]
 fn a_hand_in_that_asks_its_author_for_more_ends_no_turn() -> Result<(), Box<dyn Error>> {

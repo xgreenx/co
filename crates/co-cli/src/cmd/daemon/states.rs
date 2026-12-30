@@ -167,7 +167,7 @@ impl States {
         let Some(kept) = Self::kept(told, standing, since) else {
             return Ok(None);
         };
-        let (merge, checks) = standing.old_reads(now);
+        let (merge, checks) = told.old_reads(pr, now);
         let old = OldReads {
             merge: merge.map(At::from),
             checks: checks.map(At::from),

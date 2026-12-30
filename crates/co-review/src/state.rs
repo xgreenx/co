@@ -25,6 +25,7 @@ use co_core::{
     HelpGiven,
     MANAGER,
     MergeTable,
+    OneLine as _,
     PrState,
     PullRequestRef,
     Refusal,
@@ -431,13 +432,49 @@ pub struct Brief {
     pub stands: String,
 }
 
+impl Brief {
+    /// The most characters of a line: `co pr state` has the rest.
+    const LINE: usize = 600;
+
+    /// It on one line, cut where that is too long.
+    pub fn line(&self) -> String {
+        self.to_string().one_line().first_words(Self::LINE)
+    }
+
+    /// What precedes the lines of `requests`, such as `Your open requests`.
+    pub fn heading(requests: &str) -> String {
+        format!(
+            "{requests} as they stand now, so ask for none of it, but a newer head that you read of wins; `co pr state <link>` \
+             has the rest of a line that ends with `…`"
+        )
+    }
+}
+
 impl fmt::Display for Brief {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Brief {
+            pr, next, stands, ..
+        } = self;
+        let next = next.as_ref();
+        write!(f, "{}{stands}", BriefStart { pr, next })
+    }
+}
+
+/// How the line of a pull request begins, also where nothing more is told of it: its link and whom it waits for.
+pub struct BriefStart<'b> {
+    /// The pull request.
+    pub pr: &'b PullRequestRef,
+    /// Whose move it waits for; none where nobody looked yet.
+    pub next: Option<&'b LastMover>,
+}
+
+impl fmt::Display for BriefStart<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}: ", self.pr)?;
-        if let Some(next) = &self.next {
-            write!(f, "waits for {next}; ")?;
+        match self.next {
+            Some(next) => write!(f, "waits for {next}; "),
+            None => Ok(()),
         }
-        f.write_str(&self.stands)
     }
 }
 
@@ -711,6 +748,8 @@ impl Approved {
 impl Standing {
     /// The most characters of a note's first line a line quotes; its link holds the rest.
     const QUOTED: usize = 200;
+    /// The most characters of a check's name.
+    const NAME: usize = 60;
 
     /// `pr` as `github` answers it now, with the requests it joins and where its two ends stood in that answer. Its
     /// checks and all else are asked together, so a push can fall between the two answers: where they name two heads
@@ -828,7 +867,8 @@ impl Standing {
             .into_iter()
             .partition(|name| self.ci.unstarted.contains(name));
         let named = |what: &str, names: Vec<&String>| {
-            let names: Vec<&str> = names.into_iter().map(String::as_str).collect();
+            let names: Vec<String> =
+                names.into_iter().map(|name| Self::quoted(name)).collect();
             (!names.is_empty()).then(|| format!("{what}: {}", names.join(", ")))
         };
         let parts: Vec<String> = [
@@ -845,8 +885,8 @@ impl Standing {
                 format!("{} passed; {cancelled}", self.ci.passed.len())
             }
             (false, _) => parts.join("; "),
-            (true, _) if matches!(required, RequiredChecks::Untested(_)) => {
-                required.to_string()
+            (true, _) if let RequiredChecks::Untested(names) = &required => {
+                named("not tested yet", names.iter().collect()).unwrap_or_default()
             }
             (true, None) => "none".to_owned(),
             (true, Some(RollupState::Success)) => {
@@ -861,6 +901,13 @@ impl Standing {
                     .join("; ")
             }
         }
+    }
+
+    /// The `name` of a check in backticks, cut at [`Self::NAME`]. Whoever wrote the workflow chose it, somebody outside too: none
+    /// of its characters ends the quote or the line.
+    fn quoted(name: &str) -> String {
+        let name = one_line(&name.replace('`', ""));
+        format!("`{}`", name.beginning(Self::NAME))
     }
 
     /// The first line of `text` that says something, without control characters and cut at [`Self::QUOTED`].

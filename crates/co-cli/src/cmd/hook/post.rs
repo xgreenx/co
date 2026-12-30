@@ -101,6 +101,10 @@ use crate::{
             settings::SETTINGS,
         },
         msg::Desk,
+        staff::manager::{
+            Fitted,
+            Section,
+        },
     },
 };
 
@@ -704,8 +708,7 @@ impl PostHook {
                         let texts = shown.whole.iter().map(|one| &*one.message.text);
                         let named =
                             Named::of(input.prompt.as_deref().into_iter().chain(texts));
-                        let stand = self.stand(ctx, &named);
-                        added.extend(stand.filter(|stand| room.take(stand)));
+                        added.extend(self.stand(ctx, &named, room));
                     }
                     Err(skipped) => {
                         writeln!(
@@ -790,21 +793,36 @@ impl PostHook {
         after.map_err(Refusal::of)
     }
 
-    /// How the requests `named` stand; none where there is none, or the daemon keeps none of them or does not answer, which is
-    /// logged.
-    fn stand(&self, ctx: &Context<'_>, named: &Named) -> Option<String> {
+    /// How the requests `named` stand, as many as fit `room`; none where there is none, or the daemon keeps none of them. That
+    /// it does not answer, or that some do not fit, is logged.
+    fn stand(
+        &self,
+        ctx: &Context<'_>,
+        named: &Named,
+        mut room: HookRoom,
+    ) -> Option<String> {
         if named.is_empty() {
             return None;
         }
-        let ask = || -> Result<Option<String>, Skipped> {
+        let ask = || -> Result<Section, Skipped> {
             let desk = Desk::of(ctx.company.env(), ctx.company.build())?;
             let daemon = desk.daemon()?.restarting_within(Duration::ZERO);
             named.stand(&daemon, DEADLINE).map_err(Skipped::Unanswered)
         };
-        ask().unwrap_or_else(|why| {
-            tracing::warn!(%why, "co hook post: how the requests stand is not told");
-            None
-        })
+        let section = ask()
+            .inspect_err(|why| {
+                tracing::warn!(%why, "co hook post: how the requests stand is not told");
+            })
+            .ok()?;
+        room.take(GAP);
+        let Fitted { text, left_out } = section.fitted(room);
+        if left_out > 0 {
+            tracing::warn!(
+                left_out,
+                "co hook post: how some requests stand does not fit"
+            );
+        }
+        (!text.is_empty()).then(|| text.trim_end().to_owned())
     }
 
     /// The messages `asked` for; none when nothing is new. A call that names pull requests asks the daemon even then,
