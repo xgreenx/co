@@ -20,28 +20,6 @@ pub(crate) trait Filtered {
     fn filtered(&self) -> bool;
 }
 
-/// Which of a command's two streams the session that ran it reads whole.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Reads {
-    /// Its output.
-    Out,
-    /// Its errors alone: the output runs through a filter.
-    Errors,
-    /// Neither.
-    Nothing,
-}
-
-impl Reads {
-    /// What the session reads of a command that prints to `out` and `errors`.
-    pub(crate) fn of(out: &impl Filtered, errors: &impl Filtered) -> Reads {
-        match (out.filtered(), errors.filtered()) {
-            (false, _) => Reads::Out,
-            (true, false) => Reads::Errors,
-            (true, true) => Reads::Nothing,
-        }
-    }
-}
-
 /// A stream of this process.
 trait Stream: AsFd + IsTerminal {}
 

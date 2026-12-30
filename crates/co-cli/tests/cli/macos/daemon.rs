@@ -261,8 +261,8 @@ const RUN_STDIN: &str = "CO_DAEMON_TEST_RUN_STDIN";
 const RUN_CONVERSATION: &str = "CO_DAEMON_TEST_RUN_CONVERSATION";
 /// The program the co-running child starts; the suite's own where it names none.
 const RUN_PROGRAM: &str = "CO_DAEMON_TEST_RUN_PROGRAM";
-/// The file that takes the errors of a co run, in place of a pipe.
-const RUN_ERRORS: &str = "CO_DAEMON_TEST_RUN_ERRORS";
+/// The file that takes the output and the errors of a co run, in place of pipes.
+const RUN_CAUGHT: &str = "CO_DAEMON_TEST_RUN_CAUGHT";
 /// The line a co-running child prints before what the co binary did.
 const RAN: &str = "co-daemon-test: ran ";
 /// The test whose daemon child starts through `Daemon::of`, its `HOME` a temporary folder.
@@ -342,15 +342,19 @@ struct Ran {
 impl Ran {
     /// Asserts the run was a forward step refused over one unread message, `id` from dev-1, named as the inbox names it.
     fn refused_over(&self, id: MessageId) {
-        let item = format!("- unread {id} from dev-1 at ");
         let lines: Vec<&str> = self.err.lines().collect();
         let at = match lines.as_slice() {
-            [
-                "co: your queue has 1 open item(s); resolve them first:",
-                item_line,
-            ] => item_line.strip_prefix(&item).and_then(|rest| {
-                rest.strip_suffix(&format!(": read it (co msg show {id})"))
-            }),
+            [first, item_line]
+                if first.starts_with("co: you have 1 unread message(s), ") =>
+            {
+                item_line
+                    .strip_prefix(&format!("- {id} from dev-1 at "))
+                    .and_then(|rest| {
+                        rest.strip_suffix(&format!(
+                            ": where it does not come, co msg show {id} prints it"
+                        ))
+                    })
+            }
             _ => None,
         };
         assert_eq!(self.code, Some(1), "{}", self.err);
@@ -873,9 +877,14 @@ impl Asker {
     fn runs(self, tasks: OsString, args: Vec<String>) {
         let home = self.home.clone();
         drop(self.recorded());
-        let errors = env::var_os(RUN_ERRORS)
+        let caught = env::var_os(RUN_CAUGHT)
             .map(|file| File::create(file).unwrap_or_else(|e| panic!("{e}")));
-        let errors = errors.map_or_else(Stdio::piped, Stdio::from);
+        let stream = || match &caught {
+            Some(file) => file.try_clone().map(Stdio::from),
+            None => Ok(Stdio::piped()),
+        };
+        let [out, errors] =
+            [stream(), stream()].map(|made| made.unwrap_or_else(|e| panic!("{e}")));
         let program =
             env::var_os(RUN_PROGRAM).unwrap_or_else(|| env!("CARGO_BIN_EXE_co").into());
         let mut child = Command::new(program)
@@ -884,7 +893,7 @@ impl Asker {
             .env("CO_STORE", tasks)
             .env(CLAUDE_CHILD, "1")
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
+            .stdout(out)
             .stderr(errors)
             .spawn()
             .unwrap_or_else(|e| panic!("{e}"));
@@ -1450,20 +1459,69 @@ fn a_daemon_keeps_each_session_s_deliveries_across_a_restart() {
     );
 }
 
-/// Break: mark a message read once it is printed to the errors, and nobody hears of one that went to a file there.
+/// A step whose output went to a file is refused over a message; the hook behind it brings the text, and once the model
+/// answered after that text the same step runs. Breaks: mark the message read as it is printed to the file; bring nothing
+/// behind a call that failed; or settle nothing that this hook brought.
 #[test]
-fn a_message_printed_to_the_errors_alone_stays_unread() {
+fn a_message_whose_refusal_went_to_a_file_comes_with_the_hook_and_is_read_then() {
     let lab = Lab::open();
     lab.leads().unwrap_or_else(|e| panic!("{e}"));
+    let conversation = "5f1c0a7e-0000-4000-8000-000000000001";
+    let project = lab.home.path().join(".claude").join("projects").join("-w");
+    fs::create_dir_all(&project).unwrap_or_else(|e| panic!("{e}"));
+    let transcript = project.join(format!("{conversation}.jsonl"));
+    let mut lines =
+        r#"{"type":"user","uuid":"u-1","message":{"role":"user","content":"go"}}"#
+            .to_owned()
+            + "\n";
+    fs::write(&transcript, &lines).unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
     let sent = lab.send("the oven is cold");
-    let errors = lab.home.path().join("errors.txt");
-    let mut step = lab.co("local_peer", "", &["remind", "done", "R-9999"]);
-    assert_eq!(Ran::of(step.env(RUN_ERRORS, &errors)).code, Some(1));
-    let printed = fs::read_to_string(&errors).unwrap_or_else(|e| panic!("{e}"));
-    assert!(printed.contains("the oven is cold"), "{printed}");
+    let caught = lab.home.path().join("caught.txt");
+    let forward = ["remind", "done", "R-9999"];
+    let mut step = lab.co("local_peer", "", &forward);
+    assert_eq!(Ran::of(step.env(RUN_CAUGHT, &caught)).code, Some(1));
+    let printed = fs::read_to_string(&caught).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        printed.contains(&sent.id.to_string()) && !printed.contains("the oven is cold"),
+        "{printed}"
+    );
     let unread = lab.run(&["msg", "unread"]);
     assert!(unread.out.contains(&sent.id.to_string()), "{}", unread.out);
+
+    let failed = format!(
+        r#"{{"session_id": "{conversation}", "hook_event_name": "PostToolUseFailure", "tool_name": "Bash", "error": "Exit code 1"}}"#
+    );
+    let ran = lab.run_fed(&failed, &["hook", "failed"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    let added: Added =
+        serde_json::from_str(&ran.out).unwrap_or_else(|e| panic!("{e}: {}", ran.out));
+    let added = added.hook_specific_output;
+    assert_eq!(added.hook_event_name, "PostToolUseFailure");
+    assert!(
+        added.additional_context.ends_with("\n> the oven is cold"),
+        "{}",
+        added.additional_context
+    );
+    let line = AddedLine {
+        r#type: "attachment",
+        uuid: "a-1",
+        attachment: Attachment {
+            r#type: "hook_additional_context",
+            content: [&added.additional_context],
+            hook_event: "PostToolUseFailure",
+        },
+    };
+    lines += &serde_json::to_string(&line).unwrap_or_else(|e| panic!("{e}"));
+    // The model's next message, whose tool call runs the step again.
+    lines += "\n";
+    lines += r#"{"type":"assistant","uuid":"a-2","message":{"id":"msg_1","role":"assistant","content":[{"type":"text","text":"on it"}]}}"#;
+    lines += "\n";
+    fs::write(&transcript, &lines).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        lab.run(&forward).err,
+        format!("co: reminders for {OWNER} belong to the manager\n")
+    );
     serving.crash();
 }
 

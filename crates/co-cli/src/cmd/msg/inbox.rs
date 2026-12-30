@@ -241,7 +241,7 @@ impl Show {
     }
 
     /// Prints the message to `out` and leaves it unread.
-    pub(crate) fn tell(
+    fn tell(
         &self,
         daemon: &dyn Daemon,
         home: &Home,

@@ -163,7 +163,8 @@ pub enum Hook {
     /// or adds what the Stop hook would hold it for. Else nothing.
     Post(PostHook),
     /// Claude Code's PostToolUseFailure hook: reads its input on standard input and, when a failed command's output
-    /// may have lost its end to what Claude Code keeps of one, says so beside it; else nothing.
+    /// may have lost its end to what Claude Code keeps of one, says so beside it, and adds the caller's unread messages as
+    /// `hook post` does; else nothing.
     Failed(FailedHook),
     /// Claude Code's PreCompact hook: reads its input on standard input and, while the conversation is under the size
     /// that `build/roles.toml` names for its member's role, prints a block that puts the compaction off; else nothing.

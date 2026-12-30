@@ -368,7 +368,9 @@ pub use gate::{
 struct Held {
     /// The messages the refusal printed, read by now.
     shown: Vec<Item>,
-    /// The items still open.
+    /// The unread messages that a hook of the caller's brings.
+    coming: Vec<Item>,
+    /// The other items still open.
     open: Vec<Item>,
 }
 
@@ -390,7 +392,23 @@ impl fmt::Display for Held {
                 }
             }
         }
-        if !self.shown.is_empty() && !self.open.is_empty() {
+        if !self.coming.is_empty() {
+            write!(
+                f,
+                "you have {} unread message(s), and this step waits for them. Their text comes with the result of this call or \
+                 of your next one: act on them, then run this again",
+                self.coming.len()
+            )?;
+            for item in &self.coming {
+                if let Item::Unread { id, from, at, .. } = item {
+                    write!(
+                        f,
+                        "\n- {id} from {from} at {at}: where it does not come, co msg show {id} prints it"
+                    )?;
+                }
+            }
+        }
+        if !(self.shown.is_empty() && self.coming.is_empty() || self.open.is_empty()) {
             writeln!(f)?;
         }
         if !self.open.is_empty() {
