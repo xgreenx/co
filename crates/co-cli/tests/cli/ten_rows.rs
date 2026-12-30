@@ -750,6 +750,7 @@ fn a_member_at_rest_hears_nothing_at_the_end_of_its_wait() {
         name: "dev-2".to_owned(),
         by: "local_team-lead".to_owned(),
         why: "little is left of its plan".to_owned(),
+        size: None,
     }));
     let after = |session: &str| {
         let after = case.duty.offers.after(session, Timestamp::now());
