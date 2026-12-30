@@ -41,6 +41,7 @@ use co_review::{
     shape::{
         Asks,
         Looked,
+        Reads,
         ShapeToml,
         Told,
         ToldInCall,
@@ -75,8 +76,11 @@ const ANOTHER: &str = "I looked at the grate.\n\n`Another main object: the fire;
 
 /// The shape `shape`, for the repository of the requests.
 fn words(shape: &str) -> Looked<'_> {
-    static OWN: LazyLock<Vec<Repo>> = LazyLock::new(|| repositories(&[REPO]));
-    Looked::Words { shape, repos: &OWN }
+    static OWN: LazyLock<Reads> = LazyLock::new(|| Reads {
+        repos: repositories(&[REPO]),
+        told: true,
+    });
+    Looked::Words { shape, reads: &OWN }
 }
 
 /// dev-9 has all three rows.
@@ -318,20 +322,28 @@ fn the_answer_about_a_commit_is_there_for_whoever_may_ask() -> Outcome {
     Ok(())
 }
 
-/// Breaks: read a shape against a repository that the row does not name; or start a look that nobody knows the code for.
+/// Breaks: read a shape against a repository that the row does not name; or refuse a row that names none, or keep silent
+/// about it.
 #[test]
 fn a_shape_is_read_against_the_repositories_that_the_row_names() -> Outcome {
     let desk = desk()?;
-    let read = |row: &str| -> Outcome<Result<Vec<Repo>, String>> {
-        let repos = desk.co("dev-9").repos_to_read(desk.id(), row);
-        Ok(repos.map_err(|error| error.to_string()))
+    let read = |row: &str| -> Outcome<Reads> {
+        Ok(desk.co("dev-9").repos_to_read(desk.id(), row)?)
     };
+    let asked = |row: &str, reads: &Reads| {
+        let shape = "A quiet hinge.";
+        desk.posed("dev-9", row, Looked::Words { shape, reads })
+    };
+    let untold = "Nothing tells which of them the shape is for";
     let more = ReposAdded {
         repos: vec![SECOND_REPO.to_owned()],
     };
     desk.write_as("manager", more)?;
-    let refused = read("Oven")?.err().unwrap_or_default();
-    assert!(refused.contains("name no repository"), "{refused}");
+    let both = repositories(&[REPO, SECOND_REPO]);
+    let all = read("Oven")?;
+    assert_eq!((&all.repos, all.told), (&both, false));
+    let text = asked("Oven", &all)??;
+    assert!(text.contains(untold), "{text}");
     let named = PLAN
         .replace("src/oven", &format!("{SECOND_REPO}: src/oven"))
         .replace(
@@ -339,14 +351,12 @@ fn a_shape_is_read_against_the_repositories_that_the_row_names() -> Outcome {
             &format!("{REPO}: src/door; {SECOND_REPO}: src/bell"),
         );
     fs::write(desk.path("plan.md"), named)?;
-    assert_eq!(read("Oven")?, Ok(repositories(&[SECOND_REPO])));
-    let both = repositories(&[REPO, SECOND_REPO]);
-    assert_eq!(read("Door")?, Ok(both.clone()));
-    let looked = Looked::Words {
-        shape: "A quiet hinge.",
-        repos: &both,
-    };
-    let text = desk.posed("dev-9", "Door", looked)??;
+    let second = repositories(&[SECOND_REPO]);
+    assert_eq!(read("Oven")?.repos, second);
+    let named = read("Door")?;
+    assert_eq!((&named.repos, named.told), (&both, true));
+    let text = asked("Door", &named)??;
+    assert!(!text.contains(untold), "{text}");
     let holds = format!("each in a folder of its full name: {REPO}, {SECOND_REPO}.");
     assert!(text.contains(&holds), "{text}");
     Ok(())

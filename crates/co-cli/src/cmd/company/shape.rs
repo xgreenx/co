@@ -178,9 +178,14 @@ impl LookTurns {
         LookTurns(members.join("shapes"))
     }
 
-    /// The turn of a question about `pr`, once no other has it. Its end is the drop, or that of the process.
-    pub fn take(&self, pr: &PullRequestRef) -> Result<FileLock, Refusal> {
-        self.take_within(pr, LookTurns::WAITS)
+    /// The turn of a question about `pr`, once no other has it; `waits` runs before a wait for that. Its end is the drop, or
+    /// that of the process.
+    pub fn take(
+        &self,
+        pr: &PullRequestRef,
+        waits: impl FnOnce() -> Result<(), Refusal>,
+    ) -> Result<FileLock, Refusal> {
+        self.take_within(pr, LookTurns::WAITS, waits)
     }
 
     /// The same, refused where another has it for longer than `most`.
@@ -188,6 +193,7 @@ impl LookTurns {
         &self,
         pr: &PullRequestRef,
         most: Duration,
+        waits: impl FnOnce() -> Result<(), Refusal>,
     ) -> Result<FileLock, Refusal> {
         let folder = self.0.join(pr.repo.as_str());
         let path = folder.join(format!("{}.lock", pr.number));
@@ -197,11 +203,11 @@ impl LookTurns {
         if let Some(turn) = FileLock::try_open(&path).map_err(failed)? {
             return Ok(turn);
         }
-        tracing::info!(%pr, "co shape: another question about it runs, its answer is waited for");
+        waits()?;
         let (tells, told) = mpsc::channel();
-        let waits = path.clone();
+        let lock = path.clone();
         // A turn that comes after the deadline finds nobody, and ends.
-        thread::spawn(move || tells.send(FileLock::open(&waits)));
+        thread::spawn(move || tells.send(FileLock::open(&lock)));
         match told.recv_timeout(most) {
             Ok(turn) => turn.map_err(failed),
             Err(_) => Err(Refusal::new(format!(
@@ -234,8 +240,8 @@ impl Today {
     }
 
     /// Lays the files of `repos` into a folder of their own: one repository's at its root, those of several each below its
-    /// full name.
-    fn laid(self, repos: &[Repo]) -> Result<TempDir, Refusal> {
+    /// full name. With it come those of several that did not fetch, and why; refused where none did.
+    fn laid(self, repos: &[Repo]) -> Result<(TempDir, Vec<(Repo, Refusal)>), Refusal> {
         let made =
             |error: io::Error| Refusal::new(format!("no folder for the files: {error}"));
         let folder = tempfile::tempdir().map_err(made)?;
@@ -245,12 +251,11 @@ impl Today {
             source: self.source,
             forks: Arc::default(),
         };
-        for repo in repos {
+        let lay = &|repo: &Repo| {
             let at = match repos {
                 [_] => folder.path().to_owned(),
                 _ => folder.path().join(repo.as_str()),
             };
-            fs::create_dir_all(&at).map_err(made)?;
             mirrors.of(repo).fetch_newest().map_err(Refusal::of)?;
             let copy = mirrors.of(repo);
             let files = Files {
@@ -258,9 +263,26 @@ impl Today {
                 commit: &copy.newest().map_err(Refusal::of)?,
                 runner: &System::default(),
             };
-            files.lay_to_read(&at)?;
+            files.lay_to_read(&at)
+        };
+        let mut missing: Vec<(Repo, Refusal)> = thread::scope(|scope| {
+            let laying: Vec<_> = repos
+                .iter()
+                .map(|repo| (repo, scope.spawn(move || lay(repo))))
+                .collect();
+            let ended = laying.into_iter().filter_map(|(repo, laid)| {
+                let broke = |_| Err(Refusal::new("its fetch broke off"));
+                let why = laid.join().unwrap_or_else(broke).err()?;
+                Some((repo.clone(), why))
+            });
+            ended.collect()
+        });
+        match missing.len() == repos.len() {
+            true => Err(missing
+                .pop()
+                .map_or_else(|| Refusal::new("no repository to read"), |(_, why)| why)),
+            false => Ok((folder, missing)),
         }
-        Ok(folder)
     }
 }
 
@@ -357,7 +379,14 @@ impl Command for ShapeArgs {
                 let turn = ask
                     .code
                     .as_ref()
-                    .map(|url| LookTurns::of(&place.members_dir()?).take(url))
+                    .map(|url| {
+                        LookTurns::of(&place.members_dir()?).take(url, || {
+                            out.print(format_args!(
+                                "waiting for the answer of another question about {url}, which runs now\n"
+                            ))?;
+                            Ok(())
+                        })
+                    })
                     .transpose()?;
                 let (head, files) = match &ask.code {
                     None => (None, Vec::new()),
@@ -400,20 +429,21 @@ impl Command for ShapeArgs {
                         (Some(pr.head_sha), change.files)
                     }
                 };
-                let repos = match ask.code {
-                    Some(_) => Vec::new(),
-                    None => co.repos_to_read(id, row)?,
+                let reads = match ask.code {
+                    Some(_) => None,
+                    None => Some(co.repos_to_read(id, row)?),
                 };
-                let looked = match ask.code.as_ref().zip(head.as_ref()) {
-                    Some((pr, head)) => Looked::Code {
+                let looked = match (&ask.code, &head, &reads) {
+                    (Some(pr), Some(head), _) => Looked::Code {
                         pr,
                         head,
                         files: &files,
                     },
-                    None => Looked::Words {
+                    (_, _, Some(reads)) => Looked::Words {
                         shape: words.as_deref().unwrap_or_default(),
-                        repos: &repos,
+                        reads,
                     },
+                    _ => return Err(Refusal::new("name a shape or a request.")),
                 };
                 if let Some(to) = &ask.to {
                     let staff = Roster::of(&**place.reader()?)?;
@@ -424,11 +454,21 @@ impl Command for ShapeArgs {
                         return Err(Refusal::new(format!("{to} is no architect.")));
                     }
                 }
-                let posed = co.pose(&settings, id, row, looked)?;
+                let mut posed = co.pose(&settings, id, row, looked)?;
                 let main = place.main_checkout()?;
-                let today = match ask.code {
-                    Some(_) => None,
-                    None => Some(Today::of(place, &main)?.laid(&repos)?),
+                let repos = reads.map_or_else(Vec::new, |reads| reads.repos);
+                let today = match &repos[..] {
+                    [] => None,
+                    repos => {
+                        let (folder, missing) = Today::of(place, &main)?.laid(repos)?;
+                        for (repo, why) in missing {
+                            tracing::warn!(%repo, %why, "co shape: the architect does not get its files");
+                            posed.text.push_str(&format!(
+                                "\nThe files of {repo} are missing: they did not fetch.\n"
+                            ));
+                        }
+                        Some(folder)
+                    }
                 };
                 let ended = FreshArchitect {
                     main: &main,

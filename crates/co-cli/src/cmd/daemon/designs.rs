@@ -217,7 +217,11 @@ impl FreshAsks {
 impl AsksDesigns for FreshAsks {
     fn ask(&self, of: &WaitsForDesign) -> Came {
         let mut head = None;
-        let came = self.turns.take(&of.pr).and_then(|turn| {
+        let waits = || {
+            tracing::info!(pr = %of.pr, "co daemon: a member's question about it runs, its answer is waited for");
+            Ok(())
+        };
+        let came = self.turns.take(&of.pr, waits).and_then(|turn| {
             let asked = self.asked(of, &mut head)?;
             Ok(asked.map_or(Came::Stood, |asked| {
                 Came::Asked(Unwritten {

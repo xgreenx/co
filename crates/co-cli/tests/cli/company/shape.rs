@@ -437,11 +437,17 @@ fn a_question_waits_for_the_one_that_runs_and_takes_its_answer() {
     let Came::Asked(first) = first else {
         panic!("nobody asked before");
     };
-    let refused = station.turns().take_within(&station.of.pr, Duration::ZERO);
+    let mut said = false;
+    let refused = station
+        .turns()
+        .take_within(&station.of.pr, Duration::ZERO, || {
+            said = true;
+            Ok(())
+        });
     let refused = refused
         .expect_err("the first one is not written")
         .to_string();
-    assert!(refused.contains("ask again later"), "{refused}");
+    assert!(said && refused.contains("ask again later"), "{refused}");
     let bin = station.desk.bin();
     fs::remove_file(bin.join("argv")).expect("claude ran");
 

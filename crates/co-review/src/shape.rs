@@ -116,8 +116,8 @@ pub enum Looked<'a> {
     Words {
         /// The words.
         shape: &'a str,
-        /// The repositories whose newest files the folder holds.
-        repos: &'a [Repo],
+        /// What the folder holds.
+        reads: &'a Reads,
     },
     /// The code of a request, whose files these are.
     Code {
@@ -128,6 +128,40 @@ pub enum Looked<'a> {
         /// The files it changes, with their patches.
         files: &'a [FileDiff],
     },
+}
+
+/// The repositories whose code a shape in words is read against.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reads {
+    /// They; empty for a task that has none, whose shape is read against the folder that the question is typed in.
+    pub repos: Vec<Repo>,
+    /// Whether the row tells that the shape is for them; else they are all that its task has.
+    pub told: bool,
+}
+
+impl fmt::Display for Reads {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.repos[..] {
+            [] => write!(f, "what its asker works on")?,
+            [repo] => write!(f, "the whole repository {repo} as it is today")?,
+            [first, others @ ..] => {
+                write!(
+                    f,
+                    "these repositories as they are today, each in a folder of its full name: {first}"
+                )?;
+                for repo in others {
+                    write!(f, ", {repo}")?;
+                }
+            }
+        }
+        match self.told {
+            true => Ok(()),
+            false => write!(
+                f,
+                ". Nothing tells which of them the shape is for: find it by the shape's own words"
+            ),
+        }
+    }
 }
 
 impl<'a> Looked<'a> {
@@ -347,21 +381,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             }
         }
         let asking = match looked {
-            Looked::Words { shape, repos } => {
-                let holds = match repos {
-                    [repo] => format!("the whole repository {repo} as it is today"),
-                    _ => format!(
-                        "these repositories as they are today, each in a folder of its full name: {}",
-                        repos
-                            .iter()
-                            .map(Repo::as_str)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ),
-                };
+            Looked::Words { shape, reads } => {
                 let _ = write!(
                     text,
-                    "\nThe shape, which nobody has built yet:\n\n{}\n\nThe folder holds {holds}. This shape is not in it.\n",
+                    "\nThe shape, which nobody has built yet:\n\n{}\n\nThe folder holds {reads}. This shape is not in it.\n",
                     shape.trim()
                 );
                 if !row.files.is_empty() {
@@ -400,27 +423,25 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// The repositories whose code a shape of the row that `named` gives is read against: those that its files cell names,
-    /// else the one it works in. Refused where neither tells, and for whoever [`Company::pose`] refuses.
+    /// else all that it may work in. Refused for whoever [`Company::pose`] refuses.
     pub fn repos_to_read(
         &self,
         task_id: &TaskId,
         named: &str,
-    ) -> Result<Vec<Repo>, CompanyError> {
+    ) -> Result<Reads, CompanyError> {
         let task = self.store.as_ref().load(task_id.as_str())?;
         let row = self.own_row(&task, task_id, named)?;
-        if !row.names_none_of(&task.repos) {
-            return Ok(row.repos_in(&task.repos));
-        }
-        let works = task.works_in(&row);
-        match works.len() {
-            1 => Ok(works),
-            _ => Err(Refusal::new(format!(
-                "the files of row {} of {task_id} name no repository of the task, so nobody knows which code its shape is \
-                 for: have them name it.",
-                row.id()
-            ))
-            .into()),
-        }
+        let named = !row.names_none_of(&task.repos);
+        let repos = match named {
+            true => row.repos_in(&task.repos),
+            false => Some(task.works_in(&row))
+                .filter(|works| !works.is_empty())
+                .unwrap_or_else(|| task.repos.clone()),
+        };
+        Ok(Reads {
+            told: named || repos.len() < 2,
+            repos,
+        })
     }
 
     /// The answer about the code of `pr` at `head`, whoever asked; none where nobody did, or no answer came. Refused for
