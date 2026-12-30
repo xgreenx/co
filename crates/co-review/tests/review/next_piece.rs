@@ -515,8 +515,8 @@ fn a_wait_that_the_plan_gets_later_counts_from_its_own_beginning() -> Outcome {
     Ok(())
 }
 
-/// Until when a member stays: with a row that waits by its plan, one it asked about, and one it let go. Breaks: leave one
-/// of the three out; tell of a run, which ends by itself; or of a wait that is over.
+/// Until when a member stays with a row it asked about, and with one that waits by its plan. Breaks: leave one of the two
+/// out; tell of a run, which ends by itself; or of a wait that is over.
 #[test]
 fn the_end_of_each_wait_is_told() -> Outcome {
     let start: Timestamp = AT.parse()?;
@@ -546,6 +546,21 @@ fn the_end_of_each_wait_is_told() -> Outcome {
     assert_eq!(ends(16, true, false)?, []);
     assert_eq!(ends(5, true, true)?, [], "the run keeps it");
     assert_eq!(ends(5, false, false)?, []);
+
+    let mut desk = desk()?;
+    desk.plan(&[
+        ("A", "free (developer)", "any", "open"),
+        ("C", "dev-two", "any", "open"),
+    ])?;
+    desk.co("dev-row")
+        .take(desk.id(), alone("A", Moves::default()))?;
+    let plan = desk.file("plan.md").replacen("| any |", "| `C` |", 1);
+    fs::write(desk.path("plan.md"), plan)?;
+    desk.waits_since("A", after(3))?;
+    desk.go_to(after(5));
+    let told = desk.co("dev-row").waits_end(&Roster::of(desk.store())?)?;
+    let member = "local_dev-row".to_owned();
+    assert_eq!(told.ends, BTreeSet::from([(after(18), member)]));
     Ok(())
 }
 

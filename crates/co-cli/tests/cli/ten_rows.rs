@@ -132,7 +132,10 @@ use co_watch::{
     rowfree::TakesBack as _,
     waitends::Staying as _,
 };
-use jiff::Timestamp;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use serde::{
     Deserialize,
     de::IgnoredAny,
@@ -546,17 +549,22 @@ impl Sent for Outgoing {
 /// The room that keeps the members' questions.
 trait Questions {
     /// Puts dev-2's question to the task's lead.
-    fn ask(&self, asking: Asking) -> Placed;
+    fn ask(&self, asking: Asking) -> Placed {
+        self.asked_at(asking, Timestamp::now())
+    }
+
+    /// The same, asked at `at`.
+    fn asked_at(&self, asking: Asking, at: Timestamp) -> Placed;
 
     /// Ends a question with the lead's answer.
     fn answer(&self, answering: Answering) -> Answered;
 }
 
 impl Questions for Room {
-    fn ask(&self, asking: Asking) -> Placed {
+    fn asked_at(&self, asking: Asking, at: Timestamp) -> Placed {
         let question = Question {
             id: "Q-0001".parse().expect("an id"),
-            at: Timestamp::now().into(),
+            at: at.into(),
             asker: "local_dev-2".to_owned(),
             about: asking.about,
             what: asking.what,
@@ -633,6 +641,45 @@ fn the_daemon_knows_until_when_a_member_stays_with_its_row() {
     );
     let members: Vec<String> = ends().into_iter().map(|(_, member)| member).collect();
     assert_eq!(members, ["local_dev-2"]);
+}
+
+/// A member that asked 20 minutes ago and does nothing else is named another row by the daemon, once. Breaks: name none
+/// while the answer is open, or the same row at each look.
+#[test]
+fn a_member_whose_wait_is_over_is_named_another_row() {
+    let case = Case::new();
+    let plan = "| task | owner | after | points | state |\n|---|---|---|---|---|\n\
+                | Fee: its part | free (developer) | | 1 | open |\n\
+                | Page: its part | free (developer) | | 1 | open |\n";
+    assert_eq!(case.plans(plan).code, Some(0));
+    case.takes("dev-2", "Fee");
+    let asking = |minutes: i64| {
+        let asking = Asking {
+            about: format!("{}/Fee", case.task).parse().expect("a row"),
+            what: "May the fee be zero?".to_owned(),
+            why: "Two readings.".to_owned(),
+            choices: Vec::new(),
+            recommend: None,
+            because: None,
+            topic: None,
+            kept_by: None,
+            needs: Vec::new(),
+            told: Vec::new(),
+            owner: None,
+            unlike: Vec::new(),
+            blocks: false,
+        };
+        let at = Timestamp::now() - SignedDuration::from_mins(minutes);
+        case.duty.room.asked_at(asking, at);
+    };
+    let named = || {
+        let after = case.duty.offers.after("local_dev-2", Timestamp::now());
+        after.expect("a look")
+    };
+    asking(20);
+    let line = named().expect("another row");
+    assert!(line.contains("Page"), "{line}");
+    assert_eq!(named(), None);
 }
 
 /// Breaks: offer a row that waits; keep a row for the member who is gone; hold a row past the answer or the merge it waits

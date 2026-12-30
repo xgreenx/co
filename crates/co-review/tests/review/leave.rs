@@ -392,7 +392,13 @@ fn a_parked_row_keeps_its_member_for_a_while() -> Outcome {
             },
             ..Wanted::from("C")
         };
+        let told = desk.co("dev-9").waits_end(&Roster::of(desk.store())?)?;
+        let ends: Vec<Timestamp> = told.ends.into_iter().map(|(end, _)| end).collect();
         let took = desk.co("dev-9").take(desk.id(), alone);
+        let stays = took
+            .is_err()
+            .then_some(start + Duration::from_secs(15 * 60));
+        assert_eq!(ends, Vec::from_iter(stays), "after {minutes} minutes");
         Ok(took
             .map(|took| took.row.id().to_owned())
             .map_err(|refused| refused.to_string()))
