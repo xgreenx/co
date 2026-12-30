@@ -46,7 +46,8 @@ It prints `waits 1` each minute while another run has the folder, `started 1 <wo
 
 - **`<co>` and `<commit>`** are whole commits, `<commit>` the one that the caller knows: the server commits the files anew under another name.
 - **One path for all:** the build is at `/home/dev/reading/build` for each branch, and the program at one path for each clippy. So a new branch compiles no package again that the folder it began with holds.
-- **An answer** lies in `/home/dev/answers/<owner>/<name>/<commit>/`, by the `co` and the system that made it. A run sees the answers and the programs, and can write neither.
+- **An answer** lies in `/home/dev/answers/<owner>/<name>/<commit>/`, by the `co` and the system that made it. A run sees the answers and the programs, and can write neither. A build that failed, or that another try may complete, leaves none: its log says why.
+- **Clean both folders** by the age of their files: nothing here removes any.
 
 ## Setting it up
 

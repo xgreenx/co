@@ -105,12 +105,14 @@ use crate::{
     },
 };
 
+mod answers;
 mod followed;
 mod lints;
 mod tests;
 mod traces;
 mod uses;
 
+use answers::Answers;
 use followed::{
     Answered,
     Change,
@@ -199,6 +201,10 @@ pub struct MakeArgs {
     /// here, no code compiles without this word.
     #[arg(long, conflicts_with = "others")]
     in_a_fence: bool,
+    /// The repository and the commit that another machine knows these files by, as `<owner>/<name>@<commit>`: what came of
+    /// them is written as an answer to that machine, and nothing is written where another try may give more.
+    #[arg(long, value_name = "REPOSITORY@COMMIT", conflicts_with = "others")]
+    answers: Option<Answers>,
     /// A folder whose programs it starts, by its path without links, and its place in the home folder on a second line.
     #[arg(long)]
     starts: Vec<Started>,
@@ -616,7 +622,10 @@ impl MakeArgs {
         let Err(why) = self.made() else {
             return ExitCode::SUCCESS;
         };
-        if let Err(error) = Came::Failed(why.to_string()).write(&self.came, None) {
+        // An answer is kept for its commit, so a failure is none.
+        if self.answers.is_none()
+            && let Err(error) = Came::Failed(why.to_string()).write(&self.came, None)
+        {
             tracing::warn!(%error, "why a build failed is not written");
         }
         // Standard error may be closed; the exit code still says that it failed.
@@ -669,7 +678,11 @@ impl MakeArgs {
         };
         let home = Home::of_user().map_err(no_home())?;
         let readers = Readers::of(build, home.path());
-        let index = match readers.index(&self.commit, &System::default()) {
+        let index = readers.index(&self.commit, &System::default());
+        if let Some(answers) = &self.answers {
+            return answers.write(index, &read_by.features, &self.came);
+        }
+        let index = match index {
             Ok(index) => index,
             Err(why) => {
                 let came = match why {

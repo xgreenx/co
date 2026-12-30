@@ -130,6 +130,21 @@ impl<R: Read> Read for Bounded<R> {
     }
 }
 
+impl Answered {
+    /// What `index`, made of the files of the commit that `question` names, answers to it. The machine that made it may know
+    /// those files by another commit, so it names that one from here on. One that another try may make whole is no answer yet.
+    pub fn of(mut index: Index, question: &Question) -> Answered {
+        if index.is_part() {
+            return Answered::NotNow(index.lacks_now().join(" "));
+        }
+        index.commit = question.commit.clone();
+        if let Some(tests) = &mut index.tests {
+            tests.commit = question.commit.clone();
+        }
+        Answered::Index(index)
+    }
+}
+
 impl Question {
     /// Writes what was `answered` to it, packed by gzip.
     pub fn answer(&self, answered: &Answered, to: impl Write) -> io::Result<()> {

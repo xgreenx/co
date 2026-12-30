@@ -76,6 +76,8 @@ const SPARE: Duration = Duration::from_secs(60);
 /// Limits itself, then becomes the program: `$0` is the most processes of this user, `$1` the seconds that the
 /// processors may work for one of them, all its threads together. So one that lost its watch ends too.
 const LIMITED: &str = r#"ulimit -u "$0" && ulimit -t "$1" && shift && exec "$@""#;
+/// The same of the seconds alone, which are `$0`, where another fence counts the processes.
+const TIMED: &str = r#"ulimit -t "$0" && exec "$@""#;
 /// The variables that each fenced program gets: where programs lie, its home, and where it writes for a moment.
 pub(crate) const VARIABLES: [&str; 3] = ["PATH", "HOME", "TMPDIR"];
 /// The folders of the system and of Apple's compiler: they hold programs, and nothing of a user's.
@@ -298,15 +300,20 @@ impl Fence {
         command: &Command<'l>,
         may: &May,
     ) -> Result<Command<'l>, FenceError> {
+        let processors = thread::available_parallelism().map_or(1, NonZero::get);
+        let seconds = (self.inside.bounds.time + SPARE).as_secs() * processors as u64;
+        let led = |lead: &[&str]| {
+            let lead = lead.iter().map(|word| (*word).to_owned());
+            let argv = lead.chain(command.argv().iter().cloned());
+            command.clone().with_argv(argv).guest(OUTPUT)
+        };
         if self.wall == Wall::Callers {
-            return Ok(command.clone().guest(OUTPUT));
+            return Ok(led(&["/bin/bash", "-c", TIMED, &seconds.to_string()]));
         }
         // The limit counts all processes of this user: one without those that run already lets nothing start.
         let running = Process::of_user().map_err(FenceError::Uncounted)?.len();
         let most = running + self.inside.bounds.processes as usize;
-        let processors = thread::available_parallelism().map_or(1, NonZero::get);
-        let seconds = (self.inside.bounds.time + SPARE).as_secs() * processors as u64;
-        let lead = [
+        Ok(led(&[
             "/bin/bash",
             "-c",
             LIMITED,
@@ -315,10 +322,7 @@ impl Fence {
             SANDBOX,
             "-p",
             &self.profile(may)?,
-        ]
-        .map(str::to_owned);
-        let argv = lead.into_iter().chain(command.argv().iter().cloned());
-        Ok(command.clone().with_argv(argv).guest(OUTPUT))
+        ]))
     }
 
     /// The rules for programs that do what they `may`.

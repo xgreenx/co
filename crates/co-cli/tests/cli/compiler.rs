@@ -11,6 +11,7 @@ use std::{
     },
     io::{
         self,
+        Read as _,
         Write as _,
     },
     num::ParseIntError,
@@ -89,6 +90,7 @@ use co_watch::{
 
 use flate2::{
     Compression,
+    read::GzDecoder,
     write::GzEncoder,
 };
 use jiff::Timestamp;
@@ -1796,7 +1798,8 @@ fn a_build_is_told_its_features_and_its_limits() -> Outcome {
 
 /// Whoever starts a build names the fence that stands around it already, as a run on a machine without macOS does. Breaks: put
 /// a second one inside; pass over a folder that the build is to find; take a word for the compiler from the caller or the
-/// project; or, where the system has no fence, compile without that word.
+/// project; where the system has no fence, compile without that word; or answer another machine by the commit that this one
+/// knows, or where the build failed.
 #[test]
 fn a_build_in_its_caller_s_fence_gets_no_other() -> Outcome {
     let world = tempfile::tempdir()?;
@@ -1826,8 +1829,8 @@ fn a_build_in_its_caller_s_fence_gets_no_other() -> Outcome {
     let whistle = programs.join("whistle");
     fs::write(&whistle, "#!/bin/sh\n")?;
     fs::set_permissions(&whistle, Permissions::from_mode(0o755))?;
-    let make = |more: &[&str]| -> Result<Came, Box<dyn Error>> {
-        let came = made.with_extension("came");
+    let came = made.with_extension("came");
+    let make = |more: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_co"))
             .args(["callers", "make"])
             .arg(&made)
@@ -1839,20 +1842,36 @@ fn a_build_in_its_caller_s_fence_gets_no_other() -> Outcome {
             .env("CO_CLIPPY", TESTED)
             .env("RUSTFLAGS", "-Dwarnings")
             .current_dir(&clone)
-            .status()?;
-        Ok(serde_json::from_slice(&fs::read(came)?)?)
+            .status()
     };
+    let told = || -> Result<Came, Box<dyn Error>> {
+        Ok(serde_json::from_slice(&fs::read(&came)?)?)
+    };
+    let asked = "2222222222222222222222222222222222222222";
+    let answers = format!("--answers=a/station@{asked}");
     if cfg!(not(target_os = "macos")) {
-        let came = make(&[])?;
+        assert!(!make(&[&answers])?.success() && !came.exists());
+        make(&[])?;
+        let told = told()?;
         assert!(
-            matches!(&came, Came::Failed(why) if why.contains("starts no sandbox here")),
-            "{came:?}"
+            matches!(&told, Came::Failed(why) if why.contains("starts no sandbox here")),
+            "{told:?}"
         );
     }
-    let came = make(&["--in-a-fence"])?;
-    assert!(matches!(came, Came::Index), "{came:?}");
+    make(&["--in-a-fence"])?;
+    let told = told()?;
+    assert!(matches!(told, Came::Index), "{told:?}");
     let index = fs::read_to_string(made.with_extension("index"))?;
     assert!(index.contains("depart"), "{index}");
     assert!(!index.contains("was not read"), "{index}");
+    let made_it = make(&["--in-a-fence", &answers])?;
+    assert!(made_it.success(), "{made_it}");
+    let mut answer = String::new();
+    GzDecoder::new(File::open(&came)?).read_to_string(&mut answer)?;
+    assert!(
+        answer.contains(asked) && answer.contains("depart"),
+        "{answer}"
+    );
+    assert!(!answer.contains(&commit), "{answer}");
     Ok(())
 }
