@@ -3,6 +3,7 @@
 //! its owner and stays.
 
 use std::{
+    cell::LazyCell,
     cmp::Reverse,
     collections::{
         BTreeMap,
@@ -55,6 +56,7 @@ use serde::{
 };
 
 use crate::{
+    lent::Lent,
     log::{
         Record,
         RunLog,
@@ -277,6 +279,10 @@ enum Due {
     },
 }
 
+/// What the clones borrow from each other, read once it is asked for: that takes minutes.
+type Borrowed<'f> =
+    LazyCell<Result<Lent, String>, Box<dyn FnOnce() -> Result<Lent, String> + 'f>>;
+
 /// A commit with the name that holds it.
 type Named = (String, Sha);
 
@@ -351,14 +357,30 @@ impl Checkout {
         })
     }
 
-    /// Why others need its git folder, `lent` being the ones from which clones borrow; none where nobody does. Of a work tree
-    /// nobody does.
-    fn serves(&self, lent: &BTreeSet<PathBuf>) -> io::Result<Option<String>> {
+    /// Whether its git folder is its own: the one of a copied work tree is still that of the first.
+    fn owns_git(&self) -> io::Result<bool> {
+        let own = self.git.own();
+        let Some(at) = fs::read_to_string(own.join("gitdir")).if_there()? else {
+            return Ok(false);
+        };
+        let at = fs::canonicalize(own.join(at.trim_end())).if_there()?;
+        Ok(at.is_some_and(|at| at == self.top.join(".git")))
+    }
+
+    /// Why a clone that borrows from it by `lent` needs its git folder; none where none does. Of a work tree none does.
+    fn lends(&self, lent: &Borrowed<'_>) -> io::Result<Option<String>> {
         if self.is_linked() {
             return Ok(None);
         }
-        if lent.contains(&self.common.join("objects")) {
-            return Ok(Some("another clone borrows its objects".to_owned()));
+        let lent = lent.as_ref().map_err(|why| io::Error::other(why.clone()))?;
+        let is_lent = lent.to_others(&self.common.join("objects"), &self.top);
+        Ok(is_lent.then(|| "another clone borrows its objects".to_owned()))
+    }
+
+    /// Which work tree stands on its git folder; none where none does. On a work tree none does.
+    fn serves(&self) -> io::Result<Option<String>> {
+        if self.is_linked() {
+            return Ok(None);
         }
         let Some(trees) = fs::read_dir(self.common.join("worktrees")).if_there()? else {
             return Ok(None);
@@ -394,7 +416,7 @@ impl Finished<'_> {
             stays: Vec::new(),
         };
         let folders = self.folders()?;
-        let lent = Finished::lent(folders.iter().map(|(_, path)| path));
+        let lent = self.lent();
         let empty =
             LentRepo::empty(self.disk.runner, DEADLINE).map_err(io::Error::other)?;
         let mut checkouts = Vec::new();
@@ -442,8 +464,11 @@ impl Finished<'_> {
             };
             (owner, checkout, due)
         });
-        let due: Vec<(String, Checkout, Result<Due, Unread>)> = due.collect();
+        let mut due: Vec<(String, Checkout, Result<Due, Unread>)> = due.collect();
         let carriers = self.carriers_beyond(&due);
+        // The clones come last, so that what they lend is read right before the first of them goes.
+        due.sort_by_key(|(_, checkout, _)| !checkout.is_linked());
+        let lent = self.lent();
         for (owner, checkout, due) in due {
             let judged = match due {
                 Err(error) => Err(error),
@@ -536,19 +561,13 @@ impl Finished<'_> {
         round.stays.push(Stay { name, why });
     }
 
-    /// The folders of objects from which the clones at `paths` borrow.
-    fn lent<'p>(paths: impl Iterator<Item = &'p PathBuf>) -> BTreeSet<PathBuf> {
-        let listed = paths.filter_map(|path| {
-            let objects = path.join(".git/objects");
-            let from = fs::read_to_string(objects.join("info/alternates")).ok()?;
-            Some((objects, from))
-        });
-        let from = listed.flat_map(|(objects, from)| {
-            let from = from.lines().map(|line| objects.join(line));
-            from.filter_map(|from| fs::canonicalize(from).ok())
-                .collect::<Vec<_>>()
-        });
-        from.collect()
+    /// What the clones below the members' folders borrow, read once it is asked for.
+    fn lent(&self) -> Borrowed<'_> {
+        LazyCell::new(Box::new(|| {
+            let clones = self.disk.rules.clones.iter();
+            Lent::below(clones.map(|beside| self.disk.home.join(beside)))
+                .map_err(|why| format!("we can't tell which clones borrow: {why}"))
+        }))
     }
 
     /// Whether the folder at `path`, which its owner let go, may go.
@@ -556,7 +575,7 @@ impl Finished<'_> {
         &self,
         path: &Path,
         checkout: Option<&Checkout>,
-        (empty, lends): (&LentRepo<'_>, &BTreeSet<PathBuf>),
+        (empty, borrowed): (&LentRepo<'_>, &Borrowed<'_>),
     ) -> Result<Judged, Unread> {
         if let Some(checkout) = checkout {
             // One that came with the code is no word of the owner's.
@@ -565,7 +584,10 @@ impl Finished<'_> {
             if !tracked.stdout.is_empty() {
                 return Ok(Judged::Stays(format!("its code has a file `{GIVEN_UP}`")));
             }
-            if let Some(why) = checkout.serves(lends)? {
+            if let Some(why) = checkout.serves()? {
+                return Ok(Judged::Stays(why));
+            }
+            if let Some(why) = checkout.lends(borrowed)? {
                 return Ok(Judged::Stays(why));
             }
         }
@@ -803,15 +825,19 @@ impl Finished<'_> {
     }
 
     /// What becomes of `checkout`, which goes for a reason after a time that nobody changed it, unless it holds something
-    /// unsaved. It had `commits`, and GitHub `lacks` those with these names. Git reads it from the repository `empty`; `lends`
-    /// are the folders of objects from which clones borrow.
+    /// unsaved. It had `commits`, and GitHub `lacks` those with these names. Git reads it from the repository `empty`;
+    /// `borrowed` is what clones borrow.
     fn judged(
         &self,
         checkout: &Checkout,
         (why, rests): (String, SignedDuration),
         (commits, lacks): (&[Named], &[&str]),
-        (empty, lends): (&LentRepo<'_>, &BTreeSet<PathBuf>),
+        (empty, borrowed): (&LentRepo<'_>, &Borrowed<'_>),
     ) -> Result<Judged, Unread> {
+        // Asked first: somebody may work there in the minutes that it takes.
+        if let Some(why) = checkout.lends(borrowed)? {
+            return Ok(Judged::Stays(why));
+        }
         let (lent, _) = empty.borrows_of(&checkout.top)?;
         // GitHub was asked meanwhile of what it had before.
         if self.worked(checkout, rests)?
@@ -819,7 +845,7 @@ impl Finished<'_> {
         {
             return Ok(Judged::Lives);
         }
-        if let Some(why) = checkout.serves(lends)? {
+        if let Some(why) = checkout.serves()? {
             return Ok(Judged::Stays(why));
         }
         if let Some(unsaved) = self.unsaved(checkout, lacks, lent)? {
@@ -1068,10 +1094,15 @@ impl Finished<'_> {
             paths: vec![top.to_owned()],
         };
         let bytes = Size::of(&[top.to_owned()])?;
+        let tree = checkout.filter(|checkout| checkout.is_linked());
+        let owned = match tree {
+            Some(tree) if tree.owns_git()? => Some(tree.git.own()),
+            _ => None,
+        };
         log.add(&Record::Takes(take.clone()))?;
         fs::rename(top, &aside)?;
-        if let Some(tree) = checkout.filter(|checkout| checkout.is_linked()) {
-            tree.git.own().remove_own()?;
+        if let Some(owned) = owned {
+            owned.remove_own()?;
         }
         log.delete(&take)?;
         Ok(bytes)

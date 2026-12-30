@@ -17,4 +17,7 @@
   unsaved ones is asked once, of the biggest first: an empty file `.co-done` in it lets it go, a line in its file
   `.co-keep` says why it stays.
 
+  A clone also stays while another repository below a folder of `clones` borrows its objects, at any depth. One that borrows
+  from outside those folders is not found: mark such a lender with `.co-keep`.
+
   Without `[finished]`, `co settings check` asks an entry in `unreleased.toml` for `finished` of `disk.toml`.
