@@ -93,6 +93,7 @@ use co_store::{
         Began,
         Change,
         Holds,
+        Rest,
         Roster,
         Session,
     },
@@ -759,7 +760,7 @@ fn an_action_is_run_by_the_chat_that_has_its_conversation_open() {
 }
 
 /// Breaks: go by a line that a member writes of its own chat; have a chat that went on to other work read what is asked there;
-/// or give it to a member of another role.
+/// give it to a member of another role; or have it wait for one at rest.
 #[test]
 fn a_research_is_run_by_the_chat_whose_conversation_was_begun_for_it() {
     const RESEARCH: &str = "developer/research/T-0001/Held";
@@ -788,6 +789,15 @@ fn a_research_is_run_by_the_chat_whose_conversation_was_begun_for_it() {
     assert_eq!(logs.runs(&[]), []);
     begun(&["architect/research/T-0001/Held"]);
     assert_eq!(logs.runs(&[]), []);
+    begun(&[RESEARCH]);
+    let rest = Change::Rest(Rest {
+        at: AT.parse().expect("a moment"),
+        name: "dev".to_owned(),
+        by: "local_boss".to_owned(),
+        why: "the night".to_owned(),
+    });
+    logs.append("staff", &serde_json::to_string(&rest).expect("a line"));
+    assert_eq!(logs.runs(&[]), [], "another one answers while it rests");
 }
 
 /// Breaks: count a chat that is on its way to a piece as there, and the conversation that it leaves reads what waits at the piece;

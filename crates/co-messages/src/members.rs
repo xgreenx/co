@@ -665,6 +665,8 @@ impl KeptStaff {
         for member in roster.members() {
             if let Some(action) = roster.begun_for(&member.session)
                 && matches!(action.act, Act::Research(_))
+                // Another one of the role answers meanwhile.
+                && roster.rest_of(&member.name).is_none()
                 && action.role.as_str() == CompanyRoles::position_of(&member.role)
                 && !endings.is_over(action).map_err(Refusal::of)?
             {

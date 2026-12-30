@@ -36,6 +36,7 @@ impl Offers<'_> {
         keeps: impl Fn(&str) -> Result<bool, Refusal>,
     ) -> Result<Vec<Next>, Refusal> {
         let chats = self.roster.members().iter();
+        let chats = chats.filter(|member| self.roster.rest_of(&member.name).is_none());
         let begun = chats.filter_map(|member| self.roster.begun_for(&member.session));
         // The staff log may know more than who told what waits.
         let run: BTreeSet<&Action> = begun.collect();
