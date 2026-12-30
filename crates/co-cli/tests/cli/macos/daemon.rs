@@ -89,6 +89,7 @@ use co_core::{
     HookRoom,
     Pid,
     Presence,
+    SessionRecord,
     SettingsStamp,
     StaffList,
     StaffRow,
@@ -359,17 +360,6 @@ impl Ran {
             self.err
         );
     }
-}
-
-/// Claude Code's record of the sender child, as `~/.claude/sessions/<pid>.json` holds it.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Record {
-    pid: i32,
-    proc_start: String,
-    /// The conversation that it runs; none where the test names none.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    session_id: Option<String>,
 }
 
 /// The refusal of the commit a daemon over `tasks` would start its log from.
@@ -839,10 +829,11 @@ impl Asker {
             .unwrap_or_else(|| panic!("the child's own process"));
         let records = Home::at(self.home).claude_sessions();
         fs::create_dir_all(&records).unwrap_or_else(|e| panic!("{e}"));
-        let record = serde_json::to_vec(&Record {
-            pid: pid.0,
-            proc_start: own.start().started,
+        let record = serde_json::to_vec(&SessionRecord {
+            pid: Some(pid.0),
+            proc_start: Some(own.start().started),
             session_id: env::var(RUN_CONVERSATION).ok(),
+            ..SessionRecord::default()
         })
         .unwrap_or_else(|e| panic!("{e}"));
         fs::write(records.join(format!("{}.json", pid.0)), record)
