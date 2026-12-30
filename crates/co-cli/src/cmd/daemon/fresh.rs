@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use co_core::{
-    At,
     Home,
     Refusal,
     TEAM_LEAD,
@@ -43,6 +42,7 @@ use co_store::{
     store::Store,
 };
 use co_watch::pace::Budget;
+use jiff::Timestamp;
 use serde_json::value::RawValue;
 
 use super::pressing::LiveLooks;
@@ -147,8 +147,10 @@ impl Freshness {
                 } else {
                     let now = self.store.reading().now();
                     let rests = |rule: &FreshRest| {
-                        let since = At::from(now - rule.cached);
-                        self.room.read(|mailroom| mailroom.at_rest(session, since))
+                        let since =
+                            now.checked_sub(rule.cached).unwrap_or(Timestamp::MIN);
+                        self.room
+                            .read(|mailroom| mailroom.at_rest(session, since.into()))
                     };
                     let cold =
                         rest.filter(rests).and_then(|rule| rule.cold(last()?, now));
