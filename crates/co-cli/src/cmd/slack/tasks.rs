@@ -235,14 +235,12 @@ impl ChatTasks {
     pub fn opened(staff: &KeptStaff) -> Result<Vec<Opened>, Refusal> {
         staff.read(|index, _| {
             let opened = index.tasks().filter_map(|task| {
-                // Asked first: what follows reads the whole log of the task.
-                let chatted = task.chatted.clone()?;
                 Some(Opened {
                     id: task.id.parse().ok()?,
                     open: task.open(),
                     work: Work::of(task)?,
                     reopened: Work::reopened(task),
-                    chatted,
+                    chatted: task.chatted.clone()?,
                     kept_back: task.telling == Some(Telling::KeptBack),
                 })
             });

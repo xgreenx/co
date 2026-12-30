@@ -853,7 +853,8 @@ pub struct RowCancelled {
     pub word: WordId,
 }
 
-/// A row of the task's plan that was done is open again, as the step that says it was seen live is.
+/// A row of the task's plan that was over is open again in the plan. The merges it ended with do not end it anew; after
+/// a [`LookLater`] they do.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RowOpened {
     /// The row's id.

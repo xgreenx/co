@@ -63,6 +63,23 @@ fn the_cells_of_one_row_change_and_every_other_line_stays() {
     assert_eq!(desk.0.plan(), [HEAD, fee, page, TAIL].concat());
 }
 
+/// Breaks: say nothing in the task's log of a row that was over and is open again; or say it of one that was open, or that
+/// ends.
+#[test]
+fn a_row_opened_by_hand_is_told_in_the_log() {
+    for over in ["done", "dropped"] {
+        let desk = TwoRows::new();
+        desk.0
+            .plans(&[HEAD, &FEE.replace("open", over), PAGE, TAIL].concat());
+        let sets = |row, cell| desk.row("team-lead", row, &["--set", cell]);
+        assert_eq!(sets("Fee", "points=5"), None);
+        assert_eq!(sets("Page", "state=open"), None);
+        assert_eq!(desk.0.opened_rows(), [""; 0], "{over}");
+        assert_eq!(sets("Fee", "state=open"), None);
+        assert_eq!(desk.0.opened_rows(), ["Fee"], "{over}");
+    }
+}
+
 /// Breaks: write the row at the end; leave its state empty; or take a name the plan has.
 #[test]
 fn a_new_row_stands_open_below_the_one_named() {

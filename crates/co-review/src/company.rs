@@ -46,6 +46,7 @@ use co_core::{
     Repo,
     ReposAdded,
     ReposRemoved,
+    RowOpened,
     SECURITY_AUDITOR,
     SessionRecords,
     Sha,
@@ -887,6 +888,7 @@ impl Company<'_> {
             self.append(write, id, split.into(), None)?;
         }
         if rewrite.file == HandFile::Plan {
+            self.tells_opened(write, rewrite.task_id, (&before, &after))?;
             self.print_decisions(write, rewrite.task_id.as_str())?;
         }
         if rewrite.file == HandFile::Spec {
@@ -899,6 +901,22 @@ impl Company<'_> {
             owes,
             lost,
         })
+    }
+
+    /// Records each row that was over in the plan `before` and is open in the one `after`, which `write` put in its place.
+    pub(crate) fn tells_opened(
+        &mut self,
+        write: &mut Write<'_>,
+        task: &TaskId,
+        (before, after): (&str, &str),
+    ) -> Result<(), CompanyError> {
+        for row in Plan::from(after).opened_since(&Plan::from(before)) {
+            let opened = RowOpened {
+                row: row.id().to_owned(),
+            };
+            self.append(write, task.as_str(), opened.into(), None)?;
+        }
+        Ok(())
     }
 }
 

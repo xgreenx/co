@@ -1078,6 +1078,14 @@ impl Plan {
         rows
     }
 
+    /// The rows open here that were over in `before`.
+    pub fn opened_since(&self, before: &Plan) -> Vec<Row> {
+        let old = before.rows();
+        let mut rows = self.open_rows();
+        rows.retain(|row| old.iter().any(|held| held.id() == row.id() && held.ended()));
+        rows
+    }
+
     /// Each id that several rows carry here, more than in `before` and one of them open, with the line and the label of
     /// each of those rows.
     pub fn repeated_since(&self, before: &Plan) -> Vec<String> {

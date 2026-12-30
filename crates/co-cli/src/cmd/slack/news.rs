@@ -151,6 +151,8 @@ enum Hears<'t> {
 impl<'t> Hears<'t> {
     /// The place among the events of `task` of the one that took the message; none where no chat gave it.
     fn filed(task: &Task) -> Option<usize> {
+        // Most tasks came from no chat, and their logs are long.
+        task.chatted.as_ref()?;
         task.events
             .iter()
             .position(|event| matches!(event.body, Body::Chatted(_)))

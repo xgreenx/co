@@ -16,6 +16,7 @@ use co_core::{
     LookTaken,
     PartEnd,
     PartSeen,
+    RowOpened,
     TakeSaid,
     Taken,
 };
@@ -131,6 +132,9 @@ fn the_merges_that_a_row_ended_with_end_it_once() {
     let task = case.finished("local_builder", None);
     assert!(!task.ends_by("Menu", &about(&[ONE])));
     assert!(task.ends_by("Menu", &about(&[ONE, TWO])));
+    let opened = RowOpened { row: "Menu".into() };
+    let task = case.after("local_builder", opened);
+    assert!(!task.ends_by("Menu", &about(&[ONE])), "opened in the plan");
 
     let later = LookLater {
         row: "Menu".into(),

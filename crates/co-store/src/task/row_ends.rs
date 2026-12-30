@@ -35,7 +35,7 @@ impl<'t> RowEnds<'t> {
             Body::LookEnded(look) if look.found.fails() => (&look.row, None),
             Body::LookLater(later) => (&later.row, None),
             Body::RowOpened(opened) => (&opened.row, None),
-            // A lead opens a row in the plan by hand too, which no event tells before somebody takes it.
+            // An older log tells of a row that a lead opened in the plan by its take alone.
             Body::Taken(taken) => (&taken.row, None),
             _ => return,
         };
