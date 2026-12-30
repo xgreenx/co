@@ -776,6 +776,8 @@ pub struct Fetched {
     pub main: String,
     /// When it was asked for, by [`KeptCarry::now`].
     pub asked: Duration,
+    /// Whether its newest commit has a submodule; none where git did not tell.
+    pub has_submodule: Option<bool>,
 }
 
 /// The newest commits of the branches that a request is compared with.
@@ -996,10 +998,11 @@ impl<G: GitHub> CallersIndex<G> {
         for (repo, mut read_by) in self.compiler.settings(repos) {
             let shelf = Shelf::of(&self.state, &repo);
             if read_by.target.is_some() {
-                match self.has_submodule(&repo) {
+                let last = self.fetched.get(&repo);
+                match last.and_then(|last| last.has_submodule) {
                     Some(true) => read_by.target = None,
                     Some(false) => {}
-                    // The first look after a start tells of its main branch.
+                    // The first fetch after a start tells.
                     None if shelf.is_new()? => {}
                     None => read_by.target.clone_from(&shelf.read_by().target),
                 }
@@ -1007,18 +1010,6 @@ impl<G: GitHub> CallersIndex<G> {
             shelf.keep_settings(&read_by)?;
         }
         Ok(())
-    }
-
-    /// Whether the newest commit of main that the copy of `repo` holds has a submodule; none where that is not known.
-    fn has_submodule(&self, repo: &Repo) -> Option<bool> {
-        let copy = self.mirrors.of(repo);
-        let newest = copy.base(self.mains.last(repo)?).ok()?;
-        let files = Files {
-            clone: copy.git_dir(),
-            commit: &newest,
-            runner: &System::default(),
-        };
-        files.has_submodule().ok()
     }
 
     /// The repositories in work: those with an open request, and those of `named` that `turns` say somebody works in, once the
@@ -1249,7 +1240,13 @@ impl<G: GitHub> CallersIndex<G> {
                     // It may have another name by now: the next look asks.
                     self.mains.forget(repo);
                 })?;
-                self.fetched.insert(repo.clone(), Fetched { main, asked });
+                let has_submodule = self.watched(repo).has_submodule(&newest);
+                let fetched = Fetched {
+                    main,
+                    asked,
+                    has_submodule,
+                };
+                self.fetched.insert(repo.clone(), fetched);
                 newest
             }
         };
@@ -1509,6 +1506,17 @@ impl<G: GitHub> Watched<'_, G> {
         let copy = self.copy();
         copy.fetch(&[main.to_owned()].into(), &BTreeSet::new())?;
         Ok(copy.base(main)?)
+    }
+
+    /// Whether `commit` has a submodule; none where git does not tell.
+    fn has_submodule(&self, commit: &Sha) -> Option<bool> {
+        let copy = self.copy();
+        let files = Files {
+            clone: copy.git_dir(),
+            commit,
+            runner: &System::default(),
+        };
+        files.has_submodule().ok()
     }
 
     /// Whether this program has no index of the main branch, nor of a commit before its newest one, and never said why.
