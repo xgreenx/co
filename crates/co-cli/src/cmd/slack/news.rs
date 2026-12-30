@@ -1,10 +1,5 @@
 //! What became of the tasks from the chat, as the store tells it, for the threads they were given in.
 
-use std::collections::{
-    BTreeMap,
-    BTreeSet,
-};
-
 use co_core::{
     At,
     Body,
@@ -21,6 +16,8 @@ use co_store::{
     Row,
     task::{
         Of,
+        RowEnd,
+        RowEnds,
         Step,
         Task,
         Telling,
@@ -79,59 +76,66 @@ impl<'t> ThreadRows<'t> {
         rows.iter().any(|row| self.rows.contains(&Row::id_of(row)))
     }
 
-    /// Those of [`ThreadRows::whole`] that did not end since the message was filed.
+    /// Those of [`ThreadRows::whole`] that did not end since the message was filed, or are open again.
     pub fn waiting(&self) -> impl Iterator<Item = &'t str> {
-        let since = self
-            .task
-            .events
-            .iter()
-            .skip_while(|event| !matches!(event.body, Body::Chatted(_)));
-        let ended: BTreeSet<&str> = since
-            .filter_map(|event| self.ended(&event.body))
-            .map(|(row, _)| row)
-            .collect();
-        self.whole().filter(move |row| !ended.contains(row))
+        let ends = self.task.ended_since_message();
+        self.whole().filter(move |row| ends.of(row).is_none())
     }
 
-    /// The one of [`ThreadRows::whole`] that `body` ends, and how.
-    fn ended(&self, body: &'t Body) -> Option<(&'t str, RowEnd)> {
-        let (row, end) = match body {
-            Body::Finished(finished) if finished.dropped.is_none() => {
-                (&finished.row, RowEnd::Done)
+    /// When the rows' work, over by then, opened again last.
+    fn reopened(&self) -> Option<At> {
+        let mut ends = RowEnds::default();
+        let mut last = None;
+        for event in self.task.events.iter().skip(Hears::filed(self.task)?) {
+            let was_over = self.end(&ends).is_some();
+            ends.hear(&event.body);
+            if was_over && self.end(&ends).is_none() {
+                last = Some(event.at);
             }
-            Body::Finished(finished) => (&finished.row, RowEnd::GivenUp),
-            Body::RowCancelled(cancelled) if cancelled.state.is_some() => {
-                (&cancelled.row, RowEnd::GivenUp)
-            }
-            _ => return None,
-        };
-        let row = Row::id_of(row);
-        self.whole().any(|whole| whole == row).then_some((row, end))
-    }
-
-    /// What the thread hears once `body` ends the last of them; `ended` keeps the ends so far.
-    fn end(
-        &self,
-        body: &'t Body,
-        ended: &mut BTreeMap<&'t str, RowEnd>,
-    ) -> Option<TaskNewsKind> {
-        let (row, end) = self.ended(body)?;
-        ended.insert(row, end);
-        if !self.whole().all(|whole| ended.contains_key(whole)) {
-            return None;
         }
-        Some(match ended.values().all(|end| *end == RowEnd::GivenUp) {
+        last
+    }
+
+    /// What the thread hears of the rows' work where `ends` are all ends so far; none while one of them is open.
+    fn end(&self, ends: &RowEnds<'_>) -> Option<TaskNewsKind> {
+        let ends: Option<Vec<RowEnd>> = self.whole().map(|row| ends.of(row)).collect();
+        Some(match ends?.iter().all(|end| *end == RowEnd::GivenUp) {
             true => TaskNewsKind::Dropped,
             false => TaskNewsKind::Done,
         })
     }
 }
 
-/// How a row ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RowEnd {
-    Done,
-    GivenUp,
+/// The work that a message from a chat gave, as far as it is still to be done.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Work {
+    /// The whole task, which was opened for the message.
+    Task,
+    /// These rows of a task, which did not end; none once the work is over.
+    Rows(Vec<String>),
+    /// Nobody named the row that does it, in a task that was there before the message.
+    Unnamed,
+}
+
+impl Work {
+    /// That of the message `task` took; none of a task that no chat gave.
+    pub fn of(task: &Task) -> Option<Work> {
+        Some(match Hears::of(task, Hears::filed(task)?) {
+            Hears::Task => Work::Task,
+            Hears::Rows(rows) => Work::Rows(rows.waiting().map(str::to_owned).collect()),
+            Hears::Nothing => Work::Unnamed,
+        })
+    }
+
+    /// When the work that `task` does for its message opened again last, after it was over.
+    pub fn reopened(task: &Task) -> Option<At> {
+        ThreadRows::of(task)?.reopened()
+    }
+
+    /// Whether nothing of it is left to do, though its task may be open.
+    pub fn is_over(&self) -> bool {
+        matches!(self, Work::Rows(rows) if rows.is_empty())
+    }
 }
 
 /// Whose requests a thread hears of.
@@ -145,6 +149,13 @@ enum Hears<'t> {
 }
 
 impl<'t> Hears<'t> {
+    /// The place among the events of `task` of the one that took the message; none where no chat gave it.
+    fn filed(task: &Task) -> Option<usize> {
+        task.events
+            .iter()
+            .position(|event| matches!(event.body, Body::Chatted(_)))
+    }
+
     /// What the thread of `task` hears, whose message came with its event `filed`.
     fn of(task: &'t Task, filed: usize) -> Hears<'t> {
         if let Some(rows) = ThreadRows::of(task) {
@@ -175,23 +186,34 @@ impl<'t> Hears<'t> {
 
 impl Happened {
     /// All that `task`'s thread may hear, the oldest first; nothing of a task that no chat gave. It begins with the
-    /// message and ends with its work: a request that was there before is no news. Of a task kept back it hears no pull
-    /// request.
+    /// message: a request that was there before is no news. While the rows it hears of are all over, or their task is, it
+    /// hears nothing. Of a task kept back it hears no pull request.
     pub fn all(task: &Task) -> Vec<Happened> {
-        let filed = task
-            .events
-            .iter()
-            .position(|event| matches!(event.body, Body::Chatted(_)));
         let (Some(chatted), Some(filed), Ok(id)) =
-            (&task.chatted, filed, task.id.parse::<TaskId>())
+            (&task.chatted, Hears::filed(task), task.id.parse::<TaskId>())
         else {
             return Vec::new();
         };
         let hears = Hears::of(task, filed);
         let mut known: Vec<TaskNewsKind> = Vec::new();
-        let mut ended = BTreeMap::new();
+        let mut ends = RowEnds::default();
+        let mut is_closed = false;
         let mut all = Vec::new();
         for (place, written) in task.events.iter().enumerate() {
+            let mut rows_end = None;
+            if let Hears::Rows(rows) = &hears
+                && place > filed
+            {
+                let was_over = is_closed || rows.end(&ends).is_some();
+                ends.hear(&written.body);
+                if let Body::StepTaken(taken) = &written.body {
+                    is_closed = taken.step == Step::Done.to_string();
+                }
+                if was_over {
+                    continue;
+                }
+                rows_end = rows.end(&ends);
+            }
             let kind = match &written.body {
                 Body::Chatted(_) if place == filed => {
                     Some(TaskNewsKind::Opened { id: id.clone() })
@@ -208,16 +230,13 @@ impl Happened {
                         .filter(|request| hears.holds(request))
                         .map(|request| TaskNewsKind::RequestMerged { request })
                 }
-                body => match (task.links(body), &hears) {
-                    (Some(request), _) => {
+                body => match task.links(body) {
+                    Some(request) => {
                         hears.holds(request).then(|| TaskNewsKind::RequestOpened {
                             request: request.clone(),
                         })
                     }
-                    (None, Hears::Rows(rows)) if place > filed => {
-                        rows.end(body, &mut ended)
-                    }
-                    (None, _) => None,
+                    None => rows_end,
                 },
             };
             let Some(kind) = kind else {
@@ -233,7 +252,6 @@ impl Happened {
             if place < filed {
                 continue;
             }
-            let ends = matches!(kind, TaskNewsKind::Done | TaskNewsKind::Dropped);
             all.push(Happened {
                 at: written.at,
                 news: TaskNews {
@@ -242,9 +260,6 @@ impl Happened {
                     kind,
                 },
             });
-            if ends && matches!(hears, Hears::Rows(_)) {
-                break;
-            }
         }
         all
     }
