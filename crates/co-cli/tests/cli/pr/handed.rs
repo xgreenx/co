@@ -1386,7 +1386,7 @@ impl Daemon {
             noted: NOTED.to_vec(),
             rung: Bell::hung().1,
             waits: false,
-            ends: None,
+            looks_at: None,
         };
         let tells = duty.pass(&mut self.told, at.parse()?)?;
         let [tell] = &tells[..] else {

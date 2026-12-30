@@ -248,6 +248,11 @@ impl Move {
         self.fits(told).then_some(keeper)
     }
 
+    /// Whether it opens a review, for which the daemon reads what may take long.
+    fn is_review(&self) -> bool {
+        matches!(self.action.act, Act::Review { .. })
+    }
+
     /// Whether the conversation that the chat ran lies there still, and no other one that came up there.
     fn lies(&self) -> bool {
         fs::metadata(&self.file).is_ok_and(|file| file.ino() == self.inode)
@@ -318,8 +323,9 @@ pub struct Exchange<C> {
     pub rung: BellNews,
     /// Whether the last pass left a chat that something keeps as it is.
     pub waits: bool,
-    /// When the cache of a stored conversation is about to end next, as the last pass saw it.
-    pub ends: Option<Timestamp>,
+    /// When it looks again, as the last pass saw it: the cache of a stored conversation is about to end, or a chat waits for its
+    /// turn.
+    pub looks_at: Option<Timestamp>,
 }
 
 /// The conversation that a chat runs.
@@ -1283,7 +1289,7 @@ impl<C: Chats> Duty for Exchange<C> {
 
     fn next(&self, now: Timestamp) -> Option<Timestamp> {
         let again = self.waits.then(|| now + AGAIN);
-        again.into_iter().chain(self.ends).min()
+        again.into_iter().chain(self.looks_at).min()
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
@@ -1292,7 +1298,7 @@ impl<C: Chats> Duty for Exchange<C> {
 
     fn pass(&mut self, told: &mut Told, now: Timestamp) -> Result<Vec<Tell>, Refusal> {
         self.waits = false;
-        self.ends = None;
+        self.looks_at = None;
         let conversations =
             Conversations::of(&self.home, &self.id, &self.build).map_err(Refusal::of)?;
         let mut moves = conversations.under_way::<Move>(MOVES)?;
@@ -1409,8 +1415,15 @@ impl<C: Chats> Duty for Exchange<C> {
         told.stuck.retain(|session, _| {
             moves.contains_key(session) || loans.contains_key(session)
         });
-        let mut tells = Vec::new();
-        for (session, one) in &moves {
+        let mut tells = self.go_on_all(&conversations, (&roster, told), &mut loans, now);
+        // What a pass tells goes out at its end: a chat that is ready is started before a review is read.
+        let (reviews, others): (Vec<_>, Vec<_>) =
+            moves.iter().partition(|(_, one)| one.is_review());
+        for (session, one) in others.into_iter().chain(reviews) {
+            if one.is_review() && !tells.is_empty() {
+                self.looks_at = Some(now);
+                break;
+            }
             match self.go(&conversations, (session, one), now) {
                 Ok(Some(tell)) => {
                     tells.push(tell);
@@ -1423,7 +1436,6 @@ impl<C: Chats> Duty for Exchange<C> {
                 }
             }
         }
-        tells.extend(self.go_on_all(&conversations, (&roster, told), &mut loans, now));
         // What an exchange has moved is not all in the staff log yet, and what stepped aside for a misfiled one may be a row's own.
         if !is_misfiled
             && moves.is_empty()
