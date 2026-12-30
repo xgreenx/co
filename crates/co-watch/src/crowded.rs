@@ -665,9 +665,9 @@ impl<'l> Look<'l> {
         NoneTakes::Misfits(why.filter(|why| *why != Misfit::Alone).collect())
     }
 
-    /// The one of `others` that `change`, which is `pieces`, is best joined with: of those that share the most files with it, the
-    /// one where that holds up least and starts the fewest tests anew. None where none takes another in or each that does
-    /// merges within minutes.
+    /// The one of `others` that `change`, which is `pieces`, is best joined with: the one that shares the most files with it, then
+    /// the one where that holds up least and starts the fewest tests anew, then the most folders, the oldest first. None where
+    /// none takes another in or each that does merges within minutes.
     fn nearest(
         &self,
         (change, pieces): (&Change<'_>, &[Piece]),
@@ -675,14 +675,17 @@ impl<'l> Look<'l> {
     ) -> Option<Nearest<'l>> {
         let ranked = others.filter_map(|one| {
             let shared = self.takes(one, (change, pieces))?.len();
-            let rank = (Reverse(shared), self.holds_up(one), self.tested(one).tenths);
+            let held = (self.holds_up(one), self.tested(one).tenths);
+            let rank = (
+                shared,
+                Reverse(held),
+                change.folders(one),
+                Reverse(one.opened),
+            );
             Some((rank, one))
         });
-        let ranked: Vec<_> = ranked.collect();
-        let first = ranked.iter().map(|(rank, _)| *rank).min()?;
-        let equals = ranked.into_iter().filter(|(rank, _)| *rank == first);
-        let equals: Vec<&OpenPull> = equals.map(|(_, one)| one).collect();
-        Some(self.joined(change, change.nearest(&equals)?))
+        let (_, into) = ranked.max_by_key(|(rank, _)| *rank)?;
+        Some(self.joined(change, into))
     }
 
     /// The draft that `change`, which is `pieces`, goes into: the one that shares the most files with it, else any one, the same
