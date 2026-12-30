@@ -201,7 +201,7 @@ impl fmt::Display for Strange {
                     Does::Work => Ok(()),
                     // A fault found late is not to wait for the chat.
                     Does::Judges => f.write_str(
-                        " What must not merge meanwhile, `co pr hold` keeps from it at once.",
+                        " What must not merge meanwhile, `co pr hold --finding` keeps from it at once.",
                     ),
                 }
             }
