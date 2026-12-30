@@ -561,6 +561,28 @@ fn a_list_is_known_by_its_item() -> Outcome {
     Ok(())
 }
 
+/// Break: pass over the last list since the line of its item changed after it, and one from before that is told as the last.
+#[test]
+fn a_list_is_compared_with_none_older_than_the_last() -> Outcome {
+    let world = World::of_twins()?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    let main = world.clone.join("src/main.rs");
+    let ask = ["--callers", "0", "src/main.rs:1"];
+    asks.reads(&ask)?;
+    let edited = TWINS
+        .replacen("fn of()", "fn of(_x: u8)", 1)
+        .replace("fn c()", "// It calls.\nfn c()");
+    fs::write(&main, edited)?;
+    let moved = asks.reads(&ask)?;
+    assert!(moved.contains("- `c` src/main.rs:11 "), "{moved}");
+    fs::write(&main, TWINS)?;
+    let back = asks.reads(&ask)?;
+    assert!(back.contains("### Who calls it: 5\n- `a` "), "{back}");
+    assert!(back.contains("- `c` src/main.rs:10 "), "{back}");
+    Ok(())
+}
+
 /// Break: compare the lists of two items whose file lies outside of the folder, and the callers of one are told as gone.
 #[test]
 fn a_list_of_an_item_that_does_not_read_is_told_whole() -> Outcome {
