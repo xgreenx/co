@@ -187,6 +187,7 @@ pub use turn::{
     Cast,
     Earlier,
     Entry,
+    HandedOver,
     OpenFinding,
     ROUND,
     Round,
@@ -1650,9 +1651,10 @@ impl Task {
     }
 
     /// The open requests that go with `row` to whoever takes it: those that the last member to give it back handed on
-    /// with it and still holds.
+    /// with it and still holds. None once somebody took the row, that member too.
     pub fn goes_with(&self, row: &str) -> Vec<ChangeName> {
-        let Some(left) = self.row_lefts.get(row) else {
+        let free = !self.row_takes.contains_key(row);
+        let Some(left) = self.row_lefts.get(row).filter(|_| free) else {
             return Vec::new();
         };
         let open = self
@@ -1662,6 +1664,13 @@ impl Task {
                 left.handed_on.of(self).any(|(one, _)| *one.first() == **pr)
             });
         open.map(|(pr, _)| pr.clone()).collect()
+    }
+
+    /// Whether the open request `change` goes with its rows to whoever takes them, so that nobody has to mend it until then.
+    pub fn is_let_go(&self, change: &impl NamesChange) -> bool {
+        let rows = self.rows_of(change, Of::Any);
+        let goes = |row: &String| self.goes_with(row).iter().any(|one| change.is(one));
+        !rows.is_empty() && rows.iter().all(goes)
     }
 
     /// Whether its close left the member with session `member` owing its answer on what it learned, not given since.
