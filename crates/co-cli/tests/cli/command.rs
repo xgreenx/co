@@ -1559,6 +1559,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "staff let T-0001/Row --decision P-0001",
                 "staff lift --body-file -",
                 "pr hold https://github.com/ada/company/pull/9 --reason r",
+                "pr hold https://github.com/ada/company/pull/9 --reason r --finding",
                 "pr hold https://github.com/ada/company/pull/9 --reason r --for M-0012",
                 "self-merge off",
                 "task keep-back T-0001",

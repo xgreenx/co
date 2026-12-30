@@ -604,7 +604,7 @@ fn an_ask_stays_while_github_cannot_tell_whose_turn_it_is() {
     assert_eq!(asks.open(LEAD).0, 1);
 }
 
-/// The settings of a company whose reviewers are called for each request linked from `since` on.
+/// The settings of a company whose reviewers are called from `since` on.
 fn called(since: jiff::Timestamp) -> Settings {
     let mut config = Config::load(&Build::compiled()).unwrap();
     config.routing.reviewers_called = Some(since.into());
