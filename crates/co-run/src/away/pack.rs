@@ -107,8 +107,12 @@ impl Pack {
         let mut repo = empty.borrows_all(&objects).map_err(Stays::unread)?;
         let has_modules = objects.len() > 1;
         if has_modules {
-            fs::create_dir_all(joined).map_err(Stays::unread)?;
-            repo = repo.keeps_in(joined);
+            match fs::create_dir_all(joined) {
+                Ok(()) => repo = repo.keeps_in(joined),
+                Err(error) => {
+                    tracing::warn!(path = %joined.display(), %error, "all files of a repository with submodules go again at the next run");
+                }
+            }
         }
         let told = |words: &[&str], input: String| {
             let done = repo.fed(words, input).and_then(|done| done.checked());
@@ -141,7 +145,9 @@ impl Pack {
         let bytes = told(&packs, asked)?;
         if has_modules {
             // What was written again counts as new.
-            told(&["prune", RESTS], String::new())?;
+            if let Err(why) = told(&["prune", RESTS], String::new()) {
+                tracing::warn!(path = %joined.display(), %why, "old trees of submodules stay");
+            }
         }
         Ok(Pack { tree, bytes })
     }
