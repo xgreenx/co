@@ -563,7 +563,7 @@ impl LiveOffers {
             .to_string();
             Tell {
                 of: of.clone(),
-                ..Tell::notice(&member.session, text, Wake::Now)
+                ..Tell::notice(&member.session, text, Wake::Now).personal()
             }
         });
         Offer::Told(tells.collect())

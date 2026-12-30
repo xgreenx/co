@@ -262,11 +262,7 @@ impl WatcherSends {
     pub fn take_back(&self, text: &str) -> Result<(), NoticeError> {
         let at: At = self.clock.now().into();
         let records = |mailroom: &Mailroom| -> Vec<Record> {
-            let asks = mailroom.open_asks().into_iter().map(|(_, ask)| &ask.sent);
-            let ids: BTreeSet<MessageId> = asks
-                .filter(|sent| sent.sender == WATCHER && sent.text == text)
-                .map(|sent| sent.id)
-                .collect();
+            let ids = mailroom.asks_saying(text);
             let taken = |id| Taken {
                 id,
                 by: WATCHER.to_owned(),

@@ -570,7 +570,8 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
                     At::from(last),
                     self.co.display()
                 );
-                let tell = Tell::owed(&taker.session, &text, Wake::Now);
+                // It answers with a mark on the message, whatever it works on now.
+                let tell = Tell::owed(&taker.session, &text, Wake::Now).personal();
                 let asked = Asked {
                     by: taken.by.to_owned(),
                     at: now,

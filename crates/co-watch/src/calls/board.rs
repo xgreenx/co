@@ -33,9 +33,13 @@ use co_core::{
     PullRequestRef,
     Refusal,
     Refuses,
+    RoleKey,
     Scope,
     Whole as _,
     daemon::{
+        Caller,
+        Handler,
+        Reply,
         Route,
         Serves,
     },
@@ -50,14 +54,21 @@ use co_ledger::{
     times::Waits,
 };
 use co_messages::{
-    answer::Answer,
+    answer::{
+        Answer,
+        Asks,
+        Identify,
+    },
     envelope::{
         Asking,
         Outgoing,
         SendRoute,
         SentTo,
     },
-    members::Sits,
+    members::{
+        KeptStaff,
+        Sits,
+    },
     messages::{
         mailroom::Mailroom,
         room::{
@@ -82,6 +93,7 @@ use co_store::{
         Action,
         NamedAction,
     },
+    roster::TellsConversation,
     task::Turn,
 };
 use jiff::{
@@ -92,6 +104,7 @@ use serde::{
     Deserialize,
     Serialize,
 };
+use serde_json::value::RawValue;
 use thiserror::Error;
 
 use super::Words;
@@ -124,6 +137,9 @@ pub struct OpenSeat {
     /// The sessions of those who may take it; kept in the daemon, as all below.
     #[serde(skip)]
     pub able: BTreeSet<String>,
+    /// Those of them who wrote a part of the change: they take it only from the conversation that was begun for its review.
+    #[serde(skip)]
+    pub wrote: BTreeSet<String>,
     /// The session of who reads.
     #[serde(skip)]
     pub to: Option<String>,
@@ -624,7 +640,7 @@ impl CalledSends {
         // Of a seat that is free the role is asked, by the review that the ask goes to.
         let role = typed
             .flatten()
-            .filter(|action| matches!(action.act, Act::Review { .. }))
+            .filter(|action| matches!(action.act, Act::Review { .. } | Act::Cover(_)))
             .map(|action| action.role);
         let sits = |seat: &&OpenSeat| {
             to.iter().any(|member| seat.readers.contains(member))
@@ -737,11 +753,19 @@ pub enum NotTaken {
         /// How each seat stands.
         seats: String,
     },
+    /// The caller wrote a part of it and asks from the conversation of another work.
+    #[error(
+        "you wrote a part of {0}, so you take its review only from the conversation that was begun for that review"
+    )]
+    AtWork(ChangeName),
     /// The caller has had the seat for longer already.
     #[error(
         "you asked for more time on {0} once: give your verdict, or its role takes the seat"
     )]
     Longer(ChangeName),
+    /// What the conversation was begun for did not read.
+    #[error("{0}")]
+    Unread(Refusal),
     /// The ask did not log.
     #[error(transparent)]
     Ask(#[from] NoticeError),
@@ -776,6 +800,34 @@ pub struct SeatTakes {
     pub news: CallNews,
     /// Whose move a request without an open seat waits for.
     pub movers: Arc<dyn Movers>,
+    /// The staff, whose roster tells what a conversation was begun for.
+    pub staff: Arc<KeptStaff>,
+}
+
+/// `calls.take`, served: it goes by the conversation that asks beside the member.
+pub struct ServedTakes {
+    /// What gives the seats.
+    pub takes: SeatTakes,
+    /// Who names the member and the conversation.
+    pub identify: Arc<dyn Identify>,
+}
+
+impl Handler for ServedTakes {
+    fn routes(&self) -> &'static [&'static str] {
+        &[TakeRoute::NAME]
+    }
+
+    fn handle(&self, caller: &Caller, _: &str, ask: &RawValue) -> Reply<Box<RawValue>> {
+        let identify = &*self.identify;
+        TakeRoute::reply(ask, |change| {
+            let asking = identify.asking(caller)?;
+            Ok::<_, Refusal>(self.takes.take(
+                &asking,
+                &Asks { identify, caller },
+                change,
+            )?)
+        })
+    }
 }
 
 impl Sitting for SeatTakes {
@@ -820,13 +872,30 @@ impl SeatTakes {
         Some(Action { role, act })
     }
 
-    /// Gives `member` the seat, and answers what its ask says.
-    fn take(
+    /// What the conversation that `runs` tells was begun for, where that is a review: the change, by the name that its seats
+    /// have, and the role.
+    fn reviews_apart(
         &self,
         member: &str,
-        name: &str,
+        runs: &dyn TellsConversation,
+    ) -> Result<Option<(ChangeName, RoleKey)>, NotTaken> {
+        let begun = self.staff.read(|_, roster| {
+            let begun = roster.runs_for((member, runs)).and_then(Action::reviewed);
+            begun.map(|(change, role)| (change.clone(), role.clone()))
+        });
+        let begun = begun.map_err(NotTaken::Unread)?;
+        Ok(begun.map(|(change, role)| (self.board.listed(change), role)))
+    }
+
+    /// Gives the member of `asking` the seat, and answers what its ask says. Who wrote a part of the change takes it only from
+    /// the conversation, as `runs` tells, that was begun for its review.
+    pub fn take(
+        &self,
+        asking: &Asking,
+        runs: &dyn TellsConversation,
         change: Option<ChangeName>,
     ) -> Result<Taken, NotTaken> {
+        let (member, name) = (asking.member.as_str(), asking.name.as_str());
         let turn = self.board.turn();
         let change = change.map(|change| self.board.listed(change));
         if let Some(change) = &change {
@@ -848,8 +917,15 @@ impl SeatTakes {
                 None => {}
             }
         }
-        let named = |one: &ChangeName, _: &OpenSeat| {
-            change.as_ref().is_none_or(|change| change == one)
+        let begun = self.reviews_apart(member, runs)?;
+        let lets = |one: &ChangeName, seat: &OpenSeat| {
+            let of_seat = |(change, role): &(ChangeName, RoleKey)| {
+                change == one && role.is_in(&seat.group)
+            };
+            !seat.wrote.contains(member) || begun.as_ref().is_some_and(of_seat)
+        };
+        let named = |one: &ChangeName, seat: &OpenSeat| {
+            change.as_ref().is_none_or(|change| change == one) && lets(one, seat)
         };
         let waiting = self.sends.room.read(Mailroom::waited_at);
         let asked = self.board.oldest(member, named, &waiting, |change, seat| {
@@ -868,6 +944,10 @@ impl SeatTakes {
                 let next = change.pull_request().and_then(|pr| self.movers.mover(pr));
                 return Err(NotTaken::NoSeat { change, next });
             };
+            let mut seats = followed.seats.iter();
+            if seats.any(|seat| seat.free_for(member) && !lets(&change, seat)) {
+                return Err(NotTaken::AtWork(change));
+            }
             let seats: Vec<String> =
                 followed.seats.iter().map(ToString::to_string).collect();
             return Err(NotTaken::NotYours {
@@ -875,9 +955,13 @@ impl SeatTakes {
                 seats: seats.join("; "),
             });
         };
-        let ask = self.sends.ask_read(member, &text, &acts)?;
+        let action = self.action(member, act);
+        let ask = self.sends.ask_read(member, action.as_ref(), &text, &acts)?;
         // The next pass of the duty reads the time off the ask too.
-        let asked = |mailroom: &Mailroom| Some(mailroom.inbox(member).ask(ask)?.at);
+        let asked = |mailroom: &Mailroom| {
+            let called = mailroom.called(member, action.as_ref(), &[&text])?;
+            (called.id == ask).then_some(called.at)
+        };
         let since = self.sends.room.read(asked);
         let since = since.unwrap_or_else(|| self.sends.clock.now().into());
         self.board.oldest(member, named, &waiting, |_, seat| {
@@ -893,7 +977,7 @@ impl SeatTakes {
             change: taken,
             said: text,
             reads,
-            action: self.action(member, act),
+            action,
         })
     }
 
@@ -934,16 +1018,6 @@ impl SeatTakes {
         // The role hears of it by a pass.
         self.news.all();
         Ok(format!("{change} is open to its role again."))
-    }
-}
-
-impl Answer<TakeRoute> for SeatTakes {
-    fn answer(
-        &self,
-        asking: &Asking,
-        change: Option<ChangeName>,
-    ) -> Result<Taken, Refusal> {
-        Ok(self.take(asking.member.as_str(), asking.name.as_str(), change)?)
     }
 }
 

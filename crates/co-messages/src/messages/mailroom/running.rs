@@ -8,7 +8,12 @@ use std::{
     mem,
 };
 
-use co_core::TaskId;
+use co_core::{
+    ChangeName,
+    DEVELOPER,
+    TaskId,
+    WATCHER,
+};
 use co_store::{
     action::{
         Act,
@@ -24,12 +29,16 @@ use crate::{
         inbox::Inbox,
         left_open::Owed,
         record::{
+            Matter,
             MessageId,
             Sent,
         },
     },
     msg::{
-        acted::Named,
+        acted::{
+            AskedAct,
+            Named,
+        },
         decisions::LogEnd,
     },
 };
@@ -41,6 +50,10 @@ pub struct Runners {
     places: BTreeMap<String, Runs>,
     /// The places of the reviews and drafts whose seat is open to its role.
     open: BTreeSet<String>,
+    /// What each member has, whatever its chat runs now.
+    has: BTreeMap<String, BTreeSet<Action>>,
+    /// The work that each request or change is of.
+    works: BTreeMap<ChangeName, Action>,
 }
 
 /// An action, and whose chat runs it.
@@ -64,6 +77,21 @@ impl Runners {
     /// Notes that a member of its role can take `action`, a review or a draft.
     pub fn opens(&mut self, action: &Action) {
         self.open.insert(action.place());
+    }
+
+    /// Notes that `member` has `action`, whether its chat runs it or not.
+    pub fn has(&mut self, action: Action, member: impl Into<String>) {
+        self.has.entry(member.into()).or_default().insert(action);
+    }
+
+    /// Notes that `change` is of the work `action`.
+    pub fn builds(&mut self, change: ChangeName, action: Action) {
+        self.works.insert(change, action);
+    }
+
+    /// The work that `change` is of; none for one of no row that somebody has.
+    pub fn work_of(&self, change: &ChangeName) -> Option<&Action> {
+        self.works.get(change)
     }
 
     /// Each action with a member whose chat runs it.
@@ -107,6 +135,11 @@ impl Mailroom {
     /// The staff log as far as it is known here who runs what; none while nobody told it yet.
     pub(crate) fn runs_as_of(&self) -> Option<&LogEnd> {
         self.staff.as_ref()
+    }
+
+    /// Whether it is known who works on what.
+    pub fn knows_runners(&self) -> bool {
+        self.staff.is_some()
     }
 
     /// The asks at `action` that somebody read there and nobody answered, the oldest first: whoever takes it in a
@@ -155,13 +188,109 @@ impl Mailroom {
             Act::Work(row) | Act::Draft { row, .. } => {
                 named.contains(&Named::Row(row.clone()))
             }
-            Act::Review { change, .. } => named.contains(&Named::Request(change.clone())),
-            _ => false,
+            Act::Review { change, .. } | Act::Cover(change) => {
+                named.contains(&Named::Request(change.clone()))
+            }
+            // The row that a look is at names the work on it.
+            Act::Agree(_) | Act::Look(_) | Act::Ask(_) | Act::Other { .. } => false,
         };
         let own = self.runners.all().filter(|(_, one)| *one == member);
         let mut own = own.map(|(action, _)| action).filter(is_named);
         let only = own.next()?;
         own.next().is_none().then(|| only.clone())
+    }
+
+    /// The piece of `member`'s that `sent`, one of the watcher's to them, is about, and where it waits for whoever works on
+    /// that: by what a field of it names, else by what its text does. None where that is no piece of theirs or more than one,
+    /// for a review that their chat does not run, and while it is not known yet who works on what.
+    pub fn piece_of(&self, member: &str, sent: &Sent) -> Option<Action> {
+        if !self.knows_runners() {
+            return None;
+        }
+        let row = sent.teller.as_ref().and_then(|teller| match &teller.of {
+            Some(Matter::Row(row)) => Some(Named::Row(row.clone())),
+            Some(Matter::Message(_)) | None => None,
+        });
+        let fields = sent.acts.iter().map(AskedAct::on).chain(row);
+        let mut named: BTreeSet<Named> = fields.collect();
+        if named.is_empty() {
+            named = Named::in_text(&sent.text);
+        }
+        // Its author may review it too: what waits for a verdict is of the review.
+        let judges = sent
+            .acts
+            .iter()
+            .any(|act| matches!(act, AskedAct::Verdict(_)));
+        let is_work = |action: &&Action| {
+            named.iter().any(|named| match (named, &action.act) {
+                (Named::Row(named), Act::Work(row)) => named == row,
+                (Named::Request(change), Act::Work(_)) => {
+                    self.runners.work_of(change) == Some(*action)
+                }
+                _ => false,
+            })
+        };
+        let is_review = |action: &&Action| {
+            let change = action.act.change();
+            change.is_some_and(|change| named.contains(&Named::Request(change.clone())))
+                && self.is_run_by(action, member)
+        };
+        let own = self.runners.has.get(member)?;
+        let mut pieces: Vec<&Action> = match judges {
+            true => Vec::new(),
+            false => own.iter().filter(is_work).collect(),
+        };
+        if pieces.is_empty() {
+            pieces = own.iter().filter(is_review).collect();
+        }
+        match pieces.as_slice() {
+            [only] => Some((*only).clone()),
+            _ => None,
+        }
+    }
+
+    /// Whether somebody has `row` and works on something else now.
+    pub fn is_left(&self, row: &Subtask) -> bool {
+        self.knows_runners()
+            && self.runners.at(&row.to_string()).is_none()
+            && self.holder(&Action::work(DEVELOPER, row.clone())).is_some()
+    }
+
+    /// The member that has `action`, whatever its chat runs now.
+    pub fn holder(&self, action: &Action) -> Option<&str> {
+        let place = action.place();
+        let mut all = self.runners.has.iter();
+        let holds = |own: &BTreeSet<Action>| own.iter().any(|own| own.place() == place);
+        all.find_map(|(member, own)| holds(own).then_some(member.as_str()))
+    }
+
+    /// The first open ask of the watcher's that says one of `texts` and is `member`'s: one of its own mail, or one that it
+    /// read at `action`, though its chat may run something else by now.
+    pub fn called(
+        &self,
+        member: &str,
+        action: Option<&Action>,
+        texts: &[&str],
+    ) -> Option<&Sent> {
+        let read = |sent: &&Sent| {
+            sent.sender == WATCHER
+                && texts.contains(&sent.text.as_str())
+                && self.index.traffic.received(member, sent.id)
+        };
+        let there = || {
+            let inbox = self.index.inboxes.get(&action?.place())?;
+            inbox.open().map(|ask| &ask.sent).find(read)
+        };
+        self.inbox(member).told(texts).or_else(there)
+    }
+
+    /// The ids of the watcher's open asks that say `text`, wherever they lie, whether somebody works there or not.
+    pub(crate) fn asks_saying(&self, text: &str) -> BTreeSet<MessageId> {
+        let open = self.index.inboxes.values().flat_map(Inbox::open);
+        open.map(|ask| &ask.sent)
+            .filter(|sent| sent.sender == WATCHER && sent.text == text)
+            .map(|sent| sent.id)
+            .collect()
     }
 
     /// How a message to whoever has `asks`, which lie at `address`, is addressed: by the member, or by the action's key, as

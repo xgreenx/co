@@ -94,7 +94,10 @@ use co_messages::{
 };
 use co_store::{
     OwnerCell,
-    action::Act,
+    action::{
+        Act,
+        Action,
+    },
     index::Index,
     order::Subtask,
     raised::TaskQuestions,
@@ -148,6 +151,7 @@ pub use board::{
     OpenSeat,
     ReadingRoute,
     SeatTakes,
+    ServedTakes,
     TakeRoute,
     Taken,
     WaitsForDesign,
@@ -629,9 +633,13 @@ impl Open {
         open
     }
 
-    /// What its reader does; none for a design that names no row. A design calls a role once, so each writes the role's first
+    /// What its reader does, who is asked `covers`: a review, or a word on the decision alone where one of its role approved
+    /// the commit already; none for a design that names no row. A design calls a role once, so each writes the role's first
     /// draft.
-    fn act(&self, draft: bool) -> Option<Act> {
+    fn act(&self, draft: bool, covers: Option<Cover>) -> Option<Act> {
+        if !draft && covers.is_some_and(|covers| covers.approved) {
+            return Some(Act::Cover(self.change.clone()));
+        }
         if !draft {
             return Some(Act::Review {
                 change: self.change.clone(),
@@ -1546,10 +1554,18 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             .readers(vacant)
             .into_iter()
             .filter(|member| !round.off(member));
+        let draft = round.calling == Calling::Designs;
+        let act = round.open.act(draft, vacant.covers);
         readers.find_map(|to| {
+            let member = round.members.roster.by_session(&to);
+            let role = member.map(|member| CompanyRoles::position_of(&member.role));
+            let action = role.zip(act.clone()).map(|(role, act)| Action {
+                role: role.into(),
+                act,
+            });
             let told = |mailroom: &Mailroom| {
-                let inbox = mailroom.inbox(&to);
-                inbox.told(texts).map(|sent| (sent.at, sent.text.clone()))
+                let sent = mailroom.called(&to, action.as_ref(), texts)?;
+                Some((sent.at, sent.text.clone()))
             };
             let (at, text) = self.sends.room.read(told)?;
             Some((to, at, text))
@@ -1689,6 +1705,12 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         let shows = OpenSeat {
             group: group.clone(),
             readers: round.readers(vacant),
+            wrote: sitters
+                .able
+                .iter()
+                .filter(|session| round.wrote(session))
+                .cloned()
+                .collect(),
             able: sitters.able,
             name: call
                 .to
@@ -1705,7 +1727,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             last: vacant.last.as_ref().map(|last| last.by.clone()),
             waits: waits && call.to.is_none() && !call.nobody,
             nobody: call.nobody,
-            act: round.open.act(call.draft),
+            act: round.open.act(call.draft, vacant.covers),
             words,
         };
         Seated { call, shows, tells }

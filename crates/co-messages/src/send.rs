@@ -534,8 +534,8 @@ impl Sending {
     }
 
     /// The action that `typed` means, which a message may wait at. Refused where no plan holds its row or no task its
-    /// request, where it is neither a row, a draft nor a review, and where nobody would read it there: it is over, a lead has
-    /// it, or the review or draft has neither a member nor an open seat of that role.
+    /// request, where nobody takes it as a piece of work, and where nobody would read it there: it is over, a lead has
+    /// it, or any other piece has neither a member nor an open seat of that role.
     fn open_action(&self, typed: NamedAction) -> Result<Action, Refusal> {
         let unknown = || {
             Refusal::new(format!(
@@ -543,13 +543,18 @@ impl Sending {
             ))
         };
         let action = self.staff.key(typed.clone())?.ok_or_else(unknown)?;
-        let waits = matches!(
-            action.act,
-            Act::Work(_) | Act::Review { .. } | Act::Draft { .. }
-        );
+        let waits = match action.act {
+            Act::Work(_)
+            | Act::Review { .. }
+            | Act::Cover(_)
+            | Act::Draft { .. }
+            | Act::Look(_) => true,
+            Act::Agree(_) | Act::Ask(_) | Act::Other { .. } => false,
+        };
         if !waits {
             return Err(Refusal::new(format!(
-                "a message waits at a row, at a draft of its design or at a review of a request, and {typed} is none: write to a member by name"
+                "a message waits at a row, at a draft of its design, at a look at it or at a review of a request, and {typed} is \
+                 none: write to a member by name"
             )));
         }
         let Told {

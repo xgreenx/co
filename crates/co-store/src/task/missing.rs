@@ -185,10 +185,12 @@ impl<C: Carries + ?Sized> Turns<'_, '_, C> {
         let reviews = self.reviews(pr, Some(sha)).map_err(MissingError::Carry)?;
         let reviews = Cast(reviews.into_values().collect());
         let mut missing = reviews.unmet(&required, &[]);
-        let author = task.self_reviewer(pr);
-        let stands =
-            own.allowed && approves().any(|((voice, _), _)| voice.is_authors(author));
-        if !stands || missing.is_empty() {
+        if !own.allowed || missing.is_empty() {
+            return Ok(Some(missing));
+        }
+        // What its author said as a peer, before it was theirs, stands for no review.
+        let word = self.own(pr, Some(sha)).map_err(MissingError::Carry)?;
+        if word.is_none_or(|word| word.decision != Decision::Approve) {
             return Ok(Some(missing));
         }
         if let Some(met) = own.whatever_it_changes(pr, task)? {

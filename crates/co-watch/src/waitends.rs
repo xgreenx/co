@@ -97,7 +97,9 @@ impl<S: Staying> Duty for WaitEnds<S> {
             }
             match self.staying.after(&member, now) {
                 Ok(text) => {
-                    tells.extend(text.map(|text| Tell::notice(member, text, Wake::Now)));
+                    tells.extend(
+                        text.map(|text| Tell::notice(member, text, Wake::Now).personal()),
+                    );
                 }
                 Err(error) => {
                     tracing::warn!(%error, member, "co_watch::waitends: a member is not told that its wait is over");

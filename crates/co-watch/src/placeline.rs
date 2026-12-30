@@ -452,7 +452,8 @@ impl Finished {
                 KEPT.as_mins(),
                 MOST_KEPT.as_hours()
             );
-            Tell::notice(one.member.clone(), text, Wake::Now)
+            // The place is lost without them.
+            Tell::notice(one.member.clone(), text, Wake::Now).personal()
         });
         warned.collect()
     }
@@ -646,7 +647,8 @@ impl Finished {
             KEPT.as_mins(),
             KEPT.as_mins()
         );
-        Tell::act(self.member.clone(), text, Wake::Now)
+        // The place goes to the next in line without them.
+        Tell::act(self.member.clone(), text, Wake::Now).personal()
     }
 }
 
