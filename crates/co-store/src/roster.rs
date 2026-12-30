@@ -78,6 +78,7 @@ pub use hire::Hire;
 pub use holding::{
     Holding,
     Holds,
+    TellsConversation,
 };
 pub use in_hand::{
     InHand,

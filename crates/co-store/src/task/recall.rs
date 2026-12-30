@@ -18,6 +18,7 @@ use super::{
     BackFiles,
     Carries,
     Turns,
+    Voice,
     turn::Tally,
 };
 
@@ -54,8 +55,8 @@ impl fmt::Display for Recall {
 /// A reviewer's last verdict given at an earlier commit, over what changed since.
 #[derive(Clone, Debug)]
 pub struct Look<'t> {
-    /// Its member.
-    pub member: &'t str,
+    /// Whose word it is.
+    pub voice: Voice<'t>,
     /// The verdict.
     pub verdict: &'t Verdict,
     /// What the request changes otherwise since; nothing where it was read as it is, or for one that asks for a change.
@@ -64,8 +65,8 @@ pub struct Look<'t> {
     pub recall: Option<Recall>,
 }
 
-/// A member in a position.
-type Seat<'t> = (&'t str, &'t str);
+/// Who speaks in a position.
+type Seat<'t> = (Voice<'t>, &'t str);
 
 /// What decides who reads a request again: the verdicts that count at its head and those given before it.
 pub(crate) struct Recalls<'a, 't> {
@@ -113,17 +114,17 @@ impl<'t> Recalls<'_, 't> {
         let plain = last.iter().filter(|(seat, verdict)| {
             verdict.sha.as_ref() != self.sha && !self.tally.stepped.contains_key(*seat)
         });
-        let plain = plain.filter_map(|(&(member, role), &verdict)| {
+        let plain = plain.filter_map(|(&(voice, role), &verdict)| {
             let recall = match verdict.decision {
                 Decision::Changes => Some(Recall::Asked),
                 // GitHub does not show what changed since, or the task counts it no more.
-                Decision::Approve if !self.tally.whole.contains_key(&(member, role)) => {
+                Decision::Approve if !self.tally.whole.contains_key(&(voice, role)) => {
                     return None
                 }
                 Decision::Approve => None,
             };
             Some(Look {
-                member,
+                voice,
                 verdict,
                 step: Step::default(),
                 recall,
@@ -144,7 +145,7 @@ impl<'t> Recalls<'_, 't> {
         let named = |file: &str| given.iter().any(|back| back.hold(file));
         let stepped = self.tally.stepped.iter();
         stepped
-            .map(|(&(member, role), (verdict, step))| {
+            .map(|(&(voice, role), (verdict, step))| {
                 let back = BackFiles::of(&verdict.back);
                 let recall = || {
                     if verdict.back.is_empty() {
@@ -161,12 +162,12 @@ impl<'t> Recalls<'_, 't> {
                         return Some(Recall::Named(file.clone()));
                     }
                     let unnamed = step.changed.iter().find(|file| {
-                        !named(file) && self.one(file) == Some((member, role))
+                        !named(file) && self.one(file) == Some((voice, role))
                     })?;
                     Some(Recall::Unnamed(unnamed.clone()))
                 };
                 Look {
-                    member,
+                    voice,
                     verdict,
                     step: step.clone(),
                     recall: recall(),
@@ -209,9 +210,9 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             let Some(verdict) = entry.counted().filter(|_| entry.stands(end)) else {
                 continue
             };
-            let member = task.member_id(&entry.event.session);
-            if Some(member) != author {
-                given.push(((member, verdict.role.as_str()), verdict));
+            let voice = task.voice(entry);
+            if !voice.is_authors(author) {
+                given.push(((voice, verdict.role.as_str()), verdict));
             }
         }
         Recalls {

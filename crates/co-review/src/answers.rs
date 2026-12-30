@@ -26,6 +26,7 @@ use co_core::{
     RoleKey,
     ScopeName,
     Sha,
+    VerdictAct,
     checked_text,
 };
 use co_ledger::LogError;
@@ -206,6 +207,18 @@ impl AnswerRow {
         Ok(AnswerLog::shared(tasks, task_id)?.contains(self))
     }
 
+    /// The change and the role of a reviewer's answers that say they are a review apart from any work on it.
+    pub(crate) fn reviews_apart(&self) -> Option<(&PullRequestRef, &RoleKey)> {
+        match &self.body {
+            RowBody::SidesAnswered {
+                role,
+                act: Some(VerdictAct::Review),
+                ..
+            } => Some((&self.url, role)),
+            _ => None,
+        }
+    }
+
     /// The role that a reviewer is asked or answers in; none in an author's line.
     pub(crate) fn role(&self) -> Option<&RoleKey> {
         match &self.body {
@@ -317,6 +330,9 @@ enum RowBody {
     #[serde(rename = "sides-answered")]
     SidesAnswered {
         role: RoleKey,
+        /// The act that the verdict names.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        act: Option<VerdictAct>,
         answers: Vec<SideAnswered>,
     },
     /// A kind of a later version.

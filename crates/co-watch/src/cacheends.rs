@@ -23,11 +23,14 @@ use co_store::{
     action::{
         Act,
         Action,
+        Endings,
+        NamedAction,
     },
     fresh_reviews::{
         Cache,
         FreshReviews,
     },
+    roster::Roster,
     store::{
         ReadStore,
         Store,
@@ -88,7 +91,7 @@ pub struct CacheEndsTold(BTreeMap<String, Asked>);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Asked {
     at: Timestamp,
-    /// What it named.
+    /// The unfinished actions of the conversation then: those that it named, and those whose summaries stood.
     actions: BTreeSet<Action>,
 }
 
@@ -117,8 +120,8 @@ impl fmt::Display for SumUp<'_> {
             write!(f, "\n- `co summary {action} --body-file -`")?;
         }
         f.write_str(
-            "\nOf one that this conversation knows nothing of, write nothing. Whoever goes on with one, you included, may know its task, its talk and that text alone. Into it go what is \
-             done and where, what is left with the next step first, what was tried and failed, what you promised and to whom, \
+            "\nOf one that this conversation knows nothing of, write nothing. Whoever goes on with one, you included, may know \
+             its task, its talk and that text alone. Into it go what is done and where, what is left with the next step first, what was tried and failed, what you promised and to whom, \
              and every limit that holds for it, by whom and until when; of a review also what you read, what you found and \
              what you still doubt. The code of the change stays out: it is printed again. Everybody on the task reads it: of \
              what was told by message alone it names the message's id, never the finding; one by which anybody takes funds \
@@ -128,12 +131,14 @@ impl fmt::Display for SumUp<'_> {
 }
 
 impl Running {
-    /// Those of `open`, by the name of the conversation, as far as a task of `store` can keep a summary of them.
+    /// Those of `open`, by the name of the conversation, as far as a task of `store` can keep a summary of them and the member
+    /// of the chat may write it, as `roster` tells.
     fn all(
         open: Vec<HeldAction>,
-        store: &ReadStore,
+        (store, roster): (&ReadStore, &Roster),
     ) -> Result<BTreeMap<String, Running>, PassError> {
         let mut running: BTreeMap<String, Running> = BTreeMap::new();
+        let mut endings = Endings::of(store);
         for held in open {
             let HeldAction {
                 action, known_by, ..
@@ -157,7 +162,12 @@ impl Running {
                     },
                 last: Some(last),
             }) = known_by.into_iter().next()
-                && action.task(store)?.is_some()
+                && let Some(task) = action.task(store)?
+                && endings.lets_sum_up(
+                    (roster, (&session, &conversation)),
+                    &task,
+                    &NamedAction::Key(action.clone()),
+                )?
             {
                 let one = running.entry(conversation).or_insert_with(|| Running {
                     session,
@@ -170,8 +180,8 @@ impl Running {
         Ok(running)
     }
 
-    /// Those of its actions that `conversation`, this one, worked on since their summaries, but for those that it was `asked`
-    /// for and has only been asked since: the turn that the ask began ends within `before`.
+    /// Those of its actions that `conversation`, this one, worked on since their summaries. Where it has only been `asked`
+    /// since, none that it had then: the turn that the ask began ends within `before`.
     fn unsummed(
         &self,
         conversation: &str,
@@ -248,7 +258,8 @@ impl<C: Idling> Duty for CacheEnds<C> {
         let store = self.store.reading();
         let conversations = Conversations::of(&self.home, &self.id, &self.build)?;
         let roster = store.roster()?;
-        let running = Running::all(conversations.open(store, &roster)?, store)?;
+        let running =
+            Running::all(conversations.open(store, &roster)?, (store, &roster))?;
         asked.retain(|name, _| running.contains_key(name));
         // A call from now on keeps its conversation in the cache for longer than that.
         let mut next = now + rest.cached.saturating_sub(before).max(LOOK);
@@ -291,7 +302,8 @@ impl<C: Idling> Duty for CacheEnds<C> {
                 end,
             };
             tells.push(Tell::act(session, text.to_string(), Wake::Now));
-            let actions = actions.into_iter().collect();
+            let actions = running.get(name).into_iter().flat_map(|one| &one.actions);
+            let actions = actions.cloned().collect();
             asked.insert(name.clone(), Asked { at: now, actions });
         }
         self.next = Some(next);

@@ -21,15 +21,21 @@ use co_core::{
     Build,
     Event,
     Home,
+    PrLinked,
     PrSettled,
     PrState,
     Refusal,
     Summed,
+    TakeSaid,
+    Taken,
     daemon::StoreId,
 };
-use co_fixtures::tasks::{
-    URL,
-    pull,
+use co_fixtures::{
+    pr,
+    tasks::{
+        URL,
+        pull,
+    },
 };
 use co_store::{
     action::Action,
@@ -55,9 +61,11 @@ use crate::duties::Desk;
 const DEVELOPER: &str = "local_developer";
 const NAME: &str = "7d0c1f9e-5b2a-4c3d-8e4f-000000000001";
 const WORK: &str = "developer/work/T-0001/A";
-/// The review of the request that the task links.
+/// A request of the team lead.
+const REQUEST: &str = pr!(10);
+/// The review of that request.
 static REVIEW: LazyLock<String> =
-    LazyLock::new(|| Action::review("developer", pull(URL).into()).to_string());
+    LazyLock::new(|| Action::review("developer", pull(REQUEST).into()).to_string());
 const RULE: &str =
     "for = []\nafter = 13\nlatest = 15\n[rest]\nover = 100000\ncached = \"1h\"\n";
 const MINUTE: Duration = Duration::from_secs(60);
@@ -90,6 +98,11 @@ impl Case {
             build: TempDir::new()?,
         };
         case.rules("summed_before = \"10m\"\n")?;
+        let linked = PrLinked {
+            url: pull(REQUEST).into(),
+            author: String::new(),
+        };
+        case.writes_as("local_team-lead", "08:00:00", linked.into())?;
         case.given(DEVELOPER, NAME, &[WORK, &REVIEW])?;
         case.turn("08:59:00", "09:00:00", 200_000)?;
         Ok(case)
@@ -113,6 +126,7 @@ impl Case {
             actions: actions?,
             begun: false,
             given: Vec::new(),
+            begun: false,
         });
         self.desk.roster(holds, "holds");
         Ok(())
@@ -169,9 +183,13 @@ impl Case {
     }
 
     fn writes(&self, time: &str, body: Body) -> Outcome {
+        self.writes_as(DEVELOPER, time, body)
+    }
+
+    fn writes_as(&self, session: &str, time: &str, body: Body) -> Outcome {
         let event = Event {
             at: format!("2026-12-17T{time}+00:00").parse()?,
-            session: DEVELOPER.to_owned(),
+            session: session.to_owned(),
             body,
         };
         let log = self.desk.store.root().join("T-0001/events.jsonl");
@@ -297,7 +315,7 @@ fn nobody_is_asked_for_what_needs_no_summary() -> Outcome {
     assert_eq!(silent.pass("09:51:00", true)?, (Vec::new(), 60 * MINUTE));
     let over = Case::open()?;
     let merged = PrSettled {
-        url: pull(URL).into(),
+        url: pull(REQUEST).into(),
         state: PrState::Merged,
     };
     over.writes("09:10:00", merged.into())?;
@@ -314,5 +332,63 @@ fn nobody_is_asked_for_what_needs_no_summary() -> Outcome {
         &[WORK, &REVIEW],
     )?;
     assert_eq!(given_on.pass("09:51:00", true)?.0.len(), 0);
+    Ok(())
+}
+
+/// Breaks: let the ask for one action make the summary of another one old, so that a chat at rest is asked for the two in turns
+/// without end; or let that summary stand once there was new work.
+#[test]
+fn an_ask_for_one_action_leaves_the_summary_of_another_standing() -> Outcome {
+    let case = Case::open()?;
+    case.sums_up("09:00:00", false)?;
+    let (told, _) = case.pass("09:51:00", true)?;
+    let [text] = &told[..] else {
+        return Err(format!("{told:?}").into());
+    };
+    assert!(!text.contains(WORK) && text.contains(&*REVIEW), "{text}");
+    case.turn("09:51:01", "09:52:00", 200_000)?;
+    let review = ActionSummed {
+        action: REVIEW.clone(),
+        text: "The door is read.".to_owned(),
+    };
+    case.writes("09:52:01", review.into())?;
+    let (told, _) = case.pass("10:43:00", true)?;
+    assert_eq!(told.len(), 0, "{told:?}");
+
+    case.turn("10:44:00", "10:45:00", 210_000)?;
+    let (told, _) = case.pass("11:36:00", true)?;
+    let [text] = &told[..] else {
+        return Err(format!("{told:?}").into());
+    };
+    assert!(text.contains(WORK) && text.contains(&*REVIEW), "{text}");
+    Ok(())
+}
+
+/// Breaks: ask a chat for a summary that `co summary` refuses, as of a row that another member took since, or of the
+/// review of its own request.
+#[test]
+fn nobody_is_asked_for_what_it_may_not_write() -> Outcome {
+    let case = Case::open()?;
+    let taken = Taken {
+        role: "team-lead".to_owned(),
+        member: "local_lead".to_owned(),
+        name: "lead".to_owned(),
+        row: "A".to_owned(),
+        repos: Vec::new(),
+        word: None,
+        goes_on: false,
+        said: TakeSaid::default(),
+    };
+    case.writes("09:10:00", taken.into())?;
+    let own = Action::review("developer", pull(URL).into()).to_string();
+    case.given(DEVELOPER, NAME, &[WORK, &REVIEW, &own])?;
+    let (told, _) = case.pass("09:51:00", true)?;
+    let [text] = &told[..] else {
+        return Err(format!("{told:?}").into());
+    };
+    assert!(
+        !text.contains(&own) && !text.contains(WORK) && text.contains(&*REVIEW),
+        "{text}"
+    );
     Ok(())
 }

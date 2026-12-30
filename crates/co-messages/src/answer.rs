@@ -15,6 +15,7 @@ use co_core::{
         Route,
     },
 };
+use co_store::roster::Roster;
 use serde_json::value::RawValue;
 
 pub use crate::envelope::Asking;
@@ -24,6 +25,12 @@ pub use crate::envelope::Asking;
 pub trait Identify: Send + Sync {
     /// The member `caller` asks for, or why the daemon answers it for none.
     fn asking(&self, caller: &Caller) -> Result<Asking, Refusal>;
+
+    /// The conversation that `caller` asks from, as the processes above it name it and `roster` says that a `/clear` began one;
+    /// none where that is not known.
+    fn conversation(&self, _caller: &Caller, _roster: &Roster) -> Option<String> {
+        None
+    }
 }
 
 /// One route's answer, in the route's own types.
