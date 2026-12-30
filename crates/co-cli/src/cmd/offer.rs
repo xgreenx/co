@@ -167,15 +167,19 @@ pub struct Idle<'m> {
     now: BTreeMap<String, MemberNow>,
     /// The sessions of those at work, and of those that begin an empty conversation first.
     busy: BTreeSet<String>,
+    /// The sessions of those whose rows all wait for an answer that no plan names.
+    asked: BTreeSet<String>,
     cuts: Box<dyn Cuts + 'm>,
 }
 
 impl<'m> Idle<'m> {
     /// The members as they stand `now`, but for those with a row to work on that `machine` reads at work or stopped, and
-    /// those that begin an empty conversation first, whose sessions are `fresh`. Where the sessions do not read, each member with a
+    /// those that begin an empty conversation first, whose sessions are `fresh`. Those that `asked` have no such row, so
+    /// one of them hears with its session down too. Where the sessions do not read, each member with a
     /// row to work on counts as at work.
     fn of(
         now: BTreeMap<String, MemberNow>,
+        asked: BTreeSet<String>,
         fresh: impl Iterator<Item = String>,
         machine: &'m Machine,
     ) -> Idle<'m> {
@@ -184,10 +188,13 @@ impl<'m> Idle<'m> {
             busy.map(|(session, _)| session.clone()).collect();
         if !busy.is_empty() {
             match machine.records() {
-                Ok(sessions) => busy.retain(|member| {
-                    let state = machine.presence(member, &sessions);
-                    !matches!(state, Presence::Idle | Presence::Headless)
-                }),
+                Ok(sessions) => {
+                    busy.retain(|member| match machine.presence(member, &sessions) {
+                        Presence::Idle | Presence::Headless => false,
+                        Presence::Down => !asked.contains(member),
+                        Presence::Working | Presence::Stuck | Presence::Off => true,
+                    })
+                }
                 Err(error) => {
                     tracing::warn!(%error, "the offers count each member with an open row as at work")
                 }
@@ -197,6 +204,7 @@ impl<'m> Idle<'m> {
         Idle {
             now,
             busy,
+            asked,
             cuts: machine.cuts(),
         }
     }
@@ -207,7 +215,7 @@ impl<'m> Idle<'m> {
         let fits = self.now.get(&member.session).is_some_and(|now| {
             let free = match now.doing() {
                 Doing::Free => true,
-                Doing::Works => false,
+                Doing::Works => self.asked.contains(&member.session),
             };
             free && now.put_to_rest.is_none()
         });
@@ -236,10 +244,16 @@ impl Offering for LiveOffers {
         let roster = store.roster()?;
         let set = self.looks.settings();
         let mut company = self.looks.company(&set);
-        let MembersNow { now, turns, small } = company.members_now(&roster)?;
+        let MembersNow {
+            now,
+            asked,
+            turns,
+            small,
+        } = company.members_now(&roster)?;
         let mut round = Round {
             idle: Idle::of(
                 now,
+                asked,
                 company.awaiting_fresh(&roster, None)?.into_keys(),
                 &self.machine,
             ),

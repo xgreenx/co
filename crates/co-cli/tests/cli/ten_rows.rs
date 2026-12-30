@@ -380,6 +380,27 @@ impl Case {
         );
     }
 
+    /// Dev-2 asked the task's lead about its row `Fee`, `minutes` ago.
+    fn asks_about_fee(&self, minutes: i64) {
+        let asking = Asking {
+            about: format!("{}/Fee", self.task).parse().expect("a row"),
+            what: "May the fee be zero?".to_owned(),
+            why: "Two readings.".to_owned(),
+            choices: Vec::new(),
+            recommend: None,
+            because: None,
+            topic: None,
+            kept_by: None,
+            needs: Vec::new(),
+            told: Vec::new(),
+            owner: None,
+            unlike: Vec::new(),
+            blocks: false,
+        };
+        let at = Timestamp::now() - SignedDuration::from_mins(minutes);
+        self.duty.room.asked_at(asking, at);
+    }
+
     /// `co finish` of `name` with `results`.
     fn ends(&mut self, name: &str, row: &str, results: &[&str]) {
         self.co(
@@ -664,33 +685,44 @@ fn a_member_whose_wait_is_over_is_named_another_row() {
                 | Page: its part | free (developer) | | 1 | open |\n";
     assert_eq!(case.plans(plan).code, Some(0));
     case.takes("dev-2", "Fee");
-    let asking = |minutes: i64| {
-        let asking = Asking {
-            about: format!("{}/Fee", case.task).parse().expect("a row"),
-            what: "May the fee be zero?".to_owned(),
-            why: "Two readings.".to_owned(),
-            choices: Vec::new(),
-            recommend: None,
-            because: None,
-            topic: None,
-            kept_by: None,
-            needs: Vec::new(),
-            told: Vec::new(),
-            owner: None,
-            unlike: Vec::new(),
-            blocks: false,
-        };
-        let at = Timestamp::now() - SignedDuration::from_mins(minutes);
-        case.duty.room.asked_at(asking, at);
-    };
     let named = || {
         let after = case.duty.offers.after("local_dev-2", Timestamp::now());
         after.expect("a look")
     };
-    asking(20);
+    case.asks_about_fee(20);
     let line = named().expect("another row");
     assert!(line.contains("Page"), "{line}");
     assert_eq!(named(), None);
+}
+
+/// A row that comes free later goes to a member that asked about its own row, once it stays with that no more. Breaks: read
+/// only the plan for whether a member is free, and the row goes to nobody; or offer it at once.
+#[test]
+fn a_member_that_waits_for_an_answer_is_offered_a_later_row() {
+    for (minutes, offered) in [(20, true), (5, false)] {
+        let mut case = Case::new();
+        let plan = "| task | owner | after | points | state |\n|---|---|---|---|---|\n\
+                    | Fee: its part | free (developer) | | 1 | open |\n\
+                    | Bell: its part | free (developer) | | 1 | open |\n\
+                    | Menu: its part | free (developer) | | 1 | open |\n";
+        assert_eq!(case.plans(plan).code, Some(0));
+        for (name, row) in [("dev-1", "Bell"), ("dev-2", "Fee"), ("dev-3", "Menu")] {
+            case.takes(name, row);
+        }
+        case.asks_about_fee(minutes);
+        case.commits();
+        case.told();
+        let stands = case.folder.store().text(&case.task, TaskFile::Plan);
+        let page = "| Page: its part | free (developer) | | 1 | open |\n";
+        let plan = format!("{}{page}", stands.expect("the plan"));
+        assert_eq!(case.plans(&plan).code, Some(0));
+        case.commits();
+        let told = case.told();
+        let hears = told.iter().any(|one| one == "dev-2 may take Page");
+        assert_eq!(hears, offered, "asked {minutes} minutes ago: {told:?}");
+        let others = told.iter().filter(|one| one.contains(" may take ")).count();
+        assert_eq!(others, usize::from(offered), "{told:?}");
+    }
 }
 
 /// Two members ended their rows, and one was put to rest since. Break: tell the one at rest that it may take another row.
