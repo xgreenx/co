@@ -20,7 +20,7 @@ use crate::Company;
 impl Company<'_> {
     /// Why `call`, run in `cwd`, is refused as a push to the request whose review this conversation was begun for, of a
     /// member who wrote a part of it; none for any other call. One that can't be placed is refused there too.
-    pub(super) fn pushes_apart(
+    pub(crate) fn pushes_apart(
         &self,
         (call, cwd): (&GitCall, &Path),
     ) -> Result<Option<Refusal>, Refusal> {

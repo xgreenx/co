@@ -48,7 +48,7 @@ use crate::{
 /// A push as git's words say it: the folder it runs in, the remote it names, and the branches it sends, each by its
 /// name, or none for the folder's own branch.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Push {
+pub(crate) struct Push {
     folder: PathBuf,
     remote: Option<String>,
     branches: Vec<Option<String>>,
@@ -56,7 +56,7 @@ pub(super) struct Push {
 
 impl Push {
     /// The repositories of GitHub that it goes to, and whether each of its addresses is one.
-    pub(super) fn repos(
+    pub(crate) fn repos(
         &self,
         company: &Company<'_>,
     ) -> Result<(Vec<Repo>, bool), Refusal> {
@@ -72,18 +72,20 @@ impl Push {
     }
 
     /// The names of the branches it sends; an empty one for a folder on no branch.
-    pub(super) fn names(&self, company: &Company<'_>) -> Result<Vec<String>, Refusal> {
-        let names = self.branches.iter().map(|branch| match branch {
-            Some(branch) => Ok(branch.clone()),
-            None => Ok(company.git()?.current_branch(&self.folder)?),
-        });
-        names.collect()
+    pub(crate) fn names(&self, company: &Company<'_>) -> Result<Vec<String>, Refusal> {
+        let own = match self.branches.contains(&None) {
+            true => company.git()?.current_branch(&self.folder)?,
+            false => String::new(),
+        };
+        let names = self.branches.iter();
+        let names = names.map(|branch| branch.clone().unwrap_or_else(|| own.clone()));
+        Ok(names.collect())
     }
 }
 
 /// What git's words are, as a push.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Words {
+pub(crate) enum Words {
     /// No push, or one that deletes or sends tags alone.
     Other,
     /// A push of named branches.
@@ -94,7 +96,7 @@ pub(super) enum Words {
 
 impl Words {
     /// What `call` is, run in `cwd`.
-    pub(super) fn of(call: &GitCall, cwd: &Path) -> Words {
+    pub(crate) fn of(call: &GitCall, cwd: &Path) -> Words {
         let Some(words) = PushWords::of(call) else {
             return Words::Other;
         };
