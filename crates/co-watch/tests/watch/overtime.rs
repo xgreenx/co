@@ -129,9 +129,14 @@ impl Desk {
 
     /// What a pass at `clock` asked the cook, where one point has 15 minutes and three have 40.
     fn asks(&self, clock: &str) -> Vec<String> {
+        self.asks_of(COOK, clock)
+    }
+
+    /// The same of `member`, and of nobody else.
+    fn asks_of(&self, member: &str, clock: &str) -> Vec<String> {
         let sent = self.sends(clock).into_iter();
         sent.map(|(to, _, text)| {
-            assert_eq!(to, [COOK]);
+            assert_eq!(to, [member]);
             text
         })
         .collect()
@@ -242,7 +247,7 @@ fn an_ask_has_the_time_of_one_point_from_its_read_or_the_end_of_its_park() {
     desk.hands("local_gone", "10:00", "M-200103");
     desk.hands(COOK, "10:00", "M-200104");
     desk.waits_for_a_run("10:05", second);
-    assert_eq!(desk.asks("10:14"), [""; 0]);
+    assert_eq!(desk.asks_of(CHEF, "10:14"), [""; 0]);
     let question = |ask: MessageId, used: &str| {
         format!(
             "The time of these asks is over, 15 min each. What holds them up?\n- {ask} from baker, {used} with you\nAnswer \
@@ -250,16 +255,16 @@ fn an_ask_has_the_time_of_one_point_from_its_read_or_the_end_of_its_park() {
              Work that is larger gets a row of a plan, and the ask an answer that names it."
         )
     };
-    assert_eq!(desk.asks("10:15"), [question(first, "15 min")]);
-    assert_eq!(desk.asks("10:40"), [""; 0]);
+    assert_eq!(desk.asks_of(CHEF, "10:15"), [question(first, "15 min")]);
+    assert_eq!(desk.asks_of(CHEF, "10:40"), [""; 0]);
 
     let over = Needed {
         need: Need::of("run 128"),
         stands: Stands::Done,
     };
     desk.room.meet(&[over], Desk::moment("11:00")).unwrap();
-    assert_eq!(desk.asks("11:14"), [""; 0]);
-    assert_eq!(desk.asks("11:16"), [question(second, "16 min")]);
+    assert_eq!(desk.asks_of(CHEF, "11:14"), [""; 0]);
+    assert_eq!(desk.asks_of(CHEF, "11:16"), [question(second, "16 min")]);
 }
 
 /// Break: ask at the first pass of asks that lay there before it.
@@ -268,8 +273,8 @@ fn the_first_pass_asks_of_no_ask() {
     let desk = Desk::new();
     desk.hire(CHEF, "chef", "team-lead");
     desk.hands(CHEF, "10:00", "M-200101");
-    assert_eq!(desk.asks("12:00"), [""; 0]);
-    assert_eq!(desk.asks("12:05"), [""; 0]);
+    assert_eq!(desk.asks_of(CHEF, "12:00"), [""; 0]);
+    assert_eq!(desk.asks_of(CHEF, "12:05"), [""; 0]);
 }
 
 const OVEN: &str =
