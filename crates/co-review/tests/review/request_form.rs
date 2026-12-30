@@ -333,6 +333,9 @@ fn places_alone_are_no_reason() -> Outcome {
         "src/net.rs, line 88",
         "Line 88, src/net.rs",
         "src/net.rs lines 88-90",
+        "src/net.rs (line 88)",
+        "src/net.rs [88], (src/cmd.rs).",
+        ".gitignore (88)",
     ] {
         let refused = says(places)?.filled().err().ok_or(places)?.to_string();
         assert_eq!(
@@ -346,6 +349,7 @@ fn places_alone_are_no_reason() -> Outcome {
         "no caller waits: 3 of them read a file",
         "src/net.rs:3 and src/cmd.rs:1 have the limit",
         "src/net.rs line 3 has the limit already",
+        "src/net.rs (line 3) has the limit already",
     ] {
         says(reason)?.filled()?;
     }

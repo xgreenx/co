@@ -325,6 +325,8 @@ impl GivenGrounds {
     /// The words that join places or stand before the number of a line, and give no reason.
     const BESIDE_PLACES: [&str; 5] = ["and", "or", "&", "line", "lines"];
 
+    const BRACKETS: [char; 6] = ['(', ')', '[', ']', '{', '}'];
+
     /// Those that `text`, the field `shown` of an entry, gives: a line, or a reason of several words. One word that is no
     /// `file:line` is a line written wrong, and so are several words that hold places alone.
     fn shown(text: Line) -> Result<GivenGrounds, String> {
@@ -358,11 +360,16 @@ impl GivenGrounds {
     }
 
     /// Whether each word of `text` is a `file:line`, a path, a number, a range of them or one of
-    /// [`GivenGrounds::BESIDE_PLACES`], also where a space stands beside a colon.
+    /// [`GivenGrounds::BESIDE_PLACES`], also in brackets or where a space stands beside a colon.
     fn names_places_alone(text: &str) -> bool {
         let parts: Vec<&str> = text.split(':').map(str::trim).collect();
         parts.join(":").split_whitespace().all(|word| {
-            let word = word.trim_end_matches([',', ';', '.']);
+            let word = word
+                .trim_start_matches(GivenGrounds::BRACKETS)
+                .trim_end_matches(|end| {
+                    GivenGrounds::BRACKETS.contains(&end)
+                        || [',', ';', '.'].contains(&end)
+                });
             GivenGrounds::place(word).is_some()
                 || word.contains(['/', '.'])
                 || word
