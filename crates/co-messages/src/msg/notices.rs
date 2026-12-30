@@ -25,6 +25,7 @@ use co_core::{
     CompanySession,
     DEVELOPER,
     MANAGER,
+    Minute,
     Refusal,
     Refuses,
     TEAM_LEAD,
@@ -77,6 +78,7 @@ use crate::{
         UnheardRoute,
         UnpublishedAsk,
         UnpublishedRoute,
+        Unstarted,
         UnwokenAsk,
         UnwokenRoute,
         WOKEN_LIMIT,
@@ -307,7 +309,7 @@ impl WakeNotices {
         let reach = self.member(&ask.member)?;
         let text = Uncalled {
             name: reach.directory.label(ask.member.as_str()),
-            member: &ask.member,
+            ask: &ask,
         }
         .to_string();
         let notice = WatcherNotice::to_managers(&reach.directory, text, now, Wake::Now)?;
@@ -1018,17 +1020,35 @@ impl fmt::Display for Unwoken<'_> {
 /// What the managers are told of a chat that no call started.
 struct Uncalled<'a> {
     name: &'a str,
-    member: &'a CompanySession,
+    ask: &'a UncalledAsk,
 }
 
 impl fmt::Display for Uncalled<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "The chat of {} ({}) has no process, and no call through another chat started it. Its messages wake it \
-             without a window until it runs again. Open it in the app: what it shows there is the reason.",
-            self.name, self.member,
-        )
+        let UncalledAsk { member, since, why } = self.ask;
+        write!(f, "The chat of {} ({member}) has no process", self.name)?;
+        if let Some(since) = since {
+            write!(f, " since {} UTC", Minute::from(*since))?;
+        }
+        match why {
+            None => f.write_str(", and no call through another chat started it.")?,
+            Some(Unstarted::Gone { opens }) => write!(
+                f,
+                ", and no call through another chat started it: it opens the conversation {opens}, of which no history lies \
+                 on this machine."
+            )?,
+            Some(Unstarted::Elsewhere { opens, runs }) => write!(
+                f,
+                ", and nothing calls it: it opens the conversation {opens}, and its member goes on in {runs}."
+            )?,
+        }
+        f.write_str(" Its messages wake it without a window until it runs again.")?;
+        match why {
+            None => {
+                f.write_str(" Open it in the app: what it shows there is the reason.")
+            }
+            Some(_) => Ok(()),
+        }
     }
 }
 

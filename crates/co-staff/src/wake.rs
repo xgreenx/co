@@ -43,7 +43,11 @@ use co_core::{
     MANAGER,
     StartsAlone as _,
 };
-use co_session::summon::Summon;
+use co_session::{
+    session::SessionId,
+    summon::Summon,
+    transcript::Transcript,
+};
 use co_store::{
     roster::{
         Directory,
@@ -146,8 +150,11 @@ pub const THINKING: [&str; 2] = ["--thinking-display", "summarized"];
 pub struct Woken<'w> {
     /// The member's id.
     pub member: &'w str,
-    /// The claude conversation it continues; none for an empty one.
-    pub claude: Option<&'w str>,
+    /// The claude conversation it continues, or the member's last one when it begins an `empty` one.
+    pub claude: &'w str,
+    /// Whether it begins an empty conversation: under the name of `claude` where none lies there, which is the one that the
+    /// member's chat opens in the app.
+    pub empty: bool,
     /// The folder it runs in.
     pub cwd: &'w Path,
     /// The unread messages it is summoned for, by id.
@@ -219,6 +226,18 @@ impl Resume {
             .unwrap_or_default())
     }
 
+    /// Whether no conversation lies under the name `claude`.
+    fn is_free(&self, claude: &str) -> bool {
+        let Ok(id) = claude.parse::<SessionId>() else {
+            return false;
+        };
+        let lies = Transcript::of_session(&self.home.claude_projects(), &id);
+        lies.inspect_err(|error| {
+            tracing::warn!(%error, claude, "co_staff::wake::Resume::launch: whether a conversation lies there did not read; the wake begins under a new name");
+        })
+        .is_ok_and(|lies| lies.is_none())
+    }
+
     /// Runs `wake` to its end and gives the conversation it ran in, which the next wake resumes. Its claude
     /// starts with the member's session profile, as `store`'s staff has it, and its prompt last; a roster that does not
     /// read fails the wake before any claude starts. `launched` hears the pid right after
@@ -243,10 +262,12 @@ impl Resume {
         })?;
         let ids: Vec<&str> = wake.unread.iter().map(String::as_str).collect();
         let prompt = OsString::from(Summon { ids, co: &self.co }.to_string());
-        let goes_on = wake
-            .claude
-            .into_iter()
-            .flat_map(|claude| ["--resume", claude]);
+        let goes_on = match wake.empty {
+            false => Some("--resume"),
+            // Claude refuses a name that is in use.
+            true => self.is_free(wake.claude).then_some("--session-id"),
+        };
+        let goes_on = goes_on.into_iter().flat_map(|flag| [flag, wake.claude]);
         let mut argv: Vec<OsString> = iter::once("-p")
             .chain(goes_on)
             .chain(["--model", &self.model, "--output-format", "json"])

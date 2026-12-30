@@ -130,7 +130,8 @@ impl Fake {
         let unread = ["M-0001".to_owned()];
         let wake = Woken {
             member,
-            claude: Some("c-peer"),
+            claude: "c-peer",
+            empty: false,
             cwd: self.dir.path(),
             unread: &unread,
         };
@@ -415,7 +416,8 @@ fn a_late_claude_is_stopped_with_the_commands_it_runs() {
     let unread = ["M-0001".to_owned()];
     let wake = Woken {
         member: "local_peer",
-        claude: Some("c-peer"),
+        claude: "c-peer",
+        empty: false,
         cwd: fake.dir.path(),
         unread: &unread,
     };
@@ -449,7 +451,8 @@ fn a_wake_whose_process_is_not_recorded_is_stopped() {
     let unread = ["M-0001".to_owned()];
     let wake = Woken {
         member: "local_peer",
-        claude: Some("c"),
+        claude: "c",
+        empty: false,
         cwd: Path::new("/"),
         unread: &unread,
     };
@@ -600,4 +603,35 @@ fn the_fake_claude_runs() {
         .output()
         .expect("the script runs");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "ran\n");
+}
+
+/// Breaks: let claude name an empty conversation, and the member's chat in the app opens one that nobody goes on in; or name one
+/// that is in use, which claude refuses.
+#[test]
+fn an_empty_wake_begins_under_the_name_it_is_given_where_none_lies_there() {
+    const NAME: &str = "11111111-1111-4111-8111-111111111111";
+    for lies in [false, true] {
+        let mut fake = Fake::claude(&recording(r#"{"session_id": "c-next"}"#));
+        fake.resume.home = Home::at(fake.path("home"));
+        if lies {
+            let folder = fake.resume.home.claude_projects().join("-work");
+            fs::create_dir_all(&folder).expect("a project");
+            fs::write(folder.join(format!("{NAME}.jsonl")), "").expect("a transcript");
+        }
+        let wake = Woken {
+            member: "local_peer",
+            claude: NAME,
+            empty: true,
+            cwd: fake.dir.path(),
+            unread: &["M-0001".to_owned()],
+        };
+        let woken = fake.resume.launch(&fake.store, &wake, &mut |_| Ok(()));
+        assert_eq!(woken, Ok(Some("c-next".to_owned())));
+        let argvs = fake.argvs();
+        let named = argvs[0]
+            .windows(2)
+            .any(|pair| pair == ["--session-id", NAME]);
+        assert_eq!(named, !lies, "{argvs:?}");
+        assert!(!argvs[0].iter().any(|flag| flag == "--resume"), "{argvs:?}");
+    }
 }
