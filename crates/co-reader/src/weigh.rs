@@ -7,7 +7,9 @@ use std::{
         self,
         Write as _,
     },
+    panic,
     path::PathBuf,
+    thread,
     time::Duration,
 };
 
@@ -83,12 +85,24 @@ impl Answerer {
         let Payer::Key { key, curl, .. } = &self.payer else {
             return;
         };
+        let mut pdfs: Vec<&mut GivenFile> = files
+            .iter_mut()
+            .filter(|file| file.kind() == Some(FileKind::Pdf))
+            .collect();
+        let costs: Vec<Option<f64>> = thread::scope(|scope| {
+            let counting: Vec<_> = pdfs
+                .iter()
+                .map(|file| scope.spawn(|| self.cost(file, (key, curl), prices)))
+                .collect();
+            let counted = counting.into_iter().map(|one| {
+                one.join()
+                    .unwrap_or_else(|panicked| panic::resume_unwind(panicked))
+            });
+            counted.collect()
+        });
         let mut left = dollars * SHARE;
-        for file in files {
-            if file.kind() != Some(FileKind::Pdf) {
-                continue;
-            }
-            let why = match self.cost(file, (key, curl), prices) {
+        for (file, cost) in pdfs.iter_mut().zip(costs) {
+            let why = match cost {
                 Some(cost) if cost <= left => {
                     left -= cost;
                     continue;

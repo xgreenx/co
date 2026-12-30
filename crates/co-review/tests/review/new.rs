@@ -346,7 +346,7 @@ fn a_message_of_a_chat_opens_one_task() -> Outcome {
         .co("manager")
         .new_task(&new, &github(), Path::new("main"))?;
     let read = desk.store().load(&opened.id)?;
-    assert_eq!(read.chatted, [chatted.clone()]);
+    assert_eq!(read.chatted, [chatted]);
     let bodies: Vec<&Body> = read.events.iter().map(|event| &event.body).collect();
     assert!(
         matches!(
@@ -504,7 +504,7 @@ fn a_task_takes_several_messages_each_with_a_row_of_its_own() -> Outcome {
     let refused = into(&chatted("1766000004.000100")?).refused();
     assert!(refused.contains("with --row"), "{refused}");
     let door = of("1766000004.000100", "Door")?;
-    assert_eq!(into(&door)?.chatted, [first.clone(), door.clone()]);
+    assert_eq!(into(&door)?.chatted, [first, door.clone()]);
     let refused = into(&of("1766000005.000100", "Door")?).refused();
     assert!(refused.contains("another message"), "{refused}");
 

@@ -19,6 +19,7 @@ use co_core::{
 };
 use co_reader::{
     Answerer,
+    FileBytes,
     FileContent,
     GivenFile,
     LeftOut,
@@ -29,9 +30,9 @@ use serde::Deserialize;
 
 const KEY: &str = "sk-ant-made-up";
 
-/// A curl to which the API answers with the next of `answers`: its exit code and its body.
+/// A curl to which the API answers for the PDF that ends with the number `n` by the `n`th of `answers`: its exit code and its body.
 struct Api {
-    answers: Mutex<Vec<(i32, &'static str)>>,
+    answers: Vec<(i32, &'static str)>,
     /// The model of each request, and what kinds of blocks it held.
     asked: Mutex<Vec<(String, Vec<String>)>>,
 }
@@ -51,6 +52,19 @@ struct Said {
 #[derive(Deserialize)]
 struct Block {
     r#type: String,
+    source: Source,
+}
+
+#[derive(Deserialize)]
+struct Source {
+    data: FileBytes,
+}
+
+/// What became of some files, and what was asked of them.
+struct Weighed {
+    /// Why each is left out; none for one that is read.
+    left: Vec<Option<LeftOut>>,
+    asked: Vec<(String, Vec<String>)>,
 }
 
 impl CommandRunner for Api {
@@ -68,10 +82,12 @@ impl CommandRunner for Api {
             .expect("a body");
         let body = fs::read(body).expect("the body's file");
         let Asked { model, messages } = serde_json::from_slice(&body).expect("a request");
-        let blocks = messages.into_iter().flat_map(|said| said.content);
-        let blocks = blocks.map(|block| block.r#type).collect();
+        let blocks: Vec<Block> =
+            messages.into_iter().flat_map(|said| said.content).collect();
+        let last = blocks[0].source.data.as_ref().last().expect("a number");
+        let (code, said) = self.answers[usize::from(last - b'0')];
+        let blocks = blocks.into_iter().map(|block| block.r#type).collect();
         self.asked.lock().expect("the list").push((model, blocks));
-        let (code, said) = self.answers.lock().expect("the answers").remove(0);
         Ok(Done {
             program: "curl".to_owned(),
             code: Some(code),
@@ -83,12 +99,10 @@ impl CommandRunner for Api {
 }
 
 /// What is left of a PDF for each of `answers`, beside a log, where an answer may cost half a dollar; and the requests.
-fn weighed(
-    answers: &[(i32, &'static str)],
-) -> (Vec<Option<LeftOut>>, Vec<(String, Vec<String>)>) {
+fn weighed(answers: &[(i32, &'static str)]) -> Weighed {
     let home = tempfile::tempdir().expect("a folder");
     let api = Arc::new(Api {
-        answers: Mutex::new(answers.to_vec()),
+        answers: answers.to_vec(),
         asked: Mutex::default(),
     });
     let answerer = Answerer {
@@ -110,14 +124,17 @@ fn weighed(
         content: FileContent::Read(bytes.to_vec().into()),
     };
     let mut files = vec![given(b"a log")];
-    files.extend(answers.iter().map(|_| given(b"%PDF-1.7")));
+    files.extend((0..answers.len()).map(|n| given(format!("%PDF-1.7 {n}").as_bytes())));
     answerer.weigh(&mut files, 0.5, &Prices::default());
     let left = files.into_iter().map(|file| match file.content {
         FileContent::Read(_) => None,
         FileContent::Left(why) => Some(why),
     });
     let asked = api.asked.lock().expect("the list").clone();
-    (left.collect(), asked)
+    Weighed {
+        left: left.collect(),
+        asked,
+    }
 }
 
 /// Breaks: read a PDF by its pages alone, whatever they hold; give each PDF of a message the whole sum; let one that is left out
@@ -126,14 +143,20 @@ fn weighed(
 fn a_pdf_that_costs_too_much_is_left_out_before_a_model_reads_it() {
     let (light, heavy) = (r#"{"input_tokens":47700}"#, r#"{"input_tokens":459635}"#);
     let (none, too_much) = (None, Some(LeftOut::Heavy));
-    let (left, asked) = weighed(&[(0, light)]);
+    let Weighed { left, asked } = weighed(&[(0, light)]);
     assert_eq!(left, [none, none]);
     let one = ("claude-opus-5-6".to_owned(), vec!["document".to_owned()]);
     assert_eq!(asked, [one]);
-    assert_eq!(weighed(&[(0, heavy), (0, light)]).0, [none, too_much, none]);
-    assert_eq!(weighed(&[(0, light), (0, light)]).0, [none, none, too_much]);
+    assert_eq!(
+        weighed(&[(0, heavy), (0, light)]).left,
+        [none, too_much, none]
+    );
+    assert_eq!(
+        weighed(&[(0, light), (0, light)]).left,
+        [none, none, too_much]
+    );
     for refused in [(22, ""), (0, "{}"), (0, "")] {
-        let left = weighed(&[refused]).0;
+        let left = weighed(&[refused]).left;
         assert_eq!(left, [none, Some(LeftOut::Uncounted)], "{refused:?}");
     }
 }
