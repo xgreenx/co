@@ -36,6 +36,7 @@ use clap::{
     Subcommand,
 };
 use co_callers::{
+    Compiler,
     NoList,
     TESTED_CLIPPY,
 };
@@ -875,12 +876,7 @@ impl<'c, 'e> Queue<'c, 'e> {
             return Ok(Starts::Said(Box::new(AsksDaemon(self))));
         }
         if let Some(copies) = repo.and_then(|repo| lanes.copies(repo, lane, &self.runs)) {
-            // Tests of co itself read code with its clippy. A program that was built without one carries none.
-            let clippy = Some(Carried::OURS.packed).filter(|packed| {
-                !packed.is_empty()
-                    && repo.is_some_and(|repo| repo.to_string() == *PROGRAM_REPOSITORY)
-            });
-            return Ok(Starts::Copy(Box::new(match clippy {
+            return Ok(Starts::Copy(Box::new(match Queue::clippy(repo) {
                 Some(packed) => copies.carrying(TESTED_CLIPPY, packed),
                 None => copies,
             })));
@@ -888,6 +884,13 @@ impl<'c, 'e> Queue<'c, 'e> {
         Ok(self
             .script(repo, lane, lanes)?
             .map_or(Starts::Folder, Starts::Script))
+    }
+
+    /// The clippy, packed by gzip, with which the tests of `repo` read code: co's own alone have one, and none where this
+    /// program was built without it.
+    fn clippy(repo: Option<&Repo>) -> Option<&'static [u8]> {
+        let ours = repo.is_some_and(|repo| repo.to_string() == *PROGRAM_REPOSITORY);
+        Some(Carried::OURS.packed).filter(|packed| ours && !packed.is_empty())
     }
 
     /// Where `what` starts in `lane`: a run of a commit takes no program that its caller names.
@@ -952,15 +955,27 @@ impl<'c, 'e> Queue<'c, 'e> {
         Ok(ExitCode::from(relayed.code()))
     }
 
-    /// What the toolchain of `what` lacks on this machine where the lock keeps rustup from fetching it; none where all is
-    /// there, or where rustup may fetch it. What does not read is said in a warning, and rustup judges at the run.
-    fn lacks(&self, what: &What) -> Option<Lacking> {
-        self.lacking(what)
+    /// Why `what` can't run on this machine: its toolchain lacks something and the lock keeps rustup from fetching it, or its
+    /// tests get a clippy of another Rust. What does not read is said in a warning, and rustup judges at the run.
+    fn lacks(&self, what: &What) -> Option<String> {
+        let lacking = self
+            .lacking(what)
             .inspect_err(|error| tracing::warn!(%error, "co run: whether the toolchain is there is not known"))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        lacking.map(|lacking| lacking.to_string()).or_else(|| {
+            Queue::clippy(what.repo.as_ref())?;
+            // The variable has rustup pass the repository's file over.
+            if self.company.var(TOOLCHAIN).is_some() {
+                return None;
+            }
+            what.other_rust(Compiler::SERVES.version())
+                .inspect_err(|error| tracing::warn!(%error, "co run: which Rust the commit names is not known"))
+                .unwrap_or_default()
+                .map(|other| other.to_string())
+        })
     }
 
-    /// The same, or why that is not known.
+    /// What the toolchain of `what` lacks where rustup may not fetch it, or why that is not known.
     fn lacking(&self, what: &What) -> Result<Option<Lacking>, Refusal> {
         // The variable has rustup pass the repository's file over.
         let is_cargo = what
@@ -2071,7 +2086,7 @@ impl TurnArgs {
             if turn.lane().is_here()
                 && let Some(lacks) = queue.lacks(&what)
             {
-                turn.unstarted(lacks.to_string(), &SystemClock)?;
+                turn.unstarted(lacks, &SystemClock)?;
                 return Ok(ExitCode::SUCCESS);
             }
             let starts = match &lanes {

@@ -436,52 +436,79 @@ card = "cards/developer.md:5"
     assert!(!desk.thread().exists(), "no verdict is recorded");
 }
 
-/// Breaks: record a review of a draft; refuse its author's; lose the words; print none once it is ready; or print them
-/// again after the verdict.
+/// Breaks: record a review of a draft; refuse its author's; lose the words, or those before them; hand them in as if no word
+/// stood outside the fields; or keep the form after the verdict.
 #[test]
-fn a_review_of_a_draft_is_not_recorded_and_its_words_wait() {
+fn a_review_of_a_draft_is_not_recorded_and_lies_in_its_form() {
     let mut desk = Desk::new();
+    desk.case.hire("peer", "developer");
     desk.github.drafts.insert(URL.to_owned());
     let refused = desk
         .verdict("peer", &[URL])
         .expect_err("a draft")
         .to_string();
     assert!(
-        refused.contains("is a draft") && !refused.contains("kept"),
+        refused.contains("is a draft") && !refused.contains("form"),
         "{refused}"
     );
     desk.judge("developer", &["approve"]);
     let recorded = fs::read(desk.thread()).expect("the author's own verdict");
-    let early = desk.verdict(
-        "peer",
-        &[
-            URL,
-            "changes",
-            "--sha",
-            HEAD,
-            "--note",
-            "a race in the menu",
-        ],
-    );
-    let early = early.expect_err("a draft").to_string();
+    let says = |note: &str| {
+        let line = [URL, "changes", "--sha", HEAD, "--note", note];
+        desk.verdict("peer", &line)
+            .expect_err("a draft")
+            .to_string()
+    };
+    let work = Home::at(desk.case.home.path()).work().join("peer");
+    let form = ReviewForm::path(&work, &pull(URL), None);
+    let early = says("a race in the menu");
     assert!(
-        early.contains("is a draft") && early.contains("Your words are kept"),
+        early.contains("is a draft") && early.contains(&form.display().to_string()),
         "{early}"
+    );
+    let twice = says("another word");
+    assert!(
+        twice.contains("are not kept: your review lies in"),
+        "{twice}"
     );
     let after = fs::read(desk.thread()).expect("the thread");
     assert_eq!(after, recorded, "no verdict is recorded");
+    let text = fs::read_to_string(&form).expect("the form");
+    for part in ["a race in the menu", r#""decision": "changes""#, HEAD] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
 
     desk.github.drafts.clear();
-    let offered = desk.verdict("peer", &[URL]).expect("the words");
-    for part in ["a race in the menu", "changes", HEAD] {
-        assert!(offered.contains(part), "{part}: {offered}");
-    }
+    let mut out = Vec::new();
+    let handed = desk.verdict_by(&mut out, "peer", &["verdict", URL]);
+    let gaps = handed.expect_err("its words are in no field").to_string();
+    assert!(gaps.contains("the findings.words: "), "{gaps}");
     desk.judge("peer", &["approve"]);
-    let none = desk
-        .verdict("peer", &[URL])
-        .expect_err("nothing is kept")
-        .to_string();
-    assert!(none.starts_with("name the decision"), "{none}");
+    assert!(!form.exists(), "a verdict stands in its place");
+}
+
+/// Breaks: hand a form in while its request is a draft; take it away then; or leave out that its reviewer waits for the
+/// request.
+#[test]
+fn a_form_handed_in_on_a_draft_stays_and_waits() {
+    let mut desk = Desk::new();
+    desk.case.hire("auditor", "security-auditor");
+    let form = desk.form("auditor").expect("a form");
+    let waits = || ReviewForm::read(&form).expect("the form").draft;
+    assert!(!waits(), "the request is ready");
+    desk.github.drafts.insert(URL.to_owned());
+    let mut out = Vec::new();
+    let handed = desk.verdict_by(&mut out, "auditor", &["verdict", URL]);
+    let refused = handed.expect_err("a draft").to_string();
+    assert!(
+        refused.contains("is a draft")
+            && refused.contains("Your review stays in its form"),
+        "{refused}"
+    );
+    assert!(waits() && !desk.thread().exists());
+    desk.github.drafts.clear();
+    desk.form("auditor").expect("the form once more");
+    assert!(!waits(), "a take of the ready request");
 }
 
 /// A route agreement names no PR, so it prints no thread and sends nothing. Break: print a thread for any subject,

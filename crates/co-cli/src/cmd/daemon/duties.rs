@@ -19,7 +19,9 @@ mod design_asks;
 mod design_drafts;
 mod disk_clean;
 mod disk_space;
+mod draft_reviews;
 mod fence_tests;
+mod finished_folders;
 mod first_looks;
 mod follow_main;
 mod github_calls;
@@ -170,8 +172,16 @@ const TIMED: &[Timed] = &[
         start: |starting| starting.disk_space(),
     },
     Timed {
+        names: &["draft-reviews"],
+        start: |starting| starting.draft_reviews(),
+    },
+    Timed {
         names: &["fence-tests"],
         start: |starting| starting.fence_tests(),
+    },
+    Timed {
+        names: &["finished-folders"],
+        start: |starting| starting.finished_folders(),
     },
     Timed {
         names: &["first-looks"],

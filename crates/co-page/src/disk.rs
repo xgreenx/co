@@ -2,6 +2,8 @@
 //! found it, and what the last run deleted. A run begins at a press of the owner's, or by itself where the settings say so.
 
 use std::{
+    collections::BTreeMap,
+    fmt,
     io,
     panic::{
         self,
@@ -23,6 +25,7 @@ use co_core::{
     CommandRunner,
     Home,
     Refusal,
+    Replace as _,
     Whole as _,
     daemon::{
         Route,
@@ -34,12 +37,15 @@ use co_disk::{
     Closes,
     Disk,
     DiskRules,
+    EndsFolders,
+    Finished,
     FreesItself,
     Gone,
     Kind,
     KindName,
     Look,
     Ran,
+    Round,
     Run,
     RunLog,
     Stay,
@@ -47,13 +53,17 @@ use co_disk::{
     Unpressed,
     Users,
     UsersError,
+    Work,
 };
 use co_docker::{
     GaveBack,
     Machine,
     OwnersMachine,
 };
-use co_github::Part as Worker;
+use co_github::{
+    GitHub,
+    Part as Worker,
+};
 use co_messages::{
     button::Mark,
     messages::room::{
@@ -62,6 +72,7 @@ use co_messages::{
     },
     msg::press::routes::OwnersDisk,
 };
+use co_run::GITHUB;
 use co_shown::{
     Line,
     PageScreen,
@@ -194,6 +205,7 @@ impl ShownKind {
             KindName::Caches => ("Downloaded packages", true, false),
             KindName::Packages => ("Installed packages", true, true),
             KindName::Images => ("Docker images", false, true),
+            KindName::Folders => ("Finished folders", false, false),
         };
         let names: Vec<&str> =
             kind.goes.iter().map(|thing| thing.name.as_str()).collect();
@@ -432,6 +444,47 @@ impl FreesItself for DiskLooks {
                 })
                 .collect(),
         )
+    }
+}
+
+impl EndsFolders for DiskLooks {
+    fn round(
+        &self,
+        work: &Work,
+        asked: &BTreeMap<String, u64>,
+        github: &dyn GitHub,
+    ) -> Result<Option<Round>, Refusal> {
+        let looker = &self.0.looker;
+        let rules = DiskRules::on_main(&looker.build, &*looker.runner)?;
+        let Some(finished) = &rules.finished else {
+            return Ok(None);
+        };
+        if looker.stopped(None) {
+            return Ok(None);
+        }
+        let closed = looker.closes.closed()?;
+        let round = Finished {
+            disk: &looker.disk(&rules, None),
+            rules: finished,
+            github,
+            address: GITHUB,
+            users: &|| looker.users(),
+            closed: &*closed,
+            stopped: &|| looker.stopped(None),
+            work,
+            now: looker.clock.now(),
+        };
+        let log = RunLog::at(looker.log.with_file_name(Round::LOG));
+        let round = round
+            .round(asked, (!finished.only_names).then_some(&log))
+            .map_err(DiskLooker::unread)?;
+        let unkept = |error: &dyn fmt::Display| {
+            Refusal::new(format!("what became of the folders is not kept: {error}"))
+        };
+        let text = serde_json::to_vec(&round).map_err(|error| unkept(&error))?;
+        let file = looker.log.with_file_name(Round::FILE);
+        file.replace_with(&text).map_err(|error| unkept(&error))?;
+        Ok(Some(round))
     }
 }
 

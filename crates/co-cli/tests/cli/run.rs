@@ -1641,7 +1641,7 @@ fn a_name_of_the_base_stops_only_what_github_shows() {
     let shown = finds(&same, Readers::Anybody).expect("a find");
     assert!(shown.contains("notes.md:1: Lovelace"), "{shown}");
     let stays = finds(&new, Readers::Machine).expect("a find");
-    assert!(stays.ends_with("notes.md:1: LovelaceNew\n"), "{stays}");
+    assert!(stays.ends_with("notes.md:1: LovelaceNew"), "{stays}");
 }
 
 /// Break: say that the run waits before the line on GitHub, and who reads the last line alone takes it for refused.
@@ -2357,7 +2357,7 @@ fn a_clone_that_went_while_its_run_waited_costs_no_copy() {
     assert_eq!(fs::metadata(&laid).expect("the copy stands").ino(), before);
 }
 
-/// Breaks: start the run; refuse it and keep the output, though that could have made room; or say nothing of why.
+/// Breaks: start the run; have what was compiled there go for its room; or say nothing of why.
 #[test]
 fn no_run_starts_on_a_disk_under_its_floor() {
     let (company, case) = Case::copied("echo ran >> \"$HOME/journal\"");
@@ -2376,7 +2376,7 @@ fn no_run_starts_on_a_disk_under_its_floor() {
         "{listed}"
     );
     assert_eq!(case.journal(), "");
-    assert!(!target.exists());
+    assert!(target.exists());
 }
 
 /// Breaks: look for the file when the run is added; leave out a job, a thread, the words before it or a variable; go

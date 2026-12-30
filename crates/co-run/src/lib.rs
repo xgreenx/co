@@ -52,6 +52,7 @@ pub use away::{
     Ended,
     GITHUB,
     Goes,
+    Heads,
     Held,
     Host,
     Hosted,
@@ -158,6 +159,7 @@ pub use picked::{
 };
 pub use pinned::{
     Lacking,
+    OtherRust,
     Pinned,
 };
 pub use push::{

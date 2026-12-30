@@ -25,6 +25,7 @@ mod keys;
 mod layout;
 mod leaving;
 mod look;
+mod pages;
 mod picture;
 mod programs;
 mod reading;

@@ -93,6 +93,10 @@ impl Duty for LintGaps {
                     let Some(task) = index.task_of(&change.subject()).ok().flatten() else {
                         continue;
                     };
+                    // Nothing of a stranger's request is compiled by itself, and its author merges it.
+                    if task.outside.contains_key(&change) {
+                        continue;
+                    }
                     let passed = task.lints_passed.get(&change);
                     let passed = passed.map(|passed| passed.at(&head)).unwrap_or_default();
                     // A file that passes at this commit alone is told again at the next.
