@@ -111,8 +111,14 @@ impl Chat {
         stand_in.serve(move |request: Request<IgnoredAny>| {
             let mut read = reads.lock().unwrap_or_else(PoisonError::into_inner);
             match request.route.as_str() {
-                OpenRoute::NAME if read.is_empty() => Answer::of(&[Chat::item(&message)]),
-                OpenRoute::NAME => Answer::of::<[Item; 0]>(&[]),
+                OpenRoute::NAME => {
+                    let open: Vec<Item> = read
+                        .is_empty()
+                        .then(|| Chat::item(&message))
+                        .into_iter()
+                        .collect();
+                    Answer::of(&open)
+                }
                 ShowRoute::NAME => Answer::of(&message),
                 ReadRoute::NAME => {
                     read.push(message.message.envelope.id);
