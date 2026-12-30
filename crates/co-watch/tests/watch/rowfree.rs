@@ -863,7 +863,10 @@ fn a_question_ends_where_another_takes_the_row() {
     case.takes(LEAD, "dry-team-lead", &[]);
     assert_eq!(
         case.told_at("2026-12-17T14:30:00Z"),
-        [(LEAD.to_owned(), asks(AT))]
+        [(
+            LEAD.to_owned(),
+            asks(AT).replace("dry-peer", "dry-team-lead")
+        )]
     );
     assert_eq!(case.asked(), [""; 0]);
 }
