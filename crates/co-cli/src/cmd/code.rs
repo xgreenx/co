@@ -82,18 +82,20 @@ impl Indexed {
         };
         let daemon = Shelf::of(&company.state_dir()?, &here.repo);
         let runner = System::default();
-        let mut shelves = vec![daemon.pointed()];
+        // Its own last commit is told best: by the daemon, or by a build that somebody asked for.
+        let mut shelves = vec![daemon.clone(), daemon.pointed()];
         shelves.extend(own(&here));
-        let mut serves = daemon;
-        if !serves.holds(&head)? {
-            for shelf in shelves {
-                if shelf.holds(&head)? {
-                    serves = shelf;
-                    break;
-                }
+        let mut found = None;
+        for shelf in shelves {
+            if found.is_none() && shelf.holds(&head)? {
+                found = shelf.nearest_index(&here.clone, &head, &runner)?;
             }
         }
-        let Some(index) = serves.nearest_index(&here.clone, &head, &runner)? else {
+        if found.as_ref().is_none_or(|index| *index.commit() != head) {
+            let nearest = daemon.nearest_index(&here.clone, &head, &runner)?;
+            found = nearest.or(found);
+        }
+        let Some(index) = found else {
             return Ok(None);
         };
         let (index, differ) = index.laid_on(&here.clone, &runner).map_err(Refusal::of)?;
@@ -114,26 +116,25 @@ impl Indexed {
     /// The first line: which commit tells the callers, and of which files it does not know the newest code.
     fn begins(&self) -> String {
         let commit = self.index.commit().short_sha();
-        let differ = self.differ.len();
-        match differ {
+        let mut told = match self.differ.len() {
             0 => format!("The code of {commit}, by its index.\n"),
-            _ => format!(
+            differ => format!(
                 "The code as it stands in this folder. Who calls whom is read at {commit}: calls that came or went since are not known. \
                  Files that differ from that commit: {differ}.\n"
             ),
-        }
-    }
-
-    /// That it holds no `word`, and why code of that name may be there all the same.
-    fn lacks(&self, word: &str) -> String {
-        let mut told = format!(
-            "\nThe index of {} holds no `{word}`. `git grep` finds what is newer, or no code.\n",
-            self.index.commit().short_sha()
-        );
+        };
         for gap in self.index.gaps() {
             writeln!(told, "- {gap}").ok();
         }
         told
+    }
+
+    /// That it holds no `word`, and why code of that name may be there all the same.
+    fn lacks(&self, word: &str) -> String {
+        format!(
+            "\nThe index of {} holds no `{word}`. `git grep` finds what is newer than that, and what is no code.\n",
+            self.index.commit().short_sha()
+        )
     }
 
     /// What `names` mean, each with its code, and whether one of them means anything.

@@ -8,10 +8,7 @@ use std::{
     },
     fs,
     mem,
-    path::{
-        Path,
-        PathBuf,
-    },
+    path::Path,
 };
 
 use co_callers::{
@@ -82,7 +79,10 @@ impl<'a> ByName<'a> {
         let single = groups.into_iter().flat_map(Group::split).collect();
         let (whole, short) = self.shown.whole(single, &texts, room);
         for group in Group::joined(whole) {
-            told += &group.told(&texts, &mut self.shown).concat();
+            let stands = group.told(&texts, &mut self.shown);
+            // The item itself stands below its own name, and needs no other head.
+            let heads = usize::from(group.section == Section::Change);
+            told.extend(stands.into_iter().skip(heads));
         }
         let short = Group::joined(short);
         if !short.is_empty() {
@@ -104,23 +104,29 @@ impl<'a> ByName<'a> {
                     );
                 }
             }
-            let short = Group::all_in_lines(&short, left / LINES);
-            told.extend(short.into_iter().map(|line| line.text));
+            // Each kind has its share, so that many callers leave the tests theirs.
+            let share = left / LINES / short.len();
+            let short = short.iter().flat_map(|group| group.in_lines(share));
+            told.extend(short.map(|line| line.text));
         }
         told += &lines;
         self.left = self.left.saturating_sub(told.len());
         Ok(told)
     }
 
-    /// The text of each of `files` that is there.
+    /// The text of each of `files` that is there. A link that leads out of the folder is no code of it.
     fn texts(&self, files: BTreeSet<&str>) -> Result<BTreeMap<String, String>, Refusal> {
+        let failed = |path: &Path| {
+            let path = path.display().to_string();
+            move |error| Refusal::new(format!("{path}: {error}"))
+        };
+        let top = self.folder.canonicalize().map_err(failed(self.folder))?;
         let mut texts = BTreeMap::new();
         for file in files {
-            let path: PathBuf = self.folder.join(file);
-            let text = fs::read(&path)
-                .if_there()
-                .map_err(|error| Refusal::new(format!("{}: {error}", path.display())))?;
-            if let Some(text) = text {
+            let path = top.join(file);
+            let real = path.canonicalize().if_there().map_err(failed(&path))?;
+            if let Some(real) = real.filter(|real| real.starts_with(&top)) {
+                let text = fs::read(&real).map_err(failed(&real))?;
                 let text = String::from_utf8_lossy(&text).into_owned();
                 texts.insert(file.to_owned(), text);
             }

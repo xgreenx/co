@@ -1,0 +1,1 @@
+- **`co code <name>…` prints code by its name.** A function, a type or a constant stands whole, as it is in the folder, with who calls it, its types and the tests nearest to it. A file's name gives its outline, and `<file>:<line>` what stands there. A member who searches the code for a name that the index holds is told of the command once in a conversation.

@@ -97,7 +97,7 @@ pub enum Meant {
 /// What stands around an item that somebody asks for by name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Around {
-    /// It, as what a change would touch, and what it reaches.
+    /// It, as what a change would touch, and what it reaches, without the gaps of the index, which are the same for each.
     pub reaches: Reaches,
     /// Its tests.
     pub tests: NearTests,
@@ -248,7 +248,10 @@ impl Index {
             one.is_there() && one.is_named(last) && one.callers.iter().any(by_trait)
         });
         Around {
-            reaches: self.walk(&graph),
+            reaches: Reaches {
+                gaps: Vec::new(),
+                ..self.walk(&graph)
+            },
             tests: graph.tests(item.number),
             implemented: implemented
                 .map(|(number, one)| one.listed(number))

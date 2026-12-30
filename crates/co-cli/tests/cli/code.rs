@@ -4,6 +4,7 @@ use std::{
     error::Error,
     fs,
     io::Write as _,
+    os::unix::fs::symlink,
     path::PathBuf,
     process::{
         Command,
@@ -253,7 +254,7 @@ fn a_name_is_printed_with_its_callers_types_and_tests() -> Outcome {
 }
 
 /// Breaks: print a file that is being edited as the index's commit has it, or at its lines; print a function that went, or
-/// call one its caller; or say nothing of what the index does not know.
+/// call one its caller; print a file that lies elsewhere, behind a link; or say nothing of what the index does not know.
 #[test]
 fn code_is_printed_as_it_stands_in_the_folder() -> Outcome {
     let world = World::new()?;
@@ -275,9 +276,17 @@ fn code_is_printed_as_it_stands_in_the_folder() -> Outcome {
     let last = world.code(&["last"])?;
     assert_eq!(last.code, Some(1), "{last}");
     assert!(last.stdout.contains("holds no `last`"), "{last}");
-    fs::remove_file(world.clone.join("tests/all.rs"))?;
+    let tests = world.clone.join("tests/all.rs");
+    fs::remove_file(&tests)?;
     let start = world.code(&["start"])?;
     assert!(!start.stdout.contains("it_starts"), "{start}");
+    let elsewhere = world.folder.path().join("elsewhere.rs");
+    fs::write(&elsewhere, "secret\nsecret\nsecret\nsecret\n")?;
+    let main = world.clone.join("src/main.rs");
+    fs::remove_file(&main)?;
+    symlink(&elsewhere, &main)?;
+    let led = world.code(&["stop"])?;
+    assert!(!led.stdout.contains("secret"), "{led}");
     Ok(())
 }
 
