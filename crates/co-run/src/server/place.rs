@@ -41,6 +41,8 @@ pub(crate) struct Place {
     /// The notes on what was made there.
     pub(crate) made: PathBuf,
     pub(crate) lock: PathBuf,
+    /// The files while they are copied from another branch's folder.
+    new: PathBuf,
 }
 
 impl Place {
@@ -55,6 +57,7 @@ impl Place {
             top: all.join(line),
             made: all.join(format!("{line}{MADE}")),
             lock: all.join(format!("{line}.lock")),
+            new: all.join(format!("{line}.new")),
         }
     }
 
@@ -72,9 +75,7 @@ impl Place {
     /// folder that no run has now.
     pub(crate) fn begins(&self, runner: &dyn CommandRunner) -> Result<(), ServerError> {
         if !self.is_whole() {
-            let new = self.all.join(".new");
-            let new = Place::named(&new, "copy");
-            for folder in [&self.top, &self.made, &new.all] {
+            for folder in [&self.top, &self.made, &self.new] {
                 fs::remove_dir_all(folder)
                     .if_there()
                     .map_err(ServerError::at(folder))?;
@@ -95,9 +96,8 @@ impl Place {
                 };
                 copies(&last.made, &self.made)?;
                 // Under its own name only once it is whole.
-                fs::create_dir_all(&new.all).map_err(ServerError::at(&new.all))?;
-                copies(&last.top, &new.top)?;
-                fs::rename(&new.top, &self.top).map_err(ServerError::at(&self.top))?;
+                copies(&last.top, &self.new)?;
+                fs::rename(&self.new, &self.top).map_err(ServerError::at(&self.top))?;
                 break;
             }
         }

@@ -254,6 +254,48 @@ fn a_branch_keeps_what_it_built_and_a_new_one_begins_with_the_last() -> Outcome 
     Ok(())
 }
 
+/// Break: copy the folder for each new branch to one place.
+#[test]
+fn branches_that_begin_at_once_each_get_a_whole_folder() -> Outcome {
+    let world = World::new()?;
+    let many = "mkdir built; for ((n = 0; n < 3000; n++)); do echo $n > built/$n; done";
+    world.prints("main", many)?;
+    let tree = world.clone().tree()?;
+    let clone = world.clone();
+    let machines = (0..4).map(|_| world.machine());
+    let machines = machines.collect::<Outcome<Vec<_>>>()?;
+    let jobs = (0..4).map(|n| world.job(&format!("new-{n}"), &["ls", "built"], &tree));
+    let jobs = jobs.collect::<Outcome<Vec<_>>>()?;
+    let counts: Vec<_> = thread::scope(|all| {
+        let runs: Vec<_> = machines
+            .iter()
+            .zip(&jobs)
+            .map(|(machine, job)| {
+                let (files, waits) = (Tree(&clone, tree.clone()), world.at(&job.branch));
+                all.spawn(move || {
+                    let mut log = Vec::new();
+                    let ended = machine.run(
+                        job,
+                        &files,
+                        &waits,
+                        &mut [Part {
+                            command: &job.command,
+                            log: &mut log,
+                            offers: &mut Offers::default(),
+                        }],
+                    );
+                    let own = String::from_utf8_lossy(&log).into_owned();
+                    let built = own.lines().filter(|line| line.parse::<u16>().is_ok());
+                    (ended.is_ok(), built.count())
+                })
+            })
+            .collect();
+        runs.into_iter().map(|run| run.join().ok()).collect()
+    });
+    assert_eq!(counts, vec![Some((true, 3000)); 4]);
+    Ok(())
+}
+
 /// Breaks: let two runs into one folder; or be silent while one waits.
 #[test]
 fn a_run_waits_for_the_one_before_it_and_says_so() -> Outcome {
