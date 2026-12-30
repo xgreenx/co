@@ -744,7 +744,7 @@ fn the_lists_of_the_lock_are_written_before_it_is_known_who_works_on_what() -> O
         clock: Arc::new(SystemClock),
     };
     let mut duty = LockedSessions {
-        build: Build::at(build),
+        build,
         home: Home::at(case.home.path()),
         staff: Arc::clone(&case.staff),
     };
