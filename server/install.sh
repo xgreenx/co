@@ -10,8 +10,8 @@ co=$1 programs=$HOME/programs answers=$HOME/answers folder=$HOME/work/xgreenx/co
 mkdir -p "$programs" "$answers" "$HOME/checkout" "$folder" "$folder.made"
 exec 9> "$folder.lock"
 flock 9
-# Another call may have brought it while this one waited.
-[ ! -x "$programs/$co/co" ] || exit 0
+# Another call may have brought it while this one waited. Its files are read all the same: who sends them breaks off otherwise.
+[ ! -x "$programs/$co/co" ] || { cat > /dev/null; exit 0; }
 rm -rf "$folder.new"
 mkdir "$folder.new"
 tar -xf - -C "$folder.new"
