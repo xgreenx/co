@@ -1108,8 +1108,10 @@ impl Company<'_> {
                 stages: stages.clone(),
             };
             let board = co.board_of(write, open, &roster, known)?;
-            let goes_on = fresh.keeps_before(&board, &member.session, &worked);
-            if let Some(took) = worked.next.as_ref().filter(|_| !goes_on) {
+            let beside =
+                wanted.said.joins.is_none() && !worked.rows.is_empty();
+            let goes_on = beside && board.goes_on_beside(member, &wanted.moves);
+            if let Some(took) = &worked.next {
                 return Err(Refusal::new(format!(
                     "you took {took} and begin it in an empty conversation: take the next row there."
                 ))
@@ -1131,12 +1133,14 @@ impl Company<'_> {
                 wanted: &wanted,
                 waits: &board.waits,
                 board: Some(&board),
+                goes_on,
                 asked,
             };
             let took = co.take_in(write, task_id, &taking)?;
-            let anew =
-                wanted.said.joins.is_none() && !worked.rows.is_empty() && !goes_on;
-            Ok(Took { anew, ..took })
+            Ok(Took {
+                anew: beside && !goes_on,
+                ..took
+            })
         })
     }
 
@@ -1176,6 +1180,7 @@ impl Company<'_> {
             wanted,
             waits,
             board,
+            goes_on,
             asked,
         } = *taking;
         let one_named = |plan: &Plan, words: &str| {
@@ -1368,6 +1373,7 @@ impl Company<'_> {
                     .map(Repo::to_string)
                     .collect(),
                 word: None,
+                goes_on,
                 said: TakeSaid {
                     alone: said.alone.take(),
                     because: said.because.take(),

@@ -247,6 +247,7 @@ impl Case {
             row: row.to_owned(),
             repos: vec!["acme/company".to_owned()],
             word: None,
+            goes_on: false,
             said: TakeSaid::default(),
         });
     }

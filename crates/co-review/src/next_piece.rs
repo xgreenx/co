@@ -28,10 +28,7 @@ use serde::{
 };
 
 use crate::{
-    at_rest::{
-        Moved,
-        Moves,
-    },
+    at_rest::Moves,
     at_work::{
         AtRest,
         SENT_BACK,
@@ -257,7 +254,7 @@ impl Company<'_> {
     /// The next piece of the member that `looking` names, which [`Company::piece_reached`] records once the member has
     /// it. Only for a member the company names next pieces to, none under the owner's hold, and
     /// none before a fresh conversation that the company asks of it: its own rows that it can start and that
-    /// `co take` does not refuse it, none while a run for one of them goes on, else those that `co take` gives it, but for one it gave back, the free ones before
+    /// `co take` does not refuse it, else those that `co take` gives it, but for one it gave back, the free ones before
     /// those that name another member; of each, in the one order that rows are offered in. A free one is left out while as
     /// many others as the settings let hear at a time heard of it in the last [`OFFERED`].
     pub fn next_piece(
@@ -299,12 +296,6 @@ impl Company<'_> {
             .collect();
         let mut own = board.to_start(&stands);
         let mut rest = stands.at_rest();
-        // It goes on with that row once the run ends.
-        let runs =
-            |piece: &FreeRow| board.moved(piece, member, moves) == Some(Moved::Run);
-        if own.iter().any(runs) {
-            return Ok(None);
-        }
         own.retain(|piece| {
             let moved = board.moved(piece, member, moves);
             rest.0

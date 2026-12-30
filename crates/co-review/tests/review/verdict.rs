@@ -419,6 +419,7 @@ impl Bench {
             row: "Roof".to_owned(),
             repos: vec![REPO.to_owned()],
             word: None,
+            goes_on: false,
             said: TakeSaid::default(),
         };
         let joined = PrJoined {
@@ -499,6 +500,7 @@ fn who_took_a_row_that_the_request_carries_fills_no_review_seat() -> Outcome {
             row: row.to_owned(),
             repos: vec![REPO.to_owned()],
             word: None,
+            goes_on: false,
             said: TakeSaid::default(),
         })
     };
@@ -557,6 +559,7 @@ fn who_let_go_of_a_row_that_the_request_carries_fills_no_review_seat() -> Outcom
             row: "Menu".to_owned(),
             repos: vec![REPO.to_owned()],
             word: None,
+            goes_on: false,
             said: TakeSaid::default(),
         })
     };
@@ -1003,6 +1006,7 @@ fn the_files_at_the_last_verdict_say_whether_a_merge_ends_the_row() -> Outcome {
             row: "Menu".to_owned(),
             repos: Vec::new(),
             word: None,
+            goes_on: false,
             said: TakeSaid::default(),
         };
         let of_row = PrRow {

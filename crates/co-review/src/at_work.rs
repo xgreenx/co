@@ -105,8 +105,8 @@ impl fmt::Display for Hands<'_> {
 
 impl InWork {
     /// The pieces that keep a member from `row` of `task`: those it began, and for a free row also those that the plan
-    /// means for it. None that serves a feature of `row` keeps it, and none at all where it began one of those: a member
-    /// may hold every row of a feature.
+    /// means for it. None that serves a feature of `row` keeps it, and none at all where it began one of those: the plan may
+    /// mean every row of a feature for one member, who takes them one after another or into one request.
     fn against(&self, task: &Task, row: &Row) -> Vec<&FreeRow> {
         let begun = |one: &FreeRow| one.row.taker().is_some();
         let beside = |one: &FreeRow| one.task == task.id && one.row.shares_feature(row);
@@ -125,7 +125,8 @@ impl InWork {
         let begun: Vec<&FreeRow> = begun.collect();
         if !begun.is_empty() {
             return Some(Refusal::new(format!(
-                "you have {} in work: hand it in, or park it with `co leave`, before you take another row.",
+                "you have {} in work: hand it in or park it with `co leave` before you take another row, or \
+                 add `--joins <that row>` for one that goes into its request.",
                 Hands(begun)
             )));
         }

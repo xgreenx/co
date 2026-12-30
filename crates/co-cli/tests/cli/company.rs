@@ -1197,6 +1197,7 @@ impl Desk {
             row: row.to_owned(),
             repos: Vec::new(),
             word: None,
+            goes_on: false,
             said: TakeSaid::default(),
         };
         self.records([taken.into()]);

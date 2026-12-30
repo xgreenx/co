@@ -2232,6 +2232,7 @@ fn who_joined_a_row_of_another_task_holds_no_review_seat_of_the_request() {
         row: "Roof".to_owned(),
         repos: Vec::new(),
         word: None,
+        goes_on: false,
         said: TakeSaid::default(),
     };
     let joined = PrJoined {

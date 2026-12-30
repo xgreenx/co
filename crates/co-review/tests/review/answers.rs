@@ -910,6 +910,7 @@ fn the_task_of_a_new_pull_request_is_that_of_the_row_its_author_took() -> Outcom
         row: "A".to_owned(),
         repos: vec![SECOND_REPO.to_owned()],
         word: None,
+        goes_on: false,
         said: TakeSaid::default(),
     };
     case.desk.write_to(&second, "developer", elsewhere)?;

@@ -420,6 +420,31 @@ fn an_own_row_comes_before_a_free_one() -> Outcome {
     Ok(())
 }
 
+/// Break: name nothing while a run for one row goes on, and a row beside it that a review sent back stays unsaid.
+#[test]
+fn a_run_for_one_row_hides_only_what_is_not_begun() -> Outcome {
+    let desk = desk()?;
+    let taken = "dev-row (took; was free (developer))";
+    let beside = Beside {
+        moves: Moves {
+            runs: BTreeSet::from([(desk.id().clone(), Some("A".to_owned()))]),
+            ..Moves::default()
+        },
+        ..Beside::default()
+    };
+    for (second, expected) in [(taken, Some("B")), ("dev-row", None)] {
+        desk.plan(&[
+            ("A", taken, "any", "open"),
+            ("B", second, "any", "open"),
+            ("F", "free (developer)", "any", "open"),
+        ])?;
+        let piece = desk.piece_beside("dev-row", Ended, &beside)?;
+        let named = piece.map(|piece| piece.free.row.id().to_owned());
+        assert_eq!(named.as_deref(), expected, "{second}");
+    }
+    Ok(())
+}
+
 /// Breaks: name a row whose member waits for an answer about it; or let an ask from before the take, or one that is
 /// answered, keep it silent.
 #[test]

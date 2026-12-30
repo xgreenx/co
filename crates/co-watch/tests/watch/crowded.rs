@@ -2005,6 +2005,7 @@ impl Crowding {
             row: row.to_owned(),
             repos: Vec::new(),
             word: None,
+            goes_on: false,
             said: TakeSaid::default(),
         };
         let (tasks, by) = (&self.desk.tasks, session("local_developer"));

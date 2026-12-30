@@ -687,7 +687,7 @@ fn a_member_at_work_takes_nothing_but_a_mend() -> Outcome {
     for row in ["B", "C"] {
         let refused = take(&at_work, row, None).expect_err(row).to_string();
         assert!(
-            refused.contains("A in work: hand it in, or park it"),
+            refused.contains("A in work: hand it in or park it"),
             "{refused}"
         );
     }

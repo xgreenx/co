@@ -279,11 +279,19 @@ impl Board<'_> {
     /// What `member` has in work, without the rows that `moves` goes on with.
     pub(crate) fn in_hand(&self, member: &Member, moves: &Moves) -> InWork {
         let mut work = self.now(member).in_work();
-        work.rows.retain(|one| {
-            let moved = self.moved(one, member, moves);
-            !moved.is_some_and(Moved::is_known)
-        });
+        work.rows
+            .retain(|one| !self.goes_on_alone(one, member, moves));
         work
+    }
+
+    /// Whether `moves` is known to go on with `one`, so that its `member` may take another row.
+    pub(crate) fn goes_on_alone(
+        &self,
+        one: &FreeRow,
+        member: &Member,
+        moves: &Moves,
+    ) -> bool {
+        self.moved(one, member, moves).is_some_and(Moved::is_known)
     }
 
     /// What `member`, refused a row for `work`, reads of what may be about one of those and tells no row; empty without any.

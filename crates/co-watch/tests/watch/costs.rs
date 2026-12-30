@@ -479,6 +479,7 @@ impl Company {
                 row: "Menu".to_owned(),
                 repos: vec![REPO.to_owned()],
                 word: None,
+                goes_on: false,
                 said: TakeSaid::default(),
             };
             let row = PrRow {

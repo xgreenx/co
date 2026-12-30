@@ -2955,6 +2955,7 @@ impl Lab {
             row: "Cart".to_owned(),
             repos: Vec::new(),
             word: None,
+            goes_on: false,
             said: TakeSaid::default(),
         };
         store.append(

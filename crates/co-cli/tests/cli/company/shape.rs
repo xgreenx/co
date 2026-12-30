@@ -87,6 +87,7 @@ impl Desk {
             row: "Oven".into(),
             repos: Vec::new(),
             word: None,
+            goes_on: false,
             said: TakeSaid::default(),
         };
         let by = session("local_developer");
