@@ -28,7 +28,11 @@ use std::{
     },
 };
 
-use co_cli::cmd::hook::NOTED;
+use co_cli::cmd::hook::{
+    NOTED,
+    last::LastAct,
+    post::Conversation,
+};
 use co_core::{
     At,
     Build,
@@ -204,7 +208,8 @@ fn a_review_that_goes_on_elsewhere_ends_the_turn() -> Result<(), Box<dyn Error>>
 }
 
 /// Breaks: write to GitHub or into the store while the form has a gap; leave out a step; or open the request to its
-/// reviewers before its review and its merge line stand.
+/// reviewers before its review and its merge line stand. Of `--last`: end the turn with a call that wrote a form alone or was
+/// refused, or let it go on after the hand-in.
 #[test]
 fn a_request_is_handed_in_by_its_form_alone() -> Result<(), Box<dyn Error>> {
     let case = Case::new();
@@ -217,15 +222,18 @@ fn a_request_is_handed_in_by_its_form_alone() -> Result<(), Box<dyn Error>> {
     case.tells_of_a_draft()?;
     let row = format!("{}/Lock", case.task);
     let hand = || {
-        let words = ["pr", "hand", NEW, "--row", &row];
+        let words = ["pr", "hand", NEW, "--row", &row, "--last"];
         case.co("developer", &words, &checkout.path())
     };
     let request: PullRequestRef = NEW.parse()?;
+    let conversation: Conversation = "claude-developer".parse()?;
+    let last = LastAct::of(&Home::at(case.home.path()), &conversation);
     let nothing_is_written = |ran: &Ran| {
         let told = format!("{}{}", ran.out, ran.err);
         assert!(!case.task().prs.contains_key(&request), "{told}");
         assert_eq!(case.written(), Vec::<String>::new(), "{told}");
         assert!(case.sent.lock().expect("the messages").is_empty(), "{told}");
+        assert!(!last.take(), "the turn ends: {told}");
     };
 
     let first = hand();
@@ -260,6 +268,7 @@ fn a_request_is_handed_in_by_its_form_alone() -> Result<(), Box<dyn Error>> {
         "{}",
         handed.out
     );
+    assert!(last.take(), "the turn goes on");
 
     assert_eq!(
         fs::read_to_string(case.text())?.trim(),

@@ -55,6 +55,7 @@ use co_cli::{
         company::{
             CompanyArgs,
             Forms,
+            Leaves,
             VerdictReads,
         },
         daemon::{
@@ -1404,7 +1405,7 @@ impl Desk {
         out: &mut dyn Write,
         key: &str,
         args: &[&str],
-    ) -> Result<(), Refusal> {
+    ) -> Result<Leaves, Refusal> {
         let line = [&["verdict", self.case.task.as_str()], args].concat();
         self.verdict_by(out, key, &line)
     }
@@ -1415,7 +1416,7 @@ impl Desk {
         out: &mut dyn Write,
         key: &str,
         line: &[&str],
-    ) -> Result<(), Refusal> {
+    ) -> Result<Leaves, Refusal> {
         let CompanyArgs::Verdict(verdict) = action(line) else {
             panic!("{line:?} is no verdict");
         };

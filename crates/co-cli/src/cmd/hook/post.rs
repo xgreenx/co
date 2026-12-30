@@ -65,7 +65,9 @@ use crate::{
     Context,
     cmd::{
         hook::{
+            StopHook,
             call::ToolCall,
+            last::LastAct,
             lines::Lines,
             long::{
                 Answered,
@@ -440,6 +442,12 @@ pub enum Skipped {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Output {
+    /// `false` where the turn ends with this call; Claude Code runs no Stop hook then.
+    #[serde(rename = "continue", skip_serializing_if = "Option::is_none")]
+    goes_on: Option<bool>,
+    /// What the person reads of that end.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stop_reason: Option<&'static str>,
     hook_specific_output: Added,
 }
 
@@ -447,6 +455,8 @@ impl Output {
     /// `text` for the prompt or the tool call the hook event `event` reports.
     pub(crate) fn of(event: Event, text: String) -> Output {
         Output {
+            goes_on: None,
+            stop_reason: None,
             hook_specific_output: Added {
                 hook_event_name: event,
                 additional_context: Some(text).filter(|text| !text.is_empty()),
@@ -461,6 +471,13 @@ impl Output {
         self
     }
 
+    /// The same, where `ends` says that the turn ends with this call.
+    fn ending(mut self, ends: bool) -> Output {
+        self.goes_on = ends.then_some(false);
+        self.stop_reason = ends.then_some("The turn ends with its last act.");
+        self
+    }
+
     /// Whether it says nothing.
     fn is_empty(&self) -> bool {
         let Added {
@@ -468,7 +485,9 @@ impl Output {
             updated_tool_output,
             ..
         } = &self.hook_specific_output;
-        additional_context.is_none() && updated_tool_output.is_none()
+        self.goes_on.is_none()
+            && additional_context.is_none()
+            && updated_tool_output.is_none()
     }
 
     /// Prints it as the hook's answer.
@@ -510,11 +529,13 @@ impl PostHook {
     /// Prints what to add to the prompt or tool result for the hook's input `text`: where the messages the call read
     /// are when its output went to a file, the line of the trigger rule it fires, the messages with the line of the rule
     /// they fire, then the note the step needs; or nothing. With them goes what the conversation reads in place of a long
-    /// output. A part that fails adds nothing, with one line on standard
+    /// output. A turn whose last act this call was ends with it, where nothing was added and `co hook stop` would let it end;
+    /// else what that would say is added. A part that fails adds nothing, with one line on standard
     /// error, so the hook never holds a prompt or a tool's result.
     pub fn answer(self, ctx: &mut Context<'_>, text: &str) -> Result<ExitCode, Refusal> {
         let mut added = Vec::new();
         let mut event = Event::default();
+        let mut ends = false;
         // The tool part reads apart from the input's routing fields, so a tool's own shape never holds the messages; a
         // call it does not fit fires no rule.
         let mut call = serde_json::from_str::<ToolCall>(text).ok();
@@ -622,13 +643,36 @@ impl PostHook {
                         .ok();
                     }
                 }
-                additions.add_note(&steps, &mut added);
+                // Taken also where something was added: the note is of this call alone.
+                if call.as_ref().is_some_and(ToolCall::is_last)
+                    && LastAct::of(&home, &conversation).take()
+                    && added.is_empty()
+                {
+                    match (StopHook {}).decide(ctx, text) {
+                        Ok(reason) => {
+                            ends = reason.is_none();
+                            added.extend(reason);
+                        }
+                        Err(allowed) => {
+                            writeln!(
+                                io::stderr(),
+                                "co hook post: {allowed}; the turn goes on"
+                            )
+                            .ok();
+                        }
+                    }
+                }
+                if !ends {
+                    additions.add_note(&steps, &mut added);
+                }
             }
             Err(skipped) => {
                 writeln!(io::stderr(), "co hook post: {skipped}; nothing is added").ok();
             }
         }
-        let output = Output::of(event, added.join(GAP)).with(answered);
+        let output = Output::of(event, added.join(GAP))
+            .with(answered)
+            .ending(ends);
         if !output.is_empty() {
             output.print(ctx)?;
         }
