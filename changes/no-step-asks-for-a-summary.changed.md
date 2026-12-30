@@ -4,4 +4,5 @@
   (`--done`, `--left`, `--tried`, `--known`, `--changes`) can be left out; work without a clone
   still says with `--done` where it stands.
 - **The brief on new rows asks for no answer.** Before, each member had to write a line that it had begun, which its take
-  says. `co` still wakes the owner of a row once that can start.
+  says. `co` wakes the owner of a row once that can start, a new one that waits for nothing included.
+- **A long conversation is no longer replaced by an empty one while no summary stands of what was done in it.**

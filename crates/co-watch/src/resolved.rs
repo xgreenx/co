@@ -47,6 +47,7 @@ use co_store::{
     Wait,
     Waits,
     What,
+    holds_name,
     order::{
         OrderError,
         Orders,
@@ -745,6 +746,31 @@ impl Look {
                             Row::cut(&row.label)
                         );
                         tells.extend(self.to_owners(task, row, &text));
+                    }
+                    (
+                        None
+                        | Some(
+                            Mark::Ready(_)
+                            | Mark::Unpointed
+                            | Mark::Stepless
+                            | Mark::Featureless,
+                        ),
+                        Mark::Ready(_),
+                    ) if row.free_for().is_none() => {
+                        let text = format!(
+                            "{} row `{id}` names you and waits for nothing: it is yours to begin.\n{}",
+                            task.id,
+                            Row::cut(&row.label)
+                        );
+                        let mut owners = self.to_owners(task, row, &text);
+                        // Whoever the row named before heard of it then.
+                        if let Some(Mark::Ready(cell)) = was {
+                            owners.retain(|tell| {
+                                let owner = self.roster.by_session(&tell.address);
+                                !owner.is_some_and(|one| holds_name(cell, &one.name))
+                            });
+                        }
+                        tells.extend(owners);
                     }
                     _ => {}
                 }
