@@ -181,24 +181,23 @@ impl<G: GitHub> Teller<G> {
             return Ok(());
         };
         let url = pr.to_string();
-        for task in &linking {
+        let reviews = linking.iter().flat_map(|task| {
             let pushed = Pushed {
                 task,
                 url: pr,
                 head: &now.head,
             };
-            for review in pushed.reviews() {
-                let to = review.to_string();
-                let linked = Linked {
-                    task: task.id.clone(),
-                    to,
-                };
-                for one in told {
-                    let on = one.on(&url);
-                    if self.log.lies_at(&review, &on)? {
-                        let text = one.text(&linked, &url);
-                        self.log.once_on(&linked.to, &on, &text, Wake::Ride)?;
-                    }
+            let reviews = pushed.reviews().into_iter();
+            reviews.map(|review| (task.id.clone(), review))
+        });
+        for (task, review) in reviews {
+            let to = review.to_string();
+            let linked = Linked { task, to };
+            for one in told {
+                let on = one.on(&url);
+                if self.log.lies_at(&review, &on)? {
+                    let text = one.text(&linked, &url);
+                    self.log.once_on(&linked.to, &on, &text, Wake::Ride)?;
                 }
             }
         }
