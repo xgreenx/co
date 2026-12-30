@@ -1349,6 +1349,7 @@ impl Company<'_> {
                             && board.goes_on(&task, row)
                             && board.meets_needs(&task, row)
                             && !on_offer.contains(&(task.id.clone(), row.id().to_owned()))
+                            && !task.gave_back(row.id(), &member.name)
                             && !rows().any(|one| one.line == row.line)
                     });
                 let mut free: Vec<Row> = free.cloned().collect();

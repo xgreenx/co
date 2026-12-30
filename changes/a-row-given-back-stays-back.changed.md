@@ -1,0 +1,2 @@
+- **A small free row joins no take of the member who gave it back last.**
+- **A row that comes back to a member is named to them again as their next piece,** also on the same day.
