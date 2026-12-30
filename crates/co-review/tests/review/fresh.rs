@@ -508,6 +508,28 @@ fn a_first_take_is_for_the_stored_conversation_that_knows_its_row() -> Outcome {
     Ok(())
 }
 
+/// Dev-row goes on in an empty conversation and takes a row that the one before knows. Breaks: read the settings nowhere on the
+/// way to the take; or have the take not say what it leaves, and nobody exchanges the chat.
+#[test]
+fn a_take_by_the_settings_waits_for_the_stored_conversation() -> Outcome {
+    for (members, comes_back) in [("\"all\"", true), ("[]", false)] {
+        let build = TempDir::new()?;
+        let set = format!("for = {members}\nbegins = \"exchange-begins.jsonl\"\n");
+        let desk = desk(ForWhom::Every(Every::All))?;
+        let desk = desk.with_settings(build.path(), "exchange.toml", &set)?;
+        desk.plan(&[("A", "free (developer)", "any", "open")])?;
+        desk.begins("dev-row", "c-1", HEARD, false)?;
+        desk.gives("dev-row", &["A"])?;
+        desk.begins("dev-row", "c-2", HEARD, true)?;
+        let desk = desk.later();
+        assert_eq!(desk.begins_anew("A")?, comes_back, "{members}");
+        let took = [format!("took row `A` of {}", desk.task)];
+        let took = if comes_back { &took[..] } else { &[] };
+        assert_eq!(desk.over(None)?, took, "{members}");
+    }
+    Ok(())
+}
+
 /// A row that comes back to its member is taken in the conversation that knows it, whatever ended there since. Break: count
 /// any take after a row's end as the next piece.
 #[test]
