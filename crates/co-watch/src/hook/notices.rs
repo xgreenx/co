@@ -631,7 +631,7 @@ impl<G: GitHub> Teller<G> {
         for told in &told {
             untold = self.say(&linked, &url, told).and(untold);
         }
-        untold
+        self.tell_reviewers(pr, &told).and(untold)
     }
 
     /// Tells that `pr`, which no open task links, asks the owner's review, where somebody is told of such requests.

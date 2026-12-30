@@ -64,6 +64,7 @@ use co_github::{
     ReviewDecision,
     ReviewState,
     RollupState,
+    Spoken,
     Tips,
 };
 use tempfile::TempDir;
@@ -1022,6 +1023,34 @@ fn comment_note(author: &str, text: &str) -> Note {
         commit: false,
         text: text.into(),
     }
+}
+
+/// Breaks: lose the review or the line that a comment is of; or name a line that a push took away.
+#[test]
+fn a_comment_on_a_line_is_read_with_its_review_and_its_place() {
+    let on = |line: &str| {
+        let written = comment("bo", "User", "COLLABORATOR", "Why this order?");
+        let place = format!(
+            r#"{{"pull_request_review_id": 7, "path": "src/menu.rs", "line": {line}, "#
+        );
+        written.replacen('{', &place, 1)
+    };
+    let list = format!("[{}, {}]", on("3"), on("null"));
+    let script = ScriptedGh::new(&[Answer::ok(list)]);
+
+    let read = script.gh().inline(&reference(READABLE)).expect("the lines");
+
+    let spoken = |text: &str| Spoken {
+        review: Some(7),
+        note: comment_note("bo", text),
+    };
+    assert_eq!(
+        read,
+        [
+            spoken("src/menu.rs:3: Why this order?"),
+            spoken("src/menu.rs: Why this order?")
+        ]
+    );
 }
 
 /// A PR's conversation is its issue's comments, through every page, each the note the activity query makes of it.

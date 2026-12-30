@@ -82,6 +82,7 @@ use crate::github::{
         SearchHit,
         SearchKind,
         Settlement,
+        Spoken,
         Tips,
     },
     record::HeadRecord,
@@ -302,6 +303,9 @@ pub enum Read {
     Conversation {
         pr: PullRequestRef,
     },
+    Inline {
+        pr: PullRequestRef,
+    },
     ByInsider {
         pr: PullRequestRef,
         posted: PostId,
@@ -369,6 +373,7 @@ impl Read {
             | Read::MergedBelow { pr }
             | Read::Reviews { pr }
             | Read::Conversation { pr }
+            | Read::Inline { pr }
             | Read::ByInsider { pr, .. }
             | Read::PrText { pr }
             | Read::IssueText { issue: pr } => vec![&pr.repo],
@@ -406,6 +411,7 @@ impl Read {
             Read::MergedBelow { pr } => Told::whole(&github.merged_below(pr)?),
             Read::Reviews { pr } => Told::whole(&github.reviews(pr)?),
             Read::Conversation { pr } => Told::whole(&github.conversation(pr)?),
+            Read::Inline { pr } => Told::whole(&github.inline(pr)?),
             Read::ByInsider { pr, posted } => {
                 Told::whole(&github.by_insider(pr, *posted)?)
             }
@@ -885,6 +891,13 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         self.read(
             |github| github.conversation(pr),
             || Ok(Read::Conversation { pr: pr.clone() }),
+        )
+    }
+
+    fn inline(&self, pr: &PullRequestRef) -> Result<Vec<Spoken>> {
+        self.read(
+            |github| github.inline(pr),
+            || Ok(Read::Inline { pr: pr.clone() }),
         )
     }
 

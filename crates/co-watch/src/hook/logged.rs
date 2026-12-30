@@ -6,6 +6,7 @@ use co_messages::{
     messages::record::Wake,
     msg::acted::Named,
 };
+use co_store::action::Action;
 use std::{
     collections::{
         BTreeSet,
@@ -76,6 +77,16 @@ impl Logged {
             tracing::warn!(%member, error = %e, "co watch.github: where a notice goes was not read");
             Untold
         })
+    }
+
+    /// Whether a text for `action` about what `on` names would lie there now, where somebody reads. Untold when that did not read.
+    pub(crate) fn lies_at(
+        &self,
+        action: &Action,
+        on: &BTreeSet<Named>,
+    ) -> Result<bool, Untold> {
+        let action = action.to_string();
+        Ok(self.places(&action, on)?.contains(&action))
     }
 
     /// Whether anybody would read `text` for `member`: nobody reads what is for one who left the staff. Untold when that did not

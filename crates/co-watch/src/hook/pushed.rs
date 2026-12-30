@@ -8,9 +8,11 @@ use co_core::{
     ShortSha as _,
 };
 use co_store::{
+    action::Action,
     roster::Absent,
     task::{
         Carries,
+        Entry,
         Task,
     },
 };
@@ -87,6 +89,16 @@ impl<'p> Pushed<'p> {
                     && !gone.has(member)
             })
             .map(|(member, _)| member)
+            .collect()
+    }
+
+    /// The review of each role whose last reader judged this head.
+    pub(crate) fn reviews(&self) -> BTreeSet<Action> {
+        let thread = self.task.thread(&self.url.into());
+        let last = thread.iter().filter(|entry| entry.successor().is_none());
+        last.filter_map(Entry::review)
+            .filter(|verdict| verdict.sha.as_ref() == Some(self.head))
+            .map(|verdict| Action::review(verdict.role.clone(), self.url.clone().into()))
             .collect()
     }
 

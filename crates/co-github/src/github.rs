@@ -48,6 +48,7 @@ use std::{
         HashMap,
     },
     path::Path,
+    slice,
 };
 
 use co_core::{
@@ -95,6 +96,7 @@ use crate::github::{
         SearchHit,
         SearchKind,
         Settlement,
+        Spoken,
         Tips,
     },
     record::HeadRecord,
@@ -208,6 +210,29 @@ pub trait GitHub: Sync {
     fn reviews(&self, pr: &PullRequestRef) -> Result<Vec<GitHubReview>>;
     /// The comments on the PR's conversation, oldest first.
     fn conversation(&self, pr: &PullRequestRef) -> Result<Vec<Note>>;
+    /// The comments on lines of the PR's change, oldest first, whoever wrote them.
+    fn inline(&self, pr: &PullRequestRef) -> Result<Vec<Spoken>>;
+    /// What people of the repository wrote on the PR, oldest first: comments, reviews and what those say of single lines. None of
+    /// the company's own, and no commit. The lines are read only where a person gave a review.
+    fn spoken(&self, pr: &PullRequestRef) -> Result<Vec<Spoken>> {
+        let read = self.activity(slice::from_ref(pr))?.whole()?;
+        let notes = read.into_values().flat_map(|activity| activity.notes);
+        let mut spoken: Vec<Spoken> = notes
+            .filter(|note| note.asks() && !note.commit)
+            .map(|note| Spoken {
+                review: PostId::review(&note.url),
+                note,
+            })
+            .collect();
+        if spoken.iter().any(|one| one.review.is_some()) {
+            let inline = self.inline(pr)?.into_iter();
+            spoken.extend(inline.filter(|one| one.note.asks()));
+        }
+        // A review without words of its own says only what stands at its lines.
+        spoken.retain(|one| !one.note.text.trim().is_empty());
+        spoken.sort_by_key(|one| one.note.at);
+        Ok(spoken)
+    }
     /// Whether one of the repository's own people or our App wrote `posted` on `pr`, as GitHub tells this account.
     fn by_insider(&self, pr: &PullRequestRef, posted: PostId) -> Result<bool>;
     /// The texts of the PR by who wrote them: its title, description and change, which are its opener's, and the reviews

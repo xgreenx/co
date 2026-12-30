@@ -32,6 +32,7 @@ use crate::github::{
         FileDiff,
         GitHubReview,
         Note,
+        Spoken,
         WrittenBy,
     },
     stamp::Stamp,
@@ -293,6 +294,35 @@ impl From<Comment> for Note {
             url: comment.html_url,
             body,
         })
+    }
+}
+
+/// A comment on a line of a PR's change.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Inline {
+    pull_request_review_id: Option<u64>,
+    path: String,
+    /// None once a push took the line away, and for a comment on the whole file.
+    line: Option<u64>,
+    #[serde(flatten)]
+    comment: Comment,
+}
+
+impl From<Inline> for Spoken {
+    /// Its words begin with the place that they are about.
+    fn from(inline: Inline) -> Self {
+        let place = match inline.line {
+            Some(line) => format!("{}:{line}", inline.path),
+            None => inline.path,
+        };
+        let note = Note::from(inline.comment);
+        Spoken {
+            review: inline.pull_request_review_id,
+            note: Note {
+                text: format!("{place}: {}", note.text),
+                ..note
+            },
+        }
     }
 }
 

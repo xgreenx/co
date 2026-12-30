@@ -14,10 +14,12 @@ use std::{
 use co_core::{
     AskedMethod,
     At,
+    Beginning as _,
     Changed,
     Command,
     CommandRunner,
     Done,
+    EveryLine as _,
     PrState,
     PullRequestRef,
     Sha,
@@ -142,6 +144,16 @@ pub enum PostId {
 }
 
 impl PostId {
+    /// What the page of each kind of post has behind its pull request's link.
+    pub(crate) const PAGES: [&str; 3] =
+        ["#issuecomment-", "#discussion_r", "#pullrequestreview-"];
+
+    /// The review whose page `url` is.
+    pub(crate) fn review(url: &str) -> Option<u64> {
+        let (_, id) = url.split_once(Self::PAGES[2])?;
+        id.parse().ok()
+    }
+
     /// Its link on `pr`.
     pub fn on(self, pr: &PullRequestRef) -> String {
         match self {
@@ -657,6 +669,60 @@ impl Note {
     pub fn asks(&self) -> bool {
         self.says && self.member && !self.bot && !self.ours()
     }
+
+    /// The line that names it: who, when, its last edit and its page. One edited since has another.
+    pub fn heading(&self) -> String {
+        let edited = self.edited.map(|at| format!(", edited {at}"));
+        format!(
+            "- {} at {}{}, {}",
+            self.author,
+            self.at,
+            edited.unwrap_or_default(),
+            self.url
+        )
+    }
+
+    /// Each line of `text` that reads as the heading of what was written on a pull request. The words below one are quoted, so
+    /// none of theirs does.
+    pub fn headings(text: &str) -> impl Iterator<Item = &str> {
+        text.lines().filter(|line| {
+            line.starts_with("- ") && PostId::PAGES.iter().any(|page| line.contains(page))
+        })
+    }
+}
+
+/// A note with its words under its heading, each line of them quoted: they are what somebody wrote, and no line of theirs
+/// reads as another's.
+#[derive(Clone, Copy, Debug)]
+pub struct Words<'n>(pub &'n Note);
+
+impl Words<'_> {
+    /// The most characters of one note; its page has the rest.
+    const MOST: usize = 4000;
+}
+
+impl fmt::Display for Words<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Words(note) = self;
+        writeln!(f, "{}", note.heading())?;
+        let text = note.text.trim().beginning(Words::MOST);
+        text.every_line().into_iter().try_for_each(|line| {
+            let shown: String = line
+                .chars()
+                .filter(|sign| *sign == '\t' || !sign.is_control())
+                .collect();
+            writeln!(f, "{}", format!("  > {shown}").trim_end())
+        })
+    }
+}
+
+/// What a person of the repository wrote on a pull request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Spoken {
+    /// The review that it is of, by GitHub's id; none for a comment on the conversation.
+    pub review: Option<u64>,
+    /// Their words.
+    pub note: Note,
 }
 
 /// When we last pushed a commit of our own to a PR, merges of main aside, its notes oldest first, and who opened it.

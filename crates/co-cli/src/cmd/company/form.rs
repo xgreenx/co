@@ -1,6 +1,8 @@
 //! The form of a review: `co pr take` writes it, `co verdict <link>` hands it in.
 
 use std::{
+    collections::BTreeSet,
+    fmt,
     fs,
     io::Write,
     path::{
@@ -11,8 +13,10 @@ use std::{
 };
 
 use co_core::{
+    ChangeName,
     Decision,
     IfThere as _,
+    NamesChange as _,
     OfPath as _,
     PullRequestRef,
     Refusal,
@@ -26,6 +30,7 @@ use co_github::{
     GitHub,
     PullRequest,
     Source,
+    Words,
 };
 use co_messages::queue::{
     QueueCheck,
@@ -48,10 +53,12 @@ use co_review::{
         Reads,
     },
     reading::Reading,
+    verdict::Reviewer,
 };
 use co_store::{
     roster::Roster,
     store::Store,
+    task::Task,
 };
 
 use super::{
@@ -70,9 +77,15 @@ use crate::{
     Command,
     Context,
     about::About,
-    cmd::hook::{
-        post::Conversation,
-        seen::LOOKS,
+    cmd::{
+        hook::{
+            post::Conversation,
+            seen::{
+                LOOKS,
+                Seen,
+            },
+        },
+        msg::Print as _,
     },
 };
 
@@ -301,6 +314,135 @@ impl<'p> Forms<'p> {
     }
 }
 
+/// What a reviewer reads once its findings are written, one comment or one entry of the thread.
+struct Told {
+    /// Its first line, which no other one has.
+    heading: String,
+    text: String,
+}
+
+/// What stands on a request, its comments and its thread, that the conversation of its reviewer has not yet.
+struct Latest {
+    comments: Vec<Told>,
+    entries: Vec<Told>,
+    /// The file of the thread.
+    thread: PathBuf,
+    /// Whether it is written down that the conversation has them, so that they come once.
+    noted: bool,
+}
+
+impl Latest {
+    /// The most characters of all that is printed at once: a command's longer output does not stand whole in a conversation.
+    const MOST: usize = 25_000;
+
+    /// Of `pr`, for `reviewer`. What does not read is left out: a verdict waits for no answer of GitHub's.
+    fn of(
+        (place, store): (&crate::Company<'_>, &Store),
+        github: &impl GitHub,
+        (pr, reviewer): (&PullRequestRef, &Reviewer),
+    ) -> Latest {
+        let spoken = github.spoken(pr).unwrap_or_else(|error| {
+            tracing::warn!(%error, %pr, "what people wrote on it is not known");
+            Vec::new()
+        });
+        let comments = spoken.iter().map(|one| Told {
+            heading: one.note.heading(),
+            text: Words(&one.note).to_string(),
+        });
+        let mut comments: Vec<Told> = comments.collect();
+        let task = &reviewer.task;
+        let change = ChangeName::from(pr.clone());
+        let named = task
+            .first_name(&change.subject())
+            .change()
+            .unwrap_or(change);
+        let thread = store.root().join(&task.id).join(Task::thread_path(&named));
+        let mut entries = Vec::new();
+        // The author hears what is asked of it by message.
+        if !reviewer.is_author(pr) {
+            let file = fs::read_to_string(&thread).unwrap_or_else(|error| {
+                tracing::warn!(%error, %pr, "its thread is not read");
+                String::new()
+            });
+            let texts = task.thread_texts(&pr.into(), &file).into_iter();
+            let others = texts.filter(|(entry, _)| {
+                task.voice(entry) != reviewer.voice() || *entry.role() != reviewer.role
+            });
+            entries.extend(others.map(|(_, text)| Told {
+                heading: text.lines().next().unwrap_or_default().to_owned(),
+                text: format!("{text}\n"),
+            }));
+        }
+        let conversation = Conversation::of_env(place.env());
+        let seen = conversation.zip(place.home().ok());
+        let seen = seen.map(|(conversation, home)| Seen::of(home, &conversation));
+        let mut noted = false;
+        if let Some(seen) = seen {
+            let all = comments.iter().chain(&entries);
+            let all: Vec<String> = all.map(|one| one.heading.clone()).collect();
+            let has = seen.has(&all).unwrap_or_else(|error| {
+                tracing::warn!(%error, "what the conversation has of them is not known");
+                BTreeSet::new()
+            });
+            comments.retain(|one| !has.contains(&one.heading));
+            entries.retain(|one| !has.contains(&one.heading));
+            let new = comments.iter().chain(&entries);
+            match seen.told(new.map(|one| one.heading.as_str())) {
+                Ok(()) => noted = true,
+                Err(error) => {
+                    tracing::warn!(%error, "what stands on the request is not noted as told")
+                }
+            }
+        }
+        Latest {
+            comments,
+            entries,
+            thread,
+            noted,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.comments.is_empty() && self.entries.is_empty()
+    }
+}
+
+/// The comments first, then the newest entries of the thread that fit, in their order.
+impl fmt::Display for Latest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut room = Latest::MOST;
+        let mut fits = |one: &&Told| {
+            let left = room.checked_sub(one.text.chars().count());
+            room = left.unwrap_or_default();
+            left.is_some()
+        };
+        let newest = |all: usize, shown: usize| match all - shown {
+            0 => String::new(),
+            left => format!(", the newest {shown} of {}", shown + left),
+        };
+        let mut comments: Vec<&Told> =
+            self.comments.iter().rev().take_while(&mut fits).collect();
+        let mut entries: Vec<&Told> =
+            self.entries.iter().rev().take_while(&mut fits).collect();
+        comments.reverse();
+        entries.reverse();
+        if !self.comments.is_empty() {
+            let newest = newest(self.comments.len(), comments.len());
+            writeln!(f, "What people of the repository wrote on it{newest}:")?;
+            comments.iter().try_for_each(|one| f.write_str(&one.text))?;
+        }
+        if !self.entries.is_empty() {
+            let newest = newest(self.entries.len(), entries.len());
+            let thread = self.thread.display();
+            writeln!(f, "Its thread, {thread}{newest}:")?;
+            entries
+                .iter()
+                .try_for_each(|one| writeln!(f, "{}", one.text))?;
+        }
+        Ok(())
+    }
+}
+
 /// A form handed in: the verdict that it holds is recorded.
 pub struct HandIn {
     path: PathBuf,
@@ -429,6 +571,17 @@ impl HandIn {
                 form.request
             ))
         })?;
+        let co = place.acting(store)?;
+        let reviewer = co.reviewer(pr, said.on_behalf.as_deref())?;
+        let latest = Latest::of((place, store), reads.github, (pr, &reviewer));
+        out.print(&latest)?;
+        if latest.noted && !latest.is_empty() {
+            return Err(Refusal::new(format!(
+                "no verdict is recorded yet: what stands above was not in this conversation. Your review stays in its form, {}. Does \
+                 it stand? Then give the same command again; else change the form first.",
+                path.display()
+            )));
+        }
         let decision = form.decision();
         // One that the line named stands in the form too.
         let mut checks = checks;
@@ -441,6 +594,7 @@ impl HandIn {
             id: form.task,
             subject: Subject::PullRequest(form.request),
             typed: Some(findings),
+            has_thread: true,
             said: Said {
                 sha: Some(form.head),
                 checks: Keys(checks),

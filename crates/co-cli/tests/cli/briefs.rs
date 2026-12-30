@@ -4,6 +4,7 @@ use std::{
     error::Error,
     fs,
     io::Write as _,
+    path::Path,
     process::{
         Command,
         Stdio,
@@ -11,6 +12,7 @@ use std::{
 };
 
 use co_core::{
+    Home,
     HookRoom,
     PullRequestRef,
     daemon::{
@@ -22,13 +24,18 @@ use co_messages::{
     envelope::{
         PostRoute,
         Posted,
+        Received,
+        Sender,
         Sort,
     },
     msg::shown::Shown,
 };
-use co_review::state::{
-    Brief,
-    BriefsRoute,
+use co_review::{
+    kept::mark,
+    state::{
+        Brief,
+        BriefsRoute,
+    },
 };
 use serde::{
     Deserialize,
@@ -81,13 +88,24 @@ fn added(
     prompt: &str,
     stands: fn(u64) -> String,
 ) -> Result<String, Box<dyn Error>> {
-    let (home, tasks) = (short_home(), tempfile::tempdir()?);
+    let message = received("M-74001", Sort::Notice, words);
+    added_in(short_home().path(), message, prompt, stands)
+}
+
+/// The same of `message` in the home at `home`.
+fn added_in(
+    home: &Path,
+    message: Received,
+    prompt: &str,
+    stands: fn(u64) -> String,
+) -> Result<String, Box<dyn Error>> {
+    let tasks = tempfile::tempdir()?;
     fs::create_dir_all(tasks.path().join("T-0001"))?;
     let log = tasks.path().join("messages.jsonl");
     fs::write(&log, "")?;
     let posted = Posted {
         shown: Shown {
-            whole: vec![received("M-74001", Sort::Notice, words)],
+            whole: vec![message],
             named: Vec::new(),
         },
         pending: true,
@@ -97,7 +115,7 @@ fn added(
         staff: None,
     };
     let stand_in = StandIn {
-        home: home.path(),
+        home,
         tasks: tasks.path(),
     };
     stand_in.serve(move |request: Request<Asked>| {
@@ -123,7 +141,7 @@ fn added(
     );
     let mut hook = Command::new(env!("CARGO_BIN_EXE_co"))
         .args(["hook", "prompt"])
-        .env("HOME", home.path())
+        .env("HOME", home)
         .env("CO_STORE", tasks.path())
         .env("CLAUDE_CODE_HOST_SESSION_ID", "local_developer")
         .stdin(Stdio::piped())
@@ -160,6 +178,35 @@ fn a_request_that_a_message_or_its_prompt_names_comes_with_how_it_stands()
         added.find(&words) < added.find("as they stand now"),
         "{added}"
     );
+    Ok(())
+}
+
+/// Breaks: print at a review's hand-in once more what a message brought; or take a member's words for what `co` told of a request.
+#[test]
+fn what_people_wrote_counts_as_told_once_a_message_brings_it()
+-> Result<(), Box<dyn Error>> {
+    let home = short_home();
+    let kept = Home::at(home.path());
+    let project = kept.claude_projects().join("work");
+    fs::create_dir_all(&project)?;
+    fs::write(project.join("5f1c-a7.jsonl"), "{}\n")?;
+    let heading = |id: u64| {
+        let page = format!("{}#issuecomment-{id}", link(7));
+        format!("- bo at 2026-12-17T10:01:00+00:00, {page}")
+    };
+    let brought = |id: u64, sender: Sender| {
+        let words = format!("the latest updates:\n{}\n  > Why twice?", heading(id));
+        let mut message = received("M-74001", Sort::Notice, &words);
+        message.message.envelope.sender = sender;
+        message
+    };
+    let member = brought(1, Sender::Member("local_arch".parse()?));
+    for message in [member, brought(2, Sender::Watcher)] {
+        added_in(home.path(), message, "Go on.", |_| String::new())?;
+    }
+    let seen = fs::read_to_string(kept.cache("co/seen").join("5f1c-a7"))?;
+    assert!(seen.contains(&mark(&heading(2))), "{seen}");
+    assert_eq!(seen.lines().count(), 1, "{seen}");
     Ok(())
 }
 

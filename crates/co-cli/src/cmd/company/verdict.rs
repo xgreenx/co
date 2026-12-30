@@ -407,6 +407,7 @@ impl VerdictArgs {
                     id,
                     subject,
                     typed: said.typed()?,
+                    has_thread: false,
                     said,
                 })))
             }
@@ -535,6 +536,8 @@ pub struct Given {
     pub(crate) subject: Subject,
     /// Its typed fields, read.
     pub(crate) typed: Option<Findings>,
+    /// Whether its giver has the thread, with what others ask to change.
+    pub(crate) has_thread: bool,
     pub(crate) said: Said,
 }
 
@@ -1030,7 +1033,7 @@ impl Given {
         };
         let change = task.first_name(&self.subject).change();
         // First, so that nobody who reads that it is recorded and no further misses them.
-        if let Some(change) = &change {
+        if let Some(change) = change.as_ref().filter(|_| !self.has_thread) {
             out.print(Others::on(&task, change, voice, &recorded.body.role))?;
         }
         out.print(Recorded(&task, recorded.body))?;
