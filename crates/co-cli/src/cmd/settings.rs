@@ -529,8 +529,6 @@ pub enum Setting {
     Disk,
     /// The virtual machine Docker runs in.
     Docker,
-    /// What the rented machine for builds and tests has.
-    Server,
     /// Whose chats change their conversation by an exchange of its content.
     Exchange,
     /// How long the cache holds a conversation, when its summary is asked for, and from what length a team lead's begins anew.
@@ -579,6 +577,8 @@ pub enum Setting {
     Runs,
     /// What a change touches, by its lines.
     Scopes,
+    /// What the rented machine for builds and tests has.
+    Server,
     /// The question about the design of a new feature.
     Shape,
     /// The members whose containers get a label, the paths no Bash line may name, and the lock of macOS.
@@ -629,7 +629,6 @@ impl Setting {
         Setting::Deploys,
         Setting::Disk,
         Setting::Docker,
-        Setting::Server,
         Setting::Exchange,
         Setting::Fresh,
         Setting::Harness,
@@ -654,6 +653,7 @@ impl Setting {
         Setting::Runs,
         Setting::Scopes,
         Setting::SecondLook,
+        Setting::Server,
         Setting::Shape,
         Setting::Shell,
         Setting::Sizes,
@@ -934,7 +934,6 @@ impl Setting {
             Setting::Deploys => drop(DeployRow::all(build)?),
             Setting::Disk => drop(DiskRules::of(build)?),
             Setting::Docker => drop(DockerRules::of(build)?),
-            Setting::Server => drop(ServerTable::of(build)?),
             Setting::Exchange => {
                 if let Some(set) = Exchanges::of(build)? {
                     set.beginning(build)?;
@@ -966,6 +965,7 @@ impl Setting {
             Setting::SecondLook => drop(SecondLook::of(build)?),
             Setting::Roles => drop(WeeklyRuns::schedules(build)?),
             Setting::Runs => drop(WatchedRows::of(build)?),
+            Setting::Server => drop(ServerTable::of(build)?),
             Setting::Shape => drop(ShapeToml::of(build)?),
             Setting::Shell => drop(ShellToml::of(build)?),
             Setting::Sizes => drop(Sizes::of(build)?),
