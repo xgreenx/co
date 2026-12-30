@@ -5,10 +5,17 @@ use std::{
     ffi::OsStr,
 };
 
-use co_core::PrDecided;
+use co_core::{
+    MANAGER,
+    PrDecided,
+};
 use co_fixtures::{
     github::TRUNK,
-    staff::hired,
+    staff::{
+        NOON,
+        hired,
+        rest,
+    },
 };
 use co_github::{
     Compare,
@@ -18,6 +25,7 @@ use co_store::{
     action::Action,
     roster::{
         Began,
+        Change,
         Holds,
     },
 };
@@ -800,6 +808,33 @@ fn why_a_request_is_critical_goes_past_a_lead_who_is_off() {
     let sent = desk.sent.0.lock().expect("the messages");
     let to: Vec<_> = sent.iter().map(|told| told.address.as_str()).collect();
     assert_eq!(to, ["local_manager"]);
+}
+
+/// Break: send it to the role of the team lead, whose members at rest take nothing, and nobody hears why.
+#[test]
+fn why_a_request_is_critical_goes_to_the_managers_while_its_leads_rest()
+-> Result<(), Box<dyn Error>> {
+    let desk = Desk::new();
+    let mut staff = Vec::new();
+    for role in ["team-lead", "manager"] {
+        let name = format!("dry-{role}");
+        staff.push(hired(NOON, &format!("local_{role}"), &name, role));
+        staff.push(Change::Rest(rest(&name, NOON)).line()?);
+    }
+    desk.case
+        .folder
+        .store()
+        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(staff.clone()))?;
+
+    desk.judge(
+        "security-auditor",
+        &["approve", "--critical", "it says who may merge"],
+    );
+
+    let sent = desk.sent.0.lock().expect("the messages");
+    let to: Vec<_> = sent.iter().map(|told| told.address.as_str()).collect();
+    assert_eq!(to, [MANAGER]);
+    Ok(())
 }
 
 /// Breaks: print what others ask to change below what was recorded; print it to the author too; hold the approve back.
