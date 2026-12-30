@@ -418,7 +418,7 @@ impl Command for HandArgs {
             hands_in.opened.read.head_sha
         ))?;
         let HandsIn { ctx, opened, .. } = &mut hands_in;
-        ctx.tells_brief(&url, &opened.read.head_sha);
+        ctx.tells_brief(url, &opened.read.head_sha);
         if self.last && hands_in.leaves == Leaves::Nothing {
             hands_in.ctx.company.note_last_act();
         }
