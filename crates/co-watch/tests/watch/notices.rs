@@ -259,6 +259,7 @@ struct Notes {
     told: Sender<Heard>,
     logged: Logged,
     places: Places,
+    gone: Gone,
     held: Option<Mutex<Receiver<()>>>,
     refusing: Arc<AtomicUsize>,
     panicking: Arc<AtomicUsize>,
@@ -283,6 +284,9 @@ impl Notify for Notes {
             .panicking
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
         assert!(panics.is_err(), "the notice log panicked");
+        if self.gone.lock().whole().contains(member) {
+            return Err(Refusal::new(format!("no member {member}")));
+        }
         let mut logged = self.logged.lock().expect("an unpoisoned log");
         logged
             .entry(text.to_owned())
@@ -303,6 +307,9 @@ impl Notify for Notes {
         member: &str,
         _: &BTreeSet<Named>,
     ) -> Result<HashSet<String>, Refusal> {
+        if self.gone.lock().whole().contains(member) {
+            return Ok(HashSet::new());
+        }
         let place = self.places.lock().whole().get(member).cloned();
         Ok(HashSet::from([place.map_or_else(
             || member.to_owned(),
@@ -392,6 +399,8 @@ impl CommandRunner for Prints {
 type Logged = Arc<Mutex<HashMap<String, HashSet<String>>>>;
 /// The piece at which each member would get a notice now.
 type Places = Arc<Mutex<HashMap<String, Action>>>;
+/// Who left the staff, whom no notice reaches.
+type Gone = Arc<Mutex<HashSet<String>>>;
 
 /// No ask waits on any PR.
 pub(crate) struct NoParks;
@@ -512,6 +521,7 @@ pub(crate) struct Ground {
     pub(crate) github: Arc<FakeGitHub>,
     logged: Logged,
     places: Places,
+    pub(crate) gone: Gone,
     home: Home,
     reviewing: Live<Option<String>>,
     issues: Live<Option<WatchedIssues>>,
@@ -533,6 +543,7 @@ impl Ground {
             github: Arc::new(github),
             logged: Logged::default(),
             places: Places::default(),
+            gone: Gone::default(),
             home: Home::at(folder.suite().root().join("home")),
             reviewing: Live::default(),
             issues: Some(watched_issues()).into(),
@@ -590,6 +601,7 @@ impl Worker {
             told: send,
             logged: Arc::clone(&on.logged),
             places: Arc::clone(&on.places),
+            gone: Arc::clone(&on.gone),
             held: held.then(|| Mutex::new(releases)),
             refusing: Arc::clone(&refusing),
             panicking: Arc::clone(&panicking),

@@ -63,11 +63,25 @@ impl Logged {
         }
         // Where it would go now, at a piece or to a lead, it is already.
         let to = to.clone();
-        let places = self.notify.places(member, on).map_err(|e| {
+        Ok(!to.is_disjoint(&self.places(member, on)?))
+    }
+
+    /// Where a text for `member` about what `on` names would go now. Untold when that did not read.
+    fn places(
+        &self,
+        member: &str,
+        on: &BTreeSet<Named>,
+    ) -> Result<HashSet<String>, Untold> {
+        self.notify.places(member, on).map_err(|e| {
             tracing::warn!(%member, error = %e, "co watch.github: where a notice goes was not read");
             Untold
-        })?;
-        Ok(!to.is_disjoint(&places))
+        })
+    }
+
+    /// Whether anybody would read `text` for `member`: nobody reads what is for one who left the staff. Untold when that did not
+    /// read.
+    pub(crate) fn reaches(&self, member: &str, text: &str) -> Result<bool, Untold> {
+        Ok(!self.places(member, &Named::in_text(text))?.is_empty())
     }
 
     /// Whether any member was told a text that opens with `opening`. Untold when the log did not read.
