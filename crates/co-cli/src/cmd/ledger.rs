@@ -383,7 +383,8 @@ impl Command for LedgerArgs {
                 ..
             }) => {
                 let answered = end.run(&writes()?)?;
-                format!("{answered}{}", told(answered.told))
+                let said = answered.to_string();
+                said + &told(answered.told)
             }
             LedgerArgs::Note(note) => {
                 let pen = writes()?;

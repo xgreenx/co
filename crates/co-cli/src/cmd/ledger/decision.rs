@@ -841,7 +841,7 @@ impl Office<'_> {
                 task: id.clone(),
                 row: rows.next()?.id().to_owned(),
             };
-            Some((member, row))
+            Some((member.clone(), row))
         };
         under.retain(|member| {
             let on = || {
@@ -856,7 +856,7 @@ impl Office<'_> {
         });
         let directory = Directory::load(self.store)?;
         let released = under.iter().filter_map(of).map(|(member, row)| {
-            let address = self.reads_of(&directory, member, &row)?;
+            let address = self.reads_of(&directory, &member, &row)?;
             Ok(Released { row, address })
         });
         released.collect()
