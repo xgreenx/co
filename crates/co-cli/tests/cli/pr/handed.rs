@@ -119,7 +119,9 @@ impl Case {
     fn takes(&self, folder: &Path) -> String {
         let ran = self.co("peer", &["pr", "take", NEW], folder);
         assert_eq!(ran.code, Some(0), "{}{}", ran.out, ran.err);
-        assert!(ran.out.starts_with(TAKEN), "{}", ran.out);
+        // Its files, or why there are none, stand before the ask.
+        assert!(ran.out.starts_with("The change "), "{}", ran.out);
+        assert!(ran.out.contains(TAKEN), "{}", ran.out);
         ran.out
     }
 }
@@ -293,7 +295,8 @@ fn a_hand_in_waits_for_a_push_to_its_branch() -> Result<(), Box<dyn Error>> {
 
 /// Breaks: write the form's text over one that was edited on GitHub since; send a merge line twice; or keep the first line
 /// where its author changed what the merge waits for, who merges it or what it is good for, at the same head; or keep the
-/// first review or how to see the row live where its author changed that, or write one of them twice.
+/// first review or how to see the row live where its author changed that, or write one of them twice; put the form's words on
+/// how to see the row live over newer ones; or write a review again for a finding that it leaves open.
 #[test]
 fn a_second_call_hands_in_what_changed_in_the_form() -> Result<(), Box<dyn Error>> {
     let case = Case::new();
@@ -381,10 +384,48 @@ fn a_second_call_hands_in_what_changed_in_the_form() -> Result<(), Box<dyn Error
         assert_eq!(look.how, "co costs --all", "{call}");
     }
     assert_eq!(reviews(), first + 1, "the review is the same");
+
+    let newer = [
+        "pr", "link", &case.task, NEW, "--row", "Lock", "--look", "co usage", "--shows",
+        "a sum",
+    ];
+    let ran = case.co("developer", &newer, &checkout.path());
+    assert_eq!(ran.code, Some(0), "{}{}", ran.out, ran.err);
+    let left: &[(&str, &str)] = &[];
+    let emptied = [
+        (r#""look":"co usage""#, r#""look":"""#),
+        (r#""shows":"a sum""#, r#""shows":"""#),
+    ];
+    let changed = [("co usage", "co usage --all")];
+    for (change, how) in [
+        (left, "co usage"),
+        (&emptied, "co usage"),
+        (&changed, "co usage --all"),
+    ] {
+        writes(change)?;
+        hand();
+        let task = case.task();
+        let look = task.look_of("Lock").ok_or("nobody said how to see it")?;
+        let said = (look.how.as_str(), look.shows.as_str());
+        assert_eq!(said, (how, "a sum"), "{change:?}");
+    }
+
+    let found = r#""findings": [{"where": "docs/flow.md:1", "text": "a typo that a crafted case meets, a small fix", "severity": "low", "trigger": "crafted", "fix": "small", "rule": "RC-01"}]"#;
+    writes(&[(r#""findings": []"#, found)])?;
+    hand();
+    assert_eq!(reviews(), first + 2, "with a finding");
+    let words = ["pr", "hand", NEW, "--row", &row];
+    let asked = case.co("developer", &words, &checkout.path());
+    assert_ne!(asked.code, Some(0), "is it mended? {}", asked.out);
+    writes(&[(r#""fixed":null"#, r#""fixed":false"#)])?;
+    for call in ["answered", "handed in"] {
+        hand();
+        assert_eq!(reviews(), first + 2, "{call}");
+    }
     Ok(())
 }
 
-/// Breaks: give a review without its change or its form; name a file that is not there; empty what its reviewer filled in at a
+/// Breaks: give a review without its change or its form; name its files behind what the ask says; name a file that is not there; empty what its reviewer filled in at a
 /// second take; bring the form to a new head without naming the findings to look at again; keep a folder that is no clone of the request's repository as the one it was read in; or refuse the review, whose seat is taken, where GitHub does not answer.
 #[test]
 fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>> {
@@ -407,6 +448,8 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
     let first = parts.first().ok_or_else(|| format!("no part: {told}"))?;
     assert!(first.contains(&format!("head: {head}")), "{first}");
     assert!(parts.concat().contains("-one\n+two"), "{told}");
+    let last = format!("Other code at this head: `git show '{head}:<path>'`\n");
+    assert!(told.ends_with(&last), "{told}");
     let form = |told: &str| {
         let mut lines = told.lines();
         let form = lines.find_map(|line| line.strip_prefix("Your review's form: "));

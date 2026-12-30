@@ -14,7 +14,6 @@ use co_store::task::{
     NoCarry,
     Tasks as _,
     Turn,
-    Who,
 };
 
 use crate::{
@@ -65,13 +64,13 @@ fn a_change_of_the_only_member_merges_by_the_owners_yes() -> Outcome {
         why.contains(&format!("co yes {change} --sha {head}")),
         "{why}"
     );
-    assert_ne!(shop.turn_of(change)?.who, Who::Merge);
+    assert!(!shop.turn_of(change)?.is_complete());
 
     let other = shop.yes(change, &"a".repeat(40))?.refused();
     assert!(other.contains("read what is new there first"), "{other}");
     shop.yes(change, &head)??;
     let turn = shop.turn_of(change)?;
-    assert_eq!((turn.who, turn.missing), (Who::Merge, vec![]));
+    assert_eq!((turn.is_complete(), turn.missing), (true, vec![]));
     let task = shop.desk.store().load(&shop.desk.task)?;
     let given = task.events.last().ok_or("no event")?;
     assert_eq!(given.session, OWNER_WORD);
