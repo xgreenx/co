@@ -6,8 +6,10 @@ use std::{
 };
 
 use co_core::{
+    AsSeen as _,
     Command,
     CommandRunner,
+    Done,
     Refuses,
     RunError,
 };
@@ -103,9 +105,22 @@ impl Setup<'_> {
             .ok_or_else(|| SetupError::Keyless(self.login.clone()))
     }
 
+    /// The public key that hands in runs, by its private one; none before that was made.
+    pub fn known_run_key(&self) -> Result<Option<String>, SetupError> {
+        let path = self.folder.run_key();
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let path = path.display().to_string();
+        let words = ["ssh-keygen", "-y", "-f", &path];
+        let command = Command::new(words.map(str::to_owned), SHOWS);
+        let shown = self.runner.run(&command)?.checked()?;
+        Ok(Some(String::from_utf8_lossy(&shown.stdout).into_owned()))
+    }
+
     /// The public key that hands in runs, made where the folder has none.
     pub fn run_key(&self) -> Result<String, SetupError> {
-        if let Some(key) = self.folder.run_key_public()? {
+        if let Some(key) = self.known_run_key()? {
             return Ok(key);
         }
         let path = self.folder.run_key().display().to_string();
@@ -123,7 +138,7 @@ impl Setup<'_> {
         ];
         let command = Command::new(words.map(str::to_owned), SHOWS);
         self.runner.run(&command)?.checked()?;
-        Ok(self.folder.run_key_public()?.unwrap_or_default())
+        Ok(self.known_run_key()?.unwrap_or_default())
     }
 
     /// Which of `needs` the machine lacks. One call asks for all: as whoever sets it up, or as the user of the runs, who can't
@@ -141,7 +156,7 @@ impl Setup<'_> {
             ));
         }
         script.push_str(&format!("echo {ASKED}\n"));
-        let answer = self.runner.run(&self.call(script, ASKS))?.checked()?;
+        let answer = self.hears(script, ASKS)?.checked()?;
         let answer = String::from_utf8_lossy(&answer.stdout).into_owned();
         if answer.lines().last() != Some(ASKED) {
             return Err(SetupError::Cut);
@@ -163,7 +178,7 @@ impl Setup<'_> {
         let script = format!(
             "exec 2>&1 < /dev/null\nbash -euo pipefail -c {brings} || exit\nbash -euo pipefail -c {stands}\n"
         );
-        let done = self.runner.run(&self.call(script, BRINGS))?;
+        let done = self.hears(script, BRINGS)?;
         if done.succeeded() {
             return Ok(());
         }
@@ -174,6 +189,17 @@ impl Setup<'_> {
         Err(SetupError::Lacks {
             name: need.name.clone(),
             said: said[last..].join("\n"),
+        })
+    }
+
+    /// What the machine answers to `script`, without what would steer a terminal: a run can put words of its own there.
+    fn hears(&self, script: String, deadline: Duration) -> Result<Done, SetupError> {
+        let done = self.runner.run(&self.call(script, deadline))?;
+        let plain = |said: &[u8]| String::from_utf8_lossy(said).shown().into_bytes();
+        Ok(Done {
+            stdout: plain(&done.stdout),
+            stderr: plain(&done.stderr),
+            ..done
         })
     }
 

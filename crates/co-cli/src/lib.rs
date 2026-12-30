@@ -828,7 +828,7 @@ impl Cli {
                         | RunCommand::Stop(_)
                 )
                 | Area::Callers(CallersArgs::Make(_))
-                | Area::Server(ServerCommand::Run(_))
+                | Area::Server(ServerCommand::Run(_) | ServerCommand::Prepare(_))
                 | Area::Start(_)
                 | Area::Agent(_)
                 | Area::Research(ResearchCommand::Run { .. })

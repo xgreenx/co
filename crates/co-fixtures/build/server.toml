@@ -37,7 +37,7 @@ unpack = "folder"
 # stands = "dpkg-query -W libnss3"
 # brings = "apt-get install -yq libnss3"
 
-# What the runs of a repository need. `made` stands before the command starts and is made again once a file of `from` changed;
+# What the runs of a repository need. No run reads it yet: the script of `starts` alone sets all of this. `made` stands before the command starts and is made again once a file of `from` changed;
 # `when` is a pattern on the words a member typed. `toolchain` is for a repository without a `rust-toolchain.toml`, `database`
 # the variable that names an empty database, and `alone` a name that one run holds at a time.
 [repository."ada/engine"]

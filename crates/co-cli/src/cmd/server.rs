@@ -105,7 +105,7 @@ impl Desk {
         })
     }
 
-    fn needs(&self, login: &Login, run_key: &str) -> Result<Needs, Refusal> {
+    fn needs(&self, login: Option<&Login>, run_key: &str) -> Result<Needs, Refusal> {
         Needs::of(&self.table, login, &self.starts, run_key)
             .map_err(|error| Refusal::new(format!("server.toml: {error}")))
     }
@@ -124,7 +124,7 @@ impl PrepareArgs {
             return match *expected == shown {
                 true => Ok(()),
                 false => Err(Refusal::new(format!(
-                    "{} shows the fingerprint {shown}, not {expected}: somebody else may answer there",
+                    "{} shows another fingerprint than {expected}: somebody else may answer there",
                     self.login
                 ))),
             };
@@ -134,8 +134,7 @@ impl PrepareArgs {
         }
         if !io::stdin().is_terminal() {
             return Err(Refusal::new(format!(
-                "{} shows the fingerprint {shown}. Compare it with the one in your provider's panel, then add \
-                 `--fingerprint <that one>`",
+                "nobody is here to say that {} is your machine: add `--fingerprint <the one that your provider's panel shows>`",
                 self.login
             )));
         }
@@ -170,6 +169,7 @@ impl PrepareArgs {
         };
         let key = server.shown()?;
         let known = desk.folder.host_key()?;
+        // A caller without a terminal hears no fingerprint from here: it would hand back the one that it was shown.
         self.agrees(&key, known.as_ref(), ctx)?;
         let same = known.as_ref() == Some(&key)
             && desk.folder.address()? == Some(self.login.address);
@@ -177,9 +177,11 @@ impl PrepareArgs {
         if !same {
             server.folder = &next;
         }
-        server.folder.trust(&self.login, &key)?;
-        let needs = desk.needs(&self.login, &server.run_key()?)?;
-        for need in server.answers(&needs)?.lacks {
+        server.folder.trust(&key)?;
+        let needs = desk.needs(Some(&self.login), &server.run_key()?)?;
+        let answer = server.answers(&needs)?;
+        server.folder.let_in(&self.login)?;
+        for need in answer.lacks {
             ctx.out.print(format_args!("brings {}\n", need.name))?;
             server.bring(need)?;
         }
@@ -227,9 +229,8 @@ impl ServerCommand {
             setup_key: desk.folder.setup_key(),
             login: login.clone().unwrap_or_else(|| Login::of_runs(address)),
         };
-        let run_key = desk.folder.run_key_public()?.unwrap_or_default();
-        let needs =
-            desk.needs(&login.unwrap_or_else(|| Login::of_runs(address)), &run_key)?;
+        let run_key = server.known_run_key()?.unwrap_or_default();
+        let needs = desk.needs(login.as_ref(), &run_key)?;
         let answer = match server.answers(&needs) {
             Ok(answer) => answer,
             // Whoever set it up may have a key that this account lacks.
@@ -244,7 +245,7 @@ impl ServerCommand {
         }
         for need in &answer.unasked {
             ctx.out.print(format_args!(
-                "not asked, since root alone can: {}\n",
+                "not asked, since it takes whoever sets the machine up: {}\n",
                 need.name
             ))?;
         }

@@ -78,8 +78,8 @@ impl ServerFolder {
         Ok(known.and_then(|text| text.lines().find_map(|line| line.parse().ok())))
     }
 
-    /// Keeps who set up the machine, and the key it shows. No run goes there by this.
-    pub fn trust(&self, login: &Login, key: &HostKey) -> Result<(), FolderError> {
+    /// Keeps the key that the machine shows. No run goes there by this.
+    pub fn trust(&self, key: &HostKey) -> Result<(), FolderError> {
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -88,7 +88,11 @@ impl ServerFolder {
                 path: self.0.clone(),
                 why,
             })?;
-        self.write("known_hosts", &key.line(HOST))?;
+        self.write("known_hosts", &key.line(HOST))
+    }
+
+    /// Keeps who sets the machine up, once it let them in.
+    pub fn let_in(&self, login: &Login) -> Result<(), FolderError> {
         self.write("login", &format!("{login}\n"))
     }
 
@@ -126,17 +130,9 @@ impl ServerFolder {
             .transpose()
     }
 
-    /// The private key that hands in runs; its public half stands beside it, as `run-key.pub`.
+    /// The private key that hands in runs.
     pub(crate) fn run_key(&self) -> PathBuf {
         self.file("run-key")
-    }
-
-    /// The public half of [`ServerFolder::run_key`]; none where that one is not there.
-    pub fn run_key_public(&self) -> Result<Option<String>, FolderError> {
-        match self.run_key().is_file() {
-            true => self.read("run-key.pub"),
-            false => Ok(None),
-        }
     }
 
     /// The key that signs in to set the machine up, where the folder holds one; else it is one of the account's own.

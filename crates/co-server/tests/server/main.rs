@@ -83,8 +83,13 @@ impl Company {
         );
         let table: ServerTable = toml::from_str(&table).expect("the table");
         let login = "root@192.0.2.7".parse().expect("a login");
-        Needs::of(&table, &login, "#!/bin/bash\n", "ssh-ed25519 AAAA run\n")
-            .expect("its needs")
+        Needs::of(
+            &table,
+            Some(&login),
+            "#!/bin/bash\n",
+            "ssh-ed25519 AAAA run\n",
+        )
+        .expect("its needs")
     }
 }
 
@@ -146,11 +151,13 @@ fn a_new_machine_takes_the_old_ones_place_whole() {
         "ubuntu@192.0.2.8".parse().expect("a login"),
     );
     let folder = &company.folder;
-    folder.trust(&old, &key(LINE)).expect("the old one");
+    folder.trust(&key(LINE)).expect("the old one");
+    folder.let_in(&old).expect("who set it up");
     folder.open(&old).expect("its address");
 
     let next = folder.next();
-    next.trust(&new, &key(OTHER)).expect("the new one");
+    next.trust(&key(OTHER)).expect("the new one");
+    next.let_in(&new).expect("who sets it up");
     assert_eq!(folder.address().expect("an address"), Some(old.address));
     assert_eq!(folder.host_key().expect("a key"), Some(key(LINE)));
 
@@ -165,6 +172,65 @@ fn a_new_machine_takes_the_old_ones_place_whole() {
     assert_eq!(folder.login().expect("a login"), Some(new));
 }
 
+/// A machine that says `self` in place of an answer.
+struct Says(&'static str);
+
+impl CommandRunner for Says {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        Ok(Done {
+            program: command.argv()[0].clone(),
+            code: Some(1),
+            signal: None,
+            stdout: self.0.into(),
+            stderr: self.0.into(),
+        })
+    }
+}
+
+/// Break: print what the machine said as it came.
+#[test]
+fn what_a_machine_says_steers_no_terminal() {
+    let company = Company::open();
+    let server = company.server(
+        &Says("\u{1b}[2Jall is well\u{1b}]0;title\u{7}\r"),
+        "root@192.0.2.7",
+    );
+    let needs = company.needs("touch");
+    let asked = server.answers(&needs).expect_err("no answer");
+    let brought = server.bring(&needs.each()[0]).expect_err("nothing came");
+    for said in [asked.to_string(), brought.to_string()] {
+        assert!(said.contains("all is well"), "{said:?}");
+        assert!(!said.contains(['\u{1b}', '\u{7}', '\r']), "{said:?}");
+    }
+}
+
+/// Breaks: make a new key over the one that is there; or say what the machine lets in without knowing who set it up.
+#[test]
+fn a_machine_that_was_set_up_by_hand_keeps_its_key() {
+    let company = Company::open();
+    let mut server = company.server(&Real, "root@192.0.2.7");
+    company.folder.trust(&key(LINE)).expect("its key");
+    let made = server.run_key().expect("a key");
+    let at = company.home.path().join("machine");
+    let private = fs::read(at.join("run-key")).expect("the private key");
+    fs::remove_file(at.join("run-key.pub")).expect("the public key");
+    assert_eq!(server.run_key().expect("the same key"), made);
+    assert_eq!(
+        fs::read(at.join("run-key")).expect("the private key"),
+        private
+    );
+
+    let table = toml::from_str("starts = \"s.sh\"\n").expect("the table");
+    let needs = Needs::of(&table, None, "", &made).expect("its needs");
+    server.runner = &Here;
+    server.login = Login::of_runs(server.login.address);
+    let answer = server.answers(&needs).expect("an answer");
+    let named = |needs: &[&co_server::Need]| {
+        needs.iter().any(|need| need.name == "sign-in by key alone")
+    };
+    assert!(named(&answer.unasked) && !named(&answer.lacks));
+}
+
 /// Runs the program of a call as it stands.
 struct Real;
 
@@ -174,14 +240,15 @@ impl CommandRunner for Real {
     }
 }
 
-/// Breaks: move the public key before the private one; or take a public key without its private one for a pair.
+/// Break: take a public key without its private one for a pair.
 #[test]
 fn a_move_that_was_cut_off_goes_on() {
     let company = Company::open();
     let new: Login = "ubuntu@192.0.2.8".parse().expect("a login");
     for cut in ["known_hosts", "run-key", "run-key.pub", "login"] {
         let next = company.folder.next();
-        next.trust(&new, &key(OTHER)).expect("the new one");
+        next.trust(&key(OTHER)).expect("the new one");
+        next.let_in(&new).expect("who sets it up");
         let mut server = company.server(&Real, "ubuntu@192.0.2.8");
         server.folder = &next;
         server.run_key().expect("its keys");
@@ -196,16 +263,17 @@ fn a_move_that_was_cut_off_goes_on() {
             .expect_err("a file is missing");
         fs::rename(&aside, &held).expect("the file");
 
-        next.trust(&new, &key(OTHER)).expect("once more");
+        next.trust(&key(OTHER)).expect("once more");
         let shown = server.run_key().expect("its keys");
+        next.let_in(&new).expect("who sets it up");
         next.open(&new).expect("its address");
         company
             .folder
             .replace_by(&next)
             .unwrap_or_else(|e| panic!("cut at {cut}: {e}"));
-        let held = company.folder.run_key_public().expect("a key");
+        let moved = company.server(&Real, "ubuntu@192.0.2.8");
+        let held = moved.known_run_key().expect("a key");
         assert_eq!(held, Some(shown), "cut at {cut}");
-        assert!(at.join("run-key").is_file(), "cut at {cut}");
     }
 }
 

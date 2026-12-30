@@ -211,7 +211,7 @@ pub struct Own {
     pub user: User,
 }
 
-/// What the runs of one repository need.
+/// What the runs of one repository need. No run reads it yet: the script that `starts` names sets it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RepositoryRow {

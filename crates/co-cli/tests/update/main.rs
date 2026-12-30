@@ -3577,6 +3577,7 @@ fn only_the_files_the_services_read_once_restart_them() {
             "recall.toml",
             "research.toml",
             "scopes.toml",
+            "server.toml",
             "shape.toml",
             "shell.toml",
             "sizes.toml",

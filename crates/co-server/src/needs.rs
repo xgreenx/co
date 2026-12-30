@@ -6,6 +6,11 @@ use std::{
     collections::BTreeSet,
 };
 
+use co_core::attached::Sum;
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 use shlex::QuoteError;
 
 use crate::{
@@ -57,9 +62,10 @@ Unattended-Upgrade::Automatic-Reboot-Time "05:00";
 const FENCES: &str = "kernel.apparmor_restrict_unprivileged_userns = 0\n";
 /// All runs together leave the machine some memory for itself.
 const MEMORY: &str = "[Slice]\nMemoryMax=85%\n";
-/// apt without a question to anybody.
-const INSTALL: &str =
-    "DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends";
+/// apt without a question to anybody. A new Ubuntu updates itself in its first minutes and holds dpkg's lock meanwhile.
+const INSTALL: &str = "DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -yq --no-install-recommends";
+/// The lists have a lock of their own, for which apt does not wait.
+const UPDATE: &str = "apt-get update -q || { sleep 60; apt-get update -q; }";
 
 /// One thing that the machine has to have.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,7 +94,8 @@ impl Need {
         }
     }
 
-    /// The file `path` with `text`, then `then`.
+    /// The file `path` with `text`, then `then`. Where that fails or is cut off, the file goes again: it alone says that both
+    /// are done.
     fn file(
         name: &str,
         path: &str,
@@ -97,6 +104,10 @@ impl Need {
         then: &str,
     ) -> Result<Need, QuoteError> {
         let text = shlex::try_quote(text)?;
+        let then = match then {
+            "" => String::new(),
+            then => format!("trap 'rm -f {path}' EXIT\n{then}\ntrap - EXIT"),
+        };
         Ok(Need::new(
             name,
             format!("printf %s {text} | cmp -s - {path}"),
@@ -128,7 +139,7 @@ impl Need {
             format!(
                 "[ \"$(dpkg-query -W -f '${{db:Status-Status}}\\n' {packages} 2> /dev/null | grep -cx installed)\" = {count} ]"
             ),
-            format!("apt-get update -q\n{INSTALL} {packages}"),
+            format!("{UPDATE}\n{INSTALL} {packages}"),
         )
     }
 
@@ -215,6 +226,9 @@ impl From<&Tool> for Need {
             Unpack::Programs => "tar -xf .file -C bin --no-same-owner".to_owned(),
             Unpack::Program => format!("install -m 0755 .file bin/{name}"),
         };
+        // A tool that is finished otherwise is another one, though its file is the same.
+        let whole = format!("{sha256}\n{unpack}\n{then}");
+        let whole = Sum::from(<[u8; 32]>::from(Sha256::digest(whole)));
         let fetch = Fetch {
             url,
             sum: &sha256.to_string(),
@@ -222,10 +236,10 @@ impl From<&Tool> for Need {
         };
         Need::new(
             format!("{name} {version}"),
-            format!("[ \"$(cat {at}/.sum)\" = {sha256} ]"),
+            format!("[ \"$(cat {at}/.sum)\" = {whole} ]"),
             format!(
                 "rm -rf {new}\nmkdir -p {new}/bin\ncd {new}\n{}\n{unpack}\nrm .file\nexport PATH=\"{new}/bin:$PATH\"\n{then}\n\
-                 echo {sha256} > .sum\ncd /\nrm -rf {at}\nmv {new} {at}",
+                 echo {whole} > .sum\ncd /\nrm -rf {at}\nmv {new} {at}",
                 fetch.lines()
             ),
         )
@@ -271,11 +285,11 @@ impl Fetch<'_> {
 pub struct Needs(Vec<Need>);
 
 impl Needs {
-    /// What `table` asks for and what every machine has. `login` sets it up, `starts` is the text of the table's script,
+    /// What `table` asks for and what every machine has. `login` sets it up, where that is known, `starts` is the text of the table's script,
     /// and `run_key` the public key that hands in runs.
     pub fn of(
         table: &ServerTable,
-        login: &Login,
+        login: Option<&Login>,
         starts: &str,
         run_key: &str,
     ) -> Result<Needs, QuoteError> {
@@ -392,14 +406,30 @@ impl Needs {
     }
 
     /// Who gets in: whoever sets the machine up, and who hands in runs.
-    fn doors(login: &Login, run_key: &str) -> Result<[Need; 2], QuoteError> {
-        let root = match login.user.as_str() {
-            "root" => "prohibit-password",
-            _ => "no",
+    fn doors(login: Option<&Login>, run_key: &str) -> Result<[Need; 2], QuoteError> {
+        let sign_in = "sign-in by key alone";
+        let sshd = |login: &Login| {
+            let root = match login.user.as_str() {
+                "root" => "prohibit-password",
+                _ => "no",
+            };
+            let sshd = include_str!("sshd.conf")
+                .replace("{user}", &login.user)
+                .replace("{root}", root);
+            Need::file(
+                sign_in,
+                "/etc/ssh/sshd_config.d/00-build-dev.conf",
+                "0644",
+                &sshd,
+                // A file that sshd does not read would shut everybody out. Its check wants the folder that the service makes.
+                "mkdir -p /run/sshd\nsshd -t\nsystemctl reload ssh || systemctl try-restart ssh",
+            )
         };
-        let sshd = include_str!("sshd.conf")
-            .replace("{user}", &login.user)
-            .replace("{root}", root);
+        // Whom it lets in beside the runs is known once somebody set it up from here.
+        let unknown = Need {
+            root_asks: true,
+            ..Need::new(sign_in, "false", "false")
+        };
         Ok([
             Need::file(
                 "the key that hands in runs",
@@ -408,15 +438,7 @@ impl Needs {
                 run_key,
                 "",
             )?,
-            Need::file(
-                "sign-in by key alone",
-                "/etc/ssh/sshd_config.d/00-build-dev.conf",
-                "0644",
-                &sshd,
-                // A file that sshd does not read would shut everybody out. Its check wants the folder that the service makes.
-                "mkdir -p /run/sshd\nsshd -t || { rm /etc/ssh/sshd_config.d/00-build-dev.conf; exit 1; }\n\
-                 systemctl reload ssh || systemctl try-restart ssh",
-            )?,
+            login.map_or(Ok(unknown), sshd)?,
         ])
     }
 
