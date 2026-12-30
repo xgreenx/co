@@ -3,6 +3,7 @@
 use std::{
     collections::BTreeMap,
     env,
+    fmt,
     fs,
     io::Write,
     path::{
@@ -1012,6 +1013,54 @@ impl Given {
     }
 }
 
+/// What is told once every review of a change that no pull request shows is in.
+pub struct ReviewsIn<'t> {
+    /// The task of the change.
+    pub task: &'t Task,
+    /// The change.
+    pub change: &'t ChangeName,
+    /// Who is told: a member of the task, or the role of the managers while nobody who may lead it is at work.
+    pub to: &'t str,
+    /// Whether `co change merge` merges it, as it does in a repository of this computer.
+    pub merges_here: bool,
+    /// The staff.
+    pub roster: &'t Roster,
+    /// Who of it runs no task.
+    pub gone: &'t Absent,
+}
+
+impl fmt::Display for ReviewsIn<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (id, change) = (&self.task.id, self.change);
+        write!(f, "{id}: every review of {change} is in.")?;
+        if !self.merges_here {
+            return Ok(());
+        }
+        write!(f, " `co change merge {change}` merges it")?;
+        if self.to != MANAGER {
+            return f.write_str(".");
+        }
+        write!(
+            f,
+            ", for a member of {id} alone, and nobody who leads {id} is at work."
+        )?;
+        let resting = self.task.heads().filter(|head| !self.gone.has(head));
+        let resting = resting.filter_map(|head| self.roster.by_session(head));
+        for member in resting {
+            let name = &member.name;
+            write!(
+                f,
+                " `co staff rest {name} --end` brings {name} back: then ask {name} to merge it."
+            )?;
+        }
+        write!(
+            f,
+            " A {} joins {id} by taking a row that is free for one: `co take {id} <row>`.",
+            called(MANAGER)
+        )
+    }
+}
+
 /// A task's change just after a write on it: who hears of the write by itself, and whom the writer wakes.
 struct Written<'t> {
     task: &'t Task,
@@ -1056,19 +1105,19 @@ impl Written<'_> {
         self.notify(carry, post.out)
     }
 
-    /// Says when the PR's developer hears of the `changes` just recorded; nothing after the developer's own, nor on a PR
-    /// merged or closed.
+    /// Says when the PR's developer, or who hears in its place, hears of the `changes` just recorded; nothing after that
+    /// one's own, nor on a PR merged or closed.
     fn later(&self, out: &mut dyn Write) -> Result<(), Refusal> {
         let writer = self.task.verdicts().next_back();
         let writer = writer.map(|given| self.task.member_id(given.session));
-        let developer = self.task.developer(self.change, self.gone);
-        if let Some(to) = developer.filter(|to| {
+        let hears = self.task.hears_of(self.change, self.gone);
+        if let Some(to) = hears.filter(|to| {
             Some(*to) != writer && !self.task.settled.contains_key(self.change)
         }) {
             out.print(format_args!(
-                "{to} ({}) hears of your changes by itself: once every seat has its verdict, or {} minutes after the first \
+                "{} hears of your changes by itself: once every seat has its verdict, or {} minutes after the first \
                  changes at this commit\n",
-                self.label(to),
+                self.named(to),
                 ROUND.as_secs() / 60
             ))?;
         }
@@ -1084,39 +1133,52 @@ impl Written<'_> {
         let (task, change) = (self.task, self.change);
         match task.hears_of(change, self.gone) {
             Some(to) if task.turns(carry).complete(change)? => {
-                let mut text = format!("{}: every review of {change} is in.", task.id);
                 let opened = task.unshown(&change.subject());
                 let here = |repo: &Repo| places().iter().any(|place| place.repo == *repo);
-                let kind = match opened.is_some_and(|opened| here(&opened.repo)) {
-                    true => {
-                        text += &format!(" `co change merge {change}` merges it.");
-                        Kind::Prompt
-                    }
+                let merges_here = opened.is_some_and(|opened| here(&opened.repo));
+                let text = ReviewsIn {
+                    task,
+                    change,
+                    to,
+                    merges_here,
+                    roster: self.roster,
+                    gone: self.gone,
+                };
+                let kind = match merges_here {
+                    true => Kind::Prompt,
                     false => Kind::Notice,
                 };
-                post.tell(to, text, kind)
+                post.tell(to, text.to_string(), kind)
             }
             _ => Ok(()),
         }
     }
 
-    /// Says that the PR's developer did not hear of the `changes` just recorded, and how the writer tells it; nothing
-    /// after another verdict, or the developer's own.
+    /// Says that the PR's developer, or who hears in its place, did not hear of the `changes` just recorded, and how the
+    /// writer tells it; nothing after another verdict, or that one's own.
     fn untold(&self, out: &mut dyn Write) -> Result<(), Refusal> {
         let Some(verdict) = self.task.verdicts().next_back() else {
             return Ok(());
         };
         let writer = self.task.member_id(verdict.session);
-        let developer = self.task.developer(self.change, self.gone);
-        if let Some(to) = developer
-            .filter(|to| *to != writer && verdict.body.decision == Decision::Changes)
+        let hears = self.task.hears_of(self.change, self.gone);
+        if let Some(to) =
+            hears.filter(|to| *to != writer && verdict.body.decision == Decision::Changes)
         {
-            let label = self.label(to);
+            let named = self.named(to);
             out.print(format_args!(
-                "{to} ({label}) was not told of your changes: write to it with `co msg send {to} --ask --body-file -`\n"
+                "{named} was not told of your changes: write to it with `co msg send {to} --ask --body-file -`\n"
             ))?;
         }
         Ok(())
+    }
+
+    /// `member` with its label in brackets, where that says more.
+    fn named(&self, member: &str) -> String {
+        match self.label(member) {
+            label if label == member => member.to_owned(),
+            label => format!("{member} ({label})"),
+        }
     }
 
     /// `member`'s name on the task, else its role there, else its staff name, else its id.
