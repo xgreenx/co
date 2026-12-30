@@ -11,6 +11,7 @@ use co_core::{
 use super::{
     OpenFinding,
     Task,
+    Voice,
 };
 
 impl Task {
@@ -40,9 +41,7 @@ impl Task {
         let author = self.self_reviewer(pr);
         let thread = self.thread(&pr.subject()).into_iter();
         let later = thread.skip_while(|entry| !entry.records(given)).skip(1);
-        let mut own = later.filter(|entry| {
-            author.is_some() && Some(self.member_id(&entry.event.session)) == author
-        });
+        let mut own = later.filter(|entry| self.voice(entry).is_authors(author));
         own.any(|entry| {
             entry.verdict().is_some_and(|own| {
                 own.sha == given.sha
@@ -56,9 +55,7 @@ impl Task {
     fn self_reviews(&self, pr: &impl NamesChange) -> Vec<&Verdict> {
         let author = self.self_reviewer(pr);
         let thread = self.thread(&pr.subject()).into_iter();
-        let own = thread.filter(|entry| {
-            author.is_some() && Some(self.member_id(&entry.event.session)) == author
-        });
+        let own = thread.filter(|entry| self.voice(entry).is_authors(author));
         own.filter_map(|entry| entry.verdict()).collect()
     }
 
@@ -75,13 +72,21 @@ impl Task {
         let author = self.self_reviewer(pr);
         let mut open = self.kept_findings(pr);
         open.retain(|one| {
-            one.severity > Severity::Low && Some(one.raised.by.as_str()) != author
+            one.severity > Severity::Low && !one.voice().is_authors(author)
         });
         open
     }
 }
 
 impl OpenFinding<'_> {
+    /// Who raised it.
+    pub fn voice(&self) -> Voice<'_> {
+        Voice {
+            member: &self.raised.by,
+            act: self.act,
+        }
+    }
+
     /// What `review` says of it.
     fn answer_in<'v>(&self, review: &'v Verdict) -> Option<&'v Answer> {
         let mut answered = review.answered.iter();

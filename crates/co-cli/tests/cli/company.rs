@@ -160,6 +160,7 @@ use co_messages::{
     },
     members::KeptStaff,
     messages::{
+        left_open::Owed,
         mailroom::{
             History,
             Mailroom,
@@ -174,6 +175,7 @@ use co_messages::{
             DecisionsAsk,
             DecisionsRoute,
         },
+        runs::OwedAtRoute,
         taken::{
             Marked,
             TakenRoute,
@@ -224,6 +226,7 @@ use co_review::{
     },
 };
 use co_store::{
+    action::NamedAction,
     log::LogRow as _,
     raised::TaskQuestions,
     roster::{
@@ -355,6 +358,8 @@ struct Queue {
     also: AlsoChanged,
     /// How far each open request is.
     requests: Vec<OpenRequest>,
+    /// The asks that were read at the action which the caller runs, and not answered.
+    owed: Vec<Owed>,
 }
 
 /// The line of a next piece.
@@ -394,6 +399,7 @@ enum Written {
     Begun(NamedFiles),
     Lints(LintAsk),
     Point(PointAsk),
+    Action(NamedAction),
 }
 
 impl Post {
@@ -429,6 +435,7 @@ impl Post {
             deaf: None,
         };
         SentTo {
+            action: None,
             id: format!("M-{:04}", taken.len())
                 .parse::<MessageId>()
                 .expect("an id"),
@@ -641,6 +648,9 @@ impl Case {
                 (HearRoute::NAME, ..) => Answer::of(&taken.1.lock().expect("the queue").review),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(piece())),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::KeptGoing)), _) => Answer::of(&None::<GivenPiece>),
+                (OwedAtRoute::NAME, Some(Written::Action(NamedAction::Row(_))), _) => {
+                    Answer::of(&taken.1.lock().expect("the queue").owed)
+                }
                 (MovesRoute::NAME, _, _) => Answer::of(&Moves::default()),
                 (ActionRoute::NAME, Some(Written::Held(Which::Own(conversation))), _) => {
                     let about = format!("developer/ask/{conversation}");
@@ -1418,6 +1428,19 @@ impl Desk {
         let read = self.github.pull_request(Some(URL), None, &self.build)?;
         let written = forms.written(&read, (&self.github, &source))?;
         Ok(written.path)
+    }
+
+    /// Where the form lies that `key` gets of its review of `pr`.
+    fn form_path(&self, key: &str, pr: &PullRequestRef) -> PathBuf {
+        let mut env = self.env(key);
+        env.0.insert(
+            OsString::from("CLAUDE_CODE_SESSION_ID"),
+            OsString::from(format!("claude-{key}")),
+        );
+        let company = co_cli::Company::new(&env, Build::at(&self.build), SystemClock);
+        let store = Store::folder(self.case.folder.root());
+        let forms = Forms::of(&company, &store, None).expect("its forms");
+        forms.path(pr)
     }
 
     /// The folder that the commits come from in place of GitHub.

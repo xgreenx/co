@@ -1253,11 +1253,6 @@ fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
     for member in ["dev-9", "dev-11"] {
         desk.write_to(&desk.task, member, verdict())?;
     }
-    let reviewer = give(Some("dev-11"))?.refused();
-    assert!(
-        reviewer.contains("dev-11 reviewed your request"),
-        "{reviewer}"
-    );
     let (task, _) = give(Some("dev-12"))??;
     assert_eq!(
         kept(&task)?,
@@ -1280,8 +1275,8 @@ fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave the request with the member that gave the row back once another than the named one takes it; give the row
-/// to one that reviewed the request; or offer it to that one.
+/// Breaks: leave the request with the member that gave the row back once another than the named one takes it; or refuse
+/// the row to one that reviewed the request.
 #[test]
 fn a_request_goes_to_whoever_takes_its_row() -> Outcome {
     let desk = desk()?;
@@ -1310,9 +1305,9 @@ fn a_request_goes_to_whoever_takes_its_row() -> Outcome {
     let back =
         |to: &str| Leaving::back("The door comes first.".to_owned(), Some(to.to_owned()));
     desk.co("dev-9").leave(desk.id(), "A", back("dev-10")?)?;
-    let reviewer = desk.co("dev-11").take(desk.id(), "A").refused();
-    let why = format!("you reviewed {url}, which goes with row A of {}", desk.task);
-    assert!(reviewer.contains(&why), "{reviewer}");
+    let task = desk.co("dev-11").take(desk.id(), "A")?.task;
+    assert_eq!(task.self_reviewer(&url), Some("local_dev-11"), "it read it");
+    desk.co("dev-11").leave(desk.id(), "A", back("dev-10")?)?;
     let task = desk.co("dev-12").take(desk.id(), "A")?.task;
     assert_eq!(task.self_reviewer(&url), Some("local_dev-12"));
     assert_eq!(task.rows_of(&url, Of::Any), ["A"]);

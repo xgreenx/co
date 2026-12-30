@@ -2,6 +2,7 @@
 
 use co_core::{
     ActionSummed,
+    At,
     PrJoined,
     PrLinked,
     TEAM_LEAD,
@@ -19,6 +20,7 @@ use co_store::{
     action::Action,
     log::LogRow as _,
     roster::{
+        Began,
         Change,
         Holds,
         Roster,
@@ -73,6 +75,60 @@ fn a_line_names_all_that_a_conversation_was_given() -> Outcome {
     co.given_to("c-2", [bell.clone()])?;
     assert_eq!(lines()?, 3);
     assert_eq!(known("c-2")?, [bell]);
+    Ok(())
+}
+
+/// Breaks: keep the daemon's word that it began a conversation for one action once that was given another; give it back to a line
+/// that leaves the other out again; or lose it where another chat was given the action in between.
+#[test]
+fn another_action_ends_the_word_that_a_conversation_was_begun_for_one() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-row", "developer", "claude")?;
+    let own = "local_dev-row";
+    let [review, menu]: [Action; 2] = [
+        "developer/review/acme/shop#7".parse()?,
+        "developer/work/T-0001/Menu".parse()?,
+    ];
+    let at = AT.parse::<At>()?;
+    desk.staff(Change::Began(Began {
+        at,
+        session: own.to_owned(),
+        conversation: "c-1".to_owned(),
+        empty: true,
+    }))?;
+    desk.staff(Change::Holds(Holds {
+        at,
+        session: own.to_owned(),
+        conversation: "c-1".to_owned(),
+        actions: vec![review.clone()],
+        begun: true,
+        given: Vec::new(),
+    }))?;
+    let begun = || -> Outcome<Option<Action>> {
+        Ok(Roster::of(desk.store())?.begun_for(own).cloned())
+    };
+    desk.hire("dev-two", "developer", "claude")?;
+    let co = desk.co("dev-row");
+    co.given_to("c-1", [review.clone()])?;
+    assert_eq!(
+        begun()?.as_ref(),
+        Some(&review),
+        "its take says nothing new"
+    );
+    desk.co("dev-two").given_to("c-2", [review.clone()])?;
+    co.given_to("c-1", [review.clone()])?;
+    assert_eq!(begun()?.as_ref(), Some(&review), "it was given it again");
+    co.given_to("c-1", [menu])?;
+    assert_eq!(begun()?, None);
+    desk.staff(Change::Holds(Holds {
+        at,
+        session: own.to_owned(),
+        conversation: "c-1".to_owned(),
+        actions: vec![review],
+        begun: false,
+        given: Vec::new(),
+    }))?;
+    assert_eq!(begun()?, None, "a member's line begins nothing");
     Ok(())
 }
 
@@ -177,6 +233,7 @@ fn nobody_speaks_into_the_review_of_another() -> Outcome {
             conversation: "c-1".to_owned(),
             actions: vec![of(role)],
             given: Vec::new(),
+            begun: false,
         });
         let taken = case.adds("dev-two", "staff/events.jsonl", &holds.line()?)?;
         assert_eq!(taken.is_ok(), may, "{role}: {taken:?}");
@@ -193,6 +250,26 @@ fn nobody_speaks_into_the_review_of_another() -> Outcome {
         let line = case.event(key, summed)?;
         assert!(case.adds(key, &case.log(), &line)?.is_err(), "{key}");
     }
+    Ok(())
+}
+
+/// Break: refuse the summary of its review to an author whose conversation was begun for it.
+#[test]
+fn an_author_that_reviews_apart_says_how_far_it_is() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("developer", "developer", "claude")?;
+    desk.write_as("developer", linked())?;
+    desk.begins_review("developer", "developer", &pull(URL))?;
+    let review = Action::review("developer", pull(URL).into());
+    desk.co("developer")
+        .sum_up_action(&review, "Half is read.")?;
+    let case = Case::of(desk)?;
+    let summed = ActionSummed {
+        action: review.to_string(),
+        text: "All is read.".to_owned(),
+    };
+    let line = case.event("developer", summed)?;
+    assert_eq!(case.adds("developer", &case.log(), &line)?, Ok(()));
     Ok(())
 }
 

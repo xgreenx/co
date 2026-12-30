@@ -85,6 +85,7 @@ use co_store::task::{
     NoReviews,
     TaskFile,
     Tasks,
+    Voice,
 };
 use serde::Serialize;
 
@@ -514,7 +515,11 @@ impl Case {
             role => role,
         };
         let member = format!("local_{key}");
-        let prior = task.prior(&pull(URL), &member, &role.into());
+        let voice = match task.self_reviewer(&pull(URL)) == Some(member.as_str()) {
+            true => Voice::work(&member),
+            false => Voice::review(&member),
+        };
+        let prior = task.prior(&pull(URL), voice, &role.into());
         let open = prior.iter().flat_map(|one| &one.open);
         let open: Vec<Judged> = open
             .map(|finding| Judged {

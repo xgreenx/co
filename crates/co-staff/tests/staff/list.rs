@@ -165,6 +165,7 @@ impl Staff {
             offer: false,
             wake: None,
             about: None,
+            from: None,
             teller: None,
         }))
     }

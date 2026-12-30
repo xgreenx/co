@@ -143,6 +143,7 @@ use co_store::{
         Task,
         TaskFile,
         Tasks as _,
+        Voice,
     },
 };
 use co_watch::event::ApprovedRoute;
@@ -453,7 +454,10 @@ impl Post<'_, '_> {
         verdict: &Verdict,
     ) -> Result<(), Refusal> {
         let mut text = format!("{}: {}", asked.task.id, Recorded(asked.task, verdict));
-        let corrected = asked.task.corrected(asked.pr, reviewer, &verdict.role);
+        let corrected =
+            asked
+                .task
+                .corrected(asked.pr, Voice::of(reviewer, verdict), &verdict.role);
         if corrected {
             text.push_str("Would one line have saved this round? `co memory propose`");
         }

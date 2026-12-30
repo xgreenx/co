@@ -149,7 +149,6 @@ impl Sending {
         item: MessageId,
         answer: Outgoing,
     ) -> Result<Resolved, Refusal> {
-        let to = answer.address.as_str();
         let member = asking.member.as_str();
         let sender = self.room.read(|mailroom| {
             mailroom
@@ -162,6 +161,29 @@ impl Sending {
         }
         let reach = self.staff.reach()?;
         let directory = &reach.directory;
+        let asked = self.room.message(item)?.filter(|sent| {
+            sent.reaches(member)
+                || self.room.read(|mailroom| mailroom.reached(member, item))
+        });
+        let from = asked.as_ref().filter(|sent| {
+            let from = sent.from.as_ref();
+            from.is_some_and(|from| from.is_typed(&answer.address))
+        });
+        let answer = match from {
+            // The piece that it was sent from names its sender too.
+            Some(asked) => Outgoing {
+                address: directory.heir(&asked.sender).to_owned(),
+                ..answer
+            },
+            None => answer,
+        };
+        let piece = Reach::typed(&answer.address);
+        if let (Some(piece), Some(_)) = (&piece, &sender) {
+            return Err(Refusal::new(format!(
+                "{item} was not asked from {piece}: answer it to its sender"
+            )));
+        }
+        let to = answer.address.as_str();
         let asker = match sender.clone() {
             Some(sender) => Some(
                 Asker {
@@ -171,15 +193,18 @@ impl Sending {
                 }
                 .named(&answer.address, directory)?,
             ),
+            None if piece.is_some() => None,
             // One member's address is the one an answer has, so the same answer sent again is told as a repeat.
             None => match directory.resolve(&answer.address)?.as_slice() {
                 [one] => Some(one.clone()),
                 _ => None,
             },
         };
-        let own = match &asker {
-            Some(asker) => self.wrote(asker, item, member, directory)?,
-            None => false,
+        let own = match (&asker, &asked) {
+            (Some(asker), Some(sent)) => {
+                sent.sender == *asker || directory.heir(&sent.sender) == asker
+            }
+            _ => false,
         };
         // It answers nothing, so it has to say itself whether it asks.
         if !own && sender.is_none() && matches!(answer.kind, Kind::Answer) {
@@ -188,6 +213,11 @@ impl Sending {
                  with --ask where words answer it, or with the act that does: --verdict, --link, --take or --end"
             )));
         }
+        // It goes on with the piece it was asked for, whoever works on that now.
+        let asker = match asked.filter(|_| own || sender.is_some()) {
+            Some(asked) => self.answers_at(&asked, member)?.or(asker),
+            None => asker,
+        };
         let answer = Outgoing {
             address: asker.clone().unwrap_or_else(|| to.to_owned()),
             ..answer
@@ -278,20 +308,6 @@ impl Sending {
             .find(answers)
             .map(|asked| directory.label(asked).to_owned());
         Ok((instead, Some(reach)))
-    }
-
-    /// Whether `item` is a message of `asker`'s, or of the member it stands for, that reached `member`.
-    fn wrote(
-        &self,
-        asker: &str,
-        item: MessageId,
-        member: &str,
-        directory: &Directory,
-    ) -> Result<bool, Refusal> {
-        Ok(self.room.message(item)?.is_some_and(|sent| {
-            sent.reaches(member)
-                && (sent.sender == asker || directory.heir(&sent.sender) == asker)
-        }))
     }
 
     /// The caller's ask `item` handed on to the member `to`, with the caller's `text`, as a new ask in `to`'s queue.

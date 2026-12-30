@@ -254,6 +254,7 @@ impl Asks {
             offer: false,
             wake: None,
             about: None,
+            from: None,
             teller: None,
         };
         room.add(vec![Record::Sent(ask)]).unwrap();
@@ -280,7 +281,7 @@ impl Asks {
         let caller: CompanySession = member.parse().unwrap();
         self.desk.duties.sends.room.read(|mailroom| {
             self.duty.begun.mark(
-                mailroom.inbox(member),
+                &mailroom.inbox(member),
                 &caller,
                 &BTreeSet::from([number]),
             );

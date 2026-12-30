@@ -21,6 +21,7 @@ use co_store::{
     task::{
         Task,
         Tasks as _,
+        Voice,
     },
 };
 
@@ -42,7 +43,7 @@ impl Reviewing<'_> {
     fn waits_for(&self) -> Option<&'static str> {
         let own = self
             .task
-            .verdicts_of(self.change, self.session, self.role)
+            .verdicts_of(self.change, Voice::review(self.session), self.role)
             .pop()?;
         let on = self.change.subject();
         let head = self.task.head_of(&on, &self.task.thread(&on));

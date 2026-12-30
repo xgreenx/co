@@ -561,6 +561,7 @@ impl Sent for Outgoing {
     fn sent(&self) -> SentTo {
         let name = self.address.replace("local_", "");
         SentTo {
+            action: None,
             id: "M-0001".parse().expect("an id"),
             to: vec![Recipient {
                 name: member_name(&name),
@@ -1073,6 +1074,7 @@ fn who_asks_about_its_row_stays_with_it_at_first() {
             task: case.task.parse().expect("an id"),
             row: "Bell".to_owned(),
         }),
+        from: None,
         teller: None,
     };
     case.duty

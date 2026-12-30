@@ -19,7 +19,7 @@ use co_core::{
 };
 
 use crate::messages::{
-    inbox::Inbox,
+    inbox::Mail,
     record::MessageId,
 };
 
@@ -28,16 +28,21 @@ use crate::messages::{
 pub struct Begun(Mutex<HashSet<(String, MessageId)>>);
 
 impl Begun {
-    /// Marks begun each open ask of `inbox`, `member`'s, that links a pull request numbered in `requests`. The number
+    /// Marks begun each open ask of `mail`, `member`'s, that links a pull request numbered in `requests`. The number
     /// alone decides: one of another repository keeps an ask with its member, and moves none.
-    pub fn mark(&self, inbox: &Inbox, member: &CompanySession, requests: &BTreeSet<u64>) {
+    pub fn mark(
+        &self,
+        mail: &Mail<'_>,
+        member: &CompanySession,
+        requests: &BTreeSet<u64>,
+    ) {
         if requests.is_empty() {
             return;
         }
         let named = |text: &str| {
             PullRequestRef::linked(text).any(|pr| requests.contains(&pr.number))
         };
-        let asks = inbox.open().filter(|ask| named(&ask.sent.text));
+        let asks = mail.open().filter(|ask| named(&ask.sent.text));
         self.asks()
             .extend(asks.map(|ask| (member.as_str().to_owned(), ask.sent.id)));
     }

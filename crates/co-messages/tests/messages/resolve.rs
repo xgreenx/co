@@ -1467,7 +1467,7 @@ fn an_answer_to_a_member_that_is_off_closes_its_ask() {
 }
 
 /// The answer "main" to `item`, addressed to `to`.
-fn re(item: MessageId, to: &str) -> Resolve {
+pub(crate) fn re(item: MessageId, to: &str) -> Resolve {
     Resolve::Re {
         item,
         to: to.to_owned(),

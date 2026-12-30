@@ -716,6 +716,7 @@ impl Company {
             judged: Vec::new(),
             answered: Vec::new(),
             back: Vec::new(),
+            act: None,
             taken: None,
         };
         self.log(
@@ -1027,6 +1028,7 @@ impl Mail<'_> {
             offer: false,
             wake: None,
             about: None,
+            from: None,
             teller: None,
         })
     }

@@ -9,8 +9,10 @@ use std::{
 };
 
 use co_core::{
+    At,
     ChangeName,
     CompanyRoles,
+    RoleKey,
 };
 
 use super::{
@@ -24,6 +26,7 @@ use crate::{
     roster::{
         Holding,
         Roster,
+        TellsConversation,
     },
     store::{
         ReadStore,
@@ -94,12 +97,64 @@ impl<'s> Endings<'s> {
         Ok(shown)
     }
 
+    /// Each name of `action`, the one that it is [`shown`](Endings::shown) under first: a message or a line of the staff log
+    /// from before a request showed its change has the number.
+    pub fn names(&mut self, action: &Action) -> Result<Vec<Action>, StoreError> {
+        let shown = self.shown(action)?;
+        let mut names = vec![shown.clone()];
+        if let Some(change) = shown.act.change() {
+            let links = self.changes()?.links.iter();
+            let numbers = links.filter(|(_, link)| *link == change);
+            names.extend(numbers.map(|(number, _)| {
+                let mut named = shown.clone();
+                if let Act::Review { change, .. } | Act::Cover(change) = &mut named.act {
+                    *change = number.clone();
+                }
+                named
+            }));
+        }
+        Ok(names)
+    }
+
+    /// Who speaks for each role on each change of `tasks` that is not over, by [`Task::reader_at`], as the session.
+    pub fn judges(
+        &mut self,
+        tasks: &[Arc<Task>],
+    ) -> Result<BTreeMap<Action, String>, StoreError> {
+        let mut judges: BTreeMap<Action, (At, String)> = BTreeMap::new();
+        for task in tasks {
+            let mut judged: BTreeMap<(ChangeName, &RoleKey), At> = BTreeMap::new();
+            for given in task.verdicts() {
+                if let Some(change) = given.body.subject.of(task).first().change() {
+                    judged.insert((change, &given.body.role), given.at);
+                }
+            }
+            for ((change, role), at) in judged {
+                let position = CompanyRoles::position_of(role.as_str());
+                let review = self.shown(&Action::review(position, change.clone()))?;
+                if self.is_over(&review)? {
+                    continue;
+                }
+                let Some((reader, _)) = task.reader_at(&change, role, None) else {
+                    continue;
+                };
+                let by = (at, reader.to_owned());
+                let last = judges.entry(review).or_insert_with(|| by.clone());
+                if last.0 <= by.0 {
+                    *last = by;
+                }
+            }
+        }
+        Ok(judges.into_iter().map(|(on, (_, by))| (on, by)).collect())
+    }
+
     /// Whether the member with `session` may say how far what `named` names is, whose log is that of `task`: `roster` tells
     /// that its chat was given that last, and it is an act of the member's position. Of a row it is the work on it since its
-    /// last take, whoever took it; of a change nobody says it who wrote a part of that.
+    /// last take, whoever took it; of a change nobody says it who wrote a part of that, but from the conversation, as `runs`
+    /// tells, that was begun for its review.
     pub fn lets_sum_up(
         &mut self,
-        (roster, session): (&Roster, &str),
+        (roster, (session, runs)): (&Roster, (&str, &dyn TellsConversation)),
         task: &Task,
         named: &NamedAction,
     ) -> Result<bool, StoreError> {
@@ -134,6 +189,11 @@ impl<'s> Endings<'s> {
                     let own = task.member_id(session);
                     // A row of another task may have brought a part of it.
                     !self.store.tasks()?.has_written(change, own)
+                        || roster.reviews_apart(
+                            (session, runs),
+                            task,
+                            (change, action.role.as_str()),
+                        )
                 }
                 _ => true,
             };

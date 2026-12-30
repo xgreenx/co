@@ -473,6 +473,12 @@ impl Directory {
             .map(|(role, _)| role.as_str())
     }
 
+    /// Whether `member` is a team lead or a manager.
+    pub fn leads_work(&self, member: &str) -> bool {
+        let mut held = self.held_by(member);
+        held.any(|role| role == MANAGER || role == TEAM_LEAD)
+    }
+
     /// Whether closed tasks alone name `member`: it has work no more, and it does not stand on the staff.
     pub fn is_past(&self, member: &str) -> bool {
         self.names.contains_key(member) && self.held_by(member).next().is_none()
