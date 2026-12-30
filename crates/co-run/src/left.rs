@@ -225,22 +225,20 @@ impl Runs {
         used: &BTreeSet<String>,
         open: &BTreeMap<Repo, BTreeSet<u64>>,
     ) -> Result<Vec<(Line, PathBuf)>, RunsError> {
+        let is_over = |line: &Line, open: &BTreeSet<u64>| match line {
+            Line::Main => false,
+            Line::Request(number) => !open.contains(number),
+            Line::Other => true,
+        };
+        let lately = |folder: &Path| {
+            let rested = Runs::used_at(folder).elapsed();
+            rested.is_ok_and(|rested| rested < RESTS)
+        };
         let mut over = Vec::new();
         for rests in Runs::resting(copies, used)? {
             for (repo, open) in open {
                 let mut lines = Runs::lines(&rests.join(repo.to_string()))?;
-                lines.retain(|(line, folder)| {
-                    let is_over = match line {
-                        Line::Main => false,
-                        Line::Request(number) => !open.contains(number),
-                        Line::Other => true,
-                    };
-                    let lately = || {
-                        let rested = Runs::used_at(folder).elapsed();
-                        rested.is_ok_and(|rested| rested < RESTS)
-                    };
-                    is_over && !lately()
-                });
+                lines.retain(|(line, folder)| is_over(line, open) && !lately(folder));
                 over.extend(lines);
             }
         }
