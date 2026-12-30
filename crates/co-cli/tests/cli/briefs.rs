@@ -68,20 +68,25 @@ struct Added {
 
 const HEAD: &str = "1111111111111111111111111111111111111111";
 
-/// A message names request 7, the prompt beside it names 8, and the daemon keeps nothing of 9. Breaks, each in turn: tell only what
-/// the message names, or only what the prompt does; tell one twice; or say something of the one that is not kept.
-#[test]
-fn a_request_that_a_message_or_its_prompt_names_comes_with_how_it_stands()
--> Result<(), Box<dyn Error>> {
+/// The link of a request.
+fn link(number: u64) -> String {
+    format!("https://github.com/acme/shop/pull/{number}")
+}
+
+/// What `co hook prompt` adds beside `prompt` where a message of `words` waits and the daemon tells of each request but 9 that it stands
+/// as `stands` says.
+fn added(
+    words: &str,
+    prompt: &str,
+    stands: fn(u64) -> String,
+) -> Result<String, Box<dyn Error>> {
     let (home, tasks) = (short_home(), tempfile::tempdir()?);
     fs::create_dir_all(tasks.path().join("T-0001"))?;
-    let link = |number: u64| format!("https://github.com/acme/shop/pull/{number}");
-    let words = format!("{} waits for you, and {} merged.", link(7), link(9));
     let log = tasks.path().join("messages.jsonl");
     fs::write(&log, "")?;
     let posted = Posted {
         shown: Shown {
-            whole: vec![received("M-74001", Sort::Notice, &words)],
+            whole: vec![received("M-74001", Sort::Notice, words)],
             named: Vec::new(),
         },
         pending: true,
@@ -100,7 +105,7 @@ fn a_request_that_a_message_or_its_prompt_names_comes_with_how_it_stands()
             (BriefsRoute::NAME, Asked::Briefs(asked)) => {
                 let kept = asked.into_iter().filter(|pr| pr.number != 9);
                 let briefs = kept.map(|pr| Brief {
-                    stands: format!("request {} at {HEAD}", pr.number),
+                    stands: stands(pr.number),
                     pr,
                     head: HEAD.parse().expect("a commit"),
                     draft: false,
@@ -113,9 +118,7 @@ fn a_request_that_a_message_or_its_prompt_names_comes_with_how_it_stands()
     });
 
     let input = format!(
-        r#"{{"session_id":"5f1c-a7","hook_event_name":"UserPromptSubmit","prompt":"Go on with {} and {}."}}"#,
-        link(8),
-        link(7)
+        r#"{{"session_id":"5f1c-a7","hook_event_name":"UserPromptSubmit","prompt":"{prompt}"}}"#
     );
     let mut hook = Command::new(env!("CARGO_BIN_EXE_co"))
         .args(["hook", "prompt"])
@@ -130,16 +133,45 @@ fn a_request_that_a_message_or_its_prompt_names_comes_with_how_it_stands()
     stdin.write_all(input.as_bytes())?;
     drop(stdin);
     let said: Said = serde_json::from_slice(&hook.wait_with_output()?.stdout)?;
-    let added = said.hook_specific_output.additional_context;
-    let lines: Vec<&str> = added
-        .lines()
-        .filter(|line| line.starts_with("- "))
-        .collect();
-    let line = |number| format!("- {}: request {number} at {HEAD}", link(number));
-    assert_eq!(lines, [line(8), line(7)], "{added}");
+    Ok(said.hook_specific_output.additional_context)
+}
+
+/// The lines of `added` that tell how a request stands.
+fn lines(added: &str) -> Vec<&str> {
+    let lines = added.lines();
+    lines
+        .filter(|line| line.starts_with("  https://"))
+        .collect()
+}
+
+/// A message names request 7, the prompt beside it names 8, and the daemon keeps nothing of 9. Breaks, each in turn: tell only what
+/// the message names, or only what the prompt does; tell one twice; or say something of the one that is not kept.
+#[test]
+fn a_request_that_a_message_or_its_prompt_names_comes_with_how_it_stands()
+-> Result<(), Box<dyn Error>> {
+    let words = format!("{} waits for you, and {} merged.", link(7), link(9));
+    let prompt = format!("Go on with {} and {}.", link(8), link(7));
+    let stands = |number| format!("request {number} at {HEAD}");
+    let added = added(&words, &prompt, stands)?;
+    let line = |number| format!("  {}: {}", link(number), stands(number));
+    assert_eq!(lines(&added), [line(8), line(7)], "{added}");
     assert!(
         added.find(&words) < added.find("as they stand now"),
         "{added}"
     );
+    Ok(())
+}
+
+/// A message fills most of the hook's room, so that not each line fits. Break: leave all of them out then.
+#[test]
+fn of_more_requests_than_fit_the_first_are_told() -> Result<(), Box<dyn Error>> {
+    let words = "word ".repeat(1_500);
+    let links: Vec<String> = (1..=5).map(link).collect();
+    let added = added(&words, &links.join(" "), |_| "x ".repeat(280))?;
+    let told = lines(&added);
+    assert!((1..5).contains(&told.len()), "{}: {added}", told.len());
+    for (line, link) in told.iter().zip(&links) {
+        assert!(line.contains(link.as_str()), "{line}");
+    }
     Ok(())
 }

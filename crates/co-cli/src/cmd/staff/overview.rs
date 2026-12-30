@@ -85,6 +85,11 @@ impl Part {
             .iter()
             .map(|entry| entry.one_line().first_words(Part::ENTRY))
             .collect();
+        Part::whole(heading, all, lines)
+    }
+
+    /// [`Part::of`] whose `lines` stand as they are.
+    pub fn whole(heading: &str, all: Option<&str>, lines: Vec<String>) -> Part {
         Part {
             section: Section {
                 heading: format!("{heading}:"),

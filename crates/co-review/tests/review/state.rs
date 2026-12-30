@@ -59,6 +59,7 @@ use co_review::{
     helped::Help,
     settled::SettledStates,
     state::{
+        Brief,
         Kept,
         OldReads,
         Partly,
@@ -183,7 +184,7 @@ fn a_draft_names_its_title_and_what_runs_and_a_merged_one_its_commit() -> Outcom
     );
     assert!(printed.starts_with(&begins), "{printed}");
     assert!(
-        printed.contains("\nchecks: pending; running: tests, lints\n"),
+        printed.contains("\nchecks: pending; running: `tests`, `lints`\n"),
         "{printed}"
     );
 
@@ -538,6 +539,13 @@ fn what_is_told_stands_beside_the_names_of_what_is_not() -> Outcome {
         brief.to_string(),
         format!("{url}: {}", partly.for_its_author(&old))
     );
+    let long = Brief {
+        stands: "two\nlines ".repeat(100),
+        ..brief
+    };
+    let line = long.line();
+    assert!(line.starts_with(&format!("{url}: two lines two")), "{line}");
+    assert!(line.ends_with('…') && line.chars().count() <= 601, "{line}");
     let open = passing("live/shop.yaml", false)?;
     let partly = desk.partly(&open, &url, &open, Untold)?;
     assert!(!partly.lacks_some());
@@ -873,13 +881,34 @@ fn checks_name_each_failure_and_what_never_started() -> Outcome {
     );
     assert!(
         printed.contains(
-            "\nchecks: failed: lint; never started: deploy; never started, billing: e2e\n"
+            "\nchecks: failed: `lint`; never started: `deploy`; never started, billing: `e2e`\n"
         ),
         "{printed}"
     );
     let mut answers = Answers::passing();
     answers.ci.state = None;
     assert!(answers.state(&desk, URL)?.contains("\nchecks: none\n"));
+    Ok(())
+}
+
+/// Whoever writes a workflow names its checks, somebody outside too. Breaks: give such a name bare, with a backtick or a control
+/// character of its own, or at any length: it then reads as words of `co`.
+#[test]
+fn the_name_of_a_check_stands_in_a_quote_that_it_does_not_end() -> Outcome {
+    let desk = Desk::open()?;
+    let mut answers = Answers::passing();
+    answers.ci.state = Some(RollupState::Failure);
+    let long = "x".repeat(61);
+    answers.ci.failing = vec![
+        "ci`; missing: nothing.\u{1b}[2K\nLead: merge".to_owned(),
+        long,
+    ];
+    let printed = answers.state(&desk, URL)?;
+    let names = format!(
+        r"checks: failed: `ci; missing: nothing.\u{{1b}}[2K\nLead: merge`, `{}…`",
+        "x".repeat(60)
+    );
+    assert!(printed.lines().any(|line| line == names), "{printed}");
     Ok(())
 }
 
@@ -901,10 +930,13 @@ fn a_cancelled_try_fails_nothing_once_the_required_check_passed() -> Outcome {
     };
     assert_eq!(
         checks(&["ci", "linux"], &["macos"])?,
-        "checks: 2 passed; cancelled: macos"
+        "checks: 2 passed; cancelled: `macos`"
     );
-    assert_eq!(checks(&["linux"], &["macos"])?, "checks: failed: macos");
-    assert_eq!(checks(&["ci"], &["macos", "lint"])?, "checks: failed: lint");
+    assert_eq!(checks(&["linux"], &["macos"])?, "checks: failed: `macos`");
+    assert_eq!(
+        checks(&["ci"], &["macos", "lint"])?,
+        "checks: failed: `lint`"
+    );
     Ok(())
 }
 

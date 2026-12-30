@@ -418,17 +418,6 @@ impl Standing {
         reads.into_iter().flatten().min()
     }
 
-    /// When it was read whether it merges, and when its checks were: each where that is five minutes or longer before `now`.
-    pub fn old_reads(&self, now: Timestamp) -> (Option<Timestamp>, Option<Timestamp>) {
-        let old = |read: Option<Timestamp>| {
-            read.filter(|at| now.duration_since(*at).unsigned_abs() >= PERIOD)
-        };
-        (
-            old(self.state.as_ref().map(|kept| kept.read)),
-            old(self.ci_read),
-        )
-    }
-
     /// The checks with when they were read.
     fn kept_ci(&self) -> Option<Kept<Ci>> {
         Some(Kept::asked(self.ci.clone()?, self.ci_read?))
@@ -551,6 +540,21 @@ impl Told {
         let standing = self.of(pr)?;
         let since = self.looked_at(pr)?.min(standing.read()?);
         (now.duration_since(since).unsigned_abs() < PERIOD).then_some((standing, since))
+    }
+
+    /// When it was read whether `pr` merges, and when its checks were; neither where [`Told::fresh`] has it at `now`.
+    pub fn old_reads(
+        &self,
+        pr: &PullRequestRef,
+        now: Timestamp,
+    ) -> (Option<Timestamp>, Option<Timestamp>) {
+        match (self.of(pr), self.fresh(pr, now)) {
+            (Some(standing), None) => {
+                let merge = standing.state.as_ref().map(|kept| kept.read);
+                (merge, standing.ci_read)
+            }
+            (None, _) | (Some(_), Some(_)) => (None, None),
+        }
     }
 
     /// How `pr` stands for whoever acts on it now, as [`Told::fresh`] has it; none where a commit status is among its checks,

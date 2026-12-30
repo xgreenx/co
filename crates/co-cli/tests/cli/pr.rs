@@ -1722,7 +1722,8 @@ fn a_diff_of_a_request_from_outside_ends_with_what_the_lints_say() {
     assert!(of_a_fork.contains(to_post), "{of_a_fork}");
 }
 
-/// Break: start gh without the empty settings: it ends at the login that it may not read, and each command here fails.
+/// Breaks: start gh without the empty settings: it ends at the login that it may not read, and each command here fails; or end a
+/// verdict without how its request stands.
 #[test]
 fn a_request_is_linked_read_and_judged_while_gh_s_login_is_closed() {
     let case = Case::new();
@@ -1753,6 +1754,13 @@ fn a_request_is_linked_read_and_judged_while_gh_s_login_is_closed() {
             ],
         ),
     ];
+    *case.briefs.lock().expect("the briefs") = vec![Brief {
+        pr: pull(NEW),
+        head: head.parse().expect("a commit"),
+        draft: false,
+        next: None,
+        stands: "1 passed".to_owned(),
+    }];
     let mut said = String::new();
     for (key, call) in calls {
         let ran = case.co(key, call, &checkout.path());
@@ -1765,6 +1773,7 @@ fn a_request_is_linked_read_and_judged_while_gh_s_login_is_closed() {
         said = ran.out;
     }
     assert!(said.starts_with("recorded: developer approve"), "{said}");
+    assert!(said.contains(&format!("now: {NEW}: 1 passed\n")), "{said}");
 }
 
 /// Breaks: hand a reviewer the change alone; or refuse the change where the plan does not read.
