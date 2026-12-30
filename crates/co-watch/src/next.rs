@@ -93,6 +93,7 @@ use co_store::{
         Moves,
         Of,
         Step,
+        Take,
         Task,
         TaskFile,
         Tasks as _,
@@ -1135,7 +1136,12 @@ impl Around<'_> {
         else {
             return Ok(Vec::new());
         };
-        if task.row_takes.values().all(|take| take.name != member.name) {
+        // The plan is read only where one may be open: an ended row's take stands in the log too.
+        let mut takes = task.row_takes.iter();
+        let is_unbegun = |(row, take): (&String, &Take)| {
+            take.name == member.name && task.requests_of(row, Of::Any).next().is_none()
+        };
+        if !takes.any(is_unbegun) {
             return Ok(Vec::new());
         }
         let rows = self.store.plan(&task.id)?.open_rows();
