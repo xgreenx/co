@@ -98,16 +98,16 @@ use crate::{
     },
 };
 
-type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
 /// The member of the staffed task whose chat it is.
-const DEV: &str = "local_developer";
+pub(crate) const DEV: &str = "local_developer";
 /// The conversation that its processes run.
-const RUNS: &str = "7d0c1f9e-5b2a-4c3d-8e4f-000000000001";
+pub(crate) const RUNS: &str = "7d0c1f9e-5b2a-4c3d-8e4f-000000000001";
 /// Another one, of nobody's processes.
 const OTHER: &str = "7d0c1f9e-5b2a-4c3d-8e4f-000000000002";
 /// When the first began, before all that the task's log tells.
-const BEGAN: &str = "2026-01-01T09:00:00+00:00";
+pub(crate) const BEGAN: &str = "2026-01-01T09:00:00+00:00";
 
 /// A caller of the member, whose processes run [`RUNS`].
 struct Runs;
@@ -123,18 +123,18 @@ impl Identify for Runs {
 }
 
 /// The staffed task in a company that exchanges the chats of its developers.
-struct Case {
-    folder: TaskFolder,
-    home: TempDir,
-    task: String,
-    daemon: Daemon,
-    room: Arc<Room>,
-    staff: Arc<KeptStaff>,
-    board: CallBoard,
+pub(crate) struct Case {
+    pub(crate) folder: TaskFolder,
+    pub(crate) home: TempDir,
+    pub(crate) task: String,
+    pub(crate) daemon: Daemon,
+    pub(crate) room: Arc<Room>,
+    pub(crate) staff: Arc<KeptStaff>,
+    pub(crate) board: CallBoard,
 }
 
 impl Case {
-    fn open() -> Outcome<Case> {
+    pub(crate) fn open() -> Outcome<Case> {
         let folder = TaskFolder::open();
         let task = folder.staffed().id;
         let home = short_home();
@@ -190,14 +190,14 @@ impl Case {
         Ok(case)
     }
 
-    fn logs(&self, change: Change) -> Outcome {
+    pub(crate) fn logs(&self, change: Change) -> Outcome {
         let store = self.folder.store();
         store.write(|write| write.add_rows(slice::from_ref(&change), "staff"))?;
         Ok(())
     }
 
     /// The staff log says that the member runs [`RUNS`], which knows the row `Page`.
-    fn runs(&self) -> Outcome {
+    pub(crate) fn runs(&self) -> Outcome {
         self.logs(Change::Began(Began {
             at: BEGAN.parse()?,
             session: DEV.to_owned(),
@@ -236,7 +236,7 @@ impl Case {
         Ok(())
     }
 
-    fn looks(&self) -> LiveLooks {
+    pub(crate) fn looks(&self) -> LiveLooks {
         let staff = Arc::clone(&self.staff) as _;
         self.daemon.looks(&self.room, &self.daemon.github(), staff)
     }
@@ -292,7 +292,7 @@ impl Case {
         })
     }
 
-    fn roster(&self) -> Outcome<Arc<Roster>> {
+    pub(crate) fn roster(&self) -> Outcome<Arc<Roster>> {
         Ok(self.folder.store().reading().roster()?)
     }
 }
