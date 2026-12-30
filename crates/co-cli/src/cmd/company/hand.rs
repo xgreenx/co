@@ -403,7 +403,7 @@ impl Command for HandArgs {
         };
         Step::go(&mut hands_in)?;
         hands_in.ctx.out.print(format_args!(
-            "{url} is handed in at {}. After a push, `co pr hand {url}` brings it to the new head.\n",
+            "{url} is handed in at {} and marked ready for review. After a push, `co pr hand {url}` brings it to the new head.\n",
             hands_in.opened.read.head_sha
         ))?;
         Ok(ExitCode::SUCCESS)

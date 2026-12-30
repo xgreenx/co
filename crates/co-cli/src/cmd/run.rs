@@ -1495,6 +1495,11 @@ impl AddArgs {
         if queue.hosted(&what, lanes)? {
             return Err(what.asked_for(Managers::Sandbox)?);
         }
+        if what.server.is_none() {
+            let has = |name: &str| queue.company.var(name).is_some();
+            let lacks = lanes.lacks(&what, has);
+            what.server = lacks.map(|name| format!("{name} is not set on this machine"));
+        }
         if let (Some(why), Some(repo)) = (&what.server, &what.repo)
             && lanes.keeps_here(repo)
         {

@@ -175,9 +175,9 @@ fn a_request_is_handed_in_by_its_form_alone() -> Result<(), Box<dyn Error>> {
     let handed = hand();
     assert_eq!(handed.code, Some(0), "{}{}\n{text}", handed.out, handed.err);
     assert!(
-        handed
-            .out
-            .contains(&format!("{NEW} is handed in at {head}")),
+        handed.out.contains(&format!(
+            "{NEW} is handed in at {head} and marked ready for review."
+        )),
         "{}",
         handed.out
     );

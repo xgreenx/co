@@ -647,6 +647,13 @@ impl Seats {
             .collect()
     }
 
+    /// How many messages wait for `member` to read them.
+    fn unread(&self, member: &str) -> usize {
+        self.desk
+            .room
+            .read(|mailroom| mailroom.inbox(member).unread().count())
+    }
+
     /// How many asks `member` has open.
     pub(crate) fn open(&self, member: &str) -> usize {
         self.desk
@@ -1534,7 +1541,8 @@ fn of_a_role_that_is_all_at_work_anyone_may_hear_first() {
     assert_eq!(first, [FIRST, SECOND].map(str::to_owned).into());
 }
 
-/// Breaks: give a seat to two; give it to one of another role or to who wrote the request; or tell nobody who has it.
+/// Breaks: give a seat to two; give it to one of another role or to who wrote the request; tell nobody who has it; or send
+/// who took it a message of what its command said.
 #[test]
 fn the_first_take_gets_the_seat() {
     let mut seats = Seats::of(READY);
@@ -1555,6 +1563,7 @@ fn the_first_take_gets_the_seat() {
     assert_eq!(seats.take(AUTHOR, None).unwrap_err(), nothing);
     assert_eq!(seats.reading(FIRST), None, "nobody has it");
     let ask = seats.take(FIRST, Some(URL)).unwrap();
+    assert_eq!(seats.unread(FIRST), 0, "its command says it");
     let since = seats.duty.board.seats(&pull(URL)).unwrap().seats;
     let since = since.iter().find(|seat| seat.name.is_some()).unwrap().since;
     assert_eq!(seats.reading(FIRST), Some(since));
