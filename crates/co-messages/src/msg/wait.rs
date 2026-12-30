@@ -66,9 +66,10 @@ pub trait Hearing: Send + Sync {
 /// One look's view of the company, read once: each question the look asks is answered from that read, so a look
 /// judges all its messages against one state of the company.
 pub trait Heard {
-    /// Whether `sent` reaches its recipients now: every message, or while the owner's hold stands only the managers'
-    /// and the watcher's word of the hold.
-    fn heard(&self, sent: &Sent) -> bool;
+    /// Whether `sent` reaches `member` now: every message, or while the owner's hold stands only the managers'
+    /// and the watcher's word of the hold. A chat that holds a lent conversation hears what that is asked, and nothing of its
+    /// member's own.
+    fn heard(&self, member: &CompanySession, sent: &Sent) -> bool;
 
     /// How long `member` stays quiet after a message before a wait wakes it: the longest of its roles' windows.
     fn quiet(&self, member: &CompanySession) -> Duration;
@@ -146,7 +147,7 @@ impl Wait {
         let company = self.hearing.look();
         let heard: Vec<Sent> = unread
             .into_iter()
-            .filter(|sent| company.heard(sent))
+            .filter(|sent| company.heard(member, sent))
             .collect();
         let window = Window {
             quiet: company.quiet(member),

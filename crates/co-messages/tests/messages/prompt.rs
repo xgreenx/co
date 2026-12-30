@@ -275,7 +275,7 @@ impl Hearing for Ear {
 }
 
 impl Heard for Ear {
-    fn heard(&self, sent: &Sent) -> bool {
+    fn heard(&self, _: &CompanySession, sent: &Sent) -> bool {
         !self.held || sent.sender == MANAGER
     }
 
@@ -319,10 +319,10 @@ impl Hearing for Stalling {
 }
 
 impl Heard for &Stalling {
-    fn heard(&self, sent: &Sent) -> bool {
+    fn heard(&self, member: &CompanySession, sent: &Sent) -> bool {
         self.gate.wait();
         self.gate.wait();
-        self.ear.heard(sent)
+        self.ear.heard(member, sent)
     }
 
     fn quiet(&self, member: &CompanySession) -> Duration {

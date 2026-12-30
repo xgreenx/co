@@ -38,6 +38,7 @@ use co_core::{
 use co_messages::{
     envelope::Received,
     messages::record::{
+        EXCHANGE,
         MessageId,
         Wake,
     },
@@ -1281,7 +1282,7 @@ impl<C: Chats> Exchange<C> {
 }
 
 impl<C: Chats> Duty for Exchange<C> {
-    const NAME: &'static str = "exchange";
+    const NAME: &'static str = EXCHANGE;
     const EVERY: Duration = Duration::from_secs(10 * 60);
 
     type Told = Told;

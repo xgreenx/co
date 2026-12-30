@@ -413,11 +413,15 @@ impl Look<'_> {
 
 impl Heard for Look<'_> {
     /// Every message, or while the owner's hold stands the owner's, the managers' and the watcher's word of the hold
-    /// alone; none while the store does not read.
-    fn heard(&self, sent: &Sent) -> bool {
+    /// alone; of a chat with a lent conversation, what reaches that; none while the store does not read.
+    fn heard(&self, member: &CompanySession, sent: &Sent) -> bool {
         let Some(company) = &self.company else {
             return false;
         };
+        let lent = company.roster.lent.get(member.as_str());
+        if lent.is_some_and(|lent| !sent.reaches_lent(lent.at)) {
+            return false;
+        }
         if company.roster.full_hold().is_none() || sent.word().is_some() {
             return true;
         }

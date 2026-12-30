@@ -331,9 +331,7 @@ impl Room {
         let mut beside = Vec::new();
         for id in self.read(|mailroom| mailroom.inbox(member).read_since(at)) {
             let sent = self.message(id)?;
-            let is_of_duty = sent.is_some_and(|sent| {
-                sent.at >= at && sent.teller.is_some_and(|teller| teller.duty == duty)
-            });
+            let is_of_duty = sent.is_some_and(|sent| sent.is_told(duty, at));
             if !is_of_duty {
                 beside.push(id);
             }

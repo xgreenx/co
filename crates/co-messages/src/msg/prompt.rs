@@ -114,7 +114,7 @@ impl Prompting {
         let company = self.hearing.look();
         let heard: Vec<Sent> = unread
             .into_iter()
-            .filter(|sent| company.heard(sent))
+            .filter(|sent| company.heard(member, sent))
             .collect();
         if heard.is_empty() || company.asleep(member) || company.stopped(member) {
             return Err(Delivery::Nothing);
@@ -248,7 +248,7 @@ impl Prompting {
         parts.lap("stop");
         let (fresh, waiting): (Vec<Sent>, Vec<Sent>) = unread
             .into_iter()
-            .partition(|sent| !kept_back && company.heard(sent));
+            .partition(|sent| !kept_back && company.heard(member, sent));
         // The end of a rest, a stop, a wake or a hold is no record of the log, so only the next ask finds these.
         posted.pending |= !waiting.is_empty();
         parts.lap("heard");
