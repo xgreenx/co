@@ -1123,6 +1123,27 @@ fn who_uses_a_changed_type_is_sure_and_who_may_run_a_function_by_its_type_is_not
     assert_eq!(of_function, (Vec::new(), reads(true)));
 }
 
+/// Breaks: take a caller that changed too for sure since the first name that it uses is, though a later one is not.
+#[test]
+fn a_changed_caller_is_unsure_where_one_of_its_uses_is() {
+    let post = Post::new();
+    let head = post.change_with(
+        &[
+            ("pub struct Settings {}", "pub struct Settings(u8);"),
+            ("        3;", "        6;"),
+            ("::<Settings>();\n", "::<Settings>();\n    7;\n"),
+        ],
+        &[("struct Settings", "Settings#", Some("pub struct Settings"))],
+    );
+    let callers = post.reaches(&post.base, head).changed_callers(|_| true);
+    let callers: Vec<(&str, String, bool)> = callers
+        .iter()
+        .map(|one| (one.step.name.as_str(), one.uses.join(", "), one.step.unsure))
+        .collect();
+    let uses = "Settings, Settings::from_str".to_owned();
+    assert_eq!(callers, [("read_settings", uses, true)]);
+}
+
 /// A module of tests inside the program, a function for tests alone and a new benchmark are no callers and no change;
 /// a folder whose name ends in `tests` is the program's.
 #[test]
