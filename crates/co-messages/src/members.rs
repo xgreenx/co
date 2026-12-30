@@ -157,6 +157,11 @@ impl Staff for ReadStore {
         })
     }
 
+    fn researches(&self) -> Result<BTreeSet<Action>, Refusal> {
+        let roster = self.roster().map_err(Reach::unread)?;
+        Ok(roster.researches().cloned().collect())
+    }
+
     fn exchanged(&self, set: &SettingsSet) -> Result<BTreeSet<String>, Refusal> {
         let roster = self.roster().map_err(Reach::unread)?;
         Exchanges::chats(set, &roster).map_err(Refusal::of)
@@ -403,9 +408,7 @@ impl Staff for KeptStaff {
 
     fn researches(&self) -> Result<BTreeSet<Action>, Refusal> {
         let roster = self.members()?.roster;
-        let given = roster.given().into_iter();
-        let given = given.filter(|action| matches!(action.act, Act::Research(_)));
-        Ok(given.cloned().collect())
+        Ok(roster.researches().cloned().collect())
     }
 
     fn rows(&self, task: &TaskId) -> Result<Vec<String>, Refusal> {

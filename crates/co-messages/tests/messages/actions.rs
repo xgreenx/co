@@ -98,6 +98,8 @@ struct Tasks {
     staff: Arc<dyn Staff>,
     /// Whose chats change their conversation.
     exchanged: BTreeSet<String>,
+    /// What comes in as the rows of a task are read.
+    beside: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl Staff for Tasks {
@@ -114,6 +116,9 @@ impl Staff for Tasks {
     }
 
     fn rows(&self, _: &TaskId) -> Result<Vec<String>, Refusal> {
+        if let Some(beside) = &self.beside {
+            beside();
+        }
         Ok(["Menu", "Till"].map(str::to_owned).into())
     }
 
@@ -157,6 +162,7 @@ fn exchanging(exchanged: &'static [&'static str]) -> Desk {
     desk.sending.staff = Arc::new(Tasks {
         staff: Arc::clone(&desk.sending.staff),
         exchanged: exchanged.iter().map(ToString::to_string).collect(),
+        beside: None,
     });
     desk
 }
@@ -222,6 +228,7 @@ impl Desk {
         self.sending.staff = Arc::new(Tasks {
             staff: Arc::new(Fixed(reach)),
             exchanged: exchanged.expect("whose chats"),
+            beside: None,
         });
         self
     }
@@ -736,14 +743,40 @@ fn a_research_has_one_spelling() {
     assert!(refused.contains("names no research"), "{refused}");
 }
 
-/// Breaks: have a question wait where no chat comes to it; or let it be asked, and paid for, where nobody has the role.
+/// Break: look at the known names before the log is held alone, and of two that come at once both go in.
+#[test]
+fn of_two_spellings_of_a_research_at_once_one_goes_in() {
+    let to = |name: &str| Outgoing {
+        address: format!("developer/research/T-0001/{name}"),
+        text: "Which base?".to_owned(),
+        kind: words(),
+        no_deadline: false,
+        about: None,
+    };
+    let mut desk = desk();
+    let (first, wire) = (desk.sending.clone(), to("Wire"));
+    desk.sending.staff = Arc::new(Tasks {
+        staff: Arc::clone(&desk.sending.staff),
+        exchanged: [ME.to_owned()].into(),
+        beside: Some(Box::new(move || {
+            Desk::ask::<SendRoute, _>(first.clone(), ME, &wire).expect("the first");
+        })),
+    });
+    let second = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &to("wire"));
+    let refused = second.expect_err("the second");
+    assert!(refused.contains("T-0001/Wire"), "{refused}");
+}
+
+/// Breaks: have a question wait where no chat comes to it; or let it be asked, and paid for, where nobody has the role, where
+/// the row can name no research, or where only case tells its name from that of a known one.
 #[test]
 fn a_question_goes_to_the_role_where_none_of_its_chats_is_exchanged() {
     let reach = desk().sending.staff.reach().expect("the staff");
     let roles = CompanyRoles::default();
     let at = |on: &str, exchanged: &[&str]| {
         let exchanged = exchanged.iter().map(ToString::to_string).collect();
-        let at = reach.asks_at(&action_of(on), &exchanged, &roles);
+        let known = [action_of(HELD)].into();
+        let at = reach.asks_at(&action_of(on), &exchanged, known, &roles);
         at.map_err(|refused| refused.to_string())
     };
     assert_eq!(at(RESEARCH, &[ME]).as_deref(), Ok(RESEARCH));
@@ -753,9 +786,19 @@ fn a_question_goes_to_the_role_where_none_of_its_chats_is_exchanged() {
         row: "a".repeat(Act::RESEARCH_NAME + 1),
     };
     let long = Action::research("developer", long);
-    let to = reach.asks_at(&long, &[ME.to_owned()].into(), &roles);
-    let to = to.unwrap_or_else(|refused| panic!("{refused}"));
-    assert_eq!(to, "developer", "its name is none of a research");
+    let long = |exchanged: &str| {
+        let exchanged = [exchanged.to_owned()].into();
+        let to = reach.asks_at(&long, &exchanged, BTreeSet::new(), &roles);
+        to.map_err(|refused| refused.to_string())
+    };
+    let refused = long(ME).expect_err("its name is none of a research");
+    assert!(
+        refused.contains("`developer/research/T-0001/<subject>`"),
+        "{refused}"
+    );
+    assert_eq!(long(LEAD).as_deref(), Ok("developer"));
+    let refused = at("developer/research/T-0001/fees", &[ME]).expect_err("fees");
+    assert!(refused.contains(HELD), "{refused}");
     let refused = at("baker/research/T-0001/Menu", &[ME]);
     let refused = refused.expect_err("nobody has the role");
     assert!(refused.contains("nobody is"), "{refused}");
