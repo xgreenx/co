@@ -232,10 +232,9 @@ impl Chats for LiveChats {
         let mut next = Vec::new();
         for (session, took) in self.board.moving(&set, &roster)? {
             // Also while a turn runs there, which keeps the chat: the exchange looks again soon only for one that is named.
-            if !due
-                .get(&session)
-                .is_some_and(|due| due.over.is_before_reviews())
-            {
+            // A row that it took goes before any review: once another conversation began, nothing tells that the row was to
+            // have its own.
+            if !due.contains_key(&session) {
                 next.push(Next {
                     session,
                     action: took.action,
