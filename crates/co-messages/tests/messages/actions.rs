@@ -318,19 +318,23 @@ fn a_take_of_an_action_with_mail_moves_the_count_that_the_ringer_waits_for() {
     assert!(seq() > before);
 }
 
-/// Break: answer the member, and the answer comes into the conversation of another piece.
+/// Breaks: answer the member, and the answer comes into the conversation of another piece; or do so where a lead has the row,
+/// who reads what waits there.
 #[test]
 fn an_answer_goes_to_the_action_that_asked() {
-    let desk = desk();
-    desk.room.runs(&[(ROW, ME)]);
-    let ask = desk.names_its_row(TYPED);
-    desk.room.runs(&[(REVIEW, ME)]);
-    let answer = desk.resolved(OTHER, re(ask, TYPED));
-    assert_eq!(answer.action, Some(action_of(ROW)));
-    assert_eq!(desk.unread(ME), []);
-    desk.room.runs(&[(ROW, ME)]);
-    assert_eq!(desk.unread(ME), [answer.id]);
-    assert_eq!(desk.queue(OTHER), []);
+    for typed in [TYPED, "T-0001/Led"] {
+        let row = format!("developer/work/{typed}");
+        let desk = desk();
+        desk.room.runs(&[(&row, ME)]);
+        let ask = desk.names_its_row(typed);
+        desk.room.runs(&[(REVIEW, ME)]);
+        let answer = desk.resolved(OTHER, re(ask, typed));
+        assert_eq!(answer.action, Some(action_of(&row)));
+        assert_eq!(desk.unread(ME), []);
+        desk.room.runs(&[(&row, ME)]);
+        assert_eq!(desk.unread(ME), [answer.id]);
+        assert_eq!(desk.queue(OTHER), []);
+    }
 }
 
 /// Break: send it to the action all the same, where nobody goes on.

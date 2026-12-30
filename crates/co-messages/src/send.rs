@@ -594,15 +594,9 @@ impl Sending {
         let Some(action) = self.staff.key(NamedAction::Key(from.clone()))? else {
             return Ok(None);
         };
-        let Told {
-            standing,
-            lead,
-            instead,
-        } = self.staff.told(&action)?;
-        // A lead that has the row gets the answer by name, as any message.
-        let is_leads = matches!(action.act, Act::Work(_)) && instead.is_some();
+        let Told { standing, lead, .. } = self.staff.told(&action)?;
         let goes_on = |mailroom: &Mailroom| {
-            !is_leads && mailroom.goes_on(&action) && !mailroom.is_run_by(&action, by)
+            mailroom.goes_on(&action) && !mailroom.is_run_by(&action, by)
         };
         Ok(match standing {
             Standing::Open => self.room.read(goes_on).then(|| action.to_string()),

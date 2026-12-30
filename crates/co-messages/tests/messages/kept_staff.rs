@@ -843,3 +843,28 @@ fn an_ask_while_another_reads_the_store_takes_the_last_read() {
     asker.join().unwrap_or_else(|_| panic!("the ask panicked"));
     assert_eq!(logs.names(&kept), ["local_dev", "local_lead", "local_new"]);
 }
+
+/// Break: ask a lead for a line that its take never writes, and it reads nothing of a row that a developer had before.
+#[test]
+fn a_lead_that_takes_a_row_from_a_developer_reads_what_waits_there() {
+    let logs = Logs::open();
+    logs.task("T-0001", "local_dev");
+    logs.hire("local_dev", "dev");
+    logs.append("staff", &hired(AT, "local_boss", "boss", "team-lead"));
+    logs.began("local_dev", "one");
+    logs.holds("local_dev", "one", HELD);
+    logs.plans(&[("Held", "boss (took; was free (team-lead))")]);
+    let taken = Taken {
+        role: "team-lead".into(),
+        member: "local_boss".into(),
+        name: "boss".into(),
+        row: "Held".into(),
+        repos: Vec::new(),
+        word: None,
+        goes_on: false,
+        said: TakeSaid::default(),
+    };
+    logs.event("T-0001", taken.into());
+    let held = run_by("team-lead/work/T-0001/Held", "local_boss");
+    assert_eq!(logs.runs(&[]), [held]);
+}
