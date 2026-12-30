@@ -56,6 +56,7 @@ use co_messages::{
     },
 };
 use co_page::tasks::OpenTasks;
+use co_store::board::TellsCarried;
 use co_watch::hook::Misses;
 
 use super::{
@@ -125,7 +126,14 @@ impl Common<'_> {
             written: Arc::clone(&self.written),
             ledger: Arc::clone(&self.ledger),
             movers: Arc::new(self.merge_looks.clone()),
+            carried: self.tells_carried(),
         }
+    }
+
+    /// Which verdicts of earlier commits count, as they stand at each ask.
+    pub(crate) fn tells_carried(&self) -> Box<TellsCarried> {
+        let requests = Arc::clone(&self.standings);
+        Box::new(move || requests.told())
     }
 
     /// What carries out the owner's words and sends them to who reads them; `wakes` tells what tends to them.

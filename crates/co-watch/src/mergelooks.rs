@@ -53,6 +53,7 @@ use co_messages::{
     },
 };
 use co_store::{
+    Does,
     Lack,
     LastMover,
     Mover,
@@ -131,14 +132,25 @@ pub trait HearsLints: Send + Sync {
     fn linted(&self, pr: &PullRequestRef);
 }
 
+/// What events moved since a judgement began.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Moved {
+    /// Nothing.
+    Nothing,
+    /// Something around the request alone: the branch it goes into, the checks there or another request.
+    Around,
+    /// The request itself.
+    Own,
+}
+
 /// A judgement that was made.
 #[derive(Clone)]
 struct Made {
     awaits: Awaits,
     /// When it began, and what was said of the request then.
     begun: Begun,
-    /// Whether an event came since.
-    moved: bool,
+    /// What events moved since.
+    moved: Moved,
 }
 
 /// The words of a judgement, as they are kept for the next daemon.
@@ -165,8 +177,8 @@ struct Slot {
     made: Option<Made>,
     /// Why the last judgement was none, and when that was.
     failed: Option<(Refusal, At)>,
-    /// Whether one is being made, and whether an event came since it began.
-    runs: Option<bool>,
+    /// Whether one is being made, and what events moved since it began.
+    runs: Option<Moved>,
 }
 
 /// The last judgement of each request. A clone tells of the same ones.
@@ -269,7 +281,7 @@ impl<J: LooksAtMerges> MergeLooks<J> {
         if slot.runs.is_some() || !wants(slot) {
             return Ok(None);
         }
-        slot.runs = Some(false);
+        slot.runs = Some(Moved::Nothing);
         Ok(Some(Begun {
             at: self.0.clock.now().into(),
             says,
@@ -290,7 +302,7 @@ impl<J: LooksAtMerges> MergeLooks<J> {
         let slot = slots.entry(pr.clone()).or_default();
         let lacks = |made: &Made| made.awaits.lacks.clone();
         let before = slot.made.as_ref().map(lacks);
-        let moved = slot.runs.take().unwrap_or(true);
+        let moved = slot.runs.take().unwrap_or(Moved::Own);
         slot.failed = match &looked {
             Ok(Ok((_, awaits))) => {
                 slot.made = Some(Made {
@@ -306,7 +318,7 @@ impl<J: LooksAtMerges> MergeLooks<J> {
         let news = slot.made.as_ref().map(lacks) != before;
         drop(slots);
         self.0.ended.notify_all();
-        if moved || news {
+        if moved != Moved::Nothing || news {
             self.rings();
         }
         if let Ok(Ok((_, awaits))) = &looked {
@@ -397,7 +409,7 @@ impl<J: LooksAtMerges> MergeLooks<J> {
             return Ok(false);
         }
         let late = Self::stands_until(slot).is_none_or(|until| until <= now);
-        let changed = |made: &Made| made.moved || made.begun.says != says;
+        let changed = |made: &Made| !made.names_the_mover() || made.begun.says != says;
         Ok(late || slot.failed.is_none() && slot.made.as_ref().is_some_and(changed))
     }
 
@@ -405,7 +417,7 @@ impl<J: LooksAtMerges> MergeLooks<J> {
     pub(crate) fn found(&self) -> Vec<(PullRequestRef, Option<Awaits>)> {
         let slots = self.slots();
         let found = |slot: &Slot| {
-            let made = slot.made.as_ref().filter(|made| !made.moved)?;
+            let made = slot.made.as_ref().filter(|made| made.names_the_mover())?;
             slot.failed.is_none().then(|| made.awaits.clone())
         };
         slots
@@ -504,7 +516,9 @@ impl<J: LooksAtMerges> MergeLooks<J> {
             .clock
             .now()
             .duration_since(Timestamp::from(made.begun.at));
-        Ok(made.moved || age >= STANDS || made.begun.says != self.says(pr)?)
+        Ok(made.moved != Moved::Nothing
+            || age >= STANDS
+            || made.begun.says != self.says(pr)?)
     }
 
     /// The first judgement of `pr`, which the caller waits for; whoever else asks meanwhile waits for the same.
@@ -524,6 +538,52 @@ impl<J: LooksAtMerges> MergeLooks<J> {
                 .map(|(why, _)| why)
                 .unwrap_or_else(|| Refusal::new(format!("{pr} was not judged")))),
         }
+    }
+}
+
+impl Made {
+    /// Whether whose move it is still stands: what moves around a request changes nothing of a step that its author owes
+    /// in any case, such as the end of a draft.
+    fn names_the_mover(&self) -> bool {
+        match self.moved {
+            Moved::Nothing => true,
+            Moved::Own => false,
+            Moved::Around => match &self.awaits.mover {
+                Mover::Author(
+                    Does::Finish | Does::Answer | Does::Review | Does::HandIn,
+                ) => true,
+                Mover::Author(Does::Solve | Does::Mend | Does::Clear)
+                | Mover::Reviewers(_)
+                | Mover::Lead
+                | Mover::Holder
+                | Mover::Merger
+                | Mover::Manager
+                | Mover::Owner
+                | Mover::Nobody(_) => false,
+            },
+        }
+    }
+}
+
+impl Slot {
+    /// Takes in what an event `moved`: whether the duty has something to judge anew now.
+    fn moves(&mut self, moved: Moved) -> bool {
+        if moved == Moved::Nothing {
+            return false;
+        }
+        if let Some(runs) = &mut self.runs {
+            *runs = moved.max(*runs);
+        }
+        let made = self.made.as_mut().is_some_and(|made| {
+            made.moved = moved.max(made.moved);
+            !made.names_the_mover()
+        });
+        made || self.runs.is_some()
+    }
+
+    /// The commit that was judged; none where it was not read as far.
+    fn head(&self) -> Option<&Sha> {
+        self.made.as_ref()?.awaits.head.as_ref()
     }
 }
 
@@ -547,7 +607,7 @@ impl<J: LooksAtMerges> Movers for MergeLooks<J> {
         // What cannot be read may have changed.
         let same = self.says(pr).is_ok_and(|says| says == made.begun.says);
         Some(LastMover {
-            old: made.moved || !same,
+            old: !made.names_the_mover() || !same,
             mover: made.awaits.mover,
         })
     }
@@ -608,18 +668,17 @@ impl<J: LooksAtMerges> HearsComplete for MergeLooks<J> {
 impl<J: LooksAtMerges> HearsLints for MergeLooks<J> {
     fn linted(&self, pr: &PullRequestRef) {
         if let Some(slot) = self.slots().get_mut(pr) {
-            slot.made.iter_mut().for_each(|made| made.moved = true);
-            slot.runs.iter_mut().for_each(|moved| *moved = true);
+            slot.moves(Moved::Own);
         }
         self.rings();
     }
 }
 
 impl<J: LooksAtMerges> Hears for MergeLooks<J> {
-    /// What an event may change of a judgement makes that old: one of the request itself, of the checks on a branch of its
-    /// repository, a push to a branch that requests go into, and the end of another request there or of one that its line
-    /// waits for. One that a task links is judged at once where it is ready now, or was never judged and did not end, so that
-    /// whoever asks first is answered.
+    /// What an event may change of a judgement makes that old: one of the request itself, of the checks at its commit or at
+    /// one where no request is known to stand, a push to a branch that requests go into, and the end of another request
+    /// there or of one that its line waits for. One that a task links is judged at once where it is ready now, or was never
+    /// judged and did not end, so that whoever asks first is answered.
     fn hear(&self, event: &GitHubEvent) {
         // The end of a run is told by an event of its own.
         if event.going {
@@ -642,29 +701,39 @@ impl<J: LooksAtMerges> Hears for MergeLooks<J> {
             event.kind,
             Kind::CheckSuite | Kind::CheckRun | Kind::WorkflowRun
         );
-        let of_all = ends || is_base || checks && event.number.is_none();
+        let unnumbered = checks && event.number.is_none();
+        let mut slots = self.slots();
+        // GitHub names no request where several stand at the commit, or one that ended.
+        let is_at = |pr: &PullRequestRef, slot: &Slot| {
+            pr.repo == event.repo
+                && event.head.is_some()
+                && slot.head() == event.head.as_ref()
+        };
+        let names_one = slots.iter().any(|(pr, slot)| is_at(pr, slot));
+        let of_all = ends || is_base || unnumbered && !names_one;
         let mut old = false;
-        for (pr, slot) in self.slots().iter_mut() {
-            let here = pr.repo == event.repo && (of_all || request.as_ref() == Some(pr));
-            let waits = |says: &Says| {
-                let mut lines = says.subject.line().into_iter();
-                ends && lines
+        for (pr, slot) in slots.iter_mut() {
+            let here = pr.repo == event.repo;
+            // One that is judged now, or was not read as far, may stand at the commit too.
+            let unread = slot.runs.is_some() || slot.head().is_none();
+            let own = request.as_ref() == Some(pr)
+                || here && unnumbered && (is_at(pr, slot) || unread);
+            let waits = |made: &Made| {
+                let mut lines = made.begun.says.subject.line().into_iter();
+                lines
                     .any(|line| line.first().any(|first| Some(first) == request.as_ref()))
             };
-            if let Some(made) = slot
-                .made
-                .as_mut()
-                .filter(|made| here || waits(&made.begun.says))
-            {
-                made.moved = true;
-                old = true;
-            }
             // What the line of one that is judged now waits for is not kept yet.
-            if let Some(moved) = slot.runs.as_mut().filter(|_| here || ends) {
-                *moved = true;
-                old = true;
-            }
+            let after =
+                ends && (slot.runs.is_some() || slot.made.as_ref().is_some_and(waits));
+            let moved = match own {
+                true => Moved::Own,
+                false if here && of_all || after => Moved::Around,
+                false => Moved::Nothing,
+            };
+            old |= slot.moves(moved);
         }
+        drop(slots);
         if old {
             self.rings();
         }

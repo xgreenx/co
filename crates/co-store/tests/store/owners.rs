@@ -301,6 +301,7 @@ impl Around {
             rows: &self.rows,
             merges: &self.merges,
             questions: &self.questions,
+            now: AT.parse().expect("a moment"),
         };
         task.turns(carry).next_owners(&moves)
     }

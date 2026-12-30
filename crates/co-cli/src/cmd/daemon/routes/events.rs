@@ -191,6 +191,8 @@ impl Common<'_> {
             build: self.daemon.build.clone(),
             store: Arc::clone(store.reading()),
             stages: Arc::clone(&stages),
+            movers: Arc::new(self.merge_looks.clone()),
+            carried: self.tells_carried(),
             moving: Moving {
                 room: self.room.clone(),
                 runs: Arc::new(OwnRuns::of(home.clone())),
@@ -370,6 +372,7 @@ impl Common<'_> {
             store: Arc::clone(self.daemon.store.reading()),
             questions: self.room.clone(),
             movers: Arc::new(self.merge_looks.clone()),
+            carried: self.tells_carried(),
             runs,
             messages: Arc::clone(&self.carried),
             clock: self.clock.clone(),
