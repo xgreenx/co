@@ -178,6 +178,22 @@ impl Roster {
         holding.collect()
     }
 
+    /// Whether the last that `conversation` was given in the chat of `session` holds `action`, which no other one was given since.
+    pub fn was_given_last(
+        &self,
+        action: &Action,
+        (session, conversation): (&str, &str),
+    ) -> bool {
+        let known = self.holdings.known.get(conversation);
+        let known = known.filter(|one| one.holds.session == session);
+        known.is_some_and(|known| {
+            let since = known.since.get(action);
+            let mut all = self.holdings.known.values();
+            since.is_some_and(|since| known.last() == Some(*since))
+                && all.all(|one| one.since.get(action) <= since)
+        })
+    }
+
     /// Every action that a conversation was given. Some may be over: their tasks tell.
     pub fn given(&self) -> BTreeSet<&Action> {
         let chats = self.holdings.known.values();
