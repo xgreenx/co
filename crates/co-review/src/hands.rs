@@ -38,6 +38,11 @@ use co_ledger::{
 use co_messages::answer::Asking;
 use co_store::{
     Row,
+    action::{
+        Action,
+        Endings,
+        NamedAction,
+    },
     log::LogRow as _,
     order::{
         self,
@@ -315,6 +320,7 @@ impl Hands {
             | Body::ReviewsJudged(_)
             | Body::LookLater(_)
             | Body::Summed(_)
+            | Body::ActionSummed(_)
             | Body::LookTaken(_)
             | Body::LookEnded(_)
             | Body::PrHelped(_)
@@ -450,7 +456,24 @@ impl Giver<'_> {
                 }
                 may => may?,
             },
-            Body::Summed(summed) => self.may_end(task, path, &summed.row)?,
+            Body::Summed(summed) => {
+                let row = task.parse().map(|task| Subtask {
+                    task,
+                    row: summed.row.clone(),
+                });
+                let has = match row {
+                    Ok(row) => {
+                        let of = self.store.shared(task);
+                        let of = of.map_err(|error| NotHanded::unread(path, error))?;
+                        self.lets_sum_up(path, &of, &NamedAction::Row(row))?
+                    }
+                    Err(_) => false,
+                };
+                if !has {
+                    self.may_end(task, path, &summed.row)?;
+                }
+            }
+            Body::ActionSummed(summed) => self.may_sum_up(task, path, &summed.action)?,
             Body::LookOpened(look) => self.may_fail(handed, (task, path), &look.row)?,
             Body::LookTaken(look) => self.may_fail(handed, (task, path), &look.row)?,
             Body::LookEnded(look) => self.may_fail(handed, (task, path), &look.row)?,
@@ -523,6 +546,37 @@ impl Giver<'_> {
             true => Ok(()),
             false => Err(self.theirs(&task, format!("row {row}"))),
         }
+    }
+
+    /// Whether this member may say how far what `named` names is, whose log is that of `task`.
+    fn lets_sum_up(
+        &self,
+        path: &str,
+        task: &Task,
+        named: &NamedAction,
+    ) -> Result<bool, NotHanded> {
+        let roster = self.store.roster();
+        let roster = roster.map_err(|error| NotHanded::unread(path, error))?;
+        let by = (&*roster, self.asking.member.as_str());
+        let lets = Endings::of(self.store).lets_sum_up(by, task, named);
+        lets.map_err(|error| NotHanded::unread(path, error))
+    }
+
+    /// Refused where this member may not say how far `action` is, or another task holds what is said of it.
+    fn may_sum_up(&self, task: &str, path: &str, action: &str) -> Result<(), NotHanded> {
+        let action: Action = action
+            .parse()
+            .map_err(|error| NotHanded::unread(path, error))?;
+        let of = action.task(self.store);
+        let of = of.map_err(|error| NotHanded::unread(path, error))?;
+        if let Some(of) = of.filter(|of| of.id == task)
+            && self.lets_sum_up(path, &of, &NamedAction::Key(action.clone()))?
+        {
+            return Ok(());
+        }
+        let task = self.store.shared(task);
+        let task = task.map_err(|error| NotHanded::unread(path, error))?;
+        Err(self.theirs(&task, action.to_string()))
     }
 
     /// Refused as [`Giver::may_end`] tells, but for the end of a row that this member built beside its own.
@@ -757,10 +811,16 @@ impl Giver<'_> {
     fn may_said(&self, folder: &str, path: &str, line: &str) -> Result<(), NotHanded> {
         match folder {
             roster::Change::FOLDER => {
-                if NotHanded::reads::<roster::Change>(path, line)?
-                    == roster::Change::Other
-                {
-                    return Err(NotHanded::unknown(path));
+                match NotHanded::reads::<roster::Change>(path, line)? {
+                    roster::Change::Other => return Err(NotHanded::unknown(path)),
+                    // What a chat was given says who may speak of it.
+                    roster::Change::Holds(holds) => {
+                        let mut roles = holds.actions.iter().map(|one| one.role.as_str());
+                        if let Some(role) = roles.find(|role| !self.stands_as(role)) {
+                            return Err(self.poses(role));
+                        }
+                    }
+                    _ => {}
                 }
             }
             order::Change::FOLDER => drop(NotHanded::reads::<order::Change>(path, line)?),

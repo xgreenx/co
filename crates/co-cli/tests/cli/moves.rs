@@ -170,6 +170,7 @@ impl Way {
             session: SESSION.to_owned(),
             conversation: FIRST.to_owned(),
             actions,
+            given: Vec::new(),
         }))
     }
 
