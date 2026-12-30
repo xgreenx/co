@@ -88,9 +88,9 @@ impl Written {
         &self.form.head
     }
 
-    /// Writes into it that its reviewer was given `scope` of the change in as many `parts`.
-    pub fn gives(&mut self, scope: Scope, parts: usize) -> Result<(), Refusal> {
-        self.form.gives(scope, parts)?;
+    /// Writes into it that its reviewer is given `scope` of the change.
+    pub fn gives(&mut self, scope: Scope) -> Result<(), Refusal> {
+        self.form.gives(scope)?;
         Ok(self.form.write(&self.path)?)
     }
 
@@ -131,7 +131,7 @@ impl<'p> Forms<'p> {
     }
 
     /// Where the form of the review of `pr` lies.
-    fn path(&self, pr: &PullRequestRef) -> PathBuf {
+    pub fn path(&self, pr: &PullRequestRef) -> PathBuf {
         ReviewForm::path(&self.folder, pr, self.on_behalf.as_deref())
     }
 
@@ -212,21 +212,6 @@ impl<'p> Forms<'p> {
             again,
             moved,
         })
-    }
-
-    /// Writes down that the part `number` of the change of `pr` was printed.
-    pub fn prints(&self, pr: &PullRequestRef, number: usize) -> Result<(), Refusal> {
-        let path = self.path(pr);
-        let mut form = match ReviewForm::of(&path, pr) {
-            Ok(form) => form,
-            // Its verdict is given, or it was never written: nothing waits for the part.
-            Err(FormError::Absent(_)) => return Ok(()),
-            Err(broken) => return Err(broken.into()),
-        };
-        if form.prints(number) {
-            form.write(&path)?;
-        }
-        Ok(())
     }
 
     /// A form of the review of `read` at its head in which nothing is filled in, and what it asks.

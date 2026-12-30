@@ -60,6 +60,7 @@ use crate::{
     },
     finish::MetAnswer,
     outside::QuestionName,
+    reading::Reading,
 };
 
 mod draft;
@@ -186,8 +187,8 @@ pub struct ReviewForm {
     /// What the reviewer says of each thing that its earlier reviews missed.
     #[serde(default)]
     met: Vec<Box<RawValue>>,
-    /// The parts of the change that its reviewer did not have printed yet.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    /// The parts of the change that its reviewer did not have printed yet, as the change lay beside it when it was read.
+    #[serde(skip)]
     unread: BTreeSet<usize>,
     /// The review.
     review: Entries,
@@ -321,15 +322,26 @@ pub trait Form: Serialize + DeserializeOwned {
 
     /// The one of `request` at `path`; refused where it names another one.
     fn of(path: &Path, request: &PullRequestRef) -> Result<Self, FormError> {
-        let form = Self::read(path)?;
+        let mut form = Self::read(path)?;
         match form.request() == request {
-            true => Ok(form),
+            true => {
+                form.takes_beside(path).map_err(|source| FormError::Io {
+                    path: path.to_owned(),
+                    source,
+                })?;
+                Ok(form)
+            }
             false => Err(FormError::Another {
                 path: path.to_owned(),
                 holds: form.request().clone(),
                 asked: request.clone(),
             }),
         }
+    }
+
+    /// Takes in what lies beside it, at `path`, and tells of it; most forms have nothing there.
+    fn takes_beside(&mut self, _path: &Path) -> io::Result<()> {
+        Ok(())
     }
 
     /// The one at `path`.
@@ -368,6 +380,12 @@ pub trait Form: Serialize + DeserializeOwned {
 impl Form for ReviewForm {
     fn request(&self) -> &PullRequestRef {
         &self.request
+    }
+
+    /// Which parts of the change were not printed yet.
+    fn takes_beside(&mut self, path: &Path) -> io::Result<()> {
+        self.unread = Reading::unprinted(&ReviewForm::text(path))?;
+        Ok(())
     }
 }
 
@@ -409,10 +427,6 @@ impl ReviewForm {
             checks,
             clone: old.clone.or(self.clone),
             critical: old.critical,
-            unread: match moved {
-                Some(_) => self.unread,
-                None => old.unread,
-            },
             met: old.met,
             words: old.words,
             review: review.map_err(FormError::Unwritten)?,
@@ -425,21 +439,15 @@ impl ReviewForm {
         self.review.decision()
     }
 
-    /// Its reviewer was given `scope` of the change, in as many `parts`, and the first was printed.
-    pub fn gives(&mut self, scope: Scope, parts: usize) -> Result<(), FormError> {
+    /// Its reviewer is given `scope` of the change.
+    pub fn gives(&mut self, scope: Scope) -> Result<(), FormError> {
         self.review.read = to_raw_value(&scope).map_err(FormError::Unwritten)?;
-        self.unread = (2..=parts).collect();
         Ok(())
     }
 
     /// Whether it says how much of the change its reviewer was given.
     pub fn is_given(&self) -> bool {
         self.review.read.says::<Scope>().is_some()
-    }
-
-    /// The part `number` was printed; whether it was not before.
-    pub fn prints(&mut self, number: usize) -> bool {
-        self.unread.remove(&number)
     }
 
     /// The place of each finding whose file `moved` changed, with its number.

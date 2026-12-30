@@ -50,6 +50,9 @@ use crate::change::{
 const LINE: usize = 4000;
 /// What the name of each part ends with, behind its number.
 const ENDING: &str = "-of-the-change.md";
+/// What the name of the file ends with that says of a part that it was printed: one for each, so that two calls that print
+/// at once write no file together.
+const PRINTED: &str = "-of-the-change.printed";
 /// The most bytes that the code around the callers takes; each further one is a place alone.
 const CODE: usize = 50_000;
 /// The most bytes that the code of what the added lines use takes, told the same way.
@@ -455,15 +458,10 @@ impl Reading {
 
     /// The part `number`, from 1, of the text that lies in `folder`; none where it has none such.
     pub fn part(folder: &Path, number: NonZeroUsize) -> io::Result<Option<Part>> {
-        let files = match fs::read_dir(folder) {
-            Ok(files) => files,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error),
-        };
-        let paths = files
-            .map(|file| Ok(file?.path()))
-            .collect::<io::Result<Vec<_>>>()?;
-        let parts = paths.iter().filter(|path| Reading::is_part(path));
+        let paths = Reading::files(folder)?;
+        let parts = paths
+            .iter()
+            .filter(|path| Reading::number(path, ENDING).is_some());
         let sizes = parts
             .map(|path| Ok(path.metadata()?.len()))
             .collect::<io::Result<Vec<_>>>()?;
@@ -499,22 +497,49 @@ impl Reading {
         })
     }
 
-    /// Takes the parts of a text out of `folder`.
+    /// Writes down that the part `number` of the text in `folder` was printed.
+    pub fn prints(folder: &Path, number: usize) -> io::Result<()> {
+        fs::write(folder.join(format!("{number}{PRINTED}")), "")
+    }
+
+    /// The parts of the text in `folder` that were not printed yet; none where no text lies there.
+    pub fn unprinted(folder: &Path) -> io::Result<BTreeSet<usize>> {
+        let paths = Reading::files(folder)?;
+        let of = |ending| {
+            let numbers = paths
+                .iter()
+                .filter_map(|path| Reading::number(path, ending));
+            numbers.collect::<BTreeSet<usize>>()
+        };
+        Ok(&of(ENDING) - &of(PRINTED))
+    }
+
+    /// The files in `folder`; none where there is no such folder.
+    fn files(folder: &Path) -> io::Result<Vec<PathBuf>> {
+        match fs::read_dir(folder) {
+            Ok(files) => files.map(|file| Ok(file?.path())).collect(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Takes the parts of a text out of `folder`, with what says that they were printed.
     fn clear(folder: &Path) -> io::Result<()> {
-        for file in fs::read_dir(folder)? {
-            let path = file?.path();
-            if Reading::is_part(&path) {
+        for path in Reading::files(folder)? {
+            if [ENDING, PRINTED]
+                .iter()
+                .any(|ending| Reading::number(&path, ending).is_some())
+            {
                 fs::remove_file(path)?;
             }
         }
         Ok(())
     }
 
-    /// Whether `path` is named as one of its parts: anything else in the folder is somebody's own.
-    fn is_part(path: &Path) -> bool {
-        let name = path.file_name().and_then(|name| name.to_str());
-        let number = name.and_then(|name| name.strip_suffix(ENDING));
-        number.is_some_and(|number| number.parse::<usize>().is_ok())
+    /// The number of the part whose file `path` is, by its `ending`: anything else in the folder is somebody's own.
+    fn number(path: &Path, ending: &str) -> Option<usize> {
+        let name = path.file_name()?.to_str()?;
+        name.strip_suffix(ending)?.parse().ok()
     }
 }
 

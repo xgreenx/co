@@ -377,7 +377,12 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
         let words = ["pr", "take", NEW, "--part", number];
         case.co("peer", &words, &checkout.path())
     };
-    assert_eq!(part("1").out, told);
+    let printed = part("1").out;
+    assert!(printed.contains("-one\n+two"), "{printed}");
+    assert!(
+        printed.contains("as you left it") && !printed.contains(r#""decision""#),
+        "{printed}"
+    );
     let none = part("2");
     assert_ne!(none.code, Some(0));
     assert!(none.err.contains("there is no part 2"), "{}", none.err);

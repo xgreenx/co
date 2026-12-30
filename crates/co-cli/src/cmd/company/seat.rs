@@ -1,7 +1,10 @@
 //! `co pr take` and `co change take`: a review taken; `co pr leave` and `co change leave`: one given back.
 
 use std::{
-    fmt,
+    fmt::{
+        self,
+        Write as _,
+    },
     fs,
     num::NonZeroUsize,
     path::Path,
@@ -68,6 +71,8 @@ pub struct SeatArgs {
     part: Option<NonZeroUsize>,
 }
 
+/// The head of the form in what a take says.
+const FORM: &str = "\n## The form of your review\n\n";
 /// How many of the next parts are named by their commands.
 const NAMED: usize = 3;
 
@@ -126,7 +131,7 @@ impl SeatArgs {
             ),
         };
         Ok(format!(
-            "\n## The form of your review\n\nYour review's form: {path}\n{}{lacks}{filled}\nFill in that file, then `co verdict \
+            "{FORM}Your review's form: {path}\n{}{lacks}{filled}\nFill in that file, then `co verdict \
              {pr}` hands it in.\nThe diff stands above, so run no `gh pr diff` and no `co pr diff`.\nOther code at this head: `git \
              show '{}:<path>'`\n",
             form.look_again(),
@@ -141,14 +146,27 @@ impl SeatArgs {
         forms: &Forms<'_>,
         number: NonZeroUsize,
     ) -> Result<(), Refusal> {
-        let part = Reading::part(&forms.text(pr), number).map_err(Refusal::of)?;
-        let Some(part) = part else {
+        let folder = forms.text(pr);
+        let part = Reading::part(&folder, number).map_err(Refusal::of)?;
+        let Some(mut part) = part else {
             return Err(Refusal::new(format!(
                 "there is no part {number} of {pr}: `co pr take {pr}` prints the first and names the others."
             )));
         };
+        let left = Reading::unprinted(&folder).map_err(Refusal::of)?;
+        // Its reviewer may have filled the form in since.
+        if !left.contains(&part.number)
+            && let Some(at) = part.text.find(FORM)
+        {
+            part.text.truncate(at);
+            let _ = writeln!(
+                part.text,
+                "{FORM}It was printed before, and lies in {} as you left it.",
+                forms.path(pr).display()
+            );
+        }
         out.print(Told { pr, part: &part })?;
-        forms.prints(pr, number.get())
+        Reading::prints(&folder, part.number).map_err(Refusal::of)
     }
 }
 
@@ -165,12 +183,12 @@ impl Command for SeatArgs {
     ) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
         let store = place.store(&checked)?;
-        let forms = Forms::of(place, store, None);
         if let Some(number) = self.part {
             let Some(ChangeName::PullRequest(pr)) = &self.url else {
                 return Err(Refusal::new("only the text of a pull request has parts."));
             };
-            SeatArgs::prints(&mut *ctx.out, pr, &forms?, number)?;
+            let forms = Forms::of(place, store, None)?;
+            SeatArgs::prints(&mut *ctx.out, pr, &forms, number)?;
             return Ok(ExitCode::SUCCESS);
         }
         let Taken {
@@ -184,7 +202,7 @@ impl Command for SeatArgs {
         };
         // The seat is taken: without a text or a form its review is given all the same.
         let printed = Printed::of(place.env());
-        let given = forms.and_then(|forms| {
+        let given = Forms::of(place, store, None).and_then(|forms| {
             let github = place.github()?.with_reserve();
             let source = Source::github(place.build().fetches_as());
             // Its text and its form are of one commit.
@@ -223,14 +241,13 @@ impl Command for SeatArgs {
                 (Reading::of(&about, "", &Beside::default(), printed), None)
             }
         };
+        // A take that is cut off here finds no text of an earlier commit when it is run again.
+        Reading::remove(&folder).map_err(Refusal::of)?;
         if let Some(scope) = scope {
-            form.gives(scope, 1)?;
+            form.gives(scope)?;
         }
         let text = text.ending(&SeatArgs::form(&form, pr)?, printed);
         text.write(&folder).map_err(Refusal::of)?;
-        if let Some(scope) = scope {
-            form.gives(scope, text.parts().len())?;
-        }
         SeatArgs::prints(&mut *ctx.out, pr, &forms, NonZeroUsize::MIN)?;
         Ok(ExitCode::SUCCESS)
     }
