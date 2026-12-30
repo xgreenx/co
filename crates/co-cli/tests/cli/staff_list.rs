@@ -150,3 +150,41 @@ fn the_caller_s_row_says_what_its_chat_is_to_run_on() -> Result<(), Box<dyn Erro
     }
     Ok(())
 }
+
+/// Breaks: say that the chat of a member in another vendor's program is to run on our model.
+#[test]
+fn a_member_of_another_program_is_told_of_no_model() -> Result<(), Box<dyn Error>> {
+    for (harness, told) in [("claude", 1), ("kimi", 0)] {
+        let (folder, home) = (TaskFolder::open(), short_home());
+        folder.staffed();
+        let stand_in = StandIn {
+            home: home.path(),
+            tasks: folder.root(),
+        };
+        stand_in.serve(move |request: Request<Box<RawValue>>| {
+            match request.route.as_str() {
+                StaffRoute::NAME => Answer::of(&StaffList {
+                    v: StaffList::VERSION,
+                    staff: vec![row("local_b", "dev-2")],
+                }),
+                route => Answer::refused(&format!("no route {route}")),
+            }
+        });
+        let member = Member {
+            home: home.path(),
+            store: folder.root(),
+            session: "local_b",
+        };
+        member.hired_in("dev-2", harness);
+        let ran = member.co("c-1", &["staff", "list", "--json"], "");
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        assert_eq!(
+            ran.out.matches("runs_on").count(),
+            told,
+            "{harness}: {}{}",
+            ran.out,
+            ran.err
+        );
+    }
+    Ok(())
+}

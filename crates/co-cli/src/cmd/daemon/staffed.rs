@@ -12,11 +12,16 @@ use std::{
 
 use co_core::{
     Build,
+    ConfigError,
     Home,
     MANAGER,
+    RoleSettings,
     SessionRecords,
 };
-use co_messages::members::KeptStaff;
+use co_messages::members::{
+    KeptStaff,
+    Members,
+};
 use co_session::{
     course::Assigned,
     transcript::Transcript,
@@ -24,6 +29,10 @@ use co_session::{
 use co_staff::servers::WakeServers;
 use co_store::{
     Plan,
+    roster::{
+        Member,
+        Roster,
+    },
     settings::Settings,
     store::ReadStore,
 };
@@ -189,6 +198,30 @@ impl Given for WakeGiven {
     }
 }
 
+/// The settings of each role, by which its members' chats are to run.
+pub struct ByRole(BTreeMap<String, RoleSettings>);
+
+impl ByRole {
+    /// Those of `build`.
+    pub fn of(build: &Build) -> Result<ByRole, ConfigError> {
+        Ok(ByRole(build.role_settings()?))
+    }
+
+    /// What the chat of `session`, which has `role`, is to run on; none for a member that `roster` has in another
+    /// vendor's program, and for a role without settings.
+    pub fn assigned(
+        &self,
+        roster: &Roster,
+        session: &str,
+        role: &str,
+    ) -> Option<Assigned> {
+        if roster.by_session(session).is_some_and(Member::is_launched) {
+            return None;
+        }
+        self.0.get(role).map(Assigned::of)
+    }
+}
+
 /// What `roles.toml` in this build folder gives each member that Claude Code runs.
 pub struct RoleAssigns {
     /// The build folder.
@@ -199,7 +232,7 @@ pub struct RoleAssigns {
 
 impl Assigns for RoleAssigns {
     fn assigned(&self) -> BTreeMap<String, Assigned> {
-        let settings = match self.build.role_settings() {
+        let settings = match ByRole::of(&self.build) {
             Ok(settings) => settings,
             Err(error) => {
                 tracing::warn!(%error, "co daemon: what each chat is to run on does not read");
@@ -215,7 +248,7 @@ impl Assigns for RoleAssigns {
                 return BTreeMap::new();
             }
         };
-        let directory = &members.directory;
+        let Members { directory, roster } = &members;
         let standing = directory
             .staff
             .iter()
@@ -224,9 +257,8 @@ impl Assigns for RoleAssigns {
         let manager = directory.manager().map(|session| (session, MANAGER));
         standing
             .chain(manager)
-            .filter(|(session, _)| !directory.launched.contains(*session))
             .filter_map(|(session, role)| {
-                let assigned = Assigned::of(settings.get(role)?);
+                let assigned = settings.assigned(roster, session, role)?;
                 Some((directory.label(session).to_owned(), assigned))
             })
             .collect()

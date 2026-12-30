@@ -122,6 +122,8 @@ pub struct Astray {
     pub calls: usize,
     /// What stood before the first.
     pub before: Before,
+    /// Whether a call that ran as assigned came before the first, in the same conversation.
+    pub after_right: bool,
 }
 
 /// A line of one of [`KINDS`].
@@ -226,6 +228,9 @@ impl Transcript {
                 continue;
             };
             if assigned.is(&on) {
+                if let Some(astray) = &mut astray {
+                    astray.after_right = true;
+                }
                 break;
             }
             if at < from {
@@ -242,6 +247,7 @@ impl Transcript {
                 last,
                 calls: calls.len(),
                 before: Before::Nothing,
+                after_right: false,
             });
         }
         Ok(astray)
