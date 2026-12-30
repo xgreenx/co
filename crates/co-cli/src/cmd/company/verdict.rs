@@ -428,7 +428,7 @@ impl VerdictArgs {
             }
             (Judges::Form(pr), Some(Second::Decision(Decision::Changes))) => {
                 Err(Refusal::new(format!(
-                    "a `changes` names its findings: write them into the form of the review, then `co verdict {pr}`"
+                    "a `changes` names its findings: write them into the form of the review, then `co verdict {pr} --last`"
                 )))
             }
             (Judges::Of(id), None | Some(Second::Decision(_))) => {

@@ -401,7 +401,7 @@ impl Command for HandArgs {
                 }
                 return Err(Refusal::new(format!(
                     "nothing is handed in: fill in what {} lacks at {head}, and mend what else is named here, then `co pr \
-                     hand {url}` again.\n{all}",
+                     hand {url} --last` again.\n{all}",
                     path.display()
                 )));
             }

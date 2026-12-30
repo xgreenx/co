@@ -89,6 +89,8 @@ const READ_MAIL: &str = "messages.read";
 const STARTS: &str = "workflow.started";
 /// The file that holds when the turn's last act went through, until the hook of its call takes it.
 const LAST: &str = "last.act";
+/// The file that holds when a command failed or left more to do, so that no last act behind it in its call ends the turn.
+const GOES_ON: &str = "goes.on";
 /// The file that holds when a turn ended with its last act.
 const ENDED: &str = "turn.ended";
 /// The folder in the home's cache where the lines added to each conversation are marked: a folder per conversation.
@@ -560,15 +562,29 @@ impl Lines {
         self.stamp(conversation, LAST, now)
     }
 
-    /// Whether the last act of `conversation`'s turn went through since `began`, taken once. The note of an earlier call, whose
-    /// hook did not take it, goes too and tells nothing.
+    /// Notes that a command of `conversation` failed at `now`, or left its caller more to do, for the hook that hears of the
+    /// call's end.
+    pub fn note_goes_on(
+        &self,
+        conversation: &Conversation,
+        now: Timestamp,
+    ) -> Result<(), LinesError> {
+        self.stamp(conversation, GOES_ON, now)
+    }
+
+    /// Whether the last act of `conversation`'s turn went through since `began`, and no command beside it asks for more, taken
+    /// once. The note of an earlier call, whose hook did not take it, goes too and tells nothing.
     pub fn take_last(
         &self,
         conversation: &Conversation,
         began: Timestamp,
     ) -> Result<bool, LinesError> {
-        let at = self.taken(conversation, LAST)?;
-        Ok(at.is_some_and(|at| at.parse().is_ok_and(|at: Timestamp| at >= began)))
+        let is_since = |at: Option<String>| {
+            at.is_some_and(|at| at.parse().is_ok_and(|at: Timestamp| at >= began))
+        };
+        let goes_on = is_since(self.taken(conversation, GOES_ON)?);
+        let went_through = is_since(self.taken(conversation, LAST)?);
+        Ok(went_through && !goes_on)
     }
 
     /// Notes that `conversation`'s turn ends with its last act at `now`.

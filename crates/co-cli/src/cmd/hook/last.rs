@@ -1,15 +1,21 @@
 //! The act that a member ends its turn with. Any command called with `--last` notes for its conversation that it went through,
 //! unless what it printed asks for more, and `co hook post` takes the note with the call's result: the turn ends there,
 //! without closing words, where `co hook stop` would let it end. A take whose piece goes on in another conversation notes the
-//! same without the option.
+//! same without the option. A command that failed or asks for more notes that too: a call can hold several, and the last one
+//! tells nothing of those before it.
 
 use co_store::roster::Session;
+use jiff::Timestamp;
 
 use crate::{
     Company,
     cmd::hook::{
         call::ToolCall,
-        lines::Lines,
+        lines::{
+            Lines,
+            LinesError,
+        },
+        post::Conversation,
     },
 };
 
@@ -27,13 +33,26 @@ impl Company<'_> {
     /// Notes that the last act of the calling conversation's turn went through. Outside of a conversation no hook takes a note;
     /// where it fails the turn goes on, as without the option.
     pub(crate) fn note_last_act(&self) {
+        self.notes(Lines::note_last);
+    }
+
+    /// Notes that this command failed, or asks its caller for more: another command of the same call then ends no turn over it.
+    pub(crate) fn note_goes_on(&self) {
+        self.notes(Lines::note_goes_on);
+    }
+
+    /// Has `note` write the time down for the calling conversation.
+    fn notes(
+        &self,
+        note: fn(&Lines, &Conversation, Timestamp) -> Result<(), LinesError>,
+    ) {
         let session = Session::from_env(self.env(), None).ok();
         let conversation = session.and_then(|session| session.claude?.parse().ok());
         let (Some(conversation), Ok(home)) = (conversation, self.home()) else {
             return;
         };
-        if let Err(error) = Lines::of(home).note_last(&conversation, self.now()) {
-            tracing::warn!(%error, "co_cli::cmd::hook::last: the turn does not end with its last act");
+        if let Err(error) = note(&Lines::of(home), &conversation, self.now()) {
+            tracing::warn!(%error, "co_cli::cmd::hook::last: how the command ended is not noted for the turn");
         }
     }
 }

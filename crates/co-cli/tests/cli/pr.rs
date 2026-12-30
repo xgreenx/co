@@ -4234,6 +4234,37 @@ fn any_command_that_went_through_can_end_the_turn() -> Result<(), Box<dyn Error>
     Ok(())
 }
 
+/// A shell goes on past a command that failed and ends with the code of the last one. Breaks: end the turn over a refusal, a
+/// command line that does not read, or an answer that asks for more, and nobody reads it.
+#[test]
+fn a_last_act_behind_a_command_that_asks_for_more_ends_no_turn()
+-> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.linked(NEW);
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let conversation: Conversation = "claude-developer".parse()?;
+    let lines = Lines::of(&Home::at(case.home.path()));
+    let co = |words: &[&str]| case.co("developer", words, &checkout.path());
+    let ends = || -> Result<bool, Box<dyn Error>> {
+        let last = co(&["decision", "list", &case.task, "--last"]);
+        assert_eq!(last.code, Some(0), "{}{}", last.out, last.err);
+        Ok(lines.take_last(&conversation, Timestamp::UNIX_EPOCH)?)
+    };
+    for (first, passes) in [
+        (&["decision", "list", "T-9999"][..], false),
+        (&["decision", "lst"], false),
+        (&["pr", "link", &case.task, NEW], true),
+    ] {
+        let ran = co(first);
+        assert_eq!(ran.code == Some(0), passes, "{}{}", ran.out, ran.err);
+        assert!(!ends()?, "{first:?}");
+        assert!(ends()?, "a later call is held by nothing of it");
+    }
+    Ok(())
+}
+
 /// Breaks: end the turn behind messages that the call marked read, or behind the questions on a request, and nobody reads them.
 #[test]
 fn no_turn_ends_with_what_its_member_has_yet_to_act_on() -> Result<(), Box<dyn Error>> {

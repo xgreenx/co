@@ -697,8 +697,13 @@ impl Cli {
         let args = env::args_os().collect();
         // Without settings that read there is no company whose table could name a program.
         let build = Settings::check().is_ok().then(Build::compiled);
-        let (cli, words) =
-            Cli::of(args, build.as_ref()).unwrap_or_else(|error| error.exit());
+        let (cli, words) = Cli::of(args, build.as_ref()).unwrap_or_else(|error| {
+            // Help and a version are no failure.
+            if let Some(build) = build.filter(|_| error.use_stderr()) {
+                Company::new(&Env::current(), build, SystemClock).note_goes_on();
+            }
+            error.exit()
+        });
         let name = (!cli.waits()).then(|| words.join(" "));
         (cli, Timed { name, began })
     }
@@ -877,7 +882,7 @@ impl Cli {
         .serve();
         System::tell_ended(Used::ended);
         let env = Env::current();
-        let may_be_last = self.last && !self.is_read_on();
+        let (is_last, is_read_on) = (self.last, self.is_read_on());
         let mut out = Piped::new(io::stdout());
         let mut ctx = Context {
             company: Company::new(&env, Build::compiled(), SystemClock),
@@ -888,7 +893,9 @@ impl Cli {
             writeln!(io::stderr(), "co: {refusal}").ok();
             ExitCode::FAILURE
         });
-        if may_be_last && code == ExitCode::SUCCESS && !ctx.company.leaves_more.get() {
+        if code != ExitCode::SUCCESS || is_read_on || ctx.company.leaves_more.get() {
+            ctx.company.note_goes_on();
+        } else if is_last {
             ctx.company.note_last_act();
         }
         Cli::tell_used();
