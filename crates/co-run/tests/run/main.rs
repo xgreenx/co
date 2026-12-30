@@ -163,6 +163,8 @@ impl Carries for Plain<'_> {
 /// What a stand-in for the other machine's call begins with, in bash: it reads the order into `order`, and of its files the
 /// `tree` and the length of the pack into `size`. The pack comes next.
 const TAKES: &str = "read -r order || exit 255; echo 'holds nothing'; read -r tree size";
+/// The same with the pack, which goes nowhere. A call that ends before it read all breaks its caller's write now and then.
+const TAKES_ALL: &str = "read -r order || exit 255; echo 'holds nothing'; read -r tree size; head -c \"$size\" > /dev/null";
 
 /// The queue's folder, for the process of a run.
 const RUNS: &str = "CO_RUN_TEST_RUNS";

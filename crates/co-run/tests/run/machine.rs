@@ -28,6 +28,7 @@ use tempfile::TempDir;
 use super::{
     Plain,
     TAKES,
+    TAKES_ALL,
 };
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -129,7 +130,7 @@ impl Bench {
             .iter()
             .map(|line| format!("printf '%b\\n' '{line}'\n"))
             .collect();
-        let machine = self.machine(&format!("{TAKES}\n{said}exit {code}\n"))?;
+        let machine = self.machine(&format!("{TAKES_ALL}\n{said}exit {code}\n"))?;
         let script = ["python3".to_owned(), "check.py".to_owned()];
         let (mut first, mut second) = (Vec::new(), Vec::new());
         let ends = machine.run(

@@ -41,6 +41,7 @@ use tempfile::TempDir;
 use super::{
     Plain,
     TAKES,
+    TAKES_ALL,
 };
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -165,7 +166,7 @@ fn a_job_goes_through_the_door_whole_and_its_end_comes_back() -> Outcome {
 #[test]
 fn a_call_that_breaks_off_is_a_lost_machine() -> Outcome {
     let door = Door::of(&format!(
-        "{TAKES}\necho begins\necho 'test result: ok. 3 passed; 0 failed'\nexit 255\n"
+        "{TAKES_ALL}\necho begins\necho 'test result: ok. 3 passed; 0 failed'\nexit 255\n"
     ))?;
     let (ended, _) = door.run(b"files", Duration::from_secs(20))?;
     assert!(matches!(ended, Err(Stays::Lost(_))), "{ended:?}");
@@ -252,7 +253,7 @@ fn a_refused_sign_in_is_no_closed_machine() -> Outcome {
         assert_eq!(door.relays()?, relayed, "{says} {code}");
     }
     let door = Door::of(&format!(
-        "{TAKES}\necho begins\necho 'job: Permission denied (publickey).' >&2\nexit 255\n"
+        "{TAKES_ALL}\necho begins\necho 'job: Permission denied (publickey).' >&2\nexit 255\n"
     ))?;
     let (ended, _) = door.run(b"files", Duration::from_secs(20))?;
     assert_eq!(ended, Err(Stays::Lost(Vec::new())));
