@@ -577,6 +577,7 @@ dependencies = [
  "co-core",
  "co-docker",
  "co-fixtures",
+ "co-github",
  "co-run",
  "co-sys",
  "jiff 0.2.46",

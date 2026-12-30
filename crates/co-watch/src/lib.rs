@@ -39,6 +39,7 @@ pub mod dockerkeep;
 pub mod duty;
 pub mod event;
 pub mod fencetests;
+pub mod finishedfolders;
 pub mod firstlooks;
 pub mod followmain;
 pub mod githubcalls;
