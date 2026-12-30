@@ -4,8 +4,8 @@
   chat stays as it is while a turn or a command other than `co msg wait` runs in it, for ten minutes after a person typed
   there, and while a person's stop stands. Without the file nothing changes.
 - **A review goes on in its own conversation too.** With the switch on, `co pr take` ends the turn, and the reader goes on in
-  the conversation of that review, or in a new one where it has none. Who wrote a part of the request may take the seat then
-  while nobody else of the role is free: in a conversation that knows nothing but the review.
+  the conversation of that review, or in a new one where it has none. Who wrote a part of the request is then called for the
+  seat like any other member of the role, and reviews in a conversation that knows nothing but the review.
 - **A row that you have still brings its conversation back:** `co take` of it again, while your chat runs the conversation of
   another one, ends the turn and goes on in its own.
 - **A row's conversation is that of who took it last:** one that another member ran before is not kept for it, and a line that

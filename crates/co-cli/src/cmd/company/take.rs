@@ -11,7 +11,6 @@ use co_core::{
     AnsweredPoint,
     Beginning as _,
     ChangeName,
-    CompanyRoles,
     Left,
     MANAGER,
     NamesChange as _,
@@ -53,10 +52,7 @@ use co_review::{
 };
 use co_store::{
     Row,
-    action::{
-        Action,
-        NamedAction,
-    },
+    action::NamedAction,
     called::{
         self,
         called,
@@ -223,16 +219,8 @@ impl Command for TakeArgs {
             let piece = task.piece_of(row.id()).into_iter().filter(|one| {
                 again && task.row_takes.get(*one).map(|take| &take.name) == own
             });
-            let rows = rows.chain(piece).map(|row| Subtask {
-                task: id.clone(),
-                row: row.to_owned(),
-            });
-            // The key of a row is that of the role which works on it.
             let member = roster.by_session(&co.session.id);
-            let role = member.map(|member| CompanyRoles::position_of(&member.role));
-            let work = |role: &str| rows.map(|row| Action::work(role, row)).collect();
-            let work: Vec<Action> = role.map(work).unwrap_or_default();
-            place.given(store, work);
+            place.given_rows(store, member, &id, rows.chain(piece));
         }
         for row in [row].into_iter().chain(&took.joined) {
             let mut post = Post {

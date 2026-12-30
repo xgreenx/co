@@ -484,6 +484,7 @@ dependencies = [
  "co-review",
  "co-roles",
  "co-run",
+ "co-server",
  "co-session",
  "co-shown",
  "co-slack",
@@ -922,6 +923,21 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "tracing",
+]
+
+[[package]]
+name = "co-server"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "co-core",
+ "regex",
+ "serde",
+ "sha2",
+ "shlex",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]

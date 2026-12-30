@@ -807,13 +807,14 @@ struct Reading {
 
 /// Who can fill a seat.
 struct Sitters {
-    /// Those who may take it: neither its author, nor one who works on it, nor one whose limits keep them from it.
+    /// Those who may take it: nobody whose limits keep them from it, and who wrote a part of it only where they read it apart
+    /// from the work.
     able: BTreeSet<String>,
     /// Those of them who hear of it now: at rest.
     free: BTreeSet<String>,
     /// Those of them at work.
     working: BTreeSet<String>,
-    /// Those who wrote a part of it, and may read it apart from the work where nobody else of the role is free.
+    /// Those of them who wrote a part of it.
     wrote: BTreeSet<String>,
     /// Whether none of them is at work or at rest.
     nobody: bool,
@@ -1567,12 +1568,14 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             .roster
             .seating(&self.sends.settings.now().limits);
         let takers = seating.takers(&round.open.repo, &vacant.group);
-        let (wrote, mut able): (BTreeSet<String>, BTreeSet<String>) = takers
+        let able: BTreeSet<String> = takers
             .filter(|session| {
                 !round.wrote(session) || round.reviews_apart(session, vacant)
             })
             .map(str::to_owned)
-            .partition(|session| round.wrote(session));
+            .collect();
+        let wrote = able.iter().filter(|session| round.wrote(session));
+        let wrote = wrote.cloned().collect();
         let rests = |session: &&String| {
             let state = round.state(session);
             let at_rest = state.is_some_and(|state| {
@@ -1586,10 +1589,6 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 .is_some_and(|state| matches!(state, Presence::Working | Presence::Stuck))
                 && !busy.contains(*session)
         };
-        // Whoever wrote a part of it reads it only while nobody else of the role is free.
-        if !able.iter().any(|session| rests(&session)) {
-            able.extend(wrote.iter().cloned());
-        }
         let here = |session: &String| {
             round
                 .state(session)

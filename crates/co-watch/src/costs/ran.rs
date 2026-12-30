@@ -3,16 +3,12 @@
 
 use std::{
     collections::BTreeMap,
-    fs::{
-        self,
-        OpenOptions,
-    },
+    fs,
     io::{
         self,
         Read as _,
-        Write as _,
     },
-    os::unix::fs::OpenOptionsExt as _,
+    os::unix::fs::MetadataExt as _,
     path::{
         Path,
         PathBuf,
@@ -72,9 +68,11 @@ impl Ran {
         Ran { state, part }
     }
 
-    /// Makes the folder, from when on commands add to it.
-    pub(crate) fn open(&self) -> io::Result<()> {
-        self.folder().make_own()
+    /// Makes the folder, from when on commands add to it. What a member's command laid in its place is no error of the duty.
+    pub(crate) fn open(&self) {
+        if let Err(error) = self.folder().make_own() {
+            tracing::warn!(%error, "costs: the folder of the commands' times is not made");
+        }
     }
 
     fn folder(&self) -> PathBuf {
@@ -90,7 +88,7 @@ impl Ran {
     }
 
     /// Adds that `command` of the program `version` ran for `time`, and whether it ended `well`. Without a daemon that made
-    /// the folder nothing is added.
+    /// the folder nothing is added. No link is followed there, and no pipe waited on.
     pub fn note(
         &self,
         version: &str,
@@ -98,15 +96,8 @@ impl Ran {
         time: Duration,
         well: bool,
     ) -> io::Result<()> {
-        let lines = OpenOptions::new()
-            .append(true)
-            .create(true)
-            // No pipe laid there is waited on, and no link followed.
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(self.folder().join(LINES))
-            .if_there()?;
-        let Some(mut lines) = lines else {
-            return Ok(())
+        let Some(folder) = PlainFolder::below(&self.state, &self.part).if_there()? else {
+            return Ok(());
         };
         let mut line = format!("{version}\t{command}\t{}", time.as_millis());
         if !well {
@@ -114,7 +105,7 @@ impl Ran {
         }
         line.push('\n');
         // One write, so that two commands that end at once leave two lines.
-        lines.write_all(line.as_bytes())
+        folder.append(LINES.as_ref(), line.as_bytes())
     }
 
     /// The times of the commands of `version` that ended before the last look. Any member's command may write there, so what
@@ -130,26 +121,32 @@ impl Ran {
         let Some(folder) = PlainFolder::below(&self.state, &self.part).if_there()? else {
             return Ok(Times::default());
         };
+        for name in [LINES, TAKEN] {
+            // Only a folder has no time here, and no file is renamed onto one.
+            if let Some(None) = folder.written(name.as_ref()).if_there()? {
+                self.folder().join(name).remove_own()?;
+            }
+        }
         let text = Ran::text(&folder).unwrap_or_else(|error| {
             tracing::warn!(%error, "costs: the commands' times of the last look do not read");
             String::new()
         });
-        // Before a line is counted, so that none is counted twice where this fails.
-        if folder
-            .rename(LINES.as_ref(), TAKEN.as_ref())
-            .if_there()?
-            .is_none()
-        {
-            folder.remove(TAKEN.as_ref()).if_there()?;
-        }
+        // Before a line is counted, so that none is counted twice where this fails. The old ones go first: a rename onto a
+        // second name of the same file leaves both.
+        folder.remove(TAKEN.as_ref()).if_there()?;
+        folder.rename(LINES.as_ref(), TAKEN.as_ref()).if_there()?;
         Ok(Times::of(&text, version))
     }
 
-    /// The lines of the last look, as far as [`MOST`]; none where no regular file has them.
+    /// The lines of the last look, as far as [`MOST`]; none where no regular file has them, or one with a second name, whose
+    /// lines another look may read.
     fn text(folder: &PlainFolder) -> io::Result<String> {
         let Some(file) = folder.open_plain(TAKEN.as_ref()).if_there()?.flatten() else {
             return Ok(String::new());
         };
+        if file.metadata()?.nlink() > 1 {
+            return Ok(String::new());
+        }
         let mut text = Vec::new();
         file.take(MOST).read_to_end(&mut text)?;
         Ok(String::from_utf8_lossy(&text).into_owned())

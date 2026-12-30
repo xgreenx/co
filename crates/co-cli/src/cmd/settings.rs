@@ -93,6 +93,7 @@ use co_run::{
     Lanes,
     Runners,
 };
+use co_server::ServerTable;
 use co_shown::{
     PageFile,
     PageList,
@@ -576,6 +577,8 @@ pub enum Setting {
     Runs,
     /// What a change touches, by its lines.
     Scopes,
+    /// What the rented machine for builds and tests has.
+    Server,
     /// The question about the design of a new feature.
     Shape,
     /// The members whose containers get a label, the paths no Bash line may name, and the lock of macOS.
@@ -612,7 +615,7 @@ pub enum Read {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 47] = [
+    pub const ALL: [Setting; 48] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -650,6 +653,7 @@ impl Setting {
         Setting::Runs,
         Setting::Scopes,
         Setting::SecondLook,
+        Setting::Server,
         Setting::Shape,
         Setting::Shell,
         Setting::Sizes,
@@ -702,6 +706,7 @@ impl Setting {
             Setting::Routing => "routing.toml",
             Setting::Runs => "runs.toml",
             Setting::Scopes => "scopes.toml",
+            Setting::Server => "server.toml",
             Setting::Shape => "shape.toml",
             Setting::Shell => "shell.toml",
             Setting::Sizes => Sizes::FILE,
@@ -737,6 +742,7 @@ impl Setting {
             | Setting::Recall
             | Setting::Research
             | Setting::Scopes
+            | Setting::Server
             | Setting::Shape
             | Setting::Shell
             | Setting::Sizes
@@ -836,6 +842,7 @@ impl Setting {
             | Setting::Consents
             | Setting::Deploys
             | Setting::Docker
+            | Setting::Server
             | Setting::Harness
             | Setting::Issues
             | Setting::Limits
@@ -958,6 +965,7 @@ impl Setting {
             Setting::SecondLook => drop(SecondLook::of(build)?),
             Setting::Roles => drop(WeeklyRuns::schedules(build)?),
             Setting::Runs => drop(WatchedRows::of(build)?),
+            Setting::Server => drop(ServerTable::of(build)?),
             Setting::Shape => drop(ShapeToml::of(build)?),
             Setting::Shell => drop(ShellToml::of(build)?),
             Setting::Sizes => drop(Sizes::of(build)?),

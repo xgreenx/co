@@ -563,7 +563,7 @@ impl<G: GitHub> Costs<G> {
     /// The stretch that goes on, or a new one from `until`; of the earlier ones what is older than [`KEPT`] goes.
     fn open(&self) -> Result<StateFile<Stretch>, CostsError> {
         self.stretches.folder.make_own()?;
-        self.ran.open()?;
+        self.ran.open();
         let mut kept = self.stretches.kept()?;
         let newest = kept.pop();
         for old in kept {
