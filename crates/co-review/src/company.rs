@@ -82,6 +82,7 @@ use co_store::{
     Waits,
     What,
     called::called,
+    exchanges::Exchanges,
     goal::Goal,
     order::{
         OrderError,
@@ -1100,6 +1101,7 @@ impl Company<'_> {
             self.build.limits_by(&self.config.routing)?,
         );
         let stages = self.stages.stages();
+        let exchanges = Exchanges::of(self.build)?;
         self.write_with_questions(|co, write, asked| {
             let open = Open::of(write)?;
             let questions = asked.for_tasks(write.question_tasks(open.tasks())?)?;
@@ -1109,6 +1111,7 @@ impl Company<'_> {
                 served: &served,
                 roster: &roster,
                 reviews: None,
+                exchanges: exchanges.as_ref(),
             };
             let worked = fresh
                 .worked_in(&listing.tasks, Some(&member.session))
@@ -1403,7 +1406,7 @@ impl Company<'_> {
                     row: rows[0].id().to_owned(),
                 };
                 let writes = board.keeps(member, &wanted.moves);
-                fresh.begins((member, &worked.rows), &first, writes, None)
+                fresh.begins((member, &worked.rows), &first, writes)
             }
             _ => Begins::First,
         };
@@ -1492,6 +1495,7 @@ impl Company<'_> {
             served: &self.config.routing.fresh_start,
             roster: &roster,
             reviews: None,
+            exchanges: None,
         };
         let session = &self.session.id;
         let worked = fresh

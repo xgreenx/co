@@ -127,6 +127,7 @@ fn limited(lines: &[&str], limits: StaffLimits) -> (GitStore, Company) {
         limits,
         fresh_start: ForWhom::Every(Every::All),
         fresh_reviews: None,
+        exchanges: None,
         bounds: Bounds { allowance: 5 },
         questions: Box::new(Untold),
         stages: Box::new(Untold),

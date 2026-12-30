@@ -352,6 +352,7 @@ fn a_hold_that_leaves_rows_out_stops_no_turn() {
             limits: StaffLimits::default(),
             fresh_start: ForWhom::default(),
             fresh_reviews: None,
+            exchanges: None,
             bounds: Bounds { allowance: 5 },
             questions: Box::new(Untold),
             stages: Box::new(Untold),

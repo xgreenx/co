@@ -288,6 +288,7 @@ impl Case {
             limits: StaffLimits::default(),
             fresh_start: ForWhom::default(),
             fresh_reviews: None,
+            exchanges: None,
             bounds: Bounds { allowance: 5 },
             questions: Box::new(Untold),
             stages: Box::new(Untold),

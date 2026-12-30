@@ -99,6 +99,7 @@ use co_staff::{
     wake::Resume,
 };
 use co_store::{
+    exchanges::Exchanges,
     fresh_reviews::FreshReviews,
     raised::{
         TaskQuestions,
@@ -203,6 +204,7 @@ impl Ring {
             limits,
             fresh_start: routing.fresh_start,
             fresh_reviews: FreshReviews::of(build).map_err(|e| refused(&e))?,
+            exchanges: Exchanges::of(build).map_err(|e| refused(&e))?,
             bounds: Bounds {
                 allowance: routing.allowance,
             },
@@ -273,6 +275,8 @@ pub struct Company {
     pub fresh_start: ForWhom,
     /// For whom reviews end one too, and how many.
     pub fresh_reviews: Option<FreshReviews>,
+    /// Whose chats change their conversation for the one that knows their row.
+    pub exchanges: Option<Exchanges>,
     /// What a member may hold.
     pub bounds: Bounds,
     /// The questions that rows wait for.
@@ -366,12 +370,14 @@ impl Read<'_> {
             bounds,
             fresh_start: served,
             fresh_reviews: reviews,
+            exchanges,
             ..
         } = &self.company;
         let fresh = FreshStart {
             served,
             roster,
             reviews: reviews.as_ref(),
+            exchanges: exchanges.as_ref(),
         };
         let tells = Tells {
             questions: &**questions,

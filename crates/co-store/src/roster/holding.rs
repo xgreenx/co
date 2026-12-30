@@ -249,6 +249,16 @@ impl Roster {
         }
     }
 
+    /// Whether a content that knows `action` lies in no chat that runs: another chat can go on in it.
+    pub fn is_stored(&self, action: &Action) -> bool {
+        let in_chats = |first: &Action| {
+            let mut chats = self.holdings.known.values();
+            chats.any(|one| one.holds.actions.first() == Some(first))
+        };
+        self.kept_by(action).any(|first| !in_chats(first))
+            || self.holding(action).iter().any(|one| !one.runs)
+    }
+
     /// The conversation that the chat of `session` runs: where nobody wrote down which, the last that was given an action.
     fn runs(&self, session: &str) -> Option<&str> {
         match self.running.get(session) {

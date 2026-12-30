@@ -58,6 +58,7 @@ use co_review::{
 use co_store::{
     Next,
     action::Action,
+    exchanges::Exchanges,
     fresh_reviews::{
         Cache,
         FreshLeads,
@@ -88,6 +89,14 @@ use crate::fixture::{
 
 /// When `co` first heard of a conversation, before [`LATER`].
 const HEARD: &str = "2026-12-17T10:30:00+00:00";
+/// The rule that exchanges the chats of `members`.
+fn exchanged(members: ForWhom) -> Exchanges {
+    Exchanges {
+        members,
+        begins: "begins.jsonl".into(),
+    }
+}
+
 /// When a member began an empty one, after it.
 const CLEARED: &str = "2026-12-17T11:30:00+00:00";
 
@@ -146,7 +155,13 @@ impl Desk {
             served: &co.config.routing.fresh_start,
             roster: &roster,
             reviews,
+            exchanges: None,
         };
+        self.due_by(&fresh)
+    }
+
+    /// The same as `fresh` says.
+    fn due_by(&self, fresh: &FreshStart<'_>) -> Outcome<BTreeMap<String, Due>> {
         let tells = Tells {
             questions: &self.questions,
             stages: &&self.stages,
@@ -433,21 +448,62 @@ fn a_stored_conversation_is_left_at_any_row_that_it_does_not_know() -> Outcome {
         }
         let roster = Roster::of(desk.store())?;
         let member = roster.by_session("local_dev-row").ok_or("no member")?;
-        let fresh = FreshStart {
-            served: &ForWhom::Every(Every::All),
-            roster: &roster,
-            reviews: None,
-        };
         let next = format!("{}/B", desk.task).parse()?;
         let worked = BTreeMap::new();
-        for (kept, expected) in [
+        for (whose, expected) in [
             (Some(named("dev-row")), stored),
             (Some(named("dev-two")), other),
             (None, other),
         ] {
-            let found = fresh.begins((member, &worked), &next, writes, kept.as_ref());
-            assert_eq!(found, expected, "knows {knows}, writes: {writes}, {kept:?}");
+            let exchanges = whose.map(exchanged);
+            let fresh = FreshStart {
+                served: &ForWhom::Every(Every::All),
+                roster: &roster,
+                reviews: None,
+                exchanges: exchanges.as_ref(),
+            };
+            let found = fresh.begins((member, &worked), &next, writes);
+            assert_eq!(
+                found, expected,
+                "knows {knows}, writes: {writes}, {exchanges:?}"
+            );
         }
+    }
+    Ok(())
+}
+
+/// Dev-two goes on in an empty conversation and takes the row of dev-row, whose chat left the conversation that knows it. Breaks:
+/// ask what the taker's own conversation knows, and the stored one never comes back; take one that a chat runs still for a
+/// stored one; or bring one to a chat that nobody exchanges.
+#[test]
+fn a_first_take_is_for_the_stored_conversation_that_knows_its_row() -> Outcome {
+    let every = || ForWhom::Every(Every::All);
+    let other = || ForWhom::Members(vec!["dev-row".to_owned()]);
+    for (left, whose, begins) in [
+        (true, Some(every()), Begins::Anew),
+        (false, Some(every()), Begins::First),
+        (true, None, Begins::First),
+        (true, Some(other()), Begins::First),
+    ] {
+        let desk = desk(every())?;
+        desk.begins("dev-row", "c-1", HEARD, false)?;
+        desk.gives("dev-row", &["A"])?;
+        if left {
+            desk.begins("dev-row", "c-2", HEARD, true)?;
+        }
+        desk.begins("dev-two", "c-3", HEARD, true)?;
+        let roster = Roster::of(desk.store())?;
+        let member = roster.by_session("local_dev-two").ok_or("no member")?;
+        let exchanges = whose.map(exchanged);
+        let fresh = FreshStart {
+            served: &every(),
+            roster: &roster,
+            reviews: None,
+            exchanges: exchanges.as_ref(),
+        };
+        let row = format!("{}/A", desk.task).parse()?;
+        let found = fresh.begins((member, &BTreeMap::new()), &row, false);
+        assert_eq!(found, begins, "left: {left}, {exchanges:?}");
     }
     Ok(())
 }
@@ -923,7 +979,8 @@ fn a_team_leads_long_conversation_ends_without_a_note() -> Outcome {
     Ok(())
 }
 
-/// Breaks: end it by reviews where the settings give no number, or for a member they do not name; count a request twice, or the member's own; end it a review
+/// Breaks: end it by reviews where the settings give no number, or for a member they do not name, or whose chat is
+/// exchanged; count a request twice, or the member's own; end it a review
 /// early.
 #[test]
 fn enough_reviews_of_others_requests_end_a_conversation() -> Outcome {
@@ -949,6 +1006,16 @@ fn enough_reviews_of_others_requests_end_a_conversation() -> Outcome {
         );
         desk.judges("dev-row", 22, "a")?;
         assert_eq!(desk.over(reviews)?, over, "{named:?}");
+        let (co, roster) = (desk.co("dev-row"), Roster::of(desk.store())?);
+        let exchanges = exchanged(ForWhom::Every(Every::All));
+        let fresh = FreshStart {
+            served: &co.config.routing.fresh_start,
+            roster: &roster,
+            reviews,
+            exchanges: Some(&exchanges),
+        };
+        let due = desk.due_by(&fresh)?;
+        assert!(due.is_empty(), "an exchanged chat keeps them: {due:?}");
     }
     Ok(())
 }

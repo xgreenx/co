@@ -1466,6 +1466,7 @@ impl StartInput {
                 served,
                 roster: &roster,
                 reviews: None,
+                exchanges: None,
             };
             let Some(began) = self.began(&fresh, session, company.now().into()) else {
                 return Ok(None);
