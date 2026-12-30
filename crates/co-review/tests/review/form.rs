@@ -5,7 +5,10 @@ use std::{
     fs,
 };
 
-use co_core::Decision;
+use co_core::{
+    Decision,
+    Scope,
+};
 use co_fixtures::tasks::{
     URL,
     pull,
@@ -252,6 +255,31 @@ fn an_answer_goes_to_no_other_trace_of_its_number() -> Outcome {
         "{refused}"
     );
     assert_eq!(case.recorded("traces-answered")?.len(), 0);
+    Ok(())
+}
+
+/// Breaks: take a review whose reviewer did not have a part of the change printed; name one part alone of two; or ask for a
+/// part again that was printed.
+#[test]
+fn a_form_names_each_part_of_the_change_that_was_not_printed() -> Outcome {
+    let case = Case::by_role()?;
+    let mut form = case.form("peer", &NoCallers)?;
+    let gaps = |form: &ReviewForm| -> Outcome<Vec<String>> {
+        let gaps = form.filled().err().ok_or("a gap")?.to_string();
+        let gaps = gaps.lines().filter(|gap| gap.contains(".unread"));
+        Ok(gaps.map(str::to_owned).collect())
+    };
+    form.gives(Scope::Whole, 1)?;
+    assert_eq!(gaps(&form)?, Vec::<String>::new());
+    form.gives(Scope::Since, 3)?;
+    assert!(serde_json::to_string(&form)?.contains(r#""read":"since""#));
+    let [second, third] = gaps(&form)?
+        .try_into()
+        .map_err(|gaps| format!("{gaps:?}"))?;
+    let command = |part: usize| format!("`co pr take {URL} --part {part}`");
+    assert!(second.contains(&command(2)) && third.contains(&command(3)));
+    assert!(form.prints(2) && !form.prints(2));
+    assert_eq!(gaps(&form)?, [third]);
     Ok(())
 }
 

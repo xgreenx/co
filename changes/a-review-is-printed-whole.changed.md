@@ -1,0 +1,7 @@
+- **`co pr take` prints the change under review itself,** in place of the names of files: the ask, the whole diff with
+  each changed function and each deleted file, the callers, the tests, the small files that the change names, what its
+  functions use, and the form. No line of a file stands there twice. The first line names its size. It prints as much at
+  once as `BASH_MAX_OUTPUT_LENGTH` says that the session shows, up to 128,000 characters; what is longer comes by `co pr
+  take <link> --part <n>`, whose commands the first part names. The form names each part that was not printed, and a
+  second take at the same commit prints the ask and the form alone. A reviewer asked again gets the whole change where
+  another's `changes` stand.

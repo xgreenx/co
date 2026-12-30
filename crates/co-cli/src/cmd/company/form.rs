@@ -14,6 +14,7 @@ use co_core::{
     Decision,
     PullRequestRef,
     Refusal,
+    Scope,
     Sha,
     Subject,
 };
@@ -71,6 +72,8 @@ pub struct Written {
     /// Why a trace of the change may be missing in it; empty where none is.
     pub lacks: String,
     form: ReviewForm,
+    /// Whether it was there before, of the same commit, and its reviewer has the change.
+    pub again: bool,
     /// The number and the place of each of its findings whose file a push changed since it was written.
     moved: Vec<(usize, String)>,
 }
@@ -79,6 +82,12 @@ impl Written {
     /// The commit that the review is of.
     pub fn head(&self) -> &Sha {
         &self.form.head
+    }
+
+    /// Writes into it that its reviewer was given `scope` of the change in as many `parts`.
+    pub fn gives(&mut self, scope: Scope, parts: usize) -> Result<(), Refusal> {
+        self.form.gives(scope, parts)?;
+        Ok(self.form.write(&self.path)?)
     }
 
     /// A line for each finding whose file a push changed since the form was written.
@@ -127,20 +136,23 @@ impl<'p> Forms<'p> {
         ReviewForm::text(&self.path(pr))
     }
 
-    /// The form of the review of `pr` at its head, made anew with what is filled in already and is still asked.
+    /// The form of the review of `read` at its head, made anew with what is filled in already and is still asked.
     pub fn written(
         &self,
-        pr: &PullRequestRef,
+        read: &PullRequest,
         (github, source): (&impl GitHub, &Source),
     ) -> Result<Written, Refusal> {
+        let pr = &read.reference;
         let path = self.path(pr);
-        let read = github.pull_request(Some(&pr.to_string()), None, Path::new("."))?;
         let old = match ReviewForm::of(&path, pr) {
             Ok(form) => Some(form),
             Err(FormError::Absent(_)) => None,
             Err(broken) => return Err(broken.into()),
         };
-        let (fresh, asked) = self.fresh(&read, (github, source))?;
+        let (fresh, asked) = self.fresh(read, (github, source))?;
+        let again = old
+            .as_ref()
+            .is_some_and(|old| old.head == read.head_sha && old.is_given());
         let (form, moved) = match old {
             Some(old) => {
                 let moved = (old.head != read.head_sha)
@@ -156,8 +168,24 @@ impl<'p> Forms<'p> {
             path,
             lacks: asked.lacks,
             form,
+            again,
             moved,
         })
+    }
+
+    /// Writes down that the part `number` of the change of `pr` was printed.
+    pub fn prints(&self, pr: &PullRequestRef, number: usize) -> Result<(), Refusal> {
+        let path = self.path(pr);
+        let mut form = match ReviewForm::of(&path, pr) {
+            Ok(form) => form,
+            // Its verdict is given, or it was never written: nothing waits for the part.
+            Err(FormError::Absent(_)) => return Ok(()),
+            Err(broken) => return Err(broken.into()),
+        };
+        if form.prints(number) {
+            form.write(&path)?;
+        }
+        Ok(())
     }
 
     /// A form of the review of `read` at its head in which nothing is filled in, and what it asks.
@@ -269,7 +297,7 @@ impl HandIn {
             .pull_request(Some(&link), None, Path::new("."))?;
         if now.head_sha != form.head {
             let forms = Forms::of(place, store, said.on_behalf)?;
-            let now_written = forms.written(pr, (reads.github, &reads.source))?;
+            let now_written = forms.written(&now, (reads.github, &reads.source))?;
             let gaps = now_written.form.filled().err();
             let gaps = gaps.map(|gaps| gaps.to_string()).unwrap_or_default();
             let again = now_written.look_again();

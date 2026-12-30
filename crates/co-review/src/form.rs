@@ -177,6 +177,9 @@ pub struct ReviewForm {
     /// What the reviewer says of each thing that its earlier reviews missed.
     #[serde(default)]
     met: Vec<Box<RawValue>>,
+    /// The parts of the change that its reviewer did not have printed yet.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    unread: BTreeSet<usize>,
     /// The review.
     review: Entries,
 }
@@ -397,6 +400,10 @@ impl ReviewForm {
             checks,
             clone: old.clone.or(self.clone),
             critical: old.critical,
+            unread: match moved {
+                Some(_) => self.unread,
+                None => old.unread,
+            },
             met: old.met,
             review: review.map_err(FormError::Unwritten)?,
             ..self
@@ -406,6 +413,23 @@ impl ReviewForm {
     /// The decision, once its reviewer wrote one.
     pub fn decision(&self) -> Option<Decision> {
         self.review.decision()
+    }
+
+    /// Its reviewer was given `scope` of the change, in as many `parts`, and the first was printed.
+    pub fn gives(&mut self, scope: Scope, parts: usize) -> Result<(), FormError> {
+        self.review.read = to_raw_value(&scope).map_err(FormError::Unwritten)?;
+        self.unread = (2..=parts).collect();
+        Ok(())
+    }
+
+    /// Whether it says how much of the change its reviewer was given.
+    pub fn is_given(&self) -> bool {
+        self.review.read.says::<Scope>().is_some()
+    }
+
+    /// The part `number` was printed; whether it was not before.
+    pub fn prints(&mut self, number: usize) -> bool {
+        self.unread.remove(&number)
     }
 
     /// The place of each finding whose file `moved` changed, with its number.
@@ -427,6 +451,15 @@ impl ReviewForm {
             &self.critical,
             &self.review,
         );
+        for part in &self.unread {
+            gaps.wrong(
+                ".unread",
+                format_args!(
+                    "part {part} of the change is not read: `co pr take {} --part {part}`",
+                    self.request
+                ),
+            );
+        }
         gaps.none_in(filled)
     }
 }
@@ -727,6 +760,7 @@ impl Known<'_> {
             checks: self.checks()?,
             critical: None,
             met: Vec::new(),
+            unread: BTreeSet::new(),
             review: self.review()?,
         })
     }

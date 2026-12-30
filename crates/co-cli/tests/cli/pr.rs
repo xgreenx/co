@@ -61,6 +61,7 @@ use co_core::{
     PrState,
     PullRequestRef,
     RunError,
+    Scope,
     Severity,
     Tags,
     Trigger,
@@ -400,6 +401,7 @@ impl Case {
                 return Answer::of(&Taken {
                     change: pull(NEW).into(),
                     said: TAKEN.to_owned(),
+                    reads: Scope::Whole,
                 });
             }
             if asked.route == TokenRoute::NAME && hands.load(Ordering::Relaxed) {

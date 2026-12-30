@@ -127,6 +127,7 @@ use co_fixtures::{
 use co_github::{
     Carry,
     FetchLogin,
+    GitHub as _,
     Known,
     Source,
 };
@@ -1385,7 +1386,8 @@ impl Desk {
         let store = Store::folder(self.case.folder.root());
         let source = self.source();
         let forms = Forms::of(&company, &store, None)?;
-        let written = forms.written(&pull(URL), (&self.github, &source))?;
+        let read = self.github.pull_request(Some(URL), None, &self.build)?;
+        let written = forms.written(&read, (&self.github, &source))?;
         Ok(written.path)
     }
 
