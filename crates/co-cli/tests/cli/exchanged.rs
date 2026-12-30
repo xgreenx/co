@@ -2,7 +2,10 @@
 //! processes.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     error::Error,
     fs,
     process,
@@ -127,7 +130,7 @@ pub(crate) struct Case {
     pub(crate) folder: TaskFolder,
     pub(crate) home: TempDir,
     pub(crate) task: String,
-    pub(crate) daemon: Daemon,
+    daemon: Daemon,
     pub(crate) room: Arc<Room>,
     pub(crate) staff: Arc<KeptStaff>,
     pub(crate) board: CallBoard,
@@ -214,21 +217,26 @@ impl Case {
         }))
     }
 
-    /// The member has the seat of a review that its conversation does not know.
-    fn has_a_seat(&self) -> Outcome {
-        let since: At = jiff::Timestamp::now().into();
-        let seat = format!(r#"{{"group":["developer"],"name":null,"since":"{since}"}}"#);
+    /// The member has a seat of the review of the request that `author` wrote, one since each moment of `since`.
+    pub(crate) fn has_seats(&self, author: &str, since: &[At]) -> Outcome {
         let change = ChangeName::from(pull(URL));
-        let mut seat: OpenSeat = serde_json::from_str(&seat)?;
-        seat.to = Some(DEV.to_owned());
-        seat.act = Some(Act::Review {
-            change: change.clone(),
-            seat: None,
-        });
+        let mut seats = Vec::new();
+        for since in since {
+            let seat =
+                format!(r#"{{"group":["developer"],"name":null,"since":"{since}"}}"#);
+            let mut seat: OpenSeat = serde_json::from_str(&seat)?;
+            seat.to = Some(DEV.to_owned());
+            seat.wrote = BTreeSet::from([author.to_owned()]);
+            seat.act = Some(Act::Review {
+                change: change.clone(),
+                seat: None,
+            });
+            seats.push(seat);
+        }
         let followed = Followed {
             task: self.task.clone(),
-            author: "local_peer".to_owned(),
-            seats: vec![seat],
+            author: author.to_owned(),
+            seats,
             ..Followed::default()
         };
         self.board
@@ -236,7 +244,7 @@ impl Case {
         Ok(())
     }
 
-    pub(crate) fn looks(&self) -> LiveLooks {
+    fn looks(&self) -> LiveLooks {
         let staff = Arc::clone(&self.staff) as _;
         self.daemon.looks(&self.room, &self.daemon.github(), staff)
     }
@@ -263,33 +271,44 @@ impl Case {
         }
     }
 
-    /// The members' chats, of which this process runs the member's, in the state `status`.
-    fn chats(&self, status: &str) -> Outcome<LiveChats> {
-        let home = Home::at(self.home.path());
-        let pid = i32::try_from(process::id())?;
-        let own = Pid(pid).read().ok_or("this process")?;
+    /// The process `pid` runs `conversation` in the chat of `member`, in the state `status`.
+    pub(crate) fn records(
+        &self,
+        pid: u32,
+        (member, conversation): (&str, &str),
+        status: &str,
+    ) -> Outcome {
+        let pid = i32::try_from(pid)?;
+        let own = Pid(pid).read().ok_or("a process")?;
         let record = SessionRecord {
             pid: Some(pid),
             proc_start: Some(own.start().started),
-            session_id: Some(RUNS.to_owned()),
-            host_session_id: Some(DEV.to_owned()),
+            session_id: Some(conversation.to_owned()),
+            host_session_id: Some(member.to_owned()),
             status: Some(status.to_owned()),
+            cwd: Some("/work/dev".to_owned()),
             ..SessionRecord::default()
         };
-        let records = home.claude_sessions();
+        let records = Home::at(self.home.path()).claude_sessions();
         fs::create_dir_all(&records)?;
         let record = serde_json::to_vec(&record)?;
         fs::write(records.join(format!("{pid}.json")), record)?;
+        Ok(())
+    }
+
+    /// The members' chats, as the daemon looks at them.
+    pub(crate) fn chats(&self) -> LiveChats {
+        let home = Home::at(self.home.path());
         let hearing =
             StoreHearing::of(&home, Arc::clone(&self.staff), Arc::new(SystemClock));
-        Ok(LiveChats {
+        LiveChats {
             looks: self.looks(),
             board: self.board.clone(),
             processes: ChatProcesses {
                 hearing: Arc::new(hearing),
                 home,
             },
-        })
+        }
     }
 
     pub(crate) fn roster(&self) -> Outcome<Arc<Roster>> {
@@ -330,7 +349,7 @@ fn a_next_row_is_summed_up_for_before_a_review_goes_on() -> Outcome {
     for body in [takes("Page"), next.into()] {
         case.folder.append(&case.task, &session(DEV), body, None)?;
     }
-    case.has_a_seat()?;
+    case.has_seats("local_peer", &[jiff::Timestamp::now().into()])?;
     let due = case.due(RUNS, false)?.ok_or("nothing is due")?;
     assert!(matches!(due.over, Over::Took(_)), "{:?}", due.over);
     let unsummed: Vec<String> = due.unsummed.iter().map(|row| row.row.clone()).collect();
@@ -343,9 +362,10 @@ fn a_next_row_is_summed_up_for_before_a_review_goes_on() -> Outcome {
 fn a_review_that_goes_on_elsewhere_is_named_while_the_turn_runs() -> Outcome {
     let case = Case::open()?;
     case.runs()?;
-    case.has_a_seat()?;
+    case.has_seats("local_peer", &[jiff::Timestamp::now().into()])?;
     for status in ["idle", "busy"] {
-        let chats = case.chats(status)?;
+        case.records(process::id(), (DEV, RUNS), status)?;
+        let chats = case.chats();
         let next = chats.next()?;
         let named: Vec<&str> = next.iter().map(|next| &*next.session).collect();
         assert_eq!(named, [DEV], "{status}");

@@ -11,6 +11,7 @@ use std::{
         OpenOptions,
     },
     io::Write as _,
+    mem,
     path::{
         Path,
         PathBuf,
@@ -27,24 +28,22 @@ use std::{
     },
 };
 
-use co_cli::cmd::daemon::{
-    exchanging::{
-        ChatProcesses,
-        LiveChats,
+use co_cli::cmd::{
+    daemon::exchanging::LiveChats,
+    hook::{
+        NOTED,
+        lines::Lines,
     },
-    hearing::StoreHearing,
 };
 use co_core::{
     At,
     Build,
-    ChangeName,
+    Clock as _,
     Decision,
     Home,
-    Pid,
+    HookRoom,
     PrRow,
     Refusal,
-    SessionRecord,
-    SystemClock,
     Verdict,
     VerdictAct,
     WentBack,
@@ -57,16 +56,18 @@ use co_fixtures::tasks::{
     takes,
     verdict_of,
 };
-use co_messages::messages::record::{
-    MessageId,
-    Record,
-    Sent,
+use co_messages::{
+    envelope::Received,
+    members::Staff as _,
+    messages::record::{
+        MessageId,
+        Record,
+        Sent,
+    },
+    msg::shown::Shown,
 };
 use co_store::{
-    action::{
-        Act,
-        Action,
-    },
+    action::Action,
     roster::{
         Began,
         Change,
@@ -75,10 +76,6 @@ use co_store::{
     },
 };
 use co_watch::{
-    calls::{
-        Followed,
-        OpenSeat,
-    },
     conversations::{
         Conversations,
         exchange::{
@@ -119,6 +116,14 @@ fn at(time: &str) -> Outcome<At> {
     Ok(format!("2026-02-02T{time}:00+00:00").parse()?)
 }
 
+/// The conversation that the processes of `member` run.
+fn runs_of(member: &str) -> &'static str {
+    match member {
+        DEV => RUNS,
+        _ => PEER_RUNS,
+    }
+}
+
 /// Where the daemon stops.
 #[derive(Default)]
 struct Stop {
@@ -126,8 +131,9 @@ struct Stop {
     left: Option<usize>,
     /// Whether it stopped.
     stopped: bool,
-    /// The conversation that leaves its chat once the process of that ended, and where it goes: the staff log does not say so.
-    away: Option<(PathBuf, PathBuf)>,
+    /// What leaves a chat once the process of that ended, and where each goes: what the hooks know of the conversation, then
+    /// that itself. The staff log does not say so.
+    away: Vec<(PathBuf, PathBuf)>,
 }
 
 /// The daemon's chats, up to the ask at which the daemon stops.
@@ -200,10 +206,12 @@ impl Chats for Stops {
         }
         // Behind the end of the process first; the next time, behind the move that follows it.
         if !ran {
-            let Some((file, stored)) = stop.away.take() else {
+            if stop.away.is_empty() {
                 return Ok(());
-            };
-            fs::rename(file, stored).map_err(Refusal::of)?;
+            }
+            for (from, to) in mem::take(&mut stop.away) {
+                fs::rename(from, to).map_err(Refusal::of)?;
+            }
         }
         stop.stopped = true;
         Err(Refusal::new("the daemon stopped"))
@@ -266,16 +274,7 @@ impl Way {
             given: Vec::new(),
         }))?;
         let home = Home::at(case.home.path());
-        let hearing =
-            StoreHearing::of(&home, Arc::clone(&case.staff), Arc::new(SystemClock));
-        let chats = LiveChats {
-            looks: case.looks(),
-            board: case.board.clone(),
-            processes: ChatProcesses {
-                hearing: Arc::new(hearing),
-                home: home.clone(),
-            },
-        };
+        let chats = case.chats();
         let duty = Exchange {
             store: Arc::clone(case.folder.shared()),
             id: StoreId::of(case.folder.root())?,
@@ -285,7 +284,7 @@ impl Way {
                 chats,
                 stop: Mutex::default(),
             },
-            noted: Vec::new(),
+            noted: NOTED.to_vec(),
             rung: Bell::hung().1,
             waits: false,
             ends: None,
@@ -309,12 +308,10 @@ impl Way {
 
     /// Where the chat of `member` reads its conversation.
     fn file(&self, member: &str) -> PathBuf {
-        let name = match member {
-            DEV => RUNS,
-            _ => PEER_RUNS,
-        };
         let projects = self.duty.home.claude_projects();
-        projects.join("-dev").join(format!("{name}.jsonl"))
+        projects
+            .join("-dev")
+            .join(format!("{}.jsonl", runs_of(member)))
     }
 
     fn stored(&self, action: &Action) -> Outcome<PathBuf> {
@@ -344,59 +341,15 @@ impl Way {
 
     fn starts(&mut self, member: &str) -> Outcome {
         let process = Process(Command::new("sleep").arg("600").spawn()?);
-        let pid = i32::try_from(process.0.id())?;
+        let pid = process.0.id();
         self.processes.push(process);
-        let own = Pid(pid).read().ok_or("a process")?;
-        let conversation = match member {
-            DEV => RUNS,
-            _ => PEER_RUNS,
-        };
-        let record = SessionRecord {
-            pid: Some(pid),
-            proc_start: Some(own.start().started),
-            session_id: Some(conversation.to_owned()),
-            host_session_id: Some(member.to_owned()),
-            status: Some("idle".to_owned()),
-            cwd: Some("/work/dev".to_owned()),
-            ..SessionRecord::default()
-        };
-        let records = self.duty.home.claude_sessions();
-        fs::create_dir_all(&records)?;
-        fs::write(
-            records.join(format!("{pid}.json")),
-            serde_json::to_vec(&record)?,
-        )?;
-        Ok(())
+        self.case.records(pid, (member, runs_of(member)), "idle")
     }
 
     /// The reviews that the author has, of its own request, each since a time.
     fn reads(&self, since: &[&str]) -> Outcome {
-        let change = ChangeName::from(pull(URL));
-        let mut seats = Vec::new();
-        for time in since {
-            let seat = format!(
-                r#"{{"group":["developer"],"name":null,"since":"{}"}}"#,
-                at(time)?
-            );
-            let mut seat: OpenSeat = serde_json::from_str(&seat)?;
-            seat.to = Some(DEV.to_owned());
-            seat.wrote = BTreeSet::from([DEV.to_owned()]);
-            seat.act = Some(Act::Review {
-                change: change.clone(),
-                seat: None,
-            });
-            seats.push(seat);
-        }
-        let followed = Followed {
-            task: self.case.task.clone(),
-            author: DEV.to_owned(),
-            seats,
-            ..Followed::default()
-        };
-        self.case
-            .board
-            .show(BTreeMap::from([(change, followed)]), BTreeMap::new());
-        Ok(())
+        let since: Vec<At> = since.iter().map(|time| at(time)).collect::<Outcome<_>>()?;
+        self.case.has_seats(DEV, &since)
     }
 
     /// The author writes `body` into the task's log at `time`.
@@ -408,7 +361,7 @@ impl Way {
     }
 
     /// The peer writes to the author at `time`.
-    fn message(&self, time: &str) -> Outcome<MessageId> {
+    fn message(&self, time: &str) -> Outcome {
         let room = &self.case.room;
         let id = room.read(|mailroom| mailroom.next_id());
         room.add(vec![Record::Sent(Sent {
@@ -435,12 +388,28 @@ impl Way {
             from: None,
             teller: None,
         })])?;
-        Ok(id)
+        Ok(())
     }
 
-    fn unread(&self) -> Vec<MessageId> {
+    /// What a hook of the author's chat brings of the unread messages, which count as read then, and the same messages for a
+    /// conversation that had none before and for one that had some.
+    fn hears(&self) -> Outcome<[String; 3]> {
         let room = &self.case.room;
-        room.read(|mailroom| mailroom.inbox(DEV).unread().map(|sent| sent.id).collect())
+        let unread: Vec<Sent> =
+            room.read(|mailroom| mailroom.inbox(DEV).unread().cloned().collect());
+        let directory = self.case.staff.reach()?.directory;
+        let mut messages = Vec::new();
+        for sent in &unread {
+            messages.push(Received::of(sent, &directory)?);
+        }
+        let hook = HookRoom::hook();
+        let (shown, 0) = Shown::fitting(messages, hook, hook) else {
+            return Err("a message did not fit".into());
+        };
+        let brought = Lines::of(&self.duty.home).messages(&RUNS.parse()?, &shown);
+        let ids: Vec<MessageId> = shown.ids().collect();
+        room.mark_read(DEV, &ids, self.case.folder.clock().now().into())?;
+        Ok([brought, shown.to_string(), shown.again()])
     }
 
     /// What the conversation in the author's chat knows by the staff log.
@@ -482,7 +451,13 @@ impl Way {
         let now = at(time)?.into();
         if let Some((file, stored)) = away.filter(|_| self.stops) {
             fs::create_dir_all(stored.parent().ok_or("a folder")?)?;
-            self.duty.chats.stop().away = Some((file.to_owned(), stored.to_owned()));
+            let noted = self.duty.noted.iter().map(|folder| {
+                let here = self.duty.home.cache(folder).join(RUNS);
+                (here, stored.with_extension(folder.replace('/', "-")))
+            });
+            let mut away: Vec<_> = noted.filter(|(here, _)| here.exists()).collect();
+            away.push((file.to_owned(), stored.to_owned()));
+            self.duty.chats.stop().away = away;
         }
         let (mut asks, mut seen) = (0, BTreeSet::from([self.stands()?]));
         for _ in 0..PASSES {
@@ -493,7 +468,7 @@ impl Way {
             let passed = self.duty.pass(&mut told, now);
             let mut stop = self.duty.chats.stop();
             stop.left = None;
-            let (stopped, is_away) = (stop.stopped, stop.away.is_none());
+            let (stopped, is_away) = (stop.stopped, stop.away.is_empty());
             drop(stop);
             if stopped {
                 // From each new state on, it stops at the first ask again.
@@ -518,10 +493,11 @@ impl Way {
     }
 }
 
-/// The author hands its row in, reviews its own request, and goes back to the row with a message that it has not read. The review's
-/// conversation is summed up in the peer's chat before its cache ends. Breaks: review over the memory of the work; go back
-/// to an empty conversation, or without the message; let the author's chat, or none, sum the review up; keep it in the peer's
-/// chat; or lose or double a conversation where the daemon stops on the way.
+/// The author hands its row in, reviews its own request, and goes back to the row, where a hook brings it the message that came
+/// meanwhile. The review's conversation is summed up in the peer's chat before its cache ends. Breaks: review over the memory
+/// of the work; go back to an empty conversation; leave what the hooks know of a conversation in the chat that it left; let the
+/// author's chat, or none, sum the review up; keep it in the peer's chat; or lose or double a conversation where the daemon
+/// stops on the way.
 #[test]
 fn a_piece_goes_its_whole_way_also_where_the_daemon_stops() -> Outcome {
     for stops in [false, true] {
@@ -539,6 +515,9 @@ fn a_piece_goes_its_whole_way_also_where_the_daemon_stops() -> Outcome {
             },
         )?;
         let talk = fs::read_to_string(&chat)?;
+        way.message("09:11")?;
+        let [brought, first, _] = way.hears()?;
+        assert_eq!(brought, first);
 
         way.reads(&["09:20"])?;
         let tells = way.goes("09:21", Some((&chat, &kept)))?;
@@ -556,8 +535,11 @@ fn a_piece_goes_its_whole_way_also_where_the_daemon_stops() -> Outcome {
         assert_eq!(way.knows()?, slice::from_ref(&review));
         assert_eq!(way.case.roster()?.begun_for(DEV), Some(&review));
 
+        way.message("09:29")?;
+        let [brought, first, _] = way.hears()?;
+        assert_eq!(brought, first, "the review had none before");
         way.turn(DEV, "09:30", "the review")?;
-        let message = way.message("09:31")?;
+        way.message("09:31")?;
         way.writes(
             "09:32",
             Verdict {
@@ -586,7 +568,9 @@ fn a_piece_goes_its_whole_way_also_where_the_daemon_stops() -> Outcome {
         assert_eq!(fs::read_to_string(&kept_review)?, read);
         assert!(!kept.exists());
         assert_eq!(way.knows()?, slice::from_ref(&work));
-        assert_eq!(way.unread(), [message]);
+        let [brought, _, again] = way.hears()?;
+        assert!(brought.contains("The page needs a title."), "{brought}");
+        assert_eq!(brought, again, "the work had some before");
 
         way.turn(DEV, "09:40", "the work goes on")?;
         let (own, peers) = (way.file(PEER), fs::read_to_string(way.file(PEER))?);
@@ -615,7 +599,6 @@ fn a_piece_goes_its_whole_way_also_where_the_daemon_stops() -> Outcome {
             assert_eq!(way.holding(words)?, 1, "{words}");
         }
         assert_eq!(way.knows()?, [work]);
-        assert_eq!(way.unread(), [message]);
     }
     Ok(())
 }
