@@ -600,11 +600,9 @@ impl CalledSends {
             let Some(action) = self.sending.staff.key(typed)? else {
                 return Ok(Vec::new());
             };
-            let runners = |mailroom: &Mailroom| {
-                let runners = mailroom.runners(&action).into_iter();
-                runners.map(str::to_owned).collect()
-            };
-            return Ok(self.sending.room.read(runners));
+            let runner =
+                |mailroom: &Mailroom| mailroom.runner(&action).map(str::to_owned);
+            return Ok(self.sending.room.read(runner).into_iter().collect());
         }
         self.sending.staff.reach()?.directory.resolve(address)
     }
@@ -642,7 +640,7 @@ impl CalledSends {
         // Of a seat that is free the role is asked, by the review that the ask goes to.
         let role = typed
             .flatten()
-            .filter(|action| matches!(action.act, Act::Review { .. }))
+            .filter(|action| matches!(action.act, Act::Review { .. } | Act::Cover(_)))
             .map(|action| action.role);
         let sits = |seat: &&OpenSeat| {
             to.iter().any(|member| seat.readers.contains(member))
@@ -957,9 +955,18 @@ impl SeatTakes {
                 seats: seats.join("; "),
             });
         };
-        let ask = self.sends.ask_read(member, &text, &acts)?;
+        let action = self.action(member, act);
+        // Who leads work runs no review, so its ask lies with the member.
+        let reach = self.sends.staff.reach().map_err(NoticeError::from)?;
+        let review = action
+            .as_ref()
+            .filter(|_| !reach.directory.leads_work(member));
+        let ask = self.sends.ask_read(member, review, &text, &acts)?;
         // The next pass of the duty reads the time off the ask too.
-        let asked = |mailroom: &Mailroom| Some(mailroom.inbox(member).ask(ask)?.at);
+        let asked = |mailroom: &Mailroom| {
+            let called = mailroom.called(member, review, &[&text])?;
+            (called.id == ask).then_some(called.at)
+        };
         let since = self.sends.room.read(asked);
         let since = since.unwrap_or_else(|| self.sends.clock.now().into());
         self.board.oldest(member, named, &waiting, |_, seat| {
@@ -975,7 +982,7 @@ impl SeatTakes {
             change: taken,
             said: text,
             reads,
-            action: self.action(member, act),
+            action,
         })
     }
 

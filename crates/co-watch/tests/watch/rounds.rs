@@ -36,9 +36,13 @@ use co_fixtures::{
 };
 use co_messages::{
     members::KeptStaff,
-    messages::record::Wake,
+    messages::{
+        mailroom::Runners,
+        record::Wake,
+    },
 };
 use co_store::{
+    action::Action,
     roster::Change,
     task::{
         HandedOver,
@@ -431,6 +435,28 @@ fn the_lead_hears_the_changes_for_an_author_that_left() {
     reviews.changes(ARCHITECT);
     let by = "architect (dry-architect)";
     assert_eq!(reviews.told(OVER), [reviews.whole("local_team-lead", by)]);
+}
+
+/// Break: leave the word at the row, and whoever goes on with it is told to stay away.
+#[test]
+fn that_somebody_else_goes_on_is_told_to_the_author_and_not_at_the_row() {
+    let mut reviews = Reviews::new();
+    let row = PrRow {
+        url: pull(URL).into(),
+        row: "A".to_owned(),
+        beside: Vec::new(),
+    };
+    reviews.write("developer", row);
+    reviews.duty.hands.handed = Some(HandedOver::Now);
+    let work: Action = "developer/work/T-0001/A".parse().unwrap();
+    let mut runners = Runners::default();
+    runners.has(work.clone(), AUTHOR);
+    runners.builds(pull(URL).into(), work);
+    reviews.desk.knows(runners);
+    reviews.approve(&[DEVELOPER, ARCHITECT, AUDITOR, LEAD]);
+    reviews.changes(PEER);
+    let told = reviews.told(SOON);
+    assert_eq!(told[0].0, AUTHOR, "{told:?}");
 }
 
 /// Break: tell nobody while the task's lead and manager rest, and the changes wait for a hand that never comes.

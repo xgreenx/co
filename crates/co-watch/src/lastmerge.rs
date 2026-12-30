@@ -292,7 +292,8 @@ impl Round {
             let text = format!(
                 "{words}No answer for a row in ten minutes is a no: it is done then."
             );
-            let tell = Tell::notice(builder, text, Wake::Now);
+            // Its time runs while the builder is on another row, so it may not wait at this one.
+            let tell = Tell::notice(builder, text, Wake::Now).personal();
             // A message about several rows is of the first.
             let first = questions.first().map(|one| one.subtask.clone());
             self.tells.push(match first {

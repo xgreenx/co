@@ -34,6 +34,7 @@ use co_core::{
     Learned,
     LearnedOwed,
     PrLinked,
+    PrRow,
     PullRequestRef,
     Repo,
     Resolved,
@@ -55,6 +56,10 @@ use co_fixtures::{
         verdict_of,
     },
 };
+use co_ledger::{
+    Reminders,
+    reminders::Look,
+};
 use co_messages::{
     envelope::Asking,
     members::{
@@ -62,6 +67,7 @@ use co_messages::{
         KeptStaff,
         Sits,
         Staff,
+        Standing,
     },
     messages::{
         mailroom::{
@@ -82,6 +88,7 @@ use co_messages::{
 };
 use co_store::{
     action::Action,
+    log::LogRow as _,
     roster::{
         Began,
         Change,
@@ -909,4 +916,56 @@ fn a_lead_that_takes_a_row_from_a_developer_reads_what_waits_there() {
     logs.lead_takes_held();
     let held = run_by("team-lead/work/T-0001/Held", "local_boss");
     assert_eq!(logs.runs(&[]), [held]);
+}
+
+/// Breaks: say that nobody has a look, and a message to it is refused; keep it open once it was taken; or call a look over
+/// with its row, which is done before it.
+#[test]
+fn a_later_look_is_an_action_of_who_wrote_it_until_it_is_taken() {
+    let logs = Logs::open();
+    logs.task("T-0001", "local_dev");
+    logs.hire("local_dev", "dev");
+    let action: Action = "developer/look/T-0001/Oven".parse().expect("an action");
+    let stands = || logs.kept().told(&action).expect("how it stands").standing;
+    assert_eq!(stands(), Standing::Over);
+    let at = AT.parse().expect("a moment");
+    let look = Look {
+        row: "T-0001/Oven".parse().expect("a row"),
+        by: "dev".to_owned(),
+        role: "developer".to_owned(),
+    };
+    let day = "2026-12-20".parse().expect("a day");
+    let added = Reminders::default().add_look(day, "40 loaves a day", look, at);
+    let (_, line) = added.expect("a look");
+    logs.append("reminders", &line.line().expect("a line"));
+    assert_eq!(stands(), Standing::Open);
+    assert_eq!(logs.runs(&[]), [run_by(&action.to_string(), "local_dev")]);
+}
+
+/// Break: keep a request by the row that its text names, and a word that has its link alone finds no piece.
+#[test]
+fn a_request_is_of_the_first_row_that_it_was_linked_for() {
+    let logs = Logs::open();
+    logs.task("T-0001", "local_dev");
+    logs.hire("local_dev", "dev");
+    logs.plans(&[("Held", TAKEN)]);
+    logs.take("T-0001", "Held", "o/held");
+    let pr: PullRequestRef = SEVENTH.parse().expect("a link");
+    let linked = PrLinked {
+        url: pr.clone().into(),
+        author: String::new(),
+    };
+    logs.by("local_dev", linked.into());
+    let of = || {
+        let runners = logs.kept().runs(Some(&[])).expect("who runs what");
+        runners.work_of(&pr.clone().into()).map(ToString::to_string)
+    };
+    assert_eq!(of(), None, "its row is not known");
+    let row = PrRow {
+        url: pr.clone().into(),
+        row: "Held".to_owned(),
+        beside: Vec::new(),
+    };
+    logs.by("local_dev", row.into());
+    assert_eq!(of().as_deref(), Some(HELD));
 }

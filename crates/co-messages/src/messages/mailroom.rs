@@ -564,7 +564,7 @@ impl Mailroom {
     fn members(&self) -> impl Iterator<Item = (&str, Mail<'_>)> {
         let addresses = self.index.inboxes.keys();
         let members: BTreeSet<&str> = addresses
-            .flat_map(|address| self.readers(address))
+            .filter_map(|address| self.reader(address))
             .collect();
         members
             .into_iter()
@@ -834,11 +834,11 @@ impl Mailroom {
             records.iter().any(|record| match record {
                 Record::Sent(sent) => {
                     sent.answer
-                        && (self.readers(member).any(|one| one == sent.sender)
+                        && (self.reader(member) == Some(sent.sender.as_str())
                             || sent.to.iter().any(|to| Action::place_of(to) == member)
                                 && sent.prompts())
                 }
-                Record::Taken(taken) => self.readers(member).any(|one| one == taken.by),
+                Record::Taken(taken) => self.reader(member) == Some(taken.by.as_str()),
                 _ => false,
             })
         };
@@ -1198,7 +1198,7 @@ impl Mailroom {
     /// The members whom the ask that carries `question` went to, and whoever works now on an action that it went to.
     pub(crate) fn got(&self, question: &Open) -> Vec<String> {
         let got = question.got.iter();
-        got.flat_map(|address| self.readers(address).map(str::to_owned))
+        got.flat_map(|address| self.reader(address).map(str::to_owned))
             .collect()
     }
 

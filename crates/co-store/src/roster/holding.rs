@@ -178,6 +178,22 @@ impl Roster {
         holding.collect()
     }
 
+    /// Whether the last that `conversation` was given in the chat of `session` holds `action`, which no other one was given since.
+    pub fn was_given_last(
+        &self,
+        action: &Action,
+        (session, conversation): (&str, &str),
+    ) -> bool {
+        let known = self.holdings.known.get(conversation);
+        let known = known.filter(|one| one.holds.session == session);
+        known.is_some_and(|known| {
+            let since = known.since.get(action);
+            let mut all = self.holdings.known.values();
+            since.is_some_and(|since| known.last() == Some(*since))
+                && all.all(|one| one.since.get(action) <= since)
+        })
+    }
+
     /// Every action that a conversation was given. Some may be over: their tasks tell.
     pub fn given(&self) -> BTreeSet<&Action> {
         let chats = self.holdings.known.values();
@@ -191,6 +207,18 @@ impl Roster {
         let contents = self.holdings.contents.iter();
         let know = contents.filter(move |(_, known)| known.contains(action));
         know.map(|(first, _)| first)
+    }
+
+    /// The member whose chat has `conversation`, by its session: the last that was given an action in it, else one that runs
+    /// it. None where nobody on the staff has it.
+    pub fn owner_of(&self, conversation: &str) -> Option<&str> {
+        let known = self.holdings.known.get(conversation);
+        let known = known.map(|one| one.holds.session.as_str());
+        let running = self.running.iter();
+        let mut running =
+            running.filter(|(_, running)| running.conversation == conversation);
+        let owner = known.or_else(|| Some(running.next()?.0.as_str()))?;
+        self.by_session(owner).map(|_| owner)
     }
 
     /// The actions of the conversation that the chat of each member runs, by the member's session: the one that it was given

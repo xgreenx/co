@@ -502,10 +502,13 @@ impl Case {
     }
 }
 
-/// Break: leave the clone, the run or the notice to the member out, or tell of the row at each pass.
+/// Break: leave the clone, the run or the notice to the member out, tell of the row at each pass, or leave the words to its
+/// member at the row.
 #[test]
 fn a_row_nobody_worked_on_is_free_again_and_its_log_keeps_what_is_known() {
     let case = Case::new();
+    case.desk
+        .works(&[("developer/work/T-0001/Menu", PEER)], &[]);
     let clone = case.clone();
     case.run(AT);
     assert_eq!(case.told_at("2026-12-17T13:59:00Z"), [], "a minute early");

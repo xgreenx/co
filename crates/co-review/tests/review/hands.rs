@@ -1126,6 +1126,59 @@ fn an_author_points_at_no_conversation_that_was_begun_for_a_review() -> Outcome 
     Ok(())
 }
 
+/// Breaks: look at the member that a line names alone, and one takes the conversation of another, whose row nobody reads the mail
+/// of then; or keep the conversation with a member that left the staff.
+#[test]
+fn a_member_names_no_conversation_of_another() -> Outcome {
+    let desk = Desk::open()?;
+    let line = |key: &str, begins: bool| -> Outcome<Change> {
+        let (at, session) = (AT.parse::<At>()?, format!("local_{key}"));
+        let conversation = "c-1".to_owned();
+        Ok(match begins {
+            true => Change::Began(Began {
+                at,
+                session,
+                conversation,
+                empty: false,
+            }),
+            false => Change::Holds(Holds {
+                at,
+                session,
+                conversation,
+                actions: vec!["developer/work/T-0001/Menu".parse()?],
+                begun: false,
+                given: Vec::new(),
+            }),
+        })
+    };
+    for key in ["dev-one", "dev-two"] {
+        desk.hire(key, "developer", "claude")?;
+    }
+    let mut case = Case::of(desk)?;
+    let adds = |case: &Case, key: &str, begins| -> Outcome<Result<(), NotHanded>> {
+        case.adds(key, "staff/events.jsonl", &line(key, begins)?.line()?)
+    };
+    for owns in [true, false] {
+        assert_eq!(adds(&case, "dev-one", owns)?, Ok(()));
+        case.desk.staff(line("dev-one", owns)?)?;
+        for begins in [true, false] {
+            assert_eq!(adds(&case, "dev-one", begins)?, Ok(()));
+            let refused = adds(&case, "dev-two", begins)?;
+            assert!(
+                matches!(refused, Err(NotHanded::Conversation { .. })),
+                "{owns} {begins}: {refused:?}"
+            );
+        }
+    }
+    case.desk.staff(Change::Fired {
+        at: AT.parse()?,
+        name: "dev-one".to_owned(),
+    })?;
+    case = Case::of(case.desk)?;
+    assert_eq!(adds(&case, "dev-two", true)?, Ok(()));
+    Ok(())
+}
+
 /// Break: let a member hand in the daemon's word that it began their conversation, and they write their own proof.
 #[test]
 fn the_daemon_alone_says_that_it_began_a_conversation() -> Outcome {

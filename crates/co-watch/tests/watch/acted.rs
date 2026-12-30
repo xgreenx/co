@@ -70,7 +70,10 @@ use co_watch::{
     pieceasks::PieceAsks,
 };
 
-use crate::duties::Desk;
+use crate::{
+    duties::Desk,
+    unbegun::Rows,
+};
 
 /// The staffed task (co-fixtures' `TaskFolder::staffed`), whose [`AUTHOR`] linked PR 9.
 const TASK: &str = "T-0001";
@@ -280,6 +283,7 @@ impl Asks {
             sends: self.desk.duties.sends.clone(),
             staff: self.desk.staff.clone(),
             tasks: self.desk.staff.clone(),
+            attendance: Rows::default(),
             next: None,
         };
         let passed = Arc::clone(&self.desk.duties).turn(&mut duty);

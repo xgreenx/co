@@ -184,6 +184,18 @@ pub enum NotHanded {
     /// A word that a row does not work which is not whole, or is about a row that can't fail.
     #[error("{0}")]
     Fails(String),
+    /// A line that names the conversation of another member's chat.
+    #[error(
+        "a line of {path} names conversation {conversation} as {member}'s, and it is another member's"
+    )]
+    Conversation {
+        /// The file.
+        path: String,
+        /// The conversation.
+        conversation: String,
+        /// Who hands it in.
+        member: String,
+    },
     /// A line of what a chat was given, dated after now.
     #[error("a line of {path} is dated {at}, which is still to come")]
     Ahead {
@@ -879,6 +891,10 @@ impl Giver<'_> {
                                 at: holds.at,
                             });
                         }
+                        self.has_conversation(path, &holds.conversation)?;
+                    }
+                    roster::Change::Began(began) => {
+                        self.has_conversation(path, &began.conversation)?;
                     }
                     _ => {}
                 }
@@ -904,6 +920,21 @@ impl Giver<'_> {
         }
         let kind = said.kind.unwrap_or_default();
         self.holds(Hands::of_log(folder, &kind), path, &kind)
+    }
+
+    /// Refused where another member's chat has `conversation`: its mail and its actions would go with it.
+    fn has_conversation(&self, path: &str, conversation: &str) -> Result<(), NotHanded> {
+        let roster = self.store.roster();
+        let roster = roster.map_err(|error| NotHanded::unread(path, error))?;
+        let own = [self.asking.member.as_str(), self.asking.session.as_str()];
+        match roster.owner_of(conversation) {
+            Some(owner) if !own.contains(&owner) => Err(NotHanded::Conversation {
+                path: path.to_owned(),
+                conversation: conversation.to_owned(),
+                member: self.name(),
+            }),
+            _ => Ok(()),
+        }
     }
 
     fn poses(&self, role: &str) -> NotHanded {

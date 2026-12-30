@@ -109,6 +109,37 @@ fn a_piece_that_its_member_goes_on_with_is_named_by_its_first_row() -> Outcome {
     Ok(())
 }
 
+/// Break: write no line for a row that the conversation knows already, and the review that it was given in between stays the
+/// last one.
+#[test]
+fn a_row_taken_again_goes_before_a_review_that_was_pushed_to() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-row", "developer", "claude")?;
+    desk.plan(&[("A", "dev-row", "any", "open")])?;
+    let linked = PrLinked {
+        url: pull(URL).into(),
+        author: String::new(),
+    };
+    desk.write_as("developer", linked)?;
+    desk.co("dev-row").given_to("c-1", [desk.work("A")?])?;
+    let mut desk = desk.later();
+    let review = Action::review("developer", pull(URL).into());
+    let name = review.act.short();
+    desk.co("dev-row").given_to("c-1", [review])?;
+    let approved = approve(URL, "developer", &[]);
+    desk.write_as("dev-row", approved.clone())?;
+    let pushed = Verdict {
+        sha: Some("fedcba9876543210fedcba9876543210fedcba98".parse()?),
+        ..approved
+    };
+    desk.write_as("developer", pushed)?;
+    assert_eq!(desk.chat()?, told(&name, None));
+    desk.go_to("2026-12-17T13:00:00+00:00".parse()?);
+    desk.co("dev-row").given_to("c-1", [desk.work("A")?])?;
+    assert_eq!(desk.chat()?, told("A", None));
+    Ok(())
+}
+
 /// Breaks: say that a review waits before its member gave a verdict; name the merge after `changes`; or go on after a push.
 #[test]
 fn a_review_waits_for_whose_move_its_verdict_makes_it() -> Outcome {

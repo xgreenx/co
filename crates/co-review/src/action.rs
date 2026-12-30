@@ -27,7 +27,12 @@ impl Company<'_> {
         actions: impl IntoIterator<Item = Action>,
     ) -> Result<(), CompanyError> {
         let session = &self.session.id;
-        let given: Vec<Action> = actions.into_iter().collect();
+        let mut given: Vec<Action> = Vec::new();
+        for action in actions {
+            if !given.contains(&action) {
+                given.push(action);
+            }
+        }
         self.store.write(|write| {
             let roster: Roster = Roster::of(write)?;
             let keeps_one = |role: &str| [MANAGER, TEAM_LEAD].contains(&role);
@@ -35,23 +40,15 @@ impl Company<'_> {
             if member.is_none_or(|member| keeps_one(&member.role)) {
                 return Ok(());
             }
-            let is_last = |action: &Action| {
-                let holding = roster.holding(action);
-                holding.first().is_some_and(|one| {
-                    one.session == session && one.conversation == conversation
-                })
-            };
-            let mut new: Vec<Action> = Vec::new();
-            for action in &given {
-                if !is_last(action) && !new.contains(action) {
-                    new.push(action.clone());
-                }
-            }
-            if new.is_empty() {
+            let chat = (session.as_str(), conversation);
+            if given
+                .iter()
+                .all(|action| roster.was_given_last(action, chat))
+            {
                 return Ok(());
             }
             let mut actions = roster.known_to(session, conversation).to_vec();
-            for action in &new {
+            for action in &given {
                 if !actions.contains(action) {
                     actions.push(action.clone());
                 }
@@ -62,7 +59,7 @@ impl Company<'_> {
                 conversation: conversation.to_owned(),
                 actions,
                 begun: false,
-                given: new,
+                given: given.clone(),
             });
             Ok::<_, CompanyError>(write.add_rows(&[holds], "holds")?)
         })

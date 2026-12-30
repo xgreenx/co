@@ -63,6 +63,7 @@ use co_messages::{
         mailroom::{
             History,
             Mailroom,
+            Runners,
         },
         record::{
             Parked,
@@ -73,9 +74,13 @@ use co_messages::{
         },
         room::Room,
     },
-    msg::notices::WatcherSends,
+    msg::{
+        decisions::LogEnd,
+        notices::WatcherSends,
+    },
 };
 use co_store::{
+    action::Action,
     called::called,
     log::LogRow as _,
     roster::{
@@ -504,6 +509,28 @@ impl Desk {
 
     pub(crate) fn at(&self, now: &str) {
         self.now.set(now.parse().unwrap());
+    }
+
+    /// Which members have what, and which of it their chats run, each action by its key.
+    pub(crate) fn works(&self, has: &[(&str, &str)], runs: &[(&str, &str)]) {
+        let action = |key: &str| key.parse::<Action>().unwrap();
+        let mut runners = Runners::default();
+        for (key, member) in has {
+            runners.has(action(key), *member);
+        }
+        for (key, member) in runs {
+            runners.runs(action(key), *member);
+        }
+        self.knows(runners);
+    }
+
+    /// The mailroom knows who runs what, as `runners` tells.
+    pub(crate) fn knows(&self, runners: Runners) {
+        let end = LogEnd {
+            file: self.tasks.root().join("staff/events.jsonl"),
+            end: 0,
+        };
+        self.room.run(runners, Some(end));
     }
 
     /// A change, such as the owner's hold or its lift, appended to the roster.

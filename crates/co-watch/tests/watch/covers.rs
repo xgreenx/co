@@ -407,3 +407,19 @@ fn a_request_whose_reviews_did_not_read_is_read_again_in_five_minutes() {
     let next = seats.duty.next("2026-12-17T10:05:00Z".parse().unwrap());
     assert_eq!(next, Some("2026-12-17T10:10:00Z".parse().unwrap()));
 }
+
+/// Breaks: write the word on a decision down as a review, and the conversation of the review stands for it; or call the review
+/// itself a word on the decision.
+#[test]
+fn who_is_asked_for_the_decision_alone_takes_that_and_no_review() {
+    let (mut seats, _) = seats_of(OWNERS);
+    seats.names("P-0001");
+    seats.approves(ARCHITECT, "architect", HEAD, &[]);
+    seats.turn();
+    let action = |member| {
+        let taken = seats.taken(member, Some(URL)).expect("a seat");
+        taken.action.expect("an action").to_string()
+    };
+    assert_eq!(action(ARCHITECT), "architect/cover/ada/company#9");
+    assert_eq!(action(AUDITOR), "security-auditor/review/ada/company#9");
+}

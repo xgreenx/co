@@ -517,3 +517,17 @@ fn the_first_pass_asks_nobody() {
     assert_eq!(desk.asks("12:00"), [""; 0]);
     assert_eq!(desk.asks("12:05"), [""; 0]);
 }
+
+/// Breaks: ask a member that works on something else, whom the question would only interrupt; or never ask it again.
+#[test]
+fn who_left_a_row_for_another_piece_is_asked_once_it_goes_on_there() {
+    let desk = Desk::kitchen(&[OVEN]);
+    desk.takes("10:00", "Oven");
+    let oven = "developer/work/T-0001/Oven";
+    desk.works(&[(oven, COOK)], &[]);
+    assert_eq!(desk.asks("10:20"), [""; 0]);
+    desk.works(&[(oven, COOK)], &[(oven, COOK)]);
+    let sent = desk.sends("10:21");
+    let to: Vec<_> = sent.into_iter().flat_map(|(to, ..)| to).collect();
+    assert_eq!(to, [oven], "it lies at the row");
+}

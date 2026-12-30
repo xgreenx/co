@@ -146,6 +146,9 @@ pub struct Tell {
     pub of: Option<Matter>,
     /// The writes of its reader's that the duty waits for.
     pub acts: Vec<AskedAct>,
+    /// Whether it is for the member itself, whatever it works on now. Any other that is about one piece of its reader's waits
+    /// there, for whoever works on that.
+    pub personal: bool,
 }
 
 impl Tell {
@@ -163,6 +166,7 @@ impl Tell {
             wake,
             of: None,
             acts: Vec::new(),
+            personal: false,
         }
     }
 
@@ -182,6 +186,7 @@ impl Tell {
             wake,
             of: None,
             acts: Vec::new(),
+            personal: false,
         }
     }
 
@@ -205,6 +210,14 @@ impl Tell {
         }
     }
 
+    /// This message, for the member itself: it has to know it or to say something, whatever it works on now.
+    pub fn personal(self) -> Tell {
+        Tell {
+            personal: true,
+            ..self
+        }
+    }
+
     /// This message, of the one thing `of`.
     pub fn of(self, of: Matter) -> Tell {
         Tell {
@@ -224,13 +237,17 @@ impl Tell {
             duty: D::NAME.to_owned(),
             of: self.of.clone(),
         };
-        sends.tell(address, text, self.wake, |sent| Sent {
+        let shaped = |sent| Sent {
             notice: self.notice,
             asks_back: self.owed,
             acts: self.acts.clone(),
             teller: Some(teller.clone()),
             ..sent
-        })
+        };
+        match self.personal {
+            true => sends.tell_member(address, text, self.wake, shaped),
+            false => sends.tell(address, text, self.wake, shaped),
+        }
     }
 }
 
