@@ -234,7 +234,6 @@ fn nobody_speaks_into_the_review_of_another() -> Outcome {
             actions: vec![of(role)],
             begun: false,
             given: Vec::new(),
-            begun: false,
         });
         let taken = case.adds("dev-two", "staff/events.jsonl", &holds.line()?)?;
         assert_eq!(taken.is_ok(), may, "{role}: {taken:?}");

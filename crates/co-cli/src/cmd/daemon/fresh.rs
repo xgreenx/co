@@ -28,6 +28,7 @@ use co_review::fresh::{
 };
 use co_store::{
     action::Endings,
+    exchanges::Exchanges,
     fresh_reviews::{
         FreshRest,
         FreshReviews,
@@ -44,7 +45,6 @@ use co_watch::{
         Conversations,
         HeldAction,
         Which,
-        exchange::Exchanges,
     },
     duty::news::Bell,
 };
@@ -155,8 +155,7 @@ impl Freshness {
         };
         if clears && due.clears() && matches!(due.over, Over::Took(_)) {
             let exchanges = Exchanges::of(company.build)?;
-            if exchanges.is_some_and(|set| set.members.serves(&member.name, &member.role))
-            {
+            if exchanges.is_some_and(|set| set.serves(member)) {
                 // The chat keeps the name of its conversation: a clear would give it another.
                 self.next.ring();
                 return Ok(None);

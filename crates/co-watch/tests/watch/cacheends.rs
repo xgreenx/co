@@ -126,7 +126,6 @@ impl Case {
             actions: actions?,
             begun: false,
             given: Vec::new(),
-            begun: false,
         });
         self.desk.roster(holds, "holds");
         Ok(())

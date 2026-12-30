@@ -45,8 +45,6 @@ use rustix::process::{
     kill_process,
 };
 
-/// How the app names the chats it starts: a message starts no other session again.
-const OF_THE_APP: &str = "local_";
 /// How long after a person's words to a chat it keeps its conversation.
 const TYPED: Duration = Duration::from_secs(10 * 60);
 /// How long a process has to end.
@@ -196,12 +194,11 @@ impl Chats for LiveChats {
             let member = roster.by_session(&session)?;
             let role = CompanyRoles::position_of(&member.role);
             match &due.over {
-                Over::Took(took) if due.clears() && session.starts_with(OF_THE_APP) => {
-                    Some(Next {
-                        action: Action::work(role, took.row.clone()),
-                        session,
-                    })
-                }
+                Over::Took(took) if due.clears() => Some(Next {
+                    action: Action::work(role, took.row.clone()),
+                    read: self.looks.read_since(&session, due.unsaid_since()),
+                    session,
+                }),
                 _ => None,
             }
         });

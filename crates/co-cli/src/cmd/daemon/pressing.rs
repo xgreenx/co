@@ -262,6 +262,12 @@ impl LiveLooks {
         self.settings.now()
     }
 
+    /// The messages that the member of `session` read since `at`.
+    pub fn read_since(&self, session: &str, at: At) -> Vec<MessageId> {
+        self.room
+            .read(|mailroom| mailroom.inbox(session).read_since(at))
+    }
+
     /// The company over the daemon's own mailroom, by the settings `set`.
     pub fn company<'a>(&'a self, set: &'a SettingsSet) -> Company<'a> {
         Company {

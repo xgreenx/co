@@ -101,6 +101,7 @@ use co_shown::{
 use co_slack::SlackSettings;
 use co_staff::servers::WakeServers;
 use co_store::{
+    exchanges::Exchanges,
     fresh_reviews::FreshReviews,
     hooks::{
         HookFolder,
@@ -115,7 +116,6 @@ use co_usage::prices::{
 use co_watch::{
     alertwatch::AlertSource,
     checks::Check,
-    conversations::exchange::Exchanges,
     deploys::DeployRow,
     hook::IssueWatch,
     pace::Budget,

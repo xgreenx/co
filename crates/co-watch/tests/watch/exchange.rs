@@ -30,8 +30,10 @@ use co_fixtures::{
         staff_log,
     },
 };
+use co_messages::messages::record::MessageId;
 use co_store::{
     action::Action,
+    exchanges::Exchanges,
     log::LogRow as _,
     roster::{
         Began,
@@ -45,7 +47,6 @@ use co_watch::{
         exchange::{
             Chats,
             Exchange,
-            Exchanges,
             Next,
             Told,
         },
@@ -63,6 +64,8 @@ type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 /// What the settings' sample begins a conversation as.
 const BEGINS: &str = r#"{"type":"user","sessionId":"{conversation}","timestamp":"{at}"}"#;
 const NOW: &str = "2026-12-17T12:10:00Z";
+/// What the worker read since its last summary.
+const MESSAGE: &str = "M-0007";
 
 /// The chats as a test sets them.
 #[derive(Clone, Default)]
@@ -181,11 +184,13 @@ impl Case {
     /// The same of `chat`.
     fn next_of(&self, chat: &Chat, action: &str) -> Outcome {
         let action: Action = action.parse()?;
+        let read: Vec<MessageId> = vec![MESSAGE.parse()?];
         self.set(|state| {
             state.up = true;
             state.next = vec![Next {
                 session: chat.session.to_owned(),
                 action,
+                read,
             }];
         });
         Ok(())
@@ -576,5 +581,86 @@ fn a_row_left_in_a_cleared_conversation_with_another_one() -> Outcome {
     assert_eq!(tells[0].address, WORKER.session);
     assert_eq!(fs::read_to_string(case.file())?, "old");
     assert_eq!(case.knows()?, [BELL, WORKER.action]);
+    Ok(())
+}
+
+/// Break: go by the action's key alone, and a new conversation passes for having read what the one past its cache did.
+#[test]
+fn a_new_conversation_after_one_that_came_back_past_its_cache_has_read_nothing() -> Outcome
+{
+    let mut case = Case::open()?;
+    let rule = format!(
+        "for = []\nafter = 13\nlatest = 15\n[rest]\nover = {}\ncached = \"12h\"\n",
+        u64::from(WORKER.tokens) - 1
+    );
+    fs::write(case.build.path().join("fresh.toml"), rule)?;
+    let seen = case.duty.home.cache("co/seen").join(WORKER.conversation);
+    fs::write(&seen, "what it read")?;
+    let talk = found(&case.file())?;
+    case.next(BELL)?;
+    case.pass(NOW)?;
+    assert!(!seen.exists());
+    case.next(WORKER.action)?;
+    case.pass("2026-12-18T12:20:00Z")?;
+    assert_ne!(found(&case.file())?, talk, "a new one began");
+    assert!(!seen.exists());
+    Ok(())
+}
+
+/// A stop behind the first move, then a file that comes up in the chat before the staff log has its line. Break: take that for
+/// the conversation of the row, and keep it by the row's key.
+#[test]
+fn a_file_that_came_up_before_the_log_leaves_the_stored_one() -> Outcome {
+    let mut case = Case::open()?;
+    let talk = found(&case.file())?;
+    case.next(BELL)?;
+    case.set(|state| state.stays = Some("it runs still".to_owned()));
+    case.pass(NOW)?;
+    let stored = case.stored(WORKER.action)?;
+    fs::create_dir_all(stored.parent().ok_or("a folder")?)?;
+    fs::rename(case.file(), &stored)?;
+    fs::write(case.file(), "came up")?;
+    case.set(|state| state.stays = None);
+    let tells = case.pass("2026-12-17T12:15:00Z")?;
+    assert_eq!(tells.len(), 1);
+    assert_eq!(tells[0].address, TEAM_LEAD);
+    assert_eq!(found(&stored)?, talk);
+    assert_eq!(fs::read_to_string(case.file())?, "came up");
+    fs::remove_file(case.file())?;
+    case.pass("2026-12-17T12:16:00Z")?;
+    assert_eq!(found(&stored)?, talk, "it goes on once the other is gone");
+    assert_eq!(case.knows()?, [BELL]);
+    Ok(())
+}
+
+/// Break: exchange a chat for a row that its member gave back while a person's words kept it.
+#[test]
+fn a_row_let_go_meanwhile_leaves_the_chat_as_it_is() -> Outcome {
+    let mut case = Case::open()?;
+    let talk = found(&case.file())?;
+    case.next(BELL)?;
+    case.set(|state| state.keeps = Some("a person typed in it a moment ago".to_owned()));
+    assert_eq!(case.pass(NOW)?, []);
+    case.set(|state| (state.keeps, state.next) = (None, Vec::new()));
+    let tells = case.pass("2026-12-17T12:21:00Z")?;
+    assert_eq!(found(&case.file())?, talk, "{tells:?}");
+    Ok(())
+}
+
+/// Break: let what the conversation read after its summary go with it, and nobody on the new row hears of it.
+#[test]
+fn the_message_that_starts_the_chat_names_what_was_read_last() -> Outcome {
+    let mut case = Case::open()?;
+    let read = format!("read {MESSAGE} at its end");
+    case.next(BELL)?;
+    let tells = case.pass(NOW)?;
+    assert!(tells[0].text.contains(&read), "{tells:?}");
+    case.pass("2026-12-17T12:11:00Z")?;
+    case.next(BELL)?;
+    let tells = case.pass("2026-12-17T12:21:00Z")?;
+    assert!(
+        !tells[0].text.contains(&read),
+        "it goes on itself: {tells:?}"
+    );
     Ok(())
 }
