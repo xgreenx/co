@@ -313,13 +313,13 @@ impl fmt::Display for Seats {
         if unseated.is_empty() {
             return write!(
                 f,
-                "found a seat, or why there is none, for each review that {looked} open requests lack"
+                "went through {looked} open requests and found a seat, or why there is none, for each review that they lack"
             );
         }
         let unseated: Vec<String> = unseated.iter().map(ToString::to_string).collect();
         write!(
             f,
-            "found that nobody was called for a review of {}, and nothing says why",
+            "went through {looked} open requests and found that nobody was called for a review of {}, and nothing says why",
             unseated.join(", ")
         )
     }

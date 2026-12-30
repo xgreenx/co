@@ -140,9 +140,8 @@ pub enum Passed {
     Read {
         /// How many.
         records: usize,
-        /// What it found of the reviews of the company's open requests; none where there is no store, or where the version
-        /// before does not get to them either.
-        seats: Option<Seats>,
+        /// What it found of the reviews of the company's open requests.
+        reviews: Reviews,
     },
     /// None: no version serves here.
     NoneServes,
@@ -150,15 +149,39 @@ pub enum Passed {
     NoSandbox,
 }
 
+/// What a program under trial found of the reviews of the company's open requests.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reviews {
+    /// Nothing: there is no store of a company here.
+    NoStore,
+    /// Nothing: neither it nor the version before got to them.
+    Unreached,
+    /// It went through them.
+    Found(Seats),
+}
+
+impl fmt::Display for Reviews {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Reviews::NoStore => f.write_str(
+                "looked at no review of an open request, for no company has its store here",
+            ),
+            Reviews::Unreached => f.write_str(
+                "did not get to the reviews of the open requests, nor does the version before: whether one waits for \
+                 nobody is not known",
+            ),
+            Reviews::Found(seats) => seats.fmt(f),
+        }
+    }
+}
+
 impl fmt::Display for Passed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Passed::Read { records, seats } => {
-                write!(f, "read the {records} records that the version before left")?;
-                seats
-                    .as_ref()
-                    .map_or(Ok(()), |seats| write!(f, ", and it {seats}"))
-            }
+            Passed::Read { records, reviews } => write!(
+                f,
+                "read the {records} records that the version before left, and it {reviews}"
+            ),
             Passed::NoneServes => {
                 f.write_str("read no record, for no version serves here")
             }
@@ -250,7 +273,7 @@ impl Trial {
             .map(|records| {
                 Some(Passed::Read {
                     records,
-                    seats: None,
+                    reviews: Reviews::NoStore,
                 })
             })
             .map_err(|why| Refusal::new(format!("records: {why}")))
@@ -259,12 +282,11 @@ impl Trial {
 
 impl Trial {
     /// What the program of `place` finds of the reviews of the company's open requests, which stops no version: one may
-    /// lack a seat for a reason outside of it. Refused where it never gets to them and the version before does; none where
-    /// neither does.
-    fn seats(&self, place: &Place) -> Result<Option<Seats>, Refusal> {
+    /// lack a seat for a reason outside of it. Refused where it never gets to them and the version before does.
+    fn reviews(&self, place: &Place) -> Result<Reviews, Refusal> {
         let there = self.store.as_ref().filter(|store| store.exists());
         let Some(store) = there else {
-            return Ok(None);
+            return Ok(Reviews::NoStore);
         };
         let company = duties::Company {
             home: &self.home,
@@ -274,12 +296,12 @@ impl Trial {
         let of =
             |program: &Path| company.seats(program, &place.folder.join("s"), REVIEWS);
         if let Some(seats) = of(&place.program)? {
-            return Ok(Some(seats));
+            return Ok(Reviews::Found(seats));
         }
         // The name that serves is a link, and the settings lie beside what it leads to.
         let before = self.before.canonicalize().map_err(Refusal::of)?;
         match of(&before)? {
-            None => Ok(None),
+            None => Ok(Reviews::Unreached),
             Some(_) => Err(Refusal::new(
                 "it did not get to the reviews of the open requests, and the version before does",
             )),
@@ -318,10 +340,10 @@ impl Tries for Trial {
             ))
         };
         let mut passed = self.reads(&place).map_err(stays)?;
-        if let Some(Passed::Read { seats, .. }) = &mut passed {
-            *seats = self
-                .seats(&place)
-                .map_err(|why| stays(Refusal::new(format!("seats: {why}"))))?;
+        if let Some(Passed::Read { reviews, .. }) = &mut passed {
+            *reviews = self
+                .reviews(&place)
+                .map_err(|why| stays(Refusal::new(format!("reviews: {why}"))))?;
         }
         place.steps().map_err(stays)?;
         fs::remove_dir_all(&folder).map_err(at)?;

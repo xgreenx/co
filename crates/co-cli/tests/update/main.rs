@@ -133,6 +133,7 @@ use co_cli::{
             proofs::Proofs,
             trial::{
                 Passed,
+                Reviews,
                 Tries,
             },
             turn::Turn,
@@ -5924,7 +5925,7 @@ impl Tries for Versions {
             true => Err(Refusal::new("gate: a take is not refused")),
             false => Ok(Passed::Read {
                 records: 3,
-                seats: None,
+                reviews: Reviews::NoStore,
             }),
         }
     }

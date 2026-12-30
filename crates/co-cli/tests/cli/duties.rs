@@ -12,13 +12,19 @@ use std::{
 
 use co_cli::cmd::{
     daemon::untaken::LeftFree,
-    update::duties::{
-        CopyInto as _,
-        Fault,
-        OldRehearsals,
-        Said,
-        Seats,
-        Worked,
+    update::{
+        duties::{
+            CopyInto as _,
+            Fault,
+            OldRehearsals,
+            Said,
+            Seats,
+            Worked,
+        },
+        trial::{
+            Passed,
+            Reviews,
+        },
     },
 };
 use co_core::{
@@ -251,5 +257,21 @@ fn a_request_that_nobody_was_called_for_is_named_with_the_version() {
     assert!(
         seats(&[link]).contains(&format!("nobody was called for a review of {link}"))
     );
-    assert!(seats(&[]).contains("each review that 2 open requests lack"));
+    assert!(seats(&[]).starts_with("went through 2 open requests and found a seat"));
+}
+
+/// Break: say nothing where nobody looked, and the line of a trial reads as if all were well.
+#[test]
+fn a_trial_says_whether_it_went_through_the_open_requests() {
+    let says = |reviews: Reviews| {
+        let records = 64;
+        Passed::Read { records, reviews }.to_string()
+    };
+    assert!(says(Reviews::NoStore).contains("looked at no review"));
+    assert!(says(Reviews::Unreached).contains("is not known"));
+    let seats = Seats {
+        looked: 2,
+        unseated: Vec::new(),
+    };
+    assert!(says(Reviews::Found(seats)).contains("went through 2 open requests"));
 }
