@@ -9,6 +9,7 @@ use clap::{
 };
 use co_core::{
     DecisionId,
+    MANAGER,
     Refusal,
 };
 use co_ledger::{
@@ -28,8 +29,11 @@ use co_ledger::{
         Which,
     },
 };
-use co_messages::envelope::Kind;
-use co_store::order::Subtask;
+use co_messages::envelope::Outgoing;
+use co_store::{
+    order::Subtask,
+    roster::Directory,
+};
 
 use super::{
     Office,
@@ -170,7 +174,18 @@ impl GripesArgs {
 pub struct Answered {
     gripe: Gripe,
     end: End,
-    by: String,
+    /// What the caller tells of a no.
+    pub told: Vec<Outgoing>,
+    /// Who hears nothing of it.
+    untold: Vec<Untold>,
+}
+
+/// A member who named a gripe and does not hear of its no.
+struct Untold {
+    /// The member's name.
+    member: String,
+    /// Why.
+    why: Refusal,
 }
 
 impl fmt::Display for Answered {
@@ -180,7 +195,10 @@ impl fmt::Display for Answered {
                 writeln!(f, "{} ends once {subtask} is done", self.gripe.id)
             }
             end => writeln!(f, "{} is ended by {end}", self.gripe.id),
-        }
+        }?;
+        self.untold.iter().try_for_each(|Untold { member, why }| {
+            writeln!(f, "not told: {member}: {why}")
+        })
     }
 }
 
@@ -215,36 +233,65 @@ impl GripesEnd {
             };
             let (gripe, line) = Gripes::of(write)?.end(self.id, end.clone(), signature, &office.config.approvals)?;
             write.add_rows(&[line], "gripe ended")?;
-            Ok(Answered { gripe, end: end.clone(), by })
+            let (told, untold) = office.told_no(&gripe, &end, &by);
+            Ok(Answered { gripe, end: end.clone(), told, untold })
         })
     }
 }
 
-impl Answered {
-    /// The members to tell: each who named a gripe that got a no, but for the one who gave it.
-    pub fn untold(&self) -> impl Iterator<Item = &str> {
-        let no = matches!(self.end, End::No { .. });
-        let members = self.gripe.members().into_iter();
-        members.filter(move |member| no && *member != self.by)
+impl Pen<'_> {
+    /// The no that `end` gives to `gripe`, for each member who named it but the one who gave it, at the row that they last
+    /// named it on; and who hears none of it, with the reason. Neither for another end.
+    fn told_no(
+        &self,
+        gripe: &Gripe,
+        end: &End,
+        by: &str,
+    ) -> (Vec<Outgoing>, Vec<Untold>) {
+        let mut told = (Vec::new(), Vec::new());
+        if !matches!(end, End::No { .. }) {
+            return told;
+        }
+        for member in gripe.members().into_iter().filter(|member| *member != by) {
+            let named = gripe.named.iter().rev();
+            let row = named
+                .filter(|naming| naming.by == member)
+                .find_map(|naming| naming.row.as_ref());
+            match self.reads_no(member, row) {
+                Ok(address) => {
+                    let text = format!(
+                        "The gripe {id} of {member} ({text}) is ended by {end}. Met again? `co gripe \"<what it cost>\" --same {id}` \
+                         opens it.",
+                        id = gripe.id,
+                        text = gripe.text(),
+                    );
+                    told.0.push(Outgoing::notice(&address, text));
+                }
+                Err(why) => told.1.push(Untold {
+                    member: member.to_owned(),
+                    why,
+                }),
+            }
+        }
+        told
     }
 
-    /// Says the reason at the row that `member` last named the gripe on. Answers who got it.
-    pub fn tell(
-        &self,
-        member: &str,
-        company: &crate::Company<'_>,
-    ) -> Result<String, Refusal> {
-        let Answered { gripe, end, .. } = self;
-        let text = format!(
-            "Your gripe {id} ({text}) is ended by {end}. Met again? `co gripe \"<what it cost>\" --same {id}` opens it.",
-            id = gripe.id,
-            text = gripe.text(),
-        );
-        let named = gripe.named.iter().rev();
-        let row = named
-            .filter(|naming| naming.by == member)
-            .find_map(|naming| naming.row.as_ref());
+    /// Where `member`, by its name, reads that its gripe on `row` got a no. Refused where that is the caller.
+    fn reads_no(&self, member: &str, row: Option<&Subtask>) -> Result<String, Refusal> {
         let row = row.ok_or_else(|| Refusal::new("they named it on no row"))?;
-        company.tell(&row.to_string(), text, Kind::Notice)
+        let directory = Directory::load(self.office.store)?;
+        let session = directory.resolve(member).ok();
+        let session = session.and_then(|all| all.into_iter().next());
+        let session = session.as_deref().unwrap_or(member);
+        let address = self.reads_of(&directory, session, row)?;
+        let me = directory.member(self.session);
+        let is_mine =
+            |me: &str| me == address || address == MANAGER && directory.is_manager(me);
+        if me.is_some_and(is_mine) {
+            return Err(Refusal::new(format!(
+                "{row} is over or yours, so the word would come to you"
+            )));
+        }
+        Ok(address)
     }
 }

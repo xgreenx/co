@@ -467,10 +467,7 @@ impl Post<'_, '_> {
             let open = plan.open_row(row)?;
             match task.holder(&open, &roster) {
                 Some(holder) if holder.session == me => None,
-                Some(holder) if [MANAGER, TEAM_LEAD].contains(&holder.role.as_str()) => {
-                    Some(holder.session.clone())
-                }
-                _ => Some(format!("{}/{row}", task.id)),
+                _ => Some(task.reader_of(&open, &format!("{}/{row}", task.id), &roster)),
             }
         });
         if let Some(at) = at {

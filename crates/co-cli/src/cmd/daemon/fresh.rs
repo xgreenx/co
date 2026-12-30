@@ -240,17 +240,21 @@ impl Freshness {
         let session = session.as_str();
         let set = self.looks.settings();
         let roster = self.store.reading().roster()?;
-        let chats = Exchanges::chats(&set, &roster)?;
-        // A chat that nobody exchanges does all that its member has.
-        let Some(member) = roster
-            .by_session(session)
-            .filter(|_| chats.contains(session))
-        else {
+        let Some(member) = roster.by_session(session) else {
             return Ok(GoesOn::Here);
         };
         let Some(running) = roster.running.get(session) else {
-            return Ok(GoesOn::Unknown);
+            // The staff log may yet tell its conversation, and with it whether the chat is exchanged.
+            let rule = Exchanges::of(&set.build)?;
+            return Ok(match rule.is_some_and(|rule| rule.serves(member)) {
+                true => GoesOn::Unknown,
+                false => GoesOn::Here,
+            });
         };
+        // A chat that nobody exchanges does all that its member has.
+        if !Exchanges::chats(&set, &roster)?.contains(session) {
+            return Ok(GoesOn::Here);
+        }
         // Another conversation of the member's, as one that a command started, was given nothing.
         let asks = self.identify.conversation(caller, &roster);
         if asks.as_ref() != Some(&running.conversation) {

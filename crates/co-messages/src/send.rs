@@ -355,6 +355,7 @@ impl Sending {
             .and_then(|resolves| resolves.answers.clone());
         let answer = answers.is_some();
         let mut asleep = Vec::new();
+        let mut research = None;
         let (address, to) = match answers {
             Some(session) => (ask.address, vec![session]),
             None if let Some(typed) = typed => {
@@ -369,7 +370,10 @@ impl Sending {
                         "you work on {action} yourself: nobody else would read it"
                     )));
                 }
-                (action.to_string(), vec![action.to_string()])
+                let address = action.to_string();
+                research =
+                    Some(action).filter(|action| matches!(action.act, Act::Research(_)));
+                (address.clone(), vec![address])
             }
             None => {
                 let directory = &reach.directory;
@@ -404,6 +408,10 @@ impl Sending {
         let notice = matches!(ask.kind, Kind::Notice);
         let sent = self.room.append(
             |mailroom| {
+                // Another one may have come in since it was looked for.
+                if let Some(research) = &research {
+                    Sending::one_spelling(mailroom.researches(), research)?;
+                }
                 let holds = resolves
                     .as_ref()
                     .map(|resolves| resolves.holds(mailroom, asking.member.as_str()))
@@ -754,18 +762,20 @@ impl Sending {
         if known.contains(research) {
             return Ok(());
         }
-        let mut meant = known.into_iter().find(|one| one.is_miswritten(research));
-        if meant.is_none() {
-            let rows = self.staff.rows(&subject.task)?;
-            if !rows.contains(&subject.row) {
-                let rows = rows.into_iter().map(|row| {
-                    let task = subject.task.clone();
-                    Action::research(research.role.clone(), Subtask { task, row })
-                });
-                meant = rows.into_iter().find(|one| one.is_miswritten(research));
-            }
+        Sending::one_spelling(known, research)?;
+        let rows = self.staff.rows(&subject.task)?.into_iter().map(|row| {
+            let task = subject.task.clone();
+            Action::research(research.role.clone(), Subtask { task, row })
+        });
+        Sending::one_spelling(rows.collect(), research)
+    }
+
+    /// Refused where `known` lacks `research` and holds one from which only case tells it.
+    fn one_spelling(known: BTreeSet<Action>, research: &Action) -> Result<(), Refusal> {
+        if known.contains(research) {
+            return Ok(());
         }
-        match meant {
+        match known.into_iter().find(|one| one.is_miswritten(research)) {
             Some(meant) => Err(Refusal::new(format!(
                 "{research} differs only in case from {meant}, which is known: write to that one, or take another name"
             ))),
@@ -910,20 +920,28 @@ impl Reach {
     }
 
     /// Where a question for the role of `research` goes: there, where the chat of a member of that role is one of `exchanged`,
-    /// which alone come to it, and its row can name a research; else to the role. Refused where `roles` has that role and nobody
+    /// which alone come to it; else to the role. Refused, with the form that works, where such a chat would come and the row can
+    /// name no research, or only case tells its name from that of one of `known`; and where `roles` has that role and nobody
     /// holds it.
     pub fn asks_at(
         &self,
         research: &Action,
         exchanged: &BTreeSet<String>,
+        known: BTreeSet<Action>,
         roles: &CompanyRoles,
     ) -> Result<String, Refusal> {
         let role = research.role.as_str();
-        let is_named = research
-            .act
-            .row()
-            .is_some_and(|on| Act::names_research(&on.row));
-        if is_named && self.answers_beside(role, exchanged) {
+        if self.answers_beside(role, exchanged) {
+            if let Some(on) = research.act.row()
+                && !Act::names_research(&on.row)
+            {
+                return Err(Refusal::new(format!(
+                    "`{}` can name no research, so nobody would read the question there: ask it without `--to`, and send it to \
+                     `{role}/research/{}/<subject>` under a name of its own",
+                    on.row, on.task
+                )));
+            }
+            Sending::one_spelling(known, research)?;
             return Ok(research.to_string());
         }
         if roles.holder(role) == role && self.directory.holders(role).is_empty() {
