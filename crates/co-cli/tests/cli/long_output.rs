@@ -80,7 +80,7 @@ impl Desk {
 }
 
 /// Breaks: cut a short output; leave a long one whole; lose either end of it, or a field that Claude Code gave with it, by which it
-/// takes no answer; or cut what it wrote to a file itself.
+/// takes no answer; or cut what it wrote to a file itself, or a picture.
 #[test]
 fn a_long_output_leaves_its_ends_and_a_file() -> Result<(), Box<dyn Error>> {
     let desk = Desk(tempfile::tempdir()?);
@@ -114,6 +114,11 @@ fn a_long_output_leaves_its_ends_and_a_file() -> Result<(), Box<dyn Error>> {
 
     let told = r#","persistedOutputPath":"/tool-results/b1.txt""#;
     assert!(desk.reads("toolu_3", "ls", (&long, told))?.is_none());
+    let picture = r#","isImage":true"#;
+    assert!(
+        desk.reads("toolu_5", "cat a.png", (&long, picture))?
+            .is_none()
+    );
     assert!(desk.reads("../toolu_4", "ls", (&long, more))?.is_none());
     Ok(())
 }

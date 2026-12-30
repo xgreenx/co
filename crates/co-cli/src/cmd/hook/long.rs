@@ -46,6 +46,14 @@ impl Answered {
     const PRINTED: &str = "stdout";
     /// The field that is there where Claude Code wrote the output to a file itself.
     const FILE: &str = "persistedOutputPath";
+    /// The field that says whether the output is a picture.
+    const PICTURE: &str = "isImage";
+
+    /// Whether what the command printed is the data of a picture, which the conversation shows as one.
+    fn is_picture(&self) -> bool {
+        let is = self.0.get(Answered::PICTURE);
+        is.is_some_and(|is| is.get() == "true")
+    }
 
     /// What the command printed.
     fn printed(&self) -> Option<String> {
@@ -124,7 +132,7 @@ pub(crate) struct Long {
 
 impl Long {
     /// The long output of the command that the hook's input `text` tells of, once its file holds it; none for a short one,
-    /// for a review, for one that Claude Code wrote to a file, and where nothing is written.
+    /// for a review or a picture, for one that Claude Code wrote to a file, and where nothing is written.
     pub(crate) fn of(text: &str) -> Option<Long> {
         if text.len() <= Printed::LEAST {
             return None;
@@ -133,6 +141,7 @@ impl Long {
         if input.tool_name != "Bash"
             || input.hook_event_name != Event::PostToolUse
             || input.tool_response.0.contains_key(Answered::FILE)
+            || input.tool_response.is_picture()
             || input.takes_a_review()
         {
             return None;
