@@ -11,7 +11,7 @@ use super::tree::{
     Id,
     Invocation,
     Located,
-    Place,
+    Span,
     Statement,
     Unit,
 };
@@ -490,7 +490,7 @@ struct Twin {
 
 impl Twin {
     /// The parts of the modifier at `whole` in `text`; none where it does anything after the function's body.
-    fn of(text: &str, whole: Place) -> Option<Twin> {
+    fn of(text: &str, whole: Span) -> Option<Twin> {
         let text = text.get(whole.start..whole.start + whole.length)?;
         let (head, body) = text.split_once('{')?;
         let head = head.trim_start().strip_prefix("modifier")?.trim_start();
@@ -722,7 +722,7 @@ impl<'t> Walk<'t, '_> {
             false => (path, whole, 0),
         };
         let into = format!("{}{into}", self.project.folder);
-        let Place { start, length, .. } = named.modifier_name.src;
+        let Span { start, length, .. } = named.modifier_name.src;
         // What stands behind the name: `(60)`.
         let given = self
             .text

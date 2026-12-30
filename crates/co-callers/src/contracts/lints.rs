@@ -143,16 +143,6 @@ struct Asks {
     says: String,
 }
 
-impl From<tree::Place> for Span {
-    fn from(place: tree::Place) -> Span {
-        Span {
-            start: place.start,
-            length: place.length,
-            source: place.source,
-        }
-    }
-}
-
 impl<'l, 't> Look<'l, 't> {
     pub(crate) fn at(
         laid: &'l Laid<'l, 't>,
@@ -325,7 +315,7 @@ impl<'l, 't> Look<'l, 't> {
                 size: None,
                 says: hole.to_string(),
             };
-            places.extend(self.place(at.into(), asks));
+            places.extend(self.place(at, asks));
         }
         for Open { at, list, grows } in open {
             self.has_time()?;
@@ -338,7 +328,7 @@ impl<'l, 't> Look<'l, 't> {
                     "`{function}` goes over all of {list}, which anybody makes longer by `{grows}`"
                 ),
             };
-            places.extend(self.place(at.into(), asks));
+            places.extend(self.place(at, asks));
         }
         Ok(places)
     }

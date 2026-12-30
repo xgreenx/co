@@ -23,7 +23,7 @@ use super::{
         Expression,
         Function,
         Id,
-        Place,
+        Span,
         Statement,
     },
 };
@@ -115,9 +115,9 @@ pub(crate) struct Seen {
     /// What each condition looks at without which the call reverts.
     pub(crate) checks: Vec<Origins>,
     /// Holes, each with where it stands in the project, and what the caller picked in it.
-    pub(crate) holes: BTreeSet<(Place, Hole, Vec<Origin>)>,
+    pub(crate) holes: BTreeSet<(Span, Hole, Vec<Origin>)>,
     /// The loops that end where a list in storage does.
-    pub(crate) rounds: BTreeSet<(Place, Field)>,
+    pub(crate) rounds: BTreeSet<(Span, Field)>,
     /// The lists in storage that it makes longer, each with what decides where and that it does.
     pub(crate) grows: Vec<Write>,
 }
@@ -137,11 +137,11 @@ pub(crate) struct Walk<'w, 't> {
     control: Origins,
     pub(crate) loops: usize,
     /// Where the transaction's signer was read last.
-    signer: Option<Place>,
+    signer: Option<Span>,
     /// The functions that run now, the entry first.
     running: Vec<Id>,
     /// The places from which they were called.
-    pub(crate) calls: Vec<Place>,
+    pub(crate) calls: Vec<Span>,
     /// What each of them gives back.
     gives: Vec<Origins>,
     ran: HashMap<Ran, Origins>,
@@ -195,7 +195,7 @@ impl<'w, 't> Walk<'w, 't> {
     }
 
     /// Where `place` is in the project: itself, or for one in a library the last call on the way that is the project's.
-    fn here(&self, place: Place) -> Option<Place> {
+    fn here(&self, place: Span) -> Option<Span> {
         let way = [&place].into_iter().chain(self.calls.iter().rev());
         way.copied().find(|place| self.code.file(*place).is_some())
     }
@@ -213,7 +213,7 @@ impl<'w, 't> Walk<'w, 't> {
         }
     }
 
-    pub(crate) fn hole(&mut self, hole: Hole, at: Place, by: &Origins) {
+    pub(crate) fn hole(&mut self, hole: Hole, at: Span, by: &Origins) {
         if let Some(at) = self.here(at) {
             let picked = by.picked().cloned().collect();
             self.seen.holes.insert((at, hole, picked));
@@ -428,7 +428,7 @@ impl<'w, 't> Walk<'w, 't> {
     /// Runs `body` as a loop does: twice, since what one round sets the next one reads.
     fn repeated(
         &mut self,
-        at: Place,
+        at: Span,
         condition: Option<&'t Expression>,
         body: impl Fn(&mut Self),
     ) {
@@ -598,7 +598,7 @@ impl<'w, 't> Walk<'w, 't> {
         whole: &'t Expression,
         of: &'t Expression,
         name: &str,
-        at: Place,
+        at: Span,
     ) -> Origins {
         let kind = of.kind();
         let origin = if kind.magic("message") {
