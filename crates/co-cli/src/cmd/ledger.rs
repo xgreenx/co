@@ -79,6 +79,7 @@ use co_messages::{
         Outgoing,
         Received,
     },
+    members::Holding as _,
     messages::room::Room,
     queue::QueueCheck,
 };
@@ -382,17 +383,7 @@ impl Command for LedgerArgs {
                 ..
             }) => {
                 let answered = end.run(&writes()?)?;
-                let mut printed = answered.to_string();
-                for member in answered
-                    .untold()
-                    .filter(|_| company.copy_folder().is_none())
-                {
-                    printed.push_str(&match answered.tell(member, company) {
-                        Ok(sent) => format!("told: {sent}\n"),
-                        Err(error) => format!("not told: {member}: {error}\n"),
-                    });
-                }
-                printed
+                format!("{answered}{}", told(answered.told))
             }
             LedgerArgs::Note(note) => {
                 let pen = writes()?;
@@ -441,6 +432,28 @@ impl Office<'_> {
     fn gone(&self) -> Result<Absent, Refusal> {
         let limits = self.build.limits().map_err(Refusal::of)?;
         Ok(Roster::of(self.store)?.gone(&limits))
+    }
+
+    /// Where `member`, a session, reads a word about `row`: by name where they lead work, else at the row, or with the lead
+    /// who has it by now. Once the row is over, the lead of its task reads it, else the managers.
+    fn reads_of(
+        &self,
+        directory: &Directory,
+        member: &str,
+        row: &Subtask,
+    ) -> Result<String, Refusal> {
+        if directory.leads_work(member) {
+            return Ok(member.to_owned());
+        }
+        let task = self.store.load(row.task.as_str())?;
+        let plan = self.store.plan(&task.id)?;
+        if let Some(open) = plan.open_row(&row.row).filter(|_| task.open()) {
+            let roster = Roster::of(self.store)?;
+            let holder = task.holder(&open, &roster);
+            let lead = holder.filter(|holder| directory.leads_work(&holder.session));
+            return Ok(lead.map_or_else(|| row.to_string(), |lead| lead.session.clone()));
+        }
+        Ok(task.lead(&self.gone()?).unwrap_or(MANAGER).to_owned())
     }
 }
 
