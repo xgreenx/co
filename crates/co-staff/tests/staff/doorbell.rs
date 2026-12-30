@@ -137,6 +137,19 @@ fn a_ring_writes_the_line_python_writes_and_the_session_takes_it() {
     );
 }
 
+/// Break: write the ring on the called chat's own socket, where nothing listens.
+#[test]
+fn a_ring_passed_on_names_the_called_chat_on_the_socket_of_the_one_that_runs() {
+    let sockets = Sockets::new();
+    let heard = sockets.heard("local_x-1");
+    let doorbell: &dyn Ring = &sockets.doorbell(RING_TIMEOUT);
+    assert!(doorbell.pass(&company_session("local_x-1"), &company_session("local_y-2")));
+    assert_eq!(
+        heard.join().expect("the listener ends"),
+        "{\"v\": 1, \"to\": \"local_y-2\"}\n"
+    );
+}
+
 #[test]
 fn a_folder_with_nothing_listening_takes_no_ring() {
     let sockets = Sockets::new();

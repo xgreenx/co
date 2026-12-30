@@ -825,6 +825,23 @@ impl Route for UnwokenRoute {
     type Answer = SentTo;
 }
 
+/// A `msg.uncalled` ask: no call through another chat started the one of `member`, whose process ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UncalledAsk {
+    /// The member whose chat did not start.
+    pub member: CompanySession,
+}
+
+/// `msg.uncalled`: tells the managers that a member's chat did not start, in a notice from `co-watch`. Served to any
+/// peer, as `msg.due` is; the ringer asks once for the calls of one chat.
+pub struct UncalledRoute;
+
+impl Route for UncalledRoute {
+    const NAME: &'static str = "msg.uncalled";
+    type Ask = UncalledAsk;
+    type Answer = SentTo;
+}
+
 /// A `msg.limited` ask: `member`'s live session sits idle after a turn its plan's usage limit ended, and the plan
 /// answers again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
