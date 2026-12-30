@@ -595,11 +595,14 @@ impl TellArgs {
     }
 }
 
-/// `co task thread <task>/<row>`.
+/// `co task thread <task>/<row> [--slack <S-…>]`.
 #[derive(Debug, Args)]
 pub struct ThreadArgs {
     /// the row, such as T-0001/Menu
     pub row: Subtask,
+    /// the message, by its number, where the task took several
+    #[arg(long, value_name = "S-…")]
+    pub slack: Option<ChatTaskId>,
 }
 
 impl ThreadArgs {
@@ -611,14 +614,12 @@ impl ThreadArgs {
     ) -> Result<ExitCode, Refusal> {
         let company = &ctx.company;
         let mut co = company.acting(company.store(checked)?)?;
-        co.name_thread_row(&self.row)?;
+        let handed = |id| HandedFile::of(&company.state_dir()?).read()?.chatted(id);
+        let message = self.slack.map(handed).transpose()?.map(|of| of.message);
+        co.name_thread_row(&self.row, message.as_ref())?;
         ctx.out
             .write_all(
-                format!(
-                    "the thread of {} hears of {} alone\n",
-                    self.row.task, self.row
-                )
-                .as_bytes(),
+                format!("the message's thread hears of {} alone\n", self.row).as_bytes(),
             )
             .map_err(|e| Refusal::new(format!("co task thread: {e}")))?;
         Ok(ExitCode::SUCCESS)

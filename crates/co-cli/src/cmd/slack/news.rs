@@ -3,6 +3,8 @@
 use co_core::{
     At,
     Body,
+    ChatMessage,
+    Chatted,
     PrState,
     PullRequestRef,
     TaskId,
@@ -34,18 +36,25 @@ pub struct Happened {
     pub news: TaskNews,
 }
 
-/// The rows that do the work of the message that a task took from a chat: the one named for it, and what a merged design
+/// The rows that do the work of a message that a task took from a chat: the one named for it, and what a merged design
 /// split it into.
 #[derive(Clone, Debug)]
 pub struct ThreadRows<'t> {
     task: &'t Task,
+    message: &'t ChatMessage,
     rows: Vec<&'t str>,
 }
 
 impl<'t> ThreadRows<'t> {
-    /// Those of `task`; none where nobody named a row.
-    pub fn of(task: &'t Task) -> Option<ThreadRows<'t>> {
-        let named = task.chatted.as_ref()?.row.as_deref()?;
+    /// Those of each message of `task` for which somebody named a row.
+    pub fn all(task: &'t Task) -> impl Iterator<Item = ThreadRows<'t>> {
+        let messages = task.chatted.iter();
+        messages.filter_map(|chatted| ThreadRows::of(task, chatted))
+    }
+
+    /// Those of `chatted`, a message of `task`; none where nobody named a row.
+    fn of(task: &'t Task, chatted: &'t Chatted) -> Option<ThreadRows<'t>> {
+        let named = chatted.row.as_deref()?;
         let mut rows = vec![Row::id_of(named)];
         let mut next = 0;
         while let Some(&large) = rows.get(next) {
@@ -58,7 +67,11 @@ impl<'t> ThreadRows<'t> {
             rows.extend(new);
             next += 1;
         }
-        Some(ThreadRows { task, rows })
+        Some(ThreadRows {
+            task,
+            message: &chatted.message,
+            rows,
+        })
     }
 
     /// Those that no design split: once each is over, the message's work is.
@@ -70,15 +83,20 @@ impl<'t> ThreadRows<'t> {
             .filter(move |row| designs().all(|design| Row::id_of(&design.of) != *row))
     }
 
+    /// Whether the row `named` is one of them.
+    fn have(&self, named: &str) -> bool {
+        self.rows.contains(&Row::id_of(named))
+    }
+
     /// Whether `request` is for one of them.
     fn hold(&self, request: &PullRequestRef) -> bool {
         let rows = self.task.rows_of(request, Of::Any);
-        rows.iter().any(|row| self.rows.contains(&Row::id_of(row)))
+        rows.iter().any(|row| self.have(row))
     }
 
     /// Those of [`ThreadRows::whole`] that did not end since the message was filed, or are open again.
     pub fn waiting(&self) -> impl Iterator<Item = &'t str> {
-        let ends = self.task.ended_since_message();
+        let ends = self.task.ended_since(self.message);
         self.whole().filter(move |row| ends.of(row).is_none())
     }
 
@@ -86,7 +104,12 @@ impl<'t> ThreadRows<'t> {
     fn reopened(&self) -> Option<At> {
         let mut ends = RowEnds::default();
         let mut last = None;
-        for event in self.task.events.iter().skip(Hears::filed(self.task)?) {
+        for event in self
+            .task
+            .events
+            .iter()
+            .skip(Hears::filed(self.task, self.message)?)
+        {
             let was_over = self.end(&ends).is_some();
             ends.hear(&event.body);
             if was_over && self.end(&ends).is_none() {
@@ -118,18 +141,19 @@ pub enum Work {
 }
 
 impl Work {
-    /// That of the message `task` took; none of a task that no chat gave.
-    pub fn of(task: &Task) -> Option<Work> {
-        Some(match Hears::of(task, Hears::filed(task)?) {
-            Hears::Task => Work::Task,
+    /// That of `chatted`, a message that `task` took.
+    pub fn of(task: &Task, chatted: &Chatted) -> Option<Work> {
+        let filed = Hears::filed(task, &chatted.message)?;
+        Some(match Hears::of(task, chatted, filed) {
+            Hears::Task { .. } => Work::Task,
             Hears::Rows(rows) => Work::Rows(rows.waiting().map(str::to_owned).collect()),
             Hears::Nothing => Work::Unnamed,
         })
     }
 
-    /// When the work that `task` does for its message opened again last, after it was over.
-    pub fn reopened(task: &Task) -> Option<At> {
-        ThreadRows::of(task)?.reopened()
+    /// When the work that `task` does for its message `chatted` opened again last, after it was over.
+    pub fn reopened(task: &Task, chatted: &Chatted) -> Option<At> {
+        ThreadRows::of(task, chatted)?.reopened()
     }
 
     /// Whether nothing of it is left to do, though its task may be open.
@@ -140,8 +164,8 @@ impl Work {
 
 /// Whose requests a thread hears of.
 enum Hears<'t> {
-    /// Those of the whole task, which was opened for its message.
-    Task,
+    /// Those of the whole task, which was opened for its message, but for what does the work of its `others` alone.
+    Task { others: Vec<ThreadRows<'t>> },
     /// Those of these rows, whose end is the thread's.
     Rows(ThreadRows<'t>),
     /// Nobody's: the task was there before the message, and nobody said which row does its work.
@@ -149,18 +173,15 @@ enum Hears<'t> {
 }
 
 impl<'t> Hears<'t> {
-    /// The place among the events of `task` of the one that took the message; none where no chat gave it.
-    fn filed(task: &Task) -> Option<usize> {
-        // Most tasks came from no chat, and their logs are long.
-        task.chatted.as_ref()?;
-        task.events
-            .iter()
-            .position(|event| matches!(event.body, Body::Chatted(_)))
+    /// The place among the events of `task` of the one that took `message`; none where it did not take it.
+    fn filed(task: &Task, message: &ChatMessage) -> Option<usize> {
+        let is_taken = |body: &Body| matches!(body, Body::Chatted(chatted) if chatted.message == *message);
+        task.events.iter().position(|event| is_taken(&event.body))
     }
 
-    /// What the thread of `task` hears, whose message came with its event `filed`.
-    fn of(task: &'t Task, filed: usize) -> Hears<'t> {
-        if let Some(rows) = ThreadRows::of(task) {
+    /// What the thread of `chatted` hears, a message that `task` took with its event `filed`.
+    fn of(task: &'t Task, chatted: &'t Chatted, filed: usize) -> Hears<'t> {
+        if let Some(rows) = ThreadRows::of(task, chatted) {
             return Hears::Rows(rows);
         }
         let opens = |body: &Body| {
@@ -172,14 +193,23 @@ impl<'t> Hears<'t> {
             .take(filed)
             .all(|event| opens(&event.body))
         {
-            true => Hears::Task,
+            true => Hears::Task {
+                others: ThreadRows::all(task).collect(),
+            },
             false => Hears::Nothing,
         }
     }
 
     fn holds(&self, request: &PullRequestRef) -> bool {
         match self {
-            Hears::Task => true,
+            Hears::Task { others } => {
+                let Some(first) = others.first() else {
+                    return true;
+                };
+                let rows = first.task.rows_of(request, Of::Any);
+                let is_others = |row: &str| others.iter().any(|rows| rows.have(row));
+                rows.is_empty() || rows.iter().any(|row| !is_others(row))
+            }
             Hears::Rows(rows) => rows.hold(request),
             Hears::Nothing => false,
         }
@@ -187,16 +217,25 @@ impl<'t> Hears<'t> {
 }
 
 impl Happened {
-    /// All that `task`'s thread may hear, the oldest first; nothing of a task that no chat gave. It begins with the
-    /// message: a request that was there before is no news. While the rows it hears of are all over, or their task is, it
-    /// hears nothing. Of a task kept back it hears no pull request.
+    /// All that the threads of `task`'s messages may hear, each the oldest first; nothing of a task that no chat gave.
     pub fn all(task: &Task) -> Vec<Happened> {
-        let (Some(chatted), Some(filed), Ok(id)) =
-            (&task.chatted, Hears::filed(task), task.id.parse::<TaskId>())
-        else {
+        let messages = task.chatted.iter();
+        messages
+            .flat_map(|chatted| Happened::of(task, chatted))
+            .collect()
+    }
+
+    /// All that the thread of `chatted`, a message of `task`, may hear, the oldest first. It begins with the message: a
+    /// request that was there before is no news. While the rows it hears of are all over, or their task is, it hears nothing.
+    /// Of a task kept back it hears no pull request.
+    fn of(task: &Task, chatted: &Chatted) -> Vec<Happened> {
+        let (Some(filed), Ok(id)) = (
+            Hears::filed(task, &chatted.message),
+            task.id.parse::<TaskId>(),
+        ) else {
             return Vec::new();
         };
-        let hears = Hears::of(task, filed);
+        let hears = Hears::of(task, chatted, filed);
         let mut known: Vec<TaskNewsKind> = Vec::new();
         let mut ends = RowEnds::default();
         let mut is_closed = false;

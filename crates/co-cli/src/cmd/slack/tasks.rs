@@ -231,17 +231,19 @@ impl ChatTasks {
         })
     }
 
-    /// The tasks of the store that came from a chat.
+    /// The tasks of the store that took a message of a chat, one for each message.
     pub fn opened(staff: &KeptStaff) -> Result<Vec<Opened>, Refusal> {
         staff.read(|index, _| {
-            let opened = index.tasks().filter_map(|task| {
-                Some(Opened {
-                    id: task.id.parse().ok()?,
-                    open: task.open(),
-                    work: Work::of(task)?,
-                    reopened: Work::reopened(task),
-                    chatted: task.chatted.clone()?,
-                    kept_back: task.telling == Some(Telling::KeptBack),
+            let opened = index.tasks().flat_map(|task| {
+                task.chatted.iter().filter_map(|chatted| {
+                    Some(Opened {
+                        id: task.id.parse().ok()?,
+                        open: task.open(),
+                        work: Work::of(task, chatted)?,
+                        reopened: Work::reopened(task, chatted),
+                        chatted: chatted.clone(),
+                        kept_back: task.telling == Some(Telling::KeptBack),
+                    })
                 })
             });
             opened.collect()
@@ -550,7 +552,21 @@ impl ChatTasks {
             )?]);
         };
         let id = &there.id;
+        let others: Vec<String> = opened
+            .iter()
+            .filter(|other| other.id == *id && other.chatted.message != cancel.task)
+            .flat_map(|other| match &other.work {
+                Work::Rows(rows) => &rows[..],
+                Work::Task | Work::Unnamed => &[],
+            })
+            .map(|row| format!("{id}/{row}"))
+            .collect();
         let text = match &there.work {
+            Work::Task if !others.is_empty() => format!(
+                "{by} cancels over Slack what {id} was opened for. {id} does the work of other messages too and stays open: \
+                 please give up each of its rows but {}.",
+                others.join(", ")
+            ),
             Work::Task => format!(
                 "{by} cancels {id} over Slack. Please close it with a note that begins with `stopped:`."
             ),

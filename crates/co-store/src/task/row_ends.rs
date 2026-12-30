@@ -2,7 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use co_core::Body;
+use co_core::{
+    Body,
+    ChatMessage,
+};
 
 use super::Task;
 use crate::Row;
@@ -53,12 +56,13 @@ impl<'t> RowEnds<'t> {
 }
 
 impl Task {
-    /// The rows that ended since the task took the message of a chat; none where it took none.
-    pub fn ended_since_message(&self) -> RowEnds<'_> {
+    /// The rows that ended since the task took `message` of a chat; none where it did not take it.
+    pub fn ended_since(&self, message: &ChatMessage) -> RowEnds<'_> {
+        let is_taken = |body: &Body| matches!(body, Body::Chatted(chatted) if chatted.message == *message);
         let since = self
             .events
             .iter()
-            .skip_while(|event| !matches!(event.body, Body::Chatted(_)));
+            .skip_while(|event| !is_taken(&event.body));
         let mut ends = RowEnds::default();
         for event in since {
             ends.hear(&event.body);

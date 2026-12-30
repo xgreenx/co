@@ -8,6 +8,7 @@ use std::{
         Arc,
         Mutex,
     },
+    time::Instant,
 };
 
 use co_cli::cmd::{
@@ -37,6 +38,9 @@ use co_core::{
     Clock,
     Env,
     Finished,
+    PrLinked,
+    PrRow,
+    PullRequestRef,
     Refusal,
     RowCancelled,
     StaffLimits,
@@ -76,10 +80,13 @@ use co_slack::{
     ChatTask,
     ChatWords,
     Handover,
+    NewsKind,
     SaidBefore,
     Seen,
     SlackPlace,
     SlackStanding,
+    TaskNews,
+    TaskNewsKind,
 };
 use co_store::{
     log::LogRow as _,
@@ -208,6 +215,27 @@ impl Office {
         self.company
             .append(task, &session(MANAGER), body.into(), None)?;
         Ok(())
+    }
+
+    /// `task` links the request `number` of one repository for `row`.
+    fn links(&self, task: &str, number: u32, row: &str) -> Outcome {
+        let url: PullRequestRef =
+            format!("https://github.com/acme/doors/pull/{number}").parse()?;
+        self.writes(
+            task,
+            PrLinked {
+                url: url.clone().into(),
+                author: String::new(),
+            },
+        )?;
+        self.writes(
+            task,
+            PrRow {
+                url: url.into(),
+                row: row.to_owned(),
+                beside: Vec::new(),
+            },
+        )
     }
 
     /// The manager gives `task` its team lead.
@@ -713,6 +741,53 @@ fn a_cancel_ends_the_work_of_its_message_alone() -> Outcome {
     assert_eq!(office.got(MANAGER)?.len(), before);
     office.writes(&id, takes("Door"))?;
     assert_eq!(asked(&office)?, (whole_of_row(&id), false), "taken again");
+    Ok(())
+}
+
+/// Two messages gave one task work: the first opened it, the second has a row there. Breaks: tell a thread of the other one's
+/// request or end; ask for the end of both where one is cancelled; or say that all is over once one is.
+#[test]
+fn two_messages_of_one_task_are_a_matter_each() -> Outcome {
+    let office = Office::open()?;
+    for n in [1, 2] {
+        office.tasks.hand(&words(ADA, n, n, "Paint the door"))?;
+    }
+    let id = office.opens(&message(1))?.to_string();
+    let handed = office.tasks.file.read()?;
+    let second = handed.given().last().ok_or("nobody gave it")?.id;
+    let row = Some("Door".to_owned());
+    office.writes(
+        &id,
+        Chatted {
+            row,
+            ..handed.chatted(second)?
+        },
+    )?;
+    office.links(&id, 5, "Wall")?;
+    office.links(&id, 6, "Door")?;
+    let mut heard = Vec::new();
+    for news in office.tasks.news(None, Instant::now())? {
+        if let NewsKind::Task(TaskNews { thread, kind, .. }) = news.what
+            && let TaskNewsKind::RequestOpened { request } = kind
+        {
+            heard.push((thread, request.number));
+        }
+    }
+    heard.sort();
+    assert_eq!(heard, [(message(1), 5), (message(2), 6)]);
+
+    let cancels = |n| -> Outcome<String> {
+        assert_eq!(office.tasks.cancel(&wish(ADA, n))?, Cancelled::Cancelled);
+        Ok(office.got(MANAGER)?.pop().ok_or("no message")?.text)
+    };
+    let first = cancels(1)?;
+    let kept = format!("stays open: please give up each of its rows but {id}/Door.");
+    assert!(first.ends_with(&kept), "{first}");
+    let second = cancels(2)?;
+    assert!(
+        second.starts_with(&format!("Ada cancels {id}/Door over Slack.")),
+        "{second}"
+    );
     Ok(())
 }
 

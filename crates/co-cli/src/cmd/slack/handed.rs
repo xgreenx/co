@@ -200,7 +200,7 @@ pub struct Terms<'t> {
     pub keeps: Keeps<'t>,
 }
 
-/// A task of the store that came from a chat.
+/// A task of the store that took a message of a chat. One that took several stands once for each.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Opened {
     /// Its id.

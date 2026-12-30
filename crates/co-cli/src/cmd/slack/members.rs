@@ -465,25 +465,31 @@ impl Members {
     ) -> Result<TaskNews, Refusal> {
         let handed = self.tasks.file.read()?;
         let opened = ChatTasks::opened(&self.tasks.now.staff)?;
-        let there =
-            match task {
-                ChatTaskName::Task(id) => {
-                    let there = opened.into_iter().find(|there| there.id == *id);
-                    Some(there.ok_or_else(|| {
-                        Refusal::new(format!("{id} came from no chat."))
-                    })?)
+        let there = match task {
+            ChatTaskName::Task(id) => {
+                let mut taken = opened.into_iter().filter(|there| there.id == *id);
+                let there = taken
+                    .next()
+                    .ok_or_else(|| Refusal::new(format!("{id} came from no chat.")))?;
+                if taken.next().is_some() {
+                    return Err(Refusal::new(format!(
+                        "{id} took several messages of the chat, each with a thread of its own: name the message by its \
+                             number, S-…, in place of {id}."
+                    )));
                 }
-                ChatTaskName::Given(id) => {
-                    let message = handed
-                        .given()
-                        .iter()
-                        .find(|given| given.id == *id)
-                        .map(|given| &given.message);
-                    opened
-                        .into_iter()
-                        .find(|there| Some(&there.chatted.message) == message)
-                }
-            };
+                Some(there)
+            }
+            ChatTaskName::Given(id) => {
+                let message = handed
+                    .given()
+                    .iter()
+                    .find(|given| given.id == *id)
+                    .map(|given| &given.message);
+                opened
+                    .into_iter()
+                    .find(|there| Some(&there.chatted.message) == message)
+            }
+        };
         let leads = match &there {
             Some(there) => {
                 self.tasks.now.lead(&there.id)?.as_deref() == Some(asking.member.as_str())
