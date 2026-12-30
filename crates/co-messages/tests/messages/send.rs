@@ -202,6 +202,14 @@ impl Staff for Fixed {
     fn reach(&self) -> Result<Reach, Refusal> {
         Ok(self.0.lock().unwrap_or_else(|e| panic!("{e}")).clone())
     }
+
+    /// Every chat but one in another program changes its conversation.
+    fn exchanged(&self, _: &SettingsSet) -> Result<BTreeSet<String>, Refusal> {
+        let directory = self.reach()?.directory;
+        let staff = directory.staff.keys();
+        let exchanged = staff.filter(|member| !directory.launched.contains(*member));
+        Ok(exchanged.cloned().collect())
+    }
 }
 
 /// A text holding `ghp_` holds a credential.

@@ -56,6 +56,7 @@ use co_messages::{
         AnsweredBy,
         Kind,
     },
+    members::Staff as _,
     queue::QueueCheck,
 };
 use co_review::shape::{
@@ -74,6 +75,8 @@ use co_staff::{
 use co_store::{
     action::Action,
     order::Subtask,
+    settings::SettingsSet,
+    store::ReadStore,
 };
 use co_sys::FileLock;
 use tempfile::TempDir;
@@ -137,7 +140,8 @@ struct AskArgs {
     #[arg(long, value_name = "path")]
     body_file: Option<BodyFile>,
     /// `architect`: the shape goes with the answer below it, as one message that asks for a yes, to the questions about this
-    /// row, which a free architect answers in a conversation of their own.
+    /// row, which a free architect answers in a conversation of their own; to the role where no architect's chat changes its
+    /// conversation.
     #[arg(long, value_name = "role", requires = "body_file")]
     to: Option<String>,
     /// The request whose code it reads, checked out here at its head.
@@ -455,6 +459,23 @@ impl Command for ShapeArgs {
                     ));
                 }
                 let mut posed = co.pose(&settings, id, row, looked)?;
+                // Before the question, whose answer is paid for.
+                let to = match &ask.to {
+                    None => None,
+                    Some(_) => {
+                        let on = Subtask {
+                            task: id.clone(),
+                            row: posed.row.clone(),
+                        };
+                        let set = SettingsSet::of(place.build()).map_err(Refusal::of)?;
+                        let staff: &ReadStore = place.reader()?;
+                        Some(staff.reach()?.asks_at(
+                            &Action::research(ARCHITECT, on),
+                            &staff.exchanged(&set)?,
+                            &set.config.roles,
+                        )?)
+                    }
+                };
                 let main = place.main_checkout()?;
                 let repos = reads.map_or_else(Vec::new, |reads| reads.repos);
                 let today = match &repos[..] {
@@ -483,7 +504,6 @@ impl Command for ShapeArgs {
                         tracing::warn!(%error, "co shape: `co usage` does not count this job");
                     }
                 }
-                let asked_of = posed.row.clone();
                 let asked = ShapeAsked {
                     row: posed.row,
                     pr: ask.code.clone().map(|code| ChangeName::from(code).into()),
@@ -502,12 +522,7 @@ impl Command for ShapeArgs {
                 out.print(&told)?;
                 co.note_shape(id, asked)?;
                 drop(turn);
-                if let Some(shape) = words.filter(|_| ask.to.is_some()) {
-                    let on = Subtask {
-                        task: id.clone(),
-                        row: asked_of,
-                    };
-                    let to = &Action::research(ARCHITECT, on).to_string();
+                if let Some((to, shape)) = to.as_deref().zip(words) {
                     let text = format!("{}\n\n---\n\n{told}", shape.trim_end());
                     let sent = place.tell(to, text, Kind::Ask(AnsweredBy::Words)).map_err(|why| {
                         Refusal::new(format!(

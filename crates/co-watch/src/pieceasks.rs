@@ -227,24 +227,20 @@ impl<A: Attendance> Duty for PieceAsks<A> {
             unrun.map(|(action, sent)| (action, sent.clone())).collect()
         };
         let lie = self.sends.room.read(unrun);
-        if lie
-            .iter()
-            .any(|(action, _)| matches!(action.act, Act::Research(_)))
-        {
-            self.offers.ring();
-        }
         for heard in [&mut *told, &mut *rung] {
             heard.retain(|id| lie.iter().any(|(_, sent)| sent.id == *id));
         }
         self.next = None;
         let rings = self.rings(&lie, rung, now)?;
         let (mut over, mut late) = (BTreeSet::new(), Vec::new());
+        let mut is_offered = false;
         for (action, sent) in lie {
             let Told { standing, lead, .. } = self.staff.told(&action)?;
             if standing == Standing::Over {
                 over.insert(action);
                 continue;
             }
+            is_offered |= matches!(action.act, Act::Research(_));
             // Whoever goes on with the action reads the watcher's own: no lead has to find somebody for it.
             if told.contains(&sent.id) || sent.sender == WATCHER {
                 continue;
@@ -257,6 +253,10 @@ impl<A: Attendance> Duty for PieceAsks<A> {
         }
         if !over.is_empty() {
             self.sends.end_at(&over)?;
+        }
+        // Behind the end of those that are over: no chat gives up its place for one.
+        if is_offered {
+            self.offers.ring();
         }
         let askers = self.sends.askers(late.iter().map(|(_, sent, _)| sent))?;
         let tells = late.into_iter().map(|(action, sent, lead)| {

@@ -39,6 +39,7 @@ use co_store::{
         Endings,
         NamedAction,
     },
+    exchanges::Exchanges,
     index::Index,
     order::Subtask,
     roster::{
@@ -48,6 +49,7 @@ use co_store::{
         Roster,
         Session,
     },
+    settings::SettingsSet,
     store::ReadStore,
     task::{
         Of,
@@ -127,6 +129,12 @@ pub trait Staff: Send + Sync {
             instead: None,
         })
     }
+
+    /// The sessions whose chats change their conversation by the settings `set`, as [`Exchanges::chats`] tells. A staff that
+    /// reads no staff log knows none.
+    fn exchanged(&self, _set: &SettingsSet) -> Result<BTreeSet<String>, Refusal> {
+        Ok(BTreeSet::new())
+    }
 }
 
 impl Staff for ReadStore {
@@ -137,6 +145,11 @@ impl Staff for ReadStore {
         Ok(Reach {
             directory: Arc::new(Directory::of(listing.iter(), &roster)),
         })
+    }
+
+    fn exchanged(&self, set: &SettingsSet) -> Result<BTreeSet<String>, Refusal> {
+        let roster = self.roster().map_err(Reach::unread)?;
+        Exchanges::chats(set, &roster).map_err(Refusal::of)
     }
 }
 
@@ -372,6 +385,10 @@ impl Staff for KeptStaff {
     fn reach(&self) -> Result<Reach, Refusal> {
         let Members { directory, .. } = self.members()?;
         Ok(Reach { directory })
+    }
+
+    fn exchanged(&self, set: &SettingsSet) -> Result<BTreeSet<String>, Refusal> {
+        Exchanges::chats(set, &self.members()?.roster).map_err(Refusal::of)
     }
 
     /// The work on a row is in the role of whoever has it, whichever one is typed; a change stands under its one name.

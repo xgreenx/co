@@ -88,6 +88,7 @@ use std::{
         Read as _,
         Write as _,
     },
+    iter,
     ops::Not,
     path::{
         Path,
@@ -1464,8 +1465,34 @@ impl Shelf {
         asked: &Asked<'_>,
         runner: &dyn CommandRunner,
     ) -> Result<Option<Index>, ShelfError> {
-        let last = self.last_with_callers(asked.clone, &asked.base, runner)?;
+        self.last_index(asked.clone, &asked.base, runner)
+    }
+
+    /// The index of the nearest commit that has one which names callers: `commit` of the repository at `clone`, or one
+    /// before it.
+    fn last_index(
+        &self,
+        clone: &Path,
+        commit: &Sha,
+        runner: &dyn CommandRunner,
+    ) -> Result<Option<Index>, ShelfError> {
+        let last = self.last_with_callers(clone, commit, runner)?;
         Ok(last.map(|last| self.read(&last)).transpose()?.flatten())
+    }
+
+    /// The same by an older maker, as long as this one has read none.
+    pub fn nearest_index(
+        &self,
+        clone: &Path,
+        commit: &Sha,
+        runner: &dyn CommandRunner,
+    ) -> Result<Option<Index>, ShelfError> {
+        for shelf in iter::once(self.clone()).chain(self.older()?) {
+            if let Some(index) = shelf.last_index(clone, commit, runner)? {
+                return Ok(Some(index));
+            }
+        }
+        Ok(None)
     }
 
     /// Whether the code of `commit` was compiled and its index is here without the list of its tests.

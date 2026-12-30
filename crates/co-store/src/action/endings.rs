@@ -23,6 +23,7 @@ use super::{
 use crate::{
     Plan,
     Row,
+    order::Subtask,
     roster::{
         Holding,
         Roster,
@@ -67,29 +68,35 @@ impl<'s> Endings<'s> {
     }
 
     /// Whether a task tells that `action` is over: a row by its plan, what is done on a request by its merge or close, a research
-    /// by the end of its task, whether a row has its name or not.
+    /// by the end of the row that has its name, else by that of its task.
     pub fn is_over(&mut self, action: &Action) -> Result<bool, StoreError> {
         Ok(match self.shown(action)?.act {
+            // One that its plan has no more is over too.
             Act::Work(row) | Act::Draft { row, .. } => {
-                let task = row.task.as_str();
-                if !self.plans.contains_key(task) {
-                    self.plans.insert(task.to_owned(), self.store.plan(task)?);
-                }
-                let plan = self.plans.get(task);
-                let rows = plan.map(|plan| plan.named(&[&row.row])).unwrap_or_default();
-                // One that its plan has no more is over too.
-                rows.first().is_none_or(Row::ended)
+                self.row_ended(&row)?.unwrap_or(true)
             }
             Act::Research(on) => {
                 let tasks = self.store.tasks()?;
                 let task = tasks.iter().find(|task| task.id == on.task.as_str());
-                task.is_none_or(|task| !task.open())
+                let is_open = task.is_some_and(|task| task.open());
+                !is_open || self.row_ended(&on)?.unwrap_or(false)
             }
             Act::Review { change, .. } | Act::Cover(change) => {
                 self.changes()?.settled.contains(&change)
             }
             Act::Agree(_) | Act::Look(_) | Act::Other { .. } => false,
         })
+    }
+
+    /// Whether `row` is over by its plan; none where that has no such row.
+    fn row_ended(&mut self, row: &Subtask) -> Result<Option<bool>, StoreError> {
+        let task = row.task.as_str();
+        if !self.plans.contains_key(task) {
+            self.plans.insert(task.to_owned(), self.store.plan(task)?);
+        }
+        let plan = self.plans.get(task);
+        let rows = plan.map(|plan| plan.named(&[&row.row])).unwrap_or_default();
+        Ok(rows.first().map(Row::ended))
     }
 
     /// `action` under its one name: a change has a number before a request shows it, and the link of that after.

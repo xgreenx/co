@@ -1273,6 +1273,40 @@ fn a_conversation_under_the_name_of_another_action_is_put_right_once() -> Outcom
     Ok(())
 }
 
+/// Two members each took a row in the conversation of one review. Break: choose a name by the disk alone, and both conversations
+/// of the review get the same one: the second stays under its row, whose own is not found again.
+#[test]
+fn two_conversations_of_one_review_are_each_put_right() -> Outcome {
+    const ROOF: &str = "developer/work/T-0001/Roof";
+    let mut case = Case::open()?;
+    for (session, conversation, row) in
+        [(READER.session, "c-x", BELL), (WORKER.session, "c-y", ROOF)]
+    {
+        case.logs(&[
+            holds_line(session, conversation, &[row])?,
+            holds_line(session, conversation, &[READS])?,
+            holds_line(session, conversation, &[READS, row])?,
+            holds_line(session, conversation, &["developer/work/T-0001/Shelf"])?,
+        ])?;
+        let stored = case.stored(row)?;
+        fs::create_dir_all(stored.parent().ok_or("a folder")?)?;
+        fs::write(&stored, format!("the review beside {row}"))?;
+        fs::write(stored.with_extension("1798638514767.jsonl"), row)?;
+    }
+    case.pass(NOW)?;
+    for row in [BELL, ROOF] {
+        assert_eq!(fs::read_to_string(case.stored(row)?)?, row);
+    }
+    let review = case.stored(READS)?;
+    let mut kept = BTreeSet::new();
+    for file in fs::read_dir(review.parent().ok_or("a folder")?)? {
+        kept.insert(fs::read_to_string(file?.path())?);
+    }
+    let both = [BELL, ROOF].map(|row| format!("the review beside {row}"));
+    assert_eq!(kept, both.into());
+    Ok(())
+}
+
 /// The worker's earlier conversation knows its row and a review, and the one that it runs the row alone. Break: keep the earlier
 /// one by the row still as it goes on with the review, and it lies where that of the row goes.
 #[test]

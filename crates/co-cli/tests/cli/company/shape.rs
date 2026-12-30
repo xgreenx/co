@@ -31,7 +31,10 @@ use co_github::{
     Mirrors,
 };
 use co_roles::roles::AGENTS;
-use co_store::settings::Settings;
+use co_store::{
+    roster::Began,
+    settings::Settings,
+};
 use co_usage::Jobs;
 use co_watch::{
     calls::{
@@ -166,10 +169,7 @@ fn an_owner_asks_about_a_shape_and_says_what_becomes_of_the_answer() {
 
     let told = desk.words_to("architect").expect("an answer");
     assert!(told.contains("**Another main object for"), "{told}");
-    let sent = desk
-        .sent
-        .inbox(&format!("architect/research/{}/Oven", desk.task()))
-        .concat();
+    let sent = desk.sent.inbox("architect").concat();
     assert!(
         sent.starts_with("A grate that turns.\n")
             && sent.contains("**Another main object"),
@@ -187,6 +187,39 @@ fn an_owner_asks_about_a_shape_and_says_what_becomes_of_the_answer() {
         desk.shaped(&desk.bin(), &not).expect("noted"),
         "Noted: not taken.\n"
     );
+}
+
+/// Break: send it to the role all the same, and it waits for whoever of the role is free at work of their own; or to the place
+/// where no chat comes to it.
+#[test]
+fn a_shape_waits_in_a_place_of_its_own_where_an_architect_s_chat_comes_to_it() {
+    let desk = Desk::with_oven("Fine.\\nAnother main object: none").with_card();
+    // A write through a link would change the sample of all tests.
+    for (file, text) in [
+        (
+            "exchange.toml",
+            "for = [\"architect\"]\nbegins = \"begins.jsonl\"\n".to_owned(),
+        ),
+        (
+            "routing.toml",
+            fs::read_to_string(desk.build.join("routing.toml"))
+                .expect("the routing")
+                .replacen("fresh_start = [\"dev-2\"]", "fresh_start = \"all\"", 1),
+        ),
+    ] {
+        fs::remove_file(desk.build.join(file)).expect("the link");
+        fs::write(desk.build.join(file), text).expect("a setting");
+    }
+    desk.case.staff(Change::Began(Began {
+        at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
+        session: "local_arch-5".to_owned(),
+        conversation: "7d0c1f9e-5b2a-4c3d-8e4f-000000000001".to_owned(),
+        empty: true,
+    }));
+    desk.words_to("architect").expect("an answer");
+    assert_eq!(desk.sent.inbox("architect"), [""; 0]);
+    let place = format!("architect/research/{}/Oven", desk.task());
+    assert_eq!(desk.sent.inbox(&place).len(), 1);
 }
 
 /// The folder of a test stands at no commit of the request. Break: ask about the code without a look at where the folder
@@ -222,10 +255,7 @@ fn an_answer_that_was_paid_for_is_kept_without_its_credential() {
     fs::create_dir_all(jobs).expect("a folder in the way of the price");
 
     let told = desk.words_to("architect").expect("an answer");
-    let sent = desk
-        .sent
-        .inbox(&format!("architect/research/{}/Oven", desk.task()))
-        .concat();
+    let sent = desk.sent.inbox("architect").concat();
     for text in [&told, &sent] {
         assert!(
             text.contains("The answer held a credential") && !text.contains(&token),

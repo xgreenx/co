@@ -2,6 +2,7 @@
 //! role, logged in the mailroom, which wakes every wait for it.
 
 use std::{
+    collections::BTreeSet,
     iter,
     mem,
     sync::Arc,
@@ -41,8 +42,12 @@ use co_store::{
         NamedAction,
     },
     called::called,
+    exchanges::Exchanges,
     roster::Directory,
-    settings::Settings,
+    settings::{
+        Settings,
+        SettingsSet,
+    },
 };
 
 use crate::{
@@ -260,6 +265,43 @@ impl Sending {
         })
     }
 
+    /// The members that a question at `action`, a research, waits for because all who could come to it are at rest; none for any
+    /// other action. Refused where nobody ever could: the staff has none of that role, or the settings `set` have none of
+    /// their chats change its conversation.
+    fn asleep_for(
+        &self,
+        reach: &Reach,
+        action: &Action,
+        set: &SettingsSet,
+    ) -> Result<Vec<PassedOver>, Refusal> {
+        if !matches!(action.act, Act::Research(_)) {
+            return Ok(Vec::new());
+        }
+        let role = action.role.as_str();
+        if reach.standing_in(role).next().is_none() {
+            return Err(Refusal::new(format!(
+                "the staff has no {}, so nobody would read {action}",
+                called(role)
+            )));
+        }
+        let exchanged = self.staff.exchanged(set)?;
+        let mut able = reach
+            .standing_in(role)
+            .filter(|member| exchanged.contains(*member))
+            .peekable();
+        if able.peek().is_none() {
+            return Err(Refusal::new(format!(
+                "no {} has a chat that changes its conversation, so nobody would read {action}: `for` in {} names whose do. \
+                 Write to {role} or to a member by name",
+                called(role),
+                Exchanges::FILE
+            )));
+        }
+        let asleep: Option<Vec<PassedOver>> =
+            able.map(|member| reach.directory.resting(member)).collect();
+        Ok(asleep.unwrap_or_default())
+    }
+
     /// Logs `ask` from the asking member, resolving `resolves` for it. That ask is read under the mailroom's lock, so
     /// two resolutions of one ask never both land. An answer that resolves none is the same answer sent again, or goes
     /// out as a message of its own. A merge line for a pull request that is over is refused.
@@ -316,7 +358,7 @@ impl Sending {
             Some(session) => (ask.address, vec![session]),
             None if let Some(typed) = typed => {
                 let action = self.open_action(asking, typed)?;
-                asleep = reach.asleep_for(&action)?;
+                asleep = self.asleep_for(&reach, &action, &set)?;
                 let member = asking.member.as_str();
                 if self
                     .room
@@ -545,8 +587,8 @@ impl Sending {
     }
 
     /// Refuses `address` where it names anybody but team leads and managers, and says where a message to them goes: the
-    /// piece that the member's chat runs, or a question beside any row. One that names nobody is left to the send, which
-    /// says who there is.
+    /// piece that the member's chat runs, or a question beside any row. Allowed where no chat of the role comes to such a
+    /// question. One that names nobody is left to the send, which says who there is.
     pub(crate) fn to_no_worker(
         &self,
         asking: &Asking,
@@ -578,6 +620,10 @@ impl Sending {
             Some(role) => CompanyRoles::position_of(role),
             None => "<role>",
         };
+        // Where nobody comes to a question, a name or a role is the only way.
+        if !reach.answers_beside(role, &self.staff.exchanged(&set)?) {
+            return Ok(());
+        }
         let research = format!(
             "A question or an order beside its work goes to `{role}/research/<task>/<row or subject>`, which a free one of the \
              role answers in a conversation of its own"
@@ -802,26 +848,39 @@ impl Reach {
             .collect()
     }
 
-    /// The members that a question at `action`, a research, waits for because all of its role are at rest; none for any other
-    /// action. Refused where the staff has nobody of that role, who would never read it.
-    fn asleep_for(&self, action: &Action) -> Result<Vec<PassedOver>, Refusal> {
-        if !matches!(action.act, Act::Research(_)) {
-            return Ok(Vec::new());
-        }
+    /// The standing members in the position `role`, by session.
+    fn standing_in(&self, role: &str) -> impl Iterator<Item = &String> {
         let staff = self.directory.staff.iter();
-        let of_role = staff
-            .filter(|(_, role)| CompanyRoles::position_of(role) == action.role.as_str());
-        let mut members = of_role.map(|(member, _)| member).peekable();
-        if members.peek().is_none() {
+        staff
+            .filter(move |(_, has)| CompanyRoles::position_of(has) == role)
+            .map(|(member, _)| member)
+    }
+
+    /// Whether a question beside a row is read in the position `role`: a member of it has one of the chats `exchanged`.
+    fn answers_beside(&self, role: &str, exchanged: &BTreeSet<String>) -> bool {
+        self.standing_in(role)
+            .any(|member| exchanged.contains(member))
+    }
+
+    /// Where a question for the role of `research` goes: there, where the chat of a member of that role is one of `exchanged`,
+    /// which alone come to it; else to the role. Refused where `roles` has that role and nobody holds it.
+    pub fn asks_at(
+        &self,
+        research: &Action,
+        exchanged: &BTreeSet<String>,
+        roles: &CompanyRoles,
+    ) -> Result<String, Refusal> {
+        let role = research.role.as_str();
+        if self.answers_beside(role, exchanged) {
+            return Ok(research.to_string());
+        }
+        if roles.holder(role) == role && self.directory.holders(role).is_empty() {
             return Err(Refusal::new(format!(
-                "the staff has no {}, so nobody would read {action}",
-                called(action.role.as_str())
+                "nobody is {}, so nobody would read it",
+                called(role)
             )));
         }
-        let asleep: Option<Vec<PassedOver>> = members
-            .map(|member| self.directory.resting(member))
-            .collect();
-        Ok(asleep.unwrap_or_default())
+        Ok(role.to_owned())
     }
 
     /// The recipients of `draft`'s address, which names the members `to`: a role with standing members takes its work

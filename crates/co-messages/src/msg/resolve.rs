@@ -314,8 +314,8 @@ impl Sending {
     }
 
     /// The caller's ask `item` handed on to the member `to`, with the caller's `text`, as a new ask in `to`'s queue.
-    /// Only one team lead or manager of the staff, by name or session, takes it: never a role, a worker, the caller itself or
-    /// the ask's own sender, whom an answer reaches.
+    /// Only one team lead or manager of the staff, by name or session, takes it, or a worker where a message may go to one by
+    /// name: never a role, the caller itself or the ask's own sender, whom an answer reaches.
     fn hand(
         &self,
         asking: &Asking,
