@@ -1378,12 +1378,12 @@ impl<C: Chats> Duty for Exchange<C> {
         told.stuck.retain(|session, _| {
             moves.contains_key(session) || loans.contains_key(session)
         });
-        let mut tells = Vec::new();
+        let mut tells = self.go_on_all(&conversations, (&roster, told), &mut loans, now);
         // What a pass tells goes out at its end: no chat that is done waits for what is read for another one's review.
         let (reviews, others): (Vec<_>, Vec<_>) =
             moves.iter().partition(|(_, one)| one.is_review());
         for (session, one) in others.into_iter().chain(reviews) {
-            if one.is_review() && !told.started.is_empty() {
+            if one.is_review() && !tells.is_empty() {
                 self.looks_at = Some(now);
                 break;
             }
@@ -1399,7 +1399,6 @@ impl<C: Chats> Duty for Exchange<C> {
                 }
             }
         }
-        tells.extend(self.go_on_all(&conversations, (&roster, told), &mut loans, now));
         // The files of those that were started go at the next pass, which knows that the messages are out.
         self.waits |= !told.started.is_empty();
         Ok(tells)

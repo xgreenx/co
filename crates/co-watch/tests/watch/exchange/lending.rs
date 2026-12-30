@@ -105,6 +105,24 @@ impl Case {
     }
 }
 
+/// Break: have the ask for a summary, whose time runs out, wait for what is read for another chat's review.
+#[test]
+fn a_chat_that_sums_up_waits_for_no_review() -> Outcome {
+    let mut case = Case::left()?;
+    case.next("developer/review/acme/shop#8")?;
+    let late = LATE.parse()?;
+    for session in [READER.session, WORKER.session] {
+        let tells = case.duty.pass(&mut case.told, late)?;
+        let told: Vec<&str> = tells.iter().map(|tell| tell.address.as_str()).collect();
+        assert_eq!(told, [session]);
+        let at_once = case.duty.next(late) == Some(late);
+        assert_eq!(at_once, session == READER.session);
+        // The process of the other chat runs still.
+        case.set(|state| state.up = true);
+    }
+    Ok(())
+}
+
 /// Breaks: leave the stored conversation unasked; ask long before its cache ends; copy it; let the reader say how far the row is
 /// before it has the conversation, or once that went back; take the start of its chat for the end of the turn; keep the lent
 /// one there; lose what the turn added, or the reader's own; let the messages that came meanwhile go with it, also where the
