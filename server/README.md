@@ -62,7 +62,7 @@ A server without the program of a commit says `lacks the program`. The daemon al
 - **Its `starts`,** a script of your own, gets `<owner>/<name> <command>`: it sets what a repository needs, such as its version of Node, brings its packages, and starts the command. `MADE` names a folder for its notes, which stays as long as the branch's.
 - **Another machine** is set up beside the old one, in the folder's `next`, and takes its place once it lacks nothing. Until then runs go to the old one.
 - **To read commits for the lints**, on x86-64 alone, `server.toml` needs two more: `typescript` with a link to `node`, as `npm install --prefix ~/.local/share/co-typescript --ignore-scripts typescript@7.1.2 && ln -sfn "$(command -v node)" ~/.local/share/co-typescript/node` lays them, and by `svm install` each version of solc that a project names, both as `dev`. Without one of them a commit that needs it stays unread. `[reads]` in `compiles.toml` names folders of your own machine, which the server does not get: keep a repository whose build reads one in `here`.
-- **Old folders** go by a need of your own: see [A run](#a-run).
+- **Nothing clears old folders:** a machine set up by the table alone keeps every branch's folder, each commit's answer and each version's program until you remove them. Watch its free room; [A run](#a-run) says what may go, and how.
 
 ## Who can read and change what
 
