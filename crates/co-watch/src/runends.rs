@@ -1,10 +1,10 @@
 //! The run ends duty: tells each member once that its hold of the machine's queue began, that a run of its own keeps
 //! the short ones waiting for long or takes far longer than usual, and how each run of its own ended, with how many
 //! tests ran and what failed, so nobody watches the queue or opens a log to learn that. What one pass finds for a
-//! member is one message, and so are ends that come within a minute while another run of the member is open. A passed
-//! run is told with the last end of its member's runs in the same clone, or with the first that did not pass. A message
-//! wakes the member, but for passed runs while another run of its own is not over: that one's end wakes it. A team lead
-//! hears once of a compiler's cache on the slow cores. A run whose record did not read is looked at again by the next pass.
+//! member is one message, and so are ends that come within a minute while another run of the member is open. The runs of
+//! one commit in one clone are told once the last of them ended, however each ended. A message wakes the member, but for
+//! passed runs while another run of its own is not over: that one's end wakes it. A team lead hears once of a compiler's
+//! cache on the slow cores. A run whose record did not read is looked at again by the next pass.
 
 use std::{
     collections::{
@@ -21,12 +21,8 @@ use co_core::{
     Build,
     MANAGER,
     Refusal,
+    Sha,
     TEAM_LEAD,
-};
-use co_lints::{
-    Lint,
-    LintMode,
-    LintRules,
 };
 use co_messages::{
     members::KeptStaff,
@@ -41,15 +37,12 @@ use co_messages::{
 use co_run::{
     End,
     Entry,
-    Heard,
     Lane,
     Looked,
     Reading,
-    Runners,
     Runs,
     Seen,
     State,
-    Tested,
 };
 use co_sys::Load;
 use jiff::{
@@ -67,10 +60,12 @@ use crate::{
         STORE_REST,
         Tell,
     },
-    lints::TriedGuards,
     listed::FirstFew,
-    runwatch::JobLog,
 };
+
+mod end;
+
+pub use end::RunEnd;
 
 /// How long after a pass the next one looks for a run whose process died, which changes no file.
 const EVERY: Duration = Duration::from_secs(300);
@@ -83,10 +78,8 @@ const LONG_QUIET: SignedDuration = SignedDuration::from_mins(20);
 /// Under this time from its turn on no run is slow, and how many times its usual time a slow one takes.
 const SLOW_FROM: SignedDuration = SignedDuration::from_mins(10);
 const SLOW_TIMES: i32 = 3;
-/// How many failures a message names.
+/// How many programs or packages a message names.
 const NAMED: usize = 5;
-/// How many guards a message names.
-const GUARDS: usize = 20;
 
 /// The run ends duty over the machine's queue.
 pub struct RunEnds {
@@ -126,80 +119,7 @@ pub struct RunEndsTold {
     pub slow_server: Option<(i32, Option<At>)>,
 }
 
-/// What a run's output says of its end.
-#[derive(Default)]
-struct Said {
-    /// How many tests ended, as the message says it; nothing where that isn't known and none is missed.
-    ran: String,
-    /// What failed, or what it did last, as the message says it.
-    failed: Option<String>,
-}
-
 impl RunEnds {
-    /// What the output of a run that passed, failed, fell silent or met a limit says; nothing of any other. Where it does not read, how
-    /// many tests ran is told by the run's own file alone.
-    fn said(&self, seen: &Seen) -> Said {
-        let State::Ended(
-            end @ (End::Passed | End::Failed(_) | End::Silent(_) | End::Cut(_)),
-        ) = &seen.state
-        else {
-            return Said::default();
-        };
-        let id = seen.entry.id;
-        let log = match self.runs.output(id) {
-            Ok(log) => log,
-            Err(error) => {
-                tracing::warn!(id, %error, "co_watch::runends::RunEnds::said: a run's output does not read");
-                let told = seen.entry.tested.and_then(Tested::told);
-                let told = told.unwrap_or_else(|| "its output does not read".to_owned());
-                return Said {
-                    ran: format!(", {told}"),
-                    failed: None,
-                };
-            }
-        };
-        let log = JobLog(&log);
-        Said {
-            ran: self.ran(&seen.entry, end, &log),
-            failed: match end {
-                End::Failed(_) => self.failed(&seen.entry, &log),
-                End::Silent(_) | End::Cut(_) => RunEnds::last(&seen.entry, &log),
-                _ => None,
-            },
-        }
-    }
-
-    /// How many tests ran, as its file says; for one that lacks it, as its `log` does. One that passed and should have told it
-    /// says that it did not, since it may have run none.
-    fn ran(&self, entry: &Entry, end: &End, log: &JobLog<'_>) -> String {
-        let passed = *end == End::Passed;
-        let tested = match entry.tested {
-            Some(Tested::Unknown) if !passed => None,
-            Some(tested) => Some(tested),
-            None => {
-                let runners = Runners::readable(&self.build);
-                let ran = runners.ran(log.0);
-                if ran.is_none() && passed && runners.run_by(&entry.what.command) {
-                    return ", its output does not tell how many tests ran".to_owned();
-                }
-                ran.map(Tested::Ran)
-            }
-        };
-        let told = tested.and_then(Tested::told);
-        told.map_or(String::new(), |told| format!(", {told}"))
-    }
-
-    /// The last line of a run that fell silent, under the same rule as [`RunEnds::failed`].
-    fn last(entry: &Entry, log: &JobLog<'_>) -> Option<String> {
-        let line = log.last_line().filter(|_| !RunEnds::private(entry))?;
-        Some(format!("its last line: {line}"))
-    }
-
-    /// Whether the output may hold what is private: the run has a reason to go ahead or to stay here.
-    fn private(entry: &Entry) -> bool {
-        entry.what.front.is_some() || entry.what.mac.is_some()
-    }
-
     /// Of the ended `pushes`, those whose end a command waits to print, and those that a message has to tell. One of which
     /// nothing tells this now is among the first, so the next pass asks again.
     fn read_there<'s>(&self, pushes: Vec<&'s Seen>) -> (Vec<&'s Seen>, Vec<&'s Seen>) {
@@ -222,26 +142,10 @@ impl RunEnds {
         (reads, tells)
     }
 
-    /// Whose run it is, and in which clone: a member goes on there once the last of them ended.
-    fn place(seen: &Seen) -> (&String, &PathBuf) {
-        (&seen.entry.what.owner, &seen.entry.what.clone)
-    }
-
-    /// What failed in a run: its tests, else the compiler's first error. A run that has a reason to go ahead or to stay
-    /// here may read what is private, so of its output only names are told.
-    fn failed(&self, entry: &Entry, log: &JobLog<'_>) -> Option<String> {
-        let runners = Runners::readable(&self.build);
-        let mut names: Vec<String> = log.failed_tests(&runners).into_iter().collect();
-        if names.is_empty()
-            && !RunEnds::private(entry)
-            && let Some(error) = log.first_error()
-        {
-            return Some(format!("its first error: {error}"));
-        }
-        if names.is_empty() {
-            names.extend(log.failures(&runners).iter().map(ToString::to_string));
-        }
-        (!names.is_empty()).then(|| format!("failed: {}", FirstFew::<NAMED>::of(names)))
+    /// Whose run it is, in which clone and of which commit: a member goes on there once the last of them ended.
+    fn place(seen: &Seen) -> (&String, &PathBuf, Option<&Sha>) {
+        let what = &seen.entry.what;
+        (&what.owner, &what.clone, what.commit.as_ref())
     }
 
     /// What the owner of a hold reads once its turn came.
@@ -396,125 +300,24 @@ impl RunEnds {
         (!texts.is_empty()).then(|| Tell::notice(MANAGER, texts.join("\n\n"), Wake::Ride))
     }
 
-    /// The path of each program that a run which passed built, as the message says it.
-    fn built(&self, seen: &Seen) -> String {
-        if seen.state != State::Ended(End::Passed) {
-            return String::new();
-        }
-        let id = seen.entry.id;
-        let programs = self.runs.programs(id).unwrap_or_else(|error| {
-            tracing::warn!(id, %error, "co_watch::runends::RunEnds::built: a run's programs do not read");
-            Vec::new()
-        });
-        if programs.is_empty() {
-            return String::new();
-        }
-        let named = programs
-            .iter()
-            .map(|program| format!("`{}`", program.display()));
-        format!("it built {}; ", FirstFew::<NAMED>::of(named))
-    }
-
-    /// What a run that switched the guards of contracts off in turn found, as the message says it.
-    fn tried(&self, seen: &Seen) -> String {
-        let id = seen.entry.id;
-        let what = &seen.entry.what;
-        if what.in_turn.is_none() || seen.state != State::Ended(End::Passed) {
-            return String::new();
-        }
-        let log = self.runs.output(id).unwrap_or_else(|error| {
-            tracing::warn!(id, %error, "co_watch::runends::RunEnds::tried: a run's output does not read");
-            String::new()
-        });
-        let Some(tried) = TriedGuards::of(what, &log) else {
-            return "it told nothing of the guards that it switched off; ".to_owned();
-        };
-        let all = tried.heard.len();
-        let missed = tried
-            .heard
-            .iter()
-            .filter(|one| **one == Heard::Missed)
-            .count();
-        let untried = tried.untried();
-        let mut says = Vec::new();
-        if missed + untried == 0 {
-            says.push(format!(
-                "a test misses each of the {all} guards that it switched off"
-            ));
-        }
-        if missed > 0 {
-            let names = tried.missed().map(|name| format!("`{name}`"));
-            let names = FirstFew::<GUARDS>::of(names);
-            let each = match missed {
-                1 => "this guard".to_owned(),
-                missed => format!("each of these {missed} guards"),
-            };
-            says.push(match tried.unheard.as_slice() {
-                [] => format!(
-                    "**with {each} off, every test still passes:** {names}. A test for it, or the \
-                     code as it is: that is yours to decide"
-                ),
-                unheard => format!(
-                    "no test misses {missed} of the {all} guards that it switched off, but {}: {names}",
-                    unheard.join(", and ")
-                ),
-            });
-        }
-        if untried > 0 {
-            says.push(format!(
-                "{untried} of the {all} guards were not tried to the end"
-            ));
-        }
-        if self.waits_for_answers() {
-            says.push("run `co pr link` again, which records it".to_owned());
-        }
-        format!("{}; ", says.join("; "))
-    }
-
-    /// Whether an approve or a draft waits until the author was asked about the guards.
-    fn waits_for_answers(&self) -> bool {
-        let mode =
-            LintRules::of(&self.build).map(|rules| rules.mode(Lint::UNTESTED_GUARD.name));
-        !matches!(mode, Ok(LintMode::Told | LintMode::Off))
-    }
-
     /// What the owner of a run that is over reads; none where it knows, having ended the run itself.
     fn told(&self, seen: &Seen) -> Option<String> {
         let entry = &seen.entry;
-        match &seen.state {
-            State::Out { out, .. } if out.by == entry.what.owner => return None,
-            State::Ended(End::Released) => return None,
-            _ => {}
-        }
-        if let Some(message) = entry.message() {
-            return Some(message);
-        }
-        match (entry.target(), &seen.state) {
+        let is_known = match &seen.state {
+            State::Out { out, .. } => out.by == entry.what.owner,
+            State::Ended(End::Released) => true,
             // One that its member let go unchecked: they read that where they pushed.
-            (Some(_), State::Ended(End::Answered(_))) => return None,
-            (Some(_), State::Died { .. }) => return Some(self.runs.unsaid(seen)),
-            _ => {}
-        }
-        let Said { ran, failed } = self.said(seen);
-        let ended = format!("**Run {} {}{ran}", entry.id, seen.state);
-        let failed = failed
-            .map(|failed| format!("{failed}; "))
-            .unwrap_or_default();
-        let output = format!(
-            "{failed}{}{}its output: {}",
-            self.built(seen),
-            self.tried(seen),
-            self.runs.log(entry.id).display()
-        );
-        let command = entry.what.said();
-        Some(match command.split_once('\n') {
-            _ if command.is_empty() => {
-                format!("{ended}.** It was your hold of the queue.")
+            State::Ended(End::Answered(_)) => {
+                entry.target().is_some() && entry.message().is_none()
             }
-            // A script stands in the run's file; a message has room for its first line.
-            Some((first, _)) => format!("{ended}:** `{first} …`; {output}"),
-            None => format!("{ended}:** `{command}`; {output}"),
-        })
+            _ => false,
+        };
+        let end = RunEnd {
+            runs: &self.runs,
+            build: &self.build,
+            seen,
+        };
+        (!is_known).then(|| end.text())
     }
 }
 
@@ -569,20 +372,14 @@ impl Duty for RunEnds {
         });
         let awaited: BTreeSet<_> = awaited.map(RunEnds::place).collect();
         let awaiting: BTreeSet<&String> =
-            awaited.iter().map(|(owner, _)| *owner).collect();
+            awaited.iter().map(|(owner, ..)| *owner).collect();
         let passed = |seen: &Seen| matches!(seen.state, State::Ended(End::Passed));
         let (pushes, ended): (Vec<&Seen>, Vec<&Seen>) =
             ended.iter().partition(|seen| !is_own(seen));
-        let stopped: BTreeSet<_> = ended
-            .iter()
-            .copied()
-            .filter(|seen| !passed(seen))
-            .map(RunEnds::place)
-            .collect();
         let (mut later, ended): (Vec<&Seen>, Vec<&Seen>) =
             ended.into_iter().partition(|seen| {
-                let place = RunEnds::place(seen);
-                passed(seen) && awaited.contains(&place) && !stopped.contains(&place)
+                !seen.entry.what.command.is_empty()
+                    && awaited.contains(&RunEnds::place(seen))
             });
         // When each owner with others open hears; a run that died has no end to count a minute from.
         let mut due: BTreeMap<&String, Timestamp> = BTreeMap::new();

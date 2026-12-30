@@ -60,6 +60,9 @@ use crate::{
 
 const NOW: &str = "2026-12-18T00:00:00+00:00";
 const ADA: &str = "dry-ada";
+/// Two commits of a clone.
+const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 /// A desk with one more member, and a queue.
 struct Case {
@@ -106,6 +109,20 @@ impl Case {
         self.runs
             .add(Case::what(owner, command), now())
             .expect("a place")
+    }
+
+    /// A run of `commit`.
+    fn add_of(&self, owner: &str, commit: &str) -> Place {
+        self.runs
+            .add(Case::of_commit(owner, commit), now())
+            .expect("a place")
+    }
+
+    fn of_commit(owner: &str, commit: &str) -> What {
+        What {
+            commit: Some(commit.parse().expect("a commit")),
+            ..Case::what(owner, &["cargo", "test"])
+        }
     }
 
     fn what(owner: &str, command: &[&str]) -> What {
@@ -212,11 +229,12 @@ fn now() -> At {
 }
 
 /// Breaks: tell each end by itself; count the minute anew at each end, or let the next pass come after it; or keep an end
-/// though nothing else of its member is open.
+/// though nothing else of its member is open. Each run is of a commit of its own.
 #[test]
 fn ends_within_a_minute_are_one_message_while_others_are_open() {
     let case = Case::new();
-    let [first, second, third, last] = [ADA; 4].map(|owner| case.add(owner));
+    let commits = ["a", "b", "c", "d"].map(|digit| digit.repeat(40));
+    let [first, second, third, last] = commits.map(|commit| case.add_of(ADA, &commit));
     let texts = |notices: &[(u64, &str)]| -> Vec<String> {
         let each = notices
             .iter()
@@ -250,13 +268,19 @@ fn ends_within_a_minute_are_one_message_while_others_are_open() {
     );
 }
 
-/// Breaks: tell each passed run by itself; keep it past a failed one, past the last one, or for a run of another member;
-/// or forget it as the next pass comes.
+/// Breaks: tell a run while another one of its commit is open, the failed one too; keep it for a run of another commit, of
+/// another clone or of another member; or forget it as the next pass comes.
 #[test]
-fn passed_runs_of_a_clone_are_told_with_the_last_end_or_the_first_that_failed() {
+fn the_runs_of_a_commit_are_told_once_all_of_them_ended() {
     let case = Case::new();
-    let [first, second, third, fourth, other] =
-        [ADA, ADA, ADA, ADA, "dev"].map(|owner| case.add(owner));
+    let [first, second, third, other] =
+        [ADA, ADA, ADA, "dev"].map(|owner| case.add_of(owner, HEAD));
+    let next = case.add_of(ADA, OLD);
+    let elsewhere = What {
+        clone: PathBuf::from("/work/pages"),
+        ..Case::of_commit(ADA, HEAD)
+    };
+    let elsewhere = case.runs.add(elsewhere, now()).expect("a place");
     let texts = |notices: &[(u64, &str)]| -> Vec<(String, String)> {
         let each = notices
             .iter()
@@ -264,21 +288,22 @@ fn passed_runs_of_a_clone_are_told_with_the_last_end_or_the_first_that_failed() 
         let text: Vec<String> = each.map(|(_, text)| text).collect();
         vec![("local_ada".to_owned(), text.join("\n\n"))]
     };
+    let failed = "failed, exit code 101";
     assert_eq!(case.told(), []);
     case.end(first, End::Passed);
     assert_eq!(case.told(), []);
-    assert_eq!(case.told(), []);
     case.end(second, End::Failed(Some(101)));
+    assert_eq!(case.told(), []);
+    let alone = next.id();
+    case.end(next, End::Failed(Some(101)));
+    assert_eq!(case.told(), texts(&[(alone, failed)]));
+    case.end(third, End::Passed);
     assert_eq!(
         case.told(),
-        texts(&[(1, UNCOUNTED), (2, "failed, exit code 101")])
+        texts(&[(1, UNCOUNTED), (2, failed), (3, UNCOUNTED)])
     );
-    case.end(third, End::Passed);
     assert_eq!(case.told(), []);
-    case.end(fourth, End::Passed);
-    assert_eq!(case.told(), texts(&[(3, UNCOUNTED), (4, UNCOUNTED)]));
-    assert_eq!(case.told(), []);
-    drop(other);
+    drop((other, elsewhere));
 }
 
 /// Breaks: tell of each check beside the push that waits for it; keep the end of a push, or of another run, until the last of
@@ -366,12 +391,12 @@ fn a_push_whose_end_was_printed_is_told_by_no_message() {
     assert_eq!(case.told(), []);
 }
 
-/// Breaks: wake a member at each passed run while it waits for one in another clone; or let a failed one, the last one or
+/// Breaks: wake a member at each passed run while it waits for one of another commit or in another clone; or let a failed one, the last one or
 /// one beside a hold of the queue ride too, and the member rests with its answer in.
 #[test]
 fn a_passed_run_wakes_its_owner_once_none_of_its_others_is_open() {
     let case = Case::new();
-    let [second, third] = [ADA, ADA].map(|owner| case.add(owner));
+    let [second, third] = [OLD, HEAD].map(|commit| case.add_of(ADA, commit));
     let elsewhere = What {
         clone: PathBuf::from("/work/pages"),
         ..Case::what(ADA, &["cargo", "test"])
@@ -462,7 +487,7 @@ fn a_run_whose_record_did_not_read_once_is_told_by_the_next_pass() {
 #[test]
 fn a_run_whose_log_does_not_read_is_told_all_the_same() {
     let case = Case::new();
-    let [uncounted, counted] = [(); 2].map(|()| case.add(ADA));
+    let [uncounted, counted] = [OLD, HEAD].map(|commit| case.add_of(ADA, commit));
     assert_eq!(case.told(), []);
     case.end(uncounted, End::Failed(Some(101)));
     let state = "failed, exit code 101, its output does not read";
@@ -764,7 +789,7 @@ fn a_run_of_a_task_s_member_whom_nobody_hired_is_told_to_its_session() {
     }
 }
 
-/// Breaks: name every test; leave out how many ran; or name a page's test by its file alone.
+/// Breaks: leave a failed test out, or how many ran; or name a page's test by its file alone.
 #[test]
 fn a_failed_run_names_its_tests() {
     let case = Case::new();
@@ -778,8 +803,8 @@ fn a_failed_run_names_its_tests() {
     assert_eq!(
         case.told_of(command, &cargo, End::Failed(Some(101))),
         format!(
-            "**Run 1 failed, exit code 101, 7 tests ran:** `cargo test`; failed: turns::t1, turns::t2, turns::t3, turns::t4, \
-             turns::t5 and 1 more; its output: {}",
+            "**Run 1 failed, exit code 101, 7 tests ran:** `cargo test`; its output: {}\n  - turns::t1\n  - turns::t2\n  \
+             - turns::t3\n  - turns::t4\n  - turns::t5\n  - turns::t6",
             case.runs.log(1).display()
         )
     );
@@ -789,8 +814,8 @@ fn a_failed_run_names_its_tests() {
     assert_eq!(
         case.told_of(command, pages, End::Failed(Some(1))),
         format!(
-            "**Run 2 failed, exit code 1, 3 tests ran:** `npx playwright test`; failed: tests/map.spec.ts:26 in laptop; its \
-             output: {}",
+            "**Run 2 failed, exit code 1, 3 tests ran:** `npx playwright test`; its output: {}\n  - \
+             tests/map.spec.ts:26 in laptop",
             case.runs.log(2).display()
         )
     );
@@ -1112,26 +1137,22 @@ fn a_run_that_nobody_waits_for_keeps_no_end_of_its_owner_back() {
 /// What an output holds is anybody's. Breaks: take the line whole, or with its control characters; tell it of a run
 /// over what is private; leave out the `main` that the run was tested as merged with; or name one that it was not.
 #[test]
-fn a_run_that_does_not_compile_tells_its_first_error_unless_it_may_read_what_is_private()
-{
+fn a_run_that_does_not_compile_tells_its_errors_unless_it_may_read_what_is_private() {
     let case = Case::new();
     let output = "\u{1b}[1m\u{1b}[91merror[E0063]\u{1b}[0m: missing\u{7} field `lid`\n  --> crates/box/src/lib.rs:64:5\n   |\n\
                   error[E0004]: not covered\nerror: could not compile `box` (lib) due to 2 previous errors\n";
     let told = |what: What, output: &str| {
         let text = case.told_of(what, output, End::Failed(Some(101)));
-        let (_, end) = text.split_once("`cargo check`; ").expect("its command");
-        end.split_once("; its output: ")
-            .expect("its output")
-            .0
-            .to_owned()
+        let (_, failed) = text.split_once(".log\n  - ").expect("what failed");
+        failed.to_owned()
     };
     let what = || Case::what(ADA, &["cargo", "check"]);
     assert_eq!(
         told(what(), output),
-        "its first error: crates/box/src/lib.rs:64:5 error[E0063]: missing field `lid`"
+        "crates/box/src/lib.rs:64:5 error[E0063]: missing field `lid`"
     );
     let long = format!("error: {}\n", "é".repeat(300));
-    assert!(told(what(), &long).len() <= "its first error: ".len() + 200);
+    assert!(told(what(), &long).len() <= 200);
     let reason = || Some("logs".to_owned());
     for private in [
         What {
@@ -1143,6 +1164,6 @@ fn a_run_that_does_not_compile_tells_its_first_error_unless_it_may_read_what_is_
             ..what()
         },
     ] {
-        assert_eq!(told(private, output), "failed: box does not compile");
+        assert_eq!(told(private, output), "box does not compile");
     }
 }

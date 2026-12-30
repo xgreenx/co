@@ -196,6 +196,7 @@ mod named;
 pub mod names;
 pub mod order;
 pub(crate) mod push;
+pub mod show;
 pub mod start;
 pub(crate) mod stopped;
 pub mod whose;
@@ -208,6 +209,7 @@ use macos::{
 };
 use names::NameSearch;
 use order::OrderArgs;
+use show::ShowArgs;
 use stopped::Stopped;
 use whose::Whose;
 
@@ -238,6 +240,9 @@ pub enum RunCommand {
     Hand(HandArgs),
     /// The queue: what runs, what waits, and how the last ones ended.
     List(ListArgs),
+    /// How a run ended, with each place that failed: what the message to its owner says. Of one that is not over, its line
+    /// of the list.
+    Show(ShowArgs),
     /// Take a run out: your own, or anybody's as the manager or a team lead.
     Out(OutArgs),
     /// Put the rewrites that the compiler of your failed run calls safe into the files of its clone as they stand now. It
@@ -2110,6 +2115,7 @@ impl CliCommand for RunCommand {
         let said = match self {
             RunCommand::Add(args) => args.run(&queue()?)?.to_string(),
             RunCommand::List(args) => args.run(&queue()?)?,
+            RunCommand::Show(args) => args.run(&queue()?)?,
             RunCommand::Out(args) => args.run(&queue()?)?,
             RunCommand::Mend(args) => args.run(&queue()?)?,
             RunCommand::Hold(args) => args.run(&queue()?)?,
