@@ -1,12 +1,17 @@
 //! Files beside messages: which are asked for, with whose token, and who gets them.
 
+use co_core::ChatMessage;
 use co_reader::{
     Ask,
+    Earlier,
     FileContent,
     GivenFile,
     LeftOut,
 };
-use co_slack::Heard;
+use co_slack::{
+    ChatStep,
+    Heard,
+};
 
 use crate::{
     made_up::{
@@ -110,6 +115,14 @@ impl Came {
             Did::Sorted { .. } | Did::Replied | Did::Cancelled(..) => None,
         });
         files.expect("nothing went to the team")
+    }
+
+    /// Whether the team hears that the question stands behind `message`: by its name it lets go of a forgotten talk.
+    fn names_to_the_team(&self, message: &ChatMessage) -> bool {
+        self.office.did().iter().any(|did| match did {
+            Did::Asked(question) => question.context.after.contains(message),
+            _ => false,
+        })
     }
 }
 
@@ -293,6 +306,84 @@ fn somebody_else_s_file_helps_an_answer_and_never_reaches_the_team() {
     let came = Came::of(slack, office, &question);
     assert_eq!(came.read(), FileContent::Read(PICTURE.to_vec().into()));
     assert_eq!(came.handed(), []);
+}
+
+/// Ada's first message with a picture, and what somebody said after it.
+fn talk() -> MadeUp {
+    let picture = kept("a.png", PICTURE);
+    let text = format!(
+        r#"{{"ok":true,"messages":[
+            {{"type":"message","user":"U0ADA","text":"See","ts":"1760000000.000100","files":[{picture}]}},
+            {{"type":"message","user":"U0CAT","text":"A nice door","ts":"1760000005.000100"}}
+        ]}}"#
+    );
+    slack(&[(REPLIES, &[Reply(200, "", text.leak())])]).holding("a.png", PICTURE)
+}
+
+/// Ada's question in the thread of [`talk`].
+fn later() -> Heard {
+    Heard {
+        thread: first("").time,
+        ..heard("U0ADA", "What is this?", 9)
+    }
+}
+
+/// Slack shows it still, and what was said after it may repeat it. Breaks: give the model all that Slack shows; go by the record
+/// or by the team alone; leave out the words and load the files; or keep the forgotten message's name from the team.
+#[test]
+fn nothing_said_since_a_forgotten_message_reaches_a_model() {
+    enum Forgot {
+        Nobody,
+        Record,
+        Team,
+    }
+    let said = |by: &str, text: &str| Earlier {
+        by: by.to_owned(),
+        text: text.to_owned(),
+    };
+    let all = vec![said("Ada", "See"), said("somebody", "A nice door")];
+    for (forgot, thread, files) in [
+        (Forgot::Nobody, all, 1),
+        (Forgot::Record, Vec::new(), 0),
+        (Forgot::Team, Vec::new(), 0),
+    ] {
+        let (slack, mut office) = (talk(), Office::that_reads(Ask::Question));
+        office.knows = false;
+        let first = first("See").message();
+        match forgot {
+            Forgot::Nobody => {}
+            Forgot::Record => {
+                let attendant = slack.attendant(&office);
+                let forgets = attendant.book().forget(&first, at(1));
+                forgets.expect("forgotten");
+            }
+            Forgot::Team => office.forgotten.push(first.clone()),
+        }
+        let came = Came::of(slack, office, &later());
+        assert_eq!(came.office.threads(), [thread]);
+        assert_eq!(came.asked.len(), files);
+        assert_eq!(came.handed().len(), files);
+        assert!(came.names_to_the_team(&first));
+    }
+}
+
+/// A death while the team takes the question. Break: look for forgotten messages in the way of a new question alone.
+#[test]
+fn a_question_on_its_way_to_the_team_loads_no_forgotten_file() {
+    let (slack, mut office) = (talk(), Office::that_reads(Ask::Question));
+    office.forgotten.push(first("See").message());
+    let question = later();
+    let attendant = slack.attendant(&office);
+    attendant.book().take(&question, at(10)).expect("taken");
+    let passed = attendant
+        .book()
+        .step(&question.message(), ChatStep::Passed, at(10));
+    passed.expect("a step");
+    drop(attendant);
+    let came = Came::of(slack, office, &question);
+    assert_eq!(came.handed(), []);
+    assert_eq!(came.asked, []);
+    assert!(came.names_to_the_team(&first("See").message()));
 }
 
 /// Break: lose the task with its files where the application may not read the place.

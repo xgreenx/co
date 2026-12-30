@@ -685,7 +685,7 @@ impl Daemon for Through {
             }
             ForgottenRoute::NAME => {
                 let tells = TellsForgotten(Arc::clone(&self.0));
-                ForgottenRoute::reply(ask, |message| tells.serve(message))
+                ForgottenRoute::reply(ask, |messages| tells.serve(messages))
             }
             NewsRoute::NAME => {
                 let tells = TellsNews(Arc::clone(&self.0));
@@ -720,12 +720,13 @@ fn a_question_goes_through_the_door_and_its_answer_comes_back() -> Outcome {
     };
     assert_eq!((&news.question, &news.from), (&ask.message, &ask.by.person));
     let tasks = &desk.office.tasks;
-    assert!(!door.is_forgotten(&ask.message).expect("an answer"));
+    let messages = [message(8), ask.message.clone()];
+    assert!(!door.forgot_any(&messages).expect("an answer"));
     let now = tasks.clock.now().into();
     tasks
         .file
         .change(|handed| handed.forget([ask.message.clone()], now))?;
-    assert!(door.is_forgotten(&ask.message).expect("an answer"));
+    assert!(door.forgot_any(&messages).expect("an answer"));
     Ok(())
 }
 
