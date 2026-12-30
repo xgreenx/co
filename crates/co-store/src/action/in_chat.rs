@@ -36,8 +36,8 @@ impl Route for ChatsRoute {
 /// What a chat holds.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InChat {
-    /// Of the actions that its conversation was given and that are not over, the last one whose move is the member's, else the
-    /// last one.
+    /// Of the actions that its conversation was given and that are not over the last one; while that waits, the last row that
+    /// the member can go on with, if there is any.
     pub action: Action,
     /// The task that it is part of; none for an answer, and where no task holds it.
     pub task: Option<TaskId>,

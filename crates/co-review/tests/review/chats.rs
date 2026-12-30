@@ -70,7 +70,7 @@ fn a_chat_holds_the_last_action_that_is_not_over() -> Outcome {
 }
 
 /// Breaks: name the last row of a take that gives several, whose piece goes under its first; or stay with a review whose verdict
-/// is in while its reader has a row to go on with.
+/// is in while its reader has a row to go on with; or name an older review that was pushed to before a newer row that waits.
 #[test]
 fn a_piece_that_its_member_goes_on_with_is_named_by_its_first_row() -> Outcome {
     let desk = Desk::open()?;
@@ -78,6 +78,7 @@ fn a_piece_that_its_member_goes_on_with_is_named_by_its_first_row() -> Outcome {
     desk.plan(&[
         ("A", "dev-row", "any", "open"),
         ("B", "dev-row", "any", "open"),
+        ("C", "dev-row", "any", "open"),
     ])?;
     let linked = PrLinked {
         url: pull(URL).into(),
@@ -92,8 +93,19 @@ fn a_piece_that_its_member_goes_on_with_is_named_by_its_first_row() -> Outcome {
     let name = review.act.short();
     desk.co("dev-row").given_to("c-1", [review])?;
     assert_eq!(desk.chat()?, told(&name, None));
-    desk.write_as("dev-row", approve(URL, "developer", &[]))?;
+    let approved = approve(URL, "developer", &[]);
+    desk.write_as("dev-row", approved.clone())?;
     assert_eq!(desk.chat()?, told("A", None));
+    let pushed = Verdict {
+        sha: Some("fedcba9876543210fedcba9876543210fedcba98".parse()?),
+        ..approved
+    };
+    let mut desk = desk;
+    desk.go_to("2026-12-17T13:00:00+00:00".parse()?);
+    desk.co("dev-row").given_to("c-1", [desk.work("C")?])?;
+    desk.stand(&["A", "B", "C"], &Next::Approve(Vec::new()))?;
+    desk.write_as("developer", pushed)?;
+    assert_eq!(desk.chat()?, told("C", Some("its review")), "given last");
     Ok(())
 }
 

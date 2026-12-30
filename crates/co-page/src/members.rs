@@ -44,7 +44,10 @@ use co_store::{
     board::TellsCarried,
     raised::TellsQuestions,
     store::ReadStore,
-    task::Tasks as _,
+    task::{
+        Of,
+        Tasks as _,
+    },
 };
 use serde::{
     Deserialize,
@@ -245,32 +248,42 @@ where
                 let of = chats.into_iter().filter_map(|(session, chat)| {
                     let id = chat.task.as_ref()?.as_str();
                     let task = index.tasks().find(|task| task.id == id)?;
-                    let of = (task.id.clone(), task.title.clone(), task.repos());
+                    let change = chat.action.act.change();
+                    // A review names no row, though its request may be for a hidden one.
+                    let rows =
+                        change.map(|change| task.rows_of(change, Of::Any).join(" "));
+                    let names = [
+                        task.id.clone(),
+                        task.title.clone(),
+                        rows.unwrap_or_default(),
+                    ];
+                    let of = (names, task.repos());
                     Some((session, chat, of))
                 });
                 of.collect::<Vec<_>>()
             })?;
-            let held =
-                of.into_iter()
-                    .filter_map(|(session, chat, (id, title, repos))| {
-                        let key = chat.action.to_string();
-                        if screen
-                            .names([key.as_str(), id.as_str(), title.as_str()], &repos)
-                        {
-                            return None;
-                        }
-                        let line = |text: &str| Line::of(text, screen, &repos).ok();
-                        let held = Held {
-                            action: line(&chat.action.act.short())?,
-                            task: id.parse().ok()?,
-                            row: match &chat.action.act {
-                                Act::Work(row) => line(&row.row),
-                                _ => None,
-                            },
-                            waits: chat.waits.as_deref().and_then(line),
-                        };
-                        Some((session, held))
-                    });
+            let held = of
+                .into_iter()
+                .filter_map(|(session, chat, (names, repos))| {
+                    let key = chat.action.to_string();
+                    // Judged as one record: a hidden row is known by its task beside its name.
+                    let waits = chat.waits.as_deref().unwrap_or_default();
+                    let texts = names.iter().map(String::as_str);
+                    if screen.names(texts.chain([key.as_str(), waits]), &repos) {
+                        return None;
+                    }
+                    let line = |text: &str| Line::of(text, screen, &repos).ok();
+                    let held = Held {
+                        action: line(&chat.action.act.short())?,
+                        task: chat.task?,
+                        row: match &chat.action.act {
+                            Act::Work(row) => line(&row.row),
+                            _ => None,
+                        },
+                        waits: chat.waits.as_deref().and_then(line),
+                    };
+                    Some((session, held))
+                });
             Ok(held.collect())
         });
         held.unwrap_or_else(|error| {

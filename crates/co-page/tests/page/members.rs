@@ -7,6 +7,7 @@ use std::{
 };
 
 use co_core::{
+    PrRow,
     Presence,
     Refusal,
     StaffList,
@@ -56,6 +57,7 @@ use crate::day::{
     OPEN,
     Page,
     at,
+    created,
 };
 
 /// A staff list that stands.
@@ -270,4 +272,50 @@ fn a_member_shows_what_its_chat_holds() {
     ] {
         assert_eq!(told(hidden, task, None), None, "{hidden}");
     }
+}
+
+/// T-0004's row `Prices` is what the page never shows; T-0004 itself and its row `Cart` are shown. Breaks: judge what a row waits
+/// for without its task; or a review without the rows of its request.
+#[test]
+fn a_hidden_row_is_named_by_no_wait_and_no_review() {
+    let page = Page::open();
+    page.log("T-0004", 0, "local_manager", created());
+    page.log("T-0004", 1, "local_dev", linked(OPEN));
+    page.log(
+        "T-0004",
+        2,
+        "local_dev",
+        PrRow {
+            url: pull(OPEN).into(),
+            row: "Prices".to_owned(),
+            beside: Vec::new(),
+        }
+        .into(),
+    );
+    let shown = |action: &str, waits: Option<&str>| {
+        let chat = InChat {
+            action: action.parse().expect("an action"),
+            task: Some("T-0004".parse().expect("a task")),
+            waits: waits.map(str::to_owned),
+        };
+        let now = Now {
+            staff: vec![row("dev-1", "developer")],
+            chats: BTreeMap::from([("local_0c1d".to_owned(), chat)]),
+            ..Now::default()
+        };
+        let crew = page.crews(now).serve(()).expect("an answer");
+        let holds = &crew.members[0].holds;
+        serde_json::to_string(holds).expect("a text")
+    };
+    let own = shown("developer/work/T-0004/Prices", None);
+    let wait = shown("developer/work/T-0004/Cart", Some("`Prices`"));
+    let review = shown(
+        &Action::review("developer", pull(OPEN).into()).to_string(),
+        None,
+    );
+    assert_eq!(own, "null", "the row itself");
+    assert!(
+        !wait.contains("Prices") && review == "null",
+        "wait: {wait}\nreview: {review}"
+    );
 }

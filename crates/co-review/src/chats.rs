@@ -55,8 +55,8 @@ impl Reviewing<'_> {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// What the conversation that each member of `roster` runs now was given last and is not over, by the member's session,
-    /// with what it waits for. One whose move is the member's goes before any that waits, and a row that the member let go is
-    /// none of its.
+    /// with what it waits for. While that waits, a row that the member can go on with takes its place. A row that the member
+    /// let go is none of its.
     pub fn chats(
         &self,
         roster: &Roster,
@@ -86,7 +86,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 Act::Work(row) => now.is_some_and(|now| now.has(row)),
                 _ => true,
             };
-            let held = actions.into_iter().filter(has).map(|action| {
+            let mut held = actions.into_iter().filter(has).map(|action| {
                 let task = action.act.task_in(&tasks);
                 let waits = match &action.act {
                     Act::Work(row) => now.and_then(|now| now.waits_for(row)),
@@ -108,9 +108,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     waits,
                 }
             });
-            // The first of equals stands, which was given last.
-            let chat = held.min_by_key(|chat| chat.waits.is_some())?;
-            Some((session.to_owned(), chat))
+            let last = held.next()?;
+            let goes_on = |chat: &InChat| {
+                chat.waits.is_none() && matches!(chat.action.act, Act::Work(_))
+            };
+            let instead = last.waits.as_ref().and_then(|_| held.find(goes_on));
+            Some((session.to_owned(), instead.unwrap_or(last)))
         });
         Ok(chats.collect())
     }
