@@ -3,7 +3,10 @@
 
 use std::{
     fs,
-    os::unix::fs::symlink,
+    os::unix::fs::{
+        PermissionsExt as _,
+        symlink,
+    },
     path::{
         Path,
         PathBuf,
@@ -176,6 +179,20 @@ fn this_build_passes_its_trial_and_nothing_of_it_stays() {
     );
 
     assert!(!command("another").status.success());
+}
+
+/// Break: refuse a version whose steps passed, for a folder that does not go.
+#[test]
+fn a_trial_that_passed_passes_where_its_folder_does_not_go() {
+    let holds = "mkdir -p \"$HOME/held/in\"; chmod 500 \"$HOME/held\"; exec \"${0%/*}/real/${0##*/}\" \"$@\"";
+    let tried = Tried::other(&[("daemon", holds)]);
+
+    let ran = tried.run();
+
+    let held = tried.folder().join("held");
+    let stays = held.join("in").exists();
+    fs::set_permissions(&held, fs::Permissions::from_mode(0o700)).expect("its folder");
+    assert_eq!((ran, stays), (Ok(()), true));
 }
 
 /// Break: leave open which feature the trial's row builds, and no version passes in a company that asks about it.

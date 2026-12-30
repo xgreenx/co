@@ -155,8 +155,8 @@ fn a_rehearsal_that_does_not_run_through_blames_the_daemon_alone_where_it_ended(
 
 /// The daemon of this build serves the copy in the sandbox and takes the ask. Ten minutes are not over, so nobody was
 /// told of it, which it says; the owner's hold stands in the store, and ends in the copy. Breaks: copy the
-/// whole folder; copy links; leave the hold;
-/// name the store's author for the copy's first commit alone.
+/// whole folder; copy links; leave the hold; name the store's author for the copy's first commit alone; or let git's upkeep
+/// of a large copy run on behind the commit.
 #[test]
 fn a_rehearsal_serves_a_copy_and_says_what_it_found() {
     let company = Renamed::open().expect("a company");
@@ -183,6 +183,7 @@ fn a_rehearsal_serves_a_copy_and_says_what_it_found() {
         fs::read_to_string(copy.join("staff/events.jsonl")).expect("the copy's staff");
     assert!(staff.contains("\"lifted\""), "{staff}");
     assert_eq!(copy.run(&["config", "--local", "user.name"]), "rehearsal");
+    assert_eq!(copy.run(&["config", "--local", "gc.auto"]), "0");
 }
 
 /// The daemon of this build goes through the request of the store's task, and GitHub's silence is the reason why no seat is

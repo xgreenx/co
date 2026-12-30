@@ -355,9 +355,7 @@ impl Company<'_> {
     ) -> Result<Option<Seats>, Refusal> {
         let copy = Copy::lay(self, program, &tables(program), folder)?;
         let seats = copy.seats(most)?;
-        let folder = &copy.folder;
-        fs::remove_dir_all(folder)
-            .map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
+        copy.folder.goes();
         Ok(seats)
     }
 
@@ -385,8 +383,7 @@ impl Company<'_> {
             Err(Broken::Rehearsal(why)) => return Err(why),
         };
         if faults.is_empty() {
-            fs::remove_dir_all(&folder)
-                .map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
+            folder.goes();
         }
         Ok(Rehearsed {
             faults,
@@ -517,9 +514,7 @@ impl Left {
                 unread.join("\n")
             )));
         }
-        let folder = &self.copy.folder;
-        fs::remove_dir_all(folder)
-            .map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
+        self.copy.folder.goes();
         Ok(left)
     }
 }
@@ -715,6 +710,8 @@ impl Copy {
         self.git(folder, &["init", "--quiet", "--initial-branch", branch])?;
         self.git(folder, &["config", "user.name", "rehearsal"])?;
         self.git(folder, &["config", "user.email", "rehearsal@localhost"])?;
+        // git packs a large copy in the background, and would still write there as the copy goes.
+        self.git(folder, &["config", "gc.auto", "0"])?;
         self.git(folder, &["add", "--all", "--", what])?;
         self.git(folder, &["commit", "--quiet", "--message", "copy"])
     }
@@ -900,6 +897,20 @@ impl Copy {
             .env(env)
             .input(input);
         Ok(System::default().run(&call)?)
+    }
+}
+
+/// The folder of a step that passed.
+pub(crate) trait Passes {
+    /// Removes it. One that does not go says nothing of the version: it is told, and stays for the next trial, or for [`OldRehearsals`].
+    fn goes(&self);
+}
+
+impl Passes for Path {
+    fn goes(&self) {
+        if let Err(error) = fs::remove_dir_all(self) {
+            tracing::warn!(folder = %self.display(), %error, "the folder of a trial that passed stays");
+        }
     }
 }
 

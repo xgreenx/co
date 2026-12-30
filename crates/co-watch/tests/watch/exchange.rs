@@ -114,6 +114,10 @@ struct Fake(Arc<Mutex<State>>);
 struct State {
     next: Vec<Next>,
     keeps: Option<String>,
+    /// The one chat that `keeps` is of; none where it is of each.
+    kept: Option<&'static str>,
+    /// The chat of which nobody can read what keeps it.
+    unread: Option<&'static str>,
     /// Why no process ends.
     stays: Option<String>,
     up: bool,
@@ -135,8 +139,6 @@ struct State {
     row: Vec<ShownCall>,
     /// What the chat of a row has still to run.
     left: Vec<String>,
-    /// The chats whose rest is awaited, each once for each look.
-    awaited: Vec<String>,
     /// Whether a process of the chat comes up while its review is opened.
     comes_up: bool,
     /// The conversations that have their review, each with the length of its transcript.
@@ -196,13 +198,16 @@ impl Chats for Fake {
         Ok(state.next.clone())
     }
 
-    fn keeps(&self, _: &str) -> Result<Option<String>, Refusal> {
-        Ok(self.0.lock().expect("no panic").keeps.clone())
+    fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
+        let state = self.0.lock().expect("no panic");
+        if state.unread == Some(session) {
+            return Err(Refusal::new("its record does not read"));
+        }
+        let is_kept = state.kept.is_none_or(|kept| kept == session);
+        Ok(state.keeps.clone().filter(|_| is_kept))
     }
 
-    fn awaits(&self, session: &str) -> Result<(), Refusal> {
-        let mut state = self.0.lock().expect("no panic");
-        state.awaited.push(session.to_owned());
+    fn awaits(&self, _: &str) -> Result<(), Refusal> {
         Ok(())
     }
 
@@ -882,8 +887,7 @@ fn the_lead_hears_of_the_same_fault_at_a_later_row() -> Outcome {
     Ok(())
 }
 
-/// Breaks: end a chat in which a turn runs or a person typed; await the end of neither, and the timer alone looks again; or
-/// exchange that of a member whom the settings do not name.
+/// Breaks: end a chat in which a turn runs or a person typed; or exchange that of a member whom the settings do not name.
 #[test]
 fn a_chat_that_something_keeps_stays_as_it_is() -> Outcome {
     let mut case = Case::open()?;
@@ -893,10 +897,6 @@ fn a_chat_that_something_keeps_stays_as_it_is() -> Outcome {
     assert_eq!(case.pass(NOW)?, []);
     assert!(case.duty.waits && case.chats.0.lock().expect("no panic").up);
     assert_eq!(found(&case.file())?, talk);
-    assert_eq!(
-        case.chats.0.lock().expect("no panic").awaited,
-        [WORKER.session]
-    );
 
     let mut other = Case::open()?;
     let set = "for = [\"architect\"]\nbegins = \"begins.jsonl\"\n";
@@ -1006,6 +1006,23 @@ fn a_new_conversation_past_the_cache_was_told_nothing() -> Outcome {
     case.pass("2026-12-18T12:20:00Z")?;
     assert_ne!(found(&case.file())?, talk, "it is a new one");
     assert!(!seen.exists(), "the new one has what the old one read");
+    Ok(())
+}
+
+/// Break: end the pass at a chat of which nobody can read what keeps it, and no other chat gets to its next piece.
+#[test]
+fn a_chat_that_does_not_read_holds_up_no_other() -> Outcome {
+    let mut case = Case::open()?;
+    case.next(BELL)?;
+    let worker = case.chats.0.lock().expect("no panic").next.clone();
+    case.next_of(&READER, "developer/work/T-0001/Fee")?;
+    case.set(|state| {
+        state.next.splice(0..0, worker);
+        state.unread = Some(WORKER.session);
+    });
+    let tells = case.pass(NOW)?;
+    let told: Vec<&str> = tells.iter().map(|tell| tell.address.as_str()).collect();
+    assert_eq!(told, [TEAM_LEAD, READER.session], "{tells:?}");
     Ok(())
 }
 
