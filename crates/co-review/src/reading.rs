@@ -847,12 +847,14 @@ impl Head<'_> {
             let others = lines - group.size_of_lines();
             shown.size(group, &texts) + others.min(lines_left)
         });
-        let first = near.filter(|size| *size <= left);
-        let left_places = left - first.unwrap_or(lines.min(lines_left));
         let further: Vec<&Group<'_>> = beyond
             .iter()
             .filter(|group| group.is_of_callers())
             .collect();
+        let frames: usize = further.iter().map(|group| group.size_of_frame()).sum();
+        let first = near.filter(|size| size + frames <= left);
+        let first = first.unwrap_or(lines.min(lines_left));
+        let left_places = left.saturating_sub(first + frames);
         let places = Group::all_in_lines(further.iter().copied(), left_places);
         let told: usize = places.iter().map(|one| one.text.len()).sum();
         let left_code = left.saturating_sub(told);
@@ -1475,6 +1477,15 @@ impl<'a> Group<'a> {
         format!("\n### {}: {}\n", self.title, self.pieces.len())
     }
 
+    /// The bytes at most that it takes in lines beside those of its pieces: its head, and how many have none.
+    fn size_of_frame(&self) -> usize {
+        self.head().len() + Group::more(self.pieces.len()).len()
+    }
+
+    fn more(count: usize) -> String {
+        format!("- {count} more\n")
+    }
+
     /// The bytes that it takes with a line for each piece.
     fn size_of_lines(&self) -> usize {
         // With what stands around it each takes three bytes more.
@@ -1544,7 +1555,7 @@ impl<'a> Group<'a> {
         told.extend(self.lines(left));
         let more = self.unnamed(left);
         if more > 0 {
-            told.push(format!("- {more} more\n").into());
+            told.push(Group::more(more).into());
         }
         told
     }
