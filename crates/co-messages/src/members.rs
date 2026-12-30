@@ -22,10 +22,12 @@ use co_core::{
     CompanySession,
     DEVELOPER,
     FileStamp,
+    MANAGER,
     Pid,
     Refusal,
     Repo,
     RoleNames,
+    TEAM_LEAD,
     TaskId,
     Whole as _,
     daemon::Caller,
@@ -502,6 +504,15 @@ pub struct Sits {
 pub trait Holding {
     /// Who has `row`: who took it, else the first member that it is meant for.
     fn holder<'r>(&self, row: &Row, roster: &'r Roster) -> Option<&'r Member>;
+
+    /// Where a word about `planned`, which is open and called `row`, is read: with the team lead or manager who has it, by
+    /// session, since no message waits at a lead's row; else at the row.
+    fn reader_of(&self, planned: &Row, row: &str, roster: &Roster) -> String {
+        let holder = self.holder(planned, roster);
+        let lead =
+            holder.filter(|holder| [MANAGER, TEAM_LEAD].contains(&holder.role.as_str()));
+        lead.map_or_else(|| row.to_owned(), |lead| lead.session.clone())
+    }
 
     /// The work on `planned`, called `row`: in the role of whoever has it, else in the one that it is free for; a
     /// developer's where the plan tells neither.

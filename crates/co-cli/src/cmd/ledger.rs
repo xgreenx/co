@@ -450,9 +450,7 @@ impl Office<'_> {
         let plan = self.store.plan(&task.id)?;
         if let Some(open) = plan.open_row(&row.row).filter(|_| task.open()) {
             let roster = Roster::of(self.store)?;
-            let holder = task.holder(&open, &roster);
-            let lead = holder.filter(|holder| directory.leads_work(&holder.session));
-            return Ok(lead.map_or_else(|| row.to_string(), |lead| lead.session.clone()));
+            return Ok(task.reader_of(&open, &row.to_string(), &roster));
         }
         Ok(task.lead(&self.gone()?).unwrap_or(MANAGER).to_owned())
     }
