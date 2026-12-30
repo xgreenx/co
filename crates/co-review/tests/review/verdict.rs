@@ -128,6 +128,7 @@ use co_store::{
         Of,
         Task,
         Tasks,
+        Voice,
     },
 };
 
@@ -439,7 +440,10 @@ impl Bench {
         let mut carry = NoCarry;
         let mut turns = task.turns(&mut carry);
         let Ok(ballots) = turns.ballots(&subject(URL), Some(&commit_id(sha)), None);
-        Ok(ballots.get(&(member, role)).map(|v| v.decision))
+        let given = ballots.iter();
+        let mut given = given.filter(|((voice, _), _)| voice.member == member);
+        let of_role = given.find(|((_, position), _)| *position == role);
+        Ok(of_role.map(|(_, verdict)| verdict.decision))
     }
 }
 
@@ -950,7 +954,7 @@ fn a_finding_is_left_as_it_is_by_a_decision_that_reaches_the_request() -> Outcom
     assert!(task.open_findings(&pull(URL)).is_empty());
     let ended = task.verdicts_of(
         &pull(URL),
-        "local_security-auditor",
+        Voice::review("local_security-auditor"),
         &"security-auditor".into(),
     );
     let became = ended.last().map(|last| last.judged[0].became.clone());

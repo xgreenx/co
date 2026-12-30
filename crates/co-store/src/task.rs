@@ -22,6 +22,7 @@ mod recall;
 mod shape;
 mod status;
 mod turn;
+mod voice;
 
 use std::{
     borrow::Cow,
@@ -199,6 +200,7 @@ pub use turn::{
     Turn,
     Turns,
 };
+pub use voice::Voice;
 
 /// A task's step in the company's flow (docs/flow.md).
 #[derive(

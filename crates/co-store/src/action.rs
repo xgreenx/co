@@ -185,6 +185,14 @@ impl Action {
             act: Act::Review { change, seat: None },
         }
     }
+
+    /// The change that it reviews, with the role that the review counts for; none for another act.
+    pub fn reviewed(&self) -> Option<(&ChangeName, &RoleKey)> {
+        match &self.act {
+            Act::Review { change, .. } => Some((change, &self.role)),
+            _ => None,
+        }
+    }
 }
 
 impl FromStr for Action {

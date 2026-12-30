@@ -5,14 +5,26 @@ use std::{
     collections::BTreeMap,
 };
 
-use co_core::At;
+use co_core::{
+    At,
+    NamesChange,
+};
 use serde::{
     Deserialize,
     Serialize,
 };
 
 use super::Roster;
-use crate::action::Action;
+use crate::{
+    action::{
+        Act,
+        Action,
+    },
+    task::{
+        Of,
+        Task,
+    },
+};
 
 /// All that the conversation of a chat knows since a moment. A later line on the same conversation takes the place of this
 /// one: its actions were joined by another, or its content went for that of another one.
@@ -138,6 +150,51 @@ impl Roster {
     pub fn actions_of(&self, session: &str) -> &[Action] {
         let runs = self.runs(session);
         runs.map(|name| self.known_to(session, name))
+            .unwrap_or_default()
+    }
+
+    /// Whether the conversation that the chat of `session` runs was begun for the review of `change`, which `task` holds, in
+    /// `role`: it knows that alone. Who wrote the change reviews it from no other one. None of a chat whose conversation
+    /// nobody wrote down.
+    pub fn reviews_apart(
+        &self,
+        session: &str,
+        task: &Task,
+        (change, role): (&impl NamesChange, &str),
+    ) -> bool {
+        self.begun_for(session)
+            .and_then(Action::reviewed)
+            .is_some_and(|(of, as_role)| *as_role == *role && task.is_one(change, of))
+    }
+
+    /// What the conversation that the chat of `session` runs was begun for; none where it knows more than that, and for a
+    /// chat whose conversation nobody wrote down.
+    pub fn begun_for(&self, session: &str) -> Option<&Action> {
+        match self.known_now(session) {
+            [action] => Some(action),
+            _ => None,
+        }
+    }
+
+    /// Whether the conversation that the chat of `session` runs knows the work on one of the rows that `change` is for, of
+    /// `task`.
+    pub fn knows_work(
+        &self,
+        session: &str,
+        task: &Task,
+        change: &impl NamesChange,
+    ) -> bool {
+        let rows = task.rows_of(change, Of::Any);
+        self.known_now(session).iter().any(|action| {
+            matches!(&action.act, Act::Work(row) if row.task.as_str() == task.id && rows.contains(&row.row))
+        })
+    }
+
+    /// What the conversation knows that the staff log says the chat of `session` runs.
+    fn known_now(&self, session: &str) -> &[Action] {
+        let running = self.running.get(session);
+        running
+            .map(|running| self.known_to(session, &running.conversation))
             .unwrap_or_default()
     }
 

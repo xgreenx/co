@@ -141,7 +141,8 @@ impl Case {
             .turns(&mut pushed)
             .looks(&pull(URL), &commit_id(HEAD), None);
         let called = looks.iter().filter_map(|look| {
-            let member = look.member.strip_prefix("local_").unwrap_or(look.member);
+            let member = look.voice.member;
+            let member = member.strip_prefix("local_").unwrap_or(member);
             Some((member.to_owned(), look.recall.as_ref()?.to_string()))
         });
         called.collect()
@@ -155,7 +156,7 @@ impl Case {
                 .ballots(&subject(URL), Some(&commit_id(HEAD)), None);
         ballots
             .keys()
-            .map(|(member, _)| member.replace("local_", ""))
+            .map(|(voice, _)| voice.member.replace("local_", ""))
             .collect()
     }
 }

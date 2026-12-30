@@ -357,6 +357,7 @@ impl Reader {
                     lifts: _,
                     judged: _,
                     answered: _,
+                    act: _,
                     taken: _,
                 } = &**verdict;
                 let pr = subject.of(&**task).link();

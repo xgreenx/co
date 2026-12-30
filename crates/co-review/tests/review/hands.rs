@@ -18,6 +18,7 @@ use co_core::{
     LookTaken,
     PANEL,
     PrHandedUp,
+    PrRow,
     PrSettled,
     PrState,
     PrTagged,
@@ -26,6 +27,7 @@ use co_core::{
     PushRef,
     ScopePlaces,
     Verdict,
+    VerdictAct,
     WATCHER,
     company::{
         OWNER,
@@ -44,6 +46,7 @@ use co_fixtures::{
         blocker,
         commit_id,
         pull,
+        takes,
         verdict_of,
     },
 };
@@ -53,7 +56,13 @@ use co_review::hands::{
     NotHanded,
 };
 use co_store::{
-    roster::Directory,
+    action::Action,
+    roster::{
+        Began,
+        Change,
+        Directory,
+        Holds,
+    },
     store::Handed,
     task::Tasks as _,
 };
@@ -976,5 +985,73 @@ fn an_author_hands_in_from_a_session_that_joined_as_it() -> Outcome {
     case.desk.write_as("developer", opened()?)?;
     let again = case.hands_from(second, "developer", &line(second)?, "[]")?;
     assert_eq!(again, Ok(()));
+    Ok(())
+}
+
+/// Breaks: take the word of the command that it is a review; let who wrote the change review it from a conversation that
+/// knows more than the review; or let another review it from one that knows the work.
+#[test]
+fn a_review_is_handed_in_from_a_conversation_without_the_work() -> Outcome {
+    let desk = Desk::open()?;
+    desk.write_as("developer", takes("Menu"))?;
+    let named = PrRow {
+        url: pull(URL).into(),
+        row: "Menu".into(),
+        beside: Vec::new(),
+    };
+    desk.write_as("developer", named)?;
+    let of_row = format!("developer/work/{}/Menu", desk.task);
+    let of_review = Action::review("developer", pull(URL).into()).to_string();
+    let case = Case::of(desk)?;
+    let given = |act| Verdict {
+        act: Some(act),
+        ..verdict("developer")
+    };
+    let hands = |key: &str, act| -> Outcome<Result<(), NotHanded>> {
+        case.adds(key, &case.log(), &case.event(key, given(act))?)
+    };
+    let knows = |key: &str, conversation: &str, actions: &[&str]| -> Outcome {
+        let (at, session) = (AT.parse::<At>()?, format!("local_{key}"));
+        let began = Began {
+            at,
+            session: session.clone(),
+            conversation: conversation.to_owned(),
+            empty: true,
+        };
+        case.desk.staff(Change::Began(began))?;
+        let actions = actions.iter().map(|action| action.parse());
+        case.desk.staff(Change::Holds(Holds {
+            at,
+            session,
+            conversation: conversation.to_owned(),
+            actions: actions.collect::<Result<_, _>>()?,
+        }))
+    };
+    let own = Err(NotHanded::OwnReview(pull(URL).into()));
+    assert_eq!(
+        hands("developer", VerdictAct::Review)?,
+        own,
+        "none is known"
+    );
+    knows("developer", "c-1", &[&of_row])?;
+    assert_eq!(hands("developer", VerdictAct::Review)?, own);
+    assert_eq!(
+        hands("developer", VerdictAct::Work)?,
+        Ok(()),
+        "a self-review"
+    );
+    knows("developer", "c-1", &[&of_row, &of_review])?;
+    assert_eq!(
+        hands("developer", VerdictAct::Review)?,
+        own,
+        "it knows both"
+    );
+    knows("developer", "c-2", &[&of_review])?;
+    assert_eq!(hands("developer", VerdictAct::Review)?, Ok(()));
+
+    assert_eq!(hands("peer", VerdictAct::Review)?, Ok(()));
+    knows("peer", "c-3", &[&of_row])?;
+    let work = Err(NotHanded::KnowsWork(pull(URL).into()));
+    assert_eq!(hands("peer", VerdictAct::Review)?, work);
     Ok(())
 }

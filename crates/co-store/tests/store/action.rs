@@ -169,3 +169,49 @@ fn the_tasks_tell_whose_a_row_is_and_what_is_over() -> Result<(), Box<dyn Error>
     assert_eq!(endings.is_over(&request)?, Some(true));
     Ok(())
 }
+
+/// Breaks: let a conversation that worked on the request, or that nobody wrote down, stand for one that was begun for its
+/// review; or go on by what an earlier conversation of the chat was begun for.
+#[test]
+fn a_conversation_reviews_apart_where_it_was_begun_for_the_review_alone()
+-> Result<(), Box<dyn Error>> {
+    let folder = TaskFolder::open();
+    let task = folder.staffed().id;
+    folder.numbers(&task, "local_developer");
+    let task = folder.store().load(&task)?;
+    let own = "local_developer";
+    let hired = format!(
+        r#"{{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "{own}", "name": "dry-developer", "role": "developer"}}"#
+    );
+    let began = |conversation: &str| {
+        format!(
+            r#"{{"v": 1, "kind": "began", "at": "2026-12-17T10:34:00+00:00", "session": "{own}", "conversation": "{conversation}", "empty": true}}"#
+        )
+    };
+    let holds = |conversation: &str, actions: &[&str]| {
+        format!(
+            r#"{{"v": 1, "kind": "holds", "at": "2026-12-17T10:35:00+00:00", "session": "{own}", "conversation": "{conversation}", "actions": {actions:?}}}"#
+        )
+    };
+    let review = Action::review("developer", pull(URL).into()).to_string();
+    let by_number = "developer/review/C-0001";
+    let work = "developer/work/T-0001/Menu";
+    let auditors = Action::review("security-auditor", pull(URL).into()).to_string();
+    let apart = |lines: &[String]| -> Result<bool, Box<dyn Error>> {
+        let roster: Roster = format!("{hired}\n{}\n", lines.join("\n")).parse()?;
+        Ok(roster.reviews_apart(own, &task, (&pull(URL), "developer")))
+    };
+    assert!(apart(&[began("c-1"), holds("c-1", &[&review])])?);
+    assert!(apart(&[began("c-1"), holds("c-1", &[by_number])])?);
+    for lines in [
+        vec![began("c-1")],
+        vec![holds("c-1", &[&review])],
+        vec![began("c-1"), holds("c-1", &[&review, work])],
+        vec![began("c-1"), holds("c-1", &[work, &review])],
+        vec![began("c-1"), holds("c-1", &[&auditors])],
+        vec![began("c-1"), holds("c-1", &[&review]), began("c-2")],
+    ] {
+        assert!(!apart(&lines)?, "{lines:?}");
+    }
+    Ok(())
+}

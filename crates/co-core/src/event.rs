@@ -1397,9 +1397,25 @@ pub struct Verdict {
     /// names none, which any change brings back.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub back: Vec<String>,
+    /// The act that speaks in it; none in a line from before it was written down, and for another subject than a change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub act: Option<VerdictAct>,
     /// Since when its writer had the review; none where nobody was called to it, or the daemon did not tell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub taken: Option<At>,
+}
+
+/// Which act of a member speaks in a verdict on a change. One member may do both on one change, each in a conversation of
+/// its own.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum VerdictAct {
+    /// The work on it: the word of who wrote the change, or a part of it, on what they wrote.
+    Work,
+    /// The review of it.
+    Review,
 }
 
 impl Verdict {

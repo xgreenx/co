@@ -255,19 +255,19 @@ impl Open {
         if let Some(lead) = lead.filter(|lead| lead.decision == Decision::Approve) {
             objecting = turns.fresh(change, sha, lead, &objecting)?;
         }
-        if objecting.iter().all(|(member, _)| *member == to) {
+        if objecting.iter().all(|(voice, _)| voice.member == to) {
             return Ok(Vec::new());
         }
         let thread = task.thread(&change.subject());
-        let given = objecting.into_iter().filter_map(|(member, role)| {
-            let verdict = ballots.get(&(member, role)).copied()?;
+        let given = objecting.into_iter().filter_map(|(voice, role)| {
+            let verdict = ballots.get(&(voice, role)).copied()?;
             let entry = thread.iter().find(|entry| entry.records(verdict))?;
             let given = Given {
-                by: member.to_owned(),
+                by: voice.member.to_owned(),
                 role: role.to_owned(),
                 at: entry.event.at,
             };
-            let name = task.reviewer(member, verdict);
+            let name = task.reviewer(voice.member, verdict);
             Some((given, format!("{} ({name})", called(role))))
         });
         Ok(given.collect())

@@ -43,6 +43,7 @@ use co_core::{
     Trigger,
     Unassigned,
     Verdict,
+    VerdictAct,
     company::OWNER_WORD,
 };
 use co_fixtures::{
@@ -81,6 +82,7 @@ use co_store::{
         SinceSize,
         Task,
         Turn,
+        Voice,
     },
 };
 use indexmap::{
@@ -172,6 +174,7 @@ impl On<'_> {
             judged: Vec::new(),
             answered: Vec::new(),
             back: Vec::new(),
+            act: None,
             taken: None,
         }
     }
@@ -375,6 +378,7 @@ impl Case {
             judged: Vec::new(),
             answered: Vec::new(),
             back: Vec::new(),
+            act: None,
             taken: None,
         }
     }
@@ -422,7 +426,7 @@ impl Case {
     fn since_refusal(&self, diff_bytes: u64) -> Option<String> {
         let read = SinceSize {
             pr: &pull(URL).into(),
-            member: "local_peer",
+            voice: Voice::review("local_peer"),
             role: &"developer".into(),
             diff_bytes,
             patch_bytes: PATCH,
@@ -439,7 +443,7 @@ impl Case {
             None,
         );
         ballots
-            .get(&("local_peer", "developer"))
+            .get(&(Voice::review("local_peer"), "developer"))
             .map(|v| (*v).clone())
     }
 
@@ -1235,14 +1239,14 @@ fn a_changes_that_another_lifted_counts_nowhere_and_nor_does_what_came_before_it
     let Ok(ballots) =
         task.turns(&mut NoCarry)
             .ballots(&subject(URL), Some(&commit_id(HEAD)), None);
-    let counted: Vec<&str> = ballots.keys().map(|(member, _)| *member).collect();
+    let counted: Vec<&str> = ballots.keys().map(|(voice, _)| voice.member).collect();
     assert_eq!(counted, ["local_other"]);
     assert!(task.asking(&pull(URL), &"developer".into()).is_empty());
 }
 
 #[test]
 fn a_changes_at_an_older_commit_takes_back_its_members_approve_at_the_head() {
-    let peer = ("local_peer", "developer");
+    let peer = (Voice::review("local_peer"), "developer");
     let mut case = Case::new();
     case.review("peer", OLD, Decision::Changes);
     case.review("peer", HEAD, Decision::Approve);
@@ -1306,7 +1310,10 @@ fn a_changes_counts_at_a_head_the_thread_holds_by_a_message_alone() {
     let Ok(objectors) =
         task.turns(&mut NoCarry)
             .objectors(&pull(URL), Some(&commit_id(HEAD)), None);
-    assert_eq!(objectors, IndexSet::from([("local_peer", "developer")]));
+    assert_eq!(
+        objectors,
+        IndexSet::from([(Voice::review("local_peer"), "developer")])
+    );
 }
 
 #[test]
@@ -1322,7 +1329,7 @@ fn a_changes_at_the_head_stands_whatever_its_member_says_of_an_older_commit() {
                 .objectors(&pull(URL), Some(&commit_id(HEAD)), None);
         assert_eq!(
             objectors,
-            IndexSet::from([("local_peer", "developer")]),
+            IndexSet::from([(Voice::review("local_peer"), "developer")]),
             "{decision:?}"
         );
     }
@@ -1365,7 +1372,7 @@ fn a_release_verdict_counts_at_its_commit_alone() {
         None,
     );
     assert_eq!(
-        ballots[&("local_manager", "release-operator")].decision,
+        ballots[&(Voice::review("local_manager"), "release-operator")].decision,
         Decision::Approve
     );
 }
@@ -1429,7 +1436,7 @@ fn a_members_own_verdicts_in_its_role_come_oldest_first() {
     case.review("peer", SECOND, Decision::Changes);
     let task = case.task();
     let mine: Vec<(Option<&str>, Decision)> = task
-        .verdicts_of(&pull(URL), "local_peer", &"developer".into())
+        .verdicts_of(&pull(URL), Voice::review("local_peer"), &"developer".into())
         .into_iter()
         .map(|v| (v.sha.as_ref().map(Sha::as_str), v.decision))
         .collect();
@@ -1449,7 +1456,8 @@ fn the_prior_findings_are_those_of_the_members_own_last_changes() {
     let mut case = Case::since();
     let prior = |case: &mut Case| {
         let task = case.task();
-        let prior = task.prior(&pull(URL), "local_peer", &"developer".into());
+        let prior =
+            task.prior(&pull(URL), Voice::review("local_peer"), &"developer".into());
         prior
             .iter()
             .map(|one| (one.verdict.findings.clone(), one.open.clone()))
@@ -1497,7 +1505,8 @@ fn a_finding_is_open_until_a_verdict_or_a_row_names_it() {
     let open = |case: &mut Case| {
         let task = case.task();
         let open = task.open_findings(&pull(URL));
-        let prior = task.prior(&pull(URL), "local_peer", &"developer".into());
+        let prior =
+            task.prior(&pull(URL), Voice::review("local_peer"), &"developer".into());
         let own: Vec<usize> = prior.into_iter().flat_map(|one| one.open).collect();
         let open: Vec<usize> = open.iter().map(|one| one.raised.finding).collect();
         assert_eq!(open, own);
@@ -1541,7 +1550,7 @@ fn a_replaced_author_s_whole_read_starts_its_since_reads() {
             .ballots(&subject(URL), Some(&commit_id(SECOND)), None);
     let read: Vec<(&str, Option<&str>)> = ballots
         .iter()
-        .map(|((who, _), v)| (*who, v.since_base.as_ref().map(Sha::as_str)))
+        .map(|((voice, _), v)| (voice.member, v.since_base.as_ref().map(Sha::as_str)))
         .collect();
     assert_eq!(read, [("local_peer", Some(FIRST))]);
 }
@@ -1709,7 +1718,7 @@ fn the_old_managers_verdict_still_counts_at_its_head_after_a_handover() {
         task.turns(&mut NoCarry)
             .ballots(&subject(URL), Some(&commit_id(HEAD)), None);
     assert_eq!(
-        ballots[&("local_manager", "manager")].decision,
+        ballots[&(Voice::review("local_manager"), "manager")].decision,
         Decision::Approve
     );
 }
@@ -1889,7 +1898,7 @@ fn an_approve_given_on_another_base_does_not_count_and_a_changes_does() {
     case.review("developer", HEAD, Decision::Approve);
     case.review("security-auditor", HEAD, Decision::Changes);
     let task = case.task();
-    let roles = |ballots: IndexMap<(&str, &str), &Verdict>| {
+    let roles = |ballots: IndexMap<(Voice<'_>, &str), &Verdict>| {
         ballots
             .into_values()
             .map(|v| v.role.clone())
@@ -1971,4 +1980,67 @@ fn a_thread_holds_the_entries_of_its_own_pull_request() {
         ["local_architect", "local_security-auditor"]
     );
     assert!(writers("https://github.com/ada/company/pull/11").is_empty());
+}
+
+/// Breaks: keep the votes of a member in a role under one key, and its self-review takes the place of its review; or go by
+/// who gave a verdict in place of the act that speaks in it, and the author's review is none, or its finding is its own
+/// to end.
+#[test]
+fn an_authors_review_apart_from_its_work_counts_as_a_peers() {
+    let mut case = Case::new();
+    let author = id("developer");
+    let gives = |case: &mut Case, act, decision, findings| {
+        let given = Verdict {
+            act: Some(act),
+            findings,
+            ..On::pr(HEAD, &[&["developer"]]).ballot("developer", decision)
+        };
+        case.by("developer", given);
+    };
+    let severe = Tags {
+        severity: Some(Severity::High),
+        ..found()
+    };
+    gives(
+        &mut case,
+        VerdictAct::Review,
+        Decision::Changes,
+        vec![severe],
+    );
+    gives(&mut case, VerdictAct::Work, Decision::Approve, Vec::new());
+    let (pr, role) = (pull(URL), "developer".into());
+    let head = commit_id(HEAD);
+    let stands = |case: &Case| {
+        let task = case.task();
+        let mut carry = NoCarry;
+        let mut turns = task.turns(&mut carry);
+        let Ok(reviews) = turns.reviews(&pr, Some(&head));
+        let Ok(own) = turns.own(&pr, Some(&head));
+        let review = reviews.get("developer").map(|given| given.decision);
+        (review, own.map(|given| given.decision))
+    };
+    assert_eq!(
+        stands(&case),
+        (Some(Decision::Changes), Some(Decision::Approve))
+    );
+    let task = case.task();
+    assert_eq!(task.faults_to_answer(&pr).len(), 1, "its author answers it");
+    assert!(task.prior(&pr, Voice::work(&author), &role).is_empty());
+    assert_eq!(task.prior(&pr, Voice::review(&author), &role).len(), 1);
+    let asking = task.asking(&pr, &role);
+    let asking: Vec<&str> = asking.iter().map(|one| one.member).collect();
+    assert_eq!(asking, [author.as_str()]);
+
+    gives(&mut case, VerdictAct::Review, Decision::Approve, Vec::new());
+    assert_eq!(
+        stands(&case),
+        (Some(Decision::Approve), Some(Decision::Approve))
+    );
+    let mut alone = Case::new();
+    gives(&mut alone, VerdictAct::Work, Decision::Approve, Vec::new());
+    assert_eq!(
+        stands(&alone),
+        (None, Some(Decision::Approve)),
+        "a self-review is no review"
+    );
 }

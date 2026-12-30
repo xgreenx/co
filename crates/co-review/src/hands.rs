@@ -26,6 +26,8 @@ use co_core::{
     SECURITY_AUDITOR,
     TEAM_LEAD,
     TaskId,
+    Verdict,
+    VerdictAct,
     company::OWNER_WORD,
     daemon::Route,
 };
@@ -164,6 +166,16 @@ pub enum NotHanded {
         /// Why.
         why: String,
     },
+    /// A review by who wrote a part of the change, from another conversation than the one that was begun for it.
+    #[error(
+        "you wrote a part of {0}: only a conversation that was begun for its review, and holds nothing else, may review it"
+    )]
+    OwnReview(ChangeName),
+    /// A review from a conversation that worked on the change.
+    #[error(
+        "this conversation knows the work on {0}: its review is given from another one"
+    )]
+    KnowsWork(ChangeName),
     /// A word that a row does not work which is not whole, or is about a row that can't fail.
     #[error("{0}")]
     Fails(String),
@@ -429,6 +441,7 @@ impl Giver<'_> {
             {
                 return Err(self.poses(verdict.role.as_str()));
             }
+            Body::Verdict(verdict) => self.may_review(task, path, verdict)?,
             Body::Message(message) if !self.stands_as(message.role.as_str()) => {
                 return Err(self.poses(message.role.as_str()));
             }
@@ -484,6 +497,39 @@ impl Giver<'_> {
             _ => {}
         }
         self.holds(Hands::of(&event.body), path, event.body.kind())
+    }
+
+    /// Refused where `verdict` says that it is a review, and this member's chat runs a conversation that knows the work on
+    /// the change. Who wrote a part of it reviews it only from the conversation that was begun for that review.
+    fn may_review(
+        &self,
+        task: &str,
+        path: &str,
+        verdict: &Verdict,
+    ) -> Result<(), NotHanded> {
+        if verdict.act != Some(VerdictAct::Review) {
+            return Ok(());
+        }
+        let unread = |error: &dyn fmt::Display| NotHanded::unread(path, error);
+        let task = self.store.shared(task).map_err(|error| unread(&error))?;
+        let Some(change) = verdict.subject.of(&task).first().change() else {
+            return Ok(());
+        };
+        let tasks = self.store.tasks().map_err(|error| unread(&error))?;
+        let staff = self.store.roster().map_err(|error| unread(&error))?;
+        let own = self.asking.member.as_str();
+        let review = (&change, verdict.role.as_str());
+        let knows = || {
+            let mut tasks = tasks.tasks.iter();
+            tasks.any(|task| staff.knows_work(own, task, &change))
+        };
+        let refused = match tasks.has_written(&change, task.member_id(own)) {
+            true if staff.reviews_apart(own, &task, review) => return Ok(()),
+            true => NotHanded::OwnReview,
+            false if knows() => NotHanded::KnowsWork,
+            false => return Ok(()),
+        };
+        Err(refused(change))
     }
 
     /// Refused where `allows` refuses this member the record of a change of `task`.

@@ -445,9 +445,10 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             _ if !turn.decide.is_empty() => {
                 // The turn wakes the team lead to decide and each objector it approved over, who answers it.
                 let objecting = self.objectors(pr, sha, None)?;
-                let (standing, deciding): (Vec<&str>, Vec<&str>) = notify
-                    .iter()
-                    .partition(|m| objecting.iter().any(|(member, _)| member == *m));
+                let (standing, deciding): (Vec<&str>, Vec<&str>) =
+                    notify.iter().partition(|m| {
+                        objecting.iter().any(|(voice, _)| voice.member == **m)
+                    });
                 let decided: Vec<String> = turn
                     .decide
                     .iter()
