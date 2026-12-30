@@ -396,6 +396,54 @@ fn an_edit_that_is_taken_back_is_told_as_it_came() -> Outcome {
     Ok(())
 }
 
+/// Break: hold back what a look at a part of it told, and of the whole a line only went.
+#[test]
+fn what_came_in_a_part_is_told_with_what_went_of_the_whole() -> Outcome {
+    let code = "trait Rings {\n    fn ring();\n    fn stop();\n}\n";
+    let world = World::with(code)?;
+    world.keeps(&[
+        Of("Rings", "src/main.rs", [1, 1, 4], false, false, &[]),
+        Of("Rings::ring", "src/main.rs", [2, 2, 2], false, false, &[]),
+    ])?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    asks.reads(&["src/main.rs:1"])?;
+    let edited = code.replace("ring()", "ring(&self)");
+    fs::write(world.clone.join("src/main.rs"), edited)?;
+    let part = asks.reads(&["src/main.rs:2"])?;
+    assert!(part.contains("     2 +    fn ring(&self);\n"), "{part}");
+    let whole = asks.reads(&["src/main.rs:1"])?;
+    let news = "     2 -    fn ring();\n     2 +    fn ring(&self);\n";
+    assert!(whole.contains(news), "{whole}");
+    let same = asks.reads(&["src/main.rs:1"])?;
+    assert!(!same.contains("ring(&self)"), "{same}");
+    Ok(())
+}
+
+/// Breaks: print an outline again that stands above; or call it the same though an item moved in it.
+#[test]
+fn an_outline_that_stands_above_is_only_named() -> Outcome {
+    let world = World::new()?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    let first = asks.reads(&["src/main.rs"])?;
+    assert!(first.contains("\nsrc/main.rs holds "), "{first}");
+    assert!(first.contains("  `stop`, "), "{first}");
+    let again = asks.reads(&["src/main.rs"])?;
+    assert!(
+        again.contains("### What src/main.rs holds: still the same "),
+        "{again}"
+    );
+    assert!(!again.contains("  `stop`, "), "{again}");
+    let all = asks.told(&["--whole", "src/main.rs"])?;
+    assert!(all.contains("  `stop`, "), "{all}");
+    let moved = format!("use std::fs;\n\n{MAIN}");
+    fs::write(world.clone.join("src/main.rs"), moved)?;
+    let anew = asks.reads(&["src/main.rs"])?;
+    assert!(anew.contains("     8  `stop`, "), "{anew}");
+    Ok(())
+}
+
 /// Break: tell only what went from before a line that stands, and a function without its last line reads as the same.
 #[test]
 fn a_last_line_that_went_is_told() -> Outcome {

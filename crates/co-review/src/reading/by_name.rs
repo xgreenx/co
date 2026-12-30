@@ -37,6 +37,7 @@ use crate::kept::{
     CodeAbove,
     CodeLook,
     Known,
+    code::Printing,
 };
 
 /// The most bytes that one command prints of code: about 30,000 tokens.
@@ -57,15 +58,34 @@ pub struct ByName<'a> {
 pub struct ToldCode {
     /// The text.
     pub text: String,
-    /// Whether something is left out that stands above, or only told as far as it changed.
-    pub spares: bool,
-    known: Known,
+    printing: Printing,
+}
+
+/// A list that an answer holds beside the code.
+pub struct List {
+    pub title: String,
+    pub count: usize,
+    /// It under its head.
+    pub text: String,
 }
 
 impl ToldCode {
+    /// The `lists` that its reader gets with it, those by name alone that stand in what is `above`.
+    pub fn lists(&mut self, above: &CodeAbove, lists: Vec<List>) -> String {
+        let told = lists.into_iter().map(|List { title, count, text }| {
+            self.printing.list(Some(above), (&title, count), text)
+        });
+        told.collect()
+    }
+
+    /// Whether something is left out that stands above, or only told as far as it changed.
+    pub fn spares(&self) -> bool {
+        self.printing.spares
+    }
+
     /// What its reader has of the code of `by_name`, which is of `repo`, once they read all of the answer `printed`.
     pub fn look(self, (repo, printed): (&Repo, &str), by_name: &ByName<'_>) -> CodeLook {
-        CodeLook::of((repo, printed), &by_name.texts, self.known)
+        CodeLook::of((repo, printed), &by_name.texts, self.printing.known)
     }
 }
 
@@ -148,10 +168,12 @@ impl<'a> ByName<'a> {
         } = telling.shown;
         ToldCode {
             text,
-            spares: printing.spares,
-            known: Known {
-                lines,
-                ..printing.known
+            printing: Printing {
+                known: Known {
+                    lines,
+                    ..printing.known
+                },
+                ..printing
             },
         }
     }

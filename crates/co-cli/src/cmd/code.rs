@@ -42,6 +42,7 @@ use co_review::{
     },
     reading::{
         ByName,
+        List,
         Printed,
     },
 };
@@ -318,6 +319,7 @@ impl Indexed {
     ) -> Result<Told, Refusal> {
         let mut told = self.begins();
         let mut items: Vec<Listed> = Vec::new();
+        let mut lists: Vec<List> = Vec::new();
         let mut is_found = false;
         for word in names {
             let meant = self.meant(word);
@@ -326,40 +328,57 @@ impl Indexed {
                 Meant::One(item, others) => {
                     if !others.is_empty() {
                         let head = format!("\nOthers whose names end with `{word}`:\n");
-                        told += &(head + &others.listed(OTHERS));
+                        lists.push(List {
+                            title: format!("Others whose names end with `{word}`"),
+                            count: others.len(),
+                            text: head + &others.listed(OTHERS),
+                        });
                     }
                     if !items.contains(&item) {
                         items.push(item);
                     }
                 }
                 Meant::Several(all) => {
-                    writeln!(
-                        told,
-                        "\n{} have a name that ends with `{word}`: ask for one by more of its name, or by its file and line.",
+                    let head = format!(
+                        "\n{} have a name that ends with `{word}`: ask for one by more of its name, or by its file and line.\n",
                         all.len()
-                    )
-                    .ok();
-                    told += &all.listed(LISTED);
+                    );
+                    lists.push(List {
+                        title: format!("What has a name that ends with `{word}`"),
+                        count: all.len(),
+                        text: head + &all.listed(LISTED),
+                    });
                 }
                 Meant::File(file, holds) => {
-                    writeln!(told, "\n{file} holds {}:", holds.len()).ok();
+                    let mut text = format!("\n{file} holds {}:\n", holds.len());
                     for item in holds.iter().take(OUTLINE) {
                         writeln!(
-                            told,
+                            text,
                             "{:>6}  `{}`, {}",
                             item.at.line, item.name, item.what
                         )
                         .ok();
                     }
                     if holds.len() > OUTLINE {
-                        writeln!(told, "- {} more", holds.len() - OUTLINE).ok();
+                        writeln!(text, "- {} more", holds.len() - OUTLINE).ok();
                     }
+                    lists.push(List {
+                        title: format!("What {file} holds"),
+                        count: holds.len(),
+                        text,
+                    });
                 }
                 Meant::Files(files) => {
-                    writeln!(told, "\n{} files end with `{word}`:", files.len()).ok();
+                    let mut text =
+                        format!("\n{} files end with `{word}`:\n", files.len());
                     for file in files.iter().take(LISTED) {
-                        writeln!(told, "- {file}").ok();
+                        writeln!(text, "- {file}").ok();
                     }
+                    lists.push(List {
+                        title: format!("Files that end with `{word}`"),
+                        count: files.len(),
+                        text,
+                    });
                 }
                 Meant::Nothing => told += &self.lacks(word),
             }
@@ -369,7 +388,8 @@ impl Indexed {
             (head, self.index.around(item))
         });
         let items: Vec<(String, Around)> = items.collect();
-        let code = ByName::of(&self.folder, &items, callers, (printed, told.len()))?;
+        let taken = told.len() + lists.iter().map(|list| list.text.len()).sum::<usize>();
+        let code = ByName::of(&self.folder, &items, callers, (printed, taken))?;
         let runner = SteadyGit::default();
         let above = match reader {
             Some(reader) => reader
@@ -387,12 +407,15 @@ impl Indexed {
                 }),
             None => CodeAbove::default(),
         };
-        let of_items = code.told(&above);
-        if of_items.spares {
+        let has_look = !items.is_empty() || !lists.is_empty();
+        let mut of_items = code.told(&above);
+        let lists = of_items.lists(&above, lists);
+        if of_items.spares() {
             told += SPARED;
         }
+        told += &lists;
         told += &of_items.text;
-        let look = (!items.is_empty()).then(|| of_items.look((&self.repo, &told), &code));
+        let look = has_look.then(|| of_items.look((&self.repo, &told), &code));
         Ok(Told {
             text: told,
             is_found,
@@ -406,7 +429,7 @@ struct Told {
     text: String,
     /// Whether one of the names means anything.
     is_found: bool,
-    /// What its reader has with it; none where it holds no code.
+    /// What its reader has with it; none where it holds neither code nor a list.
     look: Option<CodeLook>,
 }
 

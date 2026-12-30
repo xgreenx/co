@@ -256,10 +256,15 @@ impl CodeAbove {
                 );
             }
         };
+        // What went is told with what came in its place, also where a look at a part of it held that.
+        let replaces = |number: usize| {
+            let mut chunks = changes.iter().filter(|one| one.new.contains(&number));
+            chunks.any(|one| one.old.clone().any(|line| had.contains(&line)))
+        };
         let numbered = (1..).zip(text.lines()).skip(lines.start.saturating_sub(1));
         for (number, line) in numbered.take(lines.len()) {
             goes(&mut told, number, number == lines.start);
-            if !held.contains(&number) && shown.add(path, number) {
+            if (!held.contains(&number) || replaces(number)) && shown.add(path, number) {
                 let came = changes.iter().any(|one| one.new.contains(&number));
                 told.stands(number, if came { '+' } else { ' ' }, line);
             }
