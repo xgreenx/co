@@ -145,7 +145,6 @@ use super::{
     shown::{
         DecisionsShown,
         ShownTo,
-        WideMark,
     },
     stops::Stops,
     taken::{
@@ -764,14 +763,10 @@ impl Mailroom {
         self.index.decisions_shown.last(member)
     }
 
-    /// How far the conversation of `action` holds the owner's decisions wider than for one task, for `member` who goes on in it;
-    /// none where nothing was shown there.
-    pub(crate) fn wide_shown_at(
-        &self,
-        member: &str,
-        action: &Action,
-    ) -> Option<WideMark> {
-        self.index.decisions_shown.wide_at(member, action)
+    /// How far the conversation that `keeper` keeps holds the owner's decisions wider than for one task, for `member` who goes on
+    /// in it; none where no line tells it.
+    pub(crate) fn wide_shown_in(&self, member: &str, keeper: &Action) -> Option<u64> {
+        self.index.decisions_shown.wide_in(member, keeper)
     }
 
     /// Each need an ask is parked until, once each: one that a plan's row can name too.
