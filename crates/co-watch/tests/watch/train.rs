@@ -194,9 +194,9 @@ fn the_file_that_the_duty_follows_is_there_before_the_first_call() {
     assert_eq!(fs::read(&line.file).expect("the last call"), last);
 }
 
-/// Break: name the reviews alone to whoever merges it.
+/// Breaks: name the reviews alone to whoever merges it; or leave open whose commit has the checks, and the request's is looked at.
 #[test]
-fn a_request_merges_after_its_reviews_and_the_checks_of_its_commit() {
+fn a_request_merges_after_its_reviews_and_the_checks_of_the_version() {
     let of = |laid: &[&str]| Opened {
         pr: "https://github.com/acme/company/pull/7"
             .parse()
@@ -205,7 +205,7 @@ fn a_request_merges_after_its_reviews_and_the_checks_of_its_commit() {
         passed: Vec::new(),
         laid: laid.iter().map(|file| (*file).to_owned()).collect(),
     };
-    let once = "once every review is in and the checks of its commit passed";
+    let once = "once every review is in and the checks of the version's own commit on main passed";
 
     let alone = of(&[]).merges();
     let texts = of(&["a.md", "b.md"]).merges();
