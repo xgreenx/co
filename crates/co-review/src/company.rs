@@ -1372,7 +1372,12 @@ impl Company<'_> {
                     .iter()
                     .find(|pr| goes.contains(pr))
             {
-                return Err(task.goes_whole(first.id(), change).into());
+                let beside: Vec<String> = along
+                    .iter()
+                    .filter(|row| task.goes_with(row.id()).contains(change))
+                    .map(|row| row.id().to_owned())
+                    .collect();
+                return Err(task.goes_whole(first.id(), &beside, change).into());
             } else {
                 answered = points_of(&[])?.all()?;
             }
