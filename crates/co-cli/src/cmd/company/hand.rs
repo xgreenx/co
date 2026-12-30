@@ -71,6 +71,7 @@ use super::{
     Keys,
     LinkArgs,
     join::Tools,
+    seat::ToAdd,
     verdict::{
         Given,
         Judged,
@@ -400,7 +401,7 @@ impl Command for HandArgs {
                 let all = all.join("\n");
                 if is_new {
                     ctx.out.print(format_args!(
-                        "{} is the form of {url}. Fill it in, then `co pr hand {url}` hands it in:\n{all}\n",
+                        "{} is the form of {url}. Fill it in, then `co pr hand {url}` hands it in:\n{all}\n{ToAdd}\n",
                         path.display()
                     ))?;
                     return Ok(ExitCode::SUCCESS);
