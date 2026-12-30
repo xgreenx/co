@@ -141,6 +141,7 @@ pub fn tells_hold(text: &str) -> bool {
 pub const RESENT: Duration = Duration::from_secs(120);
 
 /// A notice of the watcher's before the mailroom numbers it.
+#[derive(Clone, Debug)]
 pub struct WatcherNotice {
     /// The address it was sent to, as the log keeps it: a member's session, or a role such as `manager`.
     pub address: String,

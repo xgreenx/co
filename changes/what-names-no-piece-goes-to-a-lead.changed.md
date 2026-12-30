@@ -9,5 +9,3 @@
 - **Until the daemon knows who works on what, no duty of it tells a worker anything**; its next look does. What tells
   nobody, or leads and managers alone, goes on meanwhile, and so does the exchange of chats. What it can't put off goes to a team
   lead.
-- What a word of the owner's changed for those at work still goes to them by name: a paused task, a row that was moved, cancelled
-  or given to somebody else.

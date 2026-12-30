@@ -273,6 +273,13 @@ impl Roster {
         })
     }
 
+    /// When the conversation that the chat of `session` runs was given the last of its actions.
+    pub fn given_last(&self, session: &str) -> Option<At> {
+        let known = self.holdings.known.get(self.runs(session)?)?;
+        let known = Some(known).filter(|one| one.holds.session == session)?;
+        known.last().map(|(at, _)| at)
+    }
+
     /// What `conversation` knows in the chat of `session`.
     pub fn known_to(&self, session: &str, conversation: &str) -> &[Action] {
         self.told_of(session, conversation).0
