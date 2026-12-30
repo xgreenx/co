@@ -8,6 +8,7 @@ use co_core::{
     ChangeOpened,
     Decision,
     MANAGER,
+    NotASha,
     Refusal,
     Repo,
     SECURITY_AUDITOR,
@@ -126,6 +127,11 @@ impl Whole {
     /// The paths it changes; a renamed file counts as a deletion and an addition.
     pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
         self.files.iter().map(String::as_str)
+    }
+
+    /// The commit where it begins, on the branch that it is to go into.
+    pub fn start(&self) -> Result<Sha, NotASha> {
+        self.start.parse()
     }
 
     /// That of `change`, from `clone`; refused where the clone lacks a commit, with the fetch that brings it.

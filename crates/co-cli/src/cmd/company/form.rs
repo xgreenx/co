@@ -172,6 +172,11 @@ impl<'p> Forms<'p> {
         ReviewForm::text(&self.path(pr))
     }
 
+    /// The file that holds what the member has read of `pr`.
+    pub fn kept(&self, pr: &PullRequestRef) -> PathBuf {
+        ReviewForm::kept(&self.path(pr))
+    }
+
     /// The form of the review of `read` at its head, made anew with what is filled in already and is still asked.
     pub fn written(
         &self,
