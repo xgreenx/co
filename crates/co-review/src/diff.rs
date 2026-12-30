@@ -14,7 +14,6 @@ use co_core::{
     SECURITY_AUDITOR,
     Severity,
     Sha,
-    Tags,
 };
 use co_github::PullRequest;
 use co_lints::LintRules;
