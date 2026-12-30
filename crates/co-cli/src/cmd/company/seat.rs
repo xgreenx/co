@@ -104,6 +104,7 @@ use crate::{
 /// Take a review: the seat of this change that is open to your role, or without a link the one that has waited longest.
 /// It prints what the ask says that you get for it, and your verdict ends that ask. It prints the change of a pull
 /// request whole, what it rests on, and the form of its review, which lies in a file that `co verdict <link>` hands in.
+/// Where that is more than one review takes, the change comes as its plain diff alone.
 /// What is longer than one command prints comes in parts, and the first names the commands for the others. A second
 /// time, for a review of yours that takes longer, it keeps the seat for as long again, and writes the form anew with
 /// all that you filled in and that is still asked.
@@ -119,7 +120,7 @@ pub struct SeatArgs {
     #[arg(long, requires = "url", conflicts_with = "part")]
     whole: bool,
     /// Print all of the change with callers whole up to this step up the call stack, in place of the level of the settings: 0
-    /// for their places alone, 1 for the direct callers, 2 and so on, or all.
+    /// for their places alone, 1 for the direct callers, 2 and so on, or all. A change that comes as its plain diff has none.
     #[arg(long, value_name = "level", requires = "url", conflicts_with = "part")]
     callers: Option<WholeSteps>,
 }

@@ -862,6 +862,41 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
     Ok(())
 }
 
+/// Breaks: print a changed function whole where that is longer than a review; keep silent that it is not whole, or of what prints
+/// it; or print one that fits by its changed lines alone.
+#[test]
+fn a_request_too_long_for_one_review_comes_as_its_plain_diff()
+-> Result<(), Box<dyn Error>> {
+    const FAR: &str = "    let first = 1;\n";
+    for (lines, is_plain) in [(20, false), (20_000, true)] {
+        let case = Case::new();
+        case.hires_developers()?;
+        let checkout = Checkout::on(BRANCH);
+        let body = "    step(\"a step that stays as it is\");\n".repeat(lines);
+        let code =
+            |last: &str| format!("fn long() {{\n{FAR}{body}    end({last});\n}}\n");
+        let base = checkout.commit("a.rs", &code("1"));
+        let head = checkout.commit("a.rs", &code("2"));
+        case.gh(&head, &base);
+        case.linked(NEW);
+        let told = case.takes(&checkout.path());
+        assert!(told.contains("-    end(1);\n+    end(2);"), "{lines} lines");
+        assert_eq!(told.contains(FAR), !is_plain, "{lines} lines");
+        assert_eq!(
+            told.contains("as its plain diff"),
+            is_plain,
+            "{lines} lines"
+        );
+        assert_eq!(told.contains("`co code "), is_plain, "{lines} lines");
+        assert!(
+            told.contains(" tokens, all of them here.\n"),
+            "{lines} lines"
+        );
+        assert!(told.contains(r#""read": "whole""#), "{lines} lines");
+    }
+    Ok(())
+}
+
 /// A chat of a reviewer, as its commands and the hook after each of them see it.
 #[derive(Clone, Copy)]
 struct Heard<'c> {

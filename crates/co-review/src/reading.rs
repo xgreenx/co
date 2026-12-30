@@ -1,5 +1,6 @@
 //! A change as the text that its reviewer reads: what it is for, each changed function whole, who calls what it changes, its
-//! tests, and what it rests on. It stands in parts, each of a size that one command prints whole.
+//! tests, and what it rests on. One that is longer so than a review may be stands as its plain diff, alone. The text stands in
+//! parts, each of a size that one command prints whole.
 
 use std::{
     borrow::Cow,
@@ -167,6 +168,7 @@ pub struct Reading {
 enum Section {
     About,
     Change,
+    Plain,
     Called,
     Callers,
     Types,
@@ -183,6 +185,7 @@ impl fmt::Display for Section {
             Section::Change => {
                 "The change, each changed function whole, deleted files too"
             }
+            Section::Plain => "The change by its changed lines, deleted files too",
             Section::Called => "What its added lines call, whole",
             Section::Callers => "Who calls what it changes, whole",
             Section::Types => {
@@ -548,7 +551,10 @@ impl Reading {
                 parts.add_together(&texts);
             }
         };
-        parts.begin(Section::Change);
+        parts.begin(match beside.plain {
+            true => Section::Plain,
+            false => Section::Change,
+        });
         patches(&mut parts, &code);
         let stands = |parts: &mut Parts, section, texts: &[String]| {
             if !texts.is_empty() {
@@ -699,6 +705,8 @@ pub struct Beside {
     pub change: Option<String>,
     /// What the reader of the text has of the commit.
     pub known: Known,
+    /// Whether the change stands by its changed lines, in place of its functions.
+    pub plain: bool,
     /// That the change alone is longer than a review may be; else empty.
     pub too_long: String,
     /// Which changed names have all their callers here, and how many callers are left out for the length; empty where
@@ -730,6 +738,24 @@ pub struct Room {
     pub callers: Option<WholeSteps>,
     /// The bytes that its other texts take, such as the form.
     pub taken: usize,
+    /// The bytes that the review would take with each changed function whole, where that is too long and the change stands by its
+    /// changed lines, alone; else none.
+    pub over: Option<usize>,
+}
+
+impl Room {
+    /// The bytes of `diff` as it is read, with the other texts.
+    fn with(&self, diff: &str) -> usize {
+        let files = OfFile::all(diff);
+        let own: usize = files.iter().map(|file| file.shown().len()).sum();
+        own + self.taken
+    }
+
+    /// The bytes that a review of `diff` takes with nothing around it, where that is more than a review may.
+    pub fn passed_by(&self, diff: &str) -> Option<usize> {
+        let own = self.with(diff);
+        (own > self.length.bytes()).then_some(own)
+    }
 }
 
 /// The commit that a change leads to.
@@ -756,7 +782,7 @@ impl Head<'_> {
         held: Option<&Held>,
     ) -> Result<Beside, Refusal> {
         let changed = OfFile::all(diff);
-        let is_alone = room.callers.is_none();
+        let is_alone = room.callers.is_none() || room.over.is_some();
         let steps = room.callers.unwrap_or(WholeSteps::UpTo(0));
         let known = match answer {
             Some(Answer::Reaches(reaches)) => Some(reaches),
@@ -804,11 +830,16 @@ impl Head<'_> {
         });
         let left_out: Vec<String> = left_out.collect();
 
-        let own: usize = changed.iter().map(|file| file.shown().len()).sum();
-        let own = own + room.taken;
+        let own = room.with(diff);
         let most = room.length.bytes();
-        let too_long = match own > most {
-            true => format!(
+        let too_long = match room.over {
+            Some(whole) => format!(
+                "With each changed function whole this review would take about {} tokens, more than the {} of one, so the change \
+                 stands here as its plain diff. A smaller request reads better.\n\n",
+                room.length.tokens_in(whole),
+                room.length.tokens_in(most)
+            ),
+            None if own > most => format!(
                 "The change and its form alone take about {} tokens, more than the {} of one review{}. A smaller request reads \
                  better.\n\n",
                 room.length.tokens_in(own),
@@ -818,7 +849,7 @@ impl Head<'_> {
                     false => ", so what stands around it is told by a line each",
                 }
             ),
-            false => String::new(),
+            None => String::new(),
         };
         let mut shown = Shown::of(&changed);
         let users = reaches.and_then(Group::users);
@@ -999,6 +1030,7 @@ impl Head<'_> {
             since: begins,
             change,
             known,
+            plain: room.over.is_some(),
             too_long,
             callers_here,
             called,
@@ -1087,7 +1119,7 @@ impl Head<'_> {
     fn alone(&self, known: Option<&Reaches>) -> String {
         let names = known.into_iter().flat_map(|reaches| &reaches.changed);
         format!(
-            "The change stands here without the code around it: {}, prints a function with its callers and its types.\n\n",
+            "The change stands here without the code around it: {}, prints a function whole, with its callers and its types.\n\n",
             self.code_of(names.map(|one| one.name.as_str()))
         )
     }

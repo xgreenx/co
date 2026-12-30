@@ -149,6 +149,7 @@ impl Case {
             length: ReviewLength::default(),
             callers: self.callers,
             taken: 0,
+            over: None,
         };
         let beside = at.beside(&diff, Some(&answer), room, held.as_ref())?;
         let printed = Printed::of(&Env::default());

@@ -84,6 +84,7 @@ fn room(taken: usize) -> Room {
         length: ReviewLength::default(),
         callers: Some(WholeSteps::All),
         taken,
+        over: None,
     }
 }
 
@@ -851,6 +852,49 @@ fn a_change_can_stand_alone() -> Outcome {
             .parts()
             .concat();
         assert!(text.contains("goal") && text.contains("+// a.rs"), "{text}");
+    }
+    Ok(())
+}
+
+/// Breaks: print code around a change that stands by its changed lines for its length, or say that its functions are whole;
+/// or hide why, or what prints one whole. Call a change too long that fills a review, or none that is a byte longer.
+#[test]
+fn a_change_too_long_with_its_functions_stands_as_its_plain_diff() -> Outcome {
+    let at = Shop::of(&lines(100))?;
+    let diff = "diff --git a/b.rs b/b.rs\n@@ -1 +1 @@\n-old\n+// a.rs\n";
+    let most = ReviewLength::default().bytes();
+    assert_eq!(room(most - diff.len()).passed_by(diff), None);
+    let over = room(most - diff.len() + 1).passed_by(diff);
+    assert_eq!(over, Some(most + 1));
+
+    let answer = Answer::Reaches(reached()?);
+    let told = |over| -> Outcome<String> {
+        let room = Room { over, ..room(0) };
+        let beside = at.beside(diff, Some(&answer), room)?;
+        Ok(Reading::of("goal\n", diff, &beside, whole())
+            .parts()
+            .concat())
+    };
+    let (plain, usual) = (told(Some(1_000_000))?, told(None)?);
+    let around = [
+        "## Who calls what it changes",
+        "each changed function whole, ",
+    ];
+    for text in around {
+        assert!(usual.contains(text), "{text}: {usual}");
+        assert!(!plain.contains(text), "{text}: {plain}");
+    }
+    for text in [
+        "about 400000 tokens, more than the 150000 of one",
+        "`co code called alone`, typed in a clone of",
+        "## The change by its changed lines",
+        "+// a.rs",
+    ] {
+        assert!(plain.contains(text), "{text}: {plain}");
+        assert!(
+            !usual.contains(text) || text == "+// a.rs",
+            "{text}: {usual}"
+        );
     }
     Ok(())
 }
