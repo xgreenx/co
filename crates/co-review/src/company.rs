@@ -1289,6 +1289,16 @@ impl Company<'_> {
                     None => PointsTaken::unasked(&wanted.points)?,
                 })
             };
+            // The rows of a request that goes along are one piece.
+            let goes: BTreeSet<ChangeName> = given
+                .iter()
+                .flat_map(|(_, row)| task.goes_with(row.id()))
+                .collect();
+            let mut along = plan.open_rows();
+            along.retain(|row| {
+                task.goes_with(row.id()).iter().any(|pr| goes.contains(pr))
+                    && !given.iter().any(|(_, one)| one.line == row.line)
+            });
             if let Some(board) = board {
                 let rows = || given.iter().map(|(_, row)| row);
                 let hand = board.in_hand(member, &wanted.moves);
@@ -1328,22 +1338,8 @@ impl Company<'_> {
                 if wanted.said.alone.is_none() {
                     joined = group.beside(free.clone());
                 }
-                // The rows of a request that goes along are one piece.
-                let goes: BTreeSet<ChangeName> =
-                    rows().flat_map(|row| task.goes_with(row.id())).collect();
-                let known: BTreeSet<String> = rows()
-                    .map(|row| row.line.clone())
-                    .chain(joined.iter().map(|row| row.line.clone()))
-                    .collect();
-                let along: Vec<Row> = open
-                    .iter()
-                    .filter(|row| {
-                        let went = task.goes_with(row.id());
-                        went.iter().any(|pr| goes.contains(pr))
-                            && !known.contains(&row.line)
-                    })
-                    .cloned()
-                    .collect();
+                let mut along = along;
+                along.retain(|row| !joined.iter().any(|one| one.line == row.line));
                 let named = given.iter().map(|(_, row)| row);
                 let piece: Vec<&Row> = named.chain(&along).collect();
                 let refused = along.iter().find_map(|row| refusal(row, &piece));
@@ -1370,6 +1366,13 @@ impl Company<'_> {
                     points,
                 };
                 (said, answered) = filled.asks()?;
+            } else if let Some(beside) = along.first()
+                && let Some(change) = task
+                    .goes_with(beside.id())
+                    .iter()
+                    .find(|pr| goes.contains(pr))
+            {
+                return Err(task.goes_whole(first.id(), change).into());
             } else {
                 answered = points_of(&[])?.all()?;
             }
