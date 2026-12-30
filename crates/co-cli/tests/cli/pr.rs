@@ -41,22 +41,25 @@ use std::{
 };
 
 use clap::Parser;
-use co_cli::cmd::{
-    company::{
-        MergeArgs,
-        Reached,
-        ReviewsIn,
-    },
-    hook::{
-        lines::Lines,
-        longrun::{
-            BehindRoute,
-            InBackground,
-            KeepsChat,
+use co_cli::{
+    Cli,
+    cmd::{
+        company::{
+            MergeArgs,
+            Reached,
+            ReviewsIn,
         },
-        post::Conversation,
+        hook::{
+            lines::Lines,
+            longrun::{
+                BehindRoute,
+                InBackground,
+                KeepsChat,
+            },
+            post::Conversation,
+        },
+        run::start::QUEUED,
     },
-    run::start::QUEUED,
 };
 use co_command::ghapp::handed::{
     Handed,
@@ -4228,6 +4231,29 @@ fn any_command_that_went_through_can_end_the_turn() -> Result<(), Box<dyn Error>
     let failed = case.co("developer", &["decision", "list", "T-9999", "--last"], at);
     assert_ne!(failed.code, Some(0), "{}", failed.out);
     assert!(!is_last()?, "it failed");
+    Ok(())
+}
+
+/// Breaks: end the turn behind messages that the call marked read, or behind the questions on a request, and nobody reads them.
+#[test]
+fn no_turn_ends_with_what_its_member_has_yet_to_act_on() -> Result<(), Box<dyn Error>> {
+    let read_on = |line: &str| -> Result<bool, clap::Error> {
+        Ok(Cli::try_parse_from(line.split(' '))?.is_read_on())
+    };
+    assert!(read_on("co msg inbox --last")?);
+    assert!(!read_on("co msg taken M-74001 --last")?);
+    assert!(!read_on(&format!("co pr hand {NEW} --last"))?);
+    let case = Case::new();
+    case.linked(NEW);
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let words = ["pr", "link", &case.task, NEW, "--last"];
+    let ran = case.co("developer", &words, &checkout.path());
+    assert_eq!(ran.code, Some(0), "{}{}", ran.out, ran.err);
+    let conversation: Conversation = "claude-developer".parse()?;
+    let lines = Lines::of(&Home::at(case.home.path()));
+    assert!(!lines.take_last(&conversation, Timestamp::UNIX_EPOCH)?);
     Ok(())
 }
 

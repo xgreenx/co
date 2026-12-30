@@ -137,7 +137,10 @@ use cmd::{
     callers::CallersArgs,
     claude::ClaudeArgs,
     code::CodeArgs,
-    company::CompanyArgs,
+    company::{
+        CompanyArgs,
+        PrArgs,
+    },
     daemon::{
         DaemonArgs,
         calls::Calls,
@@ -655,7 +658,7 @@ pub struct Cli {
     #[command(subcommand)]
     command: Area,
     /// End your turn with this call once it went through: write nothing after it, and call nothing beside it. The turn goes on
-    /// where something still waits for you.
+    /// where something still waits for you, and behind `co msg inbox` and `co pr link`, whose answers are for you to act on.
     #[arg(long, global = true)]
     last: bool,
 }
@@ -786,6 +789,18 @@ impl Cli {
         Cli::command().subcommands(started)
     }
 
+    /// Whether what the command prints is for its caller to act on, so that no turn ends with it: messages that it marks read,
+    /// and the questions on a request.
+    pub fn is_read_on(&self) -> bool {
+        match &self.command {
+            Area::Msg(MsgArgs::Msg(MsgCommand::Mail(msg))) => {
+                matches!(**msg, Msg::Inbox(_))
+            }
+            Area::Company(CompanyArgs::Pr(pr)) => matches!(pr, PrArgs::Link(_)),
+            _ => false,
+        }
+    }
+
     /// Whether the command lasts as long as what it waits for, starts or serves, so that its time tells nothing of co.
     pub fn waits(&self) -> bool {
         if let Area::Msg(MsgArgs::Msg(MsgCommand::Mail(msg))) = &self.command {
@@ -861,6 +876,7 @@ impl Cli {
         .serve();
         System::tell_ended(Used::ended);
         let env = Env::current();
+        let may_be_last = self.last && !self.is_read_on();
         let mut out = Piped::new(io::stdout());
         let mut ctx = Context {
             company: Company::new(&env, Build::compiled(), SystemClock),
@@ -871,7 +887,7 @@ impl Cli {
             writeln!(io::stderr(), "co: {refusal}").ok();
             ExitCode::FAILURE
         });
-        if self.last && code == ExitCode::SUCCESS && !ctx.company.leaves_more.get() {
+        if may_be_last && code == ExitCode::SUCCESS && !ctx.company.leaves_more.get() {
             ctx.company.note_last_act();
         }
         Cli::tell_used();
