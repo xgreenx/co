@@ -986,13 +986,13 @@ fn a_wait_for_messages_stands_for_no_command_that_began_beside_it()
     );
     let makes = format!("echo '{RUNS}'; read -r line");
     for (wait, runs, keeps) in [
+        ("exec /c/bin/co msg wait", format!("exec {waits}"), None),
         ("/c/bin/co msg wait", waits.clone(), None),
         (
             "cd '/' && c/bin/co msg wait",
             format!("cd '/' && {waits}"),
             None,
         ),
-        ("exec /c/bin/co msg wait", format!("exec {waits}"), None),
         ("exec /c/bin/co msg wait", makes, Some(MAKE)),
         (MORE, waits, Some(MORE)),
     ] {
