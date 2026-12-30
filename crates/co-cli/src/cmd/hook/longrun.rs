@@ -230,8 +230,8 @@ impl KeepsChat {
         (!commands.is_empty()).then(|| {
             if self.rests {
                 return format!(
-                    "You rest, and what runs in the background of this chat wakes you. Still running:\n{}\nStop each, start no \
-                     other, and end your turn.",
+                    "You rest, and what runs in the background of this chat wakes you. Still running:\n{}\nStop each \
+                     that no open request or owed answer of yours needs, start no other, and end your turn.",
                     commands.join("\n")
                 );
             }

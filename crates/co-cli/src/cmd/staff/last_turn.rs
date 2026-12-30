@@ -94,7 +94,7 @@ impl LastTurn {
     pub(crate) fn ask(&self, company: &Company<'_>) -> Result<(), Refusal> {
         let text = format!(
             "**You are put to rest.** Your rows wait until it ends. What your chat runs in its background would wake you: end \
-             each of these now, and start no other:\n{}\nIf somebody needs what one waits for, say so in your answer.",
+             each of these now that no open request or owed answer of yours needs, and start no other:\n{}\nIf somebody needs what one waits for, say so in your answer.",
             self.list()
         );
         company.tell(&self.session, text, Kind::Ask(AnsweredBy::Words))?;

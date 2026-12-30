@@ -413,7 +413,9 @@ fn a_member_hears_what_keeps_its_chat_where_that_is_exchanged() -> Outcome {
         running.wait()?;
         let at_rest = at_rest?.told().unwrap_or_default();
         assert!(
-            at_rest.starts_with("You rest, ") && at_rest.contains("- `make all`, since "),
+            at_rest.starts_with("You rest, ")
+                && at_rest.contains("that no open request or owed answer of yours needs")
+                && at_rest.contains("- `make all`, since "),
             "{at_rest}"
         );
         let told = told?.told().unwrap_or_default();

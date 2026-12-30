@@ -155,6 +155,7 @@ fn a_member_about_to_rest_is_asked_to_end_what_its_chat_runs() {
     assert!(
         text.contains(named)
             && text.contains("task_id `b1`")
+            && text.contains("no open request or owed answer of yours needs")
             && text.contains("start no other"),
         "{text}"
     );
