@@ -16,8 +16,9 @@
 # push may let it go on. It links each request to the row in its own name, opens it to the reviewers, and merges it once
 # every review is in. Its merge line names the commands of `trial`, so the test runs that `approvals.toml` asks of a
 # change to the pin stand there. A team lead hears what stops it.
-# With `here = true` in it this machine builds a commit where GitHub has no program of it, beside its checks, and tries the
-# program once they passed. A Mac also runs its tests for macOS alone, and a team lead hears which of them fail.
+# With `here = true` in it this machine builds a commit where GitHub has no program of it, beside its checks, and tries
+# the program and opens its request meanwhile; it merges once they passed. A Mac also runs its tests for macOS alone, and a
+# team lead hears which of them fail.
 # `follow = true`: the daemon moves the main checkout to main at each merge there, forward alone. It waits while a version
 # is on its way. It stays where it is, and a team lead hears why, where a new commit is not a merge with passed checks and
 # every review in, where `co settings check` finds a fault that the checkout does not have, where a file was changed by

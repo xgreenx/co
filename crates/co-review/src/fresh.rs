@@ -27,6 +27,7 @@ use co_messages::messages::{
     record::MessageId,
 };
 use co_store::{
+    Row,
     order::Subtask,
     raised::TellsQuestions,
     roster::{
@@ -505,7 +506,7 @@ impl Due {
         let over = &self.over;
         if self.is_summed() {
             return format!(
-                "You {over}, and a summary of each row stands. End your turn now: `co` clears this conversation by \
+                "You {over}, and no row lacks a summary. End your turn now: `co` clears this conversation by \
                  itself."
             );
         }
@@ -865,7 +866,7 @@ impl FreshStart<'_> {
     }
 
     /// The rows that `session` worked on in its conversation and has still, without a summary of what it did last, and when it
-    /// wrote the newest of the others.
+    /// wrote the newest of the others. One that ended with its merge needs none.
     fn summed_in(
         &self,
         store: &ReadStore,
@@ -897,6 +898,9 @@ impl FreshStart<'_> {
             let last = task.summaries.get(&row.row).map(|summary| summary.at);
             match last.filter(|at| *at >= wrote && Some(*at) >= since) {
                 Some(at) => summed = summed.max(Some(at)),
+                // Its request says what was done, and nobody goes on with it.
+                None if planned.is_some_and(Row::done)
+                    && task.merged_rows(None).contains_key(row.row.as_str()) => {}
                 None => unsummed.push(row),
             }
         }

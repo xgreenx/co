@@ -50,3 +50,6 @@ ci = { check = "ci", covers = ["cargo test"] }
 # check waits for no other run. It stands in the step before the tests, which are picked by the list that this build makes.
 # What `lints.toml` refuses holds the push too, in the same answer.
 # clippy = "here"
+# What its tests need in the environment, such as a database. Where one of these is not set, a test waits for the other machine
+# and never starts here.
+# needs = ["DATABASE_URL"]

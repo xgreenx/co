@@ -58,7 +58,6 @@ use co_messages::{
     },
     messages::{
         mailroom::Mailroom,
-        record::Wake,
         room::{
             Part,
             Room,
@@ -784,7 +783,7 @@ impl SeatTakes {
                 seats: seats.join("; "),
             });
         };
-        let ask = self.sends.ask(member, &text, &acts, Wake::Ride)?;
+        let ask = self.sends.ask_read(member, &text, &acts)?;
         // The next pass of the duty reads the time off the ask too.
         let asked = |mailroom: &Mailroom| Some(mailroom.inbox(member).ask(ask)?.at);
         let since = self.sends.room.read(asked);
