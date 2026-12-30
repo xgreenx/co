@@ -20,7 +20,6 @@ use co_messages::messages::record::Wake;
 
 use super::{
     Cost,
-    CostsError,
     Stretch,
 };
 use crate::{
