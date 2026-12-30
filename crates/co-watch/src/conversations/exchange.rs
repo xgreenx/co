@@ -1408,6 +1408,7 @@ impl<C: Chats> Duty for Exchange<C> {
             stays
         });
         let mut asleep: Vec<(String, Action)> = Vec::new();
+        let mut kept: BTreeSet<String> = BTreeSet::new();
         if let Some(set) = Exchanges::of(&self.build).map_err(Refusal::of)?
             && set.members.is_anybody()
         {
@@ -1421,8 +1422,10 @@ impl<C: Chats> Duty for Exchange<C> {
                 }
             };
             let all = self.chats.next(&going.collect(), &begins)?;
-            let wanted: Vec<Action> =
-                all.iter().map(|next| next.action.clone()).collect();
+            let mut wanted: BTreeMap<String, Action> = all
+                .iter()
+                .map(|next| (next.session.clone(), next.action.clone()))
+                .collect();
             for next in all {
                 let Next {
                     session,
@@ -1455,6 +1458,14 @@ impl<C: Chats> Duty for Exchange<C> {
                     Some(one) if !self.chats.runs(session)? => Some(one),
                     _ => None,
                 };
+                // It may be kept past the end of the cache: until it is free another chat may sum up what it goes on in.
+                // One of which that does not read is told of below, and holds up no other.
+                if ended.is_none() && self.is_kept(session).unwrap_or(false) {
+                    self.waits = true;
+                    wanted.remove(session);
+                    kept.insert(next.session);
+                    continue;
+                }
                 let one = match ended {
                     Some(one) => Some(one),
                     None => self.begin(&roster, &next, now)?,
@@ -1486,6 +1497,7 @@ impl<C: Chats> Duty for Exchange<C> {
         told.stuck.retain(|session, _| {
             moves.contains_key(session)
                 || loans.contains_key(session)
+                || kept.contains(session)
                 || asleep.iter().any(|(other, _)| other == session)
         });
         let mut tells = self.go_on_all(&conversations, (&roster, told), &mut loans, now);

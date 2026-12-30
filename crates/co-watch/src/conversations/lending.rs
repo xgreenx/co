@@ -323,13 +323,13 @@ impl<C: Chats> Exchange<C> {
     }
 
     /// Finds a chat for each stored conversation that is due, and adds it to `loans`. One with nothing to do takes it, and none
-    /// that `moves`; one that somebody goes on in by `wanted` needs none. With nobody free the conversation stays where it is,
-    /// and is looked at again until its cache ends.
+    /// that `moves`; one that a chat goes on in now needs none: `wanted` has the action of each such chat, by its session. With
+    /// nobody free the conversation stays where it is, and is looked at again until its cache ends.
     pub(crate) fn lends(
         &mut self,
         (conversations, set, roster): (&Conversations, &Exchanges, &Roster),
         (asked, loans): (&mut BTreeMap<Action, Asked>, &mut BTreeMap<String, Loan>),
-        (wanted, moves): (&[Action], impl Fn(&str) -> bool),
+        (wanted, moves): (&BTreeMap<String, Action>, impl Fn(&str) -> bool),
         now: Timestamp,
     ) -> Result<(), Refusal> {
         let (due, next) = self.due(conversations, roster, (asked, loans), now)?;
@@ -341,7 +341,7 @@ impl<C: Chats> Exchange<C> {
         for one in due {
             // Whoever goes on with it has it in a moment.
             let known = roster.content(&one.keeper).0;
-            if known.iter().any(|action| wanted.contains(action)) {
+            if wanted.values().any(|action| known.contains(action)) {
                 continue;
             }
             let mut lent = None;
