@@ -81,12 +81,31 @@ enum Lies {
     Kept { row: String, holder: String },
     /// At the row while the chat of the member who had it runs it: nobody goes on with it.
     Stops { row: String, holder: String },
-    /// At the row, for the member who has it now and for the chat of the one who had it, while that runs it.
+    /// At the row, for the member who has it now. The chat of the one who had it hears it itself while it is still on the row:
+    /// what it read there, the other one never would.
     Handed {
         row: String,
         to: String,
         from: Option<String>,
     },
+}
+
+/// Whom a word goes to under the key of a row.
+struct AtRow {
+    row: Action,
+    /// The member whose chat is still on it though somebody else has it; none for whoever works on it.
+    leaves: Option<String>,
+}
+
+impl AtRow {
+    fn read_by(row: Action) -> AtRow {
+        AtRow { row, leaves: None }
+    }
+
+    /// Where it lies.
+    fn to(&self) -> String {
+        self.leaves.clone().unwrap_or_else(|| self.row.to_string())
+    }
 }
 
 impl WorkNotices {
@@ -144,8 +163,14 @@ impl WorkNotices {
             at: self.clock.now().into(),
             wake: Wake::Now,
         };
-        let rows = rows.iter().filter(|row| !heard.contains(&row.place()));
-        let at_rows = rows.map(|row| notice.clone().at_piece(row));
+        let rows = rows
+            .iter()
+            .filter(|at| !heard.contains(&Action::place_of(&at.to())));
+        let at_rows = rows.map(|at| WatcherNotice {
+            address: at.row.to_string(),
+            to: vec![at.to()],
+            ..notice.clone()
+        });
         let mut notices: Vec<WatcherNotice> = at_rows.collect();
         if !notice.to.is_empty() {
             notices.push(notice);
@@ -166,7 +191,7 @@ impl WorkNotices {
         lies: Lies,
         directory: &Directory,
         to: &mut BTreeSet<String>,
-    ) -> Result<Vec<Action>, Refusal> {
+    ) -> Result<Vec<AtRow>, Refusal> {
         let task: TaskId = id
             .parse()
             .map_err(|e| Refusal::new(format!("the task {id}: {e}")))?;
@@ -182,25 +207,30 @@ impl WorkNotices {
             directory.leads_work(member)
                 || !self.room.read(|mailroom| mailroom.is_worker(member))
         };
-        let while_run = |row: String| -> Result<Vec<Action>, Refusal> {
+        let while_run = |row: String| -> Result<Vec<AtRow>, Refusal> {
             let row = work(row)?;
             let runs = self.room.read(|mailroom| {
                 let runner = mailroom.runner(&row);
                 runner.is_some_and(|runner| !directory.leads_work(runner))
             });
-            Ok(runs.then_some(row).into_iter().collect())
+            Ok(runs
+                .then_some(row)
+                .map(AtRow::read_by)
+                .into_iter()
+                .collect())
         };
         Ok(match lies {
             Lies::Running => self.room.read(|mailroom: &Mailroom| {
                 let run = mailroom.run_in(&task);
                 let run = run.filter(|(_, member)| !directory.leads_work(member));
-                run.map(|(action, _)| action.clone()).collect()
+                run.map(|(action, _)| AtRow::read_by(action.clone()))
+                    .collect()
             }),
             Lies::Kept { holder, .. } if directory.leads_work(&holder) => {
                 to.insert(holder);
                 Vec::new()
             }
-            Lies::Kept { row, .. } => vec![work(row)?],
+            Lies::Kept { row, .. } => vec![AtRow::read_by(work(row)?)],
             Lies::Stops { holder, .. } if by_name(&holder) => {
                 to.insert(holder);
                 Vec::new()
@@ -211,14 +241,27 @@ impl WorkNotices {
                 to: holder,
                 from,
             } => {
-                to.extend(from.filter(|from| by_name(from)));
-                match directory.leads_work(&holder) {
-                    true => {
-                        to.insert(holder);
-                        while_run(row)?
-                    }
-                    false => vec![work(row)?],
+                let (named, worker) = match from {
+                    Some(from) if by_name(&from) => (Some(from), None),
+                    from => (None, from),
+                };
+                to.extend(named);
+                if directory.leads_work(&holder) {
+                    to.insert(holder);
+                    return while_run(row);
                 }
+                let row = work(row)?;
+                let on = |from: &String| {
+                    self.room.read(|mailroom| mailroom.is_still_on(&row, from))
+                };
+                let leaves = worker.filter(on).map(|from| AtRow {
+                    row: row.clone(),
+                    leaves: Some(from),
+                });
+                leaves
+                    .into_iter()
+                    .chain([AtRow::read_by(row.clone())])
+                    .collect()
             }
         })
     }

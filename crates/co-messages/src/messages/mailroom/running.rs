@@ -65,6 +65,9 @@ pub struct Runners {
     open: BTreeSet<String>,
     /// The members whose chats are on their way to an action, by its place: they read there what waits once they are there.
     coming: BTreeMap<String, BTreeSet<String>>,
+    /// By the place of a row that the owner gave to somebody else, the member before whose chat is still on it. The mail there
+    /// is not theirs any more.
+    leaving: BTreeMap<String, String>,
     /// What each member has, whatever its chat runs now.
     has: BTreeMap<String, BTreeSet<Action>>,
     /// The work that each request or change is of.
@@ -104,6 +107,17 @@ impl Runners {
     pub fn comes(&mut self, action: &Action, member: impl Into<String>) {
         let coming = self.coming.entry(action.place()).or_default();
         coming.insert(member.into());
+    }
+
+    /// Notes that the chat of `member` is still on `action`, which the owner took off it: a worker who has it now reads what
+    /// waits there, and while there is none that chat does.
+    pub fn leaves(&mut self, action: Action, member: impl Into<String>) {
+        let place = action.place();
+        let mut had = self.has.values().flatten();
+        match had.any(|one| one.place() == place) {
+            true => _ = self.leaving.insert(place, member.into()),
+            false => self.runs(action, member),
+        }
     }
 
     /// Notes that `member` has `action`, whether its chat runs it or not.
@@ -322,6 +336,12 @@ impl Mailroom {
     pub(crate) fn run_by(&self, member: &str) -> impl Iterator<Item = &Action> {
         let all = self.runners.all();
         all.filter_map(move |(action, one)| (one == member).then_some(action))
+    }
+
+    /// Whether the chat of `member` is on `action`, though the owner may have given that to somebody else.
+    pub(crate) fn is_still_on(&self, action: &Action, member: &str) -> bool {
+        let leaving = self.runners.leaving.get(&action.place());
+        self.is_run_by(action, member) || leaving.is_some_and(|one| one == member)
     }
 
     /// The work on each row of `task` that a chat runs, with whose chat that is.

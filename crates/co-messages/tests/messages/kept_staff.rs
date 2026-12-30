@@ -767,10 +767,11 @@ fn an_action_is_run_by_the_chat_that_has_its_conversation_open() {
     assert_eq!(runs(), [review], "its chat runs another conversation");
 }
 
-/// Breaks: drop the row from the chat that is on it with the owner's word, and nobody there reads that it stops; keep it there
-/// once the chat of who has it now is on it, or its own went on; or keep a row that its member let go.
+/// Breaks: drop a cancelled row from the chat that is on it, and nobody there reads that it stops; keep it there once that chat
+/// went on; let that chat read what waits for whoever the row was given to; or keep a row that its member let go.
 #[test]
-fn a_row_that_the_owner_took_off_a_member_is_run_by_the_chat_that_is_still_on_it() {
+fn a_cancelled_row_is_run_by_the_chat_that_is_still_on_it_and_a_given_one_by_its_new_member()
+ {
     let word: WordId = "W-0001".parse().expect("a word");
     let handed = Taken {
         member: "local_rev".into(),
@@ -806,7 +807,7 @@ fn a_row_that_the_owner_took_off_a_member_is_run_by_the_chat_that_is_still_on_it
     let logs = started();
     logs.by(OWNER_WORD, handed.into());
     logs.plans(&[("Held", "rev (took; was free (developer))")]);
-    assert_eq!(logs.runs(&[]), there);
+    assert_eq!(logs.runs(&[]), [], "what waits there is the new member's");
     logs.began("local_rev", "three");
     logs.holds("local_rev", "three", HELD);
     assert_eq!(logs.runs(&[]), [run_by(HELD, "local_rev")]);

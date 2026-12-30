@@ -1307,33 +1307,37 @@ fn a_plan_edited_by_hand_takes_the_member_once_the_edit_is_gone() {
     );
 }
 
-/// Breaks: write to either by name; leave it out while the chat of who had the row runs something else; or tell again with the
-/// word's second try.
+/// Breaks: lay it at the row alone, where the chat that is still on it reads it and the new member never does; write to who had
+/// the row though their chat runs something else; or tell again with the word's second try.
 #[test]
 fn who_is_put_on_a_row_and_who_had_it_read_of_it_at_the_row_once() {
-    for runs in [&[("Menu", "peer")][..], &[("Till", "peer")]] {
-        let desk = Desk::open();
-        desk.hire("developer", "developer");
-        desk.plans(&["Menu. draw | dry-peer (took; was free (developer)) | open"]);
-        desk.write("local_peer", takes("peer", "Menu"));
-        desk.runs(runs);
-        let word = desk.assign("dry-developer", "Menu");
-        let said = desk
-            .words
-            .press("this Mac, Safari", 1, word)
-            .expect("a word");
-        desk.put(&said).expect("the member on the row");
+    put_on_menu(&[("Menu", "peer")], &["local_peer", MENU, LEAD]);
+    put_on_menu(&[("Till", "peer")], &[MENU, LEAD]);
+}
 
-        let (text, to) = desk.tell(&said).expect("a notice");
+/// Puts the developer on the row `Menu`, which the peer took, while the chats run `runs`: the word reaches `reads`, once.
+fn put_on_menu(runs: &[(&str, &str)], reads: &[&str]) {
+    let desk = Desk::open();
+    desk.hire("developer", "developer");
+    desk.plans(&["Menu. draw | dry-peer (took; was free (developer)) | open"]);
+    desk.write("local_peer", takes("peer", "Menu"));
+    desk.runs(runs);
+    let word = desk.assign("dry-developer", "Menu");
+    let said = desk
+        .words
+        .press("this Mac, Safari", 1, word)
+        .expect("a word");
+    desk.put(&said).expect("the member on the row");
 
-        assert!(
-            text.contains("put dry-developer on row Menu of T-0001 (W-0001)"),
-            "{text}"
-        );
-        assert!(text.contains("dry-peer had it"), "{text}");
-        assert_eq!(to, [MENU, LEAD], "{runs:?}");
-        assert_eq!(desk.tell(&said), None);
-    }
+    let (text, to) = desk.tell(&said).expect("a notice");
+
+    assert!(
+        text.contains("put dry-developer on row Menu of T-0001 (W-0001)"),
+        "{text}"
+    );
+    assert!(text.contains("dry-peer had it"), "{text}");
+    assert_eq!(to, reads);
+    assert_eq!(desk.tell(&said), None);
 }
 
 /// Breaks: tell of a row that nobody has begun; tell the holder by name; tell nothing while its chat runs something else; or tell again with the word's second try.

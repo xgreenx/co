@@ -728,8 +728,8 @@ impl KeptStaff {
     /// staff log says of a conversation gives an action to nobody: any member writes such a line of its own chat. A lead
     /// and a manager run no review: they are written to by name. With no `seats`, nobody is known to read.
     /// The workers are those whose chats change their conversation by the settings `set`.
-    /// A row that a word of the owner's cancelled or gave to somebody else is run by the chat that was on it until that goes on
-    /// with something else, or whoever has the row now is there: it hears there that it stops.
+    /// A row that a word of the owner's cancelled is run by the chat that was on it until that goes on with something else: it
+    /// hears there that it stops. Of one that went to another worker it is known which chat is still on it.
     pub fn runs(
         &self,
         seats: Option<&[Sits]>,
@@ -856,8 +856,7 @@ impl KeptStaff {
                 }
             }
         }
-        // Behind the workers who have the rows: who has one now reads there as soon as their chat is on it. Before the leads,
-        // who hear the owner's words by name.
+        // Behind the workers, who read alone at a row that they have now. Before the leads, who hear the owner's words by name.
         for (session, actions) in roster.in_chats() {
             if let Some(action) = actions.first()
                 && let Act::Work(row) = &action.act
@@ -865,7 +864,7 @@ impl KeptStaff {
                 && let Some(task) = open.iter().find(|task| task.id == row.task.as_str())
                 && task.events.is_taken_off(&row.row, session)
             {
-                runners.runs((*action).clone(), session);
+                runners.leaves((*action).clone(), session);
             }
         }
         // A lead takes no message at a review, and reads what waited at a row before its take. No take of a lead's is written
