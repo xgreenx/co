@@ -35,7 +35,7 @@ use crate::{
 
 /// The lines of a task that a pick for one review reads.
 pub(crate) struct Past<'r> {
-    /// Every line of the task, in the order they were written.
+    /// Every line on a pull request that counts, in the order they were written.
     pub(crate) rows: &'r [AnswerRow],
     /// The task, with its verdicts.
     pub(crate) task: &'r Task,
@@ -63,7 +63,7 @@ pub(crate) struct Picked<'q> {
 
 /// A line that asks a reviewer in the role.
 struct AskedLine<'r> {
-    /// Its number among the task's.
+    /// Its number among those that count.
     number: usize,
     row: &'r AnswerRow,
     names: &'r [QuestionName],
@@ -175,13 +175,14 @@ impl<'r> Past<'r> {
         row.url == *self.at.pr && row.sha == *self.at.sha
     }
 
-    /// Whether the pull request `url` is this one or of a row of the plan that this one is of.
-    fn counts(&self, url: &PullRequestRef) -> bool {
-        let of_row = |row: &String| self.task.rows_of(url, Of::Any).contains(row);
-        url == self.at.pr || self.task.rows_of(self.at.pr, Of::Any).iter().any(of_row)
+    /// Whether the pull request `url` of `task` counts for a review of `pr`: it is that one, or of a row of the plan that that
+    /// one is of.
+    pub(crate) fn counts(task: &Task, pr: &PullRequestRef, url: &PullRequestRef) -> bool {
+        let of_row = |row: &String| task.rows_of(url, Of::Any).contains(row);
+        url == pr || task.rows_of(pr, Of::Any).iter().any(of_row)
     }
 
-    /// The lines that ask a reviewer in the role about a pull request that counts: at the newest head of a pull request each, at any other where the
+    /// The lines that ask a reviewer in the role: at the newest head of a pull request each, at any other where the
     /// reviewer gave its verdict.
     fn asked(&self) -> Vec<AskedLine<'r>> {
         let mut newest: HashMap<&PullRequestRef, &Sha> =
@@ -191,7 +192,6 @@ impl<'r> Past<'r> {
         let asked = rows.filter_map(|(number, row)| match &row.body {
             RowBody::ReviewAsked { role, questions }
                 if role == self.role
-                    && self.counts(&row.url)
                     && (newest.get(&row.url) == Some(&&row.sha)
                         || self.verdict(row).is_some()) =>
             {
