@@ -189,6 +189,7 @@ use crate::{
 
 mod affected;
 mod built;
+mod checkouts;
 mod clippy;
 pub mod hand;
 mod macos;
@@ -529,7 +530,7 @@ impl<'c, 'e> Queue<'c, 'e> {
 
     /// Whether the manager calls.
     fn is_manager(&self) -> Result<bool, Refusal> {
-        if self.company.typed_for()?.is_some() {
+        if self.company.unsandboxed_manager()?.is_some() {
             return Ok(true);
         }
         let store = self.company.reader()?;
@@ -629,13 +630,15 @@ impl<'c, 'e> Queue<'c, 'e> {
         place.hand_to(command.args(["run", TURN, &id]).args(flags))
     }
 
-    /// Does `work` in this process once the turn of `what` has come. The run's output says why it failed.
+    /// Does `work` in this process once the turn of `what` has come, after `makes_room` where it has to wait for that. The
+    /// run's output says why it failed.
     pub(crate) fn in_turn<T, E: fmt::Display + From<Refusal>>(
         &self,
         what: What,
+        makes_room: impl FnOnce(),
         work: impl FnOnce() -> Result<T, E>,
     ) -> Result<T, E> {
-        let (turn, mut log) = self.turn(what)?;
+        let (turn, mut log) = self.turn(what, makes_room)?;
         let done = work();
         if let Err(why) = &done
             && let Err(error) = writeln!(log, "{why}")
@@ -648,12 +651,19 @@ impl<'c, 'e> Queue<'c, 'e> {
     }
 
     /// The turn of `what` for this process, once it has come. Refused where somebody took it out before.
-    fn turn(&self, what: What) -> Result<(Turn, fs::File), Refusal> {
+    fn turn(
+        &self,
+        what: What,
+        makes_room: impl FnOnce(),
+    ) -> Result<(Turn, fs::File), Refusal> {
         let places = Lanes::of(self.company.build())?.places();
         let stop = StaffHold::of(self.company, &what)?;
         let place = self.runs.add(what, SystemClock.now().into())?;
         let id = place.id();
         let (mut turn, log) = place.taken(&self.runs)?;
+        if turn.is_behind(places)? {
+            makes_room();
+        }
         match turn.wait(places, &stop, &Changes, &SystemClock)? {
             true => Ok((turn, log)),
             false => Err(Refusal::new(format!("run {id} was taken out of the queue"))),
@@ -667,11 +677,7 @@ impl<'c, 'e> Queue<'c, 'e> {
             why: why.to_owned(),
             at: SystemClock.now().into(),
         };
-        for seen in self.runs.unsettled()? {
-            let what = &seen.entry.what;
-            if !seen.state.open() || what.owner != OURS || what.command != command {
-                continue;
-            }
+        for seen in self.runs.added_by_co(command)? {
             match self.runs.take_out(seen.entry.id, &out, GRACE) {
                 // It ended by itself meanwhile.
                 Ok(_) | Err(RunsError::Over { .. }) => {}
@@ -1404,7 +1410,7 @@ impl AddArgs {
                 // The manager reads the commit first, and its test starts a sandbox, which none does inside a member's.
                 let is_read = self.commit.is_some() && self.mac.as_deref() == Some(MACOS);
                 let manager = match is_read {
-                    true => queue.company.typed_for()?,
+                    true => queue.company.unsandboxed_manager()?,
                     false => None,
                 };
                 match manager {
@@ -1969,7 +1975,8 @@ impl HoldArgs {
 impl AnewArgs {
     fn run(self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
         let company = queue.company;
-        if company.typed_for()?.is_none() && company.manager(company.reader()?)?.is_none()
+        if company.unsandboxed_manager()?.is_none()
+            && company.manager(company.reader()?)?.is_none()
         {
             return Err(Refusal::new(format!(
                 "the {} alone says what is compiled from nothing",

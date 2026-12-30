@@ -41,7 +41,10 @@ use co_review::{
         NoCallers,
     },
     asked_row::AskedRow,
-    company::Company,
+    company::{
+        Company,
+        CompanyError,
+    },
     form::{
         Form as _,
         FormError,
@@ -50,6 +53,7 @@ use co_review::{
         RequestAt,
         RequestForm,
     },
+    lacks::Lacks,
     look::LookWords,
 };
 use co_store::{
@@ -89,14 +93,16 @@ use crate::{
             Print,
             Send,
         },
+        run::Queue,
     },
 };
 
 /// Hand in an open PR of yours, from the checkout of its branch. The first call writes a form with all that is still to say
 /// of it: its text, how to see each row live, the questions on the change, your own review and the merge. Once you filled it
 /// in, the same call hands it in: the text, the link with your answers, your review, the merge line, and then it is ready.
-/// Every gap is named before anything is written. A call that was cut off goes on where it stopped, and after a push the
-/// form is brought to the new head with what still stands.
+/// Each call names all that is missing before anything is written, what `co` would refuse later included. A call that was
+/// cut off goes on where it stopped, and after a push the form is brought to the new head with what still stands. While a
+/// push to its branch is still being checked, this waits for its end and then goes on.
 #[derive(Debug, Args)]
 pub struct HandArgs {
     /// The PR: https://github.com/<owner>/<repo>/pull/<n>
@@ -221,8 +227,17 @@ impl HandArgs {
             let rows = self.row.iter().map(|row| row.row.clone());
             return Ok((first.task.clone(), rows.collect()));
         }
+        // Those that a join brought since are the request's too.
+        let with_linked = |task: TaskId, mut rows: Vec<String>| {
+            for row in co.own_rows_of(&task, url)? {
+                if !rows.contains(&row) {
+                    rows.push(row);
+                }
+            }
+            Ok((task, rows))
+        };
         if let Some(old) = old {
-            return Ok((old.task.clone(), old.rows()));
+            return with_linked(old.task.clone(), old.rows());
         }
         let listing = co.store.tasks()?;
         let linked = listing
@@ -230,8 +245,7 @@ impl HandArgs {
             .iter()
             .find(|task| task.open() && !task.rows_of(url, Of::Any).is_empty());
         if let Some(task) = linked {
-            let id = task.id.parse().map_err(Refusal::of)?;
-            return Ok((id, task.rows_of(url, Of::Any).to_vec()));
+            return with_linked(task.id.parse().map_err(Refusal::of)?, Vec::new());
         }
         match co.asked_row(None, &[], &url.to_string())? {
             AskedRow::One(row) => Ok((row.task, vec![row.row])),
@@ -269,7 +283,10 @@ impl Command for HandArgs {
         let folder = env::current_dir()
             .map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
         let github = place.github()?.with_reserve();
-        let opened = Opened::of(&github, url)?;
+        let mut opened = Opened::of(&github, url)?;
+        if Queue::of(place)?.pushes_end(&url.repo, &opened.read.head_branch)? {
+            opened = Opened::of(&github, url)?;
+        }
         let mut co = place.judging(store)?;
         let roster = Roster::of(&**store)?;
         let member = place.acting(store)?.standing(&roster)?.name.clone();
@@ -319,43 +336,60 @@ impl Command for HandArgs {
             None => blank,
         };
         form.write(&path)?;
-        let filled = match form.filled() {
-            Ok(filled) => filled,
-            Err(gaps) if is_new => {
-                ctx.out.print(format_args!(
-                    "{} is the form of {url}. Fill it in, then `co pr hand {url}` hands it in:\n{gaps}\n",
-                    path.display()
-                ))?;
-                return Ok(ExitCode::SUCCESS);
-            }
-            Err(gaps) => {
+        let filled = form.filled();
+        let (points, answers) = match &filled {
+            Ok(filled) => (&filled.points, &filled.answers),
+            Err(gaps) => (&gaps.points, &gaps.answers),
+        };
+
+        // What each of these refuses is named with the gaps of the form, before the first write.
+        let mut lacks = Lacks::default();
+        let rules = place.lint_rules()?;
+        if let Some(refused) = linted.as_ref().and_then(|linted| linted.refused(&rules)) {
+            lacks.add(Refusal::new(format!(
+                "each of these is mended first:\n{refused}"
+            )));
+        }
+        if let Ok(filled) = &filled {
+            lacks.of(co.may_say(filled.texts()).map_err(CompanyError::from))?;
+            lacks.of(co.may_review(&request, &filled.review.findings))?;
+        }
+        if let Some(open) = lacks.of(co.open_rows(&task, &rows))? {
+            let name = url.clone().into();
+            lacks.of(co.rows_answered(&task, Some(&name), open, points))?;
+        }
+        lacks.of(co.others_told(&task, url))?;
+        let link = LinkArgs::here(place, &folder).and_then(|from| {
+            LinkArgs::gathered(&co, &github, &task, (opened.read.clone(), from))
+        });
+        if let Some(link) = lacks.of(link.map_err(CompanyError::from))? {
+            lacks.of(co.unlinkable(task.as_str(), &link).map_or(Ok(()), Err))?;
+        }
+        if let Some(answers) = answers {
+            lacks.of(co.may_answer(&github, at, &rows, &answers.given))?;
+        }
+        drop(co);
+        let filled = match (filled, lacks.none()) {
+            (Ok(filled), Ok(())) => filled,
+            (filled, lacks) => {
+                let gaps = filled.err().map(|gaps| gaps.to_string());
+                let lacks = lacks.err().map(|lacks| lacks.to_string());
+                let all: Vec<String> = gaps.into_iter().chain(lacks).collect();
+                let all = all.join("\n");
+                if is_new {
+                    ctx.out.print(format_args!(
+                        "{} is the form of {url}. Fill it in, then `co pr hand {url}` hands it in:\n{all}\n",
+                        path.display()
+                    ))?;
+                    return Ok(ExitCode::SUCCESS);
+                }
                 return Err(Refusal::new(format!(
-                    "nothing is handed in: fill in what {} lacks at {head}, then `co pr hand {url}` again.\n{gaps}",
+                    "nothing is handed in: fill in what {} lacks at {head}, and mend what else is named here, then `co pr \
+                     hand {url}` again.\n{all}",
                     path.display()
                 )));
             }
         };
-
-        // Each of these refuses before the first write.
-        let rules = place.lint_rules()?;
-        if let Some(refused) = linted.as_ref().and_then(|linted| linted.refused(&rules)) {
-            return Err(Refusal::new(format!(
-                "nothing is handed in: each of these is mended first:\n{refused}"
-            )));
-        }
-        co.may_say(filled.texts())?;
-        let open = co.open_rows(&task, &rows)?;
-        co.rows_answered(&task, Some(&url.clone().into()), open, &filled.points)?;
-        co.may_link(task.as_str(), url)?;
-        let from = LinkArgs::here(place, &folder)?;
-        let link = LinkArgs::gathered(&co, &github, &task, (opened.read.clone(), from))?;
-        if let Some(why) = co.unlinkable(task.as_str(), &link) {
-            return Err(why.into());
-        }
-        if let Some(answers) = &filled.answers {
-            co.may_answer(&github, at, &rows, &answers.given)?;
-        }
-        drop(co);
 
         let mut hands_in = HandsIn {
             ctx,
@@ -368,9 +402,9 @@ impl Command for HandArgs {
             folder,
         };
         Step::go(&mut hands_in)?;
-        ctx.out.print(format_args!(
+        hands_in.ctx.out.print(format_args!(
             "{url} is handed in at {}. After a push, `co pr hand {url}` brings it to the new head.\n",
-            link.pr.head_sha
+            hands_in.opened.read.head_sha
         ))?;
         Ok(ExitCode::SUCCESS)
     }

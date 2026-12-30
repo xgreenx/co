@@ -194,4 +194,28 @@ impl Company<'_> {
         let untold = self.untold_looks(&task, pr)?;
         Ok(untold.map_or(String::new(), |untold| untold.to_string()))
     }
+
+    /// Refused where another member took a row of `pr` and nobody told how to see it live, naming who has to: the author's
+    /// form asks for no such row.
+    pub fn others_told(
+        &self,
+        task_id: &TaskId,
+        pr: &PullRequestRef,
+    ) -> Result<(), CompanyError> {
+        if !self.asks_authors()? {
+            return Ok(());
+        }
+        let task = self.store.load(task_id.as_str())?;
+        let Some(mut untold) = self.untold_looks(&task, pr)? else {
+            return Ok(());
+        };
+        let own = task.names.get(task.member_id(&self.session.id));
+        untold
+            .rows
+            .retain(|(_, by)| by.is_some() && by.as_ref() != own);
+        match untold.rows.is_empty() {
+            true => Ok(()),
+            false => Err(Refusal::new(untold.to_string().trim_end()).into()),
+        }
+    }
 }

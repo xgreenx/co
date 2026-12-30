@@ -232,21 +232,6 @@ impl State {
         (!missing.is_empty()).then(|| missing.join("; "))
     }
 
-    /// How an open one stands, on one line: what `co pr state` says of its merge, its checks and what is missing.
-    pub fn in_short(&self) -> String {
-        let standing = &self.standing;
-        let draft = if standing.ci.draft { "draft; " } else { "" };
-        let missing = self
-            .missing()
-            .map(|missing| format!("; missing: {missing}"))
-            .unwrap_or_default();
-        format!(
-            "{draft}mergeable: {}; checks: {}{missing}",
-            standing.mergeable(),
-            standing.checks()
-        )
-    }
-
     /// The files the PR changes, read from `github` once for this state; none where GitHub may have cut the list short.
     pub(crate) fn files(
         &self,
@@ -277,6 +262,91 @@ impl State {
         let pin =
             judge.pin_of(&self.standing.pr.repo, || self.files(github), approvals)?;
         Ok(self.pin.get_or_init(|| pin))
+    }
+}
+
+/// What the kept answers do not tell of a pull request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Gap {
+    /// The files it changes, on which hangs whether a path waits for a check and whose merge it is.
+    Files,
+    /// Whether its tests passed: that hangs on a commit of its base.
+    Tests,
+    /// Which of the verdicts on it count at its head.
+    Reviews,
+    /// Whether one of the lines it changes waits for a check.
+    Lines,
+}
+
+impl fmt::Display for Gap {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Gap::Files => "the files it changes",
+            Gap::Tests => "whether its tests passed",
+            Gap::Reviews => "which reviews count at its head",
+            Gap::Lines => "whether a line it changes waits for a check",
+        })
+    }
+}
+
+/// When what is told of a pull request was read, where that is long ago.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OldReads {
+    /// Whether it merges.
+    pub merge: Option<At>,
+    /// Its checks.
+    pub checks: Option<At>,
+}
+
+/// Where a pull request stands by what was kept of GitHub's answers, with what those do not tell.
+#[derive(Clone, Debug)]
+pub struct Partly {
+    state: State,
+    gaps: Vec<Gap>,
+}
+
+impl Partly {
+    /// The state, where all of it is told.
+    fn whole(self) -> Option<State> {
+        self.gaps.is_empty().then_some(self.state)
+    }
+
+    /// Whether something keeps it from its merge, by what is told.
+    pub fn lacks_some(&self) -> bool {
+        let standing = &self.state.standing;
+        standing.merge.state == PrState::Open
+            && (standing.ci.draft
+                || standing.merge.blocks().next().is_some()
+                || standing.checks_mover().is_some()
+                || self.state.missing().is_some())
+    }
+
+    /// How it stands, on one line: what `co pr state` says of its merge, its checks and what is missing, with the time of
+    /// each of the `old` reads; then what is not told.
+    pub fn in_short(&self, old: &OldReads) -> String {
+        let standing = &self.state.standing;
+        if standing.merge.state != PrState::Open {
+            return standing.merge.state.to_string();
+        }
+        let read = |at: Option<At>| {
+            at.map(|at| format!(", as told at {at}"))
+                .unwrap_or_default()
+        };
+        let gaps: Vec<String> = self.gaps.iter().map(Gap::to_string).collect();
+        let parts = [
+            standing.ci.draft.then(|| "draft".to_owned()),
+            Some(format!(
+                "mergeable: {}{}",
+                standing.mergeable(),
+                read(old.merge)
+            )),
+            Some(format!("checks: {}{}", standing.checks(), read(old.checks))),
+            self.state
+                .missing()
+                .map(|missing| format!("missing: {missing}")),
+            (!gaps.is_empty()).then(|| format!("not told: {}", gaps.join(", "))),
+        ];
+        parts.into_iter().flatten().collect::<Vec<_>>().join("; ")
     }
 }
 
@@ -907,21 +977,37 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if settled || kept.merge.status == MergeStatus::Unknown {
             return Ok(None);
         }
-        let Some(paths) = kept.files.paths(pr)? else {
-            return Ok(None);
-        };
-        let Some(state) = self.kept_state(pr, kept)? else {
-            return Ok(None);
-        };
-        let files: Vec<Changed<'_>> =
-            paths.iter().map(|path| Changed::at(path)).collect();
-        let waits = self.waits(pr, &files, &state.approved.said);
-        let covers = self.is_owners(pr, &files, &state);
-        Ok(waits.map(|waits| State {
-            waits: Ok(waits),
-            covers: state.covers.clone().filter(|_| covers),
-            ..state
-        }))
+        Ok(self.partly(pr, kept)?.whole())
+    }
+
+    /// Where `pr` stands by what was `kept` of GitHub's answers and by the store as it is now, with what they do not tell.
+    pub fn partly<F: ChangedPaths, C: Carries>(
+        &self,
+        pr: &PullRequestRef,
+        kept: Kept<'_, F, C>,
+    ) -> Result<Partly, CompanyError> {
+        let paths = kept.files.paths(pr)?;
+        let Partly {
+            mut state,
+            mut gaps,
+        } = self.by_kept(pr, kept)?;
+        let covers = state.covers.take();
+        match paths {
+            None => gaps.push(Gap::Files),
+            // What a path waits for hangs on what the reviews say.
+            Some(_) if gaps.contains(&Gap::Reviews) => {}
+            Some(paths) => {
+                let files: Vec<Changed<'_>> =
+                    paths.iter().map(|path| Changed::at(path)).collect();
+                match self.waits(pr, &files, &state.approved.said) {
+                    Some(waits) => state.waits = Ok(waits),
+                    None => gaps.push(Gap::Lines),
+                }
+                let owners = self.is_owners(pr, &files, &state);
+                state.covers = covers.filter(|_| owners);
+            }
+        }
+        Ok(Partly { state, gaps })
     }
 
     /// Whether the merge of `pr`, which changes `files` and stands as `state` says, is the owner's, whatever the roles that
@@ -943,11 +1029,21 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     pub(crate) fn kept_state<F: ChangedPaths, C: Carries>(
         &self,
         pr: &PullRequestRef,
-        mut kept: Kept<'_, F, C>,
+        kept: Kept<'_, F, C>,
     ) -> Result<Option<State>, CompanyError> {
-        // Whether its tests passed hangs on a commit of its base, which is not kept.
-        if self.owes_tests(pr, kept.ci, kept.merge) {
-            return Ok(None);
+        Ok(self.by_kept(pr, kept)?.whole())
+    }
+
+    /// The same, with what of it is not told.
+    fn by_kept<F: ChangedPaths, C: Carries>(
+        &self,
+        pr: &PullRequestRef,
+        mut kept: Kept<'_, F, C>,
+    ) -> Result<Partly, CompanyError> {
+        let mut gaps = Vec::new();
+        let owes_tests = self.owes_tests(pr, kept.ci, kept.merge);
+        if owes_tests {
+            gaps.push(Gap::Tests);
         }
         let listing = self.store.as_ref().tasks()?;
         let at_head = (pr, &kept.ci.head);
@@ -959,7 +1055,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             at_head,
         ) {
             Ok(approved) => approved,
-            Err(MissingError::Carry(_)) => return Ok(None),
+            Err(MissingError::Carry(_)) => {
+                gaps.push(Gap::Reviews);
+                Approved {
+                    missing: Some(Vec::new()),
+                    ..Approved::default()
+                }
+            }
             Err(MissingError::GitHub(error)) => return Err(error.into()),
         };
         let Recorded {
@@ -970,7 +1072,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             is_of_several,
             asks_owner,
         } = self.recorded(pr, &kept.ci.head)?;
-        Ok(Some(State {
+        let state = State {
             at: kept.at,
             standing: Standing {
                 pr: pr.clone(),
@@ -987,12 +1089,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             tags,
             approved,
             holds: self.holds.on(pr),
-            tests: Company::<S>::is_unchecked(kept.ci, kept.merge)
+            tests: (!owes_tests && Company::<S>::is_unchecked(kept.ci, kept.merge))
                 .then(|| Tested::by_no_row(&pr.repo)),
             waits: Ok(None),
             files: OnceLock::new(),
             pin: OnceLock::new(),
-        }))
+        };
+        Ok(Partly { state, gaps })
     }
 
     /// The one of `paths` that still waits for a check of a reviewer, if any. None where that hangs on the lines `pr`

@@ -233,6 +233,8 @@ pub struct FakeGitHub {
     pub files: BTreeMap<String, Vec<String>>,
     /// The old path of each renamed path, as a PR's own file list gives it.
     pub renamed: BTreeMap<String, String>,
+    /// The paths that a PR's own file list gives as removed.
+    pub removed: BTreeSet<String>,
     /// The patch of each path that has one, as a PR's own file list gives it.
     pub patches: BTreeMap<String, String>,
     /// How many lines each path's patch adds and removes, by path; 1 where unnamed.
@@ -1273,10 +1275,10 @@ impl GitHub for FakeGitHub {
                 let previous = self.renamed.get(path).cloned();
                 FileDiff {
                     filename: path.clone(),
-                    status: if previous.is_some() {
-                        "renamed"
-                    } else {
-                        "modified"
+                    status: match previous {
+                        Some(_) => "renamed",
+                        None if self.removed.contains(path) => "removed",
+                        None => "modified",
                     }
                     .into(),
                     previous_filename: previous,

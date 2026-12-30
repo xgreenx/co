@@ -80,6 +80,7 @@ use crate::{
     entry::{
         End,
         Entry,
+        OURS,
         Out,
         Shut,
         State,
@@ -1299,6 +1300,15 @@ impl Runs {
             }
         }
         Ok(gone)
+    }
+
+    /// The runs of `command` that `co` itself added and that wait or go on.
+    pub fn added_by_co(&self, command: &[&str]) -> Result<Vec<Seen>, RunsError> {
+        let mut own = self.unsettled()?;
+        own.retain(|Seen { entry, state, .. }| {
+            state.open() && entry.what.owner == OURS && entry.what.command == command
+        });
+        Ok(own)
     }
 
     /// The runs that the job of `entry` does too, in the order in which it carries them.

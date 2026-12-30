@@ -13,6 +13,7 @@ use co_core::{
     ChangeShown,
     Event,
     InScope,
+    Joined,
     LookOpened,
     LookTaken,
     PANEL,
@@ -106,6 +107,17 @@ impl Case {
         added: &str,
         replaced: &str,
     ) -> Outcome<Result<(), NotHanded>> {
+        self.hands_from(&format!("local_{key}"), key, added, replaced)
+    }
+
+    /// The same where `key` asks from the session `from`.
+    fn hands_from(
+        &self,
+        from: &str,
+        key: &str,
+        added: &str,
+        replaced: &str,
+    ) -> Outcome<Result<(), NotHanded>> {
         let handed: Handed = serde_json::from_str(&format!(
             "{{\"read\":{{}},\"names\":null,\"added\":{added},\"replaced\":{replaced},\"kinds\":[]}}"
         ))?;
@@ -113,7 +125,7 @@ impl Case {
         let asking = Asking {
             name: self.directory.name_of(&member.parse()?),
             member: member.parse()?,
-            session: member.parse()?,
+            session: from.parse()?,
         };
         let giver = Giver {
             asking: &asking,
@@ -909,5 +921,53 @@ fn a_change_is_opened_and_shown_by_its_author_alone() -> Outcome {
         why(hands("developer", shows("C-0001", &second)?)?),
         format!("{link} shows C-0001: a change has one pull request.")
     );
+    Ok(())
+}
+
+/// A Claude session that joined as a member writes its own id into its lines. Breaks: know the asking member by its own id
+/// alone, or by its session alone; or take the line of a joined session from another member.
+#[test]
+fn an_author_hands_in_from_a_session_that_joined_as_it() -> Outcome {
+    let second = "0b2f4c1e-0000-4000-8000-000000000002";
+    let desk = Desk::open()?;
+    let joined = Joined {
+        claude_session: second.to_owned(),
+    };
+    desk.write_as("developer", joined)?;
+    let case = Case::of(desk)?;
+    let opened = || -> Outcome<ChangeOpened> {
+        Ok(ChangeOpened {
+            change: "C-0001".parse()?,
+            repo: REPO.parse()?,
+            branch: "brakes".to_owned(),
+            base: commit_id("b"),
+            head: commit_id(HEAD),
+        })
+    };
+    let line = |by: &str| -> Outcome<String> {
+        let event = Event {
+            at: AT.parse::<At>()?,
+            session: by.to_owned(),
+            body: opened()?.into(),
+        };
+        Ok(to_string(&[(
+            case.log(),
+            format!("{}\n", event.to_json()?),
+        )])?)
+    };
+    for by in [second, "local_developer"] {
+        let taken = case.hands_from(second, "developer", &line(by)?, "[]")?;
+        assert_eq!(taken, Ok(()), "{by}");
+    }
+    let refused = case.hands("peer", &line(second)?, "[]")?;
+    assert!(
+        matches!(refused, Err(NotHanded::Another { .. })),
+        "{refused:?}"
+    );
+
+    // The author that opened it from its first session is the same one in the second.
+    case.desk.write_as("developer", opened()?)?;
+    let again = case.hands_from(second, "developer", &line(second)?, "[]")?;
+    assert_eq!(again, Ok(()));
     Ok(())
 }

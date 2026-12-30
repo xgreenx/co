@@ -349,6 +349,12 @@ impl Directory {
             .is_some_and(|managers| managers.contains(member))
     }
 
+    /// The manager whose session `session` is; none where it is anybody else's.
+    pub fn manager_in(&self, session: &Session) -> Option<&str> {
+        self.member(session)
+            .filter(|member| self.is_manager(member))
+    }
+
     /// The company's manager: the standing one, else one of an open task.
     pub fn manager(&self) -> Option<&str> {
         let holders = self.holders(MANAGER);
