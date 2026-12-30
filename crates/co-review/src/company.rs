@@ -98,6 +98,7 @@ use co_store::{
         Roster,
         RosterError,
         Session,
+        TellsConversation,
     },
     spec,
     stamp::UtcDay as _,
@@ -426,6 +427,8 @@ pub struct Company<'a, S = Store> {
     pub stages: Box<dyn TellsStages + 'a>,
     /// What moves the members' rows on beside their own work.
     pub moves: Box<dyn TellsMoves + 'a>,
+    /// Which conversation the session acts from.
+    pub conversation: Box<dyn TellsConversation + 'a>,
 }
 
 impl<'a, S> Company<'a, S> {
@@ -443,6 +446,7 @@ impl<'a, S> Company<'a, S> {
             questions: Box::new(Untold),
             stages: Box::new(Untold),
             moves: Box::new(Untold),
+            conversation: Box::new(Untold),
         }
     }
 }

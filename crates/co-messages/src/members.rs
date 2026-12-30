@@ -676,4 +676,12 @@ impl Identify for Walk {
         );
         asking
     }
+
+    fn conversation(&self, caller: &Caller, roster: &Roster) -> Option<String> {
+        let chain = Pid(caller.pid).ancestors();
+        // As for its member: the pid may be another process's by now.
+        let same = Process(caller.pid).version() == Some(caller.pid_version);
+        let named = roster.conversation(&self.callers.records, &chain);
+        named.filter(|_| same)
+    }
 }

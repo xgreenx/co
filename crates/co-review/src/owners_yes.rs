@@ -117,6 +117,7 @@ impl OwnersYes {
                 judged: Vec::new(),
                 answered: Vec::new(),
                 back: Vec::new(),
+                act: None,
                 taken: None,
             };
             let task = task.id.clone();

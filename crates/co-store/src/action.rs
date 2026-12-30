@@ -1,6 +1,7 @@
 //! What a member does in one conversation: the act of a role on one thing.
 
 use std::{
+    collections::BTreeSet,
     fmt,
     num::NonZeroU8,
     str::FromStr,
@@ -184,6 +185,20 @@ impl Action {
             role: role.into(),
             act: Act::Review { change, seat: None },
         }
+    }
+
+    /// The change that it reviews, with the role that the review counts for; none for another act.
+    pub fn reviewed(&self) -> Option<(&ChangeName, &RoleKey)> {
+        match &self.act {
+            Act::Review { change, .. } => Some((change, &self.role)),
+            _ => None,
+        }
+    }
+
+    /// The role that its review counts for, where it is one of the change that has `names`.
+    pub fn reviews(&self, names: &BTreeSet<ChangeName>) -> Option<&RoleKey> {
+        let (change, role) = self.reviewed()?;
+        names.contains(change).then_some(role)
     }
 }
 

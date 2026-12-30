@@ -26,6 +26,7 @@ use crate::{
     roster::{
         Holding,
         Roster,
+        TellsConversation,
     },
     store::{
         ReadStore,
@@ -149,10 +150,11 @@ impl<'s> Endings<'s> {
 
     /// Whether the member with `session` may say how far what `named` names is, whose log is that of `task`: `roster` tells
     /// that its chat was given that last, and it is an act of the member's position. Of a row it is the work on it since its
-    /// last take, whoever took it; of a change nobody says it who wrote a part of that.
+    /// last take, whoever took it; of a change nobody says it who wrote a part of that, but from the conversation, as `runs`
+    /// tells, that was begun for its review.
     pub fn lets_sum_up(
         &mut self,
-        (roster, session): (&Roster, &str),
+        (roster, (session, runs)): (&Roster, (&str, &dyn TellsConversation)),
         task: &Task,
         named: &NamedAction,
     ) -> Result<bool, StoreError> {
@@ -187,6 +189,11 @@ impl<'s> Endings<'s> {
                     let own = task.member_id(session);
                     // A row of another task may have brought a part of it.
                     !self.store.tasks()?.has_written(change, own)
+                        || roster.reviews_apart(
+                            (session, runs),
+                            task,
+                            (change, action.role.as_str()),
+                        )
                 }
                 _ => true,
             };

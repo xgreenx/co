@@ -107,6 +107,7 @@ use co_review::{
         HeadLints,
         Holds,
         TellsStages,
+        Untold,
     },
     state::Kept,
 };
@@ -283,6 +284,7 @@ impl LiveLooks {
                 store: self.store.reading(),
                 moving: &self.moving,
             }),
+            conversation: Box::new(Untold),
         }
     }
 

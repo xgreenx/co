@@ -19,13 +19,17 @@ use co_core::{
     Finished,
     LookOpened,
     MANAGER,
+    NamesChange,
     PrSettled,
     PrUntagged,
     Refusal,
+    RoleKey,
     RoleNames,
     SECURITY_AUDITOR,
     TEAM_LEAD,
     TaskId,
+    Verdict,
+    VerdictAct,
     company::OWNER_WORD,
     daemon::Route,
 };
@@ -52,6 +56,7 @@ use co_store::{
         self,
         Directory,
         Session,
+        TellsConversation,
     },
     steps::StepRow,
     store::{
@@ -169,6 +174,11 @@ pub enum NotHanded {
         /// Why.
         why: String,
     },
+    /// A review that says it is apart from any work, from another conversation than one that was begun for it.
+    #[error(
+        "only a conversation that was begun for the review of {0}, and knows nothing else, reviews it apart from the work"
+    )]
+    NotApart(String),
     /// A word that a row does not work which is not whole, or is about a row that can't fail.
     #[error("{0}")]
     Fails(String),
@@ -373,6 +383,8 @@ pub struct Giver<'g> {
     pub directory: &'g Directory,
     /// The store, whose lines a write may repeat.
     pub store: &'g ReadStore,
+    /// Which conversation it hands in from.
+    pub conversation: &'g dyn TellsConversation,
 }
 
 impl Giver<'_> {
@@ -435,6 +447,7 @@ impl Giver<'_> {
             {
                 return Err(self.poses(verdict.role.as_str()));
             }
+            Body::Verdict(verdict) => self.may_review(task, path, verdict)?,
             Body::Message(message) if !self.stands_as(message.role.as_str()) => {
                 return Err(self.poses(message.role.as_str()));
             }
@@ -509,6 +522,43 @@ impl Giver<'_> {
         self.holds(Hands::of(&event.body), path, event.body.kind())
     }
 
+    /// Refused where `verdict` says that it is a review apart from any work, and the conversation that this member's chat runs
+    /// was not begun for that review alone.
+    fn may_review(
+        &self,
+        task: &str,
+        path: &str,
+        verdict: &Verdict,
+    ) -> Result<(), NotHanded> {
+        if verdict.act != Some(VerdictAct::Review) {
+            return Ok(());
+        }
+        let task = self.store.shared(task);
+        let task = task.map_err(|error| NotHanded::unread(path, error))?;
+        let subject = verdict.subject.of(&task).first();
+        match subject.change() {
+            Some(change) => self.is_apart(&task, path, (&change, &verdict.role)),
+            None => Err(NotHanded::NotApart(subject.to_string())),
+        }
+    }
+
+    /// Refused where the conversation that this member's chat runs was not begun for the review of `change` in `role` alone.
+    fn is_apart(
+        &self,
+        task: &Task,
+        path: &str,
+        (change, role): (&impl NamesChange, &RoleKey),
+    ) -> Result<(), NotHanded> {
+        let staff = self.store.roster();
+        let staff = staff.map_err(|error| NotHanded::unread(path, error))?;
+        let own = self.asking.member.as_str();
+        match staff.reviews_apart((own, self.conversation), task, (change, role.as_str()))
+        {
+            true => Ok(()),
+            false => Err(NotHanded::NotApart(change.to_string())),
+        }
+    }
+
     /// Refused where `allows` refuses this member the record of a change of `task`.
     fn may_change(
         &self,
@@ -557,8 +607,8 @@ impl Giver<'_> {
     ) -> Result<bool, NotHanded> {
         let roster = self.store.roster();
         let roster = roster.map_err(|error| NotHanded::unread(path, error))?;
-        let by = (&*roster, self.asking.member.as_str());
-        let lets = Endings::of(self.store).lets_sum_up(by, task, named);
+        let by = (self.asking.member.as_str(), self.conversation);
+        let lets = Endings::of(self.store).lets_sum_up((&roster, by), task, named);
         lets.map_err(|error| NotHanded::unread(path, error))
     }
 
@@ -797,6 +847,11 @@ impl Giver<'_> {
                 false => Err(another),
             };
         }
+        if let Some(review) = row.reviews_apart() {
+            let task = self.store.shared(task);
+            let task = task.map_err(|error| NotHanded::unread(path, error))?;
+            self.is_apart(&task, path, review)?;
+        }
         match row.role() {
             // A manager reviews by a subagent it ran.
             Some(role) if !self.stands_as(role.as_str()) && !self.has(MANAGER) => {
@@ -813,6 +868,10 @@ impl Giver<'_> {
             roster::Change::FOLDER => {
                 match NotHanded::reads::<roster::Change>(path, line)? {
                     roster::Change::Other => return Err(NotHanded::unknown(path)),
+                    // The daemon alone says what it began: a member would write its own proof.
+                    roster::Change::Holds(holds) if holds.begun => {
+                        return self.holds(Hands::Daemon, path, "holds");
+                    }
                     // What a chat was given says who may speak of it.
                     roster::Change::Holds(holds) => {
                         let mut roles = holds.actions.iter().map(|one| one.role.as_str());
