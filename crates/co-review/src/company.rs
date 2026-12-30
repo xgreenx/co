@@ -1514,8 +1514,8 @@ impl Company<'_> {
         })
     }
 
-    /// The open row of `task_id` that `named` gives, where this session's member has it already: as a take of it alone. A row
-    /// of the piece that begins in another conversation still does. One whose conversation is stored, while the member runs
+    /// The open row of `task_id` that `named` gives, where this session's member has it already, with the other open rows of its
+    /// piece that the member has. One that begins in another conversation still does, and is given alone. One whose conversation is stored, while the member runs
     /// another that does not know it, goes on in its own, which this writes down.
     pub fn has_taken(
         &mut self,
@@ -1538,27 +1538,17 @@ impl Company<'_> {
         Ok(Some(took))
     }
 
-    /// The same where the member's chat runs the conversation of the row, with the other open rows of its piece that the member
-    /// has; none where the row goes on in another one. Nothing is written down.
+    /// The same where the member's chat runs the conversation of the row; none where it goes on in another one. Nothing is
+    /// written down.
     pub fn at_home(
         &self,
         task_id: &TaskId,
         named: &str,
     ) -> Result<Option<Took>, CompanyError> {
-        let Some((mut took, None)) = self.its_take(task_id, named)? else {
-            return Ok(None);
-        };
-        if took.anew {
-            return Ok(None);
-        }
-        let plan = self.store.plan(task_id.as_str())?;
-        let piece = took.task.piece_of(took.row.id()).into_iter();
-        let others = piece.filter(|one| *one != took.row.id());
-        let others = others.filter_map(|one| plan.open_row(one));
-        took.joined = others
-            .filter(|row| self.its_builder(&took.task, row).is_ok())
-            .collect();
-        Ok(Some(took))
+        Ok(match self.its_take(task_id, named)? {
+            Some((took, None)) if !took.anew => Some(took),
+            _ => None,
+        })
     }
 
     /// The open row of `task_id` that `named` gives, where this session's member has it, and the conversation that its chat
@@ -1589,10 +1579,17 @@ impl Company<'_> {
             Some(member) => self.elsewhere((member, &roster), [of.clone()])?.remove(&of),
             None => None,
         };
+        let mut joined = Vec::new();
+        if !anew && leaves.is_none() {
+            let piece = task.piece_of(row.id()).into_iter();
+            let others = piece.filter(|one| *one != row.id());
+            joined.extend(others.filter_map(|one| plan.open_row(one)));
+            joined.retain(|row| self.its_builder(&task, row).is_ok());
+        }
         let took = Took {
             task,
             row: row.clone(),
-            joined: Vec::new(),
+            joined,
             gone: Vec::new(),
             anew,
         };
