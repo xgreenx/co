@@ -825,6 +825,16 @@ fn a_row_that_ends_a_second_time_opens_its_followers_again() {
     }
 }
 
+/// Break: leave out a row that its state held, and nobody wakes its owner.
+#[test]
+fn the_owner_of_a_held_row_hears_once_it_is_opened() {
+    let desk = Desk::waits(&["| Mark | dry-developer | | held (until run 128) |"]);
+    assert_eq!(desk.heard(), []);
+    desk.after(&["| Mark | dry-developer | | open |"]);
+    assert_eq!(desk.heard(), [told(DEVELOPER, OPENED)]);
+    assert_eq!(desk.heard(), [], "a later pass");
+}
+
 /// Break: look for a name in the plans alone, and a row whose line left its plan holds its followers for good.
 #[test]
 fn a_row_that_ended_and_left_its_plan_opens_what_waited_for_it() {

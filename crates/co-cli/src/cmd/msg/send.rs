@@ -148,8 +148,9 @@ impl BodyFile {
 pub struct Send {
     /// The piece of work it is about: a row as `T-0001/Menu`, the review of a request in a role as `<link>#developer`, or a
     /// draft of a design as `architect/draft/T-0001/Menu/1`.
-    /// Whoever works on it reads it, now or when somebody takes it on. Else a member's name or local_… id, a role, or
-    /// manager.
+    /// Whoever works on it reads it, now or when somebody takes it on. Else a team lead, or manager.
+    /// A question beside any row goes to `<role>/research/T-0001/<row or subject>`; a worker's name
+    /// and a role are refused where a chat of that role answers such questions.
     pub to: String,
     /// The message; - reads standard input.
     #[arg(long)]

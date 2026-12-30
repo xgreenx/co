@@ -207,6 +207,30 @@ impl<G: GitHub> OpenPulls<G> {
     }
 }
 
+/// Tells which open request a branch has.
+pub trait OfBranch: Send + Sync {
+    /// The open request of `branch` in `repo` at `now`, that of a fork aside; none where it has none.
+    fn on_branch(
+        &self,
+        of: (&Repo, &str),
+        now: Timestamp,
+    ) -> Result<Option<PullRequestRef>, GitHubError>;
+}
+
+impl<G: GitHub + Send + Sync> OfBranch for OpenPulls<G> {
+    fn on_branch(
+        &self,
+        (repo, branch): (&Repo, &str),
+        now: Timestamp,
+    ) -> Result<Option<PullRequestRef>, GitHubError> {
+        let open = self.at(repo, now)?;
+        let mut own = open.iter().filter(|one| !one.fork);
+        Ok(own
+            .find(|one| one.branch == branch)
+            .map(|one| one.pr.clone()))
+    }
+}
+
 impl<G: GitHub + Send + Sync> Hears for OpenPulls<G> {
     /// A run that goes on changes nothing: its end has an event of its own.
     fn hear(&self, event: &GitHubEvent) {
@@ -554,6 +578,12 @@ impl<'l> Look<'l> {
         self.roster.goes_on(self.index.open(), pr)
     }
 
+    /// The first row that `pr` is for, where a message about it goes; none where it names none.
+    fn piece(&self, pr: &PullRequestRef) -> Option<String> {
+        let mut rows = self.index.open().rows_for(pr);
+        rows.find_map(|(task, rows)| Some(format!("{}/{}", task.id, rows.first()?)))
+    }
+
     /// Whether the author's own review of the draft `pr` approves the commit of `tip`. One of an earlier commit counts where
     /// `carried` takes it on; at a commit that no look has seen yet, one of that commit alone does.
     fn finished(&self, pr: &PullRequestRef, tip: &Tip, carried: &Carried) -> bool {
@@ -711,6 +741,7 @@ impl<'l> Look<'l> {
         Nearest {
             shared: Shared(change.shares(into)),
             author: self.author(&into.pr).map(|(_, name)| name),
+            piece: self.piece(&into.pr),
             into,
         }
     }

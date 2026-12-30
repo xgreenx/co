@@ -41,6 +41,7 @@ use co_core::{
     Sha,
     System,
     TestPath as _,
+    WholeSteps,
 };
 use co_sys::OwnFolder as _;
 
@@ -50,6 +51,7 @@ use crate::{
         has_functions,
     },
     kept::{
+        CodeAbove,
         Held,
         Known,
         KnownPiece,
@@ -58,8 +60,20 @@ use crate::{
         Said,
         Since,
         Text,
+        code::{
+            News,
+            Printing,
+        },
         mark,
     },
+};
+
+mod by_name;
+
+pub use by_name::{
+    ByName,
+    List,
+    ToldCode,
 };
 
 /// The title of the callers that changed too and stand in the change.
@@ -165,7 +179,9 @@ impl fmt::Display for Section {
             }
             Section::Called => "What its added lines call, whole",
             Section::Callers => "Who calls what it changes, whole",
-            Section::Types => "The types that these functions name",
+            Section::Types => {
+                "The types that the changed functions and their callers name"
+            }
             Section::Tests => "Its tests and test data",
             Section::Named => "Files that it names and leaves as they are",
             Section::Above => "Further up the call stack",
@@ -678,7 +694,7 @@ pub struct Beside {
     pub called: Vec<String>,
     /// The functions that call what it touches, and what of that is not known.
     pub callers: Vec<String>,
-    /// The types that the changed functions, those they call and their callers name.
+    /// The types that the changed functions and their direct callers name.
     pub types: Vec<String>,
     /// The functions two steps up the call stack and more, each step with its types.
     pub above: Vec<String>,
@@ -695,6 +711,9 @@ pub struct Beside {
 pub struct Room {
     /// The most of a whole review.
     pub length: ReviewLength,
+    /// Up to which step up the call stack callers stand whole; none where the change stands alone, with nothing of the code
+    /// around it.
+    pub callers: Option<WholeSteps>,
     /// The bytes that its other texts take, such as the form.
     pub taken: usize,
 }
@@ -712,7 +731,8 @@ pub struct Head<'a> {
 
 impl Head<'_> {
     /// What stands there beside `diff`, by what `answer` says of its code. Where that lacks something the text says so: a name
-    /// without callers may have some. The code beside it stands whole as far as `room` goes, what is nearest to the change first.
+    /// without callers may have some. The code beside it stands whole as far as `room` goes, what is nearest to the change first, and
+    /// callers up to the step that it names; each caller further up is told by its place.
     /// It is chosen the same for a reader who has what is `held`, and only what is new to them is told.
     pub fn beside(
         &self,
@@ -722,11 +742,18 @@ impl Head<'_> {
         held: Option<&Held>,
     ) -> Result<Beside, Refusal> {
         let changed = OfFile::all(diff);
-        let reaches = match answer {
+        let is_alone = room.callers.is_none();
+        let steps = room.callers.unwrap_or(WholeSteps::UpTo(0));
+        let known = match answer {
             Some(Answer::Reaches(reaches)) => Some(reaches),
             Some(Answer::NoIndex { .. }) | None => None,
         };
-        let groups = reaches.map(Group::all).unwrap_or_default();
+        let reaches = known.filter(|_| !is_alone);
+        let groups = reaches
+            .map(|reaches| Group::all(reaches, steps))
+            .unwrap_or_default();
+        let (beyond, groups): (Vec<_>, Vec<_>) =
+            groups.into_iter().partition(|group| group.is_beyond(steps));
         let calls = groups.iter().flat_map(|group| &group.pieces);
         let at = Files {
             clone: self.clone.path(),
@@ -734,7 +761,10 @@ impl Head<'_> {
             runner: &System::default(),
         };
         let paths = Paths::of(at.paths().map_err(Refusal::of)?);
-        let named = Head::named(&changed, &paths);
+        let named = match is_alone {
+            true => Vec::new(),
+            false => Head::named(&changed, &paths),
+        };
         let sizes = at.sizes(named.iter().copied()).map_err(Refusal::of)?;
         let mut small = NAMED;
         let (named, left_out): (Vec<&str>, Vec<&str>) =
@@ -765,10 +795,14 @@ impl Head<'_> {
         let most = room.length.bytes();
         let too_long = match own > most {
             true => format!(
-                "The change and its form alone take about {} tokens, more than the {} of one review, so what stands around it is \
-                 told by a line each. A smaller request reads better.\n\n",
+                "The change and its form alone take about {} tokens, more than the {} of one review{}. A smaller request reads \
+                 better.\n\n",
                 room.length.tokens_in(own),
-                room.length.tokens_in(most)
+                room.length.tokens_in(most),
+                match is_alone {
+                    true => "",
+                    false => ", so what stands around it is told by a line each",
+                }
             ),
             false => String::new(),
         };
@@ -806,14 +840,38 @@ impl Head<'_> {
             .map(|one| one.text.len());
         let taken = taken.sum::<usize>() + complete(true).map_or(0, |told| told.len());
         let left = free.saturating_sub(taken);
-        let (whole, short) = shown.whole(groups, &texts, left);
-        // It is the first of all groups, so the lines of no other take its room.
-        let near = short
+        let is_near = |group: &&Group<'_>| group.step == Some(OfStep::Callers(1));
+        // The direct callers take their room first, then the places of those further up, then all other code.
+        let lines_left = left / LINES;
+        let lines: usize = groups.iter().map(Group::size_of_lines).sum();
+        let near = groups.iter().find(is_near).map(|group| {
+            let others = lines - group.size_of_lines();
+            shown.size(group, &texts) + others.min(lines_left)
+        });
+        let further: Vec<&Group<'_>> = beyond
             .iter()
-            .find(|group| group.step == Some(OfStep::Callers(1)));
-        unnamed += near.map_or(0, |group| group.unnamed(left / LINES));
-        let without_code = near.map_or(0, |group| group.pieces.len());
-        let callers_here = [complete(near.is_none()), self.cut(without_code, unnamed)];
+            .filter(|group| group.is_of_callers())
+            .collect();
+        let frames: usize = further.iter().map(|group| group.size_of_frame()).sum();
+        let first = near.filter(|size| size + frames <= left);
+        let first = first.unwrap_or(lines.min(lines_left));
+        let left_places = left.saturating_sub(first + frames);
+        let places = Group::all_in_lines(further.iter().copied(), left_places);
+        let told: usize = places.iter().map(|one| one.text.len()).sum();
+        let left_code = left.saturating_sub(told);
+        let (whole, short) = shown.whole(groups, &texts, (left_code, lines_left));
+        // It is the first of its groups, so the lines of no other take its room.
+        let near = short.iter().find(is_near);
+        let near_place = further.iter().copied().find(is_near);
+        unnamed += near.map_or(0, |group| group.unnamed(lines_left));
+        unnamed += near_place.map_or(0, |group| group.unnamed(left_places));
+        let count = |group: Option<&Group<'_>>| group.map_or(0, |one| one.pieces.len());
+        let callers_here = [
+            is_alone.then(|| self.alone(known)),
+            complete(near.or(near_place).is_none()),
+            Head::by_level(count(near_place)),
+            self.cut(count(near), unnamed),
+        ];
         let callers_here: Vec<String> = callers_here.into_iter().flatten().collect();
 
         let mut known = Known::default();
@@ -843,6 +901,7 @@ impl Head<'_> {
         };
         let called = of(Section::Called, &mut shown);
         let callers = match (answer, reaches) {
+            _ if is_alone => Vec::new(),
             (_, Some(reaches)) => Head::unknown(reaches),
             (Some(Answer::NoIndex { why: Some(why), .. }), None) => {
                 vec![self.untold(why)]
@@ -878,7 +937,17 @@ impl Head<'_> {
                 self.pr
             )
             .into());
-            lines.extend(Group::all_in_lines(&short, left / LINES));
+            lines.extend(Group::all_in_lines(&short, lines_left));
+        }
+        if let (WholeSteps::UpTo(last), false) = (steps, further.is_empty()) {
+            let names = further.iter().flat_map(|group| &group.pieces);
+            lines.push(format!(
+                "\nCallers stand whole here up to step {last} by the level that is set, not for the length. Each one further up \
+                 stands by the place of its call: {}, prints it whole.\n",
+                self.code_of(names.map(|piece| piece.name))
+            )
+            .into());
+            lines.extend(places);
         }
         let lines = shown.untold(lines);
         let callers_here = shown.untold(callers_here.into_iter().map(Text::from));
@@ -891,14 +960,16 @@ impl Head<'_> {
             placed.map(KnownPiece::from).collect()
         };
         let whole_pieces = pieces(&whole);
-        let view = [whole_pieces.clone(), pieces(&short)].concat();
+        let view = [whole_pieces.clone(), pieces(&short), pieces(&beyond)].concat();
         known.pieces.extend(whole_pieces);
         known.told.extend(shown.known.told);
         known.placed = shown.known.placed;
         known.changed = OfFile::touched(&changed).map(str::to_owned).collect();
         let mut begins = String::new();
         if let Some(mut since) = shown.since {
-            callers.extend(since.follows(&view, &texts, &mut shown.lines));
+            // Nothing is known here of what stands around a change that is shown alone.
+            let around = (!is_alone).then_some(&*view);
+            callers.extend(since.follows(around, &texts, &mut shown.lines));
             let paths: BTreeSet<&str> = OfFile::touched(&changed).collect();
             callers.extend(since.taken_back(&paths));
             known.pieces = since.pieces(&view, known.pieces);
@@ -982,6 +1053,41 @@ impl Head<'_> {
         ))
     }
 
+    /// The command that prints the code of the first of `names`, ready to run, and where: it reads the commit of the clone that it
+    /// is typed in. The reviewed code chose them, so the shell gets
+    /// each as one word; one that can't be a word is left out.
+    fn code_of<'n>(&self, names: impl Iterator<Item = &'n str>) -> String {
+        let names = names.filter_map(|name| shlex::try_quote(name).ok());
+        let names: Vec<_> = names.take(USES).collect();
+        let names = match names.is_empty() {
+            true => "<name>".to_owned(),
+            false => names.join(" "),
+        };
+        format!(
+            "`co code {names}`, typed in a clone of {} at {}",
+            self.pr.repo, self.commit
+        )
+    }
+
+    /// That nothing of the code around the change stands here, and what prints it for the names that `known` has.
+    fn alone(&self, known: Option<&Reaches>) -> String {
+        let names = known.into_iter().flat_map(|reaches| &reaches.changed);
+        format!(
+            "The change stands here without the code around it: {}, prints a function with its callers and its types.\n\n",
+            self.code_of(names.map(|one| one.name.as_str()))
+        )
+    }
+
+    /// That so many direct callers stand by their places, since the level takes none whole.
+    fn by_level(places: usize) -> Option<String> {
+        (places > 0).then(|| {
+            format!(
+                "By the level that is set the code of {places} direct callers is left out: their places stand under \"{}\".\n\n",
+                Section::Lines
+            )
+        })
+    }
+
     /// That the code of so many callers is left out for the length, and that so many are not even named; none where all is
     /// here.
     fn cut(&self, without_code: usize, unnamed: usize) -> Option<String> {
@@ -1025,6 +1131,10 @@ struct Shown<'h> {
     known: Known,
     /// What its reader holds of an earlier look.
     since: Option<Since<'h>>,
+    /// What its reader holds of the code of a folder.
+    above: Option<&'h CodeAbove>,
+    /// What it printed of that.
+    printing: Printing,
 }
 
 impl<'h> Shown<'h> {
@@ -1037,6 +1147,8 @@ impl<'h> Shown<'h> {
             lines: known.lines,
             known: Known::default(),
             since: None,
+            above: None,
+            printing: Printing::default(),
         }
     }
 
@@ -1072,6 +1184,12 @@ impl<'h> Shown<'h> {
     /// Those of `lines` of `text`, which the file at `path` holds, that stand nowhere before, each with its number: so no
     /// line of a file reads as a head of the text. A word tells where the others are left out; none where all are.
     fn adds(&mut self, path: &str, text: &str, lines: Range<usize>) -> Option<String> {
+        if let Some(above) = self.above
+            && let News::Since(news) = above.tells((path, text), &lines, &mut self.lines)
+        {
+            self.printing.spares = true;
+            return news;
+        }
         if let Some(since) = &mut self.since {
             return since.tells((path, text), lines, &mut self.lines);
         }
@@ -1098,13 +1216,13 @@ impl<'h> Shown<'h> {
         adds.then_some(code)
     }
 
-    /// Those of `groups` that stand whole within `left` bytes, and the others, for each piece of which there is a line. What
+    /// Those of `groups` that stand whole within `left` bytes, and the others, whose lines take `lines_left` of them. What
     /// has no room leaves it to those behind it, but nothing of a step up stands whole above one that does not.
     fn whole<'g>(
         &self,
         groups: Vec<Group<'g>>,
         texts: &BTreeMap<String, String>,
-        left: usize,
+        (left, lines_left): (usize, usize),
     ) -> (Vec<Group<'g>>, Vec<Group<'g>>) {
         let mut lines: usize = groups.iter().map(Group::size_of_lines).sum();
         let mut taken = 0;
@@ -1112,7 +1230,7 @@ impl<'h> Shown<'h> {
         groups.into_iter().partition(|group| {
             let others = lines - group.size_of_lines();
             let with = taken + self.size(group, texts);
-            let fits = with + others.min(left / LINES) <= left;
+            let fits = with + others.min(lines_left) <= left;
             let whole = fits && !(is_cut && group.step.is_some());
             if whole {
                 (lines, taken) = (others, with);
@@ -1127,6 +1245,13 @@ impl<'h> Shown<'h> {
     fn size(&self, group: &Group<'_>, texts: &BTreeMap<String, String>) -> usize {
         let code = |piece: &Piece<'_>| -> usize {
             let text = texts.get(&piece.at.file).map_or("", String::as_str);
+            if let Some(above) = self.above {
+                let at = (piece.at.file.as_str(), text);
+                let mut shown = Lines::default();
+                if let News::Since(news) = above.tells(at, &piece.lines(), &mut shown) {
+                    return news.map_or(0, |news| news.len());
+                }
+            }
             let lines = (1..).zip(text.lines());
             let lines = lines.skip(piece.lines().start.saturating_sub(1));
             let lines = lines.take(piece.lines().len());
@@ -1223,6 +1348,14 @@ enum OfStep {
     Types(usize),
 }
 
+impl OfStep {
+    fn number(self) -> usize {
+        match self {
+            OfStep::Callers(number) | OfStep::Types(number) => number,
+        }
+    }
+}
+
 /// What stands beside a change for one reason: all of it with its code, or each by a line.
 #[derive(Clone, Debug)]
 struct Group<'a> {
@@ -1249,8 +1382,9 @@ impl<'a> Group<'a> {
     }
 
     /// Those whose code stands beside the change, the one that is kept the longest first; none of them is empty. Of what is
-    /// further away the callers go before the types: there are few of them, and types without end.
-    fn all(reaches: &'a Reaches) -> Vec<Group<'a>> {
+    /// further away the callers go before the types: there are few of them, and types without end. The types that the direct
+    /// callers name stand by themselves where `callers` leaves those out.
+    fn all(reaches: &'a Reaches, callers: WholeSteps) -> Vec<Group<'a>> {
         let types = |added: bool| {
             let named = reaches.named.iter();
             named.filter(move |one| one.is_type && one.added == added)
@@ -1259,7 +1393,8 @@ impl<'a> Group<'a> {
             let named = reaches.named.iter();
             named.filter(move |one| !one.is_type && one.added == added)
         };
-        let near_types = reaches.steps.first().into_iter();
+        let near = usize::from(callers.takes(1));
+        let near_types = reaches.steps.iter().take(near);
         let near_types = near_types.flat_map(|step| &step.types);
         let mut steps = (1..).zip(&reaches.steps).map(|(number, step)| Group {
             section: match number {
@@ -1288,11 +1423,11 @@ impl<'a> Group<'a> {
             ),
             Group::named(
                 Section::Types,
-                "Types that the called functions and the callers name",
-                reaches.types.iter().chain(near_types),
+                "Types that the direct callers name",
+                near_types,
             ),
         ]);
-        let far = (2..).zip(reaches.steps.iter().skip(1));
+        let far = (1..).zip(&reaches.steps).skip(near);
         groups.extend(far.map(|(number, step)| {
             let title = format!("Types that step {number} up names");
             Group {
@@ -1307,6 +1442,16 @@ impl<'a> Group<'a> {
         ));
         groups.retain(|group| !group.pieces.is_empty());
         groups
+    }
+
+    /// Whether it stands further up than `callers` takes.
+    fn is_beyond(&self, callers: WholeSteps) -> bool {
+        self.step.is_some_and(|step| !callers.takes(step.number()))
+    }
+
+    /// Whether it holds the callers of a step.
+    fn is_of_callers(&self) -> bool {
+        matches!(self.step, Some(OfStep::Callers(_)))
     }
 
     /// What uses a changed type or constant, which lines alone tell; none where nothing does.
@@ -1333,6 +1478,15 @@ impl<'a> Group<'a> {
         format!("\n### {}: {}\n", self.title, self.pieces.len())
     }
 
+    /// The bytes at most that it takes in lines beside those of its pieces: its head, and how many have none.
+    fn size_of_frame(&self) -> usize {
+        self.head().len() + Group::more(self.pieces.len()).len()
+    }
+
+    fn more(count: usize) -> String {
+        format!("- {count} more\n")
+    }
+
     /// The bytes that it takes with a line for each piece.
     fn size_of_lines(&self) -> usize {
         // With what stands around it each takes three bytes more.
@@ -1355,6 +1509,9 @@ impl<'a> Group<'a> {
             let reads = code.is_some();
             let code =
                 code.and_then(|(text, lines)| shown.adds(&piece.at.file, text, lines));
+            if reads {
+                shown.printing.has(piece.into());
+            }
             let again = shown.tells_again(self.section, piece);
             told.extend(match code {
                 Some(code) => Some(format!("\n#### {piece}\n{code}")),
@@ -1364,6 +1521,9 @@ impl<'a> Group<'a> {
                 }
                 None if shown.since.is_some() => {
                     Some(format!("\n#### {piece}, whose code you have\n"))
+                }
+                None if shown.above.is_some() => {
+                    Some(format!("\n#### {piece}: still the same as above\n"))
                 }
                 None => Some(format!("\n#### {piece}, shown above\n")),
             });
@@ -1375,8 +1535,14 @@ impl<'a> Group<'a> {
     }
 
     /// Those of `groups`, one behind the other, within `left` bytes.
-    fn all_in_lines(groups: &[Group<'a>], mut left: usize) -> Vec<Text<'a>> {
-        let each = groups.iter().flat_map(|group| {
+    fn all_in_lines<'g>(
+        groups: impl IntoIterator<Item = &'g Group<'a>>,
+        mut left: usize,
+    ) -> Vec<Text<'a>>
+    where
+        'a: 'g,
+    {
+        let each = groups.into_iter().flat_map(|group| {
             let told = group.in_lines(left);
             left = left.saturating_sub(told.iter().map(|one| one.text.len()).sum());
             told
@@ -1390,7 +1556,7 @@ impl<'a> Group<'a> {
         told.extend(self.lines(left));
         let more = self.unnamed(left);
         if more > 0 {
-            told.push(format!("- {more} more\n").into());
+            told.push(Group::more(more).into());
         }
         told
     }

@@ -19,6 +19,7 @@ use co_fixtures::tasks::{
 };
 use co_store::{
     action::{
+        Act,
         Action,
         Endings,
         NamedAction,
@@ -55,8 +56,9 @@ fn an_action_has_one_text() {
         "architect/draft/T-0001/Menu/1",
         "security-auditor/agree/T-0001",
         "developer/look/T-0001/Menu",
+        "architect/research/T-0001/Menu",
+        "architect/research/T-0001/Menu.fire",
         "architect/ask/M-0001",
-        "developer/ask/costs/0a1b2c",
         "developer/bake/T-0001/Menu",
     ] {
         let action: Action = text.parse().expect(text);
@@ -72,11 +74,18 @@ fn an_action_has_one_text() {
         "developer/T-0001/Menu",
         "developer/work/Menu",
         "developer/draft/T-0001/Menu",
-        "developer/ask/../../keys",
+        "developer/research/T-0001",
+        "developer/research/../../keys",
         "developer/work/T-0001/..",
         "developer/work/T-0001/Menu/",
         "../work/T-0001/Menu",
-        "developer/ask/a word",
+        "developer/research/T-0001/a word",
+        "developer/research/T-0001/a/b",
+        "developer/research/T-0001/$(id)",
+        "developer/research/T-0001/`id`",
+        "developer/research/T-0001/a;b",
+        "developer/research/T-0001/--help",
+        "developer/research/T-0001/Меню",
         "/work/T-0001/Menu",
         "a developer/work/T-0001/Menu",
         "developer/review/acme/shop",
@@ -90,6 +99,17 @@ fn an_action_has_one_text() {
         let refused = text.parse::<Action>().expect_err(text);
         assert!(refused.to_string().contains("names no action"), "{refused}");
     }
+}
+
+/// Break: let a name of any length pass, and the disk refuses the file of the conversation once its chat's process has ended.
+#[test]
+fn the_name_of_a_research_is_short() {
+    let named = |length: usize| {
+        let name = "a".repeat(length);
+        format!("developer/research/T-0001/{name}").parse::<Action>()
+    };
+    named(Act::RESEARCH_NAME).expect("the longest name");
+    named(Act::RESEARCH_NAME + 1).expect_err("a longer one");
 }
 
 /// Breaks: build a key that does not read back, and the line of who was given it is refused.
@@ -180,6 +200,10 @@ fn the_tasks_tell_whose_a_row_is_and_what_is_over() -> Result<(), Box<dyn Error>
     assert!(over(&work("developer", "Fee"))?);
     assert!(over(&work("developer", "Gone"))?);
     assert!(!over(&request.to_string())?);
+    let asks = |on: &str| format!("architect/research/{task}/{on}");
+    assert!(!over(&asks("Menu"))? && !over(&asks("fire"))?);
+    assert!(over(&asks("Fee"))?, "its row is done");
+    assert!(over("architect/research/T-0999/Menu")?);
     assert!(!over("developer/ask/M-1")?);
     let settled = PrSettled {
         url: pull(URL).into(),
@@ -304,6 +328,43 @@ fn a_review_keeps_its_summary_and_its_holder_once_a_request_shows_it()
             let lets = Endings::of(store).lets_sum_up(by, &of, named)?;
             assert_eq!(lets, has, "{chat} {named}");
         }
+    }
+    Ok(())
+}
+
+/// Breaks: tell the work on another row than the command names; drop the review from which a run names a row; or look for the
+/// member by its session, which no command names.
+#[test]
+fn a_command_is_started_from_what_its_conversation_was_begun_for()
+-> Result<(), Box<dyn Error>> {
+    let own = "local_developer";
+    let (work, review) = ("developer/work/T-0001/Menu", "developer/review/C-0001");
+    let from = |begun: &str,
+                row: Option<&str>|
+     -> Result<Option<String>, Box<dyn Error>> {
+        let lines = [
+            format!(
+                r#"{{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "{own}", "name": "dry-developer", "role": "developer"}}"#
+            ),
+            format!(
+                r#"{{"v": 1, "kind": "began", "at": "2026-12-17T10:34:00+00:00", "session": "{own}", "conversation": "c-1", "empty": true}}"#
+            ),
+            format!(
+                r#"{{"v": 1, "kind": "holds", "at": "2026-12-17T10:35:00+00:00", "session": "{own}", "conversation": "c-1", "actions": ["{begun}"], "begun": true}}"#
+            ),
+        ];
+        let roster: Roster = format!("{}\n", lines.join("\n")).parse()?;
+        let task = "T-0001".parse()?;
+        let action = roster.started_from("dry-developer", row.map(|row| (&task, row)));
+        Ok(action.map(ToString::to_string))
+    };
+    for (begun, row, told) in [
+        (work, None, Some(work)),
+        (work, Some("Menu"), Some(work)),
+        (work, Some("Till"), None),
+        (review, Some("Menu"), Some(review)),
+    ] {
+        assert_eq!(from(begun, row)?.as_deref(), told, "{begun} {row:?}");
     }
     Ok(())
 }

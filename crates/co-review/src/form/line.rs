@@ -83,6 +83,12 @@ impl FromStr for Answers {
         let mut answers = Answers::default();
         for line in text.lines().filter(|line| !line.trim().is_empty()) {
             let wrong = |why: Refusal| Refusal::new(format!("`{line}`: {why}"));
+            let said = line.split_once('=').map(|(_, said)| said.trim());
+            if said.is_some_and(|said| BLANKS.contains(&said)) {
+                return Err(wrong(Refusal::new(
+                    "this is the blank: put your answer there",
+                )));
+            }
             match line.split_once('=') {
                 Some((COMPONENT, holds)) => {
                     answers.holds.push(holds.parse().map_err(wrong)?);
@@ -140,7 +146,7 @@ impl Kind {
     fn takes(self) -> &'static str {
         match self {
             Kind::Trace => LINE_OR_WHY,
-            Kind::Bond => "<what you compared, in words>",
+            Kind::Bond => COMPARED,
             Kind::Answer => HELD,
             Kind::Finding => FIXED,
         }
@@ -151,6 +157,10 @@ impl Kind {
 const ENDS: &str = "EOF";
 /// The answer to a question or a trace, as the line with a blank shows it.
 const LINE_OR_WHY: &str = "<one file:line, or a reason in words>";
+/// The answer to a bond, as it shows that.
+const COMPARED: &str = "<what you compared, in words>";
+/// What a call shows where an answer in its writer's own words is to stand.
+const BLANKS: [&str; 3] = [COMPONENT_HOLDS, LINE_OR_WHY, COMPARED];
 /// The one judgement of an author's answer that an approve in a line gives.
 const HELD: &str = "held";
 /// The one judgement of an earlier finding that it gives.
@@ -250,6 +260,11 @@ impl ReviewForm {
             says
         })
         .map_err(FormError::Unwritten)?;
+        // The reason of an earlier call stands for a check that did not pass.
+        let mut checks = self.checks.iter().filter_map(|raw| raw.says::<Check>());
+        if line.critical.is_none() && checks.all(|check| check.passed == Some(true)) {
+            self.critical = None;
+        }
         Ok(())
     }
 

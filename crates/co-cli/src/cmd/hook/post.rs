@@ -28,6 +28,7 @@ use std::{
 
 use clap::Args;
 use co_core::{
+    GitDir,
     Home,
     HookRoom,
     Lenient,
@@ -57,6 +58,7 @@ use co_messages::{
         OpenRoute,
     },
 };
+use co_review::own_piece::GoesOn;
 use co_sys::{
     OwnFolder as _,
     PlainFile as _,
@@ -65,6 +67,10 @@ use jiff::Timestamp;
 use serde::{
     Deserialize,
     Serialize,
+};
+use sha2::{
+    Digest as _,
+    Sha256,
 };
 use thiserror::Error;
 
@@ -115,6 +121,8 @@ const DEADLINE: Duration = Duration::from_secs(2);
 const LAST_ACT: Duration = Duration::from_secs(6);
 /// The folder in the home's cache of one file per Claude conversation: how the daemon's message log stood at its last ask.
 const CURSORS: &str = "co/post";
+/// What the mark of a clone begins with whose piece was looked at.
+const PIECE: &str = "piece.of.";
 /// What separates the parts of one hook's text.
 pub(crate) const GAP: &str = "\n\n";
 
@@ -151,6 +159,29 @@ impl HookAdditions<'_> {
         ));
     }
 
+    /// Adds the line that names `co code` where `call`, from a shell in `cwd`, searches for a name that it prints, within the room
+    /// left after `added`.
+    pub(crate) fn add_code(
+        &self,
+        call: Option<&ToolCall>,
+        cwd: Option<&str>,
+        added: &mut Vec<String>,
+    ) {
+        let mut room = HookRoom::hook();
+        room.take(&added.join(GAP));
+        let lines = Lines::of(self.home);
+        let line = call.and_then(|call| {
+            let fits = |line: &str| room.take(&format!("{GAP}{line}"));
+            lines.names_code(
+                self.company,
+                self.conversation,
+                (call, cwd),
+                (self.home, fits),
+            )
+        });
+        added.extend(line);
+    }
+
     /// Adds the questions of `runs` for `ended`, returning the room still free after them.
     pub(crate) fn add_questions(
         &self,
@@ -167,6 +198,47 @@ impl HookAdditions<'_> {
             added.push(question);
         }
         room
+    }
+
+    /// Adds, once for each branch of a clone, that the file which `call` wrote is of another piece than the chat works on, within
+    /// the room left after `added`. What the daemon did not answer or could not tell yet, as of a branch
+    /// without an open request, or what found no room, is asked again at the next one.
+    pub(crate) fn add_piece(&self, call: &ToolCall, added: &mut Vec<String>) {
+        let clone = call.written().and_then(Path::parent).and_then(GitDir::of);
+        let Some(clone) = clone else {
+            return;
+        };
+        let head = fs::read_to_string(clone.own().join("HEAD")).unwrap_or_default();
+        let Some(branch) = head.trim_end().strip_prefix("ref: refs/heads/") else {
+            return;
+        };
+        // One name on the disk, short enough for it.
+        let place = format!("{}\n{branch}", clone.checkout().display());
+        let mark = format!("{PIECE}{}", hex::encode(Sha256::digest(place)));
+        let lines = Lines::of(self.home);
+        if lines.is_marked(self.conversation, &mark) {
+            return;
+        }
+        let line = match self.company.edits_strange((&clone, branch), DEADLINE) {
+            Ok(GoesOn::Unknown) => return,
+            Ok(whose) => whose.elsewhere(),
+            Err(error) => {
+                tracing::debug!(%error, "whether an edit is of the piece that the chat works on is not known");
+                return;
+            }
+        };
+        let mut room = HookRoom::hook();
+        room.take(&added.join(GAP));
+        if line
+            .as_ref()
+            .is_some_and(|line| !room.take(&format!("{GAP}{line}")))
+        {
+            return;
+        }
+        added.extend(line);
+        if let Err(error) = lines.mark(self.conversation, &mark) {
+            tracing::warn!(%error, "co hook post: the look at a clone's piece is not marked");
+        }
     }
 
     /// Adds a live note for `steps`, within the room left after `added`.
@@ -628,6 +700,10 @@ impl PostHook {
                     call: input.call(),
                 };
                 additions.add_lines(&refused, call.as_ref(), &mut added);
+                additions.add_code(call.as_ref(), input.cwd.as_deref(), &mut added);
+                if let Some(call) = &call {
+                    additions.add_piece(call, &mut added);
+                }
                 let mut room = additions.add_questions(&runs, &ended, &mut added);
                 let mut steps: Vec<Brought<'_>> =
                     input.step(call.as_ref()).into_iter().collect();

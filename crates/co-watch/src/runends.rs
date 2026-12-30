@@ -19,6 +19,7 @@ use std::{
 use co_core::{
     At,
     Build,
+    DEVELOPER,
     MANAGER,
     Refusal,
     Sha,
@@ -48,7 +49,13 @@ use co_run::{
     State,
     What,
 };
-use co_store::order::Subtask;
+use co_store::{
+    action::{
+        Act,
+        Action,
+    },
+    order::Subtask,
+};
 use co_sys::Load;
 use jiff::{
     SignedDuration,
@@ -154,12 +161,38 @@ impl RunEnds {
         (&what.owner, &what.clone, what.commit.as_ref())
     }
 
-    /// The row that `what` is for; none where its asker named none.
-    fn row(what: &What) -> Option<Subtask> {
-        Some(Subtask {
-            task: what.task.clone()?,
-            row: what.row.clone()?,
+    /// The piece of work that `what` was started from: its asker's chat worked on it, or its asker named its row. None where
+    /// neither is known.
+    fn piece(what: &What) -> Option<Action> {
+        let from = what.action.as_ref().and_then(|action| action.parse().ok());
+        from.or_else(|| {
+            let row = Subtask {
+                task: what.task.clone()?,
+                row: what.row.clone()?,
+            };
+            Some(Action::work(DEVELOPER, row))
         })
+    }
+
+    /// `texts` to `owner`, of the runs that were started from `piece`, where they wait for whoever works on it.
+    fn tell(
+        (owner, piece): (String, Option<Action>),
+        texts: &[String],
+        wake: Wake,
+    ) -> Tell {
+        let row = piece.as_ref().and_then(|piece| match &piece.act {
+            Act::Work(row) => Some(row.clone()),
+            _ => None,
+        });
+        let to = match (piece, &row) {
+            (_, Some(row)) => To::piece(owner, [row.clone()]),
+            (Some(piece), None) => To::action(owner, piece),
+            (None, None) => To::from(owner),
+        };
+        Tell {
+            of: row.map(Matter::Row),
+            ..Tell::notice(to, texts.join("\n\n"), wake)
+        }
     }
 
     /// What the owner of a hold reads once its turn came.
@@ -430,15 +463,7 @@ impl Duty for RunEnds {
         let slow = self.slow(&open, &unread, told, now);
         let anew = RunEnds::compiled_anew(ended.iter().copied());
         let server = RunEnds::slow_server(open.iter().chain(&over), told);
-        // A session that a task names and the staff never hired, such as the first one of a new company, hears at its
-        // session, which no name of the staff stands for.
         let directory = self.staff.members()?.directory;
-        let session = |owner: &str| {
-            let mut named = directory.names.iter();
-            named
-                .find(|(session, name)| *session == owner || *name == owner)
-                .map(|(session, _)| session.clone())
-        };
         let mut tells: Vec<Tell> = self.staff.read(|_, roster| {
             let began = begun.iter().filter(|(id, _)| !told.begun.contains(id)).map(
                 |(_, (entry, started))| {
@@ -462,16 +487,16 @@ impl Duty for RunEnds {
                 Some((&seen.entry.what, self.told(seen)?, wake))
             });
             // What is of one piece is one message, which waits there.
-            let mut texts: BTreeMap<(String, Option<Subtask>), (Vec<String>, Wake)> =
+            let mut texts: BTreeMap<(String, Option<Action>), (Vec<String>, Wake)> =
                 BTreeMap::new();
             let addressed = began.chain(hangs).chain(slow).chain(over).filter_map(
                 |(what, text, wake)| {
                     let owner = &what.owner;
                     let address = match roster.member(owner) {
                         Some(_) => owner.clone(),
-                        None => session(owner)?,
+                        None => directory.hears(owner)?.to_owned(),
                     };
-                    Some(((address, RunEnds::row(what)), text, wake))
+                    Some(((address, RunEnds::piece(what)), text, wake))
                 },
             );
             for (to, text, wake) in addressed {
@@ -483,10 +508,7 @@ impl Duty for RunEnds {
             }
             let tells = texts.into_iter();
             tells
-                .map(|((owner, row), (texts, wake))| Tell {
-                    of: row.clone().map(Matter::Row),
-                    ..Tell::notice(To::piece(owner, row), texts.join("\n\n"), wake)
-                })
+                .map(|(to, (texts, wake))| RunEnds::tell(to, &texts, wake))
                 .collect()
         })?;
         tells.extend(server);

@@ -21,6 +21,7 @@ use co_core::{
     ReviewLength,
     Scope,
     Sha,
+    WholeSteps,
     daemon::ask,
 };
 use co_github::{
@@ -44,7 +45,10 @@ use co_review::{
 };
 use co_session::shown::ShownCall;
 use co_store::{
-    action::NamedAction,
+    action::{
+        Action,
+        NamedAction,
+    },
     roster::Session,
     store::Store,
 };
@@ -57,6 +61,7 @@ use co_watch::calls::{
 use super::{
     diff::{
         DiffArgs,
+        Reader,
         ToRead,
     },
     form::{
@@ -105,6 +110,10 @@ pub struct SeatArgs {
     /// did.
     #[arg(long, requires = "url", conflicts_with = "part")]
     whole: bool,
+    /// Print all of the change with callers whole up to this step up the call stack, in place of the level of the settings: 0
+    /// for their places alone, 1 for the direct callers, 2 and so on, or all.
+    #[arg(long, value_name = "level", requires = "url", conflicts_with = "part")]
+    callers: Option<WholeSteps>,
 }
 
 /// The head of the form in what a take says.
@@ -262,8 +271,11 @@ impl Keeps {
 /// Who reads what a take prints.
 #[derive(Clone, Copy)]
 enum Reads {
-    /// The member that runs it, all of the change where `whole` says so.
-    Member { whole: bool },
+    /// The member that runs it, all of the change where `whole` says so or `callers` names a level.
+    Member {
+        whole: bool,
+        callers: Option<WholeSteps>,
+    },
     /// A chat that it is laid into afterwards, which may fail.
     Chat,
 }
@@ -378,7 +390,10 @@ impl SeatArgs {
         (taken, owed): (Taken, &str),
         by: Reads,
     ) -> Result<Option<Gave>, Refusal> {
-        let whole = matches!(by, Reads::Member { whole: true });
+        let (whole, callers) = match by {
+            Reads::Member { whole, callers } => (whole || callers.is_some(), callers),
+            Reads::Chat => (false, None),
+        };
         let Taken {
             change,
             said,
@@ -386,6 +401,8 @@ impl SeatArgs {
             action,
             moves: _,
         } = taken;
+        let role = action.as_ref().and_then(Action::reviewed);
+        let reader = Reader::of(role.map(|(_, role)| role), callers);
         // The seat is taken by now, and the review can go on without it.
         let summary = action
             .as_ref()
@@ -458,7 +475,7 @@ impl SeatArgs {
             pull,
             (&said, reads),
             (printed, follows),
-            earlier.base(),
+            (reader, earlier.base()),
         );
         let (text, given) = match text {
             Ok(ToRead {
@@ -582,7 +599,10 @@ impl Command for SeatArgs {
         let owed = taken.action.clone().map(NamedAction::Key);
         let owed = owed.map(|action| place.owed_at(&action)).transpose()?;
         let owed = owed.unwrap_or_default();
-        let by = Reads::Member { whole: self.whole };
+        let by = Reads::Member {
+            whole: self.whole,
+            callers: self.callers,
+        };
         SeatArgs::tells((place, store), &mut *ctx.out, (taken, &owed), by)?;
         Ok(ExitCode::SUCCESS)
     }

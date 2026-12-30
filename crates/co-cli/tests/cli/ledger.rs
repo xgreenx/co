@@ -2731,24 +2731,21 @@ fn a_replacing_decision_tells_whom_it_no_longer_holds_for_and_rings_nobody() -> 
     let company = || reach("company", None, "replaced");
     let task = |rows| reach(&desk.task, Some(rows), "task");
     let other = || reach("acme/other", None, "replaced");
+    let [a, b] = ["A", "B"].map(|row| format!("{}/{row}", desk.task));
     let cases = [
         (task("A"), company(), vec![]),
         (task("A"), task("all"), vec![]),
         (task("A"), task("A"), vec![]),
-        (task("A"), task("B"), vec!["local_developer"]),
-        (task("all"), task("A"), vec!["local_architect"]),
-        (
-            task("all"),
-            other(),
-            vec!["local_architect", "local_developer"],
-        ),
+        (task("A"), task("B"), vec![a.as_str()]),
+        (task("all"), task("A"), vec![b.as_str()]),
+        (task("all"), other(), vec![a.as_str(), b.as_str()]),
         (task("A"), reach(&garden, Some("A"), "task"), vec![]),
         (
             task("A"),
             reach(&garden, Some("B"), "task"),
-            vec!["local_developer"],
+            vec![a.as_str()],
         ),
-        (task("all"), its_repo(), vec!["local_architect"]),
+        (task("all"), its_repo(), vec![b.as_str()]),
         (company(), task("A"), vec![]),
     ];
     for (before, now, released) in cases {

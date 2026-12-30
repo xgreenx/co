@@ -12,9 +12,16 @@ use co_messages::envelope::{
     AnsweredBy,
     Kind,
 };
-use co_store::roster::{
-    Change,
-    Roster,
+use co_store::{
+    action::{
+        Act,
+        Action,
+        Endings,
+    },
+    roster::{
+        Change,
+        Roster,
+    },
 };
 
 use crate::{
@@ -28,7 +35,8 @@ use crate::{
 /// A member about to rest whose chat runs commands in its background.
 pub(crate) struct LastTurn {
     name: String,
-    session: String,
+    /// Where its chat reads the ask.
+    at: Option<Action>,
     commands: Vec<InBackground>,
 }
 
@@ -67,7 +75,7 @@ impl LastTurn {
             if !commands.is_empty() {
                 last_turns.push(LastTurn {
                     name: member.name.clone(),
-                    session: member.session.clone(),
+                    at: LastTurn::reads(session, roster, company)?,
                     commands: commands
                         .into_iter()
                         .map(|one| LastTurn::loggable(one, company))
@@ -76,6 +84,25 @@ impl LastTurn {
             }
         }
         Ok(last_turns)
+    }
+
+    /// The open row or research that the chat of `session` was begun for, where a message reaches it; none for another action,
+    /// whose place may be shut to messages by now.
+    fn reads(
+        session: &str,
+        roster: &Roster,
+        company: &Company<'_>,
+    ) -> Result<Option<Action>, Refusal> {
+        let begun = roster.begun_for(session);
+        let begun =
+            begun.filter(|one| matches!(one.act, Act::Work(_) | Act::Research(_)));
+        let Some(action) = begun else {
+            return Ok(None);
+        };
+        let over = Endings::of(company.reader()?)
+            .is_over(action)
+            .map_err(Refusal::of)?;
+        Ok((!over).then(|| action.clone()))
     }
 
     /// The same command, without its line where that holds a credential.
@@ -97,8 +124,12 @@ impl LastTurn {
              each of these now that no open request or owed answer of yours needs, and start no other:\n{}\nIf somebody needs what one waits for, say so in your answer.",
             self.list()
         );
-        company.tell(&self.session, text, Kind::Ask(AnsweredBy::Words))?;
-        Ok(())
+        match &self.at {
+            Some(at) => company
+                .tell(&at.to_string(), text, Kind::Ask(AnsweredBy::Words))
+                .map(drop),
+            None => Ok(()),
+        }
     }
 
     /// The commands, a line each.
@@ -111,9 +142,13 @@ impl LastTurn {
 
 impl fmt::Display for LastTurn {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let asked = match &self.at {
+            Some(_) => "it is asked to end them first",
+            None => "what it works on is not known, so nobody asked it to end them",
+        };
         writeln!(
             f,
-            "the chat of {} runs commands in its background, and the end of each wakes it; it is asked to end them first:\n{}",
+            "the chat of {} runs commands in its background, and the end of each wakes it; {asked}:\n{}",
             self.name,
             self.list()
         )

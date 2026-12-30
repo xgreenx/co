@@ -143,8 +143,11 @@ impl<G: GitHub> Teller<G> {
         let freed = self.freed(pr, settlement);
         if settlement.state == PrState::Closed {
             for (waited, freed) in freed? {
-                let base = settlement.base.clone();
-                self.say(&waited, &url, &Told::Closed { freed, base })?;
+                // Each of them is a piece of its own, at which its word lies.
+                for one in freed {
+                    let (freed, base) = (vec![one], settlement.base.clone());
+                    self.say(&waited, &url, &Told::Closed { freed, base })?;
+                }
             }
             return Ok(());
         }
@@ -182,7 +185,9 @@ impl<G: GitHub> Teller<G> {
             }
         }
         for (waited, freed) in freed? {
-            self.say(&waited, &url, &merged(freed))?;
+            for one in freed {
+                self.say(&waited, &url, &merged(vec![one]))?;
+            }
             if let Some((_, once)) =
                 linker.as_ref().filter(|(linked, _)| linked.to == waited.to)
             {

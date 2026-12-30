@@ -1,7 +1,10 @@
 //! When a member goes on in the conversation that it has, and when it begins an empty one.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs,
     time::Duration,
 };
@@ -14,6 +17,7 @@ use co_core::{
     Finished,
     ForWhom,
     Left,
+    LookLater,
     MANAGER,
     PrRow,
     PrSettled,
@@ -85,7 +89,7 @@ use crate::fixture::{
 };
 
 /// When `co` first heard of a conversation, before [`LATER`].
-const HEARD: &str = "2026-12-17T10:30:00+00:00";
+pub(crate) const HEARD: &str = "2026-12-17T10:30:00+00:00";
 /// The rule that exchanges the chats of `members`.
 fn exchanged(members: ForWhom) -> Exchanges {
     Exchanges {
@@ -98,7 +102,7 @@ fn exchanged(members: ForWhom) -> Exchanges {
 const CLEARED: &str = "2026-12-17T11:30:00+00:00";
 
 /// A desk where `served` begin anew, with dev-row and dev-two on the staff.
-fn desk(served: ForWhom) -> Outcome<Desk> {
+pub(crate) fn desk(served: ForWhom) -> Outcome<Desk> {
     let desk = Desk::open()?.starting_fresh(served);
     for key in ["dev-row", "dev-two"] {
         desk.hire(key, "developer", "claude")?;
@@ -179,7 +183,7 @@ impl Desk {
     }
 
     /// The conversation that `key` runs is given the work on `rows`, as their take writes it down.
-    fn gives(&self, key: &str, rows: &[&str]) -> Outcome {
+    pub(crate) fn gives(&self, key: &str, rows: &[&str]) -> Outcome {
         let work = |row: &&str| {
             let row = Subtask {
                 task: self.id().clone(),
@@ -191,7 +195,7 @@ impl Desk {
     }
 
     /// The same of `actions`.
-    fn gives_actions(&self, key: &str, actions: Vec<Action>) -> Outcome {
+    pub(crate) fn gives_actions(&self, key: &str, actions: Vec<Action>) -> Outcome {
         let roster = Roster::of(self.store())?;
         let running = roster
             .running
@@ -261,7 +265,7 @@ fn ahead(row: &str) -> Wanted {
 }
 
 /// The take of `row` by dev-row.
-fn takes(row: &str) -> Taken {
+pub(crate) fn takes(row: &str) -> Taken {
     Taken {
         role: "developer".to_owned(),
         member: "local_dev-row".to_owned(),
@@ -495,6 +499,98 @@ fn a_row_taken_again_goes_on_in_the_conversation_that_knows_it() -> Outcome {
     desk.gives("dev-row", &["A", "B"])?;
     assert!(!desk.begins_anew("A")?);
     assert_eq!(desk.over()?, [""; 0]);
+    Ok(())
+}
+
+/// Dev-row has row A, and in the conversation of something else it writes a word on that: it links the request, says that more is
+/// to come, or judges its own request from a review. Breaks: take such a word for work on A, and it goes on over the memory of the
+/// other piece; or leave it there where no stored conversation knows it.
+#[test]
+fn a_word_on_a_row_makes_no_conversation_the_one_of_that_row() -> Outcome {
+    let url = "https://github.com/acme/shop/pull/12";
+    let named: Body = PrRow {
+        url: pull(url).into(),
+        row: "A".to_owned(),
+        beside: Vec::new(),
+    }
+    .into();
+    let later: Body = LookLater {
+        row: "A".to_owned(),
+        requests: BTreeSet::new().into(),
+        comes: "The second half.".to_owned(),
+    }
+    .into();
+    let judged: Body = Verdict {
+        subject: subject(url).into(),
+        sha: Some(commit_id(&"a".repeat(40))),
+        ..verdict_of("developer", Decision::Approve)
+    }
+    .into();
+    let set = "for = \"all\"\nbegins = \"exchange-begins.jsonl\"\n";
+    let (work, review) = ("a row", "developer/review/acme/shop#21");
+    for (word, begun_for, stored) in [
+        (&named, work, false),
+        (&named, work, true),
+        (&later, work, true),
+        (&judged, review, true),
+    ] {
+        let build = tempfile::tempdir()?;
+        let desk = desk(ForWhom::Every(Every::All))?;
+        let desk = desk.with_settings(build.path(), "exchange.toml", set)?;
+        let taken = "dev-row (took; was free (developer))";
+        desk.plan(&[("A", taken, "any", "open"), ("C", taken, "any", "done")])?;
+        desk.write_as("dev-row", takes("A"))?;
+        desk.write_as("dev-row", linked(url))?;
+        desk.write_as("dev-row", named.clone())?;
+        desk.write_as("dev-row", takes("C"))?;
+        desk.begins("dev-row", "c-1", HEARD, false)?;
+        if stored {
+            desk.gives("dev-row", &["A"])?;
+        }
+        desk.begins("dev-row", "c-2", HEARD, true)?;
+        let desk = desk.later();
+        match begun_for == review {
+            true => desk.gives_actions("dev-row", vec![review.parse()?])?,
+            false => desk.gives("dev-row", &["C"])?,
+        }
+        desk.write_as("dev-row", word.clone())?;
+        let took = desk.co("dev-row").has_taken(desk.id(), "A")?;
+        let case = format!("{}, stored: {stored}", word.kind());
+        assert!(took.ok_or("it is taken")?.anew, "{case}");
+        let took = [format!("took row `A` of {}", desk.task)];
+        assert_eq!(desk.over()?, took, "{case}");
+    }
+    Ok(())
+}
+
+/// The daemon begins a conversation for the first row of a piece alone. Break: ask only whether it was given the row itself, and
+/// each row of the piece goes on in one of its own.
+#[test]
+fn the_rows_of_a_piece_go_on_in_one_conversation() -> Outcome {
+    let build = tempfile::tempdir()?;
+    let set = "for = \"all\"\nbegins = \"exchange-begins.jsonl\"\n";
+    let desk = desk(ForWhom::Every(Every::All))?;
+    let desk = desk.with_settings(build.path(), "exchange.toml", set)?;
+    let taken = "dev-row (took; was free (developer))";
+    let open = |row| (row, taken, "any", "open");
+    desk.plan(&["A", "B", "C", "D"].map(open))?;
+    let joins = |row: &str, first: &str| Taken {
+        said: TakeSaid {
+            joins: Some(first.to_owned()),
+            ..TakeSaid::default()
+        },
+        ..takes(row)
+    };
+    for take in [takes("A"), joins("B", "A"), joins("C", "B"), takes("D")] {
+        desk.write_as("dev-row", take)?;
+    }
+    desk.begins("dev-row", "c-1", HEARD, true)?;
+    let desk = desk.later();
+    desk.gives("dev-row", &["A"])?;
+    for (row, anew) in [("B", false), ("C", false), ("D", true)] {
+        let took = desk.co("dev-row").has_taken(desk.id(), row)?;
+        assert_eq!(took.ok_or("it is taken")?.anew, anew, "{row}");
+    }
     Ok(())
 }
 
@@ -996,14 +1092,14 @@ fn a_row_worked_on_without_a_take_is_known() -> Outcome {
 }
 
 /// The row in review comes back while the conversation knows the next one alone, as an exchange leaves it. Breaks: go on with it
-/// over the memory of the next one; go back where the row's conversation is not stored, or to a chat that nobody exchanges; write
-/// the way back twice; tell of no row ahead while the next one waits for its conversation, or of one where nobody exchanges; count
+/// over the memory of the next one, also where its own is stored nowhere; move a chat that nobody exchanges; write the way back
+/// twice; tell of no row ahead while the next one waits for its conversation, or of one where nobody exchanges; count
 /// it as another take; or say at the end of a turn to go on with it here.
 #[test]
 fn a_row_that_its_member_has_still_brings_its_conversation_back() -> Outcome {
     for (members, stored, comes_back) in [
         ("\"all\"", true, true),
-        ("\"all\"", false, false),
+        ("\"all\"", false, true),
         ("[]", true, false),
     ] {
         let build = tempfile::tempdir()?;
@@ -1058,7 +1154,7 @@ fn a_row_that_its_member_has_still_brings_its_conversation_back() -> Outcome {
             _ => None,
         });
         let went: Vec<_> = went.collect();
-        assert_eq!(went, vec![("A", "c-1"); usize::from(comes_back)]);
+        assert_eq!(went, vec![("A", next); usize::from(comes_back)]);
         assert_eq!(takes()?, before, "its take stands");
         assert_eq!(desk.over()?.len(), usize::from(comes_back));
     }

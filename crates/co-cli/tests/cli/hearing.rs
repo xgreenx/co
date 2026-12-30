@@ -114,6 +114,7 @@ use co_messages::{
 };
 use co_session::conversation::Reads;
 use co_store::{
+    action::Action,
     exchanges::Exchanges,
     log::LogRow as _,
     roster::{
@@ -1024,12 +1025,20 @@ struct Exchanged {
 }
 
 impl Chats for Exchanged {
-    fn next(&self) -> Result<Vec<Next>, Refusal> {
+    fn next(
+        &self,
+        _: &BTreeMap<String, Action>,
+        _: &dyn Fn(&str) -> bool,
+    ) -> Result<Vec<Next>, Refusal> {
         Ok(self.next.clone())
     }
 
     fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
         self.chat.keeps(session)
+    }
+
+    fn awaits(&self, _: &str) -> Result<(), Refusal> {
+        Ok(())
     }
 
     fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {

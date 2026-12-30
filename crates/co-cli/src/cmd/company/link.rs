@@ -46,9 +46,13 @@ use co_review::{
         LookWords,
         OneLine,
     },
+    pr_row::OpenRow,
 };
 
-use super::Post;
+use super::{
+    Post,
+    Rows,
+};
 use crate::{
     Checked,
     Command,
@@ -62,6 +66,7 @@ use crate::{
         },
     },
 };
+use co_review::own_piece::ActOn;
 
 /// Link a PR to a task as its author, from the checkout of its branch; on the task that links it already, in the
 /// place of a member who linked it wrongly. An outside author's PR links from a detached checkout at its head too.
@@ -215,6 +220,11 @@ impl Command for LinkArgs {
         )
     }
 
+    fn acts_on(&self) -> Option<ActOn> {
+        let work = ActOn::work().rows(&self.id, &self.row);
+        Some(work.change(self.url.clone().into()))
+    }
+
     fn run(
         self,
         ctx: &mut Context<'_>,
@@ -272,16 +282,17 @@ impl Command for LinkArgs {
         if let Some(decision) = decision {
             co.may_decide(&id, &url, decision)?;
         }
-        if named {
+        let links_more = !row.is_empty() || mends.is_some() || !points.is_empty();
+        if named && words.is_none() && answers.is_none() && !links_more {
             decided(co, &mut post)?;
-            let links_more = !row.is_empty() || mends.is_some() || !points.is_empty();
-            if words.is_none() && answers.is_none() && !links_more {
-                return Ok(ExitCode::SUCCESS);
-            }
+            return Ok(ExitCode::SUCCESS);
         }
         if let Some(words) = &words
             && co.links(&id, &url)?
         {
+            if named {
+                decided(co, &mut post)?;
+            }
             co.say_look(&id, &url, &row, words)?;
             post.out.print(co.asks_looks(&id, &url)?)?;
             return Ok(ExitCode::SUCCESS);
@@ -292,7 +303,14 @@ impl Command for LinkArgs {
             Some(_) => rows,
             None => co.rows_answered(&id, Some(&url.name()), rows, &points)?,
         };
+        if row.is_empty() {
+            place.in_chat_of((&id, rows.iter().map(OpenRow::id)), Some(url.name()))?;
+        }
         let linking = co.may_link(id.as_str(), &url)?;
+        // Nothing is written before the rows are found and their chat is asked for.
+        if named {
+            decided(co, &mut post)?;
+        }
         if linking == Linking::Again && !co.awaits_link(&id, &url.repo)? {
             post.out
                 .print(format_args!("{url} is linked to {id} already, by you.\n"))?;
@@ -358,12 +376,12 @@ impl Command for LinkArgs {
                  count; it records its review again.\n"
             ))?;
             let text = format!(
-                "{id}: {author} is the author of {url} now, in your place, and a verdict you gave there does \
-                 not count. If you review it, record your review again. If you wrote it, give no verdict: run \
-                 `co pr link {id} {url}` from the checkout of its branch before {author} self-reviews it."
+                "{id}: {author} is the author of {url} now, in place of {was}, and a verdict {was} gave there does \
+                 not count. If {was} wrote it, `co pr link {id} {url}` from the checkout of its branch sets that right, before \
+                 {author} self-reviews it."
             );
             Post::landed(
-                post.tell(&before, text, Kind::Notice),
+                post.tell_piece(co, Rows::none(task), text, Kind::Notice),
                 format!("the notice to {before}"),
             );
         }

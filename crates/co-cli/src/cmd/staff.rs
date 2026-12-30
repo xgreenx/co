@@ -459,7 +459,12 @@ impl CliCommand for StaffArgs {
                 }
                 if card.hook
                     && let Some(conversation) = input.session_id
-                    && let Err(error) = lines.renew(&conversation, read.role.as_deref())
+                    && let Err(error) = match input.source {
+                        Source::Resume => {
+                            lines.resume(&conversation, read.role.as_deref())
+                        }
+                        _ => lines.renew(&conversation, read.role.as_deref()),
+                    }
                 {
                     tracing::warn!(%error, "co staff card: the conversation keeps the marks of its lines");
                 }

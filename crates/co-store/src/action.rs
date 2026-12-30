@@ -78,8 +78,9 @@ pub enum Act {
     Agree(TaskId),
     /// The last look at what a row built, where it is live.
     Look(Subtask),
-    /// An answer that a role owes: by the first message of its thread, or by the duty that asks and what it asks about.
-    Ask(String),
+    /// The answers of a role on what the row of that name, or a subject of the task that no row has, asks of it. Whoever asks
+    /// types the subject, so [`Act::names_research`] bounds it.
+    Research(Subtask),
     /// An act that this version does not know, kept as it is written.
     Other {
         /// Its name.
@@ -123,6 +124,18 @@ impl fmt::Display for Short<'_> {
 }
 
 impl Act {
+    /// The most signs of the name of a research: a file is named by it, with an ending of its own.
+    pub const RESEARCH_NAME: usize = 64;
+
+    /// Whether `name` can be that of a research: letters, digits, `.`, `-` and `_` of ASCII, the first a letter or a digit. It
+    /// stands in commands to run and names a file.
+    pub fn names_research(name: &str) -> bool {
+        let is_sign = |sign: char| sign.is_ascii_alphanumeric() || ".-_".contains(sign);
+        name.len() <= Act::RESEARCH_NAME
+            && name.starts_with(|first: char| first.is_ascii_alphanumeric())
+            && name.chars().all(is_sign)
+    }
+
     /// The one of `kind` that is done `on` that.
     fn read(kind: &str, on: &str) -> Option<Act> {
         Some(match kind {
@@ -153,7 +166,11 @@ impl Act {
             }
             "agree" => Act::Agree(on.parse().ok()?),
             "look" => Act::Look(on.parse().ok()?),
-            "ask" => Act::Ask(on.to_owned()),
+            "research" => {
+                let subject: Subtask = on.parse().ok()?;
+                Act::names_research(&subject.row).then_some(())?;
+                Act::Research(subject)
+            }
             kind => Act::Other {
                 kind: kind.to_owned(),
                 on: on.to_owned(),
@@ -174,7 +191,7 @@ impl fmt::Display for Act {
             Act::Draft { row, seat } => write!(f, "draft/{row}/{seat}"),
             Act::Agree(task) => write!(f, "agree/{task}"),
             Act::Look(row) => write!(f, "look/{row}"),
-            Act::Ask(about) => write!(f, "ask/{about}"),
+            Act::Research(on) => write!(f, "research/{on}"),
             Act::Other { kind, on } => write!(f, "{kind}/{on}"),
         }
     }
@@ -197,11 +214,23 @@ impl Action {
         }
     }
 
-    /// The one of all that a conversation has `known` by which it is kept: its first row, which one member has at a time, else
-    /// the first of all. Two members may have reviewed one request, and each goes on in its own.
+    /// The questions to `role` on `subject`: a row, or another subject of its task.
+    pub fn research(role: impl Into<RoleKey>, subject: Subtask) -> Action {
+        Action {
+            role: role.into(),
+            act: Act::Research(subject),
+        }
+    }
+
+    /// Whether it is another one than `other`, and their texts differ only in case: a disk may take the files of both for one.
+    pub fn is_miswritten(&self, other: &Action) -> bool {
+        self != other && self.to_string().eq_ignore_ascii_case(&other.to_string())
+    }
+
+    /// The one of all that a conversation has `known` by which it is kept: the first, for which it was begun. That of a review is
+    /// never kept by a row that was taken in it, whose own lies there.
     pub fn keeper(known: &[Action]) -> Option<&Action> {
-        let mut rows = known.iter().filter(|one| matches!(one.act, Act::Work(_)));
-        rows.next().or(known.first())
+        known.first()
     }
 
     /// The change that it reviews, with the role that the review counts for; none for another act.
@@ -272,15 +301,16 @@ impl Action {
 }
 
 impl Act {
-    /// The row it is done on; none for an act on anything else.
+    /// The row it is done on, or the subject beside the rows that a research names; none for an act on anything else.
     pub fn row(&self) -> Option<&Subtask> {
         match self {
-            Act::Work(row) | Act::Draft { row, .. } | Act::Look(row) => Some(row),
-            Act::Review { .. }
-            | Act::Cover(_)
-            | Act::Agree(_)
-            | Act::Ask(_)
-            | Act::Other { .. } => None,
+            Act::Work(row)
+            | Act::Draft { row, .. }
+            | Act::Look(row)
+            | Act::Research(row) => Some(row),
+            Act::Review { .. } | Act::Cover(_) | Act::Agree(_) | Act::Other { .. } => {
+                None
+            }
         }
     }
 
@@ -292,7 +322,7 @@ impl Act {
             | Act::Draft { .. }
             | Act::Agree(_)
             | Act::Look(_)
-            | Act::Ask(_)
+            | Act::Research(_)
             | Act::Other { .. } => None,
         }
     }

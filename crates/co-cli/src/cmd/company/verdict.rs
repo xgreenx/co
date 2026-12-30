@@ -61,7 +61,6 @@ use co_review::{
         AskedAt,
         Callers,
         NoCallers,
-        Ring,
         ToReview,
     },
     change::{
@@ -106,6 +105,7 @@ use co_store::{
     task::{
         Carries,
         CarryError,
+        Of,
         ROUND,
         Task,
         Tasks as _,
@@ -125,6 +125,7 @@ use super::{
     Keys,
     Post,
     Recorded,
+    Rows,
     form::{
         Forms,
         HandIn,
@@ -146,6 +147,7 @@ use crate::{
         settings::kept::KeptChecks,
     },
 };
+use co_review::own_piece::ActOn;
 
 /// What a verdict begins with: the link of a pull request whose form is handed in, or the task of the thing judged.
 #[derive(Clone, Debug)]
@@ -291,6 +293,19 @@ impl Command for VerdictArgs {
             }
             (Judges::Of(_), _) => None,
         }
+    }
+
+    fn acts_on(&self) -> Option<ActOn> {
+        let change = match (&self.judges, &self.subject) {
+            (Judges::Form(pr), _) => pr.clone().into(),
+            (Judges::Of(_), Some(Second::Subject(subject))) => subject.change()?,
+            (Judges::Of(_), _) => return None,
+        };
+        // Without a decision it prints the questions alone, and one for a subagent is the manager's.
+        let is_given = matches!(self.judges, Judges::Form(_))
+            || self.said.decision.is_some()
+            || self.said.findings.is_some();
+        is_given.then(|| ActOn::judges(change))
     }
 
     fn run(
@@ -961,9 +976,9 @@ impl Given {
             self.linted(place, task, (pr, live.as_ref()), approves)
         };
         let weighed = co.weigh(github, &judgment, linted)?;
-        if let Some(Ring { member, text }) = weighed.rings {
-            let rung = Post { place, out }.tell(&member, text, Kind::Prompt);
-            Post::landed(rung, format!("telling {member}"));
+        if let (Some(text), Some(pr)) = (weighed.rings, pr) {
+            let told = Post { place, out }.tell_author(&co, pr, text);
+            Post::landed(told, format!("the word to the author of {pr}"));
         }
         let refused = weighed.refused;
         let tasks = match refused {
@@ -1097,16 +1112,6 @@ impl Given {
             );
         }
         // The verdict is recorded: what fails from here on is only said, so nobody gives it a second time.
-        for lifted in recorded.body.lifts.keys() {
-            let by = task.reviewer(member, recorded.body);
-            let text = format!(
-                "{by}'s review of {change} judged each finding of your changes there and ends it: read nothing again."
-            );
-            Post::landed(
-                post.tell(lifted, text, Kind::Notice),
-                format!("the word to {lifted} that its changes ended"),
-            );
-        }
         if let Some(critical) = critical {
             let lead = task.lead(&gone).unwrap_or(MANAGER);
             Post::landed(
@@ -1114,7 +1119,7 @@ impl Given {
                 format!("the word to {lead} why {change} is critical"),
             );
         }
-        let round = written.round(co.carry.as_mut(), &mut post).map(|left| {
+        let round = written.round(&mut co, &mut post).map(|left| {
             if left == Leaves::More {
                 leaves = Leaves::More;
             }
@@ -1189,7 +1194,7 @@ impl Written<'_> {
     /// the writer wakes. A verdict beside the seats moves nobody, and may leave its writer a message to send.
     fn round(
         &self,
-        carry: &mut dyn Carries<Error = CarryError>,
+        co: &mut Company<'_>,
         post: &mut Post<'_, '_>,
     ) -> Result<Leaves, Refusal> {
         let last = self.task.verdicts().next_back();
@@ -1200,7 +1205,7 @@ impl Written<'_> {
             Some(Decision::Approve) => {
                 let told = match self.change {
                     ChangeName::PullRequest(pr) => post.approved(pr),
-                    ChangeName::Number(_) => self.ready(carry, post),
+                    ChangeName::Number(_) => self.ready(co, post),
                 };
                 Post::landed(
                     told,
@@ -1213,7 +1218,7 @@ impl Written<'_> {
             Some(Decision::Changes) => self.later(post.out)?,
             None => {}
         }
-        self.notify(carry, post.out)?;
+        self.notify(co.carry.as_mut(), post.out)?;
         Ok(Leaves::Nothing)
     }
 
@@ -1239,12 +1244,12 @@ impl Written<'_> {
     /// Tells the author of a change that no pull request shows, or who hears in its place, of the approve that was its last.
     fn ready(
         &self,
-        carry: &mut dyn Carries<Error = CarryError>,
+        co: &mut Company<'_>,
         post: &mut Post<'_, '_>,
     ) -> Result<(), Refusal> {
         let (task, change) = (self.task, self.change);
         match task.hears_of(change, self.gone) {
-            Some(to) if task.turns(carry).complete(change)? => {
+            Some(to) if task.turns(co.carry.as_mut()).complete(change)? => {
                 let opened = task.unshown(&change.subject());
                 let here = |repo: &Repo| places().iter().any(|place| place.repo == *repo);
                 let merges_here = opened.is_some_and(|opened| here(&opened.repo));
@@ -1260,7 +1265,8 @@ impl Written<'_> {
                     true => Kind::Prompt,
                     false => Kind::Notice,
                 };
-                post.tell(to, text.to_string(), kind)
+                let rows = task.rows_of(change, Of::Work);
+                post.tell_piece(co, Rows { task, rows }, text.to_string(), kind)
             }
             _ => Ok(()),
         }
@@ -1278,8 +1284,11 @@ impl Written<'_> {
             hears.filter(|to| *to != writer && verdict.body.decision == Decision::Changes)
         {
             let named = self.named(to);
+            let rows = self.task.rows_of(self.change, Of::Work);
+            let piece = rows.first().map(|row| format!("{}/{row}", self.task.id));
+            let at = piece.as_deref().unwrap_or(MANAGER);
             out.print(format_args!(
-                "{named} was not told of your changes: write to it with `co msg send {to} --ask --body-file -`\n"
+                "{named} was not told of your changes: write to it with `co msg send {at} --ask --body-file -`\n"
             ))?;
             return Ok(Leaves::More);
         }

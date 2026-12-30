@@ -1,0 +1,387 @@
+//! Code that a conversation has read, and what of it stands otherwise in a folder now.
+
+use std::{
+    cell::RefCell,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fs,
+    io,
+    ops::Range,
+    path::Path,
+    rc::Rc,
+};
+
+use co_core::{
+    Replace as _,
+    Repo,
+};
+use co_sys::OwnFolder as _;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use similar::{
+    Algorithm,
+    DiffTag,
+    capture_diff_slices,
+};
+
+use super::{
+    Chunk,
+    Known,
+    KnownPiece,
+    Lines,
+    Look,
+    Numbers,
+    Told,
+    mark,
+};
+
+/// What one call printed of the code in a folder.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeLook {
+    /// The mark of the whole answer: who had that has read all of it.
+    pub mark: String,
+    /// The repository of the code: another one may have files at the same paths.
+    pub repo: Repo,
+    /// The files that it printed from, each as it stood then.
+    texts: BTreeMap<String, String>,
+    /// The lines that it printed itself, and the functions and types that its reader had whole with them.
+    known: Known,
+}
+
+impl CodeLook {
+    /// How the names of their files end, beside those of the looks at requests.
+    pub const FILE: &str = "code";
+
+    /// That of the answer `printed`, which told `known` of `texts` of `repo`.
+    pub(crate) fn of(
+        (repo, printed): (&Repo, &str),
+        texts: &BTreeMap<String, String>,
+        known: Known,
+    ) -> CodeLook {
+        let texts = texts
+            .iter()
+            .filter(|(file, _)| known.pieces.iter().any(|piece| piece.file == **file));
+        CodeLook {
+            mark: mark(printed),
+            repo: repo.clone(),
+            texts: texts
+                .map(|(file, text)| (file.clone(), text.clone()))
+                .collect(),
+            known,
+        }
+    }
+
+    /// Writes it to a file of its own in `folder`: calls run side by side.
+    pub fn write(&self, folder: &Path) -> io::Result<()> {
+        folder.make_own()?;
+        let path = folder.join(format!("{}.{}", self.mark, CodeLook::FILE));
+        path.replace_with(&serde_json::to_vec(self).map_err(io::Error::other)?)
+    }
+
+    /// That in the file at `path`.
+    pub fn read(path: &Path) -> io::Result<CodeLook> {
+        serde_json::from_slice(&fs::read(path)?).map_err(io::Error::other)
+    }
+}
+
+impl Look {
+    /// The files of which its reader has lines.
+    pub fn files(&self) -> impl Iterator<Item = &str> {
+        self.known.lines.0.keys().map(String::as_str)
+    }
+}
+
+impl Known {
+    /// What it says of `file`, whose text was `text`.
+    fn read(&self, file: &str, text: String) -> ReadFile {
+        let pieces = self.pieces.iter().filter(|piece| piece.file == file);
+        ReadFile {
+            mark: mark(&text),
+            text,
+            lines: self.lines.0.get(file).cloned().unwrap_or_default(),
+            pieces: pieces.map(|piece| piece.lines.clone()).collect(),
+        }
+    }
+}
+
+/// A file of which a conversation read lines.
+#[derive(Clone, Debug)]
+struct ReadFile {
+    /// Its text then, with the mark of it.
+    text: String,
+    mark: String,
+    lines: Numbers,
+    /// Where the functions and types stood that its reader had then.
+    pieces: Vec<Range<usize>>,
+}
+
+/// The changes between two texts, by their marks.
+type Changes = BTreeMap<(String, String), Rc<Vec<Chunk>>>;
+
+/// The code that stands in a conversation.
+#[derive(Debug, Default)]
+pub struct CodeAbove {
+    /// What it read of each file, the last first.
+    files: BTreeMap<String, Vec<ReadFile>>,
+    /// The marks of the lists that it read.
+    told: BTreeSet<String>,
+    /// The marks of the files as they stand now: each has one text for as long as this lives.
+    marks: RefCell<BTreeMap<String, String>>,
+    changes: RefCell<Changes>,
+}
+
+/// What a reader is told of lines of a file.
+pub(crate) enum News {
+    /// They had none of them, or not enough to tell what changed.
+    Unread,
+    /// Those that they have not read, each with its sign, and those that went; none where they have all.
+    Since(Option<String>),
+}
+
+impl CodeAbove {
+    /// Adds a look at code, which is older than those before it.
+    pub fn add_code(&mut self, look: CodeLook) {
+        let CodeLook {
+            mut texts, known, ..
+        } = look;
+        for file in known
+            .lines
+            .0
+            .keys()
+            .chain(known.pieces.iter().map(|one| &one.file))
+        {
+            if let Some(text) = texts.remove(file) {
+                let read = known.read(file, text);
+                self.files.entry(file.clone()).or_default().push(read);
+            }
+        }
+        self.told.extend(known.told);
+    }
+
+    /// Adds what a look at a request, older than those before it, says of `file`, whose text it had was `text`.
+    pub fn add_file(&mut self, look: &Look, file: &str, text: String) {
+        let read = look.known.read(file, text);
+        self.files.entry(file.to_owned()).or_default().push(read);
+    }
+
+    /// Whether there is nothing.
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty() && self.told.is_empty()
+    }
+
+    /// Whether the list `text` stands there.
+    pub(crate) fn has_told(&self, text: &str) -> bool {
+        self.told.contains(&mark(text))
+    }
+
+    /// What is new in `lines` of the file at `path`, which holds `text` now. What it tells goes to `shown`,
+    /// and nothing that stands there already is told again.
+    pub(crate) fn tells(
+        &self,
+        (path, text): (&str, &str),
+        lines: &Range<usize>,
+        shown: &mut Lines,
+    ) -> News {
+        let Some(read) = self.files.get(path) else {
+            return News::Unread;
+        };
+        let mut marks = self.marks.borrow_mut();
+        let now = marks.entry(path.to_owned()).or_insert_with(|| mark(text));
+        let now = (now.as_str(), text);
+        let changed = |read: &ReadFile| self.changes((&read.mark, &read.text), now);
+        let stands: Vec<Rc<Vec<Chunk>>> = read.iter().map(changed).collect();
+        // The last look at all of it says what went. Who read it in pieces has it only where none of them changed.
+        let mut each = read.iter().zip(&stands).enumerate();
+        let whole = each.find_map(|(nth, (read, changes))| {
+            let holds = |one: &&Range<usize>| {
+                let at = changes.place(one);
+                at.is_some_and(|at| at.start <= lines.start && lines.end <= at.end)
+            };
+            Some((nth, read.pieces.iter().find(holds)?))
+        });
+        let nothing = Rc::new(Vec::new());
+        let carried =
+            |read: &[ReadFile], changes: &[Rc<Vec<Chunk>>]| -> BTreeSet<usize> {
+                let each = read.iter().zip(changes);
+                each.flat_map(|(read, changes)| read.lines.carried(changes))
+                    .collect()
+            };
+        let (held, had, changes) = match whole {
+            Some((last, piece)) => {
+                let (one, older) = (&read[last], &read[last + 1..]);
+                let mut had = one.lines.0.clone();
+                for before in older {
+                    let then = (&*one.mark, &*one.text);
+                    let changes = self.changes((&before.mark, &before.text), then);
+                    had.extend(before.lines.carried(&changes));
+                }
+                // An older look counts by what this one left of it: it told of what went, which may be back.
+                let mut held = carried(&read[..last], &stands[..last]);
+                held.extend(had.iter().filter_map(|line| stands[last].moved(*line)));
+                // What went beside it was of another one.
+                had.retain(|line| piece.contains(line));
+                (held, had, &stands[last])
+            }
+            None => {
+                let held = carried(read, &stands);
+                let touches = |changes: &Rc<Vec<Chunk>>| {
+                    let mut chunks = changes.iter();
+                    chunks.any(|one| {
+                        one.new.start <= lines.end && lines.start <= one.new.end
+                    })
+                };
+                if lines.clone().all(|line| !held.contains(&line))
+                    || stands.iter().any(touches)
+                {
+                    return News::Unread;
+                }
+                (held, BTreeSet::new(), &nothing)
+            }
+        };
+        let mut told = Told::default();
+        let goes = |told: &mut Told, at: usize, is_first: bool| {
+            let here = changes
+                .iter()
+                .filter(|one| one.new.start == at || (is_first && one.new.contains(&at)));
+            for chunk in here {
+                let gone = chunk.numbered().filter(|(sign, ..)| *sign == '-');
+                let gone = gone.filter(|(_, number, ..)| had.contains(number));
+                told.run(
+                    gone.map(|(_, number, _, line)| (number, line)).collect(),
+                    at,
+                );
+            }
+        };
+        // What went is told with what came in its place, also where a look at a part of it held that.
+        let replaces = |number: usize| {
+            let mut chunks = changes.iter().filter(|one| one.new.contains(&number));
+            chunks.any(|one| one.old.clone().any(|line| had.contains(&line)))
+        };
+        let numbered = (1..).zip(text.lines()).skip(lines.start.saturating_sub(1));
+        for (number, line) in numbered.take(lines.len()) {
+            goes(&mut told, number, number == lines.start);
+            if (!held.contains(&number) || replaces(number)) && shown.add(path, number) {
+                let came = changes.iter().any(|one| one.new.contains(&number));
+                told.stands(number, if came { '+' } else { ' ' }, line);
+            }
+        }
+        let mut ends = changes.iter().filter(|one| one.new.is_empty());
+        if ends.any(|one| one.new.start == lines.end) {
+            goes(&mut told, lines.end, false);
+        }
+        News::Since(told.done())
+    }
+
+    /// What changed between two texts, each with its mark.
+    fn changes(&self, old: (&str, &str), new: (&str, &str)) -> Rc<Vec<Chunk>> {
+        let key = (old.0.to_owned(), new.0.to_owned());
+        let mut known = self.changes.borrow_mut();
+        let changes = known
+            .entry(key)
+            .or_insert_with(|| Rc::new(Chunk::between(old.1, new.1)));
+        Rc::clone(changes)
+    }
+}
+
+impl Chunk {
+    /// Those that make `new` of `old`.
+    fn between(old: &str, new: &str) -> Vec<Chunk> {
+        if old == new {
+            return Vec::new();
+        }
+        let (old, new): (Vec<&str>, Vec<&str>) =
+            (old.lines().collect(), new.lines().collect());
+        let steps = capture_diff_slices(Algorithm::Myers, &old, &new);
+        let steps = steps.iter().filter(|step| step.tag() != DiffTag::Equal);
+        steps
+            .map(|step| {
+                let (went, came) = (step.old_range(), step.new_range());
+                let signed = |sign: char, lines: &[&str]| -> Vec<(char, String)> {
+                    lines
+                        .iter()
+                        .map(|line| (sign, (*line).to_owned()))
+                        .collect()
+                };
+                let gone = signed('-', &old[went.clone()]);
+                Chunk {
+                    old: went.start + 1..went.end + 1,
+                    new: came.start + 1..came.end + 1,
+                    lines: [gone, signed('+', &new[came])].concat(),
+                }
+            })
+            .collect()
+    }
+}
+
+/// Where lines stand after changes.
+pub(crate) trait Moves {
+    /// The number that `line` has then; none where it went.
+    fn moved(&self, line: usize) -> Option<usize>;
+
+    /// Where `lines` stand then, with what came into their place; none where all went.
+    fn place(&self, lines: &Range<usize>) -> Option<Range<usize>>;
+}
+
+impl Moves for [Chunk] {
+    fn moved(&self, line: usize) -> Option<usize> {
+        if self.iter().any(|chunk| chunk.old.contains(&line)) {
+            return None;
+        }
+        let before = self.iter().rev().find(|chunk| chunk.old.end <= line);
+        Some(before.map_or(line, |chunk| line - chunk.old.end + chunk.new.end))
+    }
+
+    fn place(&self, lines: &Range<usize>) -> Option<Range<usize>> {
+        let stand = lines.clone().filter_map(|line| self.moved(line));
+        let came = self
+            .iter()
+            .filter(|chunk| chunk.old.start < lines.end && lines.start < chunk.old.end);
+        let all = stand.chain(came.flat_map(|chunk| chunk.new.clone()));
+        let (first, last) = all.fold((usize::MAX, 0), |(first, last), line| {
+            (first.min(line), last.max(line))
+        });
+        (first <= last).then(|| first..last + 1)
+    }
+}
+
+impl Numbers {
+    /// Those that still stand after `changes`, each by its number then.
+    fn carried<'n>(&'n self, changes: &'n [Chunk]) -> impl Iterator<Item = usize> {
+        self.0.iter().filter_map(|line| changes.moved(*line))
+    }
+}
+
+/// What a call prints of code, as it goes on.
+#[derive(Debug, Default)]
+pub(crate) struct Printing {
+    /// What it told beside the lines.
+    pub(crate) known: Known,
+    /// Whether it left something out that stands above, or told what changed.
+    pub(crate) spares: bool,
+}
+
+impl Printing {
+    /// Its reader has all of `piece` now.
+    pub(crate) fn has(&mut self, piece: KnownPiece) {
+        self.known.pieces.push(piece);
+    }
+
+    /// A list under its head, or that it is the same as `above`.
+    pub(crate) fn list(
+        &mut self,
+        above: Option<&CodeAbove>,
+        (title, count): (&str, usize),
+        text: String,
+    ) -> String {
+        if above.is_some_and(|above| above.has_told(&text)) {
+            self.spares = true;
+            return format!("\n### {title}: still the same {count} as above\n");
+        }
+        self.known.told.insert(mark(&text));
+        text
+    }
+}

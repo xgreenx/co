@@ -353,7 +353,7 @@ pub enum Msg {
     Read(MarkRead),
     /// Run in the background: exits when this session has unread messages.
     Wait(Wait),
-    /// Hand one of your asks on to another member of the staff, as a new ask in that member's queue.
+    /// Hand one of your asks on to a team lead or the manager, as a new ask in their queue.
     Hand(Hand),
     /// Park one of your asks until something that `co` sees come returns it to your queue: an answer, a pull request's merge or
     /// close, a row, a release or a run.

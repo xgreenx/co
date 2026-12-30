@@ -117,9 +117,11 @@ use co_fixtures::{
         REPO,
         TaskFolder,
         URL,
+        linked,
         pull,
         session,
         subject,
+        takes,
         verdict_of,
     },
 };
@@ -180,6 +182,13 @@ use co_review::{
     merge::{
         FilesRoute,
         MergeRequest,
+    },
+    own_piece::{
+        ActOn,
+        GoesOn,
+        Piece,
+        Strange,
+        StrangeRoute,
     },
     state::{
         Brief,
@@ -331,6 +340,8 @@ pub(crate) struct Case {
     moves: Arc<AtomicBool>,
     /// How the daemon tells that requests stand.
     briefs: Arc<Mutex<Vec<Brief>>>,
+    /// The row that the member's chat does not work on.
+    strange: Arc<Mutex<Option<String>>>,
 }
 
 /// The id of the message that the stand-in daemon took after `at` others.
@@ -387,6 +398,7 @@ impl Case {
             hands: Arc::default(),
             moves: Arc::default(),
             briefs: Arc::default(),
+            strange: Arc::default(),
         }
     }
 
@@ -409,6 +421,7 @@ impl Case {
         let gh = self.tools.path().join("gh");
         let put = Arc::clone(&self.put);
         let briefs = Arc::clone(&self.briefs);
+        let strange = Arc::clone(&self.strange);
         stand_in.serve(move |asked: Request<Box<RawValue>>| {
             if asked.route == ChangeRoute::NAME {
                 let change = serde_json::from_str(asked.ask.get()).expect("a change");
@@ -422,6 +435,19 @@ impl Case {
             }
             if asked.route == BriefsRoute::NAME {
                 return Answer::of(&*briefs.lock().expect("the briefs"));
+            }
+            if asked.route == StrangeRoute::NAME {
+                let on: ActOn = serde_json::from_str(asked.ask.get()).expect("an act");
+                let other = strange.lock().expect("the row");
+                let mut rows = on.rows.into_iter();
+                let to = rows.find(|row| Some(&row.row) == other.as_ref());
+                return Answer::of(&to.map_or(GoesOn::Here, |row| {
+                    GoesOn::Elsewhere(Strange {
+                        to: Piece::Row(row),
+                        does: on.does,
+                        stays: None,
+                    })
+                }));
             }
             if asked.route == StandsRoute::NAME {
                 return Answer::of(&None::<String>);
@@ -1140,7 +1166,7 @@ fn a_link_takes_how_to_see_each_row_live() {
 
 /// Breaks: ask the linker for a row of its own; tell nobody, or each time it is linked.
 #[test]
-fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author() {
+fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_lead() {
     let case = Case::new();
     let peer = session("local_peer");
     let row = PrRow {
@@ -1172,14 +1198,11 @@ fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author(
     let mends = format!("{NEW} mends {FIRST}, and is for Lights as that was.\n");
     assert!(ran.out.contains(&mends), "{}", ran.out);
     assert_eq!(case.task().rows_of(&pull(NEW), Of::Any), ["Lights"]);
-    let told = [format!(
-        "{NEW} mends your {FIRST}, for Lights of {}.",
-        case.task
-    )];
-    assert_eq!(case.inbox("peer"), told);
+    let told = [format!("{NEW} mends {FIRST}, for Lights of {}.", case.task)];
+    assert_eq!(case.inbox("team-lead"), told);
     let again = case.co("developer", &words, &checkout.path());
     assert_eq!(again.code, Some(0), "{}", again.err);
-    assert_eq!(case.inbox("peer"), told, "once");
+    assert_eq!(case.inbox("team-lead"), told, "once");
 }
 
 /// Breaks, each in turn: leave the decision out of a first link; go on with the whole link where the request is linked
@@ -1247,6 +1270,54 @@ fn a_link_names_the_decision_that_a_request_is_to_merge_by() -> Result<(), Box<d
     let row = case.co("developer", &row, &checkout.path());
     assert_eq!(row.code, Some(1), "{}", row.out);
     assert!(row.err.contains("Nowhere"), "{}", row.err);
+    assert_eq!(
+        named(),
+        Some("P-0001".parse()?),
+        "nothing is written before"
+    );
+    Ok(())
+}
+
+/// Break: write the decision first, and a link that says that nothing was done has recorded it.
+#[test]
+fn a_link_refused_in_another_chat_records_no_decision() -> Result<(), Box<dyn Error>> {
+    let (case, _company) = Case::new().set("questions.toml", QUESTIONS)?;
+    case.hires_developers()?;
+    let plan = "| task | owner | state |\n|---|---|---|\n\
+                | Lock: one key | dry-developer (took; was free (developer)) | open |\n";
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
+    let member = session("local_developer");
+    for body in [takes("Lock"), linked(NEW)] {
+        case.folder.append(&case.task, &member, body, None)?;
+    }
+    let company = Reach::of(Level::Company, Ends::Replaced)?;
+    case.folder.root().decided_for(vec![("P-0001", company)])?;
+    let answers = case.tools.path().join("answers.json");
+    fs::write(&answers, "[]")?;
+    let answers = answers.display().to_string();
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let link = || {
+        let decides = ["--decision", "P-0001", "--answers", &answers];
+        let words = [&["pr", "link", &case.task, NEW][..], &decides].concat();
+        case.co("developer", &words, &checkout.path())
+    };
+    let decision = || {
+        let task = case.task();
+        task.request(&pull(NEW)).and_then(LinkedRequest::decision)
+    };
+
+    *case.strange.lock().expect("the row") = Some("Lock".to_owned());
+    let refused = link();
+    assert_eq!(refused.code, Some(1), "{}", refused.out);
+    assert!(refused.err.contains("nothing was done"), "{}", refused.err);
+    assert_eq!(decision(), None);
+
+    *case.strange.lock().expect("the row") = None;
+    let own = link();
+    assert_eq!(own.code, Some(0), "{}{}", own.out, own.err);
+    assert_eq!(decision(), Some("P-0001".parse()?));
     Ok(())
 }
 
@@ -1445,12 +1516,12 @@ fn a_pr_taken_from_a_member_is_told_to_both() {
         })
         .collect();
     let replaced = format!(
-        "{task}: dry-architect is the author of {NEW} now, in your place, and a verdict you gave there does not count. \
-         If you review it, record your review again. If you wrote it, give no verdict: run `co pr link {task} {NEW}` \
-         from the checkout of its branch before dry-architect self-reviews it.",
+        "{task}: dry-architect is the author of {NEW} now, in place of dry-developer, and a verdict dry-developer gave there does \
+         not count. If dry-developer wrote it, `co pr link {task} {NEW}` from the checkout of its branch sets that right, \
+         before dry-architect self-reviews it.",
         task = case.task
     );
-    assert_eq!(sent, [("local_developer", Kind::Notice, replaced.as_str())]);
+    assert_eq!(sent, [("local_team-lead", Kind::Notice, replaced.as_str())]);
 }
 
 /// A harness member's client names the checkout itself: --head and --branch stand in for the working folder's.
@@ -2619,12 +2690,7 @@ fn a_join_asks_whether_both_go_together() {
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     assert!(!ran.out.contains("not checked"), "{}", ran.out);
     assert_ne!(joining.theirs(), before);
-    let told = joining.case.inbox("developer");
-    assert!(
-        matches!(told.as_slice(), [one] if one.contains(because)),
-        "{told:?} {}",
-        ran.err
-    );
+    assert!(ran.out.contains(because), "{} {}", ran.out, ran.err);
 }
 
 /// Breaks: refuse a large one; push nothing; leave out the piece in the text; tell the author nothing, or by a notice that
@@ -2658,16 +2724,13 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
         body,
         format!("{why}\n\n**Joined**\n\n- Keep the order, from {NEW}\n")
     );
-    let told = joining.case.inbox("developer");
+    // The request is for no row, and who joins leads the task: they read here what is told of it.
     assert!(
-        matches!(told.as_slice(), [one] if one.contains("- c.txt") && one.contains(NEW)),
-        "{told:?}"
+        ran.out.contains("- c.txt") && ran.out.contains(NEW),
+        "{}",
+        ran.out
     );
-    let sent = joining.case.sent.lock().expect("the messages");
-    let to_author = sent.iter().filter(|one| one.address == "local_developer");
-    let kinds: Vec<&Kind> = to_author.map(|one| &one.kind).collect();
-    assert_eq!(kinds, [&Kind::Prompt], "it wakes an author who sits idle");
-    drop(sent);
+    assert_eq!(joining.case.inbox("developer"), [""; 0]);
     assert!(
         ran.out.contains(&format!("{URL} is for Bread too now")),
         "{}",
@@ -3477,7 +3540,7 @@ fn a_join_that_conflicts_pushes_nothing_and_names_the_files() {
     assert_ne!(ran.code, Some(0), "{}", ran.out);
     assert!(ran.err.contains("the same lines of clé.txt"), "{}", ran.err);
     assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
-    assert!(joining.case.inbox("developer").is_empty());
+    assert!(joining.case.inbox("team-lead").is_empty());
     let trees = joining.checkout.path().run(&["worktree", "list"]);
     assert_eq!(trees.lines().count(), 1, "{trees}");
 }
@@ -3993,14 +4056,14 @@ fn a_verdict_that_is_recorded_can_end_the_turn() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Break: tell the author at each approve, complete or not.
+/// Breaks: tell at each approve, complete or not; or write to the author by name where the change is for no row.
 #[test]
-fn the_author_of_a_branch_hears_once_when_its_last_review_is_in() {
+fn the_lead_hears_once_when_the_last_review_of_a_branch_is_in() {
     let case = Case::new();
     let change = case.unshown();
     assert_eq!(change.heard_after("developer"), [""; 0]);
     assert_eq!(change.heard_after("team-lead"), [""; 0]);
-    assert_eq!(change.heard_after("peer"), ["local_developer"]);
+    assert_eq!(change.heard_after("peer"), ["local_team-lead"]);
 }
 
 /// Break: tell nobody where the author left while the task's lead and manager rest.

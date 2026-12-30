@@ -23,6 +23,7 @@ use co_core::{
     PullRequestRef,
     ReviewLength,
     Sha,
+    WholeSteps,
 };
 use co_fixtures::{
     Suite,
@@ -77,10 +78,11 @@ fn a_part_is_of_a_size_that_its_session_shows_whole() {
     assert_eq!(Printed::of(&Env::default()).part(), part("30000"));
 }
 
-/// The room of a review where `taken` bytes of the usual 375,000 are taken.
+/// The room of a review where `taken` bytes of the usual 375,000 are taken and callers stand whole at each step up.
 fn room(taken: usize) -> Room {
     Room {
         length: ReviewLength::default(),
+        callers: Some(WholeSteps::All),
         taken,
     }
 }
@@ -534,10 +536,6 @@ fn reached() -> Outcome<Reaches> {
             },
             named("guard", 41),
         ],
-        types: vec![Named {
-            is_type: true,
-            ..named("OfCalled", 51)
-        }],
         steps: vec![
             Upward {
                 callers: vec![near, namer("by_trait", 15, &["called"])],
@@ -616,10 +614,7 @@ fn each_caller_stands_whole_at_each_step_up() -> Outcome {
     // The line of a file is one more than the number that stands in it.
     assert_eq!(steps(&beside.called), [30, 31, 32, 40, 41, 42]);
     assert_eq!(steps(&beside.callers), [10, 11, 12, 15, 16]);
-    assert_eq!(
-        steps(&beside.types),
-        [20, 21, 22, 24, 25, 26, 50, 51, 52, 60, 61, 62]
-    );
+    assert_eq!(steps(&beside.types), [20, 21, 22, 24, 25, 26, 60, 61, 62]);
     assert_eq!(steps(&beside.above), [70, 71, 72, 80, 81, 82]);
     assert_eq!(steps(&beside.lines), Vec::<usize>::new());
     let callers = beside.callers.concat();
@@ -651,6 +646,181 @@ fn each_caller_stands_whole_at_each_step_up() -> Outcome {
     Ok(())
 }
 
+/// Breaks: show a caller above the step of the settings whole, or the types that it names; tell no place of one; leave out the
+/// types of the last whole step since the callers above it have no code; or say that the length did it.
+#[test]
+fn callers_stand_whole_up_to_the_level_that_is_set() -> Outcome {
+    let at = Shop::of(&lines(100))?;
+    let mut of = reached()?;
+    of.steps.push(Upward {
+        callers: vec![namer("top", 95, &["far"])],
+        types: Vec::new(),
+    });
+    let answer = Answer::Reaches(of);
+    let near = vec![10, 11, 12, 14, 15, 16];
+    let types = vec![20, 21, 22, 24, 25, 26];
+    let with_near = [types.clone(), vec![60, 61, 62]].concat();
+    let far = [70, 71, 72, 80, 81, 82];
+    let all = [70, 71, 72, 94, 95, 96, 80, 81, 82];
+    let places = [
+        "- `near` a.rs:12 uses `called`\n",
+        "- `far` a.rs:72 uses `near`, `by_trait`\n",
+        "- `top` a.rs:96 uses `far`\n",
+    ];
+    let cases = [
+        (WholeSteps::UpTo(0), vec![], types, vec![]),
+        (WholeSteps::UpTo(1), near.clone(), with_near.clone(), vec![]),
+        (
+            WholeSteps::UpTo(2),
+            near.clone(),
+            with_near.clone(),
+            far.to_vec(),
+        ),
+        (WholeSteps::All, near, with_near, all.to_vec()),
+    ];
+    for (callers, near, types, above) in cases {
+        let room = Room {
+            callers: Some(callers),
+            ..room(0)
+        };
+        let beside = at.beside("", Some(&answer), room)?;
+        assert_eq!(steps(&beside.callers), near, "{callers:?}");
+        assert_eq!(steps(&beside.types), types, "{callers:?}");
+        assert_eq!(steps(&beside.above), above, "{callers:?}");
+        let told = beside.lines.concat();
+        assert!(!told.contains("longer than"), "{told}");
+        for (step, place) in (1..).zip(places) {
+            assert_eq!(told.contains(place), !callers.takes(step), "{told}");
+        }
+        let said = match callers {
+            WholeSteps::UpTo(last) => {
+                told.contains(&format!("whole here up to step {last} by the level"))
+            }
+            WholeSteps::All => !told.contains("by the level"),
+        };
+        assert!(said, "{told}");
+        assert!(!told.contains("`OfFar`"), "{told}");
+        let command = match callers {
+            WholeSteps::UpTo(0) => "`co code near by_trait far top`",
+            WholeSteps::UpTo(1) => "`co code far top`",
+            WholeSteps::UpTo(2) => "`co code top`",
+            _ => "",
+        };
+        let clone = format!(", typed in a clone of {} at {}", at.pr.repo, at.head);
+        let has_command = told.contains(&format!("{command}{clone}"));
+        assert_eq!(has_command, !command.is_empty(), "{told}");
+        let first = beside.callers_here;
+        assert_eq!(
+            first.contains("the code of 2 direct callers is left out"),
+            !callers.takes(1),
+            "{first}"
+        );
+        assert!(!first.contains("for the length"), "{first}");
+        assert_eq!(first.contains("`called`"), callers.takes(1), "{first}");
+    }
+    Ok(())
+}
+
+/// Break: tell the places of further callers in the room that other lines share, and most are left out.
+#[test]
+fn no_caller_above_the_level_is_left_out() -> Outcome {
+    let at = Shop::of(&lines(100))?;
+    let mut of = reached()?;
+    let caller = |nth: usize| namer(&format!("caller_{nth}"), 71, &["near"]);
+    of.steps[1].callers = (0..3000).map(caller).collect();
+    let room = Room {
+        callers: Some(WholeSteps::UpTo(1)),
+        ..room(0)
+    };
+    let told = at.beside("", Some(&Answer::Reaches(of)), room)?;
+    let lines = told.lines.concat();
+    assert_eq!(lines.matches("- `caller_").count(), 3000);
+    assert_eq!(steps(&told.callers).len(), 6);
+    Ok(())
+}
+
+/// Breaks: let the places of further callers take the room of the direct ones, whose code or whose lines are lost then; or hide
+/// how many places have no room.
+#[test]
+fn the_direct_callers_take_their_room_before_the_places_further_up() -> Outcome {
+    let far = |nth: usize| namer(&format!("{}_{nth}", "far".repeat(20)), 71, &["near"]);
+    let long = |line: usize| format!("step({line});{}\n", "x".repeat(200_000));
+    let codes = [
+        (lines(100), true),
+        ((0..100).map(long).collect::<String>(), false),
+    ];
+    for (code, fits) in codes {
+        let at = Shop::of(&code)?;
+        let mut of = reached()?;
+        of.steps[1].callers = (0..9000).map(far).collect();
+        let room = Room {
+            callers: Some(WholeSteps::UpTo(1)),
+            ..room(0)
+        };
+        let told = at.beside("", Some(&Answer::Reaches(of)), room)?;
+        let direct = steps(&told.callers).len();
+        assert_eq!(direct, if fits { 6 } else { 0 });
+        let lines = told.lines.concat();
+        for name in ["- `near` ", "- `by_trait` "] {
+            assert_eq!(lines.contains(name), !fits, "{name}");
+        }
+        let places = lines.matches("- `farfar").count();
+        assert!(places > 1000 && places < 9000, "{places}");
+        assert!(lines.contains(&format!("- {} more\n", 9000 - places)));
+        let first = told.callers_here;
+        assert!(!first.contains("not even named"), "{first}");
+    }
+    Ok(())
+}
+
+/// Breaks: print code around the change to who asked for the change alone; name no command that prints it; or let a
+/// name that the reviewed code chose end the word it stands in, and whoever runs the command runs that code.
+#[test]
+fn a_change_can_stand_alone() -> Outcome {
+    let at = Shop::of(&lines(100))?;
+    let room = Room {
+        callers: None,
+        ..room(0)
+    };
+    let diff = "diff --git a/b.rs b/b.rs\n@@ -1 +1 @@\n-old\n+// a.rs\n";
+    let none = Answer::NoIndex {
+        head: at.head.clone(),
+        why: None,
+    };
+    let reaches = Answer::Reaches(reached()?);
+    let mut odd = reached()?;
+    odd.changed[0].name = "x'; touch y; '".to_owned();
+    let odd = Answer::Reaches(odd);
+    for (answer, command) in [
+        (Some(&reaches), "`co code called alone`"),
+        (Some(&odd), r#"`co code "x'; touch y; '" alone`"#),
+        (Some(&none), "`co code <name>`"),
+        (None, "`co code <name>`"),
+    ] {
+        let beside = at.beside(diff, answer, room)?;
+        let first = &beside.callers_here;
+        let at_head = format!(
+            "{command}, typed in a clone of {} at {}",
+            at.pr.repo, at.head
+        );
+        assert!(first.contains(&at_head), "{first}");
+        let around = [
+            &beside.called,
+            &beside.callers,
+            &beside.types,
+            &beside.above,
+            &beside.lines,
+        ];
+        assert!(around.iter().all(|texts| texts.is_empty()), "{beside:?}");
+        assert!(beside.named.is_empty() && beside.left_out.is_empty());
+        let text = Reading::of("goal\n", diff, &beside, whole())
+            .parts()
+            .concat();
+        assert!(text.contains("goal") && text.contains("+// a.rs"), "{text}");
+    }
+    Ok(())
+}
+
 /// Breaks: go past the length of a review; leave out the near code before the far, or a caller before the types that
 /// unchanged lines name; leave room empty that something behind would fill; cut a step in its middle; hide that code is
 /// missing, or from where on; or cut the change itself.
@@ -672,8 +842,8 @@ fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
         Ok((lists.map(|texts| steps(texts).len()), beside))
     };
     let cases = [
-        (70_000, [12, 6, 6, 6]),
-        (50_000, [12, 6, 3, 3]),
+        (70_000, [9, 6, 6, 6]),
+        (45_000, [9, 6, 3, 3]),
         (32_000, [3, 6, 3, 3]),
         // The types of the far step would fit, but its callers do not.
         (28_000, [3, 6, 3, 0]),
@@ -687,7 +857,7 @@ fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
         let (lengths, beside) = shown(left)?;
         assert_eq!(lengths, expected, "{left} bytes left");
         let told = beside.lines.concat();
-        let is_cut = expected != [12, 6, 6, 6];
+        let is_cut = expected != [9, 6, 6, 6];
         assert_eq!(told.contains("longer than 150000 tokens"), is_cut, "{told}");
         assert_eq!(beside.too_long, "");
         let texts = [beside.types, beside.callers, beside.called, beside.above];
@@ -847,6 +1017,38 @@ fn the_length_of_a_review_stands_in_the_settings() -> Outcome {
     assert_eq!((length.bytes(), length.tokens_in(2000)), (2000, 1000));
     fs::write(folder.path().join("reviews.toml"), set.replace("500", "0"))?;
     assert!(build.review_length().is_err());
+    Ok(())
+}
+
+/// Breaks: show more than the direct callers whole where the settings say nothing; read a number or `"all"` otherwise; or
+/// take a word that is neither for one of them.
+#[test]
+fn the_steps_that_stand_whole_are_set() -> Outcome {
+    let folder = tempfile::tempdir()?;
+    let build = Build::at(folder.path());
+    let set = |value: &str| {
+        let text = format!("[printed]\ncallers_whole = {value}\n");
+        fs::write(folder.path().join("reviews.toml"), text)
+    };
+    assert_eq!(build.review_length()?.callers_whole(), WholeSteps::UpTo(1));
+    let cases = [
+        ("0", WholeSteps::UpTo(0)),
+        ("2", WholeSteps::UpTo(2)),
+        ("\"all\"", WholeSteps::All),
+    ];
+    for (value, expected) in cases {
+        set(value)?;
+        assert_eq!(build.review_length()?.callers_whole(), expected);
+    }
+    for value in ["-1", "\"some\"", "true"] {
+        set(value)?;
+        assert!(build.review_length().is_err(), "{value}");
+    }
+    assert_eq!("0".parse(), Ok(WholeSteps::UpTo(0)));
+    assert_eq!("all".parse(), Ok(WholeSteps::All));
+    for text in ["", "-1", "All"] {
+        assert!(text.parse::<WholeSteps>().is_err(), "{text}");
+    }
     Ok(())
 }
 

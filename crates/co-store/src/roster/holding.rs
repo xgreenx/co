@@ -12,6 +12,7 @@ use std::{
 use co_core::{
     At,
     NamesChange,
+    TaskId,
 };
 use serde::{
     Deserialize,
@@ -98,6 +99,9 @@ pub(crate) struct Holdings {
     /// All that each content knows, by the one of its actions that it is kept by. Of two that are kept by the same one the
     /// newer counts.
     contents: BTreeMap<Action, Vec<Action>>,
+    /// The first row of each content that was begun for something else, with what that was; none whose row has a newer one of its
+    /// own under it.
+    rows: BTreeMap<Action, Action>,
     /// Those of them that the daemon began, as their newest lines say.
     begun: BTreeSet<Action>,
     /// How many lines were read.
@@ -118,6 +122,12 @@ impl Holdings {
         // That says nothing of another content which the same action keeps, and which may lie in the store meanwhile.
         if !is_same && let Some(keeper) = Action::keeper(&holds.actions) {
             self.contents.insert(keeper.clone(), holds.actions.clone());
+            let mut rows = holds.actions.iter();
+            match rows.find(|one| matches!(one.act, Act::Work(_))) {
+                Some(row) if row == keeper => _ = self.rows.remove(row),
+                Some(row) => _ = self.rows.insert(row.clone(), keeper.clone()),
+                None => {}
+            }
             match holds.begun {
                 true => self.begun.insert(keeper.clone()),
                 false => self.begun.remove(keeper),
@@ -221,6 +231,12 @@ impl Roster {
         know.map(|(keeper, _)| keeper)
     }
 
+    /// The contents that versions before this one kept by a row though they were begun for something else: the row, with what each
+    /// is kept by now.
+    pub fn kept_by_rows(&self) -> impl Iterator<Item = (&Action, &Action)> {
+        self.holdings.rows.iter()
+    }
+
     /// All that the content knows which `keeper` keeps, and whether the daemon began it.
     pub fn content(&self, keeper: &Action) -> (&[Action], bool) {
         let known = self.holdings.contents.get(keeper);
@@ -291,6 +307,20 @@ impl Roster {
             [action] if holds.begun && holds.session == session => Some(action),
             _ => None,
         }
+    }
+
+    /// The action that a command of the member `name` is started from, by what the conversation of its chat was begun for; none where
+    /// that is the work on another row than `row`, which the command names, and for one that is no member.
+    pub fn started_from(
+        &self,
+        name: &str,
+        row: Option<(&TaskId, &str)>,
+    ) -> Option<&Action> {
+        self.begun_for(&self.member(name)?.session)
+            .filter(|action| match (&action.act, row) {
+                (Act::Work(on), Some((task, row))) => on.task == *task && on.row == row,
+                _ => true,
+            })
     }
 
     /// Whether a content that knows `action` lies in no chat that runs: another chat can go on in it.

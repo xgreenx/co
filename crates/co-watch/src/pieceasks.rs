@@ -50,7 +50,6 @@ use co_store::{
         Action,
     },
     called::called,
-    order::Subtask,
 };
 use jiff::Timestamp;
 use serde::{
@@ -63,7 +62,11 @@ use crate::{
         Duty,
         News,
         Tell,
-        news::CountNews,
+        To,
+        news::{
+            Bell,
+            CountNews,
+        },
     },
     unbegun::Attendance,
 };
@@ -84,6 +87,8 @@ pub struct PieceAsks<A> {
     pub tasks: Arc<dyn Owing>,
     /// What each member does now.
     pub attendance: A,
+    /// Rings where something waits at a research that nobody works on: a free chat goes on with it.
+    pub offers: Bell,
     /// When the next message waits long or a member may be at rest, as the last pass saw it.
     pub next: Option<Timestamp>,
 }
@@ -136,14 +141,14 @@ impl<A: Attendance> PieceAsks<A> {
         rung: &mut BTreeSet<MessageId>,
         now: Timestamp,
     ) -> Result<Vec<Tell>, NoticeError> {
-        let mut waits: BTreeMap<(String, &Subtask), Vec<MessageId>> = BTreeMap::new();
+        let mut waits: BTreeMap<(String, &Action), Vec<MessageId>> = BTreeMap::new();
         self.sends.room.read(|mailroom| {
             for (action, sent) in lie.iter().filter(|(_, sent)| !rung.contains(&sent.id))
             {
-                if let Act::Work(row) = &action.act
+                if matches!(action.act, Act::Work(_))
                     && let Some(member) = mailroom.holder(action)
                 {
-                    let ids = waits.entry((member.to_owned(), row)).or_default();
+                    let ids = waits.entry((member.to_owned(), action)).or_default();
                     ids.push(sent.id);
                 }
             }
@@ -153,7 +158,10 @@ impl<A: Attendance> PieceAsks<A> {
         }
         let staff = self.attendance.rows()?;
         let mut tells = Vec::new();
-        for ((member, row), ids) in waits {
+        for ((member, action), ids) in waits {
+            let Act::Work(row) = &action.act else {
+                continue;
+            };
             let state = staff.iter().find(|one| one.session == member);
             match state.map(|one| one.state) {
                 // Nobody hears where the member is off or gone: whoever takes the row reads it.
@@ -172,7 +180,11 @@ impl<A: Attendance> PieceAsks<A> {
                 "{what} at {row}, which you have: `co take {} {}` goes on there and brings what waits.",
                 row.task, row.row
             );
-            tells.push(Tell::notice(member, text, Wake::Now));
+            tells.push(Tell::notice(
+                To::called(member, action.clone()),
+                text,
+                Wake::Now,
+            ));
             rung.extend(ids);
         }
         Ok(tells)
@@ -228,12 +240,14 @@ impl<A: Attendance> Duty for PieceAsks<A> {
         self.next = None;
         let rings = self.rings(&lie, rung, now)?;
         let (mut over, mut late) = (BTreeSet::new(), Vec::new());
+        let mut is_offered = false;
         for (action, sent) in lie {
             let Told { standing, lead, .. } = self.staff.told(&action)?;
             if standing == Standing::Over {
                 over.insert(action);
                 continue;
             }
+            is_offered |= matches!(action.act, Act::Research(_));
             // Whoever goes on with the action reads the watcher's own: no lead has to find somebody for it.
             if told.contains(&sent.id) || sent.sender == WATCHER {
                 continue;
@@ -246,6 +260,10 @@ impl<A: Attendance> Duty for PieceAsks<A> {
         }
         if !over.is_empty() {
             self.sends.end_at(&over)?;
+        }
+        // Behind the end of those that are over: no chat gives up its place for one.
+        if is_offered {
+            self.offers.ring();
         }
         let askers = self.sends.askers(late.iter().map(|(_, sent, _)| sent))?;
         let tells = late.into_iter().map(|(action, sent, lead)| {

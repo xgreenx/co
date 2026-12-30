@@ -530,7 +530,7 @@ pub enum Setting {
     Docker,
     /// Whose chats change their conversation by an exchange of its content.
     Exchange,
-    /// After how many reviews a member begins an empty conversation.
+    /// How long the cache holds a conversation, when its summary is asked for, and from what length a team lead's begins anew.
     Fresh,
     /// The members that run another vendor's program.
     Harness,

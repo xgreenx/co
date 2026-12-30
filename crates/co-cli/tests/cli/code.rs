@@ -1,0 +1,858 @@
+//! `co code`: code by its name, as it stands in the folder, by the index of the last commit that has one.
+
+use std::{
+    error::Error,
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write as _,
+    os::unix::fs::symlink,
+    path::PathBuf,
+    process::{
+        Command,
+        Stdio,
+    },
+};
+
+use co_callers::{
+    Index,
+    MOST_TEXT,
+    Shelf,
+};
+use co_cli::cmd::hook::{
+    call::{
+        ToolCall,
+        ToolInput,
+    },
+    searched::Searches as _,
+};
+use co_core::{
+    Home,
+    daemon::StoreId,
+};
+use co_fixtures::github::Repo as _;
+use serde::Serialize;
+use tempfile::TempDir;
+
+use crate::{
+    done::Done,
+    ran::short_home,
+};
+
+type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+
+const MAIN: &str = "/// Starts.
+fn start() {
+    stop();
+}
+
+fn stop() {
+    let kept = Kept;
+}
+
+struct Kept;
+
+trait Rings {
+    fn ring();
+}
+
+impl Rings for Kept {
+    fn ring() {}
+}
+
+fn last() {}
+";
+const TESTS: &str = "#[test]
+fn it_starts() {
+    start();
+}
+";
+
+/// An item of an index: its name, its file, its first line, that of its name, its last one, whether it is a type, whether it
+/// is a test, and who names it.
+struct Of<'a>(
+    &'a str,
+    &'a str,
+    [u32; 3],
+    bool,
+    bool,
+    &'a [(u32, u32, &'a str)],
+);
+
+impl Of<'_> {
+    fn written(&self) -> String {
+        let Of(name, file, [first, line, last], is_type, test, callers) = self;
+        let callers: Vec<String> = callers
+            .iter()
+            .map(|(by, line, how)| {
+                format!(r#"{{"by":{by},"line":{line},"how":"{how}"}}"#)
+            })
+            .collect();
+        format!(
+            r#"{{"name":"{name}","at":{{"file":"{file}","line":{line}}},"first":{first},"last":{last},"is_type":{is_type},
+                "test":{test},"tested":false,"callers":[{}]}}"#,
+            callers.join(",")
+        )
+    }
+}
+
+/// A clone of `acme/station` with an index of its one commit, beside a store.
+struct World {
+    folder: TempDir,
+    clone: PathBuf,
+    head: String,
+}
+
+impl World {
+    fn new() -> Outcome<World> {
+        const FILE: &str = "src/main.rs";
+        let world = World::with(MAIN)?;
+        world.keeps(&[
+            Of(
+                "start",
+                FILE,
+                [1, 2, 4],
+                false,
+                false,
+                &[(7, 3, "Named"), (6, 20, "Named")],
+            ),
+            Of("stop", FILE, [6, 6, 8], false, false, &[(0, 3, "Named")]),
+            Of("Kept", FILE, [10, 10, 10], true, false, &[(1, 7, "Type")]),
+            Of("Rings", FILE, [12, 12, 14], true, false, &[]),
+            Of(
+                "Rings::ring",
+                FILE,
+                [13, 13, 13],
+                false,
+                false,
+                &[(6, 20, "Named")],
+            ),
+            Of(
+                "Kept::ring",
+                FILE,
+                [17, 17, 17],
+                false,
+                false,
+                &[(4, 13, "Trait")],
+            ),
+            Of("last", FILE, [20, 20, 20], false, false, &[]),
+            Of("it_starts", "tests/all.rs", [1, 2, 4], false, true, &[]),
+        ])?;
+        Ok(world)
+    }
+
+    fn with(main: &str) -> Outcome<World> {
+        let folder = short_home();
+        fs::create_dir(folder.path().join("tasks"))?;
+        let clone = folder.path().join("station");
+        for part in ["src", "tests"] {
+            fs::create_dir_all(clone.join(part))?;
+        }
+        clone.init("main");
+        clone.run(&[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/station.git",
+        ]);
+        fs::write(clone.join("src/main.rs"), main)?;
+        fs::write(clone.join("tests/all.rs"), TESTS)?;
+        let head = clone.commit_all("a station");
+        Ok(World {
+            folder,
+            clone,
+            head,
+        })
+    }
+
+    fn keeps(&self, items: &[Of<'_>]) -> Outcome {
+        let items: Vec<String> = items.iter().map(Of::written).collect();
+        let index = format!(
+            r#"{{"commit":"{}","items":[{}],"gaps":["The code below `mac/` was not read."]}}"#,
+            self.head,
+            items.join(",")
+        );
+        let id = StoreId::of(&self.folder.path().join("tasks"))?;
+        let state = Home::at(self.folder.path()).state_dir(&id);
+        Shelf::of(&state, &"acme/station".parse()?)
+            .keep(&Index::read(index.as_bytes())?, None)?;
+        Ok(())
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_co"));
+        command
+            .args(args)
+            .env("CO_STORE", self.folder.path().join("tasks"))
+            .env("HOME", self.folder.path())
+            .env("CLAUDE_CODE_HOST_SESSION_ID", "local_reader")
+            .env_remove("CO_OUTPUT_SHOWN")
+            .current_dir(&self.clone);
+        command
+    }
+
+    /// `co code <names>` in the clone.
+    fn code(&self, names: &[&str]) -> Outcome<Done> {
+        let args = [&["code"], names].concat();
+        Done::of(self.command(&args).output()?)
+    }
+
+    /// What `co hook post` answers a call of Bash that ran `command` in the clone.
+    fn hook(&self, conversation: &str, command: &str) -> Outcome<String> {
+        #[derive(Serialize)]
+        struct Input<'a> {
+            session_id: &'a str,
+            hook_event_name: &'a str,
+            cwd: &'a str,
+            #[serde(flatten)]
+            call: ToolCall,
+        }
+        let input = Input {
+            session_id: conversation,
+            hook_event_name: "PostToolUse",
+            cwd: self.clone.to_str().ok_or("a path of letters")?,
+            call: shell(command),
+        };
+        let mut child = self
+            .command(&["hook", "post"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        child
+            .stdin
+            .take()
+            .ok_or("no standard input")?
+            .write_all(&serde_json::to_vec(&input)?)?;
+        Ok(String::from_utf8(child.wait_with_output()?.stdout)?)
+    }
+}
+
+/// A conversation that asks for code in a clone.
+struct Asks<'w>(&'w World);
+
+impl Asks<'_> {
+    const NAME: &'static str = "7d0c1f9e-5b2a-4c3d-8e4f-00000000000a";
+
+    fn transcript(&self) -> PathBuf {
+        let projects = Home::at(self.0.folder.path()).claude_projects();
+        projects
+            .join("-reader")
+            .join(format!("{}.jsonl", Asks::NAME))
+    }
+
+    fn goes_on(&self, line: &str) -> Outcome {
+        let path = self.transcript();
+        fs::create_dir_all(path.parent().ok_or("no project")?)?;
+        let mut file = OpenOptions::new().append(true).create(true).open(path)?;
+        Ok(writeln!(file, "{line}")?)
+    }
+
+    /// What `co code <args>` prints to it, before it has read that.
+    fn told(&self, args: &[&str]) -> Outcome<String> {
+        let args = [&["code"], args].concat();
+        let mut command = self.0.command(&args);
+        let done = Done::of(command.env("CLAUDE_CODE_SESSION_ID", Asks::NAME).output()?)?;
+        assert_eq!(done.code, Some(0), "{done}");
+        Ok(done.stdout)
+    }
+
+    /// The same, which stands whole in it then.
+    fn reads(&self, args: &[&str]) -> Outcome<String> {
+        #[derive(Serialize)]
+        struct Response<'a> {
+            stdout: &'a str,
+        }
+        #[derive(Serialize)]
+        struct Input<'a> {
+            session_id: &'a str,
+            transcript_path: PathBuf,
+            hook_event_name: &'a str,
+            tool_name: &'a str,
+            tool_use_id: &'a str,
+            tool_input: ToolInput,
+            tool_response: Response<'a>,
+        }
+        let told = self.told(args)?;
+        let input = Input {
+            session_id: Asks::NAME,
+            transcript_path: self.transcript(),
+            hook_event_name: "PostToolUse",
+            tool_name: "Bash",
+            tool_use_id: "toolu_1",
+            tool_input: ToolInput {
+                command: Some(format!("co code {}", args.join(" "))),
+                ..ToolInput::default()
+            },
+            tool_response: Response {
+                stdout: told.trim_end(),
+            },
+        };
+        let mut hook = self
+            .0
+            .command(&["hook", "post"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut stdin = hook.stdin.take().ok_or("no standard input")?;
+        stdin.write_all(&serde_json::to_vec(&input)?)?;
+        drop(stdin);
+        assert!(hook.wait()?.success());
+        self.goes_on("{}")?;
+        Ok(told)
+    }
+}
+
+const STOP: &str = "     6  fn stop() {\n     7      let kept = Kept;\n     8  }\n";
+
+/// Breaks: print whole what stands above, or say nothing of it; take an answer for read that never stood whole; print all of
+/// what changed in part, or not what went; or hold back what a compaction took, or what `--whole` asks for.
+#[test]
+fn code_that_stands_in_the_conversation_is_only_named() -> Outcome {
+    let world = World::new()?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    asks.told(&["stop"])?;
+    let first = asks.reads(&["stop"])?;
+    assert!(first.contains(STOP), "{first}");
+    let again = asks.reads(&["stop"])?;
+    for told in [
+        "#### `stop` src/main.rs:6: still the same as above\n",
+        "#### `start` src/main.rs:3 uses `stop`: still the same as above\n",
+        "`--whole` prints all",
+    ] {
+        assert!(again.contains(told), "{told}: {again}");
+    }
+    assert!(!again.contains("let kept"), "{again}");
+    assert!(!again.contains("/// Starts."), "{again}");
+
+    let main = world.clone.join("src/main.rs");
+    let edited = MAIN.replace("    let kept = Kept;", "    let held = Kept;\n    held;");
+    fs::write(&main, &edited)?;
+    let since = asks.reads(&["stop"])?;
+    let news =
+        "     7 -    let kept = Kept;\n     7 +    let held = Kept;\n     8 +    held;\n";
+    assert!(since.contains(news), "{since}");
+    assert!(!since.contains("fn stop() {"), "{since}");
+    let held = asks.reads(&["stop"])?;
+    assert!(!held.contains("held"), "{held}");
+
+    let whole = asks.told(&["--whole", "stop"])?;
+    assert!(whole.contains("     6  fn stop() {\n"), "{whole}");
+    asks.goes_on(r#"{"type":"system","subtype":"compact_boundary"}"#)?;
+    let anew = asks.told(&["stop"])?;
+    assert!(anew.contains("     6  fn stop() {\n"), "{anew}");
+    assert!(!anew.contains("still the same"), "{anew}");
+    Ok(())
+}
+
+/// Break: number the lines of two looks by one text, and a line is told twice or by nobody.
+#[test]
+fn looks_at_two_texts_of_a_file_count_together() -> Outcome {
+    let world = World::new()?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    asks.reads(&["--callers", "0", "stop"])?;
+    let moved = format!("use std::fs;\n\n{MAIN}");
+    fs::write(world.clone.join("src/main.rs"), moved)?;
+    let start = asks.reads(&["--callers", "0", "start"])?;
+    assert!(start.contains("     4  fn start() {\n"), "{start}");
+    let both = asks.reads(&["start", "stop"])?;
+    assert!(
+        both.contains("`start` src/main.rs:4: still the same"),
+        "{both}"
+    );
+    assert!(
+        both.contains("`stop` src/main.rs:8: still the same"),
+        "{both}"
+    );
+    assert!(!both.contains("fn start()"), "{both}");
+    assert!(!both.contains("fn stop()"), "{both}");
+    assert!(both.contains("fn last() {}"), "{both}");
+    Ok(())
+}
+
+/// Break: count a line that an older look held, though a later one told that it went, and its return is told by nobody.
+#[test]
+fn an_edit_that_is_taken_back_is_told_as_it_came() -> Outcome {
+    let world = World::new()?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    let main = world.clone.join("src/main.rs");
+    asks.reads(&["stop"])?;
+    fs::write(&main, MAIN.replace("let kept = Kept;", "let held = Kept;"))?;
+    asks.reads(&["stop"])?;
+    fs::write(&main, MAIN)?;
+    let back = asks.reads(&["stop"])?;
+    let news = "     7 -    let held = Kept;\n     7 +    let kept = Kept;\n";
+    assert!(back.contains(news), "{back}");
+    let same = asks.reads(&["stop"])?;
+    assert!(
+        same.contains("`stop` src/main.rs:6: still the same"),
+        "{same}"
+    );
+    Ok(())
+}
+
+/// Break: hold back what a look at a part of it told, and of the whole a line only went.
+#[test]
+fn what_came_in_a_part_is_told_with_what_went_of_the_whole() -> Outcome {
+    let code = "trait Rings {\n    fn ring();\n    fn stop();\n}\n";
+    let world = World::with(code)?;
+    world.keeps(&[
+        Of("Rings", "src/main.rs", [1, 1, 4], false, false, &[]),
+        Of("Rings::ring", "src/main.rs", [2, 2, 2], false, false, &[]),
+    ])?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    asks.reads(&["src/main.rs:1"])?;
+    let edited = code.replace("ring()", "ring(&self)");
+    fs::write(world.clone.join("src/main.rs"), edited)?;
+    let part = asks.reads(&["src/main.rs:2"])?;
+    assert!(part.contains("     2 +    fn ring(&self);\n"), "{part}");
+    let whole = asks.reads(&["src/main.rs:1"])?;
+    let news = "     2 -    fn ring();\n     2 +    fn ring(&self);\n";
+    assert!(whole.contains(news), "{whole}");
+    let same = asks.reads(&["src/main.rs:1"])?;
+    assert!(!same.contains("ring(&self)"), "{same}");
+    Ok(())
+}
+
+/// Breaks: print an outline again that stands above; or call it the same though an item moved in it.
+#[test]
+fn an_outline_that_stands_above_is_only_named() -> Outcome {
+    let world = World::new()?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    let first = asks.reads(&["src/main.rs"])?;
+    assert!(first.contains("\nsrc/main.rs holds "), "{first}");
+    assert!(first.contains("  `stop`, "), "{first}");
+    let again = asks.reads(&["src/main.rs"])?;
+    assert!(
+        again.contains("### What src/main.rs holds: still the same "),
+        "{again}"
+    );
+    assert!(!again.contains("  `stop`, "), "{again}");
+    let all = asks.told(&["--whole", "src/main.rs"])?;
+    assert!(all.contains("  `stop`, "), "{all}");
+    let moved = format!("use std::fs;\n\n{MAIN}");
+    fs::write(world.clone.join("src/main.rs"), moved)?;
+    let anew = asks.reads(&["src/main.rs"])?;
+    assert!(anew.contains("     8  `stop`, "), "{anew}");
+    Ok(())
+}
+
+/// Break: tell only what went from before a line that stands, and a function without its last line reads as the same.
+#[test]
+fn a_last_line_that_went_is_told() -> Outcome {
+    let chain = "let all = every\n    .first()\n    .second()\n";
+    let world = World::with(chain)?;
+    world.keeps(&[Of("all", "src/main.rs", [1, 1, 3], false, false, &[])])?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    asks.reads(&["all"])?;
+    let cut = chain.replace("    .second()\n", "");
+    fs::write(world.clone.join("src/main.rs"), cut)?;
+    let all = asks.reads(&["all"])?;
+    assert!(all.contains("     3 -    .second()\n"), "{all}");
+    Ok(())
+}
+
+/// Break: know code by its path alone, and a file of another repository is told as a change of the first one's.
+#[test]
+fn code_of_another_repository_is_no_change_of_what_was_read() -> Outcome {
+    let world = World::new()?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    asks.reads(&["stop"])?;
+    let id = StoreId::of(&world.folder.path().join("tasks"))?;
+    let indexes = Home::at(world.folder.path())
+        .state_dir(&id)
+        .join("indexes/acme");
+    fs::rename(indexes.join("station"), indexes.join("depot"))?;
+    let depot = "https://github.com/acme/depot.git";
+    world.clone.run(&["remote", "set-url", "origin", depot]);
+    let stop = asks.reads(&["stop"])?;
+    assert!(stop.contains(STOP), "{stop}");
+    Ok(())
+}
+
+/// Breaks: look at what `co code` printed alone, and a function that a review holds is printed again; or refuse, or leave code out,
+/// where the transcript does not read.
+#[test]
+fn code_of_a_review_that_stands_above_is_only_named() -> Outcome {
+    let world = World::new()?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    let home = Home::at(world.folder.path());
+    let looks = home.cache("co/looks").join(Asks::NAME);
+    fs::create_dir_all(&looks)?;
+    let head = &world.head;
+    let look = format!(
+        r#"{{"before":null,"last":{{"head":"{head}","base":"{head}","known":{{"lines":{{"src/main.rs":[[6,9]]}},"added":{{}},"removed":{{}},
+            "pieces":[{{"file":"src/main.rs","name":"stop","lines":{{"start":6,"end":9}},"in_view":true}}],"told":[],"placed":{{}},"changed":[]}},
+            "parts":[["read"]]}}}}"#
+    );
+    fs::write(looks.join("code-acme-station-1.json"), look)?;
+    let before = asks.told(&["stop"])?;
+    assert!(before.contains(STOP), "{before}");
+    let seen = home.cache("co/seen");
+    fs::create_dir_all(&seen)?;
+    fs::write(seen.join(Asks::NAME), "{\"mark\":\"read\",\"length\":0}\n")?;
+    let stop = asks.told(&["stop"])?;
+    assert!(
+        stop.contains("`stop` src/main.rs:6: still the same"),
+        "{stop}"
+    );
+    assert!(stop.contains("     1  /// Starts.\n"), "{stop}");
+    fs::remove_file(asks.transcript())?;
+    let unknown = asks.told(&["stop"])?;
+    assert!(unknown.contains(STOP), "{unknown}");
+    Ok(())
+}
+
+/// Breaks: print a caller whole above the step that was asked for, or by a line below it; or lose the place of one.
+#[test]
+fn callers_stand_whole_up_to_the_step_that_is_asked_for() -> Outcome {
+    let world = World::new()?;
+    let start = "     1  /// Starts.\n";
+    let last = "#### `last` src/main.rs:20 uses `start`\n    20  fn last() {}\n";
+    let places = [
+        "### Who calls it: 1\n- `start` src/main.rs:3 uses `stop`\n",
+        "### Callers, step 2 up: 1\n- `last` src/main.rs:20 uses `start`\n",
+    ];
+    for (steps, whole, lines) in [
+        (Some("0"), vec![], &places[..]),
+        (None, vec![start], &places[1..]),
+        (Some("1"), vec![start], &places[1..]),
+        (Some("2"), vec![start, last], &[]),
+        (Some("all"), vec![start, last], &[]),
+    ] {
+        let steps: Vec<&str> = steps
+            .map(|steps| ["--callers", steps])
+            .into_iter()
+            .flatten()
+            .collect();
+        let told = world.code(&[&steps[..], &["stop"]].concat())?;
+        for code in [start, last] {
+            let is = told.stdout.contains(code);
+            assert_eq!(is, whole.contains(&code), "{steps:?} {code}: {told}");
+        }
+        for place in places {
+            let is = told.stdout.contains(place);
+            assert_eq!(is, lines.contains(&place), "{steps:?} {place}: {told}");
+        }
+    }
+    assert_ne!(world.code(&["--callers", "some", "stop"])?.code, Some(0));
+    Ok(())
+}
+
+fn shell(command: &str) -> ToolCall {
+    ToolCall {
+        tool_name: "Bash".to_owned(),
+        tool_input: ToolInput {
+            command: Some(command.to_owned()),
+            ..ToolInput::default()
+        },
+        ..ToolCall::default()
+    }
+}
+
+/// Breaks: cut the function, a caller, a type or a test; call a test that comes by a caller one that names the function; keep
+/// silent on which commit tells the callers; or leave A out of the callers of B where both are asked for.
+#[test]
+fn a_name_is_printed_with_its_callers_types_and_tests() -> Outcome {
+    let world = World::new()?;
+    let stop = world.code(&["stop"])?;
+    assert_eq!(stop.code, Some(0), "{stop}");
+    for told in [
+        &*format!("The code of {}, by its index.\n", &world.head[..7]),
+        "- The code below `mac/` was not read.\n",
+        "     6  fn stop() {\n     7      let kept = Kept;\n     8  }\n",
+        "### Who calls it: 1\n",
+        "#### `start` src/main.rs:3 uses `stop`\n     1  /// Starts.\n",
+        "### The types that it names: 1\n",
+        "    10  struct Kept;\n",
+        "### No test names it; those nearest to it, 2 calls up: 1\n",
+        "     2  fn it_starts() {\n",
+    ] {
+        assert!(stop.stdout.contains(told), "{told}: {stop}");
+    }
+    let both = world.code(&["start", "stop"])?;
+    let (start, stop) = both.stdout.split_once("\n## `stop`").ok_or("both")?;
+    assert!(start.contains("### Tests that name it"), "{both}");
+    assert!(stop.contains("### Who calls it: 1\n"), "{both}");
+    assert!(stop.contains("`start` src/main.rs:3 uses `stop`"), "{both}");
+    let declared = world.code(&["Rings::ring"])?.stdout;
+    let implements = "### What implements it: 1\n- `Kept::ring` src/main.rs:17\n";
+    assert!(declared.contains(implements), "{declared}");
+    Ok(())
+}
+
+/// Break: call a trait's declaration the caller of what stands for it, and nobody hears who calls that by the trait.
+#[test]
+fn a_function_of_an_impl_is_called_by_who_calls_its_trait_s() -> Outcome {
+    let ring = World::new()?.code(&["Kept::ring"])?;
+    for told in [
+        "### Who calls it: 1\n",
+        "#### `last` src/main.rs:20 uses `Rings::ring`\n",
+        "### What it stands for, so that a caller of that may mean it: 1\n- `Rings::ring` src/main.rs:13\n",
+    ] {
+        assert!(ring.stdout.contains(told), "{told}: {ring}");
+    }
+    Ok(())
+}
+
+/// Breaks: print a file that is being edited as the index's commit has it, or at its lines; print a function that went, or
+/// what came into its place, or call one its caller; print a file that lies elsewhere, behind a link; or say nothing of what the index does not know.
+#[test]
+fn code_is_printed_as_it_stands_in_the_folder() -> Outcome {
+    let world = World::new()?;
+    let edited = MAIN
+        .replace("/// Starts.", "use std::fs;\n\n/// Starts.")
+        .replace("    let kept = Kept;", "    let kept = Kept;\n    kept;")
+        .replace("fn last() {}\n", "");
+    fs::write(world.clone.join("src/main.rs"), &edited)?;
+    let stop = world.code(&["stop"])?;
+    for told in [
+        "Who calls whom is read at",
+        "Files that differ from that commit: 1.\n",
+        "     8  fn stop() {\n     9      let kept = Kept;\n    10      kept;\n    11  }\n",
+        "`start` src/main.rs:5 uses `stop`\n     3  /// Starts.\n",
+        "    13  struct Kept;\n",
+    ] {
+        assert!(stop.stdout.contains(told), "{told}: {stop}");
+    }
+    let renamed = MAIN.replace("fn stop() {\n    let", "fn halt() {\n    let");
+    fs::write(world.clone.join("src/main.rs"), renamed)?;
+    let stop = world.code(&["stop"])?;
+    assert!(stop.stdout.contains("holds no `stop`"), "{stop}");
+    fs::write(world.clone.join("src/main.rs"), edited)?;
+    let last = world.code(&["last"])?;
+    assert_eq!(last.code, Some(1), "{last}");
+    assert!(last.stdout.contains("holds no `last`"), "{last}");
+    let tests = world.clone.join("tests/all.rs");
+    fs::remove_file(&tests)?;
+    let start = world.code(&["start"])?;
+    assert!(!start.stdout.contains("it_starts"), "{start}");
+    let elsewhere = world.folder.path().join("elsewhere.rs");
+    fs::write(&elsewhere, "secret\nsecret\nsecret\nsecret\n")?;
+    let main = world.clone.join("src/main.rs");
+    fs::remove_file(&main)?;
+    symlink(&elsewhere, &main)?;
+    let led = world.code(&["stop"])?;
+    assert!(!led.stdout.contains("secret"), "{led}");
+    Ok(())
+}
+
+/// Breaks: ask git by the settings of the folder, and a file that nobody edited, or a repository inside, counts as edited; or
+/// write its index, which a commit beside it then finds locked.
+#[test]
+fn the_settings_of_a_folder_change_nothing_of_what_is_told() -> Outcome {
+    let world = World::new()?;
+    world
+        .clone
+        .run(&["config", "filter.odd.clean", "tr a-z A-Z"]);
+    fs::write(world.clone.join(".git/info/attributes"), "* filter=odd\n")?;
+    // Written anew, so that git compares its text.
+    fs::remove_file(world.clone.join("src/main.rs"))?;
+    fs::write(world.clone.join("src/main.rs"), MAIN)?;
+    let inner = world.clone.join("inner");
+    fs::create_dir(&inner)?;
+    inner.init("main");
+    fs::write(inner.join("read.md"), "one\n")?;
+    inner.commit_all("another station");
+    world.clone.run(&["add", "inner"]);
+    let index = fs::read(world.clone.join(".git/index"))?;
+    let stop = world.code(&["stop"])?;
+    let told = format!("The code of {}, by its index.\n", &world.head[..7]);
+    assert!(stop.stdout.contains(&told), "{stop}");
+    let after = fs::read(world.clone.join(".git/index"))?;
+    assert!(index == after, "git wrote its index");
+    Ok(())
+}
+
+/// Breaks: hold all that git writes of the folder, whatever it takes.
+#[test]
+fn a_folder_that_changed_past_the_limit_is_refused() -> Outcome {
+    let world = World::new()?;
+    let line = "// a line of a file that a program wrote anew, and that git knows\n";
+    let lines = usize::try_from(MOST_TEXT)? / line.len() + 1;
+    fs::write(world.clone.join("tests/all.rs"), line.repeat(lines))?;
+    let done = world.code(&["last"])?;
+    let told = "the lines that changed in this folder take more than 64 MB";
+    assert!(done.stderr.contains(told), "{done}");
+    assert_eq!(done.code, Some(1), "{done}");
+    Ok(())
+}
+
+/// Breaks: take one of several for the one that is meant, hide the others, or print no way to ask for each; lose a file or a
+/// line of one; or take a name that nobody has for a success.
+#[test]
+fn a_word_names_a_file_a_line_or_an_item() -> Outcome {
+    let world = World::new()?;
+    let several = world.code(&["ring"])?;
+    for told in [
+        "2 have a name that ends with `ring`",
+        "- `Rings::ring` src/main.rs:13, function\n- `Kept::ring` src/main.rs:17, function\n",
+    ] {
+        assert!(several.stdout.contains(told), "{told}: {several}");
+    }
+    for line in ["src/main.rs:17", "main.rs:17", "./src/main.rs:17"] {
+        let one = world.code(&[line])?;
+        assert!(one.stdout.contains("\n## `Kept::ring`"), "{one}");
+    }
+    let path = world.clone.canonicalize()?.join("src/main.rs");
+    for file in ["main.rs", path.to_str().ok_or("a path of letters")?] {
+        let outline = world.code(&[file])?;
+        let told =
+            "src/main.rs holds 7:\n     2  `start`, function\n     6  `stop`, function\n";
+        assert!(outline.stdout.contains(told), "{outline}");
+    }
+    let none = world.code(&["nobody"])?;
+    assert_eq!(none.code, Some(1), "{none}");
+    assert!(none.stdout.contains("holds no `nobody`"), "{none}");
+    Ok(())
+}
+
+/// Breaks: print more than a session shows of one output; leave a function out for the callers of another; leave a caller of many without its line or its count; or print
+/// the outline of a file without an end.
+#[test]
+fn callers_without_room_stand_as_a_line() -> Outcome {
+    let caller = |nth: usize| {
+        format!(
+            "fn caller{nth}() {{\n    // {}\n    called();\n}}\n",
+            "x".repeat(400)
+        )
+    };
+    let main = format!(
+        "fn called() {{}}\n{}",
+        (0..300).map(caller).collect::<String>()
+    );
+    let world = World::with(&main)?;
+    let calls: Vec<(u32, u32, &str)> =
+        (1..=300).map(|by| (by, by * 4, "Named")).collect();
+    let names: Vec<String> = (0..300).map(|nth| format!("caller{nth}")).collect();
+    let called = Of("called", "src/main.rs", [1, 1, 1], false, false, &calls);
+    let callers = (0..).zip(&names).map(|(nth, name)| {
+        let first = nth * 4 + 2;
+        Of(
+            name,
+            "src/main.rs",
+            [first, first, first + 3],
+            false,
+            false,
+            &[],
+        )
+    });
+    let items: Vec<Of<'_>> = [called].into_iter().chain(callers).collect();
+    world.keeps(&items)?;
+    let told = world.code(&["called"])?;
+    let text = &told.stdout;
+    assert!(text.len() <= 30_000, "{} bytes", text.len());
+    let whole = text.matches("\n#### `caller").count();
+    assert!(whole > 30, "{whole} stand whole");
+    let lines = text.matches("\n- `caller").count();
+    let more = text.lines().find_map(|line| {
+        line.strip_prefix("- ")?
+            .strip_suffix(" more")?
+            .parse::<usize>()
+            .ok()
+    });
+    assert_eq!(whole + lines + more.unwrap_or_default(), 300, "{text}");
+
+    // Each is asked for with another that has many callers, and stands whole all the same.
+    let long = format!("fn long() {{\n    // {}\n}}\n", "x".repeat(18_000));
+    fs::write(world.clone.join("src/long.rs"), &long)?;
+    let own = Of("long", "src/long.rs", [1, 1, 3], false, false, &[]);
+    let items: Vec<Of<'_>> = items.into_iter().chain([own]).collect();
+    world.keeps(&items)?;
+    let both = world.code(&["called", "long"])?.stdout;
+    assert!(
+        both.contains("     1  fn long() {\n     2      // xxx"),
+        "{both}"
+    );
+    assert!(both.contains("\n#### `caller"), "{both}");
+    assert!(both.len() <= 30_000, "{} bytes", both.len());
+
+    // A path that would end the command and begin another stands in quotes.
+    let odd = "src/a; b.rs";
+    fs::write(world.clone.join(odd), &long)?;
+    let own = [
+        Of("long", "src/long.rs", [1, 1, 3], false, false, &[]),
+        Of("odd", odd, [1, 1, 3], false, false, &[]),
+    ];
+    world.keeps(&own)?;
+    let both = world.code(&["long", "odd"])?.stdout;
+    assert!(
+        both.contains("`co code 'src/a; b.rs:1'` prints it"),
+        "{both}"
+    );
+
+    let many: Vec<Of<'_>> = (0..500)
+        .map(|_| Of("called", "src/main.rs", [1, 1, 1], false, false, &[]))
+        .collect();
+    world.keeps(&many)?;
+    let outline = world.code(&["main.rs"])?.stdout;
+    assert_eq!(outline.matches("`called`").count(), 400, "{outline}");
+    assert!(outline.ends_with("- 100 more\n"), "{outline}");
+    Ok(())
+}
+
+/// Breaks: name the command to who searches for no name of the index, or in what a program prints; twice in a conversation;
+/// or to who uses it already.
+#[test]
+fn a_search_for_a_known_name_is_told_of_the_command_once() -> Outcome {
+    let world = World::new()?;
+    let hint = "`co code Rings::ring`";
+    for silent in [
+        "grep -rn Rings::rang src",
+        "cat src/main.rs | grep Rings::ring",
+    ] {
+        let told = world.hook("5f1c-a7", silent)?;
+        assert!(!told.contains("co code"), "{silent}: {told}");
+    }
+    let search = "git grep -n 'Rings::ring' -- src";
+    let told = world.hook("5f1c-a7", search)?;
+    assert!(told.contains(hint), "{told}");
+    let again = world.hook("5f1c-a7", search)?;
+    assert!(!again.contains("co code"), "{again}");
+    world.hook("5f1c-b8", "co code Rings::ring")?;
+    let known = world.hook("5f1c-b8", search)?;
+    assert!(!known.contains("co code"), "{known}");
+    Ok(())
+}
+
+/// Breaks: miss a name behind an option, a folder, a word that defines it or another name; or take a word of prose, a path or
+/// an expression for one.
+#[test]
+fn the_names_of_a_search_are_read_from_its_command() {
+    let of = |command: &str| shell(command).searched();
+    for (command, names) in [
+        ("grep -rn \"fn start\" src", vec!["start"]),
+        (
+            "cd ~/station && rg -n 'Duty::start|read_all' crates",
+            vec!["Duty::start", "read_all"],
+        ),
+        (
+            "git grep -n \"struct Kept\\|impl Rings\" -- src",
+            vec!["Kept", "Rings"],
+        ),
+        ("grep -n 'pub(crate) fn start(' a.rs", vec!["start"]),
+        ("grep -rn '\\bread_all\\b' .", vec!["read_all"]),
+        ("grep -rn begins_at .", vec!["begins_at"]),
+        ("grep -rn '\\bbegins_at\\b' .", vec!["begins_at"]),
+        ("grep -n error run.log", vec![]),
+        ("grep -rn 'no such file' src", vec![]),
+        ("grep -rn publish_after crates", vec!["publish_after"]),
+        ("grep -rn -A 5 read_all crates", vec!["read_all"]),
+        ("rg -t rust 'pub fn start' crates", vec!["start"]),
+        ("rg --glob '*.rs' read_all", vec!["read_all"]),
+        ("ls src | grep read_all", vec![]),
+        ("echo grep read_all", vec![]),
+    ] {
+        assert_eq!(of(command), names, "{command}");
+    }
+}

@@ -308,10 +308,11 @@ fn who_a_taken_row_named_hears_who_took_it() {
     assert!(!said.contains("in its background"), "{said}");
 
     let told = [format!(
-        "{}: dev-9 took row A. It named you.",
+        "{}: dev-9 took row A. It named dev-8.",
         desk.case.task
     )];
-    assert_eq!(desk.inbox("dev-8"), told);
+    assert_eq!(desk.inbox("team-lead"), told);
+    assert_eq!(desk.inbox("dev-8"), Vec::<String>::new());
     let last = || {
         let task = desk
             .case
@@ -338,8 +339,7 @@ fn who_a_taken_row_named_hears_who_took_it() {
     let command =
         "- `make all`, since 01 January, 00:00Z: TaskStop with task_id `b1` stops it";
     assert!(said.contains(command), "{said}");
-    assert_eq!(desk.inbox("dev-8"), Vec::<String>::new(), "told once");
-    assert_eq!(desk.inbox("team-lead"), Vec::<String>::new());
+    assert_eq!(desk.inbox("team-lead"), Vec::<String>::new(), "told once");
 }
 
 /// Breaks: ask with no line in the routing table; ask of a row of 3 points; never ask; or ask again once it was said.

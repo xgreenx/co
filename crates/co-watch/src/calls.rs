@@ -935,7 +935,7 @@ impl Words {
             ),
             nobody: format!(
                 "Nobody can review {pr} as {positions}: each of them wrote it, works on it, is off or takes no such review. \
-                 Say who does, by `co msg send <member> --verdict {pr} --body-file -`. {whose}"
+                 Say who does, in a message that waits at the review: `co msg send {pr}#<role> --verdict {pr} --body-file -`. {whose}"
             ),
             acts: vec![AskedAct::Verdict((*pr).clone())],
         }
@@ -951,6 +951,24 @@ impl Round<'_> {
 
     fn off(&self, session: &str) -> bool {
         self.state(session) == Some(Presence::Off)
+    }
+
+    /// What `session` does in the seat `vacant`; none for one that is no standing member, or for a design that names no row.
+    fn action(&self, vacant: &Vacant, session: &str) -> Option<Action> {
+        let member = self.members.roster.by_session(session)?;
+        let draft = self.calling == Calling::Designs;
+        Some(Action {
+            role: CompanyRoles::position_of(&member.role).into(),
+            act: self.open.act(draft, vacant.covers)?,
+        })
+    }
+
+    /// Whom a call of `session` to the seat `vacant` is for.
+    fn calls(&self, vacant: &Vacant, session: &str) -> To {
+        match self.action(vacant, session) {
+            Some(action) => To::called(session, action),
+            None => To::from(session),
+        }
     }
 
     /// Whose request it is, for which task, and what it mends.
@@ -1570,15 +1588,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             .readers(vacant)
             .into_iter()
             .filter(|member| !round.off(member));
-        let draft = round.calling == Calling::Designs;
-        let act = round.open.act(draft, vacant.covers);
         readers.find_map(|to| {
-            let member = round.members.roster.by_session(&to);
-            let role = member.map(|member| CompanyRoles::position_of(&member.role));
-            let action = role.zip(act.clone()).map(|(role, act)| Action {
-                role: role.into(),
-                act,
-            });
+            let action = round.action(vacant, &to);
             let told = |mailroom: &Mailroom| {
                 let sent = mailroom.called(&to, action.as_ref(), texts)?;
                 Some((sent.at, sent.text.clone()))
@@ -1649,9 +1660,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             // An open seat is only taken.
             late.extend(had);
             call.text = words.ask(vacant.last.as_ref().is_some_and(|last| last.by == to));
-            let on = words.acts.iter().map(AskedAct::on);
-            let on = on.chain([round.open.change.clone().into()]);
-            let ask = Tell::owed(To::piece(&to, on), &call.text, Wake::Now);
+            let ask = Tell::owed(round.calls(vacant, &to), &call.text, Wake::Now);
             tells.push(ask.answered_by(&words.acts));
             call.to = Some(to);
         } else if sitters.nobody {
@@ -1701,7 +1710,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 let wake = if rides { Wake::Ride } else { Wake::Now };
                 tells.extend(
                     next.iter()
-                        .map(|member| Tell::notice(member, &words.offer, wake)),
+                        .map(|member| round.calls(vacant, member))
+                        .map(|to| Tell::notice(to, &words.offer, wake)),
                 );
                 if !next.is_empty() {
                     call.asked = Some(now.into());

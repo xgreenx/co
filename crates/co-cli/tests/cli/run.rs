@@ -89,9 +89,11 @@ use co_run::{
 use co_store::{
     log::LogRow as _,
     roster::{
+        Began,
         Change,
         Except,
         FOLDER,
+        Holds,
         StartedPrograms,
     },
     store::{
@@ -702,6 +704,33 @@ fn a_run_shows_its_end_with_each_place_that_failed() {
     assert!(said.contains("the queue has no run 9"), "{said}");
 }
 
+/// Breaks: promise a message to whoever is not on the staff, or keep it from a member; or turn such a caller away from
+/// `co run show` while its run waits.
+#[test]
+fn a_caller_that_no_message_reaches_is_told_to_ask_for_the_end() {
+    let case = Case::new();
+    let hold = ["hold", "--front", "measurement", "--because", "quiet"];
+    case.passes("lead", &hold);
+    let add = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
+    let strange = case.passes("nobody", &add);
+    let own = case.passes("ada", &add);
+    let shown = case.passes("nobody", &["show", "2"]);
+    let both = case.passes("ada", &["show", "2", "3"]);
+    case.passes("lead", &["out", "1", "--because", "over"]);
+    case.ended(2);
+    case.ended(3);
+    let asks = "No message tells the end of run 2, whose owner is not on the staff: `co run show 2` prints it once the run \
+                is over.\n";
+    let hears = "A message tells the owner of a run its end";
+    assert!(strange.ends_with(asks), "{strange}");
+    assert!(!strange.contains("as a message"), "{strange}");
+    assert!(own.contains("Its end comes to you as a message"), "{own}");
+    assert!(shown.ends_with(asks) && !shown.contains(hears), "{shown}");
+    assert!(both.contains(asks) && both.contains(hears), "{both}");
+    let end = case.passes("nobody", &["show", "2"]);
+    assert!(end.starts_with("**Run 2 passed"), "{end}");
+}
+
 /// Breaks: list the end of a run alone; take a number that is not known for none; ask for one where no test program
 /// started, or of a run that never began.
 #[test]
@@ -874,6 +903,35 @@ fn a_run_records_its_adder_s_role_and_whether_they_send_it() {
         assert_eq!(what.adder, Adder { role }, "{id}");
         assert_eq!(what.server.is_some(), sends || id == 3, "{id}");
     }
+}
+
+/// Break: look for the chat by the name of who adds the run, and no run knows the review that it was started from.
+#[test]
+fn a_run_records_the_review_that_its_adder_s_chat_works_on() {
+    let (company, case) = Case::scripted("away = \"away\"");
+    company.at("away").script("#!/bin/sh\n").expect("a script");
+    let roster = case.folder.store().reading().roster().expect("the staff");
+    let session = roster.member("ada").expect("a member").session.clone();
+    let review = "developer/review/ada/engine#7";
+    case.staff(Change::Began(Began {
+        at: at(),
+        session: session.clone(),
+        conversation: "c-1".to_owned(),
+        empty: true,
+    }));
+    case.staff(Change::Holds(Holds {
+        at: at(),
+        session,
+        conversation: "c-1".to_owned(),
+        actions: vec![review.parse().expect("an action")],
+        begun: true,
+        given: Vec::new(),
+    }));
+    case.passes("ada", &["add", "--", "cargo", "test", "a_name"]);
+    case.ended(1);
+    let runs = Runs::home(&Home::at(case.home.path())).expect("the queue");
+    let what = runs.one(1).expect("the run").entry.what;
+    assert_eq!(what.action.as_deref(), Some(review));
 }
 
 /// Breaks: say of a run that starts in its folder that it takes the files as they are now; or say so where the other

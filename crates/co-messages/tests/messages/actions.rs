@@ -8,8 +8,11 @@ use std::{
 };
 
 use co_core::{
+    CompanyRoles,
     PullRequestRef,
     Refusal,
+    TEAM_LEAD,
+    TaskId,
 };
 use co_messages::{
     envelope::{
@@ -31,6 +34,7 @@ use co_messages::{
     },
     messages::{
         mailroom::{
+            AskedResearch,
             Mailroom,
             Runners,
         },
@@ -46,22 +50,32 @@ use co_messages::{
     msg::{
         acted::AskedAct,
         decisions::LogEnd,
-        notices::WatcherSends,
+        notices::{
+            About,
+            WatcherSends,
+        },
         taken::TakenRoute,
     },
     queue::Resolve,
 };
-use co_store::action::{
-    Action,
-    NamedAction,
+use co_store::{
+    action::{
+        Act,
+        Action,
+        NamedAction,
+    },
+    order::Subtask,
+    settings::SettingsSet,
 };
 
 use crate::resolve::{
     BOSS,
     Desk,
+    Fixed,
     LEAD,
     ME,
     OTHER,
+    directory,
     re,
 };
 
@@ -74,14 +88,33 @@ const OVER: &str = "developer/work/T-0001/Old";
 const LINK: &str = "https://github.com/ada/company/pull/12";
 const REVIEW: &str = "developer/review/ada/company#12";
 const DRAFT: &str = "architect/draft/T-0001/Menu/1";
+const RESEARCH: &str = "developer/research/T-0001/Menu";
+/// A research that a conversation was given.
+const HELD: &str = "developer/research/T-0001/Fees";
 
 /// The staff of a desk, with [`OVER`] ended, no row called `Nowhere`, and every other action open. A lead has the row
 /// `Led`, and `other` gave the last verdict of [`REVIEW`].
-struct Tasks(Arc<dyn Staff>);
+struct Tasks {
+    staff: Arc<dyn Staff>,
+    /// Whose chats change their conversation.
+    exchanged: BTreeSet<String>,
+}
 
 impl Staff for Tasks {
     fn reach(&self) -> Result<Reach, Refusal> {
-        self.0.reach()
+        self.staff.reach()
+    }
+
+    fn exchanged(&self, _: &SettingsSet) -> Result<BTreeSet<String>, Refusal> {
+        Ok(self.exchanged.clone())
+    }
+
+    fn researches(&self) -> Result<BTreeSet<Action>, Refusal> {
+        Ok([action_of(HELD)].into())
+    }
+
+    fn rows(&self, _: &TaskId) -> Result<Vec<String>, Refusal> {
+        Ok(["Menu", "Till"].map(str::to_owned).into())
     }
 
     fn key(&self, typed: NamedAction) -> Result<Option<Action>, Refusal> {
@@ -115,8 +148,16 @@ fn action_of(text: &str) -> Action {
 }
 
 fn desk() -> Desk {
+    exchanging(&[ME, OTHER])
+}
+
+/// A desk where the chats of `exchanged` change their conversation.
+fn exchanging(exchanged: &'static [&'static str]) -> Desk {
     let mut desk = Desk::new();
-    desk.sending.staff = Arc::new(Tasks(Arc::clone(&desk.sending.staff)));
+    desk.sending.staff = Arc::new(Tasks {
+        staff: Arc::clone(&desk.sending.staff),
+        exchanged: exchanged.iter().map(ToString::to_string).collect(),
+    });
     desk
 }
 
@@ -168,6 +209,23 @@ impl Running for Room {
 }
 
 impl Desk {
+    /// The same, where [`ME`] and [`OTHER`] lead no task.
+    fn of_workers(mut self) -> Desk {
+        let mut directory = directory();
+        let leads = [LEAD.to_owned()].into();
+        directory.roles.insert(TEAM_LEAD.to_owned(), leads);
+        let reach = Reach {
+            directory: Arc::new(directory),
+        };
+        let exchanged = self.sending.settings.now();
+        let exchanged = self.sending.staff.exchanged(&exchanged);
+        self.sending.staff = Arc::new(Tasks {
+            staff: Arc::new(Fixed(reach)),
+            exchanged: exchanged.expect("whose chats"),
+        });
+        self
+    }
+
     fn to(&self, from: &'static str, to: &str, kind: Kind) -> Result<SentTo, String> {
         self.says(from, to, kind, "Which base?")
     }
@@ -369,6 +427,28 @@ fn an_answer_goes_to_the_action_that_asked() {
     }
 }
 
+/// Break: tell the member, whose chat works on something else by then, that the answer to its ask comes later.
+#[test]
+fn the_word_that_an_answer_comes_later_goes_to_the_action_that_asked() {
+    let desk = desk();
+    desk.room.runs(&[(ROW, ME)]);
+    let ask = desk.names_its_row(TYPED);
+    desk.room.runs(&[(REVIEW, ME)]);
+    let park = Resolve::Park {
+        item: ask,
+        until: "T-0002 Menu".parse().expect("a need"),
+        reason: "It decides which base.".to_owned(),
+    };
+    desk.resolve(OTHER, park).expect("a park");
+    assert_eq!(desk.unread(ME), []);
+    desk.room.runs(&[(ROW, ME)]);
+    let told = desk.texts(ME).concat();
+    assert!(
+        told.starts_with(&format!("other answers {ask} later")),
+        "{told}"
+    );
+}
+
 /// Break: send it to the action all the same, where nobody goes on.
 #[test]
 fn an_answer_to_an_action_that_is_over_goes_to_the_lead_of_its_task() {
@@ -392,23 +472,29 @@ fn what_the_lead_answers_to_an_action_that_is_over_goes_to_who_asked() {
     assert_eq!(desk.unread(ME), [answer.id]);
 }
 
-/// Break: take the only action that its sender works on for what every ask of theirs is about, and an answer about something
-/// else goes to whoever reviews next.
+/// Breaks: answer the member by name where their words name no action, and it comes into whatever they work on next; or guess
+/// one of several.
 #[test]
-fn an_answer_to_an_ask_that_names_no_action_goes_to_who_asked() {
+fn an_answer_to_an_ask_that_names_no_action_goes_to_the_one_that_its_chat_ran() {
     let desk = desk();
+    let asks = |text| desk.says(ME, "other", words(), text).expect("an ask").id;
+    desk.room.runs(&[(ROW, ME)]);
+    let ask = asks("May the baker go on?");
     desk.room.runs(&[(REVIEW, ME)]);
-    let ask = desk.says(ME, "other", words(), "May T-0009/Other go on?");
-    let ask = ask.expect("an ask").id;
-    desk.room.runs(&[(REVIEW, LEAD)]);
     let answer = desk.resolved(OTHER, re(ask, "me"));
-    assert_eq!(desk.unread(ME), [answer.id]);
-    assert_eq!(desk.unread(LEAD), []);
+    assert_eq!(answer.action, Some(action_of(ROW)));
+    assert_eq!(desk.unread(ME), []);
+
+    desk.room.runs(&[(ROW, ME), (REVIEW, ME)]);
+    let read = desk.unread(ME);
+    let ask = asks("May the miller go on?");
+    let answer = desk.resolved(OTHER, re(ask, "me"));
+    assert_eq!((answer.action, read.len()), (None, 1));
 }
 
-/// Break: leave it at the review, which nobody takes up again after the verdict.
+/// Breaks: leave it at the review, which nobody takes up again after the verdict; or write to its reader by name.
 #[test]
-fn a_reader_reads_the_answer_after_its_verdict() {
+fn the_lead_reads_the_answer_to_a_review_after_its_verdict() {
     let desk = desk();
     let asks = |text: &str| {
         desk.room.runs(&[(REVIEW, ME)]);
@@ -417,8 +503,8 @@ fn a_reader_reads_the_answer_after_its_verdict() {
     };
     let ask = asks("Who calls");
     desk.room.runs(&[]);
-    let answer = desk.resolved(OTHER, re(ask, "me")).id;
-    assert_eq!(desk.unread(ME), [answer]);
+    let answer = desk.resolved(OTHER, re(ask, "me"));
+    assert_eq!(answer.names(), ["lead-1"]);
 
     let ask = asks("Who tests");
     desk.room.runs_beside(&[], &[REVIEW]);
@@ -428,7 +514,7 @@ fn a_reader_reads_the_answer_after_its_verdict() {
         Some(action_of(REVIEW)),
         "somebody reads it next"
     );
-    assert_eq!(desk.unread(ME), [answer]);
+    assert_eq!(desk.unread(ME), []);
 }
 
 /// Break: know the row as an address only for an open ask, and a word about a notice from it is refused.
@@ -443,6 +529,7 @@ fn a_word_about_any_message_from_a_piece_goes_to_that_piece() {
     assert_eq!(word.action, Some(action_of(ROW)));
     assert_eq!(desk.unread(ME), [word.id]);
 
+    desk.room.runs(&[(ROW, ME), (REVIEW, ME)]);
     let ask = desk
         .says(ME, "other", words(), "Which day?")
         .expect("an ask");
@@ -570,8 +657,9 @@ fn a_draft_of_a_design_has_its_mail_while_somebody_writes_it() {
     desk.room.runs(&[]);
     let refused = desk.to(LEAD, DRAFT, words()).expect_err("it is in");
     assert!(refused.contains("nobody reads"), "{refused}");
-    let answer = desk.resolved(OTHER, re(ask, "me")).id;
-    assert_eq!(desk.unread(ME), [answer]);
+    let answer = desk.resolved(OTHER, re(ask, "me"));
+    assert_eq!(answer.names(), ["lead-1"]);
+    assert_eq!(desk.unread(ME), []);
 }
 
 /// Break: let it wait, and nobody reads it before the next push, which its author holds back for the answer.
@@ -580,8 +668,11 @@ fn a_message_where_nobody_will_read_it_is_refused_with_whom_to_write_to() {
     let desk = desk();
     desk.room.runs(&[]);
     for (to, why) in [
-        (REVIEW, "send it to other"),
-        ("developer/review/ada/company#13", "no seat of that role"),
+        (
+            REVIEW,
+            "by other: write to lead-1, the team lead of its task",
+        ),
+        ("developer/review/ada/company#13", "write to lead-1"),
         ("T-0001/Led", "send it to lead-1"),
     ] {
         let refused = desk.to(ME, to, words()).expect_err(to);
@@ -592,6 +683,82 @@ fn a_message_where_nobody_will_read_it_is_refused_with_whom_to_write_to() {
     let lead = "team-lead/review/ada/company#12";
     desk.room.runs_beside(&[], &[lead]);
     desk.to(ME, lead, words()).expect_err("a lead has a name");
+}
+
+/// Breaks: refuse a question where nobody works on it yet; ring somebody at other work for it; keep it from who comes to it;
+/// or let one wait for a role that nobody has, or whose chats never change their conversation.
+#[test]
+fn a_question_waits_for_its_role_in_a_place_of_its_own() {
+    let desk = desk();
+    desk.room.runs(&[(ROW, ME)]);
+    let sent = desk.to(LEAD, RESEARCH, words()).expect("a question");
+    assert!(sent.to.is_empty() && sent.passed_over.is_empty());
+    assert_eq!(desk.unread(ME), []);
+    let waits = |desk: &Desk| desk.room.read(Mailroom::unrun_research);
+    desk.to(LEAD, RESEARCH, words()).expect("another one");
+    let asked = AskedResearch {
+        action: action_of(RESEARCH),
+        askers: [LEAD.to_owned()].into(),
+    };
+    assert_eq!(waits(&desk), [asked]);
+    desk.room.runs(&[(RESEARCH, OTHER)]);
+    assert_eq!(waits(&desk), []);
+    assert!(desk.unread(OTHER).contains(&sent.id));
+    let refused = desk.to(LEAD, "baker/research/T-0001/Menu", words());
+    let refused = refused.expect_err("nobody has the role");
+    assert!(refused.contains("the staff has no baker"), "{refused}");
+    let desk = exchanging(&[LEAD]);
+    let refused = desk.to(LEAD, RESEARCH, words());
+    let refused = refused.expect_err("no chat of the role comes to it");
+    assert!(refused.contains("exchange.toml"), "{refused}");
+}
+
+/// Breaks: let a question open a second research whose file a disk takes for that of the first; or refuse one that is known by
+/// just that name.
+#[test]
+fn a_research_has_one_spelling() {
+    let desk = desk();
+    let to = |name: &str| {
+        let to = format!("developer/research/T-0001/{name}");
+        desk.to(LEAD, &to, words())
+    };
+    for (typed, known) in [("fees", "Fees"), ("menu", "Menu")] {
+        let refused = to(typed).expect_err(typed);
+        let known =
+            format!("differs only in case from developer/research/T-0001/{known}");
+        assert!(refused.contains(&known), "{refused}");
+        to(&known[known.len() - 4..]).expect("the known one");
+    }
+    to("Wire").expect("a new one");
+    let refused = to("wire").expect_err("one that was asked and not begun");
+    assert!(refused.contains("T-0001/Wire"), "{refused}");
+    let refused = to("$(id)").expect_err("a name that a shell runs");
+    assert!(refused.contains("names no research"), "{refused}");
+}
+
+/// Breaks: have a question wait where no chat comes to it; or let it be asked, and paid for, where nobody has the role.
+#[test]
+fn a_question_goes_to_the_role_where_none_of_its_chats_is_exchanged() {
+    let reach = desk().sending.staff.reach().expect("the staff");
+    let roles = CompanyRoles::default();
+    let at = |on: &str, exchanged: &[&str]| {
+        let exchanged = exchanged.iter().map(ToString::to_string).collect();
+        let at = reach.asks_at(&action_of(on), &exchanged, &roles);
+        at.map_err(|refused| refused.to_string())
+    };
+    assert_eq!(at(RESEARCH, &[ME]).as_deref(), Ok(RESEARCH));
+    assert_eq!(at(RESEARCH, &[LEAD]).as_deref(), Ok("developer"));
+    let long = Subtask {
+        task: "T-0001".parse().expect("a task"),
+        row: "a".repeat(Act::RESEARCH_NAME + 1),
+    };
+    let long = Action::research("developer", long);
+    let to = reach.asks_at(&long, &[ME.to_owned()].into(), &roles);
+    let to = to.unwrap_or_else(|refused| panic!("{refused}"));
+    assert_eq!(to, "developer", "its name is none of a research");
+    let refused = at("baker/research/T-0001/Menu", &[ME]);
+    let refused = refused.expect_err("nobody has the role");
+    assert!(refused.contains("nobody is"), "{refused}");
 }
 
 /// Break: let whoever read it end it, and the one who has the row now loses it.
@@ -615,7 +782,12 @@ fn an_action_that_is_over_or_unknown_or_ones_own_takes_no_message() {
     let desk = desk();
     desk.room.runs(&[(ROW, ME)]);
     for (from, to, why) in [
-        (LEAD, OVER, "is over"),
+        (LEAD, OVER, "write to the manager"),
+        (
+            ME,
+            OVER,
+            "is over, so nobody would read it there: write to lead-1",
+        ),
         (LEAD, "T-0001/Nowhere", "no plan has such a row"),
         (ME, ROW, "you work on"),
         (LEAD, "developer/agree/T-0001", "is none"),
@@ -624,6 +796,89 @@ fn an_action_that_is_over_or_unknown_or_ones_own_takes_no_message() {
         let refused = desk.to(from, to, words()).expect_err(to);
         assert!(refused.contains(why), "{refused}");
     }
+}
+
+/// Breaks: let a member's message to a worker through; name no piece to write to; or refuse one to a lead or the manager.
+#[test]
+fn a_message_to_a_worker_by_name_is_refused_with_the_piece_to_write_to() {
+    let desk = desk().of_workers();
+    let writes = |from, to: &str| {
+        let outgoing = Outgoing::notice(to, format!("The base moved, {to}."));
+        Desk::ask::<SendRoute, _>(desk.sending.clone(), from, &outgoing)
+    };
+    desk.room.runs(&[(ROW, OTHER)]);
+    for from in [ME, LEAD, BOSS] {
+        for to in ["other", OTHER] {
+            let refused = writes(from, to).expect_err("a worker by name");
+            assert!(
+                refused.contains("other works on T-0001/Menu now: send it there"),
+                "{refused}"
+            );
+            assert!(refused.contains("/research/<task>/"), "{refused}");
+        }
+    }
+    desk.room.runs(&[]);
+    let refused = writes(LEAD, "other").expect_err("a worker by name");
+    assert!(refused.contains("other works on none now"), "{refused}");
+    let refused = writes(LEAD, "developer").expect_err("a role");
+    assert!(
+        refused.contains("not to a role") && refused.contains("developer/research/"),
+        "{refused}"
+    );
+    assert_eq!(desk.unread(OTHER), []);
+    for to in ["lead-1", "manager", ROW, RESEARCH] {
+        writes(ME, to).expect(to);
+    }
+}
+
+/// Breaks: refuse a name or a role where no chat of the role comes to a question, and nobody can be asked anything beside their
+/// work; or go by the one member's chat, and a name is open where another of the role would answer the question.
+#[test]
+fn a_worker_is_written_to_by_name_where_no_chat_of_the_role_is_exchanged() {
+    for (exchanged, goes) in [(&[][..], true), (&[LEAD], true), (&[ME], false)] {
+        let desk = exchanging(exchanged).of_workers();
+        desk.room.runs(&[(ROW, OTHER)]);
+        for to in ["other", "developer"] {
+            let sent = desk.to(LEAD, to, words());
+            assert_eq!(sent.is_ok(), goes, "{to} {exchanged:?}");
+        }
+        let asked = desk.to(ME, "lead-1", words()).expect("an ask").id;
+        let handed = Resolve::Hand {
+            item: asked,
+            to: "other".parse().expect("a name"),
+            text: "Yours.".to_owned(),
+        };
+        assert_eq!(desk.resolve(LEAD, handed).is_ok(), goes, "{exchanged:?}");
+    }
+}
+
+/// Break: let `--re` name any message of anybody, and it is a way to a worker by name.
+#[test]
+fn an_answer_that_answers_nothing_reaches_no_worker_by_name() {
+    let desk = desk().of_workers();
+    desk.room.runs(&[(ROW, ME)]);
+    let asked = desk.to(ME, "lead-1", words()).expect("an ask").id;
+    let told = desk.says(ME, "lead-1", Kind::Notice, "The oven is hot.");
+    let told = told.expect("a notice").id;
+    let rides = Resolve::Re {
+        item: told,
+        to: "other".to_owned(),
+        text: "main".to_owned(),
+        notice: true,
+        ask: None,
+        files: Vec::new(),
+        about: None,
+    };
+    let refused = desk.resolve(LEAD, rides).expect_err("a worker by name");
+    assert!(refused.contains("not to a worker by name"), "{refused}");
+    let handed = Resolve::Hand {
+        item: asked,
+        to: "other".parse().expect("a name"),
+        text: "Yours.".to_owned(),
+    };
+    let refused = desk.resolve(LEAD, handed).expect_err("a worker by name");
+    assert!(refused.contains("not to a worker by name"), "{refused}");
+    desk.resolved(LEAD, re(asked, "me"));
 }
 
 /// Break: open it by its address alone, and whoever works on it is refused; or to everybody.
@@ -679,15 +934,16 @@ impl Desk {
     /// What a duty tells [`ME`] of what `on` names, and where it lies.
     fn told_me(&self, text: &str, on: &[&str], acts: &[AskedAct]) -> Sent {
         let on = on.iter().map(|on| on.parse().expect("a row or a request"));
-        let on = on.collect::<BTreeSet<_>>();
-        let sent = self.sends().tell((ME, &on), text, Wake::Now, |sent| Sent {
-            teller: Some(Teller {
-                duty: "a-duty".to_owned(),
-                of: None,
-            }),
-            acts: acts.to_vec(),
-            ..sent
-        });
+        let on = About::Named(on.collect());
+        let sent = self
+            .sends()
+            .tell((ME, &on, acts), text, Wake::Now, |sent| Sent {
+                teller: Some(Teller {
+                    duty: "a-duty".to_owned(),
+                    of: None,
+                }),
+                ..sent
+            });
         self.room.logged(sent.expect("a word"))
     }
 }
@@ -722,11 +978,11 @@ fn an_earlier_word_of_the_duty_that_is_read_later_is_named() {
     assert_eq!(read, [earlier.id]);
 }
 
-/// Breaks: send it to the member, whose chat works on something else; guess between two pieces; or go by the text of a duty
-/// that says itself whom its word is for.
+/// Breaks: send it to the member, whose chat works on something else; guess between two pieces, which their lead can tell; or go
+/// by the text of a duty that says itself whom its word is for.
 #[test]
 fn what_the_watcher_says_of_a_piece_lies_at_that_piece() {
-    let desk = desk();
+    let desk = desk().of_workers();
     desk.room.has(&[(ROW, ME), (SECOND, ME)], &[(SECOND, ME)]);
     let at = |text: &str, on: &[&str]| desk.told_me(text, on, &[]).to.concat();
     assert_eq!(
@@ -740,20 +996,28 @@ fn what_the_watcher_says_of_a_piece_lies_at_that_piece() {
     );
     assert_eq!(desk.unread(ME), [], "its chat works on something else");
 
-    for (text, on, why) in [
+    for (text, on, to, why) in [
         (
             "It waits.",
             &["T-0001/Menu", "T-0001/Till"][..],
+            LEAD,
             "two of its pieces",
         ),
-        ("It is free.", &["T-0001/Other"], "none of its pieces"),
+        (
+            "It is free.",
+            &["T-0001/Other"],
+            "developer/work/T-0001/Other",
+            "a row that somebody will take",
+        ),
+        ("It is over.", &["T-0001/Old"], LEAD, "a row that is over"),
         (
             "Do you still work on T-0001/Menu?",
             &[],
+            ME,
             "the member itself",
         ),
     ] {
-        assert_eq!(at(text, on), ME, "{why}");
+        assert_eq!(at(text, on), to, "{why}");
     }
 }
 
@@ -765,7 +1029,7 @@ fn an_ask_that_a_duty_left_with_its_member_stays_there() {
     let sent = desk
         .sends()
         .tell(
-            (ME, &BTreeSet::new()),
+            (ME, &About::default(), &[]),
             "Do you still work on T-0001/Menu?",
             Wake::Now,
             |sent| Sent {
@@ -794,11 +1058,11 @@ fn before_it_is_known_who_works_on_what_the_member_itself_hears() {
     assert_eq!(desk.told_me("It is late.", &["T-0001/Menu"], &[]).to, [ME]);
 }
 
-/// Breaks: leave a call for a review at the review though the chat of its reader runs something else, and nobody hears it; or
-/// send an author who reviews its own request the calls into its work.
+/// Breaks: send a call for a review to its reader by name, whose chat runs something else; or send an author who reviews its own
+/// request the calls into its work.
 #[test]
-fn a_call_for_a_review_lies_at_the_review_while_its_reader_is_there() {
-    let desk = desk();
+fn an_ask_for_a_verdict_lies_at_the_review_wherever_its_reader_works() {
+    let desk = desk().of_workers();
     let pr: PullRequestRef = LINK.parse().expect("a request");
     let acts = [AskedAct::Verdict(pr.into())];
     let text = format!("{LINK} waits for your review.");
@@ -806,7 +1070,9 @@ fn a_call_for_a_review_lies_at_the_review_while_its_reader_is_there() {
     desk.room.has(&[(ROW, ME), (REVIEW, ME)], &[(REVIEW, ME)]);
     assert_eq!(at(), REVIEW);
     desk.room.has(&[(ROW, ME), (REVIEW, ME)], &[(ROW, ME)]);
-    assert_eq!(at(), ME);
+    assert_eq!(at(), REVIEW);
+    desk.room.has(&[(ROW, ME)], &[(ROW, ME)]);
+    assert_eq!(at(), LEAD, "it is no word for the work of its author");
 }
 
 /// Breaks: find the ask by whose chat runs the review, and a reader that works on something else loses its seat; find it for

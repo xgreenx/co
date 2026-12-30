@@ -127,7 +127,7 @@ use uses::{
 };
 
 /// How long git may take to name a commit.
-const GIT: Duration = Duration::from_secs(10);
+pub(crate) const GIT: Duration = Duration::from_secs(10);
 
 /// `co callers`.
 #[derive(Debug, Subcommand)]
@@ -348,7 +348,7 @@ impl Here {
         Here::of(&folder, &company.records_home()?)
     }
 
-    fn of(folder: &Path, home: &Home) -> Result<Here, Refusal> {
+    pub(crate) fn of(folder: &Path, home: &Home) -> Result<Here, Refusal> {
         let git = GitDir::of(folder).ok_or_else(|| {
             Refusal::new(format!(
                 "co callers: {} is in no clone of a repository: run it in one, or name a pull request by its link, which is \
@@ -364,7 +364,7 @@ impl Here {
     }
 
     /// The indexes that this session made.
-    fn own(&self, ctx: &Context<'_>) -> Result<Shelf, Refusal> {
+    pub(crate) fn own(&self, ctx: &Context<'_>) -> Result<Shelf, Refusal> {
         let session = &ctx.company.session()?.id;
         Ok(Shelf::of(&ctx.company.members_dir()?.join(session), &self.repo).by_hand())
     }

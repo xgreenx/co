@@ -5,6 +5,7 @@
 use std::{
     collections::BTreeSet,
     fmt,
+    slice,
     str::FromStr,
     sync::Arc,
 };
@@ -62,14 +63,14 @@ use crate::{
     },
 };
 
-/// The rows a `plan.md` write added or changed that name one member of its task.
+/// A row that a `plan.md` write added or changed, and a member of its task that it names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Changed {
     /// The member's id on the task.
     pub member: String,
-    /// The rows, each with its cells that changed.
-    pub rows: Vec<RowChange>,
-    /// Whether one is new to it, so it hears its brief rather than the rows alone.
+    /// The row, with its cells that changed.
+    pub change: RowChange,
+    /// Whether it is new to the member, who then hears a brief rather than the cells alone.
     pub new: bool,
 }
 
@@ -117,13 +118,6 @@ pub struct Brief {
     /// A notice of rows that are the member's: the duty that tells what a row waits for wakes it for one that can start. An ask
     /// for words where it has none.
     pub kind: Kind,
-}
-
-impl Changed {
-    /// The rows as written.
-    pub fn whole(&self) -> Vec<Row> {
-        self.rows.iter().map(|change| change.row.clone()).collect()
-    }
 }
 
 impl Freed {
@@ -625,9 +619,9 @@ impl Planned {
             .collect()
     }
 
-    /// For each member of `task` but `writer` that a row the write added or changed names in its owner cell, those
-    /// rows ([`Plan::changed_since`]), and whether one is new to it ([`Plan::new_to`]). Where none is, only what the member
-    /// builds by ([`RowChange::to_build`]).
+    /// Each row that the write added or changed ([`Plan::changed_since`]), once for each member of `task` but `writer` that its
+    /// owner cell names, and whether it is new to them ([`Plan::new_to`]). Of one that is not, only what the member builds by
+    /// ([`RowChange::to_build`]).
     pub fn changed(&self, task: &Task, writer: Option<&str>) -> Vec<Changed> {
         let (before, after) = (
             Plan::from(self.before.as_str()),
@@ -637,20 +631,19 @@ impl Planned {
         task.names
             .iter()
             .filter(|(member, _)| Some(member.as_str()) != writer)
-            .filter_map(|(member, name)| {
+            .flat_map(|(member, name)| {
                 let named = changes.iter().filter(|change| change.row.names(name));
-                let named: Vec<RowChange> = named.cloned().collect();
-                let rows: Vec<Row> =
-                    named.iter().map(|change| change.row.clone()).collect();
-                let new = after.new_to(&before, &rows, name);
-                let rows = match new {
-                    true => named,
-                    false => named.into_iter().filter_map(RowChange::to_build).collect(),
-                };
-                (!rows.is_empty()).then(|| Changed {
-                    member: member.clone(),
-                    new,
-                    rows,
+                named.filter_map(|change| {
+                    let new = after.new_to(&before, slice::from_ref(&change.row), name);
+                    let change = match new {
+                        true => Some(change.clone()),
+                        false => change.clone().to_build(),
+                    };
+                    change.map(|change| Changed {
+                        member: member.clone(),
+                        change,
+                        new,
+                    })
                 })
             })
             .collect()
@@ -751,8 +744,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(Brief { text, kind })
     }
 
-    /// What a member hears when rows of `plan.md` that name it change and none is new to it: the cells that changed.
-    pub fn rows_changed(&self, task: &Task, rows: &[RowChange]) -> String {
+    /// What a member hears when a row of `plan.md` that names it changes and is not new to it: the cells that changed.
+    pub fn row_changed(&self, task: &Task, change: &RowChange) -> String {
         let task_id = &task.id;
         let plan = self
             .store
@@ -761,9 +754,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .join(task_id)
             .join(HandFile::Plan.name());
         format!(
-            "{task_id}: your rows of {} changed:\n{}",
-            plan.display(),
-            rows.iter().map(RowChange::to_string).collect::<String>()
+            "{task_id}: your row of {} changed:\n{change}",
+            plan.display()
         )
     }
 }

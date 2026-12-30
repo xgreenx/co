@@ -11,6 +11,7 @@ use std::{
 use co_core::{
     ChangeName,
     DEVELOPER,
+    PullRequestRef,
     TaskId,
     WATCHER,
 };
@@ -26,6 +27,7 @@ use co_store::{
 use super::Mailroom;
 use crate::{
     messages::{
+        WatcherNotice,
         inbox::Inbox,
         left_open::Owed,
         record::{
@@ -42,6 +44,15 @@ use crate::{
         decisions::LogEnd,
     },
 };
+
+/// A research where a question or an answer waits and that nobody works on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AskedResearch {
+    /// The research.
+    pub action: Action,
+    /// The sessions of those whose questions are open there: none gets a second view from itself.
+    pub askers: BTreeSet<String>,
+}
 
 /// Who works on which action, and which reviews wait for a reader.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -160,9 +171,55 @@ impl Mailroom {
             .collect()
     }
 
+    /// The work that `change` is of; none for one of no row that somebody has.
+    pub(crate) fn work_of(&self, change: &ChangeName) -> Option<&Action> {
+        self.runners.work_of(change)
+    }
+
+    /// The one review or draft that `member` has of what `named` tells, whatever its chat runs now.
+    pub(crate) fn seat_on(
+        &self,
+        member: &str,
+        named: &BTreeSet<Named>,
+    ) -> Option<&Action> {
+        let own = self.runners.has.get(member)?;
+        let mut seats = own.iter().filter(|action| {
+            let change = action.act.change();
+            change.is_some_and(|change| named.contains(&Named::Request(change.clone())))
+        });
+        let only = seats.next()?;
+        seats.next().is_none().then_some(only)
+    }
+
+    /// `notice`, which is for `member`, of its request `pr`: it lies at the work on that where the member has it.
+    pub(crate) fn of_request(
+        &self,
+        notice: WatcherNotice,
+        member: &str,
+        pr: &PullRequestRef,
+    ) -> WatcherNotice {
+        let work = self.work_of(&pr.clone().into());
+        match work.filter(|work| self.holder(work) == Some(member)) {
+            Some(work) => notice.at_piece(work),
+            None => notice,
+        }
+    }
+
     /// The member whose chat runs `action`; none while nobody works on it.
     pub fn runner(&self, action: &Action) -> Option<&str> {
         self.runners.at(&action.place())
+    }
+
+    /// The places of what the chat of `member` runs, as a message to each is addressed.
+    pub(crate) fn places_of(&self, member: &str) -> Vec<String> {
+        let places = self.runners.places_of(member);
+        places.map(str::to_owned).collect()
+    }
+
+    /// What the chat of `member` runs now; none while it runs nothing.
+    pub(crate) fn run_by(&self, member: &str) -> Option<&Action> {
+        let mut all = self.runners.all();
+        all.find_map(|(action, one)| (one == member).then_some(action))
     }
 
     /// Whether the chat of `member` runs `action`.
@@ -171,17 +228,17 @@ impl Mailroom {
     }
 
     /// Whether the chat of `member` runs `action`, or is on its way to the conversation of it.
-    fn is_read_by(&self, action: &Action, member: &str) -> bool {
+    pub(crate) fn is_read_by(&self, action: &Action, member: &str) -> bool {
         let coming = self.runners.coming.get(&action.place());
         self.is_run_by(action, member)
             || coming.is_some_and(|coming| coming.contains(member))
     }
 
     /// Whether somebody reads what waits at `action`, or will once they take it or are there: the work on a row goes on until
-    /// its end, and a review or a draft while somebody has it or its seat is open. All do while it is not known yet who works on what.
+    /// its end, as a research does, and a review or a draft while somebody has it or its seat is open. All do while it is not known yet who works on what.
     pub fn goes_on(&self, action: &Action) -> bool {
         let place = action.place();
-        matches!(action.act, Act::Work(_))
+        matches!(action.act, Act::Work(_) | Act::Research(_))
             || self.staff.is_none()
             || self.runners.open.contains(&place)
             || self.runners.coming.contains_key(&place)
@@ -189,7 +246,7 @@ impl Mailroom {
     }
 
     /// The action that `member` asks from: the one its chat runs of the row `about`, else the only one whose row or change
-    /// `text` names. None where the message names none: it may be about anything.
+    /// `text` names, else the only one that it runs: that conversation asked. None where it runs several and names none.
     pub(crate) fn asks_from(
         &self,
         member: &str,
@@ -201,19 +258,22 @@ impl Mailroom {
             None => Named::in_text(text),
         };
         let is_named = |action: &&Action| match &action.act {
-            Act::Work(row) | Act::Draft { row, .. } => {
+            Act::Work(row) | Act::Draft { row, .. } | Act::Research(row) => {
                 named.contains(&Named::Row(row.clone()))
             }
             Act::Review { change, .. } | Act::Cover(change) => {
                 named.contains(&Named::Request(change.clone()))
             }
             // The row that a look is at names the work on it.
-            Act::Agree(_) | Act::Look(_) | Act::Ask(_) | Act::Other { .. } => false,
+            Act::Agree(_) | Act::Look(_) | Act::Other { .. } => false,
         };
         let own = self.runners.all().filter(|(_, one)| *one == member);
-        let mut own = own.map(|(action, _)| action).filter(is_named);
-        let only = own.next()?;
-        own.next().is_none().then(|| only.clone())
+        let own: Vec<&Action> = own.map(|(action, _)| action).collect();
+        let named: Vec<&Action> = own.iter().copied().filter(is_named).collect();
+        match (named.as_slice(), own.as_slice()) {
+            ([only], _) | ([], [only]) => Some((*only).clone()),
+            _ => None,
+        }
     }
 
     /// The piece of `member`'s that `sent`, one of the watcher's to them, is about, and where it waits for whoever works on
@@ -360,6 +420,36 @@ impl Mailroom {
             .collect();
         waiting.sort_by_key(|(_, sent)| sent.at);
         waiting
+    }
+
+    /// Each research among those actions where a question or an answer waits, the one that waits longest first: a notice alone
+    /// has nobody come.
+    pub fn unrun_research(&self) -> Vec<AskedResearch> {
+        let mut all: Vec<AskedResearch> = Vec::new();
+        for (action, sent) in self.unrun() {
+            let is_open = self.is_open(sent.id);
+            if !(sent.answer || is_open) || !matches!(action.act, Act::Research(_)) {
+                continue;
+            }
+            let asker = is_open.then(|| sent.sender.clone());
+            match all.iter_mut().find(|one| one.action == action) {
+                Some(one) => one.askers.extend(asker),
+                None => all.push(AskedResearch {
+                    action,
+                    askers: asker.into_iter().collect(),
+                }),
+            }
+        }
+        all
+    }
+
+    /// Each research that a message was sent to.
+    pub(crate) fn researches(&self) -> BTreeSet<Action> {
+        let addresses = self.index.inboxes.keys();
+        let named = addresses.filter_map(|address| address.parse::<Action>().ok());
+        named
+            .filter(|action| matches!(action.act, Act::Research(_)))
+            .collect()
     }
 
     /// Each action that an open ask or an unread message that prompts waits at, whoever works on it.

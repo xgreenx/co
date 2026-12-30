@@ -770,7 +770,8 @@ impl Look {
                     (
                         None
                         | Some(
-                            Mark::Ready(_)
+                            Mark::Held
+                            | Mark::Ready(_)
                             | Mark::Unpointed
                             | Mark::Stepless
                             | Mark::Featureless,

@@ -84,9 +84,6 @@ pub struct TookRow {
     pub row: Subtask,
     /// When.
     pub at: At,
-    /// Whether the member had it already, and goes back to its conversation.
-    #[serde(default)]
-    pub back: bool,
 }
 
 impl fmt::Display for TookRow {
@@ -137,11 +134,7 @@ impl WorkedOn {
                 Body::Taken(taken) => {
                     let row = named(&taken.row);
                     if taken.leaves.is_some() && taken.leaves.as_deref() == conversation {
-                        worked.next = Some(TookRow {
-                            row,
-                            at: event.at,
-                            back: false,
-                        });
+                        worked.next = Some(TookRow { row, at: event.at });
                         continue;
                     }
                     if worked.next.is_some() {
@@ -154,7 +147,6 @@ impl WorkedOn {
                         worked.next = Some(TookRow {
                             row: named(&back.row),
                             at: event.at,
-                            back: true,
                         });
                     }
                     continue;
@@ -286,12 +278,6 @@ pub enum Over {
 }
 
 impl Over {
-    /// Whether the chat goes on with it before any review that it has: once another conversation began, nothing tells that a
-    /// row was to have its own.
-    pub fn is_before_reviews(&self) -> bool {
-        matches!(self, Over::Took(_))
-    }
-
     /// When that was.
     pub fn at(&self) -> At {
         match self {
@@ -439,9 +425,6 @@ impl Due {
             );
         }
         let next = match over {
-            Over::Took(TookRow { back: true, .. }) => {
-                "which goes on in its own conversation: do nothing for it in this one"
-            }
             Over::Took(_) => {
                 "which begins in an empty conversation: do nothing for it in this one"
             }
@@ -598,7 +581,7 @@ impl FreshStart<'_> {
     }
 
     /// Whether the conversations of `member` are stored and come back.
-    fn is_exchanged(&self, member: &Member) -> bool {
+    pub(crate) fn is_exchanged(&self, member: &Member) -> bool {
         self.exchanges.is_some_and(|set| set.serves(member))
     }
 
@@ -621,16 +604,21 @@ impl FreshStart<'_> {
         if !self.since().contains_key(session) {
             return Begins::First;
         }
-        let rows = given.iter().filter_map(|action| match &action.act {
+        let is_exchanged = self.is_exchanged(member);
+        let given_rows = given.iter().filter_map(|action| match &action.act {
             Act::Work(row) => Some(row),
             _ => None,
         });
-        let rows: BTreeSet<&Subtask> = rows.chain(worked.keys()).collect();
+        let mut rows: BTreeSet<&Subtask> = given_rows.collect();
+        // A link, a hand-in or a word on another row makes no conversation the one of that row. Where nothing says what it was
+        // given, or where nobody stores it, what its member wrote tells.
+        if given.is_empty() || !is_exchanged {
+            rows.extend(worked.keys());
+        }
         if rows.contains(row) {
             return Begins::Beside;
         }
-        let is_exchanged = self.is_exchanged(member);
-        if given.is_empty() && worked.is_empty() {
+        if given.is_empty() && rows.is_empty() {
             let work = Action::work(CompanyRoles::position_of(&member.role), row.clone());
             return match is_exchanged && self.roster.is_stored(&work) {
                 true => Begins::Anew,
@@ -649,14 +637,36 @@ impl FreshStart<'_> {
         running.is_some_and(|running| task.leaves_for(row, running))
     }
 
-    /// Whether the chat of `member` can go on with `row` in a conversation that is stored.
-    pub(crate) fn is_kept(&self, member: &Member, row: &Subtask) -> bool {
-        let work = Action::work(CompanyRoles::position_of(&member.role), row.clone());
-        self.is_exchanged(member) && self.roster.is_stored(&work)
+    /// What the conversation was given that the chat of `member` runs, the one that is lent to it for a summary included; none
+    /// for a chat that nobody exchanges.
+    pub(crate) fn given(&self, member: &Member) -> Option<&[Action]> {
+        let session = &*member.session;
+        if !self.is_exchanged(member) || !self.since().contains_key(session) {
+            return None;
+        }
+        if let Some(lent) = self.roster.lent.get(session) {
+            return Some(&lent.actions);
+        }
+        Some(self.roster.known_to(session, self.running(session)?))
     }
 
-    /// The conversation that `member`, who did what `worked` tells in it, leaves as it takes `row` again, which it has still and
-    /// whose own [is stored](FreshStart::is_kept). None where the one that it runs knows the row, or is left for another.
+    /// Whether the chat of `member`, whose conversations [are exchanged](FreshStart::is_exchanged), runs one that was given none
+    /// of `rows`.
+    pub(crate) fn is_strange_to(
+        &self,
+        member: &Member,
+        rows: &BTreeSet<Subtask>,
+    ) -> bool {
+        let session = &*member.session;
+        let running = self.running(session);
+        let given = running.map(|running| self.roster.known_to(session, running));
+        let is_one =
+            |action: &Action| matches!(&action.act, Act::Work(row) if rows.contains(row));
+        !given.unwrap_or_default().iter().any(is_one)
+    }
+
+    /// The conversation that `member`, who did what `worked` tells in it, leaves as it takes `row` again, which it has still. None
+    /// where the one that it runs knows the row, or is left for another.
     pub(crate) fn goes_back(
         &self,
         (member, worked): (&Member, &WorkedOn),

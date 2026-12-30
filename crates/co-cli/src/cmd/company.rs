@@ -54,6 +54,7 @@ use std::{
         Write,
     },
     process::ExitCode,
+    slice,
     str::FromStr,
 };
 
@@ -80,6 +81,7 @@ use co_messages::{
         SendRoute,
         SentTo,
     },
+    members::Holding as _,
     msg::taken::TakenRoute,
     queue::{
         Item,
@@ -94,10 +96,7 @@ use co_review::{
         AskedAt,
         ToldAuthor,
     },
-    at_rest::{
-        Moves,
-        MovesRoute,
-    },
+    at_rest::MovesRoute,
     company::{
         Assignment,
         Company,
@@ -108,7 +107,9 @@ use co_review::{
         PieceAsk,
         PieceRoute,
     },
+    own_piece::ActOn,
     plan::{
+        Changed,
         HandFile,
         Planned,
     },
@@ -123,6 +124,7 @@ use co_review::{
 use co_store::{
     Plan,
     called::called,
+    order::Subtask,
     roster::{
         Roster,
         Session,
@@ -133,6 +135,7 @@ use co_store::{
     },
     store::Store,
     task::{
+        Named as _,
         Task,
         TaskFile,
         Tasks as _,
@@ -185,7 +188,11 @@ pub use seat::{
     SeatArgs,
     SeatLeaveArgs,
 };
-pub use shape::ShapeArgs;
+pub use shape::{
+    LookTurns,
+    ShapeArgs,
+    Today,
+};
 pub use state::StateArgs;
 pub use step::StepArgs;
 pub use summary::SummaryArgs;
@@ -406,6 +413,19 @@ impl crate::Company<'_> {
     }
 }
 
+/// Rows of a task that a message is about; none of them where it is about the task alone.
+struct Rows<'t> {
+    task: &'t Task,
+    rows: &'t [String],
+}
+
+impl<'t> Rows<'t> {
+    /// `task` alone.
+    fn none(task: &'t Task) -> Rows<'t> {
+        Rows { task, rows: &[] }
+    }
+}
+
 /// The messages a write sends as the caller's own over `msg.send`, once it landed: each rings a live session and
 /// waits in a down one's inbox. What came of them is printed to `out`.
 struct Post<'p, 'c> {
@@ -431,7 +451,84 @@ impl Post<'_, '_> {
         Ok(ask::<ApprovedRoute>(self.place.daemon()?, pr, ANSWER)?)
     }
 
-    /// Sends `text` to `member` as `kind` and prints who got it.
+    /// Sends `text` as `kind` to the first open one of `rows` of `task` that is not the caller's, where whoever works on it
+    /// reads it, or to the lead who has it; else to the task's lead. A caller who leads the task reads it in this command's output.
+    fn tell_piece(
+        &mut self,
+        co: &Company<'_>,
+        Rows { task, rows }: Rows<'_>,
+        text: String,
+        kind: Kind,
+    ) -> Result<(), Refusal> {
+        let me = task.member_id(&co.session.id);
+        let plan = co.store.plan(&task.id)?;
+        let roster = co.store.roster()?;
+        let at = rows.iter().find_map(|row| {
+            let open = plan.open_row(row)?;
+            match task.holder(&open, &roster) {
+                Some(holder) if holder.session == me => None,
+                Some(holder) if [MANAGER, TEAM_LEAD].contains(&holder.role.as_str()) => {
+                    Some(holder.session.clone())
+                }
+                _ => Some(format!("{}/{row}", task.id)),
+            }
+        });
+        if let Some(at) = at {
+            return self.tell(&at, text, kind);
+        }
+        let gone = co.gone()?;
+        match task.lead(&gone).unwrap_or(MANAGER) {
+            lead if lead == me => self.out.print(format_args!("{text}\n")),
+            lead => self.tell(lead, text, kind),
+        }
+    }
+
+    /// Tells in a notice that `row` of `task` is over, which was `member`'s: that member where they lead work, else the task's
+    /// lead. A worker is written to at open rows alone, so the caller reads who was not told, and how to reach them.
+    fn tell_over(
+        &mut self,
+        co: &Company<'_>,
+        task: &Task,
+        (row, member): (&Subtask, &str),
+        text: String,
+    ) -> Result<(), Refusal> {
+        let roster = co.store.roster()?;
+        let staffed = roster.by_session(member);
+        let is_lead =
+            staffed.is_some_and(|one| [MANAGER, TEAM_LEAD].contains(&one.role.as_str()));
+        if is_lead || task.heads().any(|head| head == member) {
+            return self.tell(member, text, Kind::Notice);
+        }
+        let name = staffed
+            .map(|one| one.name.as_str())
+            .or_else(|| task.names.get(member).map(String::as_str))
+            .unwrap_or(member);
+        self.out.print(format_args!(
+            "{name} was not told that {row} is over: a row that is over takes no message. If their chat still works on it, open \
+             the row again, `co msg send {row}`, and end it once they have answered.\n"
+        ))?;
+        self.tell_piece(co, Rows::none(task), text, Kind::Notice)
+    }
+
+    /// Prompts whoever goes on with the open request `pr`, at the row that it is for, with `text`; else the lead of its task,
+    /// or the manager where no open task links it.
+    fn tell_author(
+        &mut self,
+        co: &Company<'_>,
+        pr: &PullRequestRef,
+        text: String,
+    ) -> Result<(), Refusal> {
+        let tasks = co.store.tasks()?;
+        let linked = tasks.iter().rows_for(pr).next();
+        match linked {
+            Some((task, rows)) => {
+                self.tell_piece(co, Rows { task, rows }, text, Kind::Prompt)
+            }
+            None => self.tell(MANAGER, text, Kind::Prompt),
+        }
+    }
+
+    /// Sends `text` to `member`, an action, a team lead or the manager, as `kind` and prints who got it.
     fn tell(&mut self, member: &str, text: String, kind: Kind) -> Result<(), Refusal> {
         let sent = self.place.send(member, text, kind)?;
         self.out.print(Sent {
@@ -493,8 +590,8 @@ impl Post<'_, '_> {
         Ok(())
     }
 
-    /// Briefs the member who joined `task` by `assignment` with an ask, and tells each other team lead of the task in a
-    /// notice. The assignment has landed, so a message that fails is only said.
+    /// Briefs the lead who joined `task` by `assignment` with an ask, and tells each other team lead of the task in a notice. A
+    /// worker reads what the task is with the row that they take. The assignment has landed, so a message that fails is only said.
     fn joined(&mut self, co: &Company<'_>, task: &Task, assignment: &Assignment<'_>) {
         let Assignment {
             task_id,
@@ -502,12 +599,14 @@ impl Post<'_, '_> {
             name,
             ..
         } = *assignment;
-        let briefed = co
-            .brief(task_id, member, None)
-            .map_err(Refusal::from)
-            .and_then(|brief| self.tell(member, brief.text, brief.kind));
-        Post::landed(briefed, format!("the brief to {member} on {}", task.id));
         let role = task.members.get(member).map_or("", String::as_str);
+        if [MANAGER, TEAM_LEAD].contains(&role) {
+            let briefed = co
+                .brief(task_id, member, None)
+                .map_err(Refusal::from)
+                .and_then(|brief| self.tell(member, brief.text, brief.kind));
+            Post::landed(briefed, format!("the brief to {member} on {}", task.id));
+        }
         for lead in task.team_leads().filter(|lead| *lead != member) {
             let text = format!("{name} joined {} as {}.", task.id, called(role));
             Post::landed(
@@ -517,8 +616,7 @@ impl Post<'_, '_> {
         }
     }
 
-    /// Tells the member that `row` named, where that is another, that `taker` took it, by the staff's name. The task's
-    /// lead reads it in `co next`.
+    /// Tells the task's lead that `taker`, by the staff's name, took a row that named another member.
     fn taken(
         &mut self,
         co: &Company<'_>,
@@ -528,10 +626,7 @@ impl Post<'_, '_> {
         let Took { task, row, .. } = took;
         let staff = co.store.roster()?;
         let was = row.taken_from().and_then(|name| staff.member(name));
-        let Some(named) = was
-            .map(|member| member.session.as_str())
-            .filter(|member| *member != taker)
-        else {
+        let Some(named) = was.filter(|member| member.session != taker) else {
             return Ok(());
         };
         let label = staff
@@ -545,12 +640,12 @@ impl Post<'_, '_> {
             .map(|with| format!(", and with it {with}"))
             .unwrap_or_default();
         let text = format!(
-            "{}: {label} took row {}{with}. It named you.",
+            "{}: {label} took row {}{with}. It named {}.",
             task.id,
-            row.id()
+            row.id(),
+            named.name
         );
-        self.tell(named, text, Kind::Notice)?;
-        Ok(())
+        self.tell_piece(co, Rows::none(task), text, Kind::Notice)
     }
 
     /// Tells `member`, whose pull request was linked to `id`, the free rows where it has none left to start, once for
@@ -579,41 +674,22 @@ impl Post<'_, '_> {
         }
         self.tell_free(
             co,
-            member,
             format!("{id}: no other row of yours is left to work on."),
         )
     }
 
-    /// Tells `member` `first` and the free rows it can take now, which wakes it; one put to rest hears `first` alone.
-    /// The writer reads it as a line of this command's output.
-    fn tell_free(
-        &mut self,
-        co: &Company<'_>,
-        member: &str,
-        first: String,
-    ) -> Result<(), Refusal> {
+    /// Prints `first` and the free rows that the caller can take now, `first` alone to one put to rest.
+    fn tell_free(&mut self, co: &Company<'_>, first: String) -> Result<(), Refusal> {
         let roster = co.store.roster()?;
-        let Some(standing) = roster.by_session(member) else {
+        let Some(standing) = roster.by_session(&co.session.id) else {
             return Ok(());
         };
         if roster.rest_of(&standing.name).is_some() {
-            return match member == co.session.id {
-                true => self.out.print(format_args!("{first}\n")),
-                false => self.tell(member, first, Kind::Notice),
-            };
+            return self.out.print(format_args!("{first}\n"));
         }
-        // Nobody but the daemon knows what another member waits for, and it names that member its next piece itself.
-        let moves = match member == co.session.id {
-            true => ask::<MovesRoute>(self.place.daemon()?, &(), ANSWER)?,
-            false => Moves::default(),
-        };
+        let moves = ask::<MovesRoute>(self.place.daemon()?, &(), ANSWER)?;
         let free = co.free_rows(standing, &moves)?;
-        let text = format!("{first} {free}");
-        match (member == co.session.id, free.0.is_empty()) {
-            (true, _) => self.out.print(format_args!("{text}\n")),
-            (false, true) => self.tell(member, text, Kind::Notice),
-            (false, false) => self.tell(member, text, Kind::Offer),
-        }
+        self.out.print(format_args!("{first} {free}\n"))
     }
 
     /// Records which rows of `task`'s plan `pr` is for, each of `named` or the linker's only open one, and says them.
@@ -632,7 +708,7 @@ impl Post<'_, '_> {
             .try_for_each(|row| self.row_of(co, task, pr, Some(row)))
     }
 
-    /// Records that `pr` repairs `mended`, says for which rows it is so, and tells the author of the merged one. The link
+    /// Records that `pr` repairs `mended`, says for which rows it is so, and tells the lead of its task. The link
     /// has landed, so a message that fails is only said.
     fn mends(
         &mut self,
@@ -647,11 +723,15 @@ impl Post<'_, '_> {
             "{pr} mends {merged}, and is for {rows} as that was.\n"
         ))?;
         if new && mended.author != co.session.id {
-            let text = format!("{pr} mends your {merged}, for {rows} of {task}.");
-            Post::landed(
-                self.tell(&mended.author, text, Kind::Notice),
-                format!("the notice to {}", mended.author),
-            );
+            let text = format!("{pr} mends {merged}, for {rows} of {task}.");
+            let told = co
+                .store
+                .load(task.as_str())
+                .map_err(Refusal::from)
+                .and_then(|task| {
+                    self.tell_piece(co, Rows::none(&task), text, Kind::Notice)
+                });
+            Post::landed(told, format!("the notice that {pr} mends {merged}"));
         }
         Ok(())
     }
@@ -981,8 +1061,9 @@ impl Post<'_, '_> {
         Ok(())
     }
 
-    /// Tells each member of the task `id` but the writer that a row the `plan.md` write added or changed names, with
-    /// those rows: its brief when a row is new to it, else the cells that changed. A brief that fails is only said.
+    /// Says at each row that the `plan.md` write of the task `id` added or changed, for each member that it names but the
+    /// writer: the brief when the row is new to that member, else the cells that changed. Nobody but a lead is written to about
+    /// a row that is over, so the writer reads how to reach its worker. A brief that fails is only said.
     fn brief_changed(
         &mut self,
         co: &Company<'_>,
@@ -991,24 +1072,43 @@ impl Post<'_, '_> {
     ) -> Result<(), Refusal> {
         let task = co.store.load(id.as_str())?;
         for changed in planned.changed(&task, task.member_of(&co.session)) {
-            let sent = match changed.new {
+            let Changed {
+                member,
+                change,
+                new,
+            } = changed;
+            let row = change.row.id().to_owned();
+            let words = match new {
                 true => co
-                    .brief(id, &changed.member, Some(changed.whole()))
-                    .map_err(Refusal::from)
-                    .and_then(|brief| self.tell(&changed.member, brief.text, brief.kind)),
-                false => self.tell(
-                    &changed.member,
-                    co.rows_changed(&task, &changed.rows),
-                    Kind::Notice,
-                ),
+                    .brief(id, &member, Some(vec![change.row.clone()]))
+                    .map(|brief| (brief.text, brief.kind))
+                    .map_err(Refusal::from),
+                false => Ok((co.row_changed(&task, &change), Kind::Notice)),
             };
-            Post::landed(sent, format!("the brief to {} on {id}", changed.member));
+            let sent = words.and_then(|(text, kind)| match change.row.ended() {
+                true => {
+                    let row = Subtask {
+                        task: id.clone(),
+                        row,
+                    };
+                    self.tell_over(co, &task, (&row, &member), text)
+                }
+                false => {
+                    let rows = Rows {
+                        task: &task,
+                        rows: slice::from_ref(&row),
+                    };
+                    self.tell_piece(co, rows, text, kind)
+                }
+            });
+            Post::landed(sent, format!("the brief to {member} on {id}"));
         }
         Ok(())
     }
 
-    /// Asks each owner of a row the write ended as done for a note and its clean-up, in a notice, or in a line of this
-    /// command's output for the writer. One with no row to work on now hears the free ones too ([`Post::tell_free`]).
+    /// Asks the writer, in a line of this command's output, for a note and the clean-up of each row of theirs that the write
+    /// ended as done, with the free ones where they have no row to work on now ([`Post::tell_free`]). Of another's row the
+    /// lead of its task hears.
     fn rows_ended(
         &mut self,
         co: &mut Company<'_>,
@@ -1027,15 +1127,20 @@ impl Post<'_, '_> {
                 Post::landed(Err(error.into()), what);
                 co.each_now(&roster)
             })?;
+        let task = co.store.load(id.as_str())?;
         for ended in ended {
             let text = format!("{id} {ended}");
-            match (
-                now.get(&ended.member).is_some_and(|now| !now.rests()),
-                ended.member == co.session.id,
-            ) {
-                (false, _) => self.tell_free(co, &ended.member, text)?,
+            let goes_on = now.get(&ended.member).is_some_and(|now| !now.rests());
+            match (ended.member == co.session.id, goes_on) {
                 (true, true) => self.out.print(format_args!("{text}\n"))?,
-                (true, false) => self.tell(&ended.member, text, Kind::Notice)?,
+                (true, false) => self.tell_free(co, text)?,
+                (false, _) => {
+                    let name = roster
+                        .by_session(&ended.member)
+                        .map_or(ended.member.as_str(), |member| &member.name);
+                    let text = format!("{name}'s {text}");
+                    self.tell_piece(co, Rows::none(&task), text, Kind::Notice)?
+                }
             }
         }
         Ok(())

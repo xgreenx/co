@@ -2,6 +2,7 @@
 //! role, logged in the mailroom, which wakes every wait for it.
 
 use std::{
+    collections::BTreeSet,
     iter,
     mem,
     sync::Arc,
@@ -41,8 +42,13 @@ use co_store::{
         NamedAction,
     },
     called::called,
+    exchanges::Exchanges,
+    order::Subtask,
     roster::Directory,
-    settings::Settings,
+    settings::{
+        Settings,
+        SettingsSet,
+    },
 };
 
 use crate::{
@@ -205,7 +211,16 @@ impl Answer<SendRoute> for Sending {
     /// same text to the same address within [`RESENT`](crate::messages::RESENT), unanswered, is the earlier message:
     /// nothing is written, and its recipients are rung again.
     fn answer(&self, asking: &Asking, ask: Outgoing) -> Result<SentTo, Refusal> {
-        self.send(asking, ask, None, None).map(|logged| logged.sent)
+        let reach = match Reach::typed(&ask.address).is_none() {
+            true => {
+                let reach = self.staff.reach()?;
+                self.to_no_worker(asking, &ask.address, &reach)?;
+                Some(reach)
+            }
+            false => None,
+        };
+        self.send(asking, ask, None, reach)
+            .map(|logged| logged.sent)
     }
 }
 
@@ -249,6 +264,43 @@ impl Sending {
             members.retain(|member| member != sender);
             (!members.is_empty()).then_some((holder, members))
         })
+    }
+
+    /// The members that a question at `action`, a research, waits for because all who could come to it are at rest; none for any
+    /// other action. Refused where nobody ever could: the staff has none of that role, or the settings `set` have none of
+    /// their chats change its conversation.
+    fn asleep_for(
+        &self,
+        reach: &Reach,
+        action: &Action,
+        set: &SettingsSet,
+    ) -> Result<Vec<PassedOver>, Refusal> {
+        if !matches!(action.act, Act::Research(_)) {
+            return Ok(Vec::new());
+        }
+        let role = action.role.as_str();
+        if reach.standing_in(role).next().is_none() {
+            return Err(Refusal::new(format!(
+                "the staff has no {}, so nobody would read {action}",
+                called(role)
+            )));
+        }
+        let exchanged = self.staff.exchanged(set)?;
+        let mut able = reach
+            .standing_in(role)
+            .filter(|member| exchanged.contains(*member))
+            .peekable();
+        if able.peek().is_none() {
+            return Err(Refusal::new(format!(
+                "no {} has a chat that changes its conversation, so nobody would read {action}: `for` in {} names whose do. \
+                 Write to {role} or to a member by name",
+                called(role),
+                Exchanges::FILE
+            )));
+        }
+        let asleep: Option<Vec<PassedOver>> =
+            able.map(|member| reach.directory.resting(member)).collect();
+        Ok(asleep.unwrap_or_default())
     }
 
     /// Logs `ask` from the asking member, resolving `resolves` for it. That ask is read under the mailroom's lock, so
@@ -302,10 +354,12 @@ impl Sending {
             .as_ref()
             .and_then(|resolves| resolves.answers.clone());
         let answer = answers.is_some();
+        let mut asleep = Vec::new();
         let (address, to) = match answers {
             Some(session) => (ask.address, vec![session]),
             None if let Some(typed) = typed => {
-                let action = self.open_action(typed)?;
+                let action = self.open_action(asking, typed)?;
+                asleep = self.asleep_for(&reach, &action, &set)?;
                 let member = asking.member.as_str();
                 if self
                     .room
@@ -425,7 +479,7 @@ impl Sending {
                         let Dispatched { to, passed_over } = match Sent::waits_at(&to) {
                             true => Dispatched {
                                 to,
-                                passed_over: Vec::new(),
+                                passed_over: asleep,
                             },
                             false => {
                                 reach.recipients(&draft, to, mailroom, &set.limits)?
@@ -533,10 +587,97 @@ impl Sending {
         })
     }
 
+    /// Refuses `address` where it names anybody but team leads and managers, and says where a message to them goes: the
+    /// piece that the member's chat runs, or a question beside any row. Allowed where no chat of the role comes to such a
+    /// question. One that names nobody is left to the send, which says who there is.
+    pub(crate) fn to_no_worker(
+        &self,
+        asking: &Asking,
+        address: &str,
+        reach: &Reach,
+    ) -> Result<(), Refusal> {
+        Reach::reads(address)?;
+        let directory = &reach.directory;
+        let set = self.settings.now();
+        let member = asking.member.as_str();
+        let (address, to) = match directory.resolve(address) {
+            Ok(to) => (address, to),
+            Err(_) => {
+                let holder =
+                    Sending::stand_in(&set.config.roles, directory, member, address);
+                match holder {
+                    Some(holder) => holder,
+                    None => return Ok(()),
+                }
+            }
+        };
+        let mut workers = to.iter().filter(|member| !directory.leads_work(member));
+        let Some(worker) = workers.next() else {
+            return Ok(());
+        };
+        let is_role = directory.is_role(address);
+        let role = match directory.staff.get(worker) {
+            _ if is_role => directory.address(address),
+            Some(role) => CompanyRoles::position_of(role),
+            None => "<role>",
+        };
+        // Where nobody comes to a question, a name or a role is the only way.
+        if !reach.answers_beside(role, &self.staff.exchanged(&set)?) {
+            return Ok(());
+        }
+        let research = format!(
+            "A question or an order beside its work goes to `{role}/research/<task>/<row or subject>`, which a free one of the \
+             role answers in a conversation of its own"
+        );
+        if is_role {
+            return Err(Refusal::new(format!(
+                "a message goes to a piece of work, not to a role. {research}."
+            )));
+        }
+        let places = self.room.read(|mailroom| mailroom.places_of(worker));
+        let name = directory.label(worker);
+        // No conversation can be begun in its chat, so it reads no research.
+        let research = match directory.launched.contains(worker) {
+            true => format!(
+                "A question or an order beside its work is a row whose owner is `only {name}`"
+            ),
+            false => research,
+        };
+        let own = worker == member;
+        let now = match places.as_slice() {
+            _ if own => "That is you.".to_owned(),
+            [] => format!("{name} works on none now."),
+            places => format!(
+                "{name} works on {} now: send it there if it is about that.",
+                places.join(" and ")
+            ),
+        };
+        Err(Refusal::new(format!(
+            "a message goes to a piece of work, not to a worker by name. {now} {research}."
+        )))
+    }
+
+    /// Whom to write to about `action`, where nobody would read it there: `lead`, the team lead of its task, or the manager
+    /// where there is none or `asking` is that lead.
+    fn lead_of(&self, asking: &Asking, lead: Option<&str>) -> Result<String, Refusal> {
+        let lead = lead.filter(|lead| *lead != asking.member.as_str());
+        Ok(match lead {
+            Some(lead) => {
+                let directory = self.staff.reach()?.directory;
+                format!("{}, the team lead of its task", directory.label(lead))
+            }
+            None => format!("the {}", called(MANAGER)),
+        })
+    }
+
     /// The action that `typed` means, which a message may wait at. Refused where no plan holds its row or no task its
     /// request, where nobody takes it as a piece of work, and where nobody would read it there: it is over, a lead has
     /// it, or any other piece has neither a member nor an open seat of that role.
-    fn open_action(&self, typed: NamedAction) -> Result<Action, Refusal> {
+    fn open_action(
+        &self,
+        asking: &Asking,
+        typed: NamedAction,
+    ) -> Result<Action, Refusal> {
         let unknown = || {
             Refusal::new(format!(
                 "{typed} is no work of a task: no plan has such a row, or no task links the request"
@@ -548,26 +689,35 @@ impl Sending {
             | Act::Review { .. }
             | Act::Cover(_)
             | Act::Draft { .. }
-            | Act::Look(_) => true,
-            Act::Agree(_) | Act::Ask(_) | Act::Other { .. } => false,
+            | Act::Look(_)
+            | Act::Research(_) => true,
+            Act::Agree(_) | Act::Other { .. } => false,
         };
+        let Told {
+            standing,
+            instead,
+            lead,
+        } = self.staff.told(&action)?;
+        let lead = || self.lead_of(asking, lead.as_deref());
         if !waits {
             return Err(Refusal::new(format!(
-                "a message waits at a row, at a draft of its design, at a look at it or at a review of a request, and {typed} is \
-                 none: write to a member by name"
+                "a message waits at a row, at a research beside it, at a draft of its design, at a look at it or at a review of a request, and {typed} is \
+                 none: write to {}",
+                lead()?
             )));
         }
-        let Told {
-            standing, instead, ..
-        } = self.staff.told(&action)?;
         match standing {
             Standing::Open => {}
             Standing::Over => {
                 return Err(Refusal::new(format!(
-                    "{typed} is over, so nobody would read it there: write to a member by name"
+                    "{typed} is over, so nobody would read it there: write to {}",
+                    lead()?
                 )));
             }
             Standing::Unknown => return Err(unknown()),
+        }
+        if let Act::Research(subject) = &action.act {
+            self.is_written_as_known(&action, subject)?;
         }
         let is_leads = [MANAGER, TEAM_LEAD].contains(&action.role.as_str());
         match (&action.act, instead) {
@@ -578,18 +728,54 @@ impl Sending {
             _ if !is_leads && self.room.read(|mailroom| mailroom.goes_on(&action)) => {
                 Ok(action)
             }
-            (_, Some(name)) => Err(Refusal::new(format!(
+            (_, Some(name)) if is_leads => Err(Refusal::new(format!(
                 "nobody reads {typed} now. {name} gave the last verdict there: send it to {name}"
             ))),
+            (_, Some(name)) => Err(Refusal::new(format!(
+                "nobody reads {typed} now, after the last verdict there, by {name}: write to {}",
+                lead()?
+            ))),
             (_, None) => Err(Refusal::new(format!(
-                "nobody reads {typed}, and no seat of that role is open there: write to a member by name"
+                "nobody reads {typed}, and no seat of that role is open there: write to {}",
+                lead()?
             ))),
         }
     }
 
+    /// Refuses `research` on `subject` where only case tells its name from that of one that is known, or of a row: a disk may
+    /// take the files of both for one.
+    fn is_written_as_known(
+        &self,
+        research: &Action,
+        subject: &Subtask,
+    ) -> Result<(), Refusal> {
+        let mut known = self.staff.researches()?;
+        known.extend(self.room.read(Mailroom::researches));
+        if known.contains(research) {
+            return Ok(());
+        }
+        let mut meant = known.into_iter().find(|one| one.is_miswritten(research));
+        if meant.is_none() {
+            let rows = self.staff.rows(&subject.task)?;
+            if !rows.contains(&subject.row) {
+                let rows = rows.into_iter().map(|row| {
+                    let task = subject.task.clone();
+                    Action::research(research.role.clone(), Subtask { task, row })
+                });
+                meant = rows.into_iter().find(|one| one.is_miswritten(research));
+            }
+        }
+        match meant {
+            Some(meant) => Err(Refusal::new(format!(
+                "{research} differs only in case from {meant}, which is known: write to that one, or take another name"
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// Where the answer that `by` gives to `asked` goes, which its sender asked from an action: there, while somebody goes on
-    /// with it, and once it is over to the lead of its task. None where the message names no action, where its review or draft
-    /// has neither a member nor an open seat, and where `by` would read it alone: then to its sender.
+    /// with it, and to the lead of its task once it is over or its review or draft has neither a member nor an open seat. None
+    /// where the message was asked from no action, and where `by` would read it alone: then to its sender.
     pub(crate) fn answers_at(
         &self,
         asked: &Sent,
@@ -603,11 +789,17 @@ impl Sending {
         };
         let Told { standing, lead, .. } = self.staff.told(&action)?;
         let goes_on = |mailroom: &Mailroom| {
-            mailroom.goes_on(&action) && !mailroom.is_run_by(&action, by)
+            mailroom
+                .goes_on(&action)
+                .then(|| !mailroom.is_run_by(&action, by))
         };
+        let lead = || lead.filter(|lead| lead != by);
         Ok(match standing {
-            Standing::Open => self.room.read(goes_on).then(|| action.to_string()),
-            Standing::Over => lead.filter(|lead| lead != by),
+            Standing::Open => match self.room.read(goes_on) {
+                Some(others) => others.then(|| action.to_string()),
+                None => lead(),
+            },
+            Standing::Over => lead(),
             Standing::Unknown => None,
         })
     }
@@ -668,6 +860,18 @@ impl Reach {
                 "{WATCHER} reads no message: do what its ask names, or say that you have it with `co msg taken <id>`."
             )));
         }
+        let research = address.split_once("/research/");
+        let name = research.and_then(|(_, on)| on.split_once('/'));
+        if let Some((_, name)) = name
+            && Reach::typed(address).is_none()
+            && !Act::names_research(name)
+        {
+            return Err(Refusal::new(format!(
+                "{name:?} names no research: its name has letters, digits, `.`, `-` and `_` of ASCII, begins with a letter or a \
+                 digit, and has at most {} signs",
+                Act::RESEARCH_NAME
+            )));
+        }
         match address.parse::<ChatTaskId>() {
             Ok(task) => Err(Refusal::new(format!(
                 "{task} came from a chat, and nobody there reads a message: `co slack say {task} --body-file -` says something \
@@ -689,6 +893,46 @@ impl Reach {
                 })
             })
             .collect()
+    }
+
+    /// The standing members in the position `role`, by session.
+    fn standing_in(&self, role: &str) -> impl Iterator<Item = &String> {
+        let staff = self.directory.staff.iter();
+        staff
+            .filter(move |(_, has)| CompanyRoles::position_of(has) == role)
+            .map(|(member, _)| member)
+    }
+
+    /// Whether a question beside a row is read in the position `role`: a member of it has one of the chats `exchanged`.
+    fn answers_beside(&self, role: &str, exchanged: &BTreeSet<String>) -> bool {
+        self.standing_in(role)
+            .any(|member| exchanged.contains(member))
+    }
+
+    /// Where a question for the role of `research` goes: there, where the chat of a member of that role is one of `exchanged`,
+    /// which alone come to it, and its row can name a research; else to the role. Refused where `roles` has that role and nobody
+    /// holds it.
+    pub fn asks_at(
+        &self,
+        research: &Action,
+        exchanged: &BTreeSet<String>,
+        roles: &CompanyRoles,
+    ) -> Result<String, Refusal> {
+        let role = research.role.as_str();
+        let is_named = research
+            .act
+            .row()
+            .is_some_and(|on| Act::names_research(&on.row));
+        if is_named && self.answers_beside(role, exchanged) {
+            return Ok(research.to_string());
+        }
+        if roles.holder(role) == role && self.directory.holders(role).is_empty() {
+            return Err(Refusal::new(format!(
+                "nobody is {}, so nobody would read it",
+                called(role)
+            )));
+        }
+        Ok(role.to_owned())
     }
 
     /// The recipients of `draft`'s address, which names the members `to`: a role with standing members takes its work
@@ -742,9 +986,10 @@ impl Reach {
                     false => "",
                 };
                 return Err(Refusal::new(format!(
-                    "no standing {} takes this: {}; send it to a member by name.{end}",
+                    "no standing {} takes this: {}; send it to the {}.{end}",
                     called(address),
-                    kept.join("; ")
+                    kept.join("; "),
+                    called(MANAGER)
                 )));
             }
             // Its author answers an ask on a change only where nobody else of the role can.

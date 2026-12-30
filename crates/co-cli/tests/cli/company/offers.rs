@@ -471,8 +471,8 @@ fn a_row_given_back_is_offered_first_to_whoever_goes_on_with_its_request() {
     ];
     let ran = case.co("dev-new", &back, "");
     assert_eq!(ran.code, Some(0), "{}", ran.err);
-    let [(kind, told)] = &post.mail("dev-two")[..] else {
-        panic!("one message to dev-two");
+    let [(kind, told)] = &post.mail(&row)[..] else {
+        panic!("one message at the row");
     };
     let row = format!("{}/C", case.task).parse().unwrap();
     assert_eq!(

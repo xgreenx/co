@@ -70,8 +70,6 @@ pub struct Reaches {
     pub changed: Vec<Changed>,
     /// What the changed functions name and the change leaves as it is, each once.
     pub named: Vec<Named>,
-    /// The types that the functions among [`Reaches::named`] name on their own, those of the changed ones left out.
-    pub types: Vec<Named>,
     /// The functions that call the changed ones, those that call these behind them, and so on up the call stack, each once
     /// and none that the change alters itself.
     pub steps: Vec<Upward>,

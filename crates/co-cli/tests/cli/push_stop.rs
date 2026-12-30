@@ -40,6 +40,13 @@ use co_github::{
     GitHubReadRoute,
     Told,
 };
+use co_review::own_piece::{
+    ActOn,
+    GoesOn,
+    Piece,
+    Strange,
+    StrangeRoute,
+};
 use co_store::{
     action::Action,
     log::LogRow as _,
@@ -714,6 +721,45 @@ fn a_push_from_the_conversation_of_its_review_is_refused() {
         clone.run(&["config", key, value]);
     }
     refused(&["push"]);
+}
+
+/// Breaks: send the commits of another piece than the chat works on; or ask of a push that goes nowhere or takes a branch away.
+#[test]
+fn a_push_of_another_piece_is_refused() {
+    let case = Case::new();
+    case.has_there(&["lights", "brakes"]);
+    let stand_in = StandIn {
+        home: case.home.path(),
+        tasks: case.folder.root(),
+    };
+    stand_in.serve(|asked: Request<Option<ActOn>>| {
+        let of_lights = |on: &ActOn| on.branches.iter().any(|(_, name)| name == "lights");
+        match (asked.route.as_str(), asked.ask) {
+            (StrangeRoute::NAME, Some(on)) => Answer::of(&match of_lights(&on) {
+                true => GoesOn::Elsewhere(Strange {
+                    to: Piece::Row("T-0001/Lights".parse().expect("a row")),
+                    does: on.does,
+                    stays: None,
+                }),
+                false => GoesOn::Here,
+            }),
+            _ => Answer::refused("not this one"),
+        }
+    });
+    for words in [
+        &["push", "origin", "lights"][..],
+        &["push", "origin", "HEAD:lights"],
+    ] {
+        let refused = case.refused("ada", words);
+        assert!(refused.contains("`co take T-0001 Lights`"), "{refused}");
+    }
+    for words in [
+        &["push", "origin", "brakes"][..],
+        &["push", "--dry-run", "origin", "lights"],
+        &["push", "origin", "--delete", "lights"],
+    ] {
+        case.goes("ada", words);
+    }
 }
 
 /// Break: take `@` or `heads/<name>` for a branch of that name, or a push of each branch that both sides have for none.

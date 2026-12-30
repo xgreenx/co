@@ -311,7 +311,7 @@ impl Received {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Outgoing {
-    /// A name, a role, a session or an action.
+    /// An action, or a team lead or the manager by name, role or session.
     pub address: String,
     /// What it says.
     pub text: String,
@@ -394,7 +394,7 @@ pub struct SentTo {
     /// member, or none at all. The sender alone reads it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unopened: Vec<MessageId>,
-    /// The members of the role it was sent to whose limits kept it from them.
+    /// The members of the role it was sent to whose limits kept it from them; of a research all of its role, where each is at rest.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub passed_over: Vec<PassedOver>,
     /// The open question whose ask it answers. A message ends no question, so it stays open.

@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use co_core::{
     Build,
+    ChangeName,
     ConfigError,
     Home,
     Refusal,
@@ -20,12 +21,20 @@ use co_messages::{
     answer::Identify,
     messages::room::Room,
 };
-use co_review::fresh::{
-    Due,
-    FreshAsk,
-    FreshRoute,
-    Over,
-    TookSeat,
+use co_review::{
+    fresh::{
+        Due,
+        FreshAsk,
+        FreshRoute,
+        Over,
+        TookSeat,
+    },
+    own_piece::{
+        ActOn,
+        GoesOn,
+        Strange,
+        StrangeRoute,
+    },
 };
 use co_store::{
     action::Endings,
@@ -49,6 +58,7 @@ use co_watch::{
         HeldAction,
         Which,
     },
+    crowded::OfBranch,
     duty::news::Bell,
 };
 use serde_json::value::RawValue;
@@ -82,6 +92,8 @@ pub struct Freshness {
     pub processes: ChatProcesses,
     /// Rings when a chat's next piece begins whose conversation is exchanged.
     pub next: Bell,
+    /// The open requests, which tell what a branch is for.
+    pub pulls: Arc<dyn OfBranch>,
 }
 
 impl Freshness {
@@ -127,11 +139,9 @@ impl Freshness {
             return Ok(None);
         }
         let ended = company.due_fresh(&roster, Some(session))?.remove(session);
-        let row_first = ended
-            .as_ref()
-            .is_some_and(|due| due.over.is_before_reviews());
-        // The chat keeps the name of its conversation, so nothing is cleared.
-        if !row_first
+        // A row that it took goes before any review: once another conversation began, nothing tells that the row was to have
+        // its own. With a review the chat keeps the name of its conversation, so nothing is cleared.
+        if ended.is_none()
             && let Some(took) = self.board.moving(&set, &roster)?.remove(session)
         {
             if clears {
@@ -220,6 +230,69 @@ impl Freshness {
         })
     }
 
+    /// The piece that the act of `caller` on `on` is of, where its chat works on another one, with what keeps the chat from it.
+    fn strange(
+        &self,
+        caller: &Caller,
+        mut on: ActOn,
+    ) -> Result<GoesOn<Strange>, Refusal> {
+        let session = self.identify.asking(caller)?.member;
+        let session = session.as_str();
+        let set = self.looks.settings();
+        let roster = self.store.reading().roster()?;
+        let chats = Exchanges::chats(&set, &roster)?;
+        // A chat that nobody exchanges does all that its member has.
+        let Some(member) = roster
+            .by_session(session)
+            .filter(|_| chats.contains(session))
+        else {
+            return Ok(GoesOn::Here);
+        };
+        let Some(running) = roster.running.get(session) else {
+            return Ok(GoesOn::Unknown);
+        };
+        // Another conversation of the member's, as one that a command started, was given nothing.
+        let asks = self.identify.conversation(caller, &roster);
+        if asks.as_ref() != Some(&running.conversation) {
+            return Ok(GoesOn::Unknown);
+        }
+        let now = self.store.reading().now();
+        for (repo, branch) in &on.branches {
+            let request = self.pulls.on_branch((repo, branch), now)?;
+            on.changes.extend(request.map(ChangeName::from));
+        }
+        let has_seat = |change: &ChangeName| {
+            let followed = self.board.seats(change);
+            followed.is_some_and(|one| {
+                let mut seats = one.seats.iter();
+                seats.any(|seat| seat.to.as_deref() == Some(session))
+            })
+        };
+        let company = self.looks.company(&set);
+        let to = match company.strange_to((member, &roster), &on, has_seat)? {
+            GoesOn::Elsewhere(to) => to,
+            GoesOn::Here => return Ok(GoesOn::Here),
+            GoesOn::Unknown => return Ok(GoesOn::Unknown),
+        };
+        let stays = if roster.rest_of(&member.name).is_some() {
+            Some("a member at rest keeps its chat")
+        } else if self
+            .conversations(company.build)?
+            .is_stuck(&roster, session)?
+        {
+            Some("the exchange of this chat began and does not end")
+        } else if self.processes.behind(session)?.is_none() {
+            Some("a process of this chat does not say what it runs, which keeps the chat")
+        } else {
+            None
+        };
+        Ok(GoesOn::Elsewhere(Strange {
+            to,
+            does: on.does,
+            stays: stays.map(str::to_owned),
+        }))
+    }
+
     /// What is known of the actions that `caller` asks for.
     fn held(&self, caller: &Caller, asked: Which) -> Result<Vec<HeldAction>, Refusal> {
         let session = self.identify.asking(caller)?.member;
@@ -248,7 +321,12 @@ impl Freshness {
 
 impl Handler for Freshness {
     fn routes(&self) -> &'static [&'static str] {
-        &[FreshRoute::NAME, ActionRoute::NAME, BehindRoute::NAME]
+        &[
+            FreshRoute::NAME,
+            ActionRoute::NAME,
+            BehindRoute::NAME,
+            StrangeRoute::NAME,
+        ]
     }
 
     fn handle(
@@ -260,6 +338,7 @@ impl Handler for Freshness {
         match route {
             ActionRoute::NAME => ActionRoute::reply(ask, |ask| self.held(caller, ask)),
             BehindRoute::NAME => BehindRoute::reply(ask, |()| self.behind(caller)),
+            StrangeRoute::NAME => StrangeRoute::reply(ask, |on| self.strange(caller, on)),
             _ => FreshRoute::reply(ask, |ask| self.due(caller, ask)),
         }
     }

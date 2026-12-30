@@ -37,8 +37,10 @@ use co_core::{
     ChangeName,
     Home,
     Pid,
+    PrRow,
     Refusal,
     SessionRecord,
+    SessionRecords,
     StaffLimits,
     SystemClock,
     Taken,
@@ -51,16 +53,19 @@ use co_core::{
     },
 };
 use co_fixtures::{
+    github::FakeGitHub,
     movers::FoundLast,
     store::git,
     tasks::{
         TaskFolder,
         URL,
+        linked,
         pull,
         session,
         takes,
     },
 };
+use co_github::OpenPull;
 use co_ledger::times::Waits;
 use co_messages::{
     answer::Identify,
@@ -68,21 +73,39 @@ use co_messages::{
     members::KeptStaff,
     messages::{
         mailroom::{
+            AskedResearch,
             History,
             Mailroom,
+            Runners,
         },
+        record::Record,
         room::Room,
     },
-    msg::notices::WatcherSends,
+    msg::{
+        decisions::LogEnd,
+        notices::WatcherSends,
+    },
 };
-use co_review::fresh::{
-    Due,
-    FreshAsk,
-    FreshRoute,
-    Over,
+use co_review::{
+    fresh::{
+        Due,
+        FreshAsk,
+        FreshRoute,
+        Over,
+    },
+    own_piece::{
+        ActOn,
+        GoesOn,
+        Piece,
+        Strange,
+        StrangeRoute,
+    },
 };
 use co_store::{
-    action::Act,
+    action::{
+        Act,
+        Action,
+    },
     roster::{
         Began,
         Change,
@@ -99,7 +122,11 @@ use co_watch::{
         OpenSeat,
         SeatTakes,
     },
-    conversations::exchange::Chats as _,
+    conversations::{
+        exchange::Chats as _,
+        stirs::Stirs,
+    },
+    crowded::OpenPulls,
     duty::news::Bell,
 };
 use serde_json::value::to_raw_value;
@@ -147,6 +174,8 @@ pub(crate) struct Case {
     pub(crate) room: Arc<Room>,
     pub(crate) staff: Arc<KeptStaff>,
     pub(crate) board: CallBoard,
+    /// The requests that GitHub shows open.
+    open: Vec<OpenPull>,
 }
 
 impl Case {
@@ -195,6 +224,7 @@ impl Case {
             home,
             task,
             daemon,
+            open: Vec::new(),
         };
         case.logs(Change::Hired {
             at: BEGAN.parse()?,
@@ -302,6 +332,11 @@ impl Case {
 
     /// What the daemon answers the member's `ask`.
     fn asks<R: Route>(&self, ask: &R::Ask) -> Outcome<R::Answer> {
+        let mut github = FakeGitHub::default();
+        for open in &self.open {
+            let of = github.open_in.entry(open.pr.repo.to_string()).or_default();
+            of.push(open.clone());
+        }
         let freshness = Freshness {
             looks: self.looks(),
             room: Arc::clone(&self.room),
@@ -312,6 +347,7 @@ impl Case {
             board: self.board.clone(),
             processes: self.chats().processes,
             next: Bell::hung().0,
+            pulls: Arc::new(OpenPulls::of(Arc::new(github))),
         };
         match freshness.handle(&CALLER, R::NAME, &to_raw_value(ask)?) {
             Reply::Answer(answer) => Ok(serde_json::from_str(answer.get())?),
@@ -349,7 +385,9 @@ impl Case {
         let home = Home::at(self.home.path());
         let hearing =
             StoreHearing::of(&home, Arc::clone(&self.staff), Arc::new(SystemClock));
+        let records = SessionRecords(home.claude_sessions());
         LiveChats {
+            stirs: Stirs::of(records, Bell::hung().0).expect("a listener"),
             looks: self.looks(),
             board: self.board.clone(),
             processes: ChatProcesses {
@@ -415,7 +453,7 @@ fn a_next_row_goes_on_before_a_review_and_asks_for_no_summary() -> Outcome {
         assert_eq!(unsummed, expected);
         assert_eq!(due.is_summed(), is_exchanged);
         let moves = || -> Outcome<Vec<String>> {
-            let next = case.chats().next()?.into_iter();
+            let next = case.chats().next(&BTreeMap::new(), &|_| true)?.into_iter();
             Ok(next.map(|next| next.session).collect())
         };
         let moving: &[&str] = match is_exchanged {
@@ -485,6 +523,184 @@ fn a_member_hears_what_keeps_its_chat_where_that_is_exchanged() -> Outcome {
     Ok(())
 }
 
+impl Case {
+    /// The member has the rows `Page` and `Wire`, and its chat was given the first.
+    fn has_two_rows(&self) -> Outcome {
+        let row = |row: &str| {
+            format!(
+                "| **{row}. it** | dry-developer (took; was free (developer)) | open |\n"
+            )
+        };
+        let plan = format!(
+            "| row | owner | state |\n|---|---|---|\n{}{}",
+            row("Page"),
+            row("Wire")
+        );
+        fs::write(self.folder.root().join(&self.task).join("plan.md"), plan)?;
+        for body in [takes("Page"), takes("Wire")] {
+            self.folder.append(&self.task, &session(DEV), body, None)?;
+        }
+        self.runs()
+    }
+
+    /// What the daemon answers an act on `row`.
+    fn strange(&self, row: &str) -> Outcome<Option<Strange>> {
+        let on = ActOn::work().rows(&self.task.parse()?, [&row.to_owned()]);
+        Ok(self.asks::<StrangeRoute>(&on)?.elsewhere())
+    }
+}
+
+/// Breaks: refuse what a member at rest does, whose chat no take moves; or an act of a conversation that the staff log does not say
+/// the chat runs.
+#[test]
+fn an_act_of_another_row_is_refused_only_where_its_take_moves_the_chat() -> Outcome {
+    let case = Case::open()?;
+    case.has_two_rows()?;
+    case.records(process::id(), (DEV, RUNS), "busy")?;
+    assert_eq!(case.strange("Page")?, None);
+    let strange = case.strange("Wire")?.ok_or("it goes on here")?;
+    assert_eq!(strange.stays, None, "{strange}");
+    let take = format!("`co take {} Wire`", case.task);
+    assert!(strange.to_string().contains(&take), "{strange}");
+
+    let roster = case.roster()?;
+    let rest = (jiff::Timestamp::now(), &StaffLimits::default());
+    case.logs(roster.put_to_rest("dry-developer", "local_lead", "a test", rest)?)?;
+    let strange = case.strange("Wire")?.ok_or("it is another row")?;
+    let why = "It goes on here all the same, since a member at rest keeps its chat.";
+    assert!(strange.to_string().ends_with(why), "{strange}");
+
+    case.logs(Change::Began(Began {
+        at: jiff::Timestamp::now().into(),
+        session: DEV.to_owned(),
+        conversation: OTHER.to_owned(),
+        empty: true,
+    }))?;
+    assert_eq!(case.strange("Wire")?, None, "asked from one that it left");
+    Ok(())
+}
+
+/// Breaks: take a branch without a request for the chat's own; leave the branch unread, and a push of another row goes out;
+/// take a fork's branch of the same name for the repository's own; or look for no seat, and a verdict is given over the
+/// memory of a row.
+#[test]
+fn a_branch_and_a_verdict_are_of_the_piece_of_their_request() -> Outcome {
+    let mut case = Case::open()?;
+    case.has_two_rows()?;
+    case.records(process::id(), (DEV, RUNS), "busy")?;
+    let wire = "https://github.com/acme/shop/pull/12";
+    let row = PrRow {
+        url: pull(wire).into(),
+        row: "Wire".to_owned(),
+        beside: Vec::new(),
+    };
+    for body in [linked(wire), row.into()] {
+        case.folder.append(&case.task, &session(DEV), body, None)?;
+    }
+    let repo = pull(wire).repo;
+    let on = ActOn {
+        branches: vec![(repo, "wire".to_owned())],
+        ..ActOn::work()
+    };
+    let open = |fork: bool| OpenPull {
+        pr: pull(wire),
+        title: "Wire".to_owned(),
+        body: String::new(),
+        draft: true,
+        opened: jiff::Timestamp::now().into(),
+        branch: "wire".to_owned(),
+        base: "main".to_owned(),
+        fork,
+        ours: false,
+        lines: 1,
+        files: Vec::new(),
+        commits: Vec::new(),
+    };
+    let wire = format!("{}/Wire", case.task).parse()?;
+    for (requests, whose) in [
+        (Vec::new(), GoesOn::Unknown),
+        (vec![open(true)], GoesOn::Unknown),
+        (vec![open(false)], GoesOn::Elsewhere(Piece::Row(wire))),
+    ] {
+        case.open = requests;
+        let told = case.asks::<StrangeRoute>(&on)?;
+        assert_eq!(told.map(|strange| strange.to), whose);
+    }
+
+    // Its author would judge it from the work.
+    let peer = session("local_peer");
+    case.folder.append(&case.task, &peer, linked(URL), None)?;
+    let judges = ActOn::judges(pull(URL).into());
+    let strange = case.asks::<StrangeRoute>(&judges)?.elsewhere();
+    assert_eq!(strange, None, "it has no seat");
+    case.has_seats("local_peer", &[jiff::Timestamp::now().into()])?;
+    let strange = case.asks::<StrangeRoute>(&judges)?.elsewhere();
+    let to = strange.map(|strange| strange.to);
+    assert_eq!(to, Some(Piece::Review(pull(URL).into())));
+    Ok(())
+}
+
+/// Breaks: offer a question to a chat that is not exchanged, or to one that has a question open, whose place it would lose; or
+/// keep one from a chat that is free.
+#[test]
+fn a_question_goes_to_the_chat_that_is_free_for_it() -> Outcome {
+    let case = Case::open()?;
+    case.runs()?;
+    case.board.show(BTreeMap::new(), BTreeMap::new());
+    let research = |name: &str| format!("developer/research/{}/{name}", case.task);
+    let asks = |name: &str| -> Outcome {
+        let id = case.room.read(Mailroom::next_id);
+        let (at, to) = (At::from(jiff::Timestamp::now()), research(name));
+        let ask = format!(
+            r#"{{"id":"{id}","at":"{at}","sender":"local_peer","name":"dry-peer","to":["{to}"],"address":"{to}","text":"Which base?","asks_back":true}}"#
+        );
+        case.room
+            .add(vec![Record::Sent(serde_json::from_str(&ask)?)])?;
+        Ok(())
+    };
+    let runs = |runners: Runners| {
+        let file = "staff/events.jsonl".into();
+        case.room.run(runners, Some(LogEnd { file, end: 0 }));
+    };
+    let next = || -> Outcome<Vec<(String, String)>> {
+        let next = case.chats().next(&BTreeMap::new(), &|_| true)?.into_iter();
+        Ok(next
+            .map(|next| (next.session, next.action.to_string()))
+            .collect())
+    };
+    runs(Runners::default());
+    asks("Page")?;
+    let exchange = case.folder.suite().root().join("settings/exchange.toml");
+    let set = fs::read_to_string(&exchange)?;
+    fs::write(&exchange, "for = []\nbegins = \"begins.jsonl\"\n")?;
+    assert_eq!(next()?, [], "its chat is not exchanged");
+    fs::write(&exchange, set)?;
+    assert_eq!(next()?, [(DEV.to_owned(), research("Page"))]);
+
+    let page: Action = research("Page").parse()?;
+    case.logs(Change::Holds(Holds {
+        at: jiff::Timestamp::now().into(),
+        session: DEV.to_owned(),
+        conversation: RUNS.to_owned(),
+        actions: vec![page.clone()],
+        begun: true,
+        given: Vec::new(),
+    }))?;
+    let mut runners = Runners::default();
+    runners.runs(page, DEV);
+    runs(runners);
+    asks("Wire")?;
+    let wire: Action = research("Wire").parse()?;
+    let askers = ["local_peer".to_owned()].into();
+    let asked = AskedResearch {
+        action: wire,
+        askers,
+    };
+    assert_eq!(case.looks().unrun_research(), [asked]);
+    assert_eq!(next()?, [], "it has an open question");
+    Ok(())
+}
+
 /// Break: leave a chat out while its turn runs, and the exchange looks again after ten minutes, not one.
 #[test]
 fn a_review_that_goes_on_elsewhere_is_named_while_the_turn_runs() -> Outcome {
@@ -494,7 +710,7 @@ fn a_review_that_goes_on_elsewhere_is_named_while_the_turn_runs() -> Outcome {
     for status in ["idle", "busy"] {
         case.records(process::id(), (DEV, RUNS), status)?;
         let chats = case.chats();
-        let next = chats.next()?;
+        let next = chats.next(&BTreeMap::new(), &|_| true)?;
         let named: Vec<&str> = next.iter().map(|next| &*next.session).collect();
         assert_eq!(named, [DEV], "{status}");
         let is_kept = chats.keeps(DEV)?.is_some();

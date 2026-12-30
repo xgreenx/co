@@ -68,6 +68,8 @@ pub struct Directory {
     pub staff: BTreeMap<String, String>,
     /// The standing members put to rest, each with its rest, as [`Roster::rest_of`] tells of each.
     pub rests: BTreeMap<String, Rest>,
+    /// The standing members, by session, in another vendor's program, whose chat `co` never exchanges.
+    pub launched: BTreeSet<String>,
     /// The sessions that left the staff, as [`Roster::left`] tells of each.
     pub former: BTreeMap<String, Former>,
     /// What the company calls its roles.
@@ -172,6 +174,9 @@ impl Directory {
             directory
                 .staff
                 .insert(member.session.clone(), member.role.clone());
+            if member.is_launched() {
+                directory.launched.insert(member.session.clone());
+            }
             if let Some(rest) = roster.rest_of(&member.name) {
                 directory.rests.insert(member.session.clone(), rest.clone());
             }
@@ -313,6 +318,15 @@ impl Directory {
     fn standing(&self, name: &str) -> Option<&str> {
         let mut staff = self.staff.keys().map(String::as_str);
         staff.find(|member| self.names.get(*member).is_some_and(|held| held == name))
+    }
+
+    /// The session at which `caller` hears, as [`Directory::caller`] names one: a member's, or one that a task names and the
+    /// staff never hired, such as the first one of a new company. None for whoever is no member.
+    pub fn hears(&self, caller: &str) -> Option<&str> {
+        self.names
+            .iter()
+            .find(|(session, name)| *session == caller || *name == caller)
+            .map(|(session, _)| session.as_str())
     }
 
     /// The session, other than the one `hire` names, that has its name in an open task and no place on the staff: the

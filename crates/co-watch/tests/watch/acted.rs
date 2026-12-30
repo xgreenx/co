@@ -66,7 +66,10 @@ use co_messages::{
 use co_store::order::Subtask;
 use co_watch::{
     acted::Acted,
-    duty::Passed,
+    duty::{
+        Passed,
+        news::Bell,
+    },
     pieceasks::PieceAsks,
 };
 
@@ -283,6 +286,7 @@ impl Asks {
             staff: self.desk.staff.clone(),
             tasks: self.desk.staff.clone(),
             attendance: Rows::default(),
+            offers: Bell::hung().0,
             next: None,
         };
         let passed = Arc::clone(&self.desk.duties).turn(&mut duty);

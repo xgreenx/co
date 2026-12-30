@@ -43,6 +43,8 @@ pub(crate) struct Help<'l> {
     author: Option<&'l str>,
     /// Whether that is who reads this.
     own: bool,
+    /// The row it is for, where its author reads a message.
+    piece: Option<String>,
     need: Need<'l>,
     /// The files both change, where it takes the change in.
     takes: Option<Shared<'l>>,
@@ -85,6 +87,7 @@ impl<'l> Help<'l> {
             pr: &one.pr,
             author: author.map(|(_, name)| name),
             own: author.is_some_and(|(session, _)| session == member),
+            piece: look.piece(&one.pr),
             need: Need::of(look, one, standing, member),
             takes: takes.map(Shared),
         }
@@ -142,6 +145,7 @@ impl fmt::Display for Help<'_> {
             pr,
             author,
             own,
+            piece,
             need,
             takes,
         } = self;
@@ -151,10 +155,10 @@ impl fmt::Display for Help<'_> {
             Some(author) => write!(f, ", {author}'s,")?,
             None => {}
         }
-        let offer = |f: &mut fmt::Formatter<'_>, what: &str| match author {
-            Some(author) if !own => write!(
+        let offer = |f: &mut fmt::Formatter<'_>, what: &str| match piece {
+            Some(piece) if author.is_some() && !own => write!(
                 f,
-                " Offer to {what}: `co msg send {author} --ask --body-file -`, and push it on the yes."
+                " Offer to {what}: `co msg send {piece} --ask --body-file -`, and push it on the yes."
             ),
             _ => Ok(()),
         };

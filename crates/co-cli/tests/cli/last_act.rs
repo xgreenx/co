@@ -179,7 +179,6 @@ impl Desk {
             over: Over::Took(TookRow {
                 row: "T-0001/Page".parse()?,
                 at: Timestamp::UNIX_EPOCH.into(),
-                back: false,
             }),
             unsummed,
             summed: None,

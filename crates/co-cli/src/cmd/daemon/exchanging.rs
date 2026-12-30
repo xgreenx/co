@@ -1,7 +1,10 @@
 //! The chats whose conversation is exchanged, as the daemon knows them.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     io,
     sync::{
         Arc,
@@ -37,15 +40,23 @@ use co_messages::{
 };
 use co_review::fresh::Over;
 use co_store::{
-    action::Action,
+    action::{
+        Act,
+        Action,
+    },
+    exchanges::Exchanges,
     roster::Roster,
 };
 use co_watch::{
     calls::CallBoard,
-    conversations::exchange::{
-        Chats,
-        Exchange,
-        Next,
+    conversations::{
+        exchange::{
+            Chats,
+            Exchange,
+            Next,
+        },
+        research::Offers,
+        stirs::Stirs,
     },
     duty::Duty as _,
     kernel::Kernel,
@@ -70,6 +81,8 @@ pub struct LiveChats {
     pub board: CallBoard,
     /// Their processes.
     pub processes: ChatProcesses,
+    /// What tells the exchange that one of them rests or ended.
+    pub stirs: Stirs,
 }
 
 /// The processes that run the members' chats.
@@ -224,7 +237,11 @@ impl ChatProcesses {
 }
 
 impl Chats for LiveChats {
-    fn next(&self) -> Result<Vec<Next>, Refusal> {
+    fn next(
+        &self,
+        going: &BTreeMap<String, Action>,
+        begins: &dyn Fn(&str) -> bool,
+    ) -> Result<Vec<Next>, Refusal> {
         let set = self.looks.settings();
         let company = self.looks.company(&set);
         let roster = company.store.reading().roster()?;
@@ -232,10 +249,9 @@ impl Chats for LiveChats {
         let mut next = Vec::new();
         for (session, took) in self.board.moving(&set, &roster)? {
             // Also while a turn runs there, which keeps the chat: the exchange looks again soon only for one that is named.
-            if !due
-                .get(&session)
-                .is_some_and(|due| due.over.is_before_reviews())
-            {
+            // A row that it took goes before any review: once another conversation began, nothing tells that the row was to
+            // have its own.
+            if !due.contains_key(&session) {
                 next.push(Next {
                     session,
                     action: took.action,
@@ -263,11 +279,35 @@ impl Chats for LiveChats {
             }
         });
         next.extend(rows);
+        let waiting = self.looks.unrun_research();
+        if !waiting.is_empty() {
+            let mut free = self.free(&roster)?;
+            let chats = Exchanges::chats(&set, &roster).map_err(Refusal::of)?;
+            free.retain(|session| {
+                chats.contains(session) && next.iter().all(|one| one.session != *session)
+            });
+            let offers = Offers {
+                roster: &roster,
+                waiting,
+                able: &chats,
+                free,
+                going,
+            };
+            let keeps = |session: &str| Ok(self.keeps(session)?.is_some());
+            next.extend(offers.next(keeps, begins)?);
+        }
         Ok(next)
     }
 
     fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
         self.processes.keeps(session)
+    }
+
+    fn awaits(&self, session: &str) -> Result<(), Refusal> {
+        for record in self.processes.live(session)? {
+            self.stirs.awaits(record);
+        }
+        Ok(())
     }
 
     fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {
@@ -292,8 +332,15 @@ impl Chats for LiveChats {
             seats.filter_map(|seat| seat.to.as_ref()).collect();
         let set = self.looks.settings();
         let hands = self.looks.company(&set).in_hand(roster)?;
+        let asked = self.looks.waited_at();
         let free = hands.into_iter().filter(|(session, hand)| {
-            hand.rows.is_empty() && hand.meant.is_empty() && !readers.contains(session)
+            let begun = roster.begun_for(session);
+            hand.rows.is_empty()
+                && hand.meant.is_empty()
+                && !readers.contains(session)
+                && begun.is_none_or(|begun| {
+                    !matches!(begun.act, Act::Research(_)) || !asked.contains(begun)
+                })
         });
         Ok(free.map(|(session, _)| session).collect())
     }

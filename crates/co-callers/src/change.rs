@@ -46,6 +46,13 @@ pub(crate) struct Hunk<'d> {
 impl<'d> Change<'d> {
     /// The change that `diff` writes, without the files that it takes away.
     pub(crate) fn read(diff: &'d str) -> Change<'d> {
+        let mut change = Change::read_all(diff);
+        change.files.retain(|_, hunks| !hunks.gone);
+        change
+    }
+
+    /// The same with those files.
+    pub(crate) fn read_all(diff: &'d str) -> Change<'d> {
         let mut files: BTreeMap<Cow<'_, str>, Hunks<'_>> = BTreeMap::new();
         let mut file = None;
         let mut before = None;
@@ -82,7 +89,6 @@ impl<'d> Change<'d> {
                 }
             }
         }
-        files.retain(|_, hunks| !hunks.gone);
         Change { files }
     }
 

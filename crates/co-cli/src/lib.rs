@@ -18,6 +18,7 @@ pub mod cmd {
     pub mod callers;
     pub(crate) mod changed;
     pub mod claude;
+    pub mod code;
     pub mod company;
     pub mod compiles;
     mod counted;
@@ -86,6 +87,7 @@ mod handing;
 pub mod happened;
 mod landing;
 pub mod main_head;
+mod own_chat;
 pub mod piped;
 pub mod provenance;
 mod row_runs;
@@ -131,6 +133,7 @@ use cmd::{
     aws::AwsArgs,
     callers::CallersArgs,
     claude::ClaudeArgs,
+    code::CodeArgs,
     company::CompanyArgs,
     daemon::{
         DaemonArgs,
@@ -225,6 +228,7 @@ use co_messages::{
         QueueCheck,
     },
 };
+use co_review::own_piece::ActOn;
 use co_run::Lanes;
 use co_staff::profile::Profile;
 use co_store::{
@@ -293,6 +297,12 @@ pub trait Command: Sized {
         None
     }
 
+    /// What this command does for a piece of its caller's work, which it does from the chat of that piece alone; none for one
+    /// that any chat may run.
+    fn acts_on(&self) -> Option<ActOn> {
+        None
+    }
+
     /// Runs the command, to the exit code it ends with. `checked` is [`Context::run`]'s proof that the caller's queue
     /// allows this command at the level it declares.
     fn run(
@@ -313,6 +323,10 @@ impl<C: Command> Command for Box<C> {
 
     fn about(&self) -> Option<About> {
         (**self).about()
+    }
+
+    fn acts_on(&self) -> Option<ActOn> {
+        (**self).acts_on()
     }
 
     fn run(
@@ -404,7 +418,7 @@ impl fmt::Display for Open<'_> {
                     f,
                     "\n- ask {id} from {from} at {at}{}: answer it (co msg send {from} --re {id}); where it came to you \
                      by name, you may also say only that you have it (co msg taken {id}), hand it on (co msg hand {id} \
-                     <member>) or park it (co msg park {id} --until <event> --reason <why>)",
+                     <lead or manager>) or park it (co msg park {id} --until <event> --reason <why>)",
                     LeftOf(left),
                 )?,
                 Item::Unread { id, from, at, .. } => write!(
@@ -955,6 +969,8 @@ pub enum Area {
     /// Who calls what a change changes, up to the commands, hooks, duties, routes and files that reach it.
     #[command(subcommand)]
     Callers(CallersArgs),
+    /// Code by its name: a function, a type or a constant whole, with who calls it, its types and its tests.
+    Code(CodeArgs),
     /// What could go from this machine's disk because it can be built or fetched again: old build folders and caches.
     /// It deletes nothing.
     Disk(DiskArgs),
@@ -1023,6 +1039,7 @@ impl Command for Area {
             Area::Prs(args) => args.queue(),
             Area::SelfMerge(args) => args.queue(),
             Area::Callers(args) => args.queue(),
+            Area::Code(args) => args.queue(),
             Area::Disk(args) => args.queue(),
             Area::Docker(args) => args.queue(),
             Area::Run(args) => args.queue(),
@@ -1044,6 +1061,13 @@ impl Command for Area {
         match self {
             Area::Company(args) => args.about(),
             Area::Ledger(args) => args.about(),
+            _ => None,
+        }
+    }
+
+    fn acts_on(&self) -> Option<ActOn> {
+        match self {
+            Area::Company(args) => args.acts_on(),
             _ => None,
         }
     }
@@ -1094,6 +1118,7 @@ impl Command for Area {
             Area::Prs(args) => checked.hand(ctx, args),
             Area::SelfMerge(args) => checked.hand(ctx, args),
             Area::Callers(args) => checked.hand(ctx, args),
+            Area::Code(args) => checked.hand(ctx, args),
             Area::Disk(args) => checked.hand(ctx, args),
             Area::Docker(args) => checked.hand(ctx, args),
             Area::Run(args) => checked.hand(ctx, args),

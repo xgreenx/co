@@ -87,7 +87,7 @@ impl Shelf {
     }
 
     /// The same folder by each other maker whose files lie there, the one that wrote last first.
-    fn older(&self) -> Result<Vec<Shelf>, ShelfError> {
+    pub(crate) fn older(&self) -> Result<Vec<Shelf>, ShelfError> {
         let mut makers: BTreeMap<String, SystemTime> = BTreeMap::new();
         for (name, path) in self.folder.files()? {
             if let Some((_, maker)) = Shelf::made(&name)

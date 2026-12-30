@@ -33,6 +33,8 @@ pub struct LentRepo<'a> {
     lent: Vec<(OsString, OsString)>,
     /// The top folder of the files that git compares with the index; none where it compares none.
     files: Option<PathBuf>,
+    /// What git's answer holds, and the most bytes that it may take.
+    most: Option<(&'static str, u64)>,
 }
 
 /// Why there is none.
@@ -64,6 +66,7 @@ impl<'a> LentRepo<'a> {
             own: Rc::new(tempfile::tempdir()?),
             lent: Vec::new(),
             files: None,
+            most: None,
         };
         repo.git(&["init", "--quiet", "--bare", "--template=", "."])?
             .checked()?;
@@ -78,6 +81,54 @@ impl<'a> LentRepo<'a> {
             files: None,
             ..*self
         }
+    }
+
+    /// The same one, borrowing from the bare repository at `bare` too.
+    pub fn borrows_too(mut self, bare: &Path) -> Result<LentRepo<'a>, LentError> {
+        const LENT: &str = "GIT_ALTERNATE_OBJECT_DIRECTORIES";
+        let objects = bare.join("objects");
+        match self.lent.iter_mut().find(|(name, _)| name == LENT) {
+            Some((_, lent)) => {
+                let all = env::split_paths(lent).chain([objects]);
+                *lent = env::join_paths(all.collect::<Vec<_>>())?;
+            }
+            None => self.lent.push((LENT.into(), objects.into())),
+        }
+        Ok(self)
+    }
+
+    /// The text of each of the files `asked`, a commit and a path; none for one that is not here.
+    pub fn texts(
+        &self,
+        asked: &[(&Sha, &str)],
+    ) -> Result<Vec<Option<String>>, LentError> {
+        let words = asked
+            .iter()
+            .map(|(commit, path)| match path.contains('\n') {
+                // Git reads a name a line, and finds nothing by an empty one.
+                true => "\n".to_owned(),
+                false => format!("{commit}:{path}\n"),
+            });
+        let words: String = words.collect();
+        let told = self.fed(&["cat-file", "--batch=%(objectsize)"], words)?;
+        let told = told.checked()?.stdout;
+        let mut rest = &told[..];
+        let mut texts = Vec::new();
+        for _ in asked {
+            let end = rest.iter().position(|byte| *byte == b'\n');
+            let (line, behind) = rest.split_at(end.ok_or(LentError::Untold)?);
+            rest = &behind[1..];
+            // Of one that it lacks it says `<name> missing`.
+            let size = String::from_utf8_lossy(line).parse::<usize>().ok();
+            let Some(size) = size else {
+                texts.push(None);
+                continue;
+            };
+            let (text, behind) = rest.split_at_checked(size).ok_or(LentError::Untold)?;
+            texts.push(Some(String::from_utf8_lossy(text).into_owned()));
+            rest = behind.get(1..).ok_or(LentError::Untold)?;
+        }
+        Ok(texts)
     }
 
     /// The same one, borrowing from each of these folders of objects.
@@ -199,6 +250,13 @@ impl<'a> LentRepo<'a> {
         self
     }
 
+    /// The same one, where an answer to [`LentRepo::git`] or [`LentRepo::fed`], which holds `what`, is refused past `most`
+    /// bytes.
+    pub fn at_most(mut self, what: &'static str, most: u64) -> LentRepo<'a> {
+        self.most = Some((what, most));
+        self
+    }
+
     /// The commits of the refs of the clone whose top folder is `top`, by name, but for those that stand for a remote's. A tag
     /// with a text of its own has the commit that it stands on.
     pub fn refs_of(&self, top: &Path) -> Result<Vec<(String, Sha)>, LentError> {
@@ -234,8 +292,11 @@ impl<'a> LentRepo<'a> {
         let own = self.own.path();
         let more = [&self.lent[..], &[("GIT_DIR".into(), own.into())]].concat();
         let folder = self.files.as_deref().unwrap_or(own);
-        self.runner
-            .run(&self.asks(words, folder, &more).input(input))
+        let mut asked = self.asks(words, folder, &more).input(input);
+        if let Some((what, most)) = self.most {
+            asked = asked.at_most(what, most);
+        }
+        self.runner.run(&asked)
     }
 
     /// A question to git in `folder`, with the same switches wherever it is asked: it takes no variable of the caller's

@@ -16,11 +16,14 @@ use co_core::{
     NamesChange as _,
     PullRequestRef,
     Refusal,
+    RoleKey,
     Scope,
     Sha,
     Subject,
     SubjectError,
     SystemClock,
+    TEAM_LEAD,
+    WholeSteps,
 };
 use co_github::{
     GitHub,
@@ -105,6 +108,34 @@ pub struct DiffArgs {
     /// changed function whole, who calls it, and what stands around the change. Each is of a size that one command prints whole.
     #[arg(long, value_name = "folder")]
     into: Option<PathBuf>,
+    /// With --into: up to which step up the call stack callers stand whole, in place of the level of the settings: 0 for their
+    /// places alone, 1 for the direct callers, 2 and so on, or all.
+    #[arg(long, value_name = "level", requires = "into")]
+    callers: Option<WholeSteps>,
+}
+
+/// Who reads a change.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Reader {
+    /// Whether they read it as a team lead, who gets the change alone.
+    pub(crate) leads: bool,
+    /// Up to which step callers stand whole, where they asked for a level.
+    pub(crate) callers: Option<WholeSteps>,
+}
+
+impl Reader {
+    /// One of the review that counts for `role`.
+    pub(crate) fn of(role: Option<&RoleKey>, callers: Option<WholeSteps>) -> Reader {
+        Reader {
+            leads: role.is_some_and(|role| *role == TEAM_LEAD),
+            callers,
+        }
+    }
+
+    /// Up to which step callers stand whole for them, where the settings say `usual`; none where the change stands alone.
+    fn steps(self, usual: WholeSteps) -> Option<WholeSteps> {
+        self.callers.or((!self.leads).then_some(usual))
+    }
 }
 
 impl Command for DiffArgs {
@@ -142,10 +173,11 @@ impl Command for DiffArgs {
         };
         if let Some(folder) = &self.into {
             let printed = Printed::of(place.env());
+            let reader = Reader::of(None, self.callers);
             let github = place.github()?.with_reserve();
             let pull = github.pull_request(Some(&pr.to_string()), None, &cwd)?;
             let ToRead { reading, .. } =
-                self.reading(place, pull, ("", None), (printed, 0))?;
+                self.reading(place, pull, ("", None), ((printed, 0), reader))?;
             for file in reading.write(&cwd.join(folder)).map_err(Refusal::of)? {
                 ctx.out.print(format_args!("{}\n", file.display()))?;
             }
@@ -298,13 +330,13 @@ impl DiffArgs {
 
     /// `pull` as its reader reads it behind `said`: only what is new to them, where they have the earlier `look`; else all of
     /// it by `wanted`, or what changed since their last verdict where that is enough. `behind` says how much one command
-    /// prints, and the bytes of what follows.
+    /// prints, and the bytes of what follows; `reader` gets the code around it as they read it.
     pub(crate) fn to_read(
         place: &crate::Company<'_>,
         pull: PullRequest,
         (said, wanted): (&str, Scope),
         behind: (Printed, usize),
-        look: Option<&Look>,
+        (reader, look): (Reader, Option<&Look>),
     ) -> Result<ToRead, Refusal> {
         let asked = DiffArgs {
             change: ChangeName::PullRequest(pull.reference.clone()),
@@ -312,8 +344,9 @@ impl DiffArgs {
             since: look.is_none() && wanted == Scope::Since,
             on_behalf: None,
             into: Some(PathBuf::new()),
+            callers: reader.callers,
         };
-        asked.reading(place, pull, (said, look), behind)
+        asked.reading(place, pull, (said, look), (behind, reader))
     }
 
     /// `pull` as [`Asked::reading`] gives it.
@@ -322,7 +355,7 @@ impl DiffArgs {
         place: &crate::Company<'_>,
         pull: PullRequest,
         (said, look): (&str, Option<&Look>),
-        (printed, taken): (Printed, usize),
+        ((printed, taken), reader): ((Printed, usize), Reader),
     ) -> Result<ToRead, Refusal> {
         let cwd = env::current_dir()
             .map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
@@ -342,7 +375,12 @@ impl DiffArgs {
             (&cwd, &state, linted, &runs),
         )?;
         let length = place.build().review_length()?;
-        asked.reading(said, followed, (printed, Room { length, taken }), look)
+        let room = Room {
+            length,
+            callers: reader.steps(length.callers_whole()),
+            taken,
+        };
+        asked.reading(said, followed, (printed, room), look)
     }
 
     /// What was named; a number whose change has a pull request stands for that one.

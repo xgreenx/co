@@ -167,7 +167,7 @@ impl fmt::Display for GoesBack<'_> {
         let Subtask { task, row } = self.0;
         write!(
             f,
-            "Do nothing for it here: `co take {task} {row}` brings back its own conversation and ends your turn"
+            "Do nothing for it here: `co take {task} {row}` goes on with it in its own conversation and ends your turn"
         )
     }
 }
@@ -413,8 +413,8 @@ impl Company<'_> {
         members.collect()
     }
 
-    /// Those of `rows`, which `member` took, whose own conversation is stored while its chat runs one that does not know them, each
-    /// with the conversation that the chat leaves for it: another take of the row brings its own back.
+    /// Those of `rows`, which `member` took, that its chat runs another conversation than theirs beside, each with the one that the
+    /// chat leaves for it: another take of the row brings its own back, or begins it. A row is at home with those it was taken with.
     pub fn elsewhere(
         &self,
         (member, roster): (&Member, &Roster),
@@ -425,17 +425,29 @@ impl Company<'_> {
             exchanges: exchanges.as_ref(),
             ..self.fresh_start(roster)
         };
-        let rows = rows.into_iter().filter(|row| fresh.is_kept(member, row));
-        let kept: Vec<Subtask> = rows.collect();
-        // Only then the logs of the tasks matter.
-        if kept.is_empty() {
+        if !fresh.is_exchanged(member) {
+            return Ok(BTreeMap::new());
+        }
+        let mut strange = Vec::new();
+        for row in rows {
+            let task = self.store.shared(row.task.as_str())?;
+            let piece = task.piece_of(&row.row).into_iter().map(|one| Subtask {
+                task: row.task.clone(),
+                row: one.to_owned(),
+            });
+            if fresh.is_strange_to(member, &piece.collect()) {
+                strange.push(row);
+            }
+        }
+        // Only then the logs of all tasks matter.
+        if strange.is_empty() {
             return Ok(BTreeMap::new());
         }
         let session = &member.session;
         let tasks = self.store.tasks()?.tasks;
         let worked = fresh.worked_in(&tasks, Some(session)).remove(session);
         let worked = worked.unwrap_or_default();
-        let elsewhere = kept.into_iter().filter_map(|row| {
+        let elsewhere = strange.into_iter().filter_map(|row| {
             let left = fresh.goes_back((member, &worked), &row)?;
             Some((row, left))
         });

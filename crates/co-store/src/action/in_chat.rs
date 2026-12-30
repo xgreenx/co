@@ -39,22 +39,25 @@ pub struct InChat {
     /// Of the actions that its conversation was given and that are not over the last one; while that waits, the last row that
     /// the member can go on with, if there is any.
     pub action: Action,
-    /// The task that it is part of; none for an answer, and where no task holds it.
+    /// The task that it is part of; none where no task holds it.
     pub task: Option<TaskId>,
     /// What that waits for before its member goes on, such as `its review`; none where the move is the member's.
     pub waits: Option<String>,
 }
 
 impl Act {
-    /// The one of `tasks` that it is part of; none for an answer, and where none of them holds it.
+    /// The one of `tasks` that it is part of; none where none of them holds it.
     pub fn task_in<'t>(&self, tasks: &'t Listing) -> Option<&'t Task> {
         let id = match self {
-            Act::Work(row) | Act::Look(row) | Act::Draft { row, .. } => &row.task,
+            Act::Work(row)
+            | Act::Look(row)
+            | Act::Draft { row, .. }
+            | Act::Research(row) => &row.task,
             Act::Agree(task) => task,
             Act::Review { change, .. } | Act::Cover(change) => {
                 return tasks.task_of(&change.subject());
             }
-            Act::Ask(_) | Act::Other { .. } => return None,
+            Act::Other { .. } => return None,
         };
         tasks.iter().find(|task| task.id == id.as_str())
     }
@@ -76,7 +79,7 @@ impl Act {
             Act::Draft { row, .. } => format!("draft of {}", row.row),
             Act::Agree(task) => format!("plan of {task}"),
             Act::Look(row) => format!("look at {}", row.row),
-            Act::Ask(about) => format!("answer to {about}"),
+            Act::Research(on) => format!("questions on {}", on.row),
             Act::Other { kind, on } => format!("{kind} {on}"),
         }
     }

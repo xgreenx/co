@@ -50,11 +50,13 @@ use co_core::{
     daemon::StoreId,
 };
 use co_fixtures::{
+    github::Repo as _,
     store::git,
     tasks::{
         REPO,
         pull,
         session,
+        takes,
     },
 };
 use co_messages::{
@@ -484,6 +486,48 @@ fn an_author_hands_no_work_in_from_its_review() -> Result<(), Box<dyn Error>> {
     let hand = case.co("developer", &words, &checkout.path());
     assert_eq!(hand.code, Some(0), "{}{}", hand.out, hand.err);
     assert!(hand.out.contains(" is the form of "), "{}", hand.out);
+    Ok(())
+}
+
+/// Break: ask only for the rows that a command names, and one that names none links its change to a row of another chat.
+#[test]
+fn an_act_that_finds_its_row_itself_is_refused_in_another_chat()
+-> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    let plan = "| task | owner | state |\n|---|---|---|\n\
+                | Lock: one key | dry-developer (took; was free (developer)) | open |\n";
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
+    let member = session("local_developer");
+    case.folder
+        .append(&case.task, &member, takes("Lock"), None)?;
+    *case.strange.lock().expect("the row") = Some("Lock".to_owned());
+    let checkout = Checkout::on("main");
+    checkout.commit("a.txt", "one\n");
+    let at = checkout.path();
+    at.run(&["switch", "-q", "-c", BRANCH]);
+    let origin = format!("https://github.com/{REPO}");
+    at.run(&["remote", "add", "origin", &origin]);
+    at.holds_origins("main", "main");
+    let head = checkout.commit("b.txt", "two\n");
+    case.gh(&head, &"b".repeat(40));
+    case.tells_of_a_draft()?;
+    let said = case.tools.path().join("text.md");
+    fs::write(&said, "The brakes hold on a wet road.\n")?;
+    let said = said.display().to_string();
+    for words in [
+        &["pr", "link", &case.task, NEW][..],
+        &["change", "open", &case.task, "--body-file", &said],
+        &["pr", "hand", NEW],
+    ] {
+        let before = case.task();
+        let ran = case.co("developer", words, &at);
+        assert_eq!(ran.code, Some(1), "{words:?}: {}", ran.out);
+        let take = format!("`co take {} Lock`", case.task);
+        assert!(ran.err.contains(&take), "{words:?}: {}", ran.err);
+        let after = case.task();
+        assert_eq!(after.prs, before.prs, "{words:?}");
+    }
     Ok(())
 }
 
@@ -1069,6 +1113,23 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
     let all: String = calls.iter().map(|call| call.printed.as_str()).collect();
     assert!(all.contains("+line 0 of it\n") && all.contains("+line 8999 of it\n"));
 
+    // A team lead gets the change alone, but for a level that they ask for.
+    let leads = Action::review("team-lead", pull(NEW).into());
+    let led = Taken {
+        action: Some(leads.clone()),
+        ..taken.clone()
+    };
+    let came_to_lead = Came {
+        action: &leads,
+        ..came(folder)
+    };
+    let led = reader.takes(came_to_lead, led, &[])?.calls;
+    let led: String = led.iter().map(|call| call.printed.as_str()).collect();
+    let alone = "The change stands here without the code around it: `co code";
+    assert!(led.contains(alone) && led.contains("+line 8999 of it\n"));
+    assert!(led.contains("Your review's form: ") && !led.contains("not known here"));
+    assert!(!all.contains(alone) && all.contains("not known here"));
+
     // Nothing was laid: the reader's own take and another one of the daemon print all of it.
     let own = heard.takes(&checkout.path());
     assert!(own.contains("+line 0 of it\n"), "{own}");
@@ -1081,6 +1142,9 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
     lands(fs::metadata(heard.transcript())?.len())?;
     let own = heard.takes(&checkout.path());
     assert!(own.contains("was printed to you before"), "{own}");
+    let level = ["pr", "take", NEW, "--callers", "0"];
+    let own = heard.co(&level, &checkout.path()).out;
+    assert!(own.contains("+line 0 of it\n"), "{own}");
     case.gh(
         &checkout.commit("a.txt", &format!("{long}the last\n")),
         &base,
@@ -1223,12 +1287,20 @@ struct Chats {
 }
 
 impl exchange::Chats for Chats {
-    fn next(&self) -> Result<Vec<Next>, Refusal> {
+    fn next(
+        &self,
+        _: &BTreeMap<String, Action>,
+        _: &dyn Fn(&str) -> bool,
+    ) -> Result<Vec<Next>, Refusal> {
         Ok(vec![self.next.clone()])
     }
 
     fn keeps(&self, _: &str) -> Result<Option<String>, Refusal> {
         Ok(None)
+    }
+
+    fn awaits(&self, _: &str) -> Result<(), Refusal> {
+        Ok(())
     }
 
     fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {
