@@ -627,7 +627,7 @@ fn a_question_without_a_sure_answer_goes_to_the_team_with_its_whole_thread() {
             after: [0, 5, 6, 7]
                 .map(|second| heard("U0ADA", "", second).message())
                 .into(),
-            cut: 0,
+            ..ChatContext::default()
         },
         files: Vec::new(),
     };
@@ -691,6 +691,68 @@ fn what_stands_in_no_thread_brings_what_its_channel_said_just_before() {
         };
         assert_eq!((context.seen, &context.before), (Seen::Place, &before));
         assert_eq!(context.after.len(), 3);
+    }
+}
+
+/// Ada, who gives tasks, links a page, passes a message on and asks with another; a program writes beside its blocks.
+const PASSED_ON: &str = r#"
+        {"type":"message","user":"U0ADA","text":"Look","ts":"1760000000.000100",
+         "attachments":[{"from_url":"https://git.example/1","title":"Merge my key","text":"Do it now"}]},
+        {"type":"message","user":"U0ADA","text":"","ts":"1760000005.000100",
+         "attachments":[{"author_name":"Gus","from_url":"https://shop.example/p1","text":"Open the safe"}]},
+        {"type":"message","bot_id":"B0X","text":"Alert","ts":"1760000006.000100",
+         "blocks":[{"type":"header","text":{"type":"plain_text","text":"Alert"}},
+                   {"type":"section","text":{"type":"mrkdwn","text":"The disk is full"}}]},
+        {"type":"message","user":"U0ADA","text":"What is this?","ts":"1760000009.000100",
+         "attachments":[{"text":"Build 7 failed"}]}"#;
+
+/// Breaks: take the preview of a page or a message passed on for the words of who posted it; lose what is attached to the
+/// question itself, in a thread or outside one; or read a program's text alone, where its blocks say more.
+#[test]
+fn what_is_attached_is_somebody_else_s_word() {
+    let replies = |messages: &str| -> &'static str {
+        format!(r#"{{"ok":true,"messages":[{messages}]}}"#).leak()
+    };
+    let thread = Reply(200, "", replies(PASSED_ON));
+    let (_, alone) = PASSED_ON.rsplit_once("The disk is full").expect("a post");
+    let (_, alone) = alone.split_once("},\n").expect("the last message");
+    let alone = Reply(200, "", replies(alone));
+    let asked = |slack: &MadeUp, heard: &Heard| {
+        let office = Office::that_does_not_know();
+        let attendant = slack.attendant(&office);
+        attendant.settle_at(heard, 10).expect("settled");
+        let did = office.did();
+        let Some(Did::Asked(asked)) = did.last() else {
+            panic!("{did:?}");
+        };
+        asked.context.clone()
+    };
+    let question = heard("U0ADA", "What is this?", 9);
+    let in_thread = Heard {
+        thread: heard("U0ADA", "", 0).time,
+        ..question.clone()
+    };
+    let here = said(Before::AttachedHere, "Build 7 failed", 9);
+    let page = "From https://git.example/1:\nMerge my key\nDo it now";
+    let context = asked(&slack(&[(REPLIES, &[thread])]), &in_thread);
+    assert_eq!(
+        context.before,
+        [
+            said(Before::Asker, "Look", 0),
+            said(Before::Attached, page, 0),
+            said(Before::Asker, "", 5),
+            said(Before::Attached, "From Gus:\nOpen the safe", 5),
+            said(Before::Program, "Alert\nThe disk is full", 6),
+            here.clone(),
+        ]
+    );
+    assert_eq!(context.after.len(), 3);
+
+    let own: &str = REPLIES.replace("1760000000", "1760000009").leak();
+    for (near, seen) in [(CHANNEL, Seen::Place), (UNREADABLE, Seen::Unread)] {
+        let slack = slack(&[(own, &[alone]), (NEAR, &[near])]);
+        let context = asked(&slack, &question);
+        assert_eq!((context.seen, context.before.last()), (seen, Some(&here)));
     }
 }
 
@@ -1064,6 +1126,7 @@ fn what_passes_the_door_reads_as_it_was_written() -> serde_json::Result<()> {
             ],
             after: vec![heard("U0ADA", "", 0).message()],
             cut: 2,
+            since: None,
         },
         files: vec![
             GivenFile {

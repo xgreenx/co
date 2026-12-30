@@ -6,6 +6,7 @@ use co_core::{
     Approvals,
     ChatMessage,
     ChatPerson,
+    ChatTaskId,
     SlackTime,
     attached::FileName,
 };
@@ -35,6 +36,9 @@ pub struct ChatContext {
     /// How many of the oldest messages are left out, since all together are too long.
     #[serde(default, skip_serializing_if = "ChatContext::is_none")]
     pub cut: usize,
+    /// The message of the same thread that went to the team before, where this holds only what was said after that one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<ChatTaskId>,
 }
 
 /// Where the application looked for what was said before a message.
@@ -93,6 +97,10 @@ pub enum Before {
     },
     /// Another program.
     Program,
+    /// Somebody whose words are attached to the message told before it: a page's preview or a message passed on.
+    Attached,
+    /// Somebody whose words are attached so to the message itself.
+    AttachedHere,
 }
 
 impl SaidBefore {
@@ -148,8 +156,8 @@ impl ChatContext {
         self.fitting()
     }
 
-    /// What of it was said after `message`.
-    pub fn since(mut self, message: &ChatMessage) -> ChatContext {
+    /// What of it was said after `message`, which went to the team as `id`.
+    pub fn since(mut self, message: &ChatMessage, id: ChatTaskId) -> ChatContext {
         let ChatMessage::Slack { time: last, .. } = message;
         let all = self.before.len();
         self.before
@@ -158,6 +166,7 @@ impl ChatContext {
         if self.before.len() < all {
             self.cut = 0;
         }
+        self.since = Some(id);
         self
     }
 

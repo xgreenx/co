@@ -743,6 +743,9 @@ impl<T: Team, M: Mind> Attendant<T, M> {
                         settings.name(person).unwrap_or("somebody").to_owned()
                     }
                     Speaker::Program => "a program".to_owned(),
+                    Speaker::Attached => {
+                        "somebody else, attached to a message".to_owned()
+                    }
                 },
                 text: remark.words.clone(),
             })
@@ -772,7 +775,8 @@ impl<T: Team, M: Mind> Attendant<T, M> {
     }
 
     /// What was said before `heard`, with who said each word: `before` in its thread, or just before it in its place where
-    /// it began one; `before` is none where Slack does not show it. The team decides whose words anybody reads.
+    /// it began one; `before` is none where Slack does not show it. What is attached to `heard` stands behind it. The team
+    /// decides whose words anybody reads.
     fn context(
         &self,
         heard: &Heard,
@@ -786,17 +790,26 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             }
             near => near.map(Some),
         };
+        let is_here = |remark: &Remark| remark.time == heard.time;
+        let (here, before) = match before {
+            Some(before) => {
+                let (here, before) = before.into_iter().partition(is_here);
+                (here, Some(before))
+            }
+            None => (Vec::new(), None),
+        };
         let (seen, before) = match heard.thread == heard.time {
             true => (Seen::Place, near()?),
             false => (Seen::Thread, before),
         };
-        let Some(before) = before else {
-            return Ok(ChatContext {
-                seen: Seen::Unread,
-                ..ChatContext::default()
-            });
+        let (seen, before) = match before {
+            Some(before) => (seen, before),
+            None => (Seen::Unread, Vec::new()),
         };
-        let after: Vec<_> = before.iter().map(|remark| heard.at(remark.time)).collect();
+        let mut after: Vec<_> =
+            before.iter().map(|remark| heard.at(remark.time)).collect();
+        // What is attached to a message has its time.
+        after.dedup();
         // Slack still shows a message that was forgotten here alone, and what was said after it may repeat it.
         if after.iter().any(|message| self.book().forgot(message)) {
             return Ok(ChatContext {
@@ -805,8 +818,10 @@ impl<T: Team, M: Mind> Attendant<T, M> {
                 ..ChatContext::default()
             });
         }
-        let said = before.into_iter().map(|remark| SaidBefore {
+        let said = before.into_iter().chain(here).map(|remark| SaidBefore {
             by: match remark.by {
+                Speaker::Attached if is_here(&remark) => Before::AttachedHere,
+                Speaker::Attached => Before::Attached,
                 Speaker::Own => Before::Application,
                 Speaker::Program => Before::Program,
                 Speaker::Other(person) if person == heard.from => Before::Asker,
@@ -823,7 +838,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             seen,
             before: said.collect(),
             after,
-            cut: 0,
+            ..ChatContext::default()
         };
         Ok(context.fitting())
     }

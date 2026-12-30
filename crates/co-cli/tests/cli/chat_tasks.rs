@@ -816,7 +816,7 @@ fn a_file_of_another_version_is_left_alone() -> Outcome {
 }
 
 /// What `by` said as message `n` before a task.
-fn said(by: Before, n: u32, words: &str) -> SaidBefore {
+pub(crate) fn said(by: Before, n: u32, words: &str) -> SaidBefore {
     let ChatMessage::Slack { time, .. } = message(n);
     SaidBefore {
         by,
@@ -840,7 +840,7 @@ fn a_task_brings_its_thread_and_an_addition_what_was_said_since() -> Outcome {
         seen: Seen::Thread,
         before: vec![said(cleo(), 1, "The door is stuck.")],
         after: vec![message(1)],
-        cut: 0,
+        ..ChatContext::default()
     };
     assert_eq!(office.tasks.hand(&task)?, Handover::Taken);
     let mut more = words(ADA, 6, 1, "That one first");
@@ -878,5 +878,64 @@ fn a_task_brings_its_thread_and_an_addition_what_was_said_since() -> Outcome {
         kept.contains("mend it") && !kept.contains("stuck") && !kept.contains("lock too"),
         "{kept}"
     );
+    Ok(())
+}
+
+/// Breaks: take it for granted that the team has a talk which Slack did not show then, or which a version before did not
+/// bring; say that nothing was said where an earlier message stands; or keep silent of which one brought the rest.
+#[test]
+fn an_addition_leaves_out_only_what_the_team_has() -> Outcome {
+    let before = |seen, last| ChatContext {
+        seen,
+        before: (1..=last)
+            .map(|n| said(Before::Asker, n, &format!("word {n}")))
+            .collect(),
+        after: (1..=last).map(message).collect(),
+        ..ChatContext::default()
+    };
+    for (first, has_it) in [
+        (before(Seen::Thread, 2), true),
+        (before(Seen::Unread, 0), false),
+        (ChatContext::default(), false),
+    ] {
+        let office = Office::open()?;
+        let mut task = words(ADA, 3, 1, "Task: mend it");
+        task.context = first;
+        assert_eq!(office.tasks.hand(&task)?, Handover::Taken);
+        let mut more = words(ADA, 4, 1, "Today");
+        more.context = before(Seen::Thread, 3);
+        assert_eq!(office.tasks.hand(&more)?, Handover::Added { id: None });
+        let got = office.got(MANAGER)?;
+        let added = &got[1].text;
+        assert_eq!(added.contains("> word 1"), !has_it, "{added}");
+        let nothing = "`co slack thread S-0001` prints it.\nNothing was said before S-0002 and after S-0001";
+        assert_eq!(added.contains(nothing), has_it, "{added}");
+    }
+    Ok(())
+}
+
+/// Slack shows it still. Breaks: go by what was handed in alone, and the words of a forgotten message come back with the next
+/// task of its thread.
+#[test]
+fn a_forgotten_message_that_never_came_brings_no_thread_back() -> Outcome {
+    let office = Office::open()?;
+    let at = office.clock.now().into();
+    let file = &office.tasks.file;
+    file.change(|handed| handed.forget([message(1)], at))?;
+    let mut task = words(ADA, 3, 1, "Task: mend it");
+    task.context = ChatContext {
+        seen: Seen::Thread,
+        before: vec![said(Before::Program, 1, "The safe is open.")],
+        after: vec![message(1)],
+        ..ChatContext::default()
+    };
+    assert_eq!(office.tasks.hand(&task)?, Handover::Taken);
+    let handed = file.read()?;
+    let [given] = handed.given() else {
+        panic!("one task: {handed:?}")
+    };
+    assert_eq!(given.context.seen, Seen::Forgotten);
+    let kept = fs::read_to_string(office.folder.path().join("slack.json"))?;
+    assert!(!kept.contains("The safe"), "{kept}");
     Ok(())
 }

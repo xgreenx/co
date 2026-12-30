@@ -48,6 +48,8 @@ pub enum Speaker {
     Other(SlackPerson),
     /// Another program, also where it posts in somebody's name.
     Program,
+    /// Somebody else than who posted the message that it is attached to, whose time it has.
+    Attached,
 }
 
 /// Something said in a thread.
@@ -64,14 +66,14 @@ pub struct Remark {
 }
 
 impl Remark {
-    /// What `event` says, which was posted at `time` in `workspace`.
-    fn of(
+    /// What `event` says, which was posted at `time` in `workspace`, and behind it what is attached to it.
+    fn all(
         event: Event,
         time: SlackTime,
         workspace: &SlackWorkspace,
         own: &SlackSelf,
-    ) -> Remark {
-        let (words, is_programs) = (event.words(), event.is_programs());
+    ) -> Vec<Remark> {
+        let is_programs = event.is_programs();
         let by = event
             .user
             .as_deref()
@@ -81,12 +83,27 @@ impl Remark {
             Some(Ok(person)) if !is_programs => Speaker::Other(person),
             Some(_) | None => Speaker::Program,
         };
-        Remark {
+        let (words, attached) = match by {
+            Speaker::Program => (event.program_words(), None),
+            _ => (event.words(), Remark::attached(&event, time)),
+        };
+        let said = Remark {
             time,
             by,
             words,
             files: event.files.into_iter().map(SlackFile::from).collect(),
-        }
+        };
+        [said].into_iter().chain(attached).collect()
+    }
+
+    /// What is attached to a person's `event` of `time`; none where nothing is.
+    fn attached(event: &Event, time: SlackTime) -> Option<Remark> {
+        Some(Remark {
+            time,
+            by: Speaker::Attached,
+            words: event.attached()?,
+            files: Vec::new(),
+        })
     }
 }
 
@@ -95,7 +112,7 @@ impl Remark {
 pub struct Talk {
     /// The files beside the message.
     pub files: Vec<SlackFile>,
-    /// What was said before it in its thread, the oldest first.
+    /// What was said before it in its thread, the oldest first, and last what is attached to the message itself.
     pub before: Vec<Remark>,
 }
 
@@ -123,9 +140,10 @@ impl Slack {
         for event in self.replies(&heard.conversation, heard.thread, None)? {
             match event.ts {
                 Some(time) if time < heard.time => {
-                    talk.before.push(Remark::of(event, time, workspace, own));
+                    talk.before.extend(Remark::all(event, time, workspace, own));
                 }
                 Some(time) if time == heard.time => {
+                    talk.before.extend(Remark::attached(&event, time));
                     talk.files = event.files.into_iter().map(SlackFile::from).collect();
                 }
                 _ => {}
@@ -149,12 +167,13 @@ impl Slack {
         // The newest come first, and one page has all that is wanted.
         let Messages { messages, .. } = self.read("conversations.history", &asked)?;
         let since = Timestamp::from(heard.time) - DAY;
+        let workspace = heard.conversation.workspace();
         let near = messages.into_iter().rev().filter_map(|event| {
             let time = event.ts?;
             let is_near = time < heard.time && Timestamp::from(time) >= since;
-            is_near.then(|| Remark::of(event, time, heard.conversation.workspace(), own))
+            is_near.then(|| Remark::all(event, time, workspace, own))
         });
-        Ok(near.collect())
+        Ok(near.flatten().collect())
     }
 
     /// The application's own post at `spot`.

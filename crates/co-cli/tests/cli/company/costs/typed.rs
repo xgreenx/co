@@ -408,6 +408,7 @@ pub(super) const ASKS: &[Asks] = &[
         &["self_merge.look", "self_merge.standing"],
     ),
     asks("developer", "word show W-0001", &["word.show"]),
+    asks("developer", "slack thread S-0007", &["slack.thread"]),
     asks("developer", "answer Q-0001 yes", &["question.answer"]),
     asks("developer", "docker extend $TASK", &["docker.extend"]),
     asks(
@@ -524,7 +525,6 @@ pub(super) const UNMEASURED: &[&str] = &[
     "slack key",
     "slack look",
     "slack say",
-    "slack thread",
     "staff card",
     "staff hold",
     "staff let",

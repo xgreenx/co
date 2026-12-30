@@ -40,6 +40,7 @@ use co_slack::{
     NewsId,
     NewsKind,
     QuestionNewsKind,
+    Seen,
     SlackSettings,
     TaskNews,
     TaskNewsKind,
@@ -239,6 +240,10 @@ pub struct Handed {
     /// Each question that came, in its order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     asked: Vec<Question>,
+    /// The name of each message that is forgotten, without a word of it. Slack may show it still, so nothing that rests on one
+    /// is kept again. They stay for good.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    forgotten: BTreeSet<ChatMessage>,
 }
 
 impl Default for Handed {
@@ -250,6 +255,7 @@ impl Default for Handed {
             cancelled: Vec::new(),
             told: Vec::new(),
             asked: Vec::new(),
+            forgotten: BTreeSet::new(),
         }
     }
 }
@@ -310,7 +316,10 @@ impl Handed {
         }
         let mut judged = terms.judge(ask, &self.asked, now);
         if let Ok(said) = &mut judged {
-            said.files = terms.keeps.keep(&ask.files)?;
+            let rests = self.let_go(&mut said.context);
+            let files = ask.files.iter().filter(|file| !(rests && file.earlier));
+            let files: Vec<_> = files.cloned().collect();
+            said.files = terms.keeps.keep(&files)?;
         }
         let question = Question::of(self.next(), ask, judged, now);
         let answer = question.answer.clone();
@@ -366,13 +375,19 @@ impl Handed {
         tasks.find(|given| given.thread == *thread)
     }
 
-    /// The last message of `thread` whose words went to the team.
-    fn last_in(&self, thread: &ChatMessage) -> Option<&ChatMessage> {
-        let went = self.given.iter().filter(|given| {
+    /// The last message of `thread` that went to the team with what was said before it.
+    fn last_in(&self, thread: &ChatMessage) -> Option<&Given> {
+        let mut went = self.given.iter().filter(|given| {
             given.thread == *thread
                 && matches!(given.answer, Handover::Taken | Handover::Added { .. })
+                && matches!(given.context.seen, Seen::Thread | Seen::Place)
         });
-        went.map(|given| &given.message).next_back()
+        went.next_back()
+    }
+
+    /// Lets go of `context` where a forgotten message stands in it; whether one does.
+    fn let_go(&self, context: &mut ChatContext) -> bool {
+        self.forgotten.iter().any(|message| context.forget(message))
     }
 
     /// The number of the task that `given` adds to.
@@ -408,15 +423,17 @@ impl Handed {
             true => terms.keeps.keep(&task.files)?,
             false => Vec::new(),
         };
-        let context = match answer {
-            Handover::Taken => task.context.clone(),
-            // What stands before the last words that went to the team, they have.
-            Handover::Added { .. } => match self.last_in(&task.thread) {
-                Some(last) => task.context.clone().since(last),
-                None => task.context.clone(),
-            },
-            _ => ChatContext::default(),
+        let mut context = match is_kept {
+            true => task.context.clone(),
+            false => ChatContext::default(),
         };
+        self.let_go(&mut context);
+        // What stands before the last words that went to the team with their thread, it has.
+        if let (Handover::Added { .. }, Seen::Thread, Some(last)) =
+            (&answer, context.seen, self.last_in(&task.thread))
+        {
+            context = context.since(&last.message, last.id);
+        }
         let tells_full = answer == Handover::TooMany
             && !self.within_a_day(now).any(|before| before.tells_full);
         let id = self.next();
@@ -613,7 +630,7 @@ impl Handed {
     }
 
     /// Lets go of the words and the files of each of `messages`, and of each talk before a message that one of them
-    /// stands in, and has the application forget it. Of what went on, an addition goes under its own number, and under its
+    /// stands in, and has the application forget it. Nothing that rests on one is kept from now on. Of what went on, an addition goes under its own number, and under its
     /// task's each time that comes again.
     pub fn forget(
         &mut self,
@@ -680,6 +697,7 @@ impl Handed {
             self.told.retain(|told| {
                 !matches!(&told.what, NewsKind::Question(news) if news.question == message)
             });
+            self.forgotten.insert(message.clone());
             self.announce(NewsKind::Forget { message }, now);
         }
         Forgotten {
