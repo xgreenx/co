@@ -215,6 +215,31 @@ fn a_turn_ends_where_the_next_piece_goes_on_in_another_conversation() {
     );
 }
 
+/// Breaks: end the turn without a word of the command that keeps the chat from its next piece; tell a member of it that goes on
+/// with nothing; or tell it again at the end that follows, and the turn never ends.
+#[test]
+fn a_turn_s_end_names_once_what_keeps_the_chat_from_its_next_piece() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-9", "developer");
+    let ends = |kept_going: bool| {
+        let input = format!(
+            r#"{{"hook_event_name": "Stop", "session_id": "claude-dev-9", "stop_hook_active": {kept_going}}}"#
+        );
+        let ran = case.co("dev-9", &["hook", "stop"], &input);
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        ran.out.contains("task_id `b1`")
+    };
+    post.1.lock().expect("the queue").behind = KeepsChat(vec![in_background()]);
+    assert!(!ends(false), "it goes on with nothing");
+    let seat = TookSeat {
+        change: pull(URL).into(),
+        at: Timestamp::UNIX_EPOCH.into(),
+    };
+    post.1.lock().expect("the queue").due = Some(seat.into());
+    assert_eq!((ends(false), ends(true)), (true, false));
+}
+
 /// Break: read the role from the staff alone, and a manager whom only an open task names has the others' size.
 #[test]
 fn a_manager_whom_only_a_task_names_keeps_its_longer_conversation() {

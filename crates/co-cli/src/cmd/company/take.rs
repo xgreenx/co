@@ -82,6 +82,7 @@ use crate::{
     Context,
     about::About,
     cmd::{
+        hook::longrun::KeepsChat,
         msg::{
             ANSWER,
             Print,
@@ -236,6 +237,9 @@ impl Command for TakeArgs {
             let session = &co.session.id;
             if let Some(due) = co.due_fresh(&roster, Some(session))?.remove(session) {
                 out.print(format_args!("{}\n", due.asks_summary()))?;
+            }
+            if let Some(keeps) = KeepsChat::told_by(place.daemon()?, ANSWER) {
+                out.print(format_args!("{keeps}\n"))?;
             }
             if !again {
                 Post::landed(Post { place, out }.taken(&co, &took, taker), what);

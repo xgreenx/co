@@ -209,6 +209,22 @@ fn a_script_is_read_for_what_it_does() -> Tested {
     Ok(())
 }
 
+/// Breaks: keep nothing of a Monitor, and its chat is ended over it; lose the task that stops it; or ask what took one so long.
+#[test]
+fn a_monitor_is_kept_and_asked_about_nothing() -> Tested {
+    let session = Session::open()?;
+    session.hook(
+        "post",
+        r#""hook_event_name":"PostToolUse","tool_name":"Monitor","tool_use_id":"toolu_m","tool_input":{"command":"make all"},"tool_response":{"taskId":"b1","timeoutMs":60000,"persistent":false}"#,
+    )?;
+    let folder = session.desk.home.path().join(".cache/co/long-run/5f1c-a7");
+    let kept = fs::read_to_string(folder.join("toolu_m"))?;
+    assert!(kept.contains(r#""task":"b1""#), "{kept}");
+    session.ends("toolu_m", "completed", minutes(52))?;
+    assert_eq!(session.prompt()?, "");
+    Ok(())
+}
+
 /// Break: hold the prompt's hook on a kept command that does not read.
 #[test]
 fn what_does_not_read_asks_nothing_and_holds_no_prompt() -> Tested {

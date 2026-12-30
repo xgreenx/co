@@ -183,7 +183,8 @@ impl Case {
     }
 }
 
-/// Breaks: print the change, or the asks at its review, into the conversation that its reader leaves; or write down that this one was given the review.
+/// Breaks: print the change, or the asks at its review, into the conversation that its reader leaves; say nothing of a command that keeps
+/// the chat there; or write down that this one was given the review.
 #[test]
 fn a_review_that_goes_on_elsewhere_ends_the_turn() -> Result<(), Box<dyn Error>> {
     let case = Case::new();
@@ -195,6 +196,10 @@ fn a_review_that_goes_on_elsewhere_ends_the_turn() -> Result<(), Box<dyn Error>>
     let told = ran.out;
     assert_eq!(ran.code, Some(0), "{told}{}", ran.err);
     assert!(told.contains("End your turn now"), "{told}");
+    assert!(
+        told.contains("TaskStop with task_id `b1` stops it"),
+        "{told}"
+    );
     for later in ["review's form", "Asks at "] {
         assert!(!told.contains(later), "{told}");
     }

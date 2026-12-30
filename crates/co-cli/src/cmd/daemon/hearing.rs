@@ -291,6 +291,15 @@ impl StoreHearing {
         }
     }
 
+    /// The conversations that the session of `member` left for an empty one.
+    pub fn left(&self, member: &str) -> Result<BTreeSet<String>, Refusal> {
+        let staff = self.staff.members()?;
+        let running = staff.roster.running.get(member);
+        Ok(running
+            .map(|running| running.ended.clone())
+            .unwrap_or_default())
+    }
+
     /// What a person typed into `member`'s current Claude conversation, oldest first, each prompt once: the whole of
     /// its transcript and of those an app restart continued.
     pub fn typed(&self, member: &str) -> Result<Vec<Prompted>, Refusal> {
