@@ -454,7 +454,8 @@ fn a_take_prints_what_the_reviews_of_its_request_still_ask() {
     };
     let told = take();
     assert!(
-        told.contains("It was to wait for: ") && told.contains("the lamp"),
+        told.contains(&format!("{0}/A was to wait for {0}/B: ", case.task))
+            && told.contains("the lamp"),
         "{told}"
     );
     let linked = PrLinked {
@@ -515,6 +516,57 @@ fn a_take_prints_what_the_reviews_of_its_request_still_ask() {
     let words = "asks for changes in words, given ";
     assert_eq!(told.matches(words).count(), 1, "{told}");
     assert!(!told.contains(none), "{told}");
+}
+
+/// Breaks: leave out a row of another task that the taken one was to wait for, or what a row taken with it was to wait for; or
+/// fail once the row is taken, or say nothing, where that plan does not read or holds the row no more.
+#[test]
+fn a_take_prints_each_row_that_its_rows_were_to_wait_for() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("dev-9", "developer");
+    let other = "T-0002";
+    let task = &case.task;
+    let manager = session("local_manager");
+    case.folder.create_up_to(other, "Another", &manager);
+    let theirs = case.folder.root().join(other).join("plan.md");
+    let head =
+        "| row | owner | files | points | after | state |\n|---|---|---|---|---|---|\n";
+    let done =
+        format!("{head}| C. the wire | dev-8 | ada/company: wire.md | 2 | – | done |\n");
+    fs::write(&theirs, done).expect("a plan");
+    let plan = format!(
+        "{head}| A. the docs | free (developer) | ada/company: docs/flow.md | 1 | {other} C | open |\n\
+         | B. the lamp | dev-8 | ada/company: lamp.md | 2 | – | done |\n\
+         | D. the page | free (developer) | ada/company: docs/page.md | 1 | B | open |\n"
+    );
+    fs::write(case.path("plan.md"), plan).expect("a plan");
+    let take = |more: &[&str]| {
+        let args = [&["take", task, "A"], more].concat();
+        let ran = case.co("dev-9", &args, "");
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        ran.out
+    };
+    let waited = format!("{task}/A was to wait for {other}/C: ");
+    let told = take(&["--with", "D"]);
+    for (before, words) in [
+        (waited.clone(), "the wire"),
+        (format!("{task}/D was to wait for {task}/B: "), "the lamp"),
+    ] {
+        let line = told.lines().find(|line| line.starts_with(&before));
+        assert!(line.is_some_and(|line| line.contains(words)), "{told}");
+    }
+
+    fs::write(&theirs, head).expect("a plan");
+    let told = take(&[]);
+    let gone = format!("{waited}its plan has no such row\n");
+    assert!(told.contains(&gone), "{told}");
+
+    fs::remove_file(&theirs).expect("no plan");
+    symlink("plan.md", &theirs).expect("a link to itself");
+    let told = take(&[]);
+    let unread = format!("{waited}its plan was not read: ");
+    assert!(told.contains(&unread), "{told}");
 }
 
 /// Breaks: print a summary that nobody wrote; write one for a row of another; name the row's task twice; or join a request

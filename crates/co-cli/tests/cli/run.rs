@@ -689,6 +689,7 @@ fn a_run_shows_its_end_with_each_place_that_failed() {
         added.contains("Its end comes to you as a message"),
         "{added}"
     );
+    assert!(added.contains("`co run show 1` prints it too"), "{added}");
     assert!(!added.contains(&log.display().to_string()), "{added}");
     assert_eq!(
         case.passes("ada", &["show", "1"]),

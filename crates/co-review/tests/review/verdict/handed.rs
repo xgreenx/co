@@ -229,7 +229,7 @@ fn whoever_gave_a_verdict_reads_what_others_still_ask_to_change() -> Outcome {
     assert_eq!(read_by(&task, "developer", "developer"), "");
     let read = read_by(&task, "team-lead", "team-lead");
     let asks = format!(
-        "developer at {}:\n1. a.txt:3: drops the row\n",
+        "developer at {}:\n1. medium, a.txt:3: drops the row\n",
         &clone.heads[4][..7]
     );
     assert!(
