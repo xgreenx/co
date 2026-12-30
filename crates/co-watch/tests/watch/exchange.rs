@@ -1,7 +1,10 @@
 //! A chat goes on with its next piece in the conversation of that piece.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     error::Error,
     fs,
     os::unix::fs::MetadataExt as _,
@@ -149,7 +152,7 @@ impl Opens for Fake {
 }
 
 impl Chats for Fake {
-    fn next(&self) -> Result<Vec<Next>, Refusal> {
+    fn next(&self, _: &BTreeMap<String, Action>) -> Result<Vec<Next>, Refusal> {
         Ok(self.0.lock().expect("no panic").next.clone())
     }
 

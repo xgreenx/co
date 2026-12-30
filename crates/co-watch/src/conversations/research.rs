@@ -1,6 +1,9 @@
 //! Which free chat goes on with the questions that wait at a research.
 
-use std::collections::BTreeSet;
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+};
 
 use co_core::{
     CompanyRoles,
@@ -21,6 +24,8 @@ pub struct Offers<'o> {
     pub waiting: Vec<Action>,
     /// The sessions of the chats that are free and change their conversation.
     pub free: BTreeSet<String>,
+    /// What the chats that are on their way go on with, by session: one that is free still goes on to its research.
+    pub going: &'o BTreeMap<String, Action>,
 }
 
 impl Offers<'_> {
@@ -39,18 +44,24 @@ impl Offers<'_> {
             if run.contains(action) || next.iter().any(|one| one.action == *action) {
                 continue;
             }
+            let going = self.going.iter().find(|(_, on)| *on == action);
+            let going = going.filter(|(session, _)| self.free.contains(*session));
             for member in self.roster.members() {
                 let session = &member.session;
                 if CompanyRoles::position_of(&member.role) == action.role.as_str()
                     && self.roster.rest_of(&member.name).is_none()
                     && self.free.contains(session)
-                    && !keeps(session)?
+                    && match going {
+                        Some((goes, _)) => goes == session,
+                        None => !self.going.contains_key(session) && !keeps(session)?,
+                    }
                 {
                     self.free.remove(session);
                     next.push(Next {
                         session: session.clone(),
                         action: action.clone(),
-                        apart: false,
+                        // One that knows more is the chat's own work.
+                        apart: true,
                         read: Vec::new(),
                     });
                     break;

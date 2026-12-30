@@ -118,7 +118,8 @@ pub struct Next {
     pub session: String,
     /// What it goes on with.
     pub action: Action,
-    /// Whether it does so in no conversation that knows anything else: who wrote a change reviews it apart from the work.
+    /// Whether it does so in no conversation that knows anything else: who wrote a change reviews it apart from the work, and a
+    /// research is answered apart from any.
     pub apart: bool,
     /// The messages it read since its last summary: no other conversation knows them.
     pub read: Vec<MessageId>,
@@ -126,8 +127,8 @@ pub struct Next {
 
 /// What is told of chats, and the end of their processes.
 pub trait Chats: Send + 'static {
-    /// The chats whose next piece begins.
-    fn next(&self) -> Result<Vec<Next>, Refusal>;
+    /// The chats whose next piece begins, where those of `going` are on their way to one, by session.
+    fn next(&self, going: &BTreeMap<String, Action>) -> Result<Vec<Next>, Refusal>;
 
     /// What keeps the chat of `session` as it is now, such as a turn that runs; none where nothing does.
     fn keeps(&self, session: &str) -> Result<Option<String>, Refusal>;
@@ -1314,7 +1315,9 @@ impl<C: Chats> Duty for Exchange<C> {
         if let Some(set) = Exchanges::of(&self.build).map_err(Refusal::of)?
             && set.members.is_anybody()
         {
-            let all = self.chats.next()?;
+            let going = moves.iter().chain(&waiting);
+            let going = going.map(|(session, one)| (session.clone(), one.action.clone()));
+            let all = self.chats.next(&going.collect())?;
             let wanted: Vec<Action> =
                 all.iter().map(|next| next.action.clone()).collect();
             for next in all {
