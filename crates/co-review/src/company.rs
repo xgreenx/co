@@ -86,6 +86,7 @@ use co_store::{
     order::{
         OrderError,
         PutError,
+        Subtask,
     },
     raised::{
         TaskQuestions,
@@ -142,6 +143,10 @@ use crate::{
         Group,
     },
     free::FreeRow,
+    fresh::{
+        Begins,
+        FreshStart,
+    },
     holds::{
         HeadLints,
         Holds,
@@ -196,8 +201,7 @@ pub struct Took {
     pub joined: Vec<Row>,
     /// Why it gave none of these, which the member named too.
     pub gone: Vec<Refusal>,
-    /// Whether they are the next piece of a member who worked on another in its conversation, so that an empty one begins
-    /// for them.
+    /// Whether an empty conversation begins for them, since all that its member's own knows is over.
     pub anew: bool,
 }
 
@@ -1095,10 +1099,12 @@ impl Company<'_> {
             let open = Open::of(write)?;
             let questions = asked.for_tasks(write.question_tasks(open.tasks())?)?;
             let listing = write.tasks()?;
-            let fresh = co.fresh_start(&roster, None);
-            let ended = fresh
-                .ended_in(&listing.tasks, Some(&member.session))
-                .remove(&member.session);
+            let served = co.config.routing.fresh_start.clone();
+            let fresh = FreshStart {
+                served: &served,
+                roster: &roster,
+                reviews: None,
+            };
             let worked = fresh
                 .worked_in(&listing.tasks, Some(&member.session))
                 .remove(&member.session)
@@ -1109,21 +1115,9 @@ impl Company<'_> {
                 stages: stages.clone(),
             };
             let board = co.board_of(write, open, &roster, known)?;
-            let beside =
-                wanted.said.joins.is_none() && !worked.rows.is_empty();
-            let goes_on = beside && board.keeps(member, &wanted.moves);
             if let Some(took) = &worked.next {
                 return Err(Refusal::new(format!(
                     "you took {took} and begin it in an empty conversation: take the next row there."
-                ))
-                .into());
-            }
-            if let Some(ended) = ended
-                && !fresh.keeps_memory(&board, &wanted.moves, &member.session)
-            {
-                return Err(Refusal::new(format!(
-                    "you ended row {} of {}: begin an empty conversation first, then take the next row.",
-                    ended.row, ended.task
                 ))
                 .into());
             }
@@ -1134,14 +1128,10 @@ impl Company<'_> {
                 wanted: &wanted,
                 waits: &board.waits,
                 board: Some(&board),
-                goes_on,
+                fresh: Some(&fresh),
                 asked,
             };
-            let took = co.take_in(write, task_id, &taking)?;
-            Ok(Took {
-                anew: beside && !goes_on,
-                ..took
-            })
+            co.take_in(write, task_id, &taking)
         })
     }
 
@@ -1181,7 +1171,7 @@ impl Company<'_> {
             wanted,
             waits,
             board,
-            goes_on,
+            fresh,
             asked,
         } = *taking;
         let one_named = |plan: &Plan, words: &str| {
@@ -1401,6 +1391,19 @@ impl Company<'_> {
                 goes.entry(url).or_default().push(row.id().to_owned());
             }
         }
+        let begins = match (fresh, board) {
+            (Some(fresh), Some(board)) if joins.is_none() => {
+                let first = Subtask {
+                    task: task_id.clone(),
+                    row: rows[0].id().to_owned(),
+                };
+                match fresh.begins(self.store, member, &first)? {
+                    Begins::Anew if board.keeps(member, &wanted.moves) => Begins::Beside,
+                    begins => begins,
+                }
+            }
+            _ => Begins::First,
+        };
         let mut now = task;
         for row in &rows {
             let taken = Taken {
@@ -1414,7 +1417,7 @@ impl Company<'_> {
                     .map(Repo::to_string)
                     .collect(),
                 word: None,
-                goes_on,
+                goes_on: begins == Begins::Beside,
                 said: TakeSaid {
                     alone: said.alone.take(),
                     because: said.because.take(),
@@ -1456,7 +1459,7 @@ impl Company<'_> {
             row,
             joined: rows,
             gone,
-            anew: false,
+            anew: begins == Begins::Anew,
         })
     }
 

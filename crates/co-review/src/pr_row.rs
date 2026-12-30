@@ -888,7 +888,7 @@ impl Company<'_> {
                         },
                         waits: &waits,
                         board: None,
-                        goes_on: false,
+                        fresh: None,
                         asked,
                     };
                     Begun::of(co.take_in(write, task_id, &taking))?

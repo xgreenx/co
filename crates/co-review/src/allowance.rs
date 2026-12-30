@@ -1,11 +1,7 @@
 //! How much work a member holds now, against the points it should come to.
 
-use std::{
-    collections::BTreeSet,
-    fmt,
-};
+use std::fmt;
 
-use co_ledger::gripes::Minutes;
 use co_store::Row;
 
 use crate::free::FreeRow;
@@ -20,18 +16,14 @@ const SMALL: u32 = 3;
 pub struct Bounds {
     /// The points it should come to ([`Routing::allowance`](co_core::Routing::allowance)).
     pub allowance: u8,
-    /// So long it stays with a piece that waits for somebody else ([`Waits::stuck`](co_ledger::times::Waits::stuck)).
-    pub stuck: Minutes,
 }
 
 /// What a member can work on now, against the points it should come to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InWork {
     /// Its rows that wait for nothing, less one of a task for each open pull request there that names no row, and those that
-    /// it stays with although they wait.
+    /// it stays with while their runs go on.
     pub(crate) rows: Vec<FreeRow>,
-    /// Those of them that it let go for an answer, each behind the id of its task: the plan no longer says that it took them.
-    pub(crate) parked: BTreeSet<(String, String)>,
     /// What it may hold.
     pub(crate) bounds: Bounds,
 }

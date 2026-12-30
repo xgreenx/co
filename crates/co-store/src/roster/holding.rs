@@ -164,6 +164,13 @@ impl Roster {
         known.map(|one| &*one.holds.actions).unwrap_or_default()
     }
 
+    /// Since when `conversation` knows an action in the chat of `session`; none while it knows none.
+    pub fn knows_since(&self, session: &str, conversation: &str) -> Option<At> {
+        let known = self.holdings.known.get(conversation)?;
+        let since = known.since.values().map(|(at, _)| *at);
+        since.min().filter(|_| known.holds.session == session)
+    }
+
     /// The conversation that the chat of `session` runs: where nobody wrote down which, the last that was given an action.
     fn runs(&self, session: &str) -> Option<&str> {
         match self.running.get(session) {

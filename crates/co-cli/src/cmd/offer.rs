@@ -25,7 +25,6 @@ use co_core::{
     Refusal,
     TaskId,
 };
-use co_ledger::times::WaitsEnd;
 use co_messages::messages::record::{
     Matter,
     Wake,
@@ -76,7 +75,6 @@ use co_watch::{
         Cuts,
         Processes as _,
     },
-    waitends::Staying,
 };
 use jiff::Timestamp;
 
@@ -87,8 +85,6 @@ use super::{
 
 /// So many rows one member hears of at once, as when the owner's hold ends: it hears of the others as its turns end.
 const AT_ONCE: usize = 5;
-/// What a member hears that begins an empty conversation once its wait is over.
-const WAITED: &str = "What your row waits for has not come yet, so you may take another one: `co take` lists the free rows.";
 
 /// The offer of a freed row: the row, its role and its take line, then the row
 /// as written, then the small rows for the same pull request, and who else hears of it.
@@ -165,7 +161,7 @@ impl fmt::Display for Offered<'_> {
 pub struct Idle<'m> {
     /// How each stands, by its session.
     now: BTreeMap<String, MemberNow>,
-    /// The sessions of those at work, and of those that begin an empty conversation first.
+    /// The sessions of those at work.
     busy: BTreeSet<String>,
     /// The sessions of those whose rows all wait for an answer that no plan names.
     asked: BTreeSet<String>,
@@ -173,14 +169,13 @@ pub struct Idle<'m> {
 }
 
 impl<'m> Idle<'m> {
-    /// The members as they stand `now`, but for those with a row to work on that `machine` reads at work or stopped, and
-    /// those that begin an empty conversation first, whose sessions are `fresh`. Those that `asked` have no such row, so
+    /// The members as they stand `now`, but for those with a row to work on that `machine` reads at work or
+    /// stopped. Those that `asked` have no such row, so
     /// one of them hears with its session down too. Where the sessions do not read, each member with a
     /// row to work on counts as at work.
     fn of(
         now: BTreeMap<String, MemberNow>,
         asked: BTreeSet<String>,
-        fresh: impl Iterator<Item = String>,
         machine: &'m Machine,
     ) -> Idle<'m> {
         let busy = now.iter().filter(|(_, now)| !now.rests());
@@ -200,7 +195,6 @@ impl<'m> Idle<'m> {
                 }
             }
         }
-        busy.extend(fresh);
         Idle {
             now,
             busy,
@@ -251,12 +245,7 @@ impl Offering for LiveOffers {
             small,
         } = company.members_now(&roster)?;
         let mut round = Round {
-            idle: Idle::of(
-                now,
-                asked,
-                company.awaiting_fresh(&roster, None)?.into_keys(),
-                &self.machine,
-            ),
+            idle: Idle::of(now, asked, &self.machine),
             turns,
             first: BTreeSet::new(),
             sizes: HashMap::new(),
@@ -308,58 +297,6 @@ impl RowEnds for LiveOffers {
             .into_iter()
             .map(|word| Tell::notice(word.member, word.text, Wake::Ride));
         Ok(tells.collect())
-    }
-}
-
-impl Staying for LiveOffers {
-    fn ends(&self) -> Result<WaitsEnd, Refusal> {
-        let set = self.looks.settings();
-        let roster = self.store.reading().roster()?;
-        Ok(self.looks.company(&set).waits_end(&roster)?)
-    }
-
-    fn after(&self, member: &str, now: Timestamp) -> Result<Option<String>, Refusal> {
-        let sessions = self.machine.records().map_err(Refusal::of)?;
-        let cut = |session: CompanySession| self.machine.cuts().cut(&session);
-        match self.machine.presence(member, &sessions) {
-            Presence::Idle | Presence::Headless | Presence::Down => {}
-            Presence::Working | Presence::Stuck | Presence::Off => return Ok(None),
-        }
-        let roster = self.store.reading().roster()?;
-        let Some(member) = roster.by_session(member) else {
-            return Ok(None);
-        };
-        if member.session.parse().is_ok_and(cut) {
-            return Ok(None);
-        }
-        let set = self.looks.settings();
-        let mut company = self.looks.company(&set);
-        let named = &set.config.routing.next_piece;
-        if roster.rest_of(&member.name).is_some()
-            || !named.serves(&member.name, &member.role)
-        {
-            return Ok(None);
-        }
-        // Any message has it begin the empty conversation, in which it hears of its next piece.
-        if !company
-            .awaiting_fresh(&roster, Some(&member.session))?
-            .is_empty()
-        {
-            return Ok(Some(WAITED.to_owned()));
-        }
-        let each = company.moves.moves();
-        let piece = company.next_piece(&Looking {
-            member,
-            ask: PieceAsk::Ended,
-            moves: &each.of(member),
-            on_the_way: &OnTheWay::default(),
-            now,
-        })?;
-        let Some(piece) = piece.map(|piece| piece.given(member)) else {
-            return Ok(None);
-        };
-        company.piece_reached(&piece)?;
-        Ok(Some(piece.line))
     }
 }
 

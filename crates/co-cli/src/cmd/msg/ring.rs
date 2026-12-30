@@ -208,7 +208,6 @@ impl Ring {
             fresh_reviews: FreshReviews::of(build).map_err(|e| refused(&e))?,
             bounds: Bounds {
                 allowance: routing.allowance,
-                stuck: Waits::of(build).map_err(|e| refused(&e))?.stuck,
             },
             questions: Box::new(Asked(daemon.clone())),
             stages: Box::new(Asked(daemon.clone())),

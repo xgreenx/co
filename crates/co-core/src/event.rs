@@ -362,7 +362,7 @@ pub struct Taken {
     /// The owner's word that put the member there; none for a take of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<WordId>,
-    /// Whether its member's conversation goes on with it, for a row before it was in work.
+    /// Whether it begins in the conversation that its member goes on in, which knows it or something that is not over.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub goes_on: bool,
     /// What the member said with the take, where it was asked.

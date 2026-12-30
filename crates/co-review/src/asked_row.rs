@@ -112,7 +112,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let store = self.store.as_ref();
         // Which rows a member holds hangs on no question, so the daemon is asked for none.
         let board = Board::of(
-            self.crew(&roster)?,
+            self.crew(&roster),
             Open::of(store)?,
             |id| store.plan(id),
             &TaskQuestions::default(),

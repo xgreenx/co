@@ -28,6 +28,7 @@ use co_store::{
 
 use crate::{
     company::AskedQuestions,
+    fresh::FreshStart,
     last_row::Board,
     wanted::Wanted,
 };
@@ -62,8 +63,8 @@ pub(crate) struct Taking<'a> {
     /// The open tasks; none where it takes work that has begun, which only a person's hold and the question of a let-go
     /// stop.
     pub(crate) board: Option<&'a Board<'a>>,
-    /// Whether the member's conversation goes on with the rows, for one before them is in work.
-    pub(crate) goes_on: bool,
+    /// Whose conversations begin anew; none where the take leaves the member's as it is.
+    pub(crate) fresh: Option<&'a FreshStart<'a>>,
     /// What the write asked and read already.
     pub(crate) asked: &'a AskedQuestions,
 }

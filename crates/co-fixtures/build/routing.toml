@@ -14,7 +14,7 @@ asks_split = false
 asks_steps = false
 # The members that hear of their next piece of work as a turn ends: a list of names, or "all".
 next_piece = []
-# The members that begin an empty conversation once a row of their own has ended: a list of names, or "all".
+# The members whose next piece begins in an empty conversation once all before it is over: a list of names, or "all".
 fresh_start = ["dev-2"]
 
 [[triage.question]]

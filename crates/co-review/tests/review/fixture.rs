@@ -913,17 +913,6 @@ impl Desk {
         Ok(())
     }
 
-    /// From now on the daemon tells that `row` waits, as its plan has it, since `since`.
-    pub(crate) fn waits_since(&self, row: &str, since: Timestamp) -> Outcome {
-        self.stand(&[row], &Next::Come(Wait::State("waiting".to_owned())))?;
-        let mut stages = self.stages.0.borrow_mut();
-        let rows = stages
-            .iter_mut()
-            .flat_map(|stages| stages.rows.values_mut());
-        rows.for_each(|standing| standing.waits_since = Some(since.into()));
-        Ok(())
-    }
-
     /// From now on `moves` goes on beside the work of the member `key`.
     pub(crate) fn moved_by(&self, key: &str, moves: Moves) -> Outcome {
         let session = member(key).id;
