@@ -240,7 +240,10 @@ use co_review::{
     },
 };
 use co_store::{
-    action::NamedAction,
+    action::{
+        Action,
+        NamedAction,
+    },
     log::LogRow as _,
     raised::TaskQuestions,
     roster::{
@@ -451,14 +454,15 @@ impl Post {
     }
 
     /// Takes `outgoing`, numbered from `M-0001`, as sent to the member its address names, `dry-` and its key; a bare name is
-    /// its own key.
+    /// its own key. One to an action waits there, where nobody works on it.
     fn take(&self, mut outgoing: Outgoing) -> SentTo {
+        let action = outgoing.address.parse::<Action>().ok();
         if !outgoing.address.starts_with("local_") {
             outgoing.address.insert_str(0, "local_");
         }
         let mut taken = self.0.lock().expect("the notices");
         taken.push(outgoing.clone());
-        let recipient = Recipient {
+        let recipient = || Recipient {
             name: member_name(&outgoing.address.replace("local_", "dry-")),
             session: outgoing.address.parse().expect("a session"),
             rang: true,
@@ -466,11 +470,11 @@ impl Post {
             deaf: None,
         };
         SentTo {
-            action: None,
+            to: action.is_none().then(recipient).into_iter().collect(),
+            action,
             id: format!("M-{:04}", taken.len())
                 .parse::<MessageId>()
                 .expect("an id"),
-            to: vec![recipient],
             unopened: Vec::new(),
             passed_over: Vec::new(),
             draft: None,

@@ -795,6 +795,7 @@ fn a_research_is_run_by_the_chat_whose_conversation_was_begun_for_it() {
         name: "dev".to_owned(),
         by: "local_boss".to_owned(),
         why: "the night".to_owned(),
+        size: None,
     });
     logs.append("staff", &serde_json::to_string(&rest).expect("a line"));
     assert_eq!(logs.runs(&[]), [], "another one answers while it rests");

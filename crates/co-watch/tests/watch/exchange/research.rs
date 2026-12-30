@@ -10,7 +10,7 @@ impl Case {
     fn offers(
         &self,
         free: &[&Chat],
-        kept: Option<&Chat>,
+        kept: &[&Chat],
         going: Option<&Chat>,
     ) -> Outcome<Vec<String>> {
         let roster = self.folder.store().reading().roster()?;
@@ -22,7 +22,7 @@ impl Case {
             free: free.iter().map(|chat| chat.session.to_owned()).collect(),
             going: &going.into_iter().collect(),
         };
-        let keeps = |session: &str| Ok(kept.is_some_and(|kept| kept.session == session));
+        let keeps = |session: &str| Ok(kept.iter().any(|kept| kept.session == session));
         let next = offers.next(keeps)?;
         assert!(next.iter().all(|next| next.apart));
         Ok(next.into_iter().map(|next| next.session).collect())
@@ -36,19 +36,20 @@ impl Case {
     }
 }
 
-/// Breaks: send two chats to one question; send one that is at work or that something keeps; or turn from the one that is on its
+/// Breaks: send two chats to one question; send one that is at work, or that something keeps while another is ready; name none where each is kept, and nobody looks again soon; or turn from the one that is on its
 /// way to the first of the staff.
 #[test]
 fn one_free_chat_goes_to_a_question() -> Outcome {
     let case = Case::open()?;
     let both = [&WORKER, &READER];
-    assert!(case.offers(&[], None, None)?.is_empty());
-    assert_eq!(case.offers(&both, Some(&WORKER), None)?, [READER.session]);
-    assert_eq!(case.offers(&both, Some(&READER), None)?, [WORKER.session]);
+    assert!(case.offers(&[], &[], None)?.is_empty());
+    assert_eq!(case.offers(&both, &[&WORKER], None)?, [READER.session]);
+    assert_eq!(case.offers(&both, &[&READER], None)?, [WORKER.session]);
+    assert_eq!(case.offers(&[&READER], &both, None)?, [READER.session]);
     for going in both {
-        assert_eq!(case.offers(&both, None, Some(going))?, [going.session]);
+        assert_eq!(case.offers(&both, &[], Some(going))?, [going.session]);
     }
-    let went_on = case.offers(&[&READER], None, Some(&WORKER))?;
+    let went_on = case.offers(&[&READER], &[], Some(&WORKER))?;
     assert_eq!(went_on, [READER.session], "the worker took a row meanwhile");
     Ok(())
 }
@@ -68,19 +69,19 @@ fn another_chat_goes_on_in_the_conversation_of_the_question() -> Outcome {
     );
     assert_eq!(case.knows()?, [ASKED]);
     assert!(
-        case.offers(&both, None, None)?.is_empty(),
+        case.offers(&both, &[], None)?.is_empty(),
         "the worker has it"
     );
     let (_, asked) = found(&case.file())?;
 
     case.next(BELL)?;
     case.pass("2026-12-17T13:00:00Z")?;
-    assert_eq!(case.offers(&[&READER], None, None)?, [READER.session]);
+    assert_eq!(case.offers(&[&READER], &[], None)?, [READER.session]);
     case.asks(&READER)?;
     case.pass("2026-12-17T14:00:00Z")?;
     let file = READER.transcript(&Home::at(case.home.path()));
     assert_eq!(found(&file)?.1, asked, "the conversation of the first one");
-    assert!(case.offers(&both, None, None)?.is_empty());
+    assert!(case.offers(&both, &[], None)?.is_empty());
     Ok(())
 }
 
@@ -95,10 +96,10 @@ fn a_conversation_that_took_a_row_answers_no_more() -> Outcome {
         WORKER.conversation,
         &[ASKED, BELL],
     )?])?;
-    assert_eq!(case.offers(&[&WORKER], None, None)?, [WORKER.session]);
+    assert_eq!(case.offers(&[&WORKER], &[], None)?, [WORKER.session]);
     case.asks(&WORKER)?;
     case.pass("2026-12-17T13:00:00Z")?;
     assert_eq!(case.knows()?, [ASKED]);
-    assert!(case.offers(&[&WORKER], None, None)?.is_empty());
+    assert!(case.offers(&[&WORKER], &[], None)?.is_empty());
     Ok(())
 }
