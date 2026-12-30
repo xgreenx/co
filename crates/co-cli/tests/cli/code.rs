@@ -577,6 +577,28 @@ fn a_list_of_an_item_that_does_not_read_is_told_whole() -> Outcome {
     Ok(())
 }
 
+/// Break: ask each look for its lists, and one that was written without them does not read: its code is printed again.
+#[test]
+fn a_look_without_lists_still_holds_its_code() -> Outcome {
+    let world = World::new()?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    asks.reads(&["stop"])?;
+    let home = Home::at(world.folder.path());
+    for look in fs::read_dir(home.cache("co/looks").join(Asks::NAME))? {
+        let path = look?.path();
+        let text = fs::read_to_string(&path)?;
+        let (before, _) = text.split_once(r#","lists":"#).ok_or("no lists")?;
+        fs::write(&path, format!("{before}}}"))?;
+    }
+    let again = asks.told(&["stop"])?;
+    assert!(
+        again.contains("`stop` src/main.rs:6: still the same as above"),
+        "{again}"
+    );
+    Ok(())
+}
+
 /// Break: tell only what went from before a line that stands, and a function without its last line reads as the same.
 #[test]
 fn a_last_line_that_went_is_told() -> Outcome {

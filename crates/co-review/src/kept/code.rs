@@ -50,7 +50,8 @@ pub struct CodeLook {
     texts: BTreeMap<String, String>,
     /// The lines that it printed itself, and the functions and types that its reader had whole with them.
     known: Known,
-    /// The lists that its reader had with it.
+    /// The lists that its reader had with it; a look that was written without them holds none.
+    #[serde(default)]
     lists: Vec<KnownList>,
 }
 
