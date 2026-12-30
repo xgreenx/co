@@ -404,21 +404,26 @@ fn a_member_that_sleeps_is_due_nothing_and_one_that_ends_its_row_is() {
 /// sent before its rest, whose sender nobody told that it waits.
 #[test]
 fn a_member_at_rest_is_awake_until_it_answered_the_ask_in_its_hands() {
-    let before = Desk::resting(Rows(Some(&[])), AFTER).now().0;
-    assert_eq!(before, [GONE, "me"], "the ask came before the rest");
-    let desk = Desk::resting(Rows(Some(&[])), BEFORE);
-    let add = |record: Record| {
+    let add = |desk: &Desk, record: Record| {
         desk.room
             .add(vec![record])
             .unwrap_or_else(|e| panic!("{e}"));
     };
-    add(Record::Sent(sent(200_000, LEAD, ME)));
+    let asked = |since| {
+        let desk = Desk::resting(Rows(Some(&[])), since);
+        add(&desk, Record::Sent(sent(200_000, LEAD, ME)));
+        desk
+    };
+    let before = asked(AFTER).now().0;
+    assert_eq!(before, [GONE, "me"], "the ask came before the rest");
+    let desk = asked(BEFORE);
     assert_eq!(desk.now().0, [GONE], "it has not read the ask");
-    add(Record::Read(Read {
+    let read = Read {
         id: id(200_000),
         reader: ME.to_owned(),
         at: at(),
-    }));
+    };
+    add(&desk, Record::Read(read));
     assert_eq!(desk.now().0, [GONE, "me"], "it owes an answer");
 }
 
