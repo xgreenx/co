@@ -380,6 +380,11 @@ impl Leaves {
             why,
             fault,
             unoffered: matches!(self, Leaves::ByHand(_)),
+            approve: match self {
+                Leaves::Stop(stop) => stop.is_an_approve(),
+                Leaves::Owner(_, mover) => matches!(mover, Mover::Reviewers(_)),
+                _ => false,
+            },
         }
     }
 

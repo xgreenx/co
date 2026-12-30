@@ -1,10 +1,7 @@
 //! Whose merge a pull request is, judged one way for its merge and for all that tell of it.
 
 use std::{
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
+    collections::BTreeMap,
     fmt,
     sync::{
         Arc,
@@ -92,19 +89,20 @@ impl Said {
         self.at_best(table, repo, files).is_owners()
     }
 
-    /// The roles that `table` asks for a check on one of `paths` in `repo`, and that did not approve its head yet.
-    pub fn silent<'p>(
+    /// The roles that may still leave the merge of a change of `files` in `repo` to the company by `table`: it waits for a check
+    /// of theirs, and they did not approve its head yet. None where it is the owner's whatever they say.
+    pub fn awaited(
         &self,
         table: &MergeTable,
         repo: &Repo,
-        paths: impl IntoIterator<Item = &'p str>,
+        files: &[Changed<'_>],
     ) -> Vec<Group> {
-        let asked: BTreeSet<&str> = paths
-            .into_iter()
-            .flat_map(|path| table.asks(repo, path).map(|(role, _)| role))
-            .collect();
-        let silent = asked.into_iter().filter(|role| !self.has_approved(role));
-        silent.map(|role| vec![role.to_owned()]).collect()
+        if self.is_owners(table, repo, files) {
+            return Vec::new();
+        }
+        let roles = table.awaited(repo, files, |role, check| self.holds(role, check));
+        let silent = roles.into_iter().filter(|role| !self.has_approved(role));
+        silent.map(|role| vec![role]).collect()
     }
 
     /// Whose merge a change of `files` in `repo` is by `table`, where each role that did not approve yet says every check.
@@ -255,23 +253,17 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
         })
     }
 
-    /// The roles that may still leave the merge of `pr`, which changes `files` and is the owner's so far, to the company: it
-    /// waits for a check of theirs, and they did not approve its head yet. None where it is the owner's whatever they say.
+    /// What [`Said::awaited`] tells of `pr`, which changes `files` and is the owner's so far; none where the list may be cut
+    /// short.
     pub fn awaited(
         &self,
         pr: &PullRequestRef,
         said: &Said,
         files: Option<&[FileDiff]>,
     ) -> Vec<Group> {
-        let Some(files) = files else {
-            return Vec::new();
-        };
+        let files = files.unwrap_or_default();
         let changed: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
-        if said.is_owners(self.table, &pr.repo, &changed) {
-            return Vec::new();
-        }
-        let paths = files.iter().flat_map(FileDiff::paths);
-        said.silent(self.table, &pr.repo, paths)
+        said.awaited(self.table, &pr.repo, &changed)
     }
 
     /// What [`Judge::pin`] finds of a request in `repo`, whose list of files is read only where the table names a line

@@ -10,10 +10,12 @@ use std::{
 
 use co_core::{
     Decision,
+    Presence,
     PullRequestRef,
     StaffLimits,
 };
 use co_fixtures::{
+    github::FakeGitHub,
     movers::none_carried,
     settings::settings,
     tasks::{
@@ -23,14 +25,30 @@ use co_fixtures::{
         pull,
     },
 };
-use co_watch::{
-    duty::Passed,
-    unseated::{
-        LacksReviews,
-        TellsLacks,
-        Unseated,
+use co_messages::msg::runs::Sitting as _;
+use co_store::{
+    action::Action,
+    roster::{
+        Began,
+        Change,
+        Holds,
     },
 };
+use co_watch::{
+    duty::{
+        Duty as _,
+        Passed,
+    },
+    unseated::{
+        LacksReviews,
+        Missing,
+        ReviewsJudged,
+        TellsLacks,
+        Unseated,
+        UnseatedTold,
+    },
+};
+use jiff::Timestamp;
 
 use crate::calls::{
     AUTHOR,
@@ -41,28 +59,37 @@ use crate::calls::{
     READY,
     Seats,
     Told,
+    judge,
 };
 
-/// What the merge judge says that the request lacks; none where it never judged it.
+const AUDITOR: &str = "local_auditor";
+
+/// How the merge judge judged the reviews of the request; none where it never did.
 #[derive(Clone, Default)]
-pub(crate) struct Judged(Arc<Mutex<Option<Option<LacksReviews>>>>);
+pub(crate) struct Judged(Arc<Mutex<Option<ReviewsJudged>>>);
 
 impl Judged {
+    /// It lacks `missing` at `sha` from now on.
+    fn misses(&self, sha: &str, missing: Missing) {
+        let head = Some(commit_id(sha));
+        let lacks = LacksReviews { head, missing };
+        *self.0.lock().unwrap() = Some(ReviewsJudged::Lacks(lacks));
+    }
+
     /// It lacks the approve of `roles` at `sha` from now on.
     fn lacks(&self, sha: &str, roles: &[&str]) {
         let groups = roles.iter().map(|&role| vec![role.to_owned()]).collect();
-        let head = Some(commit_id(sha));
-        *self.0.lock().unwrap() = Some(Some(LacksReviews { head, groups }));
+        self.misses(sha, Missing::Of(groups));
     }
 
     /// Its judgement is old from now on.
     fn is_old(&self) {
-        *self.0.lock().unwrap() = Some(None);
+        *self.0.lock().unwrap() = Some(ReviewsJudged::Old);
     }
 }
 
 impl TellsLacks for Judged {
-    fn lacks(&self) -> BTreeMap<PullRequestRef, Option<LacksReviews>> {
+    fn lacks(&self) -> BTreeMap<PullRequestRef, ReviewsJudged> {
         let judged = self.0.lock().unwrap().clone();
         judged.map(|lacks| (pull(URL), lacks)).into_iter().collect()
     }
@@ -194,4 +221,118 @@ fn a_seat_or_a_reason_leaves_nothing_to_tell() {
     }
     reviewed.turn();
     assert!(!quiet(&reviewed, &["architect"]), "the two judges disagree");
+}
+
+/// A request that nobody was called for, with a verdict of the role that it lacks at an older commit. Breaks, each in turn:
+/// refuse the call that the lead is told of; open no seat for it; close the seat again once the lead's ask is over; or let
+/// one that lacks nothing be called for.
+#[test]
+fn the_leads_call_opens_the_seat_that_nobody_was_called_for() {
+    let mut seats = Seats::of(READY);
+    seats.desk.hire(AUDITOR, "dry-auditor", "security-auditor");
+    seats.is(AUDITOR, "security-auditor", Presence::Idle);
+    seats.verdict(AUDITOR, "security-auditor", Decision::Approve);
+    // The auditor's chat went on from the review to other work.
+    let at = "2026-12-17T10:01:00Z".parse::<Timestamp>().unwrap().into();
+    let review = Action::review("security-auditor", pull(URL).into());
+    for (conversation, actions) in [("c-1", vec![review]), ("c-2", Vec::new())] {
+        let began = Began {
+            at,
+            session: AUDITOR.to_owned(),
+            conversation: conversation.to_owned(),
+            empty: true,
+        };
+        seats.desk.roster(Change::Began(began), "began");
+        let holds = Holds {
+            at,
+            session: AUDITOR.to_owned(),
+            conversation: conversation.to_owned(),
+            actions,
+            begun: true,
+            given: Vec::new(),
+        };
+        seats.desk.roster(Change::Holds(holds), "holds");
+    }
+    seats.github(Told { sha: NEXT, ..READY });
+    seats.turn();
+    let role = format!("{URL}#security-auditor");
+    let call = |seats: &Seats| {
+        let free = seats.takes().open();
+        let set = seats.duty.settings.now();
+        let runners = seats.duty.staff.runs(free.as_deref(), &set).unwrap();
+        seats.desk.knows(runners);
+        seats.sends(&role, "Please review it.", judge())
+    };
+    let roles = |seats: &Seats| {
+        let followed = seats.duty.board.seats(&pull(URL)).unwrap();
+        let roles = followed.seats.into_iter().flat_map(|seat| seat.group);
+        roles.collect::<Vec<_>>()
+    };
+    let refused = call(&seats).expect_err("nobody was asked to call for it");
+    assert!(refused.to_string().contains("nobody reads"), "{refused}");
+
+    let judged = Judged::default();
+    judged.lacks(NEXT, &["security-auditor"]);
+    assert_eq!(seats.told_of(&judged, "10:05:00"), []);
+    let told = seats.told_of(&judged, "10:25:00");
+    assert!(
+        told[0].1.contains(&format!(
+            "`co msg send {role} --verdict {URL} --body-file -`"
+        )),
+        "{told:?}"
+    );
+    call(&seats).unwrap();
+    for at in ["10:26:00", "10:50:00"] {
+        seats.turn();
+        assert!(roles(&seats).contains(&"security-auditor".to_owned()));
+        assert_eq!(seats.told_of(&judged, at), []);
+    }
+    seats.take(AUDITOR, Some(URL)).unwrap();
+}
+
+/// Breaks, each in turn: take a review whose role nothing names for none; tell of it beside an open seat; or name the lead's
+/// own role as one to call.
+#[test]
+fn a_review_of_no_named_role_is_a_developers_and_a_lead_needs_no_seat() {
+    let seats = passed_over();
+    let judged = Judged::default();
+    judged.misses(HEAD, Missing::Any);
+    assert_eq!(seats.told_of(&judged, "10:05:00"), []);
+    let told = seats.told_of(&judged, "10:25:00");
+    assert!(told[0].1.contains(&format!("{URL}#developer")), "{told:?}");
+
+    let mut open = Seats::of(READY);
+    open.turn();
+    assert_eq!(open.told_of(&judged, "10:05:00"), []);
+    assert_eq!(open.told_of(&judged, "10:25:00"), []);
+
+    let of_lead = passed_over();
+    judged.lacks(HEAD, &["team-lead"]);
+    of_lead.told_of(&judged, "10:05:00");
+    let told = of_lead.told_of(&judged, "10:25:00");
+    assert!(
+        told[0].1.contains("`co verdict`") && !told[0].1.contains("co msg send"),
+        "{told:?}"
+    );
+}
+
+/// Breaks: leave out that GitHub did not tell how a request stands, and it reads as one that has all its seats; or count one
+/// that it told of.
+#[test]
+fn a_request_that_github_tells_nothing_of_is_counted_as_unread() {
+    let counts = |seats: &Seats| {
+        let mut told = UnseatedTold::default();
+        let mut duty = seats.unseated(&Judged::default());
+        duty.pass(&mut told, "2026-12-17T10:05:00Z".parse().unwrap())
+            .unwrap();
+        (told.looked(), told.unread())
+    };
+    let mut told = Seats::of(READY);
+    told.turn();
+    assert_eq!(counts(&told), (Some(1), 0));
+
+    let mut silent = Seats::of(READY);
+    silent.reads(Arc::new(FakeGitHub::new()));
+    silent.turn();
+    assert_eq!(counts(&silent), (Some(1), 1));
 }

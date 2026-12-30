@@ -87,6 +87,8 @@ use crate::{
     },
     unseated::{
         LacksReviews,
+        Missing,
+        ReviewsJudged,
         TellsLacks,
     },
 };
@@ -618,22 +620,25 @@ impl<J: LooksAtMerges> Movers for MergeLooks<J> {
 }
 
 impl<J: LooksAtMerges> TellsLacks for MergeLooks<J> {
-    fn lacks(&self) -> BTreeMap<PullRequestRef, Option<LacksReviews>> {
-        let lacks = |awaits: Awaits| {
-            let groups = awaits
-                .lacks
-                .into_iter()
-                .filter_map(|lack| match lack.mover {
-                    Mover::Reviewers(groups) => Some(groups),
-                    _ => None,
-                });
-            LacksReviews {
-                head: awaits.head,
-                groups: groups.flatten().collect(),
+    fn lacks(&self) -> BTreeMap<PullRequestRef, ReviewsJudged> {
+        let judged = |awaits: Awaits| {
+            let approves = awaits.lacks.into_iter().filter(|lack| lack.approve);
+            let groups = approves.filter_map(|lack| match lack.mover {
+                Mover::Reviewers(groups) => Some(groups),
+                _ => None,
+            });
+            match Missing::of(groups) {
+                Some(missing) => ReviewsJudged::Lacks(LacksReviews {
+                    head: awaits.head,
+                    missing,
+                }),
+                None => ReviewsJudged::Whole,
             }
         };
         let found = self.found().into_iter();
-        found.map(|(pr, awaits)| (pr, awaits.map(lacks))).collect()
+        found
+            .map(|(pr, awaits)| (pr, awaits.map_or(ReviewsJudged::Old, judged)))
+            .collect()
     }
 }
 

@@ -792,6 +792,7 @@ impl Seats {
                 settings: sends.settings.clone(),
             },
             board: self.duty.board.clone(),
+            news: self.duty.news.clone(),
         };
         let ask = Outgoing {
             address: to.to_owned(),
@@ -810,7 +811,7 @@ pub(crate) fn asks() -> Kind {
 }
 
 /// An ask for the verdict on PR 9.
-fn judge() -> Kind {
+pub(crate) fn judge() -> Kind {
     let verdict = AskedAct::Verdict(pull(URL).into());
     Kind::Ask(AnsweredBy::Acts(vec![verdict]))
 }

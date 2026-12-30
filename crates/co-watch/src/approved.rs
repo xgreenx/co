@@ -474,9 +474,6 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
                 Ruling::Owner(_) => {}
             }
             let awaited = judge.awaited(pr, said, files.as_deref());
-            if !awaited.is_empty() {
-                return Ok((Whose::Company, None, None, awaited));
-            }
             let files = || Ok(files.as_deref());
             let unsaid = words.unsaid(&one.task, (pr, &head.sha), said, files)?;
             let named = one.task.request(pr).and_then(LinkedRequest::decision);
@@ -484,7 +481,13 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
                 Some(id) if self.yes.holds(pr, id)? => Some(id),
                 _ => None,
             };
-            Ok::<_, Refusal>((Whose::Owner, unsaid, decided, awaited))
+            // A decision that covers it, or may, goes before the word of a role that would leave it to the company.
+            Ok::<_, Refusal>(match (unsaid, decided) {
+                (None, None) if !awaited.is_empty() => {
+                    (Whose::Company, None, None, awaited)
+                }
+                (unsaid, decided) => (Whose::Owner, unsaid, decided, Vec::new()),
+            })
         };
         let mut seen = BTreeMap::new();
         let mut due = Vec::new();
@@ -543,8 +546,11 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
             let Standing {
                 at, mut missing, ..
             } = standing;
-            missing.extend(awaited);
-            missing.dedup();
+            for group in awaited {
+                if !missing.contains(&group) {
+                    missing.push(group);
+                }
+            }
             if unread.why(&one.pr).is_some() {
                 // The next pass tells of it, with whether it conflicts.
                 if let Some(kept) = seen.get_mut(&one.pr.to_string()) {

@@ -84,6 +84,7 @@ use co_messages::{
         Members,
     },
     messages::{
+        mailroom::Mailroom,
         record::{
             CALLS,
             Wake,
@@ -318,7 +319,8 @@ pub struct Looked {
     next: Option<Timestamp>,
     /// Who heard of an open seat in this pass: of another seat somebody else hears first.
     rung: BTreeSet<String>,
-    /// The files of each request that is to merge by a decision of the owner, with the lines it changes.
+    /// The files of each request that is to merge by a decision of the owner, or that may wait for the check of a role, with
+    /// the lines it changes.
     files: KeptFiles,
 }
 
@@ -332,6 +334,10 @@ struct Known {
     design: Vec<Group>,
     /// The decision that others were to say covers it.
     named: Option<Named>,
+    /// Whether a task asked the owner about its merge.
+    asks_owner: bool,
+    /// The roles that members asked.
+    called: BTreeSet<RoleKey>,
     reviews: Reviews,
 }
 
@@ -352,6 +358,8 @@ impl Looked {
                 || known.reviews.calling != calling
                 || known.design != one.design
                 || known.named != one.named
+                || known.asks_owner != one.asks_owner
+                || known.called != one.called
         })
     }
 
@@ -565,6 +573,10 @@ pub(crate) struct Open {
     designs: Option<Subtask>,
     /// The decision of the owner by which it is to merge, where others say whether its words cover it.
     named: Option<Named>,
+    /// Whether a task that links it asks the owner about each of its merges.
+    asks_owner: bool,
+    /// The roles whose verdict on it a member asked for, at a review of theirs.
+    called: BTreeSet<RoleKey>,
     /// Whether its author may stand for the reviews every request needs.
     own: bool,
     events: usize,
@@ -634,10 +646,10 @@ impl Open {
                 let links = index.tasks().filter(|task| task.prs.contains_key(pr));
                 OwnChecks::<()>::allowed(&set.config.approvals.merge, pr, links)
             });
-            let named = link.as_ref().and_then(|pr| {
-                let asking = index.tasks().any(|task| task.asks_owner(pr));
-                Named::of(task, pr, asking)
-            });
+            let named = link.as_ref().and_then(|pr| Named::of(task, pr));
+            let asks_owner = link
+                .as_ref()
+                .is_some_and(|pr| index.tasks().any(|task| task.asks_owner(pr)));
             let same =
                 looked.vacant.get(&change).is_some_and(|known| {
                     known.events == events && known.design == design
@@ -662,6 +674,8 @@ impl Open {
                 designs: designs.filter(|_| !design.is_empty()),
                 design,
                 named,
+                asks_owner,
+                called: BTreeSet::new(),
                 own,
                 events,
                 judged: (!same).then(|| Open::judged(task, name)).flatten(),
@@ -1309,7 +1323,14 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                     vacant.push(seat(group));
                 }
             }
-            for role in Self::awaited(task, pr) {
+            // Who judged this very commit may be asked again, and needs no seat for that.
+            let judged_here = |role: &RoleKey| {
+                let mut verdicts = thread.iter().filter_map(|entry| entry.counted());
+                verdicts
+                    .any(|one| one.role == *role && one.sha.as_ref() == Some(&live.sha))
+            };
+            let called = open.called.iter().filter(|role| !judged_here(role));
+            for role in Self::awaited(task, pr).into_iter().chain(called) {
                 let group = vec![role.as_str().to_owned()];
                 let called = vacant.iter().any(|seat| role.is_in(&seat.group));
                 if !called && !answered(&group) {
@@ -1470,6 +1491,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                         sha: live.sha.clone(),
                         design: one.design.clone(),
                         named: one.named,
+                        asks_owner: one.asks_owner,
+                        called: one.called.clone(),
                         reviews: reviews.clone(),
                     };
                     kept.insert(one.change.clone(), known);
@@ -2091,6 +2114,12 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 &self.drafts,
             )
         })?;
+        let mut called = self.sends.room.read(Mailroom::asked_verdicts);
+        for one in &mut open {
+            let names = one.names();
+            let roles = names.iter().filter_map(|name| called.remove(name));
+            one.called = roles.flatten().collect();
+        }
         open.retain(|open| {
             let room = &self.sends.room;
             let pr = open.change.pull_request();
