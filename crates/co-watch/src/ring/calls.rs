@@ -41,12 +41,17 @@ pub const CALL_WAIT: SignedDuration = SignedDuration::from_secs(20);
 /// How many calls a chat gets before the managers are told and its member is woken headless.
 pub const CALLS: usize = 3;
 
+/// How long the last call has before the managers are told and the member is woken headless: with the calls before it three
+/// minutes, as a chat on a busy machine may start late, and would then run beside the wake.
+pub const LAST_CALL_WAIT: SignedDuration =
+    SignedDuration::from_secs(3 * 60 - (CALLS as i64 - 1) * CALL_WAIT.as_secs());
+
 /// How long after its last call a chat that did not start is called anew.
 pub const CALLED_KEPT: SignedDuration = SignedDuration::from_hours(24);
 
 /// The process of a member's chat that a call went through. One that runs since before its mod could pass a call on takes the
 /// call, and starts nothing.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Passer {
     /// The member's session.
     pub chat: CompanySession,
@@ -70,14 +75,30 @@ pub struct Called {
 }
 
 impl Called {
-    /// Whether the chat still has time to start at `now`.
-    pub(crate) fn waits(&self, now: Timestamp) -> bool {
+    /// Whether the chat may be starting at `now`, so that it counts among the wakes that run.
+    pub(crate) fn starts(&self, now: Timestamp) -> bool {
         now.duration_since(Timestamp::from(self.at)) < CALL_WAIT
     }
 
-    /// When the chat's time to start is over.
-    pub(crate) fn over(&self) -> Option<Timestamp> {
-        Timestamp::from(self.at).checked_add(CALL_WAIT).ok()
+    /// Whether the next call, or the headless wake after the last one, has to wait at `now`.
+    pub(crate) fn waits(&self, now: Timestamp) -> bool {
+        now.duration_since(Timestamp::from(self.at)) < self.wait()
+    }
+
+    fn wait(&self) -> SignedDuration {
+        if self.tries < CALLS {
+            CALL_WAIT
+        } else {
+            LAST_CALL_WAIT
+        }
+    }
+
+    /// When the chat no longer counts as starting, and when the wait after its call is over.
+    pub(crate) fn ends(&self) -> impl Iterator<Item = Timestamp> + use<> {
+        let at = Timestamp::from(self.at);
+        [CALL_WAIT, self.wait()]
+            .into_iter()
+            .filter_map(move |wait| at.checked_add(wait).ok())
     }
 
     /// Whether the last call came to nothing by `now` and the managers do not know.
@@ -148,8 +169,11 @@ impl Ringer {
         called.retain(|_, called| {
             now.duration_since(Timestamp::from(called.at)) < CALLED_KEPT
         });
-        let over = called.values_mut().filter(|called| !called.waits(now));
-        lost.extend(over.filter_map(|called| called.by.take()));
+        let over = called.values_mut().filter(|called| !called.starts(now));
+        for by in over.filter_map(|called| called.by.take()) {
+            lost.retain(|one| *one != by);
+            lost.push(by);
+        }
     }
 
     /// Calls `member`'s chat through one of `staff` that runs, each try through another where more than one does. False
@@ -191,12 +215,13 @@ impl Ringer {
     }
 
     /// The members' chats that run now, the one last at work first, those at rest or off after all others, and last those through
-    /// which a call was `lost`. A chat of no member is private: the app sends the call in the name of the chat that passes it on.
+    /// which a call was `lost`, in that order. A chat of no member is private: the app sends the call in the name of the
+    /// chat that passes it on.
     fn up(
         &self,
         records: &Sessions,
         staff: &dyn Staffed,
-        lost: &BTreeSet<Passer>,
+        lost: &[Passer],
     ) -> Vec<Passer> {
         let mut live: Vec<(Passer, _)> = records
             .0
@@ -211,7 +236,8 @@ impl Ringer {
             .collect();
         live.sort_by_key(|(by, updated)| {
             let away = staff.off(&by.chat) || !staff.takes_work(&by.chat);
-            (lost.contains(by), away, Reverse(*updated))
+            let lost = lost.iter().position(|one| one == by);
+            (lost, away, Reverse(*updated))
         });
         let mut seen = BTreeSet::new();
         live.into_iter()

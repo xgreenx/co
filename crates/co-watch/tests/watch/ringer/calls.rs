@@ -23,6 +23,7 @@ use co_watch::ring::{
         CALLED_KEPT,
         CALLS,
         Called,
+        LAST_CALL_WAIT,
     },
 };
 use jiff::{
@@ -97,7 +98,11 @@ impl Bench {
         for call in 1..=CALLS {
             assert_eq!(self.tick(ringer), [], "call {call} stands in for the wake");
             assert_eq!(self.passed().len(), call);
-            self.later(CALL_WAIT);
+            self.later(if call < CALLS {
+                CALL_WAIT
+            } else {
+                LAST_CALL_WAIT
+            });
         }
     }
 }
@@ -238,6 +243,78 @@ fn a_chat_that_started_one_again_is_asked_first_again() {
     bench.mail.owes("peer", &[("M-200002", false)]);
     bench.tick(&ringer);
     assert_eq!(bench.passed()[CALLS..], [bench.passes(ALSO_UP)]);
+}
+
+/// Breaks: ask the one last at work each time once a call was lost through every chat; or forget the order as the ringer starts
+/// again.
+#[test]
+fn once_calls_were_lost_through_every_chat_each_is_asked_in_turn() {
+    let up = [UP, ALSO_UP];
+    let bench = Bench::chat_down(Bench::staff_of_peer(), Doorbell::default(), &up);
+    let ringer = bench.ringer();
+    bench.calls_in_vain(&ringer);
+    bench.tick(&ringer);
+    bench.machine.runs(77, Some(PEER), CONVERSATION);
+    bench.tick(&ringer);
+    bench.machine.running.lock().unwrap().remove(&77);
+    drop(ringer);
+
+    let ringer = bench.ringer();
+    bench.mail.owes("peer", &[("M-200002", false)]);
+    for _ in 0..CALLS {
+        assert_eq!(bench.tick(&ringer), []);
+        bench.later(CALL_WAIT);
+    }
+    assert_eq!(
+        bench.passed()[CALLS..],
+        [UP, ALSO_UP, UP].map(|by| bench.passes(by)),
+        "the last call before went through the other"
+    );
+}
+
+/// Breaks: wake the member as soon as the next call would be due; or tell the managers then.
+#[test]
+fn a_chat_has_three_minutes_from_its_first_call_before_its_member_is_woken_headless() {
+    let bench = Bench::chat_down(Bench::staff_of_peer(), Doorbell::default(), &[UP]);
+    let ringer = bench.ringer();
+    for _ in 0..CALLS {
+        assert_eq!(bench.tick(&ringer), []);
+        bench.later(CALL_WAIT);
+    }
+    assert_eq!(bench.tick(&ringer), [], "it may start late");
+    assert_eq!(bench.told_why(), []);
+    let over = Timestamp::from(Bench::now()) + SignedDuration::from_mins(3);
+    assert_eq!(ringer.next(), Some(over));
+
+    bench.later(LAST_CALL_WAIT - CALL_WAIT);
+    assert_eq!(bench.tick(&ringer).len(), 1);
+    assert_eq!(bench.told_why(), [None]);
+}
+
+/// Breaks: count a chat among the wakes that run for all the time after its last call; or look again only at the end of that.
+#[test]
+fn a_chat_called_for_the_last_time_keeps_others_waiting_no_longer_than_any_call() {
+    let bench = Bench::chat_down(Bench::staff_of_peer(), Doorbell::default(), &[UP]);
+    let last = Called {
+        at: Bench::now(),
+        tries: CALLS,
+        by: None,
+        told: false,
+    };
+    let mut state = bench.ring();
+    state.called = (0..WAKES_AT_ONCE)
+        .map(|n| (member(&format!("local_m{n}")), last.clone()))
+        .collect();
+    bench.starts_from(&state);
+    let ringer = bench.ringer();
+    assert_eq!(bench.tick(&ringer), []);
+    assert_eq!(bench.passed(), [], "as many start as may");
+    let over = Timestamp::from(Bench::now()) + CALL_WAIT;
+    assert_eq!(ringer.next(), Some(over));
+
+    bench.later(CALL_WAIT);
+    assert_eq!(bench.tick(&ringer), []);
+    assert_eq!(bench.passed(), [bench.passes(UP)]);
 }
 
 /// Break: count the managers as told although the daemon refused.
