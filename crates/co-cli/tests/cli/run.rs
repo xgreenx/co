@@ -3031,7 +3031,9 @@ fn a_light_command_starts_the_copy_of_the_folder_s_toolchain() {
 }
 
 /// The real cargo in a clone whose settings name both wrappers and flags that no rustc takes, beside a variable, a target's
-/// flags and an alias that stay. Breaks: leave out one of the three variables; or refuse a setting that starts nothing.
+/// flags and an alias that stay, and a `cargo-fmt` in the sessions' CARGO_HOME. Breaks: leave out one of the three
+/// variables; refuse a setting that starts nothing; or leave the folder of that `cargo-fmt` off PATH, and cargo takes it
+/// before the toolchain's.
 #[test]
 fn a_light_command_keeps_to_the_toolchain() {
     let case = Case::new();
@@ -3085,6 +3087,30 @@ fn a_light_command_keeps_to_the_toolchain() {
         assert!(ran.status.success(), "{command}: {said}");
         assert!(!started.exists(), "{command} started a wrapper");
     }
+    let store = StoreId::of(case.folder.root()).expect("a store");
+    let own = Home::at(case.home.path()).members_dir(&store).join("cargo");
+    let formatted = case.path("formatted");
+    for (folder, says) in [
+        (
+            case.path(&format!(".rustup/toolchains/{STABLE}/bin")),
+            &formatted,
+        ),
+        (own.join("bin"), &started),
+    ] {
+        fs::create_dir_all(&folder).expect("a folder");
+        folder
+            .join("cargo-fmt")
+            .script(&format!("#!/bin/sh\necho fmt >> '{}'\n", says.display()))
+            .expect("a program");
+    }
+    let ran = case
+        .co(&clone, "ada")
+        .args(["cargo", "fmt"])
+        .output()
+        .expect("co runs");
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{said}");
+    assert!(formatted.exists() && !started.exists(), "{said}");
 }
 
 /// Each setting of a checkout by which cargo starts a program or takes in a library of its own is refused before cargo

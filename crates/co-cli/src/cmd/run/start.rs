@@ -305,11 +305,12 @@ impl StartCommand {
         let copy = ctx.company.kept_copy(&Kept::Cargo(toolchain))?;
         let Env(mut env) = Env::current().without_builds().without_toolchain();
         // The toolchain's own programs first: cargo finds rustc, cargo-fmt and rustfmt there, and cargo-fmt reads the
-        // copy from CARGO, which cargo sets for it.
+        // copy from CARGO, which cargo sets for it. The programs of CARGO_HOME last, which cargo would put before all others
+        // if PATH did not name their folder: each session can write there.
         let path = env.get(OsStr::new("PATH")).cloned().unwrap_or_default();
-        let path =
-            env::join_paths(iter::once(programs.clone()).chain(env::split_paths(&path)))
-                .map_err(|error| Refusal::new(format!("co cargo: {error}")))?;
+        let first = iter::once(programs.clone()).chain(env::split_paths(&path));
+        let path = env::join_paths(first.chain([cargo_home.join("bin")]))
+            .map_err(|error| Refusal::new(format!("co cargo: {error}")))?;
         env.insert("PATH".into(), path);
         env.insert("CARGO_HOME".into(), cargo_home.into());
         env.insert("RUSTC".into(), programs.join("rustc").into());
