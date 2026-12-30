@@ -108,7 +108,7 @@ impl SessionRecord {
     }
 
     /// Whether a question in its window, such as one for a permission, holds its turn up.
-    fn stuck(&self) -> bool {
+    pub fn stuck(&self) -> bool {
         self.status.as_deref() == Some("waiting")
     }
 

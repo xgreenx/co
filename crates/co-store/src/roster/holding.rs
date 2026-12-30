@@ -12,7 +12,13 @@ use serde::{
 };
 
 use super::Roster;
-use crate::action::Action;
+use crate::{
+    action::{
+        Act,
+        Action,
+    },
+    order::Subtask,
+};
 
 /// All that the conversation of a chat knows since a moment. A later line on the same conversation takes the place of this
 /// one: its actions were joined by another, or its content went for that of another one.
@@ -139,6 +145,21 @@ impl Roster {
         let runs = self.runs(session);
         runs.map(|name| self.known_to(session, name))
             .unwrap_or_default()
+    }
+
+    /// Whether `action` was given to the chat of `session` last.
+    pub fn has_last(&self, session: &str, action: &Action) -> bool {
+        let holding = self.holding(action);
+        holding.first().is_some_and(|one| one.session == session)
+    }
+
+    /// The same of the work on `row`, in whatever role.
+    pub fn has_row_last(&self, session: &str, row: &Subtask) -> bool {
+        let mut works = self.given().keys();
+        works.any(|action| {
+            matches!(&action.act, Act::Work(of) if of == row)
+                && self.has_last(session, action)
+        })
     }
 
     /// The conversation that the chat of `session` runs: where nobody wrote down which, the last that was given an action.

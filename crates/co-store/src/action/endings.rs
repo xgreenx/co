@@ -27,6 +27,7 @@ use crate::{
     },
     task::{
         LoadError,
+        Task,
         Tasks as _,
     },
 };
@@ -89,6 +90,28 @@ impl Endings<'_> {
             }
         };
         Ok(self.settled.insert(settled))
+    }
+}
+
+impl Action {
+    /// The task whose log holds what is said of it: that of its row, or the one that links its change. None for an answer that
+    /// a role owes, and for a change that no task links.
+    pub fn task(&self, store: &ReadStore) -> Result<Option<Arc<Task>>, LoadError> {
+        let id = match &self.act {
+            Act::Work(row) | Act::Look(row) | Act::Draft { row, .. } => {
+                row.task.to_string()
+            }
+            Act::Agree(task) => task.to_string(),
+            Act::Review { change, .. } | Act::Cover(change) => {
+                let listing = store.tasks()?;
+                let Some(task) = listing.task_of(&change.into()) else {
+                    return Ok(None);
+                };
+                task.id.clone()
+            }
+            Act::Ask(_) | Act::Other { .. } => return Ok(None),
+        };
+        store.shared(&id).map(Some)
     }
 }
 

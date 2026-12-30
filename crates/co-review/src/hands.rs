@@ -7,6 +7,7 @@
 use std::{
     collections::BTreeSet,
     fmt,
+    sync::Arc,
 };
 
 use co_core::{
@@ -38,6 +39,7 @@ use co_ledger::{
 use co_messages::answer::Asking;
 use co_store::{
     Row,
+    action::Action,
     log::LogRow as _,
     order::{
         self,
@@ -46,6 +48,7 @@ use co_store::{
     roster::{
         self,
         Directory,
+        Roster,
         Session,
     },
     steps::StepRow,
@@ -315,6 +318,7 @@ impl Hands {
             | Body::ReviewsJudged(_)
             | Body::LookLater(_)
             | Body::Summed(_)
+            | Body::ActionSummed(_)
             | Body::LookTaken(_)
             | Body::LookEnded(_)
             | Body::PrHelped(_)
@@ -450,7 +454,18 @@ impl Giver<'_> {
                 }
                 may => may?,
             },
-            Body::Summed(summed) => self.may_end(task, path, &summed.row)?,
+            Body::Summed(summed) => {
+                let roster = self.roster(path)?;
+                let row = task.parse().map(|task| Subtask {
+                    task,
+                    row: summed.row.clone(),
+                });
+                let own = self.asking.member.as_str();
+                if !row.is_ok_and(|row| roster.has_row_last(own, &row)) {
+                    self.may_end(task, path, &summed.row)?;
+                }
+            }
+            Body::ActionSummed(summed) => self.may_sum_up(task, path, &summed.action)?,
             Body::LookOpened(look) => self.may_fail(handed, (task, path), &look.row)?,
             Body::LookTaken(look) => self.may_fail(handed, (task, path), &look.row)?,
             Body::LookEnded(look) => self.may_fail(handed, (task, path), &look.row)?,
@@ -523,6 +538,28 @@ impl Giver<'_> {
             true => Ok(()),
             false => Err(self.theirs(&task, format!("row {row}"))),
         }
+    }
+
+    fn roster(&self, path: &str) -> Result<Arc<Roster>, NotHanded> {
+        let roster = self.store.roster();
+        roster.map_err(|error| NotHanded::unread(path, error))
+    }
+
+    /// Refused where `action` was given to another chat last, or another task holds what is said of it.
+    fn may_sum_up(&self, task: &str, path: &str, action: &str) -> Result<(), NotHanded> {
+        let action: Action = action
+            .parse()
+            .map_err(|error| NotHanded::unread(path, error))?;
+        let of = action.task(self.store);
+        let of = of.map_err(|error| NotHanded::unread(path, error))?;
+        let roster = self.roster(path)?;
+        let has = roster.has_last(self.asking.member.as_str(), &action);
+        if has && of.is_some_and(|of| of.id == task) {
+            return Ok(());
+        }
+        let task = self.store.shared(task);
+        let task = task.map_err(|error| NotHanded::unread(path, error))?;
+        Err(self.theirs(&task, action.to_string()))
     }
 
     /// Refused as [`Giver::may_end`] tells, but for the end of a row that this member built beside its own.

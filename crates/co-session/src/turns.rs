@@ -70,4 +70,26 @@ impl Transcript {
         turns.reverse();
         Ok(turns)
     }
+
+    /// How many prompts came into the main conversation after `since`, whoever sent them: a person, a member, `co` or the
+    /// app, with a command's end. None of a transcript that is gone.
+    pub fn prompts_after(&self, since: Timestamp) -> io::Result<usize> {
+        let Some(file) = File::open(self.path()).if_there()? else {
+            return Ok(0);
+        };
+        let mut seen = HashSet::new();
+        for line in Backwards::<Line>::before(file, u64::MAX, KINDS)? {
+            let line = line?;
+            let Some((uuid, at, is_prompt)) = line.stamped() else {
+                continue;
+            };
+            if at.duration_until(since) > APART {
+                break;
+            }
+            if is_prompt && at > since {
+                seen.insert(uuid.to_owned());
+            }
+        }
+        Ok(seen.len())
+    }
 }

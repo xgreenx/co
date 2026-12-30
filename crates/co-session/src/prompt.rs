@@ -396,6 +396,24 @@ impl Line {
         }
     }
 
+    /// The entry's id and time, and whether it is a prompt of the main conversation that starts a turn or was queued into one:
+    /// no tool's result, and none of the context that the app adds.
+    pub(crate) fn stamped(&self) -> Option<(&str, Timestamp, bool)> {
+        if let Self::Assistant(answer) = self {
+            let at = answer.timestamp.as_deref()?.parse().ok()?;
+            return Some((answer.uuid.as_deref()?, at, false));
+        }
+        let asked = self.asked()?;
+        let says = asked
+            .content
+            .is_some_and(|content| !content.text().trim().is_empty());
+        Some((
+            asked.uuid?,
+            asked.timestamp?.parse().ok()?,
+            says && !asked.meta && !asked.compact,
+        ))
+    }
+
     /// What a person or the model says in the main conversation, with the entry's id and time; none for any other line.
     pub(crate) fn spoken(&self) -> Option<(String, Timestamp, By, String)> {
         let of = |uuid: &str, at: &str, by, content: &Content<Block>| {

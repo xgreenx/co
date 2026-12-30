@@ -3,6 +3,7 @@
 use std::{
     collections::BTreeMap,
     fmt,
+    io,
     path::PathBuf,
 };
 
@@ -164,6 +165,13 @@ impl Conversations {
             tracing::warn!(%error, conversation, "the transcript of a conversation was not found");
         });
         self.last_call_in(&found.ok()??)
+    }
+
+    /// How many prompts came into the conversation of that name after `since`.
+    pub fn prompts_after(&self, conversation: &str, since: At) -> io::Result<usize> {
+        let id: SessionId = conversation.parse().map_err(io::Error::other)?;
+        let found = Transcript::of_session(&self.home.claude_projects(), &id)?;
+        found.map_or(Ok(0), |found| found.prompts_after(since.into()))
     }
 
     fn last_call_in(&self, transcript: &Transcript) -> Option<LastCall> {

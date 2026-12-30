@@ -28,6 +28,7 @@ use co_core::{
     Home,
     MANAGER,
     Refusal,
+    SessionRecord,
     SessionRecords,
     Sessions,
     SessionsError,
@@ -69,6 +70,7 @@ use co_session::{
 };
 use co_staff::wakes::Wakes;
 use co_watch::{
+    cacheends::Idling,
     ring::RingState,
     state::StateError,
 };
@@ -462,6 +464,24 @@ impl Present for StoreHearing {
     fn wakes(&self) -> Result<BTreeSet<String>, Refusal> {
         let state = RingState::read(&self.ringer)?;
         Ok(state.wakes.into_keys().map(String::from).collect())
+    }
+}
+
+impl Idling for StoreHearing {
+    fn idle(&self, sessions: &BTreeSet<&str>) -> Result<BTreeSet<String>, Refusal> {
+        let state = RingState::read(&self.ringer)?;
+        let records = self.records.all()?;
+        let look = self.look();
+        let idles = |session: &str| {
+            let resumed = StoreHearing::resumed(&state, session);
+            let (mine, _) = records.of(session, resumed.as_deref(), None);
+            let mut running = mine.into_iter().filter(|one| one.busy() || one.stuck());
+            let works = running.any(SessionRecord::alive);
+            let member = session.parse::<CompanySession>();
+            !works && member.is_ok_and(|member| !look.kept(&member))
+        };
+        let idle = sessions.iter().filter(|session| idles(session));
+        Ok(idle.map(|session| (*session).to_owned()).collect())
     }
 }
 

@@ -39,6 +39,10 @@ use std::{
 use crate::{
     Plan,
     Row,
+    action::{
+        Act,
+        Action,
+    },
     roster::Absent,
     steps::Mark,
 };
@@ -477,6 +481,8 @@ pub struct Task {
     pub later: BTreeMap<String, Later>,
     /// The newest summary of each plan row, by row id: what its member wrote as one, or said as it let the row go.
     pub summaries: BTreeMap<String, Summary>,
+    /// The newest summary of each other action, such as a review.
+    pub action_summaries: BTreeMap<Action, Summary>,
     /// How far its member came with each plan row it last let go, by row id.
     pub row_lefts: IndexMap<String, Left>,
     /// Each member that ever took a plan row, by row id: one that gave it back stays.
@@ -1064,6 +1070,17 @@ impl Task {
                 self.summaries
                     .insert(Row::id_of(&summed.row).to_owned(), summary);
             }
+            Body::ActionSummed(summed) => {
+                // A key that does not read names no action that anybody could ask for.
+                if let Ok(action) = summed.action.parse() {
+                    let summary = Summary {
+                        at: event.at,
+                        by: self.member_id(&session).to_owned(),
+                        text: summed.text.clone(),
+                    };
+                    self.action_summaries.insert(action, summary);
+                }
+            }
             Body::Chatted(chatted) => self.chatted = Some((**chatted).clone()),
             Body::ReposAdded(added) => self.repos.extend(named(&added.repos)),
             Body::ReposRemoved(removed) => {
@@ -1639,6 +1656,14 @@ impl Task {
             said.asked
                 .filter(|_| said.answered.answer.proposed() == Some(proposed))
         })
+    }
+
+    /// The newest summary of `action`: of the work on a row that of the row.
+    pub fn summary_of(&self, action: &Action) -> Option<&Summary> {
+        match &action.act {
+            Act::Work(row) => self.summaries.get(&row.row),
+            _ => self.action_summaries.get(action),
+        }
     }
 
     /// Whether the summary of `row` holds what was said of the work as it was last let go, or is newer.

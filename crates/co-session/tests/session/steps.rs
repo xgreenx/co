@@ -226,3 +226,31 @@ fn a_transcript_that_is_gone_has_no_steps() {
     fs::remove_file(transcript.path()).expect("it goes");
     assert_eq!(transcript.steps(at(0), 9).expect("it reads"), None);
 }
+
+/// Breaks: count a tool's result, the app's own context or an answer as a prompt; leave out one that no person typed; or stop at
+/// the first line that is older.
+#[test]
+fn the_prompts_after_a_moment_are_counted_whoever_sent_them() {
+    let transcripts = Transcripts::new();
+    let transcript = Transcript::at(transcripts.projects().join("s.jsonl"));
+    let prompt = |id: u8, minute: u8, more: &str, content: &str| {
+        format!(
+            r#"{{"type":"user","uuid":"u{id}","timestamp":"{}"{more},"message":{{"content":{content}}}}}"#,
+            at(minute)
+        )
+    };
+    let lines = [
+        prompt(1, 1, "", r#""Begin.""#),
+        prompt(2, 5, r#","origin":{"kind":"plugin"}"#, r#""A message.""#),
+        prompt(3, 6, "", r#"[{"type":"tool_result","content":"done"}]"#),
+        prompt(4, 7, r#","isMeta":true"#, r#""Context.""#),
+        text(8, "Done."),
+        prompt(5, 9, r#","origin":{"kind":"human"}"#, r#""And now?""#),
+        prompt(6, 3, r#","origin":{"kind":"human"}"#, r#""Late.""#),
+    ];
+    fs::write(transcript.path(), lines.join("\n") + "\n").expect("a transcript");
+    for (since, prompts) in [(0, 4), (2, 3), (5, 1), (9, 0)] {
+        let after = transcript.prompts_after(at(since)).expect("it reads");
+        assert_eq!(after, prompts, "{since}");
+    }
+}
