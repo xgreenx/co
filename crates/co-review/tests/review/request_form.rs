@@ -339,6 +339,7 @@ fn places_alone_are_no_reason() -> Outcome {
         "Makefile: (88)",
         "Makefile (:88)",
         "Makefile: (88), (90)",
+        "Makefile:(88),(90)",
         "app/(marketing)/page.tsx:12, src/net.rs:3",
         "site/src/pages/[favicon].svg.js: 88",
         "(site/src/pages/[favicon].svg.js:88), app/(marketing)/page.tsx (:12)",

@@ -369,10 +369,13 @@ impl GivenGrounds {
             .split(':')
             .map(|part| part.trim_matches(is_edge))
             .collect();
-        parts.join(":").split_whitespace().all(|word| {
+        let joined = parts.join(":");
+        let mut words =
+            joined.split(|letter: char| letter.is_whitespace() || ",;".contains(letter));
+        words.all(|word| {
             let word = word
                 .trim_start_matches(is_bracket)
-                .trim_end_matches(|letter| is_bracket(letter) || ",;.".contains(letter));
+                .trim_end_matches(|letter| is_bracket(letter) || letter == '.');
             GivenGrounds::place(word).is_some()
                 || word.contains(['/', '.'])
                 || word
