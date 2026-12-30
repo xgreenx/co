@@ -1479,6 +1479,7 @@ fn a_forward_step_runs_only_once_its_caller_read_its_messages() {
         return Asker { home, socket }.runs(tasks, args);
     }
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
     let co = |args: &[&str]| lab.run(args);
     let forward = ["remind", "done", "R-9999"];
@@ -1569,6 +1570,7 @@ struct AddedContext {
 #[test]
 fn the_stop_hook_blocks_a_turn_s_end_with_the_unread_messages_text_quoted() {
     let lab = Lab::open();
+    lab.opens("The oven", "").unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
     let co = |session: &str, args: &[&str]| lab.run_as(session, args);
     let hook = |stdin: &str| lab.run_fed(stdin, &["hook", "stop"]);
@@ -1732,6 +1734,7 @@ fn the_stop_hook_counts_a_normal_turn_end_for_the_ringer() {
 #[test]
 fn under_the_gate_an_ask_holds_its_member_s_turn_until_answered_handed_on_or_parked() {
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
     let co = |session: &str, args: &[&str]| lab.run_as(session, args);
     let body = lab.home.path().join("body.md");
@@ -1900,6 +1903,7 @@ fn under_the_gate_an_ask_holds_its_member_s_turn_until_answered_handed_on_or_par
 #[test]
 fn the_post_hook_adds_a_line_sent_mid_turn_to_the_next_tool_result_once_quoted() {
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
     let hook = |stdin: &str| lab.run_fed(stdin, &["hook", "post"]);
     let silent = |stdin: &str| {
@@ -2019,6 +2023,7 @@ fn the_post_hook_adds_a_line_sent_mid_turn_to_the_next_tool_result_once_quoted()
 #[test]
 fn a_mods_call_in_an_idle_session_leaves_the_message_for_its_wake() {
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
     let hook = |stdin: &str, args: &[&str]| {
         let ran = lab.run_fed(stdin, args);
@@ -2115,6 +2120,7 @@ fn the_post_hook_leaves_a_message_that_does_not_fit_beside_the_rules_to_the_next
     )
     .unwrap_or_else(|e| panic!("{e}"));
     fs::write(&rules, "- No `unwrap`.\n".repeat(400)).unwrap_or_else(|e| panic!("{e}"));
+    lab.opens("The oven", "").unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
     let start = r#"{"session_id": "5f1c-a7"}"#;
     let rust = r#"{"session_id": "5f1c-a7", "tool_name": "Read", "tool_input": {"file_path": "/w/a.rs"}}"#;
@@ -2869,6 +2875,17 @@ impl Lab {
             .store
             .store()
             .write(|write| write.add_rows(slice::from_ref(&change), "staff"))?)
+    }
+
+    /// Makes dev-2 a team lead, whom a member writes to by name.
+    fn leads(&self) -> Result<(), Box<dyn Error>> {
+        self.staff(Change::Hired {
+            at: "2026-12-17T10:34:00+00:00".parse()?,
+            session: "local_peer".to_owned(),
+            name: "dev-2".to_owned(),
+            role: TEAM_LEAD.to_owned(),
+            harness: "claude".to_owned(),
+        })
     }
 
     /// The last call of dev-2's conversation read `tokens`, `minutes` ago.
