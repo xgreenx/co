@@ -822,7 +822,8 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
         }),
         ("(build/approvals.toml): ", Mover::Owner, |request| {
             request.changes(".github/workflows/ci.yaml");
-            Ok(())
+            let audit = approve(URL, "security-auditor", &["security-auditor"]);
+            request.desk.write_as("security-auditor", audit)
         }),
         (RUN, Mover::Author(Does::HandIn), |request| {
             request.changes("build/checks.toml");
@@ -1778,7 +1779,7 @@ fn a_read_that_fails_merges_nothing_by_itself() -> Outcome {
 #[test]
 fn a_request_waits_for_each_reviewer_its_files_and_its_decision_ask_for() -> Outcome {
     let mut read = Complete::open()?;
-    read.desk = Complete::on(Desk::open()?.audited("src/**")?)?;
+    read.desk = Complete::on(Desk::open()?)?.audited("src/**")?;
     read.changes("src/oven.rs");
     let needs = ["developer", "team-lead", "security-auditor"];
     for key in ["developer", "peer"] {

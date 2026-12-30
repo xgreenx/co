@@ -470,6 +470,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
                         config: &set.config,
                         files: &*self.github,
                         allowed: one.own,
+                        is_merged: false,
                     };
                     match one.approved(&head.sha, &mut carry, &own) {
                         Ok(Some(standing)) if kept.due(standing.at, now) => {

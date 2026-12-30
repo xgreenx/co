@@ -608,6 +608,12 @@ impl Desk {
         Ok(self)
     }
 
+    /// The same desk where every change needs the review of `role` too.
+    pub(crate) fn also_reviewed_by(mut self, role: &str) -> Desk {
+        self.config.routing.always.push(vec![role.to_owned()]);
+        self
+    }
+
     /// The same desk where the authors of `tasks` stand for the reviews every PR of the company's repo needs.
     pub(crate) fn on_own_checks(mut self, tasks: Vec<&str>) -> Outcome<Desk> {
         self.config.approvals.merge =

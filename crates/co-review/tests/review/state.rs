@@ -281,6 +281,8 @@ fn a_verdict_shows_its_checks_and_a_path_that_waits_for_one_is_missing() -> Outc
         "live/shop.yaml",
         "a team-lead's approve at this head carries `--checks on-staging`",
     );
+    let audit = approve(&url, "security-auditor", &["security-auditor"]);
+    desk.write_as("security-auditor", audit)?;
     desk.write_as(
         "team-lead",
         approve(&url, "team-lead", &["team-lead", "developer"]),
@@ -554,8 +556,17 @@ fn what_is_told_stands_beside_the_names_of_what_is_not() -> Outcome {
         format!("{told}; not told: which reviews count at its head")
     );
 
+    let audit = approve(&url, "security-auditor", &["security-auditor"]);
+    desk.write_as("security-auditor", audit)?;
+    desk.write_as("peer", approve(&url, "developer", &["developer"]))?;
     desk.write_as("team-lead", approve(&url, "team-lead", &["team-lead"]))?;
     let docs = passing("docs/shop.yaml", false)?;
+    let approves = ["security-auditor", "peer", "team-lead"].map(|key| {
+        let role = if key == "peer" { "developer" } else { key };
+        format!("{role} dry-{key} approve")
+    });
+    let approves = approves.join(", ");
+    let given = format!("verdicts: {approves}");
     let partly = desk.partly(&docs, &url, &docs, NoCarry)?;
     assert_eq!(
         (partly.lacks_some(), partly.in_short(&new)),
@@ -563,7 +574,7 @@ fn what_is_told_stands_beside_the_names_of_what_is_not() -> Outcome {
     );
     assert_eq!(
         partly.for_its_author(&new),
-        format!("at {HEAD}; verdicts: team-lead dry-team-lead approve; {told}")
+        format!("at {HEAD}; {given}; {told}")
     );
     let changes = Verdict {
         decision: Decision::Changes,
@@ -574,7 +585,7 @@ fn what_is_told_stands_beside_the_names_of_what_is_not() -> Outcome {
     assert_eq!(
         partly.for_its_author(&new),
         format!(
-            "at {HEAD}; verdicts: tester local_tester changes, team-lead dry-team-lead approve; {}",
+            "at {HEAD}; verdicts: tester local_tester changes, {approves}; {}",
             partly.in_short(&new)
         )
     );

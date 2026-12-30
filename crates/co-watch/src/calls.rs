@@ -1162,22 +1162,19 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
     ) -> Result<Reviews, MissingError> {
         let pr = &open.change;
         let thread = task.thread(&pr.subject());
-        let tags: Vec<Group> = task.tagged_groups(pr).into_iter().cloned().collect();
         let mut groups = match open.here {
             // Its author's checkout alone told which files it changes.
             Some(_) => task.required_at(&pr.subject(), &thread, Some(&live.sha)),
-            None => config.required(&open.repo, &live.files, GateName::Merge, &tags),
+            None => task.needs(config, (pr, &open.repo), &live.files),
         };
         if open.own {
-            let tags: Vec<&Group> = tags.iter().collect();
+            let tags = task.tagged_groups(pr);
             let every = config.whatever_it_changes(&open.repo, &live.files, &tags);
             groups.retain(|group| !every.contains(&group));
         }
         if calling == Calling::Designs {
             groups.clone_from(&open.design);
         }
-        // A request's merge takes no manager's verdict.
-        groups.retain(|group| *group != [MANAGER]);
         let mut turns = task.turns(carry);
         let reviews = turns.reviews(pr, Some(&live.sha))?;
         let objectors = turns.objectors(pr, Some(&live.sha), None)?;
