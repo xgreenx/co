@@ -1,12 +1,23 @@
 //! `co shape` from the question to what becomes of the answer, an `sh` script standing in for claude.
 
-use std::path::Path;
-
-use co_cli::cmd::daemon::designs::{
-    FreshAsks,
-    ToldDesigns,
+use std::{
+    path::Path,
+    thread,
+    time::Duration,
 };
-use co_core::Sha;
+
+use co_cli::cmd::{
+    company::LookTurns,
+    daemon::designs::{
+        FreshAsks,
+        ToldDesigns,
+    },
+};
+use co_core::{
+    Sha,
+    ShapeAsked,
+    company::REPOSITORY,
+};
 use co_fixtures::{
     Program as _,
     github::{
@@ -28,14 +39,17 @@ use co_watch::{
         KnowsDesigns as _,
         WaitsForDesign,
     },
-    designasks::AsksDesigns as _,
+    designasks::{
+        AsksDesigns as _,
+        Came,
+    },
 };
 
 use super::*;
 use crate::pr::NEW;
 
-const PLAN: &str = "| row | owner | what | gives | state | points |\n|---|---|---|---|---|---|\n\
-    | Oven | dry-developer | Bread is baked at any hour. | Fresh bread. | open | 5 |\n";
+const PLAN: &str = "| row | owner | files | what | gives | state | points |\n|---|---|---|---|---|---|---|\n\
+    | Oven | dry-developer | $OWN: src/oven | Bread is baked at any hour. | Fresh bread. | open | 5 |\n";
 /// Keeps its arguments and the question, and answers with `answer` beside it.
 const CLAUDE: &str = r#"#!/bin/sh
 here=$(dirname "$0")
@@ -79,7 +93,11 @@ impl Desk {
     /// The row Oven is its developer's, claude's stand-in answers `answer`, and an architect is on the staff.
     fn with_oven(answer: &str) -> Desk {
         let desk = Desk::new();
-        desk.plans(PLAN);
+        desk.plans(&PLAN.replace("$OWN", &REPOSITORY));
+        let own = ReposAdded {
+            repos: vec![REPOSITORY.to_string()],
+        };
+        desk.records([own.into()]);
         let by = session("local_developer");
         let written = desk
             .case
@@ -280,6 +298,18 @@ impl Station {
         Jobs::of(&home.join("members"), &home.join("state"))
     }
 
+    fn turns(&self) -> LookTurns {
+        LookTurns::of(&self.desk.case.home.path().join("members"))
+    }
+
+    /// What came of the question, which no answer stood in the way of.
+    fn asked(&self) -> ShapeAsked {
+        match self.asks().ask(&self.of) {
+            Came::Asked(came) => came.asked,
+            Came::Stood => panic!("nobody asked before"),
+        }
+    }
+
     fn asks(&self) -> FreshAsks {
         let home = self.desk.case.home.path();
         let mut env = self.desk.env("developer");
@@ -300,6 +330,7 @@ impl Station {
                 forks: Arc::default(),
             })),
             jobs: self.jobs(),
+            turns: self.turns(),
             main: self.desk.case.folder.suite().root().to_owned(),
             home: Home::at(home),
             env,
@@ -330,7 +361,7 @@ fn the_daemon_has_the_code_of_a_request_read_and_keeps_the_answer() {
     bin.join("claude").script(&reads).expect("claude");
     assert_eq!(station.design(false), Design::Unasked);
     assert_eq!(station.design(true), Design::Waits);
-    let failed = station.asks().ask(&station.of);
+    let failed = station.asked();
     let why = failed.failed.as_deref().unwrap_or_default();
     assert!(why.contains("architect.md"), "{why}");
     assert_eq!(
@@ -343,7 +374,7 @@ fn the_daemon_has_the_code_of_a_request_read_and_keeps_the_answer() {
         ..station
     };
     let asks = station.asks();
-    let asked = asks.ask(&station.of);
+    let asked = station.asked();
     assert_eq!(asked.proposes(), Some("the fire"), "{asked:?}");
     let noted = |name: &str| fs::read_to_string(bin.join(name)).expect("claude ran");
     assert_eq!(noted("read"), "turns");
@@ -363,8 +394,106 @@ fn the_daemon_has_the_code_of_a_request_read_and_keeps_the_answer() {
         line.contains("it proposes another main object, the fire."),
         "{line}"
     );
-    let again = station.asks().ask(&station.of).failed.unwrap_or_default();
-    assert!(again.contains("it is asked once"), "{again}");
+    fs::remove_file(bin.join("argv")).expect("claude ran");
+    assert!(matches!(asks.ask(&station.of), Came::Stood));
+    assert!(!bin.join("argv").exists(), "claude started again");
+}
+
+/// Breaks: pay for a second look at a commit that the daemon had looked at; or want a clone at it for an answer that is
+/// there.
+#[test]
+fn a_member_reads_the_answer_that_the_daemon_got_about_the_same_commit() {
+    let station = Station::new("Fine.\\nAnother main object: the fire");
+    let station = Station {
+        desk: station.desk.with_card(),
+        ..station
+    };
+    station
+        .asks()
+        .note(&station.of, &station.asked())
+        .expect("kept");
+    let bin = station.desk.bin();
+    fs::remove_file(bin.join("argv")).expect("claude ran");
+    let url = station.of.pr.to_string();
+    let gh = GH
+        .replace("$URL", &url)
+        .replace("$HEAD", station.head.as_str());
+    bin.join("gh").stand_in(&gh).expect("gh");
+    let ask = ["shape", "ask", station.desk.task(), "Oven", "--code", &url];
+    let told = station.desk.shaped(&bin, &ask).expect("the answer");
+    assert!(
+        told.contains("this answer stands:")
+            && told.contains("**Another main object for T-0001/Oven:** the fire"),
+        "{told}"
+    );
+    assert!(!bin.join("argv").exists(), "claude started again");
+}
+
+/// Break: start a question while another one about the request runs, and both are paid for.
+#[test]
+fn a_question_waits_for_the_one_that_runs_and_takes_its_answer() {
+    let station = Station::new("Fine.\\nAnother main object: the fire");
+    let station = Station {
+        desk: station.desk.with_card(),
+        ..station
+    };
+    let first = station.asks().ask(&station.of);
+    let Came::Asked(first) = first else {
+        panic!("nobody asked before");
+    };
+    let refused = station.turns().take_within(&station.of.pr, Duration::ZERO);
+    let refused = refused
+        .expect_err("the first one is not written")
+        .to_string();
+    assert!(refused.contains("ask again later"), "{refused}");
+    let bin = station.desk.bin();
+    fs::remove_file(bin.join("argv")).expect("claude ran");
+
+    let asks = station.asks();
+    thread::scope(|scope| {
+        let second = scope.spawn(|| asks.ask(&station.of));
+        asks.note(&station.of, &first.asked).expect("kept");
+        drop(first);
+        assert!(matches!(second.join().expect("an end"), Came::Stood));
+    });
+    assert!(!bin.join("argv").exists(), "claude started again");
+}
+
+/// Breaks: have the architect read the folder that the command is typed in; or what the main checkout's folder holds
+/// beside its main branch.
+#[test]
+fn a_shape_in_words_is_read_against_the_newest_files_of_the_row_s_repository() {
+    let desk = Desk::with_oven("Fine.\\nAnother main object: none").with_card();
+    let reads = CLAUDE.replace(
+        "cat > ",
+        &format!(
+            "cat {AGENTS}/architect.md > \"$here/read\"\npwd > \"$here/at\"\ncat > "
+        ),
+    );
+    desk.bin().join("claude").script(&reads).expect("claude");
+    desk.words_to("arch-5").expect("an answer");
+    let noted =
+        |name: &str| fs::read_to_string(desk.bin().join(name)).expect("claude ran");
+    assert_eq!(noted("read"), "You are an architect.");
+    let asked = noted("asked");
+    let holds = format!("the whole repository {} as it is today", *REPOSITORY);
+    assert!(asked.contains(&holds), "{asked}");
+    assert!(
+        !Path::new(noted("at").trim()).exists(),
+        "its folder is gone"
+    );
+}
+
+/// Break: keep an empty text as the answer, and the row has had its question.
+#[test]
+fn an_empty_answer_counts_as_none() {
+    let desk = Desk::with_oven("").with_card();
+    let told = desk.words_to("arch-5").expect("a try");
+    assert!(told.contains("the answer was empty"), "{told}");
+    let answer = printed("Fine.\\nAnother main object: none");
+    fs::write(desk.bin().join("answer"), answer).expect("an answer");
+    let told = desk.words_to("arch-5").expect("an answer");
+    assert!(told.contains("**No other main object"), "{told}");
 }
 
 /// Break: write the answer as it came. The store refuses it three times, and what was paid for is lost.
@@ -378,7 +507,7 @@ fn the_daemon_keeps_an_answer_without_its_credential() {
         ..station
     };
     let asks = station.asks();
-    let asked = asks.ask(&station.of);
+    let asked = station.asked();
     assert!(
         asked
             .answer

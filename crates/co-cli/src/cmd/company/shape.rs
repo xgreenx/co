@@ -2,9 +2,22 @@
 
 use std::{
     env,
-    path::Path,
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
     process::ExitCode,
-    time::Instant,
+    sync::{
+        Arc,
+        mpsc,
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use clap::{
@@ -12,6 +25,7 @@ use clap::{
     Args,
     Subcommand,
 };
+use co_callers::Files;
 use co_core::{
     ARCHITECT,
     ChangeName,
@@ -19,14 +33,23 @@ use co_core::{
     Home,
     PullRequestRef,
     Refusal,
+    Repo,
     ShapeAsked,
     ShortSha as _,
     System,
     TaskId,
+    company::{
+        REPOSITORY,
+        main_ref,
+        places,
+    },
 };
 use co_github::{
+    Checkout,
     GitHub as _,
     GitReads as _,
+    Mirrors,
+    Source,
 };
 use co_messages::{
     envelope::{
@@ -49,15 +72,21 @@ use co_staff::{
     architect::Architect,
 };
 use co_store::roster::Roster;
+use co_sys::FileLock;
+use tempfile::TempDir;
 
 use crate::{
     Checked,
     Command,
+    Company,
     Context,
     about::About,
-    cmd::msg::{
-        BodyFile,
-        Print as _,
+    cmd::{
+        doers::FetchesAs as _,
+        msg::{
+            BodyFile,
+            Print as _,
+        },
     },
     main_head::MainHead,
 };
@@ -73,7 +102,8 @@ pub struct ShapeArgs {
 
 #[derive(Debug, Subcommand)]
 enum What {
-    /// Ask about a row, from a clone of its repository. It takes some two minutes.
+    /// Ask about a row. A shape in words is read against the newest files of the repositories that the row's files name; the
+    /// code of a request in a clone at its head, unless its answer about that commit is there already. It takes some two minutes.
     Ask(AskArgs),
     /// The proposal of the last answer is taken.
     Taken(ShapedRow),
@@ -135,6 +165,105 @@ pub(crate) struct Ended {
     pub(crate) spent: Option<Spent>,
 }
 
+/// The turns of the questions about requests' code: one about a request runs at a time, whoever asks, and it ends once its
+/// answer is written.
+pub struct LookTurns(PathBuf);
+
+impl LookTurns {
+    /// How long a question may keep the next one waiting, which is longer than an architect has.
+    const WAITS: Duration = Duration::from_secs(10 * 60);
+
+    /// Those in `members`, the folder that the members' commands write.
+    pub fn of(members: &Path) -> LookTurns {
+        LookTurns(members.join("shapes"))
+    }
+
+    /// The turn of a question about `pr`, once no other has it. Its end is the drop, or that of the process.
+    pub fn take(&self, pr: &PullRequestRef) -> Result<FileLock, Refusal> {
+        self.take_within(pr, LookTurns::WAITS)
+    }
+
+    /// The same, refused where another has it for longer than `most`.
+    pub fn take_within(
+        &self,
+        pr: &PullRequestRef,
+        most: Duration,
+    ) -> Result<FileLock, Refusal> {
+        let folder = self.0.join(pr.repo.as_str());
+        let path = folder.join(format!("{}.lock", pr.number));
+        let failed =
+            |error: io::Error| Refusal::new(format!("{}: {error}", path.display()));
+        fs::create_dir_all(&folder).map_err(failed)?;
+        if let Some(turn) = FileLock::try_open(&path).map_err(failed)? {
+            return Ok(turn);
+        }
+        tracing::info!(%pr, "co shape: another question about it runs, its answer is waited for");
+        let (tells, told) = mpsc::channel();
+        let waits = path.clone();
+        // A turn that comes after the deadline finds nobody, and ends.
+        thread::spawn(move || tells.send(FileLock::open(&waits)));
+        match told.recv_timeout(most) {
+            Ok(turn) => turn.map_err(failed),
+            Err(_) => Err(Refusal::new(format!(
+                "another question about {pr} runs for more than {} s: ask again later.",
+                most.as_secs()
+            ))),
+        }
+    }
+}
+
+/// The newest files of the repositories that a shape in words is for.
+struct Today {
+    /// Where they are fetched from.
+    source: Source,
+}
+
+impl Today {
+    /// Those at GitHub and on this computer; the company's own come from its main checkout, `main`.
+    fn of(place: &Company<'_>, main: &Path) -> Result<Today, Refusal> {
+        let mut source = Source::github(place.build().fetches_as())
+            .with_places(places(), place.home()?);
+        if let Ok(own) = REPOSITORY.parse() {
+            let checkout = Checkout {
+                folder: main.to_owned(),
+                main: main_ref().to_owned(),
+            };
+            source.checkouts.insert(own, checkout);
+        }
+        Ok(Today { source })
+    }
+
+    /// Lays the files of `repos` into a folder of their own: one repository's at its root, those of several each below its
+    /// full name.
+    fn laid(self, repos: &[Repo]) -> Result<TempDir, Refusal> {
+        let made =
+            |error: io::Error| Refusal::new(format!("no folder for the files: {error}"));
+        let folder = tempfile::tempdir().map_err(made)?;
+        let copies = tempfile::tempdir().map_err(made)?;
+        let mirrors = Mirrors {
+            folder: copies.path().to_owned(),
+            source: self.source,
+            forks: Arc::default(),
+        };
+        for repo in repos {
+            let at = match repos {
+                [_] => folder.path().to_owned(),
+                _ => folder.path().join(repo.as_str()),
+            };
+            fs::create_dir_all(&at).map_err(made)?;
+            mirrors.of(repo).fetch_newest().map_err(Refusal::of)?;
+            let copy = mirrors.of(repo);
+            let files = Files {
+                clone: copy.git_dir(),
+                commit: &copy.newest().map_err(Refusal::of)?,
+                runner: &System::default(),
+            };
+            files.lay_to_read(&at)?;
+        }
+        Ok(folder)
+    }
+}
+
 impl FreshArchitect<'_> {
     /// Starts it in `folder`, the one it reads, with all it is told and asked, and waits for its end.
     pub(crate) fn asked(&self, text: String, folder: &Path) -> Result<Ended, Refusal> {
@@ -152,6 +281,12 @@ impl FreshArchitect<'_> {
         let answered = architect.answer(&System::default(), self.home, self.env);
         let seconds = began.elapsed().as_secs();
         Ok(match answered {
+            Ok(answer) if answer.text.trim().is_empty() => Ended {
+                seconds,
+                answer: None,
+                failed: Some("the answer was empty".to_owned()),
+                spent: Some(answer.spent),
+            },
             Ok(answer) => Ended {
                 seconds,
                 answer: Some(answer.text),
@@ -218,12 +353,30 @@ impl Command for ShapeArgs {
                 let here = env::current_dir()
                     .map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
                 let words = ask.body_file.as_ref().map(BodyFile::read).transpose()?;
+                // Held until the answer is written.
+                let turn = ask
+                    .code
+                    .as_ref()
+                    .map(|url| LookTurns::of(&place.members_dir()?).take(url))
+                    .transpose()?;
                 let (head, files) = match &ask.code {
                     None => (None, Vec::new()),
                     Some(url) => {
                         let github = place.github()?;
                         let pr =
                             github.pull_request(Some(&url.to_string()), None, &here)?;
+                        if let Some(told) = co.looked_at(id, row, (url, &pr.head_sha))? {
+                            out.print(format_args!(
+                                "{url} was looked at at {}, its newest commit, and this answer stands:\n\n{}",
+                                pr.head_sha.short_sha(),
+                                Told {
+                                    task: id,
+                                    asked: &told.asked,
+                                    open: told.settled.is_none(),
+                                }
+                            ))?;
+                            return Ok(ExitCode::SUCCESS);
+                        }
                         if place.git()?.commit(&here, "HEAD")?.as_ref()
                             != Some(&pr.head_sha)
                         {
@@ -247,13 +400,20 @@ impl Command for ShapeArgs {
                         (Some(pr.head_sha), change.files)
                     }
                 };
+                let repos = match ask.code {
+                    Some(_) => Vec::new(),
+                    None => co.repos_to_read(id, row)?,
+                };
                 let looked = match ask.code.as_ref().zip(head.as_ref()) {
                     Some((pr, head)) => Looked::Code {
                         pr,
                         head,
                         files: &files,
                     },
-                    None => Looked::Words(words.as_deref().unwrap_or_default()),
+                    None => Looked::Words {
+                        shape: words.as_deref().unwrap_or_default(),
+                        repos: &repos,
+                    },
                 };
                 if let Some(to) = &ask.to {
                     let staff = Roster::of(&**place.reader()?)?;
@@ -265,13 +425,18 @@ impl Command for ShapeArgs {
                     }
                 }
                 let posed = co.pose(&settings, id, row, looked)?;
+                let main = place.main_checkout()?;
+                let today = match ask.code {
+                    Some(_) => None,
+                    None => Some(Today::of(place, &main)?.laid(&repos)?),
+                };
                 let ended = FreshArchitect {
-                    main: &place.main_checkout()?,
+                    main: &main,
                     home: place.home()?,
                     env: place.env(),
                     settings: &settings,
                 }
-                .asked(posed.text, &here)?;
+                .asked(posed.text, today.as_ref().map_or(&here, TempDir::path))?;
                 if let Some(spent) = &ended.spent {
                     // The answer is paid for: it is told and kept all the same.
                     if let Err(error) = place.add_job(&spent.job(place.now())) {
@@ -295,6 +460,7 @@ impl Command for ShapeArgs {
                 .to_string();
                 out.print(&told)?;
                 co.note_shape(id, asked)?;
+                drop(turn);
                 if let Some((to, shape)) = ask.to.as_deref().zip(words) {
                     let text = format!("{}\n\n---\n\n{told}", shape.trim_end());
                     let sent = place.tell(to, text, Kind::Ask(AnsweredBy::Words)).map_err(|why| {

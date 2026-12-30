@@ -41,6 +41,7 @@ use co_store::{
     store::ReadStore,
     task::{
         Of,
+        ShapeTold,
         Take,
         Task,
         Tasks as _,
@@ -112,7 +113,12 @@ impl ShapeToml {
 #[derive(Clone, Copy, Debug)]
 pub enum Looked<'a> {
     /// A shape in words, before the code.
-    Words(&'a str),
+    Words {
+        /// The words.
+        shape: &'a str,
+        /// The repositories whose newest files the folder holds.
+        repos: &'a [Repo],
+    },
     /// The code of a request, whose files these are.
     Code {
         /// The request.
@@ -127,7 +133,7 @@ pub enum Looked<'a> {
 impl<'a> Looked<'a> {
     fn pr(self) -> Option<&'a PullRequestRef> {
         match self {
-            Looked::Words(_) => None,
+            Looked::Words { .. } => None,
             Looked::Code { pr, .. } => Some(pr),
         }
     }
@@ -276,7 +282,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Err(Refusal::new(format!("{pr} is not for row {}.", row.id())).into());
         }
         let (told, asked) = match looked {
-            Looked::Words(_) => (
+            Looked::Words { .. } => (
                 task.shape_in_words(row.id()),
                 format!("row {} of {task_id}", row.id()),
             ),
@@ -341,11 +347,21 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             }
         }
         let asking = match looked {
-            Looked::Words(shape) => {
+            Looked::Words { shape, repos } => {
+                let holds = match repos {
+                    [repo] => format!("the whole repository {repo} as it is today"),
+                    _ => format!(
+                        "these repositories as they are today, each in a folder of its full name: {}",
+                        repos
+                            .iter()
+                            .map(Repo::as_str)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                };
                 let _ = write!(
                     text,
-                    "\nThe shape, which nobody has built yet:\n\n{}\n\nThe folder holds the whole repository as it is today, \
-                     without this shape.\n",
+                    "\nThe shape, which nobody has built yet:\n\n{}\n\nThe folder holds {holds}. This shape is not in it.\n",
                     shape.trim()
                 );
                 if !row.files.is_empty() {
@@ -381,6 +397,43 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             row: row.id().to_owned(),
             text,
         })
+    }
+
+    /// The repositories whose code a shape of the row that `named` gives is read against: those that its files cell names,
+    /// else the one it works in. Refused where neither tells, and for whoever [`Company::pose`] refuses.
+    pub fn repos_to_read(
+        &self,
+        task_id: &TaskId,
+        named: &str,
+    ) -> Result<Vec<Repo>, CompanyError> {
+        let task = self.store.as_ref().load(task_id.as_str())?;
+        let row = self.own_row(&task, task_id, named)?;
+        if !row.names_none_of(&task.repos) {
+            return Ok(row.repos_in(&task.repos));
+        }
+        let works = task.works_in(&row);
+        match works.len() {
+            1 => Ok(works),
+            _ => Err(Refusal::new(format!(
+                "the files of row {} of {task_id} name no repository of the task, so nobody knows which code its shape is \
+                 for: have them name it.",
+                row.id()
+            ))
+            .into()),
+        }
+    }
+
+    /// The answer about the code of `pr` at `head`, whoever asked; none where nobody did, or no answer came. Refused for
+    /// whoever [`Company::pose`] refuses.
+    pub fn looked_at(
+        &self,
+        task_id: &TaskId,
+        named: &str,
+        (pr, head): (&PullRequestRef, &Sha),
+    ) -> Result<Option<ShapeTold>, CompanyError> {
+        let task = self.store.as_ref().load(task_id.as_str())?;
+        self.own_row(&task, task_id, named)?;
+        Ok(task.shape_at(pr, head).cloned())
     }
 
     /// The row of `task` that `named` gives, for the member that has it and for each architect.

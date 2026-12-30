@@ -10,6 +10,8 @@ use co_core::{
     PrLinked,
     PrOutside,
     PrRow,
+    Repo,
+    ReposAdded,
     RouteName,
     Routed,
     Sha,
@@ -22,8 +24,10 @@ use co_fixtures::{
     assert_alike,
     pr,
     tasks::{
+        REPO,
         commit_id,
         pull,
+        repositories,
     },
 };
 use co_github::FileDiff;
@@ -51,6 +55,7 @@ use crate::{
         HOLDS_TOKEN,
         Outcome,
         Refused as _,
+        SECOND_REPO,
         member,
         token,
     },
@@ -67,6 +72,12 @@ const PLAN: &str = "| row | owner | files | what | why | gives | state | points 
     | Door: oil it | dev-9 (took; was free (developer)) | src/door | The door is quiet. | | | open | 3 |\n\
     | Roof: tiles | dev-9 (took; was free (developer)) | src/roof | | | | open | 8 |\n";
 const ANOTHER: &str = "I looked at the grate.\n\n`Another main object: the fire; falls away: the night rule; costs: a day`";
+
+/// The shape `shape`, for the repository of the requests.
+fn words(shape: &str) -> Looked<'_> {
+    static OWN: LazyLock<Vec<Repo>> = LazyLock::new(|| repositories(&[REPO]));
+    Looked::Words { shape, repos: &OWN }
+}
 
 /// dev-9 has all three rows.
 fn desk() -> Outcome<Desk> {
@@ -209,10 +220,10 @@ fn an_architect_reads_what_the_row_gives_and_what_is_decided_of_it() -> Outcome 
     for left in ["by hand", "blue", "May", "elsewhere", "Read the shape."] {
         assert!(!text.contains(left), "{left} stands in:\n{text}");
     }
-    let words = desk.posed("dev-9", "Oven", Looked::Words("A grate that turns."))??;
+    let words = desk.posed("dev-9", "Oven", words("A grate that turns."))??;
     for said in [
         "A grate that turns.",
-        "as it is today, without this shape.",
+        "as it is today. This shape is not in it.",
         "The shape is for: src/oven\n",
         "Read the shape.",
     ] {
@@ -227,7 +238,7 @@ fn an_architect_reads_what_the_row_gives_and_what_is_decided_of_it() -> Outcome 
 #[test]
 fn the_owner_of_a_row_asks_once_at_each_moment() -> Outcome {
     let desk = desk()?;
-    let words = Looked::Words("A grate that turns.");
+    let words = words("A grate that turns.");
     let refused = |key, row, looked| -> Outcome<String> {
         Ok(desk.posed(key, row, looked)?.err().unwrap_or_default())
     };
@@ -278,6 +289,66 @@ fn the_owner_of_a_row_asks_once_at_each_moment() -> Outcome {
         files: &[],
     };
     assert!(desk.posed("dev-9", "Oven", code)?.is_ok(), "other code");
+    Ok(())
+}
+
+/// Breaks: say that nobody looked at a commit that has its answer; show the answer about another commit, or a try that
+/// brought none; or tell it to whoever has nothing to do with the row.
+#[test]
+fn the_answer_about_a_commit_is_there_for_whoever_may_ask() -> Outcome {
+    let desk = desk()?;
+    desk.links_oven(ONE)?;
+    let pr = pull(ONE);
+    let at = |key: &str, head: &Sha| -> Outcome<Result<Option<String>, String>> {
+        let told = desk.co(key).looked_at(desk.id(), "Oven", (&pr, head));
+        Ok(told
+            .map(|told| told.and_then(|told| told.asked.answer))
+            .map_err(|error| error.to_string()))
+    };
+    desk.answered(Some(ONE), None)?;
+    assert_eq!(at("dev-9", &AT)?, Ok(None), "no answer came");
+    desk.answered(Some(ONE), Some(ANOTHER))?;
+    desk.answered(Some(ONE), None)?;
+    for key in ["dev-9", "arch-5"] {
+        assert_eq!(at(key, &AT)?, Ok(Some(ANOTHER.to_owned())), "{key}");
+        assert_eq!(at(key, &PUSHED)?, Ok(None), "{key}");
+    }
+    let refused = at("dev-3", &AT)?.err().unwrap_or_default();
+    assert!(refused.contains("only who has row Oven"), "{refused}");
+    Ok(())
+}
+
+/// Breaks: read a shape against a repository that the row does not name; or start a look that nobody knows the code for.
+#[test]
+fn a_shape_is_read_against_the_repositories_that_the_row_names() -> Outcome {
+    let desk = desk()?;
+    let read = |row: &str| -> Outcome<Result<Vec<Repo>, String>> {
+        let repos = desk.co("dev-9").repos_to_read(desk.id(), row);
+        Ok(repos.map_err(|error| error.to_string()))
+    };
+    let more = ReposAdded {
+        repos: vec![SECOND_REPO.to_owned()],
+    };
+    desk.write_as("manager", more)?;
+    let refused = read("Oven")?.err().unwrap_or_default();
+    assert!(refused.contains("name no repository"), "{refused}");
+    let named = PLAN
+        .replace("src/oven", &format!("{SECOND_REPO}: src/oven"))
+        .replace(
+            "src/door",
+            &format!("{REPO}: src/door; {SECOND_REPO}: src/bell"),
+        );
+    fs::write(desk.path("plan.md"), named)?;
+    assert_eq!(read("Oven")?, Ok(repositories(&[SECOND_REPO])));
+    let both = repositories(&[REPO, SECOND_REPO]);
+    assert_eq!(read("Door")?, Ok(both.clone()));
+    let looked = Looked::Words {
+        shape: "A quiet hinge.",
+        repos: &both,
+    };
+    let text = desk.posed("dev-9", "Door", looked)??;
+    let holds = format!("each in a folder of its full name: {REPO}, {SECOND_REPO}.");
+    assert!(text.contains(&holds), "{text}");
     Ok(())
 }
 
@@ -397,7 +468,7 @@ fn an_answer_that_quotes_a_credential_is_kept_without_its_words() -> Outcome {
         )
     );
     co.note_shape(desk.id(), kept)?;
-    let again = desk.posed("dev-9", "Oven", Looked::Words("A grate that turns."))?;
+    let again = desk.posed("dev-9", "Oven", words("A grate that turns."))?;
     assert!(
         again
             .err()

@@ -27,7 +27,9 @@ use co_watch::{
     },
     designasks::{
         AsksDesigns,
+        Came,
         DesignAsks,
+        Unwritten,
         Work,
     },
     duty::{
@@ -64,6 +66,8 @@ struct Questions {
     written: Mutex<Vec<ShapeAsked>>,
     /// Whether the question ends without an answer.
     fails: bool,
+    /// What a member's question brings while the daemon's waits for its turn.
+    beside: Mutex<Option<ShapeAsked>>,
 }
 
 impl KnowsDesigns for Questions {
@@ -79,16 +83,17 @@ impl KnowsDesigns for Questions {
 }
 
 impl AsksDesigns for Questions {
-    fn ask(&self, of: &WaitsForDesign) -> ShapeAsked {
-        *self.asked.lock().unwrap() += 1;
-        match self.fails {
-            true => self.unanswered(of, "it broke"),
-            false => ShapeAsked {
-                answer: Some("Main object: none".to_owned()),
-                failed: None,
-                ..self.unanswered(of, "")
-            },
+    fn ask(&self, of: &WaitsForDesign) -> Came {
+        if let Some(beside) = self.beside.lock().unwrap().take() {
+            self.note_all(beside);
+            return Came::Stood;
         }
+        *self.asked.lock().unwrap() += 1;
+        let asked = match self.fails {
+            true => self.unanswered(of, "it broke"),
+            false => self.answer(of),
+        };
+        Came::Asked(Unwritten { asked, turn: None })
     }
 
     fn unanswered(&self, _: &WaitsForDesign, why: &str) -> ShapeAsked {
@@ -192,6 +197,21 @@ fn an_architect_is_called_once_the_question_is_answered_and_its_ask_says_so() {
     assert_eq!(bench.asked(), 1);
 }
 
+/// Breaks: write a second event for an answer that a member got; or leave the seat waiting for one of the daemon's own.
+#[test]
+fn an_answer_that_a_member_got_meanwhile_opens_the_seat() {
+    let mut bench = Bench::of(READY, Questions::default());
+    bench.seats.called();
+    let of = bench.seats.duty.board.waiting().remove(0);
+    let beside = bench.questions.answer(&of);
+    *bench.questions.beside.lock().unwrap() = Some(beside);
+    bench.asks();
+    bench.asks();
+    bench.asks();
+    assert_eq!((bench.asked(), bench.written()), (0, vec![None]));
+    assert_eq!(bench.seats.called(), [ARCHITECT]);
+}
+
 /// Break: let the seat wait for an answer that does not come.
 #[test]
 fn a_question_that_fails_opens_the_seat() {
@@ -275,7 +295,7 @@ fn a_request_that_waits_for_the_answer_alone_is_no_ask_of_the_lead() {
 #[test]
 fn a_seat_that_was_called_already_stays_called() {
     let mut bench = Bench::of(READY, Questions::default());
-    let answered = bench.questions.ask(&WaitsForDesign {
+    let answered = bench.questions.answer(&WaitsForDesign {
         pr: URL.parse().unwrap(),
         task: String::new(),
         author: String::new(),
@@ -357,6 +377,14 @@ fn three_questions_are_asked_side_by_side_and_the_next_one_after_them() {
 }
 
 impl Questions {
+    fn answer(&self, of: &WaitsForDesign) -> ShapeAsked {
+        ShapeAsked {
+            answer: Some("Main object: none".to_owned()),
+            failed: None,
+            ..self.unanswered(of, "")
+        }
+    }
+
     fn note_all(&self, asked: ShapeAsked) {
         self.written.lock().unwrap().push(asked);
     }
