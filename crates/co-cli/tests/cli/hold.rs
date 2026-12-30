@@ -105,6 +105,7 @@ use crate::{
         Ran,
         short_home,
     },
+    ring::unstored,
     stand_in::{
         Answer,
         StandIn,
@@ -282,6 +283,7 @@ impl Case {
             store: Arc::clone(store.reading()),
             kept: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
             limits: StaffLimits::default(),
+            conversations: unstored(),
         }
         .read()
         .held()

@@ -68,6 +68,7 @@ use crate::{
         Ran,
         short_home,
     },
+    ring::unstored,
     stand_in::{
         Answer,
         StandIn,
@@ -347,6 +348,7 @@ fn a_hold_that_leaves_rows_out_stops_no_turn() {
             store: Arc::clone(store.reading()),
             kept,
             limits: StaffLimits::default(),
+            conversations: unstored(),
         };
         company.read().held()
     };

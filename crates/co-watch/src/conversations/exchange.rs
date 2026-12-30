@@ -509,9 +509,9 @@ impl Conversations {
         })
     }
 
-    /// Whether the exchange of the chat of `session` began and does not end: the process that it ends came up again with the
-    /// conversation that it was to leave, as whoever asks from there shows.
-    pub fn is_stuck(&self, roster: &Roster, session: &str) -> Result<bool, Refusal> {
+    /// Whether the exchange of the chat of `session` began and the staff log of `roster` does not have it yet. Where the chat
+    /// itself asks, it does not end: the process that it ends came up again with the conversation that it was to leave.
+    pub fn is_under_way(&self, roster: &Roster, session: &str) -> Result<bool, Refusal> {
         let moves: BTreeMap<String, Move> = self.under_way(MOVES)?;
         let one = moves.get(session);
         Ok(one.is_some_and(|one| !one.is_written(session, roster)))
@@ -1364,6 +1364,7 @@ impl<C: Chats> Duty for Exchange<C> {
             }
             stays
         });
+        let mut asleep: Vec<(String, Action)> = Vec::new();
         if let Some(set) = Exchanges::of(&self.build).map_err(Refusal::of)?
             && set.members.is_anybody()
         {
@@ -1420,7 +1421,10 @@ impl<C: Chats> Duty for Exchange<C> {
                         moves.insert(next.session, one);
                     }
                     // Its process may name another conversation for a moment.
-                    None => self.chats.awaits(&next.session)?,
+                    None if self.chats.runs(&next.session)? => {
+                        self.chats.awaits(&next.session)?;
+                    }
+                    None => asleep.push((next.session, next.action)),
                 }
             }
             let by = (&conversations, &set, &*roster);
@@ -1437,9 +1441,17 @@ impl<C: Chats> Duty for Exchange<C> {
         }
         // A chat without one has nothing that is stuck: the same fault at a later piece is a new one.
         told.stuck.retain(|session, _| {
-            moves.contains_key(session) || loans.contains_key(session)
+            moves.contains_key(session)
+                || loans.contains_key(session)
+                || asleep.iter().any(|(other, _)| other == session)
         });
         let mut tells = self.go_on_all(&conversations, (&roster, told), &mut loans, now);
+        for (session, action) in &asleep {
+            let why = Refusal::new(
+                "no process of the chat runs, and which conversation it ran or in which folder is not known",
+            );
+            tells.extend(self.stays(&roster, told, (session, action), &why));
+        }
         // What a pass tells goes out at its end: a chat that is ready is started before a review is read.
         let (reviews, others): (Vec<_>, Vec<_>) =
             moves.iter().partition(|(_, one)| one.is_review());

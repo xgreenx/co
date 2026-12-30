@@ -251,7 +251,7 @@ impl Freshness {
             Some("a member at rest keeps its chat")
         } else if self
             .conversations(company.build)?
-            .is_stuck(&roster, session)?
+            .is_under_way(&roster, session)?
         {
             Some("the exchange of this chat began and does not end")
         } else if self.processes.behind(session)?.is_none() {

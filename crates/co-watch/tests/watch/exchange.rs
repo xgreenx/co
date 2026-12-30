@@ -342,12 +342,12 @@ impl Case {
     }
 
     /// Whether the exchange of the worker's chat began and does not end.
-    fn is_stuck(&self) -> Outcome<bool> {
+    fn is_under_way(&self) -> Outcome<bool> {
         let home = Home::at(self.home.path());
         let id = StoreId::of(self.home.path())?;
         let conversations = Conversations::of(&home, &id, &Build::at(self.build.path()))?;
         let roster = self.folder.store().reading().roster()?;
-        Ok(conversations.is_stuck(&roster, WORKER.session)?)
+        Ok(conversations.is_under_way(&roster, WORKER.session)?)
     }
 
     /// What the worker's conversation knows by the staff log.
@@ -627,7 +627,7 @@ fn a_stop_between_two_steps_loses_nothing() -> Outcome {
     let tells = case.pass(NOW)?;
     assert!(tells[0].address == "team-lead" && tells[0].text.contains("it runs still"));
     assert!(
-        case.is_stuck()?,
+        case.is_under_way()?,
         "it began, and the chat runs what it was to leave"
     );
     assert_eq!(found(&case.file())?, talk);
@@ -789,11 +789,11 @@ fn a_beginning_that_no_chat_reads_leaves_the_chat_as_it_is() -> Outcome {
         assert!(tells[0].text.starts_with("The chat of dev-1 "), "{tells:?}");
         assert_eq!(found(&case.file())?, talk);
         assert!(case.chats.0.lock().expect("no panic").up);
-        assert!(!case.is_stuck()?, "it did not begin");
+        assert!(!case.is_under_way()?, "it did not begin");
     }
     fs::write(&begins, BEGINS)?;
     assert_eq!(case.pass(NOW)?[0].address, WORKER.session);
-    assert!(!case.is_stuck()?, "it came there");
+    assert!(!case.is_under_way()?, "it came there");
     Ok(())
 }
 
@@ -841,8 +841,8 @@ fn a_chat_that_something_keeps_stays_as_it_is() -> Outcome {
 }
 
 /// The member takes its next row, and its process ends before the next pass; at first the process of another chat still runs the
-/// conversation. Breaks: ask a process that is gone what it ran, and the member stands still until
-/// somebody writes to it; or go by the staff log alone, and the other chat loses what it
+/// conversation, and the lead hears of it once. Breaks: ask a process that is gone what it ran, and the member stands still until
+/// somebody writes to it; tell the lead at each pass, or nobody; or go by the staff log alone, and the other chat loses what it
 /// runs. Or go by the folder that a conversation of another member
 /// names, and the chat works there.
 #[test]
@@ -858,7 +858,17 @@ fn a_chat_whose_process_is_gone_goes_on_all_the_same() -> Outcome {
         state.up = false;
         state.others = vec![WORKER.conversation.to_owned()];
     });
-    case.pass(NOW)?;
+    let tells = case.pass(NOW)?;
+    let [tell] = &tells[..] else {
+        return Err(format!("{tells:?}").into());
+    };
+    assert_eq!(tell.address, TEAM_LEAD);
+    assert!(
+        tell.text.contains("no process of the chat runs"),
+        "{tell:?}"
+    );
+    assert_eq!(case.pass("2026-12-17T12:11:00Z")?, [], "the lead knows");
+    assert!(case.duty.waits, "it is tried again in a minute");
     assert_eq!(
         fs::read_to_string(case.file())?,
         talk,

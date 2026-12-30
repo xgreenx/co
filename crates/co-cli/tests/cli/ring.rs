@@ -51,6 +51,7 @@ use co_core::{
     SessionRecord,
     StaffLimits,
     SystemClock,
+    daemon::StoreId,
 };
 use co_fixtures::{
     Suite,
@@ -77,9 +78,12 @@ use co_store::{
     },
     store::StoreError,
 };
-use co_watch::ring::{
-    Processes,
-    Staff,
+use co_watch::{
+    conversations::Conversations,
+    ring::{
+        Processes,
+        Staff,
+    },
 };
 
 static HIRED: LazyLock<String> = LazyLock::new(|| {
@@ -102,6 +106,13 @@ const RINGING: &str = "co msg ring: ringing for the store's daemon";
 /// How long a child may take to start: a loaded machine starts the debug binary in seconds.
 pub(crate) const STARTS_WITHIN: Duration = Duration::from_secs(60);
 
+/// The conversations of a store that keeps none.
+pub(crate) fn unstored() -> Conversations {
+    let home = Home::at("/nonexistent");
+    let id = StoreId::of(Path::new("/")).expect("an id");
+    Conversations::of(&home, &id, &Build::compiled()).expect("the settings")
+}
+
 /// A store whose staff log holds `lines`, and the company over it.
 fn company(lines: &[&str]) -> (GitStore, Company) {
     limited(lines, StaffLimits::default())
@@ -121,8 +132,49 @@ fn limited(lines: &[&str], limits: StaffLimits) -> (GitStore, Company) {
         store: Arc::clone(store.reading()),
         kept,
         limits,
+        conversations: unstored(),
     };
     (git, company)
+}
+
+/// The daemon ended the member's chat for its next row and has yet to lay the conversation of that. Breaks: read it nowhere; go by
+/// the file alone, which stands until the message that starts the chat is out, and that wakes nobody; or let a member sleep on
+/// where the file does not read.
+#[test]
+fn a_chat_is_exchanged_until_the_staff_log_has_its_next_conversation()
+-> Result<(), Box<dyn Error>> {
+    let home = tempfile::tempdir()?;
+    let at = Home::at(home.path());
+    let id = StoreId::of(home.path())?;
+    let is_exchanging = |lines: &[&str]| -> Result<bool, Box<dyn Error>> {
+        let (_git, company) = company(lines);
+        let company = Company {
+            conversations: Conversations::of(&at, &id, &Build::compiled())?,
+            ..company
+        };
+        Ok(company.read().is_exchanging(&company_session("local_peer")))
+    };
+    assert!(!is_exchanging(&[&HIRED])?);
+    let moves = at.state_dir(&id).join("conversations/.moves");
+    fs::create_dir_all(&moves)?;
+    let file = moves.join("local_peer.json");
+    let began = "2026-12-17T10:40:00+00:00";
+    fs::write(
+        &file,
+        format!(
+            r#"{{"at":"{began}","conversation":"{CONVERSATION}","folder":"/work","file":"/work/a.jsonl","inode":1,"kept_by":null,"action":"developer/work/T-0001/Sign","read":[]}}"#
+        ),
+    )?;
+    assert!(is_exchanging(&[&HIRED])?);
+    let laid = Change::Laid(Laid {
+        at: began.parse()?,
+        session: "local_peer".to_owned(),
+        folder: None,
+    });
+    assert!(!is_exchanging(&[&HIRED, &laid.line()?])?, "it is there");
+    fs::write(&file, "no exchange")?;
+    assert!(!is_exchanging(&[&HIRED])?, "nobody knows");
+    Ok(())
 }
 
 /// Breaks: name a folder that is gone, and no wake of the member starts.

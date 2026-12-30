@@ -84,6 +84,7 @@ use co_store::{
 use co_sys::FileLock;
 use co_watch::{
     calls::KnowsSizes,
+    conversations::Conversations,
     ring::{
         Cuts,
         Ports,
@@ -165,6 +166,8 @@ impl Ring {
             store: Arc::clone(store.reading()),
             kept: kept.clone(),
             limits,
+            conversations: Conversations::of(&home, &id, build)
+                .map_err(|e| refused(&e))?,
         };
         // The owner's hold is appended to the staff log and sends the daemon nothing, so the loop hears that file
         // itself.
@@ -225,6 +228,8 @@ pub struct Company {
     pub kept: Arc<KeptStaff>,
     /// What each member never takes.
     pub limits: StaffLimits,
+    /// Where the conversations of the members lie.
+    pub conversations: Conversations,
 }
 
 impl Company {
@@ -310,6 +315,17 @@ impl Staffed for Read<'_> {
         self.roster.as_ref().is_some_and(|roster| {
             let member = roster.by_session(session.as_str());
             member.is_some_and(|member| roster.rest_of(&member.name).is_none())
+        })
+    }
+
+    fn is_exchanging(&self, session: &CompanySession) -> bool {
+        self.roster.as_ref().is_some_and(|roster| {
+            let conversations = &self.company.conversations;
+            let under_way = conversations.is_under_way(roster, session.as_str());
+            under_way.unwrap_or_else(|error| {
+                tracing::warn!(%error, "co_cli::cmd::msg::ring: whose chat is exchanged did not read; its member is woken");
+                false
+            })
         })
     }
 
