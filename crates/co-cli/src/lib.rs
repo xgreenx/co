@@ -836,7 +836,7 @@ impl Cli {
                         | RunCommand::Stop(_)
                 )
                 | Area::Callers(CallersArgs::Make(_))
-                | Area::Server(_)
+                | Area::Server(ServerCommand::Run(_) | ServerCommand::Prepare(_))
                 | Area::Start(_)
                 | Area::Agent(_)
                 | Area::Research(ResearchCommand::Run { .. })
@@ -865,8 +865,8 @@ impl Cli {
             return code;
         }
         // The machine that builds for others has no company.
-        if let Area::Server(command) = &self.command {
-            let code = command.alone();
+        if let Area::Server(ServerCommand::Run(args)) = &self.command {
+            let code = args.alone();
             Cli::tell_used();
             return code;
         }
@@ -1045,8 +1045,8 @@ pub enum Area {
     /// The machine's one queue of builds and tests.
     #[command(subcommand)]
     Run(RunCommand),
-    /// The part of a machine that builds for others: this one calls it there.
-    #[command(subcommand, hide = true)]
+    /// The rented machine for builds and tests: set one up, or see what it lacks.
+    #[command(subcommand)]
     Server(ServerCommand),
     /// A program with its own words, as [`Cli::of`] reads its name from the table of started programs.
     #[command(skip)]
@@ -1088,7 +1088,7 @@ impl Command for Area {
             Area::Daemon(args) => args.queue(),
             Area::Page(args) => args.queue(),
             // Both run before any settings, store or queue are read.
-            Area::Init(_) | Area::FreeFunctions(_) | Area::Server(_) => QueueCheck::Read,
+            Area::Init(_) | Area::FreeFunctions(_) => QueueCheck::Read,
             Area::Update(args) => args.queue(),
             Area::Version(args) => args.queue(),
             Area::Unreleased(args) => args.queue(),
@@ -1106,6 +1106,7 @@ impl Command for Area {
             Area::Code(args) => args.queue(),
             Area::Disk(args) => args.queue(),
             Area::Docker(args) => args.queue(),
+            Area::Server(args) => args.queue(),
             Area::Run(args) => args.queue(),
             Area::Start(args) => args.queue(),
             Area::Agent(args) => args.queue(),
@@ -1165,9 +1166,8 @@ impl Command for Area {
             Area::Page(args) => checked.hand(ctx, args),
             // `Cli::run` makes the company before anything is read.
             Area::Init(args) => Ok(args.run()),
-            // `Cli::run` answers both before the settings are read.
+            // `Cli::run` answers it before the settings are read.
             Area::FreeFunctions(args) => Ok(args.alone()),
-            Area::Server(command) => Ok(command.alone()),
             Area::Update(args) => checked.hand(ctx, args),
             Area::Version(args) => checked.hand(ctx, args),
             Area::Unreleased(args) => checked.hand(ctx, args),
@@ -1185,6 +1185,7 @@ impl Command for Area {
             Area::Code(args) => checked.hand(ctx, args),
             Area::Disk(args) => checked.hand(ctx, args),
             Area::Docker(args) => checked.hand(ctx, args),
+            Area::Server(args) => checked.hand(ctx, args),
             Area::Run(args) => checked.hand(ctx, args),
             Area::Start(args) => checked.hand(ctx, args),
             Area::Agent(args) => checked.hand(ctx, args),

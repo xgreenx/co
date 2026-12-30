@@ -33,6 +33,7 @@ co-research = { path = "crates/co-research" }
 co-review = { path = "crates/co-review" }
 co-roles = { path = "crates/co-roles" }
 co-run = { path = "crates/co-run" }
+co-server = { path = "crates/co-server" }
 co-session = { path = "crates/co-session" }
 co-shlex = { path = "crates/co-shlex" }
 co-shown = { path = "crates/co-shown" }

@@ -211,6 +211,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`checks.toml`](crates/co-fixtures/build/checks.toml), `checks` | what the daemon checks on a timer, and who hears of it |
 | [`prices.toml`](crates/co-fixtures/build/prices.toml) | what a million tokens of a model cost, beside [the list prices of the usual ones](crates/co-usage/src/prices.toml) |
 | [`budget.toml`](crates/co-fixtures/build/budget.toml) | where the accounts' use of a weekly budget is read, for a word when it runs out early |
+| [`server.toml`](crates/co-fixtures/build/server.toml) | what the rented machine for builds and tests has; what each repository's runs need of it is kept there too, and no run reads it yet |
 | [`tests.toml`](crates/co-fixtures/build/tests.toml) | how each runner of tests tells how many ran, by its report or its last line, beside those that `co` [knows](crates/co-run/src/runners.toml) |
 | [`times.toml`](crates/co-fixtures/build/times.toml) | how long a row may take, by its points, and how long a call for a review waits |
 | [`triggers.toml`](crates/co-fixtures/build/triggers.toml) | the hints a session gets at a certain command or output |
@@ -434,6 +435,8 @@ bin/co staff hire <its session id> reviewer --name rev-1
 [`docker.toml`](crates/co-fixtures/build/docker.toml) describes the virtual machine that Docker runs in. `colima` starts it. A member holds it with `co docker hold`, and without a hold it goes off.
 
 ### Build server
+
+`co server prepare <user>@<address>` makes an empty Ubuntu 24.04 the machine, by [`server.toml`](crates/co-fixtures/build/server.toml). Give the user that the machine came with: root, or one that becomes root without a password, whom a key of yours lets in. It shows the machine's fingerprint: compare it with the one in your provider's panel before you type yes. The machine then lets in that user and the runs' alone, by key, at port 22. Run it again at any time; another address replaces the machine once the new one lacks nothing. `co server check` prints what the machine lacks. Neither clears the folders of old branches, which stay until you remove them.
 
 `[leaves]` in [`lanes.toml`](crates/co-fixtures/build/lanes.toml) names the folder with the address and the keys of another machine. The queue of `co run add` sends it the runs of every repository but those that `here` in that table names. Each branch has a folder there that stays, so a run compiles only what changed since the one before. A private repository goes there too, once a search found no key in its files: [`server/`](server/README.md) says how they get there and who can read them. Where that machine does not answer, the run starts here and says so. A commit of an open request from a stranger's fork starts nowhere before the manager starts it by hand.
 
