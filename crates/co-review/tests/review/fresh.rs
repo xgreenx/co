@@ -44,6 +44,7 @@ use co_review::{
         OpenQuestion,
     },
     fresh::{
+        Begins,
         Due,
         FreshStart,
         OpenRow,
@@ -368,42 +369,68 @@ fn a_rows_end_ends_no_conversation() -> Outcome {
     Ok(())
 }
 
-/// The next piece ends the conversation once all that it was given is over: one in review may come back to it. Breaks: end it
-/// while one is in review; count a take that joins; or let another be taken before the empty one begins.
+/// The next piece ends the conversation, also while the one before is in review; one that joins its request does not. Breaks:
+/// keep it while a row is in review; count a take that joins; or let another be taken before the empty one begins.
 #[test]
-fn the_next_piece_begins_in_an_empty_conversation_once_all_before_it_is_over() -> Outcome
-{
+fn the_next_piece_begins_in_an_empty_conversation() -> Outcome {
     let desk = desk(ForWhom::Every(Every::All))?;
     let free = "free (developer)";
-    let rows = ["A", "B", "C", "D", "E"].map(|row| (row, free, "any", "open"));
+    let rows = ["A", "B", "C", "D"].map(|row| (row, free, "any", "open"));
     desk.plan(&rows)?;
     desk.begins("dev-row", "c-1", HEARD, false)?;
     let desk = desk.later();
     assert!(!desk.begins_anew("A")?, "it is the first piece");
-    desk.stand(&["A"], &Next::Approve(Vec::new()))?;
-    assert!(!desk.begins_anew("C")?, "A is in review");
-    assert_eq!(desk.over(None)?, [""; 0]);
     let joins = Wanted {
         said: TakeSaid {
             alone: Some("it is one change".to_owned()),
-            joins: Some("C".to_owned()),
+            joins: Some("A".to_owned()),
             ..TakeSaid::default()
         },
         ..Wanted::from("B")
     };
-    desk.ends_first()?;
     assert!(!desk.co("dev-row").take(desk.id(), joins)?.anew);
-    assert_eq!(desk.over(None)?, [""; 0], "B goes into C's request");
+    assert_eq!(desk.over(None)?, [""; 0], "B goes into A's request");
     desk.gives("dev-row", &["B"])?;
-    desk.ends_first()?;
-    desk.ends_first()?;
-    assert!(desk.begins_anew("D")?);
+    desk.stand(&["A", "B"], &Next::Approve(Vec::new()))?;
+    assert!(desk.begins_anew("C")?);
     let task = &desk.task;
-    assert_eq!(desk.over(None)?, [format!("took row `D` of {task}")]);
-    let fifth = desk.co("dev-row").take(desk.id(), ahead("E")).refused();
-    assert!(fifth.contains("take the next row there"), "{fifth}");
+    assert_eq!(desk.over(None)?, [format!("took row `C` of {task}")]);
+    let fourth = desk.co("dev-row").take(desk.id(), ahead("D")).refused();
+    assert!(fourth.contains("take the next row there"), "{fourth}");
     desk.begins("dev-row", "c-2", CLEARED, true)?;
-    assert_eq!(desk.over(None)?, [""; 0], "the empty one holds D alone");
+    assert_eq!(desk.over(None)?, [""; 0], "the empty one holds C alone");
+    Ok(())
+}
+
+/// A conversation that is stored for whoever goes on with it is left once all that it was given is over; any other is left at
+/// the next row, whatever the one before waits for. Breaks: let either go by the rule of the other; or go by the first for a
+/// member whose conversations nobody stores.
+#[test]
+fn a_stored_conversation_is_left_once_all_that_it_knows_is_over() -> Outcome {
+    let named = |name: &str| ForWhom::Members(vec![name.to_owned()]);
+    for (kept, state, begins) in [
+        (None, "open", Begins::Anew),
+        (Some(named("dev-two")), "open", Begins::Anew),
+        (Some(named("dev-row")), "open", Begins::Beside),
+        (Some(named("dev-row")), "done", Begins::Anew),
+    ] {
+        let desk = desk(ForWhom::Every(Every::All))?;
+        let free = "free (developer)";
+        desk.plan(&[("A", free, "any", state), ("B", free, "any", "open")])?;
+        desk.begins("dev-row", "c-1", HEARD, false)?;
+        desk.gives("dev-row", &["A"])?;
+        let roster = Roster::of(desk.store())?;
+        let member = roster.by_session("local_dev-row").ok_or("no member")?;
+        let fresh = FreshStart {
+            served: &ForWhom::Every(Every::All),
+            roster: &roster,
+            reviews: None,
+        };
+        let next = format!("{}/B", desk.task).parse()?;
+        let store = desk.store().as_ref();
+        let found = fresh.begins(store, member, &next, kept.as_ref())?;
+        assert_eq!(found, begins, "{kept:?}, A is {state}");
+    }
     Ok(())
 }
 
@@ -422,15 +449,13 @@ fn a_row_taken_again_goes_on_in_the_conversation_that_knows_it() -> Outcome {
     Ok(())
 }
 
-/// A reviewer takes a row while the request that it judged is open, and the second look finds its conversation; once that is
-/// merged the next row begins in an empty one. Breaks: count rows alone; or a request that is over.
+/// A reviewer takes a row while the request that it judged is open, and the second look finds its conversation. Break: let a
+/// review pass for a row that the next one begins anew after.
 #[test]
-fn a_review_that_may_come_back_keeps_the_conversation_past_a_row() -> Outcome {
+fn a_second_look_finds_the_conversation_past_a_row() -> Outcome {
     let desk = desk(ForWhom::Every(Every::All))?;
     let free = "free (developer)";
-    desk.plan(&[("A", free, "any", "open"), ("B", free, "any", "open")])?;
-    let url = "https://github.com/acme/shop/pull/21";
-    desk.linked_to(&desk.task, url)?;
+    desk.plan(&[("A", free, "any", "open")])?;
     desk.begins("dev-row", "c-1", HEARD, false)?;
     let desk = desk.later();
     let review: Action = "developer/review/acme/shop#21".parse()?;
@@ -440,18 +465,11 @@ fn a_review_that_may_come_back_keeps_the_conversation_past_a_row() -> Outcome {
     assert_eq!(desk.over(None)?, [""; 0]);
     let roster = Roster::of(desk.store())?;
     assert!(roster.known_to("local_dev-row", "c-1").contains(&review));
-    desk.ends_first()?;
-    let merged = PrSettled {
-        url: pull(url).into(),
-        state: PrState::Merged,
-    };
-    desk.write_as("dev-two", merged)?;
-    assert!(desk.begins_anew("B")?);
     Ok(())
 }
 
-/// Who waits for somebody else takes the next row at once and keeps the conversation; a run of its own keeps it from another
-/// row. Breaks: have it wait first; end the conversation that the answer comes back to; or free it for its own run.
+/// Who waits for somebody else takes the next row at once, in an empty conversation; a run of its own keeps it from another
+/// row. Breaks: have it wait first; or free it for its own run.
 #[test]
 fn who_waits_for_an_answer_takes_the_next_row_at_once() -> Outcome {
     let next = |waits: &dyn Fn(TaskId) -> Outcome<Moves>| -> Outcome<Option<bool>> {
@@ -486,7 +504,7 @@ fn who_waits_for_an_answer_takes_the_next_row_at_once() -> Outcome {
             ..Moves::default()
         })
     };
-    assert_eq!(next(&question)?, Some(false));
+    assert_eq!(next(&question)?, Some(true));
     assert_eq!(next(&run)?, None);
     Ok(())
 }

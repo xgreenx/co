@@ -10,8 +10,6 @@ use std::{
 use co_core::{
     Body,
     PrRow,
-    PrSettled,
-    PrState,
     daemon::{
         Request,
         Route as _,
@@ -23,7 +21,12 @@ use co_fixtures::tasks::{
     pull,
     session,
 };
-use co_messages::queue::Item;
+use co_messages::{
+    envelope::StandsRoute,
+    msg::decisions::DecisionsRoute,
+    question::RaisedRoute,
+    queue::Item,
+};
 use co_review::at_rest::{
     Moves,
     MovesRoute,
@@ -31,6 +34,7 @@ use co_review::at_rest::{
 use co_store::{
     action::Action,
     log::LogRow as _,
+    raised::TaskQuestions,
     roster::{
         Began,
         Change,
@@ -57,18 +61,18 @@ type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 /// The member, whom the shipped settings begin anew, and its session.
 const NAME: &str = "dev-2";
 const SESSION: &str = "local_dev-2";
-/// The conversation that it runs.
+/// The conversations that it runs, one after the other.
 const FIRST: &str = "claude-first";
+const SECOND: &str = "claude-second";
 /// The request of its first row.
 const MENU: &str = "https://github.com/acme/shop/pull/41";
-/// A request that it reviews, and the action of that.
-const OTHERS: &str = "https://github.com/acme/shop/pull/42";
+/// Its review of another's.
 const REVIEW: &str = "developer/review/acme/shop#42";
 
 /// What tells it that its next piece begins in an empty conversation.
 const ANEW: &str = "which begins in an empty conversation";
 
-/// The member at a task with three rows.
+/// The member at a task with two rows.
 struct Way {
     folder: TaskFolder,
     home: TempDir,
@@ -85,24 +89,31 @@ impl Way {
             home: way.home.path(),
             tasks: way.folder.root(),
         };
-        stand_in.serve(|asked: Request<Option<IgnoredAny>>| {
-            match asked.route == MovesRoute::NAME {
-                true => Answer::of(&Moves::default()),
-                false => Answer::of(&Vec::<Item>::new()),
-            }
-        });
+        stand_in.serve(
+            |asked: Request<Option<IgnoredAny>>| match asked.route.as_str() {
+                MovesRoute::NAME => Answer::of(&Moves::default()),
+                RaisedRoute::NAME => Answer::of(&TaskQuestions::default()),
+                StandsRoute::NAME | DecisionsRoute::NAME => Answer::of(&None::<String>),
+                _ => Answer::of(&Vec::<Item>::new()),
+            },
+        );
         way.member().hired(NAME);
-        let rows = ["Menu", "Page", "Sign"]
+        let rows = ["Menu", "Page"]
             .map(|row| format!("| {row}: its part | free (developer) | 5 | open |\n"));
         let head = "| task | owner | points | state |\n|---|---|---|---|\n";
         fs::write(way.plan(), head.to_owned() + &rows.concat())?;
-        way.staff(&Change::Began(Began {
-            at: "2026-12-22T08:01:00+00:00".parse()?,
-            session: SESSION.to_owned(),
-            conversation: FIRST.to_owned(),
-            empty: true,
-        }))?;
+        way.begins(FIRST, "2026-12-22T08:01:00+00:00")?;
         Ok(way)
+    }
+
+    /// The member runs the empty `conversation` since `at`.
+    fn begins(&self, conversation: &str, at: &str) -> Outcome {
+        self.staff(&Change::Began(Began {
+            at: at.parse()?,
+            session: SESSION.to_owned(),
+            conversation: conversation.to_owned(),
+            empty: true,
+        }))
     }
 
     fn plan(&self) -> PathBuf {
@@ -132,9 +143,11 @@ impl Way {
         Ok(())
     }
 
-    /// What `co take` of `row` prints in the first conversation.
-    fn takes(&self, row: &str) -> Outcome<String> {
-        let ran = self.member().co(FIRST, &["take", &self.task, row], "");
+    /// What `co take` of `row` prints in `conversation`.
+    fn takes(&self, conversation: &str, row: &str) -> Outcome<String> {
+        let ran = self
+            .member()
+            .co(conversation, &["take", &self.task, row], "");
         match ran.code {
             Some(0) => Ok(ran.out),
             _ => Err(ran.err.into()),
@@ -143,7 +156,7 @@ impl Way {
 
     /// The first conversation is given a review, as `co pr take` writes it down.
     fn reviews(&self) -> Outcome {
-        let mut actions = self.known()?;
+        let mut actions = self.known(FIRST)?;
         actions.push(REVIEW.parse()?);
         self.staff(&Change::Holds(Holds {
             at: self.folder.store().now().into(),
@@ -153,41 +166,26 @@ impl Way {
         }))
     }
 
-    /// What the first conversation knows.
-    fn known(&self) -> Outcome<Vec<Action>> {
+    /// What `conversation` knows.
+    fn known(&self, conversation: &str) -> Outcome<Vec<Action>> {
         let roster = Roster::of(self.folder.store())?;
-        Ok(roster.known_to(SESSION, FIRST).to_vec())
-    }
-
-    /// `row` ends in the plan, and its request `url` is merged.
-    fn ends(&self, row: &str, url: &str) -> Outcome {
-        let plan = fs::read_to_string(self.plan())?;
-        let line = plan
-            .lines()
-            .find(|line| line.starts_with(&format!("| {row}:")))
-            .ok_or("no such row")?;
-        let ended = line.replace("| open |", "| done |");
-        fs::write(self.plan(), plan.replace(line, &ended))?;
-        self.merges(url)
-    }
-
-    fn merges(&self, url: &str) -> Outcome {
-        self.writes(PrSettled {
-            url: pull(url).into(),
-            state: PrState::Merged,
-        })
+        Ok(roster.known_to(SESSION, conversation).to_vec())
     }
 }
 
-/// It writes Menu and hands it in, judges somebody's request, and takes Page meanwhile: all in one conversation, which knows
-/// Menu as that comes back. Sign begins in an empty one, since nothing before it can come back any more. Breaks: begin Page in
-/// an empty one; forget the review; or keep the conversation past the end of all.
+/// It writes Menu and hands it in, judges somebody's request in the same conversation, and that knows Menu still as it comes
+/// back. Page begins in an empty one, which is given Page alone. Breaks: end the conversation with a review; take Menu for a
+/// next piece as it comes back; or work on Page over the memory of Menu.
 #[test]
-fn what_may_come_back_finds_the_conversation_that_knows_it() -> Outcome {
+fn what_comes_back_finds_the_conversation_that_knows_it() -> Outcome {
     let way = Way::open()?;
     let work = |row: &str| format!("developer/work/{}/{row}", way.task);
+    let known = |conversation: &str| -> Outcome<Vec<String>> {
+        let known = way.known(conversation)?;
+        Ok(known.iter().map(Action::to_string).collect())
+    };
 
-    let menu = way.takes("Menu")?;
+    let menu = way.takes(FIRST, "Menu")?;
     assert!(!menu.contains(ANEW), "{menu}");
     way.writes(linked(MENU))?;
     way.writes(PrRow {
@@ -195,22 +193,19 @@ fn what_may_come_back_finds_the_conversation_that_knows_it() -> Outcome {
         row: "Menu".to_owned(),
         beside: Vec::new(),
     })?;
-
-    way.writes(linked(OTHERS))?;
     way.reviews()?;
 
-    let page = way.takes("Page")?;
-    assert!(!page.contains(ANEW), "{page}");
-    let known: Vec<String> = way.known()?.iter().map(Action::to_string).collect();
-    assert_eq!(known, [work("Menu"), REVIEW.to_owned(), work("Page")]);
-
-    let back = way.takes("Menu")?;
+    let back = way.takes(FIRST, "Menu")?;
     assert!(!back.contains(ANEW), "{back}");
+    let first = [work("Menu"), REVIEW.to_owned()];
+    assert_eq!(known(FIRST)?, first);
 
-    way.ends("Menu", MENU)?;
-    way.ends("Page", OTHERS)?;
-    let sign = way.takes("Sign")?;
-    assert!(sign.contains(ANEW), "{sign}");
-    assert_eq!(way.known()?.len(), 3, "the empty one is given Sign");
+    let page = way.takes(FIRST, "Page")?;
+    assert!(page.contains(ANEW), "{page}");
+    way.begins(SECOND, "2026-12-22T09:00:00+00:00")?;
+    let page = way.takes(SECOND, "Page")?;
+    assert!(!page.contains(ANEW), "{page}");
+    assert_eq!(known(FIRST)?, first);
+    assert_eq!(known(SECOND)?, [work("Page")]);
     Ok(())
 }

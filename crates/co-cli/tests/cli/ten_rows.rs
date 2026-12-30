@@ -938,10 +938,10 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
     case.then(&[]);
 }
 
-/// Dev-1 has `Bell` and asks the lead about it: the daemon tells the ask with the row and when it was sent, and the member
-/// stays with the row at first. Breaks: tell that member's asks without the row; or give another one at once.
+/// Dev-1 has `Bell` and asks the lead about it: the daemon tells the ask with the row, and the member takes another one at
+/// once. Break: tell that member's asks without the row.
 #[test]
-fn who_asks_about_its_row_stays_with_it_at_first() {
+fn who_asks_about_its_row_takes_another_at_once() {
     let case = Case::new();
     let plan = "| task | owner | after | points | state |\n|---|---|---|---|---|\n\
                 | Bell: its part | free (developer) | | 1 | open |\n\
@@ -983,8 +983,6 @@ fn who_asks_about_its_row_stays_with_it_at_first() {
         .room
         .add(vec![Record::Sent(ask)])
         .expect("the ask");
-    let refused = case.run("dev-1", &menu, "");
-    assert!(refused.err.contains("Bell in work"), "{}", refused.err);
     let roster = Roster::of(case.folder.store()).expect("the staff");
     let member = roster.by_session("local_dev-1").expect("dev-1");
     let told = case.moving().of(member).expect("what it waits for");
@@ -994,4 +992,5 @@ fn who_asks_about_its_row_stays_with_it_at_first() {
         .filter_map(|ask| Some(ask.about.as_ref()?.row.as_str()))
         .collect();
     assert_eq!(rows, ["Bell"]);
+    case.co("dev-1", &menu);
 }

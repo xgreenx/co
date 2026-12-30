@@ -201,7 +201,7 @@ pub struct Took {
     pub joined: Vec<Row>,
     /// Why it gave none of these, which the member named too.
     pub gone: Vec<Refusal>,
-    /// Whether an empty conversation begins for them, since all that its member's own knows is over.
+    /// Whether an empty conversation begins for them, in place of the one that its member runs.
     pub anew: bool,
 }
 
@@ -1397,7 +1397,7 @@ impl Company<'_> {
                     task: task_id.clone(),
                     row: rows[0].id().to_owned(),
                 };
-                match fresh.begins(self.store, member, &first)? {
+                match fresh.begins(self.store, member, &first, None)? {
                     Begins::Anew if board.keeps(member, &wanted.moves) => Begins::Beside,
                     begins => begins,
                 }

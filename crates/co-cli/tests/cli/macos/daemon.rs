@@ -2911,8 +2911,8 @@ impl Lab {
         Ok(())
     }
 
-    /// dev-2 ends the row `Cart` of a task of its own; the task.
-    fn ends_a_row(&self) -> Result<String, Box<dyn Error>> {
+    /// Opens a task of dev-2's with the plan of `rows`, committed as `co plan` does; the task.
+    fn opens(&self, title: &str, rows: &str) -> Result<String, Box<dyn Error>> {
         let (store, build) = (self.store.store(), Build::compiled());
         let routing = Config::load(&build)?.routing;
         let peer = session("local_peer");
@@ -2925,7 +2925,7 @@ impl Lab {
             .write(|write| {
                 write.create(
                     Created {
-                        title: "The cart".into(),
+                        title: title.into(),
                         repos: vec![REPO.into()],
                         differs: None,
                     },
@@ -2935,6 +2935,40 @@ impl Lab {
                 )
             })?
             .id;
+        let head = "| row | owner | files | after | state | points |\n|---|---|---|---|---|---|\n";
+        let plan = head.to_owned() + rows;
+        fs::write(self.store.root().join(&task).join("plan.md"), plan)?;
+        // The store's next write would commit it under another name, by which nobody reads a plan.
+        self.store.git(&["add", "-A"]);
+        self.store
+            .git(&["commit", "-q", "-m", &format!("{task}: plan.md")]);
+        self.store
+            .git(&["update-ref", "refs/co/tasks-moved", "HEAD"]);
+        Ok(task)
+    }
+
+    /// A committed plan is read through the checkout, whose note says that the store has a repository of its own.
+    fn reads_plans(&self) -> Result<(), Box<dyn Error>> {
+        fs::write(self.store.outside().join(".git"), "gitdir: tasks/.git\n")?;
+        Ok(())
+    }
+
+    /// dev-2 ends the row `Cart` of a task of its own, which its conversation knows, and takes `Sign`; the task.
+    fn takes_its_next_row(&self) -> Result<String, Box<dyn Error>> {
+        let (store, build) = (self.store.store(), Build::compiled());
+        let routing = Config::load(&build)?.routing;
+        let peer = session("local_peer");
+        let task = self.opens(
+            "The cart",
+            "| Cart. push it | dev-2 (took; was free (developer)) | docs/flow.md | any | done | 1 |\n\
+             | Sign. paint it | dev-2 (took; was free (developer)) | docs/flow.md | any | open | 1 |\n",
+        )?;
+        self.staff(Change::Holds(Holds {
+            at: "2026-12-18T09:00:00+00:00".parse()?,
+            session: "local_peer".to_owned(),
+            conversation: LAST.to_owned(),
+            actions: vec![format!("developer/work/{task}/Cart").parse()?],
+        }))?;
         let mut ends = Writer {
             session: &peer,
             routing: &routing,
@@ -2949,11 +2983,11 @@ impl Lab {
             .git(&["commit", "-q", "-m", &format!("{task}: plan.md")]);
         self.store
             .git(&["update-ref", "refs/co/tasks-moved", "HEAD"]);
-        let taken = Taken {
+        let takes = |row: &str| Taken {
             role: "developer".to_owned(),
             member: "local_peer".to_owned(),
             name: "dev-2".to_owned(),
-            row: "Cart".to_owned(),
+            row: row.to_owned(),
             repos: Vec::new(),
             word: None,
             goes_on: false,
@@ -2961,7 +2995,7 @@ impl Lab {
         };
         store.append(
             &task,
-            |_| Ok::<_, LoadError>(taken.clone().into()),
+            |_| Ok::<_, LoadError>(takes("Cart").into()),
             ends.again(),
             None,
         )?;
@@ -2977,11 +3011,16 @@ impl Lab {
         store.append(
             &task,
             |_| Ok::<_, LoadError>(finished.clone().into()),
+            ends.again(),
+            None,
+        )?;
+        store.append(
+            &task,
+            |_| Ok::<_, LoadError>(takes("Sign").into()),
             ends,
             None,
         )?;
-        // A committed plan is read through the checkout, whose note says that the store has a repository of its own.
-        fs::write(self.store.outside().join(".git"), "gitdir: tasks/.git\n")?;
+        self.reads_plans()?;
         Ok(task)
     }
 }
@@ -3022,17 +3061,22 @@ fn an_action_tells_its_conversation_and_how_long_the_cache_holds_it()
         "for = []\nafter = 13\nlatest = 15\n[rest]\nover = 100000\ncached = \"1h\"\n";
     let lab = Lab::installed_with(|build| fs::write(build.join("fresh.toml"), rule))?;
     let serving = lab.serving_build(OWN_BUILD, &lab.home.path().join("main/build"));
+    let task = lab.opens(
+        "The menu",
+        "| Menu. print it | dev-2 | docs/flow.md | any | open | 1 |\n",
+    )?;
+    let menu = format!("developer/work/{task}/Menu");
     lab.staff(Change::Holds(Holds {
         at: "2026-12-18T09:00:00+00:00".parse()?,
         session: "local_peer".to_owned(),
         conversation: LAST.to_owned(),
-        actions: vec!["developer/work/T-0001/Menu".parse()?],
+        actions: vec![menu.parse()?],
     }))?;
+    lab.reads_plans()?;
     lab.called(70_000, 10)?;
-    let named = lab.run(&["action", "developer/work/T-0001/Menu"]);
+    let named = lab.run(&["action", &menu]);
     assert_eq!(named.code, Some(0), "{}", named.err);
-    let head =
-        format!("developer/work/T-0001/Menu:\n- conversation {LAST}, in the chat of ");
+    let head = format!("{menu}:\n- conversation {LAST}, in the chat of ");
     assert!(named.out.starts_with(&head), "{}", named.out);
     assert!(
         named
@@ -3089,14 +3133,14 @@ fn a_long_conversation_at_rest_ends_with_its_cache() -> Result<(), Box<dyn Error
     Ok(())
 }
 
-/// A member ends a row: its turn's end asks once for the row's summary, and once that stands the mod clears the conversation. A
+/// A member takes its next row: its turn's end asks once for the summary of the one before, and once that stands the mod clears the conversation. A
 /// message sent in that moment is no turn's of the old conversation: the empty one gets it, and hears of the one that was
 /// read there after it. Under a stop nothing is cleared,
 /// and neither is a conversation whose start nobody wrote down.
 /// Break: hand the message to the old conversation; or clear before the summary stands, under a stop, or a conversation
 /// unknown to `co`.
 #[test]
-fn a_member_that_ended_a_row_begins_an_empty_conversation_and_loses_no_message()
+fn a_member_that_took_its_next_row_begins_an_empty_conversation_and_loses_no_message()
 -> Result<(), Box<dyn Error>> {
     let lab = Lab::installed()?;
     let serving = lab.serving_by_home();
@@ -3117,10 +3161,10 @@ fn a_member_that_ended_a_row_begins_an_empty_conversation_and_loses_no_message()
         conversation: LAST.to_owned(),
         empty: false,
     }))?;
-    assert_eq!(stop(false), "", "no row of its own has ended");
-    let task = lab.ends_a_row()?;
+    assert_eq!(stop(false), "", "it took no row");
+    let task = lab.takes_its_next_row()?;
     let block: Block = serde_json::from_str(&stop(false))?;
-    let asks = format!("You ended row `Cart` of {task}");
+    let asks = format!("You took row `Sign` of {task}");
     let command = format!("co summary {task} Cart --body-file -");
     assert!(
         block.reason.contains(&asks) && block.reason.contains(&command),
@@ -3178,7 +3222,7 @@ fn a_member_that_ended_a_row_begins_an_empty_conversation_and_loses_no_message()
     assert_eq!((clears.ids.as_slice(), clears.wait_s), (&[][..], 0));
     let first = clears.clear.ok_or("it clears")?;
     assert!(
-        first.contains(&format!("ended row `Cart` of {task}")) && first.contains(&known),
+        first.contains(&format!("took row `Sign` of {task}")) && first.contains(&known),
         "{first}"
     );
 

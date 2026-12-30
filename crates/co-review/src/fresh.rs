@@ -612,12 +612,12 @@ pub struct FreshAsk {
 
 /// Where a member begins the row that it takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Begins {
+pub enum Begins {
     /// In its conversation, which was given nothing before, or which `co` begins none in place of.
     First,
-    /// In its conversation, which knows the row, or something else that is not over.
+    /// In its conversation, which goes on with it beside what it knows.
     Beside,
-    /// In an empty one: all that its conversation knows is over.
+    /// In an empty one.
     Anew,
 }
 
@@ -674,12 +674,15 @@ impl FreshStart<'_> {
         }
     }
 
-    /// How the conversation of `member` stands to a take of `row`: whatever it knows that is not over yet comes back to it.
-    pub(crate) fn begins(
+    /// Where `member` begins `row` as it takes that. The conversations of those whom `kept` names are stored for whoever goes
+    /// on with them: such a one goes on until all that it was given is over. Any other goes on with reviews and with the rows
+    /// that it knows, and the next row begins in an empty one, so that no row is worked on over the memory of another.
+    pub fn begins(
         &self,
         store: &ReadStore,
         member: &Member,
         row: &Subtask,
+        kept: Option<&ForWhom>,
     ) -> Result<Begins, StoreError> {
         let knows = self.knows(&member.session);
         if knows.actions.is_empty() || !self.since().contains_key(&*member.session) {
@@ -687,6 +690,13 @@ impl FreshStart<'_> {
         }
         if knows.row(row) {
             return Ok(Begins::Beside);
+        }
+        if !kept.is_some_and(|kept| kept.serves(&member.name, &member.role)) {
+            let mut acts = knows.actions.iter().map(|action| &action.act);
+            return Ok(match acts.any(|act| matches!(act, Act::Work(_))) {
+                true => Begins::Anew,
+                false => Begins::Beside,
+            });
         }
         let mut endings = Endings::of(store);
         for action in knows.actions {
@@ -828,7 +838,7 @@ impl FreshStart<'_> {
             let own = roster.by_session(&session).map(|member| moves.of(member));
             let own = own.unwrap_or_default();
             let keeps = match &over {
-                // Its take said that nothing before it goes on.
+                // Its take said that no row before it was in work.
                 Over::Took(_) => false,
                 Over::Reviews(_) | Over::Rested(_) | Over::Long(_) => {
                     self.keeps_memory(&board, &own, &session)

@@ -162,7 +162,7 @@ pub struct Routing {
     pub next_piece: ForWhom,
     /// Whom `co` names, as a turn ends, each task it runs with news the owner has not been told.
     pub news: ForWhom,
-    /// Whose next piece begins in an empty conversation, once all that the present one was given is over.
+    /// Whose next piece begins in an empty conversation, once the present one knows another.
     pub fresh_start: ForWhom,
     /// From when a row that names a member is open to the others of its role; never where nothing says it.
     pub named_rows_free: Option<At>,
