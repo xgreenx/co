@@ -191,6 +191,11 @@ fn a_rehearsal_serves_a_copy_and_says_what_it_found() {
 #[test]
 fn a_version_goes_through_the_open_requests_of_the_store() {
     let company = Renamed::open().expect("a company");
+    // The sample calls no reviewers, which would be a reason of its own.
+    let routing = company.at("build/routing.toml");
+    let rules = fs::read_to_string(&routing).expect("the routing");
+    let calls = "reviewers_called = \"2026-12-01T00:00:00+00:00\"\n";
+    fs::write(&routing, format!("{calls}{rules}")).expect("the calls go out");
     let program = company.at("bin/co");
     program
         .copy_of(env!("CARGO_BIN_EXE_co").as_ref())
