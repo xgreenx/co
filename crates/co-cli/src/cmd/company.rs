@@ -1020,7 +1020,7 @@ impl Post<'_, '_> {
     }
 
     /// Tells each member of the task `id` but the writer that a row the `plan.md` write added or changed names, with
-    /// those rows: its brief, which its takes answer, when a row is new to it, else a notice. A brief that fails is only said.
+    /// those rows: its brief when a row is new to it, else the cells that changed. A brief that fails is only said.
     fn brief_changed(
         &mut self,
         co: &Company<'_>,

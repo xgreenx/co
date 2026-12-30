@@ -20,19 +20,15 @@ use co_core::{
     TEAM_LEAD,
     TaskId,
 };
-use co_messages::{
-    envelope::{
-        AnsweredBy,
-        Kind,
-    },
-    msg::acted::AskedAct,
+use co_messages::envelope::{
+    AnsweredBy,
+    Kind,
 };
 use co_store::{
     Plan,
     Row,
     RowChange,
     called::called,
-    order::Subtask,
     roster::{
         Member,
         Roster,
@@ -118,8 +114,8 @@ impl fmt::Display for Ended {
 pub struct Brief {
     /// The words.
     pub text: String,
-    /// What answers it: the takes of the rows that are the member's to begin, nothing where each of its rows waits or was
-    /// taken, words where it has none.
+    /// A notice of rows that are the member's: the duty that tells what a row waits for wakes it for one that can start. An ask
+    /// for words where it has none.
     pub kind: Kind,
 }
 
@@ -704,7 +700,7 @@ impl Planned {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// What a member hears when it joins a task or its plan rows change: the task, its role, the intake, and its
-    /// rows of `plan.md`; `rows`, when given, are those that changed. Its take tells that it has begun a row.
+    /// rows of `plan.md`; `rows`, when given, are those that changed.
     pub fn brief(
         &self,
         task_id: &TaskId,
@@ -725,29 +721,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 rows
             }
         };
-        let own: Vec<&Row> = rows.iter().filter(|row| row.owned_by(name)).collect();
-        let mut takes = Vec::new();
-        for row in &own {
-            if row.open()
-                && row.taker().is_none()
-                && !self.is_behind_another(task_id, row)?
-            {
-                takes.push(AskedAct::Take(Subtask {
-                    task: task_id.clone(),
-                    row: row.id().to_owned(),
-                }));
-            }
-        }
-        let (kind, answer) = match (own.is_empty(), takes.is_empty()) {
-            (_, false) => (
-                Kind::Ask(AnsweredBy::Acts(takes)),
-                "Your take says that you have begun. Say only what blocks it.",
-            ),
-            (false, true) => (
+        let (kind, answer) = match rows.iter().any(|row| row.owned_by(name)) {
+            true => (
                 Kind::Notice,
-                "Nothing to do now: `co` tells you once a row of yours waits for nothing.",
+                "`co` tells you once one of them can start, and its take says that you have begun. Say only what blocks it.",
             ),
-            (true, true) => (
+            false => (
                 Kind::Ask(AnsweredBy::Words),
                 "Answer in a line once you have started, or say what blocks it.",
             ),
@@ -770,21 +749,6 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             role = called(role)
         );
         Ok(Brief { text, kind })
-    }
-
-    /// Whether a row that `row` of `task_id` names under `after` is still open.
-    fn is_behind_another(
-        &self,
-        task_id: &TaskId,
-        row: &Row,
-    ) -> Result<bool, CompanyError> {
-        for before in row.rows_before(task_id) {
-            let plan = self.store.as_ref().plan(before.task.as_str())?;
-            if plan.open_row(&before.row).is_some() {
-                return Ok(true);
-            }
-        }
-        Ok(false)
     }
 
     /// What a member hears when rows of `plan.md` that name it change and none is new to it: the cells that changed.
