@@ -426,9 +426,9 @@ impl Finished<'_> {
         });
         let mut due: Vec<(String, Checkout, Result<Due, Unread>)> = due.collect();
         let carriers = self.carriers_beyond(&due);
-        // The clones come last, so that what they lend is read right before the first of them goes.
+        // The clones come last. What is lent is read right before the first work tree goes, and again before the first clone.
         due.sort_by_key(|(_, checkout, _)| !checkout.is_linked());
-        let lent = self.lent();
+        let (by_trees, by_clones) = (self.lent(), self.lent());
         for (owner, checkout, due) in due {
             let judged = match due {
                 Err(error) => Err(error),
@@ -454,7 +454,11 @@ impl Finished<'_> {
                             .map(|(name, _)| name.as_str())
                             .collect();
                         let ends = (why, rests);
-                        self.judged(&checkout, ends, (&commits, &lacks), (&empty, &lent))
+                        let lent = match checkout.is_linked() {
+                            true => &by_trees,
+                            false => &by_clones,
+                        };
+                        self.judged(&checkout, ends, (&commits, &lacks), (&empty, lent))
                     }
                 },
             };
@@ -543,7 +547,7 @@ impl Finished<'_> {
         if let Some(why) = Finished::lends(&fs::canonicalize(path)?, borrowed)? {
             return Ok(Judged::Stays(why));
         }
-        Ok(match self.walked(path, SignedDuration::ZERO)? {
+        Ok(match self.walked(path, None)? {
             Walked::Closed => Judged::Stays(CLOSED.to_owned()),
             Walked::New | Walked::Old => {
                 self.unless_used(path, "its owner let it go".to_owned())?
@@ -555,7 +559,8 @@ impl Finished<'_> {
     /// changed it for long.
     fn plain(&self, path: &Path, asked: Option<&u64>) -> io::Result<Judged> {
         let is_new = asked != Some(&fs::symlink_metadata(path)?.ino());
-        let rests = is_new && matches!(self.walked(path, self.rules.trial)?, Walked::Old);
+        let rests =
+            is_new && matches!(self.walked(path, Some(self.rules.trial))?, Walked::Old);
         Ok(match rests {
             true => Judged::Unsaved(None),
             false => Judged::Lives,
@@ -784,9 +789,7 @@ impl Finished<'_> {
         (empty, borrowed): (&LentRepo<'_>, &Borrowed<'_>),
     ) -> Result<Judged, Unread> {
         // Asked first: somebody may work there in the minutes that it takes.
-        if !checkout.is_linked()
-            && let Some(why) = Finished::lends(&checkout.top, borrowed)?
-        {
+        if let Some(why) = Finished::lends(&checkout.top, borrowed)? {
             return Ok(Judged::Stays(why));
         }
         let (lent, _) = empty.borrows_of(&checkout.top)?;
@@ -802,7 +805,7 @@ impl Finished<'_> {
         if let Some(unsaved) = self.unsaved(checkout, lacks, lent)? {
             return Ok(Judged::Unsaved(Some(unsaved)));
         }
-        match self.walked(&checkout.top, rests)? {
+        match self.walked(&checkout.top, Some(rests))? {
             Walked::New => return Ok(Judged::Lives),
             Walked::Closed => return Ok(Judged::Stays(CLOSED.to_owned())),
             Walked::Old => {}
@@ -826,9 +829,10 @@ impl Finished<'_> {
         held.mtime().max(held.ctime()) > (self.now - rests).as_second()
     }
 
-    /// Whether anything in `folder` changed within `rests`, or is closed to members. The objects of a clone say nothing: a
-    /// fetch writes them too. Refused where another disk is mounted in it, which no deletion takes.
-    fn walked(&self, folder: &Path, rests: SignedDuration) -> io::Result<Walked> {
+    /// Whether anything in `folder` changed within `rests`, or is closed to members. Without `rests` no change counts, and
+    /// the walk goes through all of it. The objects of a clone say nothing: a fetch writes them too. Refused where another
+    /// disk is mounted in it, which no deletion takes.
+    fn walked(&self, folder: &Path, rests: Option<SignedDuration>) -> io::Result<Walked> {
         let mut left = vec![folder.to_owned()];
         let git = folder.join(".git");
         let disk = fs::symlink_metadata(folder)?.dev();
@@ -846,7 +850,7 @@ impl Finished<'_> {
             if path == git {
                 continue;
             }
-            if self.is_new(&held, rests) {
+            if rests.is_some_and(|rests| self.is_new(&held, rests)) {
                 return Ok(Walked::New);
             }
             if held.is_dir() {
