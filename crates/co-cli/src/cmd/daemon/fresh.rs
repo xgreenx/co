@@ -127,11 +127,9 @@ impl Freshness {
             return Ok(None);
         }
         let ended = company.due_fresh(&roster, Some(session))?.remove(session);
-        let row_first = ended
-            .as_ref()
-            .is_some_and(|due| due.over.is_before_reviews());
-        // The chat keeps the name of its conversation, so nothing is cleared.
-        if !row_first
+        // A row that it took goes before any review: once another conversation began, nothing tells that the row was to have
+        // its own. With a review the chat keeps the name of its conversation, so nothing is cleared.
+        if ended.is_none()
             && let Some(took) = self.board.moving(&set, &roster)?.remove(session)
         {
             if clears {
