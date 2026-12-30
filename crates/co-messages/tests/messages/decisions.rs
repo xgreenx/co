@@ -584,6 +584,53 @@ fn a_conversation_of_several_rows_is_told_all_that_it_lacks() -> Outcome {
     Ok(())
 }
 
+/// Break: go by the mark of a row wherever it was told, and the row's own conversation never has what was told beside another one.
+#[test]
+fn a_row_that_goes_back_to_its_own_conversation_is_told_what_that_lacks() -> Outcome {
+    let company = Company::open()?;
+    company.begins("developer", "developer")?;
+    let daemon = company.daemon()?;
+    let [a, b] = ["A", "B"].map(|row| company.work_on(row));
+    company.goes_on("developer", "of-b", &["B"])?;
+    daemon.works("local_developer", &[&b])?;
+    assert_eq!(daemon.new_for("developer")?, [""; 0]);
+
+    company.goes_on("developer", "of-a", &["A", "B"])?;
+    daemon.works("local_developer", &[&a, &b])?;
+    let standing = Reach::of(Level::Company, Ends::Replaced)?;
+    company.decide_for("all is plain", standing, None)?;
+    assert_eq!(daemon.new_for("developer")?, ["all is plain"]);
+
+    company.goes_on("developer", "of-b", &[])?;
+    let daemon = company.daemon()?;
+    daemon.works("local_developer", &[&b])?;
+    assert_eq!(daemon.new_for("developer")?, ["all is plain"]);
+    assert_eq!(daemon.new_for("developer")?, [""; 0], "once");
+    Ok(())
+}
+
+/// Break: take the least mark of all rows, and a row that comes from a conversation which heard less brings back what this one had.
+#[test]
+fn a_row_that_joins_a_conversation_brings_nothing_back() -> Outcome {
+    let company = Company::open()?;
+    company.begins("developer", "developer")?;
+    let daemon = company.daemon()?;
+    let [a, b] = ["A", "B"].map(|row| company.work_on(row));
+    for (conversation, row, action) in [("of-b", "B", &b), ("of-a", "A", &a)] {
+        company.goes_on("developer", conversation, &[row])?;
+        daemon.works("local_developer", &[action])?;
+        assert_eq!(daemon.new_for("developer")?, [""; 0]);
+    }
+    let standing = Reach::of(Level::Company, Ends::Replaced)?;
+    company.decide_for("all is plain", standing, None)?;
+    assert_eq!(daemon.new_for("developer")?, ["all is plain"]);
+
+    company.goes_on("developer", "of-a", &["A", "B"])?;
+    daemon.works("local_developer", &[&a, &b])?;
+    assert_eq!(daemon.new_for("developer")?, [""; 0]);
+    Ok(())
+}
+
 /// Breaks: go by what the member heard last, and a conversation that it takes over from another never has what came since that
 /// one's last look; or take another member's mark of a row as it is, and one that begins the row anew never has what the other
 /// heard in theirs.

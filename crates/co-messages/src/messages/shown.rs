@@ -30,6 +30,10 @@ pub struct DecisionsShown {
     /// line each.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<Action>,
+    /// What keeps the conversation that it was shown them in ([`Action::keeper`]); none where the staff log does not tell it, and
+    /// in the lines of older versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_by: Option<Action>,
     /// When.
     pub at: At,
 }
@@ -58,8 +62,26 @@ pub(crate) struct ShownTo {
 struct Marks {
     /// Its last line.
     last: DecisionsShown,
-    /// How far the conversation of each action holds those wider than for one task, by the action's place.
-    wide: HashMap<String, WideMark>,
+    /// How far its conversations hold those wider than for one task: by the place of each action that ran there, and by the place
+    /// of what keeps the conversation.
+    wide: HashMap<String, HashMap<Option<String>, WideMark>>,
+}
+
+impl Marks {
+    /// The newest one of the conversation that `keeper` keeps.
+    fn kept_by(&self, keeper: &Action) -> Option<WideMark> {
+        let keeper = Some(keeper.place());
+        let told = self.wide.values().filter_map(|told| told.get(&keeper));
+        told.max_by_key(|mark| mark.line).copied()
+    }
+
+    /// The one of the action at `place` in the conversation that is kept at `keeper`; where no line tells it, the least of that
+    /// action, which stood in other conversations.
+    fn at(&self, place: &str, keeper: &Option<String>) -> Option<WideMark> {
+        let told = self.wide.get(place)?;
+        let least = || told.values().min_by_key(|mark| mark.up_to);
+        told.get(keeper).or_else(least).copied()
+    }
 }
 
 /// How far a conversation holds those wider than for one task.
@@ -85,7 +107,9 @@ impl ShownTo {
         marks.last = shown.clone();
         if let (Some(action), Some(up_to)) = (&shown.action, shown.wide) {
             let line = self.lines;
-            marks.wide.insert(action.place(), WideMark { line, up_to });
+            let keeper = shown.kept_by.as_ref().map(Action::place);
+            let told = marks.wide.entry(action.place()).or_default();
+            told.insert(keeper, WideMark { line, up_to });
         }
     }
 
@@ -94,12 +118,23 @@ impl ShownTo {
         self.members.get(member).map(|marks| &marks.last)
     }
 
-    /// How far the conversation of `action` holds those wider than for one task, for `member` who goes on in it: as they were
-    /// shown them there, else as another member was, but no further than `member` heard anywhere, for it may be another
-    /// conversation. None where no line tells it.
-    pub(crate) fn wide_at(&self, member: &str, action: &Action) -> Option<WideMark> {
-        let place = action.place();
-        let at = |marks: &Marks| marks.wide.get(&place).copied();
+    /// How far `member` was shown those wider than for one task in the conversation that `keeper` keeps; none where no line tells
+    /// it.
+    pub(crate) fn wide_in(&self, member: &str, keeper: &Action) -> Option<WideMark> {
+        self.members.get(member)?.kept_by(keeper)
+    }
+
+    /// How far the conversation of `action`, which `keeper` keeps, holds those wider than for one task, for `member` who goes on
+    /// in it: as they were shown them at the action, else as another member was, but no further than `member` heard anywhere, for
+    /// it may be another conversation. None where no line tells it.
+    pub(crate) fn wide_at(
+        &self,
+        member: &str,
+        action: &Action,
+        keeper: Option<&Action>,
+    ) -> Option<WideMark> {
+        let (place, keeper) = (action.place(), keeper.map(Action::place));
+        let at = |marks: &Marks| marks.at(&place, &keeper);
         let own = self.members.get(member);
         own.and_then(at).or_else(|| {
             let others = self.members.values().filter_map(at);

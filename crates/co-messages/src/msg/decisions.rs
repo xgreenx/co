@@ -161,11 +161,11 @@ struct Look {
     log: Option<LogEnd>,
     /// The line of the last time; none for a member nothing was ever shown to.
     last: Option<DecisionsShown>,
-    /// How far the conversation that its chat runs holds those wider than for one task: the least that a line tells of what runs
-    /// there ([`StoreDecisions::least_mark`]). Where none does, or the chat keeps one conversation for all, as far as the member was shown them anywhere. None
-    /// where it never was.
+    /// How far the conversation that its chat runs holds those wider than for one task ([`StoreDecisions::mark_of`]). Where no
+    /// line tells it, or the chat keeps one conversation for all, as far as the member was shown them anywhere. None where it never
+    /// was.
     wide: Option<u64>,
-    /// Whether a line tells it of all that runs there.
+    /// Whether a line tells it of that conversation.
     is_marked: bool,
     shown: DecisionsShown,
     /// All that its chat runs, each of which the line is recorded for.
@@ -257,19 +257,22 @@ impl StoreDecisions {
         let (ledger, log) = self.ledger()?;
         let exchanged = self.is_exchanged(member)?;
         let roster = self.store.roster()?;
-        let (last, runs, (least, is_marked)) = self.room.read(|mailroom| {
+        let (last, runs, kept_by, (told, is_marked)) = self.room.read(|mailroom| {
             let last = mailroom.decisions_shown(member.as_str()).cloned();
             let runs: Vec<Action> = mailroom.run_by(member.as_str()).cloned().collect();
-            let marked = match exchanged && !runs.is_empty() {
-                true => StoreDecisions::least_mark(mailroom, &roster, (member, &runs)),
-                false => {
-                    let wide = last.as_ref().and_then(|last| last.wide);
-                    (wide, wide.is_some())
-                }
-            };
-            (last, runs, marked)
+            if !exchanged || runs.is_empty() {
+                let wide = last.as_ref().and_then(|last| last.wide);
+                return (last, runs, None, (wide, wide.is_some()));
+            }
+            let known = StoreDecisions::known(&roster, member);
+            // The mailroom may still stand where the chat ran another conversation.
+            let keeper = Action::keeper(known)
+                .filter(|_| runs.iter().all(|action| known.contains(action)));
+            let mark =
+                StoreDecisions::mark_of(mailroom, (known, keeper), (member, &runs));
+            (last, runs, keeper.cloned(), mark)
         });
-        let wide = least.or_else(|| last.as_ref()?.wide);
+        let wide = told.or_else(|| last.as_ref()?.wide);
         let (mut rows, plans) = self.rows(member)?;
         let stopped = match &roster.hold {
             Some(hold) => {
@@ -283,6 +286,7 @@ impl StoreDecisions {
             rows,
             wide: Some(ledger.lines()),
             action: None,
+            kept_by,
             at: At::exact(now),
         };
         Ok(Look {
@@ -298,28 +302,39 @@ impl StoreDecisions {
         })
     }
 
-    /// How far the conversation in which the chat of `member` runs `runs` holds the decisions wider than for one task, and
-    /// whether a line tells it of each of them. The least of these counts: one may have been told in another conversation. Where
-    /// one has no line, the newest of what ended in this conversation counts too.
-    fn least_mark(
-        mailroom: &Mailroom,
-        roster: &Roster,
-        (member, runs): (&CompanySession, &[Action]),
-    ) -> (Option<u64>, bool) {
+    /// All that the conversation knows which the chat of `member` runs.
+    fn known<'r>(roster: &'r Roster, member: &CompanySession) -> &'r [Action] {
         let session = member.as_str();
         let running = roster.running.get(session);
         let known = running.map(|one| roster.known_to(session, &one.conversation));
-        let known = known.unwrap_or_default();
-        let mark = |action: &Action| mailroom.wide_shown_at(session, action);
+        known.unwrap_or_default()
+    }
+
+    /// How far the conversation in which the chat of `member` runs `runs`, which has all this `known` and is kept by `keeper`,
+    /// holds the decisions wider than for one task, and whether a line tells it of that conversation. Where none does, the least
+    /// that the lines tell of `runs` counts, for they may have been told in another one; where one of those has no line, the
+    /// newest of what ended in this conversation counts too.
+    fn mark_of(
+        mailroom: &Mailroom,
+        (known, keeper): (&[Action], Option<&Action>),
+        (member, runs): (&CompanySession, &[Action]),
+    ) -> (Option<u64>, bool) {
+        let session = member.as_str();
+        let told = keeper.and_then(|keeper| mailroom.wide_shown_in(session, keeper));
+        if let Some(told) = told {
+            return (Some(told.up_to), true);
+        }
+        let mark = |action: &Action| mailroom.wide_shown_at(session, action, keeper);
         let marks: Vec<_> = runs.iter().map(mark).collect();
-        let is_marked = marks.iter().all(Option::is_some);
+        let has_all = marks.iter().all(Option::is_some);
         let ended = known
             .iter()
-            .filter(|action| !is_marked && !runs.contains(action))
+            .filter(|action| !has_all && !runs.contains(action))
             .filter_map(mark)
             .max_by_key(|mark| mark.line);
         let all = marks.into_iter().flatten().chain(ended);
-        (all.map(|mark| mark.up_to).min(), is_marked)
+        let least = all.map(|mark| mark.up_to).min();
+        (least, has_all && keeper.is_none())
     }
 
     /// Whether the chat of `member`, which goes from piece to piece, runs none now. Any other one would wait for good.
