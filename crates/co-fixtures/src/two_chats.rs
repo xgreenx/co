@@ -167,8 +167,7 @@ impl Chat {
         }
         let seen = home.cache("co/seen");
         fs::create_dir_all(&seen)?;
-        let path = quoted(&path.display().to_string());
-        let part = format!(r#"{{"mark":"{MARK}","transcript":{path},"length":0}}"#);
+        let part = format!(r#"{{"mark":"{MARK}","length":0}}"#);
         fs::write(seen.join(self.conversation), part + "\n")
     }
 
@@ -221,11 +220,11 @@ impl Versions {
         })
     }
 
-    /// What the reader's kept look at the first version holds, as the file beside its review's form does.
+    /// What the reader's kept look at the first version holds, as the file of its conversation does.
     pub fn kept(&self) -> String {
-        let (head, base, conversation) = (&self.first, &self.base, READER.conversation);
+        let (head, base) = (&self.first, &self.base);
         format!(
-            r#"{{"conversation":"{conversation}","before":null,"last":{{"head":"{head}","base":"{base}","known":{{
+            r#"{{"before":null,"last":{{"head":"{head}","base":"{base}","known":{{
                 "lines":{{"{FILE}":[[1,5]]}},"added":{{"{FILE}":[[3,4]]}},"removed":{{}},"pieces":[],"told":[],
                 "placed":{{}},"changed":["{FILE}"]}},"parts":[["{MARK}"]]}}}}"#
         )
