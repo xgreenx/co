@@ -169,6 +169,7 @@ use co_messages::{
     },
     msg::{
         answer_files::NoteFilesRoute,
+        asleep::HandsRoute,
         decisions::{
             DecisionsAsk,
             DecisionsRoute,
@@ -224,6 +225,7 @@ use co_store::{
     roster::{
         Change,
         FOLDER,
+        InHand,
         Rest,
     },
     store::{
@@ -584,6 +586,7 @@ impl Case {
         stand_in.serve(
             move |asked: Request<Option<Written>>| match (asked.route.as_str(), asked.ask, &refusal) {
                 (StandsRoute::NAME, _, _) => Answer::of(&stands),
+                (HandsRoute::NAME, _, _) => Answer::of(&BTreeMap::<String, InHand>::new()),
                 (SendRoute::NAME, Some(_), Some(refusal)) => Answer::refused(refusal),
                 (SendRoute::NAME, Some(Written::Message(outgoing)), None) => Answer::of(&taken.take(outgoing)),
                 (ResolveRoute::NAME, Some(Written::Resolution(resolve)), None) => Answer::of(&taken.resolve(resolve)),

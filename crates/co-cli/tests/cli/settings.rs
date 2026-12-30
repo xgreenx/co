@@ -3208,6 +3208,9 @@ fn a_size_names_roles_of_the_company_alone() -> Outcome {
     let (home, env) = (Home::at(checkout.1.path()), Env::current());
     let small = "[small]\nothers = 0\nroles = { manager = 1, develper = 2 }\n";
     fs::write(root.join("build/sizes.toml"), small)?;
+    let roles = root.join("build/roles.toml");
+    let lead = "\n[role.team-lead]\ncard = \"manager\"\nmodel = \"opus\"\ntools = []\ndescription = \"Leads.\"\nread = []\n";
+    fs::write(&roles, fs::read_to_string(&roles)? + lead)?;
     let found = Found::at(root, &home, &env, &StaffRoll::Unread)?;
     let sizes = |fault: &&String| fault.contains("sizes.toml");
     assert_eq!(
