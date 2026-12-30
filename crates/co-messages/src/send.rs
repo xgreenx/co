@@ -417,8 +417,23 @@ impl Sending {
         if let Some(pr) = &asked {
             self.settled_meanwhile(pr);
         }
-        // Judged with no lock held, and only for a parked wait: a stop is read from the members' transcripts.
-        let company = parked.contains(&true).then(|| self.hearing.look());
+        let rests = |member: &CompanySession| reach.directory.resting(member.as_str());
+        // Judged with no lock held, and only for a parked wait or a member at rest: a stop is read from the members' transcripts.
+        let judged = parked.contains(&true)
+            || sessions.iter().any(|member| rests(member).is_some());
+        let company = judged.then(|| self.hearing.look());
+        let sleeps = |member: &CompanySession| {
+            let rest = rests(member)?;
+            let asleep = company
+                .as_ref()
+                .is_some_and(|company| company.asleep(member));
+            asleep.then(|| {
+                format!(
+                    "asleep: it {}, and reads this once `co staff rest {} --end` ends that",
+                    rest.limit, rest.name
+                )
+            })
+        };
         // When `member`'s parked wait has the message due; none where something but a quiet window keeps it back.
         let opens = |member: &CompanySession| {
             let company = company
@@ -447,7 +462,8 @@ impl Sending {
                         .directory
                         .former
                         .contains_key(session.as_str())
-                        .then(|| "off the staff: no member reads it".to_owned()),
+                        .then(|| "off the staff: no member reads it".to_owned())
+                        .or_else(|| sleeps(&session)),
                     session,
                 }
             })
@@ -570,8 +586,18 @@ impl Reach {
             if able.is_empty() {
                 let kept: Vec<String> =
                     passed_over.iter().map(PassedOver::to_string).collect();
+                let holders = self.directory.holders(address);
+                let rests = holders
+                    .into_iter()
+                    .any(|member| self.directory.resting(member).is_some());
+                let end = match rests {
+                    true => {
+                        " One at rest reads it once `co staff rest <name> --end` ends that."
+                    }
+                    false => "",
+                };
                 return Err(Refusal::new(format!(
-                    "no standing {} takes this: {}; send it to a member by name.",
+                    "no standing {} takes this: {}; send it to a member by name.{end}",
                     called(address),
                     kept.join("; ")
                 )));

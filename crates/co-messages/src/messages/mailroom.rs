@@ -1189,6 +1189,13 @@ impl Mailroom {
         open.filter_map(|(member, ask)| Some((member, &ask.sent, ask.in_hands()?)))
     }
 
+    /// Each ask that its member has not read, with the member.
+    pub(crate) fn unread_asks(&self) -> impl Iterator<Item = (&str, &Sent)> {
+        let unread = self.open_asks().into_iter();
+        let unread = unread.filter(|(_, ask)| ask.read.is_none());
+        unread.map(|(member, ask)| (member, &ask.sent))
+    }
+
     /// The messages at `since` or later, in the order logged, as far back as
     /// [`TrafficRoute::WINDOW`](crate::traffic::TrafficRoute::WINDOW) before the last one.
     pub(crate) fn lately(&self, since: At) -> Vec<MessageId> {

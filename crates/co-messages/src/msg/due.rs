@@ -38,7 +38,10 @@ use crate::{
         record::Sent,
         room::Room,
     },
-    msg::window::Window,
+    msg::{
+        asleep::Sleepers,
+        window::Window,
+    },
 };
 
 /// `msg.due`'s answer over the daemon's mailroom, served to any peer of the daemon's socket: the ringer runs as no
@@ -49,6 +52,8 @@ pub struct Ringing {
     pub room: Arc<Room>,
     /// Who the members are, for each recipient's name.
     pub staff: Arc<dyn Staff>,
+    /// Which members sleep, whom no ring goes to.
+    pub sleepers: Sleepers,
     /// The daemon's clock, which `until` is read against.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
@@ -58,6 +63,7 @@ impl Ringing {
     /// `ask.served`, else at `ask.until`, waiting no longer than
     /// [`WaitRoute::POLL`]. An `until` already past answers at once. A member is due once its quiet window
     /// ([`Window`]) ends, and a notice once it lay unread for [`OVERDUE`]; `opens` is when the next of these comes. A
+    /// member that sleeps ([`Sleepers`]) is due nothing. A
     /// recipient keyed by no session, as the log's rows from before members had ids are, has no member to ring and is
     /// left out.
     pub fn due(&self, ask: DueAsk) -> Result<DueSet, Refusal> {
@@ -68,7 +74,7 @@ impl Ringing {
         let reach = self.staff.reach()?;
         let directory = &reach.directory;
         let room = &self.room;
-        let (seq, windows) = room
+        let (seq, mut windows) = room
             .wait(Instant::now() + wait, |mailroom| {
                 (mailroom.seq() > ask.after || room.served() > ask.served)
                     .then(|| (mailroom.seq(), Self::windows(mailroom, directory)))
@@ -76,6 +82,9 @@ impl Ringing {
             .unwrap_or_else(|| {
                 room.read(|mailroom| (mailroom.seq(), Self::windows(mailroom, directory)))
             });
+        let members = windows.iter().map(|unread| unread.session.as_str());
+        let asleep = self.sleepers.among(directory, members);
+        windows.retain(|unread| !asleep.contains(unread.session.as_str()));
         let served = room.served();
         let now = At::from(self.clock.now());
         let opens = windows.iter().flat_map(|unread| unread.opens(now)).min();

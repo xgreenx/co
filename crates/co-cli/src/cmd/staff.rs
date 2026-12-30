@@ -54,9 +54,12 @@ use co_messages::{
         StandsRoute,
         Told,
     },
-    msg::decisions::{
-        DecisionsAsk,
-        DecisionsRoute,
+    msg::{
+        asleep::HandsRoute,
+        decisions::{
+            DecisionsAsk,
+            DecisionsRoute,
+        },
     },
     queue::{
         Item,
@@ -107,8 +110,10 @@ use co_store::{
         Hire,
         Proof,
         Quieted,
+        Resizing,
         Roster,
         Session,
+        Sizes,
     },
     stamp::UtcDay as _,
     store::{
@@ -268,6 +273,9 @@ pub enum StaffCommand {
     /// put a member to rest, or end its rest: at rest it gets no look, row, review or reminder of a later look (manager or
     /// team lead)
     Rest(RestArgs),
+    /// make the company one of its sizes: so many members of each role take work, the others rest once they are done with
+    /// what they have in hand; without a name, the sizes (manager or team lead)
+    Size(SizeArgs),
 }
 
 /// `co staff list`.
@@ -295,7 +303,8 @@ impl CliCommand for StaffArgs {
                 | StaffCommand::Fire(_)
                 | StaffCommand::Persona(_)
                 | StaffCommand::Quiet(_)
-                | StaffCommand::Rest(_),
+                | StaffCommand::Rest(_)
+                | StaffCommand::Size(_),
             ) => QueueCheck::Forward,
             // The owner's hold and its lift run whatever waits in the manager's queue.
             StaffArgs::Staff(
@@ -403,6 +412,7 @@ impl CliCommand for StaffArgs {
             }
             StaffArgs::Staff(StaffCommand::Quiet(quiet)) => quiet.run(ctx, &checked),
             StaffArgs::Staff(StaffCommand::Rest(rest)) => rest.run(ctx, &checked),
+            StaffArgs::Staff(StaffCommand::Size(size)) => size.run(ctx, &checked),
             StaffArgs::Staff(StaffCommand::Hold(hold)) => {
                 let words = {
                     // Words that let rows go on are read as a lift's: a line to one member never loosens the stop of all.
@@ -585,6 +595,8 @@ const BEGAN: &str = "began";
 const QUIET: &str = "quiet";
 /// The staff log's kind of a line on a member's rest.
 const REST: &str = "rest";
+/// The staff log's kind of the lines that make the company another size.
+const SIZE: &str = "size";
 
 /// `co staff quiet`: how this machine's builds go.
 #[derive(Debug, Args)]
@@ -667,10 +679,69 @@ impl RestArgs {
         })?;
         ctx.out.print(match because {
             Some(_) => format!(
-                "{name} rests: a message by its name alone reaches it. `co staff rest {name} --end` ends it\n"
+                "{name} rests once it is done with what it has in hand: its messages wait until `co staff rest {name} --end`\n"
             ),
             None => format!("{name} gets work again\n"),
         })?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// `co staff size`: how many members of each role take work.
+#[derive(Debug, Args)]
+pub struct SizeArgs {
+    /// the size, one of sizes.toml's; without it, each size with its numbers
+    pub name: Option<String>,
+    /// a member who stays before all others of its role; may be given again
+    #[arg(long, value_name = "MEMBER", requires = "name")]
+    pub keep: Vec<String>,
+    /// say who would stay and who would rest, and change nothing
+    #[arg(long, requires = "name")]
+    pub dry_run: bool,
+}
+
+impl SizeArgs {
+    /// Writes who stays and who rests to the staff log, and prints it.
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: &Checked<StaffArgs>,
+    ) -> Result<ExitCode, Refusal> {
+        let SizeArgs {
+            name,
+            keep,
+            dry_run,
+        } = self;
+        let company = &ctx.company;
+        let store = company.store(checked)?;
+        let (_, me) =
+            company.seated(store, &[MANAGER, TEAM_LEAD], "the company's size belongs")?;
+        let sizes = Sizes::of(company.build())?.ok_or_else(|| {
+            Refusal::new(format!("no build/{} names a size", Sizes::FILE))
+        })?;
+        let Some(name) = name else {
+            ctx.out.print(sizes.to_string())?;
+            return Ok(ExitCode::SUCCESS);
+        };
+        let resizing = Resizing {
+            name: &name,
+            size: sizes.size(&name)?,
+            keep: &keep.into_iter().collect(),
+            limits: &company.build().limits()?,
+            hands: &daemon::ask::<HandsRoute>(company.daemon()?, &(), ANSWER)?,
+        };
+        let resized = match dry_run {
+            true => {
+                let roster = store.reading().roster()?;
+                resizing.of(&roster)?
+            }
+            false => store.write(|write| {
+                let resized = resizing.of(&Roster::of(write)?)?;
+                write.add_rows(&resized.lines(&me, company.now()), SIZE)?;
+                Ok::<_, Refusal>(resized)
+            })?,
+        };
+        ctx.out.print(resized.to_string())?;
         Ok(ExitCode::SUCCESS)
     }
 }

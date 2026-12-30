@@ -93,6 +93,7 @@ impl Desk {
             name: name.to_owned(),
             by: MANAGER.to_owned(),
             why: "little is left of its plan".to_owned(),
+            size: None,
         });
         self.roster(rest, "staff rest");
     }

@@ -58,6 +58,10 @@ use co_fixtures::{
     clock::Hands,
     member_name,
     settings::configured,
+    staff::{
+        NOON,
+        rest,
+    },
 };
 use co_messages::{
     answer::{
@@ -211,6 +215,7 @@ impl Secrets for Tokens {
 struct Keeps {
     held: bool,
     kept: BTreeSet<String>,
+    asleep: BTreeSet<String>,
     quiet: Duration,
 }
 
@@ -248,6 +253,10 @@ impl Heard for &Ear {
 
     fn in_wake(&self, _: &CompanySession) -> bool {
         panic!("a send asks whether the member is kept, not which keeps it")
+    }
+
+    fn asleep(&self, member: &CompanySession) -> bool {
+        self.keeps().asleep.contains(member.as_str())
     }
 
     fn kept(&self, member: &CompanySession) -> bool {
@@ -1114,7 +1123,7 @@ fn an_ask_to_a_role_passes_over_who_was_put_to_rest() {
         let mut reach = desk.staff.0.lock().unwrap_or_else(|e| panic!("{e}"));
         Arc::make_mut(&mut reach.directory).rests = members
             .iter()
-            .map(|member| (member.to_string(), "at rest since noon (a test)".to_owned()))
+            .map(|member| (member.to_string(), rest(member, NOON)))
             .collect();
     };
     desk.ask("dev-b", "first, this one")
@@ -1125,7 +1134,7 @@ fn an_ask_to_a_role_passes_over_who_was_put_to_rest() {
         dispatched(desk.ask("developer", "please write the parser")),
         (
             names("dev-b"),
-            vec!["dev-a is at rest since noon (a test)".to_owned()]
+            vec![format!("dev-a is at rest since {NOON} (a test)")]
         )
     );
     assert_eq!(
@@ -1136,7 +1145,31 @@ fn an_ask_to_a_role_passes_over_who_was_put_to_rest() {
     let refused = desk
         .ask("developer", "please write the lexer")
         .expect_err("nobody takes it");
-    assert!(refused.contains("dev-b is at rest since noon"), "{refused}");
+    assert!(
+        refused.contains("dev-b is at rest since 2026-12-17"),
+        "{refused}"
+    );
+}
+
+/// Breaks: say nothing of the sleep to the sender; or say it of a member at rest that still ends its row.
+#[test]
+fn a_sender_hears_that_the_member_sleeps_and_not_that_one_ends_its_row() {
+    let desk = Desk::new();
+    let rest = (DEV_A.to_owned(), rest(DEV_A, NOON));
+    let mut reach = desk.staff.0.lock().unwrap_or_else(|e| panic!("{e}"));
+    Arc::make_mut(&mut reach.directory).rests = [rest].into();
+    drop(reach);
+    let deaf = || {
+        let sent = desk.ask("dev-a", "are you there?");
+        let sent = sent.unwrap_or_else(|e| panic!("{e}"));
+        sent.to.into_iter().find_map(|to| to.deaf)
+    };
+    assert_eq!(deaf(), None);
+    desk.hearing.keeps().asleep = [DEV_A.to_owned()].into();
+    let told = format!(
+        "asleep: it is at rest since {NOON} (a test), and reads this once `co staff rest dev-a --end` ends that"
+    );
+    assert_eq!(deaf(), Some(told));
 }
 
 /// Breaks: choose the author of the change that an ask to its role links, the first with nothing to read; refuse the ask

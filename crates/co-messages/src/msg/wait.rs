@@ -82,9 +82,13 @@ pub trait Heard {
     /// Whether a watcher's wake of `member`'s session runs now, which has its messages, or cannot be told.
     fn in_wake(&self, member: &CompanySession) -> bool;
 
-    /// Whether something keeps `member` from its mail now: a watcher's wake of its session, or a person's stop of it.
+    /// Whether `member` sleeps: it was put to rest and has no work in hand.
+    fn asleep(&self, member: &CompanySession) -> bool;
+
+    /// Whether something keeps `member` from its mail now: its sleep, a watcher's wake of its session, or a person's stop
+    /// of it.
     fn kept(&self, member: &CompanySession) -> bool {
-        self.in_wake(member) || self.stopped(member)
+        self.asleep(member) || self.in_wake(member) || self.stopped(member)
     }
 }
 
@@ -125,8 +129,8 @@ impl Wait {
     }
 
     /// One look at the asking member's unread messages at `now`: the heard ones, once one that prompts is past the
-    /// member's quiet window and [`GRACE`], or at once when `all` are due, while neither a stop nor a wake keeps the
-    /// member. A notice that rides never ends a wait alone, and rides with one that does: while no message that prompts
+    /// member's quiet window and [`GRACE`], or at once when `all` are due, while neither its sleep, a stop nor a wake keeps
+    /// the member. A notice that rides never ends a wait alone, and rides with one that does: while no message that prompts
     /// is unread, nothing of the company is read.
     fn look(
         &self,

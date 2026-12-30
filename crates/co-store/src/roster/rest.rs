@@ -1,4 +1,4 @@
-//! Members put to rest: `co` offers them no work until somebody calls them by name.
+//! Members put to rest: `co` offers them no work until somebody ends their rest.
 
 use std::fmt;
 
@@ -17,8 +17,8 @@ use super::{
     Roster,
 };
 
-/// A member put to rest: it gets no look, no free row, no call for a review and no reminder of a later look. A message
-/// to it by name still reaches it.
+/// A member put to rest: it gets no look, no free row, no call for a review and no reminder of a later look. It
+/// ends what it has in hand; from then on its messages wait unread until its rest ends.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rest {
     /// Since when.
@@ -29,6 +29,10 @@ pub struct Rest {
     pub by: String,
     /// Why.
     pub why: String,
+    /// The size of the company that has no place for the member; none where somebody put this one to rest, whom no size
+    /// brings back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<String>,
 }
 
 /// The end of a member's rest.
@@ -72,6 +76,7 @@ impl Roster {
             name: member.name.clone(),
             by: by.to_owned(),
             why: why.to_owned(),
+            size: None,
         }))
     }
 

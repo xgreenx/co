@@ -57,10 +57,12 @@ use proof::{
 mod callers;
 mod directory;
 mod hire;
+mod in_hand;
 mod proof;
 mod rest;
 mod seating;
 mod session;
+mod size;
 mod started;
 mod stop;
 
@@ -71,6 +73,10 @@ pub use directory::{
     Former,
 };
 pub use hire::Hire;
+pub use in_hand::{
+    InHand,
+    Nearness,
+};
 pub use proof::Proof;
 pub use rest::{
     Rest,
@@ -83,6 +89,15 @@ pub use seating::{
 pub use session::{
     Session,
     SessionError,
+};
+pub use size::{
+    Every,
+    Places,
+    Resized,
+    Resizing,
+    Size,
+    Sizes,
+    Unmanaged,
 };
 pub use started::StartedPrograms;
 pub use stop::{

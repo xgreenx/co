@@ -131,7 +131,8 @@ fn a_row_its_member_took_stands_still_until_a_request_a_wait_or_a_run_moves_it()
     Ok(())
 }
 
-/// Breaks: leave out a member whose only row has an open request, or count one without a row.
+/// Breaks: leave out a member whose only row has an open request, or count one without a row; or count a row that nobody
+/// took as one in work.
 #[test]
 fn a_member_with_an_open_request_has_work_as_one_with_a_row_to_write() -> Outcome {
     let desk = Desk::open()?;
@@ -148,9 +149,17 @@ fn a_member_with_an_open_request_has_work_as_one_with_a_row_to_write() -> Outcom
         Ok(sessions.into_iter().collect())
     };
     assert_eq!(with_rows()?, ["local_dev-row", "local_dev-two"]);
+    let in_work = || -> Outcome<Vec<String>> {
+        let roster = Roster::of(desk.store())?;
+        let hands = desk.co("dev-row").in_hand(&roster)?.into_iter();
+        let busy = hands.filter(|(_, hand)| !hand.is_empty());
+        Ok(busy.map(|(session, _)| session).collect())
+    };
+    assert_eq!(in_work()?, Vec::<String>::new(), "nobody took a row");
     let task: TaskId = desk.task.parse()?;
     let mut co = desk.co("dev-row");
     co.take(&task, "A")?;
+    assert_eq!(in_work()?, ["local_dev-row"], "it writes its row");
     desk.linked_to(&desk.task, pr!(21))?;
     let begun = co.open_row(&task, "A")?;
     co.row_of(&task, &pull(pr!(21)), Some(begun))?;
@@ -160,6 +169,7 @@ fn a_member_with_an_open_request_has_work_as_one_with_a_row_to_write() -> Outcom
         "its request is open"
     );
     assert_eq!(with_rows()?, ["local_dev-row", "local_dev-two"]);
+    assert_eq!(in_work()?, ["local_dev-row"], "its request is open");
     Ok(())
 }
 
