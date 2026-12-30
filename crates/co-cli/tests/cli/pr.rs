@@ -48,7 +48,7 @@ use co_cli::cmd::{
         ReviewsIn,
     },
     hook::{
-        last::LastAct,
+        lines::Lines,
         post::Conversation,
     },
     run::start::QUEUED,
@@ -3947,10 +3947,9 @@ impl Unshown<'_> {
 fn a_verdict_that_is_recorded_can_end_the_turn() -> Result<(), Box<dyn Error>> {
     let case = Case::new();
     let change = case.unshown();
-    let last = LastAct::of(
-        &Home::at(case.home.path()),
-        &"claude-developer".parse::<Conversation>()?,
-    );
+    let conversation: Conversation = "claude-developer".parse()?;
+    let lines = Lines::of(&Home::at(case.home.path()));
+    let is_last = || lines.take_last(&conversation, Timestamp::UNIX_EPOCH);
     let at = change.checkout.path();
     let verdict = |sha: &str, more: &[&str]| {
         let review = ["--findings", &change.review];
@@ -3959,12 +3958,12 @@ fn a_verdict_that_is_recorded_can_end_the_turn() -> Result<(), Box<dyn Error>> {
     };
     let refused = verdict(&"b".repeat(40), &["--last"]);
     assert_ne!(refused.code, Some(0), "{}", refused.out);
-    assert!(!last.take(), "it was refused");
+    assert!(!is_last()?, "it was refused");
     let recorded = verdict(&change.head, &["--last"]);
     assert_eq!(recorded.code, Some(0), "{}{}", recorded.out, recorded.err);
-    assert!(last.take(), "it is recorded: {}", recorded.out);
+    assert!(is_last()?, "it is recorded: {}", recorded.out);
     let recorded = verdict(&change.head, &[]);
-    assert!(!last.take(), "{}{}", recorded.out, recorded.err);
+    assert!(!is_last()?, "{}{}", recorded.out, recorded.err);
     Ok(())
 }
 

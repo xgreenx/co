@@ -30,7 +30,7 @@ use std::{
 
 use co_cli::cmd::hook::{
     NOTED,
-    last::LastAct,
+    lines::Lines,
     post::Conversation,
 };
 use co_core::{
@@ -38,6 +38,7 @@ use co_core::{
     Build,
     Decision,
     Home,
+    MergesWithoutOwner,
     PrRow,
     PullRequestRef,
     Refusal,
@@ -82,6 +83,7 @@ use co_watch::{
         news::Bell,
     },
 };
+use jiff::Timestamp;
 use tempfile::TempDir;
 
 use super::{
@@ -227,13 +229,14 @@ fn a_request_is_handed_in_by_its_form_alone() -> Result<(), Box<dyn Error>> {
     };
     let request: PullRequestRef = NEW.parse()?;
     let conversation: Conversation = "claude-developer".parse()?;
-    let last = LastAct::of(&Home::at(case.home.path()), &conversation);
+    let lines = Lines::of(&Home::at(case.home.path()));
+    let is_last = || lines.take_last(&conversation, Timestamp::UNIX_EPOCH);
     let nothing_is_written = |ran: &Ran| {
         let told = format!("{}{}", ran.out, ran.err);
         assert!(!case.task().prs.contains_key(&request), "{told}");
         assert_eq!(case.written(), Vec::<String>::new(), "{told}");
         assert!(case.sent.lock().expect("the messages").is_empty(), "{told}");
-        assert!(!last.take(), "the turn ends: {told}");
+        assert!(!is_last().expect("the note"), "the turn ends: {told}");
     };
 
     let first = hand();
@@ -268,7 +271,7 @@ fn a_request_is_handed_in_by_its_form_alone() -> Result<(), Box<dyn Error>> {
         "{}",
         handed.out
     );
-    assert!(last.take(), "the turn goes on");
+    assert!(is_last()?, "the turn goes on");
 
     assert_eq!(
         fs::read_to_string(case.text())?.trim(),
@@ -298,6 +301,47 @@ fn a_request_is_handed_in_by_its_form_alone() -> Result<(), Box<dyn Error>> {
     assert_eq!(written.len(), 2, "{written:?}");
     assert!(written[0].starts_with("pr edit "), "{written:?}");
     assert_eq!(written[1], format!("pr ready {NEW}"));
+    Ok(())
+}
+
+/// Break: end the turn behind a review that asked its author for the owner's decision.
+#[test]
+fn a_hand_in_that_asks_its_author_for_more_ends_no_turn() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    case.plans_a_lock()?;
+    let asks = MergesWithoutOwner {
+        on: false,
+        decision: None,
+        word: None,
+    };
+    let lead = session("local_team-lead");
+    case.folder.append(&case.task, &lead, asks.into(), None)?;
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    let head = checkout.commit("a.txt", "two\n");
+    case.gh(&head, &base);
+    case.tells_of_a_draft()?;
+    let row = format!("{}/Lock", case.task);
+    let words = ["pr", "hand", NEW, "--row", &row, "--last"];
+    let hand = || case.co("developer", &words, &checkout.path());
+    let told = hand().out;
+    let form = told
+        .lines()
+        .find_map(|line| line.split_once(" is the form of "));
+    let (form, _) = form.ok_or_else(|| format!("no form: {told}"))?;
+    let mut text = fs::read_to_string(form)?;
+    for (blank, said) in SAID {
+        text = text.replace(blank, said);
+    }
+    fs::write(form, text)?;
+    let handed = hand();
+    assert_eq!(handed.code, Some(0), "{}{}", handed.out, handed.err);
+    let asked = "Name the decision that it goes by";
+    assert!(handed.out.contains(asked), "{}", handed.out);
+    let lines = Lines::of(&Home::at(case.home.path()));
+    let conversation = "claude-developer".parse()?;
+    assert!(!lines.take_last(&conversation, Timestamp::UNIX_EPOCH)?);
     Ok(())
 }
 

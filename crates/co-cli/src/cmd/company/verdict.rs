@@ -134,7 +134,6 @@ use crate::{
     cmd::{
         callers::InClone,
         doers::FetchesAs as _,
-        hook::last::LastAct,
         msg::{
             ANSWER,
             BodyFile,
@@ -218,8 +217,9 @@ pub(crate) struct Said {
     /// `1=once <why it was a single case>`.
     #[arg(long = "met", value_name = "number=note|fault what|once why")]
     pub met: Vec<MetAnswer>,
-    /// End your turn with this call once the verdict is recorded: write nothing after it. The turn goes on where something still
-    /// waits for you.
+    /// End your turn with this call once the verdict is recorded: write nothing after it, and call nothing beside it. The turn
+    /// goes on where something still waits for you. What you wrote before the call is not looked through for questions to the
+    /// owner.
     #[arg(long)]
     pub last: bool,
 }
@@ -268,7 +268,10 @@ impl Command for VerdictArgs {
         let store = ctx.company.store(&checked)?;
         match self.judged(&ctx.company, store)? {
             Judged::Form(form) => ctx.run(*form),
-            given @ Judged::Given(_) => given.on_github(ctx, &checked),
+            given @ Judged::Given(_) => {
+                given.on_github(ctx, &checked)?;
+                Ok(ExitCode::SUCCESS)
+            }
         }
     }
 }
@@ -287,9 +290,9 @@ impl Judged {
         self,
         ctx: &mut Context<'_>,
         checked: &Checked<C>,
-    ) -> Result<ExitCode, Refusal> {
+    ) -> Result<Leaves, Refusal> {
         let place = &ctx.company;
-        let last = LastAct::begun(place, self.is_last());
+        let is_last = self.is_last();
         let github = place.github()?.with_reserve();
         let reads = VerdictReads {
             github: &github,
@@ -297,12 +300,10 @@ impl Judged {
             source: Source::github(place.build().fetches_as()),
         };
         let leaves = self.record(place, place.store(checked)?, reads, &mut *ctx.out)?;
-        if let Some(last) = last
-            && leaves == Leaves::Nothing
-        {
-            last.note();
+        if is_last && leaves == Leaves::Nothing {
+            place.note_last_act();
         }
-        Ok(ExitCode::SUCCESS)
+        Ok(leaves)
     }
 
     /// Whether its giver's turn ends with it.

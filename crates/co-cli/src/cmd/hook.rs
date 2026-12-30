@@ -17,7 +17,7 @@ pub mod call;
 pub mod compact;
 pub mod failed;
 pub mod heard;
-pub mod last;
+mod last;
 pub mod lines;
 pub mod long;
 pub mod longrun;
@@ -91,7 +91,10 @@ use std::{
     },
     path::PathBuf,
     process::ExitCode,
-    time::Duration,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 use thiserror::Error;
 
@@ -292,6 +295,36 @@ pub enum Allowed {
     Unanswered(#[source] Unanswered),
 }
 
+/// What ends a turn.
+#[derive(Clone, Copy, Debug)]
+enum EndsBy {
+    /// The model's last words.
+    Words,
+    /// The turn's last act; no question of the daemon waits past `until`.
+    Act { until: Instant },
+}
+
+impl EndsBy {
+    /// How long the next ask of the daemon waits.
+    fn deadline(self) -> Duration {
+        match self {
+            EndsBy::Words => DEADLINE,
+            EndsBy::Act { until } => {
+                DEADLINE.min(until.saturating_duration_since(Instant::now()))
+            }
+        }
+    }
+}
+
+/// What comes behind the last act of a turn.
+#[derive(Debug)]
+pub(crate) enum After {
+    /// The turn ends.
+    Ends,
+    /// It goes on, with what the member reads of why, where the results of its calls do not tell.
+    GoesOn(Option<String>),
+}
+
 impl StopHook {
     /// Prints the block, or nothing. Every failure lets the turn end, with one line on standard error, so the hook
     /// never traps a session.
@@ -302,7 +335,7 @@ impl StopHook {
             .map_err(Allowed::Unread)
             .and_then(|_| {
                 self.replied(ctx, &text);
-                self.decide(ctx, &text)
+                self.decide(ctx, &text, EndsBy::Words)
             });
         match decided {
             Ok(None) => {}
@@ -342,7 +375,12 @@ impl StopHook {
     }
 
     /// What the caller reads when its turn goes on; none when it ends.
-    fn decide(&self, ctx: &Context<'_>, text: &str) -> Result<Option<String>, Allowed> {
+    fn decide(
+        &self,
+        ctx: &Context<'_>,
+        text: &str,
+        by: EndsBy,
+    ) -> Result<Option<String>, Allowed> {
         let input: StopInput = serde_json::from_str(text).map_err(Allowed::Garbled)?;
         if input.session_id.is_some() {
             let walked = crate::Company::user_records()
@@ -354,11 +392,13 @@ impl StopHook {
         let daemon = desk.daemon()?.restarting_within(Duration::ZERO);
         // This turn ended normally, so its plan answers: the ringer rings again the sessions a usage limit stopped, and
         // no ring wakes this one for a message the turn read. A daemon that cannot count it fails the queue's ask below
-        // too, which says so.
-        ask::<EndedRoute>(&daemon, &(), DEADLINE).ok();
+        // too, which says so. Behind an act the model has answered nothing yet, and the turn may go on.
+        if let EndsBy::Words = by {
+            ask::<EndedRoute>(&daemon, &(), by.deadline()).ok();
+        }
         let unlisted = self.unlisted(ctx, &input);
         // The owner's hold and a person's stop each say to end the turn: a block on unread lines would trap the member.
-        if ask::<StandsRoute>(&daemon, &(), DEADLINE)
+        if ask::<StandsRoute>(&daemon, &(), by.deadline())
             .map_err(Allowed::Unanswered)?
             .is_some()
         {
@@ -368,13 +408,13 @@ impl StopHook {
         if input.stop_hook_active {
             let parts: Vec<String> = asked
                 .into_iter()
-                .chain(input.next_piece(ctx, &daemon))
+                .chain(input.next_piece(ctx, &daemon, by))
                 .collect();
             return Ok((!parts.is_empty()).then(|| parts.join(GAP)));
         }
         let mut open =
-            ask::<OpenRoute>(&daemon, &(), DEADLINE).map_err(Allowed::Unanswered)?;
-        let due = input.due(&daemon);
+            ask::<OpenRoute>(&daemon, &(), by.deadline()).map_err(Allowed::Unanswered)?;
+        let due = input.due(&daemon, by);
         if due.as_ref().is_some_and(Due::clears) {
             // The empty conversation reads them.
             open.retain(|item| !matches!(item, Item::Unread { .. }));
@@ -383,7 +423,7 @@ impl StopHook {
         if !open.iter().any(Item::holds_a_turn) {
             let parts: Vec<String> = asked
                 .into_iter()
-                .chain(input.goes_on(ctx, &daemon, due.as_ref()))
+                .chain(input.goes_on(ctx, &daemon, due.as_ref(), by))
                 .collect();
             return Ok((!parts.is_empty()).then(|| parts.join(GAP)));
         }
@@ -403,7 +443,7 @@ impl StopHook {
                     settings: SettingsStamp::in_env(ctx.company.env()),
                 };
                 // A daemon that does not say what they hold leaves each named in the list.
-                ask::<PostRoute>(&daemon, &asked, DEADLINE)
+                ask::<PostRoute>(&daemon, &asked, by.deadline())
                     .map_or_else(|_| Shown::default(), |posted| posted.shown)
             }
             false => Shown::default(),
@@ -427,9 +467,34 @@ impl StopHook {
             .into_iter()
             .chain(list)
             .chain(asked)
-            .chain(input.goes_on(ctx, &daemon, due.as_ref()))
+            .chain(input.goes_on(ctx, &daemon, due.as_ref(), by))
             .collect();
         Ok(Some(parts.join(GAP)))
+    }
+
+    /// What comes behind the last act of a turn, whose hook input is `text`: the turn ends where [`StopHook::decide`] would let it
+    /// end and every message is read. One that a call beside the act brought is not, though the transcript holds it: the model
+    /// answered nothing since. The questions end at `until`.
+    pub(crate) fn behind_last_act(
+        &self,
+        ctx: &Context<'_>,
+        text: &str,
+        until: Instant,
+    ) -> Result<After, Allowed> {
+        let by = EndsBy::Act { until };
+        let desk = Desk::of(ctx.company.env(), ctx.company.build())?;
+        let daemon = desk.daemon()?.restarting_within(Duration::ZERO);
+        let open =
+            ask::<OpenRoute>(&daemon, &(), by.deadline()).map_err(Allowed::Unanswered)?;
+        if open.iter().any(|item| matches!(item, Item::Unread { .. })) {
+            return Ok(After::GoesOn(None));
+        }
+        let reason = self.decide(ctx, text, by)?;
+        if reason.is_some() {
+            return Ok(After::GoesOn(reason));
+        }
+        ask::<EndedRoute>(&daemon, &(), by.deadline()).map_err(Allowed::Unanswered)?;
+        Ok(After::Ends)
     }
 
     /// The turn's last words, where they may hold it; none where nobody holds the caller's role or that did not read.
@@ -454,8 +519,9 @@ impl StopInput {
         ctx: &Context<'_>,
         daemon: &impl Daemon,
         due: Option<&Due>,
+        by: EndsBy,
     ) -> Vec<String> {
-        let rest = ask::<RestRoute>(daemon, &(), DEADLINE)
+        let rest = ask::<RestRoute>(daemon, &(), by.deadline())
             .inspect_err(|error| tracing::warn!(%error, "co hook stop: what the caller left with nobody was not read"))
             .ok()
             .flatten();
@@ -465,9 +531,9 @@ impl StopInput {
                 (!due.is_summed()).then(|| due.asks_summary())
             }
             _ if begun => None,
-            _ => self.next_piece(ctx, daemon),
+            _ => self.next_piece(ctx, daemon, by),
         };
-        let news = ask::<NewsRoute>(daemon, &(), DEADLINE)
+        let news = ask::<NewsRoute>(daemon, &(), by.deadline())
             .inspect_err(|error| tracing::warn!(%error, "co hook stop: the news of the caller's tasks was not read"))
             .ok()
             .flatten()
@@ -480,12 +546,12 @@ impl StopInput {
     }
 
     /// What leaves the caller's conversation to nobody; none where its memory is needed still.
-    fn due(&self, daemon: &impl Daemon) -> Option<Due> {
+    fn due(&self, daemon: &impl Daemon, by: EndsBy) -> Option<Due> {
         let asked = FreshAsk {
             conversation: self.session_id.clone()?,
             clears: false,
         };
-        ask::<FreshRoute>(daemon, &asked, DEADLINE)
+        ask::<FreshRoute>(daemon, &asked, by.deadline())
             .inspect_err(|error| tracing::warn!(%error, "co hook stop: whether a new conversation is due was not read"))
             .ok()
             .flatten()
@@ -494,7 +560,12 @@ impl StopInput {
     /// A review that is open to the caller, else its next piece of work, which the turn goes on with; none for a
     /// conversation that is nearly full, which its own summary interrupts soon. It is named once, so it is asked for only
     /// where the block that names it follows.
-    fn next_piece(&self, ctx: &Context<'_>, daemon: &impl Daemon) -> Option<String> {
+    fn next_piece(
+        &self,
+        ctx: &Context<'_>,
+        daemon: &impl Daemon,
+        by: EndsBy,
+    ) -> Option<String> {
         let full = self.is_nearly_full(ctx).unwrap_or_else(|error| {
             tracing::warn!(%error, "co hook stop: how full the conversation is was not read");
             true
@@ -503,7 +574,7 @@ impl StopInput {
             return None;
         }
         // Someone else's request waits for the review: it goes before a piece of its own.
-        let review = ask::<HearRoute>(daemon, &(), DEADLINE)
+        let review = ask::<HearRoute>(daemon, &(), by.deadline())
             // A daemon of a version before this route refuses it.
             .inspect_err(|error| tracing::debug!(%error, "co hook stop: no open review was told"))
             .ok()
@@ -515,7 +586,7 @@ impl StopInput {
             true => PieceAsk::KeptGoing,
             false => PieceAsk::Ended,
         };
-        ask::<PieceRoute>(daemon, &when, DEADLINE)
+        ask::<PieceRoute>(daemon, &when, by.deadline())
             .inspect_err(
                 |error| tracing::warn!(%error, "co hook stop: no next piece was named"),
             )

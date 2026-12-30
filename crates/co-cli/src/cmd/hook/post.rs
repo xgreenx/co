@@ -20,7 +20,10 @@ use std::{
     },
     process::ExitCode,
     str::FromStr,
-    time::Duration,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use clap::Args;
@@ -65,9 +68,9 @@ use crate::{
     Context,
     cmd::{
         hook::{
+            After,
             StopHook,
             call::ToolCall,
-            last::LastAct,
             lines::Lines,
             long::{
                 Answered,
@@ -95,6 +98,9 @@ use crate::{
 
 /// How long the ask of the daemon waits: a tool's result waits on it.
 const DEADLINE: Duration = Duration::from_secs(2);
+/// How long the questions behind a turn's last act take at most, all together: Claude Code ends the hook after 10 s, and what
+/// the daemon named by then would reach nobody.
+const LAST_ACT: Duration = Duration::from_secs(6);
 /// The folder in the home's cache of one file per Claude conversation: how the daemon's message log stood at its last ask.
 const CURSORS: &str = "co/post";
 /// What separates the parts of one hook's text.
@@ -227,6 +233,12 @@ impl PostInput {
     /// The tool call's id.
     pub(crate) fn call(&self) -> Option<&ToolUseId> {
         self.tool_use_id.as_ref()
+    }
+
+    /// When the call began, as far as its hook can tell at `now`; none where Claude Code does not say how long it took.
+    fn began(&self, now: Timestamp) -> Option<Timestamp> {
+        let took = Duration::from_millis(self.duration_ms?);
+        now.checked_sub(took).ok()
     }
 
     /// The step the input is, `call` the tool call it holds: that call, or the prompt.
@@ -614,7 +626,21 @@ impl PostHook {
                         .unwrap_or_default(),
                     settings: SettingsStamp::in_env(ctx.company.env()),
                 };
-                match self.post(ctx, &conversation, &home, &asked) {
+                // A call that runs beside the last act can end behind it: what is told here then, nobody reads.
+                let began = input.began(ctx.company.now());
+                let is_over = began.is_some_and(|began| {
+                    lines
+                        .ended_since(&conversation, began)
+                        .unwrap_or_else(|error| {
+                            tracing::warn!(%error, "co hook post: whether the turn ended is not known");
+                            false
+                        })
+                });
+                let posted = match is_over {
+                    true => Ok(Shown::default()),
+                    false => self.post(ctx, &conversation, &home, &asked),
+                };
+                match posted {
                     Ok(shown) => {
                         steps.extend(
                             shown
@@ -644,19 +670,21 @@ impl PostHook {
                     }
                 }
                 // Taken also where something was added: the note is of this call alone.
-                if call.as_ref().is_some_and(ToolCall::is_last)
-                    && LastAct::of(&home, &conversation).take()
-                    && added.is_empty()
-                {
-                    match (StopHook {}).decide(ctx, text) {
-                        Ok(reason) => {
-                            ends = reason.is_none();
-                            added.extend(reason);
-                        }
-                        Err(allowed) => {
+                let went_through = began.is_some_and(|began| {
+                    call.as_ref().is_some_and(ToolCall::is_last)
+                        && lines.take_last(&conversation, began).unwrap_or_else(|error| {
+                            tracing::warn!(%error, "co hook post: whether the last act went through is not known");
+                            false
+                        })
+                });
+                if went_through && added.is_empty() {
+                    match self.ends(ctx, (&lines, &conversation), text) {
+                        Ok(After::Ends) => ends = true,
+                        Ok(After::GoesOn(reason)) => added.extend(reason),
+                        Err(why) => {
                             writeln!(
                                 io::stderr(),
-                                "co hook post: {allowed}; the turn goes on"
+                                "co hook post: {why}; the turn goes on"
                             )
                             .ok();
                         }
@@ -677,6 +705,23 @@ impl PostHook {
             output.print(ctx)?;
         }
         Ok(ExitCode::SUCCESS)
+    }
+
+    /// What comes behind the last act of the turn whose hook input is `text`. From the first question on, a call beside the act
+    /// is told no message, so that none comes between the questions and the end.
+    fn ends(
+        &self,
+        ctx: &Context<'_>,
+        (lines, conversation): (&Lines, &Conversation),
+        text: &str,
+    ) -> Result<After, Refusal> {
+        lines.note_end(conversation, ctx.company.now())?;
+        let until = Instant::now() + LAST_ACT;
+        let after = (StopHook {}).behind_last_act(ctx, text, until);
+        if !matches!(after, Ok(After::Ends)) {
+            lines.end_no_turn(conversation)?;
+        }
+        after.map_err(Refusal::of)
     }
 
     /// The messages `asked` for; none when nothing is new. A call that names pull requests asks the daemon even then,

@@ -334,7 +334,8 @@ impl Command for HandIn {
         ctx: &mut Context<'_>,
         checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
-        Judged::Form(Box::new(self)).on_github(ctx, &checked)
+        Judged::Form(Box::new(self)).on_github(ctx, &checked)?;
+        Ok(ExitCode::SUCCESS)
     }
 }
 

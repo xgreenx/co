@@ -181,6 +181,12 @@ impl FailedHook {
                 tool_response: input.tool_response,
                 error: input.error,
             });
+            // The turn goes on behind a call that failed, also where the act in it went through.
+            if call.as_ref().is_some_and(ToolCall::is_last)
+                && let Err(error) = lines.take_last(&conversation, ctx.company.now())
+            {
+                tracing::warn!(%error, "co hook failed: the note of a last act stays");
+            }
             let Gained { refused, ended } = lines.gained(&conversation, &text);
             let additions = HookAdditions {
                 company: &ctx.company,

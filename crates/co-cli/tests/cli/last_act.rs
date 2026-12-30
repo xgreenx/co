@@ -4,15 +4,20 @@ use std::{
     error::Error,
     fs,
     io::Write as _,
-    path::PathBuf,
+    mem,
     process::{
         Command,
         Stdio,
     },
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::Duration,
 };
 
 use co_cli::cmd::hook::{
-    last::LastAct,
+    lines::Lines,
     post::Conversation,
 };
 use co_core::{
@@ -23,13 +28,20 @@ use co_core::{
         Route as _,
     },
 };
+use co_fixtures::member_name;
 use co_messages::{
-    envelope::StandsRoute,
+    envelope::{
+        EndedRoute,
+        PostRoute,
+        StandsRoute,
+    },
+    messages::record::Wake,
     queue::{
         Item,
         OpenRoute,
     },
 };
+use jiff::Timestamp;
 use serde::{
     Deserialize,
     de::IgnoredAny,
@@ -66,10 +78,15 @@ struct Added {
     additional_context: Option<String>,
 }
 
+/// How long the call took whose hook runs.
+const TOOK: Duration = Duration::from_secs(60);
+
 /// A member's home and the company's store.
 struct Desk {
     home: TempDir,
     tasks: TempDir,
+    /// The routes that the daemon was asked, in this order.
+    asked: Arc<Mutex<Vec<String>>>,
 }
 
 impl Desk {
@@ -78,6 +95,7 @@ impl Desk {
         let desk = Desk {
             home: short_home(),
             tasks: tempfile::tempdir()?,
+            asked: Arc::default(),
         };
         fs::create_dir_all(desk.tasks.path().join("T-0001"))?;
         if let Some(open) = open {
@@ -85,39 +103,42 @@ impl Desk {
                 home: desk.home.path(),
                 tasks: desk.tasks.path(),
             };
+            let asked = Arc::clone(&desk.asked);
             stand_in.serve(move |request: Request<IgnoredAny>| {
-                match request.route.as_ref() {
+                let answer = match request.route.as_str() {
                     OpenRoute::NAME => Answer::of(&open),
                     StandsRoute::NAME => Answer::of(&None::<String>),
+                    EndedRoute::NAME => Answer::of(&()),
                     _ => Answer::refused("no such route"),
-                }
+                };
+                asked.lock().expect("the routes").push(request.route);
+                answer
             });
         }
         Ok(desk)
     }
 
-    /// The note of the conversation's last act.
-    fn note(&self) -> Outcome<PathBuf> {
-        Ok(Home::at(self.home.path())
-            .cache("co/last")
-            .join(CONVERSATION))
+    /// The routes asked since the last call of this.
+    fn asked(&self) -> Vec<String> {
+        mem::take(&mut *self.asked.lock().expect("the routes"))
     }
 
-    /// Notes that the last act went through.
-    fn went_through(&self) -> Outcome {
-        let note = self.note()?;
-        fs::create_dir_all(note.parent().ok_or("no folder")?)?;
-        Ok(fs::write(note, "")?)
+    /// Notes that the last act went through so long `ago`.
+    fn went_through(&self, ago: Duration) -> Outcome {
+        let lines = Lines::of(&Home::at(self.home.path()));
+        let conversation: Conversation = CONVERSATION.parse()?;
+        Ok(lines.note_last(&conversation, Timestamp::now() - ago)?)
     }
 
-    /// What the hook says after `command`, called by the subagent `agent` or on the main thread.
-    fn after(&self, command: &str, agent: Option<&str>) -> Outcome<Said> {
+    /// What `hook` says after `command`, called by the subagent `agent` or on the main thread.
+    fn says(&self, hook: &str, command: &str, agent: Option<&str>) -> Outcome<Said> {
         let agent = agent.map_or_else(String::new, |id| format!(r#""agent_id":"{id}","#));
         let input = format!(
-            r#"{{"session_id":"{CONVERSATION}",{agent}"hook_event_name":"PostToolUse","tool_name":"Bash","tool_use_id":"toolu_1","tool_input":{{"command":"{command}"}},"tool_response":{{"stdout":"done"}}}}"#
+            r#"{{"session_id":"{CONVERSATION}",{agent}"hook_event_name":"PostToolUse","tool_name":"Bash","tool_use_id":"toolu_1","duration_ms":{},"tool_input":{{"command":"{command}"}},"tool_response":{{"stdout":"done"}}}}"#,
+            TOOK.as_millis()
         );
         let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
-            .args(["hook", "post"])
+            .args(["hook", hook])
             .env("HOME", self.home.path())
             .env("CO_STORE", self.tasks.path())
             .env("CLAUDE_CODE_HOST_SESSION_ID", "local_developer")
@@ -134,6 +155,11 @@ impl Desk {
             false => Ok(serde_json::from_slice(&said)?),
         }
     }
+
+    /// Whether the turn goes on after `command`, as [`Desk::says`] of the hook of a call that worked.
+    fn goes_on(&self, command: &str, agent: Option<&str>) -> Outcome<bool> {
+        Ok(self.says("post", command, agent)?.goes_on.unwrap_or(true))
+    }
 }
 
 /// Breaks, each in turn: end the turn after a call that did not go through, one that runs beside the last act, or a subagent's; or
@@ -141,14 +167,26 @@ impl Desk {
 #[test]
 fn a_turn_ends_with_its_last_act_once_that_went_through() -> Outcome {
     let desk = Desk::open(Some(Vec::new()))?;
-    assert_eq!(desk.after(LAST, None)?.goes_on, None, "it was refused");
+    assert!(desk.goes_on(LAST, None)?, "it was refused");
 
-    desk.went_through()?;
-    assert_eq!(desk.after("ls", None)?.goes_on, None, "beside it");
-    assert_eq!(desk.after(LAST, Some("a91"))?.goes_on, None, "a subagent's");
-    assert_eq!(desk.after(LAST, None)?.goes_on, Some(false));
-    assert!(!desk.note()?.exists());
-    assert_eq!(desk.after(LAST, None)?.goes_on, None, "the next one");
+    desk.went_through(Duration::ZERO)?;
+    assert!(desk.goes_on("ls", None)?, "beside it");
+    assert!(desk.goes_on(LAST, Some("a91"))?, "a subagent's");
+    assert!(!desk.goes_on(LAST, None)?);
+    assert!(desk.goes_on(LAST, None)?, "the next one");
+    Ok(())
+}
+
+/// Breaks: take the note of an earlier call, which ran in the background, for that of one that was refused; or leave the note of a
+/// call that failed behind its act.
+#[test]
+fn a_note_that_no_hook_took_ends_no_later_turn() -> Outcome {
+    let desk = Desk::open(Some(Vec::new()))?;
+    desk.went_through(TOOK * 2)?;
+    assert!(desk.goes_on(LAST, None)?, "of an earlier call");
+    desk.went_through(Duration::ZERO)?;
+    desk.says("failed", LAST, None)?;
+    assert!(desk.goes_on(LAST, None)?, "of a failed one");
     Ok(())
 }
 
@@ -158,8 +196,8 @@ fn a_turn_ends_with_its_last_act_once_that_went_through() -> Outcome {
 fn a_last_act_ends_no_turn_that_the_stop_hook_would_hold() -> Outcome {
     let task: TaskId = "T-0001".parse()?;
     let desk = Desk::open(Some(vec![Item::Learned { task }]))?;
-    desk.went_through()?;
-    let said = desk.after(LAST, None)?;
+    desk.went_through(Duration::ZERO)?;
+    let said = desk.says("post", LAST, None)?;
     assert_eq!(said.goes_on, None);
     let added = said
         .hook_specific_output
@@ -168,23 +206,60 @@ fn a_last_act_ends_no_turn_that_the_stop_hook_would_hold() -> Outcome {
     assert!(added.contains("T-0001"), "{added}");
 
     let down = Desk::open(None)?;
-    down.went_through()?;
-    assert_eq!(down.after(LAST, None)?.goes_on, None);
+    down.went_through(Duration::ZERO)?;
+    assert!(down.goes_on(LAST, None)?);
     Ok(())
 }
 
-/// Break: take the note of another conversation.
+/// A call beside the last act brought a message, a notice too: its result stands in the transcript, and the model answered
+/// nothing since. Breaks: end the turn over it; or say first that the turn ended, which counts it as read.
 #[test]
-fn a_last_act_is_noted_for_its_own_conversation() -> Outcome {
-    let desk = Desk::open(None)?;
-    desk.went_through()?;
-    let home = Home::at(desk.home.path());
-    let noted = |id: &str| -> Outcome<bool> {
-        let conversation: Conversation = id.parse()?;
-        Ok(LastAct::of(&home, &conversation).take())
+fn a_message_that_a_call_beside_the_last_act_brought_is_read_first() -> Outcome {
+    let desk = Desk::open(Some(vec![Item::Unread {
+        id: "M-0001".parse()?,
+        from: member_name("dev-2"),
+        at: "2026-12-17T18:00:00+00:00".parse()?,
+        wake: Wake::Ride,
+        quiet: true,
+        landed: Some("/work/transcript.jsonl".into()),
+    }]))?;
+    desk.went_through(Duration::ZERO)?;
+    assert!(desk.goes_on(LAST, None)?);
+    let asked = desk.asked();
+    assert!(
+        asked.iter().any(|route| route == OpenRoute::NAME),
+        "{asked:?}"
+    );
+    assert!(
+        !asked.iter().any(|route| route == EndedRoute::NAME),
+        "{asked:?}"
+    );
+    Ok(())
+}
+
+/// Claude Code runs the hook of a call that ends behind the last act, and the model reads nothing of it. Breaks: post the
+/// messages there, where they count as delivered; or go on so where the turn did not end.
+#[test]
+fn a_call_that_ends_behind_the_last_act_is_told_no_message() -> Outcome {
+    let desk = Desk::open(Some(Vec::new()))?;
+    let is_posted = |desk: &Desk| -> Outcome<bool> {
+        desk.asked();
+        desk.goes_on("sleep 9", None)?;
+        Ok(desk.asked().iter().any(|route| route == PostRoute::NAME))
     };
-    assert!(!noted("9e2d-b4")?);
-    assert!(noted(CONVERSATION)?);
-    assert!(!noted(CONVERSATION)?);
+    assert!(is_posted(&desk)?);
+    desk.went_through(Duration::ZERO)?;
+    assert!(!desk.goes_on(LAST, None)?);
+    assert_eq!(
+        desk.asked().last().map(String::as_str),
+        Some(EndedRoute::NAME)
+    );
+    assert!(!is_posted(&desk)?);
+
+    let task: TaskId = "T-0001".parse()?;
+    let held = Desk::open(Some(vec![Item::Learned { task }]))?;
+    held.went_through(Duration::ZERO)?;
+    assert!(held.goes_on(LAST, None)?);
+    assert!(is_posted(&held)?);
     Ok(())
 }
