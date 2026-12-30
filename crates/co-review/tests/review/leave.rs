@@ -310,6 +310,34 @@ fn a_let_go_that_holds_a_credential_is_refused() -> Outcome {
     Ok(())
 }
 
+/// What a conversation knows of its row is lost where nobody stores it. Breaks: let the row go without a word there; or ask
+/// for one where the conversation comes back.
+#[test]
+fn a_row_goes_without_a_word_where_its_conversation_is_stored() -> Outcome {
+    for (members, is_stored) in [("[\"developer\"]", true), ("[]", false)] {
+        let build = tempfile::tempdir()?;
+        let set = format!("for = {members}\nbegins = \"exchange-begins.jsonl\"\n");
+        let desk = desk()?.with_settings(build.path(), "exchange.toml", &set)?;
+        let may = |done: &str| {
+            let done = done.to_owned();
+            let far = HowFar {
+                done,
+                ..HowFar::default()
+            };
+            desk.co("dev-9")
+                .may_leave(desk.id(), "A", &Leaving::of(far))
+        };
+        for silent in ["", " "] {
+            match is_stored {
+                true => may(silent)?,
+                false => assert!(may(silent).refused().contains("--done"), "{members}"),
+            }
+        }
+        may("the reader")?;
+    }
+    Ok(())
+}
+
 /// A let-go that says nothing keeps the summary that stands, and its member can write a newer one until somebody takes the row.
 /// Breaks: ask for the parts; blank the summary; or let nobody write of a row without a taker.
 #[test]

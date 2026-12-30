@@ -150,7 +150,6 @@ fn a_turn_ends_where_the_next_piece_goes_on_in_another_conversation() {
     let took = TookRow {
         row: row("B"),
         at: Timestamp::UNIX_EPOCH.into(),
-        back: false,
     };
     let seat = TookSeat {
         change: pull(URL).into(),
@@ -249,7 +248,6 @@ fn the_ask_of_a_review_holds_no_chat_that_goes_on_with_it() {
             row: "B".to_owned(),
         },
         at: Timestamp::UNIX_EPOCH.into(),
-        back: false,
     });
     assert!(ends(seat.clone(), URL));
     assert!(!ends(seat, "https://github.com/acme/shop/pull/8"));

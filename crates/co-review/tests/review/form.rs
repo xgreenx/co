@@ -164,6 +164,39 @@ impl Case {
     }
 }
 
+/// Why the company does not merge a request goes with a check that did not pass. Breaks: keep the reason of an earlier call once
+/// each check passed, and no call hands the form in; or drop it while one did not.
+#[test]
+fn a_reason_leaves_the_form_once_each_check_passed() -> Outcome {
+    let case = Case::of_traces()?;
+    let ways = [way("co one", 10, &[])];
+    let mut form = case.form("peer", &reaches(&[("rule::typed", &ways)]))?;
+    form.gives(Scope::Whole)?;
+    let asks = r#""checks": [{"check": "not-critical", "passed": null}]"#;
+    let mut form = case.filled(&form, &[(r#""checks": []"#, asks)])?;
+    let call = |answers: &str, checks: &[&str], critical: Option<&str>| -> Outcome<_> {
+        Ok(Approves {
+            answers: answers.parse()?,
+            checks: checks.iter().map(|&check| check.to_owned()).collect(),
+            critical: critical.map(str::to_owned),
+            sha: Some(case.head.clone()),
+        })
+    };
+    let answers = "held=the call: it holds (src/net.rs:3)\ntrace 1=it reads nothing";
+    let why = Some("it says who may merge");
+    for (line, passed, reason) in [
+        (call(answers, &[], why)?, &[][..], why),
+        (call("", &[], None)?, &[], why),
+        (call("", &["not-critical"], None)?, &["not-critical"], None),
+    ] {
+        form.approves(&line)?;
+        let filled = form.filled()?;
+        assert_eq!(filled.checks, passed);
+        assert_eq!(filled.critical.as_deref(), reason);
+    }
+    Ok(())
+}
+
 /// Breaks: write a blank answer that reads as given; leave out a question; name the first gap alone; or ask again what the
 /// form answered.
 #[test]
@@ -287,6 +320,15 @@ fn a_plain_approve_is_said_in_one_line() -> Outcome {
         wrong.to_string().starts_with("`held=the call holds`: "),
         "{wrong}"
     );
+    for blank in [
+        "held=<what the change can affect>: <why it holds> (<path:line>)",
+        "trace 1,2=<one file:line, or a reason in words>",
+        "reads=<one file:line, or a reason in words>",
+        "bond 1= <what you compared, in words> ",
+    ] {
+        let refused = blank.parse::<Answers>().err().ok_or(blank)?.to_string();
+        assert!(refused.contains("this is the blank"), "{refused}");
+    }
     let first = "trace 1=it reads nothing";
     for (line, why) in [
         (says(&[], &[first], false)?, "hold at one commit"),

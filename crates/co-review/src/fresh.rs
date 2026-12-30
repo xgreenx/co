@@ -84,9 +84,6 @@ pub struct TookRow {
     pub row: Subtask,
     /// When.
     pub at: At,
-    /// Whether the member had it already, and goes back to its conversation.
-    #[serde(default)]
-    pub back: bool,
 }
 
 impl fmt::Display for TookRow {
@@ -137,11 +134,7 @@ impl WorkedOn {
                 Body::Taken(taken) => {
                     let row = named(&taken.row);
                     if taken.leaves.is_some() && taken.leaves.as_deref() == conversation {
-                        worked.next = Some(TookRow {
-                            row,
-                            at: event.at,
-                            back: false,
-                        });
+                        worked.next = Some(TookRow { row, at: event.at });
                         continue;
                     }
                     if worked.next.is_some() {
@@ -154,7 +147,6 @@ impl WorkedOn {
                         worked.next = Some(TookRow {
                             row: named(&back.row),
                             at: event.at,
-                            back: true,
                         });
                     }
                     continue;
@@ -433,9 +425,6 @@ impl Due {
             );
         }
         let next = match over {
-            Over::Took(TookRow { back: true, .. }) => {
-                "which goes on in its own conversation: do nothing for it in this one"
-            }
             Over::Took(_) => {
                 "which begins in an empty conversation: do nothing for it in this one"
             }
