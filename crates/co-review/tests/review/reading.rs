@@ -3,6 +3,7 @@
 use std::{
     fs,
     num::NonZeroUsize,
+    path::PathBuf,
 };
 
 use co_callers::{
@@ -19,7 +20,9 @@ use co_callers::{
 use co_core::{
     Build,
     Env,
+    PullRequestRef,
     ReviewLength,
+    Sha,
 };
 use co_fixtures::{
     Suite,
@@ -519,24 +522,47 @@ fn steps(texts: &[String]) -> Vec<usize> {
     steps.collect()
 }
 
+/// A clone whose one commit holds `a.rs`.
+struct Shop {
+    path: PathBuf,
+    head: Sha,
+    pr: PullRequestRef,
+    /// The clone goes with it.
+    _suite: Suite,
+}
+
+impl Shop {
+    fn of(code: &str) -> Outcome<Shop> {
+        let suite = Suite::open()?;
+        let path = suite.root().join("clone");
+        fs::create_dir(&path)?;
+        path.run(&["init", "-q", "-b", "main"]);
+        path.put("a.rs", code)?;
+        Ok(Shop {
+            head: commit_id(&path.commit_all("the head")),
+            pr: "https://github.com/acme/shop/pull/7".parse()?,
+            path,
+            _suite: suite,
+        })
+    }
+
+    /// What stands beside `diff` there.
+    fn beside(&self, diff: &str, answer: Option<&Answer>, room: Room) -> Outcome<Beside> {
+        let head = Head {
+            clone: &Checkout::at(&*self.path),
+            commit: &self.head,
+            pr: &self.pr,
+        };
+        Ok(head.beside(diff, answer, room)?)
+    }
+}
+
 /// Breaks: show a caller, a called function or a type without its first or last line; leave out a step up the call stack, or
 /// its types; give the code of what a line is enough for; say of a name that nobody calls it where the index lacks
 /// something; or keep silent where there is no index.
 #[test]
 fn each_caller_stands_whole_at_each_step_up() -> Outcome {
-    let suite = Suite::open()?;
-    let path = suite.root().join("clone");
-    fs::create_dir(&path)?;
-    path.run(&["init", "-q", "-b", "main"]);
-    path.put("a.rs", &lines(100))?;
-    let head = commit_id(&path.commit_all("the head"));
-    let clone = Checkout::at(&*path);
-    let pr = "https://github.com/acme/shop/pull/7".parse()?;
-    let at = Head {
-        clone: &clone,
-        commit: &head,
-        pr: &pr,
-    };
+    let at = Shop::of(&lines(100))?;
     let answer = Answer::Reaches(reached()?);
     // The change shows the first line of `by_trait` itself.
     let diff = "diff --git a/a.rs b/a.rs\n@@ -15 +15 @@\n-old\n+        step(14);\n";
@@ -570,7 +596,7 @@ fn each_caller_stands_whole_at_each_step_up() -> Outcome {
     let told = beside.lines.concat();
     assert!(told.contains("- `reader` a.rs:92 uses `Kept`\n"), "{told}");
     let none = Answer::NoIndex {
-        head: head.clone(),
+        head: at.head.clone(),
         why: None,
     };
     for answer in [Some(&none), None] {
@@ -585,21 +611,9 @@ fn each_caller_stands_whole_at_each_step_up() -> Outcome {
 /// missing, or from where on; or cut the change itself.
 #[test]
 fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
-    let suite = Suite::open()?;
-    let path = suite.root().join("clone");
-    fs::create_dir(&path)?;
-    path.run(&["init", "-q", "-b", "main"]);
     // Each function of three lines takes about 6,000 bytes.
     let long = |line: usize| format!("step({line});{}\n", "x".repeat(2000));
-    path.put("a.rs", &(0..100).map(long).collect::<String>())?;
-    let head = commit_id(&path.commit_all("the head"));
-    let clone = Checkout::at(&*path);
-    let pr = "https://github.com/acme/shop/pull/7".parse()?;
-    let at = Head {
-        clone: &clone,
-        commit: &head,
-        pr: &pr,
-    };
+    let at = Shop::of(&(0..100).map(long).collect::<String>())?;
     let answer = Answer::Reaches(reached()?);
     let most = ReviewLength::default().bytes();
     let shown = |left: usize| -> Outcome<([usize; 4], Beside)> {
@@ -671,19 +685,7 @@ fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
 /// not told.
 #[test]
 fn many_users_of_a_type_leave_room_for_the_callers() -> Outcome {
-    let suite = Suite::open()?;
-    let path = suite.root().join("clone");
-    fs::create_dir(&path)?;
-    path.run(&["init", "-q", "-b", "main"]);
-    path.put("a.rs", &lines(100))?;
-    let head = commit_id(&path.commit_all("the head"));
-    let clone = Checkout::at(&*path);
-    let pr = "https://github.com/acme/shop/pull/7".parse()?;
-    let at = Head {
-        clone: &clone,
-        commit: &head,
-        pr: &pr,
-    };
+    let at = Shop::of(&lines(100))?;
     let user = |nth: usize| namer(&format!("reader_{nth}"), 91, &["Kept"]);
     let answer = Answer::Reaches(Reaches {
         users: (0..20_000).map(user).collect(),
