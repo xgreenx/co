@@ -99,6 +99,7 @@ use co_messages::{
     members::KeptStaff,
     messages::{
         HELD,
+        HoldWords as _,
         LIFTED,
         PANEL,
         WATCHER,
@@ -120,6 +121,7 @@ use co_store::{
     roster::{
         Began,
         Change,
+        Except,
         Roster,
     },
     store::Store,
@@ -465,22 +467,25 @@ fn under_a_hold_only_the_owner_the_managers_and_the_watchers_word_of_it_are_hear
     ));
 }
 
-/// Breaks: keep the owner's word, or the watcher's of a hold, from a chat that holds a lent conversation; or let a message of its
-/// member's own through.
+/// Breaks: keep the owner's word, or the watcher's of a hold of either kind or of rows that go on under it, from a chat that holds
+/// a lent conversation; or let a message of its member's own through.
 #[test]
 fn a_lent_chat_hears_the_owner_and_nothing_of_its_member_s() {
     let company = Company::new();
     let lent = r#"{"v": 1, "kind": "lent", "at": "2026-12-17T10:00:00+00:00", "session": "local_dev", "folder": "/dev", "actions": ["developer/work/T-0001/Menu"]}"#;
     company.roster(&[&HIRED[0], &HIRED[1], lent]);
     let hearing = company.hearing();
+    let menu = Except::from(["T-0001/Menu".to_owned()]);
     let heard = [
         ("W-0001", "is the oven off?"),
         (WATCHER, &*HELD),
+        (WATCHER, &menu.held_but()),
+        (WATCHER, &menu.let_go()),
         (WATCHER, "a PR moved"),
         (MANAGER, "merge it"),
     ]
     .map(|(sender, text)| Company::hears(&hearing, &Company::sent(sender, text)));
-    assert_eq!(heard, [true, true, false, false]);
+    assert_eq!(heard, [true, true, true, true, false, false]);
 }
 
 /// The owner's hold reaches a hearing at its next look, with no earlier read of the roster left to age out. Break: the

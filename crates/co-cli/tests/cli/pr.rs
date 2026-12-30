@@ -1356,6 +1356,51 @@ fn a_look_and_a_decision_are_recorded_together_or_not_at_all()
     Ok(())
 }
 
+/// Break: look at how to see a row live once the link is written, and a refused one leaves the link and its decision.
+#[test]
+fn a_first_link_whose_look_is_refused_writes_nothing() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    let plan = "| task | owner | state |\n|---|---|---|\n\
+                | Lock: one key | dry-developer (took; was free (developer)) | open |\n\
+                | Bell: one tone | dry-developer (took; was free (developer)) | open |\n";
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
+    let member = session("local_developer");
+    for body in [takes("Lock"), takes("Bell")] {
+        case.folder.append(&case.task, &member, body, None)?;
+    }
+    let company = Reach::of(Level::Company, Ends::Replaced)?;
+    case.folder.root().decided_for(vec![("P-0001", company)])?;
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let link = |rows: &[&str]| {
+        let look = ["--look", "the door", "--shows", "it opens"];
+        let words = ["pr", "link", &case.task, NEW, "--decision", "P-0001"];
+        case.co(
+            "developer",
+            &[&words[..], &look, rows].concat(),
+            &checkout.path(),
+        )
+    };
+
+    for rows in [&[][..], &["--row", "Lock", "--row", "Bell"]] {
+        let refused = link(rows);
+        assert_eq!(refused.code, Some(1), "{rows:?}: {}", refused.out);
+        let why = "a look is for one row";
+        assert!(refused.err.contains(why), "{rows:?}: {}", refused.err);
+        let task = case.task();
+        assert!(!task.prs.contains_key(&pull(NEW)), "{rows:?}: no link");
+        assert!(task.looks.is_empty(), "{rows:?}: no look");
+    }
+    let one = link(&["--row", "Lock"]);
+    assert_eq!(one.code, Some(0), "{}", one.err);
+    let task = case.task();
+    let named = task.request(&pull(NEW)).and_then(LinkedRequest::decision);
+    assert_eq!((named, task.looks.len()), (Some("P-0001".parse()?), 1));
+    Ok(())
+}
+
 /// Break: write the decision first, and a link that says that nothing was done has recorded it.
 #[test]
 fn a_link_refused_in_another_chat_records_no_decision() -> Result<(), Box<dyn Error>> {
