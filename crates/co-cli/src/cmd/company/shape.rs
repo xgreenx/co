@@ -492,6 +492,7 @@ impl Command for ShapeArgs {
                         Some(staff.reach()?.asks_at(
                             &Action::research(ARCHITECT, on),
                             &staff.exchanged(&set)?,
+                            staff.researches()?,
                             &set.config.roles,
                         )?)
                     }

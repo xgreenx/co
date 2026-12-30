@@ -14,12 +14,16 @@ use co_core::{
     Build,
     CompanySession,
     Config,
+    Every,
+    ForWhom,
     HookRoom,
     ReposAdded,
+    StaffLimits,
     company::OWNER,
 };
 use co_fixtures::{
     clock::StoppedAt,
+    staff::hired,
     tasks::{
         AT,
         TaskFolder,
@@ -57,7 +61,17 @@ use co_messages::{
     },
 };
 use co_store::{
-    roster::Change,
+    action::Action,
+    exchanges::Exchanges,
+    log::LogRow as _,
+    roster::{
+        Began,
+        Change,
+    },
+    settings::{
+        Settings,
+        SettingsSet,
+    },
     store::{
         CURRENT,
         StoreError,
@@ -80,6 +94,8 @@ struct Company {
     folder: TaskFolder,
     task: String,
     log: TempDir,
+    /// The folder of its settings.
+    build: TempDir,
 }
 
 impl Company {
@@ -90,6 +106,7 @@ impl Company {
             folder,
             task,
             log: tempfile::tempdir()?,
+            build: tempfile::tempdir()?,
         };
         company.plan(PLAN)?;
         Ok(company)
@@ -106,6 +123,24 @@ impl Company {
             )?;
             Ok::<_, StoreError>(())
         })?;
+        Ok(())
+    }
+
+    /// Hires `local_<key>` in `role`, and its chat begins a conversation that the staff log names.
+    fn begins(&self, key: &str, role: &str) -> Outcome {
+        let session = format!("local_{key}");
+        let began = Change::Began(Began {
+            at: AT.parse()?,
+            session: session.clone(),
+            conversation: "0a1b2c3d-0000-4000-8000-000000000001".to_owned(),
+            empty: true,
+        });
+        let lines = [
+            hired(AT, &session, &format!("dry-{key}"), role),
+            began.line()?,
+        ];
+        let store = self.folder.store();
+        store.write(|write| write.add_lines("staff", &lines, "staff"))?;
         Ok(())
     }
 
@@ -180,6 +215,25 @@ impl Company {
         self.log.path().join("messages")
     }
 
+    /// The settings by which every chat goes from piece to piece.
+    fn settings(&self) -> Result<Settings, Box<dyn Error>> {
+        let compiled = Build::compiled();
+        let build = Build::at(self.build.path());
+        let projects = "projects.toml";
+        fs::copy(compiled.path().join(projects), build.path().join(projects))?;
+        fs::write(
+            build.path().join(Exchanges::FILE),
+            "for = \"all\"\nbegins = \"begins.jsonl\"\n",
+        )?;
+        let mut config = Config::load(&compiled)?;
+        config.routing.fresh_start = ForWhom::Every(Every::All);
+        Ok(Settings::from(SettingsSet {
+            build,
+            config,
+            limits: StaffLimits::default(),
+        }))
+    }
+
     /// The daemon's decisions, its message log read from the file.
     fn daemon(&self) -> Result<Daemon, Box<dyn Error>> {
         let at: At = AT.parse()?;
@@ -199,7 +253,7 @@ impl Company {
         let decisions = StoreDecisions::of(
             Arc::clone(store.reading()),
             staff,
-            Build::compiled(),
+            self.settings()?,
             Arc::clone(&room),
             clock,
         );
@@ -234,6 +288,17 @@ impl Daemon {
             .told(key)?
             .map(|sent| settled(&sent.text))
             .unwrap_or_default())
+    }
+
+    /// The chat of `member` runs `action` from now on, or nothing.
+    fn works(&self, member: &str, action: Option<&str>) -> Outcome {
+        let mut runners = Runners::default();
+        if let Some(action) = action {
+            runners.runs(action.parse::<Action>()?, member);
+        }
+        let file = PathBuf::from("staff/events.jsonl");
+        self.room.run(runners, Some(LogEnd { file, end: 0 }));
+        Ok(())
     }
 
     /// The decisions in force for the developer.
@@ -346,21 +411,78 @@ fn a_decision_wider_than_a_task_reaches_each_member_it_holds_for_once() -> Outco
 fn a_new_decision_lies_at_the_piece_that_its_reader_works_on() -> Outcome {
     let company = Company::open()?;
     company.decide("the page is blue", &["A"])?;
+    company.begins("developer", "developer")?;
     let daemon = company.daemon()?;
-    let staff = LogEnd {
-        file: company.folder.root().join("staff/events.jsonl"),
-        end: 0,
-    };
-    daemon.room.run(Runners::default(), Some(staff.clone()));
+    daemon.works("local_developer", None)?;
     assert_eq!(daemon.told("developer")?, None, "its chat runs no piece");
     let row = format!("developer/work/{}/A", company.task);
-    let mut runners = Runners::default();
-    runners.runs(row.parse()?, "local_developer");
-    daemon.room.run(runners, Some(staff));
+    daemon.works("local_developer", Some(&row))?;
     let told = daemon.told("developer")?.ok_or("nothing was told")?;
     assert_eq!((told.to, told.address), (vec![row.clone()], row));
     assert_eq!(settled(&told.text), ["the page is blue"]);
     assert_eq!(daemon.new_for("developer")?, [""; 0], "it is told once");
+    Ok(())
+}
+
+/// Whose chat goes from piece to piece is told by the settings. Break: take the roles with rows from a list, and a performance
+/// engineer reads a new decision in the conversation of the piece that they left.
+#[test]
+fn a_new_decision_waits_for_the_next_piece_of_every_chat_that_is_exchanged() -> Outcome {
+    let company = Company::open()?;
+    company.plan(&PLAN.replace("dry-architect", "dry-peer"))?;
+    company.decide("the log is short", &["B"])?;
+    company.begins("peer", "performance-engineer")?;
+    let daemon = company.daemon()?;
+    daemon.works("local_peer", None)?;
+    assert_eq!(daemon.told("peer")?, None, "its chat runs no piece");
+    let row = format!("performance-engineer/work/{}/B", company.task);
+    daemon.works("local_peer", Some(&row))?;
+    assert_eq!(daemon.new_for("peer")?, ["the log is short"]);
+    Ok(())
+}
+
+/// Each conversation hears once of what holds wider than for one task. Breaks: count it for the member alone, and the
+/// conversation of the row that they come back to never has it; keep no mark of a conversation that was told nothing; look at
+/// the store's journal alone, which stands as the chat goes on; lose the marks with a restart; or tell a chat that keeps one
+/// conversation for all its rows at each of them.
+#[test]
+fn a_decision_for_the_company_is_told_in_each_conversation_of_its_reader() -> Outcome {
+    let company = Company::open()?;
+    company.plan(&PLAN.replace("dry-architect", "dry-developer"))?;
+    company.begins("developer", "developer")?;
+    let [a, b] = ["A", "B"].map(|row| format!("developer/work/{}/{row}", company.task));
+    let daemon = company.daemon()?;
+    let works = |daemon: &Daemon, row: &str| daemon.works("local_developer", Some(row));
+    for row in [&a, &b] {
+        works(&daemon, row)?;
+        assert_eq!(daemon.new_for("developer")?, [""; 0]);
+    }
+    let standing = Reach::of(Level::Company, Ends::Replaced)?;
+    company.decide_for("all is plain", standing, None)?;
+    let daemon = company.daemon()?;
+    works(&daemon, &b)?;
+    assert_eq!(daemon.new_for("developer")?, ["all is plain"]);
+    works(&daemon, &a)?;
+    let told = daemon
+        .told("developer")?
+        .ok_or("nothing at the other row")?;
+    assert_eq!(
+        (settled(&told.text), told.address),
+        (vec!["all is plain".to_owned()], a.clone())
+    );
+    let daemon = company.daemon()?;
+    for row in [&a, &b] {
+        works(&daemon, row)?;
+        assert_eq!(daemon.new_for("developer")?, [""; 0], "once in {row}");
+    }
+
+    daemon.works("local_architect", Some(&a))?;
+    assert_eq!(daemon.new_for("architect")?, [""; 0]);
+    let standing = Reach::of(Level::Company, Ends::Replaced)?;
+    company.decide_for("all is short", standing, None)?;
+    assert_eq!(daemon.new_for("architect")?, ["all is short"]);
+    daemon.works("local_architect", Some(&b))?;
+    assert_eq!(daemon.new_for("architect")?, [""; 0], "one conversation");
     Ok(())
 }
 

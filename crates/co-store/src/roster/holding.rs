@@ -224,6 +224,12 @@ impl Roster {
         chats.chain(contents).collect()
     }
 
+    /// The researches among them.
+    pub fn researches(&self) -> impl Iterator<Item = &Action> {
+        let given = self.given().into_iter();
+        given.filter(|action| matches!(action.act, Act::Research(_)))
+    }
+
     /// The actions by which the contents that know `action` are kept, wherever they lie.
     pub fn kept_by(&self, action: &Action) -> impl Iterator<Item = &Action> {
         let contents = self.holdings.contents.iter();
