@@ -136,7 +136,9 @@ impl Awaits {
         };
         said.push_str(&list(&mut new.iter().copied()));
         if self.mover == Mover::Author(Does::HandIn) {
-            said.push_str(&format!("\n`co pr hand {pr}` hands it in."));
+            said.push_str(&format!(
+                "\n`co pr hand {pr} --last` hands it in and ends your turn."
+            ));
         }
         let rest = list(&mut self.lacks.iter().filter(|lack| !new.contains(lack)));
         if !rest.is_empty() {

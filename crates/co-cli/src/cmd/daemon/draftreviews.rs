@@ -131,10 +131,10 @@ impl Ready for ReviewForm {
         match &self.position {
             // Whoever reviews for a position has no seat to take.
             Some(position) => format!(
-                "{begun} `co verdict {pr} --for {position}` hands it in, and names what the form lacks."
+                "{begun} `co verdict {pr} --for {position} --last` hands it in, and names what the form lacks."
             ),
             None => format!(
-                "{begun} `co pr take {pr}` takes the review and brings the form to the newest commit. Then `co verdict {pr}` \
+                "{begun} `co pr take {pr}` takes the review and brings the form to the newest commit. Then `co verdict {pr} --last` \
                  hands it in."
             ),
         }

@@ -143,7 +143,12 @@ fn a_reviewer_hears_once_that_the_request_of_their_form_is_ready() {
         panic!("one message: {sent:?}")
     };
     assert_eq!(tell.address, "local_auditor");
-    for part in [URL, &path.display().to_string(), "co pr take", "co verdict"] {
+    for part in [
+        URL,
+        &path.display().to_string(),
+        "co pr take",
+        "--last` hands it in",
+    ] {
         assert!(tell.text.contains(part), "{part}: {}", tell.text);
     }
     for quiet in [Some(false), None, Some(false), Some(true)] {

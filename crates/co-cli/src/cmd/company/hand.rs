@@ -74,7 +74,6 @@ use super::{
     verdict::{
         Given,
         Judged,
-        Leaves,
         Said,
     },
 };
@@ -113,11 +112,6 @@ pub struct HandArgs {
     /// without it.
     #[arg(long, value_name = "task/row")]
     row: Vec<Subtask>,
-    /// End your turn with this call once the request is handed in: write nothing after it, and call nothing beside it. The turn
-    /// goes on where something is missing or still waits for you. What you wrote before the call is not looked through for
-    /// questions to the owner.
-    #[arg(long)]
-    last: bool,
 }
 
 /// What a hand-in writes, in this order: a request that is ready lacks none of it.
@@ -217,8 +211,6 @@ struct HandsIn<'c, 'a> {
     /// What the lints say of its head; none where they did not look.
     linted: Option<Linted>,
     folder: PathBuf,
-    /// What its review leaves to its author.
-    leaves: Leaves,
 }
 
 impl HandArgs {
@@ -400,9 +392,10 @@ impl Command for HandArgs {
                 let all = all.join("\n");
                 if is_new {
                     ctx.out.print(format_args!(
-                        "{} is the form of {url}. Fill it in, then `co pr hand {url}` hands it in:\n{all}\n",
+                        "{} is the form of {url}. Fill it in, then `co pr hand {url} --last` hands it in and ends your turn:\n{all}\n",
                         path.display()
                     ))?;
+                    ctx.company.leaves_more();
                     return Ok(ExitCode::SUCCESS);
                 }
                 return Err(Refusal::new(format!(
@@ -422,19 +415,15 @@ impl Command for HandArgs {
             opened,
             linted,
             folder,
-            leaves: Leaves::Nothing,
         };
         Step::go(&mut hands_in)?;
         hands_in.ctx.out.print(format_args!(
-            "{url} is handed in at {} and marked ready for review. After a push, `co pr hand {url}` brings it to the new head. \
+            "{url} is handed in at {} and marked ready for review. After a push, `co pr hand {url} --last` brings it to the new head. \
              `co` tells you of a failed check, a conflict and each review there: ask for none of it.\n",
             hands_in.opened.read.head_sha
         ))?;
         let HandsIn { ctx, opened, .. } = &mut hands_in;
         ctx.tells_brief(url, &opened.read.head_sha);
-        if self.last && hands_in.leaves == Leaves::Nothing {
-            hands_in.ctx.company.note_last_act();
-        }
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -570,8 +559,7 @@ impl HandsIn<'_, '_> {
                 ..Said::default()
             },
         };
-        self.leaves =
-            Judged::Given(Box::new(given)).on_github(self.ctx, &self.checked)?;
+        Judged::Given(Box::new(given)).on_github(self.ctx, &self.checked)?;
         Ok(())
     }
 

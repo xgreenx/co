@@ -4204,6 +4204,33 @@ fn a_verdict_that_is_recorded_can_end_the_turn() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Breaks: keep the option to the commands of a request; or end the turn with a command that failed.
+#[test]
+fn any_command_that_went_through_can_end_the_turn() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    let conversation: Conversation = "claude-developer".parse()?;
+    let lines = Lines::of(&Home::at(case.home.path()));
+    let is_last = || lines.take_last(&conversation, Timestamp::UNIX_EPOCH);
+    let at = case.home.path();
+    let listed = |more: &[&str]| {
+        case.co(
+            "developer",
+            &[&["decision", "list", &case.task], more].concat(),
+            at,
+        )
+    };
+    let plain = listed(&[]);
+    assert_eq!(plain.code, Some(0), "{}{}", plain.out, plain.err);
+    assert!(!is_last()?, "nobody called it the last act");
+    let last = listed(&["--last"]);
+    assert_eq!(last.code, Some(0), "{}{}", last.out, last.err);
+    assert!(is_last()?, "the turn goes on");
+    let failed = case.co("developer", &["decision", "list", "T-9999", "--last"], at);
+    assert_ne!(failed.code, Some(0), "{}", failed.out);
+    assert!(!is_last()?, "it failed");
+    Ok(())
+}
+
 /// Breaks: tell at each approve, complete or not; or write to the author by name where the change is for no row.
 #[test]
 fn the_lead_hears_once_when_the_last_review_of_a_branch_is_in() {

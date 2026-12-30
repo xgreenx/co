@@ -397,7 +397,10 @@ impl ReviewForm {
         tried.approves(&whole).ok()?;
         tried.filled().ok()?;
 
-        let mut call = format!("co verdict {} approve --sha {}", self.request, self.head);
+        let mut call = format!(
+            "co verdict {} approve --last --sha {}",
+            self.request, self.head
+        );
         if !checks.is_empty() {
             call.push_str(&format!(" --checks {}", checks.join(",")));
         }

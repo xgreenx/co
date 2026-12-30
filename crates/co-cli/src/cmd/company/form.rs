@@ -403,7 +403,7 @@ impl HandIn {
             return Err(Refusal::new(format!(
                 "no verdict is recorded: {pr} went on from {} to {}. The form {} is brought there and keeps what still \
                  stands. `co pr take {pr}` prints the change as it is now; where it gives no more time, `co pr diff {pr} --since` prints \
-                 what changed. Fill in what is empty, then `co verdict {pr}` again.\n{again}{gaps}",
+                 what changed. Fill in what is empty, then `co verdict {pr} --last` again.\n{again}{gaps}",
                 form.head,
                 now.head_sha,
                 now_written.path.display()
@@ -424,7 +424,7 @@ impl HandIn {
             });
             let line = line.unwrap_or_default();
             Refusal::new(format!(
-                "no verdict is recorded: fill in what {} lacks, then `co verdict {}` again.\n{gaps}{line}",
+                "no verdict is recorded: fill in what {} lacks, then `co verdict {} --last` again.\n{gaps}{line}",
                 path.display(),
                 form.request
             ))
@@ -454,12 +454,12 @@ impl HandIn {
         let anew = match decision {
             Some(Decision::Changes) => String::new(),
             Some(Decision::Approve) | None => format!(
-                ", or say it anew with `co verdict {link} approve --sha {} --answers -`, a line each on standard input",
+                ", or say it anew with `co verdict {link} approve --last --sha {} --answers -`, a line each on standard input",
                 now.head_sha
             ),
         };
         let mend = format!(
-            "Your review stays in its form, {}, which stands for a findings file: mend the answer there and `co verdict {link}`{anew}.",
+            "Your review stays in its form, {}, which stands for a findings file: mend the answer there and `co verdict {link} --last`{anew}.",
             path.display()
         );
         let leaves = verdict

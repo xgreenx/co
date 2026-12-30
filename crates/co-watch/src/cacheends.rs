@@ -132,7 +132,8 @@ impl fmt::Display for SumUp<'_> {
              and every limit that holds for it, by whom and until when; of a review also what you read, what you found and \
              what you still doubt. The code of the change stays out: it is printed again. Everybody on the task reads it: of \
              what was told by message alone it names the message's id, never the finding; one by which anybody takes funds \
-             stands there as `see my message to the team lead`. Read and start nothing else for it, and end your turn then.",
+             stands there as `see my message to the team lead`. Read and start nothing else for it, and end your turn \
+             then: `--last` on the last of these commands does it, with no words behind it.",
         )
     }
 }

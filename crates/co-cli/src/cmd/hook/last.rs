@@ -1,6 +1,7 @@
-//! The act that a member ends its turn with. A command called with `--last` notes for its conversation that it went through
-//! whole, and `co hook post` takes the note with the call's result: the turn ends there, without closing words, where
-//! `co hook stop` would let it end. A take whose piece goes on in another conversation notes the same without the option.
+//! The act that a member ends its turn with. Any command called with `--last` notes for its conversation that it went through,
+//! unless what it printed asks for more, and `co hook post` takes the note with the call's result: the turn ends there,
+//! without closing words, where `co hook stop` would let it end. A take whose piece goes on in another conversation notes the
+//! same without the option.
 
 use co_store::roster::Session;
 
@@ -18,6 +19,11 @@ const OPTION: &str = "--last";
 const TAKE: &str = "take";
 
 impl Company<'_> {
+    /// Keeps the turn from ending with this command: what it printed asks its caller for more.
+    pub(crate) fn leaves_more(&self) {
+        self.leaves_more.set(true);
+    }
+
     /// Notes that the last act of the calling conversation's turn went through. Outside of a conversation no hook takes a note;
     /// where it fails the turn goes on, as without the option.
     pub(crate) fn note_last_act(&self) {

@@ -96,7 +96,10 @@ pub mod unwound;
 pub mod wake;
 
 use std::{
-    cell::OnceCell,
+    cell::{
+        Cell,
+        OnceCell,
+    },
     collections::BTreeSet,
     env,
     ffi::{
@@ -468,6 +471,8 @@ pub struct Company<'a> {
     chat: Option<PathBuf>,
     config: OnceCell<Config>,
     daemon: OnceCell<Socket>,
+    /// Whether the command printed something that asks its caller for more, so that it is not the turn's last act.
+    leaves_more: Cell<bool>,
 }
 
 impl<'a> Company<'a> {
@@ -488,6 +493,7 @@ impl<'a> Company<'a> {
             chat: None,
             config: OnceCell::new(),
             daemon: OnceCell::new(),
+            leaves_more: Cell::new(false),
         }
     }
 
@@ -648,6 +654,10 @@ static VERSION: LazyLock<String> = LazyLock::new(|| Provenance::here().to_string
 pub struct Cli {
     #[command(subcommand)]
     command: Area,
+    /// End your turn with this call once it went through: write nothing after it, and call nothing beside it. The turn goes on
+    /// where something still waits for you.
+    #[arg(long, global = true)]
+    last: bool,
 }
 
 /// A command that runs, for the record of how long each takes.
@@ -716,6 +726,7 @@ impl Cli {
                         name: name.to_owned(),
                         args,
                     }),
+                    last: matches.get_flag("last"),
                 })
             }
             _ => Cli::from_arg_matches(&matches),
@@ -860,6 +871,9 @@ impl Cli {
             writeln!(io::stderr(), "co: {refusal}").ok();
             ExitCode::FAILURE
         });
+        if self.last && code == ExitCode::SUCCESS && !ctx.company.leaves_more.get() {
+            ctx.company.note_last_act();
+        }
         Cli::tell_used();
         code
     }
