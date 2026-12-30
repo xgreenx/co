@@ -98,9 +98,10 @@ impl ServerFolder {
     }
 
     /// Puts the machine of `next` in the place of this one's. Runs that begin meanwhile find a host key that is not the old
-    /// machine's, and wait; the address comes last.
+    /// machine's, and wait; the address comes last. The private key goes before the public one, so that a move that was cut
+    /// off between them leaves no pair in `next`, and another one is made.
     pub fn replace_by(&self, next: &ServerFolder) -> Result<(), FolderError> {
-        for name in ["known_hosts", "run-key.pub", "run-key", "login", "address"] {
+        for name in ["known_hosts", "run-key", "run-key.pub", "login", "address"] {
             let path = next.file(name);
             fs::rename(&path, self.file(name))
                 .map_err(|why| FolderError { path, why })?;
@@ -130,9 +131,12 @@ impl ServerFolder {
         self.file("run-key")
     }
 
-    /// The public half of [`ServerFolder::run_key`]; none before it was made.
+    /// The public half of [`ServerFolder::run_key`]; none where that one is not there.
     pub fn run_key_public(&self) -> Result<Option<String>, FolderError> {
-        self.read("run-key.pub")
+        match self.run_key().is_file() {
+            true => self.read("run-key.pub"),
+            false => Ok(None),
+        }
     }
 
     /// The key that signs in to set the machine up, where the folder holds one; else it is one of the account's own.

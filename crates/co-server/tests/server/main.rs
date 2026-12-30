@@ -165,6 +165,50 @@ fn a_new_machine_takes_the_old_ones_place_whole() {
     assert_eq!(folder.login().expect("a login"), Some(new));
 }
 
+/// Runs the program of a call as it stands.
+struct Real;
+
+impl CommandRunner for Real {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        System::default().run(command)
+    }
+}
+
+/// Breaks: move the public key before the private one; or take a public key without its private one for a pair.
+#[test]
+fn a_move_that_was_cut_off_goes_on() {
+    let company = Company::open();
+    let new: Login = "ubuntu@192.0.2.8".parse().expect("a login");
+    for cut in ["known_hosts", "run-key", "run-key.pub", "login"] {
+        let next = company.folder.next();
+        next.trust(&new, &key(OTHER)).expect("the new one");
+        let mut server = company.server(&Real, "ubuntu@192.0.2.8");
+        server.folder = &next;
+        server.run_key().expect("its keys");
+        // The address is not there yet, so the move ends before it; what stands from `cut` on never moved.
+        let at = company.home.path().join("machine");
+        let held = at.join("next").join(cut);
+        let aside = company.home.path().join("aside");
+        fs::rename(&held, &aside).expect("the file");
+        company
+            .folder
+            .replace_by(&next)
+            .expect_err("a file is missing");
+        fs::rename(&aside, &held).expect("the file");
+
+        next.trust(&new, &key(OTHER)).expect("once more");
+        let shown = server.run_key().expect("its keys");
+        next.open(&new).expect("its address");
+        company
+            .folder
+            .replace_by(&next)
+            .unwrap_or_else(|e| panic!("cut at {cut}: {e}"));
+        let held = company.folder.run_key_public().expect("a key");
+        assert_eq!(held, Some(shown), "cut at {cut}");
+        assert!(at.join("run-key").is_file(), "cut at {cut}");
+    }
+}
+
 /// The fingerprint is what `ssh-keygen -lf -` prints for the line.
 #[test]
 fn a_key_has_the_fingerprint_that_ssh_prints() {
