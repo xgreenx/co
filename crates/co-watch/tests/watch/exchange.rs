@@ -85,6 +85,7 @@ use co_watch::{
         news::Bell,
     },
 };
+use jiff::Timestamp;
 use serde::Deserialize;
 use tempfile::TempDir;
 
@@ -692,7 +693,7 @@ fn another_member_goes_on_in_the_conversation_of_the_row() -> Outcome {
 }
 
 /// Breaks: go on in a long conversation that the cache holds no more, which costs more than a new one; begin a new one while the
-/// cache holds it, or where it is short; or lose the one that is left.
+/// cache holds it, or where it is short; lose the one that is left; or say in the log that a stored one began anew.
 #[test]
 fn a_long_conversation_past_its_cache_is_not_gone_on_with() -> Outcome {
     let short = u64::from(WORKER.tokens);
@@ -710,6 +711,10 @@ fn a_long_conversation_past_its_cache_is_not_gone_on_with() -> Outcome {
         case.next(WORKER.action)?;
         assert_eq!(case.pass(back)?.len(), 1);
         assert_eq!(found(&case.file())? == talk, goes_on, "{over} {back}");
+        let roster = case.folder.store().reading().roster()?;
+        let began = roster.began(&WORKER.action.parse()?);
+        let is_new = began == Some(At::from(back.parse::<Timestamp>()?));
+        assert_eq!(is_new, !goes_on, "{over} {back}: {began:?}");
         let stored = case.stored(WORKER.action)?;
         let kept = fs::read_dir(stored.parent().ok_or("a folder")?)?;
         let mut kept = kept.collect::<Result<Vec<_>, _>>()?.into_iter();

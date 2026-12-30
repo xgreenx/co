@@ -380,6 +380,8 @@ struct Written {
     begun: bool,
     /// Whether it is another one than the chat ran: only then does a person's stop from before end.
     laid: bool,
+    /// Whether that one begins empty.
+    anew: bool,
     /// What the one that the chat ran knows and whether the daemon began it, where the log says something else of what the store
     /// has by the same action.
     left: Option<(Vec<Action>, bool)>,
@@ -973,6 +975,7 @@ impl<C: Chats> Exchange<C> {
                 begun,
                 knows: known,
                 laid: false,
+                anew: false,
                 left: None,
             }));
         }
@@ -1033,6 +1036,7 @@ impl<C: Chats> Exchange<C> {
             knows: found.knows,
             begun: found.begun,
             laid: true,
+            anew: found.lies.is_none(),
             left: is_told_else.then_some((known, begun)),
         }))
     }
@@ -1072,6 +1076,7 @@ impl<C: Chats> Exchange<C> {
             at: one.at,
             session: session.to_owned(),
             folder: Some(one.folder.clone()),
+            anew: written.anew,
         });
         let laid = written.laid.then_some(laid);
         let exchanged = left.into_iter().chain([began, holds]).chain(laid);

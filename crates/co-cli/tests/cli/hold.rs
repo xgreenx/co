@@ -1282,6 +1282,7 @@ fn a_stop_from_before_the_conversation_came_to_the_chat_holds_it_no_more() {
             at: (Timestamp::now() - since).into(),
             session: "local_developer".to_owned(),
             folder: None,
+            anew: false,
         }));
     };
     let developer = "local_developer".parse().expect("a session");

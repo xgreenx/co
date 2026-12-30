@@ -170,6 +170,7 @@ fn a_chat_is_exchanged_until_the_staff_log_has_its_next_conversation()
         at: began.parse()?,
         session: "local_peer".to_owned(),
         folder: None,
+        anew: false,
     });
     assert!(!is_exchanging(&[&HIRED, &laid.line()?])?, "it is there");
     fs::write(&file, "no exchange")?;
@@ -186,6 +187,7 @@ fn a_chat_runs_in_the_folder_that_the_daemon_laid_its_conversation_in()
         at: "2026-12-17T10:40:00+00:00".parse()?,
         session: "local_peer".to_owned(),
         folder: Some(folder.path().display().to_string()),
+        anew: false,
     });
     let (_git, company) = company(&[&HIRED, &laid.line()?]);
     let runs_in = || company.read().folder(&company_session("local_peer"));
