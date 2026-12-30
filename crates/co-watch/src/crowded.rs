@@ -18,6 +18,7 @@ use co_core::{
     Build,
     Clock,
     Decision,
+    MANAGER,
     PullRequestRef,
     Refusal,
     Repo,
@@ -392,7 +393,7 @@ impl Route for FirstRoute {
     type Answer = usize;
 }
 
-/// `pr.apart`: a team lead has the finished change on a branch go in by itself, not in one request with others in line.
+/// `pr.apart`: a team lead or the manager has the finished change on a branch go in by itself, not in one request with others.
 pub struct ApartRoute;
 
 impl Route for ApartRoute {
@@ -406,7 +407,7 @@ impl Route for ApartRoute {
 pub struct PutFirst {
     /// Its branch.
     pub branch: String,
-    /// Its repository; none where one line alone holds the branch.
+    /// Its repository; none where one line alone holds the branch. One that waits in none is found by it alone.
     pub repo: Option<Repo>,
     /// Why, for the others in line.
     pub because: String,
@@ -769,12 +770,9 @@ impl<G: GitHub> RowPlans<'_, G> {
 
     /// The open request `one` as a part of one request, with the points that it has in line.
     fn request(&self, one: &OpenPull) -> Piece {
-        let (change, line) = (one.change(), &self.crowd.line);
-        let in_line = line.piece(&one.pr.repo, &one.branch);
         let rows = self.counted(&self.rows(Some(&one.pr), &[]));
-        change
-            .piece(rows, Some(one.lines))
-            .keeping(in_line.as_ref())
+        let piece = one.change().piece(rows, Some(one.lines));
+        self.crowd.line.keeps(&one.pr.repo, &one.branch, piece)
     }
 
     /// Whether the `row` of `task` waits for one of `others`, each a task with its row. A plan that does not read counts as
@@ -934,7 +932,6 @@ impl<G: GitHub> Crowd<G> {
         }
         let few = Few::of(&MainRow::all(&self.build)?, repo);
         let own = open.iter().find(|one| Some(&one.pr) == ask.own.as_ref());
-        let in_line = self.line.piece(repo, &ask.branch);
         Ok(self.staff.read(|index, roster| {
             let plans = RowPlans { crowd: self, index };
             let look = Look::of((index, roster), &self.board, &open).with_pieces(
@@ -951,12 +948,10 @@ impl<G: GitHub> Crowd<G> {
                 lines: ask.lines,
                 workflow: Piece::has_workflow(&ask.files),
                 // A team lead's word, a version and a repair stand in line.
-                alone: in_line.as_ref().map_or_else(
-                    || own.is_some_and(|own| own.change().closed()),
-                    |one| one.alone,
-                ),
+                alone: !self.line.holds(repo, &ask.branch)
+                    && own.is_some_and(|own| own.change().closed()),
             };
-            let fits = look.fits(into, &[piece.keeping(in_line.as_ref())]);
+            let fits = look.fits(into, &[self.line.keeps(repo, &ask.branch, piece)]);
             fits.err().map(|why| why.to_string())
         })?)
     }
@@ -1017,6 +1012,25 @@ impl<G: GitHub> Crowd<G> {
     }
 }
 
+impl<G: GitHub> Crowd<G> {
+    /// Whose word it is that a change goes in by itself, a team lead's or the manager's, by name, with the reason `because` as it
+    /// may be kept.
+    fn sets_apart(&self, asking: &Asking, because: &str) -> Result<Apart, Refusal> {
+        let reach = self.staff.reach()?;
+        if !reach.directory.leads_work(asking.member.as_str()) {
+            return Err(Refusal::new(format!(
+                "that a change goes in by itself is a {}'s word, or the {}'s",
+                called(TEAM_LEAD),
+                called(MANAGER)
+            )));
+        }
+        Ok(Apart {
+            by: asking.name.to_string(),
+            because: self.secrets.reason(because)?,
+        })
+    }
+}
+
 impl<G: GitHub + Send + Sync + 'static> Answer<CrowdRoute> for Arc<Crowd<G>> {
     fn answer(&self, asking: &Asking, ask: CrowdAsk) -> Result<Option<String>, Refusal> {
         self.refusal(asking, &ask).map_err(Refusal::of)
@@ -1061,8 +1075,7 @@ impl<G: GitHub + Send + Sync + 'static> Answer<FirstRoute> for Arc<Crowd<G>> {
 
 impl<G: GitHub + Send + Sync + 'static> Answer<ApartRoute> for Arc<Crowd<G>> {
     fn answer(&self, asking: &Asking, ask: PutFirst) -> Result<(), Refusal> {
-        let (by, because) = self.lead_says(asking, &ask.because)?;
-        let apart = Apart { by, because };
+        let apart = self.sets_apart(asking, &ask.because)?;
         let set = self.line.set_apart(&ask.branch, ask.repo.as_ref(), apart);
         set.map_err(|why| Refusal::new(format!("the branch {}: {why}", ask.branch)))
     }

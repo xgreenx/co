@@ -1,4 +1,4 @@
-//! `co pr apart`: a finished branch that goes in by itself, not in one PR with others that wait for a place.
+//! `co pr apart`: a finished branch that goes in by itself, not in one PR with others.
 
 use std::process::ExitCode;
 
@@ -24,13 +24,14 @@ use crate::{
     },
 };
 
-/// Have a finished branch that waits for a place go in by itself (team lead), not in one PR with others in line: for a
-/// change on which a finding would hold the others for long.
+/// Have a finished branch go in by itself (team lead or manager), not in one PR with others: for a change on which a finding
+/// would hold the others for long, or that can't wait for them. One that waits in no line may then open its own PR, a draft
+/// too, beside one that changes the same files. That ends once its PR merged or closed, or the branch is deleted.
 #[derive(Debug, Args)]
 pub struct ApartArgs {
-    /// The branch, as it waits in line
+    /// The branch
     branch: String,
-    /// Its repository, where the branch waits in the lines of several
+    /// Its repository, where the branch waits in no line for a place, or in several
     #[arg(long, value_name = "OWNER/NAME")]
     repo: Option<Repo>,
     /// Why no other goes with it

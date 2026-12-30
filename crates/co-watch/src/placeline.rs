@@ -80,8 +80,10 @@ use crate::{
     },
 };
 
+mod alone;
 mod group;
 
+use alone::Alones;
 pub(crate) use group::Plans;
 pub use group::{
     Apart,
@@ -121,12 +123,18 @@ pub struct First {
     pub because: String,
 }
 
-/// Why no change was put first.
-#[derive(Clone, Debug, PartialEq, Eq, Error)]
+/// Why no change was put first, or set apart.
+#[derive(Debug, Error)]
 pub(crate) enum NotFirst {
     /// None of that name waits; those that do, by their branches.
     #[error("it waits in no line for a place. Those that wait: {}", if .0.is_empty() { "none".to_owned() } else { .0.join(", ") })]
     Unknown(Vec<String>),
+    /// None of that name waits, and which repository it is of was not said; those that wait, by their branches.
+    #[error("it waits in no line for a place, so name its repository with `--repo`. Those that wait: {}", if .0.is_empty() { "none".to_owned() } else { .0.join(", ") })]
+    Unplaced(Vec<String>),
+    /// The word was not kept.
+    #[error(transparent)]
+    Unkept(StateError),
     /// One waits in each of these repositories.
     #[error("it waits in {}: name one with `--repo`", .0.iter().map(Repo::to_string).collect::<Vec<_>>().join(" and "))]
     Several(Vec<Repo>),
@@ -731,6 +739,8 @@ pub struct PlaceLine {
     line: Mutex<StateFile<Vec<Finished>>>,
     /// The waits that ended lately, in a file beside the line's.
     waits: Mutex<StateFile<Vec<Waited>>>,
+    /// The branches outside the line that go in by themselves, in another file beside it.
+    alones: Alones,
     room: Arc<Room>,
     clock: Arc<dyn Clock + Send + Sync>,
     bell: Bell,
@@ -748,6 +758,7 @@ impl PlaceLine {
         clock: Arc<dyn Clock + Send + Sync>,
     ) -> Result<PlaceLine, StateError> {
         let beside = path.with_file_name(Waited::FILE);
+        let alones = Alones::open(path.with_file_name(Alones::FILE))?;
         let line = match StateFile::open(path.clone()) {
             Err(error @ StateError::Shape { .. }) => {
                 tracing::warn!(%error, "placeline: whoever waited for a place has to ask again");
@@ -762,6 +773,7 @@ impl PlaceLine {
         Ok(PlaceLine {
             line: Mutex::new(line),
             waits: Mutex::new(waits),
+            alones,
             room,
             clock,
             bell,
@@ -822,6 +834,7 @@ impl PlaceLine {
     /// Puts `finished` at the end of its line, or leaves it where it stands already, and says how many stand before it.
     /// What mends the red main branch goes before all that does not, and what a team lead put first before the rest.
     pub fn join(&self, mut finished: Finished) -> usize {
+        finished.apart = self.alones.of(&finished.repo, &finished.tip.branch);
         let before = self.change(|line| {
             let mut at = line
                 .iter()
@@ -840,7 +853,7 @@ impl PlaceLine {
                 finished.room = stands.room;
                 finished.first = stands.first;
                 finished.together = stands.together;
-                finished.apart = stands.apart;
+                finished.apart = stands.apart.or(finished.apart);
                 finished.ran_out = stands.ran_out;
                 finished.asked |= stands.asked && stands.tip == finished.tip;
             }
@@ -955,13 +968,14 @@ impl PlaceLine {
     }
 
     /// Takes out what needs no place any more: what another of the `open` requests of `repo` brings, and what was for rows
-    /// each of which `is_cancelled`.
+    /// each of which `is_cancelled`. The word that a branch goes in by itself ends with its request.
     pub(crate) fn let_go(
         &self,
         repo: &Repo,
         open: &[OpenPull],
         is_cancelled: impl Fn(&Subtask) -> bool,
     ) {
+        self.alones.look(repo, open);
         let for_none = |one: &Finished| {
             !one.rows.is_empty() && one.rows.iter().all(|one| is_cancelled(&one.row))
         };
@@ -1005,7 +1019,8 @@ impl PlaceLine {
         Ok(before)
     }
 
-    /// The change on `branch`, of `repo` where that is named, goes in by itself, by the word `apart`.
+    /// The change on `branch`, of `repo` where that is named, goes in by itself, by the word `apart`. One that waits in no
+    /// line has to have its `repo` named.
     pub(crate) fn set_apart(
         &self,
         branch: &str,
@@ -1013,9 +1028,19 @@ impl PlaceLine {
         apart: Apart,
     ) -> Result<(), NotFirst> {
         self.change(|line| {
-            let at = Finished::the_one(line, branch, repo)?;
-            line[at].apart = Some(apart);
-            Ok(())
+            let at = Finished::the_one(line, branch, repo);
+            if let Ok(at) = at {
+                line[at].apart = Some(apart.clone());
+            }
+            at.map(drop)
+        })
+        .or_else(|why| match (why, repo) {
+            (NotFirst::Unknown(_), Some(repo)) => {
+                let kept = self.alones.says(repo, branch, apart);
+                kept.map_err(NotFirst::Unkept)
+            }
+            (NotFirst::Unknown(waiting), None) => Err(NotFirst::Unplaced(waiting)),
+            (why, _) => Err(why),
         })?;
         self.bell.ring();
         Ok(())
@@ -1033,11 +1058,22 @@ impl PlaceLine {
             .cloned()
     }
 
-    /// The change on `branch` of `repo` as a part of one request; none where it waits in no line.
-    pub(crate) fn piece(&self, repo: &Repo, branch: &str) -> Option<Piece> {
+    /// `piece`, the change on `branch` of `repo`, with the points that its rows have in line. It goes in by itself where it
+    /// does there, or by a word that was said outside the line.
+    pub(crate) fn keeps(&self, repo: &Repo, branch: &str, piece: Piece) -> Piece {
         let line = self.line.lock().whole();
-        let one = line.state().iter().find(|one| one.is(repo, branch))?;
-        Some(one.piece())
+        let one = line.state().iter().find(|one| one.is(repo, branch));
+        let kept = piece.keeping(one.map(Finished::piece).as_ref());
+        drop(line);
+        Piece {
+            alone: kept.alone || self.stands_alone(repo, branch),
+            ..kept
+        }
+    }
+
+    /// Whether the change on `branch` of `repo` goes in by itself by a word that was said outside the line.
+    pub(crate) fn stands_alone(&self, repo: &Repo, branch: &str) -> bool {
+        self.alones.of(repo, branch).is_some()
     }
 
     /// Those in the line of `repo` that go into the request of another, by the branch of that, but for the one on `branch`.
@@ -1320,8 +1356,15 @@ impl Hears for PlaceLine {
     /// whose author heard of a place keeps that, one that a team lead put first or says goes in by itself, whose place ran
     /// out, or whose request others go into, keeps its place in line for when its author asks again, and one that is deleted
     /// leaves the line. A request that is ready or closed has left the line, and one that merged, closed or went back to a
-    /// draft frees a place. The end of a run on a branch may be that of the red main one.
+    /// draft frees a place. The end of a run on a branch may be that of the red main one. The word that keeps a branch apart ends
+    /// with the branch, and once its request merged or closed.
     fn hear(&self, event: &GitHubEvent) {
+        if let Some(branch) = event.branch.as_ref().filter(|_| event.deletes_branch()) {
+            self.alones.end(|one| one.is(&event.repo, branch));
+        }
+        if let (Some(PrChange::State), Some(number)) = (event.change, event.number) {
+            self.alones.end(|one| one.opened(&event.repo, number));
+        }
         let mut gone = false;
         let mut asks = false;
         if let (Kind::Push, Some(branch), Some(head)) =

@@ -2029,9 +2029,19 @@ impl Crowding {
 
     /// The word of `key` that the change on `branch` goes in by itself.
     fn apart(&self, key: &str, branch: &str) -> Result<(), String> {
+        self.apart_in(None, key, branch)
+    }
+
+    /// The same, with the repository named.
+    fn apart_in(
+        &self,
+        repo: Option<&str>,
+        key: &str,
+        branch: &str,
+    ) -> Result<(), String> {
         let put = PutFirst {
             branch: branch.to_owned(),
-            repo: None,
+            repo: repo.map(|repo| repo.parse().expect("a repository")),
             because: "it changes how the store is written".to_owned(),
         };
         let by = asking(&format!("local_{key}"));
@@ -3029,6 +3039,112 @@ fn a_change_goes_in_by_itself_by_a_team_lead_s_word_alone() {
     crowding.judge.0.line.hear(&pushed("door"));
     crowding.told();
     assert_eq!(crowding.groups(), [into("oven", None), into("sign", None)]);
+}
+
+/// Breaks: take the word of any member; hear no manager; take a branch that no line holds without its repository; let the word go
+/// for every branch, or with a restart of the daemon; or name nobody who says it.
+#[test]
+fn a_branch_kept_apart_opens_its_request_beside_one_of_its_files() {
+    for lead in ["team-lead", "manager"] {
+        let mut crowding = Crowding::new(vec![drafts(12, "a.rs")]);
+        let opens = |crowding: &Crowding| crowding.judge.drafted(&["a.rs"], "");
+        let why = opens(&crowding).expect("a draft has its file");
+        let how = format!("`co pr apart <your branch> --repo {REPO} --because");
+        assert!(why.contains(&how), "{why}");
+
+        let refused = crowding.apart_in(Some(REPO), "developer", "oven");
+        assert!(refused.is_err_and(|why| why.contains("team-lead's word")));
+        let refused = crowding.apart(lead, "oven");
+        assert!(refused.is_err_and(|why| why.contains("name its repository")));
+        assert_eq!(opens(&crowding), Some(why.clone()));
+
+        assert_eq!(crowding.apart_in(Some(REPO), lead, "door"), Ok(()));
+        assert_eq!(opens(&crowding), Some(why), "the word is of another branch");
+        assert_eq!(crowding.apart_in(Some(REPO), lead, "oven"), Ok(()));
+        assert_eq!(opens(&crowding), None);
+        let ready = |crowding: &Crowding| {
+            crowding
+                .judge
+                .refused_at(None, &["a.rs"], "", tip("oven", "a"))
+        };
+        assert_eq!(ready(&crowding), None);
+        crowding.has(vec![drafts(12, "a.rs")]);
+        assert_eq!(opens(&crowding), None, "the daemon started anew");
+    }
+}
+
+/// Breaks: keep the word once the request is closed, once GitHub tells that it closed, or once the branch is deleted; or end it as
+/// the request opens, at a push, or with another one.
+#[test]
+fn the_word_that_keeps_a_branch_apart_ends_with_its_request_or_branch() {
+    let own = OpenPull {
+        branch: "oven".to_owned(),
+        ..drafts(9, "a.rs")
+    };
+    let kept = || {
+        let crowding = Crowding::new(vec![drafts(12, "a.rs"), own.clone()]);
+        assert_eq!(crowding.apart_in(Some(REPO), "team-lead", "oven"), Ok(()));
+        crowding
+    };
+    let opens = |crowding: &Crowding| crowding.judge.drafted(&["a.rs"], "").is_none();
+
+    let mut closed = kept();
+    assert!(opens(&closed), "its request is open");
+    closed.has(vec![drafts(12, "a.rs")]);
+    assert!(!opens(&closed));
+
+    let state = |number| GitHubEvent {
+        number: Some(number),
+        ..event(Kind::PullRequest, Some(PrChange::State))
+    };
+    let told = kept();
+    assert!(opens(&told));
+    told.judge.0.line.hear(&state(12));
+    assert!(opens(&told), "another one closed");
+    told.judge.0.line.hear(&state(9));
+    assert!(!opens(&told));
+
+    let push = |letter: &str| GitHubEvent {
+        branch: Some("oven".to_owned()),
+        head: Some(letter.repeat(40).parse().expect("a commit")),
+        ..event(Kind::Push, None)
+    };
+    let deleted = kept();
+    deleted.judge.0.line.hear(&push("b"));
+    assert!(opens(&deleted), "a push");
+    deleted.judge.0.line.hear(&push("0"));
+    assert!(!opens(&deleted));
+}
+
+/// Breaks: ask a branch that is kept apart for a reason of its own before it waits in line, or send it into a draft; put it into one
+/// request with others there; or send another change into its request.
+#[test]
+fn a_branch_kept_apart_waits_by_itself_and_takes_no_other_in() {
+    let mut crowding = Crowding::full(vec![changes("peer", "door", &["d.rs"])]);
+    crowding.has(vec![open(5, "a.rs"), open(12, "b.rs"), drafts(9, "c.rs")]);
+    let asks = |crowding: &Crowding| {
+        crowding
+            .judge
+            .refused_at(None, &["c.rs"], "", tip("oven", "a"))
+    };
+    let why = asks(&crowding).expect("no place");
+    assert!(why.contains("Yours goes into the draft"), "{why}");
+    assert_eq!(crowding.in_line(), ["door"]);
+
+    assert_eq!(crowding.apart_in(Some(REPO), "team-lead", "oven"), Ok(()));
+    let why = asks(&crowding).expect("no place");
+    assert!(
+        why.contains("Yours goes in by itself") && why.contains("1 before it"),
+        "{why}"
+    );
+    crowding.told();
+    assert_eq!(crowding.groups(), [into("door", None), into("oven", None)]);
+
+    let beside = Crowding::new(vec![drafts(12, "a.rs")]);
+    assert!(beside.judge.drafted(&["a.rs"], "").is_some());
+    let own = beside.apart_in(Some(REPO), "team-lead", "change-12");
+    assert_eq!(own, Ok(()));
+    assert_eq!(beside.judge.drafted(&["a.rs"], ""), None);
 }
 
 /// Breaks: take a fourth change into a request that took two in; or have it lose its place at the push that brought them.

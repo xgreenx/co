@@ -105,9 +105,18 @@ enum Next {
 }
 
 impl<G: GitHub> Crowd<G> {
-    /// The change of `ask` as it stands in line; none where it does not.
-    fn in_line(&self, ask: &CrowdAsk) -> Option<Piece> {
-        self.line.piece(&ask.repo, ask.branch()?)
+    /// `piece`, the change of `ask`, as its branch has it go in.
+    fn as_said(&self, ask: &CrowdAsk, piece: Piece) -> Piece {
+        match ask.branch() {
+            Some(branch) => self.line.keeps(&ask.repo, branch, piece),
+            None => piece,
+        }
+    }
+
+    /// Whether the change of `ask` goes in by itself by a word that was said before it stood in line.
+    fn stands_alone(&self, ask: &CrowdAsk) -> bool {
+        let alone = |branch| self.line.stands_alone(&ask.repo, branch);
+        ask.branch().is_some_and(alone)
     }
 
     /// The draft that the change of `sized`, which has no request yet and is that of `ask`, goes into.
@@ -125,8 +134,8 @@ impl<G: GitHub> Crowd<G> {
 
     /// Why the change of `ask`, which has no request yet, goes into one of the `open` ones, a draft too: one of them fits it by
     /// its files or serves the same feature. One that stands in line for a request of its own is sent into none, nor is one
-    /// that nothing goes in with, and one that says why it needs one is sent into no ready one. One draft more than `few` lets
-    /// there be beside the `drafts` is opened for none of them.
+    /// that nothing goes in with or that is kept apart, and one that says why it needs one is sent into no ready one. One draft
+    /// more than `few` lets there be beside the `drafts` is opened for none of them.
     fn sent_into(
         &self,
         asking: &Asking,
@@ -145,7 +154,7 @@ impl<G: GitHub> Crowd<G> {
             let row = look.row(asker, &ask.repo, |task| self.open_rows(task));
             let rows = Vec::from_iter(row.map(|row| (row.task.to_string(), row.row)));
             let piece = change.piece(plans.counted(&rows), ask.lines);
-            let pieces = [piece.keeping(self.in_line(ask).as_ref())];
+            let pieces = [self.as_said(ask, piece)];
             let sized = (change, &pieces[..]);
             let all = || look.done.iter().chain(&look.drafts).copied();
             let features = plans.features(&rows);
@@ -157,7 +166,10 @@ impl<G: GitHub> Crowd<G> {
             let fits = |one: &&OpenPull| fits(one) && (one.draft || !change.may_wait());
             if !stands && let Some(nearest) = look.nearest(sized, all().filter(fits)) {
                 let else_ = match nearest.into.draft {
-                    true => String::new(),
+                    true => format!(
+                        ". Has it to keep apart? A team lead or the manager says so: `co pr apart <your branch> --repo {repo} \
+                         --because \"<why>\"`"
+                    ),
                     false => format!(
                         ". Does it not fit? Say why in one sentence, in a line of its text, `{WAITS} <why>`"
                     ),
@@ -308,7 +320,7 @@ impl<G: GitHub> Crowd<G> {
             };
             let rows = plans.counted(&rows);
             let piece = change.piece(rows.clone(), lines);
-            let pieces = [piece.keeping(self.in_line(ask).as_ref())];
+            let pieces = [self.as_said(ask, piece)];
             let others = || look.done.iter().copied().filter(|one| Some(&one.pr) != ask.own.as_ref());
             let (repo, most) = (&ask.repo, few.most);
             let taken = self.taken(&look, ask, most, now);
@@ -414,7 +426,9 @@ impl<G: GitHub> Crowd<G> {
                 tip.head.short_sha()
             )),
             Some((text, Next::Place))
-                if !change.may_wait() && !self.line.holds(&ask.repo, &tip.branch) =>
+                if !change.may_wait()
+                    && !self.line.holds(&ask.repo, &tip.branch)
+                    && !self.stands_alone(ask) =>
             {
                 Some(match ask.own {
                     None => format!(
