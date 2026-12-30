@@ -459,7 +459,8 @@ impl RingState {
     }
 
     /// Notes each Claude member's conversation its newest live record in `records` names, `alive` telling which
-    /// records live and `claude` which sessions are Claude members, and that its chat runs it, where no wake does.
+    /// records live and `claude` which sessions are Claude members. Where no wake runs it, its chat does: that is
+    /// noted too, and the calls of the chat are forgotten.
     fn note(
         &mut self,
         records: &Sessions,
@@ -488,6 +489,7 @@ impl RingState {
                 let chat = record.host_session_id.as_deref() == Some(member.as_str());
                 if chat && !self.wakes.contains_key(&member) {
                     self.chats.insert(member.clone(), conversation.clone());
+                    self.called.remove(&member);
                 }
                 self.resumed.insert(member, conversation);
             }
@@ -666,7 +668,7 @@ impl Ringer {
             |record| self.processes.alive(record),
             |member| staff.is_member(member) && staff.is_claude(member),
         );
-        self.answered(&mut kept, &records);
+        self.expire_calls(&mut kept);
         for Owed {
             name,
             session,
@@ -777,7 +779,7 @@ impl Ringer {
             if kept.state.wakes.len() + starting.count() >= WAKES_AT_ONCE {
                 break;
             }
-            if chat && self.call(&mut kept, &records, &wake.member) {
+            if chat && self.call(&mut kept, &records, &*staff, &wake.member) {
                 continue;
             }
             kept.state.wakes.insert(

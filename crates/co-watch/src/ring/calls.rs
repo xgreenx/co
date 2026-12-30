@@ -29,6 +29,7 @@ use serde::{
 use super::{
     Kept,
     Ringer,
+    Staffed,
     notices::NOTICE,
 };
 
@@ -71,22 +72,21 @@ impl Called {
 }
 
 impl Ringer {
-    /// Forgets the calls of each chat that runs now, and those older than [`CALLED_KEPT`].
-    pub(crate) fn answered(&self, kept: &mut Kept, records: &Sessions) {
+    /// Forgets the calls older than [`CALLED_KEPT`].
+    pub(crate) fn expire_calls(&self, kept: &mut Kept) {
         let now = self.clock.now();
-        let resumed = &kept.state.resumed;
-        kept.state.called.retain(|member, called| {
+        kept.state.called.retain(|_, called| {
             now.duration_since(Timestamp::from(called.at)) < CALLED_KEPT
-                && !self.live(records, member, resumed.get(member))
         });
     }
 
-    /// Calls `member`'s chat through one that runs, each try through another where more than one does. False once it
-    /// was called [`CALLS`] times, and where no chat takes the call.
+    /// Calls `member`'s chat through one of `staff` that runs, each try through another where more than one does. False
+    /// once it was called [`CALLS`] times, and where no chat takes the call.
     pub(crate) fn call(
         &self,
         kept: &mut Kept,
         records: &Sessions,
+        staff: &dyn Staffed,
         member: &CompanySession,
     ) -> bool {
         let tries = kept
@@ -97,7 +97,7 @@ impl Ringer {
         if tries >= CALLS {
             return false;
         }
-        let mut up = self.up(records);
+        let mut up = self.up(records, staff);
         if !up.is_empty() {
             let first = tries % up.len();
             up.rotate_left(first);
@@ -120,23 +120,26 @@ impl Ringer {
         true
     }
 
-    /// The app's chats that run now, the one last at work first.
-    fn up(&self, records: &Sessions) -> Vec<CompanySession> {
-        let mut live: Vec<_> = records
+    /// The members' chats that run now, the one last at work first, and those at rest or off after all others. A chat
+    /// of no member is private: the app sends the call in the name of the chat that passes it on.
+    fn up(&self, records: &Sessions, staff: &dyn Staffed) -> Vec<CompanySession> {
+        let mut live: Vec<(CompanySession, _)> = records
             .0
             .iter()
             .filter(|record| self.processes.alive(record))
+            .filter_map(|record| {
+                let chat = record.host_session_id.as_deref()?.parse().ok()?;
+                Some((chat, record.updated_at))
+            })
+            .filter(|(chat, _)| staff.is_member(chat))
             .collect();
-        live.sort_by_key(|record| Reverse(record.updated_at));
+        live.sort_by_key(|(chat, updated)| {
+            let away = staff.off(chat) || !staff.takes_work(chat);
+            (away, Reverse(*updated))
+        });
         let mut seen = BTreeSet::new();
         live.into_iter()
-            .filter_map(|record| {
-                record
-                    .host_session_id
-                    .as_deref()?
-                    .parse::<CompanySession>()
-                    .ok()
-            })
+            .map(|(chat, _)| chat)
             .filter(|chat| seen.insert(chat.clone()))
             .collect()
     }

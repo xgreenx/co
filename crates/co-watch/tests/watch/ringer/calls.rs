@@ -40,6 +40,8 @@ use super::{
 /// A chat of the app that runs beside the one called.
 const UP: &str = "local_up";
 const ALSO_UP: &str = "local_also-up";
+/// A chat of the app that is no member's.
+const PRIVATE: &str = "local_private";
 
 impl Bench {
     /// `peer`, whose chat last ran in [`CONVERSATION`] and has no process, with a message due, beside chats that run.
@@ -56,9 +58,11 @@ impl Bench {
         bench
     }
 
+    /// `peer` and two members whose chats can pass a call on.
     fn staff_of_peer() -> Roster {
+        let sessions = [("peer", PEER), ("up", UP), ("also-up", ALSO_UP)];
         Roster {
-            sessions: [("peer".into(), PEER.into())].into(),
+            sessions: sessions.map(|(name, one)| (name.into(), one.into())).into(),
             ..Roster::default()
         }
     }
@@ -225,10 +229,10 @@ fn chats_that_are_starting_count_among_the_wakes_that_run_at_once() {
     let names: Vec<String> = (0..=WAKES_AT_ONCE).map(|n| format!("m{n}")).collect();
     let sessions: Vec<String> =
         names.iter().map(|name| format!("local_{name}")).collect();
-    let staff = Roster {
-        sessions: names.iter().cloned().zip(sessions.clone()).collect(),
-        ..Roster::default()
-    };
+    let mut staff = Bench::staff_of_peer();
+    staff
+        .sessions
+        .extend(names.iter().cloned().zip(sessions.clone()));
     let bench = Bench::chat_down(staff, Doorbell::default(), &[UP]);
     let sessions: Vec<&str> = sessions.iter().map(String::as_str).collect();
     let mut state = resumed(&sessions);
@@ -257,4 +261,55 @@ fn a_failed_wake_after_the_calls_waits_as_any_other() {
     let ran = bench.tick(&ringer);
     assert_eq!(ran[0].0.unread, [id("M-200001")]);
     assert_eq!(bench.passed().len(), CALLS);
+}
+
+/// Break: take the headless wake, which runs under the chat's id, for the chat.
+#[test]
+fn a_headless_wake_that_runs_leaves_the_calls_in_vain_counted() {
+    let bench = Bench::chat_down(Bench::staff_of_peer(), Doorbell::default(), &[UP]);
+    let ringer = bench.ringer();
+    bench.calls_in_vain(&ringer);
+    let tick = ringer.tick(bench.mail.due().as_ref()).unwrap();
+    assert_eq!(tick.wakes.len(), 1);
+    bench.machine.runs(90, Some(PEER), CONVERSATION);
+    ringer.tick(bench.mail.due().as_ref()).unwrap();
+    bench.machine.running.lock().unwrap().remove(&90);
+    ringer.run(&tick.wakes[0], &|| ()).unwrap();
+
+    bench.mail.owes("peer", &[("M-200002", false)]);
+    assert_eq!(bench.tick(&ringer).len(), 1, "woken at once");
+    assert_eq!(bench.passed().len(), CALLS, "called no more");
+    assert_eq!(bench.notices.uncalled.lock().unwrap().len(), 1, "told once");
+}
+
+/// Break: pass the call on through any chat that runs.
+#[test]
+fn a_call_goes_through_no_chat_that_is_no_member_s() {
+    let up = [UP, PRIVATE];
+    let bench = Bench::chat_down(Bench::staff_of_peer(), Doorbell::default(), &up);
+    assert_eq!(bench.tick(&bench.ringer()), []);
+    assert_eq!(bench.passed(), [bench.passes(UP)]);
+
+    let alone = Bench::chat_down(Bench::staff_of_peer(), Doorbell::default(), &[PRIVATE]);
+    assert_eq!(alone.tick(&alone.ringer()).len(), 1, "woken headless");
+    assert_eq!(alone.passed(), []);
+}
+
+/// Break: order the chats by their last work alone.
+#[test]
+fn a_call_goes_through_a_member_at_rest_or_off_last() {
+    let away = BTreeSet::from([ALSO_UP.to_owned()]);
+    let resting = Roster {
+        resting: away.clone(),
+        ..Bench::staff_of_peer()
+    };
+    let off = Roster {
+        off: away,
+        ..Bench::staff_of_peer()
+    };
+    for staff in [resting, off] {
+        let bench = Bench::chat_down(staff, Doorbell::default(), &[UP, ALSO_UP]);
+        assert_eq!(bench.tick(&bench.ringer()), []);
+        assert_eq!(bench.passed(), [bench.passes(UP)]);
+    }
 }
