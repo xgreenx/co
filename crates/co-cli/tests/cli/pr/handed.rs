@@ -1275,6 +1275,10 @@ impl exchange::Chats for Chats {
         Ok(None)
     }
 
+    fn awaits(&self, _: &str) -> Result<(), Refusal> {
+        Ok(())
+    }
+
     fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {
         Ok(self.conversations.get(session).cloned())
     }

@@ -47,8 +47,8 @@ impl Desk {
         Ok(record)
     }
 
-    /// Whether nothing rang since the last ring that was waited for.
-    fn is_quiet(self) -> bool {
+    /// Ends it: whether nothing rang since the last ring that was waited for.
+    fn ends_quiet(self) -> bool {
         let Desk {
             stirs, mut news, ..
         } = self;
@@ -73,7 +73,7 @@ fn the_end_of_a_turn_or_a_process_that_is_awaited_rings() -> Outcome {
     desk.writes(8, "idle", 2)?;
     desk.stirs.awaits(seen);
     desk.news.wait()?;
-    assert!(desk.is_quiet());
+    assert!(desk.ends_quiet());
     Ok(())
 }
 
@@ -84,6 +84,6 @@ fn a_chat_that_is_as_it_was_rings_nothing() -> Outcome {
     desk.stirs.awaits(desk.writes(7, "idle", 1)?);
     desk.stirs.awaits(desk.writes(8, "busy", 1)?);
     desk.writes(8, "busy", 2)?;
-    assert!(desk.is_quiet());
+    assert!(desk.ends_quiet());
     Ok(())
 }
