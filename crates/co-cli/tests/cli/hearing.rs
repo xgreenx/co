@@ -384,6 +384,14 @@ impl Running {
         assert!(says, "the claude {} ended before it said so", self.0.id());
     }
 
+    /// Closes its input and waits for the end of what it started: that lives until then, and has its output open.
+    fn ends(mut self) {
+        drop(self.0.stdin.take());
+        if let Some(said) = &mut self.1 {
+            io::copy(said, &mut io::sink()).unwrap_or_else(|e| panic!("{e}"));
+        }
+    }
+
     /// Has it do what `line` says.
     fn told(&mut self, line: &str) {
         let input = self.0.stdin.as_mut().unwrap_or_else(|| panic!("its input"));
@@ -835,13 +843,7 @@ fn a_claude_asleep() {
             shell.says_so();
             commands.push(shell);
         } else {
-            for mut ends in commands.drain(..) {
-                // What a shell started lives until its input closes, and has its output open until then.
-                drop(ends.0.stdin.take());
-                if let Some(said) = &mut ends.1 {
-                    io::copy(said, &mut io::sink()).unwrap_or_else(|e| panic!("{e}"));
-                }
-            }
+            commands.drain(..).for_each(Running::ends);
         }
         println!("{RUNS}");
     }
@@ -1099,8 +1101,8 @@ fn two_commands_that_run_are_both_named_though_one_process_is_near_to_both()
     };
     let mut running = company.claude(&[]);
     running.told(STARTS);
-    // The start of a process is told by the second alone.
-    thread::sleep(Duration::from_millis(1_100));
+    // The start of a process is told by the second alone, so the next one begins in another.
+    assert!(Command::new("sleep").arg("1.1").status()?.success());
     running.told(STARTS);
     let claude = Pid(i32::try_from(running.0.id())?);
     let below = Proc::every().into_iter();
