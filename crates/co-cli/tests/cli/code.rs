@@ -109,7 +109,14 @@ impl World {
             Of("stop", FILE, [6, 6, 8], false, false, &[(0, 3, "Named")]),
             Of("Kept", FILE, [10, 10, 10], true, false, &[(1, 7, "Type")]),
             Of("Rings", FILE, [12, 12, 14], true, false, &[]),
-            Of("Rings::ring", FILE, [13, 13, 13], false, false, &[]),
+            Of(
+                "Rings::ring",
+                FILE,
+                [13, 13, 13],
+                false,
+                false,
+                &[(6, 20, "Named")],
+            ),
             Of(
                 "Kept::ring",
                 FILE,
@@ -253,8 +260,22 @@ fn a_name_is_printed_with_its_callers_types_and_tests() -> Outcome {
     Ok(())
 }
 
+/// Break: call a trait's declaration the caller of what stands for it, and nobody hears who calls that by the trait.
+#[test]
+fn a_function_of_an_impl_is_called_by_who_calls_its_trait_s() -> Outcome {
+    let ring = World::new()?.code(&["Kept::ring"])?;
+    for told in [
+        "### Who calls it: 1\n",
+        "#### `last` src/main.rs:20 uses `Rings::ring`\n",
+        "### What it stands for, so that a caller of that may mean it: 1\n- `Rings::ring` src/main.rs:13\n",
+    ] {
+        assert!(ring.stdout.contains(told), "{told}: {ring}");
+    }
+    Ok(())
+}
+
 /// Breaks: print a file that is being edited as the index's commit has it, or at its lines; print a function that went, or
-/// call one its caller; print a file that lies elsewhere, behind a link; or say nothing of what the index does not know.
+/// what came into its place, or call one its caller; print a file that lies elsewhere, behind a link; or say nothing of what the index does not know.
 #[test]
 fn code_is_printed_as_it_stands_in_the_folder() -> Outcome {
     let world = World::new()?;
@@ -262,7 +283,7 @@ fn code_is_printed_as_it_stands_in_the_folder() -> Outcome {
         .replace("/// Starts.", "use std::fs;\n\n/// Starts.")
         .replace("    let kept = Kept;", "    let kept = Kept;\n    kept;")
         .replace("fn last() {}\n", "");
-    fs::write(world.clone.join("src/main.rs"), edited)?;
+    fs::write(world.clone.join("src/main.rs"), &edited)?;
     let stop = world.code(&["stop"])?;
     for told in [
         "Who calls whom is read at",
@@ -273,6 +294,11 @@ fn code_is_printed_as_it_stands_in_the_folder() -> Outcome {
     ] {
         assert!(stop.stdout.contains(told), "{told}: {stop}");
     }
+    let renamed = MAIN.replace("fn stop() {\n    let", "fn halt() {\n    let");
+    fs::write(world.clone.join("src/main.rs"), renamed)?;
+    let stop = world.code(&["stop"])?;
+    assert!(stop.stdout.contains("holds no `stop`"), "{stop}");
+    fs::write(world.clone.join("src/main.rs"), edited)?;
     let last = world.code(&["last"])?;
     assert_eq!(last.code, Some(1), "{last}");
     assert!(last.stdout.contains("holds no `last`"), "{last}");
@@ -287,6 +313,33 @@ fn code_is_printed_as_it_stands_in_the_folder() -> Outcome {
     symlink(&elsewhere, &main)?;
     let led = world.code(&["stop"])?;
     assert!(!led.stdout.contains("secret"), "{led}");
+    Ok(())
+}
+
+/// Breaks: ask git by the settings of the folder, and a file that nobody edited, or a repository inside, counts as edited; or
+/// write its index, which a commit beside it then finds locked.
+#[test]
+fn the_settings_of_a_folder_change_nothing_of_what_is_told() -> Outcome {
+    let world = World::new()?;
+    world
+        .clone
+        .run(&["config", "filter.odd.clean", "tr a-z A-Z"]);
+    fs::write(world.clone.join(".git/info/attributes"), "* filter=odd\n")?;
+    // Written anew, so that git compares its text.
+    fs::remove_file(world.clone.join("src/main.rs"))?;
+    fs::write(world.clone.join("src/main.rs"), MAIN)?;
+    let inner = world.clone.join("inner");
+    fs::create_dir(&inner)?;
+    inner.init("main");
+    fs::write(inner.join("read.md"), "one\n")?;
+    inner.commit_all("another station");
+    world.clone.run(&["add", "inner"]);
+    let index = fs::read(world.clone.join(".git/index"))?;
+    let stop = world.code(&["stop"])?;
+    let told = format!("The code of {}, by its index.\n", &world.head[..7]);
+    assert!(stop.stdout.contains(&told), "{stop}");
+    let after = fs::read(world.clone.join(".git/index"))?;
+    assert!(index == after, "git wrote its index");
     Ok(())
 }
 
@@ -319,7 +372,7 @@ fn a_word_names_a_file_a_line_or_an_item() -> Outcome {
     Ok(())
 }
 
-/// Breaks: print more than a session shows of one output; leave a caller of many without its line or its count; or print
+/// Breaks: print more than a session shows of one output; leave a function out for the callers of another; leave a caller of many without its line or its count; or print
 /// the outline of a file without an end.
 #[test]
 fn callers_without_room_stand_as_a_line() -> Outcome {
@@ -364,6 +417,20 @@ fn callers_without_room_stand_as_a_line() -> Outcome {
             .ok()
     });
     assert_eq!(whole + lines + more.unwrap_or_default(), 300, "{text}");
+
+    // Each is asked for with another that has many callers, and stands whole all the same.
+    let long = format!("fn long() {{\n    // {}\n}}\n", "x".repeat(18_000));
+    fs::write(world.clone.join("src/long.rs"), &long)?;
+    let own = Of("long", "src/long.rs", [1, 1, 3], false, false, &[]);
+    let items: Vec<Of<'_>> = items.into_iter().chain([own]).collect();
+    world.keeps(&items)?;
+    let both = world.code(&["called", "long"])?.stdout;
+    assert!(
+        both.contains("     1  fn long() {\n     2      // xxx"),
+        "{both}"
+    );
+    assert!(both.contains("\n#### `caller"), "{both}");
+    assert!(both.len() <= 30_000, "{} bytes", both.len());
 
     let many: Vec<Of<'_>> = (0..500)
         .map(|_| Of("called", "src/main.rs", [1, 1, 1], false, false, &[]))
@@ -420,6 +487,10 @@ fn the_names_of_a_search_are_read_from_its_command() {
         ("grep -rn '\\bbegins_at\\b' .", vec!["begins_at"]),
         ("grep -n error run.log", vec![]),
         ("grep -rn 'no such file' src", vec![]),
+        ("grep -rn publish_after crates", vec!["publish_after"]),
+        ("grep -rn -A 5 read_all crates", vec!["read_all"]),
+        ("rg -t rust 'pub fn start' crates", vec!["start"]),
+        ("rg --glob '*.rs' read_all", vec!["read_all"]),
         ("ls src | grep read_all", vec![]),
         ("echo grep read_all", vec![]),
     ] {

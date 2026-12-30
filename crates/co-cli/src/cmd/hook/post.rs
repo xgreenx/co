@@ -163,9 +163,16 @@ impl HookAdditions<'_> {
         room.take(&added.join(GAP));
         let lines = Lines::of(self.home);
         let line = call.and_then(|call| {
-            lines.names_code(self.company, self.conversation, (call, cwd), self.home)
+            let fits = |line: &str| room.take(&format!("{GAP}{line}"));
+            lines.names_code(
+                self.company,
+                self.conversation,
+                (call, cwd),
+                self.home,
+                fits,
+            )
         });
-        added.extend(line.filter(|line| room.take(&format!("{GAP}{line}"))));
+        added.extend(line);
     }
 
     /// Adds the questions of `runs` for `ended`, returning the room still free after them.

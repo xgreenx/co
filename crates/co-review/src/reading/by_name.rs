@@ -38,30 +38,94 @@ const MOST: usize = 75_000;
 pub struct ByName<'a> {
     folder: &'a Path,
     shown: Shown<'a>,
+    /// The bytes of all.
+    room: usize,
     /// The bytes that are left.
     left: usize,
+}
+
+/// An item that is asked for.
+struct Asked<'a> {
+    head: &'a str,
+    around: &'a Around,
+    /// The code of its files.
+    texts: BTreeMap<String, String>,
+    /// The bytes of its own code.
+    size: usize,
+    /// Whether that stands whole.
+    stands: bool,
 }
 
 impl<'a> ByName<'a> {
     /// That of the clone at `folder`, within what is `printed` at once and `taken` is not.
     pub fn of(folder: &'a Path, printed: Printed, taken: usize) -> ByName<'a> {
+        let room = printed.part().min(MOST).saturating_sub(taken);
         ByName {
             folder,
             shown: Shown::of(&[]),
-            left: printed.part().min(MOST).saturating_sub(taken),
+            room,
+            left: room,
         }
     }
 
-    /// An item with what stands `around` it, where so many names are `to_come` behind it: each has the same share of the room,
-    /// and what one leaves goes to the next.
-    pub fn told(&mut self, around: &Around, to_come: usize) -> Result<String, Refusal> {
+    /// Each of the `items` below its head, with what stands around it. Their own code goes before all that is around them,
+    /// which has the same share of the room for each, and what one leaves goes to the next.
+    pub fn told(&mut self, items: &[(String, Around)]) -> Result<String, Refusal> {
+        let mut asked = Vec::new();
+        for (head, around) in items {
+            let groups = Group::around(around);
+            let pieces = groups.iter().flat_map(|group| &group.pieces);
+            let files: BTreeSet<&str> = pieces.map(|piece| &*piece.at.file).collect();
+            let texts = self.texts(files)?;
+            let own = groups.iter().find(|group| group.section == Section::Change);
+            let size = own.map_or(0, |own| self.shown.size(own, &texts)) + head.len();
+            let left = self.left.checked_sub(size);
+            self.left = left.unwrap_or(self.left);
+            asked.push(Asked {
+                head,
+                around,
+                texts,
+                size,
+                stands: left.is_some(),
+            });
+        }
+        let count = asked.len();
+        let told = (1..)
+            .zip(&asked)
+            .map(|(nth, one)| self.one(one, count - nth));
+        Ok(told.collect())
+    }
+
+    /// One of them, where so many are `to_come` behind it.
+    fn one(&mut self, asked: &Asked<'_>, to_come: usize) -> String {
+        let Asked {
+            head,
+            around,
+            texts,
+            size,
+            stands,
+        } = asked;
         let left = self.left / (to_come + 1);
         let reaches = &around.reaches;
-        let groups = Group::around(around);
+        let (own, groups): (Vec<_>, Vec<_>) = Group::around(around)
+            .into_iter()
+            .partition(|group| group.section == Section::Change);
         let lines = Group::in_lines_around(around);
-        let pieces = groups.iter().flat_map(|group| &group.pieces);
-        let files: BTreeSet<&str> = pieces.map(|piece| &*piece.at.file).collect();
-        let texts = self.texts(files)?;
+        let mut item = (*head).to_owned();
+        for group in &own {
+            match stands {
+                // It stands below its own name, and needs no other head.
+                true => {
+                    item.extend(group.told(texts, &mut self.shown).into_iter().skip(1))
+                }
+                false => item.extend(
+                    group
+                        .pieces
+                        .iter()
+                        .map(|one| one.has_no_room(*size > self.room)),
+                ),
+            }
+        }
         let mut told: String = Head::unknown(reaches).concat();
         let lines = Group::all_in_lines(&lines, left / LINES);
         let mut lines: String = lines.into_iter().map(|line| line.text).collect();
@@ -77,33 +141,14 @@ impl<'a> ByName<'a> {
         let room = left.saturating_sub(told.len() + lines.len());
         // One caller of many that has no room leaves it to the others.
         let single = groups.into_iter().flat_map(Group::split).collect();
-        let (whole, short) = self.shown.whole(single, &texts, room);
+        let (whole, short) = self.shown.whole(single, texts, room);
         for group in Group::joined(whole) {
-            let stands = group.told(&texts, &mut self.shown);
-            // The item itself stands below its own name, and needs no other head.
-            let heads = usize::from(group.section == Section::Change);
-            told.extend(stands.into_iter().skip(heads));
+            told.extend(group.told(texts, &mut self.shown));
         }
         let short = Group::joined(short);
         if !short.is_empty() {
             told += "\nNo room is left for the code of these. `co code <name>` prints one by itself, and `co code <file>:<line>` \
                      what stands at a line.\n";
-            for group in &short {
-                for piece in group
-                    .pieces
-                    .iter()
-                    .filter(|_| group.section == Section::Change)
-                {
-                    let lines = piece.lines();
-                    told += &format!(
-                        "`{}` alone is longer than one command prints: read lines {} to {} of {} in parts.\n",
-                        piece.name,
-                        lines.start,
-                        lines.end.saturating_sub(1),
-                        piece.at.file
-                    );
-                }
-            }
             // Each kind has its share, so that many callers leave the tests theirs.
             let share = left / LINES / short.len();
             let short = short.iter().flat_map(|group| group.in_lines(share));
@@ -111,7 +156,7 @@ impl<'a> ByName<'a> {
         }
         told += &lines;
         self.left = self.left.saturating_sub(told.len());
-        Ok(told)
+        item + &told
     }
 
     /// The text of each of `files` that is there. A link that leads out of the folder is no code of it.
@@ -136,6 +181,22 @@ impl<'a> ByName<'a> {
 }
 
 impl<'a> Piece<'a> {
+    /// What stands in the place of its code, which `is_long` for any one command, or has no room beside what else was asked for.
+    fn has_no_room(&self, is_long: bool) -> String {
+        let (name, file, lines) = (self.name, &self.at.file, self.lines());
+        match is_long {
+            true => format!(
+                "\n`{name}` alone is longer than one command prints: read lines {} to {} of {file} in parts.\n",
+                lines.start,
+                lines.end.saturating_sub(1)
+            ),
+            false => format!(
+                "\nNo room is left for `{name}` beside the others: `co code {file}:{}` prints it by itself.\n",
+                self.at.line
+            ),
+        }
+    }
+
     /// `one` by its place alone.
     fn listed(one: &'a Listed) -> Piece<'a> {
         Piece {
@@ -205,7 +266,12 @@ impl<'a> Group<'a> {
         let used = reaches.named.iter().filter(|one| !one.is_type);
         let implemented = around.implemented.iter().map(Piece::listed);
         let by_helpers = around.tests.by_helpers.iter().map(Piece::namer);
+        let declared = around.declared.iter().map(Piece::listed);
         let mut groups = vec![
+            of(
+                "What it stands for, so that a caller of that may mean it",
+                declared.collect(),
+            ),
             of("What implements it", implemented.collect()),
             of(
                 "What uses it",

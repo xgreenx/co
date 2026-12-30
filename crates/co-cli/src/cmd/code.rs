@@ -21,13 +21,14 @@ use co_core::{
     GitDir,
     Refusal,
     ShortSha as _,
-    System,
+    SteadyGit,
 };
 use co_messages::queue::QueueCheck;
 use co_review::reading::{
     ByName,
     Printed,
 };
+use co_run::LentRepo;
 
 use crate::{
     Checked,
@@ -35,7 +36,10 @@ use crate::{
     Company,
     Context,
     cmd::{
-        callers::Here,
+        callers::{
+            GIT,
+            Here,
+        },
         msg::Print as _,
     },
 };
@@ -83,7 +87,8 @@ impl Indexed {
             return Ok(None);
         };
         let daemon = Shelf::of(&company.state_dir()?, &here.repo);
-        let runner = System::default();
+        // Whatever folder it is asked in, git follows none of the settings there.
+        let runner = SteadyGit::default();
         // Its own last commit is told best: by the daemon, or by a build that somebody asked for.
         let mut shelves = vec![daemon.clone(), daemon.pointed()];
         shelves.extend(own(&here));
@@ -100,7 +105,12 @@ impl Indexed {
         let Some(index) = found else {
             return Ok(None);
         };
-        let (index, differ) = index.laid_on(&here.clone, &runner).map_err(Refusal::of)?;
+        let lent = LentRepo::empty(&runner, GIT).map_err(Refusal::of)?;
+        let (lent, _) = lent.borrows_of(&here.clone).map_err(Refusal::of)?;
+        let lent = lent.over(&here.clone);
+        let (index, differ) = index
+            .laid_on(|words| lent.git(words))
+            .map_err(Refusal::of)?;
         Ok(Some(Indexed {
             folder: here.clone,
             index,
@@ -134,7 +144,7 @@ impl Indexed {
     /// That it holds no `word`, and why code of that name may be there all the same.
     fn lacks(&self, word: &str) -> String {
         format!(
-            "\nThe index of {} holds no `{word}`. `git grep` finds what is newer than that, and what is no code.\n",
+            "\nThe index of {} holds no `{word}`. `git grep --untracked` finds what is newer than that, and what is no code.\n",
             self.index.commit().short_sha()
         )
     }
@@ -194,11 +204,11 @@ impl Indexed {
             }
         }
         let mut code = ByName::of(&self.folder, printed, told.len());
-        let count = items.len();
-        for (nth, item) in (1..).zip(&items) {
-            write!(told, "\n## `{}`, {}\n", item.name, item.what).ok();
-            told += &code.told(&self.index.around(item), count - nth)?;
-        }
+        let items = items.iter().map(|item| {
+            let head = format!("\n## `{}`, {}\n", item.name, item.what);
+            (head, self.index.around(item))
+        });
+        told += &code.told(&items.collect::<Vec<_>>())?;
         Ok((told, is_found))
     }
 }

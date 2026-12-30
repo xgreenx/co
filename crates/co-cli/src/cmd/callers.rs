@@ -127,7 +127,7 @@ use uses::{
 };
 
 /// How long git may take to name a commit.
-const GIT: Duration = Duration::from_secs(10);
+pub(crate) const GIT: Duration = Duration::from_secs(10);
 
 /// `co callers`.
 #[derive(Debug, Subcommand)]

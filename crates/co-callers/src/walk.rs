@@ -413,13 +413,12 @@ impl Asked<'_> {
         Asked::written(self.clone, &ends, runner)
     }
 
-    /// The same between `commit` and the folder `clone` as it stands now.
-    pub(crate) fn folder_diff(
-        clone: &Path,
-        commit: &Sha,
-        runner: &dyn CommandRunner,
-    ) -> Result<String, RunError> {
-        Asked::written(clone, &[commit.as_str()], runner)
+    /// The words that ask git for the same between `commit` and a folder as it stands now, without its submodules.
+    pub(crate) fn folder_words(commit: &Sha) -> Vec<&str> {
+        let mut words = Asked::words(&["--ignore-submodules=all", commit.as_str()]);
+        // Git would else write the index anew, and a commit that runs beside it finds that locked.
+        words.splice(0..0, ["-c", "diff.autoRefreshIndex=false"]);
+        words
     }
 
     fn written(
@@ -427,6 +426,15 @@ impl Asked<'_> {
         ends: &[&str],
         runner: &dyn CommandRunner,
     ) -> Result<String, RunError> {
+        let command = Command::git(Asked::words(ends), GIT)
+            .cwd(clone)
+            .env(Env::current().real().for_repo())
+            .at_most("the lines that the change touches", MOST_TEXT);
+        let done = runner.run(&command)?.checked()?;
+        Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+    }
+
+    fn words<'w>(ends: &[&'w str]) -> Vec<&'w str> {
         let fixed = [
             "-c",
             "core.quotePath=false",
@@ -440,11 +448,6 @@ impl Asked<'_> {
             "--src-prefix=a/",
             "--dst-prefix=b/",
         ];
-        let command = Command::git(fixed.iter().chain(ends).chain(&["--"]), GIT)
-            .cwd(clone)
-            .env(Env::current().real().for_repo())
-            .at_most("the lines that the change touches", MOST_TEXT);
-        let done = runner.run(&command)?.checked()?;
-        Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+        fixed.iter().chain(ends).chain(&["--"]).copied().collect()
     }
 }

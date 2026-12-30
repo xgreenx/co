@@ -21,8 +21,9 @@ use crate::{
     },
 };
 use co_core::{
-    CommandRunner,
+    Done,
     RunError,
+    TestPath as _,
 };
 use std::{
     cmp::Reverse,
@@ -33,7 +34,6 @@ use std::{
     },
     fmt,
     ops::Range,
-    path::Path,
 };
 
 /// What an item is.
@@ -101,6 +101,8 @@ pub struct Around {
     pub tests: NearTests,
     /// What stands for it where a trait declares it.
     pub implemented: Vec<Listed>,
+    /// The function of a trait that it stands for. Who calls that one may mean it, so they are among its callers and tests.
+    pub declared: Vec<Listed>,
 }
 
 /// The tests that are nearest to an item.
@@ -165,8 +167,9 @@ impl Index {
         let named = named.filter(|(_, item)| item.is_there() && item.is_named(word));
         let mut named: Vec<(usize, Listed)> = named
             .map(|(number, item)| {
-                // A test's helper may have the name of what it tests.
-                let rank = match (item.test, item.name == word) {
+                // A test's helper, or a program of the tests, may have the name of what it tests.
+                let serves_tests = item.test || item.at.file.is_test();
+                let rank = match (serves_tests, item.name == word) {
                     (false, true) => 0,
                     (false, false) => 1,
                     (true, _) => 2,
@@ -222,7 +225,9 @@ impl Index {
         };
         let items = (0..).zip(&self.items);
         let holds = items.filter(|(_, item)| {
-            item.at.file == file && (item.first..=item.last).contains(&line)
+            item.is_there()
+                && item.at.file == file
+                && (item.first..=item.last).contains(&line)
         });
         // Of several on one line the one is meant whose name stands there.
         let innermost = holds.max_by_key(|(_, item)| {
@@ -235,35 +240,52 @@ impl Index {
 
     /// What stands around `item` of this index.
     pub fn around(&self, item: &Listed) -> Around {
-        let none = Change::default();
-        let graph = Graph::from(self, &none, [item.number].into());
         // A trait's declaration calls each function that stands for it, by its own name.
         let last = item.name.rsplit("::").next().unwrap_or_default();
+        let own = self.items.get(item.number as usize);
+        let calls = own.map_or(&[][..], |own| &own.callers).iter();
+        let by_traits = calls
+            .filter(|call| call.how == How::Trait)
+            .map(|call| call.by);
+        let declared: BTreeMap<u32, Listed> = by_traits
+            .filter_map(|by| Some((by, self.items.get(by as usize)?)))
+            .filter(|(_, one)| one.is_named(last))
+            .map(|(by, one)| (by, one.listed(by)))
+            .collect();
+        let none = Change::default();
+        let starts: BTreeSet<u32> =
+            declared.keys().copied().chain([item.number]).collect();
+        let graph = Graph::from(self, &none, starts.clone());
         let by_trait = |call: &Call| call.how == How::Trait && call.by == item.number;
         let items = (0..).zip(&self.items);
         let implemented = items.filter(|(_, one)| {
             one.is_there() && one.is_named(last) && one.callers.iter().any(by_trait)
         });
+        let mut reaches = self.walk(&graph);
+        reaches.gaps.clear();
+        reaches
+            .changed
+            .retain(|one| one.name == item.name && one.at == item.at);
+        // A type that is gone from the folder has no line there.
+        reaches.named.retain(|one| one.at.line > 0);
         Around {
-            reaches: Reaches {
-                gaps: Vec::new(),
-                ..self.walk(&graph)
-            },
-            tests: graph.tests(item.number),
+            reaches,
+            tests: graph.tests(&starts),
+            declared: declared.into_values().collect(),
             implemented: implemented
                 .map(|(number, one)| one.listed(number))
                 .collect(),
         }
     }
 
-    /// The same index with the lines that its code has in the folder `clone` now, and the files that differ there. What stands
-    /// there no more is named by nobody and has no line.
+    /// The same index with the lines that its code has in a folder now, and the files that differ there, by what `git` answers
+    /// of that folder. What stands there no more is named by nobody and has no line.
     pub fn laid_on(
         mut self,
-        clone: &Path,
-        runner: &dyn CommandRunner,
+        git: impl FnOnce(&[&str]) -> Result<Done, RunError>,
     ) -> Result<(Index, Vec<String>), RunError> {
-        let diff = Asked::folder_diff(clone, &self.commit, runner)?;
+        let diff = git(&Asked::folder_words(&self.commit))?.checked()?;
+        let diff = String::from_utf8_lossy(&diff.stdout).into_owned();
         let change = Change::read_all(&diff);
         let files: Vec<&str> = self
             .items
@@ -280,7 +302,7 @@ impl Index {
                 (item.first, item.last) = (body.start, body.end.saturating_sub(1));
                 item.at.line = match body.is_empty() {
                     true => 0,
-                    false => hunks.line(item.at.line),
+                    false => hunks.line_of(item).unwrap_or_default(),
                 };
             }
         }
@@ -305,6 +327,20 @@ impl Index {
 }
 
 impl Hunks<'_> {
+    /// The line with the name of `item` after the change; none where other lines came in its place, which name something else.
+    fn line_of(&self, item: &Item) -> Option<u32> {
+        let line = item.at.line;
+        let Some(hunk) = self.parts.iter().find(|hunk| hunk.old.contains(&line)) else {
+            return Some(self.line(line));
+        };
+        let last = item.name.rsplit("::").next().unwrap_or_default();
+        let is_sign = |c: char| c.is_alphanumeric() || c == '_';
+        let mut came = hunk.new.clone().zip(&hunk.added);
+        let named = came
+            .find(|(_, text)| text.split(|c: char| !is_sign(c)).any(|word| word == last));
+        named.map(|(line, _)| line)
+    }
+
     /// Where the `line` from before the change stands after it: at the new lines where it went.
     fn line(&self, line: u32) -> u32 {
         match self.at(line) {
@@ -353,11 +389,11 @@ enum Moved {
 
 impl Graph<'_> {
     /// Who names one of `items`, tests too, those that are `met` left out. A type is named and never called, so what names one
-    /// counts for `start` alone.
+    /// counts for `starts` alone.
     fn namers(
         &self,
         items: &[u32],
-        start: u32,
+        starts: &BTreeSet<u32>,
         met: &HashSet<u32>,
     ) -> BTreeMap<u32, Namer> {
         let mut over: BTreeMap<u32, Namer> = BTreeMap::new();
@@ -366,7 +402,7 @@ impl Graph<'_> {
             callers.map(move |names| (*item, names))
         });
         let counts = |(item, names): &(u32, Names)| {
-            (names.how != How::Type || *item == start) && !met.contains(&names.by)
+            (names.how != How::Type || starts.contains(item)) && !met.contains(&names.by)
         };
         for (item, names) in all.filter(counts) {
             let one = over.entry(names.by).or_insert_with(|| Namer {
@@ -381,15 +417,15 @@ impl Graph<'_> {
         over
     }
 
-    /// The tests that are nearest to `start`.
-    fn tests(&self, start: u32) -> NearTests {
+    /// The tests that are nearest to one of `starts`.
+    fn tests(&self, starts: &BTreeSet<u32>) -> NearTests {
         let mut tests = NearTests::default();
-        let mut met = HashSet::from([start]);
-        let mut below = vec![start];
+        let mut met: HashSet<u32> = starts.iter().copied().collect();
+        let mut below: Vec<u32> = starts.iter().copied().collect();
         let mut steps = 0;
         while !below.is_empty() {
             steps += 1;
-            let mut over = self.namers(&below, start, &met);
+            let mut over = self.namers(&below, starts, &met);
             met.extend(over.keys());
             if tests.steps > 0 || over.keys().any(|by| self.is_test(*by)) {
                 over.retain(|by, _| self.is_test(*by));

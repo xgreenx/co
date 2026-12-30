@@ -34,6 +34,16 @@ const DEFINES: [&str; 10] = [
     "fn", "struct", "enum", "trait", "impl", "type", "const", "function", "class",
     "contract",
 ];
+/// The options of these programs whose value is the next word, by their last letters or whole.
+const VALUED: [&str; 6] = ["A", "B", "C", "m", "t", "g"];
+const VALUED_LONG: [&str; 6] = [
+    "--after-context",
+    "--before-context",
+    "--context",
+    "--max-count",
+    "--type",
+    "--glob",
+];
 /// The most names of one search that are looked for.
 const MOST: usize = 4;
 
@@ -90,7 +100,17 @@ fn pattern(command: &str) -> Option<&str> {
     if !SEARCHES.contains(&program.rsplit('/').next()?) {
         return None;
     }
-    let first = words.find(|word| !word.starts_with('-'))?;
+    let first = loop {
+        let word = words.next()?;
+        if !word.starts_with('-') {
+            break word;
+        }
+        let is_short = !word.starts_with("--");
+        let takes = |letter: &&str| is_short && word.ends_with(*letter);
+        if VALUED_LONG.contains(&word) || VALUED.iter().any(takes) {
+            words.next();
+        }
+    };
     // The word stands in the command: from there on up to its closing quote.
     let from = first.as_ptr().addr() - command.as_ptr().addr();
     let rest = command.get(from..)?;
@@ -111,7 +131,9 @@ fn names_in(pattern: &str) -> Vec<String> {
         let way = way.trim_end_matches(is_around).trim_end_matches("\\b");
         let mut words = way.split_whitespace().peekable();
         let mut is_defined = false;
-        let leads = |word: &&str| DEFINES.contains(word) || word.starts_with("pub");
+        let leads = |word: &&str| {
+            DEFINES.contains(word) || *word == "pub" || word.starts_with("pub(")
+        };
         while words.next_if(leads).is_some() {
             is_defined = true;
         }
@@ -142,13 +164,15 @@ fn is_sign(c: char) -> bool {
 
 impl Lines {
     /// The line that names `co code`, where `call` searches the clone that it works in for a name which its index holds, and
-    /// `conversation` was not told and never used it. What does not read says nothing, logged.
+    /// `conversation` was not told and never used it. One that does not `fit` waits for a later search. What does not read says
+    /// nothing, logged.
     pub(crate) fn names_code(
         &self,
         company: &Company<'_>,
         conversation: &Conversation,
         (call, cwd): (&ToolCall, Option<&str>),
         home: &Home,
+        fits: impl FnOnce(&str) -> bool,
     ) -> Option<String> {
         let typed: Vec<&str> = call.tool_input.typed().collect();
         let uses = typed
@@ -168,18 +192,18 @@ impl Lines {
                     })
                     .ok()??;
                 let mut names = names.into_iter();
-                Some(names.find(|name| indexed.meant(name) != Meant::Nothing)?)
+                let name = names.find(|name| indexed.meant(name) != Meant::Nothing)?;
+                let line = format!(
+                    "`co code {name}`, typed in the clone, prints it whole with who calls it, its types and its tests, in one call. \
+                     It takes several names, and of a file it prints the outline."
+                );
+                Some(Some(line).filter(|line| fits(line))?)
             }
         };
         let is_new = self.mark(conversation, KNOWN).unwrap_or_else(|error| {
             tracing::warn!(%error, "co hook: the mark of `co code` did not write");
             false
         });
-        told.filter(|_| is_new).map(|name| {
-            format!(
-                "`co code {name}`, typed in the clone, prints it whole with who calls it, its types and its tests, in one call. It \
-                 takes several names, and of a file it prints the outline."
-            )
-        })
+        told.filter(|_| is_new)
     }
 }
