@@ -421,6 +421,65 @@ impl<C: Chats> Exchange<C> {
         Ok(Some(one))
     }
 
+    /// Puts the conversation that the chat of `session` ran into the store, and says what the one that comes in its place knows
+    /// and whether the daemon began that. None where something keeps the chat as it is.
+    fn put_away(
+        &self,
+        conversations: &Conversations,
+        roster: &Roster,
+        (session, one): (&str, &Move),
+        now: Timestamp,
+    ) -> Result<Option<(Vec<Action>, bool)>, Refusal> {
+        let known = roster.known_to(session, &one.conversation);
+        if known.contains(&one.action) {
+            // It goes on in the chat, and what lies in the store under its action is older.
+            let Some(kept_by) = known.first() else {
+                return Ok(None);
+            };
+            conversations.stored(kept_by).step_aside(now)?;
+            return Ok(Some((known.to_vec(), roster.content(kept_by).1)));
+        }
+        if one.file.exists() {
+            if let Some(why) = self.chats.keeps(session)? {
+                tracing::debug!(session, why, "a chat keeps its conversation for now");
+                return Ok(None);
+            }
+            self.chats.end(session)?;
+            let stored = conversations.place_of(session, one);
+            // One that lies there under the same action is older.
+            stored.step_aside(now)?;
+            self.notes(one, &stored, Way::Away)?;
+            one.file.move_to(&stored)?;
+        }
+        conversations.ready(roster, &one.action, now).map(Some)
+    }
+
+    /// Writes to the staff log that the chat of `session` has the conversation that knows `actions`.
+    fn write_down(
+        &self,
+        session: &str,
+        one: &Move,
+        (actions, begun): (Vec<Action>, bool),
+    ) -> Result<(), Refusal> {
+        let began = Change::Began(Began {
+            at: one.at,
+            session: session.to_owned(),
+            conversation: one.conversation.clone(),
+            empty: true,
+        });
+        let holds = Change::Holds(Holds {
+            at: one.at,
+            session: session.to_owned(),
+            conversation: one.conversation.clone(),
+            actions,
+            begun,
+        });
+        let exchanged = [began, holds];
+        self.store
+            .write(|write| write.add_rows(&exchanged, "exchanged"))?;
+        Ok(())
+    }
+
     /// Takes the exchange from where it stands to its end. None where something keeps the chat as it is.
     fn go(
         &self,
@@ -429,59 +488,23 @@ impl<C: Chats> Exchange<C> {
         now: Timestamp,
     ) -> Result<Option<Tell>, Refusal> {
         let roster = self.store.reading().roster()?;
-        let known = roster.known_to(session, &one.conversation);
         // Written down with the action: the conversation before it lies in the store, or it is the same one.
         let written = roster
             .running
             .get(session)
             .is_some_and(|running| running.since == one.at);
-        let mut kept_by = known.first().cloned();
-        if !written {
-            let stays = known.contains(&one.action);
-            let (actions, begun) = if stays {
-                // It goes on in the chat, and what lies in the store under its action is older.
-                if let Some(kept_by) = &kept_by {
-                    conversations.stored(kept_by).step_aside(now)?;
-                }
-                let begun = known.first().is_some_and(|first| roster.content(first).1);
-                (known.to_vec(), begun)
-            } else {
-                if one.file.exists() {
-                    if let Some(why) = self.chats.keeps(session)? {
-                        tracing::debug!(
-                            session,
-                            why,
-                            "a chat keeps its conversation for now"
-                        );
-                        return Ok(None);
-                    }
-                    self.chats.end(session)?;
-                    let stored = conversations.place_of(session, one);
-                    // One that lies there under the same action is older.
-                    stored.step_aside(now)?;
-                    self.notes(one, &stored, Way::Away)?;
-                    one.file.move_to(&stored)?;
-                }
-                conversations.ready(&roster, &one.action, now)?
+        let kept_by = if written {
+            let known = roster.known_to(session, &one.conversation);
+            known.first().cloned()
+        } else {
+            let put = self.put_away(conversations, &roster, (session, one), now)?;
+            let Some((actions, begun)) = put else {
+                return Ok(None);
             };
-            kept_by = actions.first().cloned();
-            let began = Change::Began(Began {
-                at: one.at,
-                session: session.to_owned(),
-                conversation: one.conversation.clone(),
-                empty: true,
-            });
-            let holds = Change::Holds(Holds {
-                at: one.at,
-                session: session.to_owned(),
-                conversation: one.conversation.clone(),
-                actions,
-                begun,
-            });
-            let exchanged = [began, holds];
-            self.store
-                .write(|write| write.add_rows(&exchanged, "exchanged"))?;
-        }
+            let kept_by = actions.first().cloned();
+            self.write_down(session, one, (actions, begun))?;
+            kept_by
+        };
         let kept_by = kept_by.as_ref().unwrap_or(&one.action);
         if !one.file.exists() {
             if self.chats.runs(session)? {
