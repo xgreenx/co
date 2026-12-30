@@ -123,6 +123,8 @@ struct State {
     up: bool,
     /// What the chat's process says that it runs; else what the fixtures have it run.
     live: Option<String>,
+    /// Whether its record is corrected just before it is awaited.
+    corrected: bool,
     /// What the processes of chats beside it run.
     others: Vec<String>,
     /// How often processes were ended.
@@ -201,6 +203,10 @@ impl Chats for Fake {
     }
 
     fn awaits(&self, _: &str) -> Result<(), Refusal> {
+        let mut state = self.0.lock().expect("no panic");
+        if state.corrected {
+            state.live = None;
+        }
         Ok(())
     }
 
@@ -892,6 +898,21 @@ fn a_chat_that_something_keeps_stays_as_it_is() -> Outcome {
     other.next(BELL)?;
     assert_eq!(other.pass(NOW)?, []);
     assert!(other.chats.0.lock().expect("no panic").up);
+    Ok(())
+}
+
+/// Break: await the chat and look no more in this pass, and a record that was corrected just before rings nothing.
+#[test]
+fn a_chat_whose_record_is_corrected_before_it_is_awaited_goes_on_at_once() -> Outcome {
+    let mut case = Case::open()?;
+    case.next(BELL)?;
+    case.set(|state| {
+        state.live = Some(READER.conversation.to_owned());
+        state.corrected = true;
+    });
+    let tells = case.pass(NOW)?;
+    let told: Vec<&str> = tells.iter().map(|tell| &*tell.address).collect();
+    assert_eq!(told, [WORKER.session]);
     Ok(())
 }
 

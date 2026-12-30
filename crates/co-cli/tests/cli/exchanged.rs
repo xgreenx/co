@@ -825,7 +825,7 @@ fn a_review_that_goes_on_elsewhere_is_named_while_the_turn_runs() -> Outcome {
     Ok(())
 }
 
-/// Break: read the records again to await them, and the end of a turn between the two reads waits for the timer.
+/// Break: name what keeps a chat and await nothing, and the end of its turn waits for the timer.
 #[test]
 fn the_end_of_the_turn_that_keeps_a_chat_rings_with_no_second_look() -> Outcome {
     let case = Case::open()?;

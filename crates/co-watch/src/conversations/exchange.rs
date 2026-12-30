@@ -141,7 +141,7 @@ pub trait Chats: Send + 'static {
     /// duty looks again as soon as a turn or a process of the chat ends, also one that ended since this looked.
     fn keeps(&self, session: &str) -> Result<Option<String>, Refusal>;
 
-    /// Has the duty look again as soon as a turn or a process of the chat ends.
+    /// Has the duty look again as soon as a turn or a process of the chat ends. What ended before this call rings nothing.
     fn awaits(&self, session: &str) -> Result<(), Refusal>;
 
     /// The conversation that the processes of the chat run; none where none runs, or they do not name one and the same.
@@ -1474,9 +1474,13 @@ impl<C: Chats> Duty for Exchange<C> {
                     Some(one) => {
                         moves.insert(next.session, one);
                     }
-                    // Its process may name another conversation for a moment.
+                    // Its process may name another conversation for a moment. Looked at again once it is awaited: it may name the
+                    // right one since.
                     None if self.chats.runs(&next.session)? => {
                         self.chats.awaits(&next.session)?;
+                        if let Some(one) = self.begin(&roster, &next, now)? {
+                            moves.insert(next.session, one);
+                        }
                     }
                     None => asleep.push((next.session, next.action)),
                 }
