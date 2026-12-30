@@ -61,22 +61,32 @@ struct Shop {
     closed: String,
     stopped: bool,
     asked: BTreeMap<String, u64>,
-    /// What somebody does with git in the clone while GitHub is asked.
-    meanwhile: Option<&'static [&'static str]>,
+    /// What somebody does with git in the clone during the round.
+    meanwhile: Option<Meanwhile>,
 }
 
-/// The system's processes, beside which somebody works in the clone once git was asked what GitHub has.
+/// What somebody does with git in the clone.
+#[derive(Clone, Copy)]
+struct Meanwhile {
+    /// The command of git after whose first run they do it.
+    after: &'static str,
+    args: &'static [&'static str],
+}
+
+/// The system's processes, beside which somebody works in the clone.
 struct Beside<'s> {
     home: &'s Home,
-    meanwhile: Cell<Option<&'static [&'static str]>>,
+    meanwhile: Cell<Option<Meanwhile>>,
 }
 
 impl CommandRunner for Beside<'_> {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
         let done = System::default().run(command);
-        let is_asked = command.argv().iter().any(|word| word == "cat-file");
-        if is_asked && let Some(args) = self.meanwhile.take() {
-            self.home.git(args);
+        if let Some(meanwhile) = self.meanwhile.get()
+            && command.argv().iter().any(|word| word == meanwhile.after)
+        {
+            self.meanwhile.set(None);
+            self.home.git(meanwhile.args);
         }
         done
     }
@@ -449,7 +459,10 @@ fn a_clone_with_a_part_of_the_history_goes_like_any_other() {
 fn a_branch_made_during_the_round_keeps_the_clone() {
     let mut shop = Shop::new(PrState::Merged);
     assert_eq!(shop.goes(LEFT), [TREE]);
-    shop.meanwhile = Some(&["branch", "late"]);
+    shop.meanwhile = Some(Meanwhile {
+        after: "cat-file",
+        args: &["branch", "late"],
+    });
     assert_eq!(shop.goes(TRIED), [""; 0]);
     shop.meanwhile = None;
     assert_eq!(shop.goes(TRIED), [CLONE]);
@@ -490,9 +503,24 @@ fn a_clone_from_which_another_borrows_stays() {
 fn a_clone_from_which_another_borrows_during_the_round_stays() {
     let mut shop = Shop::new(PrState::Merged);
     assert_eq!(shop.goes(LEFT), [TREE]);
-    shop.meanwhile = Some(&["clone", "--quiet", "--shared", ".", "../borrower"]);
+    shop.meanwhile = Some(Meanwhile {
+        after: "cat-file",
+        args: &["clone", "--quiet", "--shared", ".", "../borrower"],
+    });
     let round = shop.round(TRIED, false);
     assert_eq!(round.ends, []);
+    assert!(shop.home.path(CLONE).exists());
+}
+
+/// Break: go by what clones borrowed before the first work tree went.
+#[test]
+fn a_clone_from_which_another_borrows_while_its_work_tree_goes_stays() {
+    let mut shop = Shop::new(PrState::Merged);
+    shop.meanwhile = Some(Meanwhile {
+        after: "ls-files",
+        args: &["clone", "--quiet", "--shared", ".", "../borrower"],
+    });
+    assert_eq!(shop.goes(TRIED), [TREE]);
     assert!(shop.home.path(CLONE).exists());
 }
 
@@ -717,34 +745,58 @@ fn an_edit_that_git_was_told_to_pass_over_is_unsaved() {
     }
 }
 
-/// Break: look for who needs a folder only where a repository stands at its top.
+/// Break: look for who needs a folder only where a repository stands at its top, or not in a work tree.
 #[test]
-fn the_owners_word_takes_no_repository_deeper_in_a_folder_from_who_needs_it() {
-    let name = "work/ada/notes";
-    let lender = "../notes/deep/lender";
-    let borrows = ["clone", "--quiet", "--shared", lender, "../other"];
-    let stands = [
-        "-C",
-        lender,
-        "worktree",
-        "add",
-        "--quiet",
-        "--detach",
-        "../../../other",
-    ];
-    for (needs, why) in [
-        (&borrows[..], "another clone borrows its objects"),
-        (&stands, "work/ada/other stands on it"),
+fn a_repository_deeper_in_a_folder_keeps_it_for_who_needs_it() {
+    let notes = "work/ada/notes";
+    for (name, lender, state) in [
+        (notes, "../notes/deep/lender", PrState::Open),
+        (TREE, "../brakes/target/lender", PrState::Merged),
     ] {
-        let shop = Shop::new(PrState::Open);
-        shop.home.git(&["clone", "--quiet", ".", lender]);
-        shop.home.git(needs);
-        shop.home.write(&format!("{name}/{GIVEN_UP}"), "");
-        let round = shop.round(LEFT, false);
-        let stays = round.stays.iter().find(|stay| stay.name == name);
-        let stays = stays.unwrap_or_else(|| panic!("{round:?}"));
-        assert!(stays.why.ends_with(why), "{stays:?}");
-        fs::remove_dir_all(shop.home.path("work/ada/other")).expect("it goes");
-        assert_eq!(shop.goes(LEFT), [name]);
+        let borrows = ["clone", "--quiet", "--shared", lender, "../other"];
+        let stands = [
+            "-C",
+            lender,
+            "worktree",
+            "add",
+            "--quiet",
+            "--detach",
+            "../../../other",
+        ];
+        for (needs, why) in [
+            (&borrows[..], "another clone borrows its objects"),
+            (&stands, "work/ada/other stands on it"),
+        ] {
+            let shop = Shop::new(state);
+            shop.home.git(&["clone", "--quiet", ".", lender]);
+            shop.home.git(needs);
+            if name == notes {
+                shop.home.write(&format!("{name}/{GIVEN_UP}"), "");
+            }
+            let round = shop.round(LEFT, false);
+            let stays = round.stays.iter().find(|stay| stay.name == name);
+            let stays = stays.unwrap_or_else(|| panic!("{name}: {round:?}"));
+            assert!(stays.why.ends_with(why), "{stays:?}");
+            fs::remove_dir_all(shop.home.path("work/ada/other")).expect("it goes");
+            assert_eq!(shop.goes(LEFT), [name]);
+        }
     }
+}
+
+/// Break: end the look through a folder at the first thing in it that is newer than the round.
+#[test]
+fn the_owners_word_during_the_round_takes_nothing_that_is_closed() {
+    let mut shop = Shop::new(PrState::Open);
+    let name = "work/ada/notes";
+    shop.home.write(&format!("{name}/deep/shut/run.csv"), "1,2");
+    shop.home.write(&format!("{name}/{GIVEN_UP}"), "");
+    shop.closed = "deep/shut".to_owned();
+    let round = shop.round(SignedDuration::from_hours(-1), false);
+    let stays = round.stays.iter().find(|stay| stay.name == name);
+    assert_eq!(
+        stays.map(|stay| stay.why.as_str()),
+        Some("no member may delete all that is in it"),
+        "{round:?}"
+    );
+    assert!(shop.home.path(name).exists());
 }
