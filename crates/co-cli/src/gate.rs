@@ -16,7 +16,6 @@ use super::{
 use crate::{
     cmd::msg::{
         ANSWER,
-        Reads,
         Show,
     },
     handing::ToDaemon,
@@ -151,14 +150,14 @@ impl Context<'_> {
         command.run(self, Checked::at(level))
     }
 
-    /// What of `open` still holds a step on `about`. Each unread message about something else is printed, and marked
-    /// read where the caller reads the command's output; else it comes with its next call.
+    /// What of `open` still holds a step on `about`. An unread message about something else holds it no more: the caller's
+    /// hook brings it, and one without hooks has it printed and marked read.
     fn over(&mut self, about: About, open: Vec<Item>) -> Result<Vec<Item>, Refusal> {
         if !open.iter().any(|item| matches!(item, Item::Unread { .. })) {
             return Ok(open);
         }
         let about = about.whole(&self.company)?;
-        let reads = self.company.reads();
+        let has_hooks = self.company.has_hooks();
         let mut held = Vec::new();
         for item in open {
             let Item::Unread { id, .. } = &item else {
@@ -167,43 +166,46 @@ impl Context<'_> {
             };
             let shown = ask::<ShowRoute>(self.company.daemon()?, id, ANSWER);
             let passed = shown.is_ok_and(|received| !about.stopped_by(&received.message));
-            if !passed || reads != Reads::Nothing && self.show(*id, reads).is_err() {
+            if !passed || !has_hooks && self.show(*id).is_err() {
                 held.push(item);
             }
         }
         Ok(held)
     }
 
-    /// What `open` refuses a step with: each unread message is printed, unless the caller reads nothing of that, and
-    /// marked read where it reads the command's output. The refusal names one that stays unread.
+    /// What `open` refuses a step with. The output may go to a file or a variable that nobody reads, and nothing tells that
+    /// from one the session reads. So each unread message of a caller with hooks is named and stays unread, for the hook to
+    /// bring; one without hooks has it printed and marked read.
     fn held(&mut self, open: Vec<Item>) -> Held {
-        let reads = self.company.reads();
+        if self.company.has_hooks() {
+            let (coming, open) = open
+                .into_iter()
+                .partition(|item| matches!(item, Item::Unread { .. }));
+            return Held {
+                shown: Vec::new(),
+                coming,
+                open,
+            };
+        }
         let (shown, open) = open.into_iter().partition(|item| match item {
-            Item::Unread { id, .. } if reads != Reads::Nothing => {
-                self.show(*id, reads).unwrap_or_else(|error| {
-                    tracing::warn!(%id, %error, "an unread message does not show");
-                    false
-                })
-            }
-            Item::Unread { .. } | Item::Ask { .. } | Item::Learned { .. } => false,
+            Item::Unread { id, .. } => self.show(*id).unwrap_or_else(|error| {
+                tracing::warn!(%id, %error, "an unread message does not show");
+                false
+            }),
+            Item::Ask { .. } | Item::Learned { .. } => false,
         });
-        Held { shown, open }
+        Held {
+            shown,
+            coming: Vec::new(),
+            open,
+        }
     }
 
-    /// Prints the caller's message `id` where it `reads` it, and marks it read: whether it did. One printed to the
-    /// errors stays unread, since those may go to a file that nobody opens, and so does one whose reader left.
-    fn show(&mut self, id: MessageId, reads: Reads) -> Result<bool, Refusal> {
+    /// Prints the caller's message `id` and marks it read: whether it did. One whose reader left stays unread.
+    fn show(&mut self, id: MessageId) -> Result<bool, Refusal> {
         let (daemon, home) = (self.company.daemon()?, self.company.home()?);
-        match reads {
-            Reads::Out | Reads::Nothing => {
-                let marked = Show { id }.print(daemon, home, &mut *self.out)?;
-                Ok(marked.is_some())
-            }
-            Reads::Errors => {
-                Show { id }.tell(daemon, home, &mut std::io::stderr())?;
-                Ok(false)
-            }
-        }
+        let marked = Show { id }.print(daemon, home, &mut *self.out)?;
+        Ok(marked.is_some())
     }
 }
 

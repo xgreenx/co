@@ -11,6 +11,7 @@ use std::{
     sync::{
         Arc,
         Mutex,
+        MutexGuard,
         TryLockError,
     },
     time::Instant,
@@ -246,7 +247,7 @@ impl KeptStaff {
     /// members ask that read it finished. A write that [`KeptStaff::read`] took in reaches such an answer once a
     /// members ask has read the store again.
     pub fn members(&self) -> Result<Members, Refusal> {
-        let mut kept = match self.kept.try_lock() {
+        let kept = match self.kept.try_lock() {
             Ok(kept) => kept,
             Err(TryLockError::Poisoned(poisoned)) => Err(poisoned).whole(),
             Err(TryLockError::WouldBlock) => {
@@ -257,6 +258,17 @@ impl KeptStaff {
                 }
             }
         };
+        self.finds(kept)
+    }
+
+    /// The members and the roster as the store holds them now, also where another ask reads the store: it waits for that one.
+    /// For an answer that a write of a moment ago may turn, such as where a chat is.
+    pub fn members_now(&self) -> Result<Members, Refusal> {
+        self.finds(self.kept.lock().whole())
+    }
+
+    /// What a members ask that has `kept` finds, and keeps for those that come meanwhile.
+    fn finds(&self, mut kept: MutexGuard<'_, Kept>) -> Result<Members, Refusal> {
         kept.refresh(&self.store)?;
         let roster = kept.roster(&self.store)?;
         let Kept {
@@ -676,7 +688,7 @@ impl KeptStaff {
         seats: Option<&[Sits]>,
         set: &SettingsSet,
     ) -> Result<Runners, Refusal> {
-        let Members { directory, roster } = self.members()?;
+        let Members { directory, roster } = self.members_now()?;
         let open = self.open_tasks()?;
         let mut endings = Endings::of(&self.store);
         let mut runners = Runners::default();

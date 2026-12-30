@@ -1,9 +1,11 @@
 //! `hook failed`: Claude Code's PostToolUseFailure hook. Claude Code keeps the first bytes of a failed command's output, as
 //! many as the session shows of one, and drops the rest with no mark. Of what it kept it then leaves 10,000 characters, the
 //! two ends around a line that counts the others, whatever the settings say; no file holds the whole, and a hook can replace
-//! none of it. The hook tells the member that the end, where the error is, may be missing.
+//! none of it. The hook tells the member that the end, where the error is, may be missing. It brings the member's unread
+//! messages as `hook post` does: a step that is refused over one fails, and leaves its text to this hook.
 
 use std::{
+    collections::BTreeSet,
     ffi::OsStr,
     io::{
         self,
@@ -19,7 +21,9 @@ use co_core::{
     Home,
     Lenient,
     Refusal,
+    SettingsStamp,
 };
+use co_messages::envelope::PostAsk;
 use co_review::reading::Printed;
 use serde::Deserialize;
 
@@ -120,9 +124,9 @@ impl FailedHook {
         limit.unwrap_or(Printed::LEAST)
     }
 
-    /// Answers the PostToolUseFailure input on standard input: the lines of the trigger rules the call fires, and one
-    /// that its output may lack its end; else nothing. An input that does not read gets one line on standard error, as the
-    /// member's call never waits on the hook.
+    /// Answers the PostToolUseFailure input on standard input: the lines of the trigger rules the call fires, one that its
+    /// output may lack its end, and the member's unread messages; else nothing. An input that does not read gets one line on
+    /// standard error, as the member's call never waits on the hook.
     pub fn run(self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let mut text = String::new();
         let read = io::stdin()
@@ -196,12 +200,32 @@ impl FailedHook {
             };
             additions.add_lines(&refused, call.as_ref(), &mut added);
             let runs = LongRuns::of(&home, &conversation);
-            additions.add_questions(&runs, &ended, &mut added);
+            let room = additions.add_questions(&runs, &ended, &mut added);
             let own = input.whose.step(call.as_ref());
-            let steps: Vec<Brought<'_>> = own
+            let mut steps: Vec<Brought<'_>> = own
                 .into_iter()
                 .chain(refused.iter().map(Brought::refused))
                 .collect();
+            if !additions.is_over(input.whose.began(ctx.company.now())) {
+                let asked = PostAsk {
+                    conversation: conversation.as_str().parse().ok(),
+                    room,
+                    requests: BTreeSet::new(),
+                    runs: BTreeSet::new(),
+                    settings: SettingsStamp::in_env(ctx.company.env()),
+                };
+                match additions.post(&asked) {
+                    Ok(shown) => steps
+                        .extend(additions.add_messages(&shown, None, room, &mut added)),
+                    Err(skipped) => {
+                        writeln!(
+                            io::stderr(),
+                            "co hook failed: {skipped}; no message is added"
+                        )
+                        .ok();
+                    }
+                }
+            }
             additions.add_note(&steps, &mut added);
         }
         if !added.is_empty() {

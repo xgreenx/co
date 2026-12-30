@@ -278,7 +278,7 @@ fn a_task_the_manager_drops_ends_and_its_thread_hears_it() -> Outcome {
     let refused = desk.office.opens(&message(1)).err().ok_or("it opened")?;
     assert_eq!(refused.to_string(), dropped);
     let more = desk.tasks().hand(&words(ADA, 2, 1, "In blue"))?;
-    assert_eq!(more, Handover::Over);
+    assert_eq!(more, Some(Handover::Over));
 
     let open = Desk::open()?;
     let id = open.office.opens(&message(1))?;

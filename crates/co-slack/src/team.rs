@@ -291,10 +291,10 @@ pub trait Team: Send + Sync {
     fn shelf(&self) -> Result<Arc<Shelf>, TeamShut>;
     /// What an answer keeps to now, in the team's words.
     fn rules(&self) -> Result<Arc<str>, TeamShut>;
-    /// Hands somebody's words in.
-    fn hand(&self, task: &ChatTask) -> Result<Handover, TeamShut>;
-    /// Asks the team what no source answers.
-    fn ask(&self, question: &TeamQuestion) -> Result<Asked, TeamShut>;
+    /// Hands somebody's words in; none where their message was forgotten, and nothing of them is kept.
+    fn hand(&self, task: &ChatTask) -> Result<Option<Handover>, TeamShut>;
+    /// Asks the team what no source answers; none where the message was forgotten, and nothing of it is kept.
+    fn ask(&self, question: &TeamQuestion) -> Result<Option<Asked>, TeamShut>;
     /// Cancels the task that `task` gave, as `by` wants.
     fn cancel(&self, task: &ChatMessage, by: &ChatAsker) -> Result<Cancelled, TeamShut>;
     /// The news after `after`, all that is kept without one, the oldest first. It returns once there is any.

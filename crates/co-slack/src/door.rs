@@ -86,12 +86,13 @@ impl Route for ShelfRoute {
 }
 
 /// Somebody's words for the team. The same message has the same answer each time, so a call that was cut is made again.
+/// Once it is forgotten the answer is none.
 pub struct HandRoute;
 
 impl Route for HandRoute {
     const NAME: &'static str = "slack.hand";
     type Ask = ChatTask;
-    type Answer = Handover;
+    type Answer = Option<Handover>;
     const WRITES: bool = false;
 }
 
@@ -101,7 +102,7 @@ pub struct AskRoute;
 impl Route for AskRoute {
     const NAME: &'static str = "slack.ask";
     type Ask = TeamQuestion;
-    type Answer = Asked;
+    type Answer = Option<Asked>;
     const WRITES: bool = false;
 }
 
@@ -200,11 +201,11 @@ impl<D: Daemon + Send + Sync> Team for Door<D> {
         self.call::<RulesRoute>(&(), ANSWER).map(Arc::from)
     }
 
-    fn hand(&self, task: &ChatTask) -> Result<Handover, TeamShut> {
+    fn hand(&self, task: &ChatTask) -> Result<Option<Handover>, TeamShut> {
         self.call::<HandRoute>(task, ANSWER)
     }
 
-    fn ask(&self, question: &TeamQuestion) -> Result<Asked, TeamShut> {
+    fn ask(&self, question: &TeamQuestion) -> Result<Option<Asked>, TeamShut> {
         self.call::<AskRoute>(question, ANSWER)
     }
 

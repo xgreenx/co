@@ -7,6 +7,12 @@
 #
 # `sites = ["https://example.com"]`, above all tables, names our own sites. A text of the application may name them. The
 # list lets no page of theirs leave.
+#
+# `manager_reads = "askers"`, above all tables too, says whose messages of a thread the manager reads beside a question or
+# a task from it: `askers`, those of whoever may ask, which holds without the line; `members`, those of each full member
+# of a workspace below too; or `everybody`, those of guests and programs, linked pages and messages passed on too. The
+# messages of the application and of whoever wrote the question or the task come always. Of the rest the manager gets a
+# count.
 [default]
 company = "read"
 outside = "none"

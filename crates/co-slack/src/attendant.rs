@@ -680,6 +680,10 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             context,
             files: files.clone(),
         })?;
+        let Some(handover) = handover else {
+            self.forget(&message)?;
+            return Ok(None);
+        };
         let taken = match handover {
             Handover::Taken => {
                 self.step(&message, ChatStep::Tasked, now)?;
@@ -867,13 +871,17 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         }
         let files = self.clean(&message, files, settings);
         let asked = self.team.ask(&TeamQuestion {
-            message,
+            message: message.clone(),
             thread: heard.thread(),
             by: Self::asker(heard, room),
             words: ChatWords::from(heard.words.clone()),
             context,
             files: files.clone(),
         })?;
+        let Some(asked) = asked else {
+            self.forget(&message)?;
+            return Ok(None);
+        };
         Ok(Some(match asked {
             Asked::Taken => line(PASSED).with(&files),
             Asked::NoRight => line(UNKNOWN),

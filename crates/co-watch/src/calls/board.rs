@@ -1065,7 +1065,7 @@ impl Sitting for SeatTakes {
 impl SeatTakes {
     /// The reviews that a chat has yet to go on with in the conversation of each, with the session of the reader.
     fn ahead(&self) -> Result<BTreeSet<(Act, String)>, Refusal> {
-        let roster = self.staff.members()?.roster;
+        let roster = self.staff.members_now()?.roster;
         let ahead = self.board.ahead(&self.sends.settings.now(), &roster)?;
         Ok(ahead.into_iter().map(|one| (one.act, one.reader)).collect())
     }
@@ -1093,7 +1093,7 @@ impl SeatTakes {
         let Some(action) = self.action(member, act) else {
             return (None, false);
         };
-        match self.staff.members() {
+        match self.staff.members_now() {
             Ok(Members { roster, .. }) => {
                 let names = self.board.seats(change).unwrap_or_default().names(change);
                 let (action, moves) = has.place(&roster, member, (&names, action));
@@ -1128,7 +1128,7 @@ impl SeatTakes {
         member: &str,
         runs: &dyn TellsConversation,
     ) -> Result<bool, Refusal> {
-        let roster = self.staff.members()?.roster;
+        let roster = self.staff.members_now()?.roster;
         let running = roster.running.get(member).map(|one| &one.conversation);
         if running.is_none() || runs.conversation(&roster).as_ref() != running {
             return Ok(false);
@@ -1139,8 +1139,10 @@ impl SeatTakes {
 
     /// Whether the chat of `member`, who has a seat since `since`, came to its conversation after that; told once of each.
     fn arrived(&self, member: &str, since: At) -> bool {
-        let staff = self.staff.members().ok();
-        staff.is_some_and(|staff| self.board.arrived(&staff.roster, member, since))
+        let staff = self.staff.members_now().inspect_err(|error| {
+            tracing::warn!(%error, member, "whether a chat came to its review is not known");
+        });
+        staff.is_ok_and(|staff| self.board.arrived(&staff.roster, member, since))
     }
 
     /// Forgets that the chat of `member` came to its conversation, as a take noted it, and gives when that began: its next take is
