@@ -19,10 +19,12 @@ use std::{
 
 use co_core::{
     At,
+    Body,
     Build,
     CompanyRoles,
     CompanySession,
     DEVELOPER,
+    Event,
     FileStamp,
     MANAGER,
     Pid,
@@ -30,6 +32,7 @@ use co_core::{
     Repo,
     RoleNames,
     TEAM_LEAD,
+    Taken,
     TaskId,
     Whole as _,
     daemon::Caller,
@@ -565,6 +568,48 @@ impl Holding for Task {
     }
 }
 
+/// What the log of a task tells of who had a row.
+pub(crate) trait Takes {
+    /// The take of `row` that stands at the end of the log.
+    fn last_take(&self, row: &str) -> Option<&Taken>;
+
+    /// Whether `session` had `row` until a word of the owner's cancelled it or gave it to somebody else.
+    fn is_taken_off(&self, row: &str, session: &str) -> bool;
+}
+
+impl Takes for [Event] {
+    fn last_take(&self, row: &str) -> Option<&Taken> {
+        self.iter().fold(None, |holder, event| match &event.body {
+            Body::Taken(taken) if taken.row == row => Some(taken),
+            Body::Left(left) if left.row == row => None,
+            Body::Unassigned(ended) => {
+                holder.filter(|holder: &&Taken| holder.member != ended.member)
+            }
+            _ => holder,
+        })
+    }
+
+    fn is_taken_off(&self, row: &str, session: &str) -> bool {
+        let last = self.iter().enumerate().rev().find_map(|(i, event)| {
+            let by_word = match &event.body {
+                Body::RowCancelled(cancelled) if cancelled.row == row => {
+                    cancelled.state.is_some()
+                }
+                Body::Taken(taken) if taken.row == row => {
+                    taken.word.is_some() && taken.member != session
+                }
+                Body::Left(left) if left.row == row => false,
+                _ => return None,
+            };
+            Some((i, by_word))
+        });
+        last.is_some_and(|(i, by_word)| {
+            let before = self[..i].last_take(row);
+            by_word && before.is_some_and(|before| before.member == session)
+        })
+    }
+}
+
 /// An action that a member has.
 struct Has {
     action: Action,
@@ -683,6 +728,8 @@ impl KeptStaff {
     /// staff log says of a conversation gives an action to nobody: any member writes such a line of its own chat. A lead
     /// and a manager run no review: they are written to by name. With no `seats`, nobody is known to read.
     /// The workers are those whose chats change their conversation by the settings `set`.
+    /// A row that a word of the owner's cancelled or gave to somebody else is run by the chat that was on it until that goes on
+    /// with something else, or whoever has the row now is there: it hears there that it stops.
     pub fn runs(
         &self,
         seats: Option<&[Sits]>,
@@ -788,31 +835,50 @@ impl KeptStaff {
             }
         }
         let known = Known::of(&roster);
-        for one in has {
+        let (leads, workers): (Vec<Has>, Vec<Has>) = has
+            .into_iter()
+            .partition(|one| directory.leads_work(&one.session));
+        for one in workers {
             let Has {
                 action,
                 session,
                 ahead,
             } = one;
-            if !directory.leads_work(&session) {
-                runners.has(action.clone(), session.clone());
-            }
+            runners.has(action.clone(), session.clone());
             let names = endings.names(&action).map_err(Refusal::of)?;
-            // A lead takes no message at a review, and reads what waited at a row before its take.
-            let reads =
-                matches!(action.act, Act::Work(_)) || !directory.leads_work(&session);
-            // No take of a lead's is written down as given.
-            let is_open = directory.leads_work(&session)
-                || (!ahead && known.is_open(&names, &session));
-            if reads && ahead {
+            if ahead {
                 for name in &names {
                     runners.comes(name, session.clone());
                 }
-            }
-            if reads && is_open {
+            } else if known.is_open(&names, &session) {
                 for name in names {
                     runners.runs(name, session.clone());
                 }
+            }
+        }
+        // Behind the workers who have the rows: who has one now reads there as soon as their chat is on it. Before the leads,
+        // who hear the owner's words by name.
+        for (session, actions) in roster.in_chats() {
+            if let Some(action) = actions.first()
+                && let Act::Work(row) = &action.act
+                && !directory.leads_work(session)
+                && let Some(task) = open.iter().find(|task| task.id == row.task.as_str())
+                && task.events.is_taken_off(&row.row, session)
+            {
+                runners.runs((*action).clone(), session);
+            }
+        }
+        // A lead takes no message at a review, and reads what waited at a row before its take. No take of a lead's is written
+        // down as given.
+        for one in leads {
+            if !matches!(one.action.act, Act::Work(_)) {
+                continue;
+            }
+            for name in endings.names(&one.action).map_err(Refusal::of)? {
+                if one.ahead {
+                    runners.comes(&name, one.session.clone());
+                }
+                runners.runs(name, one.session.clone());
             }
         }
         Ok(runners)

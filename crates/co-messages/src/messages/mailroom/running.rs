@@ -324,6 +324,19 @@ impl Mailroom {
         all.filter_map(move |(action, one)| (one == member).then_some(action))
     }
 
+    /// The work on each row of `task` that a chat runs, with whose chat that is.
+    pub(crate) fn run_in(&self, task: &TaskId) -> impl Iterator<Item = (&Action, &str)> {
+        let all = self.runners.all();
+        all.filter(
+            move |(action, _)| matches!(&action.act, Act::Work(row) if row.task == *task),
+        )
+    }
+
+    /// Whether `member` is a worker whose chat changes its conversation, to whom nobody writes by name.
+    pub(crate) fn is_worker(&self, member: &str) -> bool {
+        self.runners.workers.contains(member)
+    }
+
     /// Whether the chat of `member` runs `action`.
     pub fn is_run_by(&self, action: &Action, member: &str) -> bool {
         self.runner(action) == Some(member)
