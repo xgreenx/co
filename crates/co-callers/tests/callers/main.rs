@@ -1040,9 +1040,10 @@ fn who_names_the_type_is_told_beside_a_direct_call() {
     assert_eq!(callers, [("deliver", false), ("read_settings", true)]);
 }
 
-/// Breaks: name what an unchanged line of a changed function uses, or what the change alters itself.
+/// Breaks: leave out what an unchanged line of a changed function uses, or tell it as used by an added one; name what a
+/// function uses that the change leaves; or name what the change alters itself.
 #[test]
-fn what_an_added_line_uses_is_told_with_its_lines() {
+fn what_a_changed_function_uses_is_told_with_its_lines() {
     let calls = (
         "        deliver();\n    }\n}\n\npub struct Watch",
         "        deliver();\n        size();\n    }\n}\n\npub struct Watch",
@@ -1052,11 +1053,14 @@ fn what_an_added_line_uses_is_told_with_its_lines() {
         let post = Post::new();
         let head = post.change_with(changes, names);
         let named = post.reaches(&post.base, head).named;
-        let told = named.into_iter().map(|one| (one.name, one.body.len()));
+        let told = named
+            .into_iter()
+            .map(|one| (one.name, one.body.len(), one.added));
         told.collect::<Vec<_>>()
     };
-    assert_eq!(named(&[calls]), [("size".to_owned(), 3)]);
-    assert_eq!(named(&[calls, ("    1;", "    4;")]), []);
+    let guard = || ("deliver".to_owned(), 5, false);
+    assert_eq!(named(&[calls]), [guard(), ("size".to_owned(), 3, true)]);
+    assert_eq!(named(&[calls, ("    1;", "    4;")]), [guard()]);
 }
 
 /// A module of tests inside the program, a function for tests alone and a new benchmark are no callers and no change;

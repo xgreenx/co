@@ -64,7 +64,7 @@ pub struct Reaches {
     pub source: Source,
     /// The changed names.
     pub changed: Vec<Changed>,
-    /// What the lines that the change adds name and the change leaves as it is, each once.
+    /// What the changed functions name and the change leaves as it is, each once.
     pub named: Vec<Named>,
     /// What is missing from the index for this change, a sentence each.
     pub gaps: Vec<String>,
@@ -197,7 +197,7 @@ pub struct Changed {
     pub ways: Vec<Way>,
 }
 
-/// A name that added lines use.
+/// A name that a changed function uses.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Named {
     /// The name, below its crate.
@@ -206,6 +206,8 @@ pub struct Named {
     pub at: Place,
     /// Its lines there, its comment and attributes included.
     pub body: Range<u32>,
+    /// Whether a line that the change adds uses it; else only lines that stood there before.
+    pub added: bool,
 }
 
 /// What names a changed name by itself.

@@ -49,6 +49,7 @@ use co_core::{
     PullRequestRef,
     Raised,
     Refusal,
+    Scope,
     ScopePlaces,
     Sha,
     StaffLimits,
@@ -149,6 +150,7 @@ use co_watch::{
         ReadingRoute,
         SeatTakes,
         TakeRoute,
+        Taken as TakenSeat,
     },
     designdrafts::DraftBox,
     duty::{
@@ -564,14 +566,17 @@ impl Seats {
 
     /// `member` takes the seat of `url`, or the oldest.
     pub(crate) fn take(&self, member: &str, url: Option<&str>) -> Result<String, String> {
+        self.taken(member, url).map(|taken| taken.said)
+    }
+
+    /// The same, with how much of the change the member reads.
+    fn taken(&self, member: &str, url: Option<&str>) -> Result<TakenSeat, String> {
         let taken = Answer::<TakeRoute>::answer(
             &self.takes(),
             &asking(member),
             url.map(|name| name.parse().unwrap()),
         );
-        taken
-            .map(|taken| taken.said)
-            .map_err(|refusal| refusal.to_string())
+        taken.map_err(|refusal| refusal.to_string())
     }
 
     /// `member` gives its seat of `url` back.
@@ -1171,6 +1176,10 @@ fn a_push_gives_the_seat_to_its_last_reader_while_free_and_else_to_the_role() {
             let again = text.contains("your review again")
                 && text.contains("since your last verdict");
             assert_eq!(again, told == FIRST, "{text}");
+            if told == FIRST {
+                let taken = seats.taken(FIRST, Some(URL)).unwrap();
+                assert_eq!(taken.reads, Scope::Since);
+            }
             if told == SECOND {
                 let ask = seats.take(SECOND, None).unwrap();
                 assert_eq!(ask.contains("`lifts`"), decision == Changes, "{ask}");
@@ -1199,7 +1208,8 @@ fn a_reader_asked_again_hears_nothing_of_whom_it_replaced() {
     assert!(!ask.contains(&name(FIRST)), "{ask}");
 }
 
-/// Break: ask the last reader again without a word of the changes of the seat's other role, which hold the merge on.
+/// Breaks: ask the last reader again without a word of the changes of the seat's other role, which hold the merge on; or give
+/// it what changed since its verdict alone, from which its review can end none of them.
 #[test]
 fn a_reader_asked_again_hears_whose_changes_stand_beside_its_own() {
     let mut seats = Seats::of(READY);
@@ -1224,6 +1234,8 @@ fn a_reader_asked_again_hears_whose_changes_stand_beside_its_own() {
         )),
         "{ask}"
     );
+    let taken = seats.taken(ARCHITECT, Some(URL)).unwrap();
+    assert_eq!(taken.reads, Scope::Whole);
 }
 
 /// Breaks: leave a reviewer whom no path of the change needs out of the calls, though their `changes` stand; or call them

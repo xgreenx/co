@@ -1,6 +1,7 @@
 //! A review that its reviewer began while the request was a draft: it lies in its form until the request is ready.
 
 use std::{
+    collections::BTreeSet,
     fs,
     io::{
         self,
@@ -77,6 +78,7 @@ impl DraftWords {
             checks: Vec::new(),
             critical: None,
             met: Vec::new(),
+            unread: BTreeSet::new(),
             review: review.map_err(FormError::Unwritten)?,
         })
     }

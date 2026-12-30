@@ -32,6 +32,7 @@ use co_core::{
     PullRequestRef,
     Refusal,
     Refuses,
+    Scope,
     Whole as _,
     daemon::{
         Route,
@@ -629,6 +630,8 @@ pub struct Taken {
     pub change: ChangeName,
     /// What the member reads of it.
     pub said: String,
+    /// How much of the change it reads.
+    pub reads: Scope,
 }
 
 /// `calls.leave`: opens the seat of the request that the caller has to its role again, and answers what it did.
@@ -739,9 +742,14 @@ impl SeatTakes {
         if let Some(change) = &change {
             match self.board.longer(change, member) {
                 Some(true) => {
+                    let reads = self.board.own(change, member, |seat| {
+                        let again = seat.last.as_deref() == Some(member);
+                        seat.words.reads(again)
+                    });
                     return Ok(Taken {
                         change: change.clone(),
                         said: format!("{change} stays yours."),
+                        reads: reads.unwrap_or(Scope::Whole),
                     });
                 }
                 Some(false) => return Err(NotTaken::Longer(change.clone())),
@@ -754,9 +762,13 @@ impl SeatTakes {
         let asked = self.board.oldest(member, named, |change, seat| {
             let again = seat.last.as_deref() == Some(member);
             let words = &seat.words;
-            (change.clone(), (words.ask(again), words.acts.clone()))
+            let reads = words.reads(again);
+            (
+                change.clone(),
+                (words.ask(again), words.acts.clone(), reads),
+            )
         });
-        let Some((taken, (text, acts))) = asked else {
+        let Some((taken, (text, acts, reads))) = asked else {
             let Some(change) = change else {
                 return Err(NotTaken::Nothing);
             };
@@ -789,6 +801,7 @@ impl SeatTakes {
         Ok(Taken {
             change: taken,
             said: text,
+            reads,
         })
     }
 

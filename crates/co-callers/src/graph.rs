@@ -251,24 +251,26 @@ impl<'i> Graph<'i> {
 }
 
 impl Graph<'_> {
-    /// What the added lines name and the change leaves as it is, tests left out.
+    /// What the changed functions name and the change leaves as it is, tests left out.
     pub(crate) fn named(&self) -> impl Iterator<Item = Named> {
+        let by_changed = |call: &&Call| self.starts.contains(&call.by);
         let is_added = |call: &Call| {
-            self.starts.contains(&call.by)
-                && self
-                    .item(call.by)
-                    .is_some_and(|by| self.change.adds(&by.at.file, call.line))
+            self.item(call.by)
+                .is_some_and(|by| self.change.adds(&by.at.file, call.line))
         };
         let others = (0..)
             .zip(&self.index.items)
             .filter(|(number, item)| !item.test && !self.starts.contains(number));
-        others
-            .filter(move |(_, item)| item.callers.iter().any(is_added))
-            .map(|(number, item)| Named {
+        others.filter_map(move |(number, item)| {
+            let mut calls = item.callers.iter().filter(by_changed).peekable();
+            calls.peek()?;
+            Some(Named {
                 name: item.name.clone(),
                 at: item.at.clone(),
                 body: self.body(number),
+                added: calls.any(is_added),
             })
+        })
     }
 }
 

@@ -119,8 +119,6 @@ impl Case {
     fn takes(&self, folder: &Path) -> String {
         let ran = self.co("peer", &["pr", "take", NEW], folder);
         assert_eq!(ran.code, Some(0), "{}{}", ran.out, ran.err);
-        // Its files, or why there are none, stand before the ask.
-        assert!(ran.out.starts_with("The change "), "{}", ran.out);
         assert!(ran.out.contains(TAKEN), "{}", ran.out);
         ran.out
     }
@@ -425,8 +423,11 @@ fn a_second_call_hands_in_what_changed_in_the_form() -> Result<(), Box<dyn Error
     Ok(())
 }
 
-/// Breaks: give a review without its change or its form; name its files behind what the ask says; name a file that is not there; empty what its reviewer filled in at a
-/// second take; bring the form to a new head without naming the findings to look at again; keep a folder that is no clone of the request's repository as the one it was read in; or refuse the review, whose seat is taken, where GitHub does not answer.
+/// Breaks: give a review without its change or its form; name a file to open in the place of either; print a part that
+/// is not there; empty what its reviewer filled in at a second take; bring the form to a new head without naming the
+/// findings to look at again; keep a folder that is no clone of the request's repository as the one it was read in; or
+/// refuse the review, whose seat is taken, where GitHub does not answer; print the whole change again to who asks for
+/// longer; or say that one was printed which did not read.
 #[test]
 fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>> {
     let case = Case::new();
@@ -439,15 +440,36 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
 
     let origin = format!("https://github.com/{REPO}.git");
     git(&checkout.path(), &["remote", "add", "origin", &origin]);
-    let elsewhere = case.takes(case.tools.path());
+    let unread = case.takes(case.tools.path());
+    assert!(unread.contains("The change does not read: "), "{unread}");
     let told = case.takes(&checkout.path());
-    let parts = told.lines().filter_map(|line| line.strip_prefix("- "));
-    let parts = parts
-        .map(fs::read_to_string)
-        .collect::<Result<Vec<_>, _>>()?;
-    let first = parts.first().ok_or_else(|| format!("no part: {told}"))?;
-    assert!(first.contains(&format!("head: {head}")), "{first}");
-    assert!(parts.concat().contains("-one\n+two"), "{told}");
+    let again = case.takes(&checkout.path());
+    assert!(
+        again.contains(&format!("`co pr take {NEW} --part 1` prints it again")),
+        "{again}"
+    );
+    assert!(!again.contains("-one\n+two"), "{again}");
+    assert!(told.contains(&format!("head: {head}")), "{told}");
+    assert!(told.contains("-one\n+two"), "{told}");
+    assert!(!told.contains("of-the-change"), "{told}");
+    let size = format!("The review of {NEW}: ");
+    assert!(
+        told.starts_with(&size) && told.contains("all of them here.\n"),
+        "{told}"
+    );
+    let part = |number: &str| {
+        let words = ["pr", "take", NEW, "--part", number];
+        case.co("peer", &words, &checkout.path())
+    };
+    let printed = part("1").out;
+    assert!(printed.contains("-one\n+two"), "{printed}");
+    assert!(
+        printed.contains("as you left it") && !printed.contains(r#""decision""#),
+        "{printed}"
+    );
+    let none = part("2");
+    assert_ne!(none.code, Some(0));
+    assert!(none.err.contains("there is no part 2"), "{}", none.err);
     let last = format!("Other code at this head: `git show '{head}:<path>'`\n");
     assert!(told.ends_with(&last), "{told}");
     let form = |told: &str| {
@@ -458,8 +480,10 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
     };
     let path = form(&told)?;
     let blank = fs::read_to_string(&path)?;
-    assert_eq!(form(&elsewhere)?, path);
+    assert_eq!(form(&again)?, path);
+    assert!(again.contains(&blank), "{again}");
     assert!(blank.contains(&head), "{blank}");
+    assert!(blank.contains(r#""read": "whole""#), "{blank}");
     let elsewhere = case.tools.path().display().to_string();
     assert!(!blank.contains(&elsewhere), "{blank}");
     let read_in = checkout.path().canonicalize()?.display().to_string();
@@ -474,21 +498,19 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
         filled.replace(r#""findings": []"#, r#""findings": [{"where": "a.txt:1"}]"#);
     assert_ne!(found, filled);
     fs::write(&path, found)?;
-    let again = "look again at finding 1, whose file changed: a.txt:1\n";
-    assert!(!case.takes(&checkout.path()).contains(again));
+    let look = "look again at finding 1, whose file changed: a.txt:1\n";
+    assert!(!case.takes(&checkout.path()).contains(look));
     case.gh(&checkout.commit("a.txt", "three\n"), &base);
     let told = case.takes(&checkout.path());
-    assert!(told.contains(again), "{told}");
+    assert!(told.contains(look) && told.contains("+three"), "{told}");
     let filled = fs::read_to_string(&path)?;
 
     fs::write(case.tools.path().join("gh"), "#!/bin/sh\nexit 1\n")?;
     let told = case.takes(&checkout.path());
-    for said in [
-        "The change is not written to files: ",
-        "Its form is not written: ",
-    ] {
-        assert!(told.contains(said), "{said}: {told}");
-    }
+    assert!(
+        told.contains("The change and its form are not here: "),
+        "{told}"
+    );
     assert_eq!(fs::read_to_string(&path)?, filled);
     Ok(())
 }
