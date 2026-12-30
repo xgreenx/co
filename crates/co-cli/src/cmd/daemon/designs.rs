@@ -51,10 +51,17 @@ use co_watch::{
         KnowsDesigns,
         WaitsForDesign,
     },
-    designasks::AsksDesigns,
+    designasks::{
+        AsksDesigns,
+        Came,
+        Unwritten,
+    },
 };
 
-use crate::cmd::company::shape::FreshArchitect;
+use crate::cmd::company::shape::{
+    FreshArchitect,
+    LookTurns,
+};
 
 /// What the tasks say of the questions about the design of the requests.
 pub struct ToldDesigns {
@@ -108,6 +115,8 @@ pub struct FreshAsks {
     pub copies: Arc<Copies>,
     /// Where what each session's jobs spent is counted.
     pub jobs: Jobs,
+    /// Keep a member from asking about a request meanwhile.
+    pub turns: LookTurns,
     /// The company's checkout.
     pub main: PathBuf,
     /// Whose claude it is.
@@ -117,13 +126,13 @@ pub struct FreshAsks {
 }
 
 impl FreshAsks {
-    /// The answer about the code of `of` as GitHub shows it now, or why none came; `at` gets the commit as soon as it is
-    /// known.
+    /// The answer about the code of `of` as GitHub shows it now, or why none came; none of both where the task holds one about
+    /// that commit. `at` gets the commit as soon as it is known.
     fn asked(
         &self,
         of: &WaitsForDesign,
         at: &mut Option<Sha>,
-    ) -> Result<ShapeAsked, Refusal> {
+    ) -> Result<Option<ShapeAsked>, Refusal> {
         let WaitsForDesign { pr, task, author } = of;
         let set = self.settings.now();
         let company = Company::watcher(&set.config, &set.build, &*self.store);
@@ -140,6 +149,10 @@ impl FreshAsks {
             .map_err(Refusal::of)?;
         let head = pull.head_sha;
         *at = Some(head.clone());
+        let id: TaskId = task.parse().map_err(Refusal::of)?;
+        if company.looked_at(&id, &row, (pr, &head))?.is_some() {
+            return Ok(None);
+        }
         let base = pull
             .base_sha
             .ok_or_else(|| Refusal::new("GitHub tells no base commit"))?;
@@ -168,7 +181,6 @@ impl FreshAsks {
             head: &head,
             files: &files,
         };
-        let id: TaskId = task.parse().map_err(Refusal::of)?;
         let posed = company.pose(&settings, &id, &row, looked)?;
         let ended = FreshArchitect {
             main: &self.main,
@@ -183,14 +195,14 @@ impl FreshAsks {
                 tracing::warn!(%error, %pr, "co daemon: `co usage` does not count a question about a design");
             }
         }
-        Ok(ShapeAsked {
+        Ok(Some(ShapeAsked {
             row: posed.row,
             pr: Some(ChangeName::from(pr.clone()).into()),
             head: Some(head.clone()),
             seconds: ended.seconds,
             answer: ended.answer,
             failed: ended.failed,
-        })
+        }))
     }
 
     /// The row of `of` that a question is about; its first one where none says what it gives.
@@ -203,14 +215,28 @@ impl FreshAsks {
 }
 
 impl AsksDesigns for FreshAsks {
-    fn ask(&self, of: &WaitsForDesign) -> ShapeAsked {
+    fn ask(&self, of: &WaitsForDesign) -> Came {
         let mut head = None;
-        self.asked(of, &mut head).unwrap_or_else(|error| {
+        let waits = || {
+            tracing::info!(pr = %of.pr, "co daemon: a member's question about it runs, its answer is waited for");
+            Ok(())
+        };
+        let came = self.turns.take(&of.pr, waits).and_then(|turn| {
+            let asked = self.asked(of, &mut head)?;
+            Ok(asked.map_or(Came::Stood, |asked| {
+                Came::Asked(Unwritten {
+                    asked,
+                    turn: Some(turn),
+                })
+            }))
+        });
+        came.unwrap_or_else(|error| {
             tracing::warn!(%error, pr = %of.pr, "co daemon: the question about a design was not asked");
-            ShapeAsked {
+            let asked = ShapeAsked {
                 head,
                 ..self.unanswered(of, &error.to_string())
-            }
+            };
+            Came::Asked(Unwritten { asked, turn: None })
         })
     }
 
