@@ -11,6 +11,7 @@ use co_watch::ring::{
     RETRY,
     Ringer,
     WAKES_AT_ONCE,
+    WakeEnd,
     calls::{
         CALL_WAIT,
         CALLED_KEPT,
@@ -248,7 +249,7 @@ fn a_failed_wake_after_the_calls_waits_as_any_other() {
     let bench = Bench::chat_down(Bench::staff_of_peer(), Doorbell::default(), &[UP]);
     let ringer = bench.ringer();
     bench.calls_in_vain(&ringer);
-    let failed = Err(co_watch::ring::WakeEnd::Failed("no claude".into()));
+    let failed = Err(WakeEnd::Failed("no claude".into()));
     bench.launch.ends.lock().unwrap().push_back(failed);
     assert_eq!(bench.tick(&ringer).len(), 1);
     assert_eq!(bench.tick(&ringer), []);
