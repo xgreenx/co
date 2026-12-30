@@ -238,6 +238,11 @@ impl Move {
         self.fits(told).then_some(keeper)
     }
 
+    /// Whether it opens a review, for which the daemon reads what may take long.
+    fn is_review(&self) -> bool {
+        matches!(self.action.act, Act::Review { .. })
+    }
+
     /// Whether the conversation that the chat ran lies there still, and no other one that came up there.
     fn lies(&self) -> bool {
         fs::metadata(&self.file).is_ok_and(|file| file.ino() == self.inode)
@@ -305,8 +310,9 @@ pub struct Exchange<C> {
     pub rung: BellNews,
     /// Whether the last pass left a chat that something keeps as it is.
     pub waits: bool,
-    /// When the cache of a stored conversation is about to end next, as the last pass saw it.
-    pub ends: Option<Timestamp>,
+    /// When it looks again, as the last pass saw it: the cache of a stored conversation is about to end, or a chat waits for its
+    /// turn.
+    pub looks_at: Option<Timestamp>,
 }
 
 /// The conversation that a chat runs.
@@ -1074,6 +1080,27 @@ impl<C: Chats> Exchange<C> {
         Ok(Some(self.wakes(&roster, (session, one), opened)))
     }
 
+    /// What opens the action of `came`; the log says how long that took.
+    fn opened(&self, came: Came<'_>) -> Result<Opened<'_>, Refusal> {
+        let began = Instant::now();
+        let opened = self.opens.opens(came)?;
+        tracing::info!(session = came.session, action = %came.action, calls = opened.calls.len(), took = ?began.elapsed(), "an action is opened for a chat");
+        Ok(opened)
+    }
+
+    /// Writes down that the conversation of `came` has what was laid at the moment of `of`, which a stop may have come before. It
+    /// is opened once more for that, and counts only where the same text ends the `transcript`.
+    fn lands_late(
+        &self,
+        came: Came<'_>,
+        transcript: &Transcript,
+        of: LineOf<'_>,
+    ) -> Result<(), Refusal> {
+        let Opened { calls, lands } = self.opened(came)?;
+        let length = transcript.ends_with(&calls, of).map_err(Refusal::of)?;
+        length.map_or(Ok(()), lands)
+    }
+
     /// Opens the action of `one` in the conversation that was laid in the chat of `session`; whether that holds it now. A chat
     /// whose process runs reads nothing of what is written into its file.
     fn open(&self, session: &str, one: &Move) -> Result<bool, Refusal> {
@@ -1089,7 +1116,16 @@ impl<C: Chats> Exchange<C> {
             at: one.at.into(),
         };
         let transcript = Transcript::at(one.file.clone());
+        let came = Came {
+            session,
+            conversation,
+            folder: &one.folder,
+            action: &one.action,
+        };
         if transcript.has_calls(of).map_err(Refusal::of)? {
+            if let Err(why) = self.lands_late(came, &transcript, of) {
+                tracing::warn!(session, %why, "whether a chat's action was written down is not known: its next take may print it again");
+            }
             return Ok(true);
         }
         let stands = || -> Result<(u64, u64), Refusal> {
@@ -1097,14 +1133,7 @@ impl<C: Chats> Exchange<C> {
             Ok((file.ino(), file.len()))
         };
         let stood = stands()?;
-        let began = Instant::now();
-        let Opened { calls, lands } = self.opens.opens(Came {
-            session,
-            conversation,
-            folder: &one.folder,
-            action: &one.action,
-        })?;
-        tracing::info!(session, action = %one.action, calls = calls.len(), took = ?began.elapsed(), "an action is opened for a chat");
+        let Opened { calls, lands } = self.opened(came)?;
         if calls.is_empty() {
             return Ok(false);
         }
@@ -1250,7 +1279,7 @@ impl<C: Chats> Duty for Exchange<C> {
 
     fn next(&self, now: Timestamp) -> Option<Timestamp> {
         let again = self.waits.then(|| now + AGAIN);
-        again.into_iter().chain(self.ends).min()
+        again.into_iter().chain(self.looks_at).min()
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
@@ -1259,7 +1288,7 @@ impl<C: Chats> Duty for Exchange<C> {
 
     fn pass(&mut self, told: &mut Told, now: Timestamp) -> Result<Vec<Tell>, Refusal> {
         self.waits = false;
-        self.ends = None;
+        self.looks_at = None;
         let conversations =
             Conversations::of(&self.home, &self.id, &self.build).map_err(Refusal::of)?;
         let mut moves = conversations.under_way::<Move>(MOVES)?;
@@ -1350,7 +1379,14 @@ impl<C: Chats> Duty for Exchange<C> {
             moves.contains_key(session) || loans.contains_key(session)
         });
         let mut tells = Vec::new();
-        for (session, one) in &moves {
+        // What a pass tells goes out at its end: no chat that is done waits for what is read for another one's review.
+        let (reviews, others): (Vec<_>, Vec<_>) =
+            moves.iter().partition(|(_, one)| one.is_review());
+        for (session, one) in others.into_iter().chain(reviews) {
+            if one.is_review() && !told.started.is_empty() {
+                self.looks_at = Some(now);
+                break;
+            }
             match self.go(&conversations, (session, one), now) {
                 Ok(Some(tell)) => {
                     tells.push(tell);

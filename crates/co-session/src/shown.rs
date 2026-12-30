@@ -6,7 +6,10 @@ use std::{
 };
 
 use jiff::Timestamp;
-use memchr::memmem;
+use memchr::{
+    memmem,
+    memrchr,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -48,6 +51,13 @@ struct Lies {
     #[serde(default)]
     is_sidechain: bool,
     message: Option<Says>,
+}
+
+/// What a line hangs on.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Hangs {
+    parent_uuid: String,
 }
 
 #[derive(Deserialize)]
@@ -141,51 +151,15 @@ impl LineOf<'_> {
             self.at.as_millisecond()
         )
     }
-}
 
-impl Transcript {
-    /// Whether the calls that were laid at the moment of `of` stand in it.
-    pub fn has_calls(&self, of: LineOf<'_>) -> io::Result<bool> {
-        let text = fs::read(self.path())?;
-        Ok(memmem::find(&text, of.id(1).as_bytes()).is_some())
-    }
-
-    /// The transcript's text with `calls` behind it, each with its result; none where its last call has no result yet, or where
-    /// it has no line that the first could hang on.
-    pub fn with_calls(
-        &self,
-        calls: &[ShownCall],
-        of: LineOf<'_>,
-    ) -> io::Result<Option<Vec<u8>>> {
-        let mut text = fs::read(self.path())?;
-        let mut parent = None;
-        let mut last = None;
-        for line in text.rsplit(|byte| *byte == b'\n') {
-            // A line of another kind hangs on nothing.
-            let Ok(lies) = serde_json::from_slice::<Lies>(line) else {
-                continue;
-            };
-            if lies.is_sidechain {
-                continue;
-            }
-            parent = parent.or(lies.uuid);
-            last = last.or(lies.message);
-            if parent.is_some() && last.is_some() {
-                break;
-            }
-        }
-        let Some(mut parent) = parent.filter(|_| !last.is_some_and(|last| last.calls()))
-        else {
-            return Ok(None);
-        };
-        if !text.ends_with(b"\n") {
-            text.push(b'\n');
-        }
-        let moment = of.at.as_millisecond();
+    /// The lines of `calls`, each with its result, the first of which hangs on `parent`.
+    fn lines(self, calls: &[ShownCall], mut parent: String) -> io::Result<Vec<u8>> {
+        let mut text = Vec::new();
+        let moment = self.at.as_millisecond();
         for (number, ShownCall { command, printed }) in calls.iter().enumerate() {
             let id = format!("toolu_{moment}n{number}");
             let [called, answered] =
-                [2 * number + 1, 2 * number + 2].map(|line| of.id(line));
+                [2 * number + 1, 2 * number + 2].map(|line| self.id(line));
             let line = |kind, message| Line {
                 parent_uuid: "",
                 is_sidechain: false,
@@ -193,10 +167,10 @@ impl Transcript {
                 message,
                 uuid: "",
                 source: None,
-                timestamp: format!("{:.3}", of.at),
+                timestamp: format!("{:.3}", self.at),
                 user_type: "external",
-                cwd: of.folder,
-                session_id: of.conversation,
+                cwd: self.folder,
+                session_id: self.conversation,
             };
             let call = Line {
                 parent_uuid: &parent,
@@ -239,6 +213,69 @@ impl Transcript {
             }
             parent = answered;
         }
+        Ok(text)
+    }
+}
+
+impl Transcript {
+    /// Whether the calls that were laid at the moment of `of` stand in it.
+    pub fn has_calls(&self, of: LineOf<'_>) -> io::Result<bool> {
+        let text = fs::read(self.path())?;
+        Ok(memmem::find(&text, of.id(1).as_bytes()).is_some())
+    }
+
+    /// How many bytes it has where it ends with `calls` as they were laid at the moment of `of`; none where others were laid
+    /// then, or where something follows them.
+    pub fn ends_with(
+        &self,
+        calls: &[ShownCall],
+        of: LineOf<'_>,
+    ) -> io::Result<Option<u64>> {
+        let text = fs::read(self.path())?;
+        let Some(first) = memmem::find(&text, of.id(1).as_bytes()) else {
+            return Ok(None);
+        };
+        let start = memrchr(b'\n', &text[..first]).map_or(0, |end| end + 1);
+        let mut lines = text[start..].split(|byte| *byte == b'\n');
+        let line = lines.next().unwrap_or_default();
+        let Hangs { parent_uuid } = serde_json::from_slice(line)?;
+        let same = text[start..] == of.lines(calls, parent_uuid)?;
+        let length = u64::try_from(text.len()).map_err(io::Error::other)?;
+        Ok(same.then_some(length))
+    }
+
+    /// The transcript's text with `calls` behind it, each with its result; none where its last call has no result yet, or where
+    /// it has no line that the first could hang on.
+    pub fn with_calls(
+        &self,
+        calls: &[ShownCall],
+        of: LineOf<'_>,
+    ) -> io::Result<Option<Vec<u8>>> {
+        let mut text = fs::read(self.path())?;
+        let mut parent = None;
+        let mut last = None;
+        for line in text.rsplit(|byte| *byte == b'\n') {
+            // A line of another kind hangs on nothing.
+            let Ok(lies) = serde_json::from_slice::<Lies>(line) else {
+                continue;
+            };
+            if lies.is_sidechain {
+                continue;
+            }
+            parent = parent.or(lies.uuid);
+            last = last.or(lies.message);
+            if parent.is_some() && last.is_some() {
+                break;
+            }
+        }
+        let Some(parent) = parent.filter(|_| !last.is_some_and(|last| last.calls()))
+        else {
+            return Ok(None);
+        };
+        if !text.ends_with(b"\n") {
+            text.push(b'\n');
+        }
+        text.extend(of.lines(calls, parent)?);
         Ok(Some(text))
     }
 }

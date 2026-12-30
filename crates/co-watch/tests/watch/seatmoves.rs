@@ -209,7 +209,7 @@ impl Case {
             noted: Vec::new(),
             rung: Bell::hung().1,
             waits: false,
-            ends: None,
+            looks_at: None,
         };
         let case = Case {
             seats,

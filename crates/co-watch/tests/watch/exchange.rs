@@ -247,7 +247,7 @@ impl Case {
             noted: vec!["co/seen"],
             rung: Bell::hung().1,
             waits: false,
-            ends: None,
+            looks_at: None,
         };
         Ok(Case {
             folder,
@@ -450,6 +450,81 @@ fn a_chat_that_comes_to_a_review_has_it_before_its_first_call() -> Outcome {
         lies.last().and_then(|last| last.uuid.clone())
     );
     assert_eq!(has(&case).len(), 2);
+    Ok(())
+}
+
+/// The daemon stops once a review is laid, before it is written down that the conversation has it. Breaks: leave that unwritten,
+/// and the reader's next take prints all of it again; or write it down of another text than the one that stands there, or of
+/// one that something follows.
+#[test]
+fn a_stop_before_a_review_is_written_down_is_made_up_for() -> Outcome {
+    let call = |printed: &str| ShownCall {
+        command: "co pr take".to_owned(),
+        printed: printed.to_owned(),
+    };
+    let next = r#"{"type":"user","uuid":"b-2"}"#;
+    for (again, follows, is_told) in [
+        ("the change", "", true),
+        ("another commit", "", false),
+        ("the change", next, false),
+    ] {
+        let mut case = Case::open()?;
+        let begins = r#"{"type":"user","uuid":"b-1","sessionId":"{conversation}","cwd":"{cwd}","timestamp":"{at}"}"#;
+        fs::write(case.build.path().join("begins.jsonl"), begins)?;
+        case.set(|state| state.opens = Some(vec![call("the change")]));
+        case.next(READS)?;
+        let tells = case.pass(NOW)?;
+        let there = fs::read_to_string(case.file())? + follows;
+        fs::write(case.file(), &there)?;
+
+        case.set(|state| {
+            state.has.clear();
+            state.opens = Some(vec![call(again)]);
+        });
+        case.told = Told::default();
+        assert_eq!(case.pass("2026-12-17T12:11:00Z")?, tells);
+        assert_eq!(fs::read_to_string(case.file())?, there);
+        let long: u64 = there.len().try_into()?;
+        let has = is_told.then(|| (WORKER.conversation.to_owned(), long));
+        let told = case.chats.0.lock().expect("no panic").has.clone();
+        assert_eq!(told, Vec::from_iter(has), "{again} {follows}");
+    }
+    Ok(())
+}
+
+/// Two chats go on at once, one with a review and the other with a row or a review too. Breaks: have the message of a chat that is done wait
+/// for what is read for another one's review; or leave the review behind it for a later minute.
+#[test]
+fn no_chat_waits_for_the_review_of_another() -> Outcome {
+    let now = NOW.parse()?;
+    for (first, second) in [(READS, BELL), (READS, "developer/review/acme/shop#8")] {
+        let mut case = Case::open()?;
+        let mut all = Vec::new();
+        for (chat, action) in [(WORKER, first), (READER, second)] {
+            case.next_of(&chat, action)?;
+            case.set(|state| all.append(&mut state.next));
+        }
+        case.set(|state| state.next = all);
+        let mut told = Vec::new();
+        for _ in 0..2 {
+            let tells = case.duty.pass(&mut case.told, now)?;
+            let [tell] = &tells[..] else {
+                return Err(format!("{tells:?}").into());
+            };
+            case.set(|state| {
+                state.next.retain(|next| next.session != tell.address);
+                // The process of the other chat runs still.
+                state.up = true;
+            });
+            told.push(tell.address.clone());
+            let left = 2 - told.len();
+            assert_eq!(case.duty.next(now) == Some(now), left > 0, "{told:?}");
+        }
+        if second == BELL {
+            assert_eq!(told, [READER.session, WORKER.session], "the row goes first");
+        }
+        assert_eq!(BTreeSet::from_iter(told).len(), 2);
+    }
     Ok(())
 }
 

@@ -325,7 +325,7 @@ impl Way {
             noted: NOTED.to_vec(),
             rung: Bell::hung().1,
             waits: false,
-            ends: None,
+            looks_at: None,
         };
         let mut way = Way {
             case,

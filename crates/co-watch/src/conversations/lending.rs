@@ -330,7 +330,7 @@ impl<C: Chats> Exchange<C> {
         now: Timestamp,
     ) -> Result<(), Refusal> {
         let (due, next) = self.due(conversations, roster, (asked, loans), now)?;
-        self.ends = next;
+        self.looks_at = next;
         if due.is_empty() {
             return Ok(());
         }

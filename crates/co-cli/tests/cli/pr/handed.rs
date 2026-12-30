@@ -1052,6 +1052,11 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
     let folder = folder.to_str().ok_or("a path")?;
     let opened = reader.takes(came(folder), taken.clone(), &[])?;
     let calls = opened.calls;
+    let same = reader.takes(came(folder), taken.clone(), &[])?.calls;
+    assert!(
+        same == calls,
+        "a stop before it is written down opens it again"
+    );
     let [first, .., last] = &calls[..] else {
         return Err(format!("{} calls", calls.len()).into());
     };
@@ -1314,7 +1319,7 @@ impl Daemon {
             noted: NOTED.to_vec(),
             rung: Bell::hung().1,
             waits: false,
-            ends: None,
+            looks_at: None,
         };
         let tells = duty.pass(&mut self.told, at.parse()?)?;
         let [tell] = &tells[..] else {

@@ -51,6 +51,7 @@ use co_core::{
     },
 };
 use co_fixtures::{
+    movers::FoundLast,
     store::git,
     tasks::{
         TaskFolder,
@@ -72,6 +73,7 @@ use co_messages::{
         },
         room::Room,
     },
+    msg::notices::WatcherSends,
 };
 use co_review::fresh::{
     Due,
@@ -87,12 +89,15 @@ use co_store::{
         Holds,
         Roster,
     },
+    settings::Settings,
 };
 use co_watch::{
     calls::{
         CallBoard,
+        CallNews,
         Followed,
         OpenSeat,
+        SeatTakes,
     },
     conversations::exchange::Chats as _,
     duty::news::Bell,
@@ -227,7 +232,16 @@ impl Case {
 
     /// The member has a seat of the review of the request that `author` wrote, one since each moment of `since`.
     pub(crate) fn has_seats(&self, author: &str, since: &[At]) -> Outcome {
-        let change = ChangeName::from(pull(URL));
+        self.has_seats_of(&pull(URL).into(), author, since)
+    }
+
+    /// The same of `change`.
+    pub(crate) fn has_seats_of(
+        &self,
+        change: &ChangeName,
+        author: &str,
+        since: &[At],
+    ) -> Outcome {
         let mut seats = Vec::new();
         for since in since {
             let seat =
@@ -247,9 +261,29 @@ impl Case {
             seats,
             ..Followed::default()
         };
-        self.board
-            .show(BTreeMap::from([(change, followed)]), BTreeMap::new());
+        self.board.show(
+            BTreeMap::from([(change.clone(), followed)]),
+            BTreeMap::new(),
+        );
         Ok(())
+    }
+
+    /// What gives the seats, as the daemon has it.
+    pub(crate) fn seat_takes(&self) -> Outcome<SeatTakes> {
+        let build = Build::at(self.folder.suite().root().join("settings"));
+        Ok(SeatTakes {
+            board: self.board.clone(),
+            sends: WatcherSends {
+                room: Arc::clone(&self.room),
+                staff: Arc::clone(&self.staff) as _,
+                clock: Arc::new(SystemClock),
+                settings: Settings::of(&build)?,
+            },
+            news: CallNews::of(Arc::clone(&self.room)),
+            movers: Arc::new(FoundLast::of(None)),
+            rows: Arc::new(self.looks()),
+            staff: Arc::clone(&self.staff),
+        })
     }
 
     fn looks(&self) -> LiveLooks {
