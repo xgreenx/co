@@ -51,6 +51,7 @@ use crate::{
         has_functions,
     },
     kept::{
+        CodeAbove,
         Held,
         Known,
         KnownPiece,
@@ -59,13 +60,20 @@ use crate::{
         Said,
         Since,
         Text,
+        code::{
+            News,
+            Printing,
+        },
         mark,
     },
 };
 
 mod by_name;
 
-pub use by_name::ByName;
+pub use by_name::{
+    ByName,
+    ToldCode,
+};
 
 /// The title of the callers that changed too and stand in the change.
 const IN_CHANGE: &str = "Callers that changed too, whose code stands above in the change";
@@ -1071,6 +1079,10 @@ struct Shown<'h> {
     known: Known,
     /// What its reader holds of an earlier look.
     since: Option<Since<'h>>,
+    /// What its reader holds of the code of a folder.
+    above: Option<&'h CodeAbove>,
+    /// What it printed of that.
+    printing: Printing,
 }
 
 impl<'h> Shown<'h> {
@@ -1083,6 +1095,8 @@ impl<'h> Shown<'h> {
             lines: known.lines,
             known: Known::default(),
             since: None,
+            above: None,
+            printing: Printing::default(),
         }
     }
 
@@ -1118,6 +1132,12 @@ impl<'h> Shown<'h> {
     /// Those of `lines` of `text`, which the file at `path` holds, that stand nowhere before, each with its number: so no
     /// line of a file reads as a head of the text. A word tells where the others are left out; none where all are.
     fn adds(&mut self, path: &str, text: &str, lines: Range<usize>) -> Option<String> {
+        if let Some(above) = self.above
+            && let News::Since(news) = above.tells((path, text), &lines, &mut self.lines)
+        {
+            self.printing.spares = true;
+            return news;
+        }
         if let Some(since) = &mut self.since {
             return since.tells((path, text), lines, &mut self.lines);
         }
@@ -1421,6 +1441,9 @@ impl<'a> Group<'a> {
             let reads = code.is_some();
             let code =
                 code.and_then(|(text, lines)| shown.adds(&piece.at.file, text, lines));
+            if reads {
+                shown.printing.has(piece.into());
+            }
             let again = shown.tells_again(self.section, piece);
             told.extend(match code {
                 Some(code) => Some(format!("\n#### {piece}\n{code}")),
@@ -1430,6 +1453,9 @@ impl<'a> Group<'a> {
                 }
                 None if shown.since.is_some() => {
                     Some(format!("\n#### {piece}, whose code you have\n"))
+                }
+                None if shown.above.is_some() => {
+                    Some(format!("\n#### {piece}: still the same as above\n"))
                 }
                 None => Some(format!("\n#### {piece}, shown above\n")),
             });

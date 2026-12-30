@@ -19,131 +19,195 @@ use co_callers::{
 use co_core::{
     IfThere as _,
     Refusal,
+    WholeSteps,
 };
 
 use super::{
     Group,
     Head,
     LINES,
+    OfStep,
     Piece,
     Printed,
     Section,
     Shown,
 };
+use crate::kept::{
+    CodeAbove,
+    CodeLook,
+    Known,
+};
 
 /// The most bytes that one command prints of code: about 30,000 tokens.
 const MOST: usize = 75_000;
 
-/// The code of a folder by its names, each line of it told once.
+/// Items of a folder that are asked for by name, each with what stands around it.
 pub struct ByName<'a> {
-    folder: &'a Path,
-    shown: Shown<'a>,
-    /// The bytes of all.
+    items: &'a [(String, Around)],
+    /// Up to which step callers stand whole.
+    callers: WholeSteps,
+    /// The code of all their files.
+    texts: BTreeMap<String, String>,
+    /// The bytes that all of it may take.
     room: usize,
-    /// The bytes that are left.
-    left: usize,
 }
 
-/// An item that is asked for.
+/// What one call prints of them.
+pub struct ToldCode {
+    /// The text.
+    pub text: String,
+    /// Whether something is left out that stands above, or only told as far as it changed.
+    pub spares: bool,
+    known: Known,
+}
+
+impl ToldCode {
+    /// What its reader has of the code of `by_name`, once they read all of the answer `printed`.
+    pub fn look(self, printed: &str, by_name: &ByName<'_>) -> CodeLook {
+        CodeLook::of(printed, &by_name.texts, self.known)
+    }
+}
+
+/// One of the items, as it is told.
 struct Asked<'a> {
     head: &'a str,
     around: &'a Around,
-    /// The code of its files.
-    texts: BTreeMap<String, String>,
     /// The bytes of its own code.
     size: usize,
     /// Whether that stands whole.
     stands: bool,
 }
 
+/// What is told so far.
+struct Telling<'a> {
+    shown: Shown<'a>,
+    /// The bytes that are left.
+    left: usize,
+}
+
 impl<'a> ByName<'a> {
-    /// That of the clone at `folder`, within what is `printed` at once and `taken` is not.
-    pub fn of(folder: &'a Path, printed: Printed, taken: usize) -> ByName<'a> {
-        let room = printed.part().min(MOST).saturating_sub(taken);
-        ByName {
-            folder,
-            shown: Shown::of(&[]),
-            room,
-            left: room,
-        }
+    /// The `items` of the clone at `folder`, each below its head, with callers whole up to the step `callers`, within what is
+    /// `printed` at once and `taken` is not.
+    pub fn of(
+        folder: &Path,
+        items: &'a [(String, Around)],
+        callers: WholeSteps,
+        (printed, taken): (Printed, usize),
+    ) -> Result<ByName<'a>, Refusal> {
+        let groups = items
+            .iter()
+            .flat_map(|(_, around)| Group::around(around, callers));
+        let files: BTreeSet<&str> = groups
+            .flat_map(|group| group.pieces)
+            .map(|piece| &*piece.at.file)
+            .collect();
+        Ok(ByName {
+            items,
+            callers,
+            texts: Self::texts(folder, files)?,
+            room: printed.part().min(MOST).saturating_sub(taken),
+        })
     }
 
-    /// Each of the `items` below its head, with what stands around it. Their own code goes before all that is around them,
-    /// which has the same share of the room for each, and what one leaves goes to the next.
-    pub fn told(&mut self, items: &[(String, Around)]) -> Result<String, Refusal> {
+    /// The files whose code stands here.
+    pub fn files(&self) -> impl Iterator<Item = &str> {
+        self.texts.keys().map(String::as_str)
+    }
+
+    /// All that a reader is told who has the code `above`. The items' own code goes before all that is around them, which has the
+    /// same share of the room for each, and what one leaves goes to the next.
+    pub fn told(&self, above: &CodeAbove) -> ToldCode {
+        let mut telling = Telling {
+            shown: Shown::of(&[]),
+            left: self.room,
+        };
+        telling.shown.above = Some(above).filter(|above| !above.is_empty());
         let mut asked = Vec::new();
-        for (head, around) in items {
-            let groups = Group::around(around);
-            let pieces = groups.iter().flat_map(|group| &group.pieces);
-            let files: BTreeSet<&str> = pieces.map(|piece| &*piece.at.file).collect();
-            let texts = self.texts(files)?;
+        for (head, around) in self.items {
+            let groups = Group::around(around, self.callers);
             let own = groups.iter().find(|group| group.section == Section::Change);
-            let size = own.map_or(0, |own| self.shown.size(own, &texts)) + head.len();
-            let left = self.left.checked_sub(size);
-            self.left = left.unwrap_or(self.left);
+            let size = own.map_or(0, |own| telling.shown.size(own, &self.texts));
+            let size = size + head.len();
+            let left = telling.left.checked_sub(size);
+            telling.left = left.unwrap_or(telling.left);
             asked.push(Asked {
                 head,
                 around,
-                texts,
                 size,
                 stands: left.is_some(),
             });
         }
         let count = asked.len();
-        let told = (1..)
+        let text = (1..)
             .zip(&asked)
-            .map(|(nth, one)| self.one(one, count - nth));
-        Ok(told.collect())
+            .map(|(nth, one)| self.one(one, count - nth, &mut telling))
+            .collect();
+        let Shown {
+            lines, printing, ..
+        } = telling.shown;
+        ToldCode {
+            text,
+            spares: printing.spares,
+            known: Known {
+                lines,
+                ..printing.known
+            },
+        }
     }
 
     /// One of them, where so many are `to_come` behind it.
-    fn one(&mut self, asked: &Asked<'_>, to_come: usize) -> String {
-        let Asked {
-            head,
-            around,
-            texts,
-            size,
-            stands,
-        } = asked;
-        let left = self.left / (to_come + 1);
-        let reaches = &around.reaches;
-        let (own, groups): (Vec<_>, Vec<_>) = Group::around(around)
+    fn one(
+        &self,
+        asked: &Asked<'_>,
+        to_come: usize,
+        Telling { shown, left: all }: &mut Telling<'_>,
+    ) -> String {
+        let texts = &self.texts;
+        let left = *all / (to_come + 1);
+        let around = asked.around;
+        let (own, groups): (Vec<_>, Vec<_>) = Group::around(around, self.callers)
             .into_iter()
             .partition(|group| group.section == Section::Change);
-        let lines = Group::in_lines_around(around);
-        let mut item = (*head).to_owned();
+        let mut item = asked.head.to_owned();
         for group in &own {
-            match stands {
+            if asked.stands {
                 // It stands below its own name, and needs no other head.
-                true => {
-                    item.extend(group.told(texts, &mut self.shown).into_iter().skip(1))
-                }
-                false => item.extend(
-                    group
-                        .pieces
-                        .iter()
-                        .map(|one| one.has_no_room(*size > self.room)),
-                ),
+                item.extend(group.told(texts, shown).into_iter().skip(1));
+            } else {
+                let is_long = asked.size > self.room;
+                item.extend(group.pieces.iter().map(|one| one.has_no_room(is_long)));
             }
         }
-        let mut told: String = Head::unknown(reaches).concat();
-        let lines = Group::all_in_lines(&lines, left / LINES);
-        let mut lines: String = lines.into_iter().map(|line| line.text).collect();
-        let far: usize = reaches
-            .steps
-            .iter()
-            .skip(1)
-            .map(|one| one.callers.len())
-            .sum();
-        if far > 0 {
-            lines += &format!("\nFurther up the call stack stand {far} more.\n");
+        let mut told: String = Head::unknown(&around.reaches).concat();
+        let lists = Group::in_lines_around(around, self.callers);
+        let mut lines = String::new();
+        let mut room = left / LINES;
+        let mut unnamed = 0;
+        for group in &lists {
+            if room == 0 && group.step.is_some() {
+                unnamed += group.pieces.len();
+                continue;
+            }
+            let list = group.in_lines(room);
+            let list: String = list.into_iter().map(|line| line.text).collect();
+            let of = (&*group.title, group.pieces.len());
+            let list = shown.printing.list(shown.above, of, list);
+            // Where one of them has no line, none behind it has.
+            room = match group.unnamed(room) {
+                0 => room.saturating_sub(list.len()),
+                _ => 0,
+            };
+            lines += &list;
+        }
+        if unnamed > 0 {
+            lines += &format!("\nFurther up the call stack stand {unnamed} more.\n");
         }
         let room = left.saturating_sub(told.len() + lines.len());
         // One caller of many that has no room leaves it to the others.
         let single = groups.into_iter().flat_map(Group::split).collect();
-        let (whole, short) = self.shown.whole(single, texts, room);
+        let (whole, short) = shown.whole(single, texts, WholeSteps::All, room);
         for group in Group::joined(whole) {
-            told.extend(group.told(texts, &mut self.shown));
+            told.extend(group.told(texts, shown));
         }
         let short = Group::joined(short);
         if !short.is_empty() {
@@ -155,17 +219,20 @@ impl<'a> ByName<'a> {
             told.extend(short.map(|line| line.text));
         }
         told += &lines;
-        self.left = self.left.saturating_sub(told.len());
+        *all = all.saturating_sub(told.len());
         item + &told
     }
 
     /// The text of each of `files` that is there. A link that leads out of the folder is no code of it.
-    fn texts(&self, files: BTreeSet<&str>) -> Result<BTreeMap<String, String>, Refusal> {
+    fn texts(
+        folder: &Path,
+        files: BTreeSet<&str>,
+    ) -> Result<BTreeMap<String, String>, Refusal> {
         let failed = |path: &Path| {
             let path = path.display().to_string();
             move |error| Refusal::new(format!("{path}: {error}"))
         };
-        let top = self.folder.canonicalize().map_err(failed(self.folder))?;
+        let top = folder.canonicalize().map_err(failed(folder))?;
         let mut texts = BTreeMap::new();
         for file in files {
             let path = top.join(file);
@@ -209,8 +276,28 @@ impl<'a> Piece<'a> {
 }
 
 impl<'a> Group<'a> {
-    /// What stands with its code as far as there is room, the first of it first.
-    fn around(around: &'a Around) -> Vec<Group<'a>> {
+    /// Those of its callers that stand at the steps which `are` meant, a group for each step.
+    fn callers(
+        around: &'a Around,
+        section: Section,
+        are: impl Fn(usize) -> bool,
+    ) -> impl Iterator<Item = Group<'a>> {
+        let steps = (1..).zip(&around.reaches.steps);
+        steps
+            .filter(move |(number, _)| are(*number))
+            .map(move |(number, step)| Group {
+                section,
+                title: match number {
+                    1 => "Who calls it".to_owned(),
+                    _ => format!("Callers, step {number} up"),
+                },
+                step: (section == Section::Lines).then_some(OfStep::Callers(number)),
+                pieces: step.callers.iter().map(Piece::namer).collect(),
+            })
+    }
+
+    /// What stands with its code as far as there is room, the first of it first: `callers` says which of those.
+    fn around(around: &'a Around, callers: WholeSteps) -> Vec<Group<'a>> {
         let reaches = &around.reaches;
         let of = |section, title: String, pieces: Vec<Piece<'a>>| Group {
             section,
@@ -224,21 +311,17 @@ impl<'a> Group<'a> {
             body: &one.body,
             uses: String::new(),
         });
-        let callers = reaches.steps.first().into_iter();
-        let callers = callers.flat_map(|step| &step.callers).map(Piece::namer);
         let types = reaches.named.iter().filter(|one| one.is_type);
         let NearTests { steps, nearest, .. } = &around.tests;
         let tests = match steps {
             0 | 1 => "Tests that name it, with their helpers".to_owned(),
             steps => format!("No test names it; those nearest to it, {steps} calls up"),
         };
-        let mut groups = vec![
-            of(Section::Change, "It".to_owned(), own.collect()),
-            of(
-                Section::Callers,
-                "Who calls it".to_owned(),
-                callers.collect(),
-            ),
+        let mut groups = vec![of(Section::Change, "It".to_owned(), own.collect())];
+        groups.extend(Group::callers(around, Section::Callers, |step| {
+            callers.takes(step)
+        }));
+        groups.extend([
             of(
                 Section::Types,
                 "The types that it names".to_owned(),
@@ -249,13 +332,13 @@ impl<'a> Group<'a> {
                 tests,
                 nearest.iter().map(Piece::namer).collect(),
             ),
-        ];
+        ]);
         groups.retain(|group| !group.pieces.is_empty());
         groups
     }
 
-    /// What a line each is enough for.
-    fn in_lines_around(around: &'a Around) -> Vec<Group<'a>> {
+    /// What a line each is enough for, the callers that `callers` leaves out last.
+    fn in_lines_around(around: &'a Around, callers: WholeSteps) -> Vec<Group<'a>> {
         let reaches = &around.reaches;
         let of = |title: &str, pieces: Vec<Piece<'a>>| Group {
             section: Section::Lines,
@@ -280,6 +363,9 @@ impl<'a> Group<'a> {
             of("What it calls or reads", used.map(Piece::named).collect()),
             of("Tests by way of these helpers", by_helpers.collect()),
         ];
+        groups.extend(Group::callers(around, Section::Lines, |step| {
+            !callers.takes(step)
+        }));
         groups.retain(|group| !group.pieces.is_empty());
         groups
     }

@@ -39,6 +39,13 @@ use crate::{
     reading::OfFile,
 };
 
+pub(crate) mod code;
+
+pub use code::{
+    CodeAbove,
+    CodeLook,
+};
+
 /// The most lines of a run that went and that its reader had: of a longer one the first stands for all.
 const RUN: usize = 6;
 /// The most bytes of a line that names a change.
@@ -552,6 +559,20 @@ impl Told {
         let _ = writeln!(self.text, "{number:>6} -{line}");
     }
 
+    /// The lines of `run`, one behind the other, went from before the one at `at`: of a long one the first is told.
+    fn run(&mut self, run: Vec<(usize, &str)>, at: usize) {
+        if let [(number, line), .., (last, _)] = run[..]
+            && run.len() > RUN
+        {
+            self.went(number, at, line);
+            let _ = writeln!(self.text, "        … up to line {last} of then, gone too");
+            return;
+        }
+        for (number, line) in run {
+            self.went(number, at, line);
+        }
+    }
+
     fn done(self) -> Option<String> {
         (!self.text.is_empty()).then_some(self.text)
     }
@@ -624,17 +645,7 @@ impl<'h> Since<'h> {
                 }
             }
             self.went += run.len();
-            if let [(number, line), .., (last, _)] = run[..]
-                && run.len() > RUN
-            {
-                told.went(number, at, line);
-                let _ =
-                    writeln!(told.text, "        … up to line {last} of then, gone too");
-                continue;
-            }
-            for (number, line) in run {
-                told.went(number, at, line);
-            }
+            told.run(run, at);
         }
     }
 
