@@ -932,7 +932,9 @@ impl Setting {
                     set.beginning(build)?;
                 }
             }
-            Setting::Fresh => drop(FreshReviews::of(build)?),
+            Setting::Fresh => {
+                FreshReviews::of(build)?;
+            }
             Setting::Harness => drop(HarnessToml::of(build)?),
             Setting::Issues => drop(IssueWatch::all(build)?),
             Setting::Lanes => drop(Lanes::of(build)?),
