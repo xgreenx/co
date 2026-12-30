@@ -2437,7 +2437,7 @@ fn a_turn_that_panics_is_followed_by_one_that_wakes() {
     assert!(bench.ring().wakes.is_empty());
     daemon.writes();
     assert!(ringing.turn());
-    daemon.writes();
+    // It hears of the wake, which runs on a thread of its own.
     assert!(ringing.turn());
     assert_eq!(
         bench.launched(),
