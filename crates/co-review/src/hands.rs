@@ -607,8 +607,8 @@ impl Giver<'_> {
     ) -> Result<bool, NotHanded> {
         let roster = self.store.roster();
         let roster = roster.map_err(|error| NotHanded::unread(path, error))?;
-        let by = (&*roster, self.asking.member.as_str());
-        let lets = Endings::of(self.store).lets_sum_up(by, task, named);
+        let by = (self.asking.member.as_str(), self.conversation);
+        let lets = Endings::of(self.store).lets_sum_up((&roster, by), task, named);
         lets.map_err(|error| NotHanded::unread(path, error))
     }
 

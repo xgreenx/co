@@ -1,6 +1,7 @@
 //! `co pr hand` as its author runs it, from the blank form to a request that is ready, and `co pr take` as its reviewer does.
 
 use std::{
+    collections::BTreeSet,
     error::Error,
     fs::{
         self,
@@ -15,6 +16,7 @@ use std::{
         Command,
         Stdio,
     },
+    sync::atomic::Ordering,
 };
 
 use co_core::{
@@ -142,6 +144,22 @@ impl Case {
         assert!(ran.out.contains(TAKEN), "{}", ran.out);
         ran.out
     }
+}
+
+/// Breaks: print the change into the conversation that its reader leaves; or write down that this one was given the review.
+#[test]
+fn a_review_that_goes_on_elsewhere_ends_the_turn() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    case.moves.store(true, Ordering::Relaxed);
+    let checkout = Checkout::on(BRANCH);
+    checkout.commit("a.txt", "one\n");
+    let told = case.takes(&checkout.path());
+    assert!(told.contains("End your turn now"), "{told}");
+    assert!(!told.contains("review's form"), "{told}");
+    let roster = case.folder.store().reading().roster()?;
+    assert_eq!(roster.given(), BTreeSet::new());
+    Ok(())
 }
 
 /// Breaks: write to GitHub or into the store while the form has a gap; leave out a step; or open the request to its

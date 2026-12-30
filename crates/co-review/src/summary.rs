@@ -111,7 +111,6 @@ impl Company<'_> {
         let words: Vec<&str> = named.split_whitespace().collect();
         let store = self.store;
         let roster = store.reading().roster()?;
-        let own = self.session.id.clone();
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
             let row = Company::one_row(task_id, &*write.plan(&task.id)?, &words)?;
@@ -121,7 +120,7 @@ impl Company<'_> {
             };
             let named = NamedAction::Row(of.clone());
             let mut endings = Endings::of(store.reading());
-            if !endings.lets_sum_up((&roster, &own), &task, &named)? {
+            if !endings.lets_sum_up((&roster, self.caller()), &task, &named)? {
                 self.its_builder(&task, &row)?;
             }
             let summed = Summed {
@@ -154,7 +153,7 @@ impl Company<'_> {
             ))
         })?;
         let roster = store.reading().roster()?;
-        let by = (&*roster, self.session.id.as_str());
+        let by = (&*roster, self.caller());
         let named = NamedAction::Key(action.clone());
         if !Endings::of(store.reading()).lets_sum_up(by, &task, &named)? {
             return Err(Refusal::new(format!(

@@ -36,8 +36,8 @@ pub struct Holds {
     pub conversation: String,
     /// The actions. The content is kept by the first one, wherever it lies.
     pub actions: Vec<Action>,
-    /// Whether the daemon began the conversation, empty, for the action. A line of what a member took says nothing of what the
-    /// conversation held before.
+    /// Whether the daemon began the conversation, empty, for the action. A member's line never says it; one that names the same
+    /// actions as the line before leaves it standing.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub begun: bool,
     /// Those of them that it is given now, though it may have known them before.
@@ -50,6 +50,13 @@ pub trait TellsConversation {
     /// The conversation, as the processes above the command name it; one that a `/clear` began counts by the word of `roster`.
     /// None where nobody knows it.
     fn conversation(&self, roster: &Roster) -> Option<String>;
+}
+
+/// A conversation that is known by its name.
+impl TellsConversation for String {
+    fn conversation(&self, _: &Roster) -> Option<String> {
+        Some(self.clone())
+    }
 }
 
 /// A conversation that knows an action.
@@ -95,8 +102,14 @@ pub(crate) struct Holdings {
 }
 
 impl Holdings {
-    pub(crate) fn add(&mut self, holds: Holds) {
+    pub(crate) fn add(&mut self, mut holds: Holds) {
         self.lines += 1;
+        let before = self.known.remove(&holds.conversation);
+        let before = before.filter(|one| one.holds.session == holds.session);
+        // A take of the same again puts nothing into it.
+        holds.begun |= before
+            .as_ref()
+            .is_some_and(|one| one.holds.begun && one.holds.actions == holds.actions);
         if let Some(first) = holds.actions.first() {
             self.contents.insert(first.clone(), holds.actions.clone());
             match holds.begun {
@@ -104,8 +117,6 @@ impl Holdings {
                 false => self.begun.remove(first),
             };
         }
-        let before = self.known.remove(&holds.conversation);
-        let before = before.filter(|one| one.holds.session == holds.session);
         // What it knew before it knows since then.
         let before = before.map(|one| one.since).unwrap_or_default();
         let new = (holds.at, self.lines);

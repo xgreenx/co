@@ -3,7 +3,10 @@
 use std::{
     error::Error,
     fs,
-    path::Path,
+    path::{
+        Path,
+        PathBuf,
+    },
 };
 
 use co_cli::cmd::hook::{
