@@ -44,6 +44,7 @@ use crate::{
         Print,
     },
 };
+use co_review::own_piece::ActOn;
 
 /// Open the branch of the working folder as a change of a task, under a number, `C-0001`. Its reviewers read the commit it
 /// stands at, and give their verdicts by that number: `co verdict <task> C-0001 approve --sha <commit>`. After more commits,
@@ -73,6 +74,10 @@ impl Command for OpenArgs {
 
     fn about(&self) -> Option<About> {
         Some(About::requests([]).rows(&self.row).within(&self.id))
+    }
+
+    fn acts_on(&self) -> Option<ActOn> {
+        Some(ActOn::work().rows(&self.id, &self.row))
     }
 
     fn run(

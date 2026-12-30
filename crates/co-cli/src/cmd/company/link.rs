@@ -62,6 +62,7 @@ use crate::{
         },
     },
 };
+use co_review::own_piece::ActOn;
 
 /// Link a PR to a task as its author, from the checkout of its branch; on the task that links it already, in the
 /// place of a member who linked it wrongly. An outside author's PR links from a detached checkout at its head too.
@@ -213,6 +214,11 @@ impl Command for LinkArgs {
                 .rows(&self.row)
                 .within(&self.id),
         )
+    }
+
+    fn acts_on(&self) -> Option<ActOn> {
+        let work = ActOn::work().rows(&self.id, &self.row);
+        Some(work.change(self.url.clone().into()))
     }
 
     fn run(

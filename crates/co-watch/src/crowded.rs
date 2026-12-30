@@ -199,6 +199,19 @@ impl<G: GitHub> OpenPulls<G> {
         Ok(pulls)
     }
 
+    /// The open request of `branch` in `repo` at `now`, that of a fork aside; none where it has none.
+    pub fn on_branch(
+        &self,
+        (repo, branch): (&Repo, &str),
+        now: Timestamp,
+    ) -> Result<Option<PullRequestRef>, GitHubError> {
+        let open = self.at(repo, now)?;
+        let mut own = open.iter().filter(|one| !one.fork);
+        Ok(own
+            .find(|one| one.branch == branch)
+            .map(|one| one.pr.clone()))
+    }
+
     /// Those of `open` that their authors made drafts again, each once.
     fn made_drafts<'o>(&self, open: &'o [OpenPull]) -> Vec<&'o OpenPull> {
         let mut aside = self.aside.lock().whole();

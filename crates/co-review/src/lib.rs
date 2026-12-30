@@ -71,6 +71,7 @@ pub mod opened;
 pub mod order;
 pub mod outside;
 pub mod overlooked;
+pub mod own_piece;
 pub mod owners_yes;
 mod parts;
 pub mod plain;

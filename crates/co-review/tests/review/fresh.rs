@@ -89,7 +89,7 @@ use crate::fixture::{
 };
 
 /// When `co` first heard of a conversation, before [`LATER`].
-const HEARD: &str = "2026-12-17T10:30:00+00:00";
+pub(crate) const HEARD: &str = "2026-12-17T10:30:00+00:00";
 /// The rule that exchanges the chats of `members`.
 fn exchanged(members: ForWhom) -> Exchanges {
     Exchanges {
@@ -102,7 +102,7 @@ fn exchanged(members: ForWhom) -> Exchanges {
 const CLEARED: &str = "2026-12-17T11:30:00+00:00";
 
 /// A desk where `served` begin anew, with dev-row and dev-two on the staff.
-fn desk(served: ForWhom) -> Outcome<Desk> {
+pub(crate) fn desk(served: ForWhom) -> Outcome<Desk> {
     let desk = Desk::open()?.starting_fresh(served);
     for key in ["dev-row", "dev-two"] {
         desk.hire(key, "developer", "claude")?;
@@ -183,7 +183,7 @@ impl Desk {
     }
 
     /// The conversation that `key` runs is given the work on `rows`, as their take writes it down.
-    fn gives(&self, key: &str, rows: &[&str]) -> Outcome {
+    pub(crate) fn gives(&self, key: &str, rows: &[&str]) -> Outcome {
         let work = |row: &&str| {
             let row = Subtask {
                 task: self.id().clone(),
@@ -195,7 +195,7 @@ impl Desk {
     }
 
     /// The same of `actions`.
-    fn gives_actions(&self, key: &str, actions: Vec<Action>) -> Outcome {
+    pub(crate) fn gives_actions(&self, key: &str, actions: Vec<Action>) -> Outcome {
         let roster = Roster::of(self.store())?;
         let running = roster
             .running
@@ -265,7 +265,7 @@ fn ahead(row: &str) -> Wanted {
 }
 
 /// The take of `row` by dev-row.
-fn takes(row: &str) -> Taken {
+pub(crate) fn takes(row: &str) -> Taken {
     Taken {
         role: "developer".to_owned(),
         member: "local_dev-row".to_owned(),

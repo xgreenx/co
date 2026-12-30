@@ -73,11 +73,18 @@ use co_messages::{
         room::Room,
     },
 };
-use co_review::fresh::{
-    Due,
-    FreshAsk,
-    FreshRoute,
-    Over,
+use co_review::{
+    fresh::{
+        Due,
+        FreshAsk,
+        FreshRoute,
+        Over,
+    },
+    own_piece::{
+        ActOn,
+        Strange,
+        StrangeRoute,
+    },
 };
 use co_store::{
     action::Act,
@@ -95,6 +102,7 @@ use co_watch::{
         OpenSeat,
     },
     conversations::exchange::Chats as _,
+    crowded::OpenPulls,
     duty::news::Bell,
 };
 use serde_json::value::to_raw_value;
@@ -278,6 +286,7 @@ impl Case {
             board: self.board.clone(),
             processes: self.chats().processes,
             next: Bell::hung().0,
+            pulls: Arc::new(OpenPulls::of(self.daemon.github())),
         };
         match freshness.handle(&CALLER, R::NAME, &to_raw_value(ask)?) {
             Reply::Answer(answer) => Ok(serde_json::from_str(answer.get())?),
@@ -448,6 +457,63 @@ fn a_member_hears_what_keeps_its_chat_where_that_is_exchanged() -> Outcome {
             "{told}"
         );
     }
+    Ok(())
+}
+
+impl Case {
+    /// The member has the rows `Page` and `Wire`, and its chat was given the first.
+    fn has_two_rows(&self) -> Outcome {
+        let row = |row: &str| {
+            format!(
+                "| **{row}. it** | dry-developer (took; was free (developer)) | open |\n"
+            )
+        };
+        let plan = format!(
+            "| row | owner | state |\n|---|---|---|\n{}{}",
+            row("Page"),
+            row("Wire")
+        );
+        fs::write(self.folder.root().join(&self.task).join("plan.md"), plan)?;
+        for body in [takes("Page"), takes("Wire")] {
+            self.folder.append(&self.task, &session(DEV), body, None)?;
+        }
+        self.runs()
+    }
+
+    /// What the daemon answers an act on `row`.
+    fn strange(&self, row: &str) -> Outcome<Option<Strange>> {
+        let on = ActOn::work().rows(&self.task.parse()?, [&row.to_owned()]);
+        self.asks::<StrangeRoute>(&on)
+    }
+}
+
+/// Breaks: refuse what a member at rest does, whose chat no take moves; or an act of a conversation that the staff log does not say
+/// the chat runs.
+#[test]
+fn an_act_of_another_row_is_refused_only_where_its_take_moves_the_chat() -> Outcome {
+    let case = Case::open()?;
+    case.has_two_rows()?;
+    case.records(process::id(), (DEV, RUNS), "busy")?;
+    assert_eq!(case.strange("Page")?, None);
+    let strange = case.strange("Wire")?.ok_or("it goes on here")?;
+    assert_eq!(strange.stays, None, "{strange}");
+    let take = format!("`co take {} Wire`", case.task);
+    assert!(strange.to_string().contains(&take), "{strange}");
+
+    let roster = case.roster()?;
+    let rest = (jiff::Timestamp::now(), &StaffLimits::default());
+    case.logs(roster.put_to_rest("dry-developer", "local_lead", "a test", rest)?)?;
+    let strange = case.strange("Wire")?.ok_or("it is another row")?;
+    let why = "It goes on here all the same, since a member at rest keeps its chat.";
+    assert!(strange.to_string().ends_with(why), "{strange}");
+
+    case.logs(Change::Began(Began {
+        at: jiff::Timestamp::now().into(),
+        session: DEV.to_owned(),
+        conversation: OTHER.to_owned(),
+        empty: true,
+    }))?;
+    assert_eq!(case.strange("Wire")?, None, "asked from one that it left");
     Ok(())
 }
 

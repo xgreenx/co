@@ -637,6 +637,19 @@ impl FreshStart<'_> {
         running.is_some_and(|running| task.leaves_for(row, running))
     }
 
+    /// What the conversation was given that the chat of `member` runs, the one that is lent to it for a summary included; none
+    /// for a chat that nobody exchanges.
+    pub(crate) fn given(&self, member: &Member) -> Option<&[Action]> {
+        let session = &*member.session;
+        if !self.is_exchanged(member) || !self.since().contains_key(session) {
+            return None;
+        }
+        if let Some(lent) = self.roster.lent.get(session) {
+            return Some(&lent.actions);
+        }
+        Some(self.roster.known_to(session, self.running(session)?))
+    }
+
     /// Whether the chat of `member`, whose conversations are exchanged, runs one that was given none of `rows`.
     pub(crate) fn is_strange_to(
         &self,

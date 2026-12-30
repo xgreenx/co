@@ -203,6 +203,7 @@ impl Common<'_> {
                 home: self.daemon.home.clone(),
             },
             next: self.next.clone(),
+            pulls: Arc::clone(&self.crowd.pulls),
         };
         let nexts = self.nexts();
         let givens = Givens {

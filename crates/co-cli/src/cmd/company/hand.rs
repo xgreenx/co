@@ -97,6 +97,7 @@ use crate::{
         run::Queue,
     },
 };
+use co_review::own_piece::ActOn;
 
 /// Hand in an open PR of yours, from the checkout of its branch. The first call writes a form with all that is still to say
 /// of it: its text, how to see each row live, the questions on the change, your own review and the merge. Once you filled it
@@ -278,6 +279,14 @@ impl Command for HandArgs {
 
     fn about(&self) -> Option<About> {
         Some(About::requests([&self.url]))
+    }
+
+    fn acts_on(&self) -> Option<ActOn> {
+        let work = ActOn::work().change(self.url.clone().into());
+        Some(ActOn {
+            rows: self.row.clone(),
+            ..work
+        })
     }
 
     fn run(

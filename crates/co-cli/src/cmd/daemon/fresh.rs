@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use co_core::{
     Build,
+    ChangeName,
     ConfigError,
     Home,
     Refusal,
@@ -16,16 +17,24 @@ use co_core::{
         StoreId,
     },
 };
+use co_github::Gh;
 use co_messages::{
     answer::Identify,
     messages::room::Room,
 };
-use co_review::fresh::{
-    Due,
-    FreshAsk,
-    FreshRoute,
-    Over,
-    TookSeat,
+use co_review::{
+    fresh::{
+        Due,
+        FreshAsk,
+        FreshRoute,
+        Over,
+        TookSeat,
+    },
+    own_piece::{
+        ActOn,
+        Strange,
+        StrangeRoute,
+    },
 };
 use co_store::{
     action::Endings,
@@ -49,6 +58,7 @@ use co_watch::{
         HeldAction,
         Which,
     },
+    crowded::OpenPulls,
     duty::news::Bell,
 };
 use serde_json::value::RawValue;
@@ -82,6 +92,8 @@ pub struct Freshness {
     pub processes: ChatProcesses,
     /// Rings when a chat's next piece begins whose conversation is exchanged.
     pub next: Bell,
+    /// The open requests, which tell what a branch is for.
+    pub pulls: Arc<OpenPulls<Gh>>,
 }
 
 impl Freshness {
@@ -218,6 +230,62 @@ impl Freshness {
         })
     }
 
+    /// The piece that the act of `caller` on `on` is of, where its chat works on another one, with what keeps the chat from it.
+    fn strange(
+        &self,
+        caller: &Caller,
+        mut on: ActOn,
+    ) -> Result<Option<Strange>, Refusal> {
+        let session = self.identify.asking(caller)?.member;
+        let session = session.as_str();
+        let set = self.looks.settings();
+        let roster = self.store.reading().roster()?;
+        let member = roster.by_session(session);
+        let Some((member, running)) = member.zip(roster.running.get(session)) else {
+            return Ok(None);
+        };
+        // Another conversation of the member's, as one that a command started, was given nothing.
+        let asks = self.identify.conversation(caller, &roster);
+        if asks.as_ref() != Some(&running.conversation)
+            || !Exchanges::chats(&set, &roster)?.contains(session)
+        {
+            return Ok(None);
+        }
+        let now = self.store.reading().now();
+        for (repo, branch) in &on.branches {
+            let request = self.pulls.on_branch((repo, branch), now)?;
+            on.changes.extend(request.map(ChangeName::from));
+        }
+        let has_seat = |change: &ChangeName| {
+            let followed = self.board.seats(change);
+            followed.is_some_and(|one| {
+                let mut seats = one.seats.iter();
+                seats.any(|seat| seat.to.as_deref() == Some(session))
+            })
+        };
+        let company = self.looks.company(&set);
+        let Some(to) = company.strange_to((member, &roster), &on, has_seat)? else {
+            return Ok(None);
+        };
+        let stays = if roster.rest_of(&member.name).is_some() {
+            Some("a member at rest keeps its chat")
+        } else if self
+            .conversations(company.build)?
+            .is_stuck(&roster, session)?
+        {
+            Some("the exchange of this chat began and does not end")
+        } else if self.processes.behind(session)?.is_none() {
+            Some("a process of this chat does not say what it runs, which keeps the chat")
+        } else {
+            None
+        };
+        Ok(Some(Strange {
+            to,
+            does: on.does,
+            stays: stays.map(str::to_owned),
+        }))
+    }
+
     /// What is known of the actions that `caller` asks for.
     fn held(&self, caller: &Caller, asked: Which) -> Result<Vec<HeldAction>, Refusal> {
         let session = self.identify.asking(caller)?.member;
@@ -246,7 +314,12 @@ impl Freshness {
 
 impl Handler for Freshness {
     fn routes(&self) -> &'static [&'static str] {
-        &[FreshRoute::NAME, ActionRoute::NAME, BehindRoute::NAME]
+        &[
+            FreshRoute::NAME,
+            ActionRoute::NAME,
+            BehindRoute::NAME,
+            StrangeRoute::NAME,
+        ]
     }
 
     fn handle(
@@ -258,6 +331,7 @@ impl Handler for Freshness {
         match route {
             ActionRoute::NAME => ActionRoute::reply(ask, |ask| self.held(caller, ask)),
             BehindRoute::NAME => BehindRoute::reply(ask, |()| self.behind(caller)),
+            StrangeRoute::NAME => StrangeRoute::reply(ask, |on| self.strange(caller, on)),
             _ => FreshRoute::reply(ask, |ask| self.due(caller, ask)),
         }
     }
