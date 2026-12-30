@@ -38,7 +38,9 @@ const PACKAGES: [&str; 14] = [
     "unzip",
     "xz-utils",
 ];
-/// Ubuntu's own `rustup` is older than 1.28, which first installs what a `rust-toolchain.toml` names.
+/// The first `rustup` that installs what a `rust-toolchain.toml` names; Ubuntu's own is older.
+const RUSTUP_FROM: &str = "1.28.0";
+/// The one that is brought. It updates itself as it installs a toolchain.
 const RUSTUP: &str = "1.28.2";
 /// The checksum of its installer for x86-64.
 const RUSTUP_SUM: &str =
@@ -320,9 +322,9 @@ impl Needs {
             to: file,
         };
         Ok(Need::new(
-            format!("rustup {RUSTUP}"),
+            "rustup",
             Need::as_dev(&format!(
-                "[[ $(.cargo/bin/rustup --version) == 'rustup {RUSTUP} '* ]]"
+                "version=$(.cargo/bin/rustup --version | cut -d' ' -f2)\nprintf '%s\\n' {RUSTUP_FROM} \"$version\" | sort -VC"
             ))?,
             Need::as_dev(&format!(
                 "cd \"$(mktemp -d)\"\n{}\nchmod 0755 {file}\n\
