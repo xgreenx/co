@@ -36,6 +36,7 @@ use co_messages::{
     messages::{
         mailroom::Mailroom,
         record::{
+            Record,
             Sent,
             Wake,
         },
@@ -904,6 +905,20 @@ fn a_closed_tasks_question_tells_its_texts_to_the_tasks_members_alone() {
         read(PEER),
         ("its text stays with the members of T-0008".to_owned(), true)
     );
+
+    let room = &kitchen.desk.room;
+    let id = room.read(|mailroom| mailroom.next_id());
+    let line = format!(
+        r#"{{"id":"{id}","at":"2026-12-17T10:00:00+00:00","sender":"{PEER}","name":"peer","to":["developer/work/{closed}/Menu"],"address":"developer/work/{closed}/Menu","text":"Which?","asks_back":true}}"#
+    );
+    let sent: Sent = serde_json::from_str(&line).expect("an ask");
+    room.add(vec![Record::Sent(sent)]).expect("a send");
+    let waits = [MANAGER, PEER].map(|who| {
+        let none: Vec<TaskId> = Vec::new();
+        let told = Desk::ask::<RaisedRoute, _>(kitchen.questioning.clone(), who, &none);
+        told.expect("the questions").asks_wait().len()
+    });
+    assert_eq!(waits, [1, 0], "whoever is no member hears of no row either");
 
     kitchen.plan_of(&closed);
     let named = [MANAGER, PEER].map(|who| {

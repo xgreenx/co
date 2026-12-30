@@ -215,6 +215,67 @@ impl FromStr for Action {
 
 co_core::as_text!(Action);
 
+impl Action {
+    /// Whether `address`, as a message's record holds it, is an action's key: a member's session has no slash.
+    pub fn is_named(address: &str) -> bool {
+        address.contains('/')
+    }
+
+    /// Where its messages lie: the work on a row at the row, whatever role a key tells, since one member has it at a time;
+    /// any other act at its key.
+    pub fn place(&self) -> String {
+        match &self.act {
+            Act::Work(row) => row.to_string(),
+            _ => self.to_string(),
+        }
+    }
+
+    /// Where the messages to `address` lie, which a message's record holds: a member's with the member.
+    pub fn place_of(address: &str) -> String {
+        match address.parse::<Action>() {
+            Ok(action) => action.place(),
+            Err(_) => address.to_owned(),
+        }
+    }
+}
+
+impl Act {
+    /// The row it is done on; none for an act on anything else.
+    pub fn row(&self) -> Option<&Subtask> {
+        match self {
+            Act::Work(row) | Act::Draft { row, .. } | Act::Look(row) => Some(row),
+            Act::Review { .. }
+            | Act::Cover(_)
+            | Act::Agree(_)
+            | Act::Ask(_)
+            | Act::Other { .. } => None,
+        }
+    }
+
+    /// The change it is done on; none for an act on anything else.
+    pub fn change(&self) -> Option<&ChangeName> {
+        match self {
+            Act::Review { change, .. } | Act::Cover(change) => Some(change),
+            Act::Work(_)
+            | Act::Draft { .. }
+            | Act::Agree(_)
+            | Act::Look(_)
+            | Act::Ask(_)
+            | Act::Other { .. } => None,
+        }
+    }
+}
+
+impl Action {
+    /// Whether a person who types `text` means it: a row alone names the work on it.
+    pub fn is_typed(&self, text: &str) -> bool {
+        text.parse().is_ok_and(|typed| match typed {
+            NamedAction::Key(action) => action.place() == self.place(),
+            NamedAction::Row(row) => self.act == Act::Work(row),
+        })
+    }
+}
+
 impl fmt::Display for Action {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}/{}", self.role, self.act)

@@ -409,8 +409,10 @@ impl Over {
                 return None;
             }
             let inbox = mailroom.inbox(member);
+            // One to an action goes with it, and is moved by nobody.
+            let ask = inbox.ask(*id).filter(|ask| ask.action().is_none())?;
             Some(Over {
-                ask: inbox.ask(*id)?.clone(),
+                ask: ask.clone(),
                 kept: inbox.kept(*id),
                 read: inbox.read_at(*id).is_some(),
             })

@@ -12,6 +12,7 @@ use std::{
     io::Write as _,
     os::unix::fs::PermissionsExt as _,
     path::PathBuf,
+    slice,
     sync::{
         Arc,
         mpsc,
@@ -25,17 +26,22 @@ use co_core::{
     Blocker,
     Body,
     Build,
+    ChangeShown,
     CompanySession,
     Created,
+    Decision,
     Event,
     Learned,
     LearnedOwed,
+    PrLinked,
+    PullRequestRef,
     Repo,
     Resolved,
     StepTaken,
     TakeSaid,
     Taken,
     Unassigned,
+    Verdict,
     company::OWNER_WORD,
 };
 use co_fixtures::{
@@ -44,12 +50,17 @@ use co_fixtures::{
         fired,
         hired,
     },
+    tasks::{
+        subject,
+        verdict_of,
+    },
 };
 use co_messages::{
     envelope::Asking,
     members::{
         KeptBlockers,
         KeptStaff,
+        Sits,
         Staff,
     },
     msg::{
@@ -59,7 +70,11 @@ use co_messages::{
     queue::Owing,
 };
 use co_store::{
+    action::Action,
     roster::{
+        Began,
+        Change,
+        Holds,
         Roster,
         Session,
     },
@@ -565,6 +580,222 @@ fn a_held_row_tells_its_repositories_until_it_or_its_task_is_over() {
     assert_eq!(held(), repos(&["o/held", "o/other"]));
     logs.close("T-0002", &[]);
     assert_eq!(held(), repos(&["o/held"]));
+}
+
+/// What a chat's lines in the staff log say, and who runs what by them.
+impl Logs {
+    /// The plan of T-0001 with `rows`, each its name and its owner cell.
+    fn plans(&self, rows: &[(&str, &str)]) {
+        let rows = rows
+            .iter()
+            .map(|(row, owner)| format!("| {row} | {owner} | open |\n"));
+        let rows: String = rows.collect();
+        let plan = format!("| task | owner | state |\n|---|---|---|\n{rows}");
+        fs::write(self.root.join("T-0001").join("plan.md"), plan)
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    fn began(&self, session: &str, conversation: &str) {
+        let began = Change::Began(Began {
+            at: AT.parse().expect("a moment"),
+            session: session.to_owned(),
+            conversation: conversation.to_owned(),
+            empty: true,
+        });
+        self.append("staff", &serde_json::to_string(&began).expect("a line"));
+    }
+
+    fn holds(&self, session: &str, conversation: &str, action: &str) {
+        let holds = Change::Holds(Holds {
+            at: AT.parse().expect("a moment"),
+            session: session.to_owned(),
+            conversation: conversation.to_owned(),
+            actions: vec![action.parse().expect("an action")],
+        });
+        self.append("staff", &serde_json::to_string(&holds).expect("a line"));
+    }
+
+    fn judges(&self, session: &str, change: &str) {
+        let verdict = Verdict {
+            subject: subject(change).into(),
+            ..verdict_of("developer", Decision::Changes)
+        };
+        self.by(session, verdict.into());
+    }
+
+    /// `body` as a line of T-0001 that `session` writes.
+    fn by(&self, session: &str, body: Body) {
+        let event = Event {
+            session: session.to_owned(),
+            ..Logs::by_the_lead(body)
+        };
+        self.append("T-0001", &event.to_json().unwrap_or_else(|e| panic!("{e}")));
+    }
+
+    fn kept(&self) -> KeptStaff {
+        KeptStaff::of(Arc::clone(self.store.reading()))
+    }
+
+    /// Whose chat runs what beside `seats`, each action as its key.
+    fn runs(&self, seats: &[Sits]) -> Vec<(String, String)> {
+        let runs = self.kept().runs(Some(seats));
+        let runs = runs.unwrap_or_else(|e| panic!("{e}"));
+        let texts = runs
+            .all()
+            .map(|(action, member)| (action.to_string(), member.to_owned()));
+        texts.collect()
+    }
+}
+
+/// The seat of the developer's review of `change`, which `session` has; an open one without.
+fn seat(change: &str, session: Option<&str>) -> Sits {
+    Sits {
+        action: Action::review("developer", change.parse().expect("a change")),
+        session: session.map(str::to_owned),
+    }
+}
+
+fn run_by(action: &str, session: &str) -> (String, String) {
+    (action.to_owned(), session.to_owned())
+}
+
+const HELD: &str = "developer/work/T-0001/Held";
+const TAKEN: &str = "dev (took; was free (developer))";
+const SEVENTH: &str = "https://github.com/o/held/pull/7";
+const REVIEW: &str = "developer/review/o/held#7";
+
+/// Breaks, each in turn: count the plan's owner without a take; keep the row with a chat that runs another conversation, or
+/// whose conversation goes on with another action; or give it to a member that wrote it down as its own and never took it.
+#[test]
+fn an_action_is_run_by_the_chat_that_has_its_conversation_open() {
+    let logs = Logs::open();
+    logs.task("T-0001", "local_dev");
+    logs.hire("local_dev", "dev");
+    logs.hire("local_rev", "rev");
+    logs.plans(&[("Held", TAKEN), ("Meant", "dev")]);
+    logs.take("T-0001", "Held", "o/held");
+    let seats = [seat(SEVENTH, Some("local_rev"))];
+    let runs = || logs.runs(&seats);
+    let review = run_by(REVIEW, "local_rev");
+    let held = run_by(HELD, "local_dev");
+    assert_eq!(runs(), [held.clone(), review.clone()]);
+
+    logs.began("local_dev", "one");
+    logs.holds("local_dev", "one", HELD);
+    assert_eq!(runs(), [held.clone(), review.clone()]);
+    logs.holds("local_rev", "three", HELD);
+    assert_eq!(
+        runs(),
+        [held.clone(), review.clone()],
+        "it never took the row"
+    );
+    logs.holds("local_dev", "one", "developer/review/o/held#8");
+    assert_eq!(
+        runs(),
+        slice::from_ref(&review),
+        "its conversation is another one's now"
+    );
+    logs.holds("local_dev", "one", HELD);
+    assert_eq!(runs(), [held, review.clone()]);
+    logs.began("local_dev", "two");
+    assert_eq!(runs(), [review], "its chat runs another conversation");
+}
+
+/// Breaks: read the free role as it is written, and who takes the row runs another key; or refuse a row that is meant for a
+/// member who did not take it yet.
+#[test]
+fn a_row_has_one_key_before_and_after_its_take() {
+    let logs = Logs::open();
+    logs.task("T-0001", "local_dev");
+    logs.hire("local_dev", "dev");
+    let key = |typed: &str| {
+        let typed = typed.parse().expect("an action");
+        let key = logs.kept().key(typed).unwrap_or_else(|e| panic!("{e}"));
+        key.map(|action| action.to_string())
+    };
+    for cell in ["free (reviewer)", "dev"] {
+        logs.plans(&[("Held", cell)]);
+        assert_eq!(key("T-0001/Held").as_deref(), Some(HELD), "{cell}");
+    }
+    assert_eq!(key("architect/work/T-0001/Held").as_deref(), Some(HELD));
+    assert_eq!(key("T-0001/None"), None);
+    logs.plans(&[("Held", "dev (took; was free (reviewer))")]);
+    logs.take("T-0001", "Held", "o/held");
+    assert_eq!(logs.runs(&[]), [run_by(HELD, "local_dev")]);
+}
+
+/// Breaks: leave a question about a finding with nobody once its verdict is in; take its author, whose own review came
+/// last, for its reader; or keep it from who takes the next look.
+#[test]
+fn a_review_without_a_seat_stays_with_who_gave_its_last_verdict() {
+    let logs = Logs::open();
+    logs.task("T-0001", "local_dev");
+    logs.hire("local_dev", "dev");
+    logs.hire("local_rev", "rev");
+    let linked = PrLinked {
+        url: SEVENTH.parse::<PullRequestRef>().expect("a link").into(),
+        author: String::new(),
+    };
+    logs.by("local_dev", linked.into());
+    logs.judges("local_rev", SEVENTH);
+    logs.judges("local_dev", SEVENTH);
+    assert_eq!(logs.runs(&[]), [run_by(REVIEW, "local_rev")]);
+    assert_eq!(logs.runs(&[seat(SEVENTH, None)]), []);
+    let taken = logs.runs(&[seat(SEVENTH, Some("local_dev"))]);
+    assert_eq!(taken, [run_by(REVIEW, "local_dev")]);
+    let unseen = logs.kept().runs(None).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(unseen.all().count(), 0, "a seat may be open");
+
+    logs.began("local_rev", "one");
+    logs.holds("local_rev", "one", REVIEW);
+    logs.began("local_rev", "two");
+    assert_eq!(logs.runs(&[]), []);
+    let told = logs.kept().told(&REVIEW.parse().expect("an action"));
+    let told = told.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(told.instead.as_deref(), Some("rev"));
+}
+
+/// Break: know the review by its request alone, and what was sent to its number is read by nobody.
+#[test]
+fn a_review_is_run_under_each_name_of_its_change() {
+    let logs = Logs::open();
+    logs.task("T-0001", "local_dev");
+    logs.hire("local_rev", "rev");
+    let shown = ChangeShown {
+        change: "C-0001".parse().expect("a number"),
+        url: SEVENTH.parse().expect("a link"),
+    };
+    logs.event("T-0001", shown.into());
+    let runs = logs.runs(&[seat(SEVENTH, Some("local_rev"))]);
+    let by_number = run_by("developer/review/C-0001", "local_rev");
+    assert_eq!(runs, [by_number, run_by(REVIEW, "local_rev")]);
+}
+
+/// Breaks: take a message to the row of a lead, who is written to by name; or keep what waited there from the lead.
+#[test]
+fn a_row_of_a_lead_names_the_lead_to_write_to() {
+    let logs = Logs::open();
+    logs.task("T-0001", "local_dev");
+    logs.append("staff", &hired(AT, "local_boss", "boss", "team-lead"));
+    logs.plans(&[("Held", "boss")]);
+    let told = logs.kept().told(&HELD.parse().expect("an action"));
+    let told = told.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(told.instead.as_deref(), Some("boss"));
+
+    logs.plans(&[("Held", "boss (took; was free (team-lead))")]);
+    let taken = Taken {
+        role: "team-lead".into(),
+        member: "local_boss".into(),
+        name: "boss".into(),
+        row: "Held".into(),
+        repos: Vec::new(),
+        word: None,
+        goes_on: false,
+        said: TakeSaid::default(),
+    };
+    logs.event("T-0001", taken.into());
+    let held = run_by("team-lead/work/T-0001/Held", "local_boss");
+    assert_eq!(logs.runs(&[]), [held], "what waited there before is read");
 }
 
 /// Break: `KeptStaff::members` that waits for the staff's lock: the ask while another ask reads the store answers only

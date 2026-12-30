@@ -70,6 +70,7 @@ mod ownlogin;
 mod ownmerges;
 mod pace;
 mod passedkeys;
+mod pieceasks;
 mod places;
 mod pointed;
 mod power;

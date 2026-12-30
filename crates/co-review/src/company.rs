@@ -607,12 +607,17 @@ impl Company<'_> {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// [`Named::named_in`], as whoever tells the company its questions knows them.
+    /// [`Named::named_in`], as whoever tells the company its questions knows them, with the rows that an ask waits at. Where
+    /// no row names a question, whoever does not answer keeps nothing from being offered: the asked rows only come first.
     pub fn questions_of(
         &self,
         tasks: &[Arc<Task>],
     ) -> Result<TaskQuestions, CompanyError> {
-        self.questions.named_in(self.store.as_ref(), tasks)
+        let open = self.store.as_ref().question_tasks(tasks)?;
+        Ok(match open.is_empty() {
+            true => self.questions.of(&[]).unwrap_or_default(),
+            false => self.questions.of(&open)?,
+        })
     }
 
     /// The member of `roster` this session is, refused to one that is none.

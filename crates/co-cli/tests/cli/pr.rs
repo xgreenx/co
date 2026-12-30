@@ -136,7 +136,11 @@ use co_messages::{
         Sort,
         StandsRoute,
     },
-    messages::record::MergeLine,
+    messages::{
+        left_open::Owed,
+        record::MergeLine,
+    },
+    msg::runs::OwedAtRoute,
     question::{
         self,
         ChangeRoute,
@@ -413,6 +417,13 @@ impl Case {
                     reads: Scope::Whole,
                     action: Some(Action::review("developer", pull(NEW).into())),
                 });
+            }
+            if asked.route == OwedAtRoute::NAME {
+                return Answer::of(&[Owed {
+                    id: "M-0014".parse().expect("an id"),
+                    from: "dry-developer".to_owned(),
+                    text: "Which base?".to_owned(),
+                }]);
             }
             if asked.route == TokenRoute::NAME && hands.load(Ordering::Relaxed) {
                 return Answer::of(&Handed::Token(Secret("a-token".to_owned())));
@@ -2491,6 +2502,7 @@ fn a_join_into_a_request_that_merges_within_minutes_asks_once_more() {
 /// What the daemon answers a message that rang nobody.
 fn sent_to_nobody() -> SentTo {
     SentTo {
+        action: None,
         id: "M-0001".parse().expect("an id"),
         to: Vec::new(),
         unopened: Vec::new(),

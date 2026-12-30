@@ -211,7 +211,7 @@ impl WakeNotices {
         let member = ask.member.as_str();
         let sent = self.room.read(|mailroom| {
             let traffic = mailroom.traffic();
-            if let Some(&id) = ask.woken.iter().find(|&&id| !traffic.received(member, id))
+            if let Some(&id) = ask.woken.iter().find(|&&id| !mailroom.reached(member, id))
             {
                 return Err(NoticeError::NotTo {
                     id,
@@ -648,6 +648,7 @@ impl WatcherNotice {
                     })
                     .collect();
                 SentTo {
+                    action: sent.action(),
                     id: sent.id,
                     to,
                     unopened: Vec::new(),

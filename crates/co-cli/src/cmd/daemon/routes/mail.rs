@@ -12,7 +12,13 @@ use co_messages::{
         ShowRoute,
     },
     files::Files,
-    msg::reads::Reading,
+    msg::{
+        reads::Reading,
+        runs::{
+            OwedAtRoute,
+            Runs,
+        },
+    },
     queue::OpenRoute,
 };
 
@@ -46,7 +52,21 @@ impl Common<'_> {
                 identify.clone(),
             )),
             Arc::new(Served::<OpenRoute, _>::of(reading, identify.clone())),
+            Arc::new(Served::<OwedAtRoute, _>::of(
+                self.runs_told(),
+                identify.clone(),
+            )),
         ]
+    }
+
+    /// What tells the mailroom who runs which action.
+    pub fn runs_told(&self) -> Runs {
+        Runs {
+            room: Arc::clone(&self.room),
+            staff: Arc::clone(&self.staff),
+            seats: Arc::new(self.seat_takes()),
+            turn: Arc::clone(&self.runs_turn),
+        }
     }
 
     /// The files that words, answers and messages name.

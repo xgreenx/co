@@ -36,6 +36,7 @@ use co_github::{
 use co_store::{
     Need,
     Stands,
+    action::Action,
     order::Subtask,
 };
 use jiff::{
@@ -173,9 +174,10 @@ pub struct Sent {
     pub sender: String,
     /// The sender's name as recipients read it.
     pub name: String,
-    /// The members it reached, by id; for an answer to the owner, the word it answers.
+    /// The members it reached, by id; the action it waits at, by its text; for an answer to the owner, the word it
+    /// answers.
     pub to: Vec<String>,
-    /// What its sender addressed: a member, a name, a role or `manager`.
+    /// What its sender addressed: a member, a name, a role, `manager` or an action.
     pub address: String,
     /// Its words.
     pub text: String,
@@ -224,6 +226,14 @@ pub struct Sent {
     /// The row of its sender's that waits for the answer to it; none where its sender named none and it tells none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub about: Option<Subtask>,
+    /// The action its sender worked on as it was sent and that it names, where the answer goes; none where it names none of
+    /// its sender's.
+    #[serde(
+        default,
+        deserialize_with = "Lenient::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub from: Option<Action>,
     /// The duty of the watcher's that tells it; none for any other message.
     #[serde(
         default,

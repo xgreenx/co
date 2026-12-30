@@ -151,6 +151,7 @@ impl Company {
                 (SendRoute::NAME, Some(Asked::Message(outgoing))) => {
                     sent.lock().expect("the messages").push(*outgoing);
                     Answer::of(&SentTo {
+                        action: None,
                         id: "M-0001".parse().expect("an id"),
                         to: Vec::new(),
                         unopened: Vec::new(),

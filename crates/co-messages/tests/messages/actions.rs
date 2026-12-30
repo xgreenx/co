@@ -1,0 +1,607 @@
+//! Messages to an action: they wait at it, go to whoever works on it, and an answer goes back to the action it was asked
+//! from.
+
+use std::{
+    path::PathBuf,
+    sync::Arc,
+};
+
+use co_core::Refusal;
+use co_messages::{
+    envelope::{
+        AnsweredBy,
+        InboxAsk,
+        InboxRoute,
+        Kind,
+        Outgoing,
+        ReadRoute,
+        SendRoute,
+        SentTo,
+        ShowRoute,
+    },
+    members::{
+        Reach,
+        Staff,
+        Standing,
+        Told,
+    },
+    messages::{
+        mailroom::{
+            Mailroom,
+            Runners,
+        },
+        record::{
+            MessageId,
+            Sent,
+        },
+        room::Room,
+    },
+    msg::{
+        decisions::LogEnd,
+        notices::WatcherSends,
+        taken::TakenRoute,
+    },
+    queue::Resolve,
+};
+use co_store::action::{
+    Action,
+    NamedAction,
+};
+
+use crate::resolve::{
+    BOSS,
+    Desk,
+    LEAD,
+    ME,
+    OTHER,
+    re,
+};
+
+/// As a person types it.
+const TYPED: &str = "T-0001/Menu";
+const ROW: &str = "developer/work/T-0001/Menu";
+const SECOND: &str = "developer/work/T-0001/Till";
+const OVER: &str = "developer/work/T-0001/Old";
+const REVIEW: &str = "developer/review/ada/company#12";
+
+/// The staff of a desk, with [`OVER`] ended, no row called `Nowhere`, and every other action open. A lead has the row
+/// `Led`, and `other` gave the last verdict of [`REVIEW`].
+struct Tasks(Arc<dyn Staff>);
+
+impl Staff for Tasks {
+    fn reach(&self) -> Result<Reach, Refusal> {
+        self.0.reach()
+    }
+
+    fn key(&self, typed: NamedAction) -> Result<Option<Action>, Refusal> {
+        Ok(match typed {
+            NamedAction::Key(action) => Some(action),
+            NamedAction::Row(row) => Some(Action::work("developer", row)),
+        })
+    }
+
+    fn told(&self, action: &Action) -> Result<Told, Refusal> {
+        let standing = match action.to_string() {
+            over if over == action_of(OVER).to_string() => Standing::Over,
+            text if text.contains("Nowhere") => Standing::Unknown,
+            _ => Standing::Open,
+        };
+        let instead = match action.to_string() {
+            text if text.contains("Led") => Some("lead-1".to_owned()),
+            text if text == REVIEW => Some("other".to_owned()),
+            _ => None,
+        };
+        Ok(Told {
+            standing,
+            lead: Some(LEAD.to_owned()),
+            instead,
+        })
+    }
+}
+
+fn action_of(text: &str) -> Action {
+    text.parse().expect("an action")
+}
+
+fn desk() -> Desk {
+    let mut desk = Desk::new();
+    desk.sending.staff = Arc::new(Tasks(Arc::clone(&desk.sending.staff)));
+    desk
+}
+
+/// Has each member run the actions beside it.
+trait Running {
+    fn runs(&self, runs: &[(&str, &str)]);
+
+    /// The same, while the seats of the reviews `open` wait for a reader.
+    fn runs_beside(&self, runs: &[(&str, &str)], open: &[&str]);
+}
+
+impl Running for Room {
+    fn runs(&self, runs: &[(&str, &str)]) {
+        self.runs_beside(runs, &[]);
+    }
+
+    fn runs_beside(&self, runs: &[(&str, &str)], open: &[&str]) {
+        let mut runners = Runners::default();
+        for (action, member) in runs {
+            runners.runs(action_of(action), *member);
+        }
+        for review in open {
+            runners.opens(&action_of(review));
+        }
+        let file = PathBuf::from("staff/events.jsonl");
+        self.run(runners, Some(LogEnd { file, end: 0 }));
+    }
+}
+
+impl Desk {
+    fn to(&self, from: &'static str, to: &str, kind: Kind) -> Result<SentTo, String> {
+        self.says(from, to, kind, "Which base?")
+    }
+
+    fn says(
+        &self,
+        from: &'static str,
+        to: &str,
+        kind: Kind,
+        text: &str,
+    ) -> Result<SentTo, String> {
+        let outgoing = Outgoing {
+            address: to.to_owned(),
+            text: text.to_owned(),
+            kind,
+            no_deadline: false,
+            about: None,
+        };
+        Desk::ask::<SendRoute, _>(self.sending.clone(), from, &outgoing)
+    }
+
+    /// An ask of [`ME`] to [`OTHER`] that names its row.
+    fn names_its_row(&self, row: &str) -> MessageId {
+        let text = format!("Which base has {row}?");
+        self.says(ME, "other", words(), &text).expect("an ask").id
+    }
+
+    fn sends(&self) -> WatcherSends {
+        WatcherSends {
+            room: Arc::clone(&self.room),
+            staff: Arc::clone(&self.sending.staff),
+            clock: Arc::clone(&self.sending.clock),
+            settings: self.sending.settings.clone(),
+        }
+    }
+
+    fn texts(&self, who: &str) -> Vec<String> {
+        let texts = |mailroom: &Mailroom| {
+            let unread = mailroom.inbox(who).unread();
+            unread.map(|sent| sent.text.clone()).collect()
+        };
+        self.room.read(texts)
+    }
+
+    fn unread(&self, who: &str) -> Vec<MessageId> {
+        let ids = |mailroom: &Mailroom| {
+            mailroom.inbox(who).unread().map(|sent| sent.id).collect()
+        };
+        self.room.read(ids)
+    }
+
+    fn queue(&self, who: &str) -> Vec<MessageId> {
+        let ids = |mailroom: &Mailroom| {
+            mailroom.inbox(who).queue().map(|sent| sent.id).collect()
+        };
+        self.room.read(ids)
+    }
+
+    fn reads(&self, who: &'static str, id: MessageId) {
+        let read = Desk::ask::<ReadRoute, _>(self.reading.clone(), who, &vec![id]);
+        assert_eq!(read, Ok(vec![id]));
+    }
+}
+
+fn words() -> Kind {
+    Kind::Ask(AnsweredBy::Words)
+}
+
+/// Whom a message went to, by name.
+trait Named {
+    fn names(&self) -> Vec<&str>;
+}
+
+impl Named for SentTo {
+    fn names(&self) -> Vec<&str> {
+        self.to.iter().map(|to| to.name.as_str()).collect()
+    }
+}
+
+/// Break: look the holder up as the message is sent, and it stays with the one who left.
+#[test]
+fn unread_mail_and_open_asks_go_with_the_action() {
+    let desk = desk();
+    desk.room.runs(&[(ROW, ME)]);
+    let ask = desk.to(LEAD, TYPED, words()).expect("an ask");
+    let notice = desk.to(LEAD, ROW, Kind::Notice).expect("a notice").id;
+    assert_eq!(ask.names(), ["me"]);
+    assert_eq!(desk.unread(ME), [ask.id, notice]);
+    assert_eq!(desk.queue(ME), [ask.id]);
+
+    // Its member reviews now: nothing of the row reaches that conversation.
+    desk.room.runs(&[(REVIEW, ME)]);
+    assert_eq!(desk.unread(ME), []);
+    assert_eq!(desk.queue(ME), []);
+
+    desk.room.runs(&[(REVIEW, ME), (ROW, OTHER)]);
+    assert_eq!(desk.unread(OTHER), [ask.id, notice]);
+    assert_eq!(desk.queue(OTHER), [ask.id]);
+}
+
+/// What was read is in the conversation, which goes with the action. Break: keep the mark by member, and the next one
+/// reads it twice; or lose the ask with the mark.
+#[test]
+fn an_ask_is_read_once_and_stays_open_for_whoever_goes_on() {
+    let desk = desk();
+    desk.room.runs(&[(ROW, ME)]);
+    let ask = desk.to(LEAD, ROW, words()).expect("an ask").id;
+    let owed = |room: &Room| {
+        let owed = room.read(|mailroom| mailroom.owed_at(&action_of(ROW)));
+        owed.into_iter().map(|one| one.id).collect::<Vec<_>>()
+    };
+    assert_eq!(owed(&desk.room), [], "the hook brings one that is unread");
+    desk.reads(ME, ask);
+
+    desk.room.runs(&[(ROW, OTHER)]);
+    assert_eq!(desk.unread(OTHER), []);
+    assert_eq!(desk.queue(OTHER), [ask]);
+    assert_eq!(owed(&desk.room), [ask]);
+}
+
+/// Break: fold by who holds it at the time, and a restart, which knows no holder, gives another state.
+#[test]
+fn a_restart_gives_the_same_mail() {
+    let desk = desk();
+    desk.room.runs(&[(ROW, ME)]);
+    let asks = |text| desk.says(LEAD, ROW, words(), text).expect("an ask").id;
+    let read = asks("Which base?");
+    desk.reads(ME, read);
+    let answered = asks("Which name?");
+    desk.reads(ME, answered);
+    desk.resolved(ME, re(answered, "lead-1"));
+    let unread = asks("Which day?");
+
+    let opened = Room::of(Mailroom::open(&desk.messages()).expect("the log"));
+    opened.runs(&[(ROW, OTHER)]);
+    opened.read(|mailroom| {
+        let mail = mailroom.inbox(OTHER);
+        let ids = |sent: &Sent| sent.id;
+        assert_eq!(mail.unread().map(ids).collect::<Vec<_>>(), [unread]);
+        assert_eq!(mail.queue().map(ids).collect::<Vec<_>>(), [read, unread]);
+    });
+}
+
+/// Break: ring or count the text of an action as a member's, or tell the sender nothing.
+#[test]
+fn with_nobody_there_it_waits_and_rings_nobody() {
+    let desk = desk();
+    let sent = desk.to(LEAD, ROW, words()).expect("an ask");
+    assert_eq!(sent.names(), <[&str; 0]>::default());
+    let unrun = || desk.room.read(|mailroom| mailroom.unrun().len());
+    assert_eq!(unrun(), 0, "a daemon that just began knows of nobody");
+    desk.room.runs(&[]);
+    assert_eq!(sent.action, Some(action_of(ROW)));
+    desk.room.read(|mailroom| {
+        assert_eq!(mailroom.unread().len(), 0);
+        assert_eq!(mailroom.queues().len(), 0);
+        let waits: Vec<MessageId> = mailroom
+            .unrun()
+            .into_iter()
+            .map(|(_, ask)| ask.id)
+            .collect();
+        assert_eq!(waits, [sent.id]);
+        let left: Vec<MessageId> = mailroom.left_open(LEAD).asks;
+        assert_eq!(left, [sent.id], "its sender still waits for it");
+    });
+}
+
+/// Break: move the count only with a record, and the ringer sleeps on when somebody takes the action.
+#[test]
+fn a_take_of_an_action_with_mail_moves_the_count_that_the_ringer_waits_for() {
+    let desk = desk();
+    desk.room.runs(&[]);
+    let seq = || desk.room.read(Mailroom::seq);
+    let before = seq();
+    desk.room.runs(&[(SECOND, ME)]);
+    assert_eq!(seq(), before, "no mail waits there");
+    desk.to(LEAD, ROW, words()).expect("an ask");
+    let before = seq();
+    desk.room.runs(&[(ROW, ME)]);
+    assert!(seq() > before);
+}
+
+/// Break: answer the member, and the answer comes into the conversation of another piece.
+#[test]
+fn an_answer_goes_to_the_action_that_asked() {
+    let desk = desk();
+    desk.room.runs(&[(ROW, ME)]);
+    let ask = desk.names_its_row(TYPED);
+    desk.room.runs(&[(REVIEW, ME)]);
+    let answer = desk.resolved(OTHER, re(ask, TYPED));
+    assert_eq!(answer.action, Some(action_of(ROW)));
+    assert_eq!(desk.unread(ME), []);
+    desk.room.runs(&[(ROW, ME)]);
+    assert_eq!(desk.unread(ME), [answer.id]);
+    assert_eq!(desk.queue(OTHER), []);
+}
+
+/// Break: send it to the action all the same, where nobody goes on.
+#[test]
+fn an_answer_to_an_action_that_is_over_goes_to_the_lead_of_its_task() {
+    let desk = desk();
+    desk.room.runs(&[(OVER, ME)]);
+    let ask = desk.names_its_row("T-0001/Old");
+    desk.room.runs(&[]);
+    let answer = desk.resolved(OTHER, re(ask, "me"));
+    assert_eq!(answer.names(), ["lead-1"]);
+}
+
+/// Break: send it to the lead of the task whoever answers, and the lead writes to itself.
+#[test]
+fn what_the_lead_answers_to_an_action_that_is_over_goes_to_who_asked() {
+    let desk = desk();
+    desk.room.runs(&[(OVER, ME)]);
+    let ask = desk.says(ME, "lead-1", words(), "Is T-0001/Old done?");
+    let ask = ask.expect("an ask").id;
+    desk.room.runs(&[]);
+    let answer = desk.resolved(LEAD, re(ask, "me"));
+    assert_eq!(desk.unread(ME), [answer.id]);
+}
+
+/// Break: take the only action that its sender works on for what every ask of theirs is about, and an answer about something
+/// else goes to whoever reviews next.
+#[test]
+fn an_answer_to_an_ask_that_names_no_action_goes_to_who_asked() {
+    let desk = desk();
+    desk.room.runs(&[(REVIEW, ME)]);
+    let ask = desk.says(ME, "other", words(), "May T-0009/Other go on?");
+    let ask = ask.expect("an ask").id;
+    desk.room.runs(&[(REVIEW, LEAD)]);
+    let answer = desk.resolved(OTHER, re(ask, "me"));
+    assert_eq!(desk.unread(ME), [answer.id]);
+    assert_eq!(desk.unread(LEAD), []);
+}
+
+/// Break: leave it at the review, which nobody takes up again after the verdict.
+#[test]
+fn a_reader_reads_the_answer_after_its_verdict() {
+    let desk = desk();
+    let asks = |text: &str| {
+        desk.room.runs(&[(REVIEW, ME)]);
+        let text = format!("{text} https://github.com/ada/company/pull/12?");
+        desk.says(ME, "other", words(), &text).expect("an ask").id
+    };
+    let ask = asks("Who calls");
+    desk.room.runs(&[]);
+    let answer = desk.resolved(OTHER, re(ask, "me")).id;
+    assert_eq!(desk.unread(ME), [answer]);
+
+    let ask = asks("Who tests");
+    desk.room.runs_beside(&[], &[REVIEW]);
+    let later = desk.resolved(OTHER, re(ask, "me"));
+    assert_eq!(
+        later.action,
+        Some(action_of(REVIEW)),
+        "somebody reads it next"
+    );
+    assert_eq!(desk.unread(ME), [answer]);
+}
+
+/// Break: know the row as an address only for an open ask, and a word about a notice from it is refused.
+#[test]
+fn a_word_about_any_message_from_a_piece_goes_to_that_piece() {
+    let desk = desk();
+    desk.room.runs(&[(ROW, ME)]);
+    let text = "T-0001/Menu waits for its base.";
+    let notice = desk.says(ME, "other", Kind::Notice, text);
+    let notice = notice.expect("a notice").id;
+    let word = desk.resolved(OTHER, re(notice, TYPED));
+    assert_eq!(word.action, Some(action_of(ROW)));
+    assert_eq!(desk.unread(ME), [word.id]);
+
+    let ask = desk
+        .says(ME, "other", words(), "Which day?")
+        .expect("an ask");
+    let refused = desk.resolve(OTHER, re(ask.id, TYPED));
+    let refused = refused.expect_err("it names no piece");
+    assert!(refused.contains("was not asked from"), "{refused}");
+}
+
+/// Break: count what prompts alone; an answer that rides closes its ask all the same.
+#[test]
+fn an_answer_that_rides_waits_where_nobody_works_as_any_other() {
+    let desk = desk();
+    desk.room.runs(&[(ROW, ME)]);
+    let ask = desk.names_its_row(TYPED);
+    desk.room.runs(&[]);
+    let Resolve::Re {
+        item,
+        to,
+        text,
+        ask,
+        files,
+        about,
+        ..
+    } = re(ask, "me")
+    else {
+        panic!("an answer")
+    };
+    let rides = Resolve::Re {
+        item,
+        to,
+        text,
+        notice: true,
+        ask,
+        files,
+        about,
+    };
+    let answer = desk.resolved(OTHER, rides).id;
+    let ends = desk.sends().end_at(&[action_of(ROW)].into());
+    ends.expect("the end");
+    let told = desk.texts(ME);
+    assert_eq!(told.len(), 1);
+    assert!(told[0].contains(&answer.to_string()), "{}", told[0]);
+}
+
+/// Break: count open asks alone, and who asked waits for good.
+#[test]
+fn an_answer_that_nobody_reads_waits_and_who_asked_hears_of_it_at_the_end() {
+    let desk = desk();
+    desk.room.runs(&[(ROW, ME)]);
+    let ask = desk.names_its_row(TYPED);
+    desk.room.runs(&[]);
+    let answer = desk.resolved(OTHER, re(ask, "me")).id;
+    let waits = || {
+        let ids = |mailroom: &Mailroom| {
+            let unrun = mailroom.unrun().into_iter();
+            unrun.map(|(_, sent)| sent.id).collect::<Vec<_>>()
+        };
+        desk.room.read(ids)
+    };
+    assert_eq!(waits(), [answer]);
+    let waited = desk.room.read(Mailroom::waited_at);
+    assert_eq!(waited, [action_of(ROW)].into());
+
+    let ends = || desk.sends().end_at(&[action_of(ROW)].into());
+    ends().expect("the end");
+    assert_eq!(waits(), []);
+    let told = desk.texts(ME);
+    assert_eq!(told.len(), 1);
+    assert!(told[0].contains(&answer.to_string()), "{}", told[0]);
+    let shows = |who| Desk::ask::<ShowRoute, _>(desk.reading.clone(), who, &answer);
+    assert!(shows(ME).is_ok(), "who asked opens the answer");
+    assert!(shows(BOSS).is_err());
+    ends().expect("the end");
+    assert_eq!(desk.texts(ME).len(), 1, "once");
+}
+
+/// Break: keep it by the role in its key, and a member of another role that has the row never reads it.
+#[test]
+fn mail_of_a_row_is_read_whatever_role_its_key_names() {
+    let desk = desk();
+    desk.room.runs(&[]);
+    let ask = desk.to(LEAD, ROW, words()).expect("an ask").id;
+    desk.room.runs(&[("architect/work/T-0001/Menu", ME)]);
+    assert_eq!(desk.unread(ME), [ask]);
+}
+
+/// Break: keep one member for an action, and the other reader of its role gets nothing.
+#[test]
+fn two_readers_of_one_role_both_get_the_mail_of_the_review() {
+    let desk = desk();
+    desk.room.runs(&[(REVIEW, ME), (REVIEW, OTHER)]);
+    let ask = desk.to(LEAD, REVIEW, words()).expect("an ask");
+    assert_eq!(ask.names(), ["me", "other"]);
+    assert_eq!(
+        (desk.unread(ME), desk.unread(OTHER)),
+        (vec![ask.id], vec![ask.id])
+    );
+}
+
+/// Break: let it wait, and nobody reads it before the next push, which its author holds back for the answer.
+#[test]
+fn a_message_where_nobody_will_read_it_is_refused_with_whom_to_write_to() {
+    let desk = desk();
+    desk.room.runs(&[]);
+    for (to, why) in [
+        (REVIEW, "send it to other"),
+        ("developer/review/ada/company#13", "no seat of that role"),
+        ("T-0001/Led", "send it to lead-1"),
+    ] {
+        let refused = desk.to(ME, to, words()).expect_err(to);
+        assert!(refused.contains(why), "{refused}");
+    }
+    desk.room.runs_beside(&[], &[REVIEW]);
+    desk.to(ME, REVIEW, words()).expect("a seat is open");
+    let lead = "team-lead/review/ada/company#12";
+    desk.room.runs_beside(&[], &[lead]);
+    desk.to(ME, lead, words()).expect_err("a lead has a name");
+}
+
+/// Break: let whoever read it end it, and the one who has the row now loses it.
+#[test]
+fn only_who_works_on_the_action_marks_its_message_taken() {
+    let desk = desk();
+    desk.room.runs(&[(ROW, ME)]);
+    let ask = desk.to(LEAD, ROW, words()).expect("an ask").id;
+    desk.reads(ME, ask);
+    desk.room.runs(&[(ROW, OTHER)]);
+    let marks = |who| Desk::ask::<TakenRoute, _>(desk.sending.clone(), who, &ask);
+    assert!(marks(ME).is_err());
+    assert_eq!(desk.queue(OTHER), [ask]);
+    assert!(marks(OTHER).is_ok());
+    assert_eq!(desk.queue(OTHER), []);
+}
+
+/// Break: take any text with a slash, and a message waits where nobody ever looks.
+#[test]
+fn an_action_that_is_over_or_unknown_or_ones_own_takes_no_message() {
+    let desk = desk();
+    desk.room.runs(&[(ROW, ME)]);
+    for (from, to, why) in [
+        (LEAD, OVER, "is over"),
+        (LEAD, "T-0001/Nowhere", "no plan has such a row"),
+        (ME, ROW, "you work on"),
+        (LEAD, "developer/look/T-0001/Menu", "is neither"),
+    ] {
+        let refused = desk.to(from, to, words()).expect_err(to);
+        assert!(refused.contains(why), "{refused}");
+    }
+}
+
+/// Break: open it by its address alone, and whoever works on it is refused; or to everybody.
+#[test]
+fn its_words_open_to_who_works_on_it_and_to_who_read_it() {
+    let desk = desk();
+    desk.room.runs(&[(ROW, ME)]);
+    let id = desk.to(LEAD, ROW, words()).expect("an ask").id;
+    let shows = |who| Desk::ask::<ShowRoute, _>(desk.reading.clone(), who, &id).is_ok();
+    assert!(shows(ME) && !shows(OTHER));
+    desk.reads(ME, id);
+    desk.room.runs(&[(ROW, OTHER)]);
+    assert!(shows(ME) && shows(OTHER) && !shows(BOSS));
+    let all = InboxAsk {
+        all: true,
+        after: None,
+    };
+    for who in [ME, OTHER] {
+        let mail = Desk::ask::<InboxRoute, _>(desk.reading.clone(), who, &all);
+        let ids: Vec<MessageId> = mail
+            .expect("the inbox")
+            .iter()
+            .map(|one| one.message.envelope.id)
+            .collect();
+        assert_eq!(ids, [id], "{who}");
+    }
+}
+
+/// Break: leave it open, and its sender waits for good.
+#[test]
+fn an_ask_at_an_action_that_ended_ends_and_its_sender_hears_so() {
+    let desk = desk();
+    desk.room.runs(&[]);
+    let sent = desk.to(LEAD, ROW, words()).expect("an ask").id;
+    let kept = desk.to(LEAD, SECOND, words()).expect("an ask").id;
+    desk.sends()
+        .end_at(&[action_of(ROW)].into())
+        .expect("the asks end");
+    desk.room.read(|mailroom| {
+        let waits: Vec<MessageId> = mailroom
+            .unrun()
+            .into_iter()
+            .map(|(_, ask)| ask.id)
+            .collect();
+        assert_eq!(waits, [kept]);
+    });
+    let told = desk.texts(LEAD);
+    assert_eq!(told.len(), 1);
+    assert!(told[0].contains(&sent.to_string()), "{}", told[0]);
+}
