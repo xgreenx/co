@@ -374,7 +374,7 @@ impl Command for TakeArgs {
 }
 
 /// What the reviews of a row's open request still ask of whoever goes on with it, of whatever round; nothing for a request
-/// that nobody reviewed.
+/// that nobody but its author reviewed.
 struct StillAsked<'a> {
     task: &'a Task,
     change: &'a ChangeName,
@@ -402,8 +402,12 @@ impl fmt::Display for StillAsked<'_> {
             )?;
         }
         let is_reviewed = || {
+            let author = task.self_reviewer(*change);
             let thread = task.thread(&change.subject());
-            thread.iter().any(|entry| entry.verdict().is_some())
+            thread.iter().any(|entry| {
+                let by = task.member_id(&entry.event.session);
+                entry.verdict().is_some() && author != Some(by)
+            })
         };
         if open.is_empty() && in_words.is_empty() && is_reviewed() {
             writeln!(f, "Its reviews leave no finding open.")?;

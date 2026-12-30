@@ -431,7 +431,8 @@ fn a_take_prints_how_far_its_row_and_its_open_requests_are() {
 }
 
 /// Breaks: leave whoever goes on with a row to read the thread of its request for what the reviews ask, above all a finding of
-/// a round before the last, or a `changes` that names none; say that nothing is open of a request that nobody reviewed; or
+/// a round before the last, or a `changes` that names none; say that nothing is open of a request that its author
+/// alone reviewed; or
 /// leave the row before it to a read of the plan.
 #[test]
 fn a_take_prints_what_the_reviews_of_its_request_still_ask() {
@@ -467,6 +468,10 @@ fn a_take_prints_what_the_reviews_of_its_request_still_ask() {
     };
     writes("local_dev-9", linked.into());
     writes("local_dev-9", its_row.into());
+    writes(
+        "local_dev-9",
+        verdict_of("developer", Decision::Approve).into(),
+    );
     let none = "Its reviews leave no finding open.\n";
     let told = take();
     assert!(
