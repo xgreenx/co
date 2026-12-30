@@ -134,10 +134,14 @@ impl Exchanges {
     /// Whether the conversation that `member` of `roster` runs is stored and comes back with its piece of work, where `fresh`
     /// are those who begin anew at all.
     pub fn keeps(&self, member: &Member, fresh: &ForWhom, roster: &Roster) -> bool {
+        self.may_keep(member, fresh) && roster.running.contains_key(&member.session)
+    }
+
+    /// Whether it would be, once the staff log tells which one `member` runs.
+    pub fn may_keep(&self, member: &Member, fresh: &ForWhom) -> bool {
         self.serves(member)
             && fresh.serves(&member.name, &member.role)
             && ![MANAGER, TEAM_LEAD].contains(&member.role.as_str())
-            && roster.running.contains_key(&member.session)
     }
 
     /// Whether the chat of `member` is one of them: a message starts no session again but the app's own.

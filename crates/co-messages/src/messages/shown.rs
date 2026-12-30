@@ -45,7 +45,12 @@ impl DecisionsShown {
 
 /// How far each member was shown them, by its lines.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct ShownTo(HashMap<String, Marks>);
+pub(crate) struct ShownTo {
+    /// By the member's session.
+    members: HashMap<String, Marks>,
+    /// How many lines were read.
+    lines: usize,
+}
 
 /// How far one member was shown them.
 #[derive(Clone, Debug)]
@@ -53,30 +58,59 @@ struct Marks {
     /// Its last line.
     last: DecisionsShown,
     /// How far the conversation of each action holds those wider than for one task, by the action's place.
-    wide: HashMap<String, Option<u64>>,
+    wide: HashMap<String, WideMark>,
+}
+
+/// How far a conversation holds those wider than for one task.
+#[derive(Clone, Copy, Debug)]
+struct WideMark {
+    /// Which line of the log says it.
+    line: usize,
+    up_to: Option<u64>,
 }
 
 impl ShownTo {
     /// Takes a line of the log.
     pub(crate) fn take(&mut self, shown: &DecisionsShown) {
-        let marks = self.0.entry(shown.member.clone()).or_insert_with(|| Marks {
-            last: shown.clone(),
-            wide: HashMap::new(),
-        });
+        self.lines += 1;
+        let marks = self
+            .members
+            .entry(shown.member.clone())
+            .or_insert_with(|| Marks {
+                last: shown.clone(),
+                wide: HashMap::new(),
+            });
         marks.last = shown.clone();
         if let Some(action) = &shown.action {
-            marks.wide.insert(action.place(), shown.wide);
+            let mark = WideMark {
+                line: self.lines,
+                up_to: shown.wide,
+            };
+            marks.wide.insert(action.place(), mark);
         }
     }
 
     /// The last line of `member`.
     pub(crate) fn last(&self, member: &str) -> Option<&DecisionsShown> {
-        self.0.get(member).map(|marks| &marks.last)
+        self.members.get(member).map(|marks| &marks.last)
     }
 
-    /// How far the conversation of `action` holds those wider than for one task, as `member` was shown them; none where no
-    /// line names it.
-    pub(crate) fn wide_at(&self, member: &str, action: &Action) -> Option<Option<u64>> {
-        self.0.get(member)?.wide.get(&action.place()).copied()
+    /// How far a conversation that knows `actions` holds those wider than for one task, by the newest line at any of them that
+    /// `is_there` says was shown there, to which member at which action; none without such a line.
+    pub(crate) fn wide_in(
+        &self,
+        actions: &[Action],
+        is_there: impl Fn(&str, &Action) -> bool,
+    ) -> Option<Option<u64>> {
+        let marks = actions.iter().flat_map(|action| {
+            let place = action.place();
+            let is_there = &is_there;
+            self.members.iter().filter_map(move |(member, marks)| {
+                let mark = marks.wide.get(&place)?;
+                is_there(member, action).then_some(mark)
+            })
+        });
+        let newest = marks.max_by_key(|mark| mark.line)?;
+        Some(newest.up_to)
     }
 }

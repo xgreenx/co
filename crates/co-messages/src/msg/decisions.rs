@@ -8,6 +8,7 @@ use std::{
     },
     fmt,
     path::PathBuf,
+    slice,
     sync::{
         Arc,
         Mutex,
@@ -47,6 +48,7 @@ use co_store::{
     Plan,
     action::Action,
     log::LogRow as _,
+    roster::Roster,
     settings::Settings,
     stamp::UtcDay as _,
     store::{
@@ -252,12 +254,13 @@ impl StoreDecisions {
     fn look(&self, member: &CompanySession, now: Timestamp) -> Result<Look, Refusal> {
         let (ledger, log) = self.ledger()?;
         let exchanged = self.is_exchanged(member)?;
+        let roster = self.store.roster()?;
         let (last, action, marked) = self.room.read(|mailroom| {
             let last = mailroom.decisions_shown(member.as_str()).cloned();
             let action = mailroom.run_by(member.as_str()).cloned();
             let marked = match &action {
                 Some(action) if exchanged => {
-                    mailroom.wide_shown_at(member.as_str(), action)
+                    StoreDecisions::wide_mark(mailroom, &roster, (member, action))
                 }
                 _ => last.as_ref().map(|last| last.wide),
             };
@@ -265,7 +268,6 @@ impl StoreDecisions {
         });
         let wide = marked.unwrap_or_else(|| last.as_ref()?.wide);
         let (mut rows, plans) = self.rows(member)?;
-        let roster = self.store.roster()?;
         let stopped = match &roster.hold {
             Some(hold) => {
                 rows.take_held(|task, row| hold.holds(task.as_str(), &row.to_string()))
@@ -289,6 +291,30 @@ impl StoreDecisions {
             shown,
             stopped,
             plans,
+        })
+    }
+
+    /// How far the conversation in which the chat of `member` runs `action` holds the decisions wider than for one task: by the
+    /// newest line at anything that it knows, whoever it was shown to there. None where no line tells.
+    fn wide_mark(
+        mailroom: &Mailroom,
+        roster: &Roster,
+        (member, action): (&CompanySession, &Action),
+    ) -> Option<Option<u64>> {
+        let session = member.as_str();
+        let running = roster.running.get(session);
+        let known = running.map(|one| roster.known_to(session, &one.conversation));
+        let Some(known) = known.filter(|known| known.contains(action)) else {
+            let own = |shown_to: &str, _: &Action| shown_to == session;
+            return mailroom.wide_shown_in(slice::from_ref(action), own);
+        };
+        mailroom.wide_shown_in(known, |shown_to, action| {
+            // What another member was shown lies in their own conversation of it, where they still have one.
+            let has_own = || {
+                let mut all = roster.holding(action).into_iter();
+                all.any(|one| one.session == shown_to)
+            };
+            shown_to == session || !has_own()
         })
     }
 

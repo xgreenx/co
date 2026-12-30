@@ -245,11 +245,14 @@ impl Freshness {
         };
         let Some(running) = roster.running.get(session) else {
             // The staff log may yet tell its conversation, and with it whether the chat is exchanged.
+            let fresh = &set.config.routing.fresh_start;
             let rule = Exchanges::of(&set.build)?;
-            return Ok(match rule.is_some_and(|rule| rule.serves(member)) {
-                true => GoesOn::Unknown,
-                false => GoesOn::Here,
-            });
+            return Ok(
+                match rule.is_some_and(|rule| rule.may_keep(member, fresh)) {
+                    true => GoesOn::Unknown,
+                    false => GoesOn::Here,
+                },
+            );
         };
         // A chat that nobody exchanges does all that its member has.
         if !Exchanges::chats(&set, &roster)?.contains(session) {

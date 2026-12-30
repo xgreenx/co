@@ -416,6 +416,20 @@ impl Company<'_> {
         Ok(())
     }
 
+    /// Whether this session's member may name the decision of `pr`, which `task_id` links.
+    pub fn may_name_decision(
+        &self,
+        task_id: &TaskId,
+        pr: &PullRequestRef,
+    ) -> Result<bool, CompanyError> {
+        let task = self.store.load(task_id.as_str())?;
+        match self.names_decision(&task, pr) {
+            Ok(()) => Ok(true),
+            Err(CompanyError::Refused(_)) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Records that `pr` is to merge by the owner's decision `id`, as whoever linked it, a team lead or a manager names it:
     /// whether that is new. Refused where the merge would refuse the decision ([`Company::yes_to`]).
     pub fn decides(

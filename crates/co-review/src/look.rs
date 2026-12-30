@@ -133,22 +133,30 @@ impl Company<'_> {
         Ok(task.prs.contains_key(pr) || task.joined_prs().any(|joined| joined == pr))
     }
 
-    /// Records `words` as how to see one of the rows of `pr` live: the one `named`, or its only one. Whoever builds the row
-    /// says it, whoever linked the request. What is recorded already is written no second time.
-    pub fn say_look(
-        &mut self,
-        task_id: &TaskId,
-        pr: &PullRequestRef,
-        named: &[String],
+    /// The row whose look `words` tell: the one `named` of those that `pr` is for, or its only one, where a link that is not
+    /// written yet `brings` some. Refused where [`Company::say_look`] would refuse them after that link.
+    pub fn may_say_look(
+        &self,
+        (task_id, pr): (&TaskId, &PullRequestRef),
+        (named, brings): (&[String], &[String]),
         words: &LookWords,
-    ) -> Result<(), CompanyError> {
+    ) -> Result<String, CompanyError> {
         let LookWords { how, shows } = words;
         self.clean(&how.0)?;
         self.clean(&shows.0)?;
         let task = self.store.load(task_id.as_str())?;
-        let rows = task.rows_of(pr, Of::Any);
-        let row = match (named, rows) {
-            ([row], _) | ([], [row]) => row.clone(),
+        let held = task.rows_of(pr, Of::Any);
+        let new = brings.iter().filter(|row| !held.contains(row));
+        let rows: Vec<&str> = held.iter().chain(new).map(String::as_str).collect();
+        let row = match (named, &rows[..]) {
+            ([row], _) => row.as_str(),
+            ([], [row]) => row,
+            (_, []) => {
+                return Err(Refusal::new(
+                    "a look is for one row: name it with one --row.",
+                )
+                .into());
+            }
             _ => {
                 return Err(Refusal::new(format!(
                     "a look is for one row: name it with one --row, of those of {pr}: {}.",
@@ -160,7 +168,21 @@ impl Company<'_> {
         if !rows.contains(&row) {
             return Err(Refusal::new(format!("{pr} is not for row {row}.")).into());
         }
-        self.open_row(task_id, &row)?;
+        self.open_row(task_id, row)?;
+        Ok(row.to_owned())
+    }
+
+    /// Records `words` as how to see one of the rows of `pr` live: the one `named`, or its only one. Whoever builds the row
+    /// says it, whoever linked the request. What is recorded already is written no second time.
+    pub fn say_look(
+        &mut self,
+        task_id: &TaskId,
+        pr: &PullRequestRef,
+        named: &[String],
+        words: &LookWords,
+    ) -> Result<(), CompanyError> {
+        let row = self.may_say_look((task_id, pr), (named, &[]), words)?;
+        let LookWords { how, shows } = words;
         let look = PrLook {
             url: pr.clone().into(),
             row,

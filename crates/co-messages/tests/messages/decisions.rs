@@ -67,6 +67,7 @@ use co_store::{
     roster::{
         Began,
         Change,
+        Holds,
     },
     settings::{
         Settings,
@@ -142,6 +143,37 @@ impl Company {
         let store = self.folder.store();
         store.write(|write| write.add_lines("staff", &lines, "staff"))?;
         Ok(())
+    }
+
+    /// The chat of `local_<key>` goes on in `conversation`, which knows the rows `given` from now on, or what it knew.
+    fn goes_on(&self, key: &str, conversation: &str, given: &[&str]) -> Outcome {
+        let at: At = AT.parse()?;
+        let session = format!("local_{key}");
+        let mut lines = vec![Change::Began(Began {
+            at,
+            session: session.clone(),
+            conversation: conversation.to_owned(),
+            empty: false,
+        })];
+        if !given.is_empty() {
+            let actions = given.iter().map(|row| self.work_on(row).parse());
+            lines.push(Change::Holds(Holds {
+                at,
+                session,
+                conversation: conversation.to_owned(),
+                actions: actions.collect::<Result<_, _>>()?,
+                begun: false,
+                given: Vec::new(),
+            }));
+        }
+        let store = self.folder.store();
+        store.write(|write| write.add_rows(&lines, "staff"))?;
+        Ok(())
+    }
+
+    /// The work on `row` of the task.
+    fn work_on(&self, row: &str) -> String {
+        format!("developer/work/{}/{row}", self.task)
     }
 
     /// Writes the task's plan as an editor does, past the store.
@@ -483,6 +515,65 @@ fn a_decision_for_the_company_is_told_in_each_conversation_of_its_reader() -> Ou
     assert_eq!(daemon.new_for("architect")?, ["all is short"]);
     daemon.works("local_architect", Some(&b))?;
     assert_eq!(daemon.new_for("architect")?, [""; 0], "one conversation");
+    Ok(())
+}
+
+/// Break: look up the mark of the row that the chat runs alone, and a conversation that was told at its other row is taken for
+/// one that never was: what its reader heard elsewhere never comes there.
+#[test]
+fn a_conversation_of_two_rows_keeps_one_mark_of_what_it_was_told() -> Outcome {
+    let company = Company::open()?;
+    company.begins("developer", "developer")?;
+    let daemon = company.daemon()?;
+    let runs = |row: &str| daemon.works("local_developer", Some(&company.work_on(row)));
+    company.goes_on("developer", "of-two", &["A", "B"])?;
+    runs("A")?;
+    assert_eq!(daemon.new_for("developer")?, [""; 0]);
+
+    company.goes_on("developer", "of-one", &["C"])?;
+    runs("C")?;
+    let standing = Reach::of(Level::Company, Ends::Replaced)?;
+    company.decide_for("all is plain", standing, None)?;
+    assert_eq!(daemon.new_for("developer")?, ["all is plain"]);
+
+    company.goes_on("developer", "of-two", &[])?;
+    for (row, new) in [("B", &["all is plain"][..]), ("A", &[]), ("B", &[])] {
+        runs(row)?;
+        assert_eq!(daemon.new_for("developer")?, new, "{row}");
+    }
+    Ok(())
+}
+
+/// Breaks: go by what the member heard last, and a conversation that it takes over from another never has what came since that
+/// one's last look; or take the mark of a row for that of any conversation which knows it, and one of the member's own misses
+/// what the other member heard in theirs.
+#[test]
+fn a_conversation_is_told_by_its_own_mark_whoever_goes_on_in_it() -> Outcome {
+    for takes_over in [true, false] {
+        let company = Company::open()?;
+        for key in ["developer", "peer"] {
+            company.begins(key, "developer")?;
+        }
+        let daemon = company.daemon()?;
+        for (key, row) in [("developer", "A"), ("peer", "B")] {
+            company.goes_on(key, &format!("of-{key}"), &[row])?;
+            daemon.works(&format!("local_{key}"), Some(&company.work_on(row)))?;
+            assert_eq!(daemon.new_for(key)?, [""; 0]);
+        }
+        let standing = Reach::of(Level::Company, Ends::Replaced)?;
+        company.decide_for("all is plain", standing, None)?;
+        // Who hears it first, and the conversation in which the peer goes on with the developer's row.
+        let (key, row, conversation, given) = match takes_over {
+            true => ("peer", "B", "of-developer", &[][..]),
+            false => ("developer", "A", "of-peer-too", &["A"][..]),
+        };
+        daemon.works(&format!("local_{key}"), Some(&company.work_on(row)))?;
+        assert_eq!(daemon.new_for(key)?, ["all is plain"], "{key}");
+        company.goes_on("peer", conversation, given)?;
+        daemon.works("local_peer", Some(&company.work_on("A")))?;
+        assert_eq!(daemon.new_for("peer")?, ["all is plain"], "{conversation}");
+        assert_eq!(daemon.new_for("peer")?, [""; 0], "once");
+    }
     Ok(())
 }
 

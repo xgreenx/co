@@ -278,7 +278,8 @@ impl Command for LinkArgs {
                 }
                 Ok(())
             };
-        let named = decision.is_some() && co.links(&id, &url)?;
+        let is_linked = co.links(&id, &url)?;
+        let named = decision.is_some() && is_linked;
         // Before the first write: a link whose decision is refused is no link.
         if let Some(decision) = decision {
             co.may_decide(&id, &url, decision)?;
@@ -288,12 +289,11 @@ impl Command for LinkArgs {
             decided(co, &mut post)?;
             return Ok(ExitCode::SUCCESS);
         }
+        // Who may not name the decision goes on to the link: it may correct the author, who names it then.
         if let Some(words) = &words
-            && co.links(&id, &url)?
+            && is_linked
+            && (!named || co.may_name_decision(&id, &url)?)
         {
-            if named {
-                co.names_decision(&co.store.load(id.as_str())?, &url)?;
-            }
             co.say_look(&id, &url, &row, words)?;
             decided(co, &mut post)?;
             post.out.print(co.asks_looks(&id, &url)?)?;
@@ -327,6 +327,14 @@ impl Command for LinkArgs {
             post.out.print(co.asks_looks(&id, &url)?)?;
             post.unagreed(Consent::questions(co.build, &github, &url, id.as_str()))?;
             return Ok(ExitCode::SUCCESS);
+        }
+        // Before the first write too: nothing is linked with a look that is refused.
+        if let Some(words) = &words {
+            let brings: Vec<String> = match &mended {
+                Some(mended) => mended.rows.clone(),
+                None => rows.iter().map(|row| row.id().to_owned()).collect(),
+            };
+            co.may_say_look((&id, &url), (&row, &brings), words)?;
         }
         let from = match head {
             Some(head) => LinkedFrom {

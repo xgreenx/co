@@ -1272,42 +1272,99 @@ fn a_link_names_the_decision_that_a_request_is_to_merge_by() -> Result<(), Box<d
     Ok(())
 }
 
-/// Break: ask who may name the decision before the link, while another member stands as the author, and the real one is refused.
+/// Break: ask who may name the decision before the link, while another member stands as the author, and the real one is refused,
+/// with a look or without.
 #[test]
 fn the_real_author_names_the_decision_in_the_link_that_corrects_another()
 -> Result<(), Box<dyn Error>> {
+    for look in [&[][..], &["--look", "the door", "--shows", "it opens"]] {
+        let case = Case::new();
+        case.hires_developers()?;
+        let plan = "| task | owner | state |\n|---|---|---|\n\
+                    | Lock: one key | dry-developer (took; was free (developer)) | open |\n";
+        fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
+        let member = session("local_developer");
+        let wrong = session("local_architect");
+        let on = |who, body| case.folder.append(&case.task, who, body, None);
+        on(&member, takes("Lock"))?;
+        on(&wrong, linked(NEW))?;
+        let company = Reach::of(Level::Company, Ends::Replaced)?;
+        case.folder.root().decided_for(vec![("P-0001", company)])?;
+        let checkout = Checkout::on(BRANCH);
+        let head = checkout.commit("a.txt", "one\n");
+        case.gh(&head, &"b".repeat(40));
+        let words = [
+            "pr",
+            "link",
+            &case.task,
+            NEW,
+            "--row",
+            "Lock",
+            "--decision",
+            "P-0001",
+        ];
+        let ran = case.co("developer", &[&words, look].concat(), &checkout.path());
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        let task = case.task();
+        let author = task.prs.get(&pull(NEW)).map(String::as_str);
+        assert_eq!(author, Some("local_developer"));
+        let named = task.request(&pull(NEW)).and_then(LinkedRequest::decision);
+        assert_eq!(named, Some("P-0001".parse()?));
+        assert_eq!(task.looks.contains_key("Lock"), !look.is_empty());
+    }
+    Ok(())
+}
+
+/// Break: judge the look after the link, and one that is refused leaves the link and the decision behind.
+#[test]
+fn a_first_link_whose_look_is_refused_records_nothing() -> Result<(), Box<dyn Error>> {
     let case = Case::new();
     case.hires_developers()?;
     let plan = "| task | owner | state |\n|---|---|---|\n\
-                | Lock: one key | dry-developer (took; was free (developer)) | open |\n";
+                | Lock: one key | dry-developer (took; was free (developer)) | open |\n\
+                | Bell: one tone | dry-developer (took; was free (developer)) | open |\n";
     fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
     let member = session("local_developer");
-    let wrong = session("local_architect");
-    let on = |who, body| case.folder.append(&case.task, who, body, None);
-    on(&member, takes("Lock"))?;
-    on(&wrong, linked(NEW))?;
+    for row in ["Lock", "Bell"] {
+        case.folder.append(&case.task, &member, takes(row), None)?;
+    }
     let company = Reach::of(Level::Company, Ends::Replaced)?;
     case.folder.root().decided_for(vec![("P-0001", company)])?;
     let checkout = Checkout::on(BRANCH);
     let head = checkout.commit("a.txt", "one\n");
     case.gh(&head, &"b".repeat(40));
-    let words = [
-        "pr",
-        "link",
-        &case.task,
-        NEW,
-        "--row",
-        "Lock",
-        "--decision",
-        "P-0001",
-    ];
-    let ran = case.co("developer", &words, &checkout.path());
-    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let link = |look: &str, rows: &[&str]| {
+        let words = ["pr", "link", &case.task, NEW, "--decision", "P-0001"];
+        let look = ["--look", look, "--shows", "it opens"];
+        case.co(
+            "developer",
+            &[&words[..], &look, rows].concat(),
+            &checkout.path(),
+        )
+    };
+    let token = format!("ghp_{}", "a1B2c3D4e5F6".repeat(3));
+    for (look, rows, why) in [
+        (
+            "the door",
+            &["--row", "Lock", "--row", "Bell"][..],
+            "a look is for one row",
+        ),
+        ("the door", &[], "a look is for one row"),
+        (&token, &["--row", "Lock"], "holds a credential"),
+    ] {
+        let refused = link(look, rows);
+        assert_eq!(refused.code, Some(1), "{rows:?}: {}", refused.out);
+        assert!(refused.err.contains(why), "{rows:?}: {}", refused.err);
+        let task = case.task();
+        assert!(!task.prs.contains_key(&pull(NEW)), "{rows:?}");
+        assert!(task.looks.is_empty(), "{rows:?}");
+    }
+    let linked = link("the door", &["--row", "Lock"]);
+    assert_eq!(linked.code, Some(0), "{}", linked.err);
     let task = case.task();
-    let author = task.prs.get(&pull(NEW)).map(String::as_str);
-    assert_eq!(author, Some("local_developer"));
     let named = task.request(&pull(NEW)).and_then(LinkedRequest::decision);
     assert_eq!(named, Some("P-0001".parse()?));
+    assert!(task.looks.contains_key("Lock"));
     Ok(())
 }
 
