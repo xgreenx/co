@@ -4269,7 +4269,7 @@ fn a_manager_outside_the_task_reads_who_merges_its_change() -> Result<(), Box<dy
     assert_eq!(
         told(MANAGER, &owners),
         format!(
-            "{merges}, for a team lead or manager of {id} alone, and nobody who leads {id} is at work. `co staff rest dry-team-lead --end` \
+            "{merges}, for a team-lead or manager of {id} alone, and nobody who leads {id} is at work. `co staff rest dry-team-lead --end` \
              brings dry-team-lead back: then ask dry-team-lead to merge it. A manager joins {id} by taking a row that is \
              free for one: `co take {id} <row>`."
         )
