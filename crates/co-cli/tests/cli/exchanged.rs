@@ -460,7 +460,7 @@ fn a_review_that_goes_on_elsewhere_is_named_while_the_turn_runs() -> Outcome {
     for status in ["idle", "busy"] {
         case.records(process::id(), (DEV, RUNS), status)?;
         let chats = case.chats();
-        let next = chats.next()?;
+        let next = chats.next(&BTreeMap::new())?;
         let named: Vec<&str> = next.iter().map(|next| &*next.session).collect();
         assert_eq!(named, [DEV], "{status}");
         let is_kept = chats.keeps(DEV)?.is_some();
