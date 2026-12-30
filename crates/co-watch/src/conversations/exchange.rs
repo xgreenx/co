@@ -104,7 +104,7 @@ use crate::{
 };
 
 /// The folder beside the conversations of a file for each chat whose exchange is under way, by its session.
-const MOVES: &str = ".moves";
+pub(super) const MOVES: &str = ".moves";
 /// How soon a chat is looked at again that something keeps as it is.
 const AGAIN: Duration = Duration::from_secs(60);
 /// The room that the message which starts a chat keeps for its own words, among those that its last conversation read: a hook
@@ -282,6 +282,9 @@ pub struct Told {
     /// The stored conversations that were asked, by the actions that keep them.
     #[serde(default)]
     pub(crate) asked: BTreeMap<Action, Asked>,
+    /// When old stored conversations were looked for last.
+    #[serde(default)]
+    pub(crate) looked: Option<Timestamp>,
 }
 
 /// The duty that exchanges the conversations of chats.
@@ -626,6 +629,11 @@ pub(crate) enum Way {
 }
 
 impl<C: Chats> Exchange<C> {
+    /// The extension that each of the [noted](Exchange::noted) has beside a conversation in the store.
+    pub(super) fn beside_stored(&self) -> impl Iterator<Item = String> {
+        self.noted.iter().map(|folder| folder.replace('/', "-"))
+    }
+
     /// Moves what the hooks know of `conversation`, which lies in a chat, beside the one in the store at `stored`, or back. It
     /// goes before the conversation, so after a stop in between too little is known of one, never what another one read.
     pub(crate) fn notes(
@@ -1364,6 +1372,12 @@ impl<C: Chats> Duty for Exchange<C> {
             }
         }
         tells.extend(self.go_on_all(&conversations, (&roster, told), &mut loans, now));
+        // What an exchange has moved is not all in the staff log yet.
+        if moves.is_empty()
+            && let Err(why) = self.deletes_old(&conversations, (&roster, told), now)
+        {
+            tracing::warn!(%why, "old stored conversations are not looked for");
+        }
         // The files of those that were started go at the next pass, which knows that the messages are out.
         self.waits |= !told.started.is_empty();
         Ok(tells)
