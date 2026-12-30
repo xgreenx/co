@@ -155,8 +155,8 @@ impl Case {
             task.turns(&mut pushed)
                 .ballots(&subject(URL), Some(&commit_id(HEAD)), None);
         ballots
-            .keys()
-            .map(|(voice, _)| voice.member.replace("local_", ""))
+            .everyones()
+            .map(|((voice, _), _)| voice.member.replace("local_", ""))
             .collect()
     }
 }

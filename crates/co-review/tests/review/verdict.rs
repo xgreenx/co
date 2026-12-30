@@ -445,7 +445,7 @@ impl Bench {
         let mut carry = NoCarry;
         let mut turns = task.turns(&mut carry);
         let Ok(ballots) = turns.ballots(&subject(URL), Some(&commit_id(sha)), None);
-        let given = ballots.iter();
+        let given = ballots.everyones();
         let mut given = given.filter(|((voice, _), _)| voice.member == member);
         let of_role = given.find(|((_, position), _)| *position == role);
         Ok(of_role.map(|(_, verdict)| verdict.decision))

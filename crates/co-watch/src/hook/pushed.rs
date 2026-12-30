@@ -101,8 +101,10 @@ impl<'p> Pushed<'p> {
             self.task
                 .turns(carry)
                 .ballots(&self.url.into(), Some(self.head), None)?;
-        let counted: BTreeSet<&str> =
-            ballots.keys().map(|(voice, _)| voice.member).collect();
+        let counted: BTreeSet<&str> = ballots
+            .reviews()
+            .map(|((voice, _), _)| voice.member)
+            .collect();
         Ok(&reviewers - &counted)
     }
 

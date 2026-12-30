@@ -199,12 +199,12 @@ impl Followed {
         let subject = (&self.pr).into();
         let mut turns = self.task.turns(carry);
         let ballots = turns.ballots(&subject, Some(sha), None)?;
-        let Some(last) = ballots.values().last().copied() else {
+        let Some((_, last)) = ballots.everyones().next_back() else {
             return Ok(None);
         };
         if ballots
-            .values()
-            .any(|verdict| verdict.decision != Decision::Approve)
+            .everyones()
+            .any(|(_, verdict)| verdict.decision != Decision::Approve)
         {
             return Ok(None);
         }

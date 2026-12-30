@@ -142,12 +142,10 @@ impl<C: Carries + ?Sized> Turns<'_, '_, C> {
         sha: Option<&Sha>,
         tasks: impl IntoIterator<Item = &'a Task>,
     ) -> Result<Said, C::Error> {
-        let author = self.task.self_reviewer(pr);
         let tally = self.tally(&pr.subject(), sha, None)?;
-        let reviews = tally.whole.iter();
+        let reviews = tally.whole.reviews();
         let last: IndexMap<&str, &Verdict> = reviews
-            .filter(|((voice, _), _)| !voice.is_authors(author))
-            .map(|((_, role), verdict)| (*role, *verdict))
+            .map(|((_, role), verdict)| (role, verdict))
             .collect();
         let approves = last
             .into_iter()
