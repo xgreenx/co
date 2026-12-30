@@ -319,7 +319,7 @@ fn who_a_taken_row_named_hears_who_took_it() {
     };
     assert_eq!(last().as_deref(), Some("c-1"));
     assert_eq!(take().expect("its own row"), ExitCode::SUCCESS);
-    assert_eq!(desk.inbox("dev-8"), told, "taken again");
+    assert_eq!(desk.inbox("dev-8"), Vec::<String>::new(), "told once");
     assert_eq!(desk.inbox("team-lead"), Vec::<String>::new());
 }
 
