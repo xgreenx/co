@@ -105,8 +105,10 @@ fn pattern(command: &str) -> Option<&str> {
 fn names_in(pattern: &str) -> Vec<String> {
     let mut names = Vec::new();
     for way in pattern.split('|') {
-        let way = way.trim_matches(|c: char| "\\()^$".contains(c));
-        let way = way.trim_start_matches("b").trim_end_matches("\\b");
+        let is_around = |c: char| "\\()^$".contains(c);
+        // An expression may ask for the ends of a word.
+        let way = way.trim_start_matches("\\b").trim_start_matches(is_around);
+        let way = way.trim_end_matches(is_around).trim_end_matches("\\b");
         let mut words = way.split_whitespace().peekable();
         let mut is_defined = false;
         let leads = |word: &&str| DEFINES.contains(word) || word.starts_with("pub");

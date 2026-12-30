@@ -42,6 +42,8 @@ use crate::{
 
 /// The most items that a list names.
 const LISTED: usize = 60;
+/// The most items that the outline of a file names: a script that a program wrote holds thousands.
+const OUTLINE: usize = 400;
 /// The most others of a name that stand beside the one that is printed.
 const OTHERS: usize = 8;
 
@@ -170,13 +172,16 @@ impl Indexed {
                 }
                 Meant::File(file, holds) => {
                     writeln!(told, "\n{file} holds {}:", holds.len()).ok();
-                    for item in &holds {
+                    for item in holds.iter().take(OUTLINE) {
                         writeln!(
                             told,
                             "{:>6}  `{}`, {}",
                             item.at.line, item.name, item.what
                         )
                         .ok();
+                    }
+                    if holds.len() > OUTLINE {
+                        writeln!(told, "- {} more", holds.len() - OUTLINE).ok();
                     }
                 }
                 Meant::Files(files) => {

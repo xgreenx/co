@@ -68,8 +68,6 @@ pub struct Listed {
     pub at: Place,
     /// What it is.
     pub what: What,
-    /// Whether it serves tests alone.
-    pub test: bool,
 }
 
 /// By its name and its place.
@@ -127,7 +125,6 @@ impl Item {
                 (false, true) => What::Value,
                 (false, false) => What::Function,
             },
-            test: self.test,
         }
     }
 

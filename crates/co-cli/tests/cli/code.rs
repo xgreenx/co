@@ -319,7 +319,8 @@ fn a_word_names_a_file_a_line_or_an_item() -> Outcome {
     Ok(())
 }
 
-/// Breaks: print more than a session shows of one output; or leave a caller of many without its line or its count.
+/// Breaks: print more than a session shows of one output; leave a caller of many without its line or its count; or print
+/// the outline of a file without an end.
 #[test]
 fn callers_without_room_stand_as_a_line() -> Outcome {
     let caller = |nth: usize| {
@@ -363,6 +364,14 @@ fn callers_without_room_stand_as_a_line() -> Outcome {
             .ok()
     });
     assert_eq!(whole + lines + more.unwrap_or_default(), 300, "{text}");
+
+    let many: Vec<Of<'_>> = (0..500)
+        .map(|_| Of("called", "src/main.rs", [1, 1, 1], false, false, &[]))
+        .collect();
+    world.keeps(&many)?;
+    let outline = world.code(&["main.rs"])?.stdout;
+    assert_eq!(outline.matches("`called`").count(), 400, "{outline}");
+    assert!(outline.ends_with("- 100 more\n"), "{outline}");
     Ok(())
 }
 
@@ -407,6 +416,8 @@ fn the_names_of_a_search_are_read_from_its_command() {
         ),
         ("grep -n 'pub(crate) fn start(' a.rs", vec!["start"]),
         ("grep -rn '\\bread_all\\b' .", vec!["read_all"]),
+        ("grep -rn begins_at .", vec!["begins_at"]),
+        ("grep -rn '\\bbegins_at\\b' .", vec!["begins_at"]),
         ("grep -n error run.log", vec![]),
         ("grep -rn 'no such file' src", vec![]),
         ("ls src | grep read_all", vec![]),
