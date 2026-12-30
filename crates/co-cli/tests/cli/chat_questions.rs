@@ -32,7 +32,6 @@ use co_cli::cmd::slack::{
 };
 use co_core::{
     Build,
-    ChatMessage,
     Clock as _,
     Config,
     KeptBack,
