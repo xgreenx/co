@@ -74,14 +74,12 @@ impl SummaryArgs {
         let Some(body) = body else {
             place.lets_read("co summary", id)?;
             let said = SummaryOf::read(&**place.reader()?, id, named)?;
-            return Ok(ctx.out.print(format_args!("{said}\n"))?);
+            return ctx.out.print(format_args!("{said}\n"));
         };
         let text = body.read()?;
         let mut co = place.acting(place.store(checked)?)?;
         let row = co.sum_up(id, named, &text)?;
-        Ok(ctx
-            .out
-            .print(format_args!("{row}: its summary stands.\n"))?)
+        ctx.out.print(format_args!("{row}: its summary stands.\n"))
     }
 
     /// The same of `named`.
@@ -97,25 +95,24 @@ impl SummaryArgs {
         let place = &ctx.company;
         let reader = place.reader()?;
         let unnamed = named.to_string();
-        let action = named.key(&reader, &*reader.roster()?)?;
+        let action = named.key(reader, &*reader.roster()?)?;
         let action =
             action.ok_or_else(|| Refusal::new(format!("{unnamed} names no action.")))?;
         let Some(body) = body else {
-            if let Some(task) = action.task(&reader)? {
+            if let Some(task) = action.task(reader)? {
                 place.lets_read("co summary", &task.id.parse()?)?;
             }
-            let said = SummaryOf::of_action(&reader, &action)?;
+            let said = SummaryOf::of_action(reader, &action)?;
             let said = said.ok_or_else(|| {
                 Refusal::new(format!("nobody wrote a summary of {action}."))
             })?;
-            return Ok(ctx.out.print(format_args!("{said}\n"))?);
+            return ctx.out.print(format_args!("{said}\n"));
         };
         let text = body.read()?;
         let mut co = place.acting(place.store(checked)?)?;
         co.sum_up_action(&action, &text)?;
-        Ok(ctx
-            .out
-            .print(format_args!("{action}: its summary stands.\n"))?)
+        ctx.out
+            .print(format_args!("{action}: its summary stands.\n"))
     }
 }
 

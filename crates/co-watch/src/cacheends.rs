@@ -120,8 +120,11 @@ impl fmt::Display for SumUp<'_> {
 }
 
 impl Running {
-    /// Those of `open`, by the name of the conversation.
-    fn all(open: Vec<HeldAction>) -> BTreeMap<String, Running> {
+    /// Those of `open`, by the name of the conversation, as far as a task of `store` can keep a summary of them.
+    fn all(
+        open: Vec<HeldAction>,
+        store: &ReadStore,
+    ) -> Result<BTreeMap<String, Running>, PassError> {
         let mut running: BTreeMap<String, Running> = BTreeMap::new();
         for held in open {
             let HeldAction {
@@ -148,6 +151,7 @@ impl Running {
                     },
                 last: Some(last),
             }) = known_by.into_iter().next()
+                && action.task(store)?.is_some()
             {
                 let one = running.entry(conversation).or_insert_with(|| Running {
                     session,
@@ -157,7 +161,7 @@ impl Running {
                 one.actions.push(action);
             }
         }
-        running
+        Ok(running)
     }
 
     /// When the first of the summaries of its actions was written; none where one has none.
@@ -223,7 +227,7 @@ impl<C: Idling> Duty for CacheEnds<C> {
         let store = self.store.reading();
         let conversations = Conversations::of(&self.home, &self.id, &self.build)?;
         let roster = store.roster()?;
-        let running = Running::all(conversations.open(store, &roster)?);
+        let running = Running::all(conversations.open(store, &roster)?, store)?;
         asked.retain(|name, _| running.contains_key(name));
         // A call from now on keeps its conversation in the cache for longer than that.
         let mut next = now + rest.cached.saturating_sub(before).max(LOOK);

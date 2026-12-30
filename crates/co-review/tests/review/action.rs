@@ -75,7 +75,7 @@ fn who_was_given_an_action_last_says_how_far_it_is() -> Outcome {
         desk.hire(key, "developer", "claude")?;
     }
     desk.write_as("developer", linked())?;
-    let review: Action = "developer/review/acme/shop#9".parse()?;
+    let review = Action::review("developer", pull(URL).into());
     let read = || SummaryOf::of_action(desk.store().reading(), &review);
     assert!(desk.co("dev-one").sum_up_action(&review, "Mine.").is_err());
     desk.co("dev-one").given_to("c-1", [review.clone()])?;

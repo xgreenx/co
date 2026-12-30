@@ -8,7 +8,10 @@ use std::{
         OpenOptions,
     },
     io::Write as _,
-    sync::Arc,
+    sync::{
+        Arc,
+        LazyLock,
+    },
     time::Duration,
 };
 
@@ -52,7 +55,9 @@ use crate::duties::Desk;
 const DEVELOPER: &str = "local_developer";
 const NAME: &str = "7d0c1f9e-5b2a-4c3d-8e4f-000000000001";
 const WORK: &str = "developer/work/T-0001/A";
-const REVIEW: &str = "developer/review/acme/shop#9";
+/// The review of the request that the task links.
+static REVIEW: LazyLock<String> =
+    LazyLock::new(|| Action::review("developer", pull(URL).into()).to_string());
 const RULE: &str =
     "for = []\nafter = 13\nlatest = 15\n[rest]\nover = 100000\ncached = \"1h\"\n";
 const MINUTE: Duration = Duration::from_secs(60);
@@ -85,7 +90,7 @@ impl Case {
             build: TempDir::new()?,
         };
         case.rules("summed_before = \"10m\"\n")?;
-        case.given(DEVELOPER, NAME, &[WORK, REVIEW])?;
+        case.given(DEVELOPER, NAME, &[WORK, &REVIEW])?;
         case.turn("08:59:00", "09:00:00", 200_000)?;
         Ok(case)
     }
@@ -141,7 +146,7 @@ impl Case {
             text: "The lock is built.".to_owned(),
         };
         let review = ActionSummed {
-            action: REVIEW.to_owned(),
+            action: REVIEW.clone(),
             text: "The door is read.".to_owned(),
         };
         let mut bodies: Vec<Body> = vec![row.into()];
@@ -202,7 +207,7 @@ fn an_idle_chat_is_asked_shortly_before_its_cache_ends() -> Outcome {
         return Err(format!("{told:?}").into());
     };
     assert!(text.contains("ends at 2026-12-17T10:00:00+00:00"), "{text}");
-    for action in [WORK, REVIEW] {
+    for action in [WORK, &REVIEW] {
         let command = format!("\n- `co summary {action} --body-file -`");
         assert!(text.contains(&command), "{text}");
     }
@@ -241,7 +246,7 @@ fn a_summary_stands_until_the_next_prompt() -> Outcome {
 }
 
 /// Breaks: ask where the company does not say when; ask for a short conversation, which costs little to read again; ask for
-/// what is over; or ask a chat for what another one was given since.
+/// what is over, or for a review that no task keeps; or ask a chat for what another one was given since.
 #[test]
 fn nobody_is_asked_for_what_needs_no_summary() -> Outcome {
     let silent = Case::open()?;
@@ -259,11 +264,14 @@ fn nobody_is_asked_for_what_needs_no_summary() -> Outcome {
     over.desk
         .plan(&[("A. Check the alert", "dry-developer", "done")]);
     assert_eq!(over.pass("09:51:00", true)?.0.len(), 0);
+    let unlinked = Case::open()?;
+    unlinked.given(DEVELOPER, NAME, &["developer/review/acme/other#7"])?;
+    assert_eq!(unlinked.pass("09:51:00", true)?.0.len(), 0);
     let given_on = Case::open()?;
     given_on.given(
         "local_manager",
         "7d0c1f9e-5b2a-4c3d-8e4f-000000000002",
-        &[WORK, REVIEW],
+        &[WORK, &REVIEW],
     )?;
     assert_eq!(given_on.pass("09:51:00", true)?.0.len(), 0);
     Ok(())
