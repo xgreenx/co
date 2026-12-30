@@ -1,5 +1,5 @@
 - **A long output leaves its two ends in the conversation.** Where the settings show more than 30,000 characters of a
   command, `co hook post` leaves the first and the last 2,000 of a longer output, and the path of a file that holds all. What
-  `co pr take` prints stays whole where the command line holds nothing else.
+  `co pr take` prints stays whole where the command line holds nothing else but a `cd` before it.
 - `co settings check` refuses a `CO_OUTPUT_SHOWN` above `bashOutputMaxChars`: `co` would print more at once than a session
   shows.

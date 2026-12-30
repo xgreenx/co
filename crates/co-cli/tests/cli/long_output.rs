@@ -129,13 +129,18 @@ fn a_review_stays_whole_where_its_command_stands_alone() -> Result<(), Box<dyn E
         format!("co pr take {link}"),
         format!("$HOME/shop/bin/co pr take {link} --part 2\n"),
         format!("/opt/bin/co-current pr take {link}"),
+        format!("cd /work && co pr take {link}"),
     ];
     for command in alone {
         let read = desk.reads("toolu_1", &command, (&review, ""))?;
         assert!(read.is_none(), "{command}");
     }
     let joined = [
-        format!("cd /work && co pr take {link}"),
+        format!("cat log && co pr take {link}"),
+        format!("cd /work; cat log && co pr take {link}"),
+        format!("cd $(cat log) && co pr take {link}"),
+        format!("cd /work && cat log && co pr take {link}"),
+        format!("cd /work && co pr take {link} && cat log"),
         format!("co pr take {link}; cat log"),
         format!("co pr take {link} | cat - log"),
         format!("co pr take {link} & cat log"),

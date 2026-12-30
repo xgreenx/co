@@ -15,7 +15,10 @@ use serde::{
     Deserialize,
     Serialize,
 };
-use serde_json::Value;
+use serde_json::value::{
+    RawValue,
+    to_raw_value,
+};
 
 use crate::cmd::hook::{
     call::ToolInput,
@@ -32,14 +35,29 @@ const JOINS: &str = ";|&<>()`\n";
 /// The programs of co that print a review.
 const PROGRAMS: [&str; 2] = ["co", "co-current"];
 
-/// What a command answered. Whoever replaces it gives each field back, also one that a later Claude Code adds: it takes
-/// no answer of another shape.
+/// What a command answered, each field as it came. Whoever replaces it gives each one back, also one that a later Claude Code
+/// adds: it takes no answer of another shape.
 #[derive(Debug, Serialize, Deserialize)]
-pub(crate) struct Answered {
-    /// What it printed.
-    stdout: String,
-    #[serde(flatten)]
-    others: BTreeMap<String, Value>,
+#[serde(transparent)]
+pub(crate) struct Answered(BTreeMap<String, Box<RawValue>>);
+
+impl Answered {
+    /// The field with what the command printed.
+    const PRINTED: &str = "stdout";
+    /// The field that is there where Claude Code wrote the output to a file itself.
+    const FILE: &str = "persistedOutputPath";
+
+    /// What the command printed.
+    fn printed(&self) -> Option<String> {
+        serde_json::from_str(self.0.get(Answered::PRINTED)?.get()).ok()
+    }
+
+    /// The same answer, with `text` as what the command printed.
+    fn with(mut self, text: &str) -> Option<Answered> {
+        let text = to_raw_value(text).ok()?;
+        self.0.insert(Answered::PRINTED.to_owned(), text);
+        Some(self)
+    }
 }
 
 /// Claude Code's PostToolUse input, the fields that a long output needs.
@@ -68,16 +86,30 @@ impl LongInput {
         names.then(|| folder.join(format!("{id}.txt")))
     }
 
-    /// Whether the command line is one call of `co pr take` and nothing else, so that all it printed is a review.
+    /// Whether the command line is one call of `co pr take` and nothing else, so that all it printed is a review. A `cd` before
+    /// it prints nothing.
     fn takes_a_review(&self) -> bool {
         let line = self.tool_input.command.as_deref().unwrap_or_default();
         let line = line.trim();
-        let mut words = line.split_whitespace();
+        let call = match line.split_once("&&") {
+            Some((before, call)) if LongInput::is_cd(before) => call,
+            _ => line,
+        };
+        let mut words = call.split_whitespace();
         let program = words.next().and_then(|word| word.rsplit('/').next());
-        !line.contains(|one| JOINS.contains(one))
+        !call.contains(|one| JOINS.contains(one))
             && program.is_some_and(|program| PROGRAMS.contains(&program))
             && words.next() == Some("pr")
             && words.next() == Some("take")
+    }
+
+    /// Whether `command` goes to one folder and does nothing else.
+    fn is_cd(command: &str) -> bool {
+        let mut words = command.split_whitespace();
+        !command.contains(|one| JOINS.contains(one))
+            && words.next() == Some("cd")
+            && words.next().is_some()
+            && words.next().is_none()
     }
 }
 
@@ -97,32 +129,24 @@ impl Long {
         if text.len() <= Printed::LEAST {
             return None;
         }
-        let mut input: LongInput = serde_json::from_str(text).ok()?;
-        let is_told = input
-            .tool_response
-            .others
-            .contains_key("persistedOutputPath");
+        let input: LongInput = serde_json::from_str(text).ok()?;
         if input.tool_name != "Bash"
             || input.hook_event_name != Event::PostToolUse
-            || is_told
+            || input.tool_response.0.contains_key(Answered::FILE)
             || input.takes_a_review()
         {
             return None;
         }
         let file = input.file()?;
-        let output = &input.tool_response.stdout;
-        let cut = Long::cut(output, &file)?;
+        let output = input.tool_response.printed()?;
+        let answered = input.tool_response.with(&Long::cut(&output, &file)?)?;
         let written = Kept(&file).replace(output.as_bytes());
         written
             .inspect_err(|error| {
                 tracing::warn!(file = %file.display(), %error, "co hook post: a long output has no file, so it stands whole");
             })
             .ok()?;
-        input.tool_response.stdout = cut;
-        Some(Long {
-            answered: input.tool_response,
-            file,
-        })
+        Some(Long { answered, file })
     }
 
     /// The two ends of `output` around the path of its `file`; none where it is short.
