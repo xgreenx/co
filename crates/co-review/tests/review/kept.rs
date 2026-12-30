@@ -503,3 +503,32 @@ fn the_prepared_look_is_one_that_is_kept() -> Outcome {
     Held::at(&kept.last, &clone, (base, second), &diff)?;
     Ok(())
 }
+
+/// A file that is new, or that changed, is a rename once a later push deletes the one like it. Breaks: know a renamed file by
+/// the first line of its patch, or by its new path alone, and the text says of a file above that it is as it was.
+#[test]
+fn a_renamed_file_is_not_told_as_it_was() -> Outcome {
+    let old = function("one") + &function("two") + &function("three");
+    let changed = old.replace("two(4)", "changed(4)");
+    let later = changed.replace("one(7)", "later(7)");
+    for first in ["new.rs", "old.rs"] {
+        let case = Case::of(&[("old.rs", &old)])?;
+        let head = case.commit(&[(first, &changed)])?;
+        let (_, look) = case.reads(&head, Vec::new(), None)?;
+        fs::remove_file(case.path.join("old.rs"))?;
+        let next = case.commit(&[("new.rs", &later)])?;
+        let (told, look) = case.reads(&next, Vec::new(), Some(&look))?;
+        assert!(told.contains("rename to new.rs\n"), "{first}: {told}");
+        assert!(told.contains("+    later(7);\n"), "{first}: {told}");
+        assert!(!told.contains("as they were again"), "{first}: {told}");
+
+        fs::remove_file(case.path.join("new.rs"))?;
+        let last = case.commit(&[("old.rs", &old)])?;
+        let (told, _) = case.reads(&last, Vec::new(), Some(&look))?;
+        assert!(
+            told.contains("as they were again: new.rs, old.rs\n"),
+            "{told}"
+        );
+    }
+    Ok(())
+}
