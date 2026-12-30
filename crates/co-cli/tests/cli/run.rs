@@ -434,6 +434,32 @@ impl Case {
             .expect("a write");
     }
 
+    /// The chat of `member` runs a conversation that was given `actions`, the last of them after the others.
+    fn given(&self, member: &str, actions: &[&str]) {
+        let roster = self.folder.store().reading().roster().expect("the staff");
+        let session = &roster.member(member).expect("a member").session;
+        self.staff(Change::Began(Began {
+            at: at(),
+            session: session.clone(),
+            conversation: "c-1".to_owned(),
+            empty: true,
+        }));
+        for known in 1..=actions.len() {
+            let known = &actions[..known];
+            self.staff(Change::Holds(Holds {
+                at: at(),
+                session: session.clone(),
+                conversation: "c-1".to_owned(),
+                actions: known
+                    .iter()
+                    .map(|name| name.parse().expect("an action"))
+                    .collect(),
+                begun: known.len() == 1,
+                given: Vec::new(),
+            }));
+        }
+    }
+
     /// The task's plan: ada works on `Brakes` and `Wheels`, grace on `Lights`.
     fn plans(&self) {
         let plan = "| task | owner | after | points | feature | state |\n|---|---|---|---|---|---|\n\
@@ -934,38 +960,29 @@ fn a_run_records_its_adder_s_role_and_whether_they_send_it() {
     }
 }
 
-/// Breaks: look for the chat by the name of who adds the run, and no run knows the review that it was started from; or know no
-/// piece once the chat's conversation was given a second one.
+/// Breaks: look for the chat by the name of who adds the run, and no run knows the review that it was started from; know no
+/// piece once the chat's conversation was given a second one; or refuse the run where the plan of its row does not read.
 #[test]
-fn a_run_records_the_review_that_its_adder_s_chat_works_on() {
+fn a_run_records_the_piece_that_its_adder_s_chat_works_on() {
     let (company, case) = Case::scripted("away = \"away\"");
     company.at("away").script("#!/bin/sh\n").expect("a script");
-    let roster = case.folder.store().reading().roster().expect("the staff");
-    let session = roster.member("ada").expect("a member").session.clone();
-    case.staff(Change::Began(Began {
-        at: at(),
-        session: session.clone(),
-        conversation: "c-1".to_owned(),
-        empty: true,
-    }));
-    let [first, second] = [7, 8].map(|n| format!("developer/review/ada/engine#{n}"));
-    let known = [vec![&first], vec![&first, &second]];
-    for (id, (known, last)) in (1..).zip(known.into_iter().zip([&first, &second])) {
-        let action = |name: &String| name.parse().expect("an action");
-        case.staff(Change::Holds(Holds {
-            at: at(),
-            session: session.clone(),
-            conversation: "c-1".to_owned(),
-            begun: known.len() == 1,
-            actions: known.into_iter().map(action).collect(),
-            given: Vec::new(),
-        }));
+    let review = "developer/review/ada/engine#7";
+    let work = &format!("developer/work/{}/Brakes", case.task);
+    let runs = Runs::home(&Home::at(case.home.path())).expect("the queue");
+    let adds = |id: u64| {
         case.passes("ada", &["add", "--", "cargo", "test", "a_name"]);
         case.ended(id);
-        let runs = Runs::home(&Home::at(case.home.path())).expect("the queue");
-        let what = runs.one(id).expect("the run").entry.what;
-        assert_eq!(what.action.as_ref(), Some(last), "{id}");
-    }
+        runs.one(id).expect("the run").entry.what.action
+    };
+    case.plans();
+    case.given("ada", &[review]);
+    assert_eq!(adds(1).as_deref(), Some(review));
+    case.given("ada", &[review, work]);
+    assert_eq!(adds(2).as_ref(), Some(work));
+    let plan = case.folder.root().join(&case.task).join("plan.md");
+    fs::remove_file(&plan).expect("the plan");
+    fs::create_dir(&plan).expect("a folder in its place");
+    assert_eq!(adds(3), None);
 }
 
 /// Breaks: say of a run that starts in its folder that it takes the files as they are now; or say so where the other
@@ -3850,7 +3867,8 @@ fn hand_starts_a_named_script_past_the_stand_ins() {
     assert_eq!(case.journal(), "cargo build --release\n");
 }
 
-/// Break: read every task's log to compute `caller.leads` during `co run add`, read the staff log more than once, or
+/// Breaks: read every task's log to compute `caller.leads` during `co run add`, or to tell whether the review that its chat
+/// works on is over; read the staff log more than once; or
 /// scan all tasks when `--task` and `--row` name a row excepted from a partial hold.
 #[test]
 fn add_reads_no_task_logs_and_reads_the_staff_once() {
@@ -3905,6 +3923,14 @@ fn add_reads_no_task_logs_and_reads_the_staff_once() {
         (files, looks),
         (4, 0),
         "only staff/events.jsonl, the named task's plan.md and twice the file of the run before, zero task looks"
+    );
+
+    case.given("ada", &["developer/review/ada/engine#7"]);
+    let (_, looks) = counts(&["add", "--", "cargo", "test", "-p", "engine", "a_name"]);
+    case.ended(3);
+    assert_eq!(
+        looks, 0,
+        "whether the review is over is asked at the run's end"
     );
 }
 

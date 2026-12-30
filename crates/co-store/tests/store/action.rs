@@ -336,7 +336,8 @@ fn a_review_keeps_its_summary_and_its_holder_once_a_request_shows_it()
 type Takes<'a> = &'a [&'a [&'a String]];
 
 /// Breaks: tell the work on another row than the command names; drop the review from which a run names a row; tell no piece where
-/// the conversation was given more than one; tell one that is over, or that its member gave back; or look for the member by its session, which no command names.
+/// the conversation was given more than one; tell a row that is over, or that its member gave back; or look for the member by
+/// its session, which no command names.
 #[test]
 fn a_command_is_started_from_the_newest_open_piece_of_its_conversation()
 -> Result<(), Box<dyn Error>> {
