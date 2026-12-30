@@ -14,10 +14,16 @@ use co_command::git::{
 use co_core::{
     PullRequestRef,
     Refusal,
+    Repo,
 };
 use co_github::GitHub as _;
+use co_review::own_piece::ActOn;
 
-use crate::Company;
+use super::push_stop::Words;
+use crate::{
+    Company,
+    cmd::company::Taking,
+};
 
 impl Company<'_> {
     /// Why `call`, run in `cwd` by `git`, is refused as a push to the request whose review this conversation was begun for,
@@ -52,6 +58,49 @@ impl Company<'_> {
             "nothing was sent: this conversation was begun for the review of {pr}, and its approve would count for what its \
              author pushes here.{why} Take its row again, `co take <task> <row>`, and push it as the work."
         ))))
+    }
+
+    /// Refuses `call`, run in `cwd` by `git`, as a push of another piece than this chat works on. One that can't be placed goes on.
+    pub(crate) fn pushes_strange(
+        &self,
+        git: GitShim<'_>,
+        (call, cwd): (&GitCall, &Path),
+    ) -> Result<(), Refusal> {
+        let branches = self.branches_sent(git, (call, cwd)).unwrap_or_else(|error| {
+            tracing::debug!(%error, "which branches a push sends is not known, so it goes");
+            Vec::new()
+        });
+        match branches.is_empty() {
+            true => Ok(()),
+            false => self.in_its_chat(&ActOn {
+                branches,
+                ..ActOn::work()
+            }),
+        }
+    }
+
+    /// The branches that `call`, run in `cwd` by `git`, sends as its own work, each with its repository. None for what names no
+    /// branch, and for the push of a join, which goes to the request of others.
+    fn branches_sent(
+        &self,
+        git: GitShim<'_>,
+        (call, cwd): (&GitCall, &Path),
+    ) -> Result<Vec<(Repo, String)>, Refusal> {
+        let is_dry = PushWords::of(call).is_some_and(|push| push.is_dry());
+        let Words::Push(push) = Words::of(call, cwd) else {
+            return Ok(Vec::new());
+        };
+        if is_dry || Taking::told(self.env())?.is_some() {
+            return Ok(Vec::new());
+        }
+        let mut names = push.names(self)?;
+        names.retain(|name| !name.is_empty());
+        let (repos, _) = git.push_repos(call, push.remote.as_deref())?;
+        let branches = repos.iter().flat_map(|repo| {
+            let names = names.iter();
+            names.map(|name| (repo.clone(), name.clone()))
+        });
+        Ok(branches.collect())
     }
 
     /// Whether the push `call`, whose words are `push`, sets the branch of `pr`, by what git says that it would send.

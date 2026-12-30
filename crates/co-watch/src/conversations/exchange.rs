@@ -474,6 +474,14 @@ impl Conversations {
         })
     }
 
+    /// Whether the exchange of the chat of `session` began and does not end: the process that it ends came up again with the
+    /// conversation that it was to leave, as whoever asks from there shows.
+    pub fn is_stuck(&self, roster: &Roster, session: &str) -> Result<bool, Refusal> {
+        let moves: BTreeMap<String, Move> = self.under_way(MOVES)?;
+        let one = moves.get(session);
+        Ok(one.is_some_and(|one| !one.is_written(session, roster)))
+    }
+
     /// Where the conversation goes that lies in the chat of `session`.
     fn place_of(&self, session: &str, one: &Move) -> PathBuf {
         match &one.kept_by {
