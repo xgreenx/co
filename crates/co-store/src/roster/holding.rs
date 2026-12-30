@@ -205,6 +205,19 @@ impl Roster {
         self.by_session(owner).map(|_| owner)
     }
 
+    /// The actions of the conversation that the chat of each member runs, by the member's session: the one that it was given
+    /// last first, and those of one take in its order.
+    pub fn in_chats(&self) -> impl Iterator<Item = (&str, Vec<&Action>)> {
+        self.members().iter().filter_map(|member| {
+            let session = member.session.as_str();
+            let known = self.holdings.known.get(self.runs(session)?)?;
+            let known = Some(known).filter(|one| one.holds.session == session)?;
+            let mut actions: Vec<&Action> = known.holds.actions.iter().collect();
+            actions.sort_by_key(|action| Reverse(known.since.get(*action)));
+            Some((session, actions))
+        })
+    }
+
     /// What `conversation` knows in the chat of `session`.
     pub fn known_to(&self, session: &str, conversation: &str) -> &[Action] {
         let known = self.holdings.known.get(conversation);

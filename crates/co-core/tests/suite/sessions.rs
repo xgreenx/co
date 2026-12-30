@@ -23,6 +23,7 @@ use co_core::{
     Sessions,
     StaffList,
     StaffRow,
+    StoreJson,
     Wakes,
 };
 
@@ -386,7 +387,7 @@ fn the_list_prints_as_one_line_of_json() {
         staff: vec![idle, down],
     };
     assert_eq!(
-        list.to_json().expect("it writes"),
+        StoreJson { ascii: false }.write(&list).expect("it writes"),
         concat!(
             r#"{"v": 1, "staff": [{"session": "local_a", "name": "dev-1", "role": "developer", "hired": "2026-12-01", "#,
             r#""state": "idle", "unread": 2, "woke": "2026-12-12T03:00:05+00:00"}, {"session": "#,

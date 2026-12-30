@@ -29,7 +29,10 @@ use co_core::{
     Refusal,
     SessionRecords,
     Sha,
+    StaffList,
     StaffRoute,
+    StaffRow,
+    StoreJson,
     TEAM_LEAD,
     TaskId,
     WordId,
@@ -96,6 +99,10 @@ use co_staff::{
     wakes::Wakes,
 };
 use co_store::{
+    action::{
+        ChatsRoute,
+        InChat,
+    },
     called::called,
     raised::{
         TaskQuestions,
@@ -281,9 +288,52 @@ pub enum StaffCommand {
 /// `co staff list`.
 #[derive(Debug, Args)]
 pub struct ListArgs {
-    /// each member's session, name, role, hire time, state and unread count, as JSON
+    /// each member's session, name, role, hire time, state, unread count, and the action of its chat with what that waits
+    /// for, as JSON
     #[arg(long)]
     pub json: bool,
+}
+
+/// The staff list as `co staff list --json` prints it.
+#[derive(Serialize)]
+struct WithChats {
+    v: u32,
+    staff: Vec<WithChat>,
+}
+
+/// A member with what its chat holds.
+#[derive(Serialize)]
+struct WithChat {
+    #[serde(flatten)]
+    member: StaffRow,
+    /// The action of its chat, in a few words; left out where no chat of it holds one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    action: Option<String>,
+    /// What that waits for; left out where the move is the member's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    waits: Option<String>,
+}
+
+impl WithChats {
+    /// `list` with what `chats` tells, by session.
+    fn of(list: StaffList, chats: &BTreeMap<String, InChat>) -> WithChats {
+        let staff = list.staff.into_iter().map(|member| {
+            let chat = chats.get(&member.session);
+            WithChat {
+                action: chat.map(|chat| chat.action.act.short()),
+                waits: chat.and_then(|chat| chat.waits.clone()),
+                member,
+            }
+        });
+        WithChats {
+            v: list.v,
+            staff: staff.collect(),
+        }
+    }
+
+    fn to_json(&self) -> Result<String, serde_json::Error> {
+        StoreJson { ascii: false }.write(self)
+    }
 }
 
 impl CliCommand for StaffArgs {
@@ -327,7 +377,13 @@ impl CliCommand for StaffArgs {
                 let staff =
                     daemon::ask::<StaffRoute>(ctx.company.daemon()?, &(), ANSWER)?;
                 let printed = if list.json {
-                    staff
+                    let chats =
+                        daemon::ask::<ChatsRoute>(ctx.company.daemon()?, &(), ANSWER)
+                            .unwrap_or_else(|error| {
+                                tracing::warn!(%error, "co staff list: what each chat holds did not read, so the list says nothing of it");
+                                BTreeMap::new()
+                            });
+                    WithChats::of(staff, &chats)
                         .to_json()
                         .map_err(|e| Refusal::new(format!("co staff list: {e}")))?
                         + "\n"
