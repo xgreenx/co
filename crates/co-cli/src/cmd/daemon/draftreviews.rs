@@ -100,8 +100,16 @@ impl Duty for DraftReviews {
         let mut tells = Vec::new();
         for (name, session) in members {
             let folder = self.work.join(name);
-            let forms = ReviewForm::of_drafts(&folder).of(&folder);
-            for (path, form) in forms.map_err(Refusal::of)? {
+            let forms = match ReviewForm::of_drafts(&folder) {
+                Ok(forms) => forms,
+                Err(error) => {
+                    tracing::warn!(%error, folder = %folder.display(), "draft-reviews: a member's forms do not read, and are passed over");
+                    let heard = before.iter().filter(|path| path.starts_with(&folder));
+                    told.0.extend(heard.cloned());
+                    continue;
+                }
+            };
+            for (path, form) in forms {
                 let heard = before.contains(&path);
                 match self.drafts.is_draft(&form.request) {
                     // The next time that it is ready is another one.

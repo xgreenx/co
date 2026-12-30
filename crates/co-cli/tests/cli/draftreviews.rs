@@ -9,7 +9,10 @@ use std::{
     sync::{
         Arc,
         Mutex,
+        mpsc,
     },
+    thread,
+    time::Duration,
 };
 
 use co_cli::cmd::daemon::draftreviews::{
@@ -47,7 +50,14 @@ use co_watch::duty::{
     Tell,
 };
 use jiff::Timestamp;
+use nix::{
+    sys::stat::Mode,
+    unistd::mkfifo,
+};
 use tempfile::TempDir;
+
+/// How long a pass may take that waits on nothing.
+const PASS: Duration = Duration::from_secs(20);
 
 /// Whether the one request is a draft, as a test sets it.
 #[derive(Clone, Default)]
@@ -156,6 +166,60 @@ fn a_reviewer_hears_once_that_the_request_of_their_form_is_ready() {
     form.write(&path).expect("written");
     assert_eq!(case.hears(&mut told, Some(false)), []);
     assert_eq!(told, DraftReviewsTold::default());
+}
+
+/// Breaks: open a pipe among the forms as a file, which waits for a writer for good.
+#[test]
+fn a_pipe_among_the_forms_holds_no_pass() {
+    let case = Case::new();
+    let task = "T-0001".parse().expect("a task");
+    let form = words("a race").form(task, &pull(URL), None);
+    let path = case.form(None);
+    form.expect("a form").write(&path).expect("written");
+    mkfifo(&path.with_file_name("a-pipe.json"), Mode::S_IRUSR).expect("a pipe");
+    *case.stands.0.lock().whole() = Some(false);
+
+    let mut duty = case.duty();
+    let (done, passed) = mpsc::channel();
+    thread::spawn(move || {
+        let told = duty.pass(&mut DraftReviewsTold::default(), Timestamp::UNIX_EPOCH);
+        done.send(told.expect("a pass"))
+    });
+    let sent = passed.recv_timeout(PASS).expect("a pass that ends");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+}
+
+/// Breaks: fail the pass for each member where the forms of one do not read; or forget what that one heard, and tell it again.
+#[test]
+fn a_member_whose_forms_do_not_read_is_passed_over() {
+    let case = Case::new();
+    let hired = hired(AT, "local_reviewer", "reviewer", "reviewer");
+    let store = case.tasks.store();
+    store
+        .log(FOLDER, "staff", |_| {
+            Ok::<_, StoreError>(vec![hired.clone()])
+        })
+        .expect("the staff's log");
+    let form = words("a race").form("T-0001".parse().expect("a task"), &pull(URL), None);
+    let form = form.expect("a form");
+    form.write(&case.form(None)).expect("written");
+    let mut told = DraftReviewsTold::default();
+    assert_eq!(case.hears(&mut told, Some(false)).len(), 1);
+
+    let forms = case.home.path().join("work/auditor/forms");
+    let aside = forms.with_file_name("aside");
+    fs::rename(&forms, &aside).expect("moved");
+    fs::write(&forms, "no folder").expect("a file in its place");
+    let other =
+        ReviewForm::path(&case.home.path().join("work/reviewer"), &pull(URL), None);
+    form.write(&other).expect("written");
+    let sent = case.hears(&mut told, Some(false));
+    let addresses: Vec<&str> = sent.iter().map(|tell| tell.address.as_str()).collect();
+    assert_eq!(addresses, ["local_reviewer"]);
+
+    fs::remove_file(&forms).expect("the file");
+    fs::rename(&aside, &forms).expect("moved back");
+    assert_eq!(case.hears(&mut told, Some(false)), [], "heard already");
 }
 
 /// Breaks: lose what an earlier version kept; read a position's words as the member's own; write over a form that lies there;
