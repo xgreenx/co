@@ -284,7 +284,7 @@ fn the_files_of_submodules_stand_in_the_one_tree() -> Outcome {
     Ok(())
 }
 
-/// Break: leave the locks of a git that was killed, or say that a folder holds a tree before all of it is there.
+/// Break: leave the locks of a git that was killed or the settings that a run wrote, or say that a folder holds a tree before all of it is there.
 #[test]
 fn a_run_that_was_cut_leaves_a_folder_for_the_next() -> Outcome {
     let bench = Bench::new()?;
@@ -299,9 +299,10 @@ fn a_run_that_was_cut_leaves_a_folder_for_the_next() -> Outcome {
     let pack = Pack::of(&clone, &second, folder.held(), &bench.system)?;
     let half = pack.bytes[..pack.bytes.len() / 2].to_vec();
     assert!(folder.lay(&pack.tree, half).is_err());
-    for lock in ["index.lock", "HEAD.lock"] {
+    for lock in ["config.lock", "index.lock", "HEAD.lock"] {
         runs.put(&format!(".git/{lock}"), "")?;
     }
+    runs.put(".git/config", "[broken")?;
     assert_eq!(RunFolder::open(&runs, &bench.system)?.held(), Some(&first));
     bench.brings(&second, "runs")?;
     assert_eq!(fs::read_to_string(runs.join("two.txt"))?, "two\n");

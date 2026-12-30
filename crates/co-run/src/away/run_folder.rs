@@ -23,8 +23,8 @@ use crate::lent::{
     LentRepo,
 };
 
-/// What a git that was killed leaves below `.git`, and each later one stops at.
-const LOCKS: [&str; 2] = ["index.lock", "HEAD.lock"];
+/// What each later git stops at below `.git`: the locks of one that was killed, and settings that a run may have damaged.
+const STOPS: [&str; 4] = ["config", "config.lock", "index.lock", "HEAD.lock"];
 
 /// Who made the commit of a run's files, and when: the same files are the same commit, so a build script that asks for it
 /// builds nothing anew.
@@ -71,14 +71,14 @@ impl<'a> RunFolder<'a> {
         runner: &'a dyn CommandRunner,
     ) -> Result<RunFolder<'a>, RunFolderError> {
         fs::create_dir_all(top).map_err(RunFolderError::at(top))?;
-        for lock in LOCKS {
-            let lock = top.join(".git").join(lock);
-            fs::remove_file(&lock)
+        for stop in STOPS {
+            let stop = top.join(".git").join(stop);
+            fs::remove_file(&stop)
                 .if_there()
-                .map_err(RunFolderError::at(&lock))?;
+                .map_err(RunFolderError::at(&stop))?;
         }
         let empty = LentRepo::empty(runner, DEADLINE)?;
-        // One that is whole stays as it is.
+        // One that is there gets new settings and keeps all else.
         let made = ["init", "--quiet", "--template="];
         empty.asks_in(top, &made)?.checked()?;
         let (borrows, commit) = empty.borrows_of(top)?;
