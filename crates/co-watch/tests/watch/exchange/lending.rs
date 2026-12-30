@@ -367,6 +367,28 @@ fn a_member_at_rest_gets_no_conversation() -> Outcome {
     Ok(())
 }
 
+/// The message about what the chat read did not go out. Break: date the way back anew, which ends each stop that a person gave
+/// the chat since.
+#[test]
+fn a_way_back_that_is_told_again_is_dated_once() -> Outcome {
+    let mut case = Case::left()?;
+    assert_eq!(case.pass(LATE)?.len(), 1);
+    case.turn("12:52:10")?;
+    case.set(|state| state.read = MESSAGE.parse().into_iter().collect());
+    let laid = |case: &Case| -> Outcome<_> {
+        let roster = case.folder.store().reading().roster()?;
+        Ok(roster.laid.get(READER.session).copied())
+    };
+    let told = case.told.clone();
+    assert_eq!(case.pass("2026-12-17T12:53:00Z")?.len(), 1);
+    let first = laid(&case)?;
+    // A person stops the chat at 12:53:30, and the message is told again.
+    case.told = told;
+    assert_eq!(case.pass("2026-12-17T12:54:00Z")?.len(), 1);
+    assert_eq!(laid(&case)?, first);
+    Ok(())
+}
+
 /// Another chat's conversation of the same action comes to the store meanwhile. Break: refuse the way back for it, and the
 /// reader's chat has no conversation; or lose the older one.
 #[test]

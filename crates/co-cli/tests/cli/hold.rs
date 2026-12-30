@@ -1318,6 +1318,35 @@ fn a_stop_in_a_lent_conversation_holds_no_chat_that_has_it() {
     assert_eq!(case.hearing().stop_line(&developer), None);
 }
 
+/// The word that a loan is over is written once more where the message about it did not go out. Break: let that end a stop that a
+/// person gave to the chat since it has its own conversation back.
+#[test]
+fn a_second_word_that_a_loan_is_over_ends_no_stop() {
+    let case = Case::new();
+    case.hire();
+    let lent = |ago, actions: &[&str]| {
+        case.writes(Change::Lent(Lent {
+            at: (Timestamp::now() - SignedDuration::from_secs(ago)).into(),
+            session: "local_developer".to_owned(),
+            folder: "/dev".to_owned(),
+            actions: actions
+                .iter()
+                .map(|one| one.parse().expect("a row"))
+                .collect(),
+        }));
+    };
+    let developer = "local_developer".parse().expect("a session");
+    lent(180, &["developer/work/T-0001/Menu"]);
+    lent(120, &[]);
+    case.stop(SignedDuration::from_secs(60));
+    assert!(case.hearing().stop_line(&developer).is_some(), "it stands");
+    lent(0, &[]);
+    assert!(
+        case.hearing().stop_line(&developer).is_some(),
+        "it stands still"
+    );
+}
+
 /// Breaks: end a person's stop by a line that a member writes of its conversation, whatever moment that names; or by the first
 /// line of a conversation that ran before.
 #[test]

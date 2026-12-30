@@ -799,11 +799,13 @@ impl Roster {
                 self.folders
                     .insert(lent.session.clone(), lent.folder.clone());
                 // A person's stop came along with the conversation, given to whoever ran it then.
-                self.laid.insert(lent.session.clone(), lent.at);
                 match lent.actions.is_empty() {
-                    true => self.lent.remove(&lent.session),
-                    false => self.lent.insert(lent.session.clone(), lent),
-                };
+                    true => drop(self.lent.remove(&lent.session)),
+                    false => {
+                        self.laid.insert(lent.session.clone(), lent.at);
+                        self.lent.insert(lent.session.clone(), lent);
+                    }
+                }
             }
             Change::Revoked { at, entry, words } => {
                 let revoke = Prompted {
