@@ -1,5 +1,6 @@
 //! The ringer, `co msg ring`: it rings each member that has daemon messages it was not yet rung for, and resumes a
-//! down member's session headless through a [`Waker`], in the Claude conversation it keeps as that member's last.
+//! down member's session headless through a [`Waker`], in the Claude conversation it keeps as that member's last. A
+//! member's chat whose process ended is first called through a chat that runs ([`calls`]).
 
 use std::{
     cell::OnceCell,
@@ -64,6 +65,9 @@ use crate::state::{
     StateFile,
 };
 
+use calls::Called;
+
+pub mod calls;
 mod notices;
 
 /// How long a member whose wake failed waits before the next one, so a failure that repeats is not retried every tick.
@@ -177,7 +181,7 @@ pub struct Ringer {
 }
 
 /// The ringer's state, saved, and what it keeps for this run alone.
-struct Kept {
+pub(crate) struct Kept {
     file: StateFile<RingState>,
     state: RingState,
     /// When each member's last wake failed.
@@ -265,6 +269,13 @@ pub struct RingState {
     /// wake of the member read no more.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub large: BTreeMap<CompanySession, u64>,
+    /// By member's session, the Claude conversation its chat in the app last ran, which the app starts it in again. A
+    /// headless wake that went on in another leaves it as it is.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub chats: BTreeMap<CompanySession, SessionId>,
+    /// By member's session, the calls of its chat since that last ran.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub called: BTreeMap<CompanySession, Called>,
 }
 
 /// A wake not ended yet, as the ringer claimed it, and once its claude started, that process.
@@ -448,7 +459,7 @@ impl RingState {
     }
 
     /// Notes each Claude member's conversation its newest live record in `records` names, `alive` telling which
-    /// records live and `claude` which sessions are Claude members.
+    /// records live and `claude` which sessions are Claude members, and that its chat runs it, where no wake does.
     fn note(
         &mut self,
         records: &Sessions,
@@ -469,9 +480,15 @@ impl RingState {
             }
         }
         for (member, record) in newest {
-            if let Some(conversation) =
-                record.session_id.as_deref().and_then(|id| id.parse().ok())
+            if let Some(conversation) = record
+                .session_id
+                .as_deref()
+                .and_then(|id| id.parse::<SessionId>().ok())
             {
+                let chat = record.host_session_id.as_deref() == Some(member.as_str());
+                if chat && !self.wakes.contains_key(&member) {
+                    self.chats.insert(member.clone(), conversation.clone());
+                }
                 self.resumed.insert(member, conversation);
             }
         }
@@ -535,6 +552,8 @@ struct Found {
     /// Whether it is for overdue notices alone.
     late: bool,
     oldest: MessageId,
+    /// Whether its member's chat, once called, goes on in the wake's conversation.
+    chat: bool,
     wake: Wake,
 }
 
@@ -608,7 +627,8 @@ impl Ringer {
     /// may cover nor ends a wake no hold covers, and with no session records read it wakes no member whose session may
     /// run. Otherwise it rings each due member's live session or launcher for the
     /// messages it was not yet rung for, and claims a wake for each down Claude member with messages it was not yet
-    /// woken for, while fewer than [`WAKES_AT_ONCE`] run. An overdue notice wakes a down member that takes work, and
+    /// woken for, while fewer than [`WAKES_AT_ONCE`] run. One whose chat goes on in the wake's conversation is called
+    /// in place of the wake, as long as a call can start it. An overdue notice wakes a down member that takes work, and
     /// rings no live session. A live session that sits idle on what it was rung for is rung a second time, and then the
     /// messages' senders are told; one idle after a turn its plan's limit ended is told to go on once the plan answers.
     /// Both wait [`IDLE_LIMIT`], which the loop's minute tick finds past. It reads the staff once, and the cuts once a
@@ -646,6 +666,7 @@ impl Ringer {
             |record| self.processes.alive(record),
             |member| staff.is_member(member) && staff.is_claude(member),
         );
+        self.answered(&mut kept, &records);
         for Owed {
             name,
             session,
@@ -715,7 +736,9 @@ impl Ringer {
             let fresh: Vec<MessageId> =
                 wakes.into_iter().filter(|id| !woken.contains(id)).collect();
             let failed = kept.failed.get(&member);
+            let called = kept.state.called.get(&member);
             if fresh.is_empty()
+                || called.is_some_and(|called| called.waits(self.clock.now()))
                 || cuts.get_or_init(|| self.processes.cuts()).cut(&member)
                 || failed.is_some_and(|at| self.clock.now().duration_since(*at) < RETRY)
             {
@@ -737,6 +760,7 @@ impl Ringer {
             found.push(Found {
                 late: !fresh.iter().any(|id| ids.contains(id)),
                 oldest: fresh[0],
+                chat: !empty && kept.state.chats.get(&member) == Some(&claude),
                 wake: Wake {
                     member,
                     claude,
@@ -747,9 +771,14 @@ impl Ringer {
             });
         }
         found.sort_by_key(|f| (f.late, f.oldest));
-        for Found { wake, .. } in found {
-            if kept.state.wakes.len() >= WAKES_AT_ONCE {
+        for Found { wake, chat, .. } in found {
+            let now = self.clock.now();
+            let starting = kept.state.called.values().filter(|one| one.waits(now));
+            if kept.state.wakes.len() + starting.count() >= WAKES_AT_ONCE {
                 break;
+            }
+            if chat && self.call(&mut kept, &records, &wake.member) {
+                continue;
             }
             kept.state.wakes.insert(
                 wake.member.clone(),
@@ -775,6 +804,7 @@ impl Ringer {
         } else {
             Vec::new()
         };
+        let uncalled = self.uncalled(&kept);
         if let Err(error) = kept.save() {
             for wake in &tick.wakes {
                 kept.forget(wake);
@@ -788,6 +818,9 @@ impl Ringer {
         }
         for (member, since) in stopped {
             self.go_on(&member, since);
+        }
+        for member in uncalled {
+            self.tell_uncalled(&member);
         }
         Ok(tick)
     }
@@ -930,7 +963,8 @@ impl Ringer {
         saved.map(|_| ran)
     }
 
-    /// The next time a timed rule changes what a tick does: a failed wake's retry, a running wake's time limit, the
+    /// The next time a timed rule changes what a tick does: a failed wake's retry, a running wake's time limit, the end
+    /// of a called chat's time to start, the
     /// kill of a wake the owner's hold asked to end. One that came since the last tick began is due now; one before it
     /// was answered by that tick. None while no such time is left.
     pub fn next(&self) -> Option<Timestamp> {
@@ -948,7 +982,11 @@ impl Ringer {
                     .checked_add(HOLD_GRACE)
                     .ok()
             });
-            (kept.ticked, retries.chain(limits).chain(kills).collect())
+            let calls = kept.state.called.values().filter_map(Called::over);
+            (
+                kept.ticked,
+                retries.chain(limits).chain(kills).chain(calls).collect(),
+            )
         };
         timed
             .into_iter()
