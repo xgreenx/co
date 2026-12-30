@@ -21,6 +21,7 @@ use co_cli::cmd::slack::{
 };
 use co_core::{
     ChatTaskId,
+    Chatted,
     Clock as _,
     KeptBack,
     PrLinked,
@@ -164,6 +165,43 @@ fn only_a_tasks_lead_and_the_manager_speak_in_its_thread() -> Outcome {
     assert_eq!(desk.says(DEVELOPER, &id, "Blue?")?, no(&id));
     assert_eq!(desk.says(LEAD, &id, "Blue?")?, None);
     assert_eq!(desk.said()?, ["Which door?", "Blue?"]);
+    Ok(())
+}
+
+/// Break: name a message of a task that took several by its number alone, which is let go after a month.
+#[test]
+fn a_row_names_the_message_whose_work_it_does() -> Outcome {
+    let desk = Desk::open()?;
+    let id = desk.office.opens(&message(1))?.to_string();
+    desk.tasks().hand(&words(ADA, 2, 2, "Paint the wall"))?;
+    let handed = desk.tasks().file.read()?;
+    let second = handed.given().last().ok_or("nobody gave it")?.id;
+    let of_wall = Chatted {
+        row: Some("Wall".to_owned()),
+        ..handed.chatted(second)?
+    };
+    desk.office.writes(&id, of_wall)?;
+    let refused = desk.says(MANAGER, &id, "Blue?")?.ok_or("it was said")?;
+    assert!(refused.contains(&format!("{id}/<row>")), "{refused}");
+    let door = format!("{id}/Door");
+    assert_eq!(
+        desk.says(MANAGER, &door, "Blue?")?,
+        Some(format!("nobody named {door} for a message of the chat."))
+    );
+    assert_eq!(desk.says(MANAGER, &format!("{id}/Wall"), "Blue?")?, None);
+    let threads: Vec<_> = desk
+        .hears()?
+        .into_iter()
+        .filter_map(|what| match what {
+            NewsKind::Task(TaskNews {
+                thread,
+                kind: TaskNewsKind::Says { .. },
+                ..
+            }) => Some(thread),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(threads, [message(2)]);
     Ok(())
 }
 
