@@ -152,6 +152,9 @@ const LEAD: &str = "local_team-lead";
 const LEADS: &str = pr!(12);
 const OLDEST: &str = pr!(5);
 
+/// What has a change go into an open request of its files below the numbers too.
+const SAME_FILES: &str = "same_files = true";
+
 /// The text of one that neither helps an open request nor goes into one.
 const LAST: &str = "Waits: each merges within minutes";
 
@@ -904,7 +907,8 @@ fn drafts(n: u64, file: &str) -> OpenPull {
     }
 }
 
-/// Breaks: open a request beside one that changes the same file, a draft too; send one into another that has nothing or little of it,
+/// Breaks: send a change into the request of its files where the repository's row does not ask for that; open one beside a request
+/// that changes the same file where it does, a draft too; send one into another that has nothing or little of it,
 /// or that says why it needs its own; or say nothing of how the two become one.
 #[test]
 fn a_change_goes_into_the_open_request_that_fits_it() {
@@ -912,6 +916,9 @@ fn a_change_goes_into_the_open_request_that_fits_it() {
         let fits_draft = fits.draft;
         let crowding = Crowding::new(vec![fits]);
         let judge = &crowding.judge;
+        assert_eq!(judge.refused(None, &["a.rs"], ""), None, "no rule says so");
+        assert_eq!(judge.drafted(&["a.rs"], ""), None);
+        crowding.sets(SAME_FILES);
         let why = judge.refused(None, &["a.rs"], "").expect("one fits");
         assert!(
             why.contains("fits yours") && why.contains(&format!("`co pr join {LEADS}`")),
@@ -923,6 +930,7 @@ fn a_change_goes_into_the_open_request_that_fits_it() {
             files: ["a.rs", "x.rs", "y.rs"].map(str::to_owned).to_vec(),
             ..drafts(12, "")
         }]);
+        large.sets(SAME_FILES);
         let one_of_three = large.judge.drafted(&["a.rs", "b.rs", "c.rs"], "");
         assert_eq!(one_of_three, None, "it shares the least part");
         let wired = ["a.rs", "b.rs", "c.rs"];
@@ -930,6 +938,26 @@ fn a_change_goes_into_the_open_request_that_fits_it() {
         let why = judge.drafted(&["a.rs"], LAST);
         assert_eq!(why.is_some(), fits_draft, "its author says why");
     }
+}
+
+/// Breaks: send a change into the one of its files, though the repository has less than as many as it may; or name another at the
+/// limit than the one that has them.
+#[test]
+fn shared_files_choose_the_request_at_the_limit_alone() {
+    let three = [drafts(3, "a.rs"), drafts(4, "b.rs"), drafts(12, "c.rs")];
+    let crowding = Crowding::new(three.to_vec());
+    for (n, file) in [(3, "a.rs"), (4, "b.rs"), (12, "c.rs")] {
+        assert_eq!(crowding.judge.sends("oven", &[file], true), Some(n));
+        let two = three.iter().filter(|one| one.files != ["b.rs"]);
+        let below = Crowding::new(two.cloned().collect());
+        assert_eq!(below.judge.drafted(&[file], ""), None, "two drafts");
+    }
+    crowding.sets("most_drafts = 1000");
+    assert_eq!(crowding.judge.drafted(&["a.rs"], ""), None, "no limit");
+
+    let ready = [open(5, "a.rs"), open(6, "x.rs")];
+    let full = Crowding::new([&ready[..], &three].concat());
+    assert_eq!(full.judge.sends("oven", &["b.rs"], false), Some(4));
 }
 
 /// Breaks: join two changes that share less than half of the files of the smaller one, or only those that share one file.
@@ -941,6 +969,7 @@ fn a_change_that_shares_half_of_its_files_fits() {
             .to_vec(),
         ..drafts(12, "")
     }]);
+    crowding.sets(SAME_FILES);
     let judge = &crowding.judge;
     let two_of_four = judge.drafted(&["a.rs", "b.rs", "x.rs", "y.rs"], "");
     let why = two_of_four.expect("half of it");
@@ -954,6 +983,7 @@ fn a_change_that_shares_half_of_its_files_fits() {
 #[test]
 fn a_change_goes_into_the_open_request_of_its_feature() {
     let crowding = Crowding::new(vec![drafts(5, "e.rs"), drafts(12, "a.rs")]);
+    crowding.sets(SAME_FILES);
     let tasks = &crowding.desk.tasks;
     let plan = "| task | feature | owner | after | state |\n|---|---|---|---|---|\n\
                 | Oven: it bakes | Bread | dry-developer (took; was free (developer)) | | open |\n\
@@ -1278,6 +1308,7 @@ fn no_sentence_keeps_a_change_from_a_draft() {
         .refused_at(None, &["d.rs"], LAST, tip("oven", "a"));
     assert!(why.is_some_and(|why| why.contains("Do it now")));
     assert_eq!(crowding.in_line(), [""; 0]);
+    crowding.sets(SAME_FILES);
     let why = crowding.judge.drafted(&["c.rs"], LAST);
     assert!(why.is_some_and(|why| why.contains("fits yours")));
 }
@@ -1322,7 +1353,8 @@ fn a_draft_is_picked_by_its_files_and_not_its_size() {
         files: vec!["a.rs".to_owned(), "b.rs".to_owned()],
         ..drafts(3, "a.rs")
     };
-    let crowding = Crowding::new(vec![large, drafts(4, "a.rs")]);
+    let three = vec![large, drafts(4, "a.rs"), drafts(12, "c.rs")];
+    let crowding = Crowding::new(three);
     let into = crowding.judge.sends("oven", &["a.rs", "b.rs"], true);
     assert_eq!(into, Some(3));
 }
@@ -4229,7 +4261,7 @@ fn a_repository_s_row_says_how_many_may_be_ready() {
         &[
             row(
                 "acme/shop",
-                "most_ready = 9\nmost_drafts = 2\nmost_points = 13\nmost_joined = 5\nmost_lines = 700",
+                "most_ready = 9\nmost_drafts = 2\nsame_files = true\nmost_points = 13\nmost_joined = 5\nmost_lines = 700",
             ),
             row("acme/bank", ""),
         ]
@@ -4240,19 +4272,21 @@ fn a_repository_s_row_says_how_many_may_be_ready() {
         let Few {
             most,
             most_drafts,
+            same_files,
             limits,
         } = Few::of(&rows, &repo.parse().expect("a repository"));
         (
             most,
             most_drafts,
+            same_files,
             limits.points,
             limits.changes,
             limits.lines,
         )
     };
-    assert_eq!(few("Acme/shop"), (9, 2, 13, 5, 700));
-    assert_eq!(few("acme/bank"), (5, 3, 8, 3, 1500));
-    assert_eq!(few("acme/elsewhere"), (5, 3, 8, 3, 1500));
+    assert_eq!(few("Acme/shop"), (9, 2, true, 13, 5, 700));
+    assert_eq!(few("acme/bank"), (5, 3, false, 8, 3, 1500));
+    assert_eq!(few("acme/elsewhere"), (5, 3, false, 8, 3, 1500));
 }
 
 /// Breaks: tell the author of the oldest; name a younger one to join; leave its author out; tell at each pass; or end the
