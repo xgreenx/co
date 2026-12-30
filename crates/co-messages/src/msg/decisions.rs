@@ -47,6 +47,7 @@ use co_store::{
     Plan,
     action::Action,
     log::LogRow as _,
+    roster::Roster,
     settings::Settings,
     stamp::UtcDay as _,
     store::{
@@ -161,7 +162,7 @@ struct Look {
     /// The line of the last time; none for a member nothing was ever shown to.
     last: Option<DecisionsShown>,
     /// How far the conversation that its chat runs holds those wider than for one task: the least that a line tells of what runs
-    /// there. Where none does, or the chat keeps one conversation for all, as far as the member was shown them anywhere. None
+    /// there ([`StoreDecisions::least_mark`]). Where none does, or the chat keeps one conversation for all, as far as the member was shown them anywhere. None
     /// where it never was.
     wide: Option<u64>,
     /// Whether a line tells it of all that runs there.
@@ -253,24 +254,22 @@ impl StoreDecisions {
     fn look(&self, member: &CompanySession, now: Timestamp) -> Result<Look, Refusal> {
         let (ledger, log) = self.ledger()?;
         let exchanged = self.is_exchanged(member)?;
-        let (last, runs, marks) = self.room.read(|mailroom| {
+        let roster = self.store.roster()?;
+        let (last, runs, (least, is_marked)) = self.room.read(|mailroom| {
             let last = mailroom.decisions_shown(member.as_str()).cloned();
             let runs: Vec<Action> = mailroom.run_by(member.as_str()).cloned().collect();
-            let marks: Vec<Option<u64>> = match exchanged && !runs.is_empty() {
-                true => runs
-                    .iter()
-                    .map(|action| mailroom.wide_shown_at(member.as_str(), action))
-                    .collect(),
-                false => vec![last.as_ref().and_then(|last| last.wide)],
+            let marked = match exchanged && !runs.is_empty() {
+                true => StoreDecisions::least_mark(mailroom, &roster, (member, &runs)),
+                false => {
+                    let wide = last.as_ref().and_then(|last| last.wide);
+                    (wide, wide.is_some())
+                }
             };
-            (last, runs, marks)
+            (last, runs, marked)
         });
-        let is_marked = marks.iter().all(Option::is_some);
-        let least = marks.into_iter().flatten().min();
         let wide = least.or_else(|| last.as_ref()?.wide);
         let mut runs = runs.into_iter();
         let (mut rows, plans) = self.rows(member)?;
-        let roster = self.store.roster()?;
         let stopped = match &roster.hold {
             Some(hold) => {
                 rows.take_held(|task, row| hold.holds(task.as_str(), &row.to_string()))
@@ -296,6 +295,39 @@ impl StoreDecisions {
             stopped,
             plans,
         })
+    }
+
+    /// How far the conversation in which the chat of `member` runs `runs` holds the decisions wider than for one task, and
+    /// whether a line tells it of each of them. The least of these counts: one may have been told in another conversation. Where
+    /// one has no line, the newest of what ended in this conversation counts too.
+    fn least_mark(
+        mailroom: &Mailroom,
+        roster: &Roster,
+        (member, runs): (&CompanySession, &[Action]),
+    ) -> (Option<u64>, bool) {
+        let session = member.as_str();
+        let running = roster.running.get(session);
+        let known = running.map(|one| roster.known_to(session, &one.conversation));
+        let known = known.unwrap_or_default();
+        let mark = |action: &Action| {
+            mailroom.wide_shown_at(action, |shown_to| {
+                // What another member was shown lies in their own conversation of it, where they still have one.
+                let has_own = || {
+                    let mut all = roster.holding(action).into_iter();
+                    all.any(|one| one.session == shown_to)
+                };
+                shown_to == session || known.contains(action) && !has_own()
+            })
+        };
+        let marks: Vec<_> = runs.iter().map(mark).collect();
+        let is_marked = marks.iter().all(Option::is_some);
+        let ended = known
+            .iter()
+            .filter(|action| !is_marked && !runs.contains(action))
+            .filter_map(mark)
+            .max_by_key(|mark| mark.line);
+        let all = marks.into_iter().flatten().chain(ended);
+        (all.map(|mark| mark.up_to).min(), is_marked)
     }
 
     /// Whether the chat of `member`, which goes from piece to piece, runs none now. Any other one would wait for good.
