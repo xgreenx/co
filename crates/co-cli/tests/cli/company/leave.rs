@@ -114,8 +114,8 @@ fn a_take_prints_what_a_member_said_of_its_row_once() {
     assert!(!told.contains("the first page"), "{told}");
 }
 
-/// Breaks: ask a row given back for a question or a summary; let one that waits go without them; take both at once; or keep
-/// from the next member that the open request is theirs.
+/// Breaks: ask a row given back for a question; let one that waits go without its question, or ask for a summary of it; take
+/// both at once; or keep from the next member that the open request is theirs.
 #[test]
 fn a_row_is_given_back_with_one_sentence() {
     let case = Case::new();
@@ -128,9 +128,10 @@ fn a_row_is_given_back_with_one_sentence() {
     let row = format!("{task}/A");
     let bare = case.co("dev-9", &["leave", &row], "");
     assert_eq!(bare.code, Some(2), "{}", bare.err);
-    for needed in ["<WHAT>", "--why", "--done", "--clone"] {
+    for needed in ["<WHAT>", "--why", "--clone"] {
         assert!(bare.err.contains(needed), "{needed}: {}", bare.err);
     }
+    assert!(!bare.err.contains("--done"), "{}", bare.err);
     let both = case.co(
         "dev-9",
         &["leave", &row, "Which docs?", "--back", "The door."],
