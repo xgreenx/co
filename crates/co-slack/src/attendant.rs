@@ -273,6 +273,10 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         if steps.last().is_none_or(|last| last.step.is_last()) {
             return Ok(());
         }
+        // The news of it waits behind older news, and whoever was away may meet the message before it.
+        if self.team.is_forgotten(&message)? {
+            return self.forget(&message, now);
+        }
         if self.book().written_by(&heard.from, heard.time, MINUTE) > A_MINUTE {
             return self.done(&message, None, now);
         }

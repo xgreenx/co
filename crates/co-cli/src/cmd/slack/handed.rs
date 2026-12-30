@@ -321,7 +321,7 @@ impl Handed {
         terms: Terms<'_>,
         now: At,
     ) -> Result<Option<Asked>, Refusal> {
-        if self.forgotten.contains(&ask.message) {
+        if self.is_forgotten(&ask.message) {
             return Ok(None);
         }
         if let Some(before) = self
@@ -378,6 +378,11 @@ impl Handed {
         NewsId(self.next().number().into())
     }
 
+    /// Whether `message` is forgotten.
+    pub fn is_forgotten(&self, message: &ChatMessage) -> bool {
+        self.forgotten.contains(message)
+    }
+
     /// Whether somebody cancelled the task that `message` gave.
     fn is_cancelled(&self, message: &ChatMessage) -> bool {
         self.cancelled.iter().any(|cancel| cancel.task == *message)
@@ -422,7 +427,7 @@ impl Handed {
         opened: &[Opened],
         now: At,
     ) -> Result<Option<Handover>, Refusal> {
-        if self.forgotten.contains(&task.message) {
+        if self.is_forgotten(&task.message) {
             return Ok(None);
         }
         if let Some(given) = self

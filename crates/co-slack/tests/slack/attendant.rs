@@ -804,33 +804,44 @@ fn an_unclear_message_without_an_answer_stays_with_the_application() {
     assert_eq!(office.did(), [Did::Sorted { in_task: false }, Did::Replied]);
 }
 
-/// The news that it is forgotten comes before the message, or is still on its way. Breaks: have a model or the team read one that
-/// the news named; or only stay silent, and its words stay in the record.
+/// The news that it is forgotten comes before the message, waits behind older news, or the team forgets it while it is read.
+/// Breaks: have a model or the team read one that was forgotten before; or only stay silent, and its words stay in the record.
 #[test]
 fn a_message_that_the_team_had_forgotten_gets_no_answer_and_leaves_no_word() {
-    for (ask, is_told) in [
-        (Ask::Task, false),
-        (Ask::Question, false),
-        (Ask::Task, true),
-        (Ask::Question, true),
-        (Ask::Cancel, true),
+    enum When {
+        Told,
+        Before,
+        Meanwhile,
+    }
+    for (ask, when) in [
+        (Ask::Task, When::Meanwhile),
+        (Ask::Question, When::Meanwhile),
+        (Ask::Task, When::Told),
+        (Ask::Question, When::Told),
+        (Ask::Cancel, When::Told),
+        (Ask::Task, When::Before),
+        (Ask::Question, When::Before),
+        (Ask::Cancel, When::Before),
     ] {
         let slack = slack(&[]);
         let mut office = Office::that_reads(ask);
         office.knows = false;
         (office.handover, office.asked) = (None, None);
-        let attendant = slack.attendant(&office);
         let message = heard("U0ADA", "Please paint the door", 0);
-        if is_told {
+        if matches!(when, When::Before) {
+            office.forgotten.push(message.message());
+        }
+        let attendant = slack.attendant(&office);
+        if matches!(when, When::Told) {
             attendant
                 .tell(&message.forgotten(), at(1))
                 .expect("forgotten");
         }
         attendant.settle_at(&message, 2).expect("settled");
         let did = office.did();
-        match is_told {
-            true => assert_eq!(did, [], "{ask:?}"),
-            false => assert!(
+        match when {
+            When::Told | When::Before => assert_eq!(did, [], "{ask:?}"),
+            When::Meanwhile => assert!(
                 matches!(did.last(), Some(Did::Handed(_) | Did::Asked(_))),
                 "{did:?}"
             ),

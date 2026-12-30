@@ -85,6 +85,16 @@ impl Route for ShelfRoute {
     const WRITES: bool = false;
 }
 
+/// Whether a message is forgotten.
+pub struct ForgottenRoute;
+
+impl Route for ForgottenRoute {
+    const NAME: &'static str = "slack.forgotten";
+    type Ask = ChatMessage;
+    type Answer = bool;
+    const WRITES: bool = false;
+}
+
 /// Somebody's words for the team. The same message has the same answer each time, so a call that was cut is made again.
 /// Once it is forgotten the answer is none.
 pub struct HandRoute;
@@ -215,6 +225,10 @@ impl<D: Daemon + Send + Sync> Team for Door<D> {
             by: by.clone(),
         };
         self.call::<CancelRoute>(&cancels, ANSWER)
+    }
+
+    fn is_forgotten(&self, message: &ChatMessage) -> Result<bool, TeamShut> {
+        self.call::<ForgottenRoute>(message, ANSWER)
     }
 
     fn news(&self, after: Option<NewsId>) -> Result<Vec<News>, TeamShut> {

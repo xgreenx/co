@@ -64,6 +64,7 @@ pub use door::{
     Cancels,
     Door,
     Doorkeeper,
+    ForgottenRoute,
     HandRoute,
     NEWS_WAIT,
     NewsRoute,

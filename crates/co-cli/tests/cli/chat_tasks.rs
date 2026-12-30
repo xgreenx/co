@@ -789,12 +789,45 @@ fn two_messages_of_one_task_are_a_matter_each() -> Outcome {
         Ok(office.got(MANAGER)?.pop().ok_or("no message")?.text)
     };
     let first = cancels(1)?;
-    let kept = format!("stays open: please give up each of its rows but {id}/Door.");
+    let kept = format!(
+        "stays open: please give up each of its rows but {id}/Door. Please name the row that did the message's work, \
+         `co task thread {id}/<row>`: its thread then hears of that row's end, and not of the others' work."
+    );
     assert!(first.ends_with(&kept), "{first}");
     let second = cancels(2)?;
     assert!(
         second.starts_with(&format!("Ada cancels {id}/Door over Slack.")),
         "{second}"
+    );
+
+    let first = handed.given().first().ok_or("nobody gave it")?.id;
+    let of_wall = Chatted {
+        row: Some("Wall".to_owned()),
+        ..handed.chatted(first)?
+    };
+    office.writes(&id, of_wall)?;
+    let given_up = RowCancelled {
+        row: "Wall".to_owned(),
+        state: Some("open".to_owned()),
+        word: WordId::after(0),
+    };
+    office.writes(&id, given_up)?;
+    office.writes(&id, step(Step::Done, "painted"))?;
+    let mut ends = Vec::new();
+    for news in office.tasks.news(None, Instant::now())? {
+        if let NewsKind::Task(TaskNews { thread, kind, .. }) = news.what
+            && matches!(kind, TaskNewsKind::Done | TaskNewsKind::Dropped)
+        {
+            ends.push((thread, kind));
+        }
+    }
+    ends.sort_by_key(|(thread, _)| thread.clone());
+    assert_eq!(
+        ends,
+        [
+            (message(1), TaskNewsKind::Dropped),
+            (message(2), TaskNewsKind::Done)
+        ]
     );
     Ok(())
 }

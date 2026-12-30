@@ -9,6 +9,7 @@ use std::{
 use co_core::{
     Approvals,
     At,
+    ChatMessage,
     ChatPerson,
     ChatTaskId,
     Clock,
@@ -46,6 +47,7 @@ use co_slack::{
     Cancels,
     ChatTask,
     ChatWords,
+    ForgottenRoute,
     HandRoute,
     Handover,
     NEWS_WAIT,
@@ -603,10 +605,18 @@ impl ChatTasks {
                  Where a row does that work alone, please give it up with `co finish {id} <row> --drop --because \"<why>\"`."
             ),
         };
-        Ok(match self.to_lead(id, &text)? {
-            Some(letter) => vec![letter, self.to_managers(text, false)?],
-            None => vec![self.to_managers(text, true)?],
-        })
+        let names = match &there.work {
+            Work::Task if !others.is_empty() => Some(format!(
+                " Please name the row that did the message's work, `co task thread {id}/<row>`: its thread then hears of that \
+                 row's end, and not of the others' work."
+            )),
+            _ => None,
+        };
+        let to_managers = format!("{text}{}", names.as_deref().unwrap_or_default());
+        let letter = self.to_lead(id, &text)?;
+        let asks = letter.is_none() || names.is_some();
+        let managers = self.to_managers(to_managers, asks)?;
+        Ok(letter.into_iter().chain([managers]).collect())
     }
 
     fn to_managers(&self, text: String, asks: bool) -> Result<Letter, Refusal> {
@@ -694,6 +704,18 @@ impl ChatTasks {
         self.now.room.append(staged, |_, ()| ()).map_err(|e| {
             e.or(|e| Refusal::new(format!("{id} did not go as a message: {e}")))
         })
+    }
+}
+
+/// Tells the application whether a message is forgotten.
+pub struct TellsForgotten(pub Arc<ChatTasks>);
+
+impl Serves for TellsForgotten {
+    type Route = ForgottenRoute;
+    type Error = HandedError;
+
+    fn serve(&self, message: ChatMessage) -> Result<bool, HandedError> {
+        Ok(self.0.file.read()?.is_forgotten(&message))
     }
 }
 

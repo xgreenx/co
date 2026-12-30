@@ -190,6 +190,8 @@ pub struct Office {
     pub shut: Mutex<u32>,
     /// How often it takes no task and no question before it does.
     pub full: Mutex<u32>,
+    /// The messages that the team forgot.
+    pub forgotten: Vec<ChatMessage>,
     /// The numbers of the files that show a credential.
     pub credentials: Vec<u32>,
     /// The numbers of the files that cost too much to read.
@@ -223,6 +225,7 @@ impl Office {
             news: Mutex::default(),
             shut: Mutex::default(),
             full: Mutex::default(),
+            forgotten: Vec::new(),
             credentials: Vec::new(),
             heavy: Vec::new(),
             read: Mutex::default(),
@@ -280,6 +283,10 @@ impl Team for &Office {
 
     fn rules(&self) -> Result<Arc<str>, TeamShut> {
         Ok(Arc::from("Name the unit."))
+    }
+
+    fn is_forgotten(&self, message: &ChatMessage) -> Result<bool, TeamShut> {
+        Ok(self.forgotten.contains(message))
     }
 
     fn hand(&self, task: &ChatTask) -> Result<Option<Handover>, TeamShut> {
