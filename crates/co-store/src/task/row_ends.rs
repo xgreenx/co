@@ -12,7 +12,7 @@ use crate::Row;
 pub enum RowEnd {
     /// Its work is done.
     Done,
-    /// It was given up or cancelled.
+    /// It was given up or cancelled, or its design split it into other rows.
     GivenUp,
 }
 
