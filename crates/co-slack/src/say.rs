@@ -37,8 +37,10 @@ use crate::{
 
 /// What stands under each answer a model wrote.
 const NOTICE: &str = "Written by an AI. Please check it before you rely on it.";
-/// What stands under each post in a channel: Slack brings the application no other message from there.
-const NAMED: &str = "In a channel I read only messages that name me.";
+/// What stands under each post in a channel: Slack brings the application no other message from there, and it asks for what was
+/// said before one that names it.
+const NAMED: &str =
+    "In a channel I read a message that names me, and what was said just before it.";
 /// What a place with somebody from outside reads.
 const OUTSIDE: &str = "I answer only in the company's own channels.";
 /// The most links beside a text: a block of Slack's holds ten parts.

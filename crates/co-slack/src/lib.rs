@@ -14,6 +14,7 @@
 mod attendant;
 mod book;
 mod call;
+mod context;
 mod door;
 mod event;
 mod files;
@@ -50,6 +51,12 @@ pub use call::{
     SlackHost,
     SlackSelf,
     SlackToken,
+};
+pub use context::{
+    Before,
+    ChatContext,
+    SaidBefore,
+    Seen,
 };
 pub use door::{
     AskRoute,
@@ -93,6 +100,7 @@ pub use say::{
     Utterance,
 };
 pub use settings::{
+    ManagerReads,
     SlackAnswers,
     SlackGrant,
     SlackLimits,
@@ -108,7 +116,6 @@ pub use socket::{
 };
 pub use team::{
     Asked,
-    Before,
     Cancelled,
     ChatAsker,
     ChatTask,
@@ -118,7 +125,6 @@ pub use team::{
     NewsKind,
     QuestionNews,
     QuestionNewsKind,
-    SaidBefore,
     TaskNews,
     TaskNewsKind,
     Team,

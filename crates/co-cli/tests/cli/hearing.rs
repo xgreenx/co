@@ -195,7 +195,7 @@ static HOLD: LazyLock<String> =
     LazyLock::new(|| held("2026-12-17T10:40:01.482113+00:00", "u-1", "stop all"));
 
 /// A company of a manager and a developer in a home of its own, and the hearing over it.
-struct Company {
+pub(crate) struct Company {
     home: TempDir,
 }
 
@@ -208,7 +208,7 @@ impl Company {
     }
 
     /// A message from `sender` to the developer, as the log holds it.
-    fn sent(sender: &str, text: &str) -> Sent {
+    pub(crate) fn sent(sender: &str, text: &str) -> Sent {
         Sent {
             id: "M-0001".parse().unwrap_or_else(|e| panic!("{e}")),
             at: "2026-12-17T10:50:00+00:00"
@@ -1037,6 +1037,10 @@ impl Chats for Exchanged {
         self.chat.keeps(session)
     }
 
+    fn awaits(&self, _: &str) -> Result<(), Refusal> {
+        Ok(())
+    }
+
     fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {
         self.chat.conversation(session)
     }
@@ -1129,7 +1133,7 @@ fn the_ringer_finds_the_folder_of_a_chat_that_was_exchanged() -> Result<(), Box<
         noted: Vec::new(),
         rung: Bell::hung().1,
         waits: false,
-        ends: None,
+        looks_at: None,
     };
     let tells = duty.pass(&mut Told::default(), Timestamp::now())?;
     assert_eq!(tells.len(), 1, "{tells:?}");

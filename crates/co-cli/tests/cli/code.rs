@@ -444,6 +444,161 @@ fn an_outline_that_stands_above_is_only_named() -> Outcome {
     Ok(())
 }
 
+/// Break: look for a list in any answer above, and one that is back as it was is told by the place of an older one.
+#[test]
+fn a_list_is_the_same_as_the_last_one_alone() -> Outcome {
+    let world = World::new()?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    let main = world.clone.join("src/main.rs");
+    asks.reads(&["src/main.rs"])?;
+    fs::write(&main, format!("use std::fs;\n\n{MAIN}"))?;
+    let moved = asks.reads(&["src/main.rs"])?;
+    assert!(moved.contains("     8  `stop`, "), "{moved}");
+    let still = asks.reads(&["src/main.rs"])?;
+    assert!(still.contains("still the same 7 as above"), "{still}");
+    fs::write(&main, MAIN)?;
+    let back = asks.reads(&["src/main.rs"])?;
+    assert!(back.contains("     6  `stop`, "), "{back}");
+    let same = asks.reads(&["src/main.rs"])?;
+    assert!(same.contains("still the same 7 as above"), "{same}");
+    Ok(())
+}
+
+/// A file whose two functions of one name have callers of their own.
+const TWINS: &str = "fn of() {
+}
+fn of() {
+}
+// They call.
+fn a() { of(); }
+fn b() { of(); }
+fn e() { of(); }
+fn f() { of(); }
+fn c() { of(); }
+fn d() { of(); }
+";
+
+impl World {
+    /// That of `TWINS`: all but `d` call the first `of`, and all but `c` the second.
+    fn of_twins() -> Outcome<World> {
+        let world = World::with(TWINS)?;
+        world.keeps_twins()?;
+        Ok(world)
+    }
+
+    fn keeps_twins(&self) -> Outcome {
+        const FILE: &str = "src/main.rs";
+        let both = [(2, 6), (3, 7), (4, 8), (5, 9)];
+        let of = |last| [&both[..], &[last]].concat();
+        let named = |(by, line)| (by, line, "Named");
+        let first: Vec<_> = of((6, 10)).into_iter().map(named).collect();
+        let second: Vec<_> = of((7, 11)).into_iter().map(named).collect();
+        self.keeps(&[
+            Of("of", FILE, [1, 1, 2], false, false, &first),
+            Of("of", FILE, [3, 3, 4], false, false, &second),
+            Of("a", FILE, [6, 6, 6], false, false, &[]),
+            Of("b", FILE, [7, 7, 7], false, false, &[]),
+            Of("e", FILE, [8, 8, 8], false, false, &[]),
+            Of("f", FILE, [9, 9, 9], false, false, &[]),
+            Of("c", FILE, [10, 10, 10], false, false, &[]),
+            Of("d", FILE, [11, 11, 11], false, false, &[]),
+        ])
+    }
+}
+
+/// Breaks: print a whole list again where one line of it moved; or hide what went.
+#[test]
+fn only_the_lines_that_moved_in_a_list_are_told() -> Outcome {
+    let world = World::of_twins()?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    let ask = ["--callers", "0", "src/main.rs:1"];
+    let first = asks.reads(&ask)?;
+    assert!(first.contains("### Who calls it: 5\n- `a` "), "{first}");
+    let moved = TWINS.replace("fn c()", "// It calls.\nfn c()");
+    fs::write(world.clone.join("src/main.rs"), moved)?;
+    let since = asks.reads(&ask)?;
+    let news = "### Who calls it: 5, still the same as above: 4\n- `c` src/main.rs:11 uses `of`\n\
+                Gone since:\n- `c` src/main.rs:10 uses `of`\n";
+    assert!(since.contains(news), "{since}");
+    assert!(since.contains("`--whole` prints all"), "{since}");
+    let same = asks.reads(&ask)?;
+    assert!(
+        same.contains("### Who calls it: still the same 5 as above\n"),
+        "{same}"
+    );
+    Ok(())
+}
+
+/// Breaks: know the item of a list by its name, and the callers of another one of that name are told as gone; or by its
+/// line alone, and an edit above it prints the list again.
+#[test]
+fn a_list_is_known_by_its_item() -> Outcome {
+    let world = World::of_twins()?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    let ask = |line: &str| asks.reads(&["--callers", "0", line]);
+    ask("src/main.rs:1")?;
+    let twin = ask("src/main.rs:3")?;
+    assert!(twin.contains("### Who calls it: 5\n- `a` "), "{twin}");
+    assert!(!twin.contains("Gone since"), "{twin}");
+    // Both move down by a line, and their callers stand where they did.
+    let moved = format!("//\n{}", TWINS.replace("// They call.\n", ""));
+    fs::write(world.clone.join("src/main.rs"), moved)?;
+    for line in ["src/main.rs:2", "src/main.rs:4"] {
+        let same = ask(line)?;
+        assert!(
+            same.contains("### Who calls it: still the same 5 as above\n"),
+            "{line}: {same}"
+        );
+    }
+    Ok(())
+}
+
+/// Break: compare the lists of two items whose file lies outside of the folder, and the callers of one are told as gone.
+#[test]
+fn a_list_of_an_item_that_does_not_read_is_told_whole() -> Outcome {
+    let mut world = World::with(TWINS)?;
+    let (main, outside) = (
+        world.clone.join("src/main.rs"),
+        world.folder.path().join("outside.rs"),
+    );
+    fs::rename(&main, &outside)?;
+    symlink(&outside, &main)?;
+    world.head = world.clone.commit_all("a link");
+    world.keeps_twins()?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    for line in ["src/main.rs:1", "src/main.rs:3"] {
+        let told = asks.reads(&["--callers", "0", line])?;
+        assert!(told.contains("### Who calls it: 5\n- `a` "), "{told}");
+    }
+    Ok(())
+}
+
+/// Break: ask each look for its lists, and one that was written without them does not read: its code is printed again.
+#[test]
+fn a_look_without_lists_still_holds_its_code() -> Outcome {
+    let world = World::new()?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    asks.reads(&["stop"])?;
+    let home = Home::at(world.folder.path());
+    for look in fs::read_dir(home.cache("co/looks").join(Asks::NAME))? {
+        let path = look?.path();
+        let text = fs::read_to_string(&path)?;
+        let (before, _) = text.split_once(r#","lists":"#).ok_or("no lists")?;
+        fs::write(&path, format!("{before}}}"))?;
+    }
+    let again = asks.told(&["stop"])?;
+    assert!(
+        again.contains("`stop` src/main.rs:6: still the same as above"),
+        "{again}"
+    );
+    Ok(())
+}
+
 /// Break: tell only what went from before a line that stands, and a function without its last line reads as the same.
 #[test]
 fn a_last_line_that_went_is_told() -> Outcome {

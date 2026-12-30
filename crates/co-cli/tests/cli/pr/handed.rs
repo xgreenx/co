@@ -1299,6 +1299,10 @@ impl exchange::Chats for Chats {
         Ok(None)
     }
 
+    fn awaits(&self, _: &str) -> Result<(), Refusal> {
+        Ok(())
+    }
+
     fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {
         Ok(self.conversations.get(session).cloned())
     }
@@ -1382,7 +1386,7 @@ impl Daemon {
             noted: NOTED.to_vec(),
             rung: Bell::hung().1,
             waits: false,
-            ends: None,
+            looks_at: None,
         };
         let tells = duty.pass(&mut self.told, at.parse()?)?;
         let [tell] = &tells[..] else {

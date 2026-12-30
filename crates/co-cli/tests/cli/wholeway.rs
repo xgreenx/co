@@ -192,6 +192,10 @@ impl Chats for Stops {
         self.asked()?.keeps(session)
     }
 
+    fn awaits(&self, session: &str) -> Result<(), Refusal> {
+        self.asked()?.awaits(session)
+    }
+
     fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {
         self.asked()?.conversation(session)
     }
@@ -330,7 +334,7 @@ impl Way {
             noted: NOTED.to_vec(),
             rung: Bell::hung().1,
             waits: false,
-            ends: None,
+            looks_at: None,
         };
         let mut way = Way {
             case,

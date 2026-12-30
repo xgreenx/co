@@ -106,7 +106,7 @@ use crate::{
 
 /// The folder beside the conversations of a file for each chat whose exchange is under way, by its session.
 pub(crate) const MOVES: &str = ".moves";
-/// How soon a chat is looked at again that something keeps as it is.
+/// How soon a chat is looked at again that something keeps as it is whose end nobody tells.
 const AGAIN: Duration = Duration::from_secs(60);
 /// The room that the message which starts a chat keeps for its own words, among those that its last conversation read: a hook
 /// carries it whole, each line of it quoted once more.
@@ -138,6 +138,9 @@ pub trait Chats: Send + 'static {
 
     /// What keeps the chat of `session` as it is now, such as a turn that runs; none where nothing does.
     fn keeps(&self, session: &str) -> Result<Option<String>, Refusal>;
+
+    /// Has the duty look again as soon as a turn or a process of the chat ends.
+    fn awaits(&self, session: &str) -> Result<(), Refusal>;
 
     /// The conversation that the processes of the chat run; none where none runs, or they do not name one and the same.
     fn conversation(&self, session: &str) -> Result<Option<String>, Refusal>;
@@ -245,6 +248,11 @@ impl Move {
         self.fits(told).then_some(keeper)
     }
 
+    /// Whether it opens a review, for which the daemon reads what may take long.
+    fn is_review(&self) -> bool {
+        matches!(self.action.act, Act::Review { .. })
+    }
+
     /// Whether the conversation that the chat ran lies there still, and no other one that came up there.
     fn lies(&self) -> bool {
         fs::metadata(&self.file).is_ok_and(|file| file.ino() == self.inode)
@@ -315,8 +323,9 @@ pub struct Exchange<C> {
     pub rung: BellNews,
     /// Whether the last pass left a chat that something keeps as it is.
     pub waits: bool,
-    /// When the cache of a stored conversation is about to end next, as the last pass saw it.
-    pub ends: Option<Timestamp>,
+    /// When it looks again, as the last pass saw it: the cache of a stored conversation is about to end, or a chat waits for its
+    /// turn.
+    pub looks_at: Option<Timestamp>,
 }
 
 /// The conversation that a chat runs.
@@ -903,10 +912,11 @@ impl<C: Chats> Exchange<C> {
         Ok(Some(one))
     }
 
-    /// Whether something keeps the chat of `session` as it is.
+    /// Whether something keeps the chat of `session` as it is. The duty looks again as that ends.
     pub(crate) fn is_kept(&self, session: &str) -> Result<bool, Refusal> {
         let why = self.chats.keeps(session)?;
         if let Some(why) = &why {
+            self.chats.awaits(session)?;
             tracing::debug!(session, why, "a chat keeps its conversation for now");
         }
         Ok(why.is_some())
@@ -1279,7 +1289,7 @@ impl<C: Chats> Duty for Exchange<C> {
 
     fn next(&self, now: Timestamp) -> Option<Timestamp> {
         let again = self.waits.then(|| now + AGAIN);
-        again.into_iter().chain(self.ends).min()
+        again.into_iter().chain(self.looks_at).min()
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
@@ -1288,7 +1298,7 @@ impl<C: Chats> Duty for Exchange<C> {
 
     fn pass(&mut self, told: &mut Told, now: Timestamp) -> Result<Vec<Tell>, Refusal> {
         self.waits = false;
-        self.ends = None;
+        self.looks_at = None;
         let conversations =
             Conversations::of(&self.home, &self.id, &self.build).map_err(Refusal::of)?;
         let mut moves = conversations.under_way::<Move>(MOVES)?;
@@ -1381,8 +1391,12 @@ impl<C: Chats> Duty for Exchange<C> {
                     Some(one) => Some(one),
                     None => self.begin(&roster, &next, now)?,
                 };
-                if let Some(one) = one {
-                    moves.insert(next.session, one);
+                match one {
+                    Some(one) => {
+                        moves.insert(next.session, one);
+                    }
+                    // Its process may name another conversation for a moment.
+                    None => self.chats.awaits(&next.session)?,
                 }
             }
             let by = (&conversations, &set, &*roster);
@@ -1401,8 +1415,15 @@ impl<C: Chats> Duty for Exchange<C> {
         told.stuck.retain(|session, _| {
             moves.contains_key(session) || loans.contains_key(session)
         });
-        let mut tells = Vec::new();
-        for (session, one) in &moves {
+        let mut tells = self.go_on_all(&conversations, (&roster, told), &mut loans, now);
+        // What a pass tells goes out at its end: a chat that is ready is started before a review is read.
+        let (reviews, others): (Vec<_>, Vec<_>) =
+            moves.iter().partition(|(_, one)| one.is_review());
+        for (session, one) in others.into_iter().chain(reviews) {
+            if one.is_review() && !tells.is_empty() {
+                self.looks_at = Some(now);
+                break;
+            }
             match self.go(&conversations, (session, one), now) {
                 Ok(Some(tell)) => {
                     tells.push(tell);
@@ -1415,7 +1436,6 @@ impl<C: Chats> Duty for Exchange<C> {
                 }
             }
         }
-        tells.extend(self.go_on_all(&conversations, (&roster, told), &mut loans, now));
         // What an exchange has moved is not all in the staff log yet, and what stepped aside for a misfiled one may be a row's own.
         if !is_misfiled
             && moves.is_empty()

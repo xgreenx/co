@@ -129,6 +129,10 @@ impl Chats for AtRest {
         Ok(next.chain(self.row.clone()).collect())
     }
 
+    fn awaits(&self, _: &str) -> Result<(), Refusal> {
+        Ok(())
+    }
+
     fn keeps(&self, _: &str) -> Result<Option<String>, Refusal> {
         Ok(None)
     }
@@ -216,7 +220,7 @@ impl Case {
             noted: Vec::new(),
             rung: Bell::hung().1,
             waits: false,
-            ends: None,
+            looks_at: None,
         };
         let case = Case {
             seats,

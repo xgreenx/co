@@ -65,7 +65,10 @@ use crate::state::{
     StateFile,
 };
 
-use calls::Called;
+use calls::{
+    Called,
+    Passer,
+};
 
 pub mod calls;
 mod notices;
@@ -279,6 +282,9 @@ pub struct RingState {
     /// By member's session, the calls of its chat since that last ran.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub called: BTreeMap<CompanySession, Called>,
+    /// The processes that run through which the last call started nothing.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub lost: BTreeSet<Passer>,
 }
 
 /// A wake not ended yet, as the ringer claimed it, and once its claude started, that process.
@@ -461,6 +467,14 @@ impl RingState {
             .ok()
     }
 
+    /// Forgets the calls of `member`'s chat, which runs: what the last one went through passes calls on.
+    fn came_up(&mut self, member: &CompanySession) {
+        let called = self.called.remove(member);
+        if let Some(by) = called.and_then(|called| called.by) {
+            self.lost.remove(&by);
+        }
+    }
+
     /// Notes each Claude member's conversation its newest live record in `records` names, `alive` telling which
     /// records live and `claude` which sessions are Claude members. Where no wake runs it, its chat does: that is
     /// noted too, and the calls of the chat are forgotten.
@@ -471,7 +485,11 @@ impl RingState {
         claude: impl Fn(&CompanySession) -> bool,
     ) {
         let mut newest: BTreeMap<CompanySession, &SessionRecord> = BTreeMap::new();
-        for record in records.0.iter().filter(|record| alive(record)) {
+        let live: Vec<&SessionRecord> =
+            records.0.iter().filter(|record| alive(record)).collect();
+        self.lost
+            .retain(|by| live.iter().any(|record| record.pid == Some(by.pid)));
+        for record in live {
             let Some(member) = record.session().and_then(|session| session.parse().ok())
             else {
                 continue;
@@ -492,7 +510,7 @@ impl RingState {
                 let chat = record.host_session_id.as_deref() == Some(member.as_str());
                 if chat && !self.wakes.contains_key(&member) {
                     self.chats.insert(member.clone(), conversation.clone());
-                    self.called.remove(&member);
+                    self.came_up(&member);
                 }
                 self.resumed.insert(member, conversation);
             }

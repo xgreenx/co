@@ -3,8 +3,12 @@ use std::sync::Arc;
 use co_core::{
     Env,
     Refusal,
+    SessionRecords,
 };
-use co_watch::conversations::exchange::Exchange;
+use co_watch::conversations::{
+    exchange::Exchange,
+    stirs::Stirs,
+};
 
 use super::Starting;
 use crate::cmd::{
@@ -17,6 +21,7 @@ use crate::cmd::{
         opening::{
             Reader,
             TakesReviews,
+            WithRules,
         },
         serves::Serves,
     },
@@ -32,6 +37,7 @@ impl Starting<'_> {
             staff,
             github,
             hearing,
+            next,
             next_heard,
             board,
             ..
@@ -39,6 +45,12 @@ impl Starting<'_> {
         if daemon.serves != Serves::Company {
             return Ok(());
         }
+        let records = SessionRecords(daemon.home.claude_sessions());
+        let stirs = Stirs::of(records, next.clone()).map_err(|error| {
+            Refusal::new(format!(
+                "co daemon: nothing tells of a chat's rest: {error}"
+            ))
+        })?;
         self.start(Exchange {
             store: Arc::clone(&daemon.store),
             home: daemon.home.clone(),
@@ -51,21 +63,27 @@ impl Starting<'_> {
                     hearing: Arc::clone(hearing),
                     home: daemon.home.clone(),
                 },
+                stirs,
             },
-            opens: Box::new(TakesReviews {
-                seats: self.common.seat_takes(),
-                runs: self.common.runs_told(),
-                reader: Reader {
-                    store: Arc::clone(&daemon.store),
-                    build: daemon.build.clone(),
-                    env: Env::current(),
+            opens: Box::new(WithRules {
+                store: Arc::clone(&daemon.store),
+                build: daemon.build.clone(),
+                home: daemon.home.clone(),
+                opens: TakesReviews {
+                    seats: self.common.seat_takes(),
+                    runs: self.common.runs_told(),
+                    reader: Reader {
+                        store: Arc::clone(&daemon.store),
+                        build: daemon.build.clone(),
+                        env: Env::current(),
+                    },
+                    seat: self.common.own_seat.clone(),
                 },
-                seat: self.common.own_seat.clone(),
             }),
             noted: NOTED.to_vec(),
             rung: next_heard.clone(),
             waits: false,
-            ends: None,
+            looks_at: None,
         })
     }
 }
