@@ -1453,7 +1453,7 @@ fn a_duty_says_whether_its_word_is_for_the_piece_or_the_member() {
 /// Breaks: leave the word that starts a chat with its member, whose next chat reads it at other work; lay it at an action that
 /// the member's chat does not read, and nobody is started; or ring that chat under the member's own name.
 #[test]
-fn a_word_of_an_action_lies_there_once_the_members_chat_reads_it() {
+fn a_call_lies_at_its_action_once_the_members_chat_reads_it() {
     let desk = Desk::new();
     let [row, review, coming] = [
         "developer/work/T-0001/Menu",
@@ -1466,13 +1466,36 @@ fn a_word_of_an_action_lies_there_once_the_members_chat_reads_it() {
     runners.comes(&action(coming), "local_developer");
     desk.knows(runners);
     for (key, to) in [(row, row), (coming, coming), (review, "local_developer")] {
-        let address = To::action("local_developer", action(key));
+        let address = To::called("local_developer", action(key));
         let word = Tell::act(address, format!("It goes on with {key}."), Wake::Now);
         let Passed::Told(ids) = desk.duties.turn(&mut Words(vec![word])) else {
             panic!("the turn did not run");
         };
         let sent = desk.room.logged(ids[0]);
         assert_eq!((sent.to, sent.address.as_str()), (vec![to.to_owned()], key));
+    }
+}
+
+/// Breaks: leave the word about a review with the member whose chat has left it, which reads it at other work; or lay one at a
+/// review that nobody reads any more.
+#[test]
+fn a_word_about_an_action_waits_there_while_somebody_will_read_it() {
+    let desk = Desk::new();
+    let [left, over] = [
+        "developer/review/acme/shop#7",
+        "developer/review/acme/shop#8",
+    ];
+    let action = |key: &str| key.parse::<Action>().unwrap();
+    let mut runners = Runners::default();
+    runners.opens(&action(left));
+    desk.knows(runners);
+    for (key, to) in [(left, left), (over, "local_developer")] {
+        let address = To::action("local_developer", action(key));
+        let word = Tell::notice(address, format!("The run of {key} ended."), Wake::Now);
+        let Passed::Told(ids) = desk.duties.turn(&mut Words(vec![word])) else {
+            panic!("the turn did not run");
+        };
+        assert_eq!(desk.room.logged(ids[0]).to, [to]);
     }
 }
 

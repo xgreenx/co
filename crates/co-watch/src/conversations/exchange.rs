@@ -1238,7 +1238,7 @@ impl<C: Chats> Exchange<C> {
              be nothing, or by another member before you. {next}; `co next` names what waits on you.{read}",
             who.unwrap_or_default()
         );
-        Tell::act(To::action(session, action.clone()), text, Wake::Now)
+        Tell::act(To::called(session, action.clone()), text, Wake::Now)
     }
 }
 

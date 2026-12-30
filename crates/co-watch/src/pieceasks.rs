@@ -176,7 +176,7 @@ impl<A: Attendance> PieceAsks<A> {
                 row.task, row.row
             );
             tells.push(Tell::notice(
-                To::action(member, action.clone()),
+                To::called(member, action.clone()),
                 text,
                 Wake::Now,
             ));

@@ -448,9 +448,12 @@ pub struct WatcherSends {
 pub enum About {
     /// The one piece of the member's that these name; the member itself where they name none of its pieces or more than one.
     Named(BTreeSet<Named>),
-    /// This action: it lies there where the member's chat runs it or is on its way to it. Else it names the action and rings
-    /// the member, who may take it.
+    /// This action, where it waits for whoever works on it, though the member's chat has left it; the member itself once nobody
+    /// reads there any more.
     Action(Action),
+    /// A call to this action: it lies there where the member's chat runs it or is on its way to it. Else it rings the member's
+    /// chat, which may take it, under the action's name.
+    Call(Action),
 }
 
 impl Default for About {
@@ -480,7 +483,10 @@ impl Place<'_> {
             (Place::Piece(About::Named(on)), [member]) => {
                 mailroom.piece_on(member, on, &sent.acts)
             }
-            (Place::Piece(About::Action(action)), [member]) => {
+            (Place::Piece(About::Action(action)), [_]) => (mailroom.knows_runners()
+                && mailroom.goes_on(action))
+            .then(|| action.clone()),
+            (Place::Piece(About::Call(action)), [member]) => {
                 mailroom.is_read_by(action, member).then(|| action.clone())
             }
             (Place::Said, [member]) => mailroom.piece_of(member, sent),
@@ -491,10 +497,10 @@ impl Place<'_> {
         }
     }
 
-    /// The address of a word that lies with its members, which `address` reaches: the action that it is about, where it says one.
+    /// The address of a word that lies with its members, which `address` reaches: of a call the action that it calls to.
     fn named(self, address: String) -> String {
         match self {
-            Place::Piece(About::Action(action)) => action.to_string(),
+            Place::Piece(About::Call(action)) => action.to_string(),
             _ => address,
         }
     }

@@ -492,7 +492,7 @@ impl LiveOffers {
             let to = match &at {
                 Some(row) => {
                     let role = CompanyRoles::position_of(&member.role);
-                    To::action(&member.session, Action::work(role, row.clone()))
+                    To::called(&member.session, Action::work(role, row.clone()))
                 }
                 None => To::from(&member.session),
             };

@@ -151,7 +151,7 @@ pub struct Tell {
     pub of: Option<Matter>,
     /// The writes of its reader's that the duty waits for.
     pub acts: Vec<AskedAct>,
-    /// The piece that it is about, for whoever works on it ([`To::piece`], [`To::action`]).
+    /// The piece that it is about, for whoever works on it ([`To::piece`], [`To::action`], [`To::called`]).
     pub on: About,
 }
 
@@ -176,12 +176,21 @@ impl To {
         }
     }
 
-    /// Whoever works on `action`, where it waits for them; where the chat of `member` neither runs that nor is on its way to it,
-    /// it rings that chat under the action's name.
+    /// Whoever works on `action`, where it waits for them though the chat of `member` has left it; `member` itself once nobody
+    /// reads there any more.
     pub fn action(member: impl Into<String>, action: Action) -> To {
         To {
             address: member.into(),
             on: About::Action(action),
+        }
+    }
+
+    /// The chat of `member`, called to `action`: the word lies there where that chat runs it or is on its way to it, and else
+    /// rings the chat under the action's name.
+    pub fn called(member: impl Into<String>, action: Action) -> To {
+        To {
+            address: member.into(),
+            on: About::Call(action),
         }
     }
 }

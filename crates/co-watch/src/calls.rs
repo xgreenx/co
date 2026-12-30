@@ -966,7 +966,7 @@ impl Round<'_> {
     /// Whom a call of `session` to the seat `vacant` is for.
     fn calls(&self, vacant: &Vacant, session: &str) -> To {
         match self.action(vacant, session) {
-            Some(action) => To::action(session, action),
+            Some(action) => To::called(session, action),
             None => To::from(session),
         }
     }

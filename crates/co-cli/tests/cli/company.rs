@@ -531,7 +531,7 @@ impl Offers {
         for tell in &tells {
             assert!(
                 !tell.text.contains("Not for you: `")
-                    || matches!(tell.on, About::Action(_)),
+                    || matches!(tell.on, About::Call(_)),
                 "an offer names its row, not its reader: {tell:?}"
             );
         }
