@@ -305,7 +305,7 @@ impl Traced {
         if !answered.is_empty() {
             let known: HashSet<(&String, &String)> =
                 before.iter().flat_map(|(_, traced)| &traced.from).collect();
-            let mine = before.iter().filter(|(row, _)| row.session == who.session);
+            let mine = before.iter().filter(|(row, _)| who.wrote(row));
             let mine: HashSet<&TraceId> = mine
                 .flat_map(|(_, traced)| &traced.traces)
                 .map(|one| &one.id)
@@ -316,7 +316,7 @@ impl Traced {
                 open || mark.is_none_or(|mark| !known.contains(&mark))
             });
         }
-        let others = here.iter().filter(|(row, _)| row.session != who.session);
+        let others = here.iter().filter(|(row, _)| !who.wrote(row));
         let others: HashSet<&TraceId> = others
             .flat_map(|(_, traced)| &traced.traces)
             .map(|one| &one.id)

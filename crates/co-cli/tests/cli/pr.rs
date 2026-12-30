@@ -55,6 +55,7 @@ use co_command::ghapp::handed::{
 };
 use co_core::{
     Assigned,
+    At,
     Body,
     Build,
     ChangeName,
@@ -181,8 +182,10 @@ use co_store::{
     log::LogRow as _,
     raised::TaskQuestions,
     roster::{
+        Began,
         Change,
         FOLDER,
+        Holds,
     },
     spec::FeatureName,
     store::{
@@ -2637,6 +2640,46 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
     );
     let trees = joining.checkout.path().run(&["worktree", "list"]);
     assert_eq!(trees.lines().count(), 1, "{trees}");
+}
+
+/// Break: let an author bring commits there from the conversation that was begun for the review of their own request.
+#[test]
+fn a_join_from_the_conversation_of_its_review_is_refused() -> Result<(), Box<dyn Error>> {
+    let listed = [
+        Listed::of(9, Joining::THEIRS, "b.txt"),
+        Listed::of(31, BRANCH, "c.txt"),
+    ];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    let case = &joining.case;
+    case.hires(&["developer"])?;
+    let at: At = "2026-12-17T10:00:00+00:00".parse()?;
+    let (session, conversation) = ("local_developer", "claude-developer");
+    let began = Change::Began(Began {
+        at,
+        session: session.to_owned(),
+        conversation: conversation.to_owned(),
+        empty: true,
+    });
+    let holds = Change::Holds(Holds {
+        at,
+        session: session.to_owned(),
+        conversation: conversation.to_owned(),
+        actions: vec![Action::review("developer", pull(URL).into())],
+        begun: true,
+        given: Vec::new(),
+    });
+    let lines = [began.line()?, holds.line()?];
+    case.folder
+        .store()
+        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(lines.to_vec()))?;
+    let before = joining.theirs();
+    let call = ["pr", "join", URL];
+    let ran = case.co("developer", &call, &joining.checkout.path());
+    let why = format!("this conversation was begun for the review of {URL}");
+    assert!(ran.err.contains(&why), "{}{}", ran.out, ran.err);
+    assert_eq!(ran.code, Some(1));
+    assert_eq!(joining.theirs(), before);
+    Ok(())
 }
 
 /// Somebody writes into the text while the join pushes. Breaks: write the line into the text that was read before the push;

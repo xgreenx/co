@@ -1324,7 +1324,8 @@ fn the_authors_approve_stands_for_the_reviews_every_pr_needs_where_the_table_nam
     Ok(())
 }
 
-/// Break: take the approve that a member gave as a peer for its author's word once the request is theirs.
+/// Breaks: take the approve that a member gave as a peer for its author's word once the request is theirs; or name them
+/// among those who approve.
 #[test]
 fn an_approve_from_before_the_request_was_theirs_stands_for_no_review() -> Outcome {
     let task = Desk::open()?.task;
@@ -1337,9 +1338,15 @@ fn an_approve_from_before_the_request_was_theirs_stands_for_no_review() -> Outco
     };
     desk.write_as("peer", approve(URL, "developer", &needs))?;
     desk.write_as("peer", link)?;
+    let approvers = || -> Outcome<usize> {
+        let state = desk.co("manager").state(&github(), &pull(URL))?;
+        Ok(state.approved.by.len())
+    };
     assert_eq!(desk.stops(None, &docs)?, lacks("developer, team-lead"));
+    assert_eq!(approvers()?, 0);
     desk.write_as("peer", approve(URL, "developer", &needs))?;
     assert_eq!(desk.stops(None, &docs)?, [""; 0]);
+    assert_eq!(approvers()?, 1);
     Ok(())
 }
 

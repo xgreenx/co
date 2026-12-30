@@ -114,7 +114,7 @@ impl GitArgs {
         if let Some(refusal) = Held::by_the_stop(company, (&call, &cwd), None)? {
             return Err(refusal);
         }
-        if let Some(refusal) = company.pushes_apart((&call, &cwd))? {
+        if let Some(refusal) = company.pushes_apart(git, (&call, &cwd))? {
             return Err(refusal);
         }
         let pushing = Pushing {
