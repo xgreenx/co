@@ -206,6 +206,8 @@ impl<'a> ByName<'a> {
                 line: usize::try_from(piece.at.line).ok()?,
             })
         });
+        // Of an item whose file does not read nothing says which list above is its own.
+        let above = shown.above.filter(|_| item_at.is_some());
         let mut lines = String::new();
         let mut room = left / LINES;
         let mut unnamed = 0;
@@ -221,7 +223,7 @@ impl<'a> ByName<'a> {
                 lines: group.lines(room).map(|line| line.text).collect(),
             };
             let is_whole = list.lines.len() == list.count;
-            let list = shown.printing.list(shown.above, item_at, list);
+            let list = shown.printing.list(above, item_at, list);
             // Where one of them has no line, none behind it has.
             room = if is_whole {
                 room.saturating_sub(list.len())

@@ -482,14 +482,19 @@ fn d() { of(); }
 impl World {
     /// That of `TWINS`: all but `d` call the first `of`, and all but `c` the second.
     fn of_twins() -> Outcome<World> {
-        const FILE: &str = "src/main.rs";
         let world = World::with(TWINS)?;
+        world.keeps_twins()?;
+        Ok(world)
+    }
+
+    fn keeps_twins(&self) -> Outcome {
+        const FILE: &str = "src/main.rs";
         let both = [(2, 6), (3, 7), (4, 8), (5, 9)];
         let of = |last| [&both[..], &[last]].concat();
         let named = |(by, line)| (by, line, "Named");
         let first: Vec<_> = of((6, 10)).into_iter().map(named).collect();
         let second: Vec<_> = of((7, 11)).into_iter().map(named).collect();
-        world.keeps(&[
+        self.keeps(&[
             Of("of", FILE, [1, 1, 2], false, false, &first),
             Of("of", FILE, [3, 3, 4], false, false, &second),
             Of("a", FILE, [6, 6, 6], false, false, &[]),
@@ -498,8 +503,7 @@ impl World {
             Of("f", FILE, [9, 9, 9], false, false, &[]),
             Of("c", FILE, [10, 10, 10], false, false, &[]),
             Of("d", FILE, [11, 11, 11], false, false, &[]),
-        ])?;
-        Ok(world)
+        ])
     }
 }
 
@@ -548,6 +552,27 @@ fn a_list_is_known_by_its_item() -> Outcome {
             same.contains("### Who calls it: still the same 5 as above\n"),
             "{line}: {same}"
         );
+    }
+    Ok(())
+}
+
+/// Break: compare the lists of two items whose file lies outside of the folder, and the callers of one are told as gone.
+#[test]
+fn a_list_of_an_item_that_does_not_read_is_told_whole() -> Outcome {
+    let mut world = World::with(TWINS)?;
+    let (main, outside) = (
+        world.clone.join("src/main.rs"),
+        world.folder.path().join("outside.rs"),
+    );
+    fs::rename(&main, &outside)?;
+    symlink(&outside, &main)?;
+    world.head = world.clone.commit_all("a link");
+    world.keeps_twins()?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    for line in ["src/main.rs:1", "src/main.rs:3"] {
+        let told = asks.reads(&["--callers", "0", line])?;
+        assert!(told.contains("### Who calls it: 5\n- `a` "), "{told}");
     }
     Ok(())
 }
