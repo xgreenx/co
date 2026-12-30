@@ -480,6 +480,27 @@ impl Holding for Task {
     }
 }
 
+/// The requests of a task as they tell of its work.
+trait Building {
+    /// Notes each open request of `task`, called `id`, as of the first row's work that it is for, where `has` holds that.
+    fn builds_all(&mut self, task: &Task, id: &TaskId, has: &[(Action, String)]);
+}
+
+impl Building for Runners {
+    fn builds_all(&mut self, task: &Task, id: &TaskId, has: &[(Action, String)]) {
+        for (change, _) in task.unsettled_links() {
+            let row = task.rows_of(change, Of::Any).first();
+            let is_its = |work: &&Action| matches!(&work.act, Act::Work(of) if of.task == *id && Some(&of.row) == row);
+            let Some(work) = has.iter().map(|(work, _)| work).find(is_its) else {
+                continue;
+            };
+            for name in task.names_of(change) {
+                self.builds(name, work.clone());
+            }
+        }
+    }
+}
+
 /// Which conversations were given what, by the place of each action.
 struct Known<'r> {
     roster: &'r Roster,
@@ -587,18 +608,7 @@ impl KeptStaff {
                     has.push((work, taker.session.clone()));
                 }
             }
-            for (change, _) in task.unsettled_links() {
-                // A request of several rows is of the first one's work.
-                let row = task.rows_of(change, Of::Any).first();
-                let work = has.iter().map(|(work, _)| work).find(|work| {
-                    matches!(&work.act, Act::Work(of) if of.task == id && Some(&of.row) == row)
-                });
-                if let Some(work) = work {
-                    for name in task.names_of(change) {
-                        runners.builds(name, work.clone());
-                    }
-                }
-            }
+            runners.builds_all(task, &id, &has);
         }
         for (look, by) in self.later_looks()? {
             match roster.member(&by) {

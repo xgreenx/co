@@ -508,7 +508,7 @@ impl WatcherSends {
         acts: &[AskedAct],
     ) -> Result<MessageId, NoticeError> {
         let place = action.map_or(Place::Member, Place::Taken);
-        self.log(member, place, text, Wake::Ride, |sent| {
+        self.log((member, place), text, Wake::Ride, |sent| {
             let read = Read {
                 id: sent.id,
                 reader: member.to_owned(),
@@ -533,7 +533,7 @@ impl WatcherSends {
         wake: Wake,
         shaped: impl Fn(Sent) -> Sent,
     ) -> Result<MessageId, NoticeError> {
-        self.log(address, Place::Piece, text, wake, |sent| {
+        self.log((address, Place::Piece), text, wake, |sent| {
             (shaped(sent), None)
         })
     }
@@ -546,7 +546,7 @@ impl WatcherSends {
         wake: Wake,
         shaped: impl Fn(Sent) -> Sent,
     ) -> Result<MessageId, NoticeError> {
-        self.log(address, Place::Member, text, wake, |sent| {
+        self.log((address, Place::Member), text, wake, |sent| {
             (shaped(sent), None)
         })
     }
@@ -583,7 +583,7 @@ impl WatcherSends {
         };
         // A manager who has not read a text yet is not sent the same again, and the line would go with it.
         let text = format!("{text}\nIts head: {}", merge.sha);
-        self.log(TEAM_LEAD, Place::Member, &text, Wake::Ride, line)
+        self.log((TEAM_LEAD, Place::Member), &text, Wake::Ride, line)
             .map(drop)
     }
 
@@ -591,8 +591,7 @@ impl WatcherSends {
     /// mailroom's lock; under it, only the choice of recipient and the append run.
     fn log(
         &self,
-        address: &str,
-        place: Place<'_>,
+        (address, place): (&str, Place<'_>),
         text: &str,
         wake: Wake,
         shaped: impl Fn(Sent) -> (Sent, Option<Record>),

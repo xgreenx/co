@@ -416,7 +416,7 @@ fn who_is_asked_for_the_decision_alone_takes_that_and_no_review() {
     seats.names("P-0001");
     seats.approves(ARCHITECT, "architect", HEAD, &[]);
     seats.turn();
-    let mut action = |member| {
+    let action = |member| {
         let taken = seats.taken(member, Some(URL)).expect("a seat");
         taken.action.expect("an action").to_string()
     };

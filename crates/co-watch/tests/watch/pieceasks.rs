@@ -238,7 +238,7 @@ fn who_has_a_row_and_rests_hears_once_that_something_waits_there() {
     desk.at("2026-12-17T10:00:00Z");
     let action: Action = ROW.parse().expect("an action");
     let mut runners = Runners::default();
-    runners.has(action.clone(), "local_developer");
+    runners.has(action, "local_developer");
     let staff_log = LogEnd {
         file: PathBuf::from("staff/events.jsonl"),
         end: 0,
