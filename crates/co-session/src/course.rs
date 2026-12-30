@@ -2,6 +2,11 @@
 
 use std::{
     collections::HashSet,
+    fmt::{
+        self,
+        Display,
+        Formatter,
+    },
     fs::File,
     io,
 };
@@ -77,7 +82,7 @@ pub struct RanOn {
 }
 
 /// What the transcript shows right before the first call that ran on something else.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Before {
     /// The safeguards refused an answer, and Claude Code went on with another model.
     Refusal,
@@ -87,6 +92,21 @@ pub enum Before {
     Earlier,
     /// None of these.
     Nothing,
+}
+
+impl Display for Before {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Before::Refusal => f.write_str(
+                "Right before, the safeguards refused an answer and Claude Code changed the model",
+            ),
+            Before::Start(how) => write!(f, "Right before, its session started ({how})"),
+            Before::Earlier => {
+                f.write_str("It ran so before that too, further back than was read")
+            }
+            Before::Nothing => f.write_str("Its transcript shows no cause right before"),
+        }
+    }
 }
 
 /// The calls since the last one that ran as assigned.

@@ -37,22 +37,28 @@ fn fallback() -> String {
     r#"{"parentUuid":"p","isSidechain":false,"type":"system","subtype":"model_refusal_fallback","trigger":"refusal","scope":"session","originalModel":"claude-opus-5-6","fallbackModel":"claude-opus-4-8","timestamp":"2026-12-29T10:01:00.000Z"}"#.to_owned()
 }
 
-/// How `transcript` runs against [`RIGHT`] at medium effort.
-fn course(transcript: &Transcript) -> Option<Astray> {
-    let assigned = Assigned {
-        model: RIGHT.to_owned(),
-        effort: Effort::Medium,
-    };
-    let astray = transcript.astray(&assigned, Timestamp::UNIX_EPOCH);
-    let astray = astray.expect("a read");
-    let last = transcript.last_on().expect("a read");
-    assert_eq!(last.is_some_and(|on| !assigned.is(&on)), astray.is_some());
-    astray
+/// How a conversation runs against [`RIGHT`] at medium effort.
+trait Judged {
+    fn judged(&self) -> Option<Astray>;
+}
+
+impl Judged for Transcript {
+    fn judged(&self) -> Option<Astray> {
+        let assigned = Assigned {
+            model: RIGHT.to_owned(),
+            effort: Effort::Medium,
+        };
+        let astray = self.astray(&assigned, Timestamp::UNIX_EPOCH);
+        let astray = astray.expect("a read");
+        let last = self.last_on().expect("a read");
+        assert_eq!(last.is_some_and(|on| !assigned.is(&on)), astray.is_some());
+        astray
+    }
 }
 
 /// How a conversation of `lines` runs.
 fn of(lines: &[String]) -> Option<Astray> {
-    course(&Transcripts::new().recorded(lines))
+    Transcripts::new().recorded(lines).judged()
 }
 
 /// `calls` calls on `model` at `effort` between the minutes `since` and `last`, after `before`.
@@ -157,7 +163,7 @@ fn a_subagent_and_claude_code_itself_are_no_call_of_the_chat() {
 fn a_chat_without_a_call_yet_runs_on_nothing() {
     assert_eq!(of(&[start("startup")]), None);
     let gone = Transcript::at(Transcripts::new().projects().join("gone.jsonl"));
-    assert_eq!(course(&gone), None);
+    assert_eq!(gone.judged(), None);
 }
 
 /// Break: compare the setting's mark of the larger context with an answer's model.

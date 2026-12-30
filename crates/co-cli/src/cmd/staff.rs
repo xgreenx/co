@@ -19,6 +19,7 @@ use co_core::{
     Build,
     Clock,
     CompanySession,
+    ConfigError,
     DecisionId,
     DoingRoute,
     Home,
@@ -81,7 +82,10 @@ use co_roles::roles::TaskPin;
 use co_session::{
     course::Assigned,
     prompt::Prompted,
-    session::SessionId,
+    session::{
+        SessionId,
+        SessionIdError,
+    },
     transcript::Transcript,
 };
 use co_staff::{
@@ -142,7 +146,6 @@ use serde::{
 };
 use std::{
     collections::BTreeMap,
-    error::Error,
     ffi::OsStr,
     fmt,
     io::{
@@ -336,6 +339,23 @@ struct RunsOn {
     astray: bool,
 }
 
+/// Why nobody knows what the caller's chat is to run on.
+#[derive(Debug, thiserror::Error)]
+enum Unknown {
+    /// The company's settings of the roles do not read.
+    #[error(transparent)]
+    Roles(#[from] ConfigError),
+    /// The caller's conversation, or the store that knows it, does not read.
+    #[error(transparent)]
+    Caller(#[from] Refusal),
+    /// The conversation's id names no transcript.
+    #[error(transparent)]
+    Id(#[from] SessionIdError),
+    /// The transcript does not read.
+    #[error(transparent)]
+    Transcript(#[from] io::Error),
+}
+
 impl WithChats {
     /// `list` with what `chats` tells, by session, and what the chat of the caller's session `runs_on`.
     fn of(
@@ -368,33 +388,28 @@ impl WithChats {
 impl Company<'_> {
     /// The caller's session with what its chat is to run on; none for a caller outside a session, or one that `list` does not hold. A conversation
     /// without a call yet strays from nothing.
-    fn runs_on(
-        &self,
-        list: &StaffList,
-        store: &ReadStore,
-    ) -> Result<Option<(String, RunsOn)>, Refusal> {
-        let unread = |error: &dyn Error| Refusal::new(error.to_string());
+    fn runs_on(&self, list: &StaffList) -> Result<Option<(String, RunsOn)>, Unknown> {
         let Ok(Session { id: session, .. }) = self.session() else {
             return Ok(None);
         };
         let Some(member) = list.staff.iter().find(|row| row.session == *session) else {
             return Ok(None);
         };
-        let settings = self.build().role_settings().map_err(|e| unread(&e))?;
+        let settings = self.build().role_settings()?;
         let Some(settings) = settings.get(&member.role) else {
             return Ok(None);
         };
         let assigned = Assigned::of(settings);
-        let transcript = match self.conversation(store)? {
+        let transcript = match self.conversation(self.reader()?)? {
             Some(conversation) => {
-                let id: SessionId = conversation.parse().map_err(|e| unread(&e))?;
+                let id: SessionId = conversation.parse()?;
                 let projects = self.home()?.claude_projects();
-                Transcript::of_session(&projects, &id).map_err(|e| unread(&e))?
+                Transcript::of_session(&projects, &id)?
             }
             None => None,
         };
         let last = transcript.map(|transcript| transcript.last_on());
-        let last = last.transpose().map_err(|e| unread(&e))?.flatten();
+        let last = last.transpose()?.flatten();
         let astray = last.is_some_and(|on| !assigned.is(&on));
         Ok(Some((session.clone(), RunsOn { assigned, astray })))
     }
@@ -447,11 +462,7 @@ impl CliCommand for StaffArgs {
                                 tracing::warn!(%error, "co staff list: what each chat holds did not read, so the list says nothing of it");
                                 BTreeMap::new()
                             });
-                    let runs_on = ctx
-                        .company
-                        .reader()
-                        .and_then(|store| ctx.company.runs_on(&staff, store));
-                    let runs_on = runs_on.unwrap_or_else(|error| {
+                    let runs_on = ctx.company.runs_on(&staff).unwrap_or_else(|error| {
                         tracing::warn!(%error, "co staff list: what the caller's chat is to run on did not read, so the list says nothing of it");
                         None
                     });

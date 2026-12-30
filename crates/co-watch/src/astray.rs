@@ -73,8 +73,8 @@ struct Strayed {
     last: Timestamp,
     /// How many calls its last conversation made on something else.
     calls: usize,
-    /// What stood before that call, in words.
-    before: String,
+    /// What stood before that call.
+    before: Before,
     /// The transcript of the conversation that it did so in last.
     of: PathBuf,
     /// Whether the manager heard of it.
@@ -131,18 +131,6 @@ impl<S: Staffed + Send + 'static, A: Assigns + Send + 'static> Duty for OffRole<
     }
 }
 
-/// What stood before a chat's first call on something else, in words.
-fn before(before: &Before) -> String {
-    match before {
-        Before::Refusal => {
-            "Right before, the safeguards refused an answer and Claude Code changed the model".to_owned()
-        }
-        Before::Start(how) => format!("Right before, its session started ({how})"),
-        Before::Earlier => "It ran so before that too, more than a day back".to_owned(),
-        Before::Nothing => "Its transcript shows no cause right before".to_owned(),
-    }
-}
-
 impl Strayed {
     /// What is known of a chat once its conversation `transcript` was read, `kept` before; none for one that runs as
     /// `assigned`. Its last call alone is read, but for one that strayed and that the manager has not heard of.
@@ -172,7 +160,7 @@ impl Strayed {
             return Ok(kept);
         };
         let (since, before) = kept.map_or_else(
-            || (astray.since, before(&astray.before)),
+            || (astray.since, astray.before),
             |kept| (kept.since, kept.before),
         );
         Ok(Some(Strayed {
