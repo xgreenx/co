@@ -223,6 +223,11 @@ impl Behind {
         (start - EARLIER..=start + LATER).contains(&process.since)
     }
 
+    /// Its line in the arguments of the shell that runs it: Claude Code hands it to `eval` in single quotes.
+    fn evaluated(&self) -> String {
+        format!("eval '{}'", self.command.replace('\'', r#"'"'"'"#))
+    }
+
     /// The line `command` as a member reads it: without the step into a folder, by its beginning.
     fn named(command: &str) -> String {
         MOVE.replace(command, "").one_line().beginning(NAMED)
@@ -312,13 +317,15 @@ impl LongRuns {
 
     /// Those that run below a chat's process `claude`, by the records under `home` of each of its `conversations`: a `/clear` ends
     /// none. The process alone tells the end of one: the transcript names none that a member stopped. A wait for messages is
-    /// none: the chat has nothing under way in it, and starts it anew.
+    /// none: the chat has nothing under way in it, and starts it anew. Its process, known by its arguments, stands for no command
+    /// that began beside it.
     pub(crate) fn running(
         home: &Home,
         conversations: &HashSet<SessionId>,
         claude: Pid,
     ) -> Result<Vec<InBackground>, Refusal> {
         let mut kept = Vec::new();
+        let mut waits = Vec::new();
         for conversation in conversations {
             let folder = home.cache(BEHIND).join(conversation.to_string());
             let entries = fs::read_dir(folder).if_there().map_err(Refusal::of)?;
@@ -330,8 +337,9 @@ impl LongRuns {
                 };
                 let behind: Behind =
                     serde_json::from_slice(&text).map_err(Refusal::of)?;
-                if !behind.is_message_wait() {
-                    kept.push(behind);
+                match behind.is_message_wait() {
+                    true => waits.push(behind.evaluated()),
+                    false => kept.push(behind),
                 }
             }
         }
@@ -339,7 +347,13 @@ impl LongRuns {
             return Ok(Vec::new());
         }
         let every = Proc::every().into_iter();
-        let below: Vec<Proc> = every.filter(|process| process.ppid == claude).collect();
+        let is_wait = |process: &Proc| {
+            let mut words = process.argv.iter();
+            words.any(|word| waits.iter().any(|wait| word.contains(wait)))
+        };
+        let below: Vec<Proc> = every
+            .filter(|process| process.ppid == claude && !is_wait(process))
+            .collect();
         kept.retain(|behind| below.iter().any(|process| behind.is_run_by(process)));
         kept.sort_by_key(|behind| behind.start);
         let running = kept.into_iter().map(|behind| InBackground {
