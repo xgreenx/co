@@ -78,6 +78,118 @@ fn a_member_put_to_rest_hears_of_its_ended_row_alone() {
     assert!(!text.contains("co take"), "{text}");
 }
 
+/// A `cat` that a chat runs in its background, ended when dropped.
+struct Behind(Child);
+
+impl Behind {
+    /// One that the chat of `local_<key>`, whose process is this one, began with the line `command`.
+    fn of(case: &Case, key: &str, command: &str) -> Behind {
+        let own = Pid::own();
+        let shown = own.read().expect("this process");
+        let record = SessionRecord {
+            pid: Some(own.0),
+            proc_start: Some(shown.start().started),
+            session_id: Some(format!("claude-{key}")),
+            host_session_id: Some(format!("local_{key}")),
+            ..SessionRecord::default()
+        };
+        let sessions = Home::at(case.home.path()).claude_sessions();
+        fs::create_dir_all(&sessions).expect("the records' folder");
+        let record = serde_json::to_vec(&record).expect("a record");
+        fs::write(sessions.join("1.json"), record).expect("the record");
+        let cat = Command::new("cat").stdin(Stdio::piped()).spawn();
+        let behind = Behind(cat.expect("a command"));
+        let folder = format!(".cache/co/long-run/claude-{key}");
+        let folder = case.home.path().join(folder);
+        fs::create_dir_all(&folder).expect("the commands' folder");
+        let start = Timestamp::now();
+        let kept =
+            format!(r#"{{"command":"{command}","folder":"/w","start":"{start}"}}"#);
+        fs::write(folder.join("toolu_1"), kept).expect("the command");
+        behind
+    }
+}
+
+impl Drop for Behind {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Breaks: say nothing of what the chat runs; wake a member whose chat runs nothing; ask one at rest, which reads it once the
+/// rest ended; or print a credential that a command holds.
+#[test]
+fn a_member_about_to_rest_is_asked_to_end_what_its_chat_runs() {
+    let case = Case::new();
+    let post = case.daemon();
+    for key in ["dev-ring", "dev-bell"] {
+        case.hire(key, "developer");
+    }
+    let rests = |key: &str| {
+        let args = ["staff", "rest", key, "--because", "a test"];
+        let ran = case.co("manager", &args, "");
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+        (ran.out, post.mail(key))
+    };
+    let command = "cd /w && sleep 900; make count";
+    let running = Behind::of(&case, "dev-ring", command);
+    let (out, mail) = rests("dev-bell");
+    assert!(
+        !out.contains("background") && mail.is_empty(),
+        "{out} {mail:?}"
+    );
+    let (out, mail) = rests("dev-ring");
+    let named = "- `sleep 900; make count`\n";
+    assert!(
+        out.contains(named) && out.contains("asked to end them first"),
+        "{out}"
+    );
+    let [(Kind::Ask(AnsweredBy::Words), text)] = mail.as_slice() else {
+        panic!("{mail:?}");
+    };
+    assert!(
+        text.contains(named) && text.contains("start no other"),
+        "{text}"
+    );
+    let (out, mail) = rests("dev-ring");
+    assert!(
+        out.contains(named) && out.contains("rests already"),
+        "{out}"
+    );
+    assert!(mail.is_empty(), "{mail:?}");
+    drop(running);
+
+    let secret = format!("ghp_{}", "a".repeat(36));
+    let _running = Behind::of(&case, "dev-bell", &format!("TOKEN={secret} make count"));
+    let (out, _) = rests("dev-bell");
+    assert!(
+        out.contains("- one that holds a credential, started at "),
+        "{out}"
+    );
+    assert!(!out.contains(&secret), "{out}");
+}
+
+/// Break: write the rest first, and the ask is of a time at which the member already sleeps, so that nothing wakes it for it.
+#[test]
+fn no_rest_begins_before_the_ask_to_end_its_commands_went_out() {
+    let case = Case::new();
+    let _post = case.post(None, Some("the mailroom is shut"));
+    for key in ["dev-ring", "dev-bell"] {
+        case.hire(key, "developer");
+    }
+    let _running = Behind::of(&case, "dev-ring", "make count");
+    for args in [
+        &["staff", "rest", "dev-ring", "--because", "a test"][..],
+        &["staff", "size", "small", "--keep", "dev-bell"],
+    ] {
+        let ran = case.co("manager", args, "");
+        assert_eq!(ran.code, Some(1), "{args:?}: {}", ran.out);
+        let roster = Roster::of(case.folder.store()).expect("the roster");
+        assert_eq!(roster.rest_of("dev-ring"), None, "{args:?}: {}", ran.err);
+    }
+}
+
 /// Break: end the messages with the failure, and the member whose row ended hears neither that nor what is free.
 #[test]
 fn a_word_to_the_leads_that_cannot_be_written_keeps_nothing_from_the_member() {

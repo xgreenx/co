@@ -8,6 +8,7 @@ use std::{
         Path,
         PathBuf,
     },
+    slice,
     sync::{
         Arc,
         Mutex,
@@ -80,9 +81,14 @@ use co_run::{
     What,
 };
 use co_store::{
-    roster::Change,
+    roster::{
+        Change,
+        Rest,
+        RestEnd,
+    },
     store::{
         Store,
+        Write,
         Writer,
     },
     task::{
@@ -1115,4 +1121,39 @@ fn a_question_stands_while_its_member_cannot_answer() {
     assert_eq!(case.told_at(NEXT), []);
     assert_eq!(case.asked(), [asks(AT)]);
     assert!(case.cell().starts_with("dry-peer (took"));
+}
+
+/// Breaks: ask a member at rest about its row; leave a question from before the rest standing, which wakes it; or count the
+/// time of its rest once that ended.
+#[test]
+fn a_member_at_rest_is_asked_nothing_and_its_rest_counts_for_no_row() {
+    let case = Case::new();
+    let logs = |change: Change| {
+        let add =
+            |write: &mut Write<'_>| write.add_rows(slice::from_ref(&change), "staff");
+        case.desk.store.write(add).unwrap();
+    };
+    assert_eq!(case.told(), [(PEER.to_owned(), asks(AT))]);
+    logs(Change::Rest(Rest {
+        at: NOW.parse::<Timestamp>().unwrap().into(),
+        name: "dry-peer".to_owned(),
+        by: LEAD.to_owned(),
+        why: "a test".to_owned(),
+        size: None,
+    }));
+    for now in [NEXT, "2026-12-17T22:00:00Z"] {
+        assert_eq!(case.told_at(now), [], "{now}");
+        assert_eq!(case.asked(), Vec::<String>::new(), "{now}");
+    }
+    assert!(case.cell().starts_with("dry-peer (took"));
+    logs(Change::RestEnd(RestEnd {
+        at: "2026-12-17T22:00:00Z".parse::<Timestamp>().unwrap().into(),
+        name: "dry-peer".to_owned(),
+        by: LEAD.to_owned(),
+    }));
+    assert_eq!(
+        case.told_at("2026-12-17T22:30:00Z"),
+        [(PEER.to_owned(), asks(AT))],
+        "the four hours before its rest count"
+    );
 }

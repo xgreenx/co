@@ -32,6 +32,7 @@ use co_core::{
     Pid,
     Refusal,
     SessionRecord,
+    StaffLimits,
     SystemClock,
     Taken,
     daemon::{
@@ -330,7 +331,7 @@ fn a_member_is_written_down_for_the_conversation_that_its_processes_run() -> Out
 }
 
 /// The member worked on a row, took the next one and has a review too. Break: answer the review first, which asks for no
-/// summary: the row waits for one, the review for the row, and nothing starts the chat again.
+/// summary: the row waits for one, the review for the row, and nothing starts the chat again. Or ask a member at rest for one.
 #[test]
 fn a_next_row_is_summed_up_for_before_a_review_goes_on() -> Outcome {
     let case = Case::open()?;
@@ -354,6 +355,11 @@ fn a_next_row_is_summed_up_for_before_a_review_goes_on() -> Outcome {
     assert!(matches!(due.over, Over::Took(_)), "{:?}", due.over);
     let unsummed: Vec<String> = due.unsummed.iter().map(|row| row.row.clone()).collect();
     assert_eq!(unsummed, ["Page"]);
+    let roster = case.roster()?;
+    let now = jiff::Timestamp::now();
+    let rest = (now, &StaffLimits::default());
+    case.logs(roster.put_to_rest("dry-developer", "local_lead", "a test", rest)?)?;
+    assert_eq!(case.due(RUNS, false)?, None, "one at rest is asked nothing");
     Ok(())
 }
 

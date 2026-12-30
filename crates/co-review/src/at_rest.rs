@@ -385,13 +385,16 @@ impl Company<'_> {
     }
 
     /// The rows `member` took that it can work on now and that nothing moves on: none with an open request or a wait, and
-    /// none that one of `moves` is for.
+    /// none that one of `moves` is for. One put to rest has none: its rows wait until its rest ends.
     pub fn standing_still(
         &self,
         member: &Member,
         roster: &Roster,
         moves: &Moves,
     ) -> Result<Vec<FreeRow>, CompanyError> {
+        if roster.rest_of(&member.name).is_some() {
+            return Ok(Vec::new());
+        }
         let board = self.board(roster)?;
         let mut rows = board.to_start(&board.now(member));
         rows.retain(|begun| {

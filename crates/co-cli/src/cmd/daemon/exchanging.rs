@@ -120,9 +120,9 @@ impl ChatProcesses {
             let (Some(conversation), Some(pid)) = (&record.session_id, record.pid) else {
                 return Ok(Some("its process does not say what it runs".to_owned()));
             };
-            if LongRuns::any_of(&self.home, conversation, OwnPid(pid))
-                .map_err(Refusal::of)?
-            {
+            let running = LongRuns::running(&self.home, conversation, OwnPid(pid))
+                .map_err(Refusal::of)?;
+            if !running.is_empty() {
                 return Ok(Some("a command runs in its background".to_owned()));
             }
         }

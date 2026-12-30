@@ -171,6 +171,10 @@ impl Freshness {
         let Some(mut due) = due.and_then(|due| due.leaving(left_open)) else {
             return Ok(None);
         };
+        // One at rest is asked how far its rows are once its rest ended.
+        if !due.is_summed() && roster.rest_of(&member.name).is_some() {
+            return Ok(None);
+        }
         if clears && due.clears() && matches!(due.over, Over::Took(_)) {
             let exchanges = Exchanges::of(company.build)?;
             if exchanges.is_some_and(|set| set.serves(member)) {

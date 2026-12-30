@@ -22,6 +22,8 @@ use co_core::{
     OneLine as _,
     Pid,
     Proc,
+    Refusal,
+    SessionRecords,
     ToolUseId,
     pattern,
 };
@@ -57,7 +59,7 @@ use crate::cmd::hook::{
 
 /// The folder in the home's cache of the commands in the background: a folder per conversation, a file per call.
 const BEHIND: &str = "co/long-run";
-/// The most characters of a command that the question names.
+/// The most characters of a command that a text names.
 const NAMED: usize = 100;
 /// The longest script that is read, in bytes.
 const LONGEST: u64 = 1 << 20;
@@ -130,11 +132,11 @@ struct Queued {
 
 /// A command in the background.
 #[derive(Debug, Serialize, Deserialize)]
-struct Behind {
-    command: String,
+pub(crate) struct Behind {
+    pub(crate) command: String,
     /// The folder that the session stood in.
     folder: PathBuf,
-    start: Timestamp,
+    pub(crate) start: Timestamp,
 }
 
 impl Behind {
@@ -200,9 +202,14 @@ impl Behind {
         reads.then(|| fs::read_to_string(path).ok())?
     }
 
+    /// What a text calls it: its line without the step into a folder, cut to [`NAMED`].
+    pub(crate) fn named(&self) -> String {
+        MOVE.replace(&self.command, "").one_line().beginning(NAMED)
+    }
+
     /// The question about it, `ran` long, with `say` at its end.
     fn question(&self, ran: SignedDuration, say: &str) -> String {
-        let command = MOVE.replace(&self.command, "").one_line().beginning(NAMED);
+        let command = self.named();
         let start = self.start.strftime("%H:%MZ");
         let minutes = ran.as_mins();
         format!(
@@ -226,17 +233,17 @@ impl LongRuns {
         }
     }
 
-    /// Whether one that `conversation` started runs below its process `claude`, by the records under `home`. The process alone
-    /// tells its end: the transcript names none that a member stopped. A wait for messages is none: the chat has nothing under
-    /// way in it, and starts it anew.
-    pub(crate) fn any_of(
+    /// Those that `conversation` started and that run below its process `claude`, by the records under `home`, the oldest
+    /// first. The process alone tells its end: the transcript names none that a member stopped. A wait for messages is none:
+    /// the chat has nothing under way in it, and starts it anew.
+    pub(crate) fn running(
         home: &Home,
         conversation: &str,
         claude: Pid,
-    ) -> io::Result<bool> {
+    ) -> io::Result<Vec<Behind>> {
         let folder = home.cache(BEHIND).join(conversation);
         let Some(entries) = fs::read_dir(folder).if_there()? else {
-            return Ok(false);
+            return Ok(Vec::new());
         };
         let mut kept = Vec::new();
         for entry in entries {
@@ -249,13 +256,31 @@ impl LongRuns {
             }
         }
         if kept.is_empty() {
-            return Ok(false);
+            return Ok(kept);
         }
         let every = Proc::every().into_iter();
         let below: Vec<Proc> = every.filter(|process| process.ppid == claude).collect();
-        Ok(kept
+        kept.retain(|behind| below.iter().any(|process| behind.is_run_by(process)));
+        kept.sort_by_key(|behind| behind.start);
+        Ok(kept)
+    }
+
+    /// The same of each process that runs for the chat of `session`.
+    pub(crate) fn of_chat(home: &Home, session: &str) -> Result<Vec<Behind>, Refusal> {
+        let records = SessionRecords(home.claude_sessions()).all()?.0;
+        let mut running = Vec::new();
+        for record in records
             .iter()
-            .any(|behind| below.iter().any(|process| behind.is_run_by(process))))
+            .filter(|record| record.runs_for(session) && record.alive())
+        {
+            if let (Some(conversation), Some(pid)) = (&record.session_id, record.pid) {
+                running.extend(
+                    LongRuns::running(home, conversation, Pid(pid))
+                        .map_err(Refusal::of)?,
+                );
+            }
+        }
+        Ok(running)
     }
 
     /// Keeps the command of `call`, made as `id` from `folder`, when it went to the background: it began `before` ago. A
