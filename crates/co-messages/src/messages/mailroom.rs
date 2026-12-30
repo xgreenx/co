@@ -805,14 +805,22 @@ impl Mailroom {
             Settling::Merged(Some(merge)) if !lines.is_empty() => merge,
             Settling::Merged(_) => return records,
             Settling::Closed => {
-                records
-                    .extend(self.numbered(lines.into_iter().map(|line| line.closed(at))));
+                records.extend(
+                    self.numbered(
+                        lines
+                            .into_iter()
+                            .map(|line| self.of_request(line.closed(at), &line.by, pr)),
+                    ),
+                );
                 return records;
             }
         };
         lines.retain(|line| line.sha != merge.head || !asked.contains(&line.by));
-        let notices =
-            self.numbered(lines.into_iter().map(|line| line.merged(&merge, at)));
+        let notices = self.numbered(
+            lines
+                .into_iter()
+                .map(|line| self.of_request(line.merged(&merge, at), &line.by, pr)),
+        );
         records.push(Record::Merged(Merged {
             pr: pr.clone(),
             at,

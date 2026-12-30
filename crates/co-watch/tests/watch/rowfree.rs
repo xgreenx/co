@@ -553,10 +553,10 @@ fn a_row_nobody_worked_on_is_free_again_and_its_log_keeps_what_is_known() {
                 )
             ),
             (
-                PEER.to_owned(),
+                "developer/work/T-0001/Menu".to_owned(),
                 format!(
-                    "T-0001 row `Menu`, which you took, is free again: shows no work on it since \
-                     2026-12-17T10:00:00+00:00 and did not answer. If you go on with it, take it back: `bin/co take T-0001 Menu`. {known}"
+                    "T-0001 row `Menu`, which dry-peer took, is free again: shows no work on it since \
+                     2026-12-17T10:00:00+00:00 and did not answer. Whoever goes on with it takes it: `bin/co take T-0001 Menu`. {known}"
                 )
             )
         ]

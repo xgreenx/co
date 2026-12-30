@@ -164,8 +164,8 @@ pub struct To {
 }
 
 impl To {
-    /// Whoever works on the piece of `member`'s that `on` names, where it waits for them; `member` itself where that names
-    /// none of its pieces or more than one.
+    /// Whoever works on the piece of `member`'s that `on` names, where it waits for them; the lead of the task where that names
+    /// no single one.
     pub fn piece(
         member: impl Into<String>,
         on: impl IntoIterator<Item: Into<Named>>,
@@ -176,8 +176,8 @@ impl To {
         }
     }
 
-    /// Whoever works on `action`, where it waits for them though the chat of `member` has left it; `member` itself once nobody
-    /// reads there any more.
+    /// Whoever works on `action`, where it waits for them though the chat of `member` has left it; the lead of
+    /// its task once nobody reads there any more.
     pub fn action(member: impl Into<String>, action: Action) -> To {
         To {
             address: member.into(),
@@ -291,11 +291,10 @@ impl Tell {
         let shaped = |sent| Sent {
             notice: self.notice,
             asks_back: self.owed,
-            acts: self.acts.clone(),
             teller: Some(teller.clone()),
             ..sent
         };
-        sends.tell((address, &self.on), text, self.wake, shaped)
+        sends.tell((address, &self.on, &self.acts), text, self.wake, shaped)
     }
 }
 

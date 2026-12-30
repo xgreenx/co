@@ -678,8 +678,11 @@ impl Seats {
                     "an offer is a notice, an ask is none: {}",
                     sent.text
                 );
+                // A design without a row has no action.
+                let is_named = Action::is_named(&sent.address)
+                    || sent.text.contains(" waits for a design of ");
                 assert!(
-                    !offer || Action::is_named(&sent.address),
+                    !offer || is_named,
                     "an offer names its seat, not its reader: {}",
                     sent.address
                 );

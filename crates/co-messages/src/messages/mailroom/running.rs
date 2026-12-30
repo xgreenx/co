@@ -11,6 +11,7 @@ use std::{
 use co_core::{
     ChangeName,
     DEVELOPER,
+    PullRequestRef,
     TaskId,
     WATCHER,
 };
@@ -26,6 +27,7 @@ use co_store::{
 use super::Mailroom;
 use crate::{
     messages::{
+        WatcherNotice,
         inbox::Inbox,
         left_open::Owed,
         record::{
@@ -158,6 +160,40 @@ impl Mailroom {
         open.filter(|ask| ask.read.is_some())
             .map(|ask| Owed::from(&ask.sent))
             .collect()
+    }
+
+    /// The work that `change` is of; none for one of no row that somebody has.
+    pub(crate) fn work_of(&self, change: &ChangeName) -> Option<&Action> {
+        self.runners.work_of(change)
+    }
+
+    /// The one review or draft that `member` has of what `named` tells, whatever its chat runs now.
+    pub(crate) fn seat_on(
+        &self,
+        member: &str,
+        named: &BTreeSet<Named>,
+    ) -> Option<&Action> {
+        let own = self.runners.has.get(member)?;
+        let mut seats = own.iter().filter(|action| {
+            let change = action.act.change();
+            change.is_some_and(|change| named.contains(&Named::Request(change.clone())))
+        });
+        let only = seats.next()?;
+        seats.next().is_none().then_some(only)
+    }
+
+    /// `notice`, which is for `member`, of its request `pr`: it lies at the work on that where the member has it.
+    pub(crate) fn of_request(
+        &self,
+        notice: WatcherNotice,
+        member: &str,
+        pr: &PullRequestRef,
+    ) -> WatcherNotice {
+        let work = self.work_of(&pr.clone().into());
+        match work.filter(|work| self.holder(work) == Some(member)) {
+            Some(work) => notice.at_piece(work),
+            None => notice,
+        }
     }
 
     /// The member whose chat runs `action`; none while nobody works on it.

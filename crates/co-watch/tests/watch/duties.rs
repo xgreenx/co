@@ -1477,7 +1477,7 @@ fn a_call_lies_at_its_action_once_the_members_chat_reads_it() {
 }
 
 /// Breaks: leave the word about a review with the member whose chat has left it, which reads it at other work; or lay one at a
-/// review that nobody reads any more.
+/// review that nobody reads any more, and no lead hears it.
 #[test]
 fn a_word_about_an_action_waits_there_while_somebody_will_read_it() {
     let desk = Desk::new();
@@ -1489,7 +1489,7 @@ fn a_word_about_an_action_waits_there_while_somebody_will_read_it() {
     let mut runners = Runners::default();
     runners.opens(&action(left));
     desk.knows(runners);
-    for (key, to) in [(left, left), (over, "local_developer")] {
+    for (key, to) in [(left, left), (over, "local_team-lead")] {
         let address = To::action("local_developer", action(key));
         let word = Tell::notice(address, format!("The run of {key} ended."), Wake::Now);
         let Passed::Told(ids) = desk.duties.turn(&mut Words(vec![word])) else {

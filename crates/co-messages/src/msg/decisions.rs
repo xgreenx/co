@@ -15,13 +15,17 @@ use std::{
 };
 
 use co_core::{
+    ARCHITECT,
     At,
     Build,
     Clock,
     CompanySession,
+    DEVELOPER,
     FileStamp,
     HookRoom,
+    REVIEWER,
     Refusal,
+    SECURITY_AUDITOR,
     TaskId,
     Whole as _,
     company::OWNER,
@@ -71,6 +75,7 @@ use crate::{
     },
     messages::{
         WatcherNotice,
+        mailroom::Mailroom,
         record::{
             Record,
             Wake,
@@ -270,6 +275,22 @@ impl StoreDecisions {
         })
     }
 
+    /// Whether the chat of `member`, whose role works on rows and reviews, runs none of them now. Any other role would wait for
+    /// good.
+    fn is_between_pieces(&self, member: &CompanySession) -> Result<bool, Refusal> {
+        let runs_nothing = |mailroom: &Mailroom| {
+            mailroom.knows_runners() && mailroom.run_by(member.as_str()).is_none()
+        };
+        if !self.room.read(runs_nothing) {
+            return Ok(false);
+        }
+        let directory = self.staff.reach()?.directory;
+        let mut roles = directory.held_by(member.as_str());
+        let has_pieces =
+            |role| [DEVELOPER, REVIEWER, ARCHITECT, SECURITY_AUDITOR].contains(&role);
+        Ok(!directory.leads_work(member.as_str()) && roles.any(has_pieces))
+    }
+
     /// Of `look`'s decisions those that hold at `now` and were not shown by `since`.
     fn held<'l>(
         &self,
@@ -369,6 +390,10 @@ impl Decisions for StoreDecisions {
             return Ok(looked.log.clone());
         }
         drop(looked);
+        // They are laid in once its chat goes on with a piece; till then nothing records them as shown.
+        if self.is_between_pieces(member)? {
+            return Ok(self.ledger()?.1);
+        }
         let now = self.clock.now();
         let look = self.look(member, now)?;
         let held = self.held(&look, look.last.as_ref().map(DecisionsShown::since), now);

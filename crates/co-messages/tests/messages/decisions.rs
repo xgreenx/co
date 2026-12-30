@@ -340,20 +340,22 @@ fn a_decision_wider_than_a_task_reaches_each_member_it_holds_for_once() -> Outco
     Ok(())
 }
 
-/// A new decision goes into the conversation of the piece that its reader works on. Break: address it to the member, and it
-/// belongs to no piece.
+/// A new decision goes into the conversation of the piece that its reader works on, and waits while there is none. Breaks:
+/// address it to the member, and it belongs to no piece; or count it as shown between two pieces, and nobody reads it.
 #[test]
 fn a_new_decision_lies_at_the_piece_that_its_reader_works_on() -> Outcome {
     let company = Company::open()?;
     company.decide("the page is blue", &["A"])?;
     let daemon = company.daemon()?;
-    let row = format!("developer/work/{}/A", company.task);
-    let mut runners = Runners::default();
-    runners.runs(row.parse()?, "local_developer");
     let staff = LogEnd {
         file: company.folder.root().join("staff/events.jsonl"),
         end: 0,
     };
+    daemon.room.run(Runners::default(), Some(staff.clone()));
+    assert_eq!(daemon.told("developer")?, None, "its chat runs no piece");
+    let row = format!("developer/work/{}/A", company.task);
+    let mut runners = Runners::default();
+    runners.runs(row.parse()?, "local_developer");
     daemon.room.run(runners, Some(staff));
     let told = daemon.told("developer")?.ok_or("nothing was told")?;
     assert_eq!((told.to, told.address), (vec![row.clone()], row));
