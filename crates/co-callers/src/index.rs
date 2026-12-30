@@ -95,13 +95,24 @@ pub struct Index {
 
 /// An index with all that was found with it.
 #[derive(Serialize)]
-struct Whole<'i> {
+pub(crate) struct Whole<'i> {
     #[serde(flatten)]
     index: &'i Index,
     #[serde(skip_serializing_if = "Option::is_none")]
     tests: Option<&'i Tests>,
     #[serde(skip_serializing_if = "Option::is_none")]
     remarks: Option<&'i Remarks>,
+}
+
+impl<'i> Whole<'i> {
+    /// That of `index`.
+    pub(crate) fn of(index: &'i Index) -> Whole<'i> {
+        Whole {
+            index,
+            tests: index.tests.as_ref(),
+            remarks: index.remarks.as_ref(),
+        }
+    }
 }
 
 /// A function, a constant or a type.
@@ -434,11 +445,7 @@ impl Index {
 
     /// The index as one file, with what a shelf keeps apart from it.
     pub fn written(&self) -> serde_json::Result<Vec<u8>> {
-        serde_json::to_vec(&Whole {
-            index: self,
-            tests: self.tests.as_ref(),
-            remarks: self.remarks.as_ref(),
-        })
+        serde_json::to_vec(&Whole::of(self))
     }
 
     /// The index that `file` holds. Its text is larger than the index itself, so it is parsed as it is read.

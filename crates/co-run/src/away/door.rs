@@ -29,8 +29,11 @@ use co_core::{
     Whole as _,
 };
 
-/// What a caller says first: that it hands in a job.
+/// What a caller says first: that it hands in a job for the scripts of the other machine.
 pub const JOB: &[u8; 4] = b"job\n";
+/// The same of a job for the program there. The commit that this program is built from follows, by its 40 digits: the caller's
+/// own, since both sides of a job have to speak alike.
+pub const PROGRAM: &[u8; 4] = b"run\n";
 
 /// How a caller's side ends where the other machine refused the sign-in: no exit code of a program.
 pub(crate) const REFUSED: i32 = -2;

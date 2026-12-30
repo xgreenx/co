@@ -186,6 +186,7 @@ use crate::{
             version::Way,
         },
     },
+    provenance,
 };
 
 mod affected;
@@ -268,7 +269,15 @@ pub enum RunCommand {
     Turn(TurnArgs),
     /// Makes the call to the other machine for the process at the other end of standard input, a socket.
     #[command(hide = true)]
-    Call,
+    Call(CallArgs),
+}
+
+/// `co run call`.
+#[derive(Clone, Debug, Args)]
+pub struct CallArgs {
+    /// The commit whose program there takes the job; without it the scripts do.
+    #[arg(long, value_name = "COMMIT")]
+    program: Option<Sha>,
 }
 
 /// `co run add`.
@@ -771,14 +780,9 @@ impl<'c, 'e> Queue<'c, 'e> {
             github: GITHUB,
             search: self,
             runner: &System::default(),
-            searched: &self.searched(),
+            searched: &self.runs.searched(),
         };
         away.goes(what, SystemClock.now().into())
-    }
-
-    /// The folder that keeps which commits may go to another machine without another search.
-    fn searched(&self) -> PathBuf {
-        self.runs.folder().join("searched")
     }
 
     /// By which the tests of a run are counted.
@@ -862,10 +866,12 @@ impl<'c, 'e> Queue<'c, 'e> {
             .filter(|_| lane == Lane::Away)
             .and_then(|repo| lanes.sends(repo))
         {
+            let co = provenance::whole_commit();
+            let co = co.as_ref();
             let machine = match folder {
                 Some(folder) => match self.company.calls()? {
-                    Some(door) => Ok(Machine::through(door)),
-                    None => Machine::of(&self.company.home()?.path().join(folder)),
+                    Some(door) => Ok(Machine::through(door, co)),
+                    None => Machine::of(&self.company.home()?.path().join(folder), co),
                 },
                 None => Err(Stays::Here(
                     "`machine` of `[leaves]` names no other machine".to_owned(),
@@ -878,7 +884,7 @@ impl<'c, 'e> Queue<'c, 'e> {
                 search: self,
                 runner: Arc::new(System::default()),
                 machine,
-                searched: self.searched(),
+                searched: self.runs.searched(),
                 tests: self,
             })));
         }
@@ -948,13 +954,18 @@ impl<'c, 'e> Queue<'c, 'e> {
 
     /// Makes the call to the other machine for the process at the other end of standard input, and ends with the code of
     /// what it came to.
-    fn call(&self) -> Result<ExitCode, Refusal> {
+    fn call(&self, args: &CallArgs) -> Result<ExitCode, Refusal> {
         let lanes = Lanes::of(self.company.build())?;
         let folder = lanes.machine().ok_or_else(|| {
             Refusal::new("`machine` of `[leaves]` names no other machine")
         })?;
-        let machine = Machine::of(&self.company.home()?.path().join(folder))
-            .map_err(|why| Refusal::new(format!("co run call: {why}")))?;
+        let folder = self.company.home()?.path().join(folder);
+        let machine = match &args.program {
+            Some(co) => Machine::program(&folder, co),
+            None => Machine::of(&folder, None),
+        };
+        let machine =
+            machine.map_err(|why| Refusal::new(format!("co run call: {why}")))?;
         let caller = io::stdin()
             .as_fd()
             .try_clone_to_owned()
@@ -2151,7 +2162,7 @@ impl CliCommand for RunCommand {
             RunCommand::Stop(args) => args.run(ctx.company.daemon()?, OnRun::Stop)?,
             RunCommand::Hand(args) => return args.run(&ctx.company),
             RunCommand::Turn(args) => return args.run(&queue()?),
-            RunCommand::Call => return queue()?.call(),
+            RunCommand::Call(args) => return queue()?.call(&args),
         };
         ctx.out
             .write_all(said.as_bytes())

@@ -1,6 +1,7 @@
 //! A repository of `co`'s own that borrows a clone's objects.
 
 use std::{
+    env,
     ffi::OsString,
     io,
     path::{
@@ -43,6 +44,9 @@ pub enum LentError {
     /// Git does not make it, or does not answer in the clone.
     #[error(transparent)]
     Git(#[from] RunError),
+    /// The path of a clone holds the sign that parts one path from the next.
+    #[error("git takes no such path: {0}")]
+    Path(#[from] env::JoinPathsError),
     /// The clone names no index and no objects.
     #[error("git does not tell where it keeps its files")]
     Untold,
@@ -74,6 +78,68 @@ impl<'a> LentRepo<'a> {
             files: None,
             ..*self
         }
+    }
+
+    /// The same one, borrowing from each of these folders of objects.
+    pub(crate) fn borrows_all(
+        &self,
+        objects: &[PathBuf],
+    ) -> Result<LentRepo<'a>, LentError> {
+        Ok(self.borrows(Path::new(&env::join_paths(objects)?)))
+    }
+
+    /// The same one for the files in `top`, a repository of `co`'s own: what git writes there are its objects, its index and
+    /// its files, each with the bytes that a tree holds. Its settings and hooks stay unread, since what ran there could write
+    /// them.
+    pub(crate) fn writes_to(&self, top: &Path) -> LentRepo<'a> {
+        let git = top.join(".git");
+        let own = [
+            ("GIT_OBJECT_DIRECTORY", git.join("objects")),
+            ("GIT_INDEX_FILE", git.join("index")),
+        ];
+        let lent = own.map(|(name, path)| (name.into(), path.into()));
+        LentRepo {
+            own: Rc::clone(&self.own),
+            lent: lent.into(),
+            files: None,
+            ..*self
+        }
+        .over(top)
+    }
+
+    /// What git answers to `words` in the repository of the folder `top`.
+    pub(crate) fn asks_in(&self, top: &Path, words: &[&str]) -> Result<Done, RunError> {
+        self.asks_by(&top.join(".git"), top, words)
+    }
+
+    /// The folder with the objects of the repository `at`, a clone or a bare one; none where git knows no repository there.
+    pub(crate) fn objects_of(&self, at: &Path) -> Result<Option<PathBuf>, LentError> {
+        let own = at.join(".git");
+        let git_dir = if own.exists() { own } else { at.to_owned() };
+        let words = [
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "objects",
+        ];
+        let told = self.asks_by(&git_dir, at, &words)?;
+        let path =
+            String::from_utf8(told.stdout.clone()).map_err(|_| LentError::Untold)?;
+        Ok(told
+            .succeeded()
+            .then(|| PathBuf::from(path.trim_end_matches('\n'))))
+    }
+
+    /// What git answers to `words` in `folder` of the repository whose own folder is `git_dir`.
+    fn asks_by(
+        &self,
+        git_dir: &Path,
+        folder: &Path,
+        words: &[&str],
+    ) -> Result<Done, RunError> {
+        let git = format!("--git-dir={}", git_dir.display());
+        let words = [&[git.as_str()], words].concat();
+        self.runner.run(&self.asks(&words, folder, &[]))
     }
 
     /// The same one, borrowing from the clone whose top folder is `top`, and the clone's commit; none before its first.
@@ -153,7 +219,11 @@ impl<'a> LentRepo<'a> {
     }
 
     /// What git answers to `words` with `input` on its standard input.
-    pub fn fed(&self, words: &[&str], input: &str) -> Result<Done, RunError> {
+    pub fn fed(
+        &self,
+        words: &[&str],
+        input: impl Into<Vec<u8>>,
+    ) -> Result<Done, RunError> {
         let own = self.own.path();
         let more = [&self.lent[..], &[("GIT_DIR".into(), own.into())]].concat();
         let folder = self.files.as_deref().unwrap_or(own);

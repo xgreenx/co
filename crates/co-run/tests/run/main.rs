@@ -13,8 +13,11 @@ mod kept;
 mod lanes;
 mod machine;
 mod nextest;
+mod pack;
 mod pinned;
+mod reading;
 mod report;
+mod server;
 mod starts;
 mod there;
 
@@ -67,6 +70,7 @@ use co_core::{
     Home,
     LastTest,
     Refusal,
+    Sha,
     System,
     SystemClock,
     TaskId,
@@ -78,6 +82,7 @@ use co_fixtures::{
     logs::Warnings,
 };
 use co_run::{
+    Carries,
     Cleared,
     End,
     Entry,
@@ -93,6 +98,7 @@ use co_run::{
     Offers,
     Out,
     Over,
+    Pack,
     Parts,
     PickedTests,
     Place,
@@ -110,6 +116,7 @@ use co_run::{
     Standing,
     Starts,
     State,
+    Stays,
     Stop,
     Tested,
     Turn,
@@ -139,6 +146,19 @@ use nix::{
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
+
+/// Files that go to the scripts as they are.
+struct Tar<'a>(&'a [u8]);
+
+impl Carries for Tar<'_> {
+    fn tar(&self) -> Result<Vec<u8>, Stays> {
+        Ok(self.0.to_vec())
+    }
+
+    fn pack(&self, _held: Option<&Sha>) -> Result<Pack, Stays> {
+        Err(Stays::Here("the scripts take no pack".to_owned()))
+    }
+}
 
 /// What a stand-in for the other machine's call begins with, in bash: it reads the words of an order into `order`, each
 /// ended by a bar, and the length of its files into `size`. The files come next.
@@ -310,6 +330,7 @@ fn a_run() {
                         None => Arc::new(away::AfterCall::of(std::env::var_os(CALLED))),
                     },
                     machine: Ok(co_run::Machine {
+                        program: None,
                         call: Reach::Program(vec![format!("{there}/call")]),
                         opens: Duration::from_secs(20),
                         silent: Duration::from_secs(20),

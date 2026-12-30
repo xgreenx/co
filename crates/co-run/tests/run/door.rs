@@ -36,7 +36,10 @@ use nix::{
 };
 use tempfile::TempDir;
 
-use super::TAKES;
+use super::{
+    TAKES,
+    Tar,
+};
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -61,7 +64,7 @@ impl Door {
         let listener = UnixListener::bind(door.socket())?;
         let machine = Machine {
             call: Reach::Program(vec![call.display().to_string()]),
-            ..Machine::through(PathBuf::new())
+            ..Machine::through(PathBuf::new(), None)
         };
         thread::spawn(move || {
             while let Ok((mut caller, _)) = listener.accept() {
@@ -102,13 +105,13 @@ impl Door {
         };
         let machine = Machine {
             silent,
-            ..Machine::through(self.socket())
+            ..Machine::through(self.socket(), None)
         };
         let mut log = Vec::new();
         let waits = self.folder.path().join("waits");
         let ended = machine.run(
             &job,
-            files,
+            &Tar(files),
             &waits,
             &mut [Part {
                 command: &job.command,
@@ -244,7 +247,7 @@ fn a_refused_sign_in_is_no_closed_machine() -> Outcome {
 #[test]
 fn a_shut_door_is_no_reason_to_run_here() -> Outcome {
     let folder = tempfile::tempdir()?;
-    let nowhere = Machine::through(folder.path().join("none/door"));
+    let nowhere = Machine::through(folder.path().join("none/door"), None);
     let job = Job {
         repo: "ada/tool".parse()?,
         commit: "1".repeat(40).parse()?,
@@ -257,7 +260,7 @@ fn a_shut_door_is_no_reason_to_run_here() -> Outcome {
     let waits = folder.path().join("waits");
     let ended = nowhere.run(
         &job,
-        &[],
+        &Tar(&[]),
         &waits,
         &mut [Part {
             command: &job.command,

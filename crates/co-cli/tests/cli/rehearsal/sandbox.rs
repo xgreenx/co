@@ -23,7 +23,7 @@ use super::{
     Lab,
 };
 use crate::{
-    compiler::sandbox::TESTED,
+    compiler::TESTED,
     done::Done,
 };
 

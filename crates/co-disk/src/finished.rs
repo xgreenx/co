@@ -887,7 +887,7 @@ impl Finished<'_> {
         let mains: String = mains.map(|main| format!("^{main}\n")).collect();
         let asked = format!("{}\n{mains}", checkout.head);
         let words = ["rev-list", "--ignore-missing", "--max-count=1", "--stdin"];
-        let beyond = lent.fed(&words, &asked)?;
+        let beyond = lent.fed(&words, asked)?;
         Ok(beyond.checked()?.stdout.is_empty())
     }
 
@@ -950,13 +950,13 @@ impl Finished<'_> {
         lent: &LentRepo<'_>,
     ) -> Result<Vec<Named>, Unread> {
         let asked: String = told.commits.iter().map(|one| format!("{one}\n")).collect();
-        let here = lent.fed(&["cat-file", "--batch-check=%(objectname)"], &asked)?;
+        let here = lent.fed(&["cat-file", "--batch-check=%(objectname)"], asked)?;
         // Of one that it lacks git says `<id> missing`.
         let here = String::from_utf8_lossy(&here.checked()?.stdout).into_owned();
         let here = here.lines().filter(|line| !line.contains(' '));
         let own = commits.iter().map(|(_, commit)| format!("{commit}\n"));
         let asked: String = own.chain(here.map(|head| format!("^{head}\n"))).collect();
-        let beyond = lent.fed(&["rev-list", "--stdin"], &asked)?.checked()?;
+        let beyond = lent.fed(&["rev-list", "--stdin"], asked)?.checked()?;
         let beyond = String::from_utf8_lossy(&beyond.stdout).into_owned();
         let beyond: BTreeSet<Sha> = beyond
             .lines()

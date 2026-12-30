@@ -3,7 +3,7 @@
 use co_callers::Index;
 
 /// An index with each of its fields, but the tests, which have a file and a number of their own.
-const WRITTEN: &str = r#"
+pub(crate) const WRITTEN: &str = r#"
 {
     "commit":"1111111111111111111111111111111111111111",
     "items":[

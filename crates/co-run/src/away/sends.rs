@@ -214,7 +214,11 @@ impl Sends<'_> {
         let opened = opened.unwrap_or_else(|| machine.call())?;
         let runner = &*self.runner;
         let git = Git::of(clone, runner);
-        let files = Files::of(clone, &job.tree, runner)?;
+        let files = Files {
+            clone,
+            tree: &job.tree,
+            runner,
+        };
         let whats: Vec<&What> = runs.iter().map(|run| run.what).collect();
         thread::scope(|beside| {
             // Looked up while the job runs: it takes seconds, and the lines stand at the end.
@@ -238,7 +242,7 @@ impl Sends<'_> {
                     offers,
                 })
                 .collect();
-            let ends = opened.run(&job, files.tar(), waits, &mut parts)?;
+            let ends = opened.run(&job, &files, waits, &mut parts)?;
             let unbuilt = unbuilt.join().unwrap_or_else(|_| {
                 "away: whether code for macOS alone changed is not known".to_owned()
             });

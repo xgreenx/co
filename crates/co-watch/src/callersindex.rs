@@ -307,20 +307,45 @@ impl Left {
     }
 }
 
-/// Makes the index of a commit on this machine.
+/// A commit that an index is made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ToRead<'c> {
+    /// It.
+    pub commit: &'c Sha,
+    /// The commit of the main branch that it changes, where GitHub may not know it yet; none for one that came from there.
+    pub base: Option<&'c Sha>,
+    /// How it is read.
+    pub by: &'c ReadBy,
+}
+
+impl<'c> ToRead<'c> {
+    /// `commit`, which came from GitHub, to be read as `by` says.
+    pub fn of(commit: &'c Sha, by: &'c ReadBy) -> ToRead<'c> {
+        ToRead {
+            commit,
+            base: None,
+            by,
+        }
+    }
+}
+
+/// Makes the index of a commit, on this machine or on another one.
 pub trait Compiles: Send + Sync {
     /// Whether runs of the queue go on or wait here, behind which a build stands.
     fn is_busy(&self) -> bool;
 
-    /// The index of a commit of `repo`, which the repository at `copy` holds, read as these settings say and built in the
-    /// folder of `place`; else why there is none. Somebody waits for it, so it goes before the build of a version and the runs
+    /// Whether the builds of several branches of `repo` go on side by side. Else each waits for the one before it.
+    fn goes_beside(&self, repo: &Repo) -> bool;
+
+    /// The index of a commit of `repo`, which the repository at `copy` holds, built in the folder of `place`; else why there
+    /// is none. Somebody waits for it, so it goes before the build of a version and the runs
     /// of the queue here.
     fn index(
         &self,
         repo: &Repo,
         place: Place,
         copy: &Path,
-        read: (&Sha, &ReadBy),
+        read: ToRead<'_>,
     ) -> Result<Index, Unmade>;
 
     /// What the settings say of the indexes of each of `repos`; nothing where they do not read, and then what they said last
@@ -667,7 +692,7 @@ struct Builder {
 
 impl Builder {
     fn index(&self, place: Place, commit: &Sha) -> Result<Index, Unmade> {
-        let read = (commit, &self.read_by);
+        let read = ToRead::of(commit, &self.read_by);
         let made = self.compiler.index(&self.repo, place, &self.copy, read);
         made.inspect_err(|why| {
             tracing::warn!(repo = %self.repo, ?place, %commit, %why, "no index of callers");
