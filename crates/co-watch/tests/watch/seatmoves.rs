@@ -20,9 +20,12 @@ use co_core::{
     At,
     Build,
     Home,
+    Limit,
+    Never,
     Presence,
     Refusal,
     Scope,
+    StaffLimits,
     TakeSaid,
     Taken as RowTaken,
     daemon::StoreId,
@@ -88,6 +91,7 @@ use crate::calls::{
     NOW,
     READY,
     Seats,
+    Sizes,
     TASK,
     asking,
     asks,
@@ -370,7 +374,7 @@ impl Case {
     }
 }
 
-/// The author of a request reviews it while no peer is free, and a peer goes on with that review. Breaks: offer the author no
+/// The author of a request reviews it, and a peer goes on with that review. Breaks: offer the author no
 /// seat before a conversation was begun for it; print the review into the conversation of the work; have the author review
 /// where the work is known; count the take that reads the change as an ask for more time; or begin the peer's look anew where
 /// the review has a conversation.
@@ -428,6 +432,58 @@ fn a_taken_review_goes_on_in_its_own_conversation() -> Outcome {
     assert_eq!(case.talk(FIRST)?, begun);
     assert!(!case.stored(&review)?.exists());
     assert!(!case.takes(FIRST)?.moves);
+    Ok(())
+}
+
+/// The author at rest beside a peer at rest. Breaks: call the author only once no peer is free; or put either of them first, and
+/// the length of their conversations no longer says who hears of it first.
+#[test]
+fn an_author_is_called_beside_a_free_peer() -> Outcome {
+    for (sizes, first) in [
+        ([(AUTHOR, 1), (FIRST, 2)], AUTHOR),
+        ([(AUTHOR, 2), (FIRST, 1)], FIRST),
+    ] {
+        let mut case = Case::open()?;
+        case.seats.duty.sizes = Arc::new(Sizes::of(&sizes));
+        case.seats.is(AUTHOR, "developer", Presence::Idle);
+        let called = case.seats.called();
+        let mut developers = called
+            .iter()
+            .filter(|to| [AUTHOR, FIRST].contains(&to.as_str()));
+        assert_eq!(
+            developers.next().map(String::as_str),
+            Some(first),
+            "{called:?}"
+        );
+        assert!(case.takes(AUTHOR)?.moves);
+    }
+    Ok(())
+}
+
+/// Breaks: ask an author whose limits allow no review; or let them take the seat.
+#[test]
+fn an_author_who_takes_no_reviews_is_not_called() -> Outcome {
+    let mut case = Case::open()?;
+    let before = case.seats.duty.settings.now();
+    let limits = StaffLimits {
+        limits: vec![Limit {
+            member: "dry-developer".parse()?,
+            never: Never::Reviews,
+            reason: "a test".to_owned(),
+        }],
+        ..StaffLimits::default()
+    };
+    let set = SettingsSet {
+        build: before.build.clone(),
+        config: before.config.clone(),
+        limits,
+    };
+    case.seats.duty.settings = set.into();
+    case.seats.duty.sends.settings = case.seats.duty.settings.clone();
+    case.seats.is(AUTHOR, "developer", Presence::Idle);
+    case.seats.is(FIRST, "developer", Presence::Working);
+    assert!(!case.seats.called().contains(&AUTHOR.to_owned()));
+    assert!(case.takes(AUTHOR).is_err());
     Ok(())
 }
 

@@ -1009,7 +1009,8 @@ impl Reach {
                     called(MANAGER)
                 )));
             }
-            // Its author answers an ask on a change only where nobody else of the role can.
+            // Its author answers an ask on a change only where nobody else of the role can: a message begins no conversation, so
+            // the one that wrote the change would read it. A review is called by its seat, which begins one.
             let wrote = |member: &str| {
                 let pr = self.directory.wrote(member, &draft.text)?;
                 Some(PassedOver {

@@ -2490,11 +2490,11 @@ fn who_wrote_a_part_of_a_request_holds_no_review_seat_of_it() {
     assert!(seats.take(SECOND, Some(URL)).is_ok());
 }
 
-/// Breaks: call the author while another of its role is free; call it in a conversation that knows more than the review; go by
-/// the staff log alone, and an ask from the conversation of its work gets the seat; or
+/// Breaks: keep the seat from the author while another of its role is free; call it in a conversation that knows more than the
+/// review; go by the staff log alone, and an ask from the conversation of its work gets the seat; or
 /// leave the seat to nobody where the author's conversation was begun for it.
 #[test]
-fn an_author_reads_its_own_request_while_nobody_else_is_free() {
+fn an_author_reads_its_own_request_only_in_the_conversation_of_its_review() {
     let mut seats = Seats::of(READY);
     seats.is(AUTHOR, "developer", Presence::Idle);
     let knows = |seats: &Seats, conversation: &str, actions: &[&str]| {
@@ -2528,14 +2528,10 @@ fn an_author_reads_its_own_request_while_nobody_else_is_free() {
     let from = |seats: &Seats, conversation: &str, url: Option<&str>| {
         seats.taken_from(AUTHOR, conversation, url)
     };
-    assert!(from(&seats, "c-2", Some(URL)).is_err(), "a peer is free");
-    seats.is(FIRST, "developer", Presence::Working);
-    seats.called();
     let refused = from(&seats, "c-1", Some(URL)).expect_err("it asks from its work");
     assert!(refused.contains("you wrote a part of"), "{refused}");
     assert!(from(&seats, "c-1", None).is_err(), "nor the oldest seat");
-    assert!(from(&seats, "c-2", Some(URL)).is_ok());
-    seats.is(FIRST, "developer", Presence::Idle);
+    assert!(from(&seats, "c-2", Some(URL)).is_ok(), "a peer is free too");
     seats.called();
     assert!(seats.take(FIRST, Some(URL)).is_err(), "it keeps the seat");
 }
@@ -2770,7 +2766,7 @@ impl KnowsDesigns for NoDesigns {
 pub(crate) struct Sizes(HashMap<String, u64>);
 
 impl Sizes {
-    fn of(known: &[(&str, u64)]) -> Sizes {
+    pub(crate) fn of(known: &[(&str, u64)]) -> Sizes {
         let sizes = known
             .iter()
             .map(|(member, size)| ((*member).to_owned(), *size));
