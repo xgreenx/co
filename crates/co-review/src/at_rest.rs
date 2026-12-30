@@ -14,7 +14,6 @@ use co_core::{
     TaskId,
     daemon::Route,
 };
-use co_ledger::times::WaitsEnd;
 use co_messages::messages::{
     mailroom::OpenAsk,
     record::MessageId,
@@ -194,8 +193,6 @@ pub(crate) enum Moved {
     PerhapsQuestion,
     /// A run, for it or for its task. Its member stays with the row.
     Run,
-    /// The answer to an ask or a question about it of this moment, which is so new that its member stays with the row.
-    New(At),
 }
 
 impl Moved {
@@ -203,10 +200,7 @@ impl Moved {
     fn is_known(self) -> bool {
         match self {
             Moved::Answer(_) | Moved::Question => true,
-            Moved::PerhapsAnswer(_)
-            | Moved::PerhapsQuestion
-            | Moved::Run
-            | Moved::New(_) => false,
+            Moved::PerhapsAnswer(_) | Moved::PerhapsQuestion | Moved::Run => false,
         }
     }
 }
@@ -221,7 +215,6 @@ impl fmt::Display for Moved {
                 f.write_str("a question of yours")
             }
             Moved::Run => f.write_str("a run"),
-            Moved::New(_) => f.write_str("an answer that may come soon"),
         }
     }
 }
@@ -251,13 +244,7 @@ impl Moves {
     /// What moves on `one`, which its member took at `taken`, none for a row nobody took: whoever owes the member an
     /// answer to an ask since then does. What names its task alone is for the rows that the member holds there, `held` of
     /// them, and is known to be for it where it is the only one; where it holds none, perhaps for each that is meant for it.
-    /// `is_new` says of what was asked then whether the member still stays with the row.
-    fn on(
-        &self,
-        one: &FreeRow,
-        (taken, held): (Option<At>, usize),
-        is_new: impl Fn(At) -> bool,
-    ) -> Option<Moved> {
+    fn on(&self, one: &FreeRow, (taken, held): (Option<At>, usize)) -> Option<Moved> {
         let row = one.row.id();
         let is = |task: &TaskId, of: &str| task.as_str() == one.task && of == row;
         let since = |ask: &&OpenAsk| taken.is_some_and(|taken| taken <= ask.at);
@@ -284,9 +271,8 @@ impl Moves {
             .iter()
             .filter(|one| works(&one.task, &one.row));
         let waits = waits.chain(questions.map(|one| (one.at, Moved::Question)));
-        // The oldest says how long the row waits.
-        if let Some((at, moved)) = waits.min_by_key(|(at, _)| *at) {
-            return Some(if is_new(at) { Moved::New(at) } else { moved });
+        if let Some((_, moved)) = waits.min_by_key(|(at, _)| *at) {
+            return Some(moved);
         }
         if let Some(ask) = asks().find(|ask| ask.about.is_none()) {
             return Some(Moved::PerhapsAnswer(ask.id));
@@ -315,7 +301,7 @@ impl Board<'_> {
         let held = self.held(member).into_iter();
         let there = held.filter(|row| row.task.as_str() == one.task).count();
         let taken = (take.map(|take| take.at), there);
-        moves.on(one, taken, |at| self.stays_until(at).is_some())
+        moves.on(one, taken)
     }
 
     /// What `member` has in work, without the rows that `moves` goes on with.
@@ -353,7 +339,7 @@ impl Board<'_> {
                 Moved::PerhapsQuestion => Some(format!(
                     " A question of yours for {task} names no row: one that names {row} says what it waits for."
                 )),
-                Moved::Answer(_) | Moved::Question | Moved::Run | Moved::New(_) => None,
+                Moved::Answer(_) | Moved::Question | Moved::Run => None,
             }
         });
         each.next().unwrap_or_default()
@@ -372,33 +358,6 @@ impl Company<'_> {
         Ok(busy.map(|member| member.session.clone()).collect())
     }
 
-    /// When each member of `roster` that stays with a waiting row may take another one.
-    pub fn waits_end(&self, roster: &Roster) -> Result<WaitsEnd, CompanyError> {
-        let board = self.board(roster)?;
-        let each = self.moves.moves();
-        let of = |member: &Member| {
-            let (stands, moves) = (board.now(member), each.of(member));
-            let asked = stands.to_start().filter_map(|row| {
-                match board.moved(row, member, &moves)? {
-                    Moved::New(at) => board.stays_until(at),
-                    Moved::Answer(_)
-                    | Moved::Question
-                    | Moved::PerhapsAnswer(_)
-                    | Moved::PerhapsQuestion
-                    | Moved::Run => None,
-                }
-            });
-            let ends: Vec<Timestamp> = asked.chain(stands.stays_end()).collect();
-            ends.into_iter()
-                .map(|end| (end, member.session.clone()))
-                .collect::<Vec<_>>()
-        };
-        Ok(WaitsEnd {
-            at: board.now,
-            ends: roster.members().iter().flat_map(of).collect(),
-        })
-    }
-
     /// What the plans and the requests say that each member of `roster` has in hand, by its session, and what a plan means
     /// for it.
     pub fn in_hand(
@@ -412,9 +371,6 @@ impl Company<'_> {
                 request: now.has_request(),
                 ..InHand::default()
             };
-            for one in &now.parked {
-                hand.rows.push(one.row.subtask()?);
-            }
             for row in now.remembered() {
                 let took = board.take(row).is_some_and(|take| take.name == member.name);
                 let one = row.subtask()?;

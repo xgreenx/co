@@ -166,6 +166,7 @@ impl Firm {
                 repos: vec![REPO.to_owned()],
                 word: None,
                 goes_on: false,
+                leaves: None,
                 said: TakeSaid::default(),
             };
             let row = PrRow {

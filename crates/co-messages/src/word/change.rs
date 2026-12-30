@@ -636,6 +636,7 @@ impl Changes<'_> {
                 repos: found.iter().flatten().map(Repo::to_string).collect(),
                 word: Some(said.id),
                 goes_on: false,
+                leaves: None,
                 said: TakeSaid::default(),
             };
             let writer = Writer {
