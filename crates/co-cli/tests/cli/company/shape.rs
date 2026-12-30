@@ -476,7 +476,7 @@ fn a_shape_in_words_is_read_against_the_newest_files_of_the_row_s_repository() {
         |name: &str| fs::read_to_string(desk.bin().join(name)).expect("claude ran");
     assert_eq!(noted("read"), "You are an architect.");
     let asked = noted("asked");
-    let holds = format!("the whole repository {} as it is today", *REPOSITORY);
+    let holds = format!("the whole repository {} as it is today", &*REPOSITORY);
     assert!(asked.contains(&holds), "{asked}");
     assert!(
         !Path::new(noted("at").trim()).exists(),
