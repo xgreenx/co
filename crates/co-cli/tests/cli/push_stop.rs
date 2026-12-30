@@ -1,5 +1,5 @@
 //! The owner's stop on a push, as `co git` asks it: a push of a request or of a member's one row that the owner's
-//! stop holds is refused; one it lets go on, one it cannot place, and every other git command go.
+//! stop holds is refused, and one to a request from the conversation of its review; one it lets go on, one it cannot place, and every other git command go.
 
 use std::{
     collections::BTreeSet,
@@ -41,10 +41,13 @@ use co_github::{
     Told,
 };
 use co_store::{
+    action::Action,
     log::LogRow as _,
     roster::{
+        Began,
         Change,
         FOLDER,
+        Holds,
     },
     store::{
         StoreError,
@@ -574,4 +577,54 @@ fn a_commit_a_deletion_and_a_push_without_a_stop_go() {
         ""
     );
     assert_eq!(case.goes("grace", &["push", "origin", "refs/tags/v1"]), "");
+}
+
+/// Breaks: let the author of a request push to it from the conversation that was begun for its review; or refuse a push of
+/// another branch from there, one from the conversation of the work, or one that sends no branch.
+#[test]
+fn a_push_from_the_conversation_of_its_review_is_refused() {
+    let case = Case::new();
+    let ada = session("local_ada");
+    case.folder
+        .append(&case.task, &ada, linked(BRAKES), None)
+        .expect("a link");
+    let push = ["push", "origin", "brakes"];
+    let runs = |conversation: &str, begun: bool| {
+        case.staff(Change::Began(Began {
+            at: at(),
+            session: ada.id.clone(),
+            conversation: conversation.to_owned(),
+            empty: true,
+        }));
+        case.staff(Change::Holds(Holds {
+            at: at(),
+            session: ada.id.clone(),
+            conversation: conversation.to_owned(),
+            actions: vec![Action::review("developer", pull(BRAKES).into())],
+            begun,
+            given: Vec::new(),
+        }));
+    };
+    let asks = |conversation: &str, words: &[&str]| {
+        let words = [&["git", "--"], words].concat();
+        let mut co = case.command("ada", &words);
+        let asked = co.env("CLAUDE_CODE_SESSION_ID", conversation).output();
+        let asked = asked.expect("co runs");
+        let said = String::from_utf8(asked.stderr).expect("text");
+        (asked.status.code(), said)
+    };
+    runs("c-work", false);
+    let (code, said) = asks("c-work", &push);
+    assert_eq!(code, Some(0), "{said}");
+    runs("c-review", true);
+    for words in [&push[..], &["push", "--all", "origin"]] {
+        let (code, said) = asks("c-review", words);
+        assert_eq!(code, Some(1), "{words:?}: {said}");
+        let why = format!("this conversation was begun for the review of {BRAKES}");
+        assert!(said.contains(&why), "{said}");
+    }
+    for words in [&["push", "origin", "lights"][..], &["status"]] {
+        let (code, said) = asks("c-review", words);
+        assert_eq!(code, Some(0), "{words:?}: {said}");
+    }
 }
