@@ -50,6 +50,7 @@ use co_review::{
     summary::SummaryOf,
     wanted::Wanted,
 };
+use co_session::shown::ShownCall;
 use co_store::{
     Row,
     action::NamedAction,
@@ -64,8 +65,8 @@ use co_store::{
         TellsQuestions,
     },
     roster::Roster,
+    store::Store,
     task::{
-        Of,
         Task,
         Tasks as _,
     },
@@ -79,7 +80,9 @@ use super::Post;
 use crate::{
     Checked,
     Command,
+    Company,
     Context,
+    Output,
     about::About,
     cmd::{
         hook::longrun::KeepsChat,
@@ -251,10 +254,114 @@ impl Command for TakeArgs {
             }
             return Ok(ExitCode::SUCCESS);
         }
+        let told = Told {
+            place,
+            store,
+            id: &id,
+            roster: &roster,
+            took: &took,
+            now: &now,
+        };
+        told.prints(&co, out)?;
+        // They come as a message.
+        if let Err(why) =
+            ask::<DecisionsRoute>(place.daemon()?, &DecisionsAsk::New, ANSWER)
+        {
+            out.print(format_args!(
+                "{OWNER}'s decisions were not read ({why}): `co decision list {} --row {}`\n",
+                task.id,
+                row.id()
+            ))?;
+        }
+        if !again {
+            Post::landed(Post { place, out }.taken(&co, &took, taker), what);
+        }
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+impl TakeArgs {
+    /// `co take` of the row `of`, which the member of `place` has already, with what it prints of all the rows of its piece, for a
+    /// chat that it is laid into, and the open requests of these. It only reads. None where the member has it no more, or where
+    /// it goes on in another conversation.
+    pub(crate) fn opened(
+        (place, store): (&Company<'_>, &Store),
+        of: &Subtask,
+    ) -> Result<Option<(ShownCall, Vec<PullRequestRef>)>, Refusal> {
+        let co = place.acting(store)?;
+        let Some(took) = co.at_home(&of.task, &of.row)? else {
+            return Ok(None);
+        };
+        let roster = Roster::of(&**store)?;
+        let mut out = Vec::new();
+        let told = Told {
+            place,
+            store,
+            id: &of.task,
+            roster: &roster,
+            took: &took,
+            now: &[],
+        };
+        told.prints(&co, &mut out)?;
+        let call = ShownCall {
+            command: format!("co take {} {}", of.task, of.row),
+            printed: String::from_utf8(out).map_err(Refusal::of)?,
+        };
+        let requests = took.requests().into_iter();
+        let requests = requests.filter_map(|change| change.pull_request().cloned());
+        Ok(Some((call, requests.collect())))
+    }
+
+    /// Writes down that the conversation of `place` was given the piece of the row `of`, once it holds what opens that.
+    pub(crate) fn landed(
+        (place, store): (&Company<'_>, &Store),
+        of: &Subtask,
+    ) -> Result<(), Refusal> {
+        let co = place.acting(store)?;
+        if let Some(took) = co.at_home(&of.task, &of.row)? {
+            let roster = Roster::of(&**store)?;
+            let rows = [&took.row].into_iter().chain(&took.joined).map(Row::id);
+            let member = roster.by_session(&co.session.id);
+            place.given_rows(store, member, &of.task, rows);
+        }
+        Ok(())
+    }
+}
+
+/// What a member reads of the rows that it took.
+struct Told<'t> {
+    place: &'t Company<'t>,
+    store: &'t Store,
+    /// Their task.
+    id: &'t TaskId,
+    roster: &'t Roster,
+    took: &'t Took,
+    /// The points that this take itself answered.
+    now: &'t [PointId],
+}
+
+impl Told<'_> {
+    /// Prints it, and writes nothing down.
+    fn prints(
+        &self,
+        co: &co_review::company::Company<'_>,
+        out: &mut dyn Output,
+    ) -> Result<(), Refusal> {
+        let Told {
+            place,
+            store,
+            id,
+            roster,
+            took,
+            now,
+        } = *self;
+        let Took { task, row, .. } = took;
+        let taker = task.member_of(&co.session).unwrap_or(&co.session.id);
         let questions = Question::open(store, &[task])?;
-        let asked = TellsQuestions::of(place, slice::from_ref(&id)).ok();
-        let requests: Vec<PullRequestRef> = task
-            .open_requests_of(row.id(), Of::Work)
+        let asked = TellsQuestions::of(place, slice::from_ref(id)).ok();
+        let changes = took.requests();
+        let requests: Vec<PullRequestRef> = changes
+            .iter()
             .filter_map(|change| change.pull_request().cloned())
             .collect();
         let mut open = Vec::new();
@@ -271,15 +378,16 @@ impl Command for TakeArgs {
             taker,
             task,
             row,
-            roster: &roster,
+            roster,
             routing: &co.config.routing,
             questions: &questions,
             asked: asked.as_ref(),
+            changes: &changes,
             open: &open,
             decided: &co.decided_for_all(task),
         })?;
         for row in [row].into_iter().chain(&took.joined) {
-            for before in row.rows_before(&id) {
+            for before in row.rows_before(id) {
                 // The row is taken, whatever the plan of the one before is.
                 let line = match store.plan(before.task.as_str()) {
                     Ok(plan) => plan
@@ -332,6 +440,7 @@ impl Command for TakeArgs {
                 // The row is taken, whatever its steps are.
                 Err(why) => out.print(format_args!("{row}: its steps are not known: {why}\n"))?,
             }
+            out.print(co.decided_for_row(task, &row.row))?;
         }
         match Times::of(co.build) {
             Ok(times) => {
@@ -365,20 +474,7 @@ impl Command for TakeArgs {
                 ))?,
             }
         }
-        // They come as a message.
-        if let Err(why) =
-            ask::<DecisionsRoute>(place.daemon()?, &DecisionsAsk::New, ANSWER)
-        {
-            out.print(format_args!(
-                "{OWNER}'s decisions were not read ({why}): `co decision list {} --row {}`\n",
-                task.id,
-                row.id()
-            ))?;
-        }
-        if !again {
-            Post::landed(Post { place, out }.taken(&co, &took, taker), what);
-        }
-        Ok(ExitCode::SUCCESS)
+        Ok(())
     }
 }
 
@@ -439,7 +535,9 @@ struct BeforeCode<'a> {
     questions: &'a [Question],
     /// The task's questions as the mailroom tells them, with their answers; none where it did not answer.
     asked: Option<&'a TaskQuestions>,
-    /// How far the row's open requests are, as far as the daemon knows them.
+    /// The open requests of all rows that were taken together.
+    changes: &'a [&'a ChangeName],
+    /// How far these are, as far as the daemon knows them.
     open: &'a [OpenRequest],
     /// What the owner decided for the whole task.
     decided: &'a WholeTask,
@@ -570,7 +668,7 @@ impl fmt::Display for BeforeCode<'_> {
         if let Some(left) = task.row_lefts.get(self.row.id()) {
             self.left(f, left)?;
         }
-        for request in task.open_requests_of(self.row.id(), Of::Work) {
+        for request in self.changes.iter().copied() {
             let known = self
                 .open
                 .iter()

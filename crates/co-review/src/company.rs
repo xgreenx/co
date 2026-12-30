@@ -120,6 +120,7 @@ use co_store::{
         CarryError,
         LoadError,
         MissingError,
+        Of,
         Task,
         TaskFile,
         Tasks,
@@ -212,6 +213,19 @@ pub struct Took {
 }
 
 impl Took {
+    /// The open requests of its rows, each once.
+    pub fn requests(&self) -> Vec<&ChangeName> {
+        let mut requests: Vec<&ChangeName> = Vec::new();
+        for row in [&self.row].into_iter().chain(&self.joined) {
+            for change in self.task.open_requests_of(row.id(), Of::Work) {
+                if !requests.contains(&change) {
+                    requests.push(change);
+                }
+            }
+        }
+        requests
+    }
+
     /// The ids of the other rows, as a text lists them; none where it gave one row.
     pub fn with(&self) -> Option<String> {
         let ids: Vec<&str> = self.joined.iter().map(Row::id).collect();
@@ -1508,9 +1522,55 @@ impl Company<'_> {
         task_id: &TaskId,
         named: &str,
     ) -> Result<Option<Took>, CompanyError> {
+        let Some((mut took, leaves)) = self.its_take(task_id, named)? else {
+            return Ok(None);
+        };
+        if let Some(leaves) = leaves {
+            let back = WentBack {
+                row: took.row.id().to_owned(),
+                leaves,
+            };
+            took.task = self.store.write(|write| {
+                self.append(write, task_id.as_str(), back.clone().into(), None)
+            })?;
+            took.anew = true;
+        }
+        Ok(Some(took))
+    }
+
+    /// The same where the member's chat runs the conversation of the row, with the other open rows of its piece that the member
+    /// has; none where the row goes on in another one. Nothing is written down.
+    pub fn at_home(
+        &self,
+        task_id: &TaskId,
+        named: &str,
+    ) -> Result<Option<Took>, CompanyError> {
+        let Some((mut took, None)) = self.its_take(task_id, named)? else {
+            return Ok(None);
+        };
+        if took.anew {
+            return Ok(None);
+        }
+        let plan = self.store.plan(task_id.as_str())?;
+        let piece = took.task.piece_of(took.row.id()).into_iter();
+        let others = piece.filter(|one| *one != took.row.id());
+        let others = others.filter_map(|one| plan.open_row(one));
+        took.joined = others
+            .filter(|row| self.its_builder(&took.task, row).is_ok())
+            .collect();
+        Ok(Some(took))
+    }
+
+    /// The open row of `task_id` that `named` gives, where this session's member has it, and the conversation that its chat
+    /// leaves for the row's own, where it runs another one.
+    fn its_take(
+        &self,
+        task_id: &TaskId,
+        named: &str,
+    ) -> Result<Option<(Took, Option<String>)>, CompanyError> {
         let words: Vec<&str> = named.split_whitespace().collect();
         let store = self.store;
-        let mut task = store.load(task_id.as_str())?;
+        let task = store.load(task_id.as_str())?;
         let plan = store.plan(task_id.as_str())?;
         let [row] = &plan.named(&words)[..] else {
             return Ok(None);
@@ -1519,33 +1579,24 @@ impl Company<'_> {
             return Ok(None);
         }
         let roster = self.staff()?;
-        let session = self.session.id.clone();
+        let session = &self.session.id;
         let of = Subtask {
             task: task_id.clone(),
             row: row.id().to_owned(),
         };
-        let mut anew =
-            FreshStart::leaves_for(&roster, (&task, &plan), &session, row.id());
-        if let Some(member) = roster.by_session(&session).filter(|_| !anew) {
-            let left = self.elsewhere((member, &roster), [of.clone()])?.remove(&of);
-            if let Some(leaves) = left {
-                let back = WentBack {
-                    row: of.row,
-                    leaves,
-                };
-                task = store.write(|write| {
-                    self.append(write, task_id.as_str(), back.clone().into(), None)
-                })?;
-                anew = true;
-            }
-        }
-        Ok(Some(Took {
+        let anew = FreshStart::leaves_for(&roster, (&task, &plan), session, row.id());
+        let leaves = match roster.by_session(session).filter(|_| !anew) {
+            Some(member) => self.elsewhere((member, &roster), [of.clone()])?.remove(&of),
+            None => None,
+        };
+        let took = Took {
             task,
             row: row.clone(),
             joined: Vec::new(),
             gone: Vec::new(),
             anew,
-        }))
+        };
+        Ok(Some((took, leaves)))
     }
 
     /// Opens the task `new`, which this session manages. Only the manager of an open task opens one; an empty store takes
