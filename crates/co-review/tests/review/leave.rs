@@ -684,15 +684,16 @@ fn a_link_of_a_request_sent_back_counts_its_open_rows_alone() -> Outcome {
     };
     let request = pull(pr!(21));
 
-    end("A")?;
+    // The request holds them as D, E, A.
+    end("D")?;
     let refused = desk.co("dev-10").may_link(&desk.task, &request).refused();
     let take = format!(
-        "its rows D, E to whoever takes them: `co take {} D`",
+        "its rows E, A to whoever takes them: `co take {} E`",
         desk.id()
     );
     assert!(refused.contains(&take), "{refused}");
 
-    end("D")?;
+    end("E")?;
     desk.co("dev-10").may_link(&desk.task, &request)?;
     let link = PrLinked {
         url: request.clone().into(),
@@ -700,11 +701,11 @@ fn a_link_of_a_request_sent_back_counts_its_open_rows_alone() -> Outcome {
     };
     desk.write_to(&desk.task, "dev-10", link)?;
     let mut co = desk.co("dev-10");
-    let row = co.open_row(desk.id(), "E")?;
+    let row = co.open_row(desk.id(), "A")?;
     let RowOfPr::Taken(took) = co.row_of(desk.id(), &request, Some(row))? else {
         return Err("the link took no row".into());
     };
-    assert_eq!(took.row.id(), "E");
+    assert_eq!(took.row.id(), "A");
     Ok(())
 }
 
