@@ -61,6 +61,7 @@ use crate::{
         Since,
         Text,
         code::{
+            List,
             News,
             Printing,
         },
@@ -72,7 +73,6 @@ mod by_name;
 
 pub use by_name::{
     ByName,
-    List,
     ToldCode,
 };
 
@@ -1480,11 +1480,7 @@ impl<'a> Group<'a> {
 
     /// The bytes at most that it takes in lines beside those of its pieces: its head, and how many have none.
     fn size_of_frame(&self) -> usize {
-        self.head().len() + Group::more(self.pieces.len()).len()
-    }
-
-    fn more(count: usize) -> String {
-        format!("- {count} more\n")
+        self.head().len() + List::more(self.pieces.len()).len()
     }
 
     /// The bytes that it takes with a line for each piece.
@@ -1556,7 +1552,7 @@ impl<'a> Group<'a> {
         told.extend(self.lines(left));
         let more = self.unnamed(left);
         if more > 0 {
-            told.push(Group::more(more).into());
+            told.push(List::more(more).into());
         }
         told
     }

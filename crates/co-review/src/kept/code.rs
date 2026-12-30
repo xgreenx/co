@@ -50,21 +50,99 @@ pub struct CodeLook {
     texts: BTreeMap<String, String>,
     /// The lines that it printed itself, and the functions and types that its reader had whole with them.
     known: Known,
+    /// The lists that its reader had with it.
+    lists: Vec<KnownList>,
+}
+
+/// A list that an answer holds beside the code.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct List {
+    /// What names it where it stands above already.
+    pub title: String,
+    /// What stands before its lines where it is printed whole.
+    pub head: String,
+    /// How many it holds.
+    pub count: usize,
+    /// Those that have a line, each with its end; the others are counted alone.
+    pub lines: Vec<String>,
+}
+
+impl List {
+    /// All of it.
+    pub fn text(&self) -> String {
+        let mut text = self.head.clone() + &self.lines.concat();
+        if self.is_cut() {
+            text += &List::more(self.count - self.lines.len());
+        }
+        text
+    }
+
+    /// The line that says how many `count` have none.
+    pub(crate) fn more(count: usize) -> String {
+        format!("- {count} more\n")
+    }
+
+    fn is_cut(&self) -> bool {
+        self.count > self.lines.len()
+    }
+
+    /// What is new in it to a reader of `before`, the same list as it was.
+    fn since(&self, before: &List) -> String {
+        let List {
+            title,
+            count,
+            lines,
+            ..
+        } = self;
+        if (count, lines) == (&before.count, &before.lines) {
+            return format!("\n### {title}: still the same {count} as above\n");
+        }
+        // What has no line in one of them neither came nor went for that.
+        if self.is_cut() || before.is_cut() {
+            return self.text();
+        }
+        let beside = |lines: &[String], others: &[String]| -> Vec<String> {
+            let others: BTreeSet<&String> = others.iter().collect();
+            let lines = lines.iter().filter(|line| !others.contains(line));
+            lines.cloned().collect()
+        };
+        let came = beside(lines, &before.lines);
+        let went = beside(&before.lines, lines);
+        let same = count - came.len();
+        let mut told =
+            format!("\n### {title}: {count}, still the same as above: {same}\n");
+        told += &came.concat();
+        if !went.is_empty() {
+            told += "Gone since:\n";
+            told += &went.concat();
+        }
+        let text = self.text();
+        if told.len() < text.len() { told } else { text }
+    }
+}
+
+/// A list that a reader had.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct KnownList {
+    /// The file and the line then of the item that it is about; none where it is about none.
+    of: Option<(String, usize)>,
+    list: List,
 }
 
 impl CodeLook {
     /// How the names of their files end, beside those of the looks at requests.
     pub const FILE: &str = "code";
 
-    /// That of the answer `printed`, which told `known` of `texts` of `repo`.
+    /// That of the answer `printed`, which told what `printing` holds of `texts` of `repo`.
     pub(crate) fn of(
         (repo, printed): (&Repo, &str),
         texts: &BTreeMap<String, String>,
-        known: Known,
+        Printing { known, lists, .. }: Printing,
     ) -> CodeLook {
-        let texts = texts
-            .iter()
-            .filter(|(file, _)| known.pieces.iter().any(|piece| piece.file == **file));
+        let pieces = known.pieces.iter().map(|piece| &piece.file);
+        let listed = lists.iter().filter_map(|list| Some(&list.of.as_ref()?.0));
+        let files: BTreeSet<&String> = pieces.chain(listed).collect();
+        let texts = texts.iter().filter(|(file, _)| files.contains(file));
         CodeLook {
             mark: mark(printed),
             repo: repo.clone(),
@@ -72,6 +150,7 @@ impl CodeLook {
                 .map(|(file, text)| (file.clone(), text.clone()))
                 .collect(),
             known,
+            lists,
         }
     }
 
@@ -127,8 +206,8 @@ type Changes = BTreeMap<(String, String), Rc<Vec<Chunk>>>;
 pub struct CodeAbove {
     /// What it read of each file, the last first.
     files: BTreeMap<String, Vec<ReadFile>>,
-    /// The marks of the lists that it read.
-    told: BTreeSet<String>,
+    /// The lists that it read, the last first, each with the mark of the text then of the file that holds its item.
+    lists: Vec<(KnownList, Option<String>)>,
     /// The marks of the files as they stand now: each has one text for as long as this lives.
     marks: RefCell<BTreeMap<String, String>>,
     changes: RefCell<Changes>,
@@ -146,20 +225,22 @@ impl CodeAbove {
     /// Adds a look at code, which is older than those before it.
     pub fn add_code(&mut self, look: CodeLook) {
         let CodeLook {
-            mut texts, known, ..
+            texts,
+            known,
+            lists,
+            ..
         } = look;
-        for file in known
-            .lines
-            .0
-            .keys()
-            .chain(known.pieces.iter().map(|one| &one.file))
-        {
-            if let Some(text) = texts.remove(file) {
-                let read = known.read(file, text);
-                self.files.entry(file.clone()).or_default().push(read);
-            }
+        let mut marks = BTreeMap::new();
+        for (file, text) in texts {
+            let read = known.read(&file, text);
+            marks.insert(file.clone(), read.mark.clone());
+            self.files.entry(file).or_default().push(read);
         }
-        self.told.extend(known.told);
+        self.lists.extend(lists.into_iter().map(|list| {
+            let file = list.of.as_ref().map(|(file, _)| file);
+            let mark = file.and_then(|file| marks.get(file)).cloned();
+            (list, mark)
+        }));
     }
 
     /// Adds what a look at a request, older than those before it, says of `file`, whose text it had was `text`.
@@ -170,12 +251,39 @@ impl CodeAbove {
 
     /// Whether there is nothing.
     pub fn is_empty(&self) -> bool {
-        self.files.is_empty() && self.told.is_empty()
+        self.files.is_empty() && self.lists.is_empty()
     }
 
-    /// Whether the list `text` stands there.
-    pub(crate) fn has_told(&self, text: &str) -> bool {
-        self.told.contains(&mark(text))
+    /// The last list there under `title` of the item `of`, wherever that stood then.
+    fn list(&self, title: &str, of: Option<ItemAt<'_>>) -> Option<&List> {
+        let mut lists = self.lists.iter().filter(|(one, _)| one.list.title == title);
+        let last = lists.find(|(one, mark)| match (of, &one.of) {
+            (None, None) => true,
+            (Some(of), Some((file, line))) => {
+                let mark = mark.as_deref();
+                of.file == file && mark.is_some_and(|mark| self.stood(of, mark, *line))
+            }
+            _ => false,
+        });
+        last.map(|(one, _)| &one.list)
+    }
+
+    /// Whether the item `of` stood at `line` in the text of its file that has the mark `then`.
+    fn stood(&self, of: ItemAt<'_>, then: &str, line: usize) -> bool {
+        let mut read = self.files.get(of.file).into_iter().flatten();
+        let Some(read) = read.find(|read| read.mark == then) else {
+            return false;
+        };
+        let now = self.mark_now(of.file, of.text);
+        let changes = self.changes((&read.mark, &read.text), (&now, of.text));
+        changes.moved(line) == Some(of.line)
+    }
+
+    /// The mark of the file at `path`, which holds `text` now.
+    fn mark_now(&self, path: &str, text: &str) -> String {
+        let mut marks = self.marks.borrow_mut();
+        let now = marks.entry(path.to_owned()).or_insert_with(|| mark(text));
+        now.clone()
     }
 
     /// What is new in `lines` of the file at `path`, which holds `text` now. What it tells goes to `shown`,
@@ -189,8 +297,7 @@ impl CodeAbove {
         let Some(read) = self.files.get(path) else {
             return News::Unread;
         };
-        let mut marks = self.marks.borrow_mut();
-        let now = marks.entry(path.to_owned()).or_insert_with(|| mark(text));
+        let now = self.mark_now(path, text);
         let now = (now.as_str(), text);
         let changed = |read: &ReadFile| self.changes((&read.mark, &read.text), now);
         let stands: Vec<Rc<Vec<Chunk>>> = read.iter().map(changed).collect();
@@ -355,11 +462,22 @@ impl Numbers {
     }
 }
 
+/// Where an item stands now.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ItemAt<'a> {
+    pub(crate) file: &'a str,
+    /// The text of the file.
+    pub(crate) text: &'a str,
+    pub(crate) line: usize,
+}
+
 /// What a call prints of code, as it goes on.
 #[derive(Debug, Default)]
 pub(crate) struct Printing {
     /// What it told beside the lines.
     pub(crate) known: Known,
+    /// The lists that its reader has with it.
+    lists: Vec<KnownList>,
     /// Whether it left something out that stands above, or told what changed.
     pub(crate) spares: bool,
 }
@@ -370,18 +488,21 @@ impl Printing {
         self.known.pieces.push(piece);
     }
 
-    /// A list under its head, or that it is the same as `above`.
+    /// `list`, which is about the item `of`, as far as it is new to a reader of what is `above`.
     pub(crate) fn list(
         &mut self,
         above: Option<&CodeAbove>,
-        (title, count): (&str, usize),
-        text: String,
+        of: Option<ItemAt<'_>>,
+        list: List,
     ) -> String {
-        if above.is_some_and(|above| above.has_told(&text)) {
-            self.spares = true;
-            return format!("\n### {title}: still the same {count} as above\n");
-        }
-        self.known.told.insert(mark(&text));
-        text
+        let whole = list.text();
+        let before = above.and_then(|above| above.list(&list.title, of));
+        let told = before.map_or_else(|| whole.clone(), |before| list.since(before));
+        self.spares |= told != whole;
+        self.lists.push(KnownList {
+            of: of.map(|of| (of.file.to_owned(), of.line)),
+            list,
+        });
+        told
     }
 }
