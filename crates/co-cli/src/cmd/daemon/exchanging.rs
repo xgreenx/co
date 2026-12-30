@@ -20,6 +20,7 @@ use std::{
 use super::{
     hearing::StoreHearing,
     pressing::LiveLooks,
+    ringer::LiveRinger,
 };
 use crate::cmd::hook::longrun::{
     InBackground,
@@ -59,7 +60,6 @@ use co_watch::{
     },
     duty::Duty as _,
     kernel::Kernel,
-    ring::Ringer,
     watcher::Input,
 };
 use rustix::process::{
@@ -84,7 +84,7 @@ pub struct LiveChats {
     /// What tells the exchange that one of them rests or ended.
     pub stirs: Stirs,
     /// What wakes a member without a window; none where nothing does.
-    pub ringer: Option<Arc<Ringer>>,
+    pub ringer: Option<LiveRinger>,
 }
 
 /// The processes that run the members' chats.

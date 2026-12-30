@@ -2422,6 +2422,29 @@ fn a_turn_that_ended_rings_a_session_again_that_the_limit_stopped() {
     assert_eq!(rings(), 2, "a plan answers again");
 }
 
+/// A turn that panics is followed by another, which wakes whom that one had claimed. Breaks: let the panic end the loop; or keep
+/// the claim of a wake that never ran.
+#[test]
+fn a_turn_that_panics_is_followed_by_one_that_wakes() {
+    let bench = Bench::peer();
+    let daemon = Arc::new(Appends::default());
+    daemon.append("peer", &["M-200001"]);
+    let mut ringing = bench.ringing(&daemon);
+    *bench.machine.cutting.lock().unwrap() =
+        Some(Box::new(|| panic!("a fault of the test's")));
+    assert!(ringing.turn(), "the loop goes on");
+    assert_eq!(bench.launched(), []);
+    assert!(bench.ring().wakes.is_empty());
+    daemon.writes();
+    assert!(ringing.turn());
+    daemon.writes();
+    assert!(ringing.turn());
+    assert_eq!(
+        bench.launched(),
+        [(CONVERSATION.into(), vec![id("M-200001")])]
+    );
+}
+
 /// The loop on its own thread ends as its handle drops, and a wake that it left is the next ringer's. Break: end the wake with
 /// the loop, or have it turn on.
 #[test]

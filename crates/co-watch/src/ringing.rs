@@ -8,6 +8,10 @@ use std::{
     collections::BTreeSet,
     io,
     ops::ControlFlow,
+    panic::{
+        self,
+        AssertUnwindSafe,
+    },
     sync::{
         Arc,
         mpsc::{
@@ -32,7 +36,10 @@ use co_messages::{
         TellsDue,
     },
 };
-use jiff::Timestamp;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
 use crate::{
     kernel::Kernel,
@@ -42,6 +49,9 @@ use crate::{
     },
     watcher::Input,
 };
+
+/// How long after a tick that failed the timed rules wait.
+const REST: SignedDuration = SignedDuration::from_secs(2);
 
 /// What wakes the loop.
 #[derive(Debug)]
@@ -74,6 +84,8 @@ pub struct Ringing {
     asking: bool,
     /// When to ask again after an ask got no answer.
     retry: Option<Timestamp>,
+    /// Until when no timed rule ticks after a tick that failed; an event does.
+    rest: Option<Timestamp>,
     /// The processes of earlier wakes whose exit the kernel watches.
     watched: BTreeSet<u32>,
 }
@@ -120,6 +132,7 @@ impl Ringing {
             known: false,
             asking: false,
             retry: None,
+            rest: None,
             watched: BTreeSet::new(),
         })
     }
@@ -137,9 +150,22 @@ impl Ringing {
     }
 
     /// One turn: asks again what is due once the last ask was answered, waits for the next event or timed rule, then ticks the
-    /// ringer and starts each wake it claimed on a thread of its own. Whether the loop goes on.
+    /// ringer and starts each wake it claimed on a thread of its own. Whether the loop goes on: a panic ends the turn alone.
     pub fn turn(&mut self) -> bool {
-        self.turned().is_continue()
+        let turned = panic::catch_unwind(AssertUnwindSafe(|| self.turned()));
+        turned
+            .unwrap_or_else(|_| {
+                tracing::error!(
+                    "co_watch::ringing: the turn panicked; the next one follows"
+                );
+                self.rests();
+                ControlFlow::Continue(())
+            })
+            .is_continue()
+    }
+
+    fn rests(&mut self) {
+        self.rest = self.clock.now().checked_add(REST).ok();
     }
 
     /// The same, broken off at the word to end.
@@ -177,9 +203,13 @@ impl Ringing {
         }
         let due = self.known.then_some(&self.last);
         let tick = match self.ringer.tick(due) {
-            Ok(tick) => tick,
+            Ok(tick) => {
+                self.rest = None;
+                tick
+            }
             Err(error) => {
-                tracing::warn!(%error, "co_watch::ringing: the tick did not run");
+                tracing::error!(%error, "co_watch::ringing: the tick did not run");
+                self.rests();
                 return ControlFlow::Continue(());
             }
         };
@@ -232,6 +262,7 @@ impl Ringing {
     /// comes first.
     fn next(&self, now: Timestamp, timed: Option<Timestamp>) -> Option<Event> {
         let due = [timed, self.retry].into_iter().flatten().min();
+        let due = due.map(|due| self.rest.map_or(due, |rest| due.max(rest)));
         let Some(due) = due else {
             return self.heard.recv().ok();
         };
@@ -284,7 +315,10 @@ impl Ringing {
     /// The asker's thread: each ask it is sent, asked of `due`, its answer sent back.
     fn ask(due: &dyn TellsDue, asked: &Receiver<DueAsk>, answers: &Sender<Event>) {
         for ask in asked {
-            if answers.send(Event::Due(due.due(ask))).is_err() {
+            let answer = panic::catch_unwind(AssertUnwindSafe(|| due.due(ask)));
+            let answer =
+                answer.unwrap_or_else(|_| Err(Refusal::new("the look at it panicked")));
+            if answers.send(Event::Due(answer)).is_err() {
                 return;
             }
         }

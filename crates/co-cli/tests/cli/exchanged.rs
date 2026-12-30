@@ -489,7 +489,7 @@ fn a_chat_whose_member_is_being_woken_does_not_end() -> Outcome {
             ..RingState::default()
         };
         let chats = LiveChats {
-            ringer: Some(case.ringer(&state)?.ringer()),
+            ringer: Some(case.ringer(&state)?.live()),
             ..case.chats()
         };
         Ok(chats.end(DEV).is_ok())

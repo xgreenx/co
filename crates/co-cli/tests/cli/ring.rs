@@ -23,6 +23,7 @@ use std::{
         PathBuf,
     },
     process::{
+        Child,
         Command,
         Stdio,
     },
@@ -568,8 +569,8 @@ impl Rings {
         Home::at(self.home.path()).watcher().join("ring.lock")
     }
 
-    /// Starts it with `flags`, and stops it once it said `words`: what it said before them.
-    fn says(&self, flags: &[&str], words: &str) -> Result<(), String> {
+    /// Starts it with `flags`.
+    fn starts(&self, flags: &[&str]) -> Serving {
         let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
             .args(["daemon", "--tasks"])
             .arg(self.git.root())
@@ -582,10 +583,25 @@ impl Rings {
             .spawn()
             .expect("the daemon");
         let said = Said::of(child.stderr.take().expect("its errors"));
-        let heard = said.until(words, STARTS_WITHIN);
-        child.kill().expect("the daemon stops");
-        child.wait().expect("its status");
-        heard
+        Serving { child, said }
+    }
+
+    /// Starts it with `flags`, and stops it once it said `words`: what it said before them.
+    fn says(&self, flags: &[&str], words: &str) -> Result<(), String> {
+        self.starts(flags).said.until(words, STARTS_WITHIN)
+    }
+}
+
+/// A daemon that runs until it is dropped, and what it says.
+struct Serving {
+    child: Child,
+    said: Said,
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        self.child.kill().expect("the daemon stops");
+        self.child.wait().expect("its status");
     }
 }
 
@@ -619,18 +635,47 @@ fn no_copy_rings_in_the_home_of_the_company() {
     );
 }
 
-/// One ringer runs per home: a second would take the first one's wakes for those of a ringer that stopped. Breaks: ring without
-/// the lock; or let the daemon end over it, and nobody is served.
+/// One ringer runs per home: a second would take the first one's wakes for those of a ringer that stopped. An update meets that:
+/// the ringer of the version before may still end as the daemon starts. Breaks: ring without the lock; let the daemon end over
+/// it, and nobody is served; or try it at the start alone, and nobody is rung until the next one.
 #[test]
-fn a_daemon_beside_another_ringer_serves_and_says_why_it_does_not_ring() {
+fn a_daemon_beside_an_older_ringer_serves_and_rings_once_that_ended() {
     let daemon = Rings::over(&[&HIRED]);
     fs::create_dir_all(daemon.lock().parent().expect("a folder")).expect("the folder");
     let held = FileLock::open(&daemon.lock()).expect("another ringer's lock");
-    daemon
-        .says(&["--rings"], "another ringer holds it")
-        .expect("it says why");
-    daemon.says(&["--rings"], SERVES).expect("it serves");
+    let serving = daemon.starts(&["--rings"]);
+    serving
+        .said
+        .until(SERVES, STARTS_WITHIN)
+        .expect("it serves");
+    serving
+        .said
+        .until("another ringer holds it", STARTS_WITHIN)
+        .expect("it says why it does not ring");
     drop(held);
+    serving
+        .said
+        .until("it rings the members", Duration::from_secs(10))
+        .expect("it rings within seconds");
+}
+
+/// Break: give up on a record that did not read, and whoever mends it has to start the daemon too.
+#[test]
+fn a_ringer_whose_record_did_not_read_rings_once_that_is_mended() {
+    let daemon = Rings::over(&[&HIRED]);
+    let file = RingState::file(&Home::at(daemon.home.path()));
+    fs::create_dir_all(file.parent().expect("a folder")).expect("the folder");
+    fs::write(&file, "no record").expect("the record");
+    let serving = daemon.starts(&["--rings"]);
+    serving
+        .said
+        .until("it is tried again", STARTS_WITHIN)
+        .expect("it says so");
+    fs::write(&file, "{}").expect("the record");
+    serving
+        .said
+        .until("it rings the members", Duration::from_secs(10))
+        .expect("it rings within seconds");
 }
 
 /// The sessions a ringer starts are given the main checkout's settings file, which it names. Break: hand none over, and each
