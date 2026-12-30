@@ -131,8 +131,7 @@ fn a_member_put_to_rest_keeps_its_rows() -> Outcome {
         "dev-row",
         "local_lead",
         "a test",
-        now,
-        &StaffLimits::default(),
+        (now, &StaffLimits::default()),
     )?;
     desk.staff(rest)?;
     let stands = desk.dev_row()?;

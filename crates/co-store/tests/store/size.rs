@@ -176,8 +176,7 @@ fn a_larger_size_brings_back_everybody_that_a_size_put_to_rest() -> Outcome {
         "dev-1",
         BY,
         "a pause",
-        NOW.parse()?,
-        &staff.limits,
+        (NOW.parse()?, &staff.limits),
     )?;
     staff.log += &(by_hand.line()? + "\n");
     let small = staff.sized("small", &[])?;
@@ -223,9 +222,12 @@ fn who_sets_the_size_stays_and_then_who_was_hired_first() -> Outcome {
 fn a_manager_is_always_at_work() -> Outcome {
     let mut staff = Staff::new();
     let rest = |staff: &Staff, name: &str| -> Outcome<_> {
-        Ok(staff
-            .roster()?
-            .put_to_rest(name, BY, "a pause", NOW.parse()?, &staff.limits))
+        Ok(staff.roster()?.put_to_rest(
+            name,
+            BY,
+            "a pause",
+            (NOW.parse()?, &staff.limits),
+        ))
     };
     let refused = rest(&staff, "mia")?.err().map(|why| why.to_string());
     assert_eq!(

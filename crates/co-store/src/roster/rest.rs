@@ -61,15 +61,14 @@ impl Roster {
         self.rests.get(name)
     }
 
-    /// The line at `now` by which `by` puts the member `name` to rest; refused where no manager would be at work, whom `limits`
-    /// keeps off left out.
+    /// The line at `now` by which `by` puts the member `name` to rest; refused where that leaves no manager at work. One whom
+    /// `limits` keeps off is not at work.
     pub fn put_to_rest(
         &self,
         name: &str,
         by: &str,
         why: &str,
-        now: Timestamp,
-        limits: &StaffLimits,
+        (now, limits): (Timestamp, &StaffLimits),
     ) -> Result<Change, Refusal> {
         let member = self.on_staff(name)?;
         let why = why.trim();

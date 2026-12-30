@@ -241,8 +241,7 @@ fn who_was_put_to_rest_is_named_no_piece() -> Outcome {
         "dev-row",
         "local_lead",
         "a test",
-        now,
-        &StaffLimits::default(),
+        (now, &StaffLimits::default()),
     )?;
     desk.staff(rest)?;
     assert_eq!(desk.piece("dev-row", Ended)?, None);

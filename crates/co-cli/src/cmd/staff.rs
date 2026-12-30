@@ -673,7 +673,7 @@ impl RestArgs {
         store.write(|write| {
             let (roster, now) = (Roster::of(write)?, company.now());
             let line = match because {
-                Some(why) => roster.put_to_rest(name, &me, why, now, &limits)?,
+                Some(why) => roster.put_to_rest(name, &me, why, (now, &limits))?,
                 None => roster.call(name, &me, now)?,
             };
             Ok::<_, Refusal>(write.add_rows(&[line], REST)?)

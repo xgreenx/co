@@ -213,8 +213,7 @@ fn a_rest_and_its_end_are_taken_from_a_team_lead_and_a_manager() {
             "dev-9",
             by,
             "its plan is used up",
-            now,
-            &StaffLimits::default(),
+            (now, &StaffLimits::default()),
         );
         let taken = Seat(Some(by)).hands(&folder, &[rest.expect("a rest")]);
         assert_eq!(taken == Applied::Took(Hand::Kept), may, "{by}: {taken:?}");

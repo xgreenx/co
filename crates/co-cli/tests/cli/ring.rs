@@ -158,8 +158,7 @@ fn a_member_takes_work_until_it_is_put_to_rest() -> Result<(), Box<dyn Error>> {
         "dev-2",
         "local_lead",
         "a test",
-        "2026-12-17T10:40:00Z".parse()?,
-        &StaffLimits::default(),
+        ("2026-12-17T10:40:00Z".parse()?, &StaffLimits::default()),
     )?;
     let (_git, rests) = company(&[&HIRED, &rest.line()?]);
     assert!(!rests.read().takes_work(&company_session("local_peer")));
