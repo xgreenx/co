@@ -72,7 +72,7 @@ use crate::{
 };
 
 /// The folder beside the conversations of a file for each chat that has a lent one, by its session, and of its own conversation.
-pub(super) const LOANS: &str = ".loans";
+pub(crate) const LOANS: &str = ".loans";
 
 /// A conversation that lies in a chat for a summary, from before the end of the chat's process until its own one is back.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

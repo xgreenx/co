@@ -104,7 +104,7 @@ use crate::{
 };
 
 /// The folder beside the conversations of a file for each chat whose exchange is under way, by its session.
-pub(super) const MOVES: &str = ".moves";
+pub(crate) const MOVES: &str = ".moves";
 /// How soon a chat is looked at again that something keeps as it is.
 const AGAIN: Duration = Duration::from_secs(60);
 /// The room that the message which starts a chat keeps for its own words, among those that its last conversation read: a hook
@@ -630,7 +630,7 @@ pub(crate) enum Way {
 
 impl<C: Chats> Exchange<C> {
     /// The extension that each of the [noted](Exchange::noted) has beside a conversation in the store.
-    pub(super) fn beside_stored(&self) -> impl Iterator<Item = String> {
+    pub(crate) fn beside_stored(&self) -> impl Iterator<Item = String> {
         self.noted.iter().map(|folder| folder.replace('/', "-"))
     }
 
