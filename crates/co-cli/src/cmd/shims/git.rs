@@ -111,7 +111,7 @@ impl GitArgs {
         };
         let git = real.shim();
         let call = git.judged(GitCall::of(self.words))?;
-        if let Some(refusal) = Held::by_the_stop(company, (&call, &cwd), None)? {
+        if let Some(refusal) = Held::by_the_stop(company, git, (&call, &cwd), None)? {
             return Err(refusal);
         }
         if let Some(refusal) = company.pushes_apart(git, (&call, &cwd))? {

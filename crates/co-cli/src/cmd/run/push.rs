@@ -931,7 +931,7 @@ impl PushRun<'_, '_, '_> {
         let git = git.shim();
         let call = git.judged(call)?;
         let owner = Some(self.what.owner.as_str());
-        if let Some(refusal) = Held::by_the_stop(company, (&call, clone), owner)? {
+        if let Some(refusal) = Held::by_the_stop(company, git, (&call, clone), owner)? {
             return Err(refusal);
         }
         let done = git.run(PUSH, &call)?;

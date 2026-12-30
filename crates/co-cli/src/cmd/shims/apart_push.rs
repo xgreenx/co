@@ -63,7 +63,10 @@ impl Company<'_> {
         pr: &PullRequestRef,
     ) -> Result<bool, Refusal> {
         let remote = push.remote.as_ref().map(|remote| remote.to_string_lossy());
-        let (repos, _) = self.push_repos(&call.folder(cwd), remote.as_deref())?;
+        let (repos, known) = git.push_repos(call, remote.as_deref())?;
+        if !known {
+            return Err(Refusal::new("its remote is no GitHub repository co knows"));
+        }
         if !repos.contains(&pr.repo) {
             return Ok(false);
         }
