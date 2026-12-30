@@ -494,8 +494,6 @@ pub struct Started {
     slack: Option<SlackDoor>,
     /// The door to the other machine; the company's daemon's alone.
     calls: Option<(Calls, UnixListener)>,
-    /// The room every answer reads, which the log opens into.
-    room: Arc<Room>,
     /// The owner's words, whose files that waited too long go once the log is open: it names those of answers.
     words: Arc<Words>,
     log: Log,
@@ -508,7 +506,7 @@ pub struct Started {
     docker: Option<DockerKeep>,
     /// What counts the changes no message tells of.
     moves: Moves,
-    /// What tells the room who runs which action.
+    /// What tells the room who runs which action, and opens the log into it.
     runs: Runs,
     /// The judgements of members' stops, whose transcript reads it saves to `reads` as it ends.
     hearing: Arc<StoreHearing>,
@@ -532,7 +530,6 @@ impl Started {
             server,
             slack,
             calls,
-            room,
             words,
             log,
             listener,
@@ -549,6 +546,7 @@ impl Started {
             missed,
             tended,
         } = self;
+        let opens = runs.clone();
         let (ended, end) = mpsc::channel();
         let unopened = ended.clone();
         let signalled = ended.clone();
@@ -560,7 +558,7 @@ impl Started {
                 let opened: Result<(), Refusal> =
                     panic::catch_unwind(AssertUnwindSafe(move || {
                         let opening = Instant::now();
-                        room.open(log.open()?);
+                        opens.open(log.open()?);
                         tracing::debug!(
                             "co daemon: the mailroom opened in {} ms",
                             opening.elapsed().as_millis()
@@ -962,7 +960,6 @@ impl Daemon {
             server: Arc::new(server),
             slack,
             calls,
-            room,
             words: common.words,
             log: Log {
                 folder: self.folder(),

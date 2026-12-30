@@ -323,7 +323,7 @@ impl Sending {
         let member = asking.member.as_str();
         let to = to.as_str();
         let (sender, kind) = self.room.read(|mailroom| {
-            mailroom.open_ask(member, item).map(|ask| {
+            mailroom.own_ask(member, item).map(|ask| {
                 // The merge line stays its author's. A member's ask from before an ask said its acts has none to hand on,
                 // nor has the daemon's word to a lead.
                 let by = match ask.acts.as_slice() {
@@ -412,7 +412,7 @@ impl Sending {
         let member = asking.member.as_str();
         let directory = self.staff.reach()?.directory;
         let staged = |mailroom: &Mailroom| {
-            let asker = mailroom.open_ask(member, item)?.sender.clone();
+            let asker = mailroom.own_ask(member, item)?.sender.clone();
             if let Until::Answer(answered) = until {
                 if !mailroom.holds(answered) {
                     return Err(Refusal::new(format!(
@@ -599,6 +599,18 @@ impl From<NotAsker<'_>> for Refusal {
 }
 
 impl Mailroom {
+    /// [`Mailroom::open_ask`], of one that came to `member` by name, which alone is theirs to hand on or to park.
+    fn own_ask(&self, member: &str, item: MessageId) -> Result<&Sent, Refusal> {
+        let ask = self.open_ask(member, item)?;
+        match self.lies_at(item) {
+            Some(place) => Err(Refusal::new(format!(
+                "{item} waits at {place} for whoever works on that, so nobody hands it on or parks it: answer it, or leave it \
+                 there"
+            ))),
+            None => Ok(ask),
+        }
+    }
+
     /// `member`'s ask `item`, open or parked: refused when the message is none of its asks, or one it has answered or
     /// handed on already.
     fn open_ask(&self, member: &str, item: MessageId) -> Result<&Sent, Refusal> {

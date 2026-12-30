@@ -710,3 +710,47 @@ fn the_stop_places_a_push_that_names_its_branch_otherwise() {
         "{told}"
     );
 }
+
+/// Break: let a refspec that names no branch take the held one beside it out of the stop's sight.
+#[test]
+fn a_held_branch_beside_a_bare_colon_is_refused_by_the_stop() {
+    let case = Case::new();
+    case.holds_but(&["Brakes"]);
+    let refused = case.refused("grace", &["push", "origin", ":", "lights"]);
+    assert!(
+        refused.contains(&format!("{REQUEST} is for rows Lights of")),
+        "{refused}"
+    );
+}
+
+/// Break: read where a push goes without the settings that its own words give git, or let go one to an address that is not
+/// read as a repository.
+#[test]
+fn a_push_from_the_review_to_a_remote_of_its_own_words_is_refused() {
+    let case = Case::new();
+    case.folder
+        .append(&case.task, &session("local_ada"), linked(BRAKES), None)
+        .expect("a link");
+    case.has_there(&["lights", "brakes"]);
+    case.reviews_brakes("c-review", true);
+    let named = "remote.there.url=https://github.com/ada/engine.git";
+    let moved = "remote.origin.pushurl=https://github.com/ada/engine.git";
+    case.path("clone").run(&[
+        "remote",
+        "set-url",
+        "origin",
+        "https://github.com/ada/other.git",
+    ]);
+    let mut went = Vec::new();
+    for words in [
+        &["-c", named, "push", "there", "brakes"][..],
+        &["-c", moved, "push", "origin", "brakes"],
+        &["push", "git@github-work:ada/engine.git", "brakes"],
+    ] {
+        let (code, said) = case.asks_in("c-review", words);
+        if code != Some(1) {
+            went.push(format!("{} -> {code:?} {said}", words.join(" ")));
+        }
+    }
+    assert_eq!(went, [""; 0], "sent to the request under review");
+}

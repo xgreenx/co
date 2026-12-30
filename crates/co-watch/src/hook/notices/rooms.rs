@@ -272,6 +272,10 @@ impl Notify for RoomNotices {
                 wake,
             }
             .sent(mailroom.next_id());
+            let sent = match mailroom.piece_of(member, &sent) {
+                Some(action) => sent.at_piece(&action),
+                None => sent,
+            };
             Ok::<_, Refusal>((vec![Record::Sent(sent)], ()))
         };
         self.room

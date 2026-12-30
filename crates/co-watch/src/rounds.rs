@@ -23,6 +23,7 @@ use co_core::{
     ChangeName,
     Decision,
     Group,
+    MANAGER,
     NamesChange as _,
     Refusal,
     Sha,
@@ -330,7 +331,9 @@ impl Open {
         let mut sent_back = false;
         let thread = task.thread(&change.subject());
         let head = task.head_of(&change.subject(), &thread);
-        let to = task.developer(change, gone);
+        // Of a request whose author left, while nobody of the task is at work.
+        let managers = || task.prs.contains_key(change).then_some(MANAGER);
+        let to = task.developer(change, gone).or_else(managers);
         if let (Some(to), Some(head)) = (to, head) {
             let mut tell =
                 |round: &mut Round, sha: &Sha, asked: Vec<(Given, String)>, end| {
@@ -506,7 +509,15 @@ impl<H: HandsOver> Duty for RoundTells<H> {
                         continue;
                     };
                     let texts = texts.into_iter();
-                    tells.extend(texts.map(|text| Tell::notice(&to, text, Wake::Now)));
+                    // That somebody else goes on is for the member: whoever has the row next needs it not.
+                    let is_personal = found.sent_back && found.round.handed_on;
+                    tells.extend(texts.map(|text| {
+                        let tell = Tell::notice(&to, text, Wake::Now);
+                        match is_personal {
+                            true => tell.personal(),
+                            false => tell,
+                        }
+                    }));
                     let rests = Rests {
                         events,
                         due: found.due,

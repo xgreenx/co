@@ -1,6 +1,9 @@
 //! A task's questions as the log holds them: one asked, one passed on to who answers next, one ended; and what is open.
 
-use std::collections::BTreeMap;
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+};
 
 use co_core::{
     At,
@@ -282,6 +285,9 @@ pub struct Open {
     pub since: At,
     /// The ask that carries it there; the last one of a member for a question the owner has.
     pub ask: MessageId,
+    /// Whom that ask went to, and whom they handed it on to, each of whom may answer until another role has it; nobody
+    /// for a question the owner has.
+    pub got: BTreeSet<String>,
     /// The item of the owner's list that asks it; none while a member has it.
     pub item: Option<u32>,
     /// The ask its asker sent, which the answer answers.
@@ -360,6 +366,7 @@ impl Questions {
                 to: to.clone(),
                 since: question.at,
                 ask: *ask,
+                got: BTreeSet::new(),
                 item: None,
                 first: *ask,
                 advice: Vec::new(),
@@ -374,6 +381,7 @@ impl Questions {
         open.to.clone_from(&passed.to);
         open.since = passed.at;
         open.ask = passed.ask;
+        open.got.clear();
         open.advice.push(Advice {
             by: passed.by.clone(),
             words: passed.advice.clone(),
@@ -382,12 +390,24 @@ impl Questions {
         Some(before)
     }
 
+    /// Folds in that `members` got the ask which carries the question `id`.
+    pub(crate) fn reached(
+        &mut self,
+        id: QuestionId,
+        members: impl IntoIterator<Item = String>,
+    ) {
+        if let Some(open) = self.open.get_mut(&id) {
+            open.got.extend(members);
+        }
+    }
+
     /// Folds `put` in; the ask that carried the question until then.
     pub(crate) fn put_to_owner(&mut self, put: &PutToOwner) -> Option<MessageId> {
         let open = self.open.get_mut(&put.id)?;
         OWNER_WORD.clone_into(&mut open.to);
         open.since = put.at;
         open.item = Some(put.item);
+        open.got.clear();
         open.advice.push(Advice {
             by: put.by.clone(),
             words: put.advice.clone(),

@@ -20,6 +20,7 @@ use std::{
 
 use co_command::git::{
     GitCall,
+    GitShim,
     PushWords,
 };
 use co_core::{
@@ -52,24 +53,8 @@ struct Push {
     folder: PathBuf,
     remote: Option<String>,
     branches: Vec<Option<String>>,
-}
-
-impl Company<'_> {
-    /// The repositories of GitHub that a push from `folder` to `remote`, or to its default one, goes to, and whether each
-    /// of its addresses is one.
-    pub(crate) fn push_repos(
-        &self,
-        folder: &Path,
-        remote: Option<&str>,
-    ) -> Result<(Vec<Repo>, bool), Refusal> {
-        let addresses = self.git()?.push_addresses(folder, remote)?;
-        let repos: Vec<Repo> = addresses
-            .iter()
-            .filter_map(|address| Repo::of_remote(address))
-            .collect();
-        let known = repos.len() == addresses.len();
-        Ok((repos, known))
-    }
+    /// Why it sends more than these; none where it does not.
+    beside: Option<&'static str>,
 }
 
 impl Push {
@@ -110,25 +95,25 @@ impl Words {
         }
         let text = |word: &OsString| word.to_string_lossy().into_owned();
         let refspecs: Vec<String> = words.refspecs.iter().map(text).collect();
-        if refspecs
+        let beside = refspecs
             .iter()
             .any(|refspec| [":", "+:"].contains(&refspec.as_str()))
-        {
-            return Words::Unplaced("it sends each branch that both sides have");
-        }
-        let branches = match refspecs.is_empty() {
+            .then_some("it sends each branch that both sides have");
+        let branches: Vec<_> = match refspecs.is_empty() {
             true => vec![None],
             false => refspecs
                 .iter()
                 .filter_map(|refspec| Words::branch(refspec))
                 .collect(),
         };
-        match branches.is_empty() {
-            true => Words::Other,
-            false => Words::Push(Push {
+        match (branches.is_empty(), beside) {
+            (true, None) => Words::Other,
+            (true, Some(why)) => Words::Unplaced(why),
+            (false, beside) => Words::Push(Push {
                 folder: call.folder(cwd),
                 remote: words.remote.as_ref().map(text),
                 branches,
+                beside,
             }),
         }
     }
@@ -260,6 +245,7 @@ impl Held {
     /// and standard error says so. It is a push of `owner`'s, whose run makes it, else of the session that runs the command.
     pub(crate) fn by_the_stop(
         company: &Company<'_>,
+        git: GitShim<'_>,
         (call, cwd): (&GitCall, &Path),
         owner: Option<&str>,
     ) -> Result<Option<Refusal>, Refusal> {
@@ -267,10 +253,12 @@ impl Held {
             Words::Other => None,
             Words::Unplaced(why) => Some(Held::Unplaced(why.to_owned())),
             Words::Push(push) => {
-                Held::of(company, &push, owner).unwrap_or_else(|error| {
+                let held = Held::of(company, git, (call, &push), owner);
+                let held = held.unwrap_or_else(|error| {
                     tracing::warn!(%error, "the stop is not asked, so the push goes");
                     None
-                })
+                });
+                held.or(push.beside.map(|why| Held::Unplaced(why.to_owned())))
             }
         };
         Ok(match held {
@@ -297,7 +285,8 @@ impl Held {
     /// How the stop stands to `push`: none where it goes on.
     fn of(
         company: &Company<'_>,
-        push: &Push,
+        git: GitShim<'_>,
+        (call, push): (&GitCall, &Push),
         owner: Option<&str>,
     ) -> Result<Option<Held>, Refusal> {
         let store = company.reader()?;
@@ -305,7 +294,7 @@ impl Held {
         let Some(stopped) = Stopped::standing(store, &pusher.name)? else {
             return Ok(None);
         };
-        let (repos, known) = company.push_repos(&push.folder, push.remote.as_deref())?;
+        let (repos, known) = git.push_repos(call, push.remote.as_deref())?;
         let unknown =
             || Held::Unplaced("its remote is no GitHub repository co knows".to_owned());
         let (mut told, mut failed) = ((!known).then(unknown), None);

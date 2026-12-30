@@ -726,9 +726,10 @@ impl Pen<'_> {
         if let Some(task) = task {
             let task = self.store.load(task.as_str())?;
             let roster = Roster::of(&**self.store)?;
+            let gone = self.gone()?;
             if task
                 .member_of(self.session)
-                .is_some_and(|member| task.decided_by(member, &roster))
+                .is_some_and(|member| task.decided_by(member, &roster, &gone))
             {
                 return Ok(());
             }

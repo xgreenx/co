@@ -393,7 +393,7 @@ fn an_answer_for_a_role_passes_over_a_standing_member_of_another_role() {
 }
 
 /// Breaks: ask the task's own lead though it rests; refuse the question where each lead rests; take the answer to a question
-/// from a lead that got it, once it rests or the task's own lead is back; or show a lead of the staff what it was not asked.
+/// from a lead that got it, once it rests, marked, answered or handed on its ask, or the task's own lead is back; or show a lead of the staff what it was not asked.
 #[test]
 fn a_question_goes_to_somebody_at_work_and_whoever_got_it_ends_it() {
     let other = "local_other-lead";
@@ -412,6 +412,7 @@ fn a_question_goes_to_somebody_at_work_and_whoever_got_it_ends_it() {
     let mut lines = vec![
         hired(AT, LEAD, "lead-1", "team-lead"),
         hired(AT, other, "lead-2", "team-lead"),
+        hired(AT, ARCHITECT, "arch-1", "architect"),
     ];
     let mut asked = |change: Option<Change>| {
         lines.extend(change.map(|change| change.line().expect("a line")));
@@ -444,6 +445,52 @@ fn a_question_goes_to_somebody_at_work_and_whoever_got_it_ends_it() {
         kitchen
             .act(LEAD, own, answer("no"))
             .expect("its own question");
+    }
+
+    let mut got = |change| {
+        let (id, _) = asked(change);
+        let ask = kitchen.queued(other).last().copied();
+        (id, ask.expect("its ask"))
+    };
+    let (marked, ask) = got(works("lead-2"));
+    Desk::ask::<TakenRoute, _>(kitchen.questioning.sending.clone(), other, &ask)
+        .expect("a mark");
+    let resolve = |act: Resolve| {
+        let resolving = Resolving {
+            sending: kitchen.questioning.sending.clone(),
+            ..kitchen.desk.resolving()
+        };
+        Desk::ask::<ResolveRoute, _>(resolving, other, &act).expect("a move")
+    };
+    let (told, item) = got(None);
+    resolve(Resolve::Re {
+        item,
+        to: "dry-developer".to_owned(),
+        text: "Soon.".to_owned(),
+        notice: false,
+        ask: None,
+        files: Vec::new(),
+        about: None,
+    });
+    let hand = |item| Resolve::Hand {
+        item,
+        to: "arch-1".parse().expect("a member"),
+        text: "You know the printer.".to_owned(),
+    };
+    let (handed, item) = got(None);
+    resolve(hand(item));
+    let (kept, item) = got(None);
+    resolve(hand(item));
+    asked(works("lead-1"));
+    assert_eq!(shown(other), [marked, told, handed, kept]);
+    assert_eq!(shown(ARCHITECT), [handed, kept]);
+    for (who, id) in [
+        (other, marked),
+        (other, told),
+        (ARCHITECT, handed),
+        (other, kept),
+    ] {
+        kitchen.act(who, id, answer("no")).expect("what it got");
     }
 }
 
@@ -927,4 +974,41 @@ fn a_closed_tasks_question_tells_its_texts_to_the_tasks_members_alone() {
         refused.contains("Menu")
     });
     assert_eq!(named, [true, false]);
+}
+
+/// Break: let whoever was handed a manager's question do what only a manager may.
+#[test]
+fn a_member_handed_the_managers_question_puts_nothing_on_the_owners_list() {
+    let kitchen = Kitchen::new();
+    let staff = kitchen.folder.root().join("staff");
+    fs::create_dir_all(&staff).expect("the staff's folder");
+    let hire = hired(AT, ARCHITECT, "arch-1", "architect");
+    fs::write(staff.join("events.jsonl"), hire + "\n").expect("the staff");
+    let id = kitchen.asked();
+    kitchen.act(LEAD, id, up("Wait.")).expect("it goes up");
+    let item = kitchen.queued(MANAGER)[0];
+    let resolving = Resolving {
+        sending: kitchen.questioning.sending.clone(),
+        ..kitchen.desk.resolving()
+    };
+    let hand = Resolve::Hand {
+        item,
+        to: "arch-1".parse().expect("a member"),
+        text: "You know the printer.".to_owned(),
+    };
+    Desk::ask::<ResolveRoute, _>(resolving, MANAGER, &hand).expect("a hand");
+    let put = kitchen.act(
+        ARCHITECT,
+        id,
+        Reply::Up {
+            advice: "The printer comes tomorrow.".to_owned(),
+            details: Box::new(beside()),
+            recommend: None,
+            unlike: Vec::new(),
+        },
+    );
+    assert!(
+        put.is_err(),
+        "no manager put it on the owner's list: {put:?}"
+    );
 }

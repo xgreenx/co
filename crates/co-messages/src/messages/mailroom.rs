@@ -564,7 +564,7 @@ impl Mailroom {
     fn members(&self) -> impl Iterator<Item = (&str, Mail<'_>)> {
         let addresses = self.index.inboxes.keys();
         let members: BTreeSet<&str> = addresses
-            .flat_map(|address| self.readers(address))
+            .filter_map(|address| self.reader(address))
             .collect();
         members
             .into_iter()
@@ -834,11 +834,11 @@ impl Mailroom {
             records.iter().any(|record| match record {
                 Record::Sent(sent) => {
                     sent.answer
-                        && (self.readers(member).any(|one| one == sent.sender)
+                        && (self.reader(member) == Some(sent.sender.as_str())
                             || sent.to.iter().any(|to| Action::place_of(to) == member)
                                 && sent.prompts())
                 }
-                Record::Taken(taken) => self.readers(member).any(|one| one == taken.by),
+                Record::Taken(taken) => self.reader(member) == Some(taken.by.as_str()),
                 _ => false,
             })
         };
@@ -892,12 +892,7 @@ impl Mailroom {
 
     /// The open question that `ask` carries, handed on or not.
     pub fn question_of(&self, ask: MessageId) -> Option<QuestionId> {
-        let carries =
-            |open: &&Open| open.ask == ask || self.index.latest(open.ask) == ask;
-        self.questions()
-            .open()
-            .find(carries)
-            .map(|open| open.question.id)
+        self.index.question_of(ask)
     }
 
     /// The items on the owner's list, in the order added.
@@ -1200,12 +1195,10 @@ impl Mailroom {
         first.map_or(&ask.sent.sender, |first| &first.asker)
     }
 
-    /// The members that owe an answer to the ask `id`.
-    pub(crate) fn owing(&self, id: MessageId) -> Vec<String> {
-        let inboxes = self.index.inboxes.iter();
-        let owing = inboxes.filter(|(_, inbox)| inbox.ask(id).is_some());
-        owing
-            .flat_map(|(address, _)| self.readers(address).map(str::to_owned))
+    /// The members whom the ask that carries `question` went to, and whoever works now on an action that it went to.
+    pub(crate) fn got(&self, question: &Open) -> Vec<String> {
+        let got = question.got.iter();
+        got.flat_map(|address| self.reader(address).map(str::to_owned))
             .collect()
     }
 
@@ -1777,6 +1770,15 @@ impl Index {
                     }
                 }
                 self.answers(sent);
+                let mut got = sent.to.iter().filter(|to| sent.asks(to)).peekable();
+                if self.asking
+                    && !sent.answer
+                    && got.peek().is_some()
+                    && let Some(question) = self.question_of(sent.id)
+                {
+                    self.questions
+                        .reached(question, got.map(|to| Action::place_of(to)));
+                }
             }
             Record::Read(Read { id, reader, at }) => {
                 if self.mailed.contains_key(id) && reader != WATCHER {
@@ -2003,6 +2005,13 @@ impl Index {
     fn inbox_of(&mut self, id: MessageId, member: &str) -> &mut Inbox {
         let address = self.address_of(id, member).to_owned();
         self.inbox(&address)
+    }
+
+    /// The open question that `ask` carries, handed on or not.
+    fn question_of(&self, ask: MessageId) -> Option<QuestionId> {
+        let carries = |open: &&Open| open.ask == ask || self.latest(open.ask) == ask;
+        let open = self.questions.open().find(carries)?;
+        Some(open.question.id)
     }
 
     /// Takes `ask`, which carried a question until it went on, out of every queue: whoever it reached has it no more.
