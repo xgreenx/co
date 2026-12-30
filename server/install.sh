@@ -15,8 +15,9 @@ flock 9
 rm -rf "$folder.new"
 mkdir "$folder.new"
 tar -xf - -C "$folder.new"
-# By content, without times: a file that is equal there stays as old as it was, and nothing is built anew for it.
-rsync -rlpc --delete --force --exclude=/.git --exclude=/target --exclude='/clippy/*/target' "$folder.new/" "$folder/"
+# By content, without times: a file that is equal there stays as old as it was, and nothing is built anew for it. What a build brought
+# stays too: it brings the source of a clippy once.
+rsync -rlpc --delete --force --exclude=/.git --exclude=/target --exclude='/clippy/*/target' --exclude='/clippy/*/source' "$folder.new/" "$folder/"
 rm -rf "$folder.new"
 
 # The fence of a run: one path for the build, a /tmp of its own, and no way to the programs, the answers, the limits or systemd.

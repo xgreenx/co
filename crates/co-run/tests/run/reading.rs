@@ -414,7 +414,7 @@ impl Builds {
     }
 }
 
-/// Breaks: build a version that is there; build all anew for the next one; let the build raise its limit, or write a program or an
+/// Breaks: build a version that is there; build all anew for the next one, or take away the source of a clippy that a build brought; let the build raise its limit, or write a program or an
 /// answer; leave a clippy without the digest by which its readings lie, or keep one that the version lacks; or leave half a version where a build failed.
 #[test]
 fn a_version_is_built_there_once_from_the_files_of_its_commit() -> Outcome {
@@ -457,6 +457,9 @@ fn a_version_is_built_there_once_from_the_files_of_its_commit() -> Outcome {
     assert_eq!(fs::read_to_string(program(&second).join("co"))?, "second\n");
     assert_eq!(fs::read_to_string(program(&first).join("co"))?, "first\n");
 
+    let brought = folder.join("clippy/1.2.4/source/lib.rs");
+    fs::create_dir_all(folder.join("clippy/1.2.4/source"))?;
+    fs::write(&brought, "clippy's\n")?;
     let third = builds.bench.commit(&[("src", "fails\n")])?;
     let Err(Stays::Here(why)) = builds.installs(&third)? else {
         return Err("a build that failed brought a version".into());
@@ -467,6 +470,7 @@ fn a_version_is_built_there_once_from_the_files_of_its_commit() -> Outcome {
     );
     assert!(why.ends_with("no space is left"), "{why}");
     assert!(!program(&third).exists());
+    assert!(brought.exists());
     Ok(())
 }
 

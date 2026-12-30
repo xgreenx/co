@@ -5,7 +5,8 @@
 set -euo pipefail
 own=$PWD/target/try real=$HOME
 fails() { echo "FAILED: $*" >&2; exit 1; }
-rm -rf "$own/programs" "$own/answers" "$own/loom" "$own/to" "$own/from" "$own/work/ada" "$own/work/.lints"
+rm -rf "$own/programs" "$own/answers" "$own/loom" "$own/to" "$own/from" "$own/work/ada" "$own/work/.lints" \
+  "$own/work/xgreenx/co/program.made"
 mkdir -p "$own/bin" "$own/loom/src"
 for tool in .cargo .rustup .local; do ln -sfn "$real/$tool" "$own/$tool"; done
 cat > "$own/bin/systemd-run" <<'RUN'
