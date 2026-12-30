@@ -40,6 +40,7 @@ use clap::{
 use co_core::{
     Home,
     HookRoom,
+    Lenient,
     Pid,
     Refusal,
     SettingsStamp,
@@ -112,7 +113,10 @@ use crate::{
             },
             failed::FailedHook,
             lines::Lines,
-            longrun::KeepsChat,
+            longrun::{
+                InFlight,
+                KeepsChat,
+            },
             post::{
                 Conversation,
                 GAP,
@@ -230,6 +234,9 @@ pub struct StopInput {
     /// The conversation's transcript.
     #[serde(default)]
     pub transcript_path: Option<PathBuf>,
+    /// What runs in the background of the chat. None where Claude Code writes it in a shape that co does not read.
+    #[serde(default, deserialize_with = "Lenient::option")]
+    pub background_tasks: Option<Vec<InFlight>>,
 }
 
 /// The block Claude Code reads on standard output: a turn that would end goes on, with `reason` as its next
@@ -601,8 +608,9 @@ impl StopInput {
         due: Option<&Due>,
         by: EndsBy<'_>,
     ) -> Vec<String> {
+        let tasks = self.background_tasks.as_deref().unwrap_or_default();
         if due.is_some_and(Due::moves) {
-            let keeps = KeepsChat::told_by(daemon, by.deadline());
+            let keeps = KeepsChat::told_beside(daemon, by.deadline(), tasks);
             return keeps.into_iter().collect();
         }
         let rest = ask::<RestRoute>(daemon, &(), by.deadline())
@@ -624,7 +632,7 @@ impl StopInput {
             .into_iter()
             .chain(piece)
             .chain(news)
-            .chain(KeepsChat::told_at_rest(daemon, by.deadline()))
+            .chain(KeepsChat::told_at_rest(daemon, by.deadline(), tasks))
             .collect()
     }
 

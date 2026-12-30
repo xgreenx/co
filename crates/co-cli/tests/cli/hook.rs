@@ -176,6 +176,7 @@ fn input(session: Option<&str>) -> StopInput {
         stop_hook_active: false,
         transcript_path: None,
         last_assistant_message: None,
+        background_tasks: None,
     }
 }
 

@@ -1052,6 +1052,38 @@ fn a_wait_for_messages_stands_for_no_command_that_began_beside_it()
     Ok(())
 }
 
+/// Breaks: name a command that was stopped for the process of another, or of a wait for messages, that began a moment beside it; or
+/// name one of two that run.
+#[test]
+fn a_process_stands_for_the_one_command_that_began_nearest_to_it()
+-> Result<(), Box<dyn Error>> {
+    let company = Company::new();
+    let chat = ChatProcesses {
+        hearing: Arc::new(company.hearing()),
+        home: Home::at(company.home.path()),
+    };
+    let mut running = company.claude(&[]);
+    running.told(STARTS);
+    let began = Timestamp::now();
+    let keeps = |call: &str, command: &str, before: i64| {
+        let start = began - SignedDuration::from_secs(before);
+        let kept = company.path(&format!(".cache/co/long-run/{CLAUDE}/{call}"));
+        let text =
+            format!(r#"{{"command":"{command}","folder":"/w","start":"{start}"}}"#);
+        Company::write(&kept, &text);
+    };
+    let named = || -> Result<Vec<String>, Refusal> {
+        let behind = chat.behind(DEV)?.unwrap_or_default();
+        Ok(behind.into_iter().map(|one| one.command).collect())
+    };
+    keeps("toolu_1", "make stopped", -2);
+    keeps("toolu_2", "make all", 0);
+    assert_eq!(named()?, ["make all"], "one process runs");
+    keeps("toolu_2", "co msg wait", 0);
+    assert_eq!(named()?, [""; 0], "the process is the wait's");
+    Ok(())
+}
+
 /// Real processes of a chat, whose next piece is `next`.
 struct Exchanged {
     chat: ChatProcesses,
