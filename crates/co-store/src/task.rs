@@ -1911,6 +1911,11 @@ impl Task {
         row.taken_in(&self.row_takes)
     }
 
+    /// Whether the member called `name` took `row` last, and has it.
+    pub fn is_taken_by(&self, row: &Row, name: &str) -> bool {
+        self.take_of(row).is_some_and(|take| take.name == name)
+    }
+
     /// The task's repos an open plan row works in: for a row a take wrote, those that take recorded, so neither a
     /// later `co repos` change nor the taker's other rows move it; for any other row, a took cell naming another
     /// member included, those its files cell names.

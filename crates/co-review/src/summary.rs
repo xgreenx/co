@@ -14,7 +14,6 @@ use co_store::{
         Act,
         Action,
         Endings,
-        NamedAction,
     },
     order::Subtask,
     store::ReadStore,
@@ -99,7 +98,7 @@ impl fmt::Display for SummaryOf {
 
 impl Company<'_> {
     /// Writes how far this session's member is with the row of `task_id` that `named` gives, in place of what stood there;
-    /// refused for a row that another took last, unless the work on it was given to this member's chat since.
+    /// refused for a row that another took last.
     pub fn sum_up(
         &mut self,
         task_id: &TaskId,
@@ -110,7 +109,6 @@ impl Company<'_> {
         self.clean(text)?;
         let words: Vec<&str> = named.split_whitespace().collect();
         let store = self.store;
-        let roster = store.reading().roster()?;
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
             let row = Company::one_row(task_id, &*write.plan(&task.id)?, &words)?;
@@ -118,11 +116,7 @@ impl Company<'_> {
                 task: task_id.clone(),
                 row: row.id().to_owned(),
             };
-            let named = NamedAction::Row(of.clone());
-            let mut endings = Endings::of(store.reading());
-            if !endings.lets_sum_up((&roster, self.caller()), &task, &named)? {
-                self.its_builder(&task, &row)?;
-            }
+            self.its_builder(&task, &row)?;
             let summed = Summed {
                 row: of.row.clone(),
                 text: text.to_owned(),
@@ -154,8 +148,7 @@ impl Company<'_> {
         })?;
         let roster = store.reading().roster()?;
         let by = (&*roster, self.caller());
-        let named = NamedAction::Key(action.clone());
-        if !Endings::of(store.reading()).lets_sum_up(by, &task, &named)? {
+        if !Endings::of(store.reading()).lets_sum_up(by, &task, action)? {
             return Err(Refusal::new(format!(
                 "{action} was not given to you last, or you wrote a part of it: only its reader says how far it is."
             ))

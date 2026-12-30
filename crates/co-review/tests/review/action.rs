@@ -1,10 +1,13 @@
 //! What the conversation of a member was given, as the staff log holds it.
 
+use std::time::Duration;
+
 use co_core::{
     ActionSummed,
     At,
     PrJoined,
     PrLinked,
+    Summed,
     TEAM_LEAD,
     TakeSaid,
     Taken,
@@ -214,6 +217,89 @@ fn who_had_a_row_before_its_last_take_says_nothing_of_it() -> Outcome {
     desk.plan(&[("A", "free (team-lead)", "any", "open")])?;
     desk.co(TEAM_LEAD).take(desk.id(), "A")?;
     assert!(desk.co("dev-one").sum_up(desk.id(), "A", "Mine.").is_err());
+    Ok(())
+}
+
+/// Breaks: go by a line that a member wrote of its own chat, though another took the row; or take one that is dated ahead, which
+/// stays the newest.
+#[test]
+fn who_did_not_take_a_row_says_nothing_of_it() -> Outcome {
+    let desk = Desk::open()?;
+    for key in ["dev-one", "dev-two"] {
+        desk.hire(key, "developer", "claude")?;
+    }
+    desk.plan(&[("A", "free (developer)", "any", "open")])?;
+    desk.co("dev-one").take(desk.id(), "A")?;
+    let row: Action = format!("developer/work/{}/A", desk.id()).parse()?;
+    desk.co("dev-one").given_to("c-1", [row.clone()])?;
+    desk.co("dev-two").given_to("c-2", [row.clone()])?;
+    let refused = desk
+        .co("dev-two")
+        .sum_up(desk.id(), "A", "Nothing is left.");
+    refused.expect_err("another took it");
+    let case = Case::of(desk)?;
+    let summed = Summed {
+        row: "A".to_owned(),
+        text: "Half of it.".to_owned(),
+    };
+    for (key, may) in [("dev-one", true), ("dev-two", false)] {
+        let line = case.event(key, summed.clone())?;
+        let handed = case.adds(key, &case.log(), &line)?;
+        assert_eq!(handed.is_ok(), may, "{key}: {handed:?}");
+    }
+    let now = case.desk.store().reading().now();
+    for (at, may) in [(now, true), (now + Duration::from_secs(60), false)] {
+        let holds = Change::Holds(Holds {
+            at: at.into(),
+            session: "local_dev-two".to_owned(),
+            conversation: "c-2".to_owned(),
+            actions: vec![row.clone()],
+            begun: false,
+            given: Vec::new(),
+        });
+        // It gives what the conversation of another knows to the writer's chat.
+        let began = Change::Began(Began {
+            at: at.into(),
+            session: "local_dev-two".to_owned(),
+            conversation: "c-1".to_owned(),
+            empty: false,
+        });
+        for line in [holds, began] {
+            let taken = case.adds("dev-two", "staff/events.jsonl", &line.line()?)?;
+            assert_eq!(taken.is_ok(), may, "{line:?}: {taken:?}");
+        }
+    }
+    Ok(())
+}
+
+/// Breaks: let a lead write over the words of who took a row, which the command refuses; or refuse them to a lead that took it.
+#[test]
+fn a_lead_sums_up_the_rows_it_took_alone() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-one", "developer", "claude")?;
+    desk.hire(TEAM_LEAD, TEAM_LEAD, "claude")?;
+    desk.plan(&[
+        ("A", "free (developer)", "any", "open"),
+        ("B", "free (team-lead)", "any", "open"),
+    ])?;
+    desk.co("dev-one").take(desk.id(), "A")?;
+    desk.co(TEAM_LEAD).take(desk.id(), "B")?;
+    let case = Case::of(desk)?;
+    for (key, row, may) in [
+        ("dev-one", "A", true),
+        (TEAM_LEAD, "A", false),
+        (TEAM_LEAD, "B", true),
+    ] {
+        let desk = &case.desk;
+        let own = desk.co(key).sum_up(desk.id(), row, "Half of it.");
+        assert_eq!(own.is_ok(), may, "{key} {row}: {own:?}");
+        let summed = Summed {
+            row: row.to_owned(),
+            text: "Half of it.".to_owned(),
+        };
+        let handed = case.adds(key, &case.log(), &case.event(key, summed)?)?;
+        assert_eq!(handed.is_ok(), may, "{key} {row}: {handed:?}");
+    }
     Ok(())
 }
 

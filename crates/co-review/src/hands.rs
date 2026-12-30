@@ -11,6 +11,7 @@ use std::{
 
 use co_core::{
     ARCHITECT,
+    At,
     Body,
     ChangeName,
     CompanyRoles,
@@ -45,7 +46,6 @@ use co_store::{
     action::{
         Action,
         Endings,
-        NamedAction,
     },
     log::LogRow as _,
     order::{
@@ -183,6 +183,14 @@ pub enum NotHanded {
     /// A word that a row does not work which is not whole, or is about a row that can't fail.
     #[error("{0}")]
     Fails(String),
+    /// A line of what a chat was given, or of which conversation it runs, dated after now.
+    #[error("a line of {path} is dated {at}, which is still to come")]
+    Ahead {
+        /// The file.
+        path: String,
+        /// Its date.
+        at: At,
+    },
     /// A line that does not read.
     #[error("a line of {path} does not read: {why}")]
     Unread {
@@ -470,23 +478,7 @@ impl Giver<'_> {
                 }
                 may => may?,
             },
-            Body::Summed(summed) => {
-                let row = task.parse().map(|task| Subtask {
-                    task,
-                    row: summed.row.clone(),
-                });
-                let has = match row {
-                    Ok(row) => {
-                        let of = self.store.shared(task);
-                        let of = of.map_err(|error| NotHanded::unread(path, error))?;
-                        self.lets_sum_up(path, &of, &NamedAction::Row(row))?
-                    }
-                    Err(_) => false,
-                };
-                if !has {
-                    self.may_end(task, path, &summed.row)?;
-                }
-            }
+            Body::Summed(summed) => self.may_sum_up_row(task, path, &summed.row)?,
             Body::ActionSummed(summed) => self.may_sum_up(task, path, &summed.action)?,
             Body::LookOpened(look) => self.may_fail(handed, (task, path), &look.row)?,
             Body::LookTaken(look) => self.may_fail(handed, (task, path), &look.row)?,
@@ -599,35 +591,54 @@ impl Giver<'_> {
         }
     }
 
-    /// Whether this member may say how far what `named` names is, whose log is that of `task`.
-    fn lets_sum_up(
+    /// Refused where another than this member took the row `named` of `task` last, or nobody did: a lead too says how far
+    /// only its own is.
+    fn may_sum_up_row(
         &self,
+        task: &str,
         path: &str,
-        task: &Task,
-        named: &NamedAction,
-    ) -> Result<bool, NotHanded> {
-        let roster = self.store.roster();
-        let roster = roster.map_err(|error| NotHanded::unread(path, error))?;
-        let by = (self.asking.member.as_str(), self.conversation);
-        let lets = Endings::of(self.store).lets_sum_up((&roster, by), task, named);
-        lets.map_err(|error| NotHanded::unread(path, error))
+        named: &str,
+    ) -> Result<(), NotHanded> {
+        let unread = |error: &dyn fmt::Display| NotHanded::unread(path, error);
+        let id = Row::id_of(named);
+        let task = self.store.shared(task).map_err(|error| unread(&error))?;
+        let staff = self.store.roster().map_err(|error| unread(&error))?;
+        let plan = self.store.plan(&task.id).map_err(|error| unread(&error))?;
+        let own = task.name_of(task.member_id(self.asking.member.as_str()), &staff);
+        let takes = |row: &Row| row.id() == id && task.is_taken_by(row, own);
+        match plan.rows().iter().any(takes) {
+            true => Ok(()),
+            false => Err(self.theirs(&task, format!("row {id}"))),
+        }
     }
 
     /// Refused where this member may not say how far `action` is, or another task holds what is said of it.
     fn may_sum_up(&self, task: &str, path: &str, action: &str) -> Result<(), NotHanded> {
-        let action: Action = action
-            .parse()
-            .map_err(|error| NotHanded::unread(path, error))?;
-        let of = action.task(self.store);
-        let of = of.map_err(|error| NotHanded::unread(path, error))?;
-        if let Some(of) = of.filter(|of| of.id == task)
-            && self.lets_sum_up(path, &of, &NamedAction::Key(action.clone()))?
-        {
-            return Ok(());
+        let unread = |error: &dyn fmt::Display| NotHanded::unread(path, error);
+        let action: Action = action.parse().map_err(|error| unread(&error))?;
+        let of = action.task(self.store).map_err(|error| unread(&error))?;
+        if let Some(of) = of.filter(|of| of.id == task) {
+            let roster = self.store.roster().map_err(|error| unread(&error))?;
+            let by = (self.asking.member.as_str(), self.conversation);
+            let lets = Endings::of(self.store).lets_sum_up((&roster, by), &of, &action);
+            if lets.map_err(|error| unread(&error))? {
+                return Ok(());
+            }
         }
-        let task = self.store.shared(task);
-        let task = task.map_err(|error| NotHanded::unread(path, error))?;
+        let task = self.store.shared(task).map_err(|error| unread(&error))?;
         Err(self.theirs(&task, action.to_string()))
+    }
+
+    /// Refused where a line of the staff log is dated after now: its newest line says who has an action, so one dated ahead
+    /// would keep that from everybody.
+    fn not_ahead(&self, path: &str, at: At) -> Result<(), NotHanded> {
+        match Timestamp::from(at) > self.store.now() {
+            true => Err(NotHanded::Ahead {
+                path: path.to_owned(),
+                at,
+            }),
+            false => Ok(()),
+        }
     }
 
     /// Refused as [`Giver::may_end`] tells, but for the end of a row that this member built beside its own.
@@ -893,7 +904,10 @@ impl Giver<'_> {
                         if let Some(role) = roles.find(|role| !self.stands_as(role)) {
                             return Err(self.poses(role));
                         }
+                        self.not_ahead(path, holds.at)?;
                     }
+                    // It gives all that the conversation knows to the chat, since that date.
+                    roster::Change::Began(began) => self.not_ahead(path, began.at)?,
                     _ => {}
                 }
             }
