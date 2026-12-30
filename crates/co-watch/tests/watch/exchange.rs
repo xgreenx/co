@@ -114,6 +114,8 @@ struct Fake(Arc<Mutex<State>>);
 struct State {
     next: Vec<Next>,
     keeps: Option<String>,
+    /// The one chat that `keeps` is of; none where it is of each.
+    kept: Option<&'static str>,
     /// Why no process ends.
     stays: Option<String>,
     up: bool,
@@ -183,8 +185,10 @@ impl Chats for Fake {
         Ok(state.next.clone())
     }
 
-    fn keeps(&self, _: &str) -> Result<Option<String>, Refusal> {
-        Ok(self.0.lock().expect("no panic").keeps.clone())
+    fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
+        let state = self.0.lock().expect("no panic");
+        let is_kept = state.kept.is_none_or(|kept| kept == session);
+        Ok(state.keeps.clone().filter(|_| is_kept))
     }
 
     fn awaits(&self, session: &str) -> Result<(), Refusal> {

@@ -1398,8 +1398,10 @@ impl<C: Chats> Duty for Exchange<C> {
                 }
             };
             let all = self.chats.next(&going.collect(), &begins)?;
-            let wanted: Vec<Action> =
-                all.iter().map(|next| next.action.clone()).collect();
+            let mut wanted: BTreeMap<String, Action> = all
+                .iter()
+                .map(|next| (next.session.clone(), next.action.clone()))
+                .collect();
             for next in all {
                 let Next {
                     session,
@@ -1432,6 +1434,12 @@ impl<C: Chats> Duty for Exchange<C> {
                     Some(one) if !self.chats.runs(session)? => Some(one),
                     _ => None,
                 };
+                // It may be kept past the end of the cache: until it is free another chat may sum up what it goes on in.
+                if ended.is_none() && self.is_kept(session)? {
+                    self.waits = true;
+                    wanted.remove(session);
+                    continue;
+                }
                 let one = match ended {
                     Some(one) => Some(one),
                     None => self.begin(&roster, &next, now)?,
