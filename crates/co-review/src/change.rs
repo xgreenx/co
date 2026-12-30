@@ -1085,14 +1085,6 @@ impl AtHand {
         }
     }
 
-    /// The same, as [`Checkout::by_function`] shows a change.
-    pub fn by_function(self) -> AtHand {
-        AtHand {
-            checkout: self.checkout.by_function(),
-            ..self
-        }
-    }
-
     /// Where the change is read.
     pub fn checkout(&self) -> &Checkout {
         &self.checkout
