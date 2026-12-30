@@ -635,7 +635,7 @@ impl FreshStart<'_> {
     }
 
     /// The conversation that `session` runs.
-    fn running(&self, session: &str) -> Option<&str> {
+    pub(crate) fn running(&self, session: &str) -> Option<&str> {
         let running = self.roster.running.get(session)?;
         Some(&running.conversation)
     }
