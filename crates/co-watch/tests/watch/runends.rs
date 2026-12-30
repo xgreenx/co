@@ -1208,3 +1208,27 @@ fn the_end_of_a_run_lies_at_the_row_that_it_was_for() {
     let to: Vec<String> = told.map(|(to, _)| to).collect();
     assert_eq!(to, ["local_ada", row]);
 }
+
+/// Breaks: forget from which piece a run was started, and the end of a reviewer's run comes to them at other work; or tell the
+/// ends of two pieces in one message.
+#[test]
+fn the_end_of_a_run_lies_at_the_piece_that_it_was_started_from() {
+    let case = Case::new();
+    let [row, review] = ["developer/work/T-0001/Menu", "developer/review/acme/shop#7"];
+    let both = [(row, "local_ada"), (review, "local_ada")];
+    case.desk.works(&both, &both);
+    let places = [(row, HEAD), (review, OLD)].map(|(action, commit)| {
+        let what = What {
+            action: Some(action.to_owned()),
+            ..Case::of_commit(ADA, commit)
+        };
+        case.runs.add(what, now()).expect("a place")
+    });
+    case.told();
+    for place in places {
+        case.end(place, End::Failed(Some(101)));
+    }
+    let told = case.told().into_iter();
+    let to: Vec<String> = told.map(|(to, _)| to).collect();
+    assert_eq!(to, [row, review]);
+}

@@ -442,17 +442,21 @@ impl Desk {
         self.tells(minutes, AUTHOR)
     }
 
-    /// One pass `minutes` after the last: what it tells `sender`, line by line, and nobody else.
+    /// One pass `minutes` after the last: what it tells `sender`, line by line, and nobody else. Each request has a
+    /// message of its own.
     fn tells(&mut self, minutes: u64, sender: &str) -> Vec<String> {
         self.now += Duration::from_secs(60 * minutes);
         let tells = self.duty.pass(&mut self.told, self.now).expect("a pass");
-        assert!(tells.len() <= 1, "one notice a pass: {tells:?}");
         let lines = |tell: &Tell| {
             assert_eq!(tell.address, sender);
             assert!(tell.notice);
             assert_eq!(tell.wake, Wake::Now);
             let said = tell.text.lines().filter(|line| line.starts_with("- "));
-            said.map(str::to_owned).collect::<Vec<_>>()
+            let said = said.map(str::to_owned).collect::<Vec<_>>();
+            let of: BTreeSet<_> =
+                said.iter().map(|line| line.split(' ').nth(1)).collect();
+            assert_eq!(of.len(), 1, "one request a message: {tell:?}");
+            said
         };
         tells.iter().flat_map(lines).collect()
     }

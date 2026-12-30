@@ -11,6 +11,7 @@ use std::{
 use co_core::{
     ChangeName,
     DEVELOPER,
+    PullRequestRef,
     TaskId,
     WATCHER,
 };
@@ -26,6 +27,7 @@ use co_store::{
 use super::Mailroom;
 use crate::{
     messages::{
+        WatcherNotice,
         inbox::Inbox,
         left_open::Owed,
         record::{
@@ -160,6 +162,40 @@ impl Mailroom {
             .collect()
     }
 
+    /// The work that `change` is of; none for one of no row that somebody has.
+    pub(crate) fn work_of(&self, change: &ChangeName) -> Option<&Action> {
+        self.runners.work_of(change)
+    }
+
+    /// The one review or draft that `member` has of what `named` tells, whatever its chat runs now.
+    pub(crate) fn seat_on(
+        &self,
+        member: &str,
+        named: &BTreeSet<Named>,
+    ) -> Option<&Action> {
+        let own = self.runners.has.get(member)?;
+        let mut seats = own.iter().filter(|action| {
+            let change = action.act.change();
+            change.is_some_and(|change| named.contains(&Named::Request(change.clone())))
+        });
+        let only = seats.next()?;
+        seats.next().is_none().then_some(only)
+    }
+
+    /// `notice`, which is for `member`, of its request `pr`: it lies at the work on that where the member has it.
+    pub(crate) fn of_request(
+        &self,
+        notice: WatcherNotice,
+        member: &str,
+        pr: &PullRequestRef,
+    ) -> WatcherNotice {
+        let work = self.work_of(&pr.clone().into());
+        match work.filter(|work| self.holder(work) == Some(member)) {
+            Some(work) => notice.at_piece(work),
+            None => notice,
+        }
+    }
+
     /// The member whose chat runs `action`; none while nobody works on it.
     pub fn runner(&self, action: &Action) -> Option<&str> {
         self.runners.at(&action.place())
@@ -171,13 +207,19 @@ impl Mailroom {
         places.map(str::to_owned).collect()
     }
 
+    /// What the chat of `member` runs now; none while it runs nothing.
+    pub(crate) fn run_by(&self, member: &str) -> Option<&Action> {
+        let mut all = self.runners.all();
+        all.find_map(|(action, one)| (one == member).then_some(action))
+    }
+
     /// Whether the chat of `member` runs `action`.
     pub fn is_run_by(&self, action: &Action, member: &str) -> bool {
         self.runner(action) == Some(member)
     }
 
     /// Whether the chat of `member` runs `action`, or is on its way to the conversation of it.
-    fn is_read_by(&self, action: &Action, member: &str) -> bool {
+    pub(crate) fn is_read_by(&self, action: &Action, member: &str) -> bool {
         let coming = self.runners.coming.get(&action.place());
         self.is_run_by(action, member)
             || coming.is_some_and(|coming| coming.contains(member))

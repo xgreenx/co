@@ -47,6 +47,7 @@ use co_fixtures::{
 use co_messages::{
     envelope::Received,
     messages::record::MessageId,
+    msg::notices::About,
 };
 use co_session::shown::ShownCall;
 use co_store::{
@@ -346,6 +347,7 @@ fn a_chat_goes_to_a_new_row_and_comes_back() -> Outcome {
         (tell.address.as_str(), tell.notice),
         (WORKER.session, false)
     );
+    assert_eq!(tell.on, About::Call(BELL.parse()?), "it lies at the row");
     assert!(
         tell.text.starts_with("You are dev-1, developer. ")
             && tell.text.contains("`co take T-0001 Bell`"),
