@@ -2968,6 +2968,7 @@ impl Lab {
             session: "local_peer".to_owned(),
             conversation: LAST.to_owned(),
             actions: vec![format!("developer/work/{task}/Cart").parse()?],
+            begun: false,
             given: Vec::new(),
         }))?;
         let mut ends = Writer {
@@ -2975,16 +2976,7 @@ impl Lab {
             routing: &routing,
             carry: &mut NoCarry,
         };
-        let plan = "| row | owner | files | after | state | points |\n|---|---|---|---|---|---|\n\
-                    | Cart. push it | dev-2 (took; was free (developer)) | docs/flow.md | any | done | 1 |\n";
-        fs::write(self.store.root().join(&task).join("plan.md"), plan)?;
-        // The store's next write would commit it under another name, by which nobody reads a plan.
-        self.store.git(&["add", "-A"]);
-        self.store
-            .git(&["commit", "-q", "-m", &format!("{task}: plan.md")]);
-        self.store
-            .git(&["update-ref", "refs/co/tasks-moved", "HEAD"]);
-        let takes = |row: &str| Taken {
+        let takes = |row: &str, leaves: Option<&str>| Taken {
             role: "developer".to_owned(),
             member: "local_peer".to_owned(),
             name: "dev-2".to_owned(),
@@ -2992,12 +2984,12 @@ impl Lab {
             repos: Vec::new(),
             word: None,
             goes_on: false,
-            leaves: None,
+            leaves: leaves.map(str::to_owned),
             said: TakeSaid::default(),
         };
         store.append(
             &task,
-            |_| Ok::<_, LoadError>(takes("Cart").into()),
+            |_| Ok::<_, LoadError>(takes("Cart", None).into()),
             ends.again(),
             None,
         )?;
@@ -3018,7 +3010,7 @@ impl Lab {
         )?;
         store.append(
             &task,
-            |_| Ok::<_, LoadError>(takes("Sign").into()),
+            |_| Ok::<_, LoadError>(takes("Sign", Some(LAST)).into()),
             ends,
             None,
         )?;
