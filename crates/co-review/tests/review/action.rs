@@ -5,12 +5,14 @@ use std::time::Duration;
 use co_core::{
     ActionSummed,
     At,
+    Body,
     PrJoined,
     PrLinked,
     Summed,
     TEAM_LEAD,
     TakeSaid,
     Taken,
+    WentBack,
 };
 use co_fixtures::tasks::{
     AT,
@@ -121,6 +123,11 @@ fn another_action_ends_the_word_that_a_conversation_was_begun_for_one() -> Outco
     desk.co("dev-two").given_to("c-2", [review.clone()])?;
     co.given_to("c-1", [review.clone()])?;
     assert_eq!(begun()?.as_ref(), Some(&review), "it was given it again");
+    let roster = Roster::of(desk.store())?;
+    assert!(
+        !roster.content(&review).1,
+        "its take tells nothing of another's"
+    );
     co.given_to("c-1", [menu])?;
     assert_eq!(begun()?, None);
     desk.staff(Change::Holds(Holds {
@@ -243,10 +250,16 @@ fn who_did_not_take_a_row_says_nothing_of_it() -> Outcome {
         row: "A".to_owned(),
         text: "Half of it.".to_owned(),
     };
+    let back = WentBack {
+        row: "A".to_owned(),
+        leaves: "c-3".to_owned(),
+    };
     for (key, may) in [("dev-one", true), ("dev-two", false)] {
-        let line = case.event(key, summed.clone())?;
-        let handed = case.adds(key, &case.log(), &line)?;
-        assert_eq!(handed.is_ok(), may, "{key}: {handed:?}");
+        for body in [Body::from(summed.clone()), back.clone().into()] {
+            let line = case.event(key, body)?;
+            let handed = case.adds(key, &case.log(), &line)?;
+            assert_eq!(handed.is_ok(), may, "{key}: {handed:?}");
+        }
     }
     let now = case.desk.store().reading().now();
     for (at, may) in [(now, true), (now + Duration::from_secs(60), false)] {

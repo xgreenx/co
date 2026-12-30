@@ -53,6 +53,7 @@ use crate::{
         News,
         PassError,
         Tell,
+        To,
     },
     placeline::{
         Finished,
@@ -313,7 +314,8 @@ impl Look<'_> {
                  your commits there, tells its author and closes yours.\n- Does yours merge within minutes, or that one? \
                  Then leave it. This comes once."
             );
-            Some((pr.clone(), Tell::act(member.to_owned(), text, Wake::Now)))
+            let to = To::piece(member, [pr.clone()]);
+            Some((pr.clone(), Tell::act(to, text, Wake::Now)))
         };
         let young = done.iter().enumerate().skip(most);
         young

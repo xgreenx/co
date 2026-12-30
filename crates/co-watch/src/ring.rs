@@ -113,6 +113,9 @@ pub trait Staffed {
         session: &CompanySession,
         last: Option<&SessionId>,
     ) -> Option<SessionId>;
+    /// The folder that `session`'s chat runs in, where the daemon laid a conversation there, which may name another member's;
+    /// none where it did not, or the folder is gone.
+    fn folder(&self, session: &CompanySession) -> Option<PathBuf>;
     /// Whether `session` is a standing member that nobody put to rest: a notice wakes no other.
     fn takes_work(&self, session: &CompanySession) -> bool;
     /// Whether `session`'s member begins an empty conversation before anything new.
@@ -754,7 +757,8 @@ impl Ringer {
             let begun = self.processes.folder(&claude);
             let empty = begun.is_none() || staff.begins_empty(&member);
             let left = last.as_ref().filter(|last| **last != claude);
-            let Some(cwd) = begun.or_else(|| self.processes.folder(left?)) else {
+            let named = || begun.or_else(|| self.processes.folder(left?));
+            let Some(cwd) = staff.folder(&member).or_else(named) else {
                 kept.strand(&mut tick, name, "its conversation has no folder");
                 continue;
             };

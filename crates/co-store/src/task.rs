@@ -1089,9 +1089,8 @@ impl Task {
                 let removed: Vec<Repo> = named(&removed.repos).collect();
                 self.repos.retain(|repo| !removed.contains(repo));
             }
-            // A grant, a window, what they ran, what its leads or a member heard, whether it is still needed and an old landing
-            // order stay in `events`; the
-            // task's state does not turn on them.
+            // A grant, a window, what they ran, what its leads or a member heard, which conversation a member goes back to,
+            // whether it is still needed and an old landing order stay in `events`; the task's state does not turn on them.
             Body::Granted(_)
             | Body::Needed(_)
             | Body::Dispatched(_)
@@ -1107,6 +1106,7 @@ impl Task {
             | Body::ReviewsJudged(_)
             | Body::LookOpened(_)
             | Body::LookLater(_)
+            | Body::WentBack(_)
             | Body::LookTaken(_)
             | Body::LookGiven(_)
             | Body::LookWaits(_)

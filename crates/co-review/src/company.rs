@@ -56,6 +56,7 @@ use co_core::{
     Titled,
     Unassigned,
     WATCHER,
+    WentBack,
     company::OWNER,
 };
 use co_github::{
@@ -1477,16 +1478,17 @@ impl Company<'_> {
         })
     }
 
-    /// The open row of `task_id` that `named` gives, where this session's member has it already: as a take of it alone, which
-    /// still begins it in an empty conversation where its first one did.
+    /// The open row of `task_id` that `named` gives, where this session's member has it already: as a take of it alone. A row
+    /// of the piece that begins in another conversation still does. One whose conversation is stored, while the member runs
+    /// another that does not know it, goes on in its own, which this writes down.
     pub fn has_taken(
-        &self,
+        &mut self,
         task_id: &TaskId,
         named: &str,
     ) -> Result<Option<Took>, CompanyError> {
         let words: Vec<&str> = named.split_whitespace().collect();
         let store = self.store;
-        let task = store.load(task_id.as_str())?;
+        let mut task = store.load(task_id.as_str())?;
         let [row] = &store.plan(task_id.as_str())?.named(&words)[..] else {
             return Ok(None);
         };
@@ -1494,10 +1496,43 @@ impl Company<'_> {
             return Ok(None);
         }
         let roster = self.staff()?;
-        let fresh = self.fresh_start(&roster);
-        let anew = fresh.leaves_for(&task, &self.session.id, row.id());
+        let (served, exchanges) = (
+            self.config.routing.fresh_start.clone(),
+            Exchanges::of(self.build)?,
+        );
+        let fresh = FreshStart {
+            served: &served,
+            roster: &roster,
+            reviews: None,
+            exchanges: exchanges.as_ref(),
+        };
+        let session = self.session.id.clone();
+        let of = Subtask {
+            task: task_id.clone(),
+            row: row.id().to_owned(),
+        };
+        let mut anew = fresh.leaves_for(&task, &session, row.id());
+        let member = roster.by_session(&session);
+        // Only then the logs of the other tasks matter.
+        if let Some(member) = member.filter(|member| !anew && fresh.is_kept(member, &of))
+        {
+            let worked = fresh
+                .worked_in(&store.tasks()?.tasks, Some(&session))
+                .remove(&session)
+                .unwrap_or_default();
+            if let Some(leaves) = fresh.goes_back((member, &worked), &of) {
+                let back = WentBack {
+                    row: of.row,
+                    leaves,
+                };
+                task = store.write(|write| {
+                    self.append(write, task_id.as_str(), back.clone().into(), None)
+                })?;
+                anew = true;
+            }
+        }
         Ok(Some(Took {
-            task: Task::clone(&task),
+            task,
             row: row.clone(),
             joined: Vec::new(),
             gone: Vec::new(),

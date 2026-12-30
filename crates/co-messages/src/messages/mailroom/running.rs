@@ -201,26 +201,34 @@ impl Mailroom {
     }
 
     /// The piece of `member`'s that `sent`, one of the watcher's to them, is about, and where it waits for whoever works on
-    /// that: by what a field of it names, else by what its text does. None where that is no piece of theirs or more than one,
-    /// for a review that their chat does not run, and while it is not known yet who works on what.
+    /// that: by what a field of it names, else by what its text does where no duty sent it, which says itself what it is
+    /// about. None where [`Mailroom::piece_on`] knows none.
     pub fn piece_of(&self, member: &str, sent: &Sent) -> Option<Action> {
-        if !self.knows_runners() {
-            return None;
-        }
         let row = sent.teller.as_ref().and_then(|teller| match &teller.of {
             Some(Matter::Row(row)) => Some(Named::Row(row.clone())),
             Some(Matter::Message(_)) | None => None,
         });
         let fields = sent.acts.iter().map(AskedAct::on).chain(row);
         let mut named: BTreeSet<Named> = fields.collect();
-        if named.is_empty() {
+        if named.is_empty() && sent.teller.is_none() {
             named = Named::in_text(&sent.text);
         }
+        self.piece_on(member, &named, &sent.acts)
+    }
+
+    /// The one piece of `member`'s that `named` tells of, for a message that `acts` answer. None where that is no piece of
+    /// theirs or more than one, for a review that their chat does not run, and while it is not known yet who works on what.
+    pub fn piece_on(
+        &self,
+        member: &str,
+        named: &BTreeSet<Named>,
+        acts: &[AskedAct],
+    ) -> Option<Action> {
+        if !self.knows_runners() {
+            return None;
+        }
         // Its author may review it too: what waits for a verdict is of the review.
-        let judges = sent
-            .acts
-            .iter()
-            .any(|act| matches!(act, AskedAct::Verdict(_)));
+        let judges = acts.iter().any(|act| matches!(act, AskedAct::Verdict(_)));
         let is_work = |action: &&Action| {
             named.iter().any(|named| match (named, &action.act) {
                 (Named::Row(named), Act::Work(row)) => named == row,

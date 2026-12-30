@@ -347,7 +347,15 @@ impl Command for SeatArgs {
             said,
             reads,
             action,
+            moves,
         } = ask::<TakeRoute>(place.daemon()?, &self.url, ANSWER)?;
+        if moves {
+            ctx.out.print(format_args!(
+                "{said}\nThis chat goes on with that review in the conversation of the review, so do nothing for it in this one. End \
+                 your turn now: a message starts you there.\n"
+            ))?;
+            return Ok(ExitCode::SUCCESS);
+        }
         // The seat is taken by now, and the review can go on without it.
         let summary = action
             .as_ref()

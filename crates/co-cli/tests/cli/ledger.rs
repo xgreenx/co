@@ -2339,6 +2339,7 @@ fn a_note_is_given_the_event_that_brings_it() -> Outcome {
         fs::create_dir_all(&projects).expect("a folder");
         let transcripts = Transcripts {
             projects,
+            stored: PathBuf::new(),
             members: BTreeSet::new(),
         };
         let closed = Build::compiled().closed_tasks().expect("the closed tasks");

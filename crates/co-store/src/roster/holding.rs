@@ -34,7 +34,7 @@ pub struct Holds {
     pub session: String,
     /// The conversation, by the name that its transcript has.
     pub conversation: String,
-    /// The actions. The content is kept by the first one, wherever it lies.
+    /// The actions. The content is kept by one of them ([`Action::keeper`]), wherever it lies.
     pub actions: Vec<Action>,
     /// Whether the daemon began the conversation, empty, for the action. A member's line never says it; one that names the same
     /// actions as the line before leaves it standing.
@@ -92,7 +92,7 @@ impl Known {
 pub(crate) struct Holdings {
     /// By the name of each.
     known: BTreeMap<String, Known>,
-    /// All that each content knows, by the first of its actions, which it is kept by. Of two that begin with the same one the
+    /// All that each content knows, by the one of its actions that it is kept by. Of two that are kept by the same one the
     /// newer counts.
     contents: BTreeMap<Action, Vec<Action>>,
     /// Those of them that the daemon began, as their newest lines say.
@@ -107,14 +107,17 @@ impl Holdings {
         let before = self.known.remove(&holds.conversation);
         let before = before.filter(|one| one.holds.session == holds.session);
         // A take of the same again puts nothing into it.
-        holds.begun |= before
-            .as_ref()
-            .is_some_and(|one| one.holds.begun && one.holds.actions == holds.actions);
-        if let Some(first) = holds.actions.first() {
-            self.contents.insert(first.clone(), holds.actions.clone());
+        let is_same = !holds.begun
+            && before
+                .as_ref()
+                .is_some_and(|one| one.holds.begun && one.holds.actions == holds.actions);
+        holds.begun |= is_same;
+        // That says nothing of another content which the same action keeps, and which may lie in the store meanwhile.
+        if !is_same && let Some(keeper) = Action::keeper(&holds.actions) {
+            self.contents.insert(keeper.clone(), holds.actions.clone());
             match holds.begun {
-                true => self.begun.insert(first.clone()),
-                false => self.begun.remove(first),
+                true => self.begun.insert(keeper.clone()),
+                false => self.begun.remove(keeper),
             };
         }
         // What it knew before it knows since then.
@@ -212,26 +215,14 @@ impl Roster {
     pub fn kept_by(&self, action: &Action) -> impl Iterator<Item = &Action> {
         let contents = self.holdings.contents.iter();
         let know = contents.filter(move |(_, known)| known.contains(action));
-        know.map(|(first, _)| first)
+        know.map(|(keeper, _)| keeper)
     }
 
-    /// All that the content knows which `first` keeps, and whether the daemon began it.
-    pub fn content(&self, first: &Action) -> (&[Action], bool) {
-        let known = self.holdings.contents.get(first);
+    /// All that the content knows which `keeper` keeps, and whether the daemon began it.
+    pub fn content(&self, keeper: &Action) -> (&[Action], bool) {
+        let known = self.holdings.contents.get(keeper);
         let known = known.map(Vec::as_slice).unwrap_or_default();
-        (known, self.holdings.begun.contains(first))
-    }
-
-    /// The member whose chat has `conversation`, by its session: the last that was given an action in it, else one that runs
-    /// it. None where nobody on the staff has it.
-    pub fn owner_of(&self, conversation: &str) -> Option<&str> {
-        let known = self.holdings.known.get(conversation);
-        let known = known.map(|one| one.holds.session.as_str());
-        let running = self.running.iter();
-        let mut running =
-            running.filter(|(_, running)| running.conversation == conversation);
-        let owner = known.or_else(|| Some(running.next()?.0.as_str()))?;
-        self.by_session(owner).map(|_| owner)
+        (known, self.holdings.begun.contains(keeper))
     }
 
     /// The actions of the conversation that the chat of each member runs, by the member's session: the one that it was given
@@ -249,9 +240,15 @@ impl Roster {
 
     /// What `conversation` knows in the chat of `session`.
     pub fn known_to(&self, session: &str, conversation: &str) -> &[Action] {
+        self.told_of(session, conversation).0
+    }
+
+    /// All that `conversation` knows in the chat of `session`, and whether the daemon began it: by its own newest line, where
+    /// [`Roster::content`] goes by the newest of all that one action keeps.
+    pub fn told_of(&self, session: &str, conversation: &str) -> (&[Action], bool) {
         let known = self.holdings.known.get(conversation);
         let known = known.filter(|one| one.holds.session == session);
-        known.map(|one| &*one.holds.actions).unwrap_or_default()
+        known.map_or((&[], false), |one| (&one.holds.actions, one.holds.begun))
     }
 
     /// Whether a command of the chat of `session`, whose conversation `runs` tells, comes from the one that was begun for the
@@ -292,11 +289,11 @@ impl Roster {
 
     /// Whether a content that knows `action` lies in no chat that runs: another chat can go on in it.
     pub fn is_stored(&self, action: &Action) -> bool {
-        let in_chats = |first: &Action| {
+        let in_chats = |keeper: &Action| {
             let mut chats = self.holdings.known.values();
-            chats.any(|one| one.holds.actions.first() == Some(first))
+            chats.any(|one| Action::keeper(&one.holds.actions) == Some(keeper))
         };
-        self.kept_by(action).any(|first| !in_chats(first))
+        self.kept_by(action).any(|keeper| !in_chats(keeper))
             || self.holding(action).iter().any(|one| !one.runs)
     }
 

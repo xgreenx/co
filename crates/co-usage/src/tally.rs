@@ -40,6 +40,7 @@ use co_core::{
     daemon::Serves,
 };
 use co_store::{
+    action::STORED,
     store::Store,
     task::TaskFile,
 };
@@ -95,6 +96,8 @@ struct Served {
 pub struct Places {
     /// Claude Code's transcripts, `~/.claude/projects`.
     pub projects: PathBuf,
+    /// The transcripts of the conversations that no chat holds, by the key of the action of each.
+    pub stored: PathBuf,
     /// Claude Code's records of its running processes, `~/.claude/sessions`.
     pub sessions: SessionRecords,
     /// The harness launchers' folders, `~/.cache/co-harness`: Kimi Code's session logs and the launchers' records.
@@ -123,6 +126,7 @@ impl Places {
     ) -> Places {
         Places {
             projects: home.claude_projects(),
+            stored: state.join(STORED),
             sessions: SessionRecords(home.claude_sessions()),
             harness: home.launchers(),
             jobs: Jobs::of(members, state),
@@ -156,6 +160,18 @@ impl Held {
             log: Log::new(kind),
             entries: 0,
             unsaved: Vec::new(),
+        }
+    }
+
+    /// The Claude id of the session whose transcript lies at `path`: one that no chat holds has the name of its action, and
+    /// is of the session that wrote in it last. None for any other log.
+    fn session<'h>(&'h self, path: &'h Path, stored: &Path) -> Option<&'h str> {
+        let Cursor::Session { read, .. } = &self.log.cursor else {
+            return None;
+        };
+        match path.starts_with(stored) {
+            true => read.session.as_deref(),
+            false => path.file_stem()?.to_str(),
         }
     }
 }

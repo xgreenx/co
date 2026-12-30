@@ -67,6 +67,7 @@ use co_messages::{
     },
     members::{
         KeptStaff,
+        Members,
         Sits,
     },
     messages::{
@@ -93,7 +94,13 @@ use co_store::{
         Action,
         NamedAction,
     },
-    roster::TellsConversation,
+    exchanges::Exchanges,
+    order::Subtask,
+    roster::{
+        Roster,
+        TellsConversation,
+    },
+    settings::SettingsSet,
     task::Turn,
 };
 use jiff::{
@@ -137,9 +144,6 @@ pub struct OpenSeat {
     /// The sessions of those who may take it; kept in the daemon, as all below.
     #[serde(skip)]
     pub able: BTreeSet<String>,
-    /// Those of them who wrote a part of the change: they take it only from the conversation that was begun for its review.
-    #[serde(skip)]
-    pub wrote: BTreeSet<String>,
     /// The session of who reads.
     #[serde(skip)]
     pub to: Option<String>,
@@ -149,6 +153,9 @@ pub struct OpenSeat {
     /// Whether who reads asked for more time.
     #[serde(skip)]
     pub longer: bool,
+    /// When who reads last took it again, to go on with it in another conversation.
+    #[serde(skip)]
+    pub again: Option<At>,
     /// Whether who reads keeps it until its verdict, as nobody else can fill it.
     #[serde(skip)]
     pub alone: bool,
@@ -167,6 +174,10 @@ pub struct OpenSeat {
     /// Whether its call waits for the answer about the request's design. A member may take it all the same.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waits: bool,
+    /// The sessions of those who wrote a part of the change: they read it only in the conversation that was begun for its
+    /// review.
+    #[serde(skip)]
+    pub wrote: BTreeSet<String>,
     /// Whether none of those who may take it is here.
     #[serde(skip)]
     pub nobody: bool,
@@ -182,6 +193,11 @@ impl OpenSeat {
     /// Whether `member` may take it now.
     pub(crate) fn free_for(&self, member: &str) -> bool {
         self.to.is_none() && self.able.contains(member)
+    }
+
+    /// When who reads took it last.
+    fn took(&self) -> At {
+        self.again.map_or(self.since, |again| again.max(self.since))
     }
 
     /// Whether those who heard of it had `time` to take it at `now`.
@@ -206,6 +222,14 @@ pub struct Followed {
     pub given: Vec<NeededReview>,
     /// The reviewers whose changes stand at its newest commit, by name: its author has to push where there is one.
     pub changes: Vec<String>,
+}
+
+impl Followed {
+    /// The names of it, which its request has as `change`.
+    fn names(&self, change: &ChangeName) -> BTreeSet<ChangeName> {
+        let number = self.number.map(ChangeName::Number);
+        number.into_iter().chain([change.clone()]).collect()
+    }
 }
 
 impl From<&OpenSeat> for NeededReview {
@@ -254,9 +278,66 @@ impl Default for WaitBell {
     }
 }
 
+/// A review that the chat of its reader goes on with in the conversation of that review.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeatMove {
+    /// The change.
+    pub change: ChangeName,
+    /// The review, by the name that its conversation is kept under.
+    pub action: Action,
+    /// Whether that conversation may know nothing else: its reader wrote a part of the change.
+    pub apart: bool,
+    /// When its reader took it last.
+    pub at: At,
+}
+
+/// How a reader has a seat.
+#[derive(Clone, Copy, Debug)]
+struct HasSeat {
+    /// Whether it wrote a part of the change.
+    wrote: bool,
+    /// When it took the seat last: by that it goes on with the review now.
+    took: At,
+}
+
+impl HasSeat {
+    /// The review `action` of the change that has `names`, by the name under which a conversation was given it, and whether the
+    /// chat of `member` goes on with it in another conversation than it runs now: in one that knows the review, or for who wrote
+    /// a part of the change in one that knows nothing else. A conversation that began since the reader took the seat last is the
+    /// one that it came to, or chose itself.
+    fn place(
+        &self,
+        roster: &Roster,
+        member: &str,
+        (names, action): (&BTreeSet<ChangeName>, Action),
+    ) -> (Action, bool) {
+        if action.reviewed().is_none() {
+            return (action, false);
+        }
+        let running = roster.running.get(member);
+        let is_it = |one: &&Action| one.reviews(names) == Some(&action.role);
+        let known = running.map(|running| roster.known_to(member, &running.conversation));
+        let known = known.unwrap_or_default().iter().find(is_it).cloned();
+        let knows = match self.wrote {
+            true => roster.begun_for(member).is_some_and(|one| is_it(&one)),
+            false => known.is_some(),
+        };
+        let given = roster.given();
+        let given = match given.contains(&action) {
+            true => None,
+            false => given.into_iter().find(is_it).cloned(),
+        };
+        let moves = !knows && running.is_some_and(|running| running.since < self.took);
+        (known.or(given).unwrap_or(action), moves)
+    }
+}
+
 /// The requests whose reviewers the duty calls, as its last pass left them.
 #[derive(Clone, Debug)]
 pub struct CallBoard {
+    /// The conversation that each reader's chat came to for a review and had that printed in, by its session, with when that
+    /// one began: the next take there asks for more time.
+    came: Arc<Mutex<BTreeMap<String, At>>>,
     /// Each by its link, or by its number where no request shows it.
     followed: Arc<Mutex<BTreeMap<ChangeName, Followed>>>,
     /// The session of the member that linked each draft.
@@ -288,6 +369,7 @@ impl CallBoard {
     /// An empty board, whose calls wait as `times` says.
     pub fn of(times: Live<Waits>) -> CallBoard {
         CallBoard {
+            came: Arc::default(),
             followed: Arc::default(),
             drafts: Arc::default(),
             turn: Arc::default(),
@@ -387,6 +469,58 @@ impl CallBoard {
         Some(taken.filter(|(_, one)| !one.seats.is_empty()).collect())
     }
 
+    /// The reviews that a chat has yet to go on with in the conversation of each, by the session of the reader: of the chats
+    /// that change their conversation by `set`, by the seat that the reader has and what the log says of the chat.
+    pub fn moving(
+        &self,
+        set: &SettingsSet,
+        roster: &Roster,
+    ) -> Result<BTreeMap<String, SeatMove>, Refusal> {
+        let chats = Exchanges::chats(set, roster).map_err(Refusal::of)?;
+        let mut moves: BTreeMap<String, SeatMove> = BTreeMap::new();
+        for (change, followed) in self.taken().unwrap_or_default() {
+            for seat in &followed.seats {
+                let member = seat.to.as_ref().filter(|to| chats.contains(*to));
+                let member = member.and_then(|member| roster.by_session(member));
+                let Some((member, act)) = member.zip(seat.act.clone()) else {
+                    continue;
+                };
+                let action = Action {
+                    role: CompanyRoles::position_of(&member.role).into(),
+                    act,
+                };
+                let has = HasSeat {
+                    wrote: seat.wrote.contains(&member.session),
+                    took: seat.took(),
+                };
+                let names = followed.names(&change);
+                let (action, moves_there) =
+                    has.place(roster, &member.session, (&names, action));
+                let last = moves.get(&member.session).map(|last| last.at);
+                if moves_there && last.is_none_or(|last| last < has.took) {
+                    let one = SeatMove {
+                        change: change.clone(),
+                        action,
+                        apart: has.wrote,
+                        at: has.took,
+                    };
+                    moves.insert(member.session.clone(), one);
+                }
+            }
+        }
+        Ok(moves)
+    }
+
+    /// Whether the chat of `member`, who has a seat since `since`, came to its conversation after that; told once of each.
+    fn arrived(&self, roster: &Roster, member: &str, since: At) -> bool {
+        let running = roster.running.get(member).map(|running| running.since);
+        let Some(began) = running.filter(|began| *began > since) else {
+            return false;
+        };
+        let mut came = self.came.lock().whole();
+        came.insert(member.to_owned(), began) != Some(began)
+    }
+
     /// Every seat that no verdict fills, taken or not; none before the first pass of the duty.
     fn open(&self) -> Option<Vec<OpenSeat>> {
         self.filled.load(Ordering::Acquire).then(|| {
@@ -476,6 +610,18 @@ impl CallBoard {
         seats.any(|seat| {
             seat.group == *group && seat.longer && seat.to.as_deref() == Some(member)
         })
+    }
+
+    /// When `member`, who reads for the seat of `group` on `change`, last took it again.
+    pub(crate) fn again(
+        &self,
+        change: &ChangeName,
+        group: &Group,
+        member: &str,
+    ) -> Option<At> {
+        let own =
+            |seat: &OpenSeat| seat.again.filter(|_| seat.to.as_deref() == Some(member));
+        self.of_seat(change, group, own)?
     }
 
     /// Keeps the seat of `change` that `member` reads for longer, once; none where `member` reads for none.
@@ -697,6 +843,9 @@ pub struct Taken {
     /// What the member does; none for a design that names no row, and for somebody who is not on the staff.
     #[serde(default)]
     pub action: Option<Action>,
+    /// Whether the member's chat goes on with it in another conversation, once the turn is over.
+    #[serde(default)]
+    pub moves: bool,
 }
 
 /// `calls.leave`: opens the seat of the request that the caller has to its role again, and answers what it did.
@@ -758,12 +907,19 @@ pub enum NotTaken {
         "you wrote a part of {0}, so you take its review only from the conversation that was begun for that review"
     )]
     AtWork(ChangeName),
+    /// The caller's chat goes on with a row it took, whose conversation comes first.
+    #[error(
+        "no review is taken: this chat goes on with {} {} in the conversation of that row once your turn is over, and the row \
+         would lose it. End your turn, and take the review there.",
+        .0.task, .0.row
+    )]
+    RowAhead(Subtask),
     /// The caller has had the seat for longer already.
     #[error(
         "you asked for more time on {0} once: give your verdict, or its role takes the seat"
     )]
     Longer(ChangeName),
-    /// What the conversation was begun for did not read.
+    /// What the conversation was begun for, or goes on with, did not read.
     #[error("{0}")]
     Unread(Refusal),
     /// The ask did not log.
@@ -789,6 +945,13 @@ pub enum NotLeft {
 
 impl Refuses for NotLeft {}
 
+/// Tells which row the chat of a member goes on with next.
+pub trait RowsAhead: Send + Sync {
+    /// The row that `member` took and that its chat goes on with in the conversation of that row, once the turn is over; none
+    /// for one whose conversation is not exchanged.
+    fn row_ahead(&self, member: &str) -> Result<Option<Subtask>, Refusal>;
+}
+
 /// Gives the seats to those who take them, and opens those that are given back.
 #[derive(Clone)]
 pub struct SeatTakes {
@@ -800,6 +963,8 @@ pub struct SeatTakes {
     pub news: CallNews,
     /// Whose move a request without an open seat waits for.
     pub movers: Arc<dyn Movers>,
+    /// Which row goes before a review.
+    pub rows: Arc<dyn RowsAhead>,
     /// The staff, whose roster tells what a conversation was begun for.
     pub staff: Arc<KeptStaff>,
 }
@@ -872,6 +1037,31 @@ impl SeatTakes {
         Some(Action { role, act })
     }
 
+    /// What `member`, who has the seat of `change` as `has` says, does there, and whether in another conversation, which its chat
+    /// goes on in once the turn is over: `goes_there` tells that it can.
+    fn goes_on(
+        &self,
+        member: &str,
+        change: &ChangeName,
+        (act, has): (Option<Act>, HasSeat),
+        goes_there: bool,
+    ) -> (Option<Action>, bool) {
+        let Some(action) = self.action(member, act) else {
+            return (None, false);
+        };
+        match self.staff.members() {
+            Ok(Members { roster, .. }) => {
+                let names = self.board.seats(change).unwrap_or_default().names(change);
+                let (action, moves) = has.place(&roster, member, (&names, action));
+                (Some(action), moves && goes_there)
+            }
+            Err(error) => {
+                tracing::warn!(%error, member, "the conversation of a review is not known");
+                (Some(action), false)
+            }
+        }
+    }
+
     /// What the conversation that `runs` tells was begun for, where that is a review: the change, by the name that its seats
     /// have, and the role.
     fn reviews_apart(
@@ -887,8 +1077,30 @@ impl SeatTakes {
         Ok(begun.map(|(change, role)| (self.board.listed(change), role)))
     }
 
+    /// Whether the chat of `member` goes on with a review in another conversation than the one that asks, as `runs` tells, which
+    /// it has to run by the staff log too.
+    fn is_exchanged(
+        &self,
+        member: &str,
+        runs: &dyn TellsConversation,
+    ) -> Result<bool, Refusal> {
+        let roster = self.staff.members()?.roster;
+        let running = roster.running.get(member).map(|one| &one.conversation);
+        if running.is_none() || runs.conversation(&roster).as_ref() != running {
+            return Ok(false);
+        }
+        let chats = Exchanges::chats(&self.sends.settings.now(), &roster);
+        Ok(chats.map_err(Refusal::of)?.contains(member))
+    }
+
+    /// Whether the chat of `member`, who has a seat since `since`, came to its conversation after that; told once of each.
+    fn arrived(&self, member: &str, since: At) -> bool {
+        let staff = self.staff.members().ok();
+        staff.is_some_and(|staff| self.board.arrived(&staff.roster, member, since))
+    }
+
     /// Gives the member of `asking` the seat, and answers what its ask says. Who wrote a part of the change takes it only from
-    /// the conversation, as `runs` tells, that was begun for its review.
+    /// the conversation, as `runs` tells, that was begun for its review, or where its chat goes there for it.
     pub fn take(
         &self,
         asking: &Asking,
@@ -896,33 +1108,66 @@ impl SeatTakes {
         change: Option<ChangeName>,
     ) -> Result<Taken, NotTaken> {
         let (member, name) = (asking.member.as_str(), asking.name.as_str());
+        // Without an answer it reads where it is.
+        let goes_there = self.is_exchanged(member, runs).unwrap_or_else(|error| {
+            tracing::warn!(%error, member, "whether a chat is exchanged is not known");
+            false
+        });
+        if goes_there
+            && let Some(row) = self.rows.row_ahead(member).map_err(NotTaken::Unread)?
+        {
+            return Err(NotTaken::RowAhead(row));
+        }
         let turn = self.board.turn();
         let change = change.map(|change| self.board.listed(change));
-        if let Some(change) = &change {
-            match self.board.longer(change, member) {
-                Some(true) => {
-                    let reads = self.board.own(change, member, |seat| {
-                        let again = seat.last.as_deref() == Some(member);
-                        (seat.words.reads(again), seat.act.clone())
-                    });
-                    let (reads, act) = reads.unwrap_or((Scope::Whole, None));
-                    return Ok(Taken {
-                        change: change.clone(),
-                        said: format!("{change} stays yours."),
+        if let Some(change) = &change
+            && let Some((text, reads, since, (act, has))) =
+                self.board.own(change, member, |seat| {
+                    let again = seat.last.as_deref() == Some(member);
+                    let has = HasSeat {
+                        wrote: seat.wrote.contains(member),
+                        took: seat.took().max(self.sends.clock.now().into()),
+                    };
+                    let reads = seat.words.reads(again);
+                    (
+                        seat.text.clone(),
                         reads,
-                        action: self.action(member, act),
-                    });
-                }
-                Some(false) => return Err(NotTaken::Longer(change.clone())),
-                None => {}
+                        seat.since,
+                        (seat.act.clone(), has),
+                    )
+                })
+        {
+            let (action, moves) = self.goes_on(member, change, (act, has), goes_there);
+            if moves {
+                self.board
+                    .own(change, member, |seat| seat.again = Some(has.took));
+                // A pass writes it down, for a daemon that starts anew.
+                self.news.all();
             }
+            // The time for a review counts once it is read, not for the way there.
+            let arrives = !moves && goes_there && self.arrived(member, since);
+            if !moves && !arrives && self.board.longer(change, member) == Some(false) {
+                return Err(NotTaken::Longer(change.clone()));
+            }
+            return Ok(Taken {
+                change: change.clone(),
+                said: match arrives {
+                    true => text,
+                    false => format!("{change} stays yours."),
+                },
+                reads,
+                action,
+                moves,
+            });
         }
         let begun = self.reviews_apart(member, runs)?;
         let lets = |one: &ChangeName, seat: &OpenSeat| {
             let of_seat = |(change, role): &(ChangeName, RoleKey)| {
                 change == one && role.is_in(&seat.group)
             };
-            !seat.wrote.contains(member) || begun.as_ref().is_some_and(of_seat)
+            !seat.wrote.contains(member)
+                || goes_there
+                || begun.as_ref().is_some_and(of_seat)
         };
         let named = |one: &ChangeName, seat: &OpenSeat| {
             change.as_ref().is_none_or(|change| change == one) && lets(one, seat)
@@ -933,9 +1178,12 @@ impl SeatTakes {
             let words = &seat.words;
             let reads = words.reads(again);
             let ask = (words.ask(again), words.acts.clone());
-            (change.clone(), (ask, reads, seat.act.clone()))
+            (
+                change.clone(),
+                (ask, reads, (seat.act.clone(), seat.wrote.contains(member))),
+            )
         });
-        let Some((taken, ((text, acts), reads, act))) = asked else {
+        let Some((taken, ((text, acts), reads, (act, wrote)))) = asked else {
             let Some(change) = change else {
                 return Err(NotTaken::Nothing);
             };
@@ -955,7 +1203,7 @@ impl SeatTakes {
                 seats: seats.join("; "),
             });
         };
-        let action = self.action(member, act);
+        let action = self.action(member, act.clone());
         // Who leads work runs no review, so its ask lies with the member.
         let reach = self.sends.staff.reach().map_err(NoticeError::from)?;
         let review = action
@@ -973,9 +1221,12 @@ impl SeatTakes {
             seat.to = Some(member.to_owned());
             seat.name = Some(name.to_owned());
             seat.since = since;
+            seat.again = None;
             seat.text = text.clone();
             seat.left.remove(member);
         });
+        let has = HasSeat { wrote, took: since };
+        let (action, moves) = self.goes_on(member, &taken, (act, has), goes_there);
         drop(turn);
         self.sends.room.moved(Part::Seats);
         Ok(Taken {
@@ -983,6 +1234,7 @@ impl SeatTakes {
             said: text,
             reads,
             action,
+            moves,
         })
     }
 
@@ -1015,6 +1267,7 @@ impl SeatTakes {
             seat.since = now;
             seat.text.clear();
             seat.longer = false;
+            seat.again = None;
             seat.heard.insert(member.to_owned());
             seat.left.insert(member.to_owned());
         });

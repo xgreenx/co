@@ -1,7 +1,10 @@
 //! `co pr hand` as its author runs it, from the blank form to a request that is ready, and `co pr take` as its reviewer does.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     error::Error,
     fs::{
         self,
@@ -174,6 +177,26 @@ impl Case {
         );
         ran.out
     }
+}
+
+/// Breaks: print the change, or the asks at its review, into the conversation that its reader leaves; or write down that this one was given the review.
+#[test]
+fn a_review_that_goes_on_elsewhere_ends_the_turn() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    case.moves.store(true, Ordering::Relaxed);
+    let checkout = Checkout::on(BRANCH);
+    checkout.commit("a.txt", "one\n");
+    let ran = case.co("peer", &["pr", "take", NEW], &checkout.path());
+    let told = ran.out;
+    assert_eq!(ran.code, Some(0), "{told}{}", ran.err);
+    assert!(told.contains("End your turn now"), "{told}");
+    for later in ["review's form", "Asks at "] {
+        assert!(!told.contains(later), "{told}");
+    }
+    let roster = case.folder.store().reading().roster()?;
+    assert_eq!(roster.given(), BTreeSet::new());
+    Ok(())
 }
 
 /// Breaks: write to GitHub or into the store while the form has a gap; leave out a step; or open the request to its
@@ -1039,6 +1062,7 @@ impl Daemon {
                 next: Next {
                     session: chat.session(),
                     action: action.clone(),
+                    apart: false,
                     read: Vec::new(),
                 },
                 conversations: conversations.into(),

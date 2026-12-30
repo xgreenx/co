@@ -236,6 +236,9 @@ pub struct Laid {
     pub at: At,
     /// The chat, by its member's session.
     pub session: String,
+    /// The folder that the chat runs in, whichever one the conversation names: another member's may have been laid there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
 }
 
 /// The conversation a member's session runs.
@@ -563,6 +566,8 @@ pub struct Roster {
     holdings: Holdings,
     /// By session, when the daemon last laid another conversation in its chat.
     pub laid: BTreeMap<String, At>,
+    /// By session, the folder that its chat ran in as the daemon last laid a conversation there.
+    pub folders: BTreeMap<String, String>,
     /// The prompts that lifted a hold or a stop.
     pub lifts: BTreeSet<String>,
     /// The prompts and words that let rows go on under a hold: none of them lifts the hold itself.
@@ -642,6 +647,13 @@ impl Roster {
             .get(&session)
             .map(|running| running.conversation.as_str());
         records.conversation(chain, began)
+    }
+
+    /// The roster once `began` is written.
+    pub fn after(&self, began: &Began) -> Roster {
+        let mut after = self.clone();
+        after.apply(Change::Began(began.clone()));
+        after
     }
 
     fn apply(&mut self, change: Change) {
@@ -753,7 +765,14 @@ impl Roster {
                 running.ended.remove(&running.conversation);
             }
             Change::Holds(holds) => self.holdings.add(holds),
-            Change::Laid(Laid { at, session }) => {
+            Change::Laid(Laid {
+                at,
+                session,
+                folder,
+            }) => {
+                if let Some(folder) = folder {
+                    self.folders.insert(session.clone(), folder);
+                }
                 self.laid.insert(session, at);
             }
             Change::Revoked { at, entry, words } => {

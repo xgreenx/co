@@ -1,7 +1,10 @@
 //! `exchange.toml`: whose chats change their conversation by an exchange of its content, and what a new one begins as.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs,
     io,
     path::PathBuf,
@@ -11,8 +14,10 @@ use co_core::{
     Build,
     ConfigError,
     ForWhom,
+    MANAGER,
     Positions,
     Switches,
+    TEAM_LEAD,
 };
 use jiff::Timestamp;
 use serde::{
@@ -21,7 +26,13 @@ use serde::{
 };
 use thiserror::Error;
 
-use crate::roster::Member;
+use crate::{
+    roster::{
+        Member,
+        Roster,
+    },
+    settings::SettingsSet,
+};
 
 /// What stands for the conversation's name in the file that a new one begins as.
 const CONVERSATION: &str = "{conversation}";
@@ -100,6 +111,26 @@ impl Exchanges {
             Some(FOLDER) => Ok(text),
             _ => Err(BeginsError::Homeless(path)),
         }
+    }
+
+    /// The sessions of `roster` whose chats go on with their next piece in the conversation of that piece, by the settings
+    /// `set`: of those that begin anew at all the ones that this names, whose conversation the staff log tells. A team lead
+    /// and the manager keep one conversation for all they do.
+    pub fn chats(
+        set: &SettingsSet,
+        roster: &Roster,
+    ) -> Result<BTreeSet<String>, ConfigError> {
+        let Some(exchanges) = Exchanges::of(&set.build)? else {
+            return Ok(BTreeSet::new());
+        };
+        let fresh = &set.config.routing.fresh_start;
+        let served = roster.members().iter().filter(|member| {
+            exchanges.serves(member)
+                && fresh.serves(&member.name, &member.role)
+                && ![MANAGER, TEAM_LEAD].contains(&member.role.as_str())
+                && roster.running.contains_key(&member.session)
+        });
+        Ok(served.map(|member| member.session.clone()).collect())
     }
 
     /// Whether the chat of `member` is one of them: a message starts no session again but the app's own.

@@ -98,6 +98,7 @@ use co_store::{
         Act,
         Action,
     },
+    exchanges::Exchanges,
     index::Index,
     order::Subtask,
     raised::TaskQuestions,
@@ -150,6 +151,8 @@ pub use board::{
     NotTaken,
     OpenSeat,
     ReadingRoute,
+    RowsAhead,
+    SeatMove,
     SeatTakes,
     ServedTakes,
     TakeRoute,
@@ -168,6 +171,7 @@ use crate::{
         PassError,
         STORE_REST,
         Tell,
+        To,
     },
     headchecks::HeadChecks,
     recalls::{
@@ -438,6 +442,9 @@ pub(crate) struct Call {
     /// Whether its reader asked for as long again.
     #[serde(default)]
     longer: bool,
+    /// When its reader last took it again, to go on with it in another conversation.
+    #[serde(default)]
+    again: Option<At>,
     /// Who heard that the seat is open.
     #[serde(default)]
     heard: BTreeSet<String>,
@@ -466,6 +473,7 @@ impl Call {
             at,
             text: String::new(),
             longer: false,
+            again: None,
             ..self.clone()
         }
     }
@@ -710,6 +718,8 @@ pub(crate) struct Round<'a> {
     design: &'a Design,
     /// The sessions that worked on it beside its author.
     helpers: BTreeSet<String>,
+    /// The sessions of those whose chats go on with a review in the conversation of that review.
+    chats: &'a BTreeSet<String>,
     /// How long each call waits.
     times: &'a Waits,
 }
@@ -740,6 +750,8 @@ struct Sitters {
     free: BTreeSet<String>,
     /// Those of them at work.
     working: BTreeSet<String>,
+    /// Those who wrote a part of it, and may read it apart from the work where nobody else of the role is free.
+    wrote: BTreeSet<String>,
     /// Whether none of them is at work or at rest.
     nobody: bool,
 }
@@ -972,9 +984,12 @@ impl Round<'_> {
         self.open.is_by(session) || self.helpers.contains(session)
     }
 
-    /// Whether the conversation of `session` was begun for the review that fills `vacant`: who wrote a part of the request
-    /// may give it then.
+    /// Whether `session` can give the review that fills `vacant` in a conversation begun for that alone, as who wrote a part of
+    /// the request may: its chat runs that one, or goes on in one once it takes the seat.
     fn reviews_apart(&self, session: &str, vacant: &Vacant) -> bool {
+        if self.calling == Calling::Reviews && self.chats.contains(session) {
+            return true;
+        }
         let begun = self.members.roster.begun_for(session);
         let number = self.open.number.map(ChangeName::Number);
         let names = [self.open.change.clone()].into_iter().chain(number);
@@ -1494,7 +1509,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         };
         // Whoever wrote a part of it reads it only while nobody else of the role is free.
         if !able.iter().any(|session| rests(&session)) {
-            able.extend(wrote);
+            able.extend(wrote.iter().cloned());
         }
         let here = |session: &String| {
             round
@@ -1506,6 +1521,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             working: able.iter().filter(works).cloned().collect(),
             nobody: !able.iter().any(here),
             able,
+            wrote,
         }
     }
 
@@ -1615,6 +1631,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             nobody: false,
             draft: round.calling == Calling::Designs,
             longer: false,
+            again: None,
             heard: BTreeSet::new(),
             rode: BTreeSet::new(),
             asked: None,
@@ -1632,7 +1649,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             // An open seat is only taken.
             late.extend(had);
             call.text = words.ask(vacant.last.as_ref().is_some_and(|last| last.by == to));
-            let ask = Tell::owed(&to, &call.text, Wake::Now);
+            let on = words.acts.iter().map(AskedAct::on);
+            let on = on.chain([round.open.change.clone().into()]);
+            let ask = Tell::owed(To::piece(&to, on), &call.text, Wake::Now);
             tells.push(ask.answered_by(&words.acts));
             call.to = Some(to);
         } else if sitters.nobody {
@@ -1705,13 +1724,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         let shows = OpenSeat {
             group: group.clone(),
             readers: round.readers(vacant),
-            wrote: sitters
-                .able
-                .iter()
-                .filter(|session| round.wrote(session))
-                .cloned()
-                .collect(),
             able: sitters.able,
+            wrote: sitters.wrote,
             name: call
                 .to
                 .as_deref()
@@ -1720,6 +1734,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             since: call.at,
             text: call.text.clone(),
             longer: call.longer,
+            again: call.again,
             alone,
             heard: call.heard.clone(),
             asked: call.asked,
@@ -1804,12 +1819,14 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             let sits = to == MANAGER || round.readers(vacant).contains(&to);
             (sits && !round.off(&to)).then(|| (to, last.at, last.text.clone()))
         })?;
-        let longer =
-            last.is_some_and(|last| last.longer && last.to.as_ref() == Some(&to));
+        let last = last.filter(|last| last.to.as_ref() == Some(&to));
+        let longer = last.is_some_and(|last| last.longer);
+        let again = self.board.again(pr, group, &to);
         Some(Call {
             group: group.clone(),
             draft: round.calling == Calling::Designs,
             longer: longer || self.board.keeps(pr, group, &to),
+            again: again.max(last.and_then(|last| last.again)),
             to: Some(to),
             at,
             text,
@@ -1897,6 +1914,10 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         self.look(&open, now)?;
         let (vacant, unknown) = self.stand(&open, &set, now);
 
+        let chats = Exchanges::chats(&set, &members.roster).unwrap_or_else(|error| {
+            tracing::warn!(%error, "whose chats go on in the conversation of a review does not read");
+            BTreeSet::new()
+        });
         let stop = members.roster.hold.clone();
         let mut rows = None;
         let (mut calls, mut shown, mut tells) =
@@ -1988,6 +2009,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 brief,
                 design: designs.get(&one.change).unwrap_or(&Design::Unasked),
                 helpers: self.helpers(one, &members.roster),
+                chats: &chats,
                 times: &times,
             };
             let (mut out, mut seen): (Vec<Call>, Vec<OpenSeat>) =

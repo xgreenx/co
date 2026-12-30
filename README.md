@@ -224,7 +224,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`scopes.toml`](crates/co-fixtures/build/scopes.toml) | what a change touches, such as SQL, a lock or a stored shape |
 | [`unreleased.toml`](crates/co-fixtures/build/unreleased.toml) | why each switch that is off is off, what it needs and who turns it on, and each trial's last day and lead |
 | [`fresh.toml`](crates/co-fixtures/build/fresh.toml) | after how many reviews a member's conversation begins anew, and from what length one at rest or a team lead's does |
-| [`exchange.toml`](crates/co-fixtures/build/exchange.toml) | whose chats go on with their next row in that row's own conversation, under the name of the one before, and as what a new one begins |
+| [`exchange.toml`](crates/co-fixtures/build/exchange.toml) | whose chats go on with their next row or review in the conversation of that one, under the name of the one before, and as what a new one begins |
 | [`page.toml`](crates/co-fixtures/build/page.toml) | what the owner's page shows and who gets in |
 | [`version.toml`](crates/co-fixtures/build/version.toml) | what `co version` tries before a version serves and looks at after it |
 | `web.toml` | the owner's page: `repository`, a public one on GitHub, and `commit`, on its `main` with the job `ci` of `.github/workflows/ci.yml` passed. `co update` lays the folder `page/` of that commit beside the program, starts the page's server again and asks it at `/commit` which commit it serves: where it does not answer with that one within a minute, the page before stands again until the file names another commit; [The owner's page](#the-owners-page) says what stands in the folder; without the file, a browser gets answers alone |

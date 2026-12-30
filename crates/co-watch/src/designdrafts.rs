@@ -70,6 +70,7 @@ use crate::{
         News,
         PassError,
         Tell,
+        To,
     },
     onduty::OnDuty,
     state::{
@@ -470,13 +471,14 @@ impl Called {
         };
         let text = text.to_string();
         let writer = sheet.writer();
+        let to = |one: &Entry| To::piece(&one.by, [self.pr.clone()]);
         let mut tells: Vec<Tell> = sheet
             .entries
             .iter()
             .map(
                 |one| match writer.is_some_and(|writer| writer.by == one.by) {
-                    true => Tell::act(&one.by, &text, Wake::Now),
-                    false => Tell::notice(&one.by, &text, Wake::Ride),
+                    true => Tell::act(to(one), &text, Wake::Now),
+                    false => Tell::notice(to(one), &text, Wake::Ride),
                 },
             )
             .collect();

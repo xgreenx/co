@@ -26,6 +26,7 @@ impl Starting<'_> {
             github,
             hearing,
             next_heard,
+            board,
             ..
         } = self.common;
         if daemon.serves != Serves::Company {
@@ -37,6 +38,7 @@ impl Starting<'_> {
             id: daemon.id.clone(),
             build: daemon.build.clone(),
             chats: LiveChats {
+                board: board.clone(),
                 looks: daemon.looks(room, github, Arc::clone(staff) as _),
                 processes: ChatProcesses {
                     hearing: Arc::clone(hearing),

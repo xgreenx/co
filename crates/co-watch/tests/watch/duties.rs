@@ -83,6 +83,7 @@ use co_store::{
     action::Action,
     called::called,
     log::LogRow as _,
+    order::Subtask,
     roster::{
         Change,
         FOLDER,
@@ -110,6 +111,7 @@ use co_watch::{
         Records,
         Running,
         Tell,
+        To,
     },
     runwatch::{
         Runs,
@@ -1420,4 +1422,44 @@ fn a_duty_that_fails_past_its_moment_is_looked_at_again_in_a_minute() {
         assert_eq!(turn.wait(due.every(desk.duties.clock.now())), CALM);
     }
     assert_eq!(passes.try_iter().count(), 2);
+}
+
+/// Breaks: leave a word for whoever works on a row with the member that has it; or guess by its text that one for the member
+/// is for whoever works on the row, and the member never hears it.
+#[test]
+fn a_duty_says_whether_its_word_is_for_the_piece_or_the_member() {
+    let desk = Desk::new();
+    let row = "developer/work/T-0001/Menu";
+    desk.works(&[(row, "local_developer")], &[]);
+    let menu: Subtask = "T-0001/Menu".parse().unwrap();
+    let mut words = Words(vec![
+        Tell::notice(
+            To::piece("local_developer", [menu]),
+            "T-0001 row `Menu`: its run failed.",
+            Wake::Now,
+        ),
+        Tell::notice("local_developer", "T-0001/Menu is free again.", Wake::Now),
+    ]);
+    let Passed::Told(ids) = desk.duties.turn(&mut words) else {
+        panic!("the turn did not run");
+    };
+    let to: Vec<String> = ids
+        .into_iter()
+        .flat_map(|id| desk.room.logged(id).to)
+        .collect();
+    assert_eq!(to, [row, "local_developer"]);
+}
+
+/// A duty that names these messages.
+struct Words(Vec<Tell>);
+
+impl Duty for Words {
+    const NAME: &'static str = "words";
+    const EVERY: Duration = Duration::from_secs(60);
+    type Told = ();
+    type Error = Infallible;
+
+    fn pass(&mut self, _: &mut (), _: Timestamp) -> Result<Vec<Tell>, Infallible> {
+        Ok(self.0.clone())
+    }
 }
