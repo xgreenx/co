@@ -212,7 +212,7 @@ impl<'a> ByName<'a> {
         for group in &own {
             if asked.stands {
                 // It stands below its own name, and needs no other head.
-                item.extend(group.told(texts, shown).into_iter().skip(1));
+                item.extend(group.told(texts, shown, &[]).into_iter().skip(1));
             } else {
                 let is_long = asked.size > self.room;
                 item.extend(
@@ -270,10 +270,10 @@ impl<'a> ByName<'a> {
         // One caller of many that has no room leaves it to the others.
         let single = groups.into_iter().flat_map(Group::split).collect();
         let (whole, short) = shown.whole(single, texts, (room, room / LINES));
-        for group in Group::joined(whole) {
-            told.extend(group.told(texts, shown));
-        }
         let short = Group::joined(short);
+        for group in Group::joined(whole) {
+            told.extend(group.told(texts, shown, &short));
+        }
         if !short.is_empty() {
             told += "\nNo room is left for the code of these. `co code <name>` prints one by itself, and `co code <file>:<line>` \
                      what stands at a line.\n";

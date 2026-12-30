@@ -907,7 +907,6 @@ impl Head<'_> {
         let places = Group::all_in_lines(further.iter().copied(), left_places);
         let told: usize = places.iter().map(|one| one.text.len()).sum();
         let left_code = left.saturating_sub(told);
-        let groups = groups.into_iter().flat_map(Group::by_room).collect();
         let (whole, short) = shown.whole(groups, &texts, (left_code, lines_left));
         let (whole, short) = (Group::joined(whole), Group::joined(short));
         // It is the first of its groups, so the lines of no other take its room.
@@ -946,7 +945,7 @@ impl Head<'_> {
         // Each takes from the lines what those before it show, in the order of the text.
         let of = |section: Section, shown: &mut Shown| -> Vec<String> {
             let groups = whole.iter().filter(|group| group.section == section);
-            let told = groups.flat_map(|group| group.told(&texts, shown));
+            let told = groups.flat_map(|group| group.told(&texts, shown, &short));
             told.collect()
         };
         let called = of(Section::Called, &mut shown);
@@ -1267,8 +1266,10 @@ impl<'h> Shown<'h> {
         adds.then_some(code)
     }
 
-    /// Those of `groups` that stand whole within `left` bytes, and the others, whose lines take `lines_left` of them. What
-    /// has no room leaves it to those behind it, but nothing of a step up stands whole above one that does not.
+    /// What of `groups` stands whole within `left` bytes, and the others, whose lines take `lines_left` of them. What has no
+    /// room leaves it to those behind it. A step up stands whole or not at all, and nothing of one above a step that does not:
+    /// its reader is told that all callers of a name are here. Of any other group each piece is taken by itself, in the order
+    /// that the index has it.
     fn whole<'g>(
         &self,
         groups: Vec<Group<'g>>,
@@ -1278,18 +1279,39 @@ impl<'h> Shown<'h> {
         let mut lines: usize = groups.iter().map(Group::size_of_lines).sum();
         let mut taken = 0;
         let mut is_cut = false;
-        groups.into_iter().partition(|group| {
-            let others = lines - group.size_of_lines();
-            let with = taken + self.size(group, texts);
-            let fits = with + others.min(lines_left) <= left;
-            let whole = fits && !(is_cut && group.step.is_some());
-            if whole {
-                (lines, taken) = (others, with);
-            } else {
-                is_cut |= group.step.is_some();
+        let (mut whole, mut short) = (Vec::new(), Vec::new());
+        for group in groups {
+            let head = group.head().len();
+            let is_step = group.step.is_some();
+            let parts = match is_step {
+                true => vec![group],
+                false => group.split().collect(),
+            };
+            // The head stands once over those that stand whole, and once over the lines of the others.
+            let (mut own_head, mut has_short) = (head, false);
+            for part in parts {
+                let own = part.head().len();
+                let of_lines = part.size_of_lines();
+                let others = match is_step {
+                    true => lines - of_lines,
+                    false => lines - (of_lines - own),
+                };
+                let with = taken + own_head + self.size(&part, texts) - own;
+                let fits = with + others.min(lines_left) <= left;
+                if fits && !(is_cut && is_step) {
+                    (lines, taken, own_head) = (others, with, 0);
+                    whole.push(part);
+                } else {
+                    is_cut |= is_step;
+                    has_short = true;
+                    short.push(part);
+                }
             }
-            whole
-        })
+            if !has_short && !is_step {
+                lines -= head;
+            }
+        }
+        (whole, short)
     }
 
     /// The bytes that the code of `group` takes behind the change, with its heads.
@@ -1495,15 +1517,6 @@ impl<'a> Group<'a> {
         groups
     }
 
-    /// The groups that stand whole or by lines, each by itself: one for each piece, so that a piece without room leaves it to the
-    /// others. A step up the call stack stays one, since its reader is told that all its callers are here or that they are not.
-    fn by_room(self) -> Vec<Group<'a>> {
-        match self.step {
-            Some(_) => vec![self],
-            None => self.split().collect(),
-        }
-    }
-
     /// A group for each of its pieces.
     fn split(self) -> impl Iterator<Item = Group<'a>> {
         let Group {
@@ -1588,11 +1601,12 @@ impl<'a> Group<'a> {
     }
 
     /// Each piece with its code, which `shown` tells of the lines that stand before. Of one whose reader has all of it
-    /// nothing is told, and nothing of a group of such.
+    /// nothing is told, and nothing of a group of such. The head says how many pieces of the same title are `short`.
     fn told(
         &self,
         texts: &BTreeMap<String, String>,
         shown: &mut Shown<'_>,
+        short: &[Group<'_>],
     ) -> Vec<String> {
         let mut told = Vec::new();
         for piece in &self.pieces {
@@ -1622,7 +1636,19 @@ impl<'a> Group<'a> {
             });
         }
         if !told.is_empty() {
-            told.insert(0, self.head());
+            let others = short.iter().find(|other| other.title == self.title);
+            told.insert(
+                0,
+                match others.map(|others| others.pieces.len()) {
+                    Some(others) => format!(
+                        "\n### {}: {} of {}, the others by a line below\n",
+                        self.title,
+                        self.pieces.len(),
+                        self.pieces.len() + others
+                    ),
+                    None => self.head(),
+                },
+            );
         }
         told
     }
