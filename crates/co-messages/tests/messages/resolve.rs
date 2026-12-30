@@ -189,8 +189,8 @@ const CALLER: Caller = Caller {
 const PR: &str = "https://github.com/ada/company/pull/12";
 
 /// Two developers, their lead and the manager, each standing; two sessions that left the staff; and a task's member with
-/// a standing one's name.
-fn directory() -> Directory {
+/// a standing one's name. The developers lead a task too, so everybody is written to by name.
+pub(crate) fn directory() -> Directory {
     let names = [
         (ME, "me"),
         (LEAD, "lead-1"),
@@ -209,7 +209,10 @@ fn directory() -> Directory {
                 [ME, OTHER].map(str::to_owned).into(),
             ),
             ("manager".to_owned(), [BOSS].map(str::to_owned).into()),
-            ("team-lead".to_owned(), [LEAD].map(str::to_owned).into()),
+            (
+                "team-lead".to_owned(),
+                [LEAD, ME, OTHER].map(str::to_owned).into(),
+            ),
         ]
         .into(),
         aliases: Default::default(),

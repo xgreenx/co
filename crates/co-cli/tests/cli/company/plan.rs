@@ -106,11 +106,11 @@ fn a_plan_edit_briefs_only_the_members_its_changed_rows_name() {
     let post = case.daemon();
     let out = case.plan(OWNED);
     assert!(
-        out.contains("sent M-0001 to local_developer: dry-developer"),
+        out.contains(&format!("sent M-0001 to {}/A", case.task)),
         "{out}"
     );
     assert_eq!(
-        post.mail("developer"),
+        post.mail(&format!("{}/A", case.task)),
         [(Kind::Notice, case.brief("developer", &format!("{ROW_A}\n")))]
     );
     case.hire("dev-ring", "developer");
@@ -120,9 +120,9 @@ fn a_plan_edit_briefs_only_the_members_its_changed_rows_name() {
     ));
     let unreached = format!("{}: D names dev-ring, who is not on the task", case.task);
     assert!(out.contains(&unreached), "{out}");
-    assert!(out.contains("to local_peer: dry-peer"), "{out}");
+    assert!(out.contains(&format!(" to {}/C: ", case.task)), "{out}");
     assert_eq!(
-        post.mail("peer"),
+        post.mail(&format!("{}/C", case.task)),
         [(Kind::Notice, case.brief("developer", &format!("{row}\n")))]
     );
     assert_eq!(
@@ -140,7 +140,8 @@ fn a_note_tells_the_rows_owner_they_changed_and_the_writer_hears_nothing() {
     let case = Case::new();
     let post = case.daemon();
     case.plan(OWNED);
-    post.mail("developer");
+    let row = format!("{}/A", case.task);
+    post.mail(&row);
     let noted = "| A. `next_owners` (the wake keeps its order) | dry-developer | `build/co/task.py` | open |";
     case.plan(&OWNED.replace(ROW_A, noted));
     let plan = case.folder.root().join(&case.task).join("plan.md");
@@ -150,7 +151,7 @@ fn a_note_tells_the_rows_owner_they_changed_and_the_writer_hears_nothing() {
         case.task,
         plan.display()
     );
-    assert_eq!(post.mail("developer"), [(Kind::Notice, changed)]);
+    assert_eq!(post.mail(&row), [(Kind::Notice, changed)]);
     let own =
         "| D. replay | dry-team-lead | `build/tests/test_turnwatch_replay.py` | open |";
     let ran = case.plan_as(

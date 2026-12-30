@@ -14,6 +14,7 @@ use std::{
     collections::BTreeSet,
     fmt,
     path::PathBuf,
+    slice,
 };
 
 use clap::{

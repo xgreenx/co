@@ -1098,13 +1098,15 @@ impl Given {
             );
         }
         // The verdict is recorded: what fails from here on is only said, so nobody gives it a second time.
+        let at = Action::review(recorded.body.role.clone(), change.clone()).to_string();
         for lifted in recorded.body.lifts.keys() {
             let by = task.reviewer(member, recorded.body);
             let text = format!(
-                "{by}'s review of {change} judged each finding of your changes there and ends it: read nothing again."
+                "{by}'s review of {change} judged each finding of {}'s changes there and ends it: read nothing again.",
+                written.label(lifted)
             );
             Post::landed(
-                post.tell(lifted, text, Kind::Notice),
+                post.tell(&at, text, Kind::Notice),
                 format!("the word to {lifted} that its changes ended"),
             );
         }
@@ -1115,7 +1117,7 @@ impl Given {
                 format!("the word to {lead} why {change} is critical"),
             );
         }
-        let round = written.round(co.carry.as_mut(), &mut post).map(|left| {
+        let round = written.round(&mut co, &mut post).map(|left| {
             if left == Leaves::More {
                 leaves = Leaves::More;
             }
@@ -1190,7 +1192,7 @@ impl Written<'_> {
     /// the writer wakes. A verdict beside the seats moves nobody, and may leave its writer a message to send.
     fn round(
         &self,
-        carry: &mut dyn Carries<Error = CarryError>,
+        co: &mut Company<'_>,
         post: &mut Post<'_, '_>,
     ) -> Result<Leaves, Refusal> {
         let last = self.task.verdicts().next_back();
@@ -1201,7 +1203,7 @@ impl Written<'_> {
             Some(Decision::Approve) => {
                 let told = match self.change {
                     ChangeName::PullRequest(pr) => post.approved(pr),
-                    ChangeName::Number(_) => self.ready(carry, post),
+                    ChangeName::Number(_) => self.ready(co, post),
                 };
                 Post::landed(
                     told,
@@ -1240,13 +1242,12 @@ impl Written<'_> {
     /// Tells the author of a change that no pull request shows, or who hears in its place, of the approve that was its last.
     fn ready(
         &self,
-        co: &Company<'_>,
-        carry: &mut dyn Carries<Error = CarryError>,
+        co: &mut Company<'_>,
         post: &mut Post<'_, '_>,
     ) -> Result<(), Refusal> {
         let (task, change) = (self.task, self.change);
         match task.hears_of(change, self.gone) {
-            Some(to) if task.turns(carry).complete(change)? => {
+            Some(to) if task.turns(co.carry.as_mut()).complete(change)? => {
                 let opened = task.unshown(&change.subject());
                 let here = |repo: &Repo| places().iter().any(|place| place.repo == *repo);
                 let merges_here = opened.is_some_and(|opened| here(&opened.repo));

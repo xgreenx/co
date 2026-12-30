@@ -12,9 +12,12 @@ use co_messages::envelope::{
     AnsweredBy,
     Kind,
 };
-use co_store::roster::{
-    Change,
-    Roster,
+use co_store::{
+    action::Action,
+    roster::{
+        Change,
+        Roster,
+    },
 };
 
 use crate::{
@@ -28,7 +31,8 @@ use crate::{
 /// A member about to rest whose chat runs commands in its background.
 pub(crate) struct LastTurn {
     name: String,
-    session: String,
+    /// What its conversation was begun for, where it reads the ask; none where nobody wrote that down.
+    at: Option<Action>,
     commands: Vec<InBackground>,
 }
 
@@ -67,7 +71,7 @@ impl LastTurn {
             if !commands.is_empty() {
                 last_turns.push(LastTurn {
                     name: member.name.clone(),
-                    session: member.session.clone(),
+                    at: roster.begun_for(session).cloned(),
                     commands: commands
                         .into_iter()
                         .map(|one| LastTurn::loggable(one, company))
@@ -97,8 +101,12 @@ impl LastTurn {
              each of these now that no open request or owed answer of yours needs, and start no other:\n{}\nIf somebody needs what one waits for, say so in your answer.",
             self.list()
         );
-        company.tell(&self.session, text, Kind::Ask(AnsweredBy::Words))?;
-        Ok(())
+        match &self.at {
+            Some(at) => company
+                .tell(&at.to_string(), text, Kind::Ask(AnsweredBy::Words))
+                .map(drop),
+            None => Ok(()),
+        }
     }
 
     /// The commands, a line each.
@@ -113,7 +121,7 @@ impl fmt::Display for LastTurn {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(
             f,
-            "the chat of {} runs commands in its background, and the end of each wakes it; it is asked to end them first:\n{}",
+            "the chat of {} runs commands in its background, and the end of each wakes it; end them first:\n{}",
             self.name,
             self.list()
         )

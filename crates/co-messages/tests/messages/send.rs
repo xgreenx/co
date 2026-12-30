@@ -146,7 +146,7 @@ const CALLER: Caller = Caller {
 const BOUND: Duration = Duration::from_secs(10);
 
 /// The company: standing developers, a reviewer and a performance engineer, and a task's tester who stands on no
-/// staff.
+/// staff. Each leads a task too, so each is written to by name.
 fn directory() -> Directory {
     let names = [
         (ME, "me"),
@@ -161,6 +161,10 @@ fn directory() -> Directory {
         ("reviewer", vec![REVIEWER]),
         ("performance-engineer", vec![PERFORMANCE]),
         ("tester", vec![HOLDER]),
+        (
+            "team-lead",
+            vec![ME, DEV_A, DEV_B, REVIEWER, PERFORMANCE, HOLDER],
+        ),
     ];
     Directory {
         names: names
@@ -459,19 +463,22 @@ fn a_message_to_a_name_is_logged_to_its_session_from_the_daemons_first_id() {
 #[test]
 fn a_worker_in_another_program_is_asked_by_a_row_of_its_own() {
     let desk = Desk::new();
+    let directory = |change: &dyn Fn(&mut Directory)| {
+        let mut reach = desk.staff.0.lock().unwrap_or_else(|e| panic!("{e}"));
+        change(Arc::make_mut(&mut reach.directory));
+    };
+    directory(&|directory| {
+        directory.roles.remove("team-lead");
+    });
     let writes = || {
-        let outgoing = Outgoing {
-            by_hand: true,
-            ..Outgoing::notice("dev-a", "Read this.".to_owned())
-        };
+        let outgoing = Outgoing::notice("dev-a", "Read this.".to_owned());
         desk.send_as(&outgoing).expect_err("a worker by name")
     };
     let refused = writes();
     assert!(refused.contains("developer/research/"), "{refused}");
-    let mut reach = desk.staff.0.lock().unwrap_or_else(|e| panic!("{e}"));
-    let directory = Arc::make_mut(&mut reach.directory);
-    directory.launched.insert(DEV_A.to_owned());
-    drop(reach);
+    directory(&|directory| {
+        directory.launched.insert(DEV_A.to_owned());
+    });
     let refused = writes();
     assert!(
         refused.contains("`only dev-a`") && !refused.contains("research"),

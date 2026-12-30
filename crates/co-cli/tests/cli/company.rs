@@ -455,7 +455,10 @@ impl Post {
     /// Takes `outgoing`, numbered from `M-0001`, as sent to the member its address names, `dry-` and its key; a bare name is
     /// its own key. One to an action waits there, where nobody works on it.
     fn take(&self, mut outgoing: Outgoing) -> SentTo {
-        let action = outgoing.address.parse::<Action>().ok();
+        let action = outgoing.address.parse().ok().map(|typed| match typed {
+            NamedAction::Key(action) => action,
+            NamedAction::Row(row) => Action::work("developer", row),
+        });
         if !outgoing.address.starts_with("local_") {
             outgoing.address.insert_str(0, "local_");
         }
@@ -1188,7 +1191,7 @@ fn a_changed_row_tells_its_owner_the_changed_cells_and_nothing_once_closed() {
         [(Kind::Notice, text)]
     };
     case.plan(OWNED);
-    post.mail("developer");
+    post.mail(&format!("{}/A", case.task));
     case.plan(&POINTED.replace("| 5 |", "|  |"));
     assert_eq!(post.waiting(), 0, "an empty column says nothing");
     case.plan(POINTED);
@@ -1198,7 +1201,7 @@ fn a_changed_row_tells_its_owner_the_changed_cells_and_nothing_once_closed() {
         "how much work it is says nothing of what to build"
     );
     case.plan(&POINTED.replace("| 5 | open |", "|  | dropped |"));
-    assert_eq!(post.mail("developer"), told("A, state: dropped"));
+    assert_eq!(post.mail("team-lead"), told("A, state: dropped"));
     case.plan(&POINTED.replace("open", "dropped"));
     assert_eq!(
         post.waiting(),

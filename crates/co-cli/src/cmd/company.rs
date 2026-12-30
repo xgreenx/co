@@ -435,7 +435,7 @@ impl Post<'_, '_> {
     }
 
     /// Sends `text` as `kind` to the first open one of `rows` of `task` that is not the caller's, where whoever works on it
-    /// reads it; else to the task's lead. A caller who leads the task reads it in this command's output.
+    /// reads it, or to the lead who has it; else to the task's lead. A caller who leads the task reads it in this command's output.
     fn tell_piece(
         &mut self,
         co: &Company<'_>,
@@ -447,14 +447,18 @@ impl Post<'_, '_> {
         let me = task.member_id(&co.session.id);
         let plan = co.store.plan(&task.id)?;
         let roster = co.store.roster()?;
-        let is_free = |row: &&String| {
-            plan.open_row(row).is_some_and(|open| {
-                let holder = task.holder(&open, &roster);
-                holder.is_none_or(|holder| holder.session != me)
-            })
-        };
-        if let Some(row) = rows.iter().find(is_free) {
-            return self.tell(&format!("{}/{row}", task.id), text, kind);
+        let at = rows.iter().find_map(|row| {
+            let open = plan.open_row(row)?;
+            match task.holder(&open, &roster) {
+                Some(holder) if holder.session == me => None,
+                Some(holder) if [MANAGER, TEAM_LEAD].contains(&holder.role.as_str()) => {
+                    Some(holder.session.clone())
+                }
+                _ => Some(format!("{}/{row}", task.id)),
+            }
+        });
+        if let Some(at) = at {
+            return self.tell(&at, text, kind);
         }
         let gone = co.gone()?;
         match task.lead(&gone).unwrap_or(MANAGER) {

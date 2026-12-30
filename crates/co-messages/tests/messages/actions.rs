@@ -10,6 +10,7 @@ use std::{
 use co_core::{
     PullRequestRef,
     Refusal,
+    TEAM_LEAD,
 };
 use co_messages::{
     envelope::{
@@ -59,9 +60,11 @@ use co_store::action::{
 use crate::resolve::{
     BOSS,
     Desk,
+    Fixed,
     LEAD,
     ME,
     OTHER,
+    directory,
     re,
 };
 
@@ -169,6 +172,18 @@ impl Running for Room {
 }
 
 impl Desk {
+    /// The same, where [`ME`] and [`OTHER`] lead no task.
+    fn of_workers(mut self) -> Desk {
+        let mut directory = directory();
+        let leads = [LEAD.to_owned()].into();
+        directory.roles.insert(TEAM_LEAD.to_owned(), leads);
+        let reach = Reach {
+            directory: Arc::new(directory),
+        };
+        self.sending.staff = Arc::new(Tasks(Arc::new(Fixed(reach))));
+        self
+    }
+
     fn to(&self, from: &'static str, to: &str, kind: Kind) -> Result<SentTo, String> {
         self.says(from, to, kind, "Which base?")
     }
@@ -658,12 +673,9 @@ fn an_action_that_is_over_or_unknown_or_ones_own_takes_no_message() {
 /// Breaks: let a member's message to a worker through; name no piece to write to; or refuse one to a lead or the manager.
 #[test]
 fn a_message_to_a_worker_by_name_is_refused_with_the_piece_to_write_to() {
-    let desk = desk();
+    let desk = desk().of_workers();
     let writes = |from, to: &str| {
-        let outgoing = Outgoing {
-            by_hand: true,
-            ..Outgoing::notice(to, format!("The base moved, {to}."))
-        };
+        let outgoing = Outgoing::notice(to, format!("The base moved, {to}."));
         Desk::ask::<SendRoute, _>(desk.sending.clone(), from, &outgoing)
     };
     desk.room.runs(&[(ROW, OTHER)]);
@@ -694,7 +706,7 @@ fn a_message_to_a_worker_by_name_is_refused_with_the_piece_to_write_to() {
 /// Break: let `--re` name any message of anybody, and it is a way to a worker by name.
 #[test]
 fn an_answer_that_answers_nothing_reaches_no_worker_by_name() {
-    let desk = desk();
+    let desk = desk().of_workers();
     desk.room.runs(&[(ROW, ME)]);
     let asked = desk.to(ME, "lead-1", words()).expect("an ask").id;
     let told = desk.says(ME, "lead-1", Kind::Notice, "The oven is hot.");
