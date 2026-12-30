@@ -399,7 +399,8 @@ impl Staff for KeptStaff {
     }
 
     fn exchanged(&self, set: &SettingsSet) -> Result<BTreeSet<String>, Refusal> {
-        Exchanges::chats(set, &self.members()?.roster).map_err(Refusal::of)
+        // The staff log alone tells it: no task is looked at.
+        self.store.exchanged(set)
     }
 
     fn researches(&self) -> Result<BTreeSet<Action>, Refusal> {
