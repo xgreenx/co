@@ -668,7 +668,8 @@ fn a_list_of_numbers_tells_of_these_runs_alone() {
     assert!(said.contains("the queue has no run 9"), "{said}");
 }
 
-/// Breaks: leave out what failed, or that a run goes on; or ask the queue's folder for more than the runs named.
+/// Breaks: leave out what failed, or that a run goes on; or ask the queue's folder for more than the runs named; or name the
+/// output of a run that has not ended, and its owner watches it.
 #[test]
 fn a_run_shows_its_end_with_each_place_that_failed() {
     let (_company, case) = Case::scripted("");
@@ -678,12 +679,17 @@ fn a_run_shows_its_end_with_each_place_that_failed() {
              echo 'test result: FAILED. 1 passed; 1 failed; 0 ignored'\nexit 101\n",
         )
         .expect("a cargo");
-    case.passes(
+    let added = case.passes(
         "ada",
         &["add", "--", "cargo", "test", "-p", "engine", "turns"],
     );
     case.ended(1);
     let log = Home::at(case.home.path()).work().join("runs/1.log");
+    assert!(
+        added.contains("Its end comes to you as a message"),
+        "{added}"
+    );
+    assert!(!added.contains(&log.display().to_string()), "{added}");
     assert_eq!(
         case.passes("ada", &["show", "1"]),
         format!(

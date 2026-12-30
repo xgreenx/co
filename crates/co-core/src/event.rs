@@ -216,6 +216,20 @@ pub struct Tags {
     pub text: String,
 }
 
+impl Tags {
+    /// The finding as a list shows it under its `number`: its severity, place and text, a later line of the text indented
+    /// under the first.
+    pub fn listed(&self, number: usize) -> String {
+        let severity = self.severity.map(|severity| format!("{severity}, "));
+        format!(
+            "{number}. {}{}: {}",
+            severity.unwrap_or_default(),
+            self.place,
+            self.text.trim().replace('\n', "\n   ")
+        )
+    }
+}
+
 /// Which finding of a change is meant: the member whose verdict raised it, when that was given, and its number there.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Raised {

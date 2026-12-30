@@ -1,6 +1,15 @@
 //! `co take`: what it gives, prints and tells.
 
-use co_core::RowsDesigned;
+use co_core::{
+    Decision,
+    Fix,
+    RowsDesigned,
+    Severity,
+    Tags,
+    Trigger,
+    Verdict,
+};
+use co_fixtures::tasks::verdict_of;
 use co_store::{
     LastMover,
     Mover,
@@ -419,6 +428,93 @@ fn a_take_prints_how_far_its_row_and_its_open_requests_are() {
         let told = take();
         assert!(told.contains(said), "{told}");
     }
+}
+
+/// Breaks: leave whoever goes on with a row to read the thread of its request for what the reviews ask, above all a finding of
+/// a round before the last, or a `changes` that names none; say that nothing is open of a request that its author
+/// alone reviewed; or
+/// leave the row before it to a read of the plan.
+#[test]
+fn a_take_prints_what_the_reviews_of_its_request_still_ask() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("dev-9", "developer");
+    let plan = "| row | owner | files | points | after | state |\n|---|---|---|---|---|---|\n\
+                | A. the docs | free (developer) | ada/company: docs/flow.md | 2 | B | open |\n\
+                | B. the lamp | dev-8 | ada/company: lamp.md | 2 | – | done |\n";
+    fs::write(case.path("plan.md"), plan).expect("a plan");
+    let take = || {
+        let ran = case.co("dev-9", &["take", &case.task, "A"], "");
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        ran.out
+    };
+    let writes = |key: &str, body: Body| {
+        let written = case.folder.append(&case.task, &session(key), body, None);
+        written.expect("an event");
+    };
+    let told = take();
+    assert!(
+        told.contains("It was to wait for: ") && told.contains("the lamp"),
+        "{told}"
+    );
+    let linked = PrLinked {
+        url: pull(URL).into(),
+        author: String::new(),
+    };
+    let its_row = PrRow {
+        url: pull(URL).into(),
+        row: "A".to_owned(),
+        beside: Vec::new(),
+    };
+    writes("local_dev-9", linked.into());
+    writes("local_dev-9", its_row.into());
+    writes(
+        "local_dev-9",
+        verdict_of("developer", Decision::Approve).into(),
+    );
+    let none = "Its reviews leave no finding open.\n";
+    let told = take();
+    assert!(
+        !told.contains(none) && !told.contains("Open finding"),
+        "{told}"
+    );
+
+    writes(
+        "local_peer",
+        verdict_of("developer", Decision::Approve).into(),
+    );
+    let told = take();
+    assert!(told.contains(none), "{told}");
+
+    let found = Verdict {
+        findings: vec![Tags {
+            place: "docs/flow.md:3".into(),
+            severity: Some(Severity::High),
+            trigger: Trigger::Realistic,
+            fix: Fix::Small,
+            rule: "none".into(),
+            text: "The lamp stays on.\nTurn it off.".to_owned(),
+        }],
+        ..verdict_of("developer", Decision::Changes)
+    };
+    writes("local_peer", found.into());
+    writes(
+        "local_peer",
+        verdict_of("developer", Decision::Approve).into(),
+    );
+    writes(
+        "local_security-auditor",
+        verdict_of("security-auditor", Decision::Changes).into(),
+    );
+    let told = take();
+    let finding = ":\n1. high, docs/flow.md:3: The lamp stays on.\n   Turn it off.\n";
+    assert!(
+        told.contains("Open finding of ") && told.contains(finding),
+        "{told}"
+    );
+    let words = "asks for changes in words, given ";
+    assert_eq!(told.matches(words).count(), 1, "{told}");
+    assert!(!told.contains(none), "{told}");
 }
 
 /// Breaks: print a summary that nobody wrote; write one for a row of another; name the row's task twice; or join a request

@@ -1358,10 +1358,10 @@ impl AddArgs {
                     waits,
                 } = ready;
                 let id = queue.start(*what)?;
-                let log = queue.runs.log(id);
-                let said =
-                    format!("{before}run {id} {waits}; its output: {}\n", log.display());
-                Added::Queued(said)
+                Added::Queued(format!(
+                    "{before}run {id} {waits}. Its end comes to you as a message with each place that failed: go on with \
+                     other work, or end your turn.\n"
+                ))
             }
             Found::Answered(answer) => Added::Answered(answer),
             Found::Nothing(said) => Added::Nothing(said),

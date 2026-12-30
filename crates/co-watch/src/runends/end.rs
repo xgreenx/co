@@ -23,11 +23,16 @@ use super::NAMED;
 use crate::{
     lints::TriedGuards,
     listed::FirstFew,
-    runwatch::JobLog,
+    runwatch::{
+        FailedPlace,
+        JobLog,
+    },
 };
 
 /// How many places of one failed run are named.
 const PLACES: usize = 40;
+/// How many of them, from the first, are told with the lines under them.
+const WHOLE: usize = 5;
 /// How many guards are named.
 const GUARDS: usize = 20;
 
@@ -49,7 +54,7 @@ struct Said {
     ran: String,
     /// What it did last, where something else ended it.
     last: Option<String>,
-    /// What failed, each place on a line of its own.
+    /// What failed, as [`RunEnd::failed`] tells it.
     failed: String,
 }
 
@@ -85,8 +90,8 @@ impl RunEnd<'_> {
         }
     }
 
-    /// Each place that failed, on a line of its own, then what the compiler offers to rewrite; nothing where its output does
-    /// not read.
+    /// Each place that failed, on a line of its own, the first [`WHOLE`] with what stands under them, then what the compiler
+    /// offers to rewrite; nothing where its output does not read.
     pub fn failed(&self) -> String {
         let id = self.seen.entry.id;
         match self.runs.output(id) {
@@ -102,18 +107,29 @@ impl RunEnd<'_> {
     fn failed_in(&self, log: &JobLog<'_>) -> String {
         let id = self.seen.entry.id;
         let runners = Runners::readable(self.build);
-        let places: Vec<String> = if self.is_private() {
+        let places: Vec<FailedPlace> = if self.is_private() {
             let names = log.failures(&runners);
-            names.iter().map(ToString::to_string).collect()
+            names.iter().map(|name| name.to_string().into()).collect()
         } else {
             log.places(&runners)
         };
         let mut said = String::new();
-        for place in places.iter().take(PLACES) {
-            let _ = write!(said, "\n  - {place}");
+        for (nth, FailedPlace { line, below }) in places.iter().take(PLACES).enumerate() {
+            let _ = write!(said, "\n  - {line}");
+            for line in below.iter().filter(|_| nth < WHOLE) {
+                let _ = write!(said, "\n    {line}");
+            }
         }
         if places.len() > PLACES {
             let _ = write!(said, "\n  - and {} more", places.len() - PLACES);
+        }
+        let named = places.iter().take(PLACES).skip(WHOLE);
+        let bare = named.filter(|place| !place.below.is_empty()).count();
+        if bare > 0 {
+            let _ = write!(
+                said,
+                "\n  - the lines under {bare} of them stand in its output alone"
+            );
         }
         match self.runs.mends(id) {
             Ok(Some(mends)) => {

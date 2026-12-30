@@ -188,7 +188,7 @@ impl RunEnds {
     }
 
     /// What the owner of a run reads that has had the lane of the short ones for `minutes`, with `behind` runs waiting.
-    fn hangs(entry: &Entry, minutes: i64, behind: usize) -> String {
+    fn hangs(&self, entry: &Entry, minutes: i64, behind: usize) -> String {
         let id = entry.id;
         let behind = match behind {
             1 => "1 run waits".to_owned(),
@@ -196,7 +196,8 @@ impl RunEnds {
         };
         format!(
             "**Run {id} may hang:** it has had the short lane for {minutes} minutes, and {behind} behind it. Look at \
-             its output, and end it if it hangs: `co run out {id} --because …`."
+             its output, {}, and end it if it hangs: `co run out {id} --because …`.",
+            self.runs.log(id).display()
         )
     }
 
@@ -446,7 +447,7 @@ impl Duty for RunEnds {
             );
             let hangs = long.iter().filter(|(id, _)| !told.long.contains(id));
             let hangs = hangs.map(|(_, (entry, minutes))| {
-                let text = RunEnds::hangs(entry, *minutes, behind);
+                let text = self.hangs(entry, *minutes, behind);
                 (&entry.what, text, Wake::Now)
             });
             let slow = slow.into_iter().map(|(what, text)| (what, text, Wake::Now));

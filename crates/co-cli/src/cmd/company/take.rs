@@ -9,9 +9,12 @@ use std::{
 use clap::Args;
 use co_core::{
     AnsweredPoint,
+    Beginning as _,
+    ChangeName,
     CompanyRoles,
     Left,
     MANAGER,
+    NamesChange as _,
     PointId,
     PullRequestRef,
     PushRef,
@@ -68,6 +71,7 @@ use co_store::{
     task::{
         Of,
         Task,
+        Tasks as _,
     },
 };
 use co_watch::alsochanged::{
@@ -90,6 +94,9 @@ use crate::{
         plan_row::StepsTold,
     },
 };
+
+/// How many characters of the plan's line of a row before it a take prints.
+const BEFORE: usize = 900;
 
 /// Take an open plan row whose owner cell reads `free (<your role>)` or names you; with no row, list the free ones
 /// you can take now. With one that you have, print again what its take said.
@@ -273,6 +280,13 @@ impl Command for TakeArgs {
             open: &open,
             decided: &co.decided_for_all(task),
         })?;
+        let plan = store.plan(id.as_str())?;
+        for before in row.rows_before(&id).filter(|before| before.task == id) {
+            if let Some(before) = plan.every().iter().find(|row| row.id() == before.row) {
+                let line = called::row(&before.line).beginning(BEFORE);
+                out.print(format_args!("It was to wait for: {line}\n"))?;
+            }
+        }
         for row in [row].into_iter().chain(&took.joined) {
             let row = Subtask {
                 task: id.clone(),
@@ -356,6 +370,49 @@ impl Command for TakeArgs {
             Post::landed(Post { place, out }.taken(&co, &took, taker), what);
         }
         Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// What the reviews of a row's open request still ask of whoever goes on with it, of whatever round; nothing for a request
+/// that nobody but its author reviewed.
+struct StillAsked<'a> {
+    task: &'a Task,
+    change: &'a ChangeName,
+}
+
+impl fmt::Display for StillAsked<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let StillAsked { task, change } = self;
+        let open = task.kept_findings(*change);
+        let in_words = task.asking_in_words(*change);
+        for one in &open {
+            let by = task.reviewer(&one.raised.by, one.verdict);
+            writeln!(f, "Open finding of {by}, given {}:", one.raised.at)?;
+            writeln!(f, "{}", one.tags.listed(one.raised.finding))?;
+            if let Some(answer) = task.answer_to(*change, one) {
+                writeln!(f, "   its author says: {answer}")?;
+            }
+        }
+        for one in &in_words {
+            let by = task.reviewer(one.member, one.verdict);
+            writeln!(
+                f,
+                "{by} asks for changes in words, given {}: they stand in the request's thread.",
+                one.at
+            )?;
+        }
+        let is_reviewed = || {
+            let author = task.self_reviewer(*change);
+            let thread = task.thread(&change.subject());
+            thread.iter().any(|entry| {
+                let by = task.member_id(&entry.event.session);
+                entry.verdict().is_some() && author != Some(by)
+            })
+        };
+        if open.is_empty() && in_words.is_empty() && is_reviewed() {
+            writeln!(f, "Its reviews leave no finding open.")?;
+        }
+        Ok(())
     }
 }
 
@@ -508,6 +565,11 @@ impl fmt::Display for BeforeCode<'_> {
                 Some(open) => writeln!(f, "Open request: {open}")?,
                 None => writeln!(f, "Open request: {request}")?,
             }
+            let asked = StillAsked {
+                task,
+                change: request,
+            };
+            write!(f, "{asked}")?;
         }
         for question in self.questions {
             writeln!(f, "Open question: {}", question.what)?;
