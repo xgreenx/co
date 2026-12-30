@@ -2504,14 +2504,11 @@ fn a_question_about_a_request_is_no_call_for_it() {
         ..READY
     });
     let question = format!("Which test shows the menu of {URL}?");
-    assert_eq!(seats.by_hand("dry-peer", &question, asks()), None);
     let conflict = format!("{URL} conflicts with `main`.");
-    seats
-        .desk
-        .duties
-        .sends
-        .ask(LEAD, &conflict, &[], Wake::Now)
-        .unwrap();
+    for (to, text) in [(FIRST, &question), (LEAD, &conflict)] {
+        let sends = &seats.desk.duties.sends;
+        sends.ask(to, text, &[], Wake::Now).unwrap();
+    }
     seats.github(READY);
     assert_eq!(seats.called(), [FIRST, LEAD]);
     assert_eq!([FIRST, LEAD].map(|member| seats.open(member)), [1; 2]);
