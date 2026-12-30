@@ -44,7 +44,10 @@ use co_store::{
         Called,
         called,
     },
-    roster::Roster,
+    roster::{
+        Roster,
+        TellsConversation,
+    },
     store::{
         ReadStore,
         StoreError,
@@ -304,8 +307,8 @@ pub struct Reviewer {
     pub task: Task,
     /// The session's member id in it.
     pub member: String,
-    /// The act that speaks in its verdict.
-    pub act: VerdictAct,
+    /// The act that speaks in its verdict, which names it only where the member wrote a part of the change.
+    pub act: Option<VerdictAct>,
     /// Its own position, or the manager's subagent's.
     pub role: RoleKey,
     /// The other open tasks that the PR is for rows of.
@@ -317,7 +320,7 @@ impl Reviewer {
     pub fn voice(&self) -> Voice<'_> {
         Voice {
             member: &self.member,
-            act: self.act,
+            act: self.act.unwrap_or(VerdictAct::Review),
         }
     }
 
@@ -664,7 +667,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let review = (on_pr.change, role.as_str());
             wrote
                 && asked.on_behalf.is_none()
-                && staff.reviews_apart(&self.session.id, &task, review)
+                && staff.reviews_apart(self.caller(), &task, review)
         });
         let wrote = wrote && !apart;
         let voice = match wrote {
@@ -959,13 +962,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let staff = self.store.as_ref().roster()?;
         let writer = self.member_of(&task, &staff).unwrap_or(&self.session.id);
         let apart = on_behalf.is_none()
-            && staff.reviews_apart(&self.session.id, &task, (change, role.as_str()));
-        let act = match !apart
-            && Self::has_part_in(self.store.as_ref(), &task, change, writer)?
-        {
-            true => VerdictAct::Work,
-            false => VerdictAct::Review,
-        };
+            && staff.reviews_apart(self.caller(), &task, (change, role.as_str()));
+        let wrote =
+            task.has_written(change, writer) || listing.has_written(change, writer);
+        let act = wrote.then_some(match apart {
+            true => VerdictAct::Review,
+            false => VerdictAct::Work,
+        });
         Ok(Reviewer {
             task,
             member,
@@ -975,6 +978,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         })
     }
 
+    /// The session, with who tells which conversation it acts from.
+    fn caller(&self) -> (&str, &dyn TellsConversation) {
+        (&self.session.id, &*self.conversation)
+    }
+
     /// The request of which this session's member wrote a part and whose review its conversation was begun for, with the
     /// role; none for any other review, which has no work of the same member beside it.
     pub fn review_apart(
@@ -982,7 +990,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<Option<(PullRequestRef, RoleKey)>, CompanyError> {
         let store = self.store.as_ref();
         let staff = store.roster()?;
-        let begun = staff.begun_for(&self.session.id).and_then(Action::reviewed);
+        let begun = staff.runs_for(self.caller()).and_then(Action::reviewed);
         let Some((change, role)) = begun else {
             return Ok(None);
         };
@@ -993,8 +1001,21 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Ok(None);
         };
         let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
-        let wrote = Self::has_part_in(store, task, pr, writer)?;
+        let wrote = listing.has_written(pr, writer);
         Ok(wrote.then(|| (pr.clone(), role.clone())))
+    }
+
+    /// Refused where this conversation was begun for the review of `pr`, which its member wrote a part of: what is handed in
+    /// there would count as that review.
+    pub fn works_on(&self, pr: &PullRequestRef) -> Result<(), CompanyError> {
+        match self.review_apart()? {
+            Some((of, _)) if of == *pr => Err(Refusal::new(format!(
+                "this conversation was begun for the review of {pr}, so its author hands nothing in here: take its row \
+                 again, `co take <task> <row>`, and hand it in as the work"
+            ))
+            .into()),
+            _ => Ok(()),
+        }
     }
 
     /// Whether `member` wrote a part of `pr`, which `task` links: a row of another task that went into it counts too.
@@ -1022,7 +1043,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<bool, CompanyError> {
         let staff = self.store.as_ref().roster()?;
         let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
-        if !staff.reviews_apart(&self.session.id, task, (pr, role))
+        if !staff.reviews_apart(self.caller(), task, (pr, role))
             && Self::has_part_in(tasks, task, pr, writer)?
         {
             return Ok(false);
@@ -1075,8 +1096,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         )))
     }
 
-    /// Why this session's review of `pr`, a draft, is not recorded; none for whoever wrote a part of it, whose own
-    /// review comes before it is ready. A review `on_behalf` of another position is never the author's.
+    /// Why this session's review of `pr`, a draft, is not recorded; none for whoever wrote a part of it, whose word on that
+    /// work comes before it is ready. A review `on_behalf` of another position is never the author's.
     pub fn too_early(
         &self,
         task_id: &str,
@@ -1087,6 +1108,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let staff = self.store.as_ref().roster()?;
         let writer = self.member_of(&task, &staff).unwrap_or(&self.session.id);
         if on_behalf.is_none()
+            && self.review_apart()?.is_none_or(|(of, _)| of != *pr)
             && Self::has_part_in(self.store.as_ref(), &task, pr, writer)?
         {
             return Ok(None);

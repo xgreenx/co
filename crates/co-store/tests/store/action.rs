@@ -22,9 +22,21 @@ use co_store::{
         Endings,
         NamedAction,
     },
-    roster::Roster,
+    roster::{
+        Roster,
+        TellsConversation,
+    },
     task::Tasks as _,
 };
+
+/// A command that runs in this conversation.
+struct In(&'static str);
+
+impl TellsConversation for In {
+    fn conversation(&self, _: &Roster) -> Option<String> {
+        Some(self.0.to_owned())
+    }
+}
 
 /// Breaks: give an action two texts, and what is kept by one is not found by the other; store it in another form than it is
 /// told in; drop an act of a later version; or let a key lead out of the folder of the file that it names.
@@ -182,7 +194,8 @@ fn the_tasks_tell_whose_a_row_is_and_what_is_over() -> Result<(), Box<dyn Error>
 }
 
 /// Breaks: let a conversation that worked on the request, or that nobody wrote down, stand for one that was begun for its
-/// review; or go on by what an earlier conversation of the chat was begun for.
+/// review; go on by what an earlier conversation of the chat was begun for; go by the log alone where the command runs in another one;
+/// or leave the word with a conversation that went to another chat.
 #[test]
 fn a_conversation_reviews_apart_where_it_was_begun_for_the_review_alone()
 -> Result<(), Box<dyn Error>> {
@@ -210,7 +223,7 @@ fn a_conversation_reviews_apart_where_it_was_begun_for_the_review_alone()
     let auditors = Action::review("security-auditor", pull(URL).into()).to_string();
     let apart = |lines: &[String]| -> Result<bool, Box<dyn Error>> {
         let roster: Roster = format!("{hired}\n{}\n", lines.join("\n")).parse()?;
-        Ok(roster.reviews_apart(own, &task, (&pull(URL), "developer")))
+        Ok(roster.reviews_apart((own, &In("c-1")), &task, (&pull(URL), "developer")))
     };
     assert!(apart(&[began("c-1"), holds("c-1", &[&review])])?);
     assert!(apart(&[began("c-1"), holds("c-1", &[by_number])])?);
@@ -221,6 +234,11 @@ fn a_conversation_reviews_apart_where_it_was_begun_for_the_review_alone()
         vec![began("c-1"), holds("c-1", &[work, &review])],
         vec![began("c-1"), holds("c-1", &[&auditors])],
         vec![began("c-1"), holds("c-1", &[&review]), began("c-2")],
+        vec![began("c-2"), holds("c-2", &[&review])],
+        vec![
+            holds("c-1", &[&review]).replace(own, "local_peer"),
+            began("c-1"),
+        ],
         vec![
             began("c-1"),
             holds("c-1", &[&review]).replace(r#", "begun": true"#, ""),

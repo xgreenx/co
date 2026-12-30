@@ -19,9 +19,11 @@ use co_core::{
     Finished,
     LookOpened,
     MANAGER,
+    NamesChange,
     PrSettled,
     PrUntagged,
     Refusal,
+    RoleKey,
     RoleNames,
     SECURITY_AUDITOR,
     TEAM_LEAD,
@@ -49,6 +51,7 @@ use co_store::{
         self,
         Directory,
         Session,
+        TellsConversation,
     },
     steps::StepRow,
     store::{
@@ -374,6 +377,8 @@ pub struct Giver<'g> {
     pub directory: &'g Directory,
     /// The store, whose lines a write may repeat.
     pub store: &'g ReadStore,
+    /// Which conversation it hands in from.
+    pub conversation: &'g dyn TellsConversation,
 }
 
 impl Giver<'_> {
@@ -505,17 +510,29 @@ impl Giver<'_> {
         if verdict.act != Some(VerdictAct::Review) {
             return Ok(());
         }
-        let unread = |error: &dyn fmt::Display| NotHanded::unread(path, error);
-        let task = self.store.shared(task).map_err(|error| unread(&error))?;
-        let staff = self.store.roster().map_err(|error| unread(&error))?;
-        let own = self.asking.member.as_str();
-        let apart = |change: &ChangeName| {
-            staff.reviews_apart(own, &task, (change, verdict.role.as_str()))
-        };
+        let task = self.store.shared(task);
+        let task = task.map_err(|error| NotHanded::unread(path, error))?;
         let subject = verdict.subject.of(&task).first();
         match subject.change() {
-            Some(change) if apart(&change) => Ok(()),
-            _ => Err(NotHanded::NotApart(subject.to_string())),
+            Some(change) => self.is_apart(&task, path, (&change, &verdict.role)),
+            None => Err(NotHanded::NotApart(subject.to_string())),
+        }
+    }
+
+    /// Refused where the conversation that this member's chat runs was not begun for the review of `change` in `role` alone.
+    fn is_apart(
+        &self,
+        task: &Task,
+        path: &str,
+        (change, role): (&impl NamesChange, &RoleKey),
+    ) -> Result<(), NotHanded> {
+        let staff = self.store.roster();
+        let staff = staff.map_err(|error| NotHanded::unread(path, error))?;
+        let own = self.asking.member.as_str();
+        match staff.reviews_apart((own, self.conversation), task, (change, role.as_str()))
+        {
+            true => Ok(()),
+            false => Err(NotHanded::NotApart(change.to_string())),
         }
     }
 
@@ -775,6 +792,11 @@ impl Giver<'_> {
                 true => Ok(()),
                 false => Err(another),
             };
+        }
+        if let Some(review) = row.reviews_apart() {
+            let task = self.store.shared(task);
+            let task = task.map_err(|error| NotHanded::unread(path, error))?;
+            self.is_apart(&task, path, review)?;
         }
         match row.role() {
             // A manager reviews by a subagent it ran.

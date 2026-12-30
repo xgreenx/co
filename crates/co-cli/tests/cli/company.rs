@@ -1422,7 +1422,11 @@ impl Desk {
 
     /// Where the form lies that `key` gets of its review of `pr`.
     fn form_path(&self, key: &str, pr: &PullRequestRef) -> PathBuf {
-        let env = self.env(key);
+        let mut env = self.env(key);
+        env.0.insert(
+            OsString::from("CLAUDE_CODE_SESSION_ID"),
+            OsString::from(format!("claude-{key}")),
+        );
         let company = co_cli::Company::new(&env, Build::at(&self.build), SystemClock);
         let store = Store::folder(self.case.folder.root());
         let forms = Forms::of(&company, &store, None).expect("its forms");

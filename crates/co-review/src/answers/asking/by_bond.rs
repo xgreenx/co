@@ -5,7 +5,6 @@ use std::{
     slice,
 };
 
-use co_core::RoleKey;
 use co_github::GitHub;
 use co_store::store::Store;
 use indexmap::IndexMap;
@@ -95,7 +94,7 @@ impl Company<'_, Store> {
         asker: &Asker,
     ) -> Option<ToCompare<'q>> {
         let asked = questions.bonds()?;
-        match self.put_sides(texts, questions, &asker.role) {
+        match self.put_sides(texts, questions, asker) {
             Ok(points) => (!points.is_empty()).then(|| ToCompare {
                 points,
                 compared: Vec::new(),
@@ -108,13 +107,13 @@ impl Company<'_, Store> {
         }
     }
 
-    /// The other sides that this session has not compared at their newest commits, recorded as put to it in `role`. What
+    /// The other sides that this session has not compared as `asker` at their newest commits, recorded as put to it. What
     /// stands there already keeps its numbers.
     fn put_sides<G: GitHub>(
         &self,
         texts: &HeadTexts<'_, G>,
         questions: &Questions,
-        role: &RoleKey,
+        asker: &Asker,
     ) -> Result<Vec<AskedPoint>, CompanyError> {
         let Some(asked) = questions.bonds() else {
             return Ok(Vec::new());
@@ -125,13 +124,13 @@ impl Company<'_, Store> {
             return Ok(sides);
         }
         let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
-        let points = log.open_to(&self.session.id, sides);
+        let points = log.open_to((&self.session.id, asker.act), sides);
         let put = log.sides_put(&self.session.id, at.sha);
         if points.is_empty() || put == Some(&points) {
             return Ok(points);
         }
         let row = RowBody::SidesPut {
-            role: role.clone(),
+            role: asker.role.clone(),
             points: points.clone(),
         };
         let row = self.row(at, row);
@@ -148,7 +147,7 @@ impl Company<'_, Store> {
         texts: &mut HeadTexts<'_, G>,
         asked: &Judgment<'_>,
         questions: &Questions,
-        role: &RoleKey,
+        asker: &Asker,
     ) -> Result<Part, CompanyError> {
         let (at, mut part): (AskedAt<'_>, Part) = (texts.at, Part::default());
         let mut given = asked.typed.map_or(&[][..], |typed| typed.bonds());
@@ -160,7 +159,7 @@ impl Company<'_, Store> {
         }
         let points = match put {
             Some(points) => points,
-            None => self.put_sides(texts, questions, role)?,
+            None => self.put_sides(texts, questions, asker)?,
         };
         let Some(settings) = questions.bonds().filter(|_| !points.is_empty()) else {
             return Ok(part);
@@ -184,7 +183,7 @@ impl Company<'_, Store> {
                 part.takes(&mut answers, *number, answer);
             }
         }
-        let open = log.open_to(&self.session.id, points.clone());
+        let open = log.open_to((&self.session.id, asker.act), points.clone());
         let numbered = (1..).zip(&points);
         let compared = numbered
             .filter(|(number, point)| {
@@ -193,14 +192,17 @@ impl Company<'_, Store> {
             .map(|(number, _)| number)
             .collect();
         // A verdict given anew with the same file repeats its answers.
-        let before = log.sides_answered(&self.session.id);
+        let before = log.sides_answered((&self.session.id, asker.act));
         let new = answers.into_values();
         let answers: Vec<SideAnswered> =
             new.filter(|answer| !before.contains(&answer)).collect();
         if !answers.is_empty() {
-            let role = role.clone();
-            part.rows
-                .push(self.row(at, RowBody::SidesAnswered { role, answers }));
+            let compared = RowBody::SidesAnswered {
+                role: asker.role.clone(),
+                act: asker.act,
+                answers,
+            };
+            part.rows.push(self.row(at, compared));
         }
         let left = ToCompare {
             points,

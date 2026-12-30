@@ -539,7 +539,7 @@ fn an_authors_review_apart_has_a_form_of_its_own() {
     ];
     for key in ["developer", "peer"] {
         let at = "2026-12-17T10:00:00+00:00".parse().expect("a time");
-        let (session, conversation) = (format!("local_{key}"), format!("c-{key}"));
+        let (session, conversation) = (format!("local_{key}"), format!("claude-{key}"));
         desk.case.staff(Change::Began(Began {
             at,
             session: session.clone(),

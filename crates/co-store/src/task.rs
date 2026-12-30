@@ -1382,6 +1382,14 @@ impl Task {
         self.first_name(&one.subject()) == self.first_name(&other.subject())
     }
 
+    /// Each name of `change`: as it is given, its number and the PR that shows it.
+    pub fn names_of(&self, change: &impl NamesChange) -> BTreeSet<ChangeName> {
+        let name = change.name();
+        let first = self.first_name(&change.subject()).change();
+        let shown = self.shown_by(&name).cloned().map(ChangeName::from);
+        first.into_iter().chain(shown).chain([name]).collect()
+    }
+
     /// The PR that `change` is or that shows it.
     pub fn shown_by<'s>(&'s self, change: &'s ChangeName) -> Option<&'s PullRequestRef> {
         match change {

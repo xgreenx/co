@@ -94,10 +94,7 @@ use co_messages::{
 };
 use co_store::{
     OwnerCell,
-    action::{
-        Act,
-        Action,
-    },
+    action::Act,
     index::Index,
     order::Subtask,
     raised::TaskQuestions,
@@ -971,11 +968,11 @@ impl Round<'_> {
     /// may give it then.
     fn reviews_apart(&self, session: &str, vacant: &Vacant) -> bool {
         let begun = self.members.roster.begun_for(session);
-        begun.and_then(Action::reviewed).is_some_and(|(of, role)| {
-            let number = self.open.number.map(ChangeName::Number);
-            let its = *of == self.open.change || Some(of) == number.as_ref();
-            its && role.is_in(&vacant.group)
-        })
+        let number = self.open.number.map(ChangeName::Number);
+        let names = [self.open.change.clone()].into_iter().chain(number);
+        begun
+            .and_then(|action| action.reviews(&names.collect()))
+            .is_some_and(|role| role.is_in(&vacant.group))
     }
 
     /// The sessions that can fill `vacant`, whether they are free or not: an ask any of them holds is its call.

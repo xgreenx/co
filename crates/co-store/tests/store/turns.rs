@@ -2044,3 +2044,29 @@ fn an_authors_review_apart_from_its_work_counts_as_a_peers() {
         "a self-review is no review"
     );
 }
+
+/// Break: take the approve of a reviewer for its self-review once it is the author, and nobody waits for the author's own word.
+#[test]
+fn a_reviewer_that_becomes_the_author_has_yet_to_review_itself() {
+    let mut case = Case::new();
+    let approve = |key: &str, case: &mut Case| {
+        let given =
+            On::pr(HEAD, &[&["developer"]]).ballot("developer", Decision::Approve);
+        case.by(key, given);
+    };
+    let own = |case: &Case| {
+        let task = case.task();
+        let mut carry = NoCarry;
+        let Ok(own) = task
+            .turns(&mut carry)
+            .own(&pull(URL), Some(&commit_id(HEAD)));
+        own.map(|given| given.decision)
+    };
+    approve("developer", &mut case);
+    approve("peer", &mut case);
+    assert_eq!(own(&case), Some(Decision::Approve));
+    case.link("peer", URL);
+    assert_eq!(own(&case), None);
+    approve("peer", &mut case);
+    assert_eq!(own(&case), Some(Decision::Approve));
+}

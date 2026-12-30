@@ -162,6 +162,7 @@ use crate::{
         LATER,
         Outcome,
         Refused,
+        Runs,
         Tree,
         member,
         token,
@@ -278,6 +279,7 @@ impl Bench {
             config: &self.config,
             build: &self.build,
             store: self.folder.store(),
+            conversation: Box::new(Runs::logged(session.id.clone())),
             session,
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
@@ -552,7 +554,8 @@ fn who_took_a_row_that_the_request_carries_fills_no_review_seat() -> Outcome {
 }
 
 /// Breaks: record what an author says from the conversation of its work as a review, or its review as its self-review; let a
-/// self-review judge what the review found; or count the review where the author goes back to its work.
+/// self-review judge what the review found; count the review where the author goes back to its
+/// work; or go by the staff log where the command runs in another conversation.
 #[test]
 fn an_author_works_reviews_apart_and_goes_back_to_its_work() -> Outcome {
     let bench = Bench::seated(&["developer"])?;
@@ -604,8 +607,16 @@ fn an_author_works_reviews_apart_and_goes_back_to_its_work() -> Outcome {
     let own = gives(&Doc::of("approve", &[]))?;
     assert_eq!(own.act, Some(VerdictAct::Work));
     assert_eq!(missing()?, None, "a self-review fills no seat");
+    let early = bench
+        .co("developer")
+        .too_early(bench.task.as_str(), &pull(URL), None)?;
+    assert!(early.is_none(), "the work is reviewed before it is ready");
 
     runs("c-review", &[review])?;
+    let early = bench
+        .co("developer")
+        .too_early(bench.task.as_str(), &pull(URL), None)?;
+    assert!(early.is_some(), "a draft waits as for any peer");
     let changes = gives(&Doc::of("changes", &[KEPT]))?;
     assert_eq!(
         (changes.act, changes.beside),
@@ -626,6 +637,25 @@ fn an_author_works_reviews_apart_and_goes_back_to_its_work() -> Outcome {
     runs("c-review", &[review])?;
     gives(&Doc::of("approve", &[]).after(&[FIXED]))?;
     assert_eq!(missing()?, Some(Decision::Approve));
+
+    // Nobody wrote down that the chat went back to its work.
+    let live = bench.live(&AT_HEAD);
+    let typed = bench.typed(&Doc::of("approve", &[]))?;
+    let runs = Runs(Session {
+        id: author.to_owned(),
+        claude: Some("c-work".to_owned()),
+    });
+    let mut co = Company {
+        conversation: Box::new(runs),
+        ..bench.co("developer")
+    };
+    let task = co.verdict(&Judgment {
+        live: live.as_ref(),
+        typed: Some(&typed),
+        ..bench.ask()
+    })?;
+    let given = task.on_pr().pop().ok_or("no verdict")?;
+    assert_eq!(given.act, Some(VerdictAct::Work));
     Ok(())
 }
 

@@ -63,6 +63,7 @@ use co_store::{
         Change,
         Directory,
         Holds,
+        Session,
     },
     store::Handed,
     task::Tasks as _,
@@ -72,12 +73,15 @@ use serde_json::to_string;
 use crate::fixture::{
     Desk,
     Outcome,
+    Runs,
 };
 
 /// The members of a staffed task.
 pub(crate) struct Case {
     pub(crate) desk: Desk,
     directory: Directory,
+    /// The conversation that each asks from; none for the one that the staff log says.
+    runs: Option<&'static str>,
 }
 
 impl Case {
@@ -91,7 +95,11 @@ impl Case {
     /// The members that `desk` has now.
     pub(crate) fn of(desk: Desk) -> Outcome<Case> {
         let directory = Directory::load(desk.store().reading())?;
-        Ok(Case { desk, directory })
+        Ok(Case {
+            desk,
+            directory,
+            runs: None,
+        })
     }
 
     /// Whether `key` may hand in `text` for the end of `path`.
@@ -141,6 +149,10 @@ impl Case {
             asking: &asking,
             directory: &self.directory,
             store: self.desk.store().reading(),
+            conversation: &Runs(Session {
+                id: member,
+                claude: self.runs.map(str::to_owned),
+            }),
         };
         Ok(giver.may(&handed))
     }
@@ -1054,8 +1066,62 @@ fn a_review_is_handed_in_from_a_conversation_without_the_work() -> Outcome {
         own,
         "a take says nothing of what it held"
     );
+    let head = "a".repeat(40);
+    let compared = format!(
+        r#"{{"at":"{AT}","session":"local_developer","url":"{URL}","sha":"{head}","kind":"sides-answered","role":"developer","act":"review","answers":[]}}"#
+    );
+    let answers = format!("{}/answers/acme-shop-9.jsonl", case.desk.task);
+    assert_eq!(case.adds("developer", &answers, &compared)?, own);
     knows("c-3", &[&of_review], true)?;
     assert_eq!(hands("developer", VerdictAct::Review)?, Ok(()));
+    assert_eq!(case.adds("developer", &answers, &compared)?, Ok(()));
+    Ok(())
+}
+
+/// Breaks: go by the conversation that the log names, whose line each member hands in for its own chat; or leave the daemon's word
+/// with a conversation that another chat took over.
+#[test]
+fn an_author_points_at_no_conversation_that_was_begun_for_a_review() -> Outcome {
+    for (whose, runs) in [
+        ("local_developer", "c-work"),
+        ("local_peer", "c-work"),
+        ("local_peer", "c-review"),
+    ] {
+        let desk = Desk::open()?;
+        desk.write_as("developer", takes("Menu"))?;
+        let named = PrRow {
+            url: pull(URL).into(),
+            row: "Menu".into(),
+            beside: Vec::new(),
+        };
+        desk.write_as("developer", named)?;
+        let mut case = Case::of(desk)?;
+        case.runs = Some(runs);
+        case.desk.begins_review(
+            whose.trim_start_matches("local_"),
+            "developer",
+            &pull(URL),
+        )?;
+        let points = Change::Began(Began {
+            at: AT.parse::<At>()?,
+            session: "local_developer".to_owned(),
+            conversation: "c-review".to_owned(),
+            empty: false,
+        });
+        let line = points.line()?;
+        assert_eq!(case.adds("developer", "staff/events.jsonl", &line)?, Ok(()));
+        case.desk.staff(points)?;
+        let review = Verdict {
+            act: Some(VerdictAct::Review),
+            ..verdict("developer")
+        };
+        let review = case.event("developer", review)?;
+        assert_eq!(
+            case.adds("developer", &case.log(), &review)?,
+            Err(NotHanded::NotApart(URL.to_owned())),
+            "{whose} {runs}"
+        );
+    }
     Ok(())
 }
 

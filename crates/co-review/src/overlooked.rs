@@ -15,6 +15,7 @@ use co_core::{
     Tags,
     TaskId,
     Trigger,
+    VerdictAct,
 };
 use co_store::{
     roster::Directory,
@@ -118,17 +119,16 @@ impl Missed for Task {
             let Some(pr) = no.body.subject.of(self).link() else {
                 continue;
             };
-            if at < since
-                || at > until
-                || no.body.decision != Decision::Changes
-                || self.self_reviewer(pr) == Some(own)
-            {
+            if at < since || at > until || no.body.decision != Decision::Changes {
                 continue;
             }
+            // An author's word on its own work is no review. A line that names no act is that word.
+            let is_author = self.self_reviewer(pr) == Some(own);
             let before = given[..place].iter().rev().find(|mine| {
                 self.member_id(mine.session) == own
                     && mine.body.subject.of(self).link() == Some(pr)
                     && mine.body.role == no.body.role
+                    && !(is_author && mine.body.act != Some(VerdictAct::Review))
             });
             if before.is_none_or(|mine| {
                 mine.body.decision != Decision::Approve || mine.body.sha != no.body.sha

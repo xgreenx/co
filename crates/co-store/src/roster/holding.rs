@@ -42,6 +42,13 @@ pub struct Holds {
     pub begun: bool,
 }
 
+/// Who tells which conversation runs a command.
+pub trait TellsConversation {
+    /// The conversation, as the processes above the command name it; one that a `/clear` began counts by the word of `roster`.
+    /// None where nobody knows it.
+    fn conversation(&self, roster: &Roster) -> Option<String>;
+}
+
 /// A conversation that knows an action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Holding<'r> {
@@ -111,6 +118,8 @@ impl Holdings {
             && holds.session != session
         {
             session.clone_into(&mut holds.session);
+            // The daemon began it for the other chat.
+            holds.begun = false;
             since
                 .values_mut()
                 .for_each(|since| *since = (at, self.lines));
@@ -175,18 +184,29 @@ impl Roster {
         known.map(|one| &*one.holds.actions).unwrap_or_default()
     }
 
-    /// Whether the conversation that the chat of `session` runs was begun for the review of `change`, which `task` holds, in
-    /// `role`: it knows that alone. Who wrote the change reviews it from no other one. None of a chat whose conversation
-    /// nobody wrote down.
+    /// Whether a command of the chat of `session`, whose conversation `runs` tells, comes from the one that was begun for the
+    /// review of `change`, which `task` holds, in `role`: it knows that alone. Who wrote the change reviews it from no other one.
+    /// None of a chat whose conversation nobody wrote down.
     pub fn reviews_apart(
         &self,
-        session: &str,
+        (session, runs): (&str, &dyn TellsConversation),
         task: &Task,
         (change, role): (&impl NamesChange, &str),
     ) -> bool {
-        self.begun_for(session)
-            .and_then(Action::reviewed)
-            .is_some_and(|(of, as_role)| *as_role == *role && task.is_one(change, of))
+        self.runs_for((session, runs))
+            .and_then(|action| action.reviews(&task.names_of(change)))
+            .is_some_and(|as_role| *as_role == *role)
+    }
+
+    /// What the conversation was begun for, by the daemon's own word, from which a command of the chat of `session` comes, as
+    /// `runs` tells; none where that is another one than this log says the chat runs.
+    pub fn runs_for(
+        &self,
+        (session, runs): (&str, &dyn TellsConversation),
+    ) -> Option<&Action> {
+        let action = self.begun_for(session)?;
+        let running = &self.running.get(session)?.conversation;
+        (runs.conversation(self).as_ref() == Some(running)).then_some(action)
     }
 
     /// What the conversation that the chat of `session` runs was begun for, by the daemon's own word; none where it knows more

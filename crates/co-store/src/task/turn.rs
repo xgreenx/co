@@ -1804,10 +1804,18 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             return Ok(None);
         };
         let ballots = self.ballots(&pr.subject(), sha, None)?;
+        // What its author said before it was theirs is a peer's review.
+        let thread = self.task.thread(&pr.subject());
+        let own: Vec<&Verdict> = thread
+            .iter()
+            .filter(|entry| entry.own)
+            .filter_map(Entry::verdict)
+            .collect();
+        let is_own = |given: &Verdict| own.iter().any(|one| ptr::eq(*one, given));
         Ok(ballots
             .into_iter()
             .rev()
-            .find(|((voice, _), _)| voice.is_authors(Some(author)))
+            .find(|((voice, _), given)| voice.is_authors(Some(author)) && is_own(given))
             .map(|(_, v)| v))
     }
 
