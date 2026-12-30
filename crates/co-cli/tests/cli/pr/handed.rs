@@ -18,6 +18,7 @@ use std::{
 };
 
 use co_core::{
+    At,
     Decision,
     PrRow,
     PullRequestRef,
@@ -31,9 +32,20 @@ use co_fixtures::{
     },
 };
 use co_messages::messages::record::ByItself;
-use co_store::task::{
-    NoCarry,
-    Of,
+use co_store::{
+    action::Action,
+    log::LogRow as _,
+    roster::{
+        Began,
+        Change,
+        FOLDER,
+        Holds,
+    },
+    store::StoreError,
+    task::{
+        NoCarry,
+        Of,
+    },
 };
 
 use super::{
@@ -218,6 +230,69 @@ fn a_request_is_handed_in_by_its_form_alone() -> Result<(), Box<dyn Error>> {
     assert_eq!(written.len(), 2, "{written:?}");
     assert!(written[0].starts_with("pr edit "), "{written:?}");
     assert_eq!(written[1], format!("pr ready {NEW}"));
+    Ok(())
+}
+
+/// Breaks: hand the work in from the conversation that was begun for the review of it, where it counts as a peer's review; or
+/// refuse it still once the author took the row there again.
+#[test]
+fn an_author_hands_no_work_in_from_its_review() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    case.plans_a_lock()?;
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    let head = checkout.commit("a.txt", "two\n");
+    case.gh(&head, &base);
+    case.tells_of_a_draft()?;
+    case.linked(NEW);
+    let author = session("local_developer");
+    let own = PrRow {
+        url: pull(NEW).into(),
+        row: "Lock".to_owned(),
+        beside: Vec::new(),
+    };
+    case.folder.append(&case.task, &author, own.into(), None)?;
+    let at: At = "2026-12-17T10:00:00+00:00".parse()?;
+    let writes = |change: Change| -> Result<(), Box<dyn Error>> {
+        let line = change.line()?;
+        let store = case.folder.store();
+        store.log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))?;
+        Ok(())
+    };
+    let review = Action::review("developer", pull(NEW).into());
+    let holds = |actions: Vec<Action>, begun| {
+        Change::Holds(Holds {
+            at,
+            session: author.id.clone(),
+            conversation: "claude-developer".to_owned(),
+            actions,
+            begun,
+        })
+    };
+    writes(Change::Began(Began {
+        at,
+        session: author.id.clone(),
+        conversation: "claude-developer".to_owned(),
+        empty: true,
+    }))?;
+    writes(holds(vec![review.clone()], true))?;
+    let row = format!("{}/Lock", case.task);
+    let words = ["pr", "hand", NEW, "--row", &row];
+    let refused = case.co("developer", &words, &checkout.path());
+    assert_ne!(refused.code, Some(0), "{}", refused.out);
+    assert!(
+        refused.err.contains("begun for the review of"),
+        "{}",
+        refused.err
+    );
+    assert_eq!(case.written(), Vec::<String>::new());
+
+    let work = Action::work("developer", row.parse()?);
+    writes(holds(vec![review, work], false))?;
+    let hand = case.co("developer", &words, &checkout.path());
+    assert_eq!(hand.code, Some(0), "{}{}", hand.out, hand.err);
+    assert!(hand.out.contains(" is the form of "), "{}", hand.out);
     Ok(())
 }
 

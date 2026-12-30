@@ -2,6 +2,7 @@
 
 use co_core::{
     ActionSummed,
+    At,
     PrLinked,
     TEAM_LEAD,
 };
@@ -15,6 +16,7 @@ use co_store::{
     action::Action,
     log::LogRow as _,
     roster::{
+        Began,
         Change,
         Holds,
         Roster,
@@ -190,5 +192,41 @@ fn nobody_speaks_into_the_review_of_another() -> Outcome {
         let line = case.event(key, summed)?;
         assert!(case.adds(key, &case.log(), &line)?.is_err(), "{key}");
     }
+    Ok(())
+}
+
+/// Break: keep the daemon's word that it began a conversation for one action once that was given another.
+#[test]
+fn another_action_ends_the_word_that_a_conversation_was_begun_for_one() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-row", "developer", "claude")?;
+    let own = "local_dev-row";
+    let [review, menu]: [Action; 2] = [
+        "developer/review/acme/shop#7".parse()?,
+        "developer/work/T-0001/Menu".parse()?,
+    ];
+    let at = AT.parse::<At>()?;
+    desk.staff(Change::Began(Began {
+        at,
+        session: own.to_owned(),
+        conversation: "c-1".to_owned(),
+        empty: true,
+    }))?;
+    desk.staff(Change::Holds(Holds {
+        at,
+        session: own.to_owned(),
+        conversation: "c-1".to_owned(),
+        actions: vec![review.clone()],
+        begun: true,
+        given: Vec::new(),
+    }))?;
+    let begun = || -> Outcome<Option<Action>> {
+        Ok(Roster::of(desk.store())?.begun_for(own).cloned())
+    };
+    let co = desk.co("dev-row");
+    co.given_to("c-1", [review.clone()])?;
+    assert_eq!(begun()?, Some(review), "its take says nothing new");
+    co.given_to("c-1", [menu])?;
+    assert_eq!(begun()?, None);
     Ok(())
 }

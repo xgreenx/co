@@ -9,14 +9,20 @@ use std::{
     ops::Not,
 };
 
-use co_core::At;
+use co_core::{
+    At,
+    NamesChange,
+};
 use serde::{
     Deserialize,
     Serialize,
 };
 
 use super::Roster;
-use crate::action::Action;
+use crate::{
+    action::Action,
+    task::Task,
+};
 
 /// All that the conversation of a chat knows since a moment. A later line on the same conversation takes the place of this
 /// one: its actions were joined by another, or its content went for that of another one.
@@ -37,6 +43,13 @@ pub struct Holds {
     /// Those of them that it is given now, though it may have known them before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub given: Vec<Action>,
+}
+
+/// Who tells which conversation runs a command.
+pub trait TellsConversation {
+    /// The conversation, as the processes above the command name it; one that a `/clear` began counts by the word of `roster`.
+    /// None where nobody knows it.
+    fn conversation(&self, roster: &Roster) -> Option<String>;
 }
 
 /// A conversation that knows an action.
@@ -116,6 +129,8 @@ impl Holdings {
             && holds.session != session
         {
             session.clone_into(&mut holds.session);
+            // The daemon began it for the other chat.
+            holds.begun = false;
             since
                 .values_mut()
                 .for_each(|since| *since = (at, self.lines));
@@ -185,6 +200,42 @@ impl Roster {
         let known = self.holdings.known.get(conversation);
         let known = known.filter(|one| one.holds.session == session);
         known.map(|one| &*one.holds.actions).unwrap_or_default()
+    }
+
+    /// Whether a command of the chat of `session`, whose conversation `runs` tells, comes from the one that was begun for the
+    /// review of `change`, which `task` holds, in `role`: it knows that alone. Who wrote the change reviews it from no other one.
+    /// None of a chat whose conversation nobody wrote down.
+    pub fn reviews_apart(
+        &self,
+        (session, runs): (&str, &dyn TellsConversation),
+        task: &Task,
+        (change, role): (&impl NamesChange, &str),
+    ) -> bool {
+        self.runs_for((session, runs))
+            .and_then(|action| action.reviews(&task.names_of(change)))
+            .is_some_and(|as_role| *as_role == *role)
+    }
+
+    /// What the conversation was begun for, by the daemon's own word, from which a command of the chat of `session` comes, as
+    /// `runs` tells; none where that is another one than this log says the chat runs.
+    pub fn runs_for(
+        &self,
+        (session, runs): (&str, &dyn TellsConversation),
+    ) -> Option<&Action> {
+        let action = self.begun_for(session)?;
+        let running = &self.running.get(session)?.conversation;
+        (runs.conversation(self).as_ref() == Some(running)).then_some(action)
+    }
+
+    /// What the conversation that the chat of `session` runs was begun for, by the daemon's own word; none where it knows more
+    /// than that, and for a chat whose conversation nobody wrote down.
+    pub fn begun_for(&self, session: &str) -> Option<&Action> {
+        let running = self.running.get(session)?;
+        let holds = &self.holdings.known.get(&running.conversation)?.holds;
+        match &*holds.actions {
+            [action] if holds.begun && holds.session == session => Some(action),
+            _ => None,
+        }
     }
 
     /// The conversation that the chat of `session` runs: where nobody wrote down which, the last that was given an action.

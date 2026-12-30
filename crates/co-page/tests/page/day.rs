@@ -300,6 +300,7 @@ pub(crate) fn verdict(on: &str) -> Verdict {
         judged: Vec::new(),
         answered: Vec::new(),
         back: Vec::new(),
+        act: None,
         taken: None,
     }
 }

@@ -22,6 +22,7 @@ mod recall;
 mod shape;
 mod status;
 mod turn;
+mod voice;
 
 use std::{
     borrow::Cow,
@@ -203,6 +204,7 @@ pub use turn::{
     Turn,
     Turns,
 };
+pub use voice::Voice;
 
 /// A task's step in the company's flow (docs/flow.md).
 #[derive(
@@ -1395,6 +1397,14 @@ impl Task {
     /// Whether `one` and `other` name one change, each by its number or by the PR that shows it.
     pub fn is_one(&self, one: &impl NamesChange, other: &ChangeName) -> bool {
         self.first_name(&one.subject()) == self.first_name(&other.subject())
+    }
+
+    /// Each name of `change`: as it is given, its number and the PR that shows it.
+    pub fn names_of(&self, change: &impl NamesChange) -> BTreeSet<ChangeName> {
+        let name = change.name();
+        let first = self.first_name(&change.subject()).change();
+        let shown = self.shown_by(&name).cloned().map(ChangeName::from);
+        first.into_iter().chain(shown).chain([name]).collect()
     }
 
     /// The PR that `change` is or that shows it.
