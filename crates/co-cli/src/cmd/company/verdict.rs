@@ -79,7 +79,12 @@ use co_review::{
     },
     findings::Findings,
     finish::MetAnswer,
-    form::DraftWords,
+    form::{
+        Approves,
+        DraftWords,
+        Holds,
+        Says,
+    },
     handed::Others,
     live::{
         Live,
@@ -164,15 +169,45 @@ impl FromStr for Judges {
 }
 
 /// Record this session's role verdict, which answers the PR author's open ask for that review: `co verdict <link>` hands in
-/// the form that `co pr take <link>` wrote. A form with gaps, or of an earlier head, records nothing and says why.
+/// the form that `co pr take <link>` wrote, and `co verdict <link> approve` fills it in first, by what the line says. A form
+/// with gaps, or of an earlier head, records nothing and says why.
 #[derive(Debug, Args)]
 pub struct VerdictArgs {
     /// The link of the pull request whose form you filled in, alone; or the task, before what you judge of it.
     pub judges: Judges,
-    /// PR link, `release:<owner/repo>@<tag>`, `push:<owner/repo>@<branch>`, or `route`.
-    pub subject: Option<Subject>,
+    /// PR link, `release:<owner/repo>@<tag>`, `push:<owner/repo>@<branch>`, or `route`; behind the link of a form, `approve`
+    /// for a review with nothing to change, which needs no edit of the form.
+    #[arg(value_name = "SUBJECT|approve")]
+    pub subject: Option<Second>,
+    /// With `co verdict <link> approve`: a component that the change can affect and that holds, once for each.
+    #[arg(long, value_name = "component: why (path:line)")]
+    held: Vec<Holds>,
+    /// With `co verdict <link> approve`: an answer that the form asks for, once for each. `co pr take` prints the line with a
+    /// blank for each of them.
+    #[arg(long, value_name = "question=answer")]
+    says: Vec<Says>,
     #[command(flatten)]
     said: Said,
+}
+
+/// What stands behind the first word of a verdict.
+#[derive(Clone, Debug)]
+pub enum Second {
+    /// The thing judged.
+    Subject(Subject),
+    /// What the form of the link before it decides.
+    Decision(Decision),
+}
+
+impl FromStr for Second {
+    type Err = Refusal;
+
+    fn from_str(text: &str) -> Result<Second, Refusal> {
+        match text.parse() {
+            Ok(decision) => Ok(Second::Decision(decision)),
+            Err(_) => text.parse().map(Second::Subject).map_err(Refusal::of),
+        }
+    }
 }
 
 /// What a verdict says.
@@ -253,7 +288,8 @@ impl Command for VerdictArgs {
     /// Its pull request; a verdict on a release, a push or a route waits on each unread message.
     fn about(&self) -> Option<About> {
         match (&self.judges, &self.subject) {
-            (Judges::Form(pr), _) | (_, Some(Subject::PullRequest(pr))) => {
+            (Judges::Form(pr), _)
+            | (_, Some(Second::Subject(Subject::PullRequest(pr)))) => {
                 Some(About::requests([pr]))
             }
             (Judges::Of(_), _) => None,
@@ -350,23 +386,55 @@ impl VerdictArgs {
         let VerdictArgs {
             judges,
             subject,
+            held,
+            says,
             said,
         } = self;
+        let is_line = matches!(
+            (&judges, &subject),
+            (Judges::Form(_), Some(Second::Decision(Decision::Approve)))
+        );
+        if !is_line && (!held.is_empty() || !says.is_empty()) {
+            return Err(Refusal::new(
+                "--held and --says go with `co verdict <link> approve`: any other review says it in its form or its findings",
+            ));
+        }
         match (judges, subject) {
-            (Judges::Of(id), Some(subject)) => Ok(Judged::Given(Box::new(Given {
-                id,
-                subject,
-                typed: said.typed()?,
-                said,
-            }))),
+            (Judges::Of(id), Some(Second::Subject(subject))) => {
+                Ok(Judged::Given(Box::new(Given {
+                    id,
+                    subject,
+                    typed: said.typed()?,
+                    said,
+                })))
+            }
             (Judges::Form(pr), None) => {
                 let forms = Forms::of(place, store, said.on_behalf.clone())?;
                 Ok(Judged::Form(Box::new(HandIn::of(&forms, &pr, said)?)))
             }
-            (Judges::Of(id), None) => Err(Refusal::new(format!(
-                "`co verdict {id}` names nothing to judge: a pull request's link, `release:…`, `push:…` or `route`"
-            ))),
-            (Judges::Form(pr), Some(_)) => Err(Refusal::new(format!(
+            (Judges::Form(pr), Some(Second::Decision(Decision::Approve))) => {
+                let forms = Forms::of(place, store, said.on_behalf.clone())?;
+                let line = Approves {
+                    holds: held,
+                    says,
+                    checks: said.checks.0.clone(),
+                    critical: said.critical.is_some(),
+                    sha: said.sha.clone(),
+                };
+                let form = HandIn::approving(&forms, &pr, (line, said))?;
+                Ok(Judged::Form(Box::new(form)))
+            }
+            (Judges::Form(pr), Some(Second::Decision(Decision::Changes))) => {
+                Err(Refusal::new(format!(
+                    "a `changes` names its findings: write them into the form of the review, then `co verdict {pr}`"
+                )))
+            }
+            (Judges::Of(id), None | Some(Second::Decision(_))) => {
+                Err(Refusal::new(format!(
+                    "`co verdict {id}` names nothing to judge: a pull request's link, `release:…`, `push:…` or `route`"
+                )))
+            }
+            (Judges::Form(pr), Some(Second::Subject(_))) => Err(Refusal::new(format!(
                 "the task comes first: `co verdict <task> {pr} …`; `co verdict {pr}` alone hands its form in"
             ))),
         }

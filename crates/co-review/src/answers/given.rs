@@ -317,7 +317,7 @@ impl TryFrom<BondFields> for GivenBond {
 }
 
 /// Why an entry about a point of the owner is refused that gives a reason alone.
-const UNBUILT: &str = "an entry of `points` answers with shown, one `file:line`, where it is built as asked, changed with \
+pub(crate) const UNBUILT: &str = "an entry of `points` answers with shown, one `file:line`, where it is built as asked, changed with \
                        proposed and why, or in with row and why; not with cannot, nor with a reason alone";
 
 impl GivenGrounds {
