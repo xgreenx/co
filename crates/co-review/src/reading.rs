@@ -86,7 +86,7 @@ impl Printed {
     /// `BASH_MAX_OUTPUT_LENGTH` raises nothing by itself, so it is no such word.
     pub const VARIABLE: &str = "CO_OUTPUT_SHOWN";
     /// What a session shows that does not say it.
-    const LEAST: usize = 30_000;
+    pub const LEAST: usize = 30_000;
     /// The most that Claude Code shows, whatever its settings say.
     const MOST: usize = 128_000;
 

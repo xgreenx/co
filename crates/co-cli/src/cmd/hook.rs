@@ -17,6 +17,7 @@ pub mod compact;
 pub mod failed;
 pub mod heard;
 pub mod lines;
+pub mod long;
 pub mod longrun;
 pub mod mac;
 pub mod notes;
