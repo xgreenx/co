@@ -1224,6 +1224,13 @@ impl<'h> Shown<'h> {
     fn size(&self, group: &Group<'_>, texts: &BTreeMap<String, String>) -> usize {
         let code = |piece: &Piece<'_>| -> usize {
             let text = texts.get(&piece.at.file).map_or("", String::as_str);
+            if let Some(above) = self.above {
+                let at = (piece.at.file.as_str(), text);
+                let mut shown = Lines::default();
+                if let News::Since(news) = above.tells(at, &piece.lines(), &mut shown) {
+                    return news.map_or(0, |news| news.len());
+                }
+            }
             let lines = (1..).zip(text.lines());
             let lines = lines.skip(piece.lines().start.saturating_sub(1));
             let lines = lines.take(piece.lines().len());

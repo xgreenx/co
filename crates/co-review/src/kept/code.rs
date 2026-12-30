@@ -123,6 +123,8 @@ pub struct CodeAbove {
     files: BTreeMap<String, Vec<ReadFile>>,
     /// The marks of the lists that it read.
     told: BTreeSet<String>,
+    /// The marks of the files as they stand now: each has one text for as long as this lives.
+    marks: RefCell<BTreeMap<String, String>>,
     changes: RefCell<Changes>,
 }
 
@@ -181,8 +183,9 @@ impl CodeAbove {
         let Some(read) = self.files.get(path) else {
             return News::Unread;
         };
-        let now = mark(text);
-        let now = (&*now, text);
+        let mut marks = self.marks.borrow_mut();
+        let now = marks.entry(path.to_owned()).or_insert_with(|| mark(text));
+        let now = (now.as_str(), text);
         let changed = |read: &ReadFile| self.changes((&read.mark, &read.text), now);
         let stands: Vec<Rc<Vec<Chunk>>> = read.iter().map(changed).collect();
         let mut held = BTreeSet::new();

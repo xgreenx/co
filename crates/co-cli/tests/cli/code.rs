@@ -2,7 +2,10 @@
 
 use std::{
     error::Error,
-    fs,
+    fs::{
+        self,
+        OpenOptions,
+    },
     io::Write as _,
     os::unix::fs::symlink,
     path::PathBuf,
@@ -105,7 +108,14 @@ impl World {
         const FILE: &str = "src/main.rs";
         let world = World::with(MAIN)?;
         world.keeps(&[
-            Of("start", FILE, [1, 2, 4], false, false, &[(7, 3, "Named")]),
+            Of(
+                "start",
+                FILE,
+                [1, 2, 4],
+                false,
+                false,
+                &[(7, 3, "Named"), (6, 20, "Named")],
+            ),
             Of("stop", FILE, [6, 6, 8], false, false, &[(0, 3, "Named")]),
             Of("Kept", FILE, [10, 10, 10], true, false, &[(1, 7, "Type")]),
             Of("Rings", FILE, [12, 12, 14], true, false, &[]),
@@ -216,6 +226,217 @@ impl World {
             .write_all(&serde_json::to_vec(&input)?)?;
         Ok(String::from_utf8(child.wait_with_output()?.stdout)?)
     }
+}
+
+/// A conversation that asks for code in a clone.
+struct Asks<'w>(&'w World);
+
+impl Asks<'_> {
+    const NAME: &'static str = "7d0c1f9e-5b2a-4c3d-8e4f-00000000000a";
+
+    fn transcript(&self) -> PathBuf {
+        let projects = Home::at(self.0.folder.path()).claude_projects();
+        projects
+            .join("-reader")
+            .join(format!("{}.jsonl", Asks::NAME))
+    }
+
+    fn goes_on(&self, line: &str) -> Outcome {
+        let path = self.transcript();
+        fs::create_dir_all(path.parent().ok_or("no project")?)?;
+        let mut file = OpenOptions::new().append(true).create(true).open(path)?;
+        Ok(writeln!(file, "{line}")?)
+    }
+
+    /// What `co code <args>` prints to it, before it has read that.
+    fn told(&self, args: &[&str]) -> Outcome<String> {
+        let args = [&["code"], args].concat();
+        let mut command = self.0.command(&args);
+        let done = Done::of(command.env("CLAUDE_CODE_SESSION_ID", Asks::NAME).output()?)?;
+        assert_eq!(done.code, Some(0), "{done}");
+        Ok(done.stdout)
+    }
+
+    /// The same, which stands whole in it then.
+    fn reads(&self, args: &[&str]) -> Outcome<String> {
+        #[derive(Serialize)]
+        struct Response<'a> {
+            stdout: &'a str,
+        }
+        #[derive(Serialize)]
+        struct Input<'a> {
+            session_id: &'a str,
+            transcript_path: PathBuf,
+            hook_event_name: &'a str,
+            tool_name: &'a str,
+            tool_use_id: &'a str,
+            tool_input: ToolInput,
+            tool_response: Response<'a>,
+        }
+        let told = self.told(args)?;
+        let input = Input {
+            session_id: Asks::NAME,
+            transcript_path: self.transcript(),
+            hook_event_name: "PostToolUse",
+            tool_name: "Bash",
+            tool_use_id: "toolu_1",
+            tool_input: ToolInput {
+                command: Some(format!("co code {}", args.join(" "))),
+                ..ToolInput::default()
+            },
+            tool_response: Response {
+                stdout: told.trim_end(),
+            },
+        };
+        let mut hook = self
+            .0
+            .command(&["hook", "post"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut stdin = hook.stdin.take().ok_or("no standard input")?;
+        stdin.write_all(&serde_json::to_vec(&input)?)?;
+        drop(stdin);
+        assert!(hook.wait()?.success());
+        self.goes_on("{}")?;
+        Ok(told)
+    }
+}
+
+const STOP: &str = "     6  fn stop() {\n     7      let kept = Kept;\n     8  }\n";
+
+/// Breaks: print whole what stands above, or say nothing of it; take an answer for read that never stood whole; print all of
+/// what changed in part, or not what went; or hold back what a compaction took, or what `--whole` asks for.
+#[test]
+fn code_that_stands_in_the_conversation_is_only_named() -> Outcome {
+    let world = World::new()?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    asks.told(&["stop"])?;
+    let first = asks.reads(&["stop"])?;
+    assert!(first.contains(STOP), "{first}");
+    let again = asks.reads(&["stop"])?;
+    for told in [
+        "#### `stop` src/main.rs:6: still the same as above\n",
+        "#### `start` src/main.rs:3 uses `stop`: still the same as above\n",
+        "`--whole` prints all",
+    ] {
+        assert!(again.contains(told), "{told}: {again}");
+    }
+    assert!(!again.contains("let kept"), "{again}");
+    assert!(!again.contains("/// Starts."), "{again}");
+
+    let main = world.clone.join("src/main.rs");
+    let edited = MAIN.replace("    let kept = Kept;", "    let held = Kept;\n    held;");
+    fs::write(&main, &edited)?;
+    let since = asks.reads(&["stop"])?;
+    let news =
+        "     7 -    let kept = Kept;\n     7 +    let held = Kept;\n     8 +    held;\n";
+    assert!(since.contains(news), "{since}");
+    assert!(!since.contains("fn stop() {"), "{since}");
+    let held = asks.reads(&["stop"])?;
+    assert!(!held.contains("held"), "{held}");
+
+    let whole = asks.told(&["--whole", "stop"])?;
+    assert!(whole.contains("     6  fn stop() {\n"), "{whole}");
+    asks.goes_on(r#"{"type":"system","subtype":"compact_boundary"}"#)?;
+    let anew = asks.told(&["stop"])?;
+    assert!(anew.contains("     6  fn stop() {\n"), "{anew}");
+    assert!(!anew.contains("still the same"), "{anew}");
+    Ok(())
+}
+
+/// Break: number the lines of two looks by one text, and a line is told twice or by nobody.
+#[test]
+fn looks_at_two_texts_of_a_file_count_together() -> Outcome {
+    let world = World::new()?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    asks.reads(&["--callers", "0", "stop"])?;
+    let moved = format!("use std::fs;\n\n{MAIN}");
+    fs::write(world.clone.join("src/main.rs"), moved)?;
+    let start = asks.reads(&["--callers", "0", "start"])?;
+    assert!(start.contains("     4  fn start() {\n"), "{start}");
+    let both = asks.reads(&["start", "stop"])?;
+    assert!(
+        both.contains("`start` src/main.rs:4: still the same"),
+        "{both}"
+    );
+    assert!(
+        both.contains("`stop` src/main.rs:8: still the same"),
+        "{both}"
+    );
+    assert!(!both.contains("fn start()"), "{both}");
+    assert!(!both.contains("fn stop()"), "{both}");
+    assert!(both.contains("fn last() {}"), "{both}");
+    Ok(())
+}
+
+/// Break: look at what `co code` printed alone, and a function that a review holds is printed again.
+#[test]
+fn code_of_a_review_that_stands_above_is_only_named() -> Outcome {
+    let world = World::new()?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    let home = Home::at(world.folder.path());
+    let looks = home.cache("co/looks").join(Asks::NAME);
+    fs::create_dir_all(&looks)?;
+    let head = &world.head;
+    let look = format!(
+        r#"{{"before":null,"last":{{"head":"{head}","base":"{head}","known":{{"lines":{{"src/main.rs":[[6,9]]}},"added":{{}},"removed":{{}},
+            "pieces":[{{"file":"src/main.rs","name":"stop","lines":{{"start":6,"end":9}},"in_view":true}}],"told":[],"placed":{{}},"changed":[]}},
+            "parts":[["read"]]}}}}"#
+    );
+    fs::write(looks.join("acme-station-1.json"), look)?;
+    let before = asks.told(&["stop"])?;
+    assert!(before.contains(STOP), "{before}");
+    let seen = home.cache("co/seen");
+    fs::create_dir_all(&seen)?;
+    fs::write(seen.join(Asks::NAME), "{\"mark\":\"read\",\"length\":0}\n")?;
+    let stop = asks.told(&["stop"])?;
+    assert!(
+        stop.contains("`stop` src/main.rs:6: still the same"),
+        "{stop}"
+    );
+    assert!(stop.contains("     1  /// Starts.\n"), "{stop}");
+    Ok(())
+}
+
+/// Breaks: print a caller whole above the step that was asked for, or by a line below it; or lose the place of one.
+#[test]
+fn callers_stand_whole_up_to_the_step_that_is_asked_for() -> Outcome {
+    let world = World::new()?;
+    let start = "     1  /// Starts.\n";
+    let last = "#### `last` src/main.rs:20 uses `start`\n    20  fn last() {}\n";
+    let places = [
+        "### Who calls it: 1\n- `start` src/main.rs:3 uses `stop`\n",
+        "### Callers, step 2 up: 1\n- `last` src/main.rs:20 uses `start`\n",
+    ];
+    for (steps, whole, lines) in [
+        (Some("0"), vec![], &places[..]),
+        (None, vec![start], &places[1..]),
+        (Some("1"), vec![start], &places[1..]),
+        (Some("2"), vec![start, last], &[]),
+        (Some("all"), vec![start, last], &[]),
+    ] {
+        let steps: Vec<&str> = steps
+            .map(|steps| ["--callers", steps])
+            .into_iter()
+            .flatten()
+            .collect();
+        let told = world.code(&[&steps[..], &["stop"]].concat())?;
+        for code in [start, last] {
+            let is = told.stdout.contains(code);
+            assert_eq!(is, whole.contains(&code), "{steps:?} {code}: {told}");
+        }
+        for place in places {
+            let is = told.stdout.contains(place);
+            assert_eq!(is, lines.contains(&place), "{steps:?} {place}: {told}");
+        }
+    }
+    assert_ne!(world.code(&["--callers", "some", "stop"])?.code, Some(0));
+    Ok(())
 }
 
 fn shell(command: &str) -> ToolCall {
