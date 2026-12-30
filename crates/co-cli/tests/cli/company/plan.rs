@@ -1,5 +1,7 @@
 //! `co plan`, `co step`, `co route`, `co assign`: a task's plan and members, and who hears of a change.
 
+use co_messages::msg::acted::AskedAct;
+
 use super::*;
 
 /// Break: write the plan before the rows it adds are read, and a typed hold stands where `after` says what the row waits for.
@@ -99,11 +101,15 @@ fn a_silent_row_is_told_of_where_a_take_asks_for_its_feature() {
 
 /// test_a_plan_edit_briefs_only_the_members_its_changed_rows_name. Breaks: drop the briefs from `co plan`, and the
 /// developer never hears of its row; brief each member a row names rather than a changed row, and the developer hears
-/// again; send the brief as a notice, and a new owner owes no answer.
+/// again; send the brief as a notice, and a new owner owes no take.
 #[test]
 fn a_plan_edit_briefs_only_the_members_its_changed_rows_name() {
     let case = Case::new();
     let post = case.daemon();
+    let take = |row: &str| {
+        let row = format!("{}/{row}", case.task).parse().expect("a row");
+        Kind::Ask(AnsweredBy::Acts(vec![AskedAct::Take(row)]))
+    };
     let out = case.plan(OWNED);
     assert!(
         out.contains("sent M-0001 to local_developer: dry-developer"),
@@ -111,10 +117,7 @@ fn a_plan_edit_briefs_only_the_members_its_changed_rows_name() {
     );
     assert_eq!(
         post.mail("developer"),
-        [(
-            Kind::Ask(AnsweredBy::Words),
-            case.brief("developer", &format!("{ROW_A}\n"))
-        )]
+        [(take("A"), case.brief("developer", &format!("{ROW_A}\n")))]
     );
     case.hire("dev-ring", "developer");
     let row = "| C. watcher | dry-peer | `build/co/turnwatch.py` | open |";
@@ -126,10 +129,7 @@ fn a_plan_edit_briefs_only_the_members_its_changed_rows_name() {
     assert!(out.contains("to local_peer: dry-peer"), "{out}");
     assert_eq!(
         post.mail("peer"),
-        [(
-            Kind::Ask(AnsweredBy::Words),
-            case.brief("developer", &format!("{row}\n"))
-        )]
+        [(take("C"), case.brief("developer", &format!("{row}\n")))]
     );
     assert_eq!(
         post.waiting(),

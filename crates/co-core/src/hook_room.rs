@@ -20,6 +20,11 @@ impl HookRoom {
         HookRoom(HookRoom::KEPT)
     }
 
+    /// The room of a text that nobody reads.
+    pub fn none() -> HookRoom {
+        HookRoom(0)
+    }
+
     /// The room of a text no hook prints.
     pub fn endless() -> HookRoom {
         HookRoom(usize::MAX)

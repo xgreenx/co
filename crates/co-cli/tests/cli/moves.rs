@@ -89,8 +89,8 @@ const REVIEW: &str = "developer/review/acme/shop#42";
 
 /// What tells it that its next piece begins in an empty conversation.
 const ANEW: &str = "which begins in an empty conversation";
-/// What tells it that its row goes on in the stored one.
-const BACK: &str = "which goes on in its own conversation";
+/// What tells it that the chat goes on elsewhere where conversations are stored.
+const BACK: &str = "End your turn now";
 
 /// The member at a task with two rows.
 struct Way {

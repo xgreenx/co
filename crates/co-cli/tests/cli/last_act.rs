@@ -1,6 +1,7 @@
 //! The end of a turn with its last act, as `co hook post` tells Claude Code of it.
 
 use std::{
+    collections::BTreeSet,
     error::Error,
     fs,
     io::Write as _,
@@ -32,15 +33,26 @@ use co_fixtures::member_name;
 use co_messages::{
     envelope::{
         EndedRoute,
+        PostAsk,
         PostRoute,
         StandsRoute,
     },
-    messages::record::Wake,
+    messages::{
+        left_open::LeftOpen,
+        record::Wake,
+    },
     queue::{
         Item,
         OpenRoute,
     },
 };
+use co_review::fresh::{
+    Due,
+    FreshRoute,
+    Over,
+    TookRow,
+};
+use co_store::order::Subtask;
 use co_watch::calls::HearRoute;
 use jiff::Timestamp;
 use serde::{
@@ -63,6 +75,8 @@ type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 const CONVERSATION: &str = "5f1c-a7";
 /// A call that is the turn's last act.
 const LAST: &str = "cd /work && co pr hand https://github.com/acme/shop/pull/7 --last";
+/// What each call prints: the link of a workflow's run.
+const RUN: &str = "https://github.com/acme/shop/actions/runs/7";
 
 /// What Claude Code reads of the hook.
 #[derive(Default, Deserialize)]
@@ -82,12 +96,24 @@ struct Added {
 /// How long the call took whose hook runs.
 const TOOK: Duration = Duration::from_secs(60);
 
+/// What a hook asks the daemon.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Ask {
+    Post(PostAsk),
+    Other(IgnoredAny),
+}
+
 /// A member's home and the company's store.
 struct Desk {
     home: TempDir,
     tasks: TempDir,
     /// The routes that the daemon was asked, in this order.
     asked: Arc<Mutex<Vec<String>>>,
+    /// What leaves the member's conversation to nobody, as the daemon says.
+    due: Arc<Mutex<Option<Due>>>,
+    /// What it was asked for messages, in this order.
+    posts: Arc<Mutex<Vec<PostAsk>>>,
 }
 
 /// What the daemon says of a review that is open to the member.
@@ -105,6 +131,8 @@ impl Desk {
             home: short_home(),
             tasks: tempfile::tempdir()?,
             asked: Arc::default(),
+            due: Arc::default(),
+            posts: Arc::default(),
         };
         fs::create_dir_all(desk.tasks.path().join("T-0001"))?;
         if let Some(open) = open {
@@ -112,16 +140,21 @@ impl Desk {
                 home: desk.home.path(),
                 tasks: desk.tasks.path(),
             };
-            let asked = Arc::clone(&desk.asked);
-            stand_in.serve(move |request: Request<IgnoredAny>| {
+            let (asked, due) = (Arc::clone(&desk.asked), Arc::clone(&desk.due));
+            let posts = Arc::clone(&desk.posts);
+            stand_in.serve(move |request: Request<Ask>| {
                 let answer = match request.route.as_str() {
                     OpenRoute::NAME => Answer::of(&open),
                     StandsRoute::NAME => Answer::of(&None::<String>),
                     EndedRoute::NAME => Answer::of(&()),
                     HearRoute::NAME => Answer::of(&review),
+                    FreshRoute::NAME => Answer::of(&*due.lock().expect("what is due")),
                     _ => Answer::refused("no such route"),
                 };
                 asked.lock().expect("the routes").push(request.route);
+                if let Ask::Post(post) = request.ask {
+                    posts.lock().expect("the posts").push(post);
+                }
                 answer
             });
         }
@@ -140,13 +173,47 @@ impl Desk {
         Ok(lines.note_last(&conversation, Timestamp::now() - ago)?)
     }
 
+    /// The chat goes on with a row in another conversation, once `unsummed` have their summaries.
+    fn moves(&self, unsummed: Vec<Subtask>) -> Outcome {
+        *self.due.lock().expect("what is due") = Some(Due {
+            over: Over::Took(TookRow {
+                row: "T-0001/Page".parse()?,
+                at: Timestamp::UNIX_EPOCH.into(),
+                back: false,
+            }),
+            unsummed,
+            summed: None,
+            open: Vec::new(),
+            read: Vec::new(),
+            left_open: LeftOpen::default(),
+        });
+        Ok(())
+    }
+
+    /// What `co hook prompt` says beside `prompt`, as it stands.
+    fn prompted(&self, prompt: &str) -> Outcome<String> {
+        let input = format!(
+            r#"{{"session_id":"{CONVERSATION}","hook_event_name":"UserPromptSubmit","prompt":"{prompt}"}}"#
+        );
+        Ok(String::from_utf8(self.runs("prompt", &input)?)?)
+    }
+
     /// What `hook` says after `command`, called by the subagent `agent` or on the main thread.
     fn says(&self, hook: &str, command: &str, agent: Option<&str>) -> Outcome<Said> {
         let agent = agent.map_or_else(String::new, |id| format!(r#""agent_id":"{id}","#));
         let input = format!(
-            r#"{{"session_id":"{CONVERSATION}",{agent}"hook_event_name":"PostToolUse","tool_name":"Bash","tool_use_id":"toolu_1","duration_ms":{},"tool_input":{{"command":"{command}"}},"tool_response":{{"stdout":"done"}}}}"#,
+            r#"{{"session_id":"{CONVERSATION}",{agent}"hook_event_name":"PostToolUse","tool_name":"Bash","tool_use_id":"toolu_1","duration_ms":{},"tool_input":{{"command":"{command}"}},"tool_response":{{"stdout":"{RUN}"}}}}"#,
             TOOK.as_millis()
         );
+        let said = self.runs(hook, &input)?;
+        match said.is_empty() {
+            true => Ok(Said::default()),
+            false => Ok(serde_json::from_slice(&said)?),
+        }
+    }
+
+    /// What `hook` prints for `input`.
+    fn runs(&self, hook: &str, input: &str) -> Outcome<Vec<u8>> {
         let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
             .args(["hook", hook])
             .env("HOME", self.home.path())
@@ -159,11 +226,7 @@ impl Desk {
         let mut stdin = child.stdin.take().ok_or("no standard input")?;
         stdin.write_all(input.as_bytes())?;
         drop(stdin);
-        let said = child.wait_with_output()?.stdout;
-        match said.is_empty() {
-            true => Ok(Said::default()),
-            false => Ok(serde_json::from_slice(&said)?),
-        }
+        Ok(child.wait_with_output()?.stdout)
     }
 
     /// Whether the turn goes on after `command`, as [`Desk::says`] of the hook of a call that worked.
@@ -284,5 +347,106 @@ fn a_call_that_ends_behind_the_last_act_is_told_no_message() -> Outcome {
     held.went_through(Duration::ZERO)?;
     assert!(held.goes_on(LAST, None)?);
     assert!(is_posted(&held)?);
+    Ok(())
+}
+
+/// The unread message `M-0001`, whose text `landed` in a transcript.
+fn unread(wake: Wake, landed: bool) -> Outcome<Item> {
+    Ok(Item::Unread {
+        id: "M-0001".parse()?,
+        from: member_name("dev-2"),
+        at: "2026-12-17T18:00:00+00:00".parse()?,
+        wake,
+        quiet: wake == Wake::Ride,
+        landed: landed.then(|| "/work/transcript.jsonl".into()),
+    })
+}
+
+/// The next conversation reads what comes from now on. Breaks: ask for `--last`; post a message to the conversation that is left, or
+/// go on over one; or end the turn over a message that a call beside the take brought, over a summary that is due, or where the
+/// chat stays.
+#[test]
+fn a_take_that_moves_the_chat_ends_the_turn_by_itself() -> Outcome {
+    let row: Subtask = "T-0001/Menu".parse()?;
+    for (take, landed, unsummed, ends) in [
+        ("co take T-0001 Page", false, Some(Vec::new()), true),
+        ("co pr take acme/shop#8", false, Some(Vec::new()), true),
+        ("co take T-0001 Page", true, Some(Vec::new()), false),
+        ("co take T-0001 Page", false, Some(vec![row]), false),
+        ("co take T-0001 Page", false, None, false),
+    ] {
+        let desk = Desk::open(Some(vec![unread(Wake::Now, landed)?]))?;
+        if let Some(unsummed) = unsummed.clone() {
+            desk.moves(unsummed)?;
+        }
+        assert!(desk.goes_on(take, None)?, "{take}: it was refused");
+        desk.asked();
+        desk.went_through(Duration::ZERO)?;
+        let case = format!("{take}, landed: {landed}, {unsummed:?}");
+        assert_eq!(desk.goes_on(take, None)?, !ends, "{case}");
+        let asked = desk.asked();
+        let posts = asked.iter().any(|route| route == PostRoute::NAME);
+        assert!(!(ends && posts), "{case}: {asked:?}");
+    }
+    Ok(())
+}
+
+/// A prompt of the mod's can wait behind a turn that reads what it names. Breaks: begin a turn for it; or drop one that names a
+/// message which is unread or an open ask, one beside which something new waits, one of a person's, or any where the daemon is
+/// silent.
+#[test]
+fn a_prompt_whose_messages_are_read_begins_no_turn() -> Outcome {
+    let of_mod = "1 company messages for you: M-0001 from dev-2. Their text is beside this prompt, or comes with your next tool call.";
+    let of_other = of_mod.replace("M-0001", "M-0002");
+    let of_person = format!("Why did I get this? {of_mod}");
+    let of_both = format!("{of_mod} And what of the menu?");
+    let ask = Item::Ask {
+        id: "M-0001".parse()?,
+        from: member_name("dev-2"),
+        at: "2026-12-17T18:00:00+00:00".parse()?,
+        review: None,
+        left: Vec::new(),
+    };
+    for (open, prompt, begins) in [
+        (Some(Vec::new()), of_mod, false),
+        (Some(vec![unread(Wake::Ride, false)?]), &of_other, false),
+        (Some(vec![unread(Wake::Ride, false)?]), of_mod, true),
+        (Some(vec![unread(Wake::Now, false)?]), &of_other, true),
+        (Some(vec![ask]), of_mod, true),
+        (Some(Vec::new()), &of_person, true),
+        (Some(Vec::new()), &of_both, true),
+        (None, of_mod, true),
+    ] {
+        let case = format!("{open:?}: {prompt}");
+        let said = Desk::open(open)?.prompted(prompt)?;
+        assert_eq!(
+            !said.contains(r#""decision":"block""#),
+            begins,
+            "{case}: {said}"
+        );
+    }
+    Ok(())
+}
+
+/// The daemon tells the end of a workflow's run to the member whose call started it, and hears of the start here alone. Breaks:
+/// ask nothing behind the last act, and nobody hears of the run's end; or leave room for a message, which nobody reads there.
+#[test]
+fn a_run_started_beside_the_last_act_is_told_without_room_for_a_message() -> Outcome {
+    let desk = Desk::open(Some(Vec::new()))?;
+    desk.went_through(Duration::ZERO)?;
+    assert!(!desk.goes_on(LAST, None)?);
+
+    // The last act asked for itself.
+    desk.posts.lock().expect("the posts").clear();
+
+    let conversation: Conversation = CONVERSATION.parse()?;
+    Lines::of(&Home::at(desk.home.path())).note_start(&conversation)?;
+    desk.goes_on("gh workflow run deploy.yml -R acme/shop", None)?;
+    let mut posts = mem::take(&mut *desk.posts.lock().expect("the posts"));
+    let [post] = posts.as_mut_slice() else {
+        return Err(format!("not one ask: {posts:?}").into());
+    };
+    assert_eq!(post.runs, BTreeSet::from([RUN.parse()?]));
+    assert!(!post.room.take("a"), "{:?}", post.room);
     Ok(())
 }

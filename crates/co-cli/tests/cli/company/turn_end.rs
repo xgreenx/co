@@ -215,6 +215,47 @@ fn a_turn_ends_where_the_next_piece_goes_on_in_another_conversation() {
     );
 }
 
+/// The review that the chat goes on with answers its own ask, in its own conversation. Breaks: hold the turn over that ask; or let it
+/// end over one that another review answers, or while the chat goes on with a row.
+#[test]
+fn the_ask_of_a_review_holds_no_chat_that_goes_on_with_it() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-9", "developer");
+    let ends = |over: Over, asked: &str| {
+        let seat = TookSeat {
+            change: pull(URL).into(),
+            at: Timestamp::UNIX_EPOCH.into(),
+        };
+        let mut queue = post.1.lock().expect("the queue");
+        queue.due = Some(Due {
+            over,
+            ..seat.into()
+        });
+        queue.open = vec![review_ask("M-0011", "developer", asked)];
+        drop(queue);
+        let input = r#"{"hook_event_name": "Stop", "session_id": "claude-dev-9"}"#;
+        let ran = case.co("dev-9", &["hook", "stop"], input);
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        !ran.out.contains("M-0011")
+    };
+    let seat = Over::Seat(TookSeat {
+        change: pull(URL).into(),
+        at: Timestamp::UNIX_EPOCH.into(),
+    });
+    let row = Over::Took(TookRow {
+        row: Subtask {
+            task: case.task.parse().expect("a task"),
+            row: "B".to_owned(),
+        },
+        at: Timestamp::UNIX_EPOCH.into(),
+        back: false,
+    });
+    assert!(ends(seat.clone(), URL));
+    assert!(!ends(seat, "https://github.com/acme/shop/pull/8"));
+    assert!(!ends(row, URL));
+}
+
 /// Breaks: end the turn without a word of the command that keeps the chat from its next piece; tell a member of it that goes on
 /// with nothing; or tell it again at the end that follows, and the turn never ends.
 #[test]

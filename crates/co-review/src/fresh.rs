@@ -544,8 +544,7 @@ impl Due {
         let over = &self.over;
         if self.is_summed() {
             return format!(
-                "You {over}, and no row lacks a summary. End your turn now: `co` clears this conversation by \
-                 itself."
+                "You {over}, and no row needs a summary of you. End your turn now: `co` goes on by itself."
             );
         }
         let next = match over {
@@ -945,7 +944,7 @@ impl FreshStart<'_> {
 
     /// The rows that `session` worked on in its conversation, or that this was given, and has still, without a summary of what
     /// it did last, and when it wrote the newest of the others. One that ended with its merge needs none, nor does the next
-    /// piece.
+    /// piece, nor any row of an exchanged chat: its conversation is stored, and summed up before the cache lets go of it.
     fn summed_in(
         &self,
         store: &ReadStore,
@@ -974,6 +973,8 @@ impl FreshStart<'_> {
                 rows.entry(row.clone()).or_insert(given.since);
             }
         }
+        let member = self.roster.by_session(session);
+        let is_stored = member.is_some_and(|member| self.is_exchanged(member));
         let mut unsummed = Vec::new();
         let mut summed = None;
         for (row, wrote) in rows {
@@ -993,6 +994,7 @@ impl FreshStart<'_> {
             let last = task.summaries.get(&row.row).map(|summary| summary.at);
             match last.filter(|at| *at >= wrote && Some(*at) >= since) {
                 Some(at) => summed = summed.max(Some(at)),
+                None if is_stored => {}
                 // Its request says what was done, and nobody goes on with it.
                 None if planned.is_some_and(Row::done)
                     && task.merged_rows(None).contains_key(row.row.as_str()) => {}

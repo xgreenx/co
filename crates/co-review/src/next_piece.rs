@@ -15,6 +15,7 @@ use co_core::{
 };
 use co_store::{
     Label,
+    order::Subtask,
     roster::Member,
     task::Tasks as _,
 };
@@ -28,7 +29,10 @@ use serde::{
 };
 
 use crate::{
-    at_rest::Moves,
+    at_rest::{
+        GoesBack,
+        Moves,
+    },
     at_work::{
         AtRest,
         SENT_BACK,
@@ -134,6 +138,8 @@ pub struct NextPiece {
     pub decided: WholeTask,
     /// Why its member is free.
     pub rest: AtRest,
+    /// The row, where its member has it already and its chat runs another conversation than the row's own.
+    pub elsewhere: Option<Subtask>,
 }
 
 impl NextPiece {
@@ -157,6 +163,7 @@ impl fmt::Display for NextPiece {
             free,
             decided,
             rest,
+            elsewhere,
         } = self;
         let FreeRow { task, row, .. } = free;
         write!(f, "{rest}\nYour next piece, which nothing holds: ")?;
@@ -168,9 +175,13 @@ impl fmt::Display for NextPiece {
             None => write!(f, "{free}")?,
         }
         write!(f, "\n{decided}")?;
+        let go_on = elsewhere.as_ref().map_or_else(
+            || "Go on with it now".to_owned(),
+            |row| GoesBack(row).to_string(),
+        );
         write!(
             f,
-            "Go on with it now. If it can't start, tell your team lead what it waits for and end the turn: it is not \
+            "{go_on}. If it can't start, tell your team lead what it waits for and end the turn: it is not \
              named again today. {SENT_BACK}"
         )
     }
@@ -336,12 +347,15 @@ impl Company<'_> {
         let Some(free) = next else {
             return Ok(None);
         };
+        let taken = free.row.taker().map(|_| free.subtask()).transpose()?;
+        let elsewhere = self.elsewhere((member, &roster), taken)?.into_keys().next();
         let task = self.store.shared(&free.task)?;
         let decided = self.decided_for_all(&task);
         Ok(Some(NextPiece {
             free,
             decided,
             rest,
+            elsewhere,
         }))
     }
 
