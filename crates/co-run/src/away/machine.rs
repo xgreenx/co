@@ -99,7 +99,7 @@ static TAKEN: LazyLock<Regex> =
 
 /// How much of its memory one run may take, in percent. Two at their limit still fit into what the runs may take together; three
 /// may not.
-pub(super) const MEMORY: u8 = 40;
+pub(crate) const MEMORY: u8 = 40;
 /// How the log begins once the machine works on the job; the commit follows.
 const BEGUN: &str = "away: on the other machine, commit ";
 
@@ -172,7 +172,7 @@ impl Machine {
     }
 
     /// The call of ssh that starts the program built from `co` on the machine that `folder` describes. One that has none says so.
-    pub(super) fn starts(folder: &Path, co: &Sha) -> Result<Vec<String>, Stays> {
+    pub(crate) fn starts(folder: &Path, co: &Sha) -> Result<Vec<String>, Stays> {
         let program = format!("programs/{co}/co");
         Machine::ssh(
             folder,
@@ -209,7 +209,7 @@ impl Machine {
         Ok(call)
     }
 
-    pub(super) fn by(call: Reach) -> Machine {
+    pub(crate) fn by(call: Reach) -> Machine {
         Machine {
             call,
             // The files go over before it. A machine that does not answer ends the call within seconds.
@@ -295,7 +295,7 @@ pub(crate) struct Opened<'m> {
 }
 
 /// Why a job has no end of its own.
-pub(super) enum Unrun {
+pub(crate) enum Unrun {
     /// The machine lacks the program of this version, and has taken nothing.
     Lacks,
     /// Anything else.
@@ -319,7 +319,7 @@ impl Opened<'_> {
     ) -> Result<Vec<Result<Ended, Stays>>, Stays> {
         let machine = self.machine;
         let asks = || Asks::Run(job.command.clone());
-        match self.asks(job, asks(), files, waits, parts) {
+        match self.asks((job, asks()), files, waits, parts) {
             Ok(ends) => return Ok(ends),
             Err(Unrun::Stays(why)) => return Err(why),
             Err(Unrun::Lacks) => {}
@@ -331,7 +331,7 @@ impl Opened<'_> {
         let stands = Waits::at(waits);
         machine.call.installs()?;
         drop(stands);
-        let again = machine.call()?.asks(job, asks(), files, waits, parts);
+        let again = machine.call()?.asks((job, asks()), files, waits, parts);
         again.map_err(|why| match why {
             Unrun::Lacks => Stays::here("the other machine still lacks this version"),
             Unrun::Stays(why) => why,
@@ -339,10 +339,9 @@ impl Opened<'_> {
     }
 
     /// Has the machine do `asks`, for the names of `job`.
-    pub(super) fn asks(
+    pub(crate) fn asks(
         self,
-        job: &Job,
-        asks: Asks,
+        (job, asks): (&Job, Asks),
         files: &dyn Carries,
         waits: &Path,
         parts: &mut [Part<'_>],

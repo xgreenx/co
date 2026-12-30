@@ -25,7 +25,7 @@ installs
 [ "$SECONDS" -lt 5 ] || fails "it was built twice"
 
 cd "$own/loom"
-printf '[package]\nname = "loom"\nversion = "0.1.0"\nedition = "2024"\n' > Cargo.toml
+printf '[workspace]\n[package]\nname = "loom"\nversion = "0.1.0"\nedition = "2024"\n' > Cargo.toml
 printf 'pub fn adds(a: u8) -> u8 {\n    a + 1\n}\n\n#[test]\nfn one_more() {\n    assert_eq!(adds(1), 2);\n}\n' > src/lib.rs
 printf '/target\n' > .gitignore
 export GIT_AUTHOR_NAME=ada GIT_AUTHOR_EMAIL=ada@localhost GIT_COMMITTER_NAME=ada GIT_COMMITTER_EMAIL=ada@localhost

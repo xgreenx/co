@@ -227,8 +227,7 @@ impl Reads<'_> {
         let mut log = Vec::new();
         let machine = Machine::by(Reach::Program(self.program.clone()));
         let ends = machine.call()?.asks(
-            &job,
-            Asks::Read(wanted.reading()),
+            (&job, Asks::Read(wanted.reading())),
             &files,
             &folder.path().join("waits"),
             &mut [Part {
@@ -258,7 +257,7 @@ impl Reads<'_> {
 impl Away<'_> {
     /// The tree of `held` where its files may go to the company's own machine: GitHub shows them to strangers, or the search
     /// before a push passes what it changes. All of a private repository's is searched, once for each commit.
-    pub(super) fn clears(&self, held: &Held<'_>) -> Result<Sha, Stays> {
+    pub(crate) fn clears(&self, held: &Held<'_>) -> Result<Sha, Stays> {
         let Held {
             repo,
             git_dir,

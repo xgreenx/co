@@ -7,7 +7,6 @@ use std::{
 
 use co_core::{
     Command,
-    CommandRunner,
     Env,
     Sha,
 };

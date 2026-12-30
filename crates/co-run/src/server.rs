@@ -26,6 +26,7 @@ use std::{
         PathBuf,
     },
     process::Command,
+    slice,
     sync::mpsc::{
         self,
         RecvTimeoutError,
@@ -72,8 +73,6 @@ use place::Place;
 
 /// The exit code of an order that never runs here.
 const NEVER: u8 = 2;
-/// How long until a run that waits for one of several locks tries them again.
-const TRIES: Duration = Duration::from_secs(1);
 
 /// Why an order did not run to an end of its own.
 #[derive(Debug, thiserror::Error)]
@@ -153,43 +152,33 @@ impl<R: Read> Caller<R> {
         writeln!(self.output, "{line}").map_err(ServerError::Caller)
     }
 
-    /// Takes one of `locks` that no other has, and says each `says` that all are taken.
-    fn one_of(&mut self, locks: &[PathBuf], says: Duration) -> Result<File, ServerError> {
-        let mut told: Option<Instant> = None;
-        // Nothing tells which of them is let go first, so all are tried again and again.
-        loop {
-            for path in locks {
-                let lock = File::create(path).map_err(ServerError::at(path))?;
-                match lock.try_lock() {
-                    Ok(()) => return Ok(lock),
-                    Err(TryLockError::WouldBlock) => {}
-                    Err(TryLockError::Error(error)) => {
-                        return Err(ServerError::at(path)(error));
-                    }
+    /// Takes the first of the locks at `paths` that no other has, and says each `says` that all are taken.
+    fn one_of(&mut self, paths: &[PathBuf], says: Duration) -> Result<File, ServerError> {
+        let mut taken = Vec::new();
+        for path in paths {
+            let lock = File::create(path).map_err(ServerError::at(path))?;
+            match lock.try_lock() {
+                Ok(()) => return Ok(lock),
+                Err(TryLockError::WouldBlock) => taken.push((path.clone(), lock)),
+                Err(TryLockError::Error(error)) => {
+                    return Err(ServerError::at(path)(error));
                 }
             }
-            if told.is_none_or(|told| told.elapsed() >= says) {
-                self.says(WAITS_ONE)?;
-                told = Some(Instant::now());
-            }
-            thread::sleep(TRIES.min(says));
-        }
-    }
-
-    /// Takes the lock of `path`, and says each `says` that another has it.
-    fn turn(&mut self, path: &Path, says: Duration) -> Result<File, ServerError> {
-        let lock = File::create(path).map_err(ServerError::at(path))?;
-        match lock.try_lock() {
-            Ok(()) => return Ok(lock),
-            Err(TryLockError::WouldBlock) => {}
-            Err(TryLockError::Error(error)) => return Err(ServerError::at(path)(error)),
         }
         let (told, tells) = mpsc::sync_channel(1);
-        thread::spawn(move || told.send(lock.lock().map(|()| lock)));
+        for (path, lock) in taken {
+            let told = told.clone();
+            // One that comes later finds nobody who waits, and lets its lock go.
+            thread::spawn(move || {
+                let locked = lock.lock().map(|()| lock);
+                told.send(locked.map_err(ServerError::at(&path)))
+            });
+        }
+        drop(told);
         loop {
             self.says(WAITS_ONE)?;
             match tells.recv_timeout(says) {
-                Ok(lock) => return lock.map_err(ServerError::at(path)),
+                Ok(lock) => return lock,
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return Err(ServerError::Left),
             }
@@ -331,7 +320,7 @@ impl Server {
         }
         let place = Place::of(&self.home.join("work"), &order);
         fs::create_dir_all(&place.all).map_err(ServerError::at(&place.all))?;
-        let lock = caller.turn(&place.lock, self.says)?;
+        let lock = caller.one_of(slice::from_ref(&place.lock), self.says)?;
         // By its age an old folder is found.
         lock.set_modified(SystemTime::now())
             .map_err(ServerError::at(&place.lock))?;

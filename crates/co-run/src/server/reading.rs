@@ -13,10 +13,7 @@ use std::{
         File,
     },
     io,
-    path::{
-        Path,
-        PathBuf,
-    },
+    path::PathBuf,
     process::Command,
 };
 

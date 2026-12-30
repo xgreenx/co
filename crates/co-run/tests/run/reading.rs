@@ -6,16 +6,16 @@ use std::{
         self,
         File,
     },
+    io::{
+        BufRead as _,
+        BufReader,
+    },
     path::{
         Path,
         PathBuf,
     },
     process::Command,
     thread,
-    time::{
-        Duration,
-        Instant,
-    },
 };
 
 use co_core::{
@@ -221,7 +221,7 @@ fn a_link_in_the_place_of_an_answer_is_none() -> Outcome {
 /// Breaks: read more than four commits at once; or have the fourth one wait.
 #[test]
 fn four_commits_are_read_at_a_time() -> Outcome {
-    let there = There::of(SETTINGS, ("a.txt", b"a\n"))?;
+    let mut there = There::of(SETTINGS, ("a.txt", b"a\n"))?;
     fs::create_dir_all(there.readings(""))?;
     let holds = |one: u8| -> Outcome<File> {
         let lock = File::create(there.readings(&format!("lock.{one}")))?;
@@ -234,19 +234,23 @@ fn four_commits_are_read_at_a_time() -> Outcome {
         .collect::<Outcome<Vec<_>>>()?;
     there.reads("main", &["--part=1h"])??;
     held.push(holds(4)?);
-    let (made, second) = (there.readings("acme.tool/two.made/lints"), ["--part=2h"]);
+    let said = there.world.at("said");
+    assert!(Command::new("mkfifo").arg(&said).status()?.success());
+    let call = there.program.join("' '");
+    let tells = format!("set -o pipefail; '{call}' | tee '{}'", said.display());
+    there.program = ["/bin/bash", "-c", &tells].map(str::to_owned).into();
+    let second = ["--part=2h"];
     thread::scope(|scope| {
         let fifth = scope.spawn(|| {
             let read = there.reads("two", &second);
             read.map_err(|error| error.to_string())
         });
-        let until = Instant::now() + Duration::from_secs(20);
-        while !made.exists() && Instant::now() < until {
-            thread::sleep(Duration::from_millis(5));
-        }
-        thread::sleep(Duration::from_millis(200));
+        let mut lines = BufReader::new(File::open(&said).expect("a pipe")).lines();
+        let waits = lines.any(|line| line.is_ok_and(|line| line == "waits 1"));
+        assert!(waits, "it did not wait for a place");
         assert!(!there.readings("acme.tool/two.made/begun").exists());
         held.swap_remove(1);
+        lines.for_each(drop);
         assert_eq!(fifth.join().expect("no panic"), Ok(Ok(())));
     });
     Ok(())
@@ -265,14 +269,14 @@ fn a_machine_that_lacks_the_program_gets_it_once() -> Outcome {
     there.program = ["/bin/bash", "-c", &lacks].map(str::to_owned).into();
     assert_eq!(there.given(&[])?, Ok(None));
     let on = (&System::default() as &dyn CommandRunner, None);
+    let brought = |came, brings: bool| {
+        let laid = brings.then(|| fs::write(&stands, ""));
+        laid.transpose().expect("a file");
+        came
+    };
     let reads = |came: Result<(), Stays>, brings: bool| {
         there.asked(on, ("main", &[]), |reads, wanted| {
-            reads.read(wanted, || {
-                if brings {
-                    fs::write(&stands, "").expect("a file");
-                }
-                came
-            })
+            reads.read(wanted, || brought(came, brings))
         })
     };
     let full = Err(Stays::Here("no space is left".to_owned()));
