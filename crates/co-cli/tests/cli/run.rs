@@ -3036,7 +3036,11 @@ fn a_light_command_starts_the_copy_of_the_folder_s_toolchain() {
 /// before the toolchain's.
 #[test]
 fn a_light_command_keeps_to_the_toolchain() {
-    let case = Case::new();
+    let (company, case) = Case::scripted("");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    fs::write(&lanes, format!("by_hand = [\"cargo fmt\"]\n{settings}"))
+        .expect("the settings");
     let real = Path::new(env!("CARGO"));
     for name in ["cargo", "rustc"] {
         let program = case.path(&format!(".rustup/toolchains/{STABLE}/bin/{name}"));
