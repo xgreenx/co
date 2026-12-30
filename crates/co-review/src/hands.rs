@@ -605,8 +605,8 @@ impl Giver<'_> {
         let staff = self.store.roster().map_err(|error| unread(&error))?;
         let plan = self.store.plan(&task.id).map_err(|error| unread(&error))?;
         let own = task.name_of(task.member_id(self.asking.member.as_str()), &staff);
-        let mut rows = plan.rows().iter().filter(|row| row.id() == id);
-        match rows.any(|row| task.is_taken_by(row, own)) {
+        let takes = |row: &Row| row.id() == id && task.is_taken_by(row, own);
+        match plan.rows().iter().any(takes) {
             true => Ok(()),
             false => Err(self.theirs(&task, format!("row {id}"))),
         }
