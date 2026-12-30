@@ -331,3 +331,40 @@ fn a_review_keeps_its_summary_and_its_holder_once_a_request_shows_it()
     }
     Ok(())
 }
+
+/// Breaks: tell the work on another row than the command names; drop the review from which a run names a row; or look for the
+/// member by its session, which no command names.
+#[test]
+fn a_command_is_started_from_what_its_conversation_was_begun_for()
+-> Result<(), Box<dyn Error>> {
+    let own = "local_developer";
+    let (work, review) = ("developer/work/T-0001/Menu", "developer/review/C-0001");
+    let from = |begun: &str,
+                row: Option<&str>|
+     -> Result<Option<String>, Box<dyn Error>> {
+        let lines = [
+            format!(
+                r#"{{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "{own}", "name": "dry-developer", "role": "developer"}}"#
+            ),
+            format!(
+                r#"{{"v": 1, "kind": "began", "at": "2026-12-17T10:34:00+00:00", "session": "{own}", "conversation": "c-1", "empty": true}}"#
+            ),
+            format!(
+                r#"{{"v": 1, "kind": "holds", "at": "2026-12-17T10:35:00+00:00", "session": "{own}", "conversation": "c-1", "actions": ["{begun}"], "begun": true}}"#
+            ),
+        ];
+        let roster: Roster = format!("{}\n", lines.join("\n")).parse()?;
+        let task = "T-0001".parse()?;
+        let action = roster.started_from("dry-developer", row.map(|row| (&task, row)));
+        Ok(action.map(ToString::to_string))
+    };
+    for (begun, row, told) in [
+        (work, None, Some(work)),
+        (work, Some("Menu"), Some(work)),
+        (work, Some("Till"), None),
+        (review, Some("Menu"), Some(review)),
+    ] {
+        assert_eq!(from(begun, row)?.as_deref(), told, "{begun} {row:?}");
+    }
+    Ok(())
+}

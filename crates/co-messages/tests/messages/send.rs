@@ -113,10 +113,13 @@ use co_messages::{
         Server,
     },
 };
-use co_store::roster::{
-    Directory,
-    Former,
-    Session,
+use co_store::{
+    roster::{
+        Directory,
+        Former,
+        Session,
+    },
+    settings::SettingsSet,
 };
 use jiff::{
     SignedDuration,
@@ -146,7 +149,7 @@ const CALLER: Caller = Caller {
 const BOUND: Duration = Duration::from_secs(10);
 
 /// The company: standing developers, a reviewer and a performance engineer, and a task's tester who stands on no
-/// staff.
+/// staff. Each leads a task too, so each is written to by name.
 fn directory() -> Directory {
     let names = [
         (ME, "me"),
@@ -161,6 +164,10 @@ fn directory() -> Directory {
         ("reviewer", vec![REVIEWER]),
         ("performance-engineer", vec![PERFORMANCE]),
         ("tester", vec![HOLDER]),
+        (
+            "team-lead",
+            vec![ME, DEV_A, DEV_B, REVIEWER, PERFORMANCE, HOLDER],
+        ),
     ];
     Directory {
         names: names
@@ -197,6 +204,14 @@ struct Fixed(Mutex<Reach>);
 impl Staff for Fixed {
     fn reach(&self) -> Result<Reach, Refusal> {
         Ok(self.0.lock().unwrap_or_else(|e| panic!("{e}")).clone())
+    }
+
+    /// Every chat but one in another program changes its conversation.
+    fn exchanged(&self, _: &SettingsSet) -> Result<BTreeSet<String>, Refusal> {
+        let directory = self.reach()?.directory;
+        let staff = directory.staff.keys();
+        let exchanged = staff.filter(|member| !directory.launched.contains(*member));
+        Ok(exchanged.cloned().collect())
     }
 }
 
@@ -455,6 +470,33 @@ fn a_message_to_a_name_is_logged_to_its_session_from_the_daemons_first_id() {
     );
 }
 
+/// Break: send its asker to a research, which no conversation of that member is ever begun for.
+#[test]
+fn a_worker_in_another_program_is_asked_by_a_row_of_its_own() {
+    let desk = Desk::new();
+    let directory = |change: &dyn Fn(&mut Directory)| {
+        let mut reach = desk.staff.0.lock().unwrap_or_else(|e| panic!("{e}"));
+        change(Arc::make_mut(&mut reach.directory));
+    };
+    directory(&|directory| {
+        directory.roles.remove("team-lead");
+    });
+    let writes = || {
+        let outgoing = Outgoing::notice("dev-a", "Read this.".to_owned());
+        desk.send_as(&outgoing).expect_err("a worker by name")
+    };
+    let refused = writes();
+    assert!(refused.contains("developer/research/"), "{refused}");
+    directory(&|directory| {
+        directory.launched.insert(DEV_A.to_owned());
+    });
+    let refused = writes();
+    assert!(
+        refused.contains("`only dev-a`") && !refused.contains("research"),
+        "{refused}"
+    );
+}
+
 /// Citeid: a message citing ids answers those one of its recipients cannot open: one neither sent by nor to it, and
 /// one never sent; one sent to the recipient opens. The message is logged either way. Break: answer no id.
 #[test]
@@ -552,6 +594,7 @@ fn a_role_with_no_standing_member_reaches_every_holder() {
 fn a_recipient_with_no_session_id_is_refused_and_nothing_is_logged() {
     let desk = Desk::new();
     desk.holds("aud-1", "auditor");
+    desk.holds("aud-1", "team-lead");
     let refused = desk.ask("auditor", "hello").err().unwrap_or_default();
     assert!(
         refused.starts_with("recipient aud-1 has no session id"),
@@ -1272,7 +1315,7 @@ fn a_message_on_a_fenced_repository_passes_over_its_member() {
     assert_eq!(
         none.ask("reviewer", "look at o/deployment").map(|_| ()),
         Err(
-            "no standing reviewer takes this: rev-1 takes nothing on o/deployment (a test); send it to a member by name."
+            "no standing reviewer takes this: rev-1 takes nothing on o/deployment (a test); send it to the manager."
                 .to_owned()
         )
     );
@@ -1320,6 +1363,7 @@ fn a_message_to_a_role_the_company_lacks_goes_to_its_manager() {
         (vec!["local_boss".to_owned()], MessageId::DAEMON)
     );
     desk.holds("local_rel", "release-operator");
+    desk.holds("local_rel", "team-lead");
     let sent = asked(&desk).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(sent.sessions(), ["local_rel"]);
 
@@ -1329,33 +1373,36 @@ fn a_message_to_a_role_the_company_lacks_goes_to_its_manager() {
     assert!(refused.is_err(), "{refused:?}");
 }
 
-/// A message to a reviewer the company lacks goes to a developer other than its sender, who reviews instead, and to the
-/// manager where there is none. Break: let the manager have a missing reviewer's duties, or keep the sender among the
-/// developers.
+/// A message to a reviewer the company lacks goes to the manager where no developer but its sender reviews instead, and else
+/// names the place of a question to a developer. Breaks: let the manager have a missing reviewer's duties; keep the sender
+/// among the developers; or let the missing role be a way to a developer by name.
 #[test]
-fn a_message_to_a_missing_reviewer_goes_to_who_reviews_instead() {
+fn a_message_to_a_missing_reviewer_reaches_no_developer_by_name() {
     for (roles, developers, hears) in [
-        (
-            &["manager", "developer"][..],
-            &["local_dev"][..],
-            "local_dev",
-        ),
-        (
-            &["manager", "developer"][..],
-            &[ME, "local_dev"][..],
-            "local_dev",
-        ),
-        (&["manager", "developer"][..], &[ME][..], "local_boss"),
-        (&["manager"][..], &[][..], "local_boss"),
+        (&["manager", "developer"][..], &["local_dev"][..], None),
+        (&["manager", "developer"][..], &[ME, "local_dev"][..], None),
+        (&["manager", "developer"][..], &[ME][..], Some("local_boss")),
+        (&["manager"][..], &[][..], Some("local_boss")),
     ] {
         let desk = Desk::with_roles(roles);
         desk.holds("local_boss", "manager");
         for developer in developers {
             desk.holds(developer, "developer");
+            let mut reach = desk.staff.0.lock().unwrap_or_else(|e| panic!("{e}"));
+            let staff = &mut Arc::make_mut(&mut reach.directory).staff;
+            staff.insert((*developer).to_owned(), "developer".to_owned());
         }
-        let sent = desk
-            .ask("reviewer", "who reads this pull request?")
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(sent.sessions(), [hears], "{roles:?} {developers:?}");
+        let sent = desk.ask("reviewer", "who reads this pull request?");
+        match hears {
+            Some(hears) => {
+                let sent = sent.unwrap_or_else(|e| panic!("{e}"));
+                assert_eq!(sent.sessions(), [hears], "{roles:?} {developers:?}");
+            }
+            None => {
+                let refused = sent.map(|sent| sent.sessions());
+                let refused = refused.expect_err("a developer by name");
+                assert!(refused.contains("developer/research/"), "{refused}");
+            }
+        }
     }
 }

@@ -25,6 +25,7 @@ use co_core::{
     At,
     Body,
     CommandRunner,
+    CompanyRoles,
     Event,
     Home,
     Left,
@@ -48,6 +49,8 @@ use co_store::{
     OwnerCell,
     Row,
     Waits,
+    action::Action,
+    order::Subtask,
     raised::{
         Stands,
         TaskQuestions,
@@ -79,6 +82,7 @@ use crate::{
         Duty,
         PassError,
         Tell,
+        To,
     },
     rowfree::{
         clones::{
@@ -700,12 +704,23 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         };
         if let Some(member) = staff.iter().find(here) {
             let text = format!(
-                "{id} row `{row}`, which you took, is free again: {why}. If you go on with it, take it back: `{} take \
+                "{id} row `{row}`, which {name} took, is free again: {why}. Whoever goes on with it takes it: `{} take \
                  {id} {row}`. {known}",
                 self.co.display()
             );
-            // The row is no longer theirs, whatever the mailroom still knows.
-            tells.push(Tell::notice(&member.session, text, Wake::Now));
+            // It lies at the row, though that is no longer theirs: whoever takes it reads there what is known of the work.
+            let to = match id.parse() {
+                Ok(task) => {
+                    let row = Subtask {
+                        task,
+                        row: row.clone(),
+                    };
+                    let role = CompanyRoles::position_of(&member.role);
+                    To::action(&member.session, Action::work(role, row))
+                }
+                Err(_) => To::from(&member.session),
+            };
+            tells.push(Tell::notice(to, text, Wake::Now));
         }
         tells
     }

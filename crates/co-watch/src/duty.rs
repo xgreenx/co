@@ -73,6 +73,7 @@ use co_messages::{
             Named,
         },
         notices::{
+            About,
             NoticeError,
             WatcherSends,
         },
@@ -80,6 +81,7 @@ use co_messages::{
 };
 use co_run::RunsError;
 use co_store::{
+    action::Action,
     roster::RosterError,
     store::{
         ReadStore,
@@ -149,8 +151,8 @@ pub struct Tell {
     pub of: Option<Matter>,
     /// The writes of its reader's that the duty waits for.
     pub acts: Vec<AskedAct>,
-    /// The rows and requests that it is about, for whoever works on them ([`To::piece`]).
-    pub on: BTreeSet<Named>,
+    /// The piece that it is about, for whoever works on it ([`To::piece`], [`To::action`], [`To::called`]).
+    pub on: About,
 }
 
 /// Whom a duty's message is for. An address alone is its reader itself: a role, a lead, or a member that has to know it or
@@ -158,19 +160,37 @@ pub struct Tell {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct To {
     address: String,
-    on: BTreeSet<Named>,
+    on: About,
 }
 
 impl To {
-    /// Whoever works on the piece of `member`'s that `on` names, where it waits for them; `member` itself where that names
-    /// none of its pieces or more than one.
+    /// Whoever works on the piece of `member`'s that `on` names, where it waits for them; the lead of the task where that names
+    /// no single one.
     pub fn piece(
         member: impl Into<String>,
         on: impl IntoIterator<Item: Into<Named>>,
     ) -> To {
         To {
             address: member.into(),
-            on: on.into_iter().map(Into::into).collect(),
+            on: About::Named(on.into_iter().map(Into::into).collect()),
+        }
+    }
+
+    /// Whoever works on `action`, where it waits for them though the chat of `member` has left it; the lead of
+    /// its task once nobody reads there any more.
+    pub fn action(member: impl Into<String>, action: Action) -> To {
+        To {
+            address: member.into(),
+            on: About::Action(action),
+        }
+    }
+
+    /// The chat of `member`, called to `action`: the word lies there where that chat runs it or is on its way to it, and else
+    /// rings the chat under the action's name.
+    pub fn called(member: impl Into<String>, action: Action) -> To {
+        To {
+            address: member.into(),
+            on: About::Call(action),
         }
     }
 }
@@ -179,7 +199,7 @@ impl From<String> for To {
     fn from(address: String) -> To {
         To {
             address,
-            on: BTreeSet::new(),
+            on: About::default(),
         }
     }
 }
@@ -271,11 +291,10 @@ impl Tell {
         let shaped = |sent| Sent {
             notice: self.notice,
             asks_back: self.owed,
-            acts: self.acts.clone(),
             teller: Some(teller.clone()),
             ..sent
         };
-        sends.tell((address, &self.on), text, self.wake, shaped)
+        sends.tell((address, &self.on, &self.acts), text, self.wake, shaped)
     }
 }
 

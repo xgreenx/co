@@ -17,6 +17,7 @@ use co_core::{
     At,
     Build,
     MANAGER,
+    TEAM_LEAD,
     TaskId,
     TimePart,
 };
@@ -432,7 +433,8 @@ impl Duty for Overtime {
                     gone,
                 };
                 let text = used.to_string();
-                let to = To::piece(&take.name, own.iter().map(name));
+                // Rows taken together are one piece, which goes under its first one.
+                let to = To::piece(&take.name, own.first().map(name));
                 tells.push(match gone {
                     Gone::Half => Tell::notice(to, text, Wake::Ride),
                     Gone::All => {
@@ -536,7 +538,8 @@ impl Overtime {
         true
     }
 
-    /// The question to each member of the staff whose asks had `given` and are in its hands still at `now`, but for those `told`.
+    /// The question to each lead and manager whose asks had `given` and are in their hands still at `now`, but for those `told`.
+    /// Nobody else is asked anything by name.
     fn late(
         &self,
         told: &mut Option<BTreeSet<MessageId>>,
@@ -547,11 +550,14 @@ impl Overtime {
         let whole = SignedDuration::from_mins(i64::from(given.0));
         let mut late: BTreeMap<String, Vec<Late>> = BTreeMap::new();
         self.room.read(|mailroom| {
-            let staff = |member: &str| roster.by_session(member).is_some();
+            let leads = |member: &str| {
+                let member = roster.by_session(member);
+                member.is_some_and(|one| [MANAGER, TEAM_LEAD].contains(&&*one.role))
+            };
             for (member, sent, since) in
                 mailroom.in_hands().filter(|(member, sent, _)| {
                     // One at a piece goes with it, and its time is that of the piece.
-                    staff(member) && sent.action().is_none()
+                    leads(member) && sent.action().is_none()
                 })
             {
                 let used = now.duration_since(since.into());

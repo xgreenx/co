@@ -184,6 +184,7 @@ use co_messages::{
             DecisionsAsk,
             DecisionsRoute,
         },
+        notices::About,
         runs::OwedAtRoute,
         taken::{
             Marked,
@@ -455,7 +456,10 @@ impl Post {
     /// Takes `outgoing`, numbered from `M-0001`, as sent to the member its address names, `dry-` and its key; a bare name is
     /// its own key. One to an action waits there, where nobody works on it.
     fn take(&self, mut outgoing: Outgoing) -> SentTo {
-        let action = outgoing.address.parse::<Action>().ok();
+        let action = outgoing.address.parse().ok().map(|typed| match typed {
+            NamedAction::Key(action) => action,
+            NamedAction::Row(row) => Action::work("developer", row),
+        });
         if !outgoing.address.starts_with("local_") {
             outgoing.address.insert_str(0, "local_");
         }
@@ -531,6 +535,13 @@ impl Offers {
 
     /// `tells`, each with its member's key or its address.
     fn by_key(tells: Vec<Tell>) -> Vec<(String, String)> {
+        for tell in &tells {
+            assert!(
+                !tell.text.contains("Not for you: `")
+                    || matches!(tell.on, About::Call(_)),
+                "an offer names its row, not its reader: {tell:?}"
+            );
+        }
         let key = |address: String| {
             address
                 .strip_prefix("local_")
@@ -960,7 +971,7 @@ impl Case {
             false => String::new(),
         };
         format!(
-            "You are free: you have nothing open.\n{task} row {id} is free for a developer: run `{co} take {task} {id}`.\n\
+            "{task} row {id} is free for a developer: run `{co} take {task} {id}`.\n\
              {line}{all}\nNot for you: `{co} take {task} {id} --not \"<why>\"`. {SENT_BACK}",
             co = co.display(),
             task = self.task
@@ -1181,14 +1192,14 @@ fn a_changed_row_tells_its_owner_the_changed_cells_and_nothing_once_closed() {
     let plan = case.folder.root().join(&case.task).join("plan.md");
     let told = |cell: &str| {
         let text = format!(
-            "{}: your rows of {} changed:\n{cell}\n",
+            "{}: your row of {} changed:\n{cell}\n",
             case.task,
             plan.display()
         );
         [(Kind::Notice, text)]
     };
     case.plan(OWNED);
-    post.mail("developer");
+    post.mail(&format!("{}/A", case.task));
     case.plan(&POINTED.replace("| 5 |", "|  |"));
     assert_eq!(post.waiting(), 0, "an empty column says nothing");
     case.plan(POINTED);
@@ -1197,8 +1208,10 @@ fn a_changed_row_tells_its_owner_the_changed_cells_and_nothing_once_closed() {
         0,
         "how much work it is says nothing of what to build"
     );
-    case.plan(&POINTED.replace("| 5 | open |", "|  | dropped |"));
-    assert_eq!(post.mail("developer"), told("A, state: dropped"));
+    let out = case.plan(&POINTED.replace("| 5 | open |", "|  | dropped |"));
+    assert_eq!(post.mail("team-lead"), told("A, state: dropped"));
+    let untold = format!("dry-developer was not told that {}/A is over", case.task);
+    assert!(out.contains(&untold), "{out}");
     case.plan(&POINTED.replace("open", "dropped"));
     assert_eq!(
         post.waiting(),

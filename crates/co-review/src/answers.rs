@@ -69,7 +69,6 @@ pub use asking::{
     AskedAt,
     AskedTask,
     ByContent,
-    Ring,
     ToAuthor,
     ToReview,
     ToldAuthor,

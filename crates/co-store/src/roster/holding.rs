@@ -12,6 +12,7 @@ use std::{
 use co_core::{
     At,
     NamesChange,
+    TaskId,
 };
 use serde::{
     Deserialize,
@@ -306,6 +307,20 @@ impl Roster {
             [action] if holds.begun && holds.session == session => Some(action),
             _ => None,
         }
+    }
+
+    /// The action that a command of the member `name` is started from, by what the conversation of its chat was begun for; none where
+    /// that is the work on another row than `row`, which the command names, and for one that is no member.
+    pub fn started_from(
+        &self,
+        name: &str,
+        row: Option<(&TaskId, &str)>,
+    ) -> Option<&Action> {
+        self.begun_for(&self.member(name)?.session)
+            .filter(|action| match (&action.act, row) {
+                (Act::Work(on), Some((task, row))) => on.task == *task && on.row == row,
+                _ => true,
+            })
     }
 
     /// Whether a content that knows `action` lies in no chat that runs: another chat can go on in it.

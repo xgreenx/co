@@ -678,6 +678,14 @@ impl Seats {
                     "an offer is a notice, an ask is none: {}",
                     sent.text
                 );
+                // A design without a row has no action.
+                let is_named = Action::is_named(&sent.address)
+                    || sent.text.contains(" waits for a design of ");
+                assert!(
+                    !offer || is_named,
+                    "an offer names its seat, not its reader: {}",
+                    sent.address
+                );
                 (sent.to.join(" "), sent.text)
             })
             .collect();
@@ -730,11 +738,10 @@ impl Seats {
         self.desk.room.add(closed.collect()).unwrap();
     }
 
-    /// What the author is told who sends `to` the words `text` as `kind`: none where it goes out.
+    /// Why the duty refuses the author's words `text` to `to` as `kind`; none where it leaves them to the send.
     fn by_hand(&self, to: &str, text: &str, kind: Kind) -> Option<String> {
-        self.sends(to, text, kind)
-            .err()
-            .map(|refusal| refusal.to_string())
+        let refused = self.sends(to, text, kind).err()?.to_string();
+        refused.contains("ask nobody by hand").then_some(refused)
     }
 
     /// What the author is answered who sends `to` the words `text` as `kind`.
@@ -1829,7 +1836,7 @@ fn a_seat_that_nobody_can_fill_is_the_leads_once() {
         1,
         "{calls:?}"
     );
-    let names = format!("`co msg send <member> --verdict {URL} --body-file -`");
+    let names = format!("`co msg send {URL}#<role> --verdict {URL} --body-file -`");
     assert!(
         calls
             .iter()
@@ -1884,7 +1891,7 @@ fn the_last_seat_that_nobody_takes_is_the_leads_once_until_a_take() {
         format!("{URL} lacks one review alone, as developer"),
         "**Called:** dry-peer, dry-second.".to_owned(),
         "**Takes such reviews now:** dry-peer.".to_owned(),
-        format!("`co msg send <member> --verdict {URL} --body-file -`"),
+        format!("`co msg send {URL}#<role> --verdict {URL} --body-file -`"),
     ];
     for says in says {
         assert!(text.contains(&says), "{says}: {text}");
@@ -2505,14 +2512,11 @@ fn a_question_about_a_request_is_no_call_for_it() {
         ..READY
     });
     let question = format!("Which test shows the menu of {URL}?");
-    assert_eq!(seats.by_hand("dry-peer", &question, asks()), None);
     let conflict = format!("{URL} conflicts with `main`.");
-    seats
-        .desk
-        .duties
-        .sends
-        .ask(LEAD, &conflict, &[], Wake::Now)
-        .unwrap();
+    for (to, text) in [(FIRST, &question), (LEAD, &conflict)] {
+        let sends = &seats.desk.duties.sends;
+        sends.ask(to, text, &[], Wake::Now).unwrap();
+    }
     seats.github(READY);
     assert_eq!(seats.called(), [FIRST, LEAD]);
     assert_eq!([FIRST, LEAD].map(|member| seats.open(member)), [1; 2]);
@@ -2662,7 +2666,8 @@ fn an_author_asks_no_reader_by_hand_whom_the_duty_calls() {
     seats.take(FIRST, None).unwrap();
     let refused = seats.by_hand("dry-peer", &review, judge()).unwrap();
     assert!(
-        refused.contains("dry-peer has it") && refused.contains("--re M-"),
+        refused.contains("dry-peer has it")
+            && refused.contains("co msg send developer/review/"),
         "{refused}"
     );
     for (to, text, kind) in [
@@ -2675,7 +2680,7 @@ fn an_author_asks_no_reader_by_hand_whom_the_duty_calls() {
     }
 }
 
-/// Breaks: tell no sender that the request is a draft; tell it of a question, a notice or a word to its author; refuse
+/// Breaks: tell no sender that the request is a draft; tell it of a question or a notice; refuse
 /// the message; or go on telling it once the request is ready.
 #[test]
 fn who_asks_for_a_review_of_a_draft_is_told_so() {
@@ -2687,12 +2692,11 @@ fn who_asks_for_a_review_of_a_draft_is_told_so() {
     let review = format!("Please review {URL}.");
     let question = format!("Which menu does {URL} show first?");
     for (to, text, kind, told) in [
-        ("dry-peer", review.as_str(), judge(), true),
-        ("dry-peer", "Is the menu right?", judge(), true),
-        ("dry-peer", &review, asks(), false),
-        ("dry-peer", &question, asks(), false),
-        ("dry-peer", &review, Kind::Notice, false),
-        ("dry-developer", &review, judge(), false),
+        ("dry-team-lead", review.as_str(), judge(), true),
+        ("dry-team-lead", "Is the menu right?", judge(), true),
+        ("dry-team-lead", &review, asks(), false),
+        ("dry-team-lead", &question, asks(), false),
+        ("dry-team-lead", &review, Kind::Notice, false),
     ] {
         let sent = seats.sends(to, text, kind).unwrap();
         assert_eq!(sent.draft.is_some(), told, "{to}: {text}");

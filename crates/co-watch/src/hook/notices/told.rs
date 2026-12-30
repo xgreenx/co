@@ -17,8 +17,14 @@ use co_github::{
     Login,
     ReviewState,
 };
-use co_messages::messages::record::Wake;
-use std::fmt;
+use co_messages::{
+    messages::record::Wake,
+    msg::acted::Named,
+};
+use std::{
+    collections::BTreeSet,
+    fmt,
+};
 
 /// An open PR stacked on the branch of one that merged or closed.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -172,6 +178,21 @@ impl Told {
             to: linked.to.clone(),
             url: url.to_owned(),
             what,
+        }
+    }
+
+    /// The requests whose piece it lies at: those that go on by the end of the one at `url`, else that one.
+    pub(crate) fn on(&self, url: &str) -> BTreeSet<Named> {
+        match self {
+            Told::Merged { freed, .. } | Told::Closed { freed, .. }
+                if !freed.is_empty() =>
+            {
+                freed
+                    .iter()
+                    .flat_map(|one| Named::in_text(&one.url))
+                    .collect()
+            }
+            _ => Named::in_text(url),
         }
     }
 

@@ -213,6 +213,9 @@ impl Sending {
                  with --ask where words answer it, or with the act that does: --verdict, --link, --take or --end"
             )));
         }
+        if !own && sender.is_none() && piece.is_none() {
+            self.to_no_worker(asking, to, &reach)?;
+        }
         // It goes on with the piece it was asked for, whoever works on that now.
         let asker = match asked.filter(|_| own || sender.is_some()) {
             Some(asked) => self.answers_at(&asked, member)?.or(asker),
@@ -311,8 +314,8 @@ impl Sending {
     }
 
     /// The caller's ask `item` handed on to the member `to`, with the caller's `text`, as a new ask in `to`'s queue.
-    /// Only one standing member of the staff, by name or session, takes it: never a role, the caller itself or the
-    /// ask's own sender, whom an answer reaches.
+    /// Only one team lead or manager of the staff, by name or session, takes it, or a worker where a message may go to one by
+    /// name: never a role, the caller itself or the ask's own sender, whom an answer reaches.
     fn hand(
         &self,
         asking: &Asking,
@@ -336,13 +339,16 @@ impl Sending {
         let reach = self.staff.reach()?;
         let directory = &reach.directory;
         let named = directory.resolve(to)?;
+        if !directory.is_role(to) {
+            self.to_no_worker(asking, to, &reach)?;
+        }
         let taker = match named.as_slice() {
             [one] if !directory.is_role(to) && directory.staff.contains_key(one) => {
                 one.clone()
             }
             _ => {
                 return Err(Refusal::new(format!(
-                    "{to} names no one member of the staff: hand {item} to a member by name"
+                    "{to} names no one member of the staff: hand {item} to a team lead or the manager by name"
                 )));
             }
         };
@@ -412,7 +418,10 @@ impl Sending {
         let member = asking.member.as_str();
         let directory = self.staff.reach()?.directory;
         let staged = |mailroom: &Mailroom| {
-            let asker = mailroom.own_ask(member, item)?.sender.clone();
+            let ask = mailroom.own_ask(member, item)?;
+            let asker = ask.sender.clone();
+            // It was asked for a piece, and whoever works on that waits for it.
+            let from = ask.from.clone().filter(|from| mailroom.goes_on(from));
             if let Until::Answer(answered) = until {
                 if !mailroom.holds(answered) {
                     return Err(Refusal::new(format!(
@@ -442,7 +451,11 @@ impl Sending {
                     asking.name,
                     reason.trim()
                 );
-                WatcherNotice::to_member(&asker, text, at, Wake::Ride)
+                let notice = WatcherNotice::to_member(&asker, text, at, Wake::Ride);
+                match &from {
+                    Some(from) => notice.at_piece(from),
+                    None => notice,
+                }
             });
             let mut records = mailroom.numbered(told.into_iter());
             records.push(Record::from(Parked {

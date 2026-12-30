@@ -759,6 +759,27 @@ fn an_action_is_run_by_the_chat_that_has_its_conversation_open() {
     assert_eq!(runs(), [review], "its chat runs another conversation");
 }
 
+/// Break: ask for a conversation that was given the row, and a member whose chat is never exchanged reads nothing there.
+#[test]
+fn a_member_in_another_program_runs_the_row_that_it_took() {
+    let logs = Logs::open();
+    logs.task("T-0001", "local_dev");
+    let hired = Change::Hired {
+        at: AT.parse().expect("a moment"),
+        session: "local_dev".to_owned(),
+        name: "dev".to_owned(),
+        role: "developer".to_owned(),
+        harness: "codex".to_owned(),
+    };
+    logs.append("staff", &serde_json::to_string(&hired).expect("a line"));
+    logs.plans(&[("Held", TAKEN)]);
+    logs.takes("T-0001", "Held", None, None);
+    assert_eq!(
+        logs.runs(&[]),
+        [run_by("developer/work/T-0001/Held", "local_dev")]
+    );
+}
+
 /// Breaks: go by a line that a member writes of its own chat; have a chat that went on to other work read what is asked there;
 /// give it to a member of another role; or have it wait for one at rest.
 #[test]

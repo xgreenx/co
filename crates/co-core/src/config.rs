@@ -14,6 +14,7 @@ use std::{
         PathBuf,
     },
     slice,
+    str::FromStr,
     time::Duration,
 };
 use toml::de::Error as TomlError;
@@ -876,6 +877,73 @@ pub struct ReviewLength {
     tokens: u32,
     /// How many tokens 1,000 characters of code take, by which the others are counted.
     tokens_per_1000_characters: NonZeroU32,
+    /// Up to which step up the call stack callers stand whole.
+    callers_whole: WholeSteps,
+}
+
+/// Up to which step up the call stack the callers of a change stand whole, with the types that they name; those above are told
+/// by their places. In the settings it is a number, 0 for none and 1 for the direct callers, or `"all"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(from = "WrittenSteps")]
+pub enum WholeSteps {
+    /// Up to this one.
+    UpTo(usize),
+    /// Each of them.
+    All,
+}
+
+impl WholeSteps {
+    /// Whether the callers `step` steps up, the direct ones at 1, stand whole.
+    pub fn takes(self, step: usize) -> bool {
+        match self {
+            WholeSteps::UpTo(last) => step <= last,
+            WholeSteps::All => true,
+        }
+    }
+}
+
+/// A text that names no steps.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "{0:?} is no level of callers: it is 0 for their places alone, 1 for the direct callers whole, 2 and so on, or all"
+)]
+pub struct WholeStepsError(String);
+
+impl FromStr for WholeSteps {
+    type Err = WholeStepsError;
+
+    fn from_str(text: &str) -> Result<WholeSteps, WholeStepsError> {
+        match text {
+            "all" => Ok(WholeSteps::All),
+            _ => {
+                let last = text.parse().map_err(|_| WholeStepsError(text.to_owned()))?;
+                Ok(WholeSteps::UpTo(last))
+            }
+        }
+    }
+}
+
+/// [`WholeSteps`] as the settings write them.
+#[derive(Deserialize)]
+#[serde(untagged, expecting = "a number of steps, 0 for none, or \"all\"")]
+enum WrittenSteps {
+    UpTo(usize),
+    Word(AllSteps),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum AllSteps {
+    All,
+}
+
+impl From<WrittenSteps> for WholeSteps {
+    fn from(written: WrittenSteps) -> WholeSteps {
+        match written {
+            WrittenSteps::UpTo(last) => WholeSteps::UpTo(last),
+            WrittenSteps::Word(AllSteps::All) => WholeSteps::All,
+        }
+    }
 }
 
 impl Default for ReviewLength {
@@ -883,11 +951,17 @@ impl Default for ReviewLength {
         ReviewLength {
             tokens: 150_000,
             tokens_per_1000_characters: const { NonZeroU32::new(400).unwrap() },
+            callers_whole: WholeSteps::UpTo(1),
         }
     }
 }
 
 impl ReviewLength {
+    /// Up to which step up the call stack callers stand whole.
+    pub fn callers_whole(self) -> WholeSteps {
+        self.callers_whole
+    }
+
     /// The most bytes of a review.
     pub fn bytes(self) -> usize {
         let bytes = u64::from(self.tokens) * 1000

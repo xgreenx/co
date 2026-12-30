@@ -1105,7 +1105,8 @@ impl Daemon {
             reports: self.reports(room, &staff, clock.clone())?,
             mains: self.parts.watched.clone(),
         };
-        let notify = Arc::new(RoomNotices {
+        let sends = self.sends(room, &staff, clock.clone());
+        let settles = Arc::new(RoomNotices {
             room: Arc::clone(room),
             clock: clock.clone(),
         });
@@ -1127,8 +1128,8 @@ impl Daemon {
                 clock,
             },
             ledgers: Ledgers {
-                notices: notify.clone(),
-                settles: notify,
+                notices: Arc::new(sends),
+                settles,
                 records,
                 complete,
                 untold: self.home.state_dir(&self.id).join(UNTOLD),
