@@ -487,10 +487,17 @@ impl Transcripts {
         })
     }
 
-    /// The transcripts that no chat holds and that name the step `entry`. The conversation of a chat goes there once the chat
-    /// goes on with something else, under the same name. It reads each of them.
-    pub(crate) fn of_step(&self, entry: &str) -> io::Result<Vec<PathBuf>> {
+    /// The transcripts that no chat holds and that name any of the steps `entries`, each with those that it names. The
+    /// conversation of a chat goes there once the chat goes on with something else, under the same name. It reads each of them
+    /// once, and none for no step.
+    pub(crate) fn of_steps<'e>(
+        &self,
+        entries: &BTreeSet<&'e str>,
+    ) -> io::Result<Vec<(PathBuf, BTreeSet<&'e str>)>> {
         let mut found = Vec::new();
+        if entries.is_empty() {
+            return Ok(found);
+        }
         let mut folders = vec![self.stored.clone()];
         while let Some(folder) = folders.pop() {
             for file in fs::read_dir(&folder).if_there()?.into_iter().flatten() {
@@ -498,28 +505,34 @@ impl Transcripts {
                 let path = file.path();
                 if file.file_type()?.is_dir() {
                     folders.push(path);
-                } else if path.extension().is_some_and(|kind| kind == "jsonl")
-                    && Transcripts::names(&path, entry)?
-                {
-                    found.push(path);
+                } else if path.extension().is_some_and(|kind| kind == "jsonl") {
+                    let named = Transcripts::named(&path, entries)?;
+                    found.push((path, named));
                 }
             }
         }
+        found.retain(|(_, named)| !named.is_empty());
         Ok(found)
     }
 
-    /// Whether a line of the file at `path` holds `entry`.
-    fn names(path: &Path, entry: &str) -> io::Result<bool> {
+    /// Those of `entries` that a line of the file at `path` holds.
+    fn named<'e>(
+        path: &Path,
+        entries: &BTreeSet<&'e str>,
+    ) -> io::Result<BTreeSet<&'e str>> {
+        let mut named = BTreeSet::new();
         // It may have gone back to a chat meanwhile.
         let Some(file) = File::open(path).if_there()? else {
-            return Ok(false);
+            return Ok(named);
         };
         for line in BufReader::with_capacity(1 << 20, file).lines() {
-            if line?.contains(entry) {
-                return Ok(true);
+            let line = line?;
+            named.extend(entries.iter().filter(|entry| line.contains(**entry)));
+            if named.len() == entries.len() {
+                break;
             }
         }
-        Ok(false)
+        Ok(named)
     }
 
     /// Whether `path` is a member's transcript.

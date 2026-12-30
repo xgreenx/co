@@ -2,7 +2,10 @@
 //! read, whose logs stand as last read.
 
 use std::{
-    collections::HashMap,
+    collections::{
+        HashMap,
+        HashSet,
+    },
     fs,
     io::{
         self,
@@ -115,6 +118,8 @@ impl Name for Path {
 pub(crate) struct Listing {
     /// The logs found.
     pub found: Vec<Found>,
+    /// What the disk knows each of them by.
+    files: HashSet<u64>,
     /// The subagents' meta files, by their session's name.
     pub metas: HashMap<String, Vec<Meta>>,
     /// The folders and files it could not read.
@@ -214,13 +219,10 @@ impl Listing {
                 self.stored(entry);
                 continue;
             }
-            let listed = self.found.len();
-            self.log(entry.clone(), Kind::Session);
-            if let [before @ .., last] = &self.found[..]
-                && before.len() == listed
-                && before.iter().any(|one| one.file == last.file)
+            if let Some(found) = self.look(entry.clone(), Kind::Session)
+                && self.files.insert(found.file)
             {
-                self.found.pop();
+                self.found.push(found);
             }
         }
     }
@@ -278,19 +280,30 @@ impl Listing {
         found
     }
 
-    /// Notes `path` as a log of `kind` when it is a regular file: a member's sandbox can leave a link, a FIFO or
-    /// nothing under a log's name.
+    /// Notes `path` as a log of `kind`, where [`Listing::look`] finds one.
     fn log(&mut self, path: PathBuf, kind: Kind) {
+        if let Some(found) = self.look(path, kind) {
+            self.files.insert(found.file);
+            self.found.push(found);
+        }
+    }
+
+    /// The log of `kind` at `path` when it is a regular file: a member's sandbox can leave a link, a FIFO or nothing under a
+    /// log's name.
+    fn look(&mut self, path: PathBuf, kind: Kind) -> Option<Found> {
         match fs::symlink_metadata(&path) {
-            Ok(meta) if meta.is_file() => self.found.push(Found {
+            Ok(meta) if meta.is_file() => Some(Found {
                 path,
                 kind,
                 size: meta.len(),
                 file: meta.ino(),
                 changed: meta.changed(),
             }),
-            Ok(_) => {}
-            Err(error) => self.miss(&path, &error),
+            Ok(_) => None,
+            Err(error) => {
+                self.miss(&path, &error);
+                None
+            }
         }
     }
 

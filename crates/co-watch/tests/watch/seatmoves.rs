@@ -74,6 +74,8 @@ const BEGINS: &str =
     r#"{"type":"user","sessionId":"{conversation}","cwd":"{cwd}","timestamp":"{at}"}"#;
 /// The work of the author.
 const WORK: &str = "developer/work/T-0001/Menu";
+/// The work of the peer.
+const OTHER: &str = "developer/work/T-0009/Wall";
 /// What the author's conversation and the peer's hold at first.
 const TALKS: [(&str, &str, &str); 2] = [
     (
@@ -206,15 +208,17 @@ impl Case {
             };
             case.seats.desk.roster(Change::Began(began), "began");
         }
-        let holds = Holds {
-            at,
-            session: AUTHOR.to_owned(),
-            conversation: TALKS[0].1.to_owned(),
-            actions: vec![WORK.parse()?],
-            begun: false,
-            given: Vec::new(),
-        };
-        case.seats.desk.roster(Change::Holds(holds), "holds");
+        for ((session, conversation, _), work) in TALKS.into_iter().zip([WORK, OTHER]) {
+            let holds = Holds {
+                at,
+                session: session.to_owned(),
+                conversation: conversation.to_owned(),
+                actions: vec![work.parse()?],
+                begun: false,
+                given: Vec::new(),
+            };
+            case.seats.desk.roster(Change::Holds(holds), "holds");
+        }
         Ok(case)
     }
 
@@ -342,7 +346,7 @@ fn an_author_goes_on_in_no_review_that_knows_other_things() -> Outcome {
     case.seats.desk.roster(Change::Holds(holds), "holds");
     let other = Next {
         session: FIRST.to_owned(),
-        action: "developer/work/T-0009/Wall".parse()?,
+        action: OTHER.parse()?,
         apart: false,
         read: Vec::new(),
     };
@@ -362,6 +366,59 @@ fn an_author_goes_on_in_no_review_that_knows_other_things() -> Outcome {
     let is_kept =
         |path: PathBuf| fs::read_to_string(path).is_ok_and(|talk| talk == TALKS[1].2);
     assert!(beside.any(|file| is_kept(file.path())));
+    Ok(())
+}
+
+/// A peer whose conversation was given nothing yet reads there, unless one that knows the review is stored; the author never
+/// does. Breaks: exchange an empty conversation for another empty one; begin the review anew beside the stored one; or have the
+/// author read where only its own word says that nothing is known.
+#[test]
+fn a_review_begins_in_a_conversation_that_knows_nothing_yet() -> Outcome {
+    let review = Action::review("developer", pull(URL).into());
+    for (key, stored, moves) in [
+        (FIRST, false, false),
+        (FIRST, true, true),
+        (AUTHOR, false, true),
+    ] {
+        let mut case = Case::open()?;
+        let nothing = Holds {
+            at: "2026-12-17T09:40:00+00:00".parse()?,
+            session: key.to_owned(),
+            conversation: TALKS
+                .iter()
+                .find(|one| one.0 == key)
+                .ok_or("a chat")?
+                .1
+                .into(),
+            actions: Vec::new(),
+            begun: false,
+            given: Vec::new(),
+        };
+        case.seats.desk.roster(Change::Holds(nothing), "holds");
+        if stored {
+            // Nobody on the staff runs it.
+            let left = Holds {
+                at: "2026-12-17T09:40:00+00:00".parse()?,
+                session: "local_gone".to_owned(),
+                conversation: "7d0c1f9e-5b2a-4c3d-8e4f-0000000000fe".to_owned(),
+                actions: vec![review.clone()],
+                begun: true,
+                given: Vec::new(),
+            };
+            case.seats.desk.roster(Change::Holds(left), "holds");
+        }
+        for one in [AUTHOR, FIRST] {
+            let does = match one == key {
+                true => Presence::Idle,
+                false => Presence::Working,
+            };
+            case.seats.is(one, "developer", does);
+        }
+        case.seats.called();
+        assert_eq!(case.takes(key)?.moves, moves, "{key}, stored: {stored}");
+        let ways = case.duty.chats.next()?.len();
+        assert_eq!(ways, usize::from(moves), "{key}, stored: {stored}");
+    }
     Ok(())
 }
 
@@ -428,7 +485,7 @@ fn a_review_taken_again_from_the_row_comes_back_to_its_own_conversation() -> Out
         let review = case.talk(key)?;
         let row = match key {
             AUTHOR => WORK,
-            _ => "developer/work/T-0009/Wall",
+            _ => OTHER,
         };
         let back = Next {
             session: key.to_owned(),

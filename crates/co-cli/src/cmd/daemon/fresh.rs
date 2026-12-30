@@ -37,6 +37,7 @@ use co_store::{
     roster::{
         Began,
         Change,
+        Roster,
     },
     store::Store,
 };
@@ -106,9 +107,7 @@ impl Freshness {
                     conversation,
                     empty: false,
                 };
-                self.store.write(|write| {
-                    write.add_rows(&[Change::Began(began.clone())], "began")
-                })?;
+                self.begins(caller, &roster, began)?;
             }
             return Ok(None);
         };
@@ -122,8 +121,14 @@ impl Freshness {
             }
             return Ok(None);
         }
+        let ended = company.due_fresh(&roster, Some(session))?.remove(session);
+        let row_first = ended
+            .as_ref()
+            .is_some_and(|due| due.over.is_before_reviews());
         // The chat keeps the name of its conversation, so nothing is cleared.
-        if let Some(took) = self.board.moving(&set, &roster)?.remove(session) {
+        if !row_first
+            && let Some(took) = self.board.moving(&set, &roster)?.remove(session)
+        {
             if clears {
                 self.next.ring();
                 return Ok(None);
@@ -133,10 +138,7 @@ impl Freshness {
         }
         let left_open = self.room.read(|mailroom| mailroom.left_open(session));
         // A review under way that keeps the memory of the others says nothing of a conversation at rest.
-        let ended = company
-            .due_fresh(&roster, Some(session))?
-            .remove(session)
-            .and_then(|due| due.leaving(left_open.clone()));
+        let ended = ended.and_then(|due| due.leaving(left_open.clone()));
         let due = match ended {
             Some(due) => Some(due),
             None => {
@@ -188,6 +190,28 @@ impl Freshness {
 }
 
 impl Freshness {
+    /// Writes down that the session of `caller` runs the conversation of `began`, where its processes say so too: whoever is
+    /// written down for a conversation has it exchanged.
+    fn begins(
+        &self,
+        caller: &Caller,
+        roster: &Roster,
+        began: Began,
+    ) -> Result<(), Refusal> {
+        let runs = self.identify.conversation(caller, &roster.after(&began));
+        if runs.as_ref() != Some(&began.conversation) {
+            tracing::warn!(
+                session = began.session,
+                conversation = began.conversation,
+                "a member names a conversation that its processes do not run: it is not written down"
+            );
+            return Ok(());
+        }
+        self.store
+            .write(|write| write.add_rows(&[Change::Began(began.clone())], "began"))?;
+        Ok(())
+    }
+
     /// What is known of the actions that `caller` asks for.
     fn held(&self, caller: &Caller, asked: Which) -> Result<Vec<HeldAction>, Refusal> {
         let session = self.identify.asking(caller)?.member;
