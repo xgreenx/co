@@ -117,9 +117,11 @@ use co_fixtures::{
         REPO,
         TaskFolder,
         URL,
+        linked,
         pull,
         session,
         subject,
+        takes,
         verdict_of,
     },
 };
@@ -183,6 +185,7 @@ use co_review::{
     },
     own_piece::{
         ActOn,
+        GoesOn,
         Piece,
         Strange,
         StrangeRoute,
@@ -438,10 +441,12 @@ impl Case {
                 let other = strange.lock().expect("the row");
                 let mut rows = on.rows.into_iter();
                 let to = rows.find(|row| Some(&row.row) == other.as_ref());
-                return Answer::of(&to.map(|row| Strange {
-                    to: Piece::Row(row),
-                    does: on.does,
-                    stays: None,
+                return Answer::of(&to.map_or(GoesOn::Here, |row| {
+                    GoesOn::Elsewhere(Strange {
+                        to: Piece::Row(row),
+                        does: on.does,
+                        stays: None,
+                    })
                 }));
             }
             if asked.route == StandsRoute::NAME {
@@ -1265,6 +1270,54 @@ fn a_link_names_the_decision_that_a_request_is_to_merge_by() -> Result<(), Box<d
     let row = case.co("developer", &row, &checkout.path());
     assert_eq!(row.code, Some(1), "{}", row.out);
     assert!(row.err.contains("Nowhere"), "{}", row.err);
+    assert_eq!(
+        named(),
+        Some("P-0001".parse()?),
+        "nothing is written before"
+    );
+    Ok(())
+}
+
+/// Break: write the decision first, and a link that says that nothing was done has recorded it.
+#[test]
+fn a_link_refused_in_another_chat_records_no_decision() -> Result<(), Box<dyn Error>> {
+    let (case, _company) = Case::new().set("questions.toml", QUESTIONS)?;
+    case.hires_developers()?;
+    let plan = "| task | owner | state |\n|---|---|---|\n\
+                | Lock: one key | dry-developer (took; was free (developer)) | open |\n";
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
+    let member = session("local_developer");
+    for body in [takes("Lock"), linked(NEW)] {
+        case.folder.append(&case.task, &member, body, None)?;
+    }
+    let company = Reach::of(Level::Company, Ends::Replaced)?;
+    case.folder.root().decided_for(vec![("P-0001", company)])?;
+    let answers = case.tools.path().join("answers.json");
+    fs::write(&answers, "[]")?;
+    let answers = answers.display().to_string();
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let link = || {
+        let decides = ["--decision", "P-0001", "--answers", &answers];
+        let words = [&["pr", "link", &case.task, NEW][..], &decides].concat();
+        case.co("developer", &words, &checkout.path())
+    };
+    let decision = || {
+        let task = case.task();
+        task.request(&pull(NEW)).and_then(LinkedRequest::decision)
+    };
+
+    *case.strange.lock().expect("the row") = Some("Lock".to_owned());
+    let refused = link();
+    assert_eq!(refused.code, Some(1), "{}", refused.out);
+    assert!(refused.err.contains("nothing was done"), "{}", refused.err);
+    assert_eq!(decision(), None);
+
+    *case.strange.lock().expect("the row") = None;
+    let own = link();
+    assert_eq!(own.code, Some(0), "{}{}", own.out, own.err);
+    assert_eq!(decision(), Some("P-0001".parse()?));
     Ok(())
 }
 
