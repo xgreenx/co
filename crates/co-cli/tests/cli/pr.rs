@@ -68,7 +68,9 @@ use co_core::{
     At,
     Body,
     Build,
+    ChangeId,
     ChangeName,
+    ChangeOpened,
     Created,
     Fix,
     Home,
@@ -1407,6 +1409,50 @@ fn a_first_link_whose_look_is_refused_writes_nothing() -> Result<(), Box<dyn Err
     let task = case.task();
     let named = task.request(&pull(NEW)).and_then(LinkedRequest::decision);
     assert_eq!((named, task.looks.len()), (Some("P-0001".parse()?), 1));
+    Ok(())
+}
+
+/// Break: look for the row to see among those that the link names alone, and a request that shows a change of one row is refused.
+#[test]
+fn a_look_finds_the_row_of_the_change_that_a_request_shows() -> Result<(), Box<dyn Error>>
+{
+    let case = Case::new();
+    case.hires_developers()?;
+    let plan = "| task | owner | state |\n|---|---|---|\n\
+                | Lock: one key | dry-developer (took; was free (developer)) | open |\n\
+                | Bell: one tone | dry-developer (took; was free (developer)) | open |\n";
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
+    let member = session("local_developer");
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    let head = checkout.commit("a.txt", "two\n");
+    let change: ChangeId = "C-0001".parse()?;
+    let opened = ChangeOpened {
+        change,
+        repo: pull(NEW).repo,
+        branch: BRANCH.to_owned(),
+        base: base.parse()?,
+        head: head.parse()?,
+    };
+    let row = PrRow {
+        url: change.into(),
+        row: "Lock".to_owned(),
+        beside: Vec::new(),
+    };
+    for body in [takes("Lock"), takes("Bell"), opened.into(), row.into()] {
+        case.folder.append(&case.task, &member, body, None)?;
+    }
+    let ours = Author {
+        login: APP_LOGIN,
+        is_bot: true,
+    };
+    case.gh_by(&head, &"b".repeat(40), &ours);
+    let look = ["--look", "the door", "--shows", "it opens"];
+    let words = [&["pr", "link", &case.task, NEW][..], &look].concat();
+    let ran = case.co("developer", &words, &checkout.path());
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let looks: Vec<String> = case.task().looks.into_keys().collect();
+    assert_eq!(looks, ["Lock"]);
     Ok(())
 }
 

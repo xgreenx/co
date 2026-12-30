@@ -9,6 +9,7 @@ use std::{
 use clap::Args;
 use co_core::{
     AnsweredPoint,
+    ChangeName,
     DecisionId,
     NamesChange as _,
     PullRequestRef,
@@ -48,7 +49,10 @@ use co_review::{
     },
     pr_row::OpenRow,
 };
-use co_store::task::Tasks as _;
+use co_store::task::{
+    Of,
+    Tasks as _,
+};
 
 use super::{
     Post,
@@ -308,16 +312,6 @@ impl Command for LinkArgs {
         if row.is_empty() {
             place.in_chat_of((&id, rows.iter().map(OpenRow::id)), Some(url.name()))?;
         }
-        // A link whose look is refused is no link either.
-        if let Some(words) = &words {
-            let named = rows.iter().map(OpenRow::id);
-            let mended = mended.iter().flat_map(|mended| &mended.rows);
-            let more: Vec<String> = named
-                .chain(mended.map(String::as_str))
-                .map(str::to_owned)
-                .collect();
-            co.row_to_see(&id, &url, (&row, &more), words)?;
-        }
         let linking = co.may_link(id.as_str(), &url)?;
         if linking == Linking::Again && !co.awaits_link(&id, &url.repo)? {
             if decision.is_some() {
@@ -346,6 +340,24 @@ impl Command for LinkArgs {
             None => LinkArgs::here(place, &cwd)?,
         };
         let pr = github.pull_request(Some(&url.to_string()), None, &cwd)?;
+        // A link whose look is refused is no link either.
+        if let Some(words) = &words {
+            let task = co.store.load(id.as_str())?;
+            let opened = task.opened_on(&url.repo, &pr.head_branch);
+            // One from outside shows no change of the company's.
+            let opened = opened.filter(|_| !pr.outside());
+            let shown = opened.map(|opened| ChangeName::from(opened.change));
+            let shown = shown
+                .iter()
+                .flat_map(|change| task.rows_of(change, Of::Any));
+            let named = rows.iter().map(OpenRow::id);
+            let mended = mended.iter().flat_map(|mended| &mended.rows);
+            let more: Vec<String> = named
+                .chain(mended.chain(shown).map(String::as_str))
+                .map(str::to_owned)
+                .collect();
+            co.row_to_see(&id, &url, (&row, &more), words)?;
+        }
         let linked = LinkArgs::gathered(co, &github, &id, (pr, from))?;
         let pushed = linked.pushed.clone();
         let pr = linked.pr.clone();
