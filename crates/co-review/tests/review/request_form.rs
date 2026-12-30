@@ -307,6 +307,42 @@ fn an_answer_to_a_finding_outlasts_a_push() -> Outcome {
     Ok(())
 }
 
+/// Breaks: take places alone for a reason, several of them, or one written with a space or without its line; or refuse a
+/// reason that names a place.
+#[test]
+fn places_alone_are_no_reason() -> Outcome {
+    let case = Case::open("held")?;
+    let form = case.request_form()?;
+    let says = |shown: &str| {
+        let said = [&[("src/net.rs:3", shown)], SAID].concat();
+        case.filled_in(&form, &said)
+    };
+    for places in [
+        "src/net.rs:99, src/net.rs:3",
+        "src/net.rs:99 src/net.rs:3",
+        "src/net.rs 88",
+        "src/net.rs: 88",
+        "src/net.rs :88",
+        "src/net.rs:3, 88",
+        "src/net.rs, src/cmd.rs",
+        "Makefile: 88",
+    ] {
+        let refused = says(places)?.filled().err().ok_or(places)?.to_string();
+        assert_eq!(
+            refused.matches("one line goes into each entry").count(),
+            2,
+            "{refused}"
+        );
+    }
+    for reason in [
+        "src/net.rs:3 has the limit already",
+        "no caller waits: 3 of them read a file",
+    ] {
+        says(reason)?.filled()?;
+    }
+    Ok(())
+}
+
 /// Breaks: refuse a reason where no line fits; take a word that names no line, or a reason alone about a point of the
 /// owner; or name the first answer alone that does not stand.
 #[test]

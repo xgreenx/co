@@ -2,9 +2,10 @@
 //! the short ones waiting for long or takes far longer than usual, and how each run of its own ended, with how many
 //! tests ran and what failed, so nobody watches the queue or opens a log to learn that. What one pass finds for a
 //! member is one message, and so are ends that come within a minute while another run of the member is open. The runs of
-//! one commit in one clone are told once the last of them ended, however each ended. A message wakes the member, but for
-//! passed runs while another run of its own is not over: that one's end wakes it. A team lead hears once of a compiler's
-//! cache on the slow cores. A run whose record did not read is looked at again by the next pass.
+//! one commit in one clone, over the same files, are told once the last of them ended, however each ended. A message
+//! wakes the member, but for passed runs while another run of its own is not over: that one's end wakes it. A team lead
+//! hears once of a compiler's cache on the slow cores. A run whose record did not read is looked at again by the next
+//! pass.
 
 use std::{
     collections::{
@@ -155,10 +156,16 @@ impl RunEnds {
         (reads, tells)
     }
 
-    /// Whose run it is, in which clone and of which commit: a member goes on there once the last of them ended.
-    fn place(seen: &Seen) -> (&String, &PathBuf, Option<&Sha>) {
+    /// Whose run it is, in which clone, of which commit and over which files, uncommitted ones included: a member goes on
+    /// there once the last of them ended.
+    fn place(seen: &Seen) -> (&String, &PathBuf, Option<&Sha>, Option<&Sha>) {
         let what = &seen.entry.what;
-        (&what.owner, &what.clone, what.commit.as_ref())
+        (
+            &what.owner,
+            &what.clone,
+            what.commit.as_ref(),
+            what.tree.as_ref(),
+        )
     }
 
     /// The piece of work that `what` was started from: its asker's chat worked on it, or its asker named its row. None where

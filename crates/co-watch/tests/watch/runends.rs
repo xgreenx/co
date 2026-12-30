@@ -306,6 +306,28 @@ fn the_runs_of_a_commit_are_told_once_all_of_them_ended() {
     drop((other, elsewhere));
 }
 
+/// Breaks: keep a run's end for one of the same commit whose files hold other uncommitted changes; or tell it while one of
+/// the same files is open.
+#[test]
+fn a_run_waits_for_none_of_other_uncommitted_files() {
+    let case = Case::new();
+    let [first, same, mended] = [OLD, OLD, HEAD].map(|tree| {
+        let what = What {
+            tree: Some(tree.parse().expect("a tree")),
+            ..Case::of_commit(ADA, HEAD)
+        };
+        case.runs.add(what, now()).expect("a place")
+    });
+    let failed = "failed, exit code 101";
+    assert_eq!(case.told(), []);
+    case.end(first, End::Failed(Some(101)));
+    assert_eq!(case.told(), []);
+    case.end(same, End::Failed(Some(101)));
+    let texts = [1, 2].map(|id| case.notice(id, failed).remove(0).1);
+    assert_eq!(case.told(), [("local_ada".to_owned(), texts.join("\n\n"))]);
+    drop(mended);
+}
+
 /// Breaks: tell of each check beside the push that waits for it; keep the end of a push, or of another run, until the last of
 /// them; or stay silent where the process of a push dies.
 #[test]

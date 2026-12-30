@@ -9,7 +9,8 @@
 //!              {"set": "calls", "place": 1, "question": "refusing", "finding": 2}]}
 //! ```
 //!
-//! `shown` takes a reason in words too, where no line fits: it says the same as in `cannot`.
+//! `shown` takes a reason in words too, where no line fits: it says the same as in `cannot`. Places alone are no reason:
+//! one line goes into each entry.
 //!
 //! An entry of the set `bonds` holds `compared` instead: what of the other side its author compared. One of the set
 //! `points` holds `shown` where the owner's point is built as he asked, `"changed": {"proposed": "…", "why": "…"}`, or
@@ -322,26 +323,46 @@ pub(crate) const UNBUILT: &str = "an entry of `points` answers with shown, one `
 
 impl GivenGrounds {
     /// Those that `text`, the field `shown` of an entry, gives: a line, or a reason of several words. One word that is no
-    /// `file:line` is a line written wrong.
+    /// `file:line` is a line written wrong, and so are several words that hold places alone.
     fn shown(text: Line) -> Result<GivenGrounds, String> {
-        let place = text.as_str().rsplit_once(':').and_then(|(file, line)| {
-            let line = line.parse().ok().filter(|line| *line > 0)?;
-            let is_path = !file.is_empty() && !file.contains(char::is_whitespace);
-            is_path.then(|| GivenGrounds::Shown {
-                file: file.to_owned(),
-                line,
-            })
-        });
-        match place {
-            Some(place) => Ok(place),
-            None if text.as_str().split_whitespace().nth(1).is_some() => {
-                Ok(GivenGrounds::Cannot(text))
-            }
-            None => Err(format!(
-                "shown is one `file:line`, or a reason in words where no line fits, not {:?}",
-                text.as_str()
-            )),
+        let said = text.as_str();
+        if let Some(place) = GivenGrounds::place(said) {
+            return Ok(place);
         }
+        if said.split_whitespace().nth(1).is_none() {
+            return Err(format!(
+                "shown is one `file:line`, or a reason in words where no line fits, not {said:?}"
+            ));
+        }
+        if GivenGrounds::names_places_alone(said) {
+            return Err(format!(
+                "shown is one `file:line` without a space, or a reason in words where no line fits, not {said:?}: one line \
+                 goes into each entry"
+            ));
+        }
+        Ok(GivenGrounds::Cannot(text))
+    }
+
+    /// The line that `text` names, where it is one `file:line` and nothing else.
+    fn place(text: &str) -> Option<GivenGrounds> {
+        let (file, line) = text.rsplit_once(':')?;
+        let line = line.parse().ok().filter(|line| *line > 0)?;
+        let is_path = !file.is_empty() && !file.contains(char::is_whitespace);
+        is_path.then(|| GivenGrounds::Shown {
+            file: file.to_owned(),
+            line,
+        })
+    }
+
+    /// Whether each word of `text` is a `file:line`, a path or a number, also where a space stands beside a colon.
+    fn names_places_alone(text: &str) -> bool {
+        let parts: Vec<&str> = text.split(':').map(str::trim).collect();
+        parts.join(":").split_whitespace().all(|word| {
+            let word = word.trim_end_matches([',', ';', '.']);
+            GivenGrounds::place(word).is_some()
+                || word.contains(['/', '.'])
+                || word.chars().all(|letter| letter.is_ascii_digit())
+        })
     }
 
     /// Those of an entry with one of the two fields; none for both or neither.
