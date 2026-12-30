@@ -180,7 +180,6 @@ impl SeenPart {
             let (_, review) = output.get(part)?.split_once('\n')?;
             Some(SeenPart {
                 mark: mark(review),
-                transcript: input.transcript_path.clone(),
                 length,
             })
         });

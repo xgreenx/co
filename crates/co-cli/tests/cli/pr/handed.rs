@@ -1,6 +1,7 @@
 //! `co pr hand` as its author runs it, from the blank form to a request that is ready, and `co pr take` as its reviewer does.
 
 use std::{
+    collections::BTreeMap,
     error::Error,
     fs::{
         self,
@@ -15,13 +16,25 @@ use std::{
         Command,
         Stdio,
     },
+    sync::{
+        Arc,
+        atomic::{
+            AtomicBool,
+            Ordering,
+        },
+    },
 };
 
+use co_cli::cmd::hook::NOTED;
 use co_core::{
     At,
+    Build,
     Decision,
+    Home,
     PrRow,
     PullRequestRef,
+    Refusal,
+    daemon::StoreId,
 };
 use co_fixtures::{
     store::git,
@@ -47,6 +60,18 @@ use co_store::{
         Of,
     },
 };
+use co_watch::{
+    conversations::exchange::{
+        self,
+        Exchange,
+        Next,
+    },
+    duty::{
+        Duty as _,
+        news::Bell,
+    },
+};
+use tempfile::TempDir;
 
 use super::{
     AsLine as _,
@@ -628,18 +653,58 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
     Ok(())
 }
 
-/// The conversation of a reviewer, as its hook after each command sees it.
+/// A chat of a reviewer, as its commands and the hook after each of them see it.
+#[derive(Clone, Copy)]
 struct Heard<'c> {
     case: &'c Case,
-    transcript: PathBuf,
+    /// Its member.
+    key: &'static str,
+    /// The name of its conversation, which stays when another one is laid there.
+    conversation: &'static str,
 }
 
-impl Heard<'_> {
+impl<'c> Heard<'c> {
+    /// That of the peer.
+    fn peer(case: &'c Case) -> Heard<'c> {
+        Heard {
+            case,
+            key: "peer",
+            conversation: "7d0c1f9e-5b2a-4c3d-8e4f-00000000000a",
+        }
+    }
+
+    /// The session of its member.
+    fn session(&self) -> String {
+        format!("local_{}", self.key)
+    }
+
+    /// Where its conversation lies.
+    fn transcript(&self) -> PathBuf {
+        let projects = Home::at(self.case.home.path()).claude_projects();
+        projects
+            .join(format!("-{}", self.key))
+            .join(format!("{}.jsonl", self.conversation))
+    }
+
+    /// `co <args>` run in its conversation from `folder`.
+    fn co(&self, args: &[&str], folder: &Path) -> Ran {
+        let mut call = self.case.call(self.key, args, folder);
+        Ran::of(call.env("CLAUDE_CODE_SESSION_ID", self.conversation))
+    }
+
+    /// What `co pr take` prints to it in `folder`.
+    fn takes(&self, folder: &Path) -> String {
+        let ran = self.co(&["pr", "take", NEW], folder);
+        assert_eq!(ran.code, Some(0), "{}{}", ran.out, ran.err);
+        ran.out
+    }
+
     /// The conversation got `output` as the answer of `co pr take`.
     fn hears(&self, output: &str) -> Result<(), Box<dyn Error>> {
         let input = format!(
-            r#"{{"session_id":"claude-peer","transcript_path":"{}","hook_event_name":"PostToolUse","tool_name":"Bash","tool_use_id":"toolu_1","tool_input":{{"command":"co pr take 31"}},"tool_response":{{"stdout":{}}}}}"#,
-            self.transcript.display(),
+            r#"{{"session_id":"{}","transcript_path":"{}","hook_event_name":"PostToolUse","tool_name":"Bash","tool_use_id":"toolu_1","tool_input":{{"command":"co pr take 31"}},"tool_response":{{"stdout":{}}}}}"#,
+            self.conversation,
+            self.transcript().display(),
             serde_json::to_string(output.trim_end())?,
         );
         let mut hook = Command::new(env!("CARGO_BIN_EXE_co"))
@@ -659,10 +724,9 @@ impl Heard<'_> {
 
     /// Its transcript goes on with `line`.
     fn goes_on(&self, line: &str) -> Result<(), Box<dyn Error>> {
-        let mut transcript = OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(&self.transcript)?;
+        let path = self.transcript();
+        fs::create_dir_all(path.parent().ok_or("no project")?)?;
+        let mut transcript = OpenOptions::new().append(true).create(true).open(path)?;
         Ok(writeln!(transcript, "{line}")?)
     }
 }
@@ -671,8 +735,8 @@ impl Heard<'_> {
 const COMPACTED: &str = r#"{"type":"system","subtype":"compact_boundary"}"#;
 
 /// Breaks: take what was printed for read, where it went through a pipe or into a file; tell the whole to who has the look
-/// before; leave a subagent without a way to the whole, or take what it read for read by its session; count that look as a read of a step alone; or tell only what is new to a conversation that was compacted since or
-/// that is another one, or fail where git lost the commit, and not say why the whole stands there.
+/// before; leave a subagent without a way to the whole, or take what it read for read by its session; count that look as a read of a step alone; or tell only what is new to a conversation that was compacted since,
+/// or fail where git lost the commit, and not say why the whole stands there.
 #[test]
 fn a_later_take_prints_what_is_new_to_its_conversation() -> Result<(), Box<dyn Error>> {
     let case = Case::new();
@@ -690,37 +754,29 @@ fn a_later_take_prints_what_is_new_to_its_conversation() -> Result<(), Box<dyn E
     case.linked(NEW);
     let origin = format!("https://github.com/{REPO}.git");
     git(&checkout.path(), &["remote", "add", "origin", &origin]);
-    let heard = Heard {
-        case: &case,
-        transcript: case.tools.path().join("claude-peer.jsonl"),
-    };
+    let heard = Heard::peer(&case);
     // Without a transcript nothing tells of a compaction, so nothing counts as read.
-    heard.hears(&case.takes(&checkout.path()))?;
+    heard.hears(&heard.takes(&checkout.path()))?;
     push("0\n");
-    let told = case.takes(&checkout.path());
+    let told = heard.takes(&checkout.path());
     assert!(told.contains("a part of it never stood whole"), "{told}");
     // A text that quotes such a line is none.
     let quoted = serde_json::to_string(COMPACTED)?;
     heard.goes_on(&format!(r#"{{"type":"user","text":{quoted}}}"#))?;
 
-    let told = case
-        .co(
-            "peer",
-            &["pr", "take", NEW, "--part", "1"],
-            &checkout.path(),
-        )
-        .out;
+    let words = ["pr", "take", NEW, "--part", "1"];
+    let told = heard.co(&words, &checkout.path()).out;
     let half: String = told.chars().take(told.chars().count() / 2).collect();
     heard.hears(&half)?;
     let head = push("second\n");
-    let told = case.takes(&checkout.path());
+    let told = heard.takes(&checkout.path());
     assert!(told.contains("a part of it never stood whole"), "{told}");
     assert!(told.contains("+first\n+0\n+second\n"), "{told}");
 
     heard.hears(&told)?;
     heard.goes_on(&format!(r#"{{"type":"user","text":{quoted}}}"#))?;
     let third = push("third\n");
-    let told = case.takes(&checkout.path());
+    let told = heard.takes(&checkout.path());
     assert!(
         told.contains(&format!("Since your look at {head}: ")),
         "{told}"
@@ -732,16 +788,16 @@ fn a_later_take_prints_what_is_new_to_its_conversation() -> Result<(), Box<dyn E
     // A subagent has the conversation of its session and none of its reading.
     let whole = format!("co pr take {NEW} --whole");
     assert!(told.contains(&format!("`{whole}` prints all")), "{told}");
-    let again = case.takes(&checkout.path());
+    let again = heard.takes(&checkout.path());
     assert!(again.contains(&format!("`{whole}` all of")), "{again}");
     let words = ["pr", "take", NEW, "--whole"];
-    let told = case.co("peer", &words, &checkout.path()).out;
+    let told = heard.co(&words, &checkout.path()).out;
     assert!(!told.contains("your look at"), "{told}");
     assert!(told.contains("+first\n+0\n+second\n+third\n"), "{told}");
 
     // It was not read, so the look before it still counts.
     push("fourth\n");
-    let told = case.takes(&checkout.path());
+    let told = heard.takes(&checkout.path());
     assert!(
         told.contains(&format!("Since your look at {head}: ")),
         "{told}"
@@ -751,32 +807,23 @@ fn a_later_take_prints_what_is_new_to_its_conversation() -> Result<(), Box<dyn E
 
     heard.hears(&told)?;
     heard.goes_on(COMPACTED)?;
-    push("fifth\n");
-    let told = case.takes(&checkout.path());
+    let fifth = push("fifth\n");
+    let told = heard.takes(&checkout.path());
     assert!(
         told.contains("this conversation was compacted since"),
         "{told}"
     );
     assert!(told.contains("+first\n"), "{told}");
 
-    heard.hears(&told)?;
-    let form = told
-        .lines()
-        .find_map(|line| line.strip_prefix("Your review's form: "));
-    let kept = PathBuf::from(form.ok_or("no form")?).with_extension("kept");
-    let of_another = fs::read_to_string(&kept)?.replace("claude-peer", "claude-before");
-    fs::write(&kept, of_another)?;
-    let sixth = push("sixth\n");
-    let told = case.takes(&checkout.path());
-    assert!(told.contains("another conversation has it"), "{told}");
-    assert!(told.contains("+first\n"), "{told}");
-
     // As after a push that rewrites the branch, once git has thrown the old commit away.
     heard.hears(&told)?;
-    let of_sixth = fs::read_to_string(&kept)?;
-    fs::write(&kept, of_sixth.replace(&sixth, &"b".repeat(40)))?;
-    push("seventh\n");
-    let told = case.takes(&checkout.path());
+    let looks = Home::at(case.home.path()).cache("co/looks");
+    let mut looks = fs::read_dir(looks.join(heard.conversation))?;
+    let kept = looks.next().ok_or("no look")??.path();
+    let of_fifth = fs::read_to_string(&kept)?;
+    fs::write(&kept, of_fifth.replace(&fifth, &"b".repeat(40)))?;
+    push("sixth\n");
+    let told = heard.takes(&checkout.path());
     assert!(
         told.contains("git does not tell what changed since then"),
         "{told}"
@@ -786,7 +833,8 @@ fn a_later_take_prints_what_is_new_to_its_conversation() -> Result<(), Box<dyn E
 }
 
 /// Breaks: tell a new conversation that its member read the change before; print the summary to one that has the look still;
-/// or leave it out for one that has nothing else.
+/// leave it out for one that has nothing else;
+/// or say that a commit was printed to one which the other alone has.
 #[test]
 fn a_new_conversation_gets_the_summary_and_the_whole_change() -> Result<(), Box<dyn Error>>
 {
@@ -798,15 +846,13 @@ fn a_new_conversation_gets_the_summary_and_the_whole_change() -> Result<(), Box<
     case.linked(NEW);
     let origin = format!("https://github.com/{REPO}.git");
     git(&checkout.path(), &["remote", "add", "origin", &origin]);
-    let heard = Heard {
-        case: &case,
-        transcript: case.tools.path().join("claude-peer.jsonl"),
-    };
+    let heard = Heard::peer(&case);
     heard.goes_on("{}")?;
-    heard.hears(&case.takes(&checkout.path()))?;
+    heard.hears(&heard.takes(&checkout.path()))?;
     let review = format!("{NEW}#developer");
     let writes = ["summary", &review, "--body-file", "-"];
     let mut call = case.call("peer", &writes, &checkout.path());
+    call.env("CLAUDE_CODE_SESSION_ID", heard.conversation);
     let mut writing = call
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -819,15 +865,26 @@ fn a_new_conversation_gets_the_summary_and_the_whole_change() -> Result<(), Box<
     let err = String::from_utf8_lossy(&wrote.stderr);
     assert!(wrote.status.success(), "{err}");
 
-    let same = case.takes(&checkout.path());
+    let same = heard.takes(&checkout.path());
     assert!(same.contains("was printed to you before"), "{same}");
     assert!(!same.contains("The lock is read."), "{same}");
-    let mut anew = case.call("peer", &["pr", "take", NEW], &checkout.path());
-    let anew = Ran::of(anew.env("CLAUDE_CODE_SESSION_ID", "claude-anew")).out;
+    let new = Heard {
+        conversation: "7d0c1f9e-5b2a-4c3d-8e4f-00000000000b",
+        ..Heard::peer(&case)
+    };
+    let anew = new.takes(&checkout.path());
     assert!(anew.contains("How far it was, developer/review/"), "{anew}");
     assert!(anew.contains(":\nThe lock is read.\n"), "{anew}");
     assert!(anew.contains("-one\n+two"), "{anew}");
-    assert!(anew.contains("another conversation has it"), "{anew}");
+    assert!(!anew.contains("you read it at"), "{anew}");
+
+    // Both are of one member, whose form the new one brought to this commit.
+    let head = checkout.commit("a.txt", "two\nthree\n");
+    case.gh(&head, &base);
+    new.takes(&checkout.path());
+    let same = heard.takes(&checkout.path());
+    assert!(same.contains("Since your look at "), "{same}");
+    assert!(same.contains("+three\n"), "{same}");
     Ok(())
 }
 
@@ -843,18 +900,15 @@ fn a_compaction_between_two_parts_ends_the_look() -> Result<(), Box<dyn Error>> 
     case.linked(NEW);
     let origin = format!("https://github.com/{REPO}.git");
     git(&checkout.path(), &["remote", "add", "origin", &origin]);
-    let heard = Heard {
-        case: &case,
-        transcript: case.tools.path().join("claude-peer.jsonl"),
-    };
+    let heard = Heard::peer(&case);
     heard.goes_on("{}")?;
     let reads = |between: &str| -> Result<(), Box<dyn Error>> {
-        heard.hears(&case.takes(&checkout.path()))?;
+        heard.hears(&heard.takes(&checkout.path()))?;
         heard.goes_on(between)?;
         for number in 2_usize.. {
             let part = number.to_string();
             let words = ["pr", "take", NEW, "--part", &part];
-            let part = case.co("peer", &words, &checkout.path());
+            let part = heard.co(&words, &checkout.path());
             if part.code != Some(0) {
                 assert!(number > 2, "{}", part.err);
                 break;
@@ -867,7 +921,7 @@ fn a_compaction_between_two_parts_ends_the_look() -> Result<(), Box<dyn Error>> 
     reads(&COMPACTED.replace("compact_", "microcompact_"))?;
     let head = checkout.commit("a.txt", &(long.clone() + "more\n"));
     case.gh(&head, &base);
-    let told = case.takes(&checkout.path());
+    let told = heard.takes(&checkout.path());
     assert!(
         told.contains("this conversation was compacted since"),
         "{told}"
@@ -880,7 +934,7 @@ fn a_compaction_between_two_parts_ends_the_look() -> Result<(), Box<dyn Error>> 
     reads("{}")?;
     let last = checkout.commit("a.txt", &(long + "more\nand more\nstill\nlast\n"));
     case.gh(&last, &base);
-    let told = case.takes(&checkout.path());
+    let told = heard.takes(&checkout.path());
     assert!(
         told.contains(&format!("Since your look at {head}: ")),
         "{told}"
@@ -889,5 +943,179 @@ fn a_compaction_between_two_parts_ends_the_look() -> Result<(), Box<dyn Error>> 
         told.contains("  4004 +last\n") && !told.contains("line 7\n"),
         "{told}"
     );
+    Ok(())
+}
+
+/// The chats as the exchange sees them: `next` is the one that goes on with another action.
+struct Chats {
+    next: Next,
+    /// The conversation of each, by its session.
+    conversations: BTreeMap<String, String>,
+    up: AtomicBool,
+}
+
+impl exchange::Chats for Chats {
+    fn next(&self) -> Result<Vec<Next>, Refusal> {
+        Ok(vec![self.next.clone()])
+    }
+
+    fn keeps(&self, _: &str) -> Result<Option<String>, Refusal> {
+        Ok(None)
+    }
+
+    fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {
+        Ok(self.conversations.get(session).cloned())
+    }
+
+    fn folder(&self, _: &str) -> Result<Option<String>, Refusal> {
+        Ok(Some("/work".to_owned()))
+    }
+
+    fn is_live(&self, conversation: &str) -> Result<bool, Refusal> {
+        Ok(self.conversations.values().any(|one| one == conversation))
+    }
+
+    fn runs(&self, _: &str) -> Result<bool, Refusal> {
+        Ok(self.up.load(Ordering::Relaxed))
+    }
+
+    fn end(&self, _: &str) -> Result<(), Refusal> {
+        self.up.store(false, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+/// What the daemon runs to exchange the conversations of chats.
+struct Daemon {
+    build: TempDir,
+    told: exchange::Told,
+}
+
+impl Daemon {
+    fn open() -> Result<Daemon, Box<dyn Error>> {
+        let build = TempDir::new()?;
+        let set = "for = [\"developer\"]\nbegins = \"begins.jsonl\"\n";
+        fs::write(build.path().join("exchange.toml"), set)?;
+        let begins = r#"{"type":"user","sessionId":"{conversation}","cwd":"{cwd}"}"#;
+        fs::write(build.path().join("begins.jsonl"), format!("{begins}\n"))?;
+        Ok(Daemon {
+            build,
+            told: exchange::Told::default(),
+        })
+    }
+
+    /// The first of `chats` goes on with `action` at `at`: its conversation goes for the one that knows that, or for a new one.
+    fn exchanges(
+        &mut self,
+        chats: [&Heard<'_>; 2],
+        action: &Action,
+        at: &str,
+    ) -> Result<(), Box<dyn Error>> {
+        let [chat, _] = chats;
+        let home = Home::at(chat.case.home.path());
+        let conversations =
+            chats.map(|chat| (chat.session(), chat.conversation.to_owned()));
+        let mut duty = Exchange {
+            store: Arc::clone(chat.case.folder.shared()),
+            id: StoreId::of(home.path())?,
+            home,
+            build: Build::at(self.build.path()),
+            chats: Chats {
+                next: Next {
+                    session: chat.session(),
+                    action: action.clone(),
+                    read: Vec::new(),
+                },
+                conversations: conversations.into(),
+                up: AtomicBool::new(true),
+            },
+            noted: NOTED.to_vec(),
+            rung: Bell::hung().1,
+            waits: false,
+        };
+        let tells = duty.pass(&mut self.told, at.parse()?)?;
+        let [tell] = &tells[..] else {
+            return Err(format!("{tells:?}").into());
+        };
+        assert_eq!(tell.address, chat.session(), "{}", tell.text);
+        Ok(())
+    }
+}
+
+/// A review is read in one chat and goes on in that of another reviewer, while the first chat goes on with a row. Breaks: tell a
+/// new conversation that the change was printed to it, since the one before it had its name; tell the whole again to the one
+/// that knows it, since another member's chat runs it now; or look for its compaction in the chat that it left.
+#[test]
+fn what_a_conversation_read_goes_with_it_into_another_chat() -> Result<(), Box<dyn Error>>
+{
+    let case = Case::new();
+    case.hires(&["developer", "peer", "second"])?;
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    let mut text = String::new();
+    let mut push = |line: &str| {
+        text += line;
+        let head = checkout.commit("a.txt", &text);
+        case.gh(&head, &base);
+        head
+    };
+    let first = push("first\n");
+    case.linked(NEW);
+    let origin = format!("https://github.com/{REPO}.git");
+    git(&checkout.path(), &["remote", "add", "origin", &origin]);
+    let peer = Heard::peer(&case);
+    let second = Heard {
+        key: "second",
+        conversation: "7d0c1f9e-5b2a-4c3d-8e4f-00000000000b",
+        ..peer
+    };
+    for chat in [&peer, &second] {
+        chat.goes_on("{}")?;
+        let began = Change::Began(Began {
+            at: "2026-12-17T10:00:00+00:00".parse()?,
+            session: chat.session(),
+            conversation: chat.conversation.to_owned(),
+            empty: true,
+        });
+        let line = began.line()?;
+        let store = case.folder.store();
+        store.log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))?;
+    }
+    let review = Action::review("developer", pull(NEW).into());
+    let row = Action::work("developer", format!("{}/Bell", case.task).parse()?);
+    let mut daemon = Daemon::open()?;
+
+    peer.hears(&peer.takes(&checkout.path()))?;
+    daemon.exchanges([&peer, &second], &row, "2126-12-17T12:00:00Z")?;
+    let anew = peer.takes(&checkout.path());
+    assert!(anew.contains("-one\n+first\n"), "{anew}");
+    assert!(!anew.contains("printed to you before"), "{anew}");
+
+    let next = push("second\n");
+    daemon.exchanges([&second, &peer], &review, "2126-12-17T12:10:00Z")?;
+    let told = second.takes(&checkout.path());
+    let since = format!("Since your look at {first}: ");
+    assert!(told.contains(&since), "{told}");
+    assert!(told.contains("     2 +second\n"), "{told}");
+    assert!(!told.contains("first\n"), "{told}");
+    let anew = peer.takes(&checkout.path());
+    assert!(anew.contains("+first\n+second\n"), "{anew}");
+
+    second.hears(&told)?;
+    push("third\n");
+    let told = second.takes(&checkout.path());
+    assert!(
+        told.contains(&format!("Since your look at {next}: ")),
+        "{told}"
+    );
+    second.hears(&told)?;
+    second.goes_on(COMPACTED)?;
+    push("fourth\n");
+    let told = second.takes(&checkout.path());
+    assert!(
+        told.contains("this conversation was compacted since"),
+        "{told}"
+    );
+    assert!(told.contains("+first\n"), "{told}");
     Ok(())
 }

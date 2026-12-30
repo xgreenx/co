@@ -13,10 +13,7 @@ use crate::cmd::{
         },
         serves::Serves,
     },
-    hook::{
-        lines,
-        seen,
-    },
+    hook::NOTED,
 };
 
 impl Starting<'_> {
@@ -46,7 +43,7 @@ impl Starting<'_> {
                     home: daemon.home.clone(),
                 },
             },
-            noted: vec![seen::SEEN, lines::TOLD],
+            noted: NOTED.to_vec(),
             rung: next_heard.clone(),
             waits: false,
         })

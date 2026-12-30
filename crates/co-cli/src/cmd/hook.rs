@@ -126,6 +126,10 @@ use crate::{
     },
 };
 
+/// The folders in the home's cache that hold what is known of each conversation, under its name: each goes where the conversation
+/// goes. The looks are first: a stop behind them leaves a new conversation without a look, never with one that it did not read.
+pub const NOTED: [&str; 3] = [seen::LOOKS, seen::SEEN, lines::TOLD];
+
 /// How long each ask of the daemon waits: they answer at once or not at all, so the hook, its judge included, ends in the
 /// 30 s `.claude/settings.json` gives it, and a headless wake's 4 h limit holds it many times over.
 const DEADLINE: Duration = Duration::from_secs(5);
