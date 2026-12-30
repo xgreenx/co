@@ -1037,6 +1037,10 @@ impl Chats for Exchanged {
         self.chat.keeps(session)
     }
 
+    fn awaits(&self, _: &str) -> Result<(), Refusal> {
+        Ok(())
+    }
+
     fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {
         self.chat.conversation(session)
     }

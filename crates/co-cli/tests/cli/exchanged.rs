@@ -40,6 +40,7 @@ use co_core::{
     PrRow,
     Refusal,
     SessionRecord,
+    SessionRecords,
     StaffLimits,
     SystemClock,
     Taken,
@@ -114,7 +115,10 @@ use co_watch::{
         Followed,
         OpenSeat,
     },
-    conversations::exchange::Chats as _,
+    conversations::{
+        exchange::Chats as _,
+        stirs::Stirs,
+    },
     crowded::OpenPulls,
     duty::news::Bell,
 };
@@ -345,7 +349,9 @@ impl Case {
         let home = Home::at(self.home.path());
         let hearing =
             StoreHearing::of(&home, Arc::clone(&self.staff), Arc::new(SystemClock));
+        let records = SessionRecords(home.claude_sessions());
         LiveChats {
+            stirs: Stirs::of(records, Bell::hung().0).expect("a listener"),
             looks: self.looks(),
             board: self.board.clone(),
             processes: ChatProcesses {

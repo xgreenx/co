@@ -3,8 +3,12 @@ use std::sync::Arc;
 use co_core::{
     Env,
     Refusal,
+    SessionRecords,
 };
-use co_watch::conversations::exchange::Exchange;
+use co_watch::conversations::{
+    exchange::Exchange,
+    stirs::Stirs,
+};
 
 use super::Starting;
 use crate::cmd::{
@@ -32,6 +36,7 @@ impl Starting<'_> {
             staff,
             github,
             hearing,
+            next,
             next_heard,
             board,
             ..
@@ -39,6 +44,12 @@ impl Starting<'_> {
         if daemon.serves != Serves::Company {
             return Ok(());
         }
+        let records = SessionRecords(daemon.home.claude_sessions());
+        let stirs = Stirs::of(records, next.clone()).map_err(|error| {
+            Refusal::new(format!(
+                "co daemon: nothing tells of a chat's rest: {error}"
+            ))
+        })?;
         self.start(Exchange {
             store: Arc::clone(&daemon.store),
             home: daemon.home.clone(),
@@ -51,6 +62,7 @@ impl Starting<'_> {
                     hearing: Arc::clone(hearing),
                     home: daemon.home.clone(),
                 },
+                stirs,
             },
             opens: Box::new(TakesReviews {
                 seats: self.common.seat_takes(),

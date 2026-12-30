@@ -191,6 +191,10 @@ impl Chats for Stops {
         self.asked()?.keeps(session)
     }
 
+    fn awaits(&self, session: &str) -> Result<(), Refusal> {
+        self.asked()?.awaits(session)
+    }
+
     fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {
         self.asked()?.conversation(session)
     }

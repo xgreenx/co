@@ -106,7 +106,7 @@ use crate::{
 
 /// The folder beside the conversations of a file for each chat whose exchange is under way, by its session.
 pub(crate) const MOVES: &str = ".moves";
-/// How soon a chat is looked at again that something keeps as it is.
+/// How soon a chat is looked at again that something keeps as it is whose end nobody tells.
 const AGAIN: Duration = Duration::from_secs(60);
 /// The room that the message which starts a chat keeps for its own words, among those that its last conversation read: a hook
 /// carries it whole, each line of it quoted once more.
@@ -138,6 +138,9 @@ pub trait Chats: Send + 'static {
 
     /// What keeps the chat of `session` as it is now, such as a turn that runs; none where nothing does.
     fn keeps(&self, session: &str) -> Result<Option<String>, Refusal>;
+
+    /// Has the duty look again as soon as a turn or a process of the chat ends.
+    fn awaits(&self, session: &str) -> Result<(), Refusal>;
 
     /// The conversation that the processes of the chat run; none where none runs, or they do not name one and the same.
     fn conversation(&self, session: &str) -> Result<Option<String>, Refusal>;
@@ -903,10 +906,11 @@ impl<C: Chats> Exchange<C> {
         Ok(Some(one))
     }
 
-    /// Whether something keeps the chat of `session` as it is.
+    /// Whether something keeps the chat of `session` as it is. The duty looks again as that ends.
     pub(crate) fn is_kept(&self, session: &str) -> Result<bool, Refusal> {
         let why = self.chats.keeps(session)?;
         if let Some(why) = &why {
+            self.chats.awaits(session)?;
             tracing::debug!(session, why, "a chat keeps its conversation for now");
         }
         Ok(why.is_some())
@@ -1381,8 +1385,12 @@ impl<C: Chats> Duty for Exchange<C> {
                     Some(one) => Some(one),
                     None => self.begin(&roster, &next, now)?,
                 };
-                if let Some(one) = one {
-                    moves.insert(next.session, one);
+                match one {
+                    Some(one) => {
+                        moves.insert(next.session, one);
+                    }
+                    // Its process may name another conversation for a moment.
+                    None => self.chats.awaits(&next.session)?,
                 }
             }
             let by = (&conversations, &set, &*roster);

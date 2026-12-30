@@ -129,6 +129,10 @@ impl Chats for AtRest {
         Ok(next.chain(self.row.clone()).collect())
     }
 
+    fn awaits(&self, _: &str) -> Result<(), Refusal> {
+        Ok(())
+    }
+
     fn keeps(&self, _: &str) -> Result<Option<String>, Refusal> {
         Ok(None)
     }
