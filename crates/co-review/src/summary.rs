@@ -14,7 +14,6 @@ use co_store::{
         Act,
         Action,
         Endings,
-        NamedAction,
     },
     order::Subtask,
     store::ReadStore,
@@ -149,8 +148,7 @@ impl Company<'_> {
         })?;
         let roster = store.reading().roster()?;
         let by = (&*roster, self.caller());
-        let named = NamedAction::Key(action.clone());
-        if !Endings::of(store.reading()).lets_sum_up(by, &task, &named)? {
+        if !Endings::of(store.reading()).lets_sum_up(by, &task, action)? {
             return Err(Refusal::new(format!(
                 "{action} was not given to you last, or you wrote a part of it: only its reader says how far it is."
             ))

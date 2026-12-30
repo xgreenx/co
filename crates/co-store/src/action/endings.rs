@@ -148,60 +148,60 @@ impl<'s> Endings<'s> {
         Ok(judges.into_iter().map(|(on, (_, by))| (on, by)).collect())
     }
 
-    /// Whether the member with `session` may say how far what `named` names is, whose log is that of `task`: `roster` tells
+    /// Whether the member with `session` may say how far `action` is, whose log is that of `task`: `roster` tells
     /// that its chat was given that last, and it is an act of the member's position. Of a row only who took it last says it; of
     /// a change nobody who wrote a part of that, but from the conversation, as `runs` tells, that was begun for its review.
     pub fn lets_sum_up(
         &mut self,
         (roster, (session, runs)): (&Roster, (&str, &dyn TellsConversation)),
         task: &Task,
-        named: &NamedAction,
+        action: &Action,
     ) -> Result<bool, StoreError> {
         let Some(member) = roster.by_session(session) else {
             return Ok(false);
         };
         let position = CompanyRoles::position_of(&member.role);
-        let wanted = named.all(self, roster)?;
-        let mut last: BTreeMap<Action, Holding<'_>> = BTreeMap::new();
+        let action = self.positioned(action)?;
+        let mut last: Option<Holding<'_>> = None;
         for name in roster.given() {
-            let shown = self.shown(name)?;
-            if !wanted.contains(&shown) {
-                continue;
-            }
-            if let Some(one) = roster.holding(name).into_iter().next()
-                && last.get(&shown).is_none_or(|last| last.since <= one.since)
+            if self.shown(name)? == action
+                && let Some(one) = roster.holding(name).into_iter().next()
+                && last.is_none_or(|last| last.since <= one.since)
             {
-                last.insert(shown, one);
+                last = Some(one);
             }
         }
-        for (action, one) in last {
-            if one.session != session || action.role.as_str() != position {
-                continue;
-            }
-            let lets = match &action.act {
-                // A member writes down by itself what it was given, so the take tells whose the row is.
-                Act::Work(row) => {
-                    let own = task.name_of(task.member_id(session), roster);
-                    let take = task.row_takes.get(&row.row);
-                    take.is_some_and(|take| [own, &member.name].contains(&&*take.name))
-                }
-                Act::Review { change, .. } | Act::Cover(change) => {
-                    let own = task.member_id(session);
-                    // A row of another task may have brought a part of it.
-                    !self.store.tasks()?.has_written(change, own)
-                        || roster.reviews_apart(
-                            (session, runs),
-                            task,
-                            (change, action.role.as_str()),
-                        )
-                }
-                _ => true,
-            };
-            if lets {
-                return Ok(true);
-            }
+        if action.role.as_str() != position
+            || last.is_none_or(|last| last.session != session)
+        {
+            return Ok(false);
         }
-        Ok(false)
+        Ok(match &action.act {
+            // A member writes down by itself what it was given, so the take tells whose the row is.
+            Act::Work(row) => {
+                let own = task.name_of(task.member_id(session), roster);
+                let take = task.row_takes.get(&row.row);
+                take.is_some_and(|take| [own, &member.name].contains(&&*take.name))
+            }
+            Act::Review { change, .. } | Act::Cover(change) => {
+                let own = task.member_id(session);
+                // A row of another task may have brought a part of it.
+                !self.store.tasks()?.has_written(change, own)
+                    || roster.reviews_apart(
+                        (session, runs),
+                        task,
+                        (change, action.role.as_str()),
+                    )
+            }
+            _ => true,
+        })
+    }
+
+    /// `action` as it is [`shown`](Endings::shown), in the position of the role that it names.
+    fn positioned(&mut self, action: &Action) -> Result<Action, StoreError> {
+        let mut shown = self.shown(action)?;
+        shown.role = CompanyRoles::position_of(shown.role.as_str()).into();
+        Ok(shown)
     }
 
     fn changes(&mut self) -> Result<&Changes, StoreError> {
@@ -259,11 +259,7 @@ impl NamedAction {
         roster: &Roster,
     ) -> Result<Vec<Action>, StoreError> {
         Ok(match self {
-            NamedAction::Key(action) => {
-                let mut action = endings.shown(action)?;
-                action.role = CompanyRoles::position_of(action.role.as_str()).into();
-                vec![action]
-            }
+            NamedAction::Key(action) => vec![endings.positioned(action)?],
             NamedAction::Row(row) => {
                 let work = |one: &&Action| matches!(&one.act, Act::Work(of) if of == row);
                 roster.given().into_iter().filter(work).cloned().collect()
