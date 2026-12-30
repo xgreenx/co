@@ -533,25 +533,27 @@ fn a_request_sent_back_goes_to_whoever_is_free() -> Outcome {
     Ok(())
 }
 
-/// The chat of dev-9 runs a conversation that was given the work on `row` last.
-fn runs(desk: &Desk, row: &str) -> Outcome {
-    let (at, session) = (LATER.parse()?, "local_dev-9".to_owned());
-    let conversation = "c-9".to_owned();
-    let work = format!("developer/work/{}/{row}", desk.id()).parse()?;
-    desk.staff(Change::Began(Began {
-        at,
-        session: session.clone(),
-        conversation: conversation.clone(),
-        empty: true,
-    }))?;
-    desk.staff(Change::Holds(Holds {
-        at,
-        session,
-        conversation,
-        actions: vec![work],
-        begun: false,
-        given: Vec::new(),
-    }))
+impl Desk {
+    /// The chat of dev-9 runs a conversation that was given the work on `row` last.
+    fn runs(&self, row: &str) -> Outcome {
+        let (at, session) = (LATER.parse()?, "local_dev-9".to_owned());
+        let conversation = "c-9".to_owned();
+        let work = format!("developer/work/{}/{row}", self.id()).parse()?;
+        self.staff(Change::Began(Began {
+            at,
+            session: session.clone(),
+            conversation: conversation.clone(),
+            empty: true,
+        }))?;
+        self.staff(Change::Holds(Holds {
+            at,
+            session,
+            conversation,
+            actions: vec![work],
+            begun: false,
+            given: Vec::new(),
+        }))
+    }
 }
 
 /// Breaks: give a request away while its author's chat is on one of its rows; or keep it with an author whose chat went on to
@@ -564,10 +566,10 @@ fn a_request_stays_with_the_author_whose_chat_is_on_it() -> Outcome {
     let change = ChangeName::from(pull(pr!(21)));
     let hand_over = || desk.co("dev-9").hand_over(desk.id(), &change, "the next");
     for row in ["A", "D"] {
-        runs(&desk, row)?;
+        desk.runs(row)?;
         assert_eq!(hand_over()?, HandedOver::Stays, "{row}");
     }
-    runs(&desk, "C")?;
+    desk.runs("C")?;
     assert_eq!(hand_over()?, HandedOver::Now);
     Ok(())
 }
@@ -609,7 +611,7 @@ fn who_is_on_a_row_takes_it_back_beside_another() -> Outcome {
     let take = || desk.co("dev-9").take(desk.id(), "A");
     let refused = take().refused();
     assert!(refused.contains("in work"), "{refused}");
-    runs(&desk, "A")?;
+    desk.runs("A")?;
     assert_eq!(take()?.row.id(), "A");
     Ok(())
 }

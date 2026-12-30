@@ -435,6 +435,26 @@ fn a_row_given_back_is_offered_at_once_to_all_but_its_member() {
     );
 }
 
+impl Case {
+    /// The member `key` has an open request for `row`.
+    fn requested(&self, key: &str, row: &str) {
+        let linked = PrLinked {
+            url: pull(URL).into(),
+            author: String::new(),
+        };
+        let its_row = PrRow {
+            url: pull(URL).into(),
+            row: row.to_owned(),
+            beside: Vec::new(),
+        };
+        let writer = session(&format!("local_{key}"));
+        for body in [Body::from(linked), Body::from(its_row)] {
+            let written = self.folder.append(&self.task, &writer, body, None);
+            written.expect("the open request for the row");
+        }
+    }
+}
+
 /// Breaks: rank whoever goes on with the open request of a row given back like every other taker; or tell them nothing.
 #[test]
 fn a_row_given_back_is_offered_first_to_whoever_goes_on_with_its_request() {
@@ -448,21 +468,7 @@ fn a_row_given_back_is_offered_first_to_whoever_goes_on_with_its_request() {
     ));
     let ran = case.co("dev-new", &["take", &case.task, "C"], "");
     assert_eq!(ran.code, Some(0), "{}", ran.err);
-    let linked = PrLinked {
-        url: pull(URL).into(),
-        author: String::new(),
-    };
-    let its_row = PrRow {
-        url: pull(URL).into(),
-        row: "C".to_owned(),
-        beside: Vec::new(),
-    };
-    for body in [Body::from(linked), Body::from(its_row)] {
-        let written =
-            case.folder
-                .append(&case.task, &session("local_dev-new"), body, None);
-        written.expect("dev-new's open PR for the row");
-    }
+    case.requested("dev-new", "C");
     let mut offers = case.offers();
     let row = format!("{}/C", case.task);
     let back = [
@@ -518,21 +524,7 @@ fn a_row_given_back_is_offered_to_whoever_mends_it_though_they_have_another() {
         let ran = case.co(key, &["take", &case.task, row], "");
         assert_eq!(ran.code, Some(0), "{}", ran.err);
     }
-    let linked = PrLinked {
-        url: pull(URL).into(),
-        author: String::new(),
-    };
-    let its_row = PrRow {
-        url: pull(URL).into(),
-        row: "C".to_owned(),
-        beside: Vec::new(),
-    };
-    for body in [Body::from(linked), Body::from(its_row)] {
-        let written =
-            case.folder
-                .append(&case.task, &session("local_dev-new"), body, None);
-        written.expect("dev-new's open PR for the row");
-    }
+    case.requested("dev-new", "C");
     let row = format!("{}/C", case.task);
     let at: At = "2026-12-17T10:00:00+00:00".parse().expect("a moment");
     case.staff(Change::Began(Began {
