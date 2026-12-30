@@ -548,6 +548,7 @@ impl Started {
             missed,
             tended,
         } = self;
+        let opens = runs.clone();
         let (ended, end) = mpsc::channel();
         let unopened = ended.clone();
         let signalled = ended.clone();
@@ -559,7 +560,7 @@ impl Started {
                 let opened: Result<(), Refusal> =
                     panic::catch_unwind(AssertUnwindSafe(move || {
                         let opening = Instant::now();
-                        room.open(log.open()?);
+                        opens.open(log.open()?);
                         tracing::debug!(
                             "co daemon: the mailroom opened in {} ms",
                             opening.elapsed().as_millis()
