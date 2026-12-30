@@ -94,10 +94,6 @@ impl Desk {
     fn with_oven(answer: &str) -> Desk {
         let desk = Desk::new();
         desk.plans(&PLAN.replace("$OWN", &REPOSITORY));
-        let own = ReposAdded {
-            repos: vec![REPOSITORY.to_string()],
-        };
-        desk.records([own.into()]);
         let by = session("local_developer");
         let written = desk
             .case
