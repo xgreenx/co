@@ -3,7 +3,6 @@
 //! its owner and stays.
 
 use std::{
-    cell::LazyCell,
     cmp::Reverse,
     collections::{
         BTreeMap,
@@ -56,7 +55,6 @@ use serde::{
 };
 
 use crate::{
-    lent::Lent,
     log::{
         Record,
         RunLog,
@@ -75,6 +73,11 @@ use crate::{
     },
 };
 
+mod holds;
+mod needed;
+
+use needed::Borrowed;
+
 /// The file in a folder in which its owner says, in a line, why it stays. It goes with the folder.
 pub const REASON: &str = ".co-keep";
 /// The file in a folder by which its owner lets it go with all in it, whatever it says.
@@ -83,21 +86,8 @@ pub const GIVEN_UP: &str = ".co-done";
 /// How long git has for each question.
 const DEADLINE: Duration = Duration::from_secs(60);
 
-/// What git leaves in a checkout's own folder while a step of it waits for its user.
-const UNDER_WAY: [&str; 6] = [
-    "rebase-merge",
-    "rebase-apply",
-    "MERGE_HEAD",
-    "CHERRY_PICK_HEAD",
-    "REVERT_HEAD",
-    "BISECT_LOG",
-];
-
 /// Why a folder stays in which the lock of the members' commands closes a path.
 const CLOSED: &str = "no member may delete all that is in it";
-
-/// How many paths a reason names at most.
-const NAMED: usize = 3;
 
 /// `[finished]` of `disk.toml`: when a folder of work that is done goes.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -279,10 +269,6 @@ enum Due {
     },
 }
 
-/// What the clones borrow from each other, read once it is asked for: that takes minutes.
-type Borrowed<'f> =
-    LazyCell<Result<Lent, String>, Box<dyn FnOnce() -> Result<Lent, String> + 'f>>;
-
 /// A commit with the name that holds it.
 type Named = (String, Sha);
 
@@ -365,35 +351,6 @@ impl Checkout {
         };
         let at = fs::canonicalize(own.join(at.trim_end())).if_there()?;
         Ok(at.is_some_and(|at| at == self.top.join(".git")))
-    }
-
-    /// Why a clone that borrows from it by `lent` needs its git folder; none where none does. Of a work tree none does.
-    fn lends(&self, lent: &Borrowed<'_>) -> io::Result<Option<String>> {
-        if self.is_linked() {
-            return Ok(None);
-        }
-        let lent = lent.as_ref().map_err(|why| io::Error::other(why.clone()))?;
-        let is_lent = lent.to_others(&self.common.join("objects"), &self.top);
-        Ok(is_lent.then(|| "another clone borrows its objects".to_owned()))
-    }
-
-    /// Which work tree stands on its git folder; none where none does. On a work tree none does.
-    fn serves(&self) -> io::Result<Option<String>> {
-        if self.is_linked() {
-            return Ok(None);
-        }
-        let Some(trees) = fs::read_dir(self.common.join("worktrees")).if_there()? else {
-            return Ok(None);
-        };
-        for tree in trees {
-            let at = fs::read_to_string(tree?.path().join("gitdir")).if_there()?;
-            let at = at.map(|at| PathBuf::from(at.trim_end()));
-            if let Some(at) = at.filter(|at| at.exists()) {
-                let at = at.parent().unwrap_or(&at).display().to_string();
-                return Ok(Some(format!("the work tree {at} stands on it")));
-            }
-        }
-        Ok(None)
     }
 }
 
@@ -561,15 +518,6 @@ impl Finished<'_> {
         round.stays.push(Stay { name, why });
     }
 
-    /// What the clones below the members' folders borrow, read once it is asked for.
-    fn lent(&self) -> Borrowed<'_> {
-        LazyCell::new(Box::new(|| {
-            let clones = self.disk.rules.clones.iter();
-            Lent::below(clones.map(|beside| self.disk.home.join(beside)))
-                .map_err(|why| format!("we can't tell which clones borrow: {why}"))
-        }))
-    }
-
     /// Whether the folder at `path`, which its owner let go, may go.
     fn given_up(
         &self,
@@ -597,12 +545,6 @@ impl Finished<'_> {
                 self.unless_used(path, "its owner let it go".to_owned())?
             }
         })
-    }
-
-    /// That the folder at `path` goes for the reason `why`, unless a program uses it.
-    fn unless_used(&self, path: &Path, why: String) -> io::Result<Judged> {
-        let used = Disk::used(&fs::canonicalize(path)?, &(self.users)());
-        Ok(used.map_or(Judged::Ends(why), Judged::Stays))
     }
 
     /// What becomes of the folder `path` without git: its owner is asked where they were not `asked` of it and nobody
@@ -860,37 +802,6 @@ impl Finished<'_> {
         Ok(self.unless_used(&checkout.top, why)?)
     }
 
-    /// The commits that go with `checkout`, by the names that hold them: a work tree leaves its clone's.
-    fn commits(
-        checkout: &Checkout,
-        lent: &LentRepo<'_>,
-    ) -> Result<Vec<Named>, LentError> {
-        let mut commits = vec![("HEAD".to_owned(), checkout.head.clone())];
-        if !checkout.is_linked() {
-            commits.extend(lent.refs_of(&checkout.top)?);
-        }
-        Ok(commits)
-    }
-
-    /// Whether the commit of `checkout` stands on the default branch: as GitHub has it, where the clone holds that, or as the
-    /// clone last heard of it.
-    fn is_on_main(
-        checkout: &Checkout,
-        told: &Told,
-        lent: &LentRepo<'_>,
-    ) -> Result<bool, Unread> {
-        let heard = checkout
-            .git
-            .origin_main()
-            .and_then(|main| RefFiles(&checkout.common).commit(&main.in_clone()));
-        let mains = heard.into_iter().chain(told.heads.main().cloned());
-        let mains: String = mains.map(|main| format!("^{main}\n")).collect();
-        let asked = format!("{}\n{mains}", checkout.head);
-        let words = ["rev-list", "--ignore-missing", "--max-count=1", "--stdin"];
-        let beyond = lent.fed(&words, asked)?;
-        Ok(beyond.checked()?.stdout.is_empty())
-    }
-
     /// Whether git wrote to `checkout` within `rests`.
     fn worked(&self, checkout: &Checkout, rests: SignedDuration) -> io::Result<bool> {
         for file in WORKED {
@@ -904,143 +815,6 @@ impl Finished<'_> {
 
     fn is_new(&self, held: &fs::Metadata, rests: SignedDuration) -> bool {
         held.mtime().max(held.ctime()) > (self.now - rests).as_second()
-    }
-
-    /// What `checkout` has that its deletion would destroy, GitHub `lacks` the commits with these names; none where that is
-    /// nothing.
-    fn unsaved(
-        &self,
-        checkout: &Checkout,
-        lacks: &[&str],
-        lent: LentRepo<'_>,
-    ) -> Result<Option<String>, Unread> {
-        let own = checkout.git.own();
-        if let Some(step) = UNDER_WAY.iter().find(|step| own.join(step).exists()) {
-            return Ok(Some(format!("a step of git waits in it: `{step}`")));
-        }
-        if checkout.top.join(".gitmodules").exists()
-            && let Some(module) = Finished::module(&checkout.top, &lent)?
-        {
-            return Ok(Some(format!(
-                "it holds a repository of its own: `{module}`"
-            )));
-        }
-        if !lacks.is_empty() {
-            let lacks: BTreeSet<String> = lacks
-                .iter()
-                .map(|name| {
-                    format!("`{}`", name.strip_prefix("refs/heads/").unwrap_or(name))
-                })
-                .collect();
-            let names = Finished::names(lacks.iter().map(String::as_str));
-            return Ok(Some(format!("GitHub lacks commits of {names}")));
-        }
-        let lent = lent.over(&checkout.top);
-        let changed = self.changed(checkout, &lent)?;
-        Ok((!changed.is_empty()).then(|| {
-            let names = Finished::names(changed.iter().map(String::as_str));
-            format!("in no commit: {names}")
-        }))
-    }
-
-    /// Those of `commits` that no branch, tag or pull request at GitHub holds, by what GitHub `told`.
-    fn beyond(
-        told: &Told,
-        commits: &[Named],
-        lent: &LentRepo<'_>,
-    ) -> Result<Vec<Named>, Unread> {
-        let asked: String = told.commits.iter().map(|one| format!("{one}\n")).collect();
-        let here = lent.fed(&["cat-file", "--batch-check=%(objectname)"], asked)?;
-        // Of one that it lacks git says `<id> missing`.
-        let here = String::from_utf8_lossy(&here.checked()?.stdout).into_owned();
-        let here = here.lines().filter(|line| !line.contains(' '));
-        let own = commits.iter().map(|(_, commit)| format!("{commit}\n"));
-        let asked: String = own.chain(here.map(|head| format!("^{head}\n"))).collect();
-        let beyond = lent.fed(&["rev-list", "--stdin"], asked)?.checked()?;
-        let beyond = String::from_utf8_lossy(&beyond.stdout).into_owned();
-        let beyond: BTreeSet<Sha> = beyond
-            .lines()
-            .map(|line| line.parse().map_err(|_| Unread::NoCommit))
-            .collect::<Result<_, _>>()?;
-        let named = commits.iter().filter(|(_, commit)| beyond.contains(commit));
-        Ok(named.cloned().collect())
-    }
-
-    /// The paths in `checkout` that stand in no commit, but for what programs write again.
-    fn changed(
-        &self,
-        checkout: &Checkout,
-        lent: &LentRepo<'_>,
-    ) -> Result<BTreeSet<String>, Unread> {
-        let head = checkout.head.as_str();
-        let staged = [
-            "diff-index",
-            "--cached",
-            "--name-only",
-            "--no-renames",
-            "-z",
-            head,
-        ];
-        let staged = lent.git(&staged)?.checked()?;
-        let staged = String::from_utf8_lossy(&staged.stdout).into_owned();
-        let mut changed: BTreeSet<String> =
-            staged.split_terminator('\0').map(str::to_owned).collect();
-        let status = [
-            "status",
-            "--porcelain",
-            "--no-renames",
-            "--ignore-submodules=all",
-            "--untracked-files=normal",
-            "--ignored=traditional",
-            "-z",
-        ];
-        let status = lent.git(&status)?.checked()?;
-        let status = String::from_utf8_lossy(&status.stdout).into_owned();
-        // Two letters, a space and the path. The first is of the index beside a commit, of which the borrowing repository
-        // has none.
-        for entry in status.split_terminator('\0') {
-            let (Some(kind), Some(path)) = (entry.get(..2), entry.get(3..)) else {
-                continue;
-            };
-            let last = path.trim_end_matches('/').rsplit('/').next();
-            let again = kind == "!!"
-                && last.is_some_and(|last| self.rules.rebuilt.contains(last));
-            if !again && !kind.ends_with(' ') {
-                changed.insert(path.to_owned());
-            }
-        }
-        Ok(changed)
-    }
-
-    /// The first submodule of the checkout at `top` that holds anything.
-    fn module(top: &Path, lent: &LentRepo<'_>) -> Result<Option<String>, Unread> {
-        let listed = lent.git(&["ls-files", "-z", "--stage"])?.checked()?;
-        let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
-        // `<mode> <commit> <stage>`, a tab and the path.
-        for entry in listed.split_terminator('\0') {
-            let Some(path) = entry
-                .strip_prefix("160000 ")
-                .and_then(|entry| Some(entry.split_once('\t')?.1))
-            else {
-                continue;
-            };
-            let holds = fs::read_dir(top.join(path)).if_there()?;
-            if holds.is_some_and(|mut holds| holds.next().is_some()) {
-                return Ok(Some(path.to_owned()));
-            }
-        }
-        Ok(None)
-    }
-
-    /// The first few of `names`, and how many more there are.
-    fn names<'n>(names: impl Iterator<Item = &'n str>) -> String {
-        let names: Vec<&str> = names.collect();
-        let more = names.len().saturating_sub(NAMED);
-        let first = names[..names.len() - more].join(", ");
-        match more {
-            0 => first,
-            more => format!("{first} and {more} more"),
-        }
     }
 
     /// Whether anything in `folder` changed within `rests`, or is closed to members. The objects of a clone say nothing: a
