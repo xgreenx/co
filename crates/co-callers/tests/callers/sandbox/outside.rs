@@ -73,7 +73,7 @@ fn neither() {
 
 /// Breaks: build with cargo outside the fence; leave out the programs that a test starts, those of a build
 /// script too, or the clippy; start what the build
-/// wrote; or name the crates of these tests anywhere.
+/// wrote; keep incremental files; or name the crates of these tests anywhere.
 #[test]
 fn the_tests_of_a_commit_are_built_in_the_fence_and_run_outside() -> Outcome {
     let clone = tempfile::tempdir()?;
@@ -130,5 +130,8 @@ fn the_tests_of_a_commit_are_built_in_the_fence_and_run_outside() -> Outcome {
     })?;
     assert!(results.said.contains("1 passed"), "{}", results.said);
     assert!(results.red.is_empty(), "{}", results.said);
+    let compiled = folder.path().join("tests/aside/debug");
+    assert!(compiled.join("build").exists());
+    assert!(!compiled.join("incremental").exists());
     Ok(())
 }

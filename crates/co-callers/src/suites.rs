@@ -6,6 +6,8 @@
 
 use crate::{
     Files,
+    LastBuild,
+    LeftIn,
     Whose,
     making::{
         MakeError,
@@ -219,6 +221,7 @@ impl Suite {
 impl Making<'_> {
     /// Builds the test programs of the commit that have one of the [`MAC_TESTS`], and the programs that they start, those among
     /// them that a build script of the commit made. The tests read their code with the clippy `packed`, which they find where it is laid.
+    /// Of what was compiled of the commit's own packages this build alone stays.
     pub fn suites(&self, packed: &[u8]) -> Result<Suites, MakeError> {
         let began = Instant::now();
         let folder = self.begun()?;
@@ -230,7 +233,8 @@ impl Making<'_> {
         for Suite { package, test } in &suites {
             build.extend(["-p", package, "--test", test]);
         }
-        let set = [(TESTED_CLIPPY, &*clippy)];
+        // Most commits change a package that all others use: cargo names them anew then, and takes up no incremental file.
+        let set = [(TESTED_CLIPPY, &*clippy), ("CARGO_INCREMENTAL", "0")];
         let told = self.cargo(&fenced, &folder.join("code"), &build, &set)?;
         let built = Told::programs(&told.stdout).filter(|(target, _)| {
             target.is("bin")
@@ -257,6 +261,14 @@ impl Making<'_> {
         for path in Wrote::programs(&told.stdout)? {
             let bytes = Making::taken(&below, &path)?;
             programs.push(Program { path, bytes });
+        }
+        LeftIn(&folder).end()?;
+        let last = LastBuild {
+            target: &below,
+            told: &told.stdout,
+        };
+        if let Err(error) = last.stays_alone() {
+            tracing::warn!(folder = %below.display(), %error, "what earlier builds compiled stays");
         }
         match suites
             .iter()
