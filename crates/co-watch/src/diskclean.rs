@@ -230,6 +230,7 @@ impl<D: Disk> DiskClean<D> {
                 KindName::Caches => "caches",
                 KindName::Packages => "folders of installed packages",
                 KindName::Images => "Docker images",
+                KindName::Folders => "finished folders",
             };
             format!("{} {kind} ({})", gone.things, Bytes(gone.bytes))
         });

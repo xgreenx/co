@@ -24,6 +24,8 @@ co-ledger.workspace = true
 co-store.workspace = true
 # co-usage: a reading's tokens and dollars, as `co usage` counts a session's jobs.
 co-usage.workspace = true
+# flate2: the packed objects of a PDF, among which its pages stand.
+flate2.workspace = true
 # indexmap: the programs are named in the order of their file.
 indexmap.workspace = true
 # jiff: the day a list is of.
@@ -47,6 +49,7 @@ unicode-normalization.workspace = true
 
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }
+flate2.workspace = true
 tempfile.workspace = true
 
 [lints]

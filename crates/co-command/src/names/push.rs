@@ -60,6 +60,25 @@ struct Object<'o> {
     held: &'o [u8],
 }
 
+/// What a file may hold though it is searched.
+#[derive(Default)]
+struct Passes {
+    /// What its readers know already, by its path.
+    public: BTreeMap<String, String>,
+    /// Whether the marks of made-up credentials count.
+    made_up: bool,
+}
+
+impl Passes {
+    /// Of what goes to the company's own machine, whose readers know `public`.
+    fn within(public: BTreeMap<String, String>) -> Passes {
+        Passes {
+            public,
+            made_up: true,
+        }
+    }
+}
+
 impl Git {
     pub(crate) fn new(env: Env) -> Git {
         Git {
@@ -256,7 +275,7 @@ impl Names {
             if !none(old) && self.git.holds(clone, old)? {
                 range.push(old);
             }
-            self.read_range(clone, &range, &BTreeMap::new(), &mut finds)?;
+            self.read_range(clone, &range, &Passes::default(), &mut finds)?;
         }
         Ok(finds)
     }
@@ -269,9 +288,9 @@ impl Names {
         base: &str,
         commit: &str,
     ) -> Result<Finds, NamesError> {
-        let public = self.git.changed(clone, base, commit)?;
+        let passes = Passes::within(self.git.changed(clone, base, commit)?);
         let mut finds = Finds::default();
-        self.read_range(clone, &[commit, "--not", base], &public, &mut finds)?;
+        self.read_range(clone, &[commit, "--not", base], &passes, &mut finds)?;
         self.news(clone, base, finds)
     }
 
@@ -282,9 +301,9 @@ impl Names {
         base: &str,
         commit: &str,
     ) -> Result<Finds, NamesError> {
-        let known = self.git.changed(clone, base, commit)?;
+        let passes = Passes::within(self.git.changed(clone, base, commit)?);
         let mut finds = Finds::default();
-        self.read_range(clone, &[commit, "--not", base], &known, &mut finds)?;
+        self.read_range(clone, &[commit, "--not", base], &passes, &mut finds)?;
         Ok(finds.credentials())
     }
 
@@ -315,13 +334,12 @@ impl Names {
         Ok(finds.without(&known))
     }
 
-    /// Takes what the commits of `range` add: each object, at every path a commit gives it. `public` is what strangers read
-    /// already, by its path.
+    /// Takes what the commits of `range` add: each object, at every path a commit gives it, but for what `passes`.
     fn read_range(
         &self,
         clone: &Path,
         range: &[&str],
-        public: &BTreeMap<String, String>,
+        passes: &Passes,
         finds: &mut Finds,
     ) -> Result<(), NamesError> {
         let mut paths: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -352,8 +370,7 @@ impl Names {
         for (sha, paths) in &paths {
             let object = Object::next(sha, &mut rest)?;
             for path in paths {
-                let public = public.get(path).map(String::as_str);
-                self.read_object(&object, path, public, finds);
+                self.read_object(&object, path, passes, finds);
             }
         }
         Ok(())
@@ -397,7 +414,7 @@ impl Names {
         &self,
         object: &Object<'_>,
         path: &str,
-        public: Option<&str>,
+        passes: &Passes,
         finds: &mut Finds,
     ) {
         let (sha, kind) = (object.sha, object.kind);
@@ -414,7 +431,8 @@ impl Names {
                 outside: self.outside(path, || sha.to_owned()),
                 sent: true,
                 text: held,
-                public,
+                public: passes.public.get(path).map(String::as_str),
+                marks: passes.made_up,
             };
             self.read_file(&file, finds);
             return;

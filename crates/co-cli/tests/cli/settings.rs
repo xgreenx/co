@@ -2956,6 +2956,7 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
     let missing = faults()?;
     let off = [
         "`by_itself` of disk.toml",
+        "`finished` of disk.toml",
         "`only_way` of memory.toml",
         "`only_read_by` of second-look.toml",
         "`asks_split` of routing.toml",
@@ -2988,6 +2989,7 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
     };
     let all = [
         ("disk.toml", "by_itself"),
+        ("disk.toml", "finished"),
         ("memory.toml", "only_way"),
         ("lanes.toml", "programs_need_gb"),
         ("lanes.toml", "silent"),
@@ -3722,6 +3724,10 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
     );
     let before = format!("{points}before = \"Will you?\"\n");
     let uses = asks("[uses]\nmost = 1\n");
+    const DISK: &str = "repos = []\nclones = []\n";
+    let deletes =
+        format!("{DISK}[finished]\nrests = \"1h\"\ntrial = \"72h\"\nrebuilt = []\n");
+    let names = format!("{deletes}only_names = true\n");
     let cases = [
         (
             "second-look.toml",
@@ -3832,6 +3838,9 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
         ),
         ("questions.toml", "uses", ASKS, SwitchPosition::Off),
         ("questions.toml", "uses", &uses, SwitchPosition::On),
+        ("disk.toml", "finished", DISK, SwitchPosition::Off),
+        ("disk.toml", "finished", &names, SwitchPosition::Told),
+        ("disk.toml", "finished", &deletes, SwitchPosition::On),
     ];
     for (file, key, text, expected) in cases {
         assert_eq!(stands(file, key, Some(text))?, expected, "{key}: {text:?}");

@@ -1,6 +1,8 @@
 //! What is read of a file, and what is left out before a person gets it.
 
 use std::{
+    io::Write as _,
+    ops::Range,
     path::PathBuf,
     sync::Arc,
 };
@@ -16,11 +18,17 @@ use co_core::{
     RunError,
 };
 use co_reader::{
+    Allowance,
     Answerer,
     FileContent,
+    FilesTold,
     GivenFile,
     LeftOut,
     Payer,
+};
+use flate2::{
+    Compression,
+    write::ZlibEncoder,
 };
 
 fn approvals() -> Approvals {
@@ -29,12 +37,24 @@ fn approvals() -> Approvals {
         .approvals
 }
 
-/// Why the file `bytes` is left out; none where it is read.
-fn left(bytes: &[u8]) -> Option<LeftOut> {
-    match FileContent::of(bytes.to_vec().into(), &approvals()) {
-        FileContent::Read(_) => None,
-        FileContent::Left(why) => Some(why),
+/// Reads files against what is allowed for all of a message.
+trait Reads {
+    /// Why the file `bytes`, which comes with those before it, is left out; none where it is read.
+    fn left(&mut self, bytes: &[u8]) -> Option<LeftOut>;
+}
+
+impl Reads for Allowance {
+    fn left(&mut self, bytes: &[u8]) -> Option<LeftOut> {
+        match FileContent::of(bytes.to_vec().into(), self, &approvals()) {
+            FileContent::Read(_) => None,
+            FileContent::Left(why) => Some(why),
+        }
     }
+}
+
+/// Why the file `bytes` is left out where it comes alone; none where it is read.
+fn left(bytes: &[u8]) -> Option<LeftOut> {
+    Allowance::default().left(bytes)
 }
 
 /// The heads of a picture of each kind, `width` by `height` pixels.
@@ -183,7 +203,8 @@ fn a_file_goes_on_once_a_session_saw_no_credential_in_it() {
 #[test]
 fn a_log_is_read_without_its_colours() {
     let log = b"\x1b[1m\x1b[91merror\x1b[0m: it broke\x1b[K\n";
-    let read = FileContent::of(log.to_vec().into(), &approvals());
+    let read =
+        FileContent::of(log.to_vec().into(), &mut Allowance::default(), &approvals());
     let plain = b"error: it broke\n".to_vec().into();
     assert_eq!(read, FileContent::Read(plain));
     let secret = format!("ghp_\x1b[1m{}\x1b[0m\n", "a1".repeat(18));
@@ -195,4 +216,145 @@ fn a_log_is_read_without_its_colours() {
     ] {
         assert_eq!(left(none), Some(LeftOut::Kind));
     }
+}
+
+/// The objects of a PDF of `pages` pages in branches of ten, from the number 1.
+fn objects(pages: usize) -> Vec<String> {
+    let branches = pages.div_ceil(10);
+    let refs =
+        |numbers: Range<usize>| numbers.map(|n| format!("{n} 0 R ")).collect::<String>();
+    let top = format!(
+        "<< /Type /Pages /Count {pages} /Kids [{}] >>",
+        refs(3..3 + branches)
+    );
+    let first = 3 + branches;
+    let branch = |n: usize| {
+        let kids = first + n * 10..first + pages.min((n + 1) * 10);
+        format!("<</Type/Pages/Parent 2 0 R/Kids[{}]>>", refs(kids))
+    };
+    let mut objects = vec!["<< /Type /Catalog /Pages 2 0 R >>".to_owned(), top];
+    objects.extend((0..branches).map(branch));
+    objects.extend((0..pages).map(|_| "<< /Type /Page /Parent 2 0 R >>".to_owned()));
+    objects
+}
+
+/// A PDF of `objects`, each by itself.
+fn plain(objects: &[String]) -> Vec<u8> {
+    let objects = objects.iter().zip(1..);
+    let objects = objects.map(|(object, n)| format!("{n} 0 obj\n{object}\nendobj\n"));
+    format!("%PDF-1.4\n{}", objects.collect::<String>()).into_bytes()
+}
+
+/// A PDF of `objects`, all in one packed stream.
+fn packed(objects: &[String]) -> Vec<u8> {
+    let (mut head, mut body) = (String::new(), String::new());
+    for (object, n) in objects.iter().zip(1..) {
+        head += &format!("{n} {} ", body.len());
+        body += &format!("{object} ");
+    }
+    let mut stream = ZlibEncoder::new(Vec::new(), Compression::best());
+    stream
+        .write_all(format!("{head}{body}").as_bytes())
+        .expect("a stream in memory");
+    let stream = stream.finish().expect("a stream in memory");
+    let about = format!(
+        "%PDF-1.7\n999 0 obj\n<</Type/ObjStm/N {}/First {}/Filter/FlateDecode/Length {}>>stream\r\n",
+        objects.len(),
+        head.len(),
+        stream.len()
+    );
+    [about.as_bytes(), &stream, b"\nendstream\nendobj\n"].concat()
+}
+
+/// Breaks: go by the bytes alone; count the objects outside a packed stream alone; pass over a page whose name is spelled
+/// by codes; or give each PDF of a message thirty pages of its own.
+#[test]
+fn a_pdf_of_too_many_pages_is_left_out() {
+    for form in [plain, packed] {
+        assert_eq!(left(&form(&objects(1))), None);
+        assert_eq!(left(&form(&objects(30))), None);
+        let long = form(&objects(31));
+        assert_eq!(left(&long), Some(LeftOut::Long));
+        let mut room = Allowance::default();
+        let twenty = form(&objects(20));
+        assert_eq!(room.left(&twenty), None);
+        assert_eq!(room.left(&twenty), Some(LeftOut::Long));
+        assert_eq!(room.left(&form(&objects(10))), None);
+    }
+    for form in [plain, packed] {
+        let spelled = |pages| {
+            let objects = objects(pages).into_iter();
+            let objects = objects.map(|object| {
+                object
+                    .replace("/Page", "/P#61ge")
+                    .replace("/Catalog", "/C#61t#61log")
+                    .replace("/Kids", "/#4bids")
+            });
+            form(&objects.collect::<Vec<_>>())
+        };
+        assert_eq!(left(&spelled(30)), None);
+        let one = concat!(
+            "901 0 obj <</Type/Catalog/Pages 902 0 R>> endobj\n",
+            "902 0 obj <</Type/Pages/Kids[903 0 R]>> endobj\n",
+            "903 0 obj <</Type/Page>> endobj\n",
+        );
+        let both = [&spelled(31), one.as_bytes()].concat();
+        assert_eq!(left(&both), Some(LeftOut::Long));
+    }
+    let file = GivenFile {
+        number: 2,
+        name: "a".to_owned().into(),
+        earlier: false,
+        content: FileContent::Left(LeftOut::Long),
+    };
+    let told = FilesTold(&[file]).to_string();
+    assert!(
+        told.starts_with("I left out file 2: it is too long"),
+        "{told}"
+    );
+}
+
+/// Breaks: believe the number that a PDF says of itself; count a page once that its tree names again and again; go round in
+/// a branch that holds itself; or read a PDF of which one state can be told and another one can't.
+#[test]
+fn a_pdf_whose_pages_cannot_be_told_is_left_out() {
+    let catalog = "<</Type/Catalog/Pages 2 0 R>>";
+    let page = "<</Type/Page>>";
+    let again = format!("<</Type/Pages/Count 1/Kids[{}]>>", "3 0 R ".repeat(31));
+    for objects in [
+        vec![catalog, &again, page],
+        vec![catalog, "<</Type/Pages/Count 1/Kids[2 0 R 3 0 R]>>", page],
+        vec![catalog, "<</Type/Pages/Count 1/Kids[2 0 R 2 0 R]>>"],
+        vec![catalog, "<</Type/Pages/Count 1/Kids[3 0 R 4 0 R]>>", page],
+        vec![
+            catalog,
+            "<</Type/Pages/Count 1/Kids 3 0 R>>",
+            "[4 0 R]",
+            page,
+        ],
+        vec![catalog, "<</Type/Pages/Count 0/Kids[]>>"],
+        vec![page],
+        vec![],
+    ] {
+        let objects: Vec<String> = objects.into_iter().map(str::to_owned).collect();
+        assert_eq!(left(&plain(&objects)), Some(LeftOut::Long), "{objects:?}");
+    }
+    let one = plain(&objects(1));
+    for more in [
+        "2 0 obj <</Type/Pages/Kids[77 0 R]>> endobj",
+        "2 0 obj <</Type/Pages/Kids 77 0 R>> endobj",
+        "9 0 obj <</Type/Catalog/Pages 77 0 R>> endobj",
+        "9 0 obj <</Type/ObjStm/N 1/First 4/Filter/LZWDecode>>stream\nabc\nendstream endobj",
+        "9 0 obj <</Type/ObjStm/N 1/Filter/FlateDecode>>stream\nabc\nendstream endobj",
+    ] {
+        let both = [&one[..], more.as_bytes()].concat();
+        assert_eq!(left(&both), Some(LeftOut::Long), "{more}");
+    }
+}
+
+/// Break: count the pages of a PDF twice that was changed, as it keeps what stood there before.
+#[test]
+fn a_changed_pdf_has_the_pages_of_one_state() {
+    let once = plain(&objects(20));
+    assert_eq!(left(&[&once[..], &once].concat()), None);
 }

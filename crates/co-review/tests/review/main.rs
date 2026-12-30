@@ -22,7 +22,6 @@ mod change;
 mod decided;
 mod design;
 mod design_rows;
-mod early;
 mod features;
 mod fence;
 mod findings;

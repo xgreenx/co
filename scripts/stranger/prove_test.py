@@ -20,6 +20,17 @@ spec = importlib.util.spec_from_file_location("prove", HERE / "prove.py")
 prove = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prove)
 
+# macOS's own `git` looks up the one of Xcode anew for each new home, which takes many seconds on a busy Mac. The proofs
+# here take that one at once. With `xcrun_nocache` this look-up would be slow too.
+FOUND = subprocess.run(
+    ["/usr/bin/xcrun", "--find", "git"],
+    env={name: value for name, value in os.environ.items() if name != "xcrun_nocache"},
+    check=True,
+    capture_output=True,
+    text=True,
+)
+GIT = Path(FOUND.stdout.strip()).parent
+
 PARTS = {
     "--version": "echo 'co, a stand-in'",
     "init": "git init -q -b main && git commit -q --allow-empty -m 'The company' && mkdir bin && cp \"$0\" bin/co",
@@ -54,6 +65,7 @@ class Proof(unittest.TestCase):
                 (self.user / kept).mkdir(parents=True)
             with (
                 mock.patch.dict(os.environ),
+                mock.patch.object(prove, "PATH", f"{GIT}:{prove.PATH}"),
                 mock.patch.object(prove, "REFUSED", 1),
                 mock.patch.object(prove, "USER", self.user),
             ):
