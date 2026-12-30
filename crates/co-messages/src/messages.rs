@@ -43,6 +43,7 @@ use co_store::{
     Need,
     Needed,
     Stands,
+    action::Action,
     roster::{
         Directory,
         Except,
@@ -227,6 +228,7 @@ impl WatcherNotice {
             offer: false,
             wake: Some(self.wake),
             about: None,
+            from: None,
             teller: None,
             acts: Vec::new(),
         }
@@ -423,6 +425,17 @@ impl Sent {
         }
     }
 
+    /// The action it went to; none for one to members.
+    pub fn action(&self) -> Option<Action> {
+        let address = self.to.first().filter(|to| Action::is_named(to))?;
+        address.parse().ok()
+    }
+
+    /// Whether `to` is an action, which its recipients are then.
+    pub(crate) fn waits_at(to: &[String]) -> bool {
+        to.iter().any(|to| Action::is_named(to))
+    }
+
     /// Whether `member` may open it: its sender, or a member it went to.
     pub fn opens_to(&self, member: &str) -> bool {
         self.sender == member || self.reaches(member)
@@ -516,11 +529,11 @@ impl Sent {
     }
 
     /// The message of `logged`, in the order logged, that this draft repeats: its sender's latest one to the same
-    /// address within [`RESENT`] before it, with the same text, flags and row, that none of its recipients has written to
-    /// the sender since.
+    /// address within [`RESENT`] before it, with the same text, flags and row, that nobody answered and none of its
+    /// recipients has written to the sender since.
     pub fn repeats<'a>(&self, logged: &'a [Sent]) -> Option<&'a Sent> {
         let since = self.at - RESENT;
-        let mut answering = HashSet::new();
+        let (mut answering, mut answered) = (HashSet::new(), HashSet::new());
         for m in logged.iter().rev().take_while(|m| m.at >= since) {
             // A meeting's messages are addressed to the meeting, which no `send` addresses.
             if m.sender == self.sender && m.address == self.address {
@@ -534,12 +547,14 @@ impl Sent {
                     && (m.reply, m.follows) == (self.reply, self.follows)
                     && m.about == self.about
                     && m.acts == self.acts;
-                return (same && m.to.iter().all(|to| !answering.contains(to.as_str())))
-                    .then_some(m);
+                let open = !answered.contains(&m.id)
+                    && m.to.iter().all(|to| !answering.contains(to.as_str()));
+                return (same && open).then_some(m);
             }
             if m.reaches(&self.sender) {
                 answering.insert(m.sender.as_str());
             }
+            answered.extend(m.reply.filter(|_| m.answer).into_iter().chain(m.follows));
         }
         None
     }

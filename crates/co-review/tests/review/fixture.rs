@@ -292,6 +292,8 @@ pub(crate) struct AskedOf(
     pub(crate) RefCell<Option<Vec<Raised>>>,
     pub(crate) RefCell<Vec<(QuestionId, Answer)>>,
     pub(crate) RefCell<BTreeMap<QuestionId, TaskId>>,
+    /// The rows that an ask waits at.
+    pub(crate) RefCell<BTreeSet<Subtask>>,
 );
 
 /// `wanted` by a member that has another row in work: the mend of what it broke.
@@ -360,7 +362,8 @@ impl TellsQuestions for AskedOf {
                 .collect::<Vec<_>>()
         };
         let told: TaskQuestions = tasks.iter().flat_map(each).collect();
-        Ok(told.answered(self.1.borrow().clone()))
+        let told = told.answered(self.1.borrow().clone());
+        Ok(told.with_asks_at(self.3.borrow().clone()))
     }
 }
 
@@ -463,6 +466,7 @@ impl Desk {
                 RefCell::new(Some(Vec::new())),
                 RefCell::new(Vec::new()),
                 RefCell::new(BTreeMap::new()),
+                RefCell::default(),
             ),
             owner: PutToOwner::default(),
             stages: StagesOf::default(),

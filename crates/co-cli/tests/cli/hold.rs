@@ -431,6 +431,7 @@ fn a_lift_clears_the_hold() {
     let told = Told {
         address: "every live member".to_owned(),
         sent: SentTo {
+            action: None,
             id: "M-0007".parse::<MessageId>().expect("an id"),
             to: [
                 ("local_developer", "dry-developer", true),

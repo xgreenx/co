@@ -512,6 +512,7 @@ impl Daemon for Notices {
         _deadline: Duration,
     ) -> Result<Box<RawValue>, Unanswered> {
         let notice = SentTo {
+            action: None,
             id: id("M-300001"),
             to: Vec::new(),
             unopened: Vec::new(),

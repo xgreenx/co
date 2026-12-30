@@ -146,7 +146,9 @@ impl BodyFile {
 /// `co msg send`.
 #[derive(Debug, Args)]
 pub struct Send {
-    /// A session name or local_… id, a role, or manager.
+    /// The piece of work it is about: a row as `T-0001/Menu`, or the review of a request in a role as `<link>#developer`.
+    /// Whoever works on it reads it, now or when somebody takes it on. Else a member's name or local_… id, a role, or
+    /// manager.
     pub to: String,
     /// The message; - reads standard input.
     #[arg(long)]
@@ -817,8 +819,13 @@ impl fmt::Display for Sent<'_> {
                 .join(", ")
         };
         write!(f, "sent {} to {}", self.sent.id, self.address)?;
-        if !self.sent.to.is_empty() {
-            write!(f, ": {}", names(false))?;
+        match (&self.sent.action, self.sent.to.is_empty()) {
+            (Some(_), true) => {
+                f.write_str(": nobody works on it now, so it waits there")?
+            }
+            (Some(_), false) => write!(f, ": {} works on it", names(false))?,
+            (None, true) => {}
+            (None, false) => write!(f, ": {}", names(false))?,
         }
         let rang = names(true);
         if !rang.is_empty() {
