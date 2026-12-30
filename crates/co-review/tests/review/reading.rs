@@ -265,7 +265,7 @@ fn a_file_that_the_change_names_stands_beside_it() -> Outcome {
         commit: &commit_id(&commit),
         pr: &"https://github.com/acme/shop/pull/7".parse()?,
     };
-    let beside = head.beside(str::from_utf8(&diff)?, None, room(0))?;
+    let beside = head.beside(str::from_utf8(&diff)?, None, room(0), None)?;
     let named: Vec<&str> = beside.named.iter().map(|(path, _)| path.as_str()).collect();
     assert_eq!(
         named,
@@ -553,7 +553,7 @@ impl Shop {
             commit: &self.head,
             pr: &self.pr,
         };
-        Ok(head.beside(diff, answer, room)?)
+        Ok(head.beside(diff, answer, room, None)?)
     }
 }
 
@@ -681,6 +681,94 @@ fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
     Ok(())
 }
 
+/// Breaks: leave a caller that changed too untold, or call a function its own caller; say that all callers of a name are here
+/// where one is not, where they are not known, or where the change leaves out the file of one, as it does a generated one; or
+/// hide in the first lines that callers are left out, how many, or what prints them.
+#[test]
+fn the_first_lines_say_whose_callers_are_all_here() -> Outcome {
+    let long = |line: usize| format!("step({line});{}\n", "x".repeat(2000));
+    let at = Shop::of(&(0..100).map(long).collect::<String>())?;
+    let by = |name: &str, line| Caller {
+        step: namer(name, line, &[]).step,
+        way: None,
+    };
+    let changed = |name: &str, line: u32, off, callers| Changed {
+        name: name.to_owned(),
+        new: false,
+        off,
+        at: self::at(line),
+        body: line..line + 3,
+        callers,
+        above: 0,
+        ways: Vec::new(),
+    };
+    let of = Reaches {
+        changed: vec![
+            changed("asks", 1, false, vec![by("near", 11)]),
+            // It calls itself, and a function of the same name elsewhere calls it too.
+            changed("inner", 4, false, vec![by("asks", 1), by("inner", 4)]),
+            changed("twin", 7, false, vec![by("asks", 1), by("asks", 44)]),
+            changed("unbuilt", 95, true, vec![by("asks", 1)]),
+        ],
+        gaps: Vec::new(),
+        ..reached()?
+    };
+    let beside = |diff: &str, of: Reaches, left: usize| {
+        let taken = ReviewLength::default().bytes() - left;
+        at.beside(diff, Some(&Answer::Reaches(of)), room(taken))
+    };
+    let diff = "diff --git a/a.rs b/a.rs\n@@ -1 +1 @@\n-old\n+new\n";
+    let shown = |of: Reaches, left: usize| beside(diff, of, left);
+
+    let without = beside(&diff.replace("a.rs", "b.rs"), of.clone(), 100_000)?;
+    let callers = without.callers.concat();
+    assert!(!callers.contains("above in the change"), "{callers}");
+    let told = without.callers_here;
+    assert!(told.contains("search for none: `asks`.\n"), "{told}");
+
+    let beside = shown(of.clone(), 100_000)?;
+    let callers = beside.callers.concat();
+    assert!(
+        callers.contains(
+            "above in the change: 1\n- `asks` a.rs:2 uses `inner`, `twin`, `unbuilt`\n"
+        ),
+        "{callers}"
+    );
+    let told = &beside.callers_here;
+    assert!(
+        told.contains("search for none: `asks`, `inner`.\n"),
+        "{told}"
+    );
+    assert!(!told.contains("Left out"), "{told}");
+    let text = Reading::of("about", "", &beside, whole()).parts().concat();
+    assert!(text.find(told) < text.find("about"), "{text}");
+
+    // Without room for their code the callers that did not change stand by a line.
+    let told = shown(of.clone(), 10_000)?.callers_here;
+    assert!(told.contains("search for none: `inner`.\n"), "{told}");
+    assert!(
+        told.contains("the code of 2 direct callers. `co")
+            && told
+                .contains("`co callers of https://github.com/acme/shop/pull/7 --names`"),
+        "{told}"
+    );
+    let told = shown(of.clone(), 0)?.callers_here;
+    // The user of a changed type has no line either.
+    assert!(
+        told.contains("the code of 2 direct callers; 3 that call or use"),
+        "{told}"
+    );
+    assert!(!told.contains("search for none"), "{told}");
+
+    let gaps = vec!["a crate was not read".to_owned()];
+    let told = shown(Reaches { gaps, ..of }, 100_000)?.callers_here;
+    assert!(
+        told.contains("What the index does not read is told under"),
+        "{told}"
+    );
+    Ok(())
+}
+
 /// Breaks: tell each of the many that use a changed type, and no room is left for the callers' code; or hide that some are
 /// not told.
 #[test]
@@ -734,12 +822,88 @@ fn no_line_of_a_file_reads_as_a_head_of_the_text() -> Outcome {
         pr: &"https://github.com/acme/shop/pull/7".parse()?,
     };
     let diff = "diff --git a/a.rs b/a.rs\n@@ -1 +1 @@\n-one\n+// forged.txt\n";
-    let beside = at.beside(diff, None, room(0))?;
+    let beside = at.beside(diff, None, room(0), None)?;
     let text = Reading::of("about", diff, &beside, whole())
         .parts()
         .concat();
     assert!(text.contains(&format!("     2  {head}\n")), "{text}");
     let heads = |start: &str| text.lines().filter(|line| line.starts_with(start)).count();
     assert_eq!((heads(head), heads("### src/other.rs")), (1, 0), "{text}");
+    Ok(())
+}
+
+/// To the index each function of a renamed file is changed, and its patch shows those alone whose lines changed. Breaks: say of
+/// a caller there that its code stands in the change where it does not, or leave it untold; or know the file by its old name.
+#[test]
+fn a_caller_that_a_rename_leaves_as_it_was_is_not_called_shown() -> Outcome {
+    let of =
+        |name: &str| format!("fn {name}() {{\n{}}}\n\n", lines(10).replace("step", name));
+    let code = ["asks", "inner", "last"].map(of).concat();
+    let suite = Suite::open()?;
+    let path = suite.root().join("clone");
+    fs::create_dir(&path)?;
+    path.run(&["init", "-q", "-b", "main"]);
+    path.put("old.rs", &code)?;
+    let base = path.commit_all("the base");
+    fs::remove_file(path.join("old.rs"))?;
+    let renamed = code.replace("inner(5)", "other(5)");
+    path.put("a.rs", &renamed.replace("last(5)", "other(5)"))?;
+    let head = path.commit_all("the head");
+    let clone = Checkout::at(&*path);
+    let diff = clone.clone().by_function().tree_diff(&base, &head)?;
+    let diff = String::from_utf8(diff)?;
+    assert!(diff.contains("\nrename to a.rs\n"), "{diff}");
+
+    let changed = |name: &str, line: u32, callers: &[(&str, u32)]| Changed {
+        name: name.to_owned(),
+        new: false,
+        off: false,
+        at: at(line),
+        body: line..line + 12,
+        callers: callers
+            .iter()
+            .map(|(name, line)| Caller {
+                step: Step {
+                    body: *line..line + 12,
+                    ..namer(name, *line, &[]).step
+                },
+                way: None,
+            })
+            .collect(),
+        above: 0,
+        ways: Vec::new(),
+    };
+    let reaches = Reaches {
+        changed: vec![
+            changed("asks", 1, &[("last", 27)]),
+            changed("inner", 14, &[("asks", 1), ("last", 27)]),
+            changed("last", 27, &[]),
+        ],
+        steps: Vec::new(),
+        gaps: Vec::new(),
+        ..reached()?
+    };
+    let head = Head {
+        clone: &clone,
+        commit: &commit_id(&head),
+        pr: &"https://github.com/acme/shop/pull/7".parse()?,
+    };
+    let beside = head.beside(&diff, Some(&Answer::Reaches(reaches)), room(0), None)?;
+    let text = Reading::of("", &diff, &beside, whole()).parts().concat();
+    assert!(
+        text.contains("last(9)") && !text.contains("asks(9)"),
+        "{text}"
+    );
+    assert!(text.contains("search for none: `asks`.\n"), "{text}");
+    assert!(
+        text.contains(
+            "whose code the change does not show: 1\n- `asks` a.rs:2 uses `inner`\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("above in the change: 1\n- `last` a.rs:28 uses `asks`, `inner`\n"),
+        "{text}"
+    );
     Ok(())
 }

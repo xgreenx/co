@@ -433,11 +433,29 @@ fn without_middle(left_out: usize) -> String {
     )
 }
 
+/// What Claude Code hands the hook of a command that printed `lines` numbered lines in Cyrillic and failed: of its first
+/// 30,000 bytes the two ends, of 5,000 characters each.
+fn cyrillic(lines: usize) -> String {
+    let mut printed = String::from("Exit code 1");
+    let opens = printed.len() + 1;
+    for line in 1..=lines {
+        printed.push_str(&format!("\nстрока номер {line}"));
+    }
+    let kept = printed.floor_char_boundary(opens + 30_000);
+    let kept: Vec<char> = printed[..kept].chars().collect();
+    let left_out = kept.len() - 10_000;
+    let before: String = kept[..5_000].iter().collect();
+    let after: String = kept[5_000 + left_out..].iter().collect();
+    format!("{before}\n\n... [{left_out} characters truncated] ...\n\n{after}")
+        .replace('\n', r"\n")
+}
+
 /// Claude Code leaves 10,000 characters of any failed command's output, so what it took out of the middle counts towards the
 /// limit: that of `CO_OUTPUT_SHOWN`, which stands beside `bashOutputMaxChars`, else of `BASH_MAX_OUTPUT_LENGTH`, else 30,000.
 /// The numbers of 19,804, 99,357 and 117,804 are those of `seq 1 20000; false` and `seq 1 30000; false` in Claude Code 2.1.354.
 /// Break: count only the text that came; no lost end is told. Or let the variable win over the setting; the output of
 /// 109,357 that is there to its end is told as cut. Or believe the line wherever it stands; the command's own is counted.
+/// Or add the characters of the middle to the bytes that came; the lost end of the 1,600 lines in Cyrillic is not told.
 #[test]
 fn the_middle_that_is_missing_counts_towards_the_limit() -> Result<(), Box<dyn Error>> {
     let own = r"Exit code 1\na log\n\n... [99357 characters truncated] ...\n\nits end";
@@ -450,6 +468,8 @@ fn the_middle_that_is_missing_counts_towards_the_limit() -> Result<(), Box<dyn E
         (without_middle(99_357), &[variable, setting], None),
         (without_middle(117_804), &[variable, setting], Some(128_000)),
         (own.to_owned(), &[variable], None),
+        (cyrillic(1_600), &[variable], Some(30_000)),
+        (cyrillic(900), &[variable], None),
     ] {
         let input = format!(
             r#"{{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","error":"{error}"}}"#

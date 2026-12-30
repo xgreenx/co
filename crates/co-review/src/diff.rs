@@ -8,6 +8,7 @@ use co_core::{
     ChangeOpened,
     Decision,
     MANAGER,
+    NotASha,
     Refusal,
     Repo,
     SECURITY_AUDITOR,
@@ -128,6 +129,11 @@ impl Whole {
         self.files.iter().map(String::as_str)
     }
 
+    /// The commit where it begins, on the branch that it is to go into.
+    pub fn start(&self) -> Result<Sha, NotASha> {
+        self.start.parse()
+    }
+
     /// That of `change`, from `clone`; refused where the clone lacks a commit, with the fetch that brings it.
     pub fn of(change: &Change, clone: &Checkout) -> Result<Whole, Refusal> {
         let unfetched = |why: ChangeError| match why {
@@ -212,14 +218,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Err(other) => return Err(other),
         };
         let (mut step, mut since_head) = (None, None);
-        if since
-            && let Some(Reviewer {
-                task, member, role, ..
-            }) = &reviewer
-        {
+        if since && let Some(reviewer) = &reviewer {
+            let Reviewer { task, role, .. } = reviewer;
             let read = Since {
                 pr: &change.name,
-                member,
+                voice: reviewer.voice(),
                 role,
                 head: &change.head,
                 base_sha: &change.base,
@@ -280,7 +283,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let Reviewer {
             task, member, role, ..
         } = reviewer;
-        let prior = task.prior(&change.name, member, role);
+        let prior = task.prior(&change.name, reviewer.voice(), role);
         let Some(last) = prior.last() else {
             return Vec::new();
         };
@@ -307,8 +310,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             task, member, role, ..
         } = reviewer;
         let mut lines = Vec::new();
-        if task.self_reviewer(&change.name) == Some(member.as_str()) || *role == *MANAGER
-        {
+        if reviewer.is_author(&change.name) || *role == *MANAGER {
             return lines;
         }
         for one in Lifter::judged(task, &change.name, member, role) {
@@ -343,9 +345,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The findings that the author of the change has to answer, where that is who reads it, each as `answered` takes it;
     /// nothing for a reviewer.
     fn to_answer(reviewer: &Reviewer, change: &Change) -> Result<Vec<String>, Refusal> {
-        let Reviewer { task, member, .. } = reviewer;
+        let task = &reviewer.task;
         let open = task.faults_to_answer(&change.name);
-        if open.is_empty() || task.self_reviewer(&change.name) != Some(member.as_str()) {
+        if open.is_empty() || !reviewer.is_author(&change.name) {
             return Ok(Vec::new());
         }
         let mut lines = vec![

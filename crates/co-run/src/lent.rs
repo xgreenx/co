@@ -88,6 +88,13 @@ impl<'a> LentRepo<'a> {
         Ok(self.borrows(Path::new(&env::join_paths(objects)?)))
     }
 
+    /// The same one, whose new objects go into the folder `objects`, which outlives it.
+    pub(crate) fn keeps_in(mut self, objects: &Path) -> LentRepo<'a> {
+        let own = ("GIT_OBJECT_DIRECTORY".into(), objects.into());
+        self.lent.push(own);
+        self
+    }
+
     /// The same one for the files in `top`, a repository of `co`'s own: what git writes there are its objects, its index and
     /// its files, each with the bytes that a tree holds. Its settings and hooks stay unread, since what ran there could write
     /// them.

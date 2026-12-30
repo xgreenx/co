@@ -56,18 +56,19 @@ use co_review::{
         Over,
         Tells,
     },
-    fresh_reviews::{
-        FreshLeads,
-        FreshRest,
-        FreshReviews,
-        LastCall,
-    },
     next_piece::PieceAsk::Ended,
     summary::SummaryOf,
     wanted::Wanted,
 };
 use co_store::{
     Next,
+    fresh_reviews::{
+        Cache,
+        FreshLeads,
+        FreshRest,
+        FreshReviews,
+        LastCall,
+    },
     raised::Stands,
     roster::{
         Began,
@@ -965,6 +966,12 @@ fn the_settings_say_whose_reviews_end_a_conversation_and_how_many() -> Outcome {
         fs::write(build.path().join("fresh.toml"), written)?;
         read().expect_err(bad);
     }
+    // Asked for an hour before, a summary would follow each turn.
+    for (before, is_read) in [("10m", true), ("1h", false)] {
+        let written = format!("{good}{rest}summed_before = \"{before}\"\n");
+        fs::write(build.path().join("fresh.toml"), written)?;
+        assert_eq!(read().is_ok(), is_read, "{before}");
+    }
     let leads = "[leads]\nover = 200000\n";
     fs::write(build.path().join("fresh.toml"), format!("{good}{leads}"))?;
     let read_leads = read()?.and_then(|rule| rule.leads);
@@ -976,6 +983,7 @@ fn the_settings_say_whose_reviews_end_a_conversation_and_how_many() -> Outcome {
 const REST: FreshRest = FreshRest {
     over: 100_000,
     cached: Duration::from_secs(3600),
+    summed_before: None,
 };
 
 /// Breaks: end a short conversation, a team lead's or one whose member writes a row it took; clear one that the cache still
@@ -1007,6 +1015,8 @@ fn a_long_conversation_at_rest_ends_once_its_cache_does() -> Outcome {
         Ok(due("dev-row", last)?.map(|due| due.clears()))
     };
     let cold = ago(60, 100_001, false);
+    assert_eq!(REST.cache(cold), Cache::Until(now.into()));
+    assert_eq!(REST.cache(ago(1, 1, true)), Cache::Limited);
     assert_eq!(
         due("dev-row", ago(60, 100_000, false))?,
         None,
@@ -1060,7 +1070,7 @@ fn a_team_leads_long_conversation_ends_without_a_note() -> Outcome {
             limited: false,
         };
         let rule = FreshLeads { over: 200_000 };
-        Ok(rule.due(member, HEARD.parse()?, last))
+        Ok(Due::of_lead(rule, member, HEARD.parse()?, last))
     };
     assert_eq!(due(TEAM_LEAD, 200_000)?, None);
     assert_eq!(due("dev-row", 200_001)?, None);

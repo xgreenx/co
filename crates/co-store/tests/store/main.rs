@@ -3,6 +3,7 @@
 //! their own, beside this folder: they take its lock without waiting, and a child another test starts holds a copy of
 //! that lock's file until it execs.
 
+mod action;
 mod alone;
 mod back;
 mod beside;

@@ -160,6 +160,7 @@ use co_messages::{
     },
     members::KeptStaff,
     messages::{
+        left_open::Owed,
         mailroom::{
             History,
             Mailroom,
@@ -174,6 +175,7 @@ use co_messages::{
             DecisionsAsk,
             DecisionsRoute,
         },
+        runs::OwedAtRoute,
         taken::{
             Marked,
             TakenRoute,
@@ -220,10 +222,11 @@ use co_review::{
     },
     state::{
         OpenRequest,
-        OpenRoute,
+        OpenRequestsRoute,
     },
 };
 use co_store::{
+    action::NamedAction,
     log::LogRow as _,
     raised::TaskQuestions,
     roster::{
@@ -231,6 +234,7 @@ use co_store::{
         FOLDER,
         InHand,
         Rest,
+        Roster,
     },
     store::{
         Store,
@@ -252,6 +256,11 @@ use co_watch::{
         CallsRoute,
         HearRoute,
         ReadingRoute,
+    },
+    conversations::{
+        ActionRoute,
+        HeldAction,
+        Which,
     },
     duty::{
         Duty,
@@ -349,6 +358,8 @@ struct Queue {
     also: AlsoChanged,
     /// How far each open request is.
     requests: Vec<OpenRequest>,
+    /// The asks that were read at the action which the caller runs, and not answered.
+    owed: Vec<Owed>,
 }
 
 /// The line of a next piece.
@@ -371,6 +382,8 @@ fn piece() -> GivenPiece {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Written {
+    /// Of which actions the conversations are asked for.
+    Held(Which),
     Decisions(DecisionsAsk),
     Message(Outgoing),
     Approved(PullRequestRef),
@@ -386,6 +399,7 @@ enum Written {
     Begun(NamedFiles),
     Lints(LintAsk),
     Point(PointAsk),
+    Action(NamedAction),
 }
 
 impl Post {
@@ -421,6 +435,7 @@ impl Post {
             deaf: None,
         };
         SentTo {
+            action: None,
             id: format!("M-{:04}", taken.len())
                 .parse::<MessageId>()
                 .expect("an id"),
@@ -633,7 +648,18 @@ impl Case {
                 (HearRoute::NAME, ..) => Answer::of(&taken.1.lock().expect("the queue").review),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(piece())),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::KeptGoing)), _) => Answer::of(&None::<GivenPiece>),
+                (OwedAtRoute::NAME, Some(Written::Action(NamedAction::Row(_))), _) => {
+                    Answer::of(&taken.1.lock().expect("the queue").owed)
+                }
                 (MovesRoute::NAME, _, _) => Answer::of(&Moves::default()),
+                (ActionRoute::NAME, Some(Written::Held(Which::Own(conversation))), _) => {
+                    let about = format!("developer/ask/{conversation}");
+                    Answer::of(&[HeldAction {
+                        action: about.parse().expect("an action"),
+                        over: false,
+                        known_by: Vec::new(),
+                    }])
+                }
                 (RestRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").rest),
                 (NewsRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").news),
                 (AskRoute::NAME, Some(Written::Question(question)), _) if question.what == "Which docs?" => {
@@ -663,7 +689,7 @@ impl Case {
                 (PointRoute::NAME, Some(Written::Point(point)), _) => {
                     Answer::of(&if point.waits { Pointing::Soon } else { Pointing::UnderWay })
                 }
-                (OpenRoute::NAME, Some(Written::Requests(asked)), _) => {
+                (OpenRequestsRoute::NAME, Some(Written::Requests(asked)), _) => {
                     let mut open = taken.1.lock().expect("the queue").requests.clone();
                     open.retain(|one| asked.contains(&one.request));
                     Answer::of(&open)
@@ -940,6 +966,20 @@ fn a_note_s_file_comes_from_the_member_s_folder_and_needs_room() {
     case.plan("| task | owner | state |\n|---|---|---|\n| A. the oven | free (developer) | open |\n");
     let took = case.co("dev-9", &["take", &case.task, "A"], "");
     assert_eq!(took.code, Some(0), "{}", took.err);
+    let roster = Roster::of(case.folder.store()).expect("the staff");
+    let row = format!("developer/work/{}/A", case.task);
+    let row = row.parse().expect("an action");
+    let holding = roster.holding(&row);
+    let told: Vec<&str> = holding.iter().map(|one| one.conversation).collect();
+    assert_eq!(told, ["claude-dev-9"]);
+    let action = case.co("dev-9", &["action"], "");
+    let own = "developer/ask/claude-dev-9: no conversation knows it\n";
+    assert_eq!(
+        (action.code, action.out.as_str()),
+        (Some(0), own),
+        "{}",
+        action.err
+    );
     let own = Home::at(case.home.path()).work().join("dev-9");
     fs::create_dir_all(&own).expect("its folder");
     let picture = own.join("oven.png");
@@ -1388,6 +1428,19 @@ impl Desk {
         let read = self.github.pull_request(Some(URL), None, &self.build)?;
         let written = forms.written(&read, (&self.github, &source))?;
         Ok(written.path)
+    }
+
+    /// Where the form lies that `key` gets of its review of `pr`.
+    fn form_path(&self, key: &str, pr: &PullRequestRef) -> PathBuf {
+        let mut env = self.env(key);
+        env.0.insert(
+            OsString::from("CLAUDE_CODE_SESSION_ID"),
+            OsString::from(format!("claude-{key}")),
+        );
+        let company = co_cli::Company::new(&env, Build::at(&self.build), SystemClock);
+        let store = Store::folder(self.case.folder.root());
+        let forms = Forms::of(&company, &store, None).expect("its forms");
+        forms.path(pr)
     }
 
     /// The folder that the commits come from in place of GitHub.

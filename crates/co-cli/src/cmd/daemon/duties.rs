@@ -5,6 +5,7 @@ mod alerts;
 mod app_approvals;
 mod approved;
 mod authorless;
+mod cache_ends;
 mod callers_index;
 mod calls;
 mod checks;
@@ -51,6 +52,7 @@ mod overtime;
 mod own_login;
 mod pace;
 mod passed_keys;
+mod piece_asks;
 mod power;
 mod recordings;
 mod releases;
@@ -127,6 +129,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["crowded"],
         start: |starting| starting.crowded(),
+    },
+    Timed {
+        names: &["cache-ends"],
+        start: |starting| starting.cache_ends(),
     },
     Timed {
         names: &["callers-index"],
@@ -335,6 +341,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["rowfree"],
         start: |starting| starting.row_free(),
+    },
+    Timed {
+        names: &["piece-asks"],
+        start: |starting| starting.piece_asks(),
     },
     Timed {
         names: &["rounds"],

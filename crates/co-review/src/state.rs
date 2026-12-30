@@ -77,6 +77,7 @@ use co_store::{
         Task,
         Tasks,
         Turn,
+        Voice,
     },
 };
 use indexmap::{
@@ -358,11 +359,11 @@ impl Route for StateRoute {
     const WRITES: bool = false;
 }
 
-/// `pr.open`: how far each of some requests is, by what the daemon keeps of it; one that it does not know as open is left
-/// out.
-pub struct OpenRoute;
+/// `pr.open`: how far each of some requests is, by what the daemon keeps of it; one that it does not follow, or knows as
+/// merged or closed, is left out.
+pub struct OpenRequestsRoute;
 
-impl Route for OpenRoute {
+impl Route for OpenRequestsRoute {
     const NAME: &'static str = "pr.open";
     type Ask = Vec<PullRequestRef>;
     type Answer = Vec<OpenRequest>;
@@ -379,7 +380,7 @@ pub struct OpenRequest {
     pub request: PullRequestRef,
     /// Whose move it waits for; none where nobody looked yet.
     pub next: Option<LastMover>,
-    /// The files that it changes; none where GitHub did not tell all.
+    /// The files that it changes; none where they are not read, or GitHub may not have told all.
     pub files: Option<Vec<String>>,
 }
 
@@ -395,8 +396,11 @@ impl fmt::Display for OpenRequest {
             write!(f, ", waits for {next}")?;
         }
         let Some(files) = files else {
-            return f.write_str("; its files are not read yet");
+            return f.write_str("; its files are not known");
         };
+        if files.is_empty() {
+            return f.write_str("; it changes no file");
+        }
         write!(
             f,
             "; it changes {}",
@@ -550,7 +554,7 @@ impl Approved {
         let author = task.self_reviewer(pr);
         let reviews = turns.reviews(pr, Some(head)).map_err(MissingError::Carry)?;
         // The author's own stands only where the table lets it; another's while the last review of its role approves.
-        let counts = |member: &str, role: &str| match Some(member) == author {
+        let counts = |voice: Voice<'_>, role: &str| match voice.is_authors(author) {
             true => own.allowed,
             false => reviews
                 .get(role)
@@ -561,10 +565,10 @@ impl Approved {
             .map_err(MissingError::Carry)?;
         let by: IndexSet<&str> = ballots
             .iter()
-            .filter(|((member, role), verdict)| {
-                verdict.decision == Decision::Approve && counts(member, role)
+            .filter(|((voice, role), verdict)| {
+                verdict.decision == Decision::Approve && counts(*voice, role)
             })
-            .map(|((member, _), verdict)| task.reviewer(member, verdict))
+            .map(|((voice, _), verdict)| task.reviewer(voice.member, verdict))
             .collect();
         let said = turns
             .said(pr, Some(head), listing.iter())
@@ -807,7 +811,7 @@ impl LastVerdict {
     /// Each reviewer's last verdict on `pr` of `task`, by member and position, in the order they first spoke. One given
     /// beside the seats stands next to the member's last that counts.
     pub(crate) fn all(task: &Task, pr: &PullRequestRef) -> Vec<LastVerdict> {
-        let mut last: IndexMap<(&str, &str, bool), LastVerdict> = IndexMap::new();
+        let mut last: IndexMap<(Voice<'_>, &str, bool), LastVerdict> = IndexMap::new();
         let thread = task.thread(&pr.into());
         let author = task.self_reviewer(pr);
         for entry in &thread {
@@ -819,13 +823,13 @@ impl LastVerdict {
                 let by = task.member_id(&next.event.session);
                 Some(task.reviewer(by, next.verdict()?).to_owned())
             });
-            let member = task.member_id(&entry.event.session);
+            let voice = task.voice(entry);
             let beside = verdict.beside.is_some();
             last.insert(
-                (member, verdict.role.as_str(), beside),
+                (voice, verdict.role.as_str(), beside),
                 LastVerdict {
                     role: verdict.role.clone(),
-                    by: task.reviewer(member, verdict).to_owned(),
+                    by: task.reviewer(voice.member, verdict).to_owned(),
                     decision: verdict.decision,
                     checks: verdict.checks.clone(),
                     sha: verdict.sha.clone(),
@@ -833,7 +837,7 @@ impl LastVerdict {
                     beside,
                     back: verdict.back.clone(),
                     replaced,
-                    own: author == Some(member),
+                    own: voice.is_authors(author),
                     given_on: verdict.given_on(),
                 },
             );

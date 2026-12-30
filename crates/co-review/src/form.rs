@@ -391,8 +391,8 @@ impl Form for ReviewForm {
 }
 
 impl ReviewForm {
-    /// Where the member whose work folder is `folder` has the form of its review of `request`, for `position` where it gives
-    /// it for one.
+    /// Where the member whose work folder is `folder` has the form of its review of `request`; its file names the `position`,
+    /// where that review is one of several.
     pub fn path(
         folder: &Path,
         request: &PullRequestRef,
@@ -409,6 +409,11 @@ impl ReviewForm {
     /// The folder beside the form at `path` in which the change lies as its reviewer reads it.
     pub fn text(path: &Path) -> PathBuf {
         path.with_extension("")
+    }
+
+    /// The file beside the form at `path` that holds what its reviewer has read of the request, at earlier reviews too.
+    pub fn kept(path: &Path) -> PathBuf {
+        path.with_extension("kept")
     }
 
     /// This form, which nobody filled in and which asks `to_answer`, with what `old` holds and still stands after `moved`;

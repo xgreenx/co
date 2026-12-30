@@ -30,7 +30,10 @@ use co_review::{
     },
     handed::Others,
 };
-use co_store::task::Task;
+use co_store::task::{
+    Task,
+    Voice,
+};
 
 use super::{
     Clone,
@@ -215,7 +218,12 @@ fn whoever_gave_a_verdict_reads_what_others_still_ask_to_change() -> Outcome {
     let task =
         clone.typed("peer", &clone.heads[4], changes("drops the row", &[FIXED]))?;
     let read_by = |task: &Task, key: &str, role: &str| {
-        Others::on(task, &pr(), &format!("local_{key}"), &role.into()).to_string()
+        let member = format!("local_{key}");
+        let voice = match key {
+            "developer" => Voice::work(&member),
+            _ => Voice::review(&member),
+        };
+        Others::on(task, &pr(), voice, &role.into()).to_string()
     };
     assert_eq!(read_by(&task, "peer", "developer"), "");
     assert_eq!(read_by(&task, "developer", "developer"), "");

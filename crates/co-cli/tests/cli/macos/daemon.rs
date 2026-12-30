@@ -187,6 +187,7 @@ use co_store::{
     roster::{
         Began,
         Change,
+        Holds,
         Roster,
     },
     store::Writer,
@@ -3008,6 +3009,48 @@ fn the_first_ask_of_a_mod_that_clears_writes_down_the_conversation()
         assert_eq!(lab.prompted(conversation).clear, None);
         assert_eq!(running()?.as_deref(), Some(LAST), "{conversation}");
     }
+    serving.crash();
+    Ok(())
+}
+
+/// `co action` tells of a review by either name of its change, and without one of what the conversation was given.
+/// Breaks: read the call of another conversation; count the cache from now; or say nothing where no conversation knows it.
+#[test]
+fn an_action_tells_its_conversation_and_how_long_the_cache_holds_it()
+-> Result<(), Box<dyn Error>> {
+    let rule =
+        "for = []\nafter = 13\nlatest = 15\n[rest]\nover = 100000\ncached = \"1h\"\n";
+    let lab = Lab::installed_with(|build| fs::write(build.join("fresh.toml"), rule))?;
+    let serving = lab.serving_build(OWN_BUILD, &lab.home.path().join("main/build"));
+    lab.staff(Change::Holds(Holds {
+        at: "2026-12-18T09:00:00+00:00".parse()?,
+        session: "local_peer".to_owned(),
+        conversation: LAST.to_owned(),
+        actions: vec!["developer/work/T-0001/Menu".parse()?],
+        begun: false,
+        given: Vec::new(),
+    }))?;
+    lab.called(70_000, 10)?;
+    let named = lab.run(&["action", "developer/work/T-0001/Menu"]);
+    assert_eq!(named.code, Some(0), "{}", named.err);
+    let head =
+        format!("developer/work/T-0001/Menu:\n- conversation {LAST}, in the chat of ");
+    assert!(named.out.starts_with(&head), "{}", named.out);
+    assert!(
+        named
+            .out
+            .contains("which runs it now; its last call read 70000 tokens at ")
+            && named.out.contains(", and the cache holds it until "),
+        "{}",
+        named.out
+    );
+    assert_eq!(lab.run(&["action"]).out, named.out);
+    assert_eq!(lab.run(&["action", "--all"]).out, named.out);
+    let unknown = lab.run(&["action", "developer/review/acme/shop#9"]).out;
+    assert_eq!(
+        unknown,
+        "developer/review/acme/shop#9: no conversation knows it\n"
+    );
     serving.crash();
     Ok(())
 }

@@ -3,6 +3,8 @@
 use std::sync::Arc;
 
 use co_core::{
+    Build,
+    ConfigError,
     Home,
     Refusal,
     TEAM_LEAD,
@@ -11,37 +13,37 @@ use co_core::{
         Handler,
         Reply,
         Route as _,
+        StoreId,
     },
 };
 use co_messages::{
     answer::Identify,
     messages::room::Room,
 };
-use co_review::{
-    fresh::{
-        Due,
-        FreshAsk,
-        FreshRoute,
-        Over,
-    },
+use co_review::fresh::{
+    Due,
+    FreshAsk,
+    FreshRoute,
+    Over,
+};
+use co_store::{
+    action::Endings,
     fresh_reviews::{
         FreshRest,
         FreshReviews,
-        LastCall,
     },
-};
-use co_session::{
-    session::SessionId,
-    transcript::Transcript,
-};
-use co_store::{
     roster::{
         Began,
         Change,
     },
     store::Store,
 };
-use co_watch::pace::Budget;
+use co_watch::conversations::{
+    ActionRoute,
+    Conversations,
+    HeldAction,
+    Which,
+};
 use jiff::Timestamp;
 use serde_json::value::RawValue;
 
@@ -59,29 +61,11 @@ pub struct Freshness {
     pub identify: Arc<dyn Identify>,
     /// The home with the transcripts and the accounts' file.
     pub home: Home,
+    /// The store's id, which names the folder of the conversations that no chat holds.
+    pub id: StoreId,
 }
 
 impl Freshness {
-    /// The last call of the model in `conversation`; none before the first, or where its transcript does not read.
-    fn last_call(&self, conversation: &str, budget: &Budget) -> Option<LastCall> {
-        let id: SessionId = conversation.parse().ok()?;
-        let found = Transcript::of_session(&self.home.claude_projects(), &id)
-            .and_then(|found| found.map_or(Ok(None), |found| found.last_call()));
-        let call = found
-            .inspect_err(|error| tracing::warn!(%error, conversation, "co daemon: the last call of a conversation was not read"))
-            .ok()
-            .flatten()?;
-        let at = call.at?;
-        let limited = budget.limited_since(&self.home, at);
-        Some(LastCall {
-            tokens: call.tokens,
-            at,
-            limited: limited
-                .inspect_err(|error| tracing::warn!(%error, "co daemon: whether an account reached its limit was not read"))
-                .unwrap_or_default(),
-        })
-    }
-
     /// What leaves the conversation of the member that `caller` asks for to nobody. The first ask of a
     /// program that clears writes down which conversation the session runs: what the member ends from then on counts.
     fn due(&self, caller: &Caller, asked: FreshAsk) -> Result<Option<Due>, Refusal> {
@@ -137,13 +121,13 @@ impl Freshness {
                 let rule = FreshReviews::of(company.build)?;
                 let (rest, leads) =
                     rule.map_or((None, None), |rule| (rule.rest, rule.leads));
-                let budget = Budget::of(company.build)?;
-                let last = || self.last_call(&conversation, &budget);
+                let conversations = self.conversations(company.build)?;
+                let last = || conversations.last_call(&conversation);
                 if member.role == TEAM_LEAD {
                     let done = || self.room.read(|mailroom| mailroom.has_done(session));
-                    leads
-                        .filter(|_| done())
-                        .and_then(|rule| rule.due(member, running.since, last()?))
+                    leads.filter(|_| done()).and_then(|rule| {
+                        Due::of_lead(rule, member, running.since, last()?)
+                    })
                 } else {
                     let now = self.store.reading().now();
                     let rests = |rule: &FreshRest| {
@@ -173,12 +157,47 @@ impl Freshness {
     }
 }
 
-impl Handler for Freshness {
-    fn routes(&self) -> &'static [&'static str] {
-        &[FreshRoute::NAME]
+impl Freshness {
+    /// What is known of the actions that `caller` asks for.
+    fn held(&self, caller: &Caller, asked: Which) -> Result<Vec<HeldAction>, Refusal> {
+        let session = self.identify.asking(caller)?.member;
+        let set = self.looks.settings();
+        let store = self.store.reading();
+        let roster = store.roster()?;
+        let conversations = self.conversations(&set.build)?;
+        let mut endings = Endings::of(store);
+        let actions = match asked {
+            Which::Open => return Ok(conversations.open(store, &roster)?),
+            Which::Own(conversation) => {
+                roster.known_to(session.as_str(), &conversation).to_vec()
+            }
+            Which::Named(named) => named.all(&mut endings, &roster)?,
+        };
+        let held = actions
+            .iter()
+            .map(|action| conversations.held(&roster, &mut endings, action));
+        Ok(held.collect::<Result<_, _>>()?)
     }
 
-    fn handle(&self, caller: &Caller, _: &str, ask: &RawValue) -> Reply<Box<RawValue>> {
-        FreshRoute::reply(ask, |ask| self.due(caller, ask))
+    fn conversations(&self, build: &Build) -> Result<Conversations, ConfigError> {
+        Conversations::of(&self.home, &self.id, build)
+    }
+}
+
+impl Handler for Freshness {
+    fn routes(&self) -> &'static [&'static str] {
+        &[FreshRoute::NAME, ActionRoute::NAME]
+    }
+
+    fn handle(
+        &self,
+        caller: &Caller,
+        route: &str,
+        ask: &RawValue,
+    ) -> Reply<Box<RawValue>> {
+        match route {
+            ActionRoute::NAME => ActionRoute::reply(ask, |ask| self.held(caller, ask)),
+            _ => FreshRoute::reply(ask, |ask| self.due(caller, ask)),
+        }
     }
 }

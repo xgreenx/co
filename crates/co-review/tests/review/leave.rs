@@ -542,15 +542,25 @@ fn one(row: &str) -> Wanted {
 /// A request of dev-9's for the rows A and D of `owner`, D after A, which its reviewers send back; dev-9 has row C in work
 /// too where `next` says so.
 fn sent_back(owner: &str, next: bool) -> Outcome<(Desk, HandedOver)> {
+    sent_back_for(&["A", "D"], owner, next)
+}
+
+/// The same of a request for `rows`, each after the one before it.
+fn sent_back_for(rows: &[&str], owner: &str, next: bool) -> Outcome<(Desk, HandedOver)> {
     let desk = Desk::open()?;
-    let plan = format!(
-        "| row | owner | after | feature | state | points |\n|---|---|---|---|---|---|\n| A. the gate | {owner} |  | Gate | open | 1 |\n\
-         | D. the hinge | {owner} | A | Gate | open | 1 |\n| C. the bell | free (developer) |  | Bell | open | 1 |\n"
-    );
+    let mut plan =
+        "| row | owner | after | feature | state | points |\n|---|---|---|---|---|---|\n\
+                    | C. the bell | free (developer) |  | Bell | open | 1 |\n"
+            .to_owned();
+    let mut after = "";
+    for &row in rows {
+        plan += &format!("| {row}. the gate | {owner} | {after} | Gate | open | 1 |\n");
+        after = row;
+    }
     fs::write(desk.path("plan.md"), plan)?;
     desk.hire("dev-9", "developer", "claude")?;
     desk.hire("dev-10", "developer", "claude")?;
-    for row in ["A", "D"] {
+    for &row in rows {
         desk.co("dev-9").take(desk.id(), one(row))?;
     }
     let url = pull(pr!(21));
@@ -559,12 +569,15 @@ fn sent_back(owner: &str, next: bool) -> Outcome<(Desk, HandedOver)> {
         author: String::new(),
     };
     desk.write_to(&desk.task, "dev-9", link)?;
-    let rows = PrRow {
-        url: url.into(),
-        row: "A".into(),
-        beside: vec!["D".into()],
+    let [first, beside @ ..] = rows else {
+        return Err("a request is for a row".into());
     };
-    desk.write_to(&desk.task, "dev-9", rows)?;
+    let named = PrRow {
+        url: url.into(),
+        row: (*first).to_owned(),
+        beside: beside.iter().map(|&row| row.to_owned()).collect(),
+    };
+    desk.write_to(&desk.task, "dev-9", named)?;
     if next {
         desk.co("dev-9").take(desk.id(), one("C"))?;
     }
@@ -643,6 +656,56 @@ fn a_link_takes_no_row_out_of_a_request_sent_back() -> Outcome {
     assert!(names_take(&why.to_string()), "{why}");
     let task = desk.store().load(&desk.task)?;
     assert!(task.is_let_go(&ChangeName::from(pull(pr!(21)))));
+    Ok(())
+}
+
+/// Breaks: name a row that has ended in the refusal, whose take is refused; or refuse the link where one row is left, which
+/// a link gives whole.
+#[test]
+fn a_link_of_a_request_sent_back_counts_its_open_rows_alone() -> Outcome {
+    let (desk, handed) = sent_back_for(&["A", "D", "E"], "dev-9", true)?;
+    assert_eq!(handed, HandedOver::Now);
+    let assigned = Assigned {
+        role: "developer".to_owned(),
+        member: "local_dev-10".to_owned(),
+        name: "dev-10".to_owned(),
+        repo: None,
+        reviews: String::new(),
+    };
+    desk.write_to(&desk.task, "manager", assigned)?;
+    let end = |row: &str| -> Outcome {
+        let plan = fs::read_to_string(desk.path("plan.md"))?;
+        let begins = format!("| {row}. ");
+        let lines = plan.lines().map(|line| match line.starts_with(&begins) {
+            true => line.replace("| open |", "| done |") + "\n",
+            false => line.to_owned() + "\n",
+        });
+        Ok(fs::write(desk.path("plan.md"), lines.collect::<String>())?)
+    };
+    let request = pull(pr!(21));
+
+    // The request holds them as D, E, A.
+    end("D")?;
+    let refused = desk.co("dev-10").may_link(&desk.task, &request).refused();
+    let take = format!(
+        "its rows E, A to whoever takes them: `co take {} E`",
+        desk.id()
+    );
+    assert!(refused.contains(&take), "{refused}");
+
+    end("E")?;
+    desk.co("dev-10").may_link(&desk.task, &request)?;
+    let link = PrLinked {
+        url: request.clone().into(),
+        author: String::new(),
+    };
+    desk.write_to(&desk.task, "dev-10", link)?;
+    let mut co = desk.co("dev-10");
+    let row = co.open_row(desk.id(), "A")?;
+    let RowOfPr::Taken(took) = co.row_of(desk.id(), &request, Some(row))? else {
+        return Err("the link took no row".into());
+    };
+    assert_eq!(took.row.id(), "A");
     Ok(())
 }
 
@@ -1190,11 +1253,6 @@ fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
     for member in ["dev-9", "dev-11"] {
         desk.write_to(&desk.task, member, verdict())?;
     }
-    let reviewer = give(Some("dev-11"))?.refused();
-    assert!(
-        reviewer.contains("dev-11 reviewed your request"),
-        "{reviewer}"
-    );
     let (task, _) = give(Some("dev-12"))??;
     assert_eq!(
         kept(&task)?,
@@ -1217,8 +1275,8 @@ fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave the request with the member that gave the row back once another than the named one takes it; give the row
-/// to one that reviewed the request; or offer it to that one.
+/// Breaks: leave the request with the member that gave the row back once another than the named one takes it; or refuse
+/// the row to one that reviewed the request.
 #[test]
 fn a_request_goes_to_whoever_takes_its_row() -> Outcome {
     let desk = desk()?;
@@ -1247,9 +1305,9 @@ fn a_request_goes_to_whoever_takes_its_row() -> Outcome {
     let back =
         |to: &str| Leaving::back("The door comes first.".to_owned(), Some(to.to_owned()));
     desk.co("dev-9").leave(desk.id(), "A", back("dev-10")?)?;
-    let reviewer = desk.co("dev-11").take(desk.id(), "A").refused();
-    let why = format!("you reviewed {url}, which goes with row A of {}", desk.task);
-    assert!(reviewer.contains(&why), "{reviewer}");
+    let task = desk.co("dev-11").take(desk.id(), "A")?.task;
+    assert_eq!(task.self_reviewer(&url), Some("local_dev-11"), "it read it");
+    desk.co("dev-11").leave(desk.id(), "A", back("dev-10")?)?;
     let task = desk.co("dev-12").take(desk.id(), "A")?.task;
     assert_eq!(task.self_reviewer(&url), Some("local_dev-12"));
     assert_eq!(task.rows_of(&url, Of::Any), ["A"]);

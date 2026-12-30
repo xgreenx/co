@@ -36,6 +36,27 @@ fn a_take_prints_the_steps_of_its_row() {
     assert!(ran.out.contains(&told), "{}", ran.out);
 }
 
+/// Break: say nothing of an ask that an earlier conversation read at the row, and nobody answers it.
+#[test]
+fn a_take_prints_the_asks_that_were_read_at_its_row_and_not_answered() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-9", "developer");
+    fs::write(case.path("plan.md"), PLAN).expect("a plan");
+    post.1.lock().expect("the queue").owed = vec![Owed {
+        id: "M-0014".parse().expect("an id"),
+        from: "lead-1".to_owned(),
+        text: "Which base?".to_owned(),
+    }];
+    let ran = case.co("dev-9", &["take", &case.task, "A"], "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let told = format!(
+        "\nAsks at {}/A that were read and not answered. They wait for you now:\nM-0014 from lead-1:\n> Which base?\n",
+        case.task
+    );
+    assert!(ran.out.contains(&told), "{}", ran.out);
+}
+
 /// Break: hand over a part of a design without the design.
 #[test]
 fn a_take_shows_the_design_that_its_row_came_from() {
@@ -281,7 +302,7 @@ fn whoever_takes_a_big_row_is_asked_whether_part_of_it_can_go_to_somebody_else()
 }
 
 /// Breaks: send whoever goes on with a row to other commands for how far it is, or for what its open requests wait for and
-/// change; or refuse it a take printed again where the daemon knows a request not yet.
+/// change; say of files that nobody will read again that they are to come; name no file as if one followed; or refuse it a take printed again where the daemon knows a request not yet.
 #[test]
 fn a_take_prints_how_far_its_row_and_its_open_requests_are() {
     let case = Case::new();
@@ -334,6 +355,14 @@ fn a_take_prints_how_far_its_row_and_its_open_requests_are() {
     );
     assert!(told.contains(&waits), "{told}");
     assert!(told.contains("src/20.rs and 2 more\n"), "{told}");
+    for (files, said) in [
+        (None, "; its files are not known\n"),
+        (Some(Vec::new()), "; it changes no file\n"),
+    ] {
+        post.1.lock().expect("the queue").requests[0].files = files;
+        let told = take();
+        assert!(told.contains(said), "{told}");
+    }
 }
 
 /// Breaks: print a summary that nobody wrote; write one for a row of another; name the row's task twice; or join a request

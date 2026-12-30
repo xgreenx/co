@@ -350,6 +350,11 @@ const LINES: &[Line] = &[
         again: &[],
     },
     Line {
+        of: "piece-asks",
+        first: &[LOG, STAMP],
+        again: &[],
+    },
+    Line {
         of: "unbegun",
         first: &[LOG, STAMP],
         again: &[],
@@ -477,6 +482,7 @@ const UNMEASURED: &[(&str, &str)] = &[
     ("conflicts", "git tries each merge in a clone"),
     ("costs", "it reads the hours that a version served"),
     ("daily", "it reads the numbers of a cluster"),
+    ("cache-ends", "it reads transcripts"),
     ("dayreader", "it reads transcripts"),
     (
         "deploys",

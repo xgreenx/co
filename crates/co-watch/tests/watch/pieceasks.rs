@@ -1,0 +1,172 @@
+//! Asks at an action nobody works on: when its lead hears of one, and what becomes of it once the action is over.
+
+use std::{
+    iter,
+    path::PathBuf,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
+
+use co_core::Refusal;
+use co_messages::{
+    members::{
+        Reach,
+        Staff,
+        Standing,
+        Told,
+    },
+    messages::{
+        mailroom::{
+            Mailroom,
+            Runners,
+        },
+        record::{
+            MessageId,
+            Record,
+            Sent,
+        },
+    },
+    msg::decisions::LogEnd,
+};
+use co_store::action::Action;
+use co_watch::{
+    duty::Passed,
+    pieceasks::PieceAsks,
+};
+
+use crate::duties::Desk;
+
+const ROW: &str = "developer/work/T-0001/Menu";
+
+/// The staff of a desk, whose every action stands as a test says.
+struct Stands {
+    staff: Arc<dyn Staff>,
+    standing: Mutex<Standing>,
+}
+
+impl Staff for Stands {
+    fn reach(&self) -> Result<Reach, Refusal> {
+        self.staff.reach()
+    }
+
+    fn told(&self, _: &Action) -> Result<Told, Refusal> {
+        Ok(Told {
+            standing: *self.standing.lock().expect("a standing"),
+            lead: Some("local_team-lead".to_owned()),
+            instead: None,
+        })
+    }
+}
+
+/// Break: tell of it before it is known who works on what, at once, or at each pass; or leave it open where nobody will ever go on.
+#[test]
+fn a_lead_hears_once_of_an_ask_that_waits_long_and_its_sender_of_the_end() {
+    let desk = Desk::new();
+    desk.at("2026-12-17T10:00:00Z");
+    let ask = desk.room.read(Mailroom::next_id);
+    let line = format!(
+        r#"{{"id":"{ask}","at":"2026-12-17T10:00:00+00:00","sender":"local_developer","name":"dry-developer","to":["{ROW}"],"address":"{ROW}","text":"Which base?","asks_back":true}}"#
+    );
+    let sent: Sent = serde_json::from_str(&line).expect("an ask");
+    desk.room.add(vec![Record::Sent(sent)]).expect("a send");
+
+    let staff = Arc::new(Stands {
+        staff: desk.staff.clone(),
+        standing: Mutex::new(Standing::Open),
+    });
+    let mut duty = PieceAsks {
+        sends: desk.duties.sends.clone(),
+        staff: staff.clone(),
+        tasks: desk.staff.clone(),
+        next: None,
+    };
+    let mut turn = |at: &str| -> Vec<(String, String)> {
+        desk.at(at);
+        let Passed::Told(ids) = desk.duties.turn(&mut duty) else {
+            panic!("the turn did not run")
+        };
+        let logged = ids.into_iter().map(|id| desk.room.logged(id));
+        logged.map(|sent| (sent.to.concat(), sent.text)).collect()
+    };
+    assert_eq!(
+        turn("2026-12-17T10:45:00Z"),
+        [],
+        "who works on it is not known yet"
+    );
+    let staff_log = LogEnd {
+        file: PathBuf::from("staff/events.jsonl"),
+        end: 0,
+    };
+    desk.room.run(Runners::default(), Some(staff_log));
+    assert_eq!(turn("2026-12-17T10:29:00Z"), []);
+    let [(to, text)] = <[_; 1]>::try_from(turn("2026-12-17T10:31:00Z")).expect("one");
+    assert_eq!(to, "local_team-lead");
+    assert!(
+        text.contains(ROW)
+            && text.contains(&ask.to_string())
+            && text.contains("> Which base?"),
+        "{text}"
+    );
+    assert_eq!(turn("2026-12-17T10:40:00Z"), [], "once");
+
+    *staff.standing.lock().expect("a standing") = Standing::Over;
+    turn("2026-12-17T10:50:00Z");
+    desk.room.read(|mailroom| {
+        assert_eq!(mailroom.unrun().len(), 0);
+        let mail = mailroom.inbox("local_developer");
+        let told = mail.unread().last().map(|sent| sent.text.clone());
+        assert!(told.is_some_and(|told| told.contains("is over")));
+    });
+}
+
+/// Break: tell the lead, or nobody, and who asked waits for an answer that lies there.
+#[test]
+fn who_asked_hears_of_an_answer_that_waits_long_where_nobody_works() {
+    let desk = Desk::new();
+    desk.at("2026-12-17T10:00:00Z");
+    let ids: Vec<MessageId> = desk.room.read(|mailroom| {
+        iter::successors(Some(mailroom.next_id()), |id| Some(id.next()))
+            .take(2)
+            .collect()
+    });
+    let [ask, answer] = ids[..] else {
+        panic!("two ids")
+    };
+    for line in [
+        format!(
+            r#"{{"id":"{ask}","at":"2026-12-17T10:00:00+00:00","sender":"local_developer","name":"dry-developer","to":["local_peer"],"address":"dry-peer","text":"Which base has T-0001/Menu?","asks_back":true,"from":"{ROW}"}}"#
+        ),
+        format!(
+            r#"{{"id":"{answer}","at":"2026-12-17T10:00:00+00:00","sender":"local_peer","name":"dry-peer","to":["{ROW}"],"address":"{ROW}","text":"Main.","answer":true,"reply":"{ask}"}}"#
+        ),
+    ] {
+        let sent: Sent = serde_json::from_str(&line).expect("a message");
+        desk.room.add(vec![Record::Sent(sent)]).expect("a send");
+    }
+    let staff_log = LogEnd {
+        file: PathBuf::from("staff/events.jsonl"),
+        end: 0,
+    };
+    desk.room.run(Runners::default(), Some(staff_log));
+    let mut duty = PieceAsks {
+        sends: desk.duties.sends.clone(),
+        staff: Arc::new(Stands {
+            staff: desk.staff.clone(),
+            standing: Mutex::new(Standing::Open),
+        }),
+        tasks: desk.staff.clone(),
+        next: None,
+    };
+    desk.at("2026-12-17T10:31:00Z");
+    let Passed::Told(told) = desk.duties.turn(&mut duty) else {
+        panic!("the turn did not run")
+    };
+    let [told] = told[..] else {
+        panic!("one word: {told:?}")
+    };
+    let told = desk.room.logged(told);
+    assert_eq!(told.to, ["local_developer"]);
+    assert!(told.text.contains(&answer.to_string()), "{}", told.text);
+}

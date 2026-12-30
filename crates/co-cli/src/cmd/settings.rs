@@ -81,7 +81,6 @@ use co_messages::{
 use co_reader::ReaderToml;
 use co_research::ResearchToml;
 use co_review::{
-    fresh_reviews::FreshReviews,
     outside::OutsideCalls,
     scope::Scopes,
     sets::{
@@ -102,6 +101,7 @@ use co_shown::{
 use co_slack::SlackSettings;
 use co_staff::servers::WakeServers;
 use co_store::{
+    fresh_reviews::FreshReviews,
     hooks::{
         HookFolder,
         Laying,

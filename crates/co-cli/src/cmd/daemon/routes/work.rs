@@ -19,7 +19,7 @@ use co_review::{
     merge::FilesRoute,
     settled::SettledStates,
     state::{
-        OpenRoute,
+        OpenRequestsRoute,
         StateRoute,
     },
 };
@@ -185,6 +185,7 @@ impl Common<'_> {
             store: Arc::clone(&self.daemon.store),
             identify: identify.clone(),
             home: self.daemon.home.clone(),
+            id: self.daemon.id.clone(),
         };
         let nexts = self.nexts();
         let givens = Givens {
@@ -202,7 +203,10 @@ impl Common<'_> {
             Arc::new(Served::<EachMovesRoute, _>::of(moves, identify.clone())),
             Arc::new(Served::<AlsoChangedRoute, _>::of(also, identify.clone())),
             Arc::new(Served::<StateRoute, _>::of(states, identify.clone())),
-            Arc::new(Served::<OpenRoute, _>::of(self.states(), identify.clone())),
+            Arc::new(Served::<OpenRequestsRoute, _>::of(
+                self.states(),
+                identify.clone(),
+            )),
             Arc::new(Served::<FilesRoute, _>::of(files, identify.clone())),
             Arc::new(Served::<CrowdRoute, _>::of(
                 self.crowd.clone(),

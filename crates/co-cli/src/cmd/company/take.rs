@@ -9,6 +9,7 @@ use std::{
 use clap::Args;
 use co_core::{
     AnsweredPoint,
+    CompanyRoles,
     Left,
     MANAGER,
     PointId,
@@ -42,13 +43,17 @@ use co_review::{
     free::FreeRoute,
     state::{
         OpenRequest,
-        OpenRoute,
+        OpenRequestsRoute,
     },
     summary::SummaryOf,
     wanted::Wanted,
 };
 use co_store::{
     Row,
+    action::{
+        Action,
+        NamedAction,
+    },
     called::{
         self,
         called,
@@ -202,6 +207,19 @@ impl Command for TakeArgs {
             out.print(format_args!("Left out: {}\n", gone.reason()))?;
         }
         let Took { task, row, .. } = &took;
+        // The rows of an empty conversation are taken again in it.
+        if !took.anew {
+            let rows = [row].into_iter().chain(&took.joined).map(|row| Subtask {
+                task: id.clone(),
+                row: row.id().to_owned(),
+            });
+            // The key of a row is that of the role which works on it.
+            let member = roster.by_session(&co.session.id);
+            let role = member.map(|member| CompanyRoles::position_of(&member.role));
+            let work = |role: &str| rows.map(|row| Action::work(role, row)).collect();
+            let work: Vec<Action> = role.map(work).unwrap_or_default();
+            place.given(store, work);
+        }
         for row in [row].into_iter().chain(&took.joined) {
             let mut post = Post {
                 place,
@@ -230,7 +248,7 @@ impl Command for TakeArgs {
             .collect();
         let mut open = Vec::new();
         if !requests.is_empty() {
-            match ask::<OpenRoute>(place.daemon()?, &requests, ANSWER) {
+            match ask::<OpenRequestsRoute>(place.daemon()?, &requests, ANSWER) {
                 Ok(known) => open = known,
                 // The row is taken, and the links of its requests stand below.
                 Err(why) => out.print(format_args!(
@@ -257,6 +275,8 @@ impl Command for TakeArgs {
             if let Some(summary) = SummaryOf::of(task, &row) {
                 out.print(format_args!("Its summary, {summary}\n"))?;
             }
+            // Those that nobody read come with the next hook.
+            out.print(place.owed_at(&NamedAction::Row(row.clone()))?)?;
             for agreed in co.agreed(task, &row.row)? {
                 if !now.contains(&agreed.said.answered.point) {
                     out.print(format_args!("- {agreed}\n"))?;
@@ -371,8 +391,11 @@ impl BeforeCode<'_> {
             (None, Some(back)) => writeln!(f, "{} gave it back: {back}", left.name)?,
             (None, None) => writeln!(f, "{} let it go:", left.name)?,
         }
-        for (what, said) in left.parts() {
-            writeln!(f, "  {what}: {said}")?;
+        // The row's summary stands below.
+        if !self.task.sums_left(self.row.id()) {
+            for (what, said) in left.parts() {
+                writeln!(f, "  {what}: {said}")?;
+            }
         }
         if let Some(PushRef { repo, branch }) = &left.branch {
             writeln!(f, "  Branch: {branch} of {repo}")?;

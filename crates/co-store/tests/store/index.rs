@@ -174,6 +174,7 @@ fn approve(url: &str) -> Body {
         judged: Vec::new(),
         answered: Vec::new(),
         back: Vec::new(),
+        act: None,
         taken: None,
         findings: Vec::new(),
         read: None,

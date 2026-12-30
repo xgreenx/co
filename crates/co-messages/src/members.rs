@@ -18,7 +18,9 @@ use std::{
 
 use co_core::{
     Build,
+    CompanyRoles,
     CompanySession,
+    DEVELOPER,
     FileStamp,
     Pid,
     Refusal,
@@ -29,10 +31,19 @@ use co_core::{
     daemon::Caller,
 };
 use co_store::{
+    Row,
+    action::{
+        Act,
+        Action,
+        Endings,
+        NamedAction,
+    },
     index::Index,
+    order::Subtask,
     roster::{
         Callers,
         Directory,
+        Member,
         Roster,
         Session,
     },
@@ -53,6 +64,7 @@ use crate::{
         BlockerRef,
         OwnersBlocker,
     },
+    messages::mailroom::Runners,
     msg::{
         acted::{
             Acts,
@@ -71,10 +83,48 @@ pub struct Reach {
     pub directory: Arc<Directory>,
 }
 
+/// How an action stands, for a message to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// It goes on, or somebody may still take it.
+    Open,
+    /// Its row or its request is over.
+    Over,
+    /// No plan holds its row, or no task its request.
+    Unknown,
+}
+
+/// An action as the tasks tell of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Told {
+    /// How it stands.
+    pub standing: Standing,
+    /// The team lead of its task, by its session.
+    pub lead: Option<String>,
+    /// Who is written to by name in its place: the lead that has the row, or who gave the last verdict of its role on the
+    /// change.
+    pub instead: Option<String>,
+}
+
 /// Where the daemon reads who its callers and recipients are.
 pub trait Staff: Send + Sync {
     /// Who a message can reach now.
     fn reach(&self) -> Result<Reach, Refusal>;
+
+    /// The action that a person's `typed` means; none for a row that nobody has and that is free for no role. A staff that
+    /// reads no tasks knows none.
+    fn key(&self, _typed: NamedAction) -> Result<Option<Action>, Refusal> {
+        Ok(None)
+    }
+
+    /// How `action` stands now. A staff that reads no tasks knows none.
+    fn told(&self, _action: &Action) -> Result<Told, Refusal> {
+        Ok(Told {
+            standing: Standing::Unknown,
+            lead: None,
+            instead: None,
+        })
+    }
 }
 
 impl Staff for ReadStore {
@@ -321,6 +371,239 @@ impl Staff for KeptStaff {
         let Members { directory, .. } = self.members()?;
         Ok(Reach { directory })
     }
+
+    /// The work on a row is in the role of whoever has it, whichever one is typed; a change stands under its one name.
+    fn key(&self, typed: NamedAction) -> Result<Option<Action>, Refusal> {
+        let row = match typed {
+            NamedAction::Key(Action {
+                act: Act::Work(row),
+                ..
+            })
+            | NamedAction::Row(row) => row,
+            NamedAction::Key(mut action) => {
+                action.role = CompanyRoles::position_of(action.role.as_str()).into();
+                let shown = Endings::of(&self.store).shown(&action);
+                return shown.map(Some).map_err(Refusal::of);
+            }
+        };
+        let roster = self.members()?.roster;
+        let planned = self.planned(&row)?;
+        Ok(planned.map(|(task, planned)| {
+            let row = Subtask {
+                row: planned.id().to_owned(),
+                ..row
+            };
+            task.work_on(&planned, row, &roster)
+        }))
+    }
+
+    fn told(&self, action: &Action) -> Result<Told, Refusal> {
+        let mut endings = Endings::of(&self.store);
+        let action = &endings.shown(action).map_err(Refusal::of)?;
+        let of = |task: &&Arc<Task>| match &action.act {
+            Act::Agree(id) => task.id == id.as_str(),
+            act => {
+                act.row().is_some_and(|row| task.id == row.task.as_str())
+                    || act
+                        .change()
+                        .is_some_and(|change| task.prs.contains_key(change))
+            }
+        };
+        let task =
+            self.read(|index, _| index.shared().iter().find(of).map(Arc::clone))?;
+        let over = endings.is_over(action).map_err(Refusal::of)?;
+        let known = match &action.act {
+            Act::Work(_)
+            | Act::Draft { .. }
+            | Act::Review { .. }
+            | Act::Cover(_)
+            | Act::Agree(_)
+            | Act::Look(_) => task.is_some(),
+            Act::Ask(_) | Act::Other { .. } => true,
+        };
+        let closed = task.as_ref().is_some_and(|task| !task.open());
+        let standing = match (known, closed || over) {
+            (false, _) => Standing::Unknown,
+            (true, true) => Standing::Over,
+            (true, false) => Standing::Open,
+        };
+        let lead = task.and_then(|task| task.team_leads().next().map(str::to_owned));
+        let instead = self.instead_of(action, &mut endings)?;
+        Ok(Told {
+            standing,
+            lead,
+            instead,
+        })
+    }
+}
+
+/// A review's seat that no verdict fills.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sits {
+    /// What whoever has it does, or whoever takes it.
+    pub action: Action,
+    /// The member that has it, by its session; none while it is open to the role.
+    pub session: Option<String>,
+}
+
+/// The plan of a task as it tells who works on a row.
+trait Holding {
+    /// Who has `row`: who took it, else the first member that it is meant for.
+    fn holder<'r>(&self, row: &Row, roster: &'r Roster) -> Option<&'r Member>;
+
+    /// The work on `planned`, called `row`: in the role of whoever has it, else in the one that it is free for; a
+    /// developer's where the plan tells neither.
+    fn work_on(&self, planned: &Row, row: Subtask, roster: &Roster) -> Action {
+        let holder = self.holder(planned, roster);
+        let role = holder.map(|member| member.role.as_str());
+        let role = role.or_else(|| planned.free_for()).unwrap_or(DEVELOPER);
+        Action::work(CompanyRoles::position_of(role), row)
+    }
+}
+
+impl Holding for Task {
+    fn holder<'r>(&self, row: &Row, roster: &'r Roster) -> Option<&'r Member> {
+        match self.take_of(row) {
+            Some(take) => roster.member(&take.name),
+            None => row
+                .meant_for()
+                .into_iter()
+                .find_map(|name| roster.member(name)),
+        }
+    }
+}
+
+/// Which conversations were given what, by the place of each action.
+struct Known<'r> {
+    roster: &'r Roster,
+    given: BTreeMap<String, Vec<&'r Action>>,
+}
+
+impl<'r> Known<'r> {
+    fn of(roster: &'r Roster) -> Known<'r> {
+        let mut given: BTreeMap<String, Vec<&Action>> = BTreeMap::new();
+        for action in roster.given() {
+            given.entry(action.place()).or_default().push(action);
+        }
+        Known { roster, given }
+    }
+
+    /// Whether the chat of `session` has the conversation of an action open, which `names` calls: it runs one that was given
+    /// it, or nobody wrote down for any conversation that it was.
+    fn is_open(&self, names: &[Action], session: &str) -> bool {
+        let given = names
+            .iter()
+            .filter_map(|name| self.given.get(&name.place()));
+        let mut given = given.flatten().peekable();
+        given.peek().is_none()
+            || given
+                .flat_map(|action| self.roster.holding(action))
+                .any(|one| one.session == session && one.runs)
+    }
+}
+
+impl KeptStaff {
+    /// The task of `row`, and the row as its plan holds it; none where no plan does.
+    fn planned(&self, row: &Subtask) -> Result<Option<(Arc<Task>, Row)>, Refusal> {
+        let id = row.task.as_str();
+        let task = |task: &&Arc<Task>| task.id == id;
+        let task =
+            self.read(|index, _| index.shared().iter().find(task).map(Arc::clone))?;
+        let plan = self.store.plan(id).map_err(Refusal::of)?;
+        let planned = plan.named(&[&row.row]).into_iter().next();
+        Ok(task.zip(planned))
+    }
+
+    /// The tasks that are open.
+    fn open_tasks(&self) -> Result<Vec<Arc<Task>>, Refusal> {
+        self.read(|index, _| {
+            let open = |task: &Arc<Task>| task.open();
+            index.shared().into_iter().filter(open).collect()
+        })
+    }
+
+    /// Who is written to by name in the place of `action`, by [`Told::instead`].
+    fn instead_of(
+        &self,
+        action: &Action,
+        endings: &mut Endings<'_>,
+    ) -> Result<Option<String>, Refusal> {
+        let Members { directory, roster } = self.members()?;
+        let session = match &action.act {
+            Act::Work(row) => {
+                let planned = self.planned(row)?;
+                let holder =
+                    planned.and_then(|(task, planned)| task.holder(&planned, &roster));
+                let holder = holder.map(|member| member.session.clone());
+                holder.filter(|session| directory.leads_work(session))
+            }
+            Act::Review { .. } => {
+                let mut judges =
+                    endings.judges(&self.open_tasks()?).map_err(Refusal::of)?;
+                judges.remove(action)
+            }
+            _ => None,
+        };
+        Ok(session.map(|session| directory.label(&session).to_owned()))
+    }
+
+    /// Whose chat runs each open row and review: who took the row, or has its seat in `seats`, or gave the last verdict of
+    /// a role that has no seat there now; unless its chat went on to a conversation that does not know the action. What the
+    /// staff log says of a conversation gives an action to nobody: any member writes such a line of its own chat. A lead
+    /// and a manager run no review: they are written to by name. With no `seats`, nobody is known to read.
+    pub fn runs(&self, seats: Option<&[Sits]>) -> Result<Runners, Refusal> {
+        let Members { directory, roster } = self.members()?;
+        let open = self.open_tasks()?;
+        let mut endings = Endings::of(&self.store);
+        let mut runners = Runners::default();
+        let mut has: Vec<(Action, String)> = Vec::new();
+        for task in open.iter().filter(|task| !task.row_takes.is_empty()) {
+            let Ok(id) = task.id.parse::<TaskId>() else {
+                continue;
+            };
+            let rows = self.store.plan(&task.id).map_err(Refusal::of)?.open_rows();
+            for planned in rows.iter().filter(|row| task.take_of(row).is_some()) {
+                if let Some(taker) = task.holder(planned, &roster) {
+                    let row = Subtask {
+                        task: id.clone(),
+                        row: planned.id().to_owned(),
+                    };
+                    let work = task.work_on(planned, row, &roster);
+                    has.push((work, taker.session.clone()));
+                }
+            }
+        }
+        if let Some(seats) = seats {
+            let mut judges = endings.judges(&open).map_err(Refusal::of)?;
+            for seat in seats {
+                let names = endings.names(&seat.action).map_err(Refusal::of)?;
+                names.iter().for_each(|name| {
+                    judges.remove(name);
+                });
+                match &seat.session {
+                    Some(session) => has.push((seat.action.clone(), session.clone())),
+                    None => names.iter().for_each(|name| runners.opens(name)),
+                }
+            }
+            has.extend(judges);
+        }
+        let known = Known::of(&roster);
+        for (action, session) in has {
+            let names = endings.names(&action).map_err(Refusal::of)?;
+            // A lead takes no message at a review, and reads what waited at a row before its take.
+            let reads =
+                matches!(action.act, Act::Work(_)) || !directory.leads_work(&session);
+            // No take of a lead's is written down as given.
+            let is_open =
+                directory.leads_work(&session) || known.is_open(&names, &session);
+            if reads && is_open {
+                for name in names {
+                    runners.runs(name, session.clone());
+                }
+            }
+        }
+        Ok(runners)
+    }
 }
 
 impl Reach {
@@ -392,5 +675,13 @@ impl Identify for Walk {
             "co daemon: named a caller"
         );
         asking
+    }
+
+    fn conversation(&self, caller: &Caller, roster: &Roster) -> Option<String> {
+        let chain = Pid(caller.pid).ancestors();
+        // As for its member: the pid may be another process's by now.
+        let same = Process(caller.pid).version() == Some(caller.pid_version);
+        let named = roster.conversation(&self.callers.records, &chain);
+        named.filter(|_| same)
     }
 }

@@ -400,6 +400,15 @@ pub struct Summed {
     pub text: String,
 }
 
+/// How far a member came with an action that is no work on a plan row, such as a review, for whoever goes on with it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionSummed {
+    /// The action's key.
+    pub action: String,
+    /// The text.
+    pub text: String,
+}
+
 /// How a plan row builds a point of the owner: the newest answer of a row to a point holds.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PointAnswered {
@@ -689,6 +698,12 @@ impl Left {
         .into_iter()
         .map(|(part, said)| (part, said.as_str()))
         .filter(|(_, said)| !said.is_empty())
+    }
+
+    /// The same as one text, a line or more for each part; empty where nothing is said.
+    pub fn summed(&self) -> String {
+        let parts = self.parts().map(|(part, said)| format!("{part}: {said}"));
+        parts.collect::<Vec<_>>().join("\n")
     }
 }
 
@@ -1391,9 +1406,26 @@ pub struct Verdict {
     /// names none, which any change brings back.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub back: Vec<String>,
+    /// The act that speaks in it, where that is known for good. None for the review of one who wrote no
+    /// part of the change: a row of theirs may go into it later, and their verdict counts no more then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub act: Option<VerdictAct>,
     /// Since when its writer had the review; none where nobody was called to it, or the daemon did not tell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub taken: Option<At>,
+}
+
+/// Which act of a member speaks in a verdict on a change. One member may do both on one change, each in a conversation of
+/// its own.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum VerdictAct {
+    /// The work on it: the word of who wrote the change, or a part of it, on what they wrote.
+    Work,
+    /// The review of it, from a conversation that was begun for that alone.
+    Review,
 }
 
 impl Verdict {
@@ -1913,6 +1945,7 @@ bodies! {
     Leftover => "leftover",
     LookLater => "look-later",
     Summed => "summed",
+    ActionSummed => "action-summed",
     LookTaken => "look-taken",
     LookGiven => "look-given",
     LookWaits => "look-waits",

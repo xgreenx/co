@@ -26,6 +26,7 @@ use co_core::{
     At,
     ChangeId,
     ChangeName,
+    CompanyRoles,
     Group,
     Live,
     NamesChange,
@@ -56,6 +57,7 @@ use co_messages::{
         SendRoute,
         SentTo,
     },
+    members::Sits,
     messages::{
         mailroom::Mailroom,
         room::{
@@ -63,15 +65,23 @@ use co_messages::{
             Room,
         },
     },
-    msg::notices::{
-        NoticeError,
-        WatcherSends,
+    msg::{
+        notices::{
+            NoticeError,
+            WatcherSends,
+        },
+        runs::Sitting,
     },
     send::Sending,
 };
 use co_store::{
     LastMover,
     Movers,
+    action::{
+        Act,
+        Action,
+        NamedAction,
+    },
     task::Turn,
 };
 use jiff::{
@@ -144,6 +154,9 @@ pub struct OpenSeat {
     /// Whether none of those who may take it is here.
     #[serde(skip)]
     pub nobody: bool,
+    /// What its reader does: a review, or a draft of a design; none for a design that names no row.
+    #[serde(skip)]
+    pub act: Option<Act>,
     /// What is said of it.
     #[serde(skip)]
     pub(crate) words: Words,
@@ -358,6 +371,15 @@ impl CallBoard {
         Some(taken.filter(|(_, one)| !one.seats.is_empty()).collect())
     }
 
+    /// Every seat that no verdict fills, taken or not; none before the first pass of the duty.
+    fn open(&self) -> Option<Vec<OpenSeat>> {
+        self.filled.load(Ordering::Acquire).then(|| {
+            let followed = self.followed.lock().whole();
+            let seats = followed.values().flat_map(|one| &one.seats);
+            seats.cloned().collect()
+        })
+    }
+
     /// The name that `change` stands under here: its link where a request shows it.
     fn listed(&self, change: ChangeName) -> ChangeName {
         let ChangeName::Number(number) = change else {
@@ -461,12 +483,13 @@ impl CallBoard {
             .map(change)
     }
 
-    /// What `change` makes of the open seat that has waited longest of those `member` may take and `fits` lets through;
-    /// none where there is none. Nobody holds two seats of one request.
+    /// What `change` makes of the open seat that `member` may take and `fits` lets through: one that a message waits at, by
+    /// `asked`, else the one that has waited longest; none where there is none. Nobody holds two seats of one request.
     fn oldest<T>(
         &self,
         member: &str,
         fits: impl Fn(&ChangeName, &OpenSeat) -> bool,
+        asked: &BTreeSet<Action>,
         change: impl FnOnce(&ChangeName, &mut OpenSeat) -> T,
     ) -> Option<T> {
         let mut followed = self.followed.lock().whole();
@@ -479,11 +502,21 @@ impl CallBoard {
                 .seats
                 .iter_mut()
                 .filter(move |seat| !holds && seat.free_for(member));
-            seats.map(move |seat| (pr, seat))
+            let number = followed.number;
+            seats.map(move |seat| (pr, number, seat))
         });
-        let (pr, seat) = seats
-            .filter(|(pr, seat)| fits(pr, seat))
-            .min_by_key(|(_, seat)| seat.since)?;
+        let waits = |pr: &ChangeName, number: Option<ChangeId>, seat: &OpenSeat| {
+            let number = number.map(ChangeName::Number);
+            asked.iter().any(|action| {
+                action.role.is_in(&seat.group)
+                    && action.act.change().is_some_and(|change| {
+                        change == pr || Some(change) == number.as_ref()
+                    })
+            })
+        };
+        let (pr, _, seat) = seats
+            .filter(|(pr, _, seat)| fits(pr, seat))
+            .min_by_key(|(pr, number, seat)| (!waits(pr, *number, seat), seat.since))?;
         Some(change(pr, seat))
     }
 }
@@ -545,6 +578,21 @@ impl Answer<SendRoute> for CalledSends {
 }
 
 impl CalledSends {
+    /// The members that a message to `address` reaches now; for an action, who works on it.
+    fn members(&self, address: &str) -> Result<Vec<String>, Refusal> {
+        if let Ok(typed) = address.parse::<NamedAction>() {
+            let Some(action) = self.sending.staff.key(typed)? else {
+                return Ok(Vec::new());
+            };
+            let runners = |mailroom: &Mailroom| {
+                let runners = mailroom.runners(&action).into_iter();
+                runners.map(str::to_owned).collect()
+            };
+            return Ok(self.sending.room.read(runners));
+        }
+        self.sending.staff.reach()?.directory.resolve(address)
+    }
+
     /// The draft whose verdict `ask` asks of another than its author. Nobody judges a draft, so its sender is told.
     fn draft(&self, ask: &Outgoing) -> Result<Option<PullRequestRef>, Refusal> {
         let mut drafts = ask.kind.verdicts();
@@ -553,12 +601,7 @@ impl CalledSends {
         else {
             return Ok(None);
         };
-        let to = self
-            .sending
-            .staff
-            .reach()?
-            .directory
-            .resolve(&ask.address)?;
+        let to = self.members(&ask.address)?;
         Ok(to.iter().any(|member| *member != author).then_some(pr))
     }
 
@@ -575,14 +618,20 @@ impl CalledSends {
         }) else {
             return Ok(None);
         };
-        let to = self
-            .sending
-            .staff
-            .reach()?
-            .directory
-            .resolve(&ask.address)?;
-        let sits =
-            |seat: &&OpenSeat| to.iter().any(|member| seat.readers.contains(member));
+        let to = self.members(&ask.address)?;
+        let typed = ask.address.parse::<NamedAction>().ok();
+        let typed = typed
+            .map(|typed| self.sending.staff.key(typed))
+            .transpose()?;
+        // Of a seat that is free the role is asked, by the review that the ask goes to.
+        let role = typed
+            .flatten()
+            .filter(|action| matches!(action.act, Act::Review { .. }))
+            .map(|action| action.role);
+        let sits = |seat: &&OpenSeat| {
+            to.iter().any(|member| seat.readers.contains(member))
+                || role.as_ref().is_some_and(|role| role.is_in(&seat.group))
+        };
         let Some(seat) = followed.seats.iter().find(sits) else {
             return Ok(None);
         };
@@ -631,6 +680,9 @@ pub struct Taken {
     pub said: String,
     /// How much of the change it reads.
     pub reads: Scope,
+    /// What the member does; none for a design that names no row, and for somebody who is not on the staff.
+    #[serde(default)]
+    pub action: Option<Action>,
 }
 
 /// `calls.leave`: opens the seat of the request that the caller has to its role again, and answers what it did.
@@ -728,7 +780,48 @@ pub struct SeatTakes {
     pub movers: Arc<dyn Movers>,
 }
 
+impl Sitting for SeatTakes {
+    fn sits(&self) -> Option<Vec<Sits>> {
+        let seats = self.board.open()?;
+        let sits = seats
+            .into_iter()
+            .flat_map(|seat| match (seat.act, seat.to) {
+                (None, _) => Vec::new(),
+                (act, Some(member)) => {
+                    let action = self.action(&member, act);
+                    let session = Some(member);
+                    action
+                        .map(|action| Sits { action, session })
+                        .into_iter()
+                        .collect()
+                }
+                (Some(act), None) => {
+                    let roles = seat.group.iter().map(|role| Sits {
+                        action: Action {
+                            role: role.as_str().into(),
+                            act: act.clone(),
+                        },
+                        session: None,
+                    });
+                    roles.collect()
+                }
+            });
+        Some(sits.collect())
+    }
+}
+
 impl SeatTakes {
+    /// `act` as `member` does it, in the position that its verdict counts for.
+    fn action(&self, member: &str, act: Option<Act>) -> Option<Action> {
+        let reach = self.sends.staff.reach().inspect_err(|error| {
+            tracing::warn!(%error, member, "the role of who took a review is not known");
+        });
+        let role = reach.ok()?.directory.staff.get(member).cloned()?;
+        let role = CompanyRoles::position_of(&role).into();
+        let act = act?;
+        Some(Action { role, act })
+    }
+
     /// Gives `member` the seat, and answers what its ask says.
     fn take(
         &self,
@@ -743,12 +836,14 @@ impl SeatTakes {
                 Some(true) => {
                     let reads = self.board.own(change, member, |seat| {
                         let again = seat.last.as_deref() == Some(member);
-                        seat.words.reads(again)
+                        (seat.words.reads(again), seat.act.clone())
                     });
+                    let (reads, act) = reads.unwrap_or((Scope::Whole, None));
                     return Ok(Taken {
                         change: change.clone(),
                         said: format!("{change} stays yours."),
-                        reads: reads.unwrap_or(Scope::Whole),
+                        reads,
+                        action: self.action(member, act),
                     });
                 }
                 Some(false) => return Err(NotTaken::Longer(change.clone())),
@@ -758,16 +853,15 @@ impl SeatTakes {
         let named = |one: &ChangeName, _: &OpenSeat| {
             change.as_ref().is_none_or(|change| change == one)
         };
-        let asked = self.board.oldest(member, named, |change, seat| {
+        let waiting = self.sends.room.read(Mailroom::waited_at);
+        let asked = self.board.oldest(member, named, &waiting, |change, seat| {
             let again = seat.last.as_deref() == Some(member);
             let words = &seat.words;
             let reads = words.reads(again);
-            (
-                change.clone(),
-                (words.ask(again), words.acts.clone(), reads),
-            )
+            let ask = (words.ask(again), words.acts.clone());
+            (change.clone(), (ask, reads, seat.act.clone()))
         });
-        let Some((taken, (text, acts, reads))) = asked else {
+        let Some((taken, ((text, acts), reads, act))) = asked else {
             let Some(change) = change else {
                 return Err(NotTaken::Nothing);
             };
@@ -788,7 +882,7 @@ impl SeatTakes {
         let asked = |mailroom: &Mailroom| Some(mailroom.inbox(member).ask(ask)?.at);
         let since = self.sends.room.read(asked);
         let since = since.unwrap_or_else(|| self.sends.clock.now().into());
-        self.board.oldest(member, named, |_, seat| {
+        self.board.oldest(member, named, &waiting, |_, seat| {
             seat.to = Some(member.to_owned());
             seat.name = Some(name.to_owned());
             seat.since = since;
@@ -801,6 +895,7 @@ impl SeatTakes {
             change: taken,
             said: text,
             reads,
+            action: self.action(member, act),
         })
     }
 
@@ -877,7 +972,8 @@ impl Answer<HearRoute> for SeatTakes {
         let new = |_: &ChangeName, seat: &OpenSeat| {
             !seat.heard.contains(member) && seat.next_hears(now, time)
         };
-        let offer = self.board.oldest(member, new, |_, seat| {
+        let waiting = self.sends.room.read(Mailroom::waited_at);
+        let offer = self.board.oldest(member, new, &waiting, |_, seat| {
             seat.heard.insert(member.to_owned());
             seat.asked = Some(now.into());
             seat.words.offer.clone()

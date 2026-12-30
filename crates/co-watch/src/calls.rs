@@ -26,6 +26,7 @@ use std::{
     },
     io,
     iter,
+    num::NonZeroU8,
     ptr,
     slice,
     sync::Arc,
@@ -55,6 +56,7 @@ use co_core::{
     ShortSha as _,
     StaffRow,
     TEAM_LEAD,
+    VerdictAct,
 };
 use co_github::{
     Answers,
@@ -92,7 +94,9 @@ use co_messages::{
 };
 use co_store::{
     OwnerCell,
+    action::Act,
     index::Index,
+    order::Subtask,
     raised::TaskQuestions,
     roster::{
         Absent,
@@ -625,6 +629,23 @@ impl Open {
         open
     }
 
+    /// What its reader does; none for a design that names no row. A design calls a role once, so each writes the role's first
+    /// draft.
+    fn act(&self, draft: bool) -> Option<Act> {
+        if !draft {
+            return Some(Act::Review {
+                change: self.change.clone(),
+                seat: None,
+            });
+        }
+        let row = Subtask {
+            task: self.task.parse().ok()?,
+            row: self.rows.first()?.clone(),
+        };
+        let seat = NonZeroU8::MIN;
+        Some(Act::Draft { row, seat })
+    }
+
     /// The command that does `what` with a review of it.
     fn command(&self, what: &str) -> String {
         let kind = match self.here {
@@ -938,12 +959,28 @@ impl Round<'_> {
         whose
     }
 
+    /// Whether `session` wrote it or a part of it, or works on it.
+    fn wrote(&self, session: &str) -> bool {
+        self.open.is_by(session) || self.helpers.contains(session)
+    }
+
+    /// Whether the conversation of `session` was begun for the review that fills `vacant`: who wrote a part of the request
+    /// may give it then.
+    fn reviews_apart(&self, session: &str, vacant: &Vacant) -> bool {
+        let begun = self.members.roster.begun_for(session);
+        let number = self.open.number.map(ChangeName::Number);
+        let names = [self.open.change.clone()].into_iter().chain(number);
+        begun
+            .and_then(|action| action.reviews(&names.collect()))
+            .is_some_and(|role| role.is_in(&vacant.group))
+    }
+
     /// The sessions that can fill `vacant`, whether they are free or not: an ask any of them holds is its call.
     fn readers(&self, vacant: &Vacant) -> BTreeSet<String> {
         let sitters = self.members.roster.members().iter().filter(|member| {
             let position = CompanyRoles::position_of(&member.role);
-            !self.open.is_by(&member.session)
-                && !self.helpers.contains(&member.session)
+            let wrote = self.wrote(&member.session);
+            (!wrote || self.reviews_apart(&member.session, vacant))
                 && vacant.group.iter().any(|role| role == position)
         });
         let mut readers: BTreeSet<String> =
@@ -1088,8 +1125,10 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         let mut turns = task.turns(carry);
         let reviews = turns.reviews(pr, Some(&live.sha))?;
         let objectors = turns.objectors(pr, Some(&live.sha), None)?;
-        let objecting: BTreeSet<&str> =
-            objectors.into_iter().map(|(member, _)| member).collect();
+        let objecting: BTreeSet<&str> = objectors
+            .into_iter()
+            .map(|(voice, _)| voice.member)
+            .collect();
         let changes = objecting
             .into_iter()
             .map(|member| task.names.get(member).map_or(member, String::as_str))
@@ -1109,7 +1148,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 entry
                     .counted()
                     .is_some_and(|verdict| verdict.role.is_in(group))
-                    && !open.is_by(task.member_id(&entry.event.session))
+                    && !(task.voice(entry).act == VerdictAct::Work
+                        && open.is_by(task.member_id(&entry.event.session)))
             });
             let given = given.map(|entry| Judged {
                 by: task.member_id(&entry.event.session).to_owned(),
@@ -1259,7 +1299,10 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 readers: looks
                     .iter()
                     .map(|look| {
-                        PushReader::of(look, task.reviewer(look.member, look.verdict))
+                        PushReader::of(
+                            look,
+                            task.reviewer(look.voice.member, look.verdict),
+                        )
                     })
                     .collect(),
             },
@@ -1421,13 +1464,13 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             .members
             .roster
             .seating(&self.sends.settings.now().limits);
-        let able: BTreeSet<String> = seating
-            .takers(&round.open.repo, &vacant.group)
+        let takers = seating.takers(&round.open.repo, &vacant.group);
+        let (wrote, mut able): (BTreeSet<String>, BTreeSet<String>) = takers
             .filter(|session| {
-                !round.open.is_by(session) && !round.helpers.contains(*session)
+                !round.wrote(session) || round.reviews_apart(session, vacant)
             })
             .map(str::to_owned)
-            .collect();
+            .partition(|session| round.wrote(session));
         let rests = |session: &&String| {
             let state = round.state(session);
             let at_rest = state.is_some_and(|state| {
@@ -1441,6 +1484,10 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 .is_some_and(|state| matches!(state, Presence::Working | Presence::Stuck))
                 && !busy.contains(*session)
         };
+        // Whoever wrote a part of it reads it only while nobody else of the role is free.
+        if !able.iter().any(|session| rests(&session)) {
+            able.extend(wrote);
+        }
         let here = |session: &String| {
             round
                 .state(session)
@@ -1658,6 +1705,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             last: vacant.last.as_ref().map(|last| last.by.clone()),
             waits: waits && call.to.is_none() && !call.nobody,
             nobody: call.nobody,
+            act: round.open.act(call.draft),
             words,
         };
         Seated { call, shows, tells }

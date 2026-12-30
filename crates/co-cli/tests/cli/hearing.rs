@@ -98,6 +98,7 @@ use co_messages::{
 use co_session::conversation::Reads;
 use co_store::store::Store;
 use co_watch::{
+    cacheends::Idling as _,
     duty::Duty as _,
     ring::{
         RingState,
@@ -184,6 +185,7 @@ impl Company {
             offer: false,
             wake: None,
             about: None,
+            from: None,
             teller: None,
         }
     }
@@ -675,6 +677,38 @@ fn present_names_the_live_members_and_the_running_wakes() {
     file.save(&state).unwrap();
     let waking = Present::wakes(&company.hearing()).ok();
     assert_eq!(waking, Some([MANAGER.to_owned()].into()));
+}
+
+/// Breaks: ask a chat in the middle of a turn, or one that stands at a question; ask one that a person stopped; or take a chat
+/// without a process for one at work.
+#[test]
+fn a_chat_idles_that_runs_no_turn_and_that_nobody_stopped() {
+    let company = Company::new();
+    let idles = || {
+        let idle = company.hearing().idle(&BTreeSet::from([DEV]));
+        idle.unwrap_or_else(|e| panic!("{e}")).contains(DEV)
+    };
+    company.conversation(&format!("{TURN}\n"));
+    assert!(idles());
+    let claude = company.claude(&[("CLAUDE_CODE_HOST_SESSION_ID", DEV)]);
+    let pid = claude.0.id();
+    let raw = i32::try_from(pid).unwrap_or_else(|e| panic!("{e}"));
+    let started = Pid(raw).read().map(|shown| shown.start().started);
+    for (status, idle) in [("busy", false), ("waiting", false), ("idle", true)] {
+        let record = SessionRecord {
+            pid: Some(raw),
+            proc_start: started.clone(),
+            session_id: Some(CLAUDE.to_owned()),
+            host_session_id: Some(DEV.to_owned()),
+            status: Some(status.to_owned()),
+            ..SessionRecord::default()
+        };
+        company.record(pid, &record);
+        assert_eq!(idles(), idle, "{status}");
+    }
+    drop(claude);
+    company.stop(Duration::from_secs(120));
+    assert!(!idles());
 }
 
 /// The claude [`Company::claude`] starts: it says that it runs, then waits until the test ends it or is gone.

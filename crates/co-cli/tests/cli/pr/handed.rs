@@ -2,14 +2,23 @@
 
 use std::{
     error::Error,
-    fs,
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write as _,
     path::{
         Path,
         PathBuf,
     },
+    process::{
+        Command,
+        Stdio,
+    },
 };
 
 use co_core::{
+    At,
     Decision,
     PrRow,
     PullRequestRef,
@@ -23,9 +32,20 @@ use co_fixtures::{
     },
 };
 use co_messages::messages::record::ByItself;
-use co_store::task::{
-    NoCarry,
-    Of,
+use co_store::{
+    action::Action,
+    log::LogRow as _,
+    roster::{
+        Began,
+        Change,
+        FOLDER,
+        Holds,
+    },
+    store::StoreError,
+    task::{
+        NoCarry,
+        Of,
+    },
 };
 
 use super::{
@@ -120,6 +140,13 @@ impl Case {
         let ran = self.co("peer", &["pr", "take", NEW], folder);
         assert_eq!(ran.code, Some(0), "{}{}", ran.out, ran.err);
         assert!(ran.out.contains(TAKEN), "{}", ran.out);
+        // Break: say nothing of an ask that the reader before read there, and nobody answers it.
+        let asks = format!("{TAKEN}\nAsks at developer/review/");
+        assert!(
+            ran.out.contains(&asks) && ran.out.contains("> Which base?"),
+            "{}",
+            ran.out
+        );
         ran.out
     }
 }
@@ -210,6 +237,70 @@ fn a_request_is_handed_in_by_its_form_alone() -> Result<(), Box<dyn Error>> {
     assert_eq!(written.len(), 2, "{written:?}");
     assert!(written[0].starts_with("pr edit "), "{written:?}");
     assert_eq!(written[1], format!("pr ready {NEW}"));
+    Ok(())
+}
+
+/// Breaks: hand the work in from the conversation that was begun for the review of it, where it counts as a peer's review; or
+/// refuse it still once the author took the row there again.
+#[test]
+fn an_author_hands_no_work_in_from_its_review() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    case.plans_a_lock()?;
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    let head = checkout.commit("a.txt", "two\n");
+    case.gh(&head, &base);
+    case.tells_of_a_draft()?;
+    case.linked(NEW);
+    let author = session("local_developer");
+    let own = PrRow {
+        url: pull(NEW).into(),
+        row: "Lock".to_owned(),
+        beside: Vec::new(),
+    };
+    case.folder.append(&case.task, &author, own.into(), None)?;
+    let at: At = "2026-12-17T10:00:00+00:00".parse()?;
+    let writes = |change: Change| -> Result<(), Box<dyn Error>> {
+        let line = change.line()?;
+        let store = case.folder.store();
+        store.log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))?;
+        Ok(())
+    };
+    let review = Action::review("developer", pull(NEW).into());
+    let holds = |actions: Vec<Action>, begun| {
+        Change::Holds(Holds {
+            at,
+            session: author.id.clone(),
+            conversation: "claude-developer".to_owned(),
+            actions,
+            begun,
+            given: Vec::new(),
+        })
+    };
+    writes(Change::Began(Began {
+        at,
+        session: author.id.clone(),
+        conversation: "claude-developer".to_owned(),
+        empty: true,
+    }))?;
+    writes(holds(vec![review.clone()], true))?;
+    let row = format!("{}/Lock", case.task);
+    let words = ["pr", "hand", NEW, "--row", &row];
+    let refused = case.co("developer", &words, &checkout.path());
+    assert_ne!(refused.code, Some(0), "{}", refused.out);
+    assert!(
+        refused.err.contains("begun for the review of"),
+        "{}",
+        refused.err
+    );
+    assert_eq!(case.written(), Vec::<String>::new());
+
+    let work = Action::work("developer", row.parse()?);
+    writes(holds(vec![review, work], false))?;
+    let hand = case.co("developer", &words, &checkout.path());
+    assert_eq!(hand.code, Some(0), "{}{}", hand.out, hand.err);
+    assert!(hand.out.contains(" is the form of "), "{}", hand.out);
     Ok(())
 }
 
@@ -444,6 +535,21 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
     assert!(unread.contains("The change does not read: "), "{unread}");
     let told = case.takes(&checkout.path());
     let again = case.takes(&checkout.path());
+    // Twice taken, and one line says who holds it: its conversation is the same.
+    let staff = case.folder.store().read_log("staff")?;
+    let holds: Vec<&str> = staff
+        .lines()
+        .filter(|line| line.contains(r#""kind": "holds""#))
+        .collect();
+    let [holds] = holds[..] else {
+        return Err(format!("{holds:?}").into());
+    };
+    let action = format!(
+        r#""session": "local_peer", "conversation": "claude-peer", "actions": ["developer/review/{}"]"#,
+        NEW.replacen("https://github.com/", "", 1)
+            .replacen("/pull/", "#", 1)
+    );
+    assert!(holds.contains(&action), "{holds}");
     assert!(
         again.contains(&format!("`co pr take {NEW} --part 1` prints it again")),
         "{again}"
@@ -519,5 +625,269 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
         "{told}"
     );
     assert_eq!(fs::read_to_string(&path)?, filled);
+    Ok(())
+}
+
+/// The conversation of a reviewer, as its hook after each command sees it.
+struct Heard<'c> {
+    case: &'c Case,
+    transcript: PathBuf,
+}
+
+impl Heard<'_> {
+    /// The conversation got `output` as the answer of `co pr take`.
+    fn hears(&self, output: &str) -> Result<(), Box<dyn Error>> {
+        let input = format!(
+            r#"{{"session_id":"claude-peer","transcript_path":"{}","hook_event_name":"PostToolUse","tool_name":"Bash","tool_use_id":"toolu_1","tool_input":{{"command":"co pr take 31"}},"tool_response":{{"stdout":{}}}}}"#,
+            self.transcript.display(),
+            serde_json::to_string(output.trim_end())?,
+        );
+        let mut hook = Command::new(env!("CARGO_BIN_EXE_co"))
+            .args(["hook", "post"])
+            .env("HOME", self.case.home.path())
+            .env("CO_STORE", self.case.folder.root())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut stdin = hook.stdin.take().ok_or("no standard input")?;
+        stdin.write_all(input.as_bytes())?;
+        drop(stdin);
+        assert!(hook.wait()?.success());
+        Ok(())
+    }
+
+    /// Its transcript goes on with `line`.
+    fn goes_on(&self, line: &str) -> Result<(), Box<dyn Error>> {
+        let mut transcript = OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(&self.transcript)?;
+        Ok(writeln!(transcript, "{line}")?)
+    }
+}
+
+/// What Claude Code writes into a transcript that it compacts.
+const COMPACTED: &str = r#"{"type":"system","subtype":"compact_boundary"}"#;
+
+/// Breaks: take what was printed for read, where it went through a pipe or into a file; tell the whole to who has the look
+/// before; leave a subagent without a way to the whole, or take what it read for read by its session; count that look as a read of a step alone; or tell only what is new to a conversation that was compacted since or
+/// that is another one, or fail where git lost the commit, and not say why the whole stands there.
+#[test]
+fn a_later_take_prints_what_is_new_to_its_conversation() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    let mut text = String::new();
+    let mut push = |line: &str| {
+        text += line;
+        let head = checkout.commit("a.txt", &text);
+        case.gh(&head, &base);
+        head
+    };
+    push("first\n");
+    case.linked(NEW);
+    let origin = format!("https://github.com/{REPO}.git");
+    git(&checkout.path(), &["remote", "add", "origin", &origin]);
+    let heard = Heard {
+        case: &case,
+        transcript: case.tools.path().join("claude-peer.jsonl"),
+    };
+    // Without a transcript nothing tells of a compaction, so nothing counts as read.
+    heard.hears(&case.takes(&checkout.path()))?;
+    push("0\n");
+    let told = case.takes(&checkout.path());
+    assert!(told.contains("a part of it never stood whole"), "{told}");
+    // A text that quotes such a line is none.
+    let quoted = serde_json::to_string(COMPACTED)?;
+    heard.goes_on(&format!(r#"{{"type":"user","text":{quoted}}}"#))?;
+
+    let told = case
+        .co(
+            "peer",
+            &["pr", "take", NEW, "--part", "1"],
+            &checkout.path(),
+        )
+        .out;
+    let half: String = told.chars().take(told.chars().count() / 2).collect();
+    heard.hears(&half)?;
+    let head = push("second\n");
+    let told = case.takes(&checkout.path());
+    assert!(told.contains("a part of it never stood whole"), "{told}");
+    assert!(told.contains("+first\n+0\n+second\n"), "{told}");
+
+    heard.hears(&told)?;
+    heard.goes_on(&format!(r#"{{"type":"user","text":{quoted}}}"#))?;
+    let third = push("third\n");
+    let told = case.takes(&checkout.path());
+    assert!(
+        told.contains(&format!("Since your look at {head}: ")),
+        "{told}"
+    );
+    assert!(told.contains("     4 +third\n"), "{told}");
+    assert!(!told.contains("second\n"), "{told}");
+    assert!(told.contains(r#""read": "whole""#), "{told}");
+
+    // A subagent has the conversation of its session and none of its reading.
+    let whole = format!("co pr take {NEW} --whole");
+    assert!(told.contains(&format!("`{whole}` prints all")), "{told}");
+    let again = case.takes(&checkout.path());
+    assert!(again.contains(&format!("`{whole}` all of")), "{again}");
+    let words = ["pr", "take", NEW, "--whole"];
+    let told = case.co("peer", &words, &checkout.path()).out;
+    assert!(!told.contains("your look at"), "{told}");
+    assert!(told.contains("+first\n+0\n+second\n+third\n"), "{told}");
+
+    // It was not read, so the look before it still counts.
+    push("fourth\n");
+    let told = case.takes(&checkout.path());
+    assert!(
+        told.contains(&format!("Since your look at {head}: ")),
+        "{told}"
+    );
+    assert!(told.contains("     4 +third\n     5 +fourth\n"), "{told}");
+    assert!(!told.contains(&third), "{told}");
+
+    heard.hears(&told)?;
+    heard.goes_on(COMPACTED)?;
+    push("fifth\n");
+    let told = case.takes(&checkout.path());
+    assert!(
+        told.contains("this conversation was compacted since"),
+        "{told}"
+    );
+    assert!(told.contains("+first\n"), "{told}");
+
+    heard.hears(&told)?;
+    let form = told
+        .lines()
+        .find_map(|line| line.strip_prefix("Your review's form: "));
+    let kept = PathBuf::from(form.ok_or("no form")?).with_extension("kept");
+    let of_another = fs::read_to_string(&kept)?.replace("claude-peer", "claude-before");
+    fs::write(&kept, of_another)?;
+    let sixth = push("sixth\n");
+    let told = case.takes(&checkout.path());
+    assert!(told.contains("another conversation has it"), "{told}");
+    assert!(told.contains("+first\n"), "{told}");
+
+    // As after a push that rewrites the branch, once git has thrown the old commit away.
+    heard.hears(&told)?;
+    let of_sixth = fs::read_to_string(&kept)?;
+    fs::write(&kept, of_sixth.replace(&sixth, &"b".repeat(40)))?;
+    push("seventh\n");
+    let told = case.takes(&checkout.path());
+    assert!(
+        told.contains("git does not tell what changed since then"),
+        "{told}"
+    );
+    assert!(told.contains("+first\n"), "{told}");
+    Ok(())
+}
+
+/// Breaks: tell a new conversation that its member read the change before; print the summary to one that has the look still;
+/// or leave it out for one that has nothing else.
+#[test]
+fn a_new_conversation_gets_the_summary_and_the_whole_change() -> Result<(), Box<dyn Error>>
+{
+    let case = Case::new();
+    case.hires_developers()?;
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    case.gh(&checkout.commit("a.txt", "two\n"), &base);
+    case.linked(NEW);
+    let origin = format!("https://github.com/{REPO}.git");
+    git(&checkout.path(), &["remote", "add", "origin", &origin]);
+    let heard = Heard {
+        case: &case,
+        transcript: case.tools.path().join("claude-peer.jsonl"),
+    };
+    heard.goes_on("{}")?;
+    heard.hears(&case.takes(&checkout.path()))?;
+    let review = format!("{NEW}#developer");
+    let writes = ["summary", &review, "--body-file", "-"];
+    let mut call = case.call("peer", &writes, &checkout.path());
+    let mut writing = call
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut text = writing.stdin.take().ok_or("no standard input")?;
+    text.write_all(b"The lock is read.\n")?;
+    drop(text);
+    let wrote = writing.wait_with_output()?;
+    let err = String::from_utf8_lossy(&wrote.stderr);
+    assert!(wrote.status.success(), "{err}");
+
+    let same = case.takes(&checkout.path());
+    assert!(same.contains("was printed to you before"), "{same}");
+    assert!(!same.contains("The lock is read."), "{same}");
+    let mut anew = case.call("peer", &["pr", "take", NEW], &checkout.path());
+    let anew = Ran::of(anew.env("CLAUDE_CODE_SESSION_ID", "claude-anew")).out;
+    assert!(anew.contains("How far it was, developer/review/"), "{anew}");
+    assert!(anew.contains(":\nThe lock is read.\n"), "{anew}");
+    assert!(anew.contains("-one\n+two"), "{anew}");
+    assert!(anew.contains("another conversation has it"), "{anew}");
+    Ok(())
+}
+
+/// Breaks: look for a compaction behind the last part alone, and the parts before it count as read.
+#[test]
+fn a_compaction_between_two_parts_ends_the_look() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    let long: String = (0..4000).map(|line| format!("line {line}\n")).collect();
+    case.gh(&checkout.commit("a.txt", &long), &base);
+    case.linked(NEW);
+    let origin = format!("https://github.com/{REPO}.git");
+    git(&checkout.path(), &["remote", "add", "origin", &origin]);
+    let heard = Heard {
+        case: &case,
+        transcript: case.tools.path().join("claude-peer.jsonl"),
+    };
+    heard.goes_on("{}")?;
+    let reads = |between: &str| -> Result<(), Box<dyn Error>> {
+        heard.hears(&case.takes(&checkout.path()))?;
+        heard.goes_on(between)?;
+        for number in 2_usize.. {
+            let part = number.to_string();
+            let words = ["pr", "take", NEW, "--part", &part];
+            let part = case.co("peer", &words, &checkout.path());
+            if part.code != Some(0) {
+                assert!(number > 2, "{}", part.err);
+                break;
+            }
+            heard.hears(&part.out)?;
+        }
+        Ok(())
+    };
+    // Where the old results of tools alone are cleared, the review goes too.
+    reads(&COMPACTED.replace("compact_", "microcompact_"))?;
+    let head = checkout.commit("a.txt", &(long.clone() + "more\n"));
+    case.gh(&head, &base);
+    let told = case.takes(&checkout.path());
+    assert!(
+        told.contains("this conversation was compacted since"),
+        "{told}"
+    );
+
+    // The same without one: nothing of the long text comes again.
+    checkout.commit("a.txt", &(long.clone() + "more\nand more\n"));
+    let head = checkout.commit("a.txt", &(long.clone() + "more\nand more\nstill\n"));
+    case.gh(&head, &base);
+    reads("{}")?;
+    let last = checkout.commit("a.txt", &(long + "more\nand more\nstill\nlast\n"));
+    case.gh(&last, &base);
+    let told = case.takes(&checkout.path());
+    assert!(
+        told.contains(&format!("Since your look at {head}: ")),
+        "{told}"
+    );
+    assert!(
+        told.contains("  4004 +last\n") && !told.contains("line 7\n"),
+        "{told}"
+    );
     Ok(())
 }

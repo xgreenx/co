@@ -156,6 +156,7 @@ use co_messages::{
     },
     msg::{
         notices::WatcherSends,
+        runs::Runs,
         stamps::Stamps,
     },
     queue::QueueCheck,
@@ -506,6 +507,8 @@ pub struct Started {
     docker: Option<DockerKeep>,
     /// What counts the changes no message tells of.
     moves: Moves,
+    /// What tells the room who runs which action.
+    runs: Runs,
     /// The judgements of members' stops, whose transcript reads it saves to `reads` as it ends.
     hearing: Arc<StoreHearing>,
     reads: PathBuf,
@@ -537,6 +540,7 @@ impl Started {
             duties,
             docker,
             moves,
+            runs,
             hearing,
             reads,
             tally,
@@ -617,6 +621,15 @@ impl Started {
                 }
             })
             .map_err(|e| Refusal::new(format!("co daemon: the usage tally's thread: {e}")))?;
+        thread::Builder::new()
+            .name("co actions".to_owned())
+            .spawn(move || {
+                Work::of_this_thread();
+                runs.follow();
+            })
+            .map_err(|e| {
+                Refusal::new(format!("co daemon: the thread of who runs what: {e}"))
+            })?;
         thread::Builder::new()
             .name("co server".to_owned())
             .spawn(move || {
@@ -936,6 +949,7 @@ impl Daemon {
             socket: self.socket(),
         }
         .bind()?;
+        let runs = common.runs_told();
         let slack = chat.map(|chat| self.slack_door(chat)).transpose()?;
         let sends = self.sends(&common.room, &common.staff, Arc::clone(&common.clock));
         let calls = self.calls_door(Arc::clone(&common.identify), sends)?;
@@ -959,6 +973,7 @@ impl Daemon {
             duties,
             docker,
             moves,
+            runs,
             hearing: common.hearing,
             reads: self.reads(),
             tally: common.tally,

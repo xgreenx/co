@@ -58,11 +58,6 @@ use crate::{
         Named as _,
     },
     free::FreeRow,
-    fresh_reviews::{
-        FreshLeads,
-        FreshReviews,
-        LastCall,
-    },
     holds::{
         TellsMoves,
         TellsStages,
@@ -72,6 +67,11 @@ use crate::{
         Crew,
         Open,
     },
+};
+use co_store::fresh_reviews::{
+    FreshLeads,
+    FreshReviews,
+    LastCall,
 };
 
 /// A row that a member finished or let go of. One that its lead gave up is not the lead's own work.
@@ -486,6 +486,25 @@ pub struct Due {
 }
 
 impl Due {
+    /// `member` with the conversation that it runs since `since`, whose last call was `last`, by the rule of `leads`; none
+    /// for one that is no team lead, and while the conversation is short.
+    pub fn of_lead(
+        leads: FreshLeads,
+        member: &Member,
+        since: At,
+        last: LastCall,
+    ) -> Option<Due> {
+        let tokens = last.tokens;
+        (member.role == TEAM_LEAD && tokens > leads.over).then(|| Due {
+            over: Over::Long(Long { since, tokens }),
+            unsummed: Vec::new(),
+            summed: None,
+            open: Vec::new(),
+            read: Vec::new(),
+            left_open: LeftOpen::default(),
+        })
+    }
+
     /// Whether a summary stands for each row it worked on, so that it can begin anew. A team lead owes none.
     pub fn is_summed(&self) -> bool {
         self.unsummed.is_empty()
@@ -604,22 +623,6 @@ impl Due {
             self.missed(),
             self.left_open
         )
-    }
-}
-
-impl FreshLeads {
-    /// `member` with the conversation that it runs since `since`, whose last call was `last`; none for one that is no team
-    /// lead, and while the conversation is short.
-    pub fn due(self, member: &Member, since: At, last: LastCall) -> Option<Due> {
-        let tokens = last.tokens;
-        (member.role == TEAM_LEAD && tokens > self.over).then(|| Due {
-            over: Over::Long(Long { since, tokens }),
-            unsummed: Vec::new(),
-            summed: None,
-            open: Vec::new(),
-            read: Vec::new(),
-            left_open: LeftOpen::default(),
-        })
     }
 }
 

@@ -4,6 +4,7 @@
 #[macro_use]
 mod handed;
 
+mod action;
 mod apart;
 mod assign;
 pub mod design;
@@ -142,10 +143,12 @@ use co_store::{
         Task,
         TaskFile,
         Tasks as _,
+        Voice,
     },
 };
 use co_watch::event::ApprovedRoute;
 
+pub use action::ActionArgs;
 pub use apart::ApartArgs;
 pub use assign::AssignArgs;
 pub use design::DesignArgs;
@@ -254,8 +257,9 @@ impl Keys {
 }
 
 handed! {
-    /// `assign`, `take`, `unassign`, `handover`, `plan`, `route`, `summary` and `step`: forward steps on a task.
+    /// `action`, `assign`, `take`, `unassign`, `handover`, `plan`, `route`, `summary` and `step`: forward steps on a task.
     pub enum ForwardArgs {
+        Action(ActionArgs),
         Assign(AssignArgs),
         Take(TakeArgs),
         Finish(FinishArgs),
@@ -450,7 +454,10 @@ impl Post<'_, '_> {
         verdict: &Verdict,
     ) -> Result<(), Refusal> {
         let mut text = format!("{}: {}", asked.task.id, Recorded(asked.task, verdict));
-        let corrected = asked.task.corrected(asked.pr, reviewer, &verdict.role);
+        let corrected =
+            asked
+                .task
+                .corrected(asked.pr, Voice::of(reviewer, verdict), &verdict.role);
         if corrected {
             text.push_str("Would one line have saved this round? `co memory propose`");
         }

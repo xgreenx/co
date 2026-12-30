@@ -51,7 +51,7 @@ use crate::{
 pub const LIMIT: &str = "BASH_MAX_OUTPUT_LENGTH";
 
 /// The part of the limit, one of so many, by which an output that was cut can seem shorter: the blanks at its end are
-/// trimmed, and what the middle lost is counted in characters, of which some have several bytes.
+/// trimmed, and the bytes of its missing middle are reckoned from the part that came.
 const SEEMS_SHORTER: usize = 16;
 /// The characters before the line that stands for the middle.
 const BEFORE: usize = 5_000;
@@ -95,10 +95,16 @@ impl FailedInput {
     }
 
     /// Whether the output, with the `left_out` characters of its middle, fills the `limit` that Claude Code keeps of one, so
-    /// that its end may have been dropped.
+    /// that its end may have been dropped. The limit is in bytes, so each missing character counts as many as one of the
+    /// part that came has on average.
     fn may_lack_its_end(&self, left_out: Option<usize>, limit: usize) -> bool {
         let output = FailedText(self.error.as_deref().unwrap_or_default()).output();
-        let kept = output.len().saturating_add(left_out.unwrap_or(0));
+        let middle = left_out
+            .unwrap_or(0)
+            .saturating_mul(output.len())
+            .checked_div(output.encode_utf16().count())
+            .unwrap_or(0);
+        let kept = output.len().saturating_add(middle);
         kept.saturating_add(limit / SEEMS_SHORTER) >= limit
     }
 }

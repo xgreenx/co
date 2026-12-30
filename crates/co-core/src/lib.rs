@@ -121,6 +121,7 @@ pub use default_branch::{
 };
 pub use event::{
     ActGranted,
+    ActionSummed,
     Answer,
     Answered,
     Assigned,
@@ -229,6 +230,7 @@ pub use event::{
     Unplaced,
     UnreadFiles,
     Verdict,
+    VerdictAct,
     WindowGranted,
     json_lines,
 };

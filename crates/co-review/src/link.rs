@@ -426,10 +426,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<Linking, CompanyError> {
         self.links_changes(task)?;
         let linking = self.unlinked(tasks, task, pr)?;
+        if !task.is_let_go(pr) {
+            return Ok(linking);
+        }
+        let plan = tasks.plan(&task.id)?;
+        let mut open = task.rows_of(pr, Of::Any).to_vec();
+        open.retain(|id| plan.open_row(id).is_some());
         // A link gives its member one row.
-        match task.rows_of(pr, Of::Any) {
-            [row, _, ..] if task.is_let_go(pr) => {
-                Err(task.goes_whole(row, &pr.name()).into())
+        match open.as_slice() {
+            [first, beside @ ..] if !beside.is_empty() => {
+                Err(task.goes_whole(first, beside, &pr.name()).into())
             }
             _ => Ok(linking),
         }

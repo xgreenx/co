@@ -1,4 +1,4 @@
-//! `msg.handover`, `msg.sized`, `msg.unwoken`, `msg.limited`, `msg.unheard` and `msg.unpublished`: the ringer's and the publisher's
+//! `msg.handover`, `msg.sized`, `msg.unwoken`, `msg.uncalled`, `msg.limited`, `msg.unheard` and `msg.unpublished`: the ringer's and the publisher's
 //! notices from `co-watch`. Each ask names facts the
 //! daemon checks, and the daemon writes the text, so a caller posts nothing of its own as `co-watch`. Beside them, the
 //! watcher's own messages, which the daemon's timed duties send in its process (messages.py's `from_watcher`).
@@ -65,6 +65,8 @@ use crate::{
         SentTo,
         SizedAsk,
         SizedRoute,
+        UncalledAsk,
+        UncalledRoute,
         UnheardAsk,
         UnheardRoute,
         UnpublishedAsk,
@@ -209,7 +211,7 @@ impl WakeNotices {
         let member = ask.member.as_str();
         let sent = self.room.read(|mailroom| {
             let traffic = mailroom.traffic();
-            if let Some(&id) = ask.woken.iter().find(|&&id| !traffic.received(member, id))
+            if let Some(&id) = ask.woken.iter().find(|&&id| !mailroom.reached(member, id))
             {
                 return Err(NoticeError::NotTo {
                     id,
@@ -283,6 +285,19 @@ impl WakeNotices {
         }
         .to_string();
         let notice = WatcherNotice::to_leads(&reach.directory, text, now, Wake::Now)?;
+        self.post(&reach, notice)
+    }
+
+    /// Tells the managers that no call started `ask.member`'s chat.
+    pub fn uncalled(&self, ask: UncalledAsk) -> Result<SentTo, NoticeError> {
+        let now: At = self.clock.now().into();
+        let reach = self.member(&ask.member)?;
+        let text = Uncalled {
+            name: reach.directory.label(ask.member.as_str()),
+            member: &ask.member,
+        }
+        .to_string();
+        let notice = WatcherNotice::to_managers(&reach.directory, text, now, Wake::Now)?;
         self.post(&reach, notice)
     }
 
@@ -385,6 +400,7 @@ impl Handler for WakeNotices {
             HandoverRoute::NAME,
             SizedRoute::NAME,
             UnwokenRoute::NAME,
+            UncalledRoute::NAME,
             LimitedRoute::NAME,
             UnheardRoute::NAME,
             UnpublishedRoute::NAME,
@@ -396,6 +412,7 @@ impl Handler for WakeNotices {
             HandoverRoute::NAME => HandoverRoute::reply(ask, |ask| self.handover(ask)),
             SizedRoute::NAME => SizedRoute::reply(ask, |ask| self.sized(ask)),
             UnwokenRoute::NAME => UnwokenRoute::reply(ask, |ask| self.unwoken(ask)),
+            UncalledRoute::NAME => UncalledRoute::reply(ask, |ask| self.uncalled(ask)),
             LimitedRoute::NAME => LimitedRoute::reply(ask, |ask| self.limited(ask)),
             UnheardRoute::NAME => UnheardRoute::reply(ask, |ask| self.unheard(ask)),
             UnpublishedRoute::NAME => {
@@ -631,6 +648,7 @@ impl WatcherNotice {
                     })
                     .collect();
                 SentTo {
+                    action: sent.action(),
                     id: sent.id,
                     to,
                     unopened: Vec::new(),
@@ -711,6 +729,23 @@ impl fmt::Display for Unwoken<'_> {
             f,
             "The wake of {} ({}) failed, so its messages wait. The ringer's log holds the reason, at `the wake failed`. \
              It is woken again every ten minutes. While wakes go on failing for that reason, no other is told.",
+            self.name, self.member,
+        )
+    }
+}
+
+/// What the managers are told of a chat that no call started.
+struct Uncalled<'a> {
+    name: &'a str,
+    member: &'a CompanySession,
+}
+
+impl fmt::Display for Uncalled<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "The chat of {} ({}) has no process, and no call through another chat started it. Its messages wake it \
+             without a window until it runs again. Open it in the app: what it shows there is the reason.",
             self.name, self.member,
         )
     }

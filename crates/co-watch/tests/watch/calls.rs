@@ -121,18 +121,27 @@ use co_messages::{
         record::{
             PrHold,
             Record,
+            Sent,
             Wake,
         },
         room::Part,
         taken::Taken as Marked,
     },
-    msg::acted::AskedAct,
+    msg::{
+        acted::AskedAct,
+        runs::Sitting as _,
+    },
     send::Sending,
 };
 use co_store::{
     Does,
     Mover,
-    roster::Change,
+    action::Action,
+    roster::{
+        Began,
+        Change,
+        Holds,
+    },
 };
 use co_watch::{
     calls::{
@@ -878,9 +887,23 @@ fn the_taken_seats_are_known_from_the_first_pass_on() {
         Some(seats.map(|seat| seat.to).collect::<Vec<_>>())
     };
     assert_eq!(readers(&seats), None);
+    assert!(seats.takes().sits().is_none());
     seats.turn();
     assert_eq!(readers(&seats), Some(vec![]));
+    let sits = |seats: &Seats| {
+        let sits = seats.takes().sits().unwrap().into_iter();
+        let sits = sits.map(|seat| (seat.action.to_string(), seat.session));
+        sits.collect::<BTreeMap<_, _>>()
+    };
+    let review = |role: &str| format!("{role}/review/ada/company#9");
+    let open = [review("developer"), review("team-lead")];
+    assert_eq!(
+        sits(&seats),
+        open.clone().map(|review| (review, None)).into()
+    );
     seats.take(FIRST, Some(URL)).unwrap();
+    let [review, _] = open;
+    assert_eq!(sits(&seats)[&review].as_deref(), Some(FIRST));
     assert_eq!(readers(&seats), Some(vec![Some(FIRST.to_owned())]));
 }
 
@@ -935,10 +958,16 @@ fn a_draft_and_a_request_linked_before_the_switch_call_nobody() {
 }
 
 /// Breaks: call nobody on a design that is a draft; call by the reviews that it needs once it is ready, or go on by its
-/// roles then; or ask for a review of it before.
+/// roles then; ask for a review of it before; or take the seat of a draft for one of a review.
 #[test]
 fn a_design_calls_the_roles_named_for_it_while_it_is_a_draft() {
     let mut seats = Seats::of(DRAFT);
+    let row = PrRow {
+        url: pull(URL).into(),
+        row: "Menu".to_owned(),
+        beside: Vec::new(),
+    };
+    seats.write(AUTHOR, row);
     seats.calls_designers();
     let calls = seats.turn();
     let to: Vec<&str> = calls.iter().map(|(to, _)| to.as_str()).collect();
@@ -947,9 +976,13 @@ fn a_design_calls_the_roles_named_for_it_while_it_is_a_draft() {
         assert!(text.contains("waits for a design"), "{text}");
         assert!(!text.contains("review"), "{text}");
     }
-    let ask = seats.take(ARCHITECT, Some(URL)).unwrap();
+    let taken = seats.taken(ARCHITECT, Some(URL)).unwrap();
+    let action = |taken: &TakenSeat| taken.action.as_ref().map(ToString::to_string);
+    let draft = action(&taken).unwrap();
+    assert_eq!(draft, "architect/draft/T-0001/Menu/1");
+    let ask = taken.said;
     assert!(ask.contains("waits for your design"), "{ask}");
-    assert!(ask.contains("What [] of T-0001 is for."), "{ask}");
+    assert!(ask.contains("What [\"Menu\"] of T-0001 is for."), "{ask}");
     assert!(ask.contains("co pr propose"), "{ask}");
     assert!(!ask.contains("co verdict"), "{ask}");
     assert_eq!(seats.called(), Vec::<String>::new(), "each hears once");
@@ -961,6 +994,8 @@ fn a_design_calls_the_roles_named_for_it_while_it_is_a_draft() {
     assert_eq!(to, [ARCHITECT, FIRST, LEAD], "{calls:?}");
     let asked = |(_, text): &(String, String)| text.contains("review");
     assert!(calls.iter().all(asked), "{calls:?}");
+    let review = action(&seats.taken(ARCHITECT, Some(URL)).unwrap()).unwrap();
+    assert!(review.starts_with("architect/review/"), "{review}");
 }
 
 /// Breaks: go by when a request from outside was linked, and its new commit calls nobody; or leave out whose verdict is
@@ -1685,6 +1720,31 @@ fn a_take_without_a_link_gets_the_seat_that_waited_longest() {
     assert_eq!(links, [&tenth, URL]);
 }
 
+/// Break: give the seat that waited longest all the same, and whoever asked at the other review waits on.
+#[test]
+fn a_take_without_a_link_gets_the_seat_that_an_ask_waits_at() {
+    let mut seats = Seats::of(READY);
+    seats.requests(10..=10);
+    seats.second("dry-second", Presence::Idle);
+    seats.duty.news.hear(&moved());
+    seats.called();
+    let tenth = URL.replace("/pull/9", "/pull/10");
+    let address = format!(
+        "developer/review/{}",
+        tenth
+            .replace("https://github.com/", "")
+            .replace("/pull/", "#")
+    );
+    let ask = seats.desk.room.read(Mailroom::next_id);
+    let line = format!(
+        r#"{{"id":"{ask}","at":"2026-12-17T10:00:00+00:00","sender":"{AUTHOR}","name":"dry-author","to":["{address}"],"address":"{address}","text":"Which base?"}}"#
+    );
+    let sent: Sent = serde_json::from_str(&line).unwrap();
+    seats.desk.room.add(vec![Record::Sent(sent)]).unwrap();
+    let taken = seats.take(SECOND, None).unwrap();
+    assert_eq!(taken.split(' ').next(), Some(&*tenth));
+}
+
 /// Break: tell the lead of the task though it rests, and nobody reads that the seat stays empty.
 #[test]
 fn a_seat_that_nobody_can_fill_is_told_to_somebody_at_work_while_its_lead_rests() {
@@ -2255,6 +2315,49 @@ fn who_wrote_a_part_of_a_request_holds_no_review_seat_of_it() {
     assert!(seats.take(SECOND, Some(URL)).is_ok());
 }
 
+/// Breaks: call the author while another of its role is free; call it in a conversation that knows more than the review; or
+/// leave the seat to nobody where the author's conversation was begun for it.
+#[test]
+fn an_author_reads_its_own_request_while_nobody_else_is_free() {
+    let mut seats = Seats::of(READY);
+    seats.is(AUTHOR, "developer", Presence::Idle);
+    let knows = |seats: &Seats, conversation: &str, actions: &[&str]| {
+        let at: At = NOW.parse::<jiff::Timestamp>().unwrap().into();
+        let began = Began {
+            at,
+            session: AUTHOR.to_owned(),
+            conversation: conversation.to_owned(),
+            empty: true,
+        };
+        seats.desk.roster(Change::Began(began), "began");
+        let holds = Holds {
+            at,
+            session: AUTHOR.to_owned(),
+            conversation: conversation.to_owned(),
+            actions: actions.iter().map(|one| one.parse().unwrap()).collect(),
+            begun: true,
+            given: Vec::new(),
+        };
+        seats.desk.roster(Change::Holds(holds), "holds");
+    };
+    let review = Action::review("developer", pull(URL).into()).to_string();
+    let work = format!("developer/work/{TASK}/Menu");
+    knows(&seats, "c-1", &[&work, &review]);
+    seats.is(FIRST, "developer", Presence::Working);
+    seats.called();
+    assert!(seats.take(AUTHOR, Some(URL)).is_err(), "it knows the work");
+    knows(&seats, "c-2", &[&review]);
+    seats.is(FIRST, "developer", Presence::Idle);
+    seats.called();
+    assert!(seats.take(AUTHOR, Some(URL)).is_err(), "a peer is free");
+    seats.is(FIRST, "developer", Presence::Working);
+    seats.called();
+    assert!(seats.take(AUTHOR, Some(URL)).is_ok());
+    seats.is(FIRST, "developer", Presence::Idle);
+    seats.called();
+    assert!(seats.take(FIRST, Some(URL)).is_err(), "it keeps the seat");
+}
+
 /// Break: read the log of the request's own task alone, in the calls or in a take.
 #[test]
 fn who_joined_a_row_of_another_task_holds_no_review_seat_of_the_request() {
@@ -2497,6 +2600,9 @@ fn an_author_asks_no_reader_by_hand_whom_the_duty_calls() {
         refused.contains("Whoever of that role is free takes it"),
         "{refused}"
     );
+    let at = format!("{URL}#developer");
+    let refused = seats.by_hand(&at, &review, judge()).unwrap();
+    assert!(refused.contains("ask nobody by hand"), "{refused}");
     seats.take(FIRST, None).unwrap();
     let refused = seats.by_hand("dry-peer", &review, judge()).unwrap();
     assert!(

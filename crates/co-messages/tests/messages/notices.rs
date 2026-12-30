@@ -58,6 +58,8 @@ use co_messages::{
         SentTo,
         SizedAsk,
         SizedRoute,
+        UncalledAsk,
+        UncalledRoute,
         UnheardAsk,
         UnheardRoute,
         UnpublishedAsk,
@@ -196,6 +198,7 @@ fn sent(n: u32, sender: &str, to: &str, at: At) -> Sent {
         offer: false,
         wake: None,
         about: None,
+        from: None,
         teller: None,
     }
 }
@@ -604,6 +607,32 @@ fn unwoken_tells_the_managers_of_a_company_without_a_lead() {
         })
         .unwrap_or_else(|why| panic!("{why}"));
     assert_eq!(told.to, [recipient(BOSS, "manager")]);
+}
+
+/// The managers are told of a chat that no call started; a stranger's is refused. Break: address the leads.
+#[test]
+fn uncalled_tells_the_managers_of_a_chat_that_did_not_start() {
+    let desk = Desk::new();
+    let told: SentTo = desk
+        .wire::<UncalledRoute>(&UncalledAsk {
+            member: session(ME),
+        })
+        .unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(told.to, [recipient(BOSS, "manager")]);
+    let notice = desk.room.logged(told.id);
+    assert_eq!(
+        notice.text,
+        "The chat of me (local_me) has no process, and no call through another chat started it. Its messages wake it \
+         without a window until it runs again. Open it in the app: what it shows there is the reason."
+    );
+    assert_eq!(
+        (notice.sender.as_str(), notice.notice, notice.wakes()),
+        (WATCHER, true, Wake::Now)
+    );
+    let stranger = desk.notices.uncalled(UncalledAsk {
+        member: session(STRANGER),
+    });
+    assert!(matches!(stranger, Err(NoticeError::NoMember(_))));
 }
 
 /// A member its plan's limit stopped is told to go on, in a notice from `co-watch` that prompts it; a stranger is

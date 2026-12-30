@@ -22,6 +22,7 @@ mod recall;
 mod shape;
 mod status;
 mod turn;
+mod voice;
 
 use std::{
     borrow::Cow,
@@ -39,6 +40,10 @@ use std::{
 use crate::{
     Plan,
     Row,
+    action::{
+        Act,
+        Action,
+    },
     roster::Absent,
     steps::Mark,
 };
@@ -199,6 +204,7 @@ pub use turn::{
     Turn,
     Turns,
 };
+pub use voice::Voice;
 
 /// A task's step in the company's flow (docs/flow.md).
 #[derive(
@@ -477,6 +483,8 @@ pub struct Task {
     pub later: BTreeMap<String, Later>,
     /// The newest summary of each plan row, by row id: what its member wrote as one, or said as it let the row go.
     pub summaries: BTreeMap<String, Summary>,
+    /// The newest summary of each other action, such as a review.
+    pub action_summaries: BTreeMap<Action, Summary>,
     /// How far its member came with each plan row it last let go, by row id.
     pub row_lefts: IndexMap<String, Left>,
     /// Each member that ever took a plan row, by row id: one that gave it back stays.
@@ -745,15 +753,12 @@ impl Task {
                 self.row_takes.shift_remove(&row);
                 // What `co` or another member says of the work is no summary by who did it.
                 if self.names.get(&member) == Some(&left.name) {
-                    let said: Vec<String> = left
-                        .parts()
-                        .map(|(part, said)| format!("{part}: {said}"))
-                        .collect();
-                    if !said.is_empty() {
+                    let text = left.summed();
+                    if !text.is_empty() {
                         let summary = Summary {
                             at: event.at,
                             by: member,
-                            text: said.join("\n"),
+                            text,
                         };
                         self.summaries.insert(row.clone(), summary);
                     }
@@ -1066,6 +1071,17 @@ impl Task {
                 };
                 self.summaries
                     .insert(Row::id_of(&summed.row).to_owned(), summary);
+            }
+            Body::ActionSummed(summed) => {
+                // A key that does not read names no action that anybody could ask for.
+                if let Ok(action) = summed.action.parse() {
+                    let summary = Summary {
+                        at: event.at,
+                        by: self.member_id(&session).to_owned(),
+                        text: summed.text.clone(),
+                    };
+                    self.action_summaries.insert(action, summary);
+                }
             }
             Body::Chatted(chatted) => self.chatted = Some((**chatted).clone()),
             Body::ReposAdded(added) => self.repos.extend(named(&added.repos)),
@@ -1383,6 +1399,14 @@ impl Task {
         self.first_name(&one.subject()) == self.first_name(&other.subject())
     }
 
+    /// Each name of `change`: as it is given, its number and the PR that shows it.
+    pub fn names_of(&self, change: &impl NamesChange) -> BTreeSet<ChangeName> {
+        let name = change.name();
+        let first = self.first_name(&change.subject()).change();
+        let shown = self.shown_by(&name).cloned().map(ChangeName::from);
+        first.into_iter().chain(shown).chain([name]).collect()
+    }
+
     /// The PR that `change` is or that shows it.
     pub fn shown_by<'s>(&'s self, change: &'s ChangeName) -> Option<&'s PullRequestRef> {
         match change {
@@ -1642,6 +1666,50 @@ impl Task {
             said.asked
                 .filter(|_| said.answered.answer.proposed() == Some(proposed))
         })
+    }
+
+    /// `action` with its change named by the request that shows it, where one does.
+    fn shown_action(&self, action: &Action) -> Action {
+        let mut shown = action.clone();
+        if let Act::Review { change, .. } | Act::Cover(change) = &mut shown.act
+            && let Some(link) = self.shown_by(change)
+        {
+            *change = link.clone().into();
+        }
+        shown
+    }
+
+    /// The newest summary of `action`: of the work on a row that of the row.
+    pub fn summary_of(&self, action: &Action) -> Option<&Summary> {
+        match &action.act {
+            Act::Work(row) => self.summaries.get(&row.row),
+            _ => {
+                let action = self.shown_action(action);
+                let all = self.action_summaries.iter();
+                let own = all.filter(|(of, _)| self.shown_action(of) == action);
+                own.map(|(_, summary)| summary)
+                    .max_by_key(|summary| summary.at)
+            }
+        }
+    }
+
+    /// Whether the summary of `row` holds what was said of the work as it was last let go, or is newer.
+    pub fn sums_left(&self, row: &str) -> bool {
+        let Some(summary) = self.summaries.get(row) else {
+            return false;
+        };
+        let last = self
+            .events
+            .iter()
+            .rev()
+            .find_map(|event| match &event.body {
+                Body::Summed(summed) if Row::id_of(&summed.row) == row => Some(true),
+                Body::Left(left) if Row::id_of(&left.row) == row => {
+                    Some(left.summed() == summary.text)
+                }
+                _ => None,
+            });
+        last.unwrap_or(false)
     }
 
     /// Whether the member `name` gave `row` back as the last who let it go.

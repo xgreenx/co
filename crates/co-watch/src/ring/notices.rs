@@ -31,7 +31,7 @@ use super::{
 };
 
 /// How long the daemon has to take and answer one notice.
-const NOTICE: Duration = Duration::from_secs(10);
+pub(crate) const NOTICE: Duration = Duration::from_secs(10);
 
 impl Ringer {
     /// Once `wake` ended, however it ended, tells its member's session that runs now, if one

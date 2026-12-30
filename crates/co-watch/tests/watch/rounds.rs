@@ -19,6 +19,7 @@ use co_core::{
     Summed,
     TaskId,
     Verdict,
+    VerdictAct,
 };
 use co_fixtures::{
     github::FakeGitHub,
@@ -383,6 +384,23 @@ fn the_leads_approve_ends_the_changes_before_it_alone() {
     reviews.changes(PEER);
     let by = "developer (dry-peer)";
     assert_eq!(reviews.told(OVER), [reviews.whole(AUTHOR, by)]);
+}
+
+/// Break: go by who gave the `changes` in place of the act that speaks in it, and nobody hears what an author's own review
+/// found.
+#[test]
+fn an_author_hears_the_changes_of_its_review_apart() {
+    let mut reviews = Reviews::new();
+    reviews.approve(&[DEVELOPER, AUDITOR, LEAD]);
+    let (by, role) = DEVELOPER;
+    let apart = Verdict {
+        name: format!("dry-{by}"),
+        act: Some(VerdictAct::Review),
+        ..verdict_of(role, Decision::Changes)
+    };
+    reviews.write(by, apart);
+    let by = "developer (dry-developer)";
+    assert_eq!(reviews.told(SOON), [reviews.whole(AUTHOR, by)]);
 }
 
 /// Breaks: tell the author its own `changes`; or read no end of the request, and ask for a push to one that is closed.
