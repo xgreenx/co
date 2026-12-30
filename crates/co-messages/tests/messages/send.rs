@@ -57,7 +57,10 @@ use co_core::{
 use co_fixtures::{
     clock::Hands,
     member_name,
-    settings::configured,
+    settings::{
+        SettingsSet,
+        configured,
+    },
     staff::{
         NOON,
         rest,
@@ -1385,6 +1388,9 @@ fn a_message_to_a_missing_reviewer_reaches_no_developer_by_name() {
         desk.holds("local_boss", "manager");
         for developer in developers {
             desk.holds(developer, "developer");
+            let mut reach = desk.staff.0.lock().unwrap_or_else(|e| panic!("{e}"));
+            let staff = &mut Arc::make_mut(&mut reach.directory).staff;
+            staff.insert((*developer).to_owned(), "developer".to_owned());
         }
         let sent = desk.ask("reviewer", "who reads this pull request?");
         match hears {
