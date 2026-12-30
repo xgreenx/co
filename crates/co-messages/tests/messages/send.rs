@@ -456,6 +456,30 @@ fn a_message_to_a_name_is_logged_to_its_session_from_the_daemons_first_id() {
     );
 }
 
+/// Break: send its asker to a research, which no conversation of that member is ever begun for.
+#[test]
+fn a_worker_in_another_program_is_asked_by_a_row_of_its_own() {
+    let desk = Desk::new();
+    let writes = || {
+        let outgoing = Outgoing {
+            by_hand: true,
+            ..Outgoing::notice("dev-a", "Read this.".to_owned())
+        };
+        desk.send_as(&outgoing).expect_err("a worker by name")
+    };
+    let refused = writes();
+    assert!(refused.contains("developer/research/"), "{refused}");
+    let mut reach = desk.staff.0.lock().unwrap_or_else(|e| panic!("{e}"));
+    let directory = Arc::make_mut(&mut reach.directory);
+    directory.launched.insert(DEV_A.to_owned());
+    drop(reach);
+    let refused = writes();
+    assert!(
+        refused.contains("`only dev-a`") && !refused.contains("research"),
+        "{refused}"
+    );
+}
+
 /// Citeid: a message citing ids answers those one of its recipients cannot open: one neither sent by nor to it, and
 /// one never sent; one sent to the recipient opens. The message is logged either way. Break: answer no id.
 #[test]

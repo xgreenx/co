@@ -579,6 +579,13 @@ impl Sending {
         }
         let places = self.room.read(|mailroom| mailroom.places_of(worker));
         let name = directory.label(worker);
+        // No conversation can be begun in its chat, so it reads no research.
+        let research = match directory.launched.contains(worker) {
+            true => format!(
+                "A question or an order beside its work is a row whose owner is `only {name}`"
+            ),
+            false => research,
+        };
         let own = worker == asking.member.as_str();
         let now = match places.as_slice() {
             _ if own => "That is you.".to_owned(),
