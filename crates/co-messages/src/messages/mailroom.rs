@@ -1337,28 +1337,13 @@ impl Mailroom {
 
     /// The member of a role a new message goes to: a free one (nothing unread that prompts, nothing read in
     /// its queue) first, else the least loaded, ties to the one whose last message was logged first, by its place in
-    /// the log. Ids cannot order them: a Python message imported after a daemon one holds the lower id. A free `spare`
-    /// member stands in when none of `members` is free. None with no members.
-    pub fn dispatch<'a>(
-        &self,
-        members: &[&'a str],
-        spare: &[&'a str],
-    ) -> Option<&'a str> {
-        let load = |member: &'a str| {
+    /// the log. Ids cannot order them: a Python message imported after a daemon one holds the lower id. None with no members.
+    pub fn dispatch<'a>(&self, members: &[&'a str]) -> Option<&'a str> {
+        let load = |member: &&str| {
             let inbox = self.inbox(member);
-            (member, (inbox.load(), inbox.place()))
+            (inbox.load(), inbox.place())
         };
-        let free = |(_, (work, _)): &(&str, (usize, Option<u64>))| *work == 0;
-        let mut pool: Vec<_> = members.iter().map(|m| load(m)).collect();
-        if !pool.iter().any(free) {
-            let spares: Vec<_> = spare.iter().map(|m| load(m)).filter(free).collect();
-            if !spares.is_empty() {
-                pool = spares;
-            }
-        }
-        pool.into_iter()
-            .min_by_key(|(_, load)| *load)
-            .map(|(m, _)| m)
+        members.iter().copied().min_by_key(load)
     }
 }
 

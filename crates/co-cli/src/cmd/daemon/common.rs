@@ -39,7 +39,6 @@ use co_messages::{
     messages::room::Room,
     msg::{
         asleep::Sleepers,
-        begun::Begun,
         delivered::Deliveries,
         question::{
             Deciding,
@@ -196,8 +195,6 @@ pub struct Common<'d> {
     pub carry: Arc<KeptCarry>,
     /// The judge of what the owner's page shows.
     pub screens: Arc<StoreScreens>,
-    /// Which asks their members have begun, as each tool call's `msg.post` marks them.
-    pub begun: Arc<Begun>,
     /// The owner's words from the page.
     pub words: Arc<Words>,
     /// What came from the chat.
@@ -525,7 +522,6 @@ impl<'d> Common<'d> {
             hearing: Arc::new(hearing),
             sleepers,
             screens,
-            begun: Arc::default(),
             disk,
             daemon,
         })

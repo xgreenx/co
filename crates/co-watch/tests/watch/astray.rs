@@ -174,3 +174,30 @@ fn a_clear_between_two_wrong_turns_ends_nothing() {
         "{tells:?}"
     );
 }
+
+/// Break: count from the first time it strayed, though it ran right in between.
+#[test]
+fn a_chat_that_ran_right_in_between_counts_from_its_last_fall() {
+    let mut watch = Watch::new();
+    let mut lines = moved(4);
+    assert_eq!(watch.over(&lines), []);
+    lines.extend([call(RIGHT, 19), REFUSED.to_owned(), call(OTHER, 20)]);
+    assert_eq!(watch.over(&lines), []);
+    lines.push(call(OTHER, 35));
+    let tells = watch.over(&lines);
+    assert!(
+        tells[0]
+            .text
+            .contains("since 2026-12-29 10:20 UTC: 2 calls"),
+        "{tells:?}"
+    );
+}
+
+/// Break: count from the conversation before, though the new one began right.
+#[test]
+fn a_new_conversation_that_began_right_counts_from_its_own_fall() {
+    let mut watch = Watch::new();
+    assert_eq!(watch.over(&moved(4)), []);
+    watch.duty.staff.now = "two.jsonl";
+    assert_eq!(watch.over(&[call(RIGHT, 19), call(OTHER, 20)]), []);
+}

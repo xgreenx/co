@@ -9,8 +9,6 @@ use std::{
 use co_cli::cmd::msg::ring::Company;
 use co_core::{
     At,
-    Build,
-    ForWhom,
     StaffLimits,
     Way,
     WordId,
@@ -40,12 +38,10 @@ use co_messages::{
     },
 };
 use co_review::{
-    allowance::Bounds,
     at_rest::{
         Moves,
         MovesRoute,
     },
-    holds::Untold,
     next_piece::{
         GivenPiece,
         PieceRoute,
@@ -72,6 +68,7 @@ use crate::{
         Ran,
         short_home,
     },
+    ring::unstored,
     stand_in::{
         Answer,
         StandIn,
@@ -351,11 +348,7 @@ fn a_hold_that_leaves_rows_out_stops_no_turn() {
             store: Arc::clone(store.reading()),
             kept,
             limits: StaffLimits::default(),
-            fresh_start: ForWhom::default(),
-            build: Build::compiled(),
-            bounds: Bounds { allowance: 5 },
-            questions: Box::new(Untold),
-            stages: Box::new(Untold),
+            conversations: unstored(),
         };
         company.read().held()
     };

@@ -1,7 +1,8 @@
 # Whose chats change their conversation as the next row or review begins: the process of the chat ends, its conversation goes to
 # the store of conversations, the one of the row or review takes its place under the same name, and a message starts the chat
 # again.
-# `for`, a list of members or roles, or `"all"`; those of `fresh_start` in `routing.toml` alone.
+# `for`, a list of members or roles, or `"all"`; never a team lead or a manager. A chat that nobody
+# names keeps one conversation for all its work.
 # `begins`, the file beside this one that a new conversation begins as. `{conversation}` stands for the conversation's name,
 # `{cwd}` for the chat's folder, by which the chat is found to be started again, and `{at}` for the moment. A chat does not start
 # on every file, and one that failed waits for a person: try it first.

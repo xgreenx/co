@@ -1,4 +1,4 @@
-//! When a member goes on in the conversation that it has, and when it begins an empty one.
+//! When a member goes on in the conversation that it has, and when in that of its next piece.
 
 use std::{
     collections::{
@@ -20,8 +20,6 @@ use co_core::{
     LookLater,
     MANAGER,
     PrRow,
-    PrSettled,
-    PrState,
     PushRef,
     TEAM_LEAD,
     TakeSaid,
@@ -42,7 +40,6 @@ use co_messages::messages::left_open::{
     Owed,
 };
 use co_review::{
-    allowance::Bounds,
     at_rest::{
         Moves,
         OpenQuestion,
@@ -52,12 +49,12 @@ use co_review::{
         Begins,
         Due,
         FreshStart,
-        OpenRow,
-        Tells,
+        Long,
+        Over,
+        TookRow,
     },
     next_piece::PieceAsk::Ended,
     pr_row::RowOfPr,
-    summary::SummaryOf,
     wanted::Wanted,
 };
 use co_store::{
@@ -101,9 +98,9 @@ fn exchanged(members: ForWhom) -> Exchanges {
 /// When a member began an empty one, after it.
 const CLEARED: &str = "2026-12-17T11:30:00+00:00";
 
-/// A desk where `served` begin anew, with dev-row and dev-two on the staff.
+/// A desk where the chats of `served` are exchanged, with dev-row and dev-two on the staff.
 pub(crate) fn desk(served: ForWhom) -> Outcome<Desk> {
-    let desk = Desk::open()?.starting_fresh(served);
+    let desk = Desk::open()?.exchanging(&served)?;
     for key in ["dev-row", "dev-two"] {
         desk.hire(key, "developer", "claude")?;
     }
@@ -155,31 +152,15 @@ impl Desk {
         )
     }
 
-    /// The members whose conversation is over, by session.
-    fn due(&self) -> Outcome<BTreeMap<String, Due>> {
-        let (co, roster) = (self.co("dev-row"), Roster::of(self.store())?);
-        let fresh = FreshStart {
-            served: &co.config.routing.fresh_start,
-            roster: &roster,
-            exchanges: None,
-        };
-        self.due_by(&fresh)
-    }
-
-    /// The same as `fresh` says.
-    fn due_by(&self, fresh: &FreshStart<'_>) -> Outcome<BTreeMap<String, Due>> {
-        let tells = Tells {
-            questions: &self.questions,
-            stages: &&self.stages,
-        };
-        let bounds = Bounds { allowance: 8 };
-        Ok(fresh.due(self.store().as_ref(), tells, bounds, None)?)
-    }
-
-    /// The members whose conversation is over, each with by what.
+    /// The next piece of each member whose conversation is over.
     fn over(&self) -> Outcome<Vec<String>> {
-        let due = self.due()?;
-        Ok(due.into_values().map(|due| due.over.to_string()).collect())
+        let due = self
+            .co("dev-row")
+            .due_fresh(&Roster::of(self.store())?, None)?;
+        Ok(due
+            .into_values()
+            .map(|took| format!("took {took}"))
+            .collect())
     }
 
     /// The conversation that `key` runs is given the work on `rows`, as their take writes it down.
@@ -224,32 +205,6 @@ impl Desk {
         }
         Ok(took.anew)
     }
-}
-
-/// A row that its member began in an earlier conversation keeps this one past the end of all that it was given, until it is
-/// handed in. Break: look only at what this conversation was given.
-#[test]
-fn a_row_begun_before_this_conversation_keeps_it() -> Outcome {
-    let taken = "dev-row (took; was free (developer))";
-    for (next, anew) in [
-        (Next::Write, false),
-        (Next::Finish, false),
-        (Next::Approve(Vec::new()), true),
-    ] {
-        let desk = desk(ForWhom::Every(Every::All))?;
-        desk.plan(&[
-            ("Z", taken, "any", "done"),
-            ("A", taken, "any", "open"),
-            ("B", "free (developer)", "any", "open"),
-        ])?;
-        desk.write_as("dev-row", takes("A"))?;
-        desk.begins("dev-row", "c-1", HEARD, true)?;
-        let desk = desk.later();
-        desk.gives("dev-row", &["Z"])?;
-        desk.stand(&["A"], &next)?;
-        assert_eq!(desk.begins_anew("B")?, anew, "{next:?}");
-    }
-    Ok(())
 }
 
 /// `row` alone, ahead of whatever its member has in work.
@@ -386,18 +341,16 @@ fn the_next_piece_begins_in_an_empty_conversation() -> Outcome {
     Ok(())
 }
 
-/// A member with a row in review takes the next one: its conversation is left, stored or not. One that knows reviews alone, or
-/// whose member still writes a row, is left only where it is stored. Breaks: let either go by the rule of the other; or go by
-/// the first for a member whose conversations nobody stores.
+/// The chat of a member leaves what it runs for a row that this does not know, also one that knows reviews alone; one that nobody
+/// exchanges keeps its conversation. Breaks: let either go by the rule of the other.
 #[test]
-fn a_stored_conversation_is_left_at_any_row_that_it_does_not_know() -> Outcome {
+fn an_exchanged_chat_leaves_for_any_row_that_it_does_not_know() -> Outcome {
     let named = |name: &str| ForWhom::Members(vec![name.to_owned()]);
     let review = "developer/review/acme/shop#21";
-    for (knows, writes, stored, other) in [
-        ("A", false, Begins::Anew, Begins::Anew),
-        ("A", true, Begins::Anew, Begins::Beside),
-        (review, false, Begins::Anew, Begins::Beside),
-        ("B", false, Begins::Beside, Begins::Beside),
+    for (knows, begins) in [
+        ("A", Begins::Anew),
+        (review, Begins::Anew),
+        ("B", Begins::Beside),
     ] {
         let desk = desk(ForWhom::Every(Every::All))?;
         desk.begins("dev-row", "c-1", HEARD, false)?;
@@ -408,42 +361,30 @@ fn a_stored_conversation_is_left_at_any_row_that_it_does_not_know() -> Outcome {
         let roster = Roster::of(desk.store())?;
         let member = roster.by_session("local_dev-row").ok_or("no member")?;
         let next = format!("{}/B", desk.task).parse()?;
-        let worked = BTreeMap::new();
         for (whose, expected) in [
-            (Some(named("dev-row")), stored),
-            (Some(named("dev-two")), other),
-            (None, other),
+            (Some(named("dev-row")), begins),
+            (Some(named("dev-two")), Begins::First),
+            (None, Begins::First),
         ] {
             let exchanges = whose.map(exchanged);
             let fresh = FreshStart {
-                served: &ForWhom::Every(Every::All),
                 roster: &roster,
                 exchanges: exchanges.as_ref(),
             };
-            let found = fresh.begins((member, &worked), &next, writes);
-            assert_eq!(
-                found, expected,
-                "knows {knows}, writes: {writes}, {exchanges:?}"
-            );
+            let found = fresh.begins((member, &BTreeMap::new()), &next);
+            assert_eq!(found, expected, "knows {knows}, {exchanges:?}");
         }
     }
     Ok(())
 }
 
 /// Dev-two goes on in an empty conversation and takes the row of dev-row, whose chat left the conversation that knows it. Breaks:
-/// ask what the taker's own conversation knows, and the stored one never comes back; take one that a chat runs still for a
-/// stored one; or bring one to a chat that nobody exchanges.
+/// ask what the taker's own conversation knows, and the stored one never comes back; or take one that a chat runs still for a
+/// stored one.
 #[test]
 fn a_first_take_is_for_the_stored_conversation_that_knows_its_row() -> Outcome {
-    let every = || ForWhom::Every(Every::All);
-    let other = || ForWhom::Members(vec!["dev-row".to_owned()]);
-    for (left, whose, begins) in [
-        (true, Some(every()), Begins::Anew),
-        (false, Some(every()), Begins::First),
-        (true, None, Begins::First),
-        (true, Some(other()), Begins::First),
-    ] {
-        let desk = desk(every())?;
+    for (left, begins) in [(true, Begins::Anew), (false, Begins::First)] {
+        let desk = desk(ForWhom::Every(Every::All))?;
         desk.begins("dev-row", "c-1", HEARD, false)?;
         desk.gives("dev-row", &["A"])?;
         if left {
@@ -452,15 +393,14 @@ fn a_first_take_is_for_the_stored_conversation_that_knows_its_row() -> Outcome {
         desk.begins("dev-two", "c-3", HEARD, true)?;
         let roster = Roster::of(desk.store())?;
         let member = roster.by_session("local_dev-two").ok_or("no member")?;
-        let exchanges = whose.map(exchanged);
+        let exchanges = exchanged(ForWhom::Every(Every::All));
         let fresh = FreshStart {
-            served: &every(),
             roster: &roster,
-            exchanges: exchanges.as_ref(),
+            exchanges: Some(&exchanges),
         };
         let row = format!("{}/A", desk.task).parse()?;
-        let found = fresh.begins((member, &BTreeMap::new()), &row, false);
-        assert_eq!(found, begins, "left: {left}, {exchanges:?}");
+        let found = fresh.begins((member, &BTreeMap::new()), &row);
+        assert_eq!(found, begins, "left: {left}");
     }
     Ok(())
 }
@@ -469,20 +409,20 @@ fn a_first_take_is_for_the_stored_conversation_that_knows_its_row() -> Outcome {
 /// way to the take; or have the take not say what it leaves, and nobody exchanges the chat.
 #[test]
 fn a_take_by_the_settings_waits_for_the_stored_conversation() -> Outcome {
-    for (members, comes_back) in [("\"all\"", true), ("[]", false)] {
-        let build = tempfile::tempdir()?;
-        let set = format!("for = {members}\nbegins = \"exchange-begins.jsonl\"\n");
-        let desk = desk(ForWhom::Every(Every::All))?;
-        let desk = desk.with_settings(build.path(), "exchange.toml", &set)?;
+    for (members, comes_back) in [
+        (ForWhom::Every(Every::All), true),
+        (ForWhom::Members(Vec::new()), false),
+    ] {
+        let desk = desk(members)?;
         desk.plan(&[("A", "free (developer)", "any", "open")])?;
         desk.begins("dev-row", "c-1", HEARD, false)?;
         desk.gives("dev-row", &["A"])?;
         desk.begins("dev-row", "c-2", HEARD, true)?;
         let desk = desk.later();
-        assert_eq!(desk.begins_anew("A")?, comes_back, "{members}");
+        assert_eq!(desk.begins_anew("A")?, comes_back);
         let took = [format!("took row `A` of {}", desk.task)];
         let took = if comes_back { &took[..] } else { &[] };
-        assert_eq!(desk.over()?, took, "{members}");
+        assert_eq!(desk.over()?, took, "comes back: {comes_back}");
     }
     Ok(())
 }
@@ -526,7 +466,6 @@ fn a_word_on_a_row_makes_no_conversation_the_one_of_that_row() -> Outcome {
         ..verdict_of("developer", Decision::Approve)
     }
     .into();
-    let set = "for = \"all\"\nbegins = \"exchange-begins.jsonl\"\n";
     let (work, review) = ("a row", "developer/review/acme/shop#21");
     for (word, begun_for, stored) in [
         (&named, work, false),
@@ -534,9 +473,7 @@ fn a_word_on_a_row_makes_no_conversation_the_one_of_that_row() -> Outcome {
         (&later, work, true),
         (&judged, review, true),
     ] {
-        let build = tempfile::tempdir()?;
         let desk = desk(ForWhom::Every(Every::All))?;
-        let desk = desk.with_settings(build.path(), "exchange.toml", set)?;
         let taken = "dev-row (took; was free (developer))";
         desk.plan(&[("A", taken, "any", "open"), ("C", taken, "any", "done")])?;
         desk.write_as("dev-row", takes("A"))?;
@@ -567,10 +504,7 @@ fn a_word_on_a_row_makes_no_conversation_the_one_of_that_row() -> Outcome {
 /// each row of the piece goes on in one of its own.
 #[test]
 fn the_rows_of_a_piece_go_on_in_one_conversation() -> Outcome {
-    let build = tempfile::tempdir()?;
-    let set = "for = \"all\"\nbegins = \"exchange-begins.jsonl\"\n";
     let desk = desk(ForWhom::Every(Every::All))?;
-    let desk = desk.with_settings(build.path(), "exchange.toml", set)?;
     let taken = "dev-row (took; was free (developer))";
     let open = |row| (row, taken, "any", "open");
     desk.plan(&["A", "B", "C", "D"].map(open))?;
@@ -591,25 +525,6 @@ fn the_rows_of_a_piece_go_on_in_one_conversation() -> Outcome {
         let took = desk.co("dev-row").has_taken(desk.id(), row)?;
         assert_eq!(took.ok_or("it is taken")?.anew, anew, "{row}");
     }
-    Ok(())
-}
-
-/// A reviewer takes a row while the request that it judged is open, and the second look finds its conversation. Break: let a
-/// review pass for a row that the next one begins anew after.
-#[test]
-fn a_second_look_finds_the_conversation_past_a_row() -> Outcome {
-    let desk = desk(ForWhom::Every(Every::All))?;
-    let free = "free (developer)";
-    desk.plan(&[("A", free, "any", "open")])?;
-    desk.begins("dev-row", "c-1", HEARD, false)?;
-    let desk = desk.later();
-    let review: Action = "developer/review/acme/shop#21".parse()?;
-    desk.gives_actions("dev-row", vec![review.clone()])?;
-    desk.judges("dev-row", 21, "a")?;
-    assert!(!desk.begins_anew("A")?, "its author may push again");
-    assert_eq!(desk.over()?, [""; 0]);
-    let roster = Roster::of(desk.store())?;
-    assert!(roster.known_to("local_dev-row", "c-1").contains(&review));
     Ok(())
 }
 
@@ -658,10 +573,11 @@ fn who_waits_for_an_answer_takes_the_next_row_at_once() -> Outcome {
 /// verdict on another's request is none. Breaks: count links and ends alone; or take any verdict for work on a row.
 #[test]
 fn a_conversation_that_mended_a_row_ends_at_the_next_piece() -> Outcome {
-    let judged = |author: &str| -> Outcome<Vec<String>> {
+    let judged = |author: &str| -> Outcome<bool> {
         let mut desk = desk(ForWhom::Every(Every::All))?;
         let taken = "dev-row (took; was free (developer))";
-        desk.plan(&[("A", taken, "any", "open"), ("B", taken, "any", "open")])?;
+        let free = "free (developer)";
+        desk.plan(&[("A", taken, "any", "open"), ("B", free, "any", "open")])?;
         desk.begins("dev-row", "c-1", HEARD, false)?;
         let start: Timestamp = LATER.parse()?;
         desk.go_to(start);
@@ -683,16 +599,11 @@ fn a_conversation_that_mended_a_row_ends_at_the_next_piece() -> Outcome {
         desk.go_to(start + Duration::from_secs(180));
         desk.judges("dev-row", 12, "b")?;
         desk.go_to(start + Duration::from_secs(240));
-        desk.write_as("dev-row", moves_on("B", "c-2"))?;
-        let due = desk.due()?;
-        Ok(due
-            .into_values()
-            .flat_map(|due| due.unsummed)
-            .map(|row| row.row)
-            .collect())
+        desk.stand(&["A"], &Next::Approve(Vec::new()))?;
+        desk.begins_anew("B")
     };
-    assert_eq!(judged("dev-row")?, ["A"]);
-    assert_eq!(judged("dev-two")?, [""; 0]);
+    assert!(judged("dev-row")?);
+    assert!(!judged("dev-two")?);
     Ok(())
 }
 
@@ -706,8 +617,9 @@ fn a_conversation_that_began_with_a_piece_ends_at_the_next_one() -> Outcome {
         desk.plan(&[
             ("A", taken, "any", "open"),
             ("B", taken, "any", "open"),
-            ("C", taken, "any", "open"),
+            ("C", "free (developer)", "any", "open"),
         ])?;
+        desk.stand(&["A", "B"], &Next::Approve(Vec::new()))?;
         desk.begins("dev-row", "c-1", HEARD, false)?;
         desk.go_to(LATER.parse()?);
         desk.write_as("dev-row", takes("A"))?;
@@ -716,28 +628,18 @@ fn a_conversation_that_began_with_a_piece_ends_at_the_next_one() -> Outcome {
     };
     let start: Timestamp = LATER.parse()?;
     let after = |seconds: u64| start + Duration::from_secs(seconds);
-    let unsummed = |desk: &Desk| -> Outcome<Vec<String>> {
-        let due = desk.due()?.into_values();
-        Ok(due
-            .flat_map(|due| due.unsummed)
-            .map(|row| row.row)
-            .collect())
-    };
     let mut desk = desk_at_b()?;
     desk.begins("dev-row", "c-2", "2026-12-17T11:01:00+00:00", true)?;
     assert_eq!(desk.over()?, [""; 0], "it goes on with B");
     desk.go_to(after(120));
-    desk.write_as("dev-row", moves_on("C", "c-2"))?;
-    assert_eq!(unsummed(&desk)?, ["B"]);
+    assert!(desk.begins_anew("C")?);
 
     let mut desk = desk_at_b()?;
     desk.go_to(after(30));
     desk.co("dev-row").sum_up(desk.id(), "B", "It is built.")?;
     desk.begins("dev-row", "c-3", "2026-12-17T11:01:00+00:00", true)?;
     desk.go_to(after(120));
-    desk.write_as("dev-row", moves_on("C", "c-3"))?;
-    assert_eq!(desk.over()?.len(), 1);
-    assert_eq!(unsummed(&desk)?, [""; 0], "it did nothing for B");
+    assert!(!desk.begins_anew("C")?, "it did nothing for B");
     Ok(())
 }
 
@@ -818,141 +720,8 @@ fn a_next_piece_that_a_lead_ends_ends_no_conversation() -> Outcome {
     Ok(())
 }
 
-/// The conversation is cleared once each row worked on has a summary of what was done last, and the next one reads what is
-/// open. Breaks: take a summary of the last conversation; leave a row out; or ask for one of the row just taken.
-#[test]
-fn a_summary_of_each_row_worked_on_ends_the_conversation() -> Outcome {
-    let mut desk = desk(ForWhom::Every(Every::All))?;
-    desk.plan(&[("A", "free (developer)", "any", "open")])?;
-    desk.begins("dev-row", "c-1", HEARD, false)?;
-    let start: Timestamp = LATER.parse()?;
-    let row = desk
-        .file("plan.md")
-        .lines()
-        .last()
-        .ok_or("row A")?
-        .replacen('A', "F", 1);
-    desk.go_to(start);
-    desk.co("dev-row").take(desk.id(), "A")?;
-    let plan = desk.file("plan.md");
-    fs::write(
-        desk.path("plan.md"),
-        format!("{}\n{row}\n", plan.trim_end()),
-    )?;
-    desk.gives("dev-row", &["A"])?;
-    desk.go_to(start + Duration::from_secs(60));
-    desk.ends_first()?;
-    assert!(desk.begins_anew("F")?);
-    let again = desk.co("dev-row").has_taken(desk.id(), "F")?;
-    assert_eq!(
-        again.map(|took| took.row.id().to_owned()),
-        Some("F".to_owned())
-    );
-    assert!(desk.co("dev-two").has_taken(desk.id(), "F")?.is_none());
-    let due = |desk: &Desk| -> Outcome<Due> {
-        let mut due = desk.due()?;
-        Ok(due.remove("local_dev-row").ok_or("it took F")?)
-    };
-    let asked = due(&desk)?;
-    assert!(!asked.is_summed());
-    let text = asked.asks_summary();
-    assert!(
-        text.contains(&format!("`co summary {} A --body-file -`", desk.task))
-            && !text.contains(&format!("co summary {} F", desk.task)),
-        "{text}"
-    );
-    assert!(desk.co("dev-two").sum_up(desk.id(), "A", "mine").is_err());
-    desk.go_to(start + Duration::from_secs(120));
-    desk.co("dev-row")
-        .sum_up(desk.id(), "A", "The lock is built.")?;
-    let summed = due(&desk)?;
-    assert!(summed.is_summed());
-    let first = summed.begins();
-    let told = format!("Begin with row `F` of {}", desk.task);
-    assert!(first.contains(&told), "{first}");
-    let open = |row: &str, waits: Option<&str>| -> Outcome<String> {
-        let open = OpenRow {
-            row: format!("{}/{row}", desk.task).parse()?,
-            waits: waits.map(str::to_owned),
-            requests: Vec::new(),
-            summary: Some("The lock is built.\nThe key is not.".to_owned()),
-        };
-        let due = Due {
-            open: vec![open],
-            ..summed.clone()
-        };
-        Ok(due.begins())
-    };
-    let whole =
-        "you can go on with it; how far it is:\n  The lock is built.\n  The key is not.";
-    assert!(open("A", None)?.ends_with(whole));
-    assert!(!open("A", Some("its review"))?.contains("The lock"));
-    assert!(!open("F", None)?.contains("The lock"), "its take prints it");
-    let read = SummaryOf::read(&**desk.store(), desk.id(), "A")?.to_string();
-    assert!(read.ends_with(":\nThe lock is built."), "{read}");
-    Ok(())
-}
-
-/// Breaks: count a summary from the row's end alone, and a member that worked on after it loses what it did since.
-#[test]
-fn a_summary_older_than_what_the_member_wrote_since_is_asked_for_anew() -> Outcome {
-    let mut desk = desk(ForWhom::Every(Every::All))?;
-    let free = "free (developer)";
-    desk.plan(&[("A", free, "any", "open"), ("F", free, "any", "open")])?;
-    desk.begins("dev-row", "c-1", HEARD, false)?;
-    let start: Timestamp = LATER.parse()?;
-    desk.go_to(start);
-    desk.begins_anew("A")?;
-    desk.go_to(start + Duration::from_secs(60));
-    desk.co("dev-row").sum_up(desk.id(), "A", "Half of it.")?;
-    desk.go_to(start + Duration::from_secs(120));
-    desk.logs_end("dev-row", "A", None)?;
-    desk.ends_first()?;
-    desk.begins_anew("F")?;
-    let clears = |desk: &Desk| -> Outcome<Vec<bool>> {
-        Ok(desk.due()?.values().map(Due::is_summed).collect())
-    };
-    assert_eq!(clears(&desk)?, [false], "it ended A since");
-    desk.go_to(start + Duration::from_secs(180));
-    desk.co("dev-row").sum_up(desk.id(), "A", "All of it.")?;
-    assert_eq!(clears(&desk)?, [true]);
-    Ok(())
-}
-
-/// Breaks: ask for the summary of a row that ended with its merge; or for none of one that ended without.
-#[test]
-fn a_row_that_ended_with_its_merge_needs_no_summary() -> Outcome {
-    let url = "https://github.com/acme/shop/pull/12";
-    for (state, clears) in [(PrState::Merged, true), (PrState::Closed, false)] {
-        let mut desk = desk(ForWhom::Every(Every::All))?;
-        let free = "free (developer)";
-        desk.plan(&[("A", free, "any", "open"), ("F", free, "any", "open")])?;
-        desk.begins("dev-row", "c-1", HEARD, false)?;
-        desk = desk.later();
-        desk.begins_anew("A")?;
-        desk.linked_to(&desk.task, url)?;
-        let row = PrRow {
-            url: pull(url).into(),
-            row: "A".to_owned(),
-            beside: Vec::new(),
-        };
-        desk.write_as("dev-row", row)?;
-        let settled = PrSettled {
-            url: pull(url).into(),
-            state,
-        };
-        desk.write_as("dev-row", settled)?;
-        desk.logs_end("dev-row", "A", None)?;
-        desk.ends_first()?;
-        desk.begins_anew("F")?;
-        let due: Vec<bool> = desk.due()?.values().map(Due::is_summed).collect();
-        assert_eq!(due, [clears], "{state:?}");
-    }
-    Ok(())
-}
-
-/// Breaks: end a team lead's conversation at the bound itself, in the middle of a review, or only once a summary stands; end a
-/// developer's by the same rule; or send the lead to a note that it never wrote.
+/// Breaks: end a team lead's conversation at the bound itself, in the middle of a review; end a developer's
+/// by the same rule; or send the lead to a note that it never wrote.
 #[test]
 fn a_team_leads_long_conversation_ends_without_a_note() -> Outcome {
     let desk = desk(ForWhom::Every(Every::All))?;
@@ -971,7 +740,6 @@ fn a_team_leads_long_conversation_ends_without_a_note() -> Outcome {
     assert_eq!(due(TEAM_LEAD, 200_000)?, None);
     assert_eq!(due("dev-row", 200_001)?, None);
     let over = due(TEAM_LEAD, 200_001)?.ok_or("it is long")?;
-    assert!(over.is_summed(), "the cache and a summary play no part");
     let reviews = |reviews| LeftOpen {
         reviews,
         ..LeftOpen::default()
@@ -1006,7 +774,7 @@ fn a_next_row_taken_twice_still_begins_anew() -> Outcome {
     desk.begins("dev-row", "c-2", LATER, true)?;
     assert!(!again()?, "in the empty one");
     desk.begins("dev-row", "c-1", "2026-12-17T12:30:00+00:00", false)?;
-    assert!(!again()?, "in the old one, once it goes on");
+    assert!(again()?, "in the old one, which does not know it");
     Ok(())
 }
 
@@ -1078,7 +846,6 @@ fn an_authors_review_from_its_own_conversation_is_no_work_on_the_row() -> Outcom
         desk.write_as("dev-row", row)?;
         desk.begins("dev-row", "c-1", HEARD, true)?;
         let desk = desk.later();
-        desk.gives_actions("dev-row", vec!["developer/review/acme/shop#12".parse()?])?;
         let verdict = Verdict {
             subject: subject(url).into(),
             sha: Some(commit_id(&"a".repeat(40))),
@@ -1118,7 +885,6 @@ fn a_row_worked_on_without_a_take_is_known() -> Outcome {
         }
         desk.begins("dev-row", "c-1", HEARD, true)?;
         let desk = desk.later();
-        desk.gives_actions("dev-row", vec!["developer/review/acme/shop#21".parse()?])?;
         desk.write_as("dev-row", linked(url))?;
         match by_link {
             true => {
@@ -1151,14 +917,11 @@ fn a_row_worked_on_without_a_take_is_known() -> Outcome {
 #[test]
 fn a_row_that_its_member_has_still_brings_its_conversation_back() -> Outcome {
     for (members, stored, comes_back) in [
-        ("\"all\"", true, true),
-        ("\"all\"", false, true),
-        ("[]", true, false),
+        (ForWhom::Every(Every::All), true, true),
+        (ForWhom::Every(Every::All), false, true),
+        (ForWhom::Members(Vec::new()), true, false),
     ] {
-        let build = tempfile::tempdir()?;
-        let set = format!("for = {members}\nbegins = \"exchange-begins.jsonl\"\n");
-        let desk = desk(ForWhom::Every(Every::All))?;
-        let mut desk = desk.with_settings(build.path(), "exchange.toml", &set)?;
+        let mut desk = desk(members)?;
         let free = "free (developer)";
         desk.plan(&[("A", free, "any", "open"), ("C", free, "any", "open")])?;
         desk.begins("dev-row", "c-1", HEARD, false)?;
@@ -1166,10 +929,10 @@ fn a_row_that_its_member_has_still_brings_its_conversation_back() -> Outcome {
         desk.go_to(start);
         assert!(!desk.begins_anew("A")?);
         desk.stand(&["A"], &Next::Approve(Vec::new()))?;
-        assert!(desk.begins_anew("C")?);
+        assert_eq!(desk.begins_anew("C")?, comes_back);
         let ahead = desk.co("dev-row").row_ahead("local_dev-row")?;
         let ahead = ahead.map(|ahead| ahead.row);
-        assert_eq!(ahead.as_deref(), (members != "[]").then_some("C"));
+        assert_eq!(ahead.as_deref(), comes_back.then_some("C"));
         // The content goes for that of C under the same name, or a cleared one begins.
         let next = if stored { "c-1" } else { "c-2" };
         desk.begins("dev-row", next, "2026-12-17T11:01:00+00:00", true)?;
@@ -1199,7 +962,7 @@ fn a_row_that_its_member_has_still_brings_its_conversation_back() -> Outcome {
         for _ in 0..2 {
             let back = desk.co("dev-row").has_taken(desk.id(), "A")?;
             let back = back.ok_or("it is taken")?.anew;
-            assert_eq!(back, comes_back, "{members}, stored: {stored}");
+            assert_eq!(back, comes_back, "stored: {stored}");
         }
         let task = desk.store().load(&desk.task)?;
         let went = task.events.iter().filter_map(|event| match &event.body {
@@ -1243,55 +1006,7 @@ fn a_row_that_came_with_the_next_piece_waits_with_it() -> Outcome {
     Ok(())
 }
 
-/// A row begun in an earlier conversation is taken again in this one, which is given it; it then waits for an answer, and
-/// the next piece leaves this conversation.
-#[test]
-fn a_row_known_by_its_second_take_alone_is_summed_up_before_the_clear() -> Outcome {
-    let mut desk = desk(ForWhom::Every(Every::All))?;
-    let free = "free (developer)";
-    desk.plan(&[("A", free, "any", "open"), ("B", free, "any", "open")])?;
-    desk.begins("dev-row", "c-1", HEARD, false)?;
-    let start: Timestamp = LATER.parse()?;
-    desk.go_to(start);
-    assert!(!desk.begins_anew("A")?);
-    desk.go_to(start + Duration::from_secs(30));
-    desk.co("dev-row").sum_up(desk.id(), "A", "Half of it.")?;
-    desk.begins("dev-row", "c-2", "2026-12-17T11:01:00+00:00", true)?;
-    desk.go_to(start + Duration::from_secs(120));
-    let again = desk
-        .co("dev-row")
-        .has_taken(desk.id(), "A")?
-        .ok_or("its own")?;
-    assert!(!again.anew);
-    desk.gives("dev-row", &["A"])?;
-    desk.go_to(start + Duration::from_secs(3600));
-    desk.asks_for("dev-row", Some("A"))?;
-    let asked = OpenQuestion {
-        task: desk.id().clone(),
-        row: Some("A".to_owned()),
-        at: desk.store().now().into(),
-    };
-    let moves = Moves {
-        questions: [asked].into(),
-        ..Moves::default()
-    };
-    let next = Wanted {
-        moves,
-        ..Wanted::from("B")
-    };
-    assert!(desk.co("dev-row").take(desk.id(), next)?.anew);
-    let due = desk.due()?.remove("local_dev-row").ok_or("it took B")?;
-    let unsummed: Vec<&str> = due.unsummed.iter().map(|row| &*row.row).collect();
-    assert_eq!(
-        (unsummed, due.is_summed()),
-        (vec!["A"], false),
-        "{}",
-        due.asks_summary()
-    );
-    Ok(())
-}
-
-/// Breaks: take a missing file for a rule; pass over an unknown key; or refuse a file with the keys that earlier versions need.
+/// Breaks: take a missing file for a rule; pass over an unknown key, those of earlier versions too.
 #[test]
 fn the_settings_say_when_a_summary_is_asked_for_and_how_long_a_lead_goes_on() -> Outcome {
     let build = tempfile::tempdir()?;
@@ -1307,11 +1022,8 @@ fn the_settings_say_when_a_summary_is_asked_for_and_how_long_a_lead_goes_on() ->
         }),
         leads: Some(FreshLeads { over: 200_000 }),
     };
-    let earlier = format!("for = [\"ada-1\"]\nafter = 7\nlatest = 10\n{good}");
-    for text in [good, &earlier] {
-        write(text)?;
-        assert_eq!(read()?.as_ref(), Some(&rule), "{text}");
-    }
+    write(good)?;
+    assert_eq!(read()?, Some(rule));
     // Asked for an hour before, a summary would follow each turn.
     for (part, bad) in [
         ("1h", "soon"),
@@ -1319,6 +1031,7 @@ fn the_settings_say_when_a_summary_is_asked_for_and_how_long_a_lead_goes_on() ->
         ("cached = \"1h\"\n", ""),
         ("10m", "1h"),
         ("[leads]", "[lead]"),
+        ("[rest]", "after = 7\n[rest]"),
     ] {
         write(&good.replace(part, bad))?;
         read().expect_err(bad);
@@ -1339,16 +1052,10 @@ fn reviews_end_no_conversation() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave the member's asks, what it owes or its holds out of the text that opens the next conversation; or let a review
-/// under way hold the next piece.
+/// Breaks: leave a team lead's asks, what it owes or its holds out of the text that opens its next conversation; or let a review
+/// under way hold a member's next piece.
 #[test]
 fn the_next_conversation_hears_what_is_open() -> Outcome {
-    let desk = desk(ForWhom::Every(Every::All))?;
-    let taken = "dev-row (took; was free (developer))";
-    desk.plan(&[("A", taken, "any", "open")])?;
-    desk.begins("dev-row", "c-1", HEARD, false)?;
-    let desk = desk.later();
-    desk.write_as("dev-row", moves_on("A", "c-1"))?;
     let left = LeftOpen {
         asks: vec!["M-200007".parse()?],
         owed: vec![Owed {
@@ -1360,10 +1067,16 @@ fn the_next_conversation_hears_what_is_open() -> Outcome {
             "https://github.com/acme/shop/pull/30".parse()?,
             "see M-200007".to_owned(),
         )],
-        reviews: true,
+        reviews: false,
     };
-    let due = desk.due()?.remove("local_dev-row").ok_or("it took A")?;
-    let begins = due.leaving(left).ok_or("the next piece")?.begins();
+    let long = Over::Long(Long {
+        since: HEARD.parse()?,
+        tokens: 200_001,
+    });
+    let begins = Due::from(long)
+        .leaving(left.clone())
+        .ok_or("no review")?
+        .begins();
     for told in [
         "answered yet: M-200007.",
         "see M-200007",
@@ -1371,5 +1084,14 @@ fn the_next_conversation_hears_what_is_open() -> Outcome {
     ] {
         assert!(begins.contains(told), "{begins}");
     }
+    let took = Over::Took(TookRow {
+        row: "T-0001/A".parse()?,
+        at: HEARD.parse()?,
+    });
+    let left = LeftOpen {
+        reviews: true,
+        ..left
+    };
+    assert!(Due::from(took).leaving(left).is_some());
     Ok(())
 }

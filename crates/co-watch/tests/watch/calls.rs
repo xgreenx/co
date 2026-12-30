@@ -149,6 +149,7 @@ use co_store::{
     },
 };
 use co_watch::{
+    attendance::Attendance,
     calls::{
         CallBoard,
         CallNews,
@@ -180,7 +181,6 @@ use co_watch::{
         Push,
         Pushes,
     },
-    unbegun::Attendance,
 };
 
 use crate::{
@@ -224,7 +224,7 @@ pub(crate) const DESIGN: &str = "build/roles.toml";
 
 /// What the members do, as a test sets it.
 #[derive(Clone, Default)]
-pub(crate) struct Rows(Arc<Mutex<Vec<StaffRow>>>);
+pub(crate) struct Rows(pub(crate) Arc<Mutex<Vec<StaffRow>>>);
 
 impl Attendance for Rows {
     fn rows(&self) -> Result<Vec<StaffRow>, Refusal> {

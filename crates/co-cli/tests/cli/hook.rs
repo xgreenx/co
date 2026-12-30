@@ -238,55 +238,6 @@ fn shell(command: &str, stdout: &str) -> ToolCall {
     }
 }
 
-/// Breaks: take a message's text for work on the request it names; or a number for a request's that another command of the
-/// line takes, or an option.
-#[test]
-fn a_command_names_the_requests_it_works_on() {
-    let cases: [(&str, &[u64]); 16] = [
-        ("gh pr view 202 -R acme/site", &[202]),
-        (
-            "co pr diff https://github.com/acme/site/pull/202 --since",
-            &[202],
-        ),
-        (
-            "git fetch origin pull/202/head && git diff FETCH_HEAD~3",
-            &[202],
-        ),
-        (
-            "co verdict T-0001 https://github.com/acme/site/pull/7 approve --sha abc",
-            &[7],
-        ),
-        ("for n in 7 8; do gh pr checks $n; done", &[]),
-        (
-            "co msg send dev-1 --body-file - <<'E'\nRead https://github.com/acme/site/pull/202\nE",
-            &[],
-        ),
-        (
-            "cat > note.md <<'E'\nhttps://github.com/acme/site/pull/202\nE",
-            &[],
-        ),
-        ("sleep 30; tail -5 run.log", &[]),
-        ("co msg show 202", &[]),
-        ("gh pr view 12 | head -40", &[12]),
-        ("gh pr view 12 | tail -n 40", &[12]),
-        ("gh pr list --limit 40 -R acme/site", &[]),
-        ("gh -R acme/site pr checks 12 --watch -i 30", &[12]),
-        ("timeout 60 gh pr checks 12", &[12]),
-        (
-            "for run in 9001 9002; do gh run view $run; done; gh pr diff 12",
-            &[12],
-        ),
-        ("gh pr view 12; co run out 40122; echo pr 5", &[12]),
-    ];
-    for (command, requests) in cases {
-        assert_eq!(
-            shell(command, "").requests(),
-            requests.iter().copied().collect(),
-            "{command}"
-        );
-    }
-}
-
 /// Each way a call touches Rust counts, and none of the others does. Break: leave Bash's output unread, and
 /// `co pr diff` of a `.rs` file counts as none.
 #[test]

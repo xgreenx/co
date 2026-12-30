@@ -314,18 +314,6 @@ fn a_member_that_only_begins_another_conversation_is_told_of_at_the_wake_after()
     assert_eq!(bench.told_why(), [Some(why)]);
 }
 
-/// Break: call the chat, whose first turn would read the whole conversation it is about to leave.
-#[test]
-fn a_member_that_begins_an_empty_conversation_is_not_called() {
-    let staff = Roster {
-        awaiting: BTreeSet::from([PEER.to_owned()]),
-        ..Bench::staff_of_peer()
-    };
-    let bench = Bench::chat_down(staff, Doorbell::default(), &[UP]);
-    assert_eq!(bench.tick(&bench.ringer()).len(), 1);
-    assert_eq!(bench.passed(), []);
-}
-
 /// Breaks: note a headless wake's conversation as the chat's; note none of a chat that runs.
 #[test]
 fn a_chat_s_conversation_is_the_one_its_own_process_ran() {

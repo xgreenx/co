@@ -193,17 +193,9 @@ impl Case {
         fs::write(folder.root().join(".git"), "gitdir: ../.git\n")?;
         let build = folder.suite().root().join("settings");
         link_sample(&build);
-        let routing = build.join("routing.toml");
-        let table = fs::read_to_string(&routing)?;
         let exchange = build.join("exchange.toml");
         // A write through a link would change the sample of all tests.
-        for linked in [&routing, &exchange] {
-            fs::remove_file(linked)?;
-        }
-        let anew =
-            table.replacen("fresh_start = [\"dev-2\"]", "fresh_start = \"all\"", 1);
-        assert_ne!(anew, table);
-        fs::write(&routing, anew)?;
+        fs::remove_file(&exchange)?;
         let set = "for = [\"developer\"]\nbegins = \"begins.jsonl\"\n";
         fs::write(&exchange, set)?;
         fs::write(
@@ -434,10 +426,9 @@ fn a_member_is_written_down_for_the_conversation_that_its_processes_run() -> Out
 }
 
 /// The member worked on a row, took the next one and has a review too. Breaks: answer the review first, and nothing starts the
-/// chat again; ask for a summary of the row whose conversation is stored, or a member at rest for one; wake a member at rest
-/// for its next piece; or ask for none where nobody exchanges the chat and its conversation is lost.
+/// chat again; wake a member at rest for its next piece; or move a chat that nobody exchanges.
 #[test]
-fn a_next_row_goes_on_before_a_review_and_asks_for_no_summary() -> Outcome {
+fn a_next_row_goes_on_before_a_review() -> Outcome {
     for is_exchanged in [true, false] {
         let case = Case::open()?;
         if !is_exchanged {
@@ -460,16 +451,9 @@ fn a_next_row_goes_on_before_a_review_and_asks_for_no_summary() -> Outcome {
             case.folder.append(&case.task, &session(DEV), body, None)?;
         }
         case.has_seats("local_peer", &[jiff::Timestamp::now().into()])?;
-        let due = case.due(RUNS, false)?.ok_or("nothing is due")?;
-        assert!(matches!(due.over, Over::Took(_)), "{:?}", due.over);
-        let unsummed: Vec<String> =
-            due.unsummed.iter().map(|row| row.row.clone()).collect();
-        let expected: &[&str] = match is_exchanged {
-            true => &[],
-            false => &["Page"],
-        };
-        assert_eq!(unsummed, expected);
-        assert_eq!(due.is_summed(), is_exchanged);
+        let due = case.due(RUNS, false)?.map(|due| due.over);
+        let is_due = matches!(due, Some(Over::Took(_)));
+        assert_eq!(is_due, is_exchanged, "{due:?}");
         let moves = || -> Outcome<Vec<String>> {
             let next = case.chats().next(&BTreeMap::new(), &|_| true)?.into_iter();
             Ok(next.map(|next| next.session).collect())

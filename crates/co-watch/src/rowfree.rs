@@ -81,6 +81,7 @@ use serde::{
 };
 
 use crate::{
+    attendance::Attendance,
     duty::{
         Duty,
         PassError,
@@ -94,7 +95,6 @@ use crate::{
         },
         still::Still,
     },
-    unbegun::Attendance,
 };
 
 /// How long a member could work and nothing shows work on its row until it is asked.

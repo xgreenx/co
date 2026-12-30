@@ -513,18 +513,14 @@ pub(crate) fn link_sample(at: &Path) {
     }
 }
 
-/// The sample's settings in the new folder `at`, with a next piece named to every member, of whom none starts anew.
+/// The sample's settings in the new folder `at`, with a next piece named to every member.
 fn naming(at: &Path) -> Build {
     link_sample(at);
     let routing = at.join("routing.toml");
     let table = fs::read_to_string(&routing).expect("the routing table");
     fs::remove_file(&routing).expect("the link to it");
     let table = table.replacen("next_piece = []", "next_piece = \"all\"", 1);
-    fs::write(
-        &routing,
-        table.replacen("fresh_start = [\"dev-2\"]", "fresh_start = []", 1),
-    )
-    .expect("a routing table");
+    fs::write(&routing, table).expect("a routing table");
     Build::at(at)
 }
 

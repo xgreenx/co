@@ -37,7 +37,6 @@ use co_messages::{
     queue::QueueCheck,
 };
 use co_review::fresh::{
-    Due,
     FreshAsk,
     FreshRoute,
 };
@@ -155,7 +154,7 @@ pub struct Prompt {
 }
 
 impl Prompt {
-    /// What the member's empty conversation reads first, where nothing needs `conversation` any more and its summaries stand;
+    /// What the empty conversation of a team lead reads first, where nothing needs `conversation` any more;
     /// none while the owner's hold or a person's stop does.
     fn begins(
         conversation: String,
@@ -169,7 +168,7 @@ impl Prompt {
             clears: true,
         };
         let due = ask::<FreshRoute>(daemon, &asked, ANSWER)?;
-        Ok(due.filter(Due::is_summed).map(|due| due.begins()))
+        Ok(due.map(|due| due.begins()))
     }
 
     /// How it meets the caller's queue.

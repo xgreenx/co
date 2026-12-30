@@ -1,7 +1,7 @@
 - **Set the build server up anew before you take this version:** `server/README.md` says how. It is a plain machine with a folder for
   each branch, which stays with all that was built in it, and without images, recipes or virtual machines. Put its key as `run-key`
   beside `address` and `known_hosts` in the folder that `machine` names. A run starts on this machine where the server does not answer.
-- **Take `programs` and `pins` out of `[leaves]` in `lanes.toml`: they are read no more.** Each command that the queue starts goes to
+- **`programs` and `pins` of `[leaves]` in `lanes.toml` are gone.** Each command that the queue starts goes to
   the other machine, with every word as it is: names with spaces, `|`, `*` and `$` too. New packages and moved submodules go as well.
   What the command writes into the folder stays there and only its text comes back, so give `--mac <reason>` where you need the
   files. A word that names a place on this machine, as `/opt/tool` or `../other`, keeps the run here.

@@ -27,7 +27,6 @@ use co_core::{
     At,
     Build,
     Env,
-    ForWhom,
     Home,
     SessionRecord,
     StaffLimits,
@@ -70,10 +69,6 @@ use co_messages::{
         Word,
     },
 };
-use co_review::{
-    allowance::Bounds,
-    holds::Untold,
-};
 use co_staff::card::{
     Card,
     Hears,
@@ -110,6 +105,7 @@ use crate::{
         Ran,
         short_home,
     },
+    ring::unstored,
     stand_in::{
         Answer,
         StandIn,
@@ -287,11 +283,7 @@ impl Case {
             store: Arc::clone(store.reading()),
             kept: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
             limits: StaffLimits::default(),
-            fresh_start: ForWhom::default(),
-            build: Build::compiled(),
-            bounds: Bounds { allowance: 5 },
-            questions: Box::new(Untold),
-            stages: Box::new(Untold),
+            conversations: unstored(),
         }
         .read()
         .held()

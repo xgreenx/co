@@ -44,7 +44,6 @@ use crate::{
         room::Room,
     },
     msg::{
-        begun::Begun,
         decisions::{
             Decisions,
             LogEnd,
@@ -85,8 +84,6 @@ pub struct Prompting {
     pub hearing: Arc<dyn Hearing>,
     /// What each calling session was delivered.
     pub deliveries: Arc<Deliveries>,
-    /// Which asks their members have begun.
-    pub begun: Arc<Begun>,
     /// The owner's decisions for each member's open rows.
     pub decisions: Arc<dyn Decisions>,
     /// What hears of the runs their commands start.
@@ -212,8 +209,6 @@ impl Prompting {
         parts.lap("delivered");
         let (locked, unread, mut posted) = self.room.read(|mailroom| {
             let locked = Instant::now();
-            self.begun
-                .mark(&mailroom.inbox(member.as_str()), member, &ask.requests);
             let unread: Vec<Sent> = mailroom
                 .inbox(member.as_str())
                 .unread()
