@@ -9,6 +9,7 @@ use co_core::{
     CompanyRoles,
     Refusal,
 };
+use co_messages::messages::mailroom::AskedResearch;
 use co_store::{
     action::Action,
     roster::Roster,
@@ -21,8 +22,10 @@ pub struct Offers<'o> {
     /// The staff.
     pub roster: &'o Roster,
     /// Those that nobody works on, the one that waits longest first.
-    pub waiting: Vec<Action>,
-    /// The sessions of the chats that are free and change their conversation.
+    pub waiting: Vec<AskedResearch>,
+    /// The sessions of the chats that change their conversation, busy or not.
+    pub able: &'o BTreeSet<String>,
+    /// Those of `able` that are free.
     pub free: BTreeSet<String>,
     /// What the chats that are on their way go on with, by session: one that is free still goes on to its research.
     pub going: &'o BTreeMap<String, Action>,
@@ -30,10 +33,13 @@ pub struct Offers<'o> {
 
 impl Offers<'_> {
     /// Each research with the chat that goes on with it: that of a free member of its role, before others one
-    /// that nothing `keeps` as it is: of one that is kept the exchange looks again soon.
+    /// that nothing `keeps` as it is: of one that is kept the exchange looks again soon. One that the exchange cannot begin with,
+    /// as `begins` tells, is passed over, and so is that of who asks there, while another of the role can come, now or once it is
+    /// free.
     pub fn next(
         mut self,
         keeps: impl Fn(&str) -> Result<bool, Refusal>,
+        begins: impl Fn(&str) -> bool,
     ) -> Result<Vec<Next>, Refusal> {
         let chats = self.roster.members().iter();
         let chats = chats.filter(|member| self.roster.rest_of(&member.name).is_none());
@@ -41,22 +47,34 @@ impl Offers<'_> {
         // The staff log may know more than who told what waits.
         let run: BTreeSet<&Action> = begun.collect();
         let mut next: Vec<Next> = Vec::new();
-        for action in &self.waiting {
+        for AskedResearch { action, askers } in &self.waiting {
             if run.contains(action) || next.iter().any(|one| one.action == *action) {
                 continue;
             }
             let going = self.going.iter().find(|(_, on)| *on == action);
             let going = going.filter(|(session, _)| self.free.contains(*session));
-            let mut chosen = None;
-            for member in self.roster.members() {
-                let session = &member.session;
-                let is_able = CompanyRoles::position_of(&member.role)
-                    == action.role.as_str()
+            let of_role = self.roster.members().iter().filter(|member| {
+                CompanyRoles::position_of(&member.role) == action.role.as_str()
                     && self.roster.rest_of(&member.name).is_none()
-                    && self.free.contains(session)
+            });
+            let of_role: Vec<&String> = of_role.map(|member| &member.session).collect();
+            let mut others = of_role.iter().filter(|one| !askers.contains(**one));
+            let comes = |session: &String| {
+                let is_free =
+                    self.free.contains(session) && !self.going.contains_key(session);
+                self.able.contains(session) && (!is_free || begins(session))
+            };
+            let has_others = others.any(|one| comes(one));
+            let mut chosen = None;
+            for session in of_role {
+                let is_able = self.free.contains(session)
                     && match going {
                         Some((goes, _)) => goes == session,
-                        None => !self.going.contains_key(session),
+                        None => {
+                            !self.going.contains_key(session)
+                                && !(has_others && askers.contains(session))
+                                && begins(session)
+                        }
                     };
                 if !is_able {
                     continue;

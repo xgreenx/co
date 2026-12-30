@@ -12,6 +12,7 @@ use co_core::{
     PullRequestRef,
     Refusal,
     TEAM_LEAD,
+    TaskId,
 };
 use co_messages::{
     envelope::{
@@ -35,6 +36,7 @@ use co_messages::{
     },
     messages::{
         mailroom::{
+            AskedResearch,
             Mailroom,
             Runners,
         },
@@ -64,9 +66,11 @@ use co_messages::{
 };
 use co_store::{
     action::{
+        Act,
         Action,
         NamedAction,
     },
+    order::Subtask,
     publish::Logs,
     settings::SettingsSet,
     store::ReadStore,
@@ -93,6 +97,8 @@ const LINK: &str = "https://github.com/ada/company/pull/12";
 const REVIEW: &str = "developer/review/ada/company#12";
 const DRAFT: &str = "architect/draft/T-0001/Menu/1";
 const RESEARCH: &str = "developer/research/T-0001/Menu";
+/// A research that a conversation was given.
+const HELD: &str = "developer/research/T-0001/Fees";
 
 /// The staff of a desk, with [`OVER`] ended, no row called `Nowhere`, and every other action open. A lead has the row
 /// `Led`, and `other` gave the last verdict of [`REVIEW`].
@@ -109,6 +115,14 @@ impl Staff for Tasks {
 
     fn exchanged(&self, _: &SettingsSet) -> Result<BTreeSet<String>, Refusal> {
         Ok(self.exchanged.clone())
+    }
+
+    fn researches(&self) -> Result<BTreeSet<Action>, Refusal> {
+        Ok([action_of(HELD)].into())
+    }
+
+    fn rows(&self, _: &TaskId) -> Result<Vec<String>, Refusal> {
+        Ok(["Menu", "Till"].map(str::to_owned).into())
     }
 
     fn key(&self, typed: NamedAction) -> Result<Option<Action>, Refusal> {
@@ -690,7 +704,11 @@ fn a_question_waits_for_its_role_in_a_place_of_its_own() {
     assert_eq!(desk.unread(ME), []);
     let waits = |desk: &Desk| desk.room.read(Mailroom::unrun_research);
     desk.to(LEAD, RESEARCH, words()).expect("another one");
-    assert_eq!(waits(&desk), [action_of(RESEARCH)]);
+    let asked = AskedResearch {
+        action: action_of(RESEARCH),
+        askers: [LEAD.to_owned()].into(),
+    };
+    assert_eq!(waits(&desk), [asked]);
     desk.room.runs(&[(RESEARCH, OTHER)]);
     assert_eq!(waits(&desk), []);
     assert!(desk.unread(OTHER).contains(&sent.id));
@@ -701,6 +719,29 @@ fn a_question_waits_for_its_role_in_a_place_of_its_own() {
     let refused = desk.to(LEAD, RESEARCH, words());
     let refused = refused.expect_err("no chat of the role comes to it");
     assert!(refused.contains("exchange.toml"), "{refused}");
+}
+
+/// Breaks: let a question open a second research whose file a disk takes for that of the first; or refuse one that is known by
+/// just that name.
+#[test]
+fn a_research_has_one_spelling() {
+    let desk = desk();
+    let to = |name: &str| {
+        let to = format!("developer/research/T-0001/{name}");
+        desk.to(LEAD, &to, words())
+    };
+    for (typed, known) in [("fees", "Fees"), ("menu", "Menu")] {
+        let refused = to(typed).expect_err(typed);
+        let known =
+            format!("differs only in case from developer/research/T-0001/{known}");
+        assert!(refused.contains(&known), "{refused}");
+        to(&known[known.len() - 4..]).expect("the known one");
+    }
+    to("Wire").expect("a new one");
+    let refused = to("wire").expect_err("one that was asked and not begun");
+    assert!(refused.contains("T-0001/Wire"), "{refused}");
+    let refused = to("$(id)").expect_err("a name that a shell runs");
+    assert!(refused.contains("names no research"), "{refused}");
 }
 
 /// Breaks: have a question wait where no chat comes to it; or let it be asked, and paid for, where nobody has the role.
@@ -715,6 +756,14 @@ fn a_question_goes_to_the_role_where_none_of_its_chats_is_exchanged() {
     };
     assert_eq!(at(RESEARCH, &[ME]).as_deref(), Ok(RESEARCH));
     assert_eq!(at(RESEARCH, &[LEAD]).as_deref(), Ok("developer"));
+    let long = Subtask {
+        task: "T-0001".parse().expect("a task"),
+        row: "a".repeat(Act::RESEARCH_NAME + 1),
+    };
+    let long = Action::research("developer", long);
+    let to = reach.asks_at(&long, &[ME.to_owned()].into(), &roles);
+    let to = to.unwrap_or_else(|refused| panic!("{refused}"));
+    assert_eq!(to, "developer", "its name is none of a research");
     let refused = at("baker/research/T-0001/Menu", &[ME]);
     let refused = refused.expect_err("nobody has the role");
     assert!(refused.contains("nobody is"), "{refused}");

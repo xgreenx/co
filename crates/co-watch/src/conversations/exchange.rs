@@ -128,8 +128,13 @@ pub struct Next {
 
 /// What is told of chats, and the end of their processes.
 pub trait Chats: Send + 'static {
-    /// The chats whose next piece begins, where those of `going` are on their way to one, by session.
-    fn next(&self, going: &BTreeMap<String, Action>) -> Result<Vec<Next>, Refusal>;
+    /// The chats whose next piece begins, where those of `going` are on their way to one, by session. `begins` tells of a session
+    /// whether the exchange can begin with its chat now.
+    fn next(
+        &self,
+        going: &BTreeMap<String, Action>,
+        begins: &dyn Fn(&str) -> bool,
+    ) -> Result<Vec<Next>, Refusal>;
 
     /// What keeps the chat of `session` as it is now, such as a turn that runs; none where nothing does.
     fn keeps(&self, session: &str) -> Result<Option<String>, Refusal>;
@@ -1330,7 +1335,14 @@ impl<C: Chats> Duty for Exchange<C> {
         {
             let going = moves.iter().chain(&waiting);
             let going = going.map(|(session, one)| (session.clone(), one.action.clone()));
-            let all = self.chats.next(&going.collect())?;
+            let begins = |session: &str| match self.ran(&roster, session) {
+                Ok(ran) => ran.is_some(),
+                Err(why) => {
+                    tracing::warn!(session, %why, "what a chat runs does not read: it is not exchanged");
+                    false
+                }
+            };
+            let all = self.chats.next(&going.collect(), &begins)?;
             let wanted: Vec<Action> =
                 all.iter().map(|next| next.action.clone()).collect();
             for next in all {

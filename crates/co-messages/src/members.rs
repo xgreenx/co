@@ -131,6 +131,16 @@ pub trait Staff: Send + Sync {
         })
     }
 
+    /// The researches that conversations were given. A staff that reads no staff log knows none.
+    fn researches(&self) -> Result<BTreeSet<Action>, Refusal> {
+        Ok(BTreeSet::new())
+    }
+
+    /// The names of the rows of `task`. A staff that reads no tasks knows none.
+    fn rows(&self, _task: &TaskId) -> Result<Vec<String>, Refusal> {
+        Ok(Vec::new())
+    }
+
     /// The sessions whose chats change their conversation by the settings `set`, as [`Exchanges::chats`] tells. A staff that
     /// reads no staff log knows none.
     fn exchanged(&self, _set: &SettingsSet) -> Result<BTreeSet<String>, Refusal> {
@@ -390,6 +400,18 @@ impl Staff for KeptStaff {
 
     fn exchanged(&self, set: &SettingsSet) -> Result<BTreeSet<String>, Refusal> {
         Exchanges::chats(set, &self.members()?.roster).map_err(Refusal::of)
+    }
+
+    fn researches(&self) -> Result<BTreeSet<Action>, Refusal> {
+        let roster = self.members()?.roster;
+        let given = roster.given().into_iter();
+        let given = given.filter(|action| matches!(action.act, Act::Research(_)));
+        Ok(given.cloned().collect())
+    }
+
+    fn rows(&self, task: &TaskId) -> Result<Vec<String>, Refusal> {
+        let plan = self.store.plan(task.as_str()).map_err(Refusal::of)?;
+        Ok(plan.rows().iter().map(|row| row.id().to_owned()).collect())
     }
 
     /// The work on a row is in the role of whoever has it, whichever one is typed; a change stands under its one name.

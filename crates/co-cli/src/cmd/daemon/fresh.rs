@@ -31,6 +31,7 @@ use co_review::{
     },
     own_piece::{
         ActOn,
+        GoesOn,
         Strange,
         StrangeRoute,
     },
@@ -234,21 +235,26 @@ impl Freshness {
         &self,
         caller: &Caller,
         mut on: ActOn,
-    ) -> Result<Option<Strange>, Refusal> {
+    ) -> Result<GoesOn<Strange>, Refusal> {
         let session = self.identify.asking(caller)?.member;
         let session = session.as_str();
         let set = self.looks.settings();
         let roster = self.store.reading().roster()?;
-        let member = roster.by_session(session);
-        let Some((member, running)) = member.zip(roster.running.get(session)) else {
-            return Ok(None);
+        let chats = Exchanges::chats(&set, &roster)?;
+        // A chat that nobody exchanges does all that its member has.
+        let Some(member) = roster
+            .by_session(session)
+            .filter(|_| chats.contains(session))
+        else {
+            return Ok(GoesOn::Here);
+        };
+        let Some(running) = roster.running.get(session) else {
+            return Ok(GoesOn::Unknown);
         };
         // Another conversation of the member's, as one that a command started, was given nothing.
         let asks = self.identify.conversation(caller, &roster);
-        if asks.as_ref() != Some(&running.conversation)
-            || !Exchanges::chats(&set, &roster)?.contains(session)
-        {
-            return Ok(None);
+        if asks.as_ref() != Some(&running.conversation) {
+            return Ok(GoesOn::Unknown);
         }
         let now = self.store.reading().now();
         for (repo, branch) in &on.branches {
@@ -263,8 +269,10 @@ impl Freshness {
             })
         };
         let company = self.looks.company(&set);
-        let Some(to) = company.strange_to((member, &roster), &on, has_seat)? else {
-            return Ok(None);
+        let to = match company.strange_to((member, &roster), &on, has_seat)? {
+            GoesOn::Elsewhere(to) => to,
+            GoesOn::Here => return Ok(GoesOn::Here),
+            GoesOn::Unknown => return Ok(GoesOn::Unknown),
         };
         let stays = if roster.rest_of(&member.name).is_some() {
             Some("a member at rest keeps its chat")
@@ -278,7 +286,7 @@ impl Freshness {
         } else {
             None
         };
-        Ok(Some(Strange {
+        Ok(GoesOn::Elsewhere(Strange {
             to,
             does: on.does,
             stays: stays.map(str::to_owned),

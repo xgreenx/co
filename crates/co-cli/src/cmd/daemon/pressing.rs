@@ -69,7 +69,10 @@ use co_messages::{
         Staff,
     },
     messages::{
-        mailroom::Mailroom,
+        mailroom::{
+            AskedResearch,
+            Mailroom,
+        },
         record::{
             MergeLine,
             MessageId,
@@ -293,7 +296,7 @@ impl LiveLooks {
     }
 
     /// Each research that something waits at and nobody works on, the one that waits longest first.
-    pub fn unrun_research(&self) -> Vec<Action> {
+    pub fn unrun_research(&self) -> Vec<AskedResearch> {
         self.room.read(Mailroom::unrun_research)
     }
 
