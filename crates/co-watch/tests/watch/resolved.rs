@@ -64,6 +64,9 @@ const TASK: &str = "T-0001";
 const LEAD: &str = "local_team-lead";
 const DEVELOPER: &str = "local_developer";
 const PEER: &str = "local_peer";
+/// What the owner of the row hears that is opened again.
+const OPENED: &str =
+    "T-0001 row `Mark` names you and waits for nothing: it is yours to begin.\nMark";
 const MANAGER: &str = "local_manager";
 const NOW: &str = "2026-12-18T10:00:00Z";
 
@@ -323,7 +326,7 @@ fn a_free_row_is_offered_once_when_its_wait_ends() {
     assert_eq!(desk.heard(), [told(PEER, "T-0001 Last is free")]);
     assert_eq!(desk.heard(), []);
     desk.after(&open);
-    assert_eq!(desk.heard(), []);
+    assert_eq!(desk.heard(), [told(DEVELOPER, OPENED)]);
     desk.after(&done);
     let Passed::Told(ids) = desk.pass(&[]) else {
         panic!("the pass did not run")
@@ -818,7 +821,7 @@ fn a_row_that_ends_a_second_time_opens_its_followers_again() {
             "{heard:?}"
         );
         desk.after(&["| Mark | dry-developer | | open |", last]);
-        assert_eq!(desk.heard(), []);
+        assert_eq!(desk.heard(), [told(DEVELOPER, OPENED)]);
     }
 }
 
@@ -1046,4 +1049,25 @@ fn rows_held_for_nothing_that_ends_are_asked_of_the_managers_once() {
                 - T-0001 `Lamp` is held (the paint dries)\n- T-0001 `Till` is held (until 2026-12-19)";
     assert_eq!(desk.heard(), [(MANAGER.to_owned(), true, text.to_owned())]);
     assert_eq!(desk.heard(), []);
+}
+
+/// Breaks: tell nobody of a new row that waits for nothing, or of one that names another member now; tell a member anew of a row
+/// that named it before; or tell the one that a row waits for.
+#[test]
+fn a_new_row_that_can_start_is_told_to_the_member_it_names() {
+    let core = "| Core | dry-developer | | open |";
+    let desk = Desk::waits(&[core]);
+    assert_eq!(desk.heard(), []);
+    let hears = |rows: &[&str]| -> Vec<String> {
+        desk.after(&[&[core], rows].concat());
+        desk.heard().into_iter().map(|(to, ..)| to).collect()
+    };
+    let later = "| Page | dry-peer | Core | open |";
+    assert_eq!(hears(&["| Menu | dry-peer | | open |", later]), [PEER]);
+    assert_eq!(
+        hears(&["| Menu | only dry-peer | | open |", later]),
+        [""; 0]
+    );
+    let moved = hears(&["| Menu | dry-developer | | open |", later]);
+    assert_eq!(moved, [DEVELOPER]);
 }

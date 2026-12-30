@@ -183,7 +183,7 @@ impl Case {
         );
         case.path("bin/cargo").script(&cargo).expect("a program");
         case.path("bin/gh")
-            .script(&format!(
+            .stand_in(&format!(
                 "#!/bin/sh\ncase \"$*\" in\n{NONE_OPEN}\nesac\nexit 1\n"
             ))
             .expect("a program");

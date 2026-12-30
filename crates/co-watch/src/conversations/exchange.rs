@@ -48,6 +48,7 @@ use co_store::{
     action::{
         Act,
         Action,
+        Endings,
         UNNAMED,
     },
     exchanges::Exchanges,
@@ -60,7 +61,11 @@ use co_store::{
         Laid,
         Roster,
     },
-    store::Store,
+    store::{
+        ReadStore,
+        Store,
+    },
+    task::LoadError,
 };
 use jiff::Timestamp;
 use rustix::fs::{
@@ -79,7 +84,10 @@ use super::{
     lending::Loan,
 };
 use crate::{
-    cacheends::Asked,
+    cacheends::{
+        Asked,
+        Pause,
+    },
     duty::{
         Duty,
         News,
@@ -436,11 +444,43 @@ impl Conversations {
         })
     }
 
+    /// Whether whoever goes on with `known` reads how far each is, though not in `transcript`: a summary stands of all that was
+    /// done for it there, or it is over, or no task keeps one.
+    fn is_summed(
+        &self,
+        store: &ReadStore,
+        known: &[Action],
+        transcript: &Transcript,
+    ) -> Result<bool, Refusal> {
+        let Some(last) = self.last_call_in(transcript) else {
+            return Ok(true);
+        };
+        let mut endings = Endings::of(store);
+        let mut actions = Vec::new();
+        for action in known.iter().filter(|action| Pause::lasts(action)) {
+            let is_kept = match action.task(store) {
+                Err(LoadError::NoTask { .. }) => false,
+                task => task.map_err(Refusal::of)?.is_some(),
+            };
+            if is_kept && !endings.is_over(action).map_err(Refusal::of)? {
+                actions.push(action.clone());
+            }
+        }
+        let pause = Pause {
+            last: self.read(last),
+            actions,
+        };
+        let unsummed = pause.unsummed((None, Duration::ZERO), store, |since| {
+            transcript.begun_after(since)
+        });
+        Ok(unsummed.map_err(Refusal::of)?.is_empty())
+    }
+
     /// The conversation that `one` goes on in: one in the store, else the one that a chat `left` under its former name, else a new
     /// one. The one of the chat goes to `away`, or lies there already where `is_away` says so.
     fn finds(
         &self,
-        roster: &Roster,
+        (roster, store): (&Roster, &ReadStore),
         (one, left): (&Move, Option<Holding<'_>>),
         (away, is_away): (&Path, bool),
         now: Timestamp,
@@ -494,8 +534,15 @@ impl Conversations {
             found.knows = under_own(known);
             found.begun = begun && found.knows == known;
         }
-        let past = |lies: &mut PathBuf| self.is_past(&Transcript::at(lies.clone()), now);
-        found.past = found.lies.take_if(past);
+        if let Some(lies) = &found.lies {
+            let transcript = Transcript::at(lies.clone());
+            // What stands in no summary is known there alone.
+            if self.is_past(&transcript, now)
+                && self.is_summed(store, &found.knows, &transcript)?
+            {
+                found.past = found.lies.take();
+            }
+        }
         if found.lies.is_none() {
             (found.knows, found.begun) = (vec![action.clone()], true);
         }
@@ -840,7 +887,12 @@ impl<C: Chats> Exchange<C> {
             one.is_clear()?;
         }
         let left = self.left(roster, (session, one))?;
-        let found = conversations.finds(roster, (one, left), (&away, !lies), now)?;
+        let found = conversations.finds(
+            (roster, self.store.reading()),
+            (one, left),
+            (&away, !lies),
+            now,
+        )?;
         if lies {
             if self.is_kept(session)? {
                 return Ok(None);

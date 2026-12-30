@@ -1,4 +1,4 @@
-//! `co leave`: a row let go, with the question it waits for and how far its member came, or given back as it is.
+//! `co leave`: a row let go, with the question it waits for, or given back as it is.
 
 use std::{
     path::PathBuf,
@@ -64,9 +64,10 @@ use crate::{
     },
 };
 
-/// Let go of a row you took, with how far you came and a question it waits for: the row's owner cell reads again
-/// what your take replaced, and once the question is answered the row is offered, first to you. Name the clone
-/// of the work, pushed, with --clone: the one who goes on reads its branch; or say --no-clone.
+/// Let go of a row you took, with a question it waits for: the row's owner cell reads again what your take
+/// replaced, and once the question is answered the row is offered, first to you. `co` keeps your conversation for it, so
+/// how far you came is yours to say or to leave out, but for work without a clone. Name the clone of the work, pushed, with --clone: the one who goes
+/// on reads its branch; or say --no-clone.
 ///
 /// A row you can't get to goes back with one sentence and no question: co leave T-0001/Menu --back "<why>". It is
 /// offered at once, to others than you.
@@ -169,29 +170,29 @@ pub(crate) struct WorkArgs {
     /// the clone of the work, all of it committed and pushed
     #[arg(long, value_name = "folder")]
     clone: Option<PathBuf>,
-    /// the work has no clone: the summary says where it stands
-    #[arg(long)]
+    /// the work has no clone: --done says where it stands
+    #[arg(long, requires = "done")]
     no_clone: bool,
 }
 
-/// How far a member came with a row it lets go, each part for the one who goes on with it.
+/// How far a member came with a row it lets go, as far as they say it, for the one who goes on with it.
 #[derive(Debug, Args)]
 pub(crate) struct SummaryArgs {
     /// What is done, and where: the branch, the request, the files.
     #[arg(long)]
-    done: String,
+    done: Option<String>,
     /// What is left, the next step first.
     #[arg(long)]
-    left: String,
+    left: Option<String>,
     /// What was tried and failed.
     #[arg(long)]
-    tried: String,
+    tried: Option<String>,
     /// What only you know of it.
     #[arg(long)]
-    known: String,
+    known: Option<String>,
     /// What each answer to the question changes.
     #[arg(long)]
-    changes: String,
+    changes: Option<String>,
 }
 
 impl From<SummaryArgs> for HowFar {
@@ -204,11 +205,11 @@ impl From<SummaryArgs> for HowFar {
             changes,
         } = args;
         HowFar {
-            done,
-            left,
-            tried,
-            known,
-            changes,
+            done: done.unwrap_or_default(),
+            left: left.unwrap_or_default(),
+            tried: tried.unwrap_or_default(),
+            known: known.unwrap_or_default(),
+            changes: changes.unwrap_or_default(),
         }
     }
 }
@@ -304,7 +305,7 @@ impl WaitArgs {
         let Post { place, out } = post;
         let (id, row) = LeaveArgs::row(&ask.about)?;
         let named = row.to_string();
-        let leaving = Leaving::of(summary.into())?;
+        let leaving = Leaving::of(summary.into());
         let leaving = match work.clone {
             Some(folder) => leaving.from_clone(&folder, &System::default())?,
             None => leaving,

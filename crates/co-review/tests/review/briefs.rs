@@ -12,8 +12,13 @@ use co_core::{
     StaffLimits,
 };
 use co_fixtures::member_name;
+use co_messages::envelope::{
+    AnsweredBy,
+    Kind,
+};
 use co_review::{
     plan::{
+        Brief,
         Freed,
         HandFile,
         Planned,
@@ -129,35 +134,34 @@ fn a_write_names_the_owners_no_brief_reaches() -> Outcome {
     Ok(())
 }
 
-/// An assignment briefs the member with its plan rows, and one before the plan says the part comes in it. Breaks: read no rows from plan.md, and an assigned member hears nothing of its row; name another member's
-/// rows, and it reads the developer's.
+/// An assignment briefs the member with its plan rows, which asks nothing, and one before the plan says the part comes in it.
+/// Breaks: read no rows from plan.md, and an assigned member hears nothing of its row; name another member's rows, and it
+/// reads the developer's; or ask for words of a row whose take `co` sees.
 #[test]
 fn a_brief_with_no_rows_given_reads_the_members_rows_from_the_plan() -> Outcome {
     let desk = Desk::open()?;
     let co = desk.co("manager");
     let folder = desk.store().root().join(&desk.task);
-    let brief = |part: &str| {
-        format!(
-            "{} Gate dry run: you are its developer. Intake: {}.\n{part}Answer in a line once you have started, or \
-             say what blocks it.",
+    let words = Brief {
+        text: format!(
+            "{} Gate dry run: you are its developer. Intake: {}.\nYour part comes in the plan.\nAnswer in a line once you \
+             have started, or say what blocks it.",
             desk.task,
             folder.join("intake.md").display()
-        )
+        ),
+        kind: Kind::Ask(AnsweredBy::Words),
     };
-    assert_eq!(
-        co.brief(desk.id(), "local_peer", None)?,
-        brief("Your part comes in the plan.\n")
-    );
+    assert_eq!(co.brief(desk.id(), "local_peer", None)?, words);
     fs::write(desk.path("plan.md"), OWNED)?;
+    let brief = co.brief(desk.id(), "local_developer", None)?;
     let rows = format!(
-        "Your rows of {}:\n| A. `next_owners` | dry-developer | `build/co/task.py` |\n",
+        "\nYour rows of {}:\n| A. `next_owners` | dry-developer | `build/co/task.py` |\n",
         folder.join("plan.md").display()
     );
-    assert_eq!(co.brief(desk.id(), "local_developer", None)?, brief(&rows));
-    assert_eq!(
-        co.brief(desk.id(), "local_peer", None)?,
-        brief("Your part comes in the plan.\n")
-    );
+    assert!(brief.text.contains(&rows), "{}", brief.text);
+    assert_eq!(brief.kind, Kind::Notice);
+    assert!(!brief.text.contains("Answer in a line"), "{}", brief.text);
+    assert_eq!(co.brief(desk.id(), "local_peer", None)?, words);
     Ok(())
 }
 

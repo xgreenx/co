@@ -1002,6 +1002,110 @@ fn a_review_is_handed_in_by_its_form_alone() {
     hand_in().expect_err("a form is handed in once");
 }
 
+/// Breaks: ask for an edit of the form of a review with nothing to change; name no line that says what is left, or lose what the
+/// one before said; take a `changes` in a line; or take the line's words with a review that has no form.
+#[test]
+fn a_plain_approve_is_handed_in_by_one_line() {
+    let desk = Desk::new();
+    desk.case.hire("auditor", "security-auditor");
+    let says = |line: &[&str]| {
+        let mut out = Vec::new();
+        let handed = desk.verdict_by(&mut out, "auditor", &[&["verdict"], line].concat());
+        handed.map(|_| String::from_utf8(out).expect("text"))
+    };
+    let form = desk.form("auditor").expect("a form");
+    let changes = says(&[URL, "changes"]).expect_err("a changes in a line");
+    assert!(
+        changes.to_string().contains("names its findings"),
+        "{changes}"
+    );
+    let answers = "held=the gate: `it` asks $(the same) (build/approvals.toml:1)\n";
+    let answers = desk.case.saved("answers", answers);
+    let held = ["--answers", answers.as_str()];
+    let other = [&[desk.case.task.as_str(), URL, "approve"], &held[..]].concat();
+    let other = says(&other).expect_err("no form").to_string();
+    assert!(other.contains("--answers goes with"), "{other}");
+
+    let text = fs::read_to_string(&form).expect("the form");
+    let read = text.replace(r#""read": """#, r#""read": "whole""#);
+    fs::write(&form, read).expect("what `co pr take` gives");
+    let refused = says(&[&[URL, "approve"], &held[..]].concat());
+    let refused = refused.expect_err("a check is open").to_string();
+    let left = format!("\nco verdict {URL} approve --sha {HEAD} --checks not-critical");
+    assert!(refused.ends_with(&left), "{refused}");
+    let written = fs::read_to_string(&form).expect("the form");
+    assert!(written.contains("`it` asks $(the same)"), "{written}");
+    let handed = says(&[URL, "approve", "--sha", HEAD, "--checks", "not-critical"]);
+    let handed = handed.unwrap_or_else(|e| panic!("{e}"));
+    let recorded = format!("approve on {URL} at {HEAD}, checks not-critical\n");
+    assert!(handed.contains(&recorded), "{handed}");
+    assert!(!form.exists());
+}
+
+/// Breaks: lose at a refusal why the request is critical, and ask for its check again.
+#[test]
+fn a_refused_line_keeps_why_the_request_is_critical() {
+    let desk = Desk::new();
+    desk.case.hire("auditor", "security-auditor");
+    let form = desk.form("auditor").expect("a form");
+    let text = fs::read_to_string(&form).expect("the form");
+    let read = text.replace(r#""read": """#, r#""read": "whole""#);
+    fs::write(&form, read).expect("what `co pr take` gives");
+    let mut out = Vec::new();
+    let line = [
+        "verdict",
+        URL,
+        "approve",
+        "--critical",
+        "it says who may merge",
+    ];
+    let refused = desk.verdict_by(&mut out, "auditor", &line);
+    let refused = refused.expect_err("no component").to_string();
+    assert!(!refused.contains(".checks[0]"), "{refused}");
+    let written = fs::read_to_string(&form).expect("the form");
+    assert!(
+        written.contains(r#""critical": "it says who may merge""#),
+        "{written}"
+    );
+    let left = "held=the gate: it asks the same (build/approvals.toml:1)";
+    let left = desk.case.saved("answers", left);
+    let line = ["verdict", URL, "approve", "--answers", left.as_str()];
+    let handed = desk.verdict_by(&mut out, "auditor", &line);
+    handed.unwrap_or_else(|e| panic!("{e}"));
+    assert!(!form.exists());
+}
+
+/// Break: offer the call that approves to who asks for changes.
+#[test]
+fn a_changes_that_is_refused_is_offered_no_approve() {
+    let desk = Desk::new();
+    desk.case.hire("auditor", "security-auditor");
+    let form = desk.form("auditor").expect("a form");
+    let blank = fs::read_to_string(&form).expect("the form");
+    let refused = |text: &str| {
+        fs::write(&form, text).expect("the form");
+        let mut out = Vec::new();
+        let handed = desk.verdict_by(&mut out, "auditor", &["verdict", URL]);
+        handed.expect_err("it is refused").to_string()
+    };
+    let changes = blank.replace(r#""decision": """#, r#""decision": "changes""#);
+    let gaps = refused(&changes);
+    assert!(!gaps.contains(" approve "), "{gaps}");
+    let elsewhere = changes
+        .replace(r#""read": """#, r#""read": "whole""#)
+        .replace(
+            r#""findings": []"#,
+            r#""findings": [{"where": "src/none.rs:1", "text": "It opens.", "severity": "medium", "trigger": "realistic", "fix": "small", "rule": "none"}]"#,
+        )
+        .replace(
+            r#""components": []"#,
+            r#""components": [{"name": "the gate", "held": false, "finding": 1}]"#,
+        );
+    let refused = refused(&elsewhere);
+    assert!(refused.contains("mend the answer there"), "{refused}");
+    assert!(!refused.contains(" approve "), "{refused}");
+}
+
 /// Breaks: record the verdict of a form at the head that its reviewer never read; empty what still stands there; or leave out
 /// which findings the push may have changed.
 #[test]

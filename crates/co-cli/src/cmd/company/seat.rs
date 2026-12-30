@@ -107,6 +107,11 @@ pub struct SeatArgs {
 
 /// The head of the form in what a take says.
 const FORM: &str = "\n## The form of your review\n\n";
+/// The entries that a reviewer writes itself, each as the form takes it.
+const ENTRIES: &str = r#"What you add to the form:
+- `findings`: {"where": "path:line", "text": "…", "severity": "low|medium|high", "trigger": "realistic|crafted", "fix": "small|costly", "rule": "a rule's id, or none"}
+- `components`: {"name": "…", "held": true, "why": "…", "shown": ["path:line"]}, or {"name": "…", "held": false, "finding": 1}
+- `own`, `traces`: one `file:line` or a reason in words in `shown`; `answers`: `held` true, or `finding` with its number"#;
 /// How many of the next parts are named by their commands.
 const NAMED: usize = 3;
 
@@ -246,11 +251,15 @@ impl SeatArgs {
                 "It may lack a trace of the change: `co pr take {pr}` writes it anew and keeps what you filled in.\n{lacks}"
             ),
         };
+        let line = form.line().map(|line| {
+            format!("With nothing to change, one call does it without an edit:\n{line}\n")
+        });
         Ok(format!(
             "{FORM}Your review's form: {path}\n{}{lacks}{filled}\nFill in that file, then `co verdict \
-             {pr}` hands it in.\nThe diff stands above, so run no `gh pr diff` and no `co pr diff`.\nOther code at this head: `git \
+             {pr}` hands it in.\n{}{ENTRIES}\nThe diff stands above, so run no `gh pr diff` and no `co pr diff`.\nOther code at this head: `git \
              show '{}:<path>'`\n",
             form.look_again(),
+            line.unwrap_or_default(),
             form.head()
         ))
     }
@@ -355,8 +364,9 @@ impl Command for SeatArgs {
                 "{said}\nThis chat goes on with that review in the conversation of the review, so do nothing for it in this one. End \
                  your turn now: a message starts you there.\n"
             ))?;
-            if let Some(keeps) = KeepsChat::told_by(place.daemon()?, ANSWER) {
-                ctx.out.print(format_args!("{keeps}\n"))?;
+            match KeepsChat::told_by(place.daemon()?, ANSWER) {
+                Some(keeps) => ctx.out.print(format_args!("{keeps}\n"))?,
+                None => place.note_last_act(),
             }
             return Ok(ExitCode::SUCCESS);
         }

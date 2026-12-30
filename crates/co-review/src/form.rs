@@ -40,7 +40,6 @@ use serde::{
     de::{
         DeserializeOwned,
         Error as _,
-        IgnoredAny,
     },
 };
 use serde_json::value::{
@@ -64,10 +63,15 @@ use crate::{
 };
 
 mod draft;
+mod line;
 mod request;
 mod writing;
 
 pub use draft::DraftWords;
+pub use line::{
+    Answers,
+    Approves,
+};
 pub use request::{
     Request,
     RequestAt,
@@ -81,6 +85,8 @@ pub use writing::FormAt;
 const FOLDER: &str = "forms";
 /// What a review is called where a field of it is wrong.
 const FINDINGS: &str = "the findings";
+/// What stands in a review's list of components, for who left it empty.
+const COMPONENTS: &str = r#"each component that the change can affect: {"name": "…", "held": true, "why": "…", "shown": ["path:line"]}"#;
 
 /// A field that is missing, unknown or of another type.
 #[derive(Debug, Error)]
@@ -237,7 +243,9 @@ impl Filled {
             said.parse().map_err(|why| gaps.wrong(&at, why)).ok()
         });
         let met = met.collect();
-        let findings = review.clone().settled().findings(gaps);
+        let settled = review.clone().settled();
+        let settled = settled.map_err(|why| gaps.wrong("", why)).ok()?;
+        let findings = settled.findings(gaps);
         findings.map(|findings| Filled {
             findings,
             checks: passed,
@@ -420,6 +428,13 @@ impl ReviewForm {
         moved: Option<&Moved>,
     ) -> Result<ReviewForm, FormError> {
         let review = self.review.keeping(old.review, to_answer, moved);
+        let mut review = review.map_err(FormError::Unwritten)?;
+        // What the author answered since stands behind what was asked before.
+        edited(&mut review.answers, |place, one: &mut JudgedAnswer| {
+            one.number = place;
+            true
+        })
+        .map_err(FormError::Unwritten)?;
         let checks = match moved {
             Some(_) => self.checks,
             None => Check::kept(self.checks, &old.checks),
@@ -430,7 +445,7 @@ impl ReviewForm {
             critical: old.critical,
             met: old.met,
             words: old.words,
-            review: review.map_err(FormError::Unwritten)?,
+            review,
             ..self
         })
     }
@@ -478,6 +493,10 @@ impl ReviewForm {
                     self.request
                 ),
             );
+        }
+        if self.review.components.is_empty() && self.decision() == Some(Decision::Approve)
+        {
+            gaps.empty(".components", COMPONENTS);
         }
         if self
             .words
@@ -577,6 +596,9 @@ enum BlankAnswer<'q> {
 /// The judgement of an answer of the author: `co` writes neither of the last two.
 #[derive(Deserialize, Serialize)]
 struct JudgedAnswer {
+    /// Its place in the form from 1, by which a call names it; 0 in a form of an earlier version.
+    #[serde(default)]
+    number: usize,
     set: SetName,
     place: usize,
     question: QuestionName,
@@ -629,12 +651,20 @@ struct FoundAt {
 }
 
 /// An answer to a question of the role, by what is filled in of it.
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct OwnAnswer {
     question: QuestionName,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asks: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     only: Option<Decision>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     shown: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     cannot: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    finding: Option<usize>,
 }
 
 impl OwnAnswer {
@@ -716,6 +746,12 @@ struct SaidOf {
 }
 
 impl SaidOf {
+    /// Whether nobody answered it.
+    fn is_blank(&self) -> bool {
+        let texts = [&self.shown, &self.cannot, &self.compared];
+        texts.into_iter().flatten().all(String::is_empty)
+    }
+
     /// Whether it says something, and names no file that `moved` changed.
     fn stands(&self, moved: &Moved) -> bool {
         let texts = [&self.shown, &self.cannot, &self.compared];
@@ -773,11 +809,17 @@ struct About {
     by: Option<String>,
     given: At,
     finding: usize,
-    commit: Option<IgnoredAny>,
-    stays: Option<IgnoredAny>,
+    commit: Option<Box<RawValue>>,
+    stays: Option<Box<RawValue>>,
 }
 
 impl About {
+    /// Whether its author wrote something there: `co` leaves the fields empty.
+    fn is_said(&self) -> bool {
+        let mut said = [&self.commit, &self.stays].into_iter().flatten();
+        said.any(|raw| raw.says::<String>().is_none_or(|text| !text.is_empty()))
+    }
+
     fn is(&self, other: &About) -> bool {
         (&self.by, self.given, self.finding) == (&other.by, other.given, other.finding)
     }
@@ -791,9 +833,7 @@ impl About {
             };
             let same = old.iter().find(|raw| {
                 let said: Option<About> = raw.says();
-                said.is_some_and(|said| {
-                    said.is(&asks) && (said.commit.is_some() || said.stays.is_some())
-                })
+                said.is_some_and(|said| said.is(&asks) && said.is_said())
             });
             same.cloned().unwrap_or(blank)
         });
@@ -898,7 +938,8 @@ impl Known<'_> {
             asks: &put.asks,
             compared: "",
         });
-        let answers = self.to_judge.iter().map(|one| JudgedAnswer {
+        let answers = (1..).zip(self.to_judge).map(|(number, one)| JudgedAnswer {
+            number,
             set: one.set.clone(),
             place: one.place,
             question: one.question.clone(),
@@ -926,6 +967,25 @@ impl Known<'_> {
             ..Entries::of(None)?
         })
     }
+}
+
+/// Writes each entry of `raw` anew that `edit` changes, which gets its place from 1 too, and says how many it did. One that
+/// does not read stays as it is.
+fn edited<T: DeserializeOwned + Serialize>(
+    raw: &mut [Box<RawValue>],
+    mut edit: impl FnMut(usize, &mut T) -> bool,
+) -> Result<usize, serde_json::Error> {
+    let mut changed = 0;
+    for (place, raw) in (1..).zip(raw) {
+        let Some(mut entry) = raw.says::<T>() else {
+            continue;
+        };
+        if edit(place, &mut entry) {
+            *raw = to_raw_value(&entry)?;
+            changed += 1;
+        }
+    }
+    Ok(changed)
 }
 
 /// `entries` as a file holds them.
@@ -964,7 +1024,22 @@ impl Entries {
 
     /// Without the blank entries that its decision and what it read ask for no answer to: on a `changes`, the questions that
     /// wait for an approve; in a review of what changed since, the verdicts of others.
-    fn settled(mut self) -> Entries {
+    fn settled(mut self) -> Result<Entries, serde_json::Error> {
+        // A reason beside the empty `shown` that `co` wrote is the whole answer.
+        let reasoned = |shown: &mut Option<String>, cannot: &Option<String>| {
+            let is_beside = shown.as_deref() == Some("")
+                && cannot.as_deref().is_some_and(|why| !why.is_empty());
+            if is_beside {
+                *shown = None;
+            }
+            is_beside
+        };
+        edited(&mut self.own, |_, own: &mut OwnAnswer| {
+            reasoned(&mut own.shown, &own.cannot)
+        })?;
+        edited(&mut self.traces, |_, said: &mut SaidOf| {
+            reasoned(&mut said.shown, &said.cannot)
+        })?;
         let decision = self.decision();
         let read: Option<Scope> = self.read.says();
         if decision == Some(Decision::Changes) {
@@ -988,7 +1063,7 @@ impl Entries {
                 })
             });
         }
-        self
+        Ok(self)
     }
 
     /// These, which nobody filled in, with what `old` holds and stands after `moved`; none where both are of one head, at

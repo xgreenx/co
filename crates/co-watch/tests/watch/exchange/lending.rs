@@ -35,13 +35,33 @@ impl Case {
     /// The worker went from its row to the next one, so that the first one's conversation lies in the store with no summary; the
     /// reader has nothing to do.
     fn left() -> Outcome<Case> {
+        Case::left_with(&[WORKER.action])
+    }
+
+    /// The same, where that conversation knows `known`, the first row among them.
+    fn left_with(known: &[&str]) -> Outcome<Case> {
         let mut case = Case::open()?;
         fs::write(case.build.path().join("fresh.toml"), RULE)?;
         case.folder.create("Shop", &session("local_manager"));
-        let plan = "| task | owner | state |\n|---|---|---|\n| Menu: the soup | dev-1 | open |\n| Bell: the ring | dev-1 | open |\n";
+        let plan = "| task | owner | state |\n|---|---|---|\n| Menu: the soup | dev-1 | open |\n| Bell: the ring | dev-1 | open |\n| Lamp: the oil | dev-1 | open |\n";
         fs::write(case.folder.root().join("T-0001/plan.md"), plan)?;
-        case.takes(&WORKER, "Menu")?;
-        case.takes(&WORKER, "Bell")?;
+        for row in ["Menu", "Lamp", "Bell"] {
+            case.takes(&WORKER, row)?;
+        }
+        let actions: Result<Vec<Action>, _> =
+            known.iter().map(|one| one.parse()).collect();
+        let holds = Change::Holds(Holds {
+            at: "2026-12-17T09:31:00+00:00".parse()?,
+            session: WORKER.session.to_owned(),
+            conversation: WORKER.conversation.to_owned(),
+            actions: actions?,
+            begun: false,
+            given: Vec::new(),
+        });
+        let lines = [holds.line()?];
+        case.folder
+            .store()
+            .write(|write| write.add_lines("staff", &lines, "staff"))?;
         case.next(BELL)?;
         assert_eq!(case.pass(NOW)?.len(), 1);
         assert_eq!(case.pass("2026-12-17T12:11:00Z")?, []);
@@ -192,6 +212,38 @@ fn without_a_free_chat_or_a_need_nothing_moves() -> Outcome {
     let set = "for = [\"dev-1\"]\nbegins = \"begins.jsonl\"\n";
     fs::write(others.build.path().join("exchange.toml"), set)?;
     stays(&mut others, LATE, "the reader's chat is not exchanged")?;
+    Ok(())
+}
+
+/// Nobody was free before the cache ended, so nobody summed the long conversation up. Breaks: begin a new one all the same, and
+/// what stood there alone is lost, of another row that it knows too; or go on in the long one though a summary stands of it.
+#[test]
+fn a_long_conversation_without_a_summary_is_gone_on_with_past_its_cache() -> Outcome {
+    const LAMP: &str = "developer/work/T-0001/Lamp";
+    for (known, is_summed, goes_on) in [
+        (&[WORKER.action][..], false, true),
+        (&[WORKER.action], true, false),
+        (&[WORKER.action, LAMP], true, true),
+    ] {
+        let mut case = Case::left_with(known)?;
+        let talk = found(&case.stored(WORKER.action)?)?;
+        if is_summed {
+            case.folder.clock().set("2026-12-17T12:01:00Z".parse()?);
+            let body = Summed {
+                row: "Menu".to_owned(),
+                text: "The soup is printed.".to_owned(),
+            };
+            let worker = session(WORKER.session);
+            case.folder.append("T-0001", &worker, body.into(), None)?;
+        }
+        case.next(WORKER.action)?;
+        assert_eq!(case.pass("2026-12-17T14:00:00Z")?.len(), 1);
+        assert_eq!(
+            found(&case.file())? == talk,
+            goes_on,
+            "{known:?} {is_summed}"
+        );
+    }
     Ok(())
 }
 

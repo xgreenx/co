@@ -1055,15 +1055,6 @@ impl Plan {
             .map(|cells| format!("\"{}\"", first_words(&cells)))
     }
 
-    /// The rows whose `owner` cell names a member by its session name, as written.
-    pub fn rows_naming(&self, name: &str) -> Vec<String> {
-        self.rows()
-            .into_iter()
-            .filter(|r| r.names(name))
-            .map(|r| r.line)
-            .collect()
-    }
-
     /// The rows here done, with a note behind it or none, where `before` held one of the same id with something left to
     /// do, without those `before` already held as they read here.
     pub fn ended_since(&self, before: &Plan) -> Vec<Row> {

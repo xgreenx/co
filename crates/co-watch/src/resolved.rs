@@ -47,6 +47,7 @@ use co_store::{
     Wait,
     Waits,
     What,
+    holds_name,
     order::{
         OrderError,
         Orders,
@@ -668,6 +669,26 @@ impl Look {
         }
     }
 
+    /// Who hears that `row` of `task`, which waits for nothing, names them: each of its owners but those that it named as `before`
+    /// has it, who heard of it then.
+    fn newly_named(&self, task: &Task, row: &Row, before: Option<&Mark>) -> Vec<Tell> {
+        let text = format!(
+            "{} row `{}` names you and waits for nothing: it is yours to begin.\n{}",
+            task.id,
+            row.id(),
+            Row::cut(&row.label)
+        );
+        let mut owners = self.to_owners(task, row, &text);
+        let Some(Mark::Ready(cell)) = before else {
+            return owners;
+        };
+        owners.retain(|tell| {
+            let owner = self.roster.by_session(&tell.address);
+            !owner.is_some_and(|one| holds_name(cell, &one.name))
+        });
+        owners
+    }
+
     /// Whether `row` can be taken by a role and could not be as `before` has it.
     fn newly_free(row: &Row, mark: &Mark, before: Option<&Mark>) -> bool {
         matches!(mark, Mark::Ready(_)) && row.free_for().is_some() && before != Some(mark)
@@ -745,6 +766,18 @@ impl Look {
                             Row::cut(&row.label)
                         );
                         tells.extend(self.to_owners(task, row, &text));
+                    }
+                    (
+                        None
+                        | Some(
+                            Mark::Ready(_)
+                            | Mark::Unpointed
+                            | Mark::Stepless
+                            | Mark::Featureless,
+                        ),
+                        Mark::Ready(_),
+                    ) if row.free_for().is_none() => {
+                        tells.extend(self.newly_named(task, row, was));
                     }
                     _ => {}
                 }

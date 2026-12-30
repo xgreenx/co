@@ -99,7 +99,7 @@ fn a_silent_row_is_told_of_where_a_take_asks_for_its_feature() {
 
 /// test_a_plan_edit_briefs_only_the_members_its_changed_rows_name. Breaks: drop the briefs from `co plan`, and the
 /// developer never hears of its row; brief each member a row names rather than a changed row, and the developer hears
-/// again; send the brief as a notice, and a new owner owes no answer.
+/// again; ask for an answer, and a new owner writes a line that its take says.
 #[test]
 fn a_plan_edit_briefs_only_the_members_its_changed_rows_name() {
     let case = Case::new();
@@ -111,10 +111,7 @@ fn a_plan_edit_briefs_only_the_members_its_changed_rows_name() {
     );
     assert_eq!(
         post.mail("developer"),
-        [(
-            Kind::Ask(AnsweredBy::Words),
-            case.brief("developer", &format!("{ROW_A}\n"))
-        )]
+        [(Kind::Notice, case.brief("developer", &format!("{ROW_A}\n")))]
     );
     case.hire("dev-ring", "developer");
     let row = "| C. watcher | dry-peer | `build/co/turnwatch.py` | open |";
@@ -126,10 +123,7 @@ fn a_plan_edit_briefs_only_the_members_its_changed_rows_name() {
     assert!(out.contains("to local_peer: dry-peer"), "{out}");
     assert_eq!(
         post.mail("peer"),
-        [(
-            Kind::Ask(AnsweredBy::Words),
-            case.brief("developer", &format!("{row}\n"))
-        )]
+        [(Kind::Notice, case.brief("developer", &format!("{row}\n")))]
     );
     assert_eq!(
         post.waiting(),

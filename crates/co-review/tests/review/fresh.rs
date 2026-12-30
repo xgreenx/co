@@ -45,6 +45,7 @@ use co_review::{
         Moves,
         OpenQuestion,
     },
+    free::FreeRow,
     fresh::{
         Begins,
         Due,
@@ -1335,7 +1336,8 @@ fn a_row_worked_on_without_a_take_is_known() -> Outcome {
 
 /// The row in review comes back while the conversation knows the next one alone, as an exchange leaves it. Breaks: go on with it
 /// over the memory of the next one; go back where the row's conversation is not stored, or to a chat that nobody exchanges; write
-/// the way back twice; tell of no row ahead while the next one waits for its conversation, or of one where nobody exchanges; or count it as another take.
+/// the way back twice; tell of no row ahead while the next one waits for its conversation, or of one where nobody exchanges; count
+/// it as another take; or say at the end of a turn to go on with it here.
 #[test]
 fn a_row_that_its_member_has_still_brings_its_conversation_back() -> Outcome {
     for (members, stored, comes_back) in [
@@ -1376,6 +1378,14 @@ fn a_row_that_its_member_has_still_brings_its_conversation_back() -> Outcome {
         }
         let takes = || desk.store().load(&desk.task).map(|task| task.row_takes);
         let before = takes()?;
+        let roster = desk.store().reading().roster()?;
+        let member = roster.by_session("local_dev-row").ok_or("no member")?;
+        let row = desk.store().plan(&desk.task)?.named(&["A"]).remove(0);
+        let row = FreeRow::of(&desk.store().load(&desk.task)?, &row);
+        let left = desk.co("dev-row").left_by(member, &roster, vec![row])?;
+        let (left, take) = (left.to_string(), format!("`co take {} A`", desk.task));
+        assert_eq!(left.contains(&take), comes_back, "{left}");
+        assert_eq!(left.contains("Go on with it"), !comes_back, "{left}");
         for _ in 0..2 {
             let back = desk.co("dev-row").has_taken(desk.id(), "A")?;
             let back = back.ok_or("it is taken")?.anew;

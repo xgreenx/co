@@ -20,6 +20,10 @@ use co_core::{
     TEAM_LEAD,
     TaskId,
 };
+use co_messages::envelope::{
+    AnsweredBy,
+    Kind,
+};
 use co_store::{
     Plan,
     Row,
@@ -105,13 +109,20 @@ impl fmt::Display for Ended {
     }
 }
 
+/// What a member hears of its part of a task.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Brief {
+    /// The words.
+    pub text: String,
+    /// A notice of rows that are the member's: the duty that tells what a row waits for wakes it for one that can start. An ask
+    /// for words where it has none.
+    pub kind: Kind,
+}
+
 impl Changed {
     /// The rows as written.
-    pub fn whole(&self) -> Vec<String> {
-        self.rows
-            .iter()
-            .map(|change| change.row.line.clone())
-            .collect()
+    pub fn whole(&self) -> Vec<Row> {
+        self.rows.iter().map(|change| change.row.clone()).collect()
     }
 }
 
@@ -694,20 +705,31 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         &self,
         task_id: &TaskId,
         member: &str,
-        rows: Option<&[String]>,
-    ) -> Result<String, CompanyError> {
+        rows: Option<Vec<Row>>,
+    ) -> Result<Brief, CompanyError> {
         let task = self.store.as_ref().load(task_id.as_str())?;
         let folder = self.store.as_ref().root().join(task_id.as_str());
         let role = task.members.get(member).ok_or_else(|| {
             Refusal::new(format!("{member} is no member of {task_id}."))
         })?;
+        let name = task.names.get(member).map_or("", String::as_str);
         let rows = match rows {
-            Some(rows) => rows.to_vec(),
-            None => self
-                .store
-                .as_ref()
-                .plan(task_id.as_str())?
-                .rows_naming(task.names.get(member).map_or("", String::as_str)),
+            Some(rows) => rows,
+            None => {
+                let mut rows = self.store.as_ref().plan(task_id.as_str())?.rows();
+                rows.retain(|row| row.names(name));
+                rows
+            }
+        };
+        let (kind, answer) = match rows.iter().any(|row| row.owned_by(name)) {
+            true => (
+                Kind::Notice,
+                "`co` tells you once one of them can start, and its take says that you have begun. Say only what blocks it.",
+            ),
+            false => (
+                Kind::Ask(AnsweredBy::Words),
+                "Answer in a line once you have started, or say what blocks it.",
+            ),
         };
         let part = match rows.is_empty() {
             true => "Your part comes in the plan.\n".to_owned(),
@@ -715,18 +737,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 "Your rows of {}:\n{}",
                 folder.join(HandFile::Plan.name()).display(),
                 rows.iter()
-                    .map(|row| format!("{row}\n"))
+                    .map(|row| format!("{}\n", row.line))
                     .collect::<String>()
             ),
         };
-        Ok(format!(
-            "{task_id} {}: you are its {role}. Intake: {}.\n{part}{}Answer in a line once you have started, or say what \
-             blocks it.",
+        let text = format!(
+            "{task_id} {}: you are its {role}. Intake: {}.\n{part}{}{answer}",
             task.title,
             folder.join(TaskFile::Intake.name()).display(),
             self.wider_decisions(&task)?,
             role = called(role)
-        ))
+        );
+        Ok(Brief { text, kind })
     }
 
     /// What a member hears when rows of `plan.md` that name it change and none is new to it: the cells that changed.
