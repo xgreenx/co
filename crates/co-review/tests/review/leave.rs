@@ -609,13 +609,15 @@ fn a_request_sent_back_goes_to_whoever_is_free() -> Outcome {
 fn a_link_takes_no_row_out_of_a_request_sent_back() -> Outcome {
     let (desk, handed) = sent_back("dev-9", true)?;
     assert_eq!(handed, HandedOver::Now);
-    let take = format!("`co take {} A`", desk.id());
+    // Either row brings the other.
+    let takes = ["A", "D"].map(|row| format!("`co take {} {row}`", desk.id()));
+    let names_take = |why: &str| takes.iter().any(|take| why.contains(take));
     for member in ["dev-9", "dev-10"] {
         let refused = desk
             .co(member)
             .may_link(&desk.task, &pull(pr!(21)))
             .refused();
-        assert!(refused.contains(&take), "{member}: {refused}");
+        assert!(names_take(&refused), "{member}: {refused}");
     }
 
     let other = pull(pr!(22));
@@ -629,7 +631,7 @@ fn a_link_takes_no_row_out_of_a_request_sent_back() -> Outcome {
     let RowOfPr::Untaken(_, why) = co.row_of(desk.id(), &other, Some(row))? else {
         return Err("the link took A out of the request".into());
     };
-    assert!(why.to_string().contains(&take), "{why}");
+    assert!(names_take(&why.to_string()), "{why}");
     let task = desk.store().load(&desk.task)?;
     assert!(task.is_let_go(&ChangeName::from(pull(pr!(21)))));
     Ok(())
