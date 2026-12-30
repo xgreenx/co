@@ -3,7 +3,7 @@
 use super::*;
 
 /// Breaks: name the next piece at a finish alone, and a member that let its row go rests with nothing; ask for more
-/// than where the work stands; or let work without a clone go unsaid.
+/// than where the work stands; or let the row go without a word though nobody stores the conversation.
 #[test]
 fn a_member_that_lets_a_row_go_hears_its_next_piece() {
     let case = Case::new();
@@ -25,7 +25,7 @@ fn a_member_that_lets_a_row_go_hears_its_next_piece() {
         "--no-clone",
     ];
     let silent = case.co("dev-9", &question, "");
-    assert_eq!(silent.code, Some(2), "{}", silent.out);
+    assert_eq!(silent.code, Some(1), "{}", silent.out);
     assert!(silent.err.contains("--done"), "{}", silent.err);
     let question = [&question[..], &["--done", "nothing"]].concat();
     let left = case.co("dev-9", &question, "");

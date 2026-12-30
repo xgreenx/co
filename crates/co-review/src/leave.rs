@@ -35,6 +35,7 @@ use co_store::{
     Plan,
     Row,
     called::called,
+    exchanges::Exchanges,
     roster::Roster,
     store::Write,
     task::{
@@ -108,8 +109,8 @@ impl Leaving {
         })
     }
 
-    /// The let-go with what `summary` says, which may be nothing: the conversation of the work is stored, and a summary that
-    /// stands already stays.
+    /// The let-go with what `summary` says, which may be nothing where the conversation of the work is stored. A summary that
+    /// stands already stays then.
     pub fn of(summary: HowFar) -> Leaving {
         Leaving {
             summary,
@@ -203,8 +204,9 @@ impl Leaving {
 }
 
 impl Company<'_> {
-    /// Refused where this session took no open row of the task that `named` gives, and where `leaving` holds a
-    /// credential: asked before anything is written, so a let-go that cannot land asks no question.
+    /// Refused where this session took no open row of the task that `named` gives, where `leaving` holds a credential, and
+    /// where it does not say what is done though nobody stores the conversation that knows it: asked before anything is
+    /// written, so a let-go that cannot land asks no question.
     pub fn may_leave(
         &self,
         task_id: &TaskId,
@@ -217,7 +219,25 @@ impl Company<'_> {
         let plan = self.store.plan(&task.id)?;
         let name = self.name_in(&task)?;
         Company::taken(task_id, &plan, &words, &name)?;
+        let is_silent = leaving.back.is_none() && leaving.summary.done.trim().is_empty();
+        if is_silent && !self.is_stored()? {
+            return Err(Refusal::new(
+                "no row is let go: your conversation is not stored, and what it knows of the row ends with it. Say what is done, \
+                 and where, with --done.",
+            )
+            .into());
+        }
         Ok(())
+    }
+
+    /// Whether the conversations of this session are stored and come back with their rows.
+    fn is_stored(&self) -> Result<bool, CompanyError> {
+        let Some(exchanges) = Exchanges::of(self.build)? else {
+            return Ok(false);
+        };
+        let staff = self.staff()?;
+        let member = staff.by_session(&self.session.id);
+        Ok(member.is_some_and(|member| exchanges.serves(member)))
     }
 
     /// Refused where a text of `leaving` holds a credential.
