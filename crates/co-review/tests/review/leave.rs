@@ -411,6 +411,58 @@ fn a_parked_row_keeps_its_member_for_a_while() -> Outcome {
     Ok(())
 }
 
+/// A row let go for an answer, taken again and given back keeps its first member no more, nor does one that another member
+/// let go for an answer since. Break: look past the last let-go, and dev-9 is refused row C in both.
+#[test]
+fn only_the_last_let_go_of_a_row_keeps_its_member() -> Outcome {
+    let start: Timestamp = LATER.parse()?;
+    for (then, last) in [
+        (
+            "dev-9",
+            Leaving::back("It needs a locksmith.".to_owned(), None)?,
+        ),
+        ("dev-10", leaving()?),
+    ] {
+        let mut desk = desk()?;
+        let plan = desk.file("plan.md");
+        let third = "| C. the bell | free (developer) | open | 1 |\n";
+        fs::write(desk.path("plan.md"), format!("{plan}{third}"))?;
+        let alone = |row: &str| Wanted {
+            said: TakeSaid {
+                alone: Some("one at a time".to_owned()),
+                ..TakeSaid::default()
+            },
+            ..Wanted::from(row)
+        };
+        desk.go_to(start);
+        desk.co("dev-9").leave(desk.id(), "A", leaving()?)?;
+        desk.questions.0.replace(Some(vec![question(
+            "Q-0012",
+            Stands::Ended(LATER.parse()?),
+        )?]));
+        desk.questions.1.replace(vec![(
+            "Q-0012".parse::<QuestionId>()?,
+            Answer::Words("one file".to_owned()),
+        )]);
+        desk.go_to(start + Duration::from_secs(60));
+        desk.co(then).take(desk.id(), alone("A"))?;
+        desk.go_to(start + Duration::from_secs(120));
+        desk.co(then).leave(desk.id(), "A", last)?;
+        desk.questions
+            .0
+            .replace(Some(vec![question("Q-0012", unanswered())?]));
+        desk.go_to(start + Duration::from_secs(180));
+        let took = desk.co("dev-9").take(desk.id(), alone("C"));
+        let took = took.map(|took| took.row.id().to_owned());
+        assert_eq!(
+            took.map_err(|refused| refused.to_string()),
+            Ok("C".to_owned()),
+            "after {then}"
+        );
+    }
+    Ok(())
+}
+
 /// A parked row that the plan means for its member alone, whose cell then names no taker. Breaks: read from that cell
 /// whether the member began it, and it takes another row at once, or reads that it should take the row that waits; or
 /// count one that the owner's hold stops.
