@@ -42,7 +42,6 @@ use co_messages::{
         },
         record::{
             MessageId,
-            Record,
             Sent,
             Settling,
             Teller,
@@ -50,7 +49,6 @@ use co_messages::{
             Wake,
         },
         room::Room,
-        taken::Taken,
     },
     msg::{
         acted::AskedAct,
@@ -1270,26 +1268,18 @@ fn the_ask_of_who_took_a_review_is_found_and_taken_back_wherever_its_reader_work
 fn a_parked_ask_that_names_no_row_comes_back_to_its_member() {
     for (text, to) in [("Which day is it?", ME), ("Which day is T-0001/Menu?", ROW)] {
         let desk = desk();
-        let first = desk.says(LEAD, "me", words(), "Is it so?");
-        let first = first.expect("an ask").id;
+        let pr: PullRequestRef = LINK.parse().expect("a request");
         let parked = desk.says(LEAD, "me", words(), text).expect("an ask").id;
         let park = Resolve::Park {
             item: parked,
-            until: Until::Answer(first),
+            until: Until::Settled(pr.clone()),
             reason: "It waits.".to_owned(),
         };
         desk.resolve(ME, park).expect("a park");
         desk.has_a_worker(true);
-        let answered = Taken {
-            id: first,
-            by: LEAD.to_owned(),
-            to: LEAD.to_owned(),
-            at: "2099-01-01T00:00:00+00:00".parse().expect("a moment"),
-            acts: Vec::new(),
-            missed: Vec::new(),
-        };
-        let ends = |_: &Mailroom| Ok::<_, Refusal>((vec![Record::Taken(answered)], ()));
-        desk.room.append(ends, |_, ()| ()).expect("the end");
+        let at = "2099-01-01T00:00:00+00:00".parse().expect("a moment");
+        let settled = desk.room.settle(&pr, at, Settling::Closed);
+        assert!(settled.expect("a settle"));
         // Behind the word to its asker that it is parked.
         let back = desk.room.logged(parked.next().next());
         assert!(back.text.contains("Back in your queue"), "{}", back.text);
