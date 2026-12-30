@@ -736,7 +736,11 @@ impl<C: Chats> Duty for Exchange<C> {
             && set.members.is_anybody()
         {
             for next in self.chats.next()? {
-                let Next { session, action } = &next;
+                let Next {
+                    session,
+                    action,
+                    read: _,
+                } = &next;
                 let member = roster.by_session(session);
                 let served = member.is_some_and(|member| set.serves(member));
                 if !served || moves.contains_key(session) {
