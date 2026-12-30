@@ -80,6 +80,7 @@ use co_fixtures::{
         HEAD,
         REPO,
         URL,
+        blocker,
         commit_id,
         linked,
         pull,
@@ -333,6 +334,18 @@ impl Seats {
             except: ["T-0999".to_owned()].into(),
         };
         self.desk.roster(hold, "staff hold");
+    }
+
+    /// The request is held by the architect, for the finding of `finder`.
+    fn held(&self, finder: Option<&str>) {
+        let hold = PrHold {
+            pr: pull(URL),
+            by: ARCHITECT.into(),
+            at: "2026-12-17T10:00:00+00:00".parse().unwrap(),
+            reason: "The index is missing.".into(),
+            finder: finder.map(str::to_owned),
+        };
+        self.desk.room.add(vec![Record::PrHeld(hold)]).unwrap();
     }
 
     /// How the page shows the review of the request that `role` gives.
@@ -1011,17 +1024,82 @@ fn a_seat_keeps_the_time_that_it_was_taken_at() {
     assert_eq!(since(&seats), taken);
 }
 
-/// Breaks: go by the switch alone and not by when the request was linked; by the link and not by the draft; or judge a draft
-/// that calls no role, which reads as one whose reviews are all in.
+/// Breaks: leave a request that was linked before the switch without a seat for good; or call before the switch.
 #[test]
-fn a_draft_and_a_request_linked_before_the_switch_call_nobody() {
+fn a_request_linked_before_the_switch_calls_its_reviewers_from_then_on() {
     let mut seats = Seats::of(READY);
-    let mut config = seats.duty.settings.now().config.clone();
-    config.routing.reviewers_called =
-        Some(NOW.parse::<jiff::Timestamp>().unwrap().into());
-    seats.duty.settings = configured(config, StaffLimits::default());
-    assert_eq!(seats.called(), Vec::<String>::new());
+    let now: jiff::Timestamp = NOW.parse().unwrap();
+    let mut switched = |from: jiff::Timestamp| {
+        let mut config = seats.duty.settings.now().config.clone();
+        config.routing.reviewers_called = Some(from.into());
+        seats.duty.settings = configured(config, StaffLimits::default());
+        (seats.called(), seats.take(FIRST, Some(URL)))
+    };
+    let (called, taken) = switched(now + jiff::SignedDuration::from_mins(1));
+    assert_eq!(called, Vec::<String>::new());
+    let why = taken.expect_err("no seat");
+    assert!(why.contains("`reviewers_called` of routing.toml"), "{why}");
+    let (called, taken) = switched(now);
+    assert_eq!(called, [FIRST, LEAD]);
+    taken.expect("the seat");
+}
 
+/// Breaks: close the seats of a request whose hold stops the merge alone; or take one back that is read.
+#[test]
+fn a_hold_without_a_finding_leaves_the_seats_open() {
+    let mut seats = Seats::of(READY);
+    seats.held(None);
+    assert_eq!(seats.called(), [FIRST, LEAD]);
+    seats.take(FIRST, Some(URL)).expect("the seat");
+    assert_eq!(seats.called(), Vec::<String>::new());
+    assert_eq!(seats.open(FIRST), 1, "its ask stands");
+}
+
+/// Breaks: refuse a take without the reason, or with the one of another request.
+#[test]
+fn a_request_without_an_open_seat_says_what_keeps_it_closed() {
+    let refused = |mut seats: Seats| {
+        seats.turn();
+        seats.take(FIRST, Some(URL)).expect_err("no seat")
+    };
+    let draft = Seats::of(Told {
+        draft: true,
+        ..READY
+    });
+    let why = refused(draft);
+    assert!(why.contains("it is a draft"), "{why}");
+
+    let held = Seats::of(READY);
+    held.held(Some(ARCHITECT));
+    let why = refused(held);
+    assert!(
+        why.contains("for a finding of its own: The index is missing."),
+        "{why}"
+    );
+
+    let mut stopped = Seats::of(READY);
+    stopped.stops();
+    let why = refused(stopped);
+    assert!(why.contains("the work of its task is stopped"), "{why}");
+
+    let blocked = Seats::of(READY);
+    let what = format!("{URL} waits on its outside author.");
+    blocked.write(LEAD, blocker("B1", &what));
+    let why = refused(blocked);
+    assert!(why.contains("an open question or blocker"), "{why}");
+
+    let mut silent = FakeGitHub::from(READY);
+    silent.head_states.clear();
+    let mut unread = Seats::of(READY);
+    unread.reads(Arc::new(silent));
+    let why = refused(unread);
+    assert!(why.contains("did not tell how it stands"), "{why}");
+}
+
+/// Breaks: go by the link and not by the draft; or judge a draft that calls no role, which reads as one whose reviews are
+/// all in.
+#[test]
+fn a_draft_calls_nobody() {
     let mut seats = Seats::of(Told {
         draft: true,
         ..READY
@@ -1074,14 +1152,13 @@ fn a_design_calls_the_roles_named_for_it_while_it_is_a_draft() {
     assert!(review.starts_with("architect/review/"), "{review}");
 }
 
-/// Breaks: go by when a request from outside was linked, and its new commit calls nobody; or leave out whose verdict is
+/// Breaks: go by the switch for a request from outside, and its new commit calls nobody; or leave out whose verdict is
 /// of an older one.
 #[test]
-fn a_new_commit_from_outside_calls_the_reviewers_whenever_it_was_linked() {
+fn a_new_commit_from_outside_calls_the_reviewers_without_the_switch() {
     let mut seats = Seats::of(READY);
     let mut config = seats.duty.settings.now().config.clone();
-    config.routing.reviewers_called =
-        Some(NOW.parse::<jiff::Timestamp>().unwrap().into());
+    config.routing.reviewers_called = None;
     seats.duty.settings = configured(config, StaffLimits::default());
     let outside = PrOutside {
         url: pull(URL),
@@ -1662,12 +1739,9 @@ fn the_first_take_gets_the_seat() {
         seats
             .take(FIRST, Some(URL))
             .unwrap_err()
-            .contains("waits for no review"),
+            .contains("has no open seat: `co` started just now"),
         "before a look"
     );
-    seats.movers.finds(Some(Mover::Author(Does::Solve)));
-    let why = seats.take(FIRST, Some(URL)).expect_err("no seat");
-    assert!(why.ends_with(&Mover::Author(Does::Solve).step()), "{why}");
     seats.called();
     let nothing = "no review waits that you can take: you hear of the next one";
     assert_eq!(seats.take(ARCHITECT, None).unwrap_err(), nothing);
@@ -2676,7 +2750,7 @@ fn whoever_reads_a_request_is_told_what_it_does_one_thing_with() {
     assert!(ask.contains(&line), "{ask}");
 }
 
-/// Breaks: keep a call whose request merged, closed, turned draft or is held; or call nobody once the hold is lifted.
+/// Breaks: keep a call whose request merged, closed, turned draft or is held for a finding; or call nobody once the hold is lifted.
 #[test]
 fn a_call_is_taken_back_once_its_request_waits_for_no_review() {
     let closed = |seats: &mut Seats| {
@@ -2686,16 +2760,7 @@ fn a_call_is_taken_back_once_its_request_waits_for_no_review() {
         };
         seats.write(MANAGER, settled);
     };
-    let held = |seats: &mut Seats| {
-        let hold = PrHold {
-            pr: pull(URL),
-            by: ARCHITECT.into(),
-            at: "2026-12-17T10:00:00+00:00".parse().unwrap(),
-            reason: "The index is missing.".into(),
-            finder: None,
-        };
-        seats.desk.room.add(vec![Record::PrHeld(hold)]).unwrap();
-    };
+    let held = |seats: &mut Seats| seats.held(Some(ARCHITECT));
     let draft = |seats: &mut Seats| {
         seats.github(Told {
             draft: true,
@@ -3002,7 +3067,10 @@ fn a_request_whose_seats_are_all_filled_has_all_its_reviews() {
     seats.turn();
     assert!(judge.through(9).is_some(), "all its reviews are in");
     let why = seats.take(SECOND, Some(URL)).expect_err("no seat");
-    assert!(why.contains("waits for no review"), "{why}");
+    assert!(why.ends_with("all its reviews are in"), "{why}");
+    seats.movers.finds(Some(Mover::Author(Does::Solve)));
+    let why = seats.take(SECOND, Some(URL)).expect_err("no seat");
+    assert!(why.ends_with(&Mover::Author(Does::Solve).step()), "{why}");
 }
 
 /// Breaks: go by the commit that the changes name: those at an older one may stand still, and those at the newest may be

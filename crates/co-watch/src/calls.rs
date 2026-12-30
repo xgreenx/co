@@ -5,13 +5,15 @@
 //! drawn at random. Who had the seat and gave no verdict hears last. The first to take it gets one ask with the link. Who gave the last verdict gets that ask after a push
 //! without a take, while free. An architect's seat waits first until the question about the design of the request is
 //! answered, and its ask says the answer. An ask without a verdict goes back to the role after [`Waits::seat`]. It ends with the
-//! verdict, and the watcher takes it back once the request merges, closes, turns draft or is held. Where a request is to
+//! verdict, and the watcher takes it back once the request merges, closes, turns draft or is held for a finding; any other
+//! hold stops the merge alone. Where a request is to
 //! merge by a decision of the owner that does not name it, an architect and a security auditor are called too, to say
 //! whether the words cover it.
 
 mod board;
 mod covers;
 mod lonely;
+mod shut;
 
 use std::{
     collections::{
@@ -165,6 +167,7 @@ pub use board::{
     Taken,
     WaitsForDesign,
 };
+pub use shut::Shut;
 
 use crate::{
     attendance::Attendance,
@@ -577,23 +580,34 @@ impl Open {
         iter::once(self.change.clone()).chain(number).collect()
     }
 
-    /// Those of `index`, each once, by the task it belongs to.
+    /// Those of `index` that are called for at `now`, each once, by the task it belongs to; and what keeps the seats of the
+    /// others closed.
     fn all(
-        (index, gone): (&Index, &Absent),
+        (index, gone, now): (&Index, &Absent, Timestamp),
         set: &Arc<SettingsSet>,
         questions: &TaskQuestions,
         looked: &Looked,
         drafts: &DraftBox,
-    ) -> Vec<Open> {
-        let mut open = Vec::new();
-        for listed in index.unsettled().filter(|one| !one.is_blocked(questions)) {
+    ) -> (Vec<Open>, BTreeMap<ChangeName, Shut>) {
+        let (mut open, mut shut) = (Vec::new(), BTreeMap::new());
+        for listed in index.unsettled() {
             let (task, name, author) = (listed.task, listed.change, listed.author);
             let events = task.events.len();
             let subject = name.subject();
             let link = task.link_of(&subject);
-            let calls = task.calls_reviewers(name, &set.config.routing);
-            let Some(repo) = task.repo_of(name).filter(|_| calls) else {
-                continue;
+            let change = link.clone().map_or_else(|| name.clone(), ChangeName::from);
+            let calls = task.calls_reviewers(name, &set.config.routing, now);
+            let repo = match task.repo_of(name) {
+                _ if listed.is_blocked(questions) => Err(Shut::Blocked),
+                _ if !calls => Err(Shut::NotCalled),
+                repo => repo.ok_or(Shut::Unread),
+            };
+            let repo = match repo {
+                Ok(repo) => repo,
+                Err(why) => {
+                    shut.insert(change, why);
+                    continue;
+                }
             };
             let rows = task.rows_of(name, Of::Any);
             let designs = rows.first().and_then(|row| {
@@ -619,7 +633,6 @@ impl Open {
                 let asking = index.tasks().any(|task| task.asks_owner(pr));
                 Named::of(task, pr, asking)
             });
-            let change = link.map_or_else(|| name.clone(), ChangeName::from);
             let same =
                 looked.vacant.get(&change).is_some_and(|known| {
                     known.events == events && known.design == design
@@ -658,7 +671,7 @@ impl Open {
                 .map(str::to_owned);
             open.push(one);
         }
-        open
+        (open, shut)
     }
 
     /// What its reader does, who is asked `covers`: a review, or a word on the decision alone where one of its role approved
@@ -2059,9 +2072,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         let members = self.staff.members()?;
         let set = self.settings.now();
         let times = self.board.times();
-        let mut open = self.staff.read(|index, roster| {
+        let (mut open, mut shut) = self.staff.read(|index, roster| {
             Open::all(
-                (index, &roster.gone(&set.limits)),
+                (index, &roster.gone(&set.limits), now),
                 &set,
                 &questions,
                 &self.looked,
@@ -2069,11 +2082,17 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
             )
         })?;
         open.retain(|open| {
-            open.change.pull_request().is_none_or(|pr| {
+            let pr = open.change.pull_request();
+            let holds = pr.map(|pr| {
                 let room = &self.sends.room;
                 room.held(&members.directory, slice::from_ref(pr))
-                    .is_empty()
-            })
+            });
+            // Any other hold stops the merge alone.
+            let mut holds = holds.into_iter().flatten();
+            let found = holds.find(|hold| hold.finder.is_some());
+            let is_open = found.is_none();
+            shut.extend(found.map(|hold| (open.change.clone(), Shut::Held(hold))));
+            is_open
         });
         open.iter_mut().for_each(|one| self.weigh(one));
         told.follow(&open);
@@ -2135,6 +2154,11 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                     }
                     shown.insert(one.change.clone(), followed);
                 }
+                let why = match stopped {
+                    true => Some(Shut::Stopped),
+                    false => (!shown.contains_key(&one.change)).then_some(Shut::Unread),
+                };
+                shut.extend(why.map(|why| (one.change.clone(), why)));
                 calls.insert(url, before);
                 continue;
             }
@@ -2147,6 +2171,13 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 ref brief,
             }) = vacant.get(&one.change)
             else {
+                let live = self.looked.live.get(&one.change);
+                let why = live.map_or(Shut::Unread, |live| match live.stage {
+                    Stage::Draft => Shut::Draft,
+                    Stage::Over => Shut::Over,
+                    Stage::Ready => Shut::Unread,
+                });
+                shut.insert(one.change.clone(), why);
                 continue;
             };
             if seats.is_empty() {
@@ -2243,6 +2274,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         let drafts = open.iter().filter(draft).filter_map(|one| {
             Some((one.change.pull_request()?.clone(), one.author.clone()))
         });
+        self.board.shuts(shut);
         let passed_on = self.board.show(shown, drafts.collect());
         drop(turn);
         if passed_on {

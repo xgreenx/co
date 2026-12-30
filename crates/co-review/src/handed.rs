@@ -181,6 +181,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             voice,
             role,
             files: &whole.files,
+            now: self.store.as_ref().now(),
         };
         let back = match approver.asked()
             && self.seated(self.store.as_ref(), task, name, role.as_str())?

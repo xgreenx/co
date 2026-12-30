@@ -820,6 +820,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 voice,
                 role: &role,
                 files: &head.files,
+                now: write.now(),
             };
             if is_typed
                 && !wrote

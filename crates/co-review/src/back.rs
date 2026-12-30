@@ -17,6 +17,7 @@ use co_store::task::{
     Voice,
 };
 use indexmap::IndexSet;
+use jiff::Timestamp;
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -81,12 +82,14 @@ pub(crate) struct Approver<'a> {
     pub(crate) voice: Voice<'a>,
     pub(crate) role: &'a RoleKey,
     pub(crate) files: &'a [String],
+    pub(crate) now: Timestamp,
 }
 
 impl Approver<'_> {
     /// Whether its approve has to name them: `co` calls the request's reviewers, so it calls this one again.
     pub(crate) fn asked(&self) -> bool {
-        self.task.calls_reviewers(self.pr, &self.config.routing)
+        self.task
+            .calls_reviewers(self.pr, &self.config.routing, self.now)
     }
 
     /// Every file where a tag asks for its role; else what its last approve named, the files that its findings are in and

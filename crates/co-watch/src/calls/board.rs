@@ -119,7 +119,10 @@ use serde::{
 use serde_json::value::RawValue;
 use thiserror::Error;
 
-use super::Words;
+use super::{
+    Shut,
+    Words,
+};
 use crate::{
     duty::{
         News,
@@ -275,6 +278,8 @@ pub struct CallBoard {
     came: Arc<Mutex<BTreeMap<String, At>>>,
     /// Each by its link, or by its number where no request shows it.
     followed: Arc<Mutex<BTreeMap<ChangeName, Followed>>>,
+    /// What keeps the seats closed of each open request that has none, but for one whose reviews are in.
+    shut: Arc<Mutex<BTreeMap<ChangeName, Shut>>>,
     /// The session of the member that linked each draft.
     drafts: Arc<Mutex<BTreeMap<PullRequestRef, String>>>,
     /// Held by a pass of the duty and by a take, so that a seat goes to one member.
@@ -306,6 +311,7 @@ impl CallBoard {
         CallBoard {
             came: Arc::default(),
             followed: Arc::default(),
+            shut: Arc::default(),
             drafts: Arc::default(),
             turn: Arc::default(),
             gave_up: Arc::default(),
@@ -334,6 +340,35 @@ impl CallBoard {
             self.waits.bell.ring();
         }
         self.reviews() != before
+    }
+
+    /// Says of each of `shut` what keeps its seats closed, in place of what the pass before said.
+    pub(crate) fn shuts(&self, shut: BTreeMap<ChangeName, Shut>) {
+        *self.shut.lock().whole() = shut;
+    }
+
+    /// What keeps the seats of `change` closed; none while one is open or read. `next` tells whose move it waits for.
+    fn shut(
+        &self,
+        change: &ChangeName,
+        next: impl FnOnce() -> Option<LastMover>,
+    ) -> Option<Shut> {
+        if !self.is_filled() {
+            return Some(Shut::Starting);
+        }
+        if let Some(shut) = self.shut.lock().whole().get(change) {
+            return Some(shut.clone());
+        }
+        let Some(followed) = self.seats(change) else {
+            return Some(Shut::Over);
+        };
+        followed
+            .seats
+            .is_empty()
+            .then(|| match followed.changes.is_empty() {
+                true => Shut::Reviewed { next: next() },
+                false => Shut::Changes(followed.changes),
+            })
     }
 
     /// What has a duty look while a seat waits for the answer about its design; the first who asks takes it.
@@ -772,16 +807,13 @@ pub enum NotTaken {
     /// No open seat is one the caller may take.
     #[error("no review waits that you can take: you hear of the next one")]
     Nothing,
-    /// The duty knows no open seat of the request.
-    #[error("{change} waits for no review: {}", match next {
-        Some(next) => format!("the next move is of {next}"),
-        None => "it is a draft, held, over, or all its reviews are in".to_owned(),
-    })]
+    /// The request has no open seat.
+    #[error("{change} has no open seat: {shut}")]
     NoSeat {
         /// The request or change.
         change: ChangeName,
-        /// Whose move it was found to wait for; none where nobody looked yet.
-        next: Option<LastMover>,
+        /// What keeps them closed.
+        shut: Shut,
     },
     /// Somebody else has it, or it is not the caller's to take.
     #[error("{change} has no open seat for you: {seats}")]
@@ -1058,11 +1090,11 @@ impl SeatTakes {
             let Some(change) = change else {
                 return Err(NotTaken::Nothing);
             };
-            let open = |followed: &Followed| !followed.seats.is_empty();
-            let Some(followed) = self.board.seats(&change).filter(open) else {
-                let next = change.pull_request().and_then(|pr| self.movers.mover(pr));
-                return Err(NotTaken::NoSeat { change, next });
-            };
+            let next = || change.pull_request().and_then(|pr| self.movers.mover(pr));
+            if let Some(shut) = self.board.shut(&change, next) {
+                return Err(NotTaken::NoSeat { change, shut });
+            }
+            let followed = self.board.seats(&change).unwrap_or_default();
             let mut seats = followed.seats.iter();
             if seats.any(|seat| seat.free_for(member) && !lets(&change, seat)) {
                 return Err(NotTaken::AtWork(change));

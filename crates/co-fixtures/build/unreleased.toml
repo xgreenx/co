@@ -88,7 +88,7 @@ switch = { file = "routing.toml", key = "named_rows_free" }
 
 [[feature]]
 name = "calls for reviewers"
-does = "calls the reviewers of each pull request that is linked"
+does = "calls the reviewers of each open pull request"
 why = "the members of a new company are told of a review by its author"
 needs = "a member for each role that reviews, then the moment from which it holds"
 by = "team-lead"

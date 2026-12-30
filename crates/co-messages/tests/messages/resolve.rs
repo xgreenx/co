@@ -2641,7 +2641,7 @@ fn a_hold_for_a_finding_ends_by_the_word_of_who_found_it() {
 }
 
 /// Breaks: take a role for a member, and any of several lets it go; take the address alone, and a finding that a message
-/// tells has nobody; keep the caller as the finder, and its own hold asks it for a message of its own.
+/// tells has nobody; forget that a finding is the caller's own; or ask the caller for a message of its own to end that hold.
 #[test]
 fn a_hold_names_one_member_whose_finding_it_is() {
     let desk = Desk::new();
@@ -2654,7 +2654,12 @@ fn a_hold_names_one_member_whose_finding_it_is() {
         Ok::<_, String>(holds.into_iter().next().and_then(|hold| hold.finder))
     };
     assert_eq!(finder(Finding::In(told)), Ok(Some("other".to_owned())));
-    assert_eq!(finder(Finding::Of("me".to_owned())), Ok(None));
+    for own in [Finding::Own, Finding::Of("me".to_owned())] {
+        assert_eq!(finder(own), Ok(Some("me".to_owned())));
+    }
+    desk.hold_for(ME, "it loses a verdict", Some(Finding::Own))
+        .expect("a hold");
+    assert_eq!(desk.unhold(ME), Ok(vec!["me".to_owned()]));
     for nobody in [
         Finding::Of("developer".to_owned()),
         Finding::Of("nobody".to_owned()),

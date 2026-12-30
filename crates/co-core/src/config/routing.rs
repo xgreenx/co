@@ -167,7 +167,7 @@ pub struct Routing {
     pub news: ForWhom,
     /// From when a row that names a member is open to the others of its role; never where nothing says it.
     pub named_rows_free: Option<At>,
-    /// `co` calls the reviewers of each pull request linked from then on; of none where nothing says it.
+    /// From when `co` calls the reviewers of each open pull request, whenever it was linked; of none where nothing says it.
     pub reviewers_called: Option<At>,
     /// How many members hear of an open review or a free row before `co` waits for a take and asks the next ones.
     pub calls_at_once: NonZeroUsize,
@@ -232,9 +232,10 @@ impl Routing {
             .is_some_and(|from| Timestamp::from(from) <= now)
     }
 
-    /// Whether `co` calls the reviewers of a pull request linked at `linked`.
-    pub fn calls_reviewers(&self, linked: At) -> bool {
-        self.reviewers_called.is_some_and(|from| from <= linked)
+    /// Whether `co` calls the reviewers of the open pull requests at `now`.
+    pub fn calls_reviewers(&self, now: Timestamp) -> bool {
+        self.reviewers_called
+            .is_some_and(|from| Timestamp::from(from) <= now)
     }
 }
 

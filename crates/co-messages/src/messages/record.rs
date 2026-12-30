@@ -636,7 +636,8 @@ pub struct PrHold {
     pub at: At,
     /// Why it must not merge.
     pub reason: String,
-    /// The session of the member whose finding it stands for, by whose word alone it ends; none for the holder's own.
+    /// The session of the member whose finding it stands for, by whose word alone it ends; none where it stops the merge
+    /// alone.
     #[serde(rename = "for", default, skip_serializing_if = "Option::is_none")]
     pub finder: Option<String>,
 }
