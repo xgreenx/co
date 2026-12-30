@@ -362,14 +362,10 @@ impl GivenGrounds {
     /// Whether each word of `text` is a `file:line`, a path, a number, a range of them or one of
     /// [`GivenGrounds::BESIDE_PLACES`], also in brackets or where a space stands beside a colon.
     fn names_places_alone(text: &str) -> bool {
-        let parts: Vec<&str> = text.split(':').map(str::trim).collect();
+        let bare = text.replace(GivenGrounds::BRACKETS, " ");
+        let parts: Vec<&str> = bare.split(':').map(str::trim).collect();
         parts.join(":").split_whitespace().all(|word| {
-            let word = word
-                .trim_start_matches(GivenGrounds::BRACKETS)
-                .trim_end_matches(|end| {
-                    GivenGrounds::BRACKETS.contains(&end)
-                        || [',', ';', '.'].contains(&end)
-                });
+            let word = word.trim_end_matches([',', ';', '.']);
             GivenGrounds::place(word).is_some()
                 || word.contains(['/', '.'])
                 || word
