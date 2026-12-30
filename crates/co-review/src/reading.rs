@@ -1123,7 +1123,8 @@ impl Head<'_> {
     fn alone(&self, known: Option<&Reaches>) -> String {
         let names = known.into_iter().flat_map(|reaches| &reaches.changed);
         format!(
-            "The change stands here without the code around it: {}, prints a function whole, with its callers and its types.\n\n",
+            "The change stands here without the code around it: {}, prints a function whole with the places that call it, and \
+             `--around` adds the callers whole, its types and its tests.\n\n",
             self.code_of(names.map(|one| one.name.as_str()))
         )
     }
