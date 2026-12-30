@@ -54,7 +54,7 @@ fn it_lists_what_the_settings_keep_off() -> Result<(), Box<dyn Error>> {
     };
     let off = told()?;
     assert!(
-        off.starts_with("Switched off: 28\n- questions about calls: "),
+        off.starts_with("Switched off: 29\n- questions about calls: "),
         "{off}"
     );
     assert!(off.contains("On trial: 0\n"), "{off}");
@@ -68,7 +68,7 @@ fn it_lists_what_the_settings_keep_off() -> Result<(), Box<dyn Error>> {
     let text = fs::read_to_string(&memory)?;
     fs::write(&memory, text.replace("only_way = false", "only_way = true"))?;
     let off = told()?;
-    assert!(off.starts_with("Switched off: 27\n"), "{off}");
+    assert!(off.starts_with("Switched off: 28\n"), "{off}");
     assert!(!off.contains("notes in one place"), "{off}");
 
     let entries = checkout.join("build/unreleased.toml");
@@ -77,7 +77,7 @@ fn it_lists_what_the_settings_keep_off() -> Result<(), Box<dyn Error>> {
                 switch = { file = \"disk.toml\", key = \"gone\" }\n";
     fs::write(&entries, format!("{text}\n{gone}"))?;
     let off = told()?;
-    assert!(off.starts_with("Switched off: 27\n"), "{off}");
+    assert!(off.starts_with("Switched off: 28\n"), "{off}");
     assert!(!off.contains("- old: "), "{off}");
     assert!(
         off.contains(
