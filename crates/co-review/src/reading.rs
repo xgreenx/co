@@ -857,9 +857,10 @@ impl Head<'_> {
         let mut shown = Shown::of(&changed);
         let users = reaches.map(Group::users).unwrap_or_default();
         let free = most.saturating_sub(own + NAMED - small);
-        let mut unnamed: usize =
-            users.iter().map(|group| group.unnamed(free / LINES)).sum();
-        let users = Group::all_in_lines(&users, free / LINES);
+        let InLines {
+            told: users,
+            mut unnamed,
+        } = Group::all_in_lines(&users, free / LINES);
         // The index knows the callers in generated files too, which `diff` leaves out.
         let patched = Patched::of(&changed);
         let changed_callers = |shown: bool| {
@@ -877,7 +878,7 @@ impl Head<'_> {
         let in_change = Group::changed_callers(IN_CHANGE, &in_change);
         let changed_callers: Vec<Group<'_>> =
             not_shown.into_iter().chain(in_change).collect();
-        let changed_callers = Group::all_in_lines(&changed_callers, free / LINES);
+        let changed_callers = Group::all_in_lines(&changed_callers, free / LINES).told;
         let complete = |with_near| {
             let left = free / LINES;
             reaches.and_then(|reaches| Head::complete(reaches, &patched, with_near, left))
@@ -904,7 +905,7 @@ impl Head<'_> {
         let first = near.filter(|size| size + frames <= left);
         let first = first.unwrap_or(lines.min(lines_left));
         let left_places = left.saturating_sub(first + frames);
-        let places = Group::all_in_lines(further.iter().copied(), left_places);
+        let places = Group::all_in_lines(further.iter().copied(), left_places).told;
         let told: usize = places.iter().map(|one| one.text.len()).sum();
         let left_code = left.saturating_sub(told);
         let (whole, short) = shown.whole(groups, &texts, (left_code, lines_left));
@@ -985,7 +986,7 @@ impl Head<'_> {
                 self.pr
             )
             .into());
-            lines.extend(Group::all_in_lines(&short, lines_left));
+            lines.extend(Group::all_in_lines(&short, lines_left).told);
         }
         if let (WholeSteps::UpTo(last), false) = (steps, further.is_empty()) {
             let names = further.iter().flat_map(|group| &group.pieces);
@@ -1405,6 +1406,15 @@ impl OfStep {
     }
 }
 
+/// Groups as they stand by lines.
+#[derive(Default)]
+struct InLines<'a> {
+    /// Their heads and lines.
+    told: Vec<Text<'a>>,
+    /// How many pieces have no line, since there is no room.
+    unnamed: usize,
+}
+
 /// What stands beside a change for one reason: all of it with its code, or each by a line.
 #[derive(Clone, Debug)]
 struct Group<'a> {
@@ -1590,27 +1600,29 @@ impl<'a> Group<'a> {
     fn all_in_lines<'g>(
         groups: impl IntoIterator<Item = &'g Group<'a>>,
         mut left: usize,
-    ) -> Vec<Text<'a>>
+    ) -> InLines<'a>
     where
         'a: 'g,
     {
-        let each = groups.into_iter().flat_map(|group| {
-            let told = group.in_lines(left);
+        let mut all = InLines::default();
+        for group in groups {
+            let InLines { told, unnamed } = group.in_lines(left);
             left = left.saturating_sub(told.iter().map(|one| one.text.len()).sum());
-            told
-        });
-        each.collect()
+            all.told.extend(told);
+            all.unnamed += unnamed;
+        }
+        all
     }
 
     /// A line for each piece, and how many further ones there are where they would take more than `left` bytes.
-    fn in_lines(&self, left: usize) -> Vec<Text<'a>> {
+    fn in_lines(&self, left: usize) -> InLines<'a> {
         let mut told = vec![Text::from(self.head())];
         told.extend(self.lines(left));
-        let more = self.unnamed(left);
-        if more > 0 {
-            told.push(List::more(more).into());
+        let unnamed = self.unnamed(left);
+        if unnamed > 0 {
+            told.push(List::more(unnamed).into());
         }
-        told
+        InLines { told, unnamed }
     }
 
     /// A line for each piece, as many as `left` bytes take.

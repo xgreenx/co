@@ -1068,8 +1068,8 @@ fn the_first_lines_say_whose_callers_are_all_here() -> Outcome {
     Ok(())
 }
 
-/// Breaks: tell each of the many that use a changed type, and no room is left for the callers' code; or hide that some are
-/// not told.
+/// Breaks: tell each of the many that use a changed type, and no room is left for the callers' code; hide that some are not
+/// told; or leave who may run a changed `drop`, for whom they left no room, out of the number in the first lines.
 #[test]
 fn many_users_of_a_type_leave_room_for_the_callers() -> Outcome {
     let at = Shop::of(&lines(100))?;
@@ -1084,6 +1084,13 @@ fn many_users_of_a_type_leave_room_for_the_callers() -> Outcome {
     assert!(told.len() < most / 7, "{} of {most}", told.len());
     assert!(told.contains("changed type or constant: 20000\n"));
     assert!(told.contains(" more\n"));
+    assert!(!told.contains("`holder`"), "{told}");
+    let left_out = 20_001 - told.matches("\n- `").count();
+    let first = &beside.callers_here;
+    assert!(
+        first.contains(&format!(": {left_out} that call or use")),
+        "{left_out}: {first}"
+    );
     assert!(!told.contains("longer than"), "all code stands whole");
     assert_eq!(steps(&beside.callers).len(), 6);
     Ok(())
