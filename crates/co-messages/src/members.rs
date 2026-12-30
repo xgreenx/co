@@ -653,8 +653,8 @@ impl KeptStaff {
             // A lead takes no message at a review, and reads what waited at a row before its take.
             let reads =
                 matches!(action.act, Act::Work(_)) || !directory.leads_work(&session);
-            // No take of a lead's is written down as given.
             let is_ahead = ahead.contains(&(action.place(), session.clone()));
+            // No take of a lead's is written down as given.
             let is_open = directory.leads_work(&session)
                 || (!is_ahead && known.is_open(&names, &session));
             if reads && is_open {

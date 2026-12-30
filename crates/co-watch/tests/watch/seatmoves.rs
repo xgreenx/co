@@ -272,7 +272,7 @@ impl Case {
             address: FIRST.to_owned(),
             to: vec![FIRST.to_owned()],
             text: text.to_owned(),
-            at: NOW.parse()?,
+            at: NOW.parse::<jiff::Timestamp>()?.into(),
             wake: Wake::Now,
         };
         room.add(vec![Record::Sent(notice.sent(id).at_piece(action))])?;
