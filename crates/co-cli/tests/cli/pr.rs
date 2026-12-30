@@ -895,7 +895,8 @@ impl Case {
 }
 
 /// Breaks: link a request whose free row builds a point that nobody answered; keep no answer; or leave out the question that
-/// a changed point puts to the owner.
+/// a changed point puts to the owner; or take the row and leave out which conversation was given it, and its next take begins
+/// an empty one.
 #[test]
 fn a_link_takes_a_free_row_once_its_points_are_answered() -> Result<(), Box<dyn Error>> {
     let (case, _company) = of_a_point("free (developer)")?;
@@ -939,6 +940,11 @@ fn a_link_takes_a_free_row_once_its_points_are_answered() -> Result<(), Box<dyn 
         .map(|said| said.answered.to_string())
         .collect();
     assert_eq!(kept, ["P-0001.1=changed: Two keys; why: one door is old"]);
+    let roster = Roster::of(case.folder.store())?;
+    let work = format!("developer/work/{}/Lock", case.task).parse()?;
+    let holding = roster.holding(&work);
+    let given: Vec<&str> = holding.iter().map(|one| one.conversation).collect();
+    assert_eq!(given, ["claude-developer"]);
     Ok(())
 }
 
