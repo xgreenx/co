@@ -1485,13 +1485,8 @@ fn a_cancel_that_the_plan_or_an_open_request_forbids_writes_nothing() {
 /// any more; or leave out a row that waits for it.
 #[test]
 fn a_cancel_is_told_to_the_lead_and_at_the_row_while_a_chat_runs_it() {
-    let on: [(&[(&str, &str)], &[&str]); 2] = [
-        (&[("Menu", "developer")], &[MENU, LEAD]),
-        (&[("Till", "developer")], &[LEAD]),
-    ];
-    for (runs, reads) in on {
-        cancels_menu(runs, reads);
-    }
+    cancels_menu(&[("Menu", "developer")], &[MENU, LEAD]);
+    cancels_menu(&[("Till", "developer")], &[LEAD]);
 }
 
 /// Cancels the row `Menu`, which the developer took, while the chats run `runs`: the word reaches `reads`, once.
