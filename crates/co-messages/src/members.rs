@@ -579,9 +579,10 @@ pub(crate) trait Takes {
 
 impl Takes for [Arc<Event>] {
     fn last_take(&self, row: &str) -> Option<&Taken> {
+        let row = Row::id_of(row);
         self.iter().fold(None, |holder, event| match &event.body {
-            Body::Taken(taken) if taken.row == row => Some(taken),
-            Body::Left(left) if left.row == row => None,
+            Body::Taken(taken) if Row::id_of(&taken.row) == row => Some(taken),
+            Body::Left(left) if Row::id_of(&left.row) == row => None,
             Body::Unassigned(ended) => {
                 holder.filter(|holder: &&Taken| holder.member != ended.member)
             }
@@ -592,13 +593,13 @@ impl Takes for [Arc<Event>] {
     fn is_taken_off(&self, row: &str, session: &str) -> bool {
         let last = self.iter().enumerate().rev().find_map(|(i, event)| {
             let by_word = match &event.body {
-                Body::RowCancelled(cancelled) if cancelled.row == row => {
+                Body::RowCancelled(cancelled) if Row::id_of(&cancelled.row) == row => {
                     cancelled.state.is_some()
                 }
-                Body::Taken(taken) if taken.row == row => {
+                Body::Taken(taken) if Row::id_of(&taken.row) == row => {
                     taken.word.is_some() && taken.member != session
                 }
-                Body::Left(left) if left.row == row => false,
+                Body::Left(left) if Row::id_of(&left.row) == row => false,
                 _ => return None,
             };
             Some((i, by_word))
