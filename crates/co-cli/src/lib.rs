@@ -659,6 +659,7 @@ pub struct Cli {
     command: Area,
     /// End your turn with this call once it went through: write nothing after it, and call nothing beside it. The turn goes on
     /// where something still waits for you, and behind `co msg inbox` and `co pr link`, whose answers are for you to act on.
+    /// What you wrote before the call is not looked through for questions to the owner.
     #[arg(long, global = true)]
     last: bool,
 }

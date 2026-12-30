@@ -338,7 +338,7 @@ impl Judged {
         self,
         ctx: &mut Context<'_>,
         checked: &Checked<C>,
-    ) -> Result<Leaves, Refusal> {
+    ) -> Result<(), Refusal> {
         let place = &ctx.company;
         let github = place.github()?.with_reserve();
         let reads = VerdictReads {
@@ -350,7 +350,7 @@ impl Judged {
         if leaves == Leaves::More {
             place.leaves_more();
         }
-        Ok(leaves)
+        Ok(())
     }
 
     /// Records the verdict through `store` as `place`'s session, and prints then what the member's earlier reviews missed,

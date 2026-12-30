@@ -559,8 +559,7 @@ impl HandsIn<'_, '_> {
                 ..Said::default()
             },
         };
-        Judged::Given(Box::new(given)).on_github(self.ctx, &self.checked)?;
-        Ok(())
+        Judged::Given(Box::new(given)).on_github(self.ctx, &self.checked)
     }
 
     /// Sends the merge line to who merges it.
