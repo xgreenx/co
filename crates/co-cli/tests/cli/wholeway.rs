@@ -37,6 +37,7 @@ use co_cli::cmd::{
 };
 use co_core::{
     At,
+    Body,
     Build,
     Clock as _,
     Decision,
@@ -44,6 +45,8 @@ use co_core::{
     HookRoom,
     PrRow,
     Refusal,
+    Summed,
+    Taken,
     Verdict,
     VerdictAct,
     WentBack,
@@ -58,13 +61,22 @@ use co_fixtures::tasks::{
 };
 use co_messages::{
     envelope::Received,
-    members::Staff as _,
+    members::{
+        Sits,
+        Staff as _,
+    },
     messages::record::{
         MessageId,
         Record,
         Sent,
     },
-    msg::shown::Shown,
+    msg::{
+        runs::{
+            Runs,
+            Sitting,
+        },
+        shown::Shown,
+    },
 };
 use co_store::{
     action::Action,
@@ -192,6 +204,10 @@ impl Chats for Stops {
         self.asked()?.read_since(session, at)
     }
 
+    fn messages(&self, ids: &[MessageId]) -> Result<Vec<Received>, Refusal> {
+        self.asked()?.messages(ids)
+    }
+
     fn runs(&self, session: &str) -> Result<bool, Refusal> {
         self.asked()?.runs(session)
     }
@@ -225,6 +241,15 @@ impl Drop for Process {
     fn drop(&mut self) {
         self.0.kill().ok();
         self.0.wait().ok();
+    }
+}
+
+/// No review is called for.
+struct NoSeats;
+
+impl Sitting for NoSeats {
+    fn sits(&self) -> Option<Vec<Sits>> {
+        Some(Vec::new())
     }
 }
 
@@ -362,16 +387,44 @@ impl Way {
 
     /// The peer writes to the author at `time`.
     fn message(&self, time: &str) -> Outcome {
-        let room = &self.case.room;
-        let id = room.read(|mailroom| mailroom.next_id());
-        room.add(vec![Record::Sent(Sent {
+        let sent = self.written(time, "The page needs a title.")?;
+        self.case.room.add(vec![Record::Sent(sent)])?;
+        Ok(())
+    }
+
+    /// The peer writes `text` to whoever works on `action`.
+    fn message_at(&self, time: &str, action: &Action, text: &str) -> Outcome {
+        let sent = self.written(time, text)?.at_piece(action);
+        self.case.room.add(vec![Record::Sent(sent)])?;
+        Ok(())
+    }
+
+    /// What the author's chat has not read of what is its to read now.
+    fn unread(&self) -> Outcome<Vec<String>> {
+        let runs = Runs {
+            room: Arc::clone(&self.case.room),
+            staff: Arc::clone(&self.case.staff),
+            seats: Arc::new(NoSeats),
+            turn: Arc::default(),
+        };
+        runs.tell()?;
+        Ok(self.case.room.read(|mailroom| {
+            let unread = mailroom.inbox(DEV).unread();
+            unread.map(|sent| sent.text.clone()).collect()
+        }))
+    }
+
+    /// A message of the peer to the author, with `text`.
+    fn written(&self, time: &str, text: &str) -> Outcome<Sent> {
+        let id = self.case.room.read(|mailroom| mailroom.next_id());
+        Ok(Sent {
             id,
             at: at(time)?,
             sender: PEER.to_owned(),
             name: "dry-peer".to_owned(),
             to: vec![DEV.to_owned()],
             address: "dry-developer".to_owned(),
-            text: "The page needs a title.".to_owned(),
+            text: text.to_owned(),
             files: Vec::new(),
             meeting: None,
             notice: false,
@@ -387,8 +440,7 @@ impl Way {
             about: None,
             from: None,
             teller: None,
-        })])?;
-        Ok(())
+        })
     }
 
     /// What a hook of the author's chat brings of the unread messages, which count as read then, and the same messages for a
@@ -600,5 +652,56 @@ fn a_piece_goes_its_whole_way_also_where_the_daemon_stops() -> Outcome {
         }
         assert_eq!(way.knows()?, [work]);
     }
+    Ok(())
+}
+
+/// The author sums its row up, reads one more message, and takes the next row, at which one waits. Breaks: have the
+/// conversation that it leaves read what waits at the next row; bring that twice, or never; or name what it read after its summary by
+/// the number alone.
+#[test]
+fn what_waits_at_a_row_is_read_in_the_conversation_of_that_row() -> Outcome {
+    let mut way = Way::open(false)?;
+    let task = way.case.task.clone();
+    let next: Action = format!("developer/work/{task}/Wire").parse()?;
+    let taken = "dry-developer (took; was free (developer))";
+    let plan = format!(
+        "| row | owner | state |\n|---|---|---|\n| **{ROW}. one** | {taken} | open |\n| **Wire. two** | {taken} | open |\n"
+    );
+    fs::write(way.case.folder.root().join(&task).join("plan.md"), plan)?;
+    way.writes("08:00", takes(ROW))?;
+    let summed = Summed {
+        row: ROW.to_owned(),
+        text: "It is done but for the title.".to_owned(),
+    };
+    way.writes("09:10", summed)?;
+    way.message("09:11")?;
+    way.hears()?;
+    way.message_at("09:12", &next, "before the take")?;
+    assert_eq!(way.unread()?, [""; 0]);
+    let Body::Taken(took) = takes("Wire") else {
+        return Err("a take".into());
+    };
+    let took = Taken {
+        leaves: Some(RUNS.to_owned()),
+        ..*took
+    };
+    way.writes("09:20", took)?;
+    assert_eq!(way.unread()?, [""; 0], "its chat is not there yet");
+    way.message_at("09:21", &next, "after the take")?;
+    assert_eq!(way.unread()?, [""; 0]);
+
+    let tells = way.goes("09:22", None)?;
+    let [tell] = &tells[..] else {
+        return Err(format!("{tells:?}").into());
+    };
+    assert!(
+        tell.text.contains("\n> The page needs a title."),
+        "{}",
+        tell.text
+    );
+    assert!(!tell.text.contains("co msg show"), "{}", tell.text);
+    assert_eq!(way.unread()?, ["before the take", "after the take"]);
+    way.hears()?;
+    assert_eq!(way.unread()?, [""; 0], "each is read once");
     Ok(())
 }

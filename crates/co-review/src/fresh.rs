@@ -761,35 +761,10 @@ impl FreshStart<'_> {
         }
     }
 
-    /// Whether `row` of `task` begins in another conversation than `session` runs, by its last take, or by that of the row which
-    /// it was taken with. A take from before the conversation began tells of an earlier one, which may have had the same name.
+    /// Whether `row` of `task` begins in another conversation than `session` runs.
     pub(crate) fn leaves_for(&self, task: &Task, session: &str, row: &str) -> bool {
-        let Some(running) = self.roster.running.get(session) else {
-            return false;
-        };
-        let last = |row: &str| {
-            let mut events = task.events.iter().rev();
-            events.find_map(|event| match &event.body {
-                Body::Taken(taken) if Row::id_of(&taken.row) == row => {
-                    Some((event.at, taken.leaves.as_deref(), &taken.said.joins))
-                }
-                Body::WentBack(back) if back.row == row => {
-                    Some((event.at, Some(back.leaves.as_str()), &None))
-                }
-                _ => None,
-            })
-        };
-        let leaves = |(at, left, _): (At, Option<&str>, &Option<String>)| {
-            at > running.since && left == Some(&running.conversation)
-        };
-        let Some(own) = last(row) else {
-            return false;
-        };
-        let first = own.2.as_deref().filter(|first| {
-            // The rows of a piece whose first one was let go begin with nothing.
-            *first != row && task.row_takes.contains_key(*first)
-        });
-        leaves(own) || (own.0 > running.since && first.and_then(last).is_some_and(leaves))
+        let running = self.roster.running.get(session);
+        running.is_some_and(|running| task.leaves_for(row, running))
     }
 
     /// Whether the chat of `member` can go on with `row` in a conversation that is stored.

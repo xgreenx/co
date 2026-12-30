@@ -47,9 +47,12 @@ use co_fixtures::{
         session,
     },
 };
-use co_messages::messages::record::{
-    ByItself,
-    MessageId,
+use co_messages::{
+    envelope::Received,
+    messages::record::{
+        ByItself,
+        MessageId,
+    },
 };
 use co_store::{
     action::Action,
@@ -1027,6 +1030,10 @@ impl exchange::Chats for Chats {
     }
 
     fn read_since(&self, _: &str, _: At) -> Result<Vec<MessageId>, Refusal> {
+        Ok(Vec::new())
+    }
+
+    fn messages(&self, _: &[MessageId]) -> Result<Vec<Received>, Refusal> {
         Ok(Vec::new())
     }
 

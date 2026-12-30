@@ -60,6 +60,7 @@ use co_messages::{
         Buttons,
         fixed::Look,
     },
+    envelope::Received,
     members::{
         KeptStaff,
         Staff,
@@ -280,6 +281,11 @@ impl LiveLooks {
         at: At,
     ) -> Result<Vec<MessageId>, Refusal> {
         self.room.read_beside(duty, session, at)
+    }
+
+    /// The messages `ids` as a session receives them.
+    pub fn received(&self, ids: &[MessageId]) -> Result<Vec<Received>, Refusal> {
+        self.room.received(ids, &self.staff.reach()?.directory)
     }
 
     /// The company over the daemon's own mailroom, by the settings `set`.

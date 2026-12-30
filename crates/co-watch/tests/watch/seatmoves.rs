@@ -24,8 +24,17 @@ use co_fixtures::tasks::{
 };
 use co_ledger::times::Waits;
 use co_messages::{
+    envelope::Received,
     members::KeptStaff,
-    messages::record::MessageId,
+    messages::{
+        WatcherNotice,
+        record::{
+            MessageId,
+            Record,
+            Wake,
+        },
+    },
+    msg::runs::Sitting as _,
 };
 use co_store::{
     action::Action,
@@ -135,6 +144,10 @@ impl Chats for AtRest {
     }
 
     fn read_since(&self, _: &str, _: At) -> Result<Vec<MessageId>, Refusal> {
+        Ok(Vec::new())
+    }
+
+    fn messages(&self, _: &[MessageId]) -> Result<Vec<Received>, Refusal> {
         Ok(Vec::new())
     }
 
@@ -249,6 +262,33 @@ impl Case {
         let name = TALKS.iter().find(|one| one.0 == session).map(|one| one.1);
         let name = name.ok_or("it is no chat of these")?;
         self.seats.taken_from(session, name, Some(URL))
+    }
+
+    /// A message with `text` lies at `action`.
+    fn waits(&self, action: &Action, text: &str) -> Outcome {
+        let room = &self.seats.desk.room;
+        let id = room.read(|mailroom| mailroom.next_id());
+        let notice = WatcherNotice {
+            address: FIRST.to_owned(),
+            to: vec![FIRST.to_owned()],
+            text: text.to_owned(),
+            at: NOW.parse()?,
+            wake: Wake::Now,
+        };
+        room.add(vec![Record::Sent(notice.sent(id).at_piece(action))])?;
+        Ok(())
+    }
+
+    /// What waits at the review and the chat of the peer would read now.
+    fn reads_at_review(&self) -> Outcome<Vec<String>> {
+        let sits = self.seats.takes().sits();
+        let runners = self.seats.duty.staff.runs(sits.as_deref())?;
+        self.seats.desk.knows(runners);
+        Ok(self.seats.desk.room.read(|mailroom| {
+            let unread = mailroom.inbox(FIRST).unread();
+            let there = unread.filter(|sent| sent.text.ends_with(" the take"));
+            there.map(|sent| sent.text.clone()).collect()
+        }))
     }
 
     /// The chat of `next` goes on with its row, which it took.
@@ -528,5 +568,26 @@ fn no_review_is_taken_while_a_row_waits_for_its_conversation() -> Outcome {
     );
     case.seats.ahead.waits(None);
     assert!(case.takes(FIRST)?.moves);
+    Ok(())
+}
+
+/// Breaks: have the conversation that a reader leaves read what waits at its review; or nobody, once the chat is there.
+#[test]
+fn what_waits_at_a_review_is_read_in_the_conversation_of_that_review() -> Outcome {
+    let mut case = Case::open()?;
+    let review = Action::review("developer", pull(URL).into());
+    case.seats.is(FIRST, "developer", Presence::Idle);
+    case.seats.called();
+    case.waits(&review, "before the take")?;
+    assert_eq!(case.reads_at_review()?, [""; 0]);
+    assert!(case.takes(FIRST)?.moves);
+    assert_eq!(case.reads_at_review()?, [""; 0], "it is not there yet");
+    case.waits(&review, "after the take")?;
+    assert_eq!(case.reads_at_review()?, [""; 0]);
+    assert_eq!(case.pass(1)?.len(), 1);
+    assert_eq!(
+        case.reads_at_review()?,
+        ["before the take", "after the take"]
+    );
     Ok(())
 }

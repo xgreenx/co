@@ -40,9 +40,13 @@ use co_store::{
         TaskQuestions,
         TellsQuestions,
     },
+    roster::Directory,
 };
 
-use crate::msg::decisions::LogEnd;
+use crate::{
+    envelope::Received,
+    msg::decisions::LogEnd,
+};
 
 use super::{
     mailroom::{
@@ -335,6 +339,21 @@ impl Room {
             }
         }
         Ok(beside)
+    }
+
+    /// The messages `ids` as a session receives them, by the names of `directory`; without those that the log does not hold.
+    pub fn received(
+        &self,
+        ids: &[MessageId],
+        directory: &Directory,
+    ) -> Result<Vec<Received>, Refusal> {
+        let mut received = Vec::new();
+        for id in ids {
+            if let Some(sent) = self.message(*id)? {
+                received.push(Received::of(&sent, directory).map_err(Refusal::of)?);
+            }
+        }
+        Ok(received)
     }
 
     /// The message `id`, read from the log; none where it holds none.

@@ -589,7 +589,7 @@ impl Seats {
     }
 
     /// What gives the seats.
-    fn takes(&self) -> SeatTakes {
+    pub(crate) fn takes(&self) -> SeatTakes {
         SeatTakes {
             board: self.duty.board.clone(),
             sends: WatcherSends {
@@ -3122,7 +3122,11 @@ fn whoever_takes_a_review_has_its_ask_a_lead_too() {
         let action = taken.action.expect("an action");
         assert_eq!(action.role.as_str(), role);
         let session = Some(member.to_owned());
-        let runners = seats.desk.staff.runs(Some(&[Sits { action, session }]));
+        let runners = seats.desk.staff.runs(Some(&[Sits {
+            action,
+            session,
+            ahead: false,
+        }]));
         seats.desk.knows(runners.expect("who runs what"));
         assert_eq!(seats.open(member), 1, "{role}");
     }
