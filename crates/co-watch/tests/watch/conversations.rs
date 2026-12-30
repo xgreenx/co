@@ -10,7 +10,11 @@ use co_core::{
     Home,
     daemon::StoreId,
 };
-use co_fixtures::tasks::TaskFolder;
+use co_fixtures::tasks::{
+    TaskFolder,
+    URL,
+    pull,
+};
 use co_store::{
     action::{
         Action,
@@ -18,7 +22,10 @@ use co_store::{
     },
     roster::Roster,
 };
-use co_watch::conversations::Conversations;
+use co_watch::conversations::{
+    Conversations,
+    Place,
+};
 use tempfile::TempDir;
 
 /// The staff log: a chat was given a row, then a review in another conversation.
@@ -73,7 +80,7 @@ fn a_conversation_tells_its_place_its_size_and_the_end_of_its_cache()
     };
     let told = format!(
         "{bell}:\n- in no chat, kept as {menu}; {}\n- conversation 7d0c1f9e-5b2a-4c3d-8e4f-000000000001, in the chat of \
-         dev-9 since 2026-12-17T10:00:00+00:00, which runs another one now; {}",
+         dev-9 since 2026-12-17T10:00:00+00:00, which does not run it now; {}",
         read(80_000),
         read(70_000)
     );
@@ -98,5 +105,55 @@ fn a_conversation_tells_its_place_its_size_and_the_end_of_its_cache()
         "developer/review/acme/shop#7",
     ];
     assert_eq!(open, all);
+    Ok(())
+}
+
+/// Breaks: look for a review by one name of its change alone; or tell a conversation that was given it by both since the
+/// second time.
+#[test]
+fn a_review_is_found_by_both_names_of_its_change() -> Result<(), Box<dyn Error>> {
+    let (home, build, folder) = (TempDir::new()?, TempDir::new()?, TaskFolder::open());
+    let task = folder.staffed().id;
+    folder.numbers(&task, "local_developer");
+    let link = Action::review("developer", pull(URL).into());
+    let number: Action = "developer/review/C-0001".parse()?;
+    let holds = |hour: u8, conversation: &str, actions: &[&Action]| {
+        let actions: Vec<String> =
+            actions.iter().map(|one| format!("\"{one}\"")).collect();
+        format!(
+            r#"{{"v": 1, "kind": "holds", "at": "2026-12-17T{hour}:00:00+00:00", "session": "local_{conversation}", "conversation": "{conversation}", "actions": [{}]}}"#,
+            actions.join(", ")
+        )
+    };
+    let staff = [
+        holds(10, "c-1", &[&number]),
+        holds(11, "c-2", &[&link]),
+        holds(12, "c-1", &[&number, &link]),
+    ];
+    let roster: Roster = staff.join("\n").parse()?;
+    let home = Home::at(home.path());
+    let id = StoreId::of(home.path())?;
+    let conversations = Conversations::of(&home, &id, &Build::at(build.path()))?;
+    let store = folder.store().reading();
+    let mut endings = Endings::of(store);
+    for name in [&number, &link] {
+        let held = conversations.held(&roster, &mut endings, name)?;
+        assert_eq!(held.action, link);
+        let told: Vec<(&str, String)> = held
+            .known_by
+            .iter()
+            .filter_map(|one| match &one.place {
+                Place::Chat {
+                    conversation,
+                    since,
+                    ..
+                } => Some((conversation.as_str(), since.to_string())),
+                Place::Store(_) => None,
+            })
+            .collect();
+        let since = |hour: u8| format!("2026-12-17T{hour}:00:00+00:00");
+        assert_eq!(told, [("c-2", since(11)), ("c-1", since(10))], "{name}");
+    }
+    assert_eq!(conversations.open(store, &roster)?.len(), 1);
     Ok(())
 }
