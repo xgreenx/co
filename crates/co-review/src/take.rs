@@ -3,6 +3,7 @@
 
 use co_core::{
     CODE_OWNER,
+    ChangeName,
     CompanyRoles,
     MANAGER,
     REVIEWER,
@@ -22,7 +23,10 @@ use co_store::{
         Roster,
         Session,
     },
-    task::Task,
+    task::{
+        Of,
+        Task,
+    },
 };
 
 use crate::{
@@ -73,6 +77,9 @@ pub trait Takes {
     /// across more than one repo.
     fn row_refusal(&self, row: &Row, role: &str) -> Option<Refusal>;
 
+    /// Why a link gives nobody `row`: it goes with the other rows of the request `change` to whoever takes it.
+    fn goes_whole(&self, row: &str, change: &ChangeName) -> Refusal;
+
     /// Why a take refuses `taker` every row of the task: a closed or paused task, another role held in it, or a peer bound
     /// to review an author.
     fn member_refusal(&self, taker: &Taker<'_>) -> Option<Refusal>;
@@ -109,6 +116,14 @@ impl Takes for Task {
             )));
         }
         None
+    }
+
+    fn goes_whole(&self, row: &str, change: &ChangeName) -> Refusal {
+        let rows = self.rows_of(change, Of::Any).join(", ");
+        let id = &self.id;
+        Refusal::new(format!(
+            "{change} goes with its rows {rows} to whoever takes them: `co take {id} {row}` gives them together."
+        ))
     }
 
     fn member_refusal(&self, taker: &Taker<'_>) -> Option<Refusal> {

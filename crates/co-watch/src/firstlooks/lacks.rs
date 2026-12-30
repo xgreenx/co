@@ -174,6 +174,7 @@ impl LacksTold {
                 continue;
             };
             let mut now = BTreeSet::new();
+            let mut of_author = BTreeSet::new();
             let mut new: BTreeMap<Reader, Vec<&Lack>> = BTreeMap::new();
             for lack in &awaits.lacks {
                 let Some(reader) = awaits.reader(lack) else {
@@ -183,17 +184,19 @@ impl LacksTold {
                 if !told.contains(&known) {
                     new.entry(reader).or_default().push(lack);
                 }
-                now.insert(known);
+                match reader {
+                    Reader::Author => of_author.insert(known),
+                    Reader::Merger | Reader::Manager => now.insert(known),
+                };
             }
-            if !first && !new.is_empty() {
+            if !of_author.is_empty() || !new.is_empty() {
                 let hearers = Hearers::of(&pr, staff, limits)?;
-                if hearers.let_go {
-                    let untold = new.remove(&Reader::Author).unwrap_or_default();
-                    let untold: BTreeSet<Known> =
-                        untold.into_iter().map(|lack| awaits.known(lack)).collect();
-                    now.retain(|known| !untold.contains(known));
+                // Whoever takes it knows nothing of what its author was told.
+                match hearers.let_go {
+                    true => drop(new.remove(&Reader::Author)),
+                    false => now.append(&mut of_author),
                 }
-                for (reader, new) in new {
+                for (reader, new) in new.into_iter().filter(|_| !first) {
                     let to = match reader {
                         Reader::Author => hearers.author.as_deref(),
                         Reader::Merger => Some(hearers.lead.as_str()),

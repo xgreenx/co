@@ -1112,7 +1112,8 @@ fn nobody_is_told_to_mend_the_request_of_an_outside_author() {
     assert_eq!(desk.hears(&mut told, lacking("", &[by_hand])).len(), 1);
 }
 
-/// Breaks: tell the author who was just told that somebody else goes on; or count it as told, and who takes it never hears.
+/// Breaks: tell the author who was just told that somebody else goes on; or count it as told, from then or from before, and
+/// who takes it never hears.
 #[test]
 fn what_a_let_go_request_lacks_is_told_to_who_takes_it() {
     let desk = Desk::open();
@@ -1131,8 +1132,16 @@ fn what_a_let_go_request_lacks_is_told_to_who_takes_it() {
     let failed = [(Mover::Author(Does::Mend), "these checks failed: tests")];
     let heard = desk.hears(&mut told, lacking("", &failed));
     assert_eq!(heard, Vec::<(String, String)>::new());
+    writes(taken.clone().into());
+    let to_author = |told: &mut LacksTold| {
+        let heard = desk.hears(told, lacking("", &failed)).into_iter();
+        heard.map(|(to, _)| to).collect::<Vec<String>>()
+    };
+    assert_eq!(to_author(&mut told), ["local_developer"]);
+    // What its author was told before the let-go is news to whoever takes it, and one message tells it.
+    writes(LetGo::new().left.into());
+    assert_eq!(to_author(&mut told), Vec::<String>::new());
     writes(taken.into());
-    let heard = desk.hears(&mut told, lacking("", &failed));
-    let to: Vec<&str> = heard.iter().map(|(to, _)| to.as_str()).collect();
-    assert_eq!(to, ["local_developer"]);
+    assert_eq!(to_author(&mut told), ["local_developer"]);
+    assert_eq!(to_author(&mut told), Vec::<String>::new());
 }

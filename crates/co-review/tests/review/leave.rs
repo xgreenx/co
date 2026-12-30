@@ -12,6 +12,7 @@ use std::{
 };
 
 use co_core::{
+    Assigned,
     Body,
     ChangeName,
     Decision,
@@ -600,6 +601,48 @@ fn a_request_sent_back_goes_to_whoever_is_free() -> Outcome {
         .collect();
     assert_eq!(rows, ["A", "D"].into());
     assert_eq!(task.row_lefts["A"].left, "answer the changes");
+    Ok(())
+}
+
+/// Breaks: let a member link a request that goes with two rows, and it takes one of them alone; or let the link of another
+/// request take one of the two.
+#[test]
+fn a_link_takes_no_row_out_of_a_request_sent_back() -> Outcome {
+    let (desk, handed) = sent_back("dev-9", true)?;
+    assert_eq!(handed, HandedOver::Now);
+    let assigned = Assigned {
+        role: "developer".to_owned(),
+        member: "local_dev-10".to_owned(),
+        name: "dev-10".to_owned(),
+        repo: None,
+        reviews: String::new(),
+    };
+    desk.write_to(&desk.task, "manager", assigned)?;
+    // Either row brings the other.
+    let takes = ["A", "D"].map(|row| format!("`co take {} {row}`", desk.id()));
+    let names_take = |why: &str| takes.iter().any(|take| why.contains(take));
+    for member in ["dev-9", "dev-10"] {
+        let refused = desk
+            .co(member)
+            .may_link(&desk.task, &pull(pr!(21)))
+            .refused();
+        assert!(names_take(&refused), "{member}: {refused}");
+    }
+
+    let other = pull(pr!(22));
+    let link = PrLinked {
+        url: other.clone().into(),
+        author: String::new(),
+    };
+    desk.write_to(&desk.task, "dev-10", link)?;
+    let mut co = desk.co("dev-10");
+    let row = co.open_row(desk.id(), "A")?;
+    let RowOfPr::Untaken(_, why) = co.row_of(desk.id(), &other, Some(row))? else {
+        return Err("the link took A out of the request".into());
+    };
+    assert!(names_take(&why.to_string()), "{why}");
+    let task = desk.store().load(&desk.task)?;
+    assert!(task.is_let_go(&ChangeName::from(pull(pr!(21)))));
     Ok(())
 }
 
