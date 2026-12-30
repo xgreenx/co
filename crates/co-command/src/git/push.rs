@@ -370,6 +370,21 @@ pub enum Would {
     Fail(Done),
 }
 
+/// What `git remote -v` printed.
+struct Remotes(Done);
+
+impl Remotes {
+    /// Each address that a push to the remote `name` goes to; none where no such remote has one.
+    fn push_addresses(&self, name: &str) -> Vec<String> {
+        String::from_utf8_lossy(&self.0.stdout)
+            .lines()
+            .filter_map(|line| line.strip_suffix(" (push)")?.split_once('\t'))
+            .filter(|(named, _)| *named == name)
+            .map(|(_, address)| address.to_owned())
+            .collect()
+    }
+}
+
 impl GitShim<'_> {
     /// What the push `call`, whose words are `push`, would do, asked of git, the remote and the clone's hook. Nothing is
     /// sent.
@@ -432,8 +447,7 @@ impl GitShim<'_> {
         Ok(())
     }
 
-    /// Each address that the push `call` goes to where it names `remote`, or git's own choice for none. A text that is no
-    /// remote of the clone is the address itself.
+    /// Each address that the push `call` goes to where it names `remote`, or git's own choice for none, as git rewrites it.
     fn push_addresses(
         &self,
         call: &GitCall,
@@ -445,12 +459,36 @@ impl GitShim<'_> {
         };
         let asks = ["remote", "get-url", "--push", "--all", "--", &remote];
         let told = self.ask(call, &asks)?;
-        Ok(match told.succeeded() {
-            true => String::from_utf8_lossy(&told.stdout)
-                .lines()
-                .map(str::to_owned)
-                .collect(),
-            false => vec![remote],
+        if told.succeeded() {
+            let told = String::from_utf8_lossy(&told.stdout);
+            return Ok(told.lines().map(str::to_owned).collect());
+        }
+        self.unsaved_addresses(call, remote)
+    }
+
+    /// Each address that the push `call` goes to for `remote`, which the clone's own settings do not name: a remote of the
+    /// call or of the user's settings, or else an address. `git remote get-url` knows neither.
+    fn unsaved_addresses(
+        &self,
+        call: &GitCall,
+        remote: String,
+    ) -> Result<Vec<String>, GitShimError> {
+        let known = Remotes(self.ask(call, &["remote", "-v"])?);
+        let addresses = known.push_addresses(&remote);
+        if !addresses.is_empty() {
+            return Ok(addresses);
+        }
+        // git tells the address that it makes of a text only for a remote, so the text is given to one that has no other.
+        let mut free = "co-asks".to_owned();
+        while !known.push_addresses(&free).is_empty() {
+            free.push('-');
+        }
+        let asked = format!("remote.{free}.url={remote}");
+        let told = Remotes(self.ask(call, &["-c", &asked, "remote", "-v"])?);
+        let addresses = told.push_addresses(&free);
+        Ok(match addresses.is_empty() {
+            true => vec![remote],
+            false => addresses,
         })
     }
 
