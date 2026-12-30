@@ -210,7 +210,6 @@ impl Company<'_, Store> {
         on_behalf: Option<&str>,
     ) -> Result<ToAnswer, CompanyError> {
         let log = AnswerLog::of(self.store, task_id.as_str(), pr)?;
-        let of = &self.session.id;
         let who = self.answerer(self.reviewer(pr, on_behalf)?.act);
         if let (Some(then), Some(now)) = (log.traced(who, earlier), log.traced(who, now))
         {
@@ -219,7 +218,7 @@ impl Company<'_, Store> {
             }
         }
         if let (Some(then), Some(now)) =
-            (log.sides_put(of, earlier), log.sides_put(of, now))
+            (log.sides_put(who, earlier), log.sides_put(who, now))
         {
             for put in &mut to_answer.bonds {
                 let side = put.number.checked_sub(1).and_then(|at| now.get(at));

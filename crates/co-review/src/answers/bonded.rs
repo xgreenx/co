@@ -458,12 +458,14 @@ impl AskedPoint {
 }
 
 impl AnswerLog {
-    /// The other sides that were put last to `session` at `sha`; none where none was.
-    pub(crate) fn sides_put(&self, session: &str, sha: &Sha) -> Option<&Vec<AskedPoint>> {
+    /// The other sides that were put last to `who` at `sha`; none where none was.
+    pub(crate) fn sides_put(
+        &self,
+        who: Answerer<'_>,
+        sha: &Sha,
+    ) -> Option<&Vec<AskedPoint>> {
         self.0.iter().rev().find_map(|row| match &row.body {
-            RowBody::SidesPut { points, .. }
-                if row.session == session && row.sha == *sha =>
-            {
+            RowBody::SidesPut { points, .. } if who.wrote(row) && row.sha == *sha => {
                 Some(points)
             }
             _ => None,

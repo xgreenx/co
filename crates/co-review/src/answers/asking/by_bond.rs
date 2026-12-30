@@ -124,8 +124,9 @@ impl Company<'_, Store> {
             return Ok(sides);
         }
         let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
-        let points = log.open_to(self.answerer(asker.act), sides);
-        let put = log.sides_put(&self.session.id, at.sha);
+        let who = self.answerer(asker.act);
+        let points = log.open_to(who, sides);
+        let put = log.sides_put(who, at.sha);
         if points.is_empty() || put == Some(&points) {
             return Ok(points);
         }
@@ -133,7 +134,7 @@ impl Company<'_, Store> {
             role: asker.role.clone(),
             points: points.clone(),
         };
-        let row = self.row(at, row);
+        let row = self.answer_row(at, asker, row);
         self.store.write(|write| {
             write.add_answers(at.task_id, slice::from_ref(&row), "sides-put")
         })?;
@@ -152,7 +153,8 @@ impl Company<'_, Store> {
         let (at, mut part): (AskedAt<'_>, Part) = (texts.at, Part::default());
         let mut given = asked.typed.map_or(&[][..], |typed| typed.bonds());
         let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
-        let put = log.sides_put(&self.session.id, at.sha).cloned();
+        let who = self.answerer(asker.act);
+        let put = log.sides_put(who, at.sha).cloned();
         if put.is_none() && !given.is_empty() {
             part.said = "no other side was put to you at this head before, so no answer about one is recorded\n".to_owned();
             given = &[];
@@ -183,7 +185,7 @@ impl Company<'_, Store> {
                 part.takes(&mut answers, *number, answer);
             }
         }
-        let open = log.open_to(self.answerer(asker.act), points.clone());
+        let open = log.open_to(who, points.clone());
         let numbered = (1..).zip(&points);
         let compared = numbered
             .filter(|(number, point)| {
@@ -192,7 +194,7 @@ impl Company<'_, Store> {
             .map(|(number, _)| number)
             .collect();
         // A verdict given anew with the same file repeats its answers.
-        let before = log.sides_answered(self.answerer(asker.act));
+        let before = log.sides_answered(who);
         let new = answers.into_values();
         let answers: Vec<SideAnswered> =
             new.filter(|answer| !before.contains(&answer)).collect();
