@@ -1876,6 +1876,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
     const NAME: &'static str = "calls";
     const EVERY: Duration = EVERY;
     const PAUSE: Duration = PAUSE;
+    /// It reads the seats that the others wait for.
+    const WAITS: bool = false;
     type Told = CallsTold;
     type Error = PassError;
 

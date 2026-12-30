@@ -113,7 +113,7 @@ use crate::{
         post::Conversation,
     },
 };
-pub(crate) use filtered::Reads;
+use filtered::Filtered as _;
 use outbox::Outbox;
 
 /// What a member reads whose message or mark ended a question's ask, but not the question.
@@ -204,7 +204,7 @@ impl Command for MsgArgs {
                     home: &desk.home,
                     session: &desk.session,
                     conversation,
-                    filtered: company.reads() != Reads::Out,
+                    filtered: company.has_hooks() && io::stdout().filtered(),
                     out: &mut *ctx.out,
                 })?;
                 if let Some(to) = to {
@@ -234,12 +234,10 @@ impl Company<'_> {
         }
     }
 
-    /// What the session that ran the command reads whole of what it prints.
-    pub(crate) fn reads(&self) -> Reads {
-        match self.env().0.contains_key(OsStr::new(CLAUDE_CHILD)) {
-            true => Reads::of(&io::stdout(), &io::stderr()),
-            false => Reads::Out,
-        }
+    /// Whether the caller runs in a Claude Code session, whose hooks bring it its unread messages: a member in another
+    /// program and a terminal have none.
+    pub(crate) fn has_hooks(&self) -> bool {
+        self.env().0.contains_key(OsStr::new(CLAUDE_CHILD))
     }
 }
 

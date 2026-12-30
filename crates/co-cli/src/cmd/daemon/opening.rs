@@ -52,6 +52,8 @@ use co_watch::{
     },
     conversations::exchange::{
         Came,
+        LaidCalls,
+        Marks,
         Opened,
         Opens,
     },
@@ -61,6 +63,7 @@ use crate::{
     Company,
     cmd::{
         company::seat::{
+            Keeps,
             Prints,
             SeatArgs,
         },
@@ -169,7 +172,7 @@ impl Reader {
         came: Came<'_>,
         taken: Taken,
         owed: &[Owed],
-    ) -> Result<Opened<'static>, Refusal> {
+    ) -> Result<Opened, Refusal> {
         let owed = match taken.action.clone().map(NamedAction::Key) {
             Some(at) => Company::owes(&at, owed),
             None => String::new(),
@@ -193,23 +196,34 @@ impl Reader {
             .in_chat(seat, came.folder.into());
         let Prints { calls, keeps } =
             SeatArgs::opened((&place, &self.store), (taken, &owed))?;
+        let parts = calls.iter().flat_map(|call| SeenPart::marks(&call.printed));
+        let look = keeps.map(|keeps| serde_json::to_string(&keeps));
+        let marks = Marks {
+            parts: parts.collect(),
+            look: look.transpose().map_err(Refusal::of)?,
+            ..Marks::default()
+        };
+        Ok(Opened { calls, marks })
+    }
+
+    /// Writes down that the chat that `came` to a review holds what `laid` tells of.
+    pub fn lands(&self, came: Came<'_>, laid: &LaidCalls) -> Result<(), Refusal> {
+        let place = Company::new(&self.env, self.build.clone(), SystemClock);
         let conversation: Conversation =
             came.conversation.parse().map_err(Refusal::of)?;
         let seen = Seen::of(place.home()?, &conversation);
-        let printed: Vec<String> =
-            calls.iter().map(|call| call.printed.clone()).collect();
-        let lands = move |length: u64| {
-            for printed in &printed {
-                for part in SeenPart::printed(printed, length) {
-                    seen.add(&part).map_err(Refusal::of)?;
-                }
-            }
-            keeps.map_or(Ok(()), |keeps| keeps.write().map_err(Refusal::of))
+        for mark in &laid.marks.parts {
+            let part = SeenPart {
+                mark: mark.clone(),
+                length: laid.length,
+            };
+            seen.add(&part).map_err(Refusal::of)?;
+        }
+        let Some(look) = &laid.marks.look else {
+            return Ok(());
         };
-        Ok(Opened {
-            calls,
-            lands: Box::new(lands),
-        })
+        let keeps: Keeps = serde_json::from_str(look).map_err(Refusal::of)?;
+        keeps.write().map_err(Refusal::of)
     }
 }
 
@@ -226,13 +240,13 @@ pub struct TakesReviews {
 }
 
 impl Opens for TakesReviews {
-    fn opens(&self, came: Came<'_>) -> Result<Opened<'_>, Refusal> {
+    fn opens(&self, came: Came<'_>) -> Result<Opened, Refusal> {
         let Act::Review { change, .. } = &came.action.act else {
-            return Ok(Opened::nothing());
+            return Ok(Opened::default());
         };
         let roster = self.reader.store.reading().roster()?;
         let Some(member) = roster.by_session(came.session) else {
-            return Ok(Opened::nothing());
+            return Ok(Opened::default());
         };
         let session: CompanySession = came.session.parse().map_err(Refusal::of)?;
         let asking = Asking {
@@ -255,20 +269,18 @@ impl Opens for TakesReviews {
         let at = taken.action.clone().map(NamedAction::Key);
         let owed = at.map(|at| self.runs.answer(&asking, at)).transpose()?;
         let owed = owed.unwrap_or_default();
-        let Opened { calls, lands } = self.seat.during(asking, conversation, || {
+        let mut opened = self.seat.during(asking, conversation, || {
             self.reader.takes(came, taken, &owed)
         })?;
-        let session = came.session.to_owned();
-        let lands = move |length: u64| {
-            if let Some(at) = arrival {
-                self.seats.arrives(session, at);
-            }
-            lands(length)
-        };
-        Ok(Opened {
-            calls,
-            lands: Box::new(lands),
-        })
+        opened.marks.arrived = arrival;
+        Ok(opened)
+    }
+
+    fn lands(&self, came: Came<'_>, laid: &LaidCalls) -> Result<(), Refusal> {
+        if let Some(at) = laid.marks.arrived {
+            self.seats.arrives(came.session.to_owned(), at);
+        }
+        self.reader.lands(came, laid)
     }
 }
 
@@ -286,12 +298,8 @@ pub struct WithRules<O> {
 }
 
 impl<O> WithRules<O> {
-    /// The texts for the chat that `came`, whose action `calls` open, and the name of its conversation.
-    fn reads(
-        &self,
-        came: Came<'_>,
-        calls: &[ShownCall],
-    ) -> Result<(Conversation, Vec<Reads>), Refusal> {
+    /// The texts for the chat that `came`, whose action `calls` open.
+    fn reads(&self, came: Came<'_>, calls: &[ShownCall]) -> Result<Vec<Reads>, Refusal> {
         let conversation: Conversation =
             came.conversation.parse().map_err(Refusal::of)?;
         let store = self.store.reading();
@@ -306,39 +314,42 @@ impl<O> WithRules<O> {
             _ => calls.iter().map(ToolCall::from).collect(),
         };
         if calls.is_empty() {
-            return Ok((conversation, Vec::new()));
+            return Ok(Vec::new());
         }
         let roster = store.roster()?;
         let role = roster.by_session(came.session);
         let role = role.map(|member| member.role.as_str());
         let table = Table::of(&self.build)?.for_role(role);
-        let reads = Lines::of(&self.home).reads(&table, &conversation, &calls);
-        Ok((conversation, reads))
+        Ok(Lines::of(&self.home).reads(&table, &conversation, &calls))
     }
 }
 
 impl<O: Opens> Opens for WithRules<O> {
-    fn opens(&self, came: Came<'_>) -> Result<Opened<'_>, Refusal> {
-        let Opened { calls, lands } = self.opens.opens(came)?;
-        let (conversation, reads) = match self.reads(came, &calls) {
+    fn opens(&self, came: Came<'_>) -> Result<Opened, Refusal> {
+        let Opened { calls, mut marks } = self.opens.opens(came)?;
+        let reads = match self.reads(came, &calls) {
             Ok(read) => read,
             Err(why) => {
                 tracing::warn!(session = came.session, action = %came.action, %why, "a chat reads its rules itself");
-                return Ok(Opened { calls, lands });
+                return Ok(Opened { calls, marks });
             }
         };
         let (rules, texts): (Vec<String>, Vec<ShownCall>) =
             reads.into_iter().map(|read| (read.rule, read.call)).unzip();
-        let lines = Lines::of(&self.home);
-        let lands = move |length: u64| {
-            for rule in &rules {
-                lines.mark(&conversation, rule)?;
-            }
-            lands(length)
-        };
+        marks.rules = rules;
         Ok(Opened {
             calls: texts.into_iter().chain(calls).collect(),
-            lands: Box::new(lands),
+            marks,
         })
+    }
+
+    fn lands(&self, came: Came<'_>, laid: &LaidCalls) -> Result<(), Refusal> {
+        let conversation: Conversation =
+            came.conversation.parse().map_err(Refusal::of)?;
+        let lines = Lines::of(&self.home);
+        for rule in &laid.marks.rules {
+            lines.mark(&conversation, rule)?;
+        }
+        self.opens.lands(came, laid)
     }
 }

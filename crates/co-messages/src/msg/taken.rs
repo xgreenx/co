@@ -2,10 +2,7 @@
 //! the sender finds it in `co next`.
 
 use std::{
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
+    collections::BTreeSet,
     fmt,
 };
 
@@ -38,6 +35,7 @@ use crate::{
     envelope::MessageId,
     messages::{
         WatcherNotice,
+        left_open::Owed,
         mailroom::Mailroom,
         record::{
             Read,
@@ -164,27 +162,33 @@ impl Mailroom {
     }
 }
 
-impl WatcherSends {
-    /// Who asked what each of `answers` answers, by the answer's id, as they stand on the staff now.
-    pub fn askers<'a>(
-        &self,
-        answers: impl IntoIterator<Item = &'a Sent>,
-    ) -> Result<BTreeMap<MessageId, String>, NoticeError> {
-        let directory = self.staff.reach()?.directory;
-        let mut askers = BTreeMap::new();
-        for answer in answers {
-            let asked = answer.reply.filter(|_| answer.answer);
-            let asked = asked.map(|id| self.room.message(id)).transpose()?;
-            if let Some(asked) = asked.flatten() {
-                let asker = directory.heir(&asked.sender).to_owned();
-                askers.insert(answer.id, asker);
-            }
+impl Mailroom {
+    /// What is told at `at` of `sent`, which lies at `action` that is over: its sender hears that nobody answered it, or read it.
+    /// It opens to its sender alone, so a lead of the task who hears it in their place reads its words here.
+    fn unread_there(&self, action: &Action, sent: &Sent, at: At) -> WatcherNotice {
+        let (id, from) = (sent.id, called(sent.sender_name()));
+        let what = match self.is_open(id) {
+            true => format!(
+                "nobody answered {id} from {from} there. Is it still needed? Then ask the team lead of its task."
+            ),
+            false => format!(
+                "nobody read {id} from {from} there. Does it still count? Then send it to the team lead of its task."
+            ),
+        };
+        let text = format!("{action} is over, and {what}");
+        let notice = WatcherNotice::to_member(&sent.sender, text, at, Wake::Now);
+        let mut notice = self.of_asked(notice, sent);
+        let is_lead = |to: &String| *to != sent.sender && self.is_led_by(action, to);
+        if notice.to.iter().all(is_lead) {
+            notice.text += &Owed::from(sent).to_string();
         }
-        Ok(askers)
+        notice
     }
+}
 
-    /// Ends what waits at each action of `over`, which nobody works on: of an ask its sender hears that nobody answered it, of
-    /// an answer the one who asked where to read it, and of any other message its sender that nobody read it.
+impl WatcherSends {
+    /// Ends what waits at each action of `over`, which nobody works on: its sender hears that nobody answered it, or read it. A
+    /// lead who hears so in the place of a worker reads its words there.
     pub fn end_at(&self, over: &BTreeSet<Action>) -> Result<(), NoticeError> {
         let at: At = self.clock.now().into();
         let waiting = |mailroom: &Mailroom| -> Vec<(Action, Sent)> {
@@ -196,7 +200,6 @@ impl WatcherSends {
         if waits.is_empty() {
             return Ok(());
         }
-        let askers = self.askers(waits.iter().map(|(_, sent)| sent))?;
         let records = |mailroom: &Mailroom| -> Vec<Record> {
             let (mut ended, mut told) = (Vec::new(), Vec::new());
             let unrun = mailroom.unrun().into_iter();
@@ -206,33 +209,8 @@ impl WatcherSends {
             {
                 let id = sent.id;
                 let is_ask = mailroom.is_open(id);
-                let (to, what) = match (askers.get(&id), is_ask) {
-                    (_, true) => (
-                        &sent.sender,
-                        format!(
-                            "nobody answered {id} there. Do you still need it? Then ask the team lead of its task."
-                        ),
-                    ),
-                    (Some(asker), false) => (
-                        asker,
-                        format!(
-                            "nobody read {id} there, which answers what was asked from there: `co msg show {id}`."
-                        ),
-                    ),
-                    (None, false) => (
-                        &sent.sender,
-                        format!(
-                            "nobody read {id} there. Does it still count? Then send it to the team lead of its task."
-                        ),
-                    ),
-                };
-                if to != WATCHER {
-                    let text = format!("{action} is over, and {what}");
-                    let notice = WatcherNotice::to_member(to, text, at, Wake::Now);
-                    told.push(match to == &sent.sender {
-                        true => mailroom.of_asked(notice, sent),
-                        false => mailroom.beside(notice, action),
-                    });
+                if sent.sender != WATCHER {
+                    told.push(mailroom.unread_there(action, sent, at));
                 }
                 ended.push(match is_ask {
                     true => Record::Taken(Taken {

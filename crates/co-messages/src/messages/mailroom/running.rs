@@ -71,9 +71,9 @@ pub struct Runners {
     works: BTreeMap<ChangeName, Action>,
     /// The workers whose chats change their conversation: none of them is written to by name.
     workers: BTreeSet<String>,
-    /// The lead of each open task.
+    /// Who leads each open task now.
     leads: BTreeMap<TaskId, String>,
-    /// Every team lead.
+    /// Who hears what is of no task.
     all_leads: Vec<String>,
 }
 
@@ -126,7 +126,7 @@ impl Runners {
         self.leads.insert(task, lead.into());
     }
 
-    /// Notes all team leads, who hear what is of no task.
+    /// Notes who hears what is of no task: the team leads at work, or a manager for them.
     pub fn all_leads(&mut self, leads: Vec<String>) {
         self.all_leads = leads;
     }
@@ -279,11 +279,18 @@ impl Mailroom {
 
     /// `notice`, which is for one member, of the piece `action`, which that member may not work on: it is laid by the row or
     /// the change of it.
-    pub(crate) fn beside(&self, notice: WatcherNotice, action: &Action) -> WatcherNotice {
+    fn beside(&self, notice: WatcherNotice, action: &Action) -> WatcherNotice {
         let row = action.act.row();
         let change = action.act.change().cloned().map(Named::from);
         let named = row.cloned().map(Named::Row).into_iter().chain(change);
         self.placed(notice, &named.collect(), row.map(|row| &row.task))
+    }
+
+    /// Whether `member` leads the task that `action` is of.
+    pub(crate) fn is_led_by(&self, action: &Action, member: &str) -> bool {
+        let row = action.act.row();
+        row.and_then(|row| self.runners.leads.get(&row.task))
+            .is_some_and(|lead| lead == member)
     }
 
     /// `notice`, which is for one member, of `item` on the owner's list: at the row that its question is about, or the work on its

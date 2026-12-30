@@ -332,8 +332,6 @@ impl Look<'_> {
 impl<G: GitHub + Send + Sync + 'static> Duty for Crowded<G> {
     const NAME: &'static str = "crowded";
     const EVERY: Duration = PACE;
-    /// The line keeps whom it called.
-    const NOTES_ITSELF: bool = true;
     type Told = CrowdedTold;
     type Error = PassError;
 

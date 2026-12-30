@@ -57,6 +57,10 @@ use co_watch::calls::{
     TakeRoute,
     Taken,
 };
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use super::{
     diff::{
@@ -256,6 +260,7 @@ impl Earlier {
 }
 
 /// What a conversation was given of a review, and the file that says so.
+#[derive(Serialize, Deserialize)]
 pub(crate) struct Keeps {
     path: PathBuf,
     kept: Kept,

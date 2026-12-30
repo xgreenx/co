@@ -665,14 +665,14 @@ impl Sending {
         )))
     }
 
-    /// Whom to write to about `action`, where nobody would read it there: `lead`, the team lead of its task, or the manager
+    /// Whom to write to about `action`, where nobody would read it there: `lead`, who leads its task now, or the manager
     /// where there is none or `asking` is that lead.
     fn lead_of(&self, asking: &Asking, lead: Option<&str>) -> Result<String, Refusal> {
         let lead = lead.filter(|lead| *lead != asking.member.as_str());
         Ok(match lead {
             Some(lead) => {
                 let directory = self.staff.reach()?.directory;
-                format!("{}, the team lead of its task", directory.label(lead))
+                format!("{}, who leads its task", directory.label(lead))
             }
             None => format!("the {}", called(MANAGER)),
         })
@@ -705,7 +705,7 @@ impl Sending {
             standing,
             instead,
             lead,
-        } = self.staff.told(&action)?;
+        } = self.staff.told(&action, &self.settings.now())?;
         let lead = || self.lead_of(asking, lead.as_deref());
         if !waits {
             return Err(Refusal::new(format!(
@@ -797,7 +797,8 @@ impl Sending {
         let Some(action) = self.staff.key(NamedAction::Key(from.clone()))? else {
             return Ok(None);
         };
-        let Told { standing, lead, .. } = self.staff.told(&action)?;
+        let Told { standing, lead, .. } =
+            self.staff.told(&action, &self.settings.now())?;
         let goes_on = |mailroom: &Mailroom| {
             mailroom
                 .goes_on(&action)

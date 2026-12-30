@@ -11,6 +11,7 @@ use std::{
     sync::{
         Arc,
         Mutex,
+        MutexGuard,
         TryLockError,
     },
     time::Instant,
@@ -130,8 +131,8 @@ pub trait Staff: Send + Sync {
         Ok(BTreeMap::new())
     }
 
-    /// How `action` stands now. A staff that reads no tasks knows none.
-    fn told(&self, _action: &Action) -> Result<Told, Refusal> {
+    /// How `action` stands now, and who leads its task by the settings `set`. A staff that reads no tasks knows none.
+    fn told(&self, _action: &Action, _set: &SettingsSet) -> Result<Told, Refusal> {
         Ok(Told {
             standing: Standing::Unknown,
             lead: None,
@@ -246,7 +247,7 @@ impl KeptStaff {
     /// members ask that read it finished. A write that [`KeptStaff::read`] took in reaches such an answer once a
     /// members ask has read the store again.
     pub fn members(&self) -> Result<Members, Refusal> {
-        let mut kept = match self.kept.try_lock() {
+        let kept = match self.kept.try_lock() {
             Ok(kept) => kept,
             Err(TryLockError::Poisoned(poisoned)) => Err(poisoned).whole(),
             Err(TryLockError::WouldBlock) => {
@@ -257,6 +258,17 @@ impl KeptStaff {
                 }
             }
         };
+        self.finds(kept)
+    }
+
+    /// The members and the roster as the store holds them now, also where another ask reads the store: it waits for that one.
+    /// For an answer that a write of a moment ago may turn, such as where a chat is.
+    pub fn members_now(&self) -> Result<Members, Refusal> {
+        self.finds(self.kept.lock().whole())
+    }
+
+    /// What a members ask that has `kept` finds, and keeps for those that come meanwhile.
+    fn finds(&self, mut kept: MutexGuard<'_, Kept>) -> Result<Members, Refusal> {
         kept.refresh(&self.store)?;
         let roster = kept.roster(&self.store)?;
         let Kept {
@@ -459,7 +471,7 @@ impl Staff for KeptStaff {
         }))
     }
 
-    fn told(&self, action: &Action) -> Result<Told, Refusal> {
+    fn told(&self, action: &Action, set: &SettingsSet) -> Result<Told, Refusal> {
         let mut endings = Endings::of(&self.store);
         let action = &endings.shown(action).map_err(Refusal::of)?;
         let of = |task: &&Arc<Task>| match &action.act {
@@ -495,7 +507,8 @@ impl Staff for KeptStaff {
             (true, true) => Standing::Over,
             (true, false) => Standing::Open,
         };
-        let lead = task.and_then(|task| task.team_leads().next().map(str::to_owned));
+        let gone = self.members()?.roster.gone(&set.limits);
+        let lead = task.and_then(|task| task.lead(&gone).map(str::to_owned));
         let instead = self.instead_of(action, &mut endings)?;
         Ok(Told {
             standing,
@@ -675,7 +688,7 @@ impl KeptStaff {
         seats: Option<&[Sits]>,
         set: &SettingsSet,
     ) -> Result<Runners, Refusal> {
-        let Members { directory, roster } = self.members()?;
+        let Members { directory, roster } = self.members_now()?;
         let open = self.open_tasks()?;
         let mut endings = Endings::of(&self.store);
         let mut runners = Runners::default();
@@ -685,9 +698,20 @@ impl KeptStaff {
                 runners.is_worker(session);
             }
         }
-        runners.all_leads(directory.resolve(TEAM_LEAD).unwrap_or_default());
+        // What is for a lead goes to one at work, else to a manager who is.
+        let gone = roster.gone(&set.limits);
+        let leads = directory.resolve(TEAM_LEAD).unwrap_or_default();
+        let (resting, mut at_work): (Vec<String>, Vec<String>) =
+            leads.into_iter().partition(|lead| gone.runs_nothing(lead));
+        if at_work.is_empty() {
+            at_work.extend(roster.managers_at_work(&gone).next().map(str::to_owned));
+        }
+        runners.all_leads(match at_work.is_empty() {
+            true => resting,
+            false => at_work,
+        });
         for task in &open {
-            if let (Ok(id), Some(lead)) = (task.id.parse(), task.team_leads().next()) {
+            if let (Ok(id), Some(lead)) = (task.id.parse(), task.lead(&gone)) {
                 runners.leads(id, lead);
             }
         }

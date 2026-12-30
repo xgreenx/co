@@ -280,7 +280,8 @@ impl Chats for LiveChats {
         });
         next.extend(rows);
         let waiting = self.looks.unrun_research();
-        if !waiting.is_empty() {
+        // Before the seats are read a chat may have one that nobody sees, and go off to a question.
+        if !waiting.is_empty() && self.board.taken().is_some() {
             let mut free = self.free(&roster)?;
             let chats = Exchanges::chats(&set, &roster).map_err(Refusal::of)?;
             free.retain(|session| {

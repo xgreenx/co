@@ -179,8 +179,8 @@ pub struct Office {
     pub ask: Ask,
     /// Whether a source shows the answer.
     pub knows: bool,
-    pub handover: Handover,
-    pub asked: Asked,
+    pub handover: Option<Handover>,
+    pub asked: Option<Asked>,
     pub cancelled: Cancelled,
     /// Where a reply waits: it says that it began, and goes on when it is told to.
     pub pause: Mutex<Option<(SyncSender<()>, Receiver<()>)>>,
@@ -214,8 +214,8 @@ impl Office {
         Office {
             ask,
             knows: true,
-            handover: Handover::Taken,
-            asked: Asked::Taken,
+            handover: Some(Handover::Taken),
+            asked: Some(Asked::Taken),
             cancelled: Cancelled::Cancelled,
             pause: Mutex::default(),
             news: Mutex::default(),
@@ -279,13 +279,13 @@ impl Team for &Office {
         Ok(Arc::from("Name the unit."))
     }
 
-    fn hand(&self, task: &ChatTask) -> Result<Handover, TeamShut> {
+    fn hand(&self, task: &ChatTask) -> Result<Option<Handover>, TeamShut> {
         self.has_room()?;
         self.note(Did::Handed(task.clone()));
         Ok(self.handover.clone())
     }
 
-    fn ask(&self, question: &TeamQuestion) -> Result<Asked, TeamShut> {
+    fn ask(&self, question: &TeamQuestion) -> Result<Option<Asked>, TeamShut> {
         self.has_room()?;
         self.note(Did::Asked(question.clone()));
         Ok(self.asked.clone())

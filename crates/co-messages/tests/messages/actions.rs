@@ -137,7 +137,7 @@ impl Staff for Tasks {
         })
     }
 
-    fn told(&self, action: &Action) -> Result<Told, Refusal> {
+    fn told(&self, action: &Action, _: &SettingsSet) -> Result<Told, Refusal> {
         let standing = match action.to_string() {
             over if over == action_of(OVER).to_string() => Standing::Over,
             text if text.contains("Nowhere") => Standing::Unknown,
@@ -584,14 +584,14 @@ fn an_answer_that_rides_waits_where_nobody_works_as_any_other() {
     let answer = desk.resolved(OTHER, rides).id;
     let ends = desk.sends().end_at(&[action_of(ROW)].into());
     ends.expect("the end");
-    let told = desk.texts(ME);
+    let told = desk.over(OTHER);
     assert_eq!(told.len(), 1);
     assert!(told[0].contains(&answer.to_string()), "{}", told[0]);
 }
 
-/// Break: count open asks alone, and who asked waits for good.
+/// Breaks: count open asks alone, and nobody hears of the answer; or name it to somebody who cannot open it.
 #[test]
-fn an_answer_that_nobody_reads_waits_and_who_asked_hears_of_it_at_the_end() {
+fn an_answer_that_nobody_reads_waits_and_its_sender_hears_of_it_at_the_end() {
     let desk = desk();
     desk.room.runs(&[(ROW, ME)]);
     let ask = desk.names_its_row(TYPED);
@@ -611,14 +611,15 @@ fn an_answer_that_nobody_reads_waits_and_who_asked_hears_of_it_at_the_end() {
     let ends = || desk.sends().end_at(&[action_of(ROW)].into());
     ends().expect("the end");
     assert_eq!(waits(), []);
-    let told = desk.texts(ME);
+    let told = desk.over(OTHER);
     assert_eq!(told.len(), 1);
     assert!(told[0].contains(&answer.to_string()), "{}", told[0]);
     let shows = |who| Desk::ask::<ShowRoute, _>(desk.reading.clone(), who, &answer);
+    assert!(shows(OTHER).is_ok(), "whoever hears of it opens it");
     assert!(shows(ME).is_ok(), "who asked opens the answer");
     assert!(shows(BOSS).is_err());
     ends().expect("the end");
-    assert_eq!(desk.texts(ME).len(), 1, "once");
+    assert_eq!(desk.over(OTHER).len(), 1, "once");
 }
 
 /// Break: keep it by the role in its key, and a member of another role that has the row never reads it.
@@ -683,10 +684,7 @@ fn a_message_where_nobody_will_read_it_is_refused_with_whom_to_write_to() {
     let desk = desk();
     desk.room.runs(&[]);
     for (to, why) in [
-        (
-            REVIEW,
-            "by other: write to lead-1, the team lead of its task",
-        ),
+        (REVIEW, "by other: write to lead-1, who leads its task"),
         ("developer/review/ada/company#13", "write to lead-1"),
         ("T-0001/Led", "send it to lead-1"),
     ] {
@@ -993,12 +991,20 @@ impl Desk {
         let mut runners = Runners::default();
         runners.is_worker(ME);
         runners.all_leads(vec![LEAD.to_owned()]);
+        runners.leads("T-0001".parse().expect("a task"), LEAD);
         if has_row {
             let pr = PullRequestRef::linked(LINK).next().expect("a request");
             runners.has(action_of(ROW), ME);
             runners.builds(pr.into(), action_of(ROW));
         }
         self.room.run(runners, staff);
+    }
+
+    /// What `who` has unread of actions that are over.
+    fn over(&self, who: &str) -> Vec<String> {
+        let mut texts = self.texts(who);
+        texts.retain(|text| text.contains(" is over, and "));
+        texts
     }
 
     /// What a duty tells [`ME`] of what `on` names, and where it lies.
@@ -1255,6 +1261,19 @@ fn what_became_of_a_workers_message_is_told_at_its_row_or_to_a_lead() {
             assert_eq!(told.to, [to], "{address}, {has_row}: {}", told.text);
         }
     }
+}
+
+/// Break: name a message to a lead in place of the worker who sent it, and nobody who hears of it can open it.
+#[test]
+fn a_lead_reads_the_words_of_a_workers_message_that_nobody_read() {
+    let desk = desk();
+    let sent = desk.to(ME, SECOND, words()).expect("a message").id;
+    desk.has_a_worker(false);
+    let ends = desk.sends().end_at(&[action_of(SECOND)].into());
+    ends.expect("the end");
+    let told = desk.room.logged(sent.next());
+    assert_eq!(told.to, [LEAD]);
+    assert!(told.text.contains("> Which base?"), "{}", told.text);
 }
 
 /// Break: know a piece before it is known who works on what, and the message lies where nobody was found to look.

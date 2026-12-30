@@ -342,9 +342,11 @@ pub trait Duty: Send + 'static {
     /// The shortest wait for [`Duty::next`]: a moment that is past already brings no pass upon pass.
     const PAUSE: Duration = Duration::from_secs(1);
 
-    /// Whether a pass writes down by itself, beside its record, what it has to say: a later one would not say it again. So none
-    /// runs while a word for a worker can't go out.
-    const NOTES_ITSELF: bool = false;
+    /// Whether it waits until it is known who works on what: a pass may write down what it has to say before the word can go out,
+    /// and a later one would not say it again. That is known once the seats of the reviews are read, so the duty that reads them
+    /// goes on, and one goes on beside it for either of two reasons: its words go to leads and managers alone, or it needs no seats
+    /// and tells a chat only that it came to a piece.
+    const WAITS: bool = true;
 
     /// What the duty keeps between passes; a duty with no record yet starts from its default.
     type Told: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send;
@@ -783,7 +785,7 @@ impl Duties {
         if self.store.roster()?.full_hold().is_some() {
             return Ok(Passed::Held);
         }
-        if D::NOTES_ITSELF && self.sends.waits_for_runners()? {
+        if D::WAITS && self.sends.waits_for_runners()? {
             return Ok(Passed::Unheard);
         }
         let mut record = self.records.open::<D>().map_err(TurnError::Record)?;

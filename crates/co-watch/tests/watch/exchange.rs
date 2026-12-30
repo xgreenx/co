@@ -71,6 +71,8 @@ use co_watch::{
             Came,
             Chats,
             Exchange,
+            LaidCalls,
+            Marks,
             Next,
             Opened,
             Opens,
@@ -133,27 +135,36 @@ struct State {
     comes_up: bool,
     /// The conversations that have their review, each with the length of its transcript.
     has: Vec<(String, u64)>,
+    /// The parts that were written down.
+    parts: Vec<String>,
+    /// Whether the daemon stops before it writes down what a conversation has.
+    stops: bool,
 }
 
 impl Opens for Fake {
-    fn opens(&self, came: Came<'_>) -> Result<Opened<'_>, Refusal> {
+    fn opens(&self, came: Came<'_>) -> Result<Opened, Refusal> {
         if !matches!(came.action.act, Act::Review { .. }) {
-            return Ok(Opened::nothing());
+            return Ok(Opened::default());
         }
         let mut state = self.0.lock().expect("no panic");
         let calls = state.opens.clone();
         let calls = calls.ok_or_else(|| Refusal::new("somebody else has it"))?;
         state.up = state.comes_up;
-        let conversation = came.conversation.to_owned();
-        let lands = move |length| {
-            let mut state = self.0.lock().expect("no panic");
-            state.has.push((conversation, length));
-            Ok(())
+        let marks = Marks {
+            parts: calls.iter().map(|call| call.printed.clone()).collect(),
+            ..Marks::default()
         };
-        Ok(Opened {
-            calls,
-            lands: Box::new(lands),
-        })
+        Ok(Opened { calls, marks })
+    }
+
+    fn lands(&self, came: Came<'_>, laid: &LaidCalls) -> Result<(), Refusal> {
+        let mut state = self.0.lock().expect("no panic");
+        if state.stops {
+            return Err(Refusal::new("the daemon stopped"));
+        }
+        state.has.push((came.conversation.to_owned(), laid.length));
+        state.parts.extend(laid.marks.parts.iter().cloned());
+        Ok(())
     }
 }
 
@@ -567,6 +578,41 @@ fn a_review_that_is_not_laid_is_written_down_for_nobody() -> Outcome {
     );
     assert!(!fs::read_to_string(case.file())?.contains("stranger"));
     assert_eq!(case.chats.0.lock().expect("no panic").has, []);
+    Ok(())
+}
+
+/// The daemon stops once the review stands in the chat. Break: leave it unwritten that the chat has it, and its reader's next
+/// take prints all of it again; or take the review once more to know it.
+#[test]
+fn a_stop_behind_a_laid_review_leaves_it_written_down() -> Outcome {
+    let mut case = Case::open()?;
+    let begins = r#"{"type":"user","uuid":"b-1","sessionId":"{conversation}","cwd":"{cwd}","timestamp":"{at}"}"#;
+    fs::write(case.build.path().join("begins.jsonl"), begins)?;
+    let call = ShownCall {
+        command: "co pr take".to_owned(),
+        printed: "the change".to_owned(),
+    };
+    case.set(|state| {
+        state.opens = Some(vec![call]);
+        state.stops = true;
+    });
+    case.next(READS)?;
+    case.pass(NOW)?;
+    let there = fs::read_to_string(case.file())?;
+    assert!(there.contains("the change"));
+
+    case.told = Told::default();
+    case.set(|state| (state.stops, state.opens) = (false, None));
+    let tells = case.pass("2026-12-17T12:11:00Z")?;
+    let [tell] = &tells[..] else {
+        return Err(format!("{tells:?}").into());
+    };
+    assert!(tell.text.contains("was run for you"), "{}", tell.text);
+    assert_eq!(fs::read_to_string(case.file())?, there);
+    let state = case.chats.0.lock().expect("no panic");
+    let length = there.len().try_into()?;
+    assert_eq!(state.has, [(WORKER.conversation.to_owned(), length)]);
+    assert_eq!(state.parts, ["the change"]);
     Ok(())
 }
 

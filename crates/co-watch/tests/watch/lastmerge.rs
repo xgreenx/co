@@ -796,6 +796,23 @@ fn the_pass_that_ends_a_row_tells_its_builder_and_the_next_one_does_not() {
     assert_eq!(case.told(), []);
 }
 
+/// Break: end the row while no word for a worker can go out, and its builder never hears that it ended.
+#[test]
+fn a_row_ends_once_its_builder_can_hear_so() {
+    let mut case = Case::merged();
+    *case.kept.word.lock().unwrap() = "row Menu done.".to_owned();
+    let duties = case.desk.exchanging(&[PEER]);
+    assert_eq!(duties.turn(&mut case.duty), Passed::Unheard);
+    assert!(!case.ended());
+    case.desk.works(&[], &[]);
+    let told = duties.turn(&mut case.duty);
+    assert!(
+        matches!(&told, Passed::Told(ids) if ids.len() == 1),
+        "{told:?}"
+    );
+    assert!(case.ended());
+}
+
 /// Break: read the steps again while there is nothing to say.
 #[test]
 fn a_pass_with_nothing_to_say_reads_no_steps() {

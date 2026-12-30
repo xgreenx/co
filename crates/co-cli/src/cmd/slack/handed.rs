@@ -97,7 +97,7 @@ pub struct Given {
     pub from: ChatPerson,
     /// Its words; none where they were refused.
     pub words: Option<ChatWords>,
-    /// What it was answered, and is again however often it comes.
+    /// What it was answered, and is again however often it comes, until it is forgotten.
     pub answer: Handover,
     /// Whether the manager hears by it that the day is full: of a day's messages refused as one task too many, the
     /// first.
@@ -299,20 +299,24 @@ impl Handed {
             .open()
     }
 
-    /// Takes the question `ask` at `now`, or refuses it, by `terms`. A message that came before is answered as it was. Its
-    /// files are stored first: where that fails, nothing is taken.
+    /// Takes the question `ask` at `now`, or refuses it, by `terms`. A forgotten message gets no answer, and
+    /// nothing of it is kept. One that came before is answered as it was. Its files are stored first: where that fails,
+    /// nothing is taken.
     pub fn ask(
         &mut self,
         ask: &TeamQuestion,
         terms: Terms<'_>,
         now: At,
-    ) -> Result<Asked, Refusal> {
+    ) -> Result<Option<Asked>, Refusal> {
+        if self.forgotten.contains(&ask.message) {
+            return Ok(None);
+        }
         if let Some(before) = self
             .asked
             .iter()
             .find(|question| question.message == ask.message)
         {
-            return Ok(before.answer.clone());
+            return Ok(Some(before.answer.clone()));
         }
         let mut judged = terms.judge(ask, &self.asked, now);
         if let Ok(said) = &mut judged {
@@ -324,7 +328,7 @@ impl Handed {
         let question = Question::of(self.next(), ask, judged, now);
         let answer = question.answer.clone();
         self.asked.push(question);
-        Ok(answer)
+        Ok(Some(answer))
     }
 
     /// Ends the question `id` as `kind` says; its thread hears it at `now`.
@@ -395,27 +399,31 @@ impl Handed {
         self.task_in(&given.thread).map(|task| task.id)
     }
 
-    /// Takes `task` at `now`, or refuses it, by `terms` and the tasks that are `opened`. A message that came before is
-    /// answered as it was. Its files are stored first: where that fails, nothing is taken.
+    /// Takes `task` at `now`, or refuses it, by `terms` and the tasks that are `opened`. A forgotten message gets no
+    /// answer, and nothing of it is kept. One that came before is answered as it was. Its files are stored first: where
+    /// that fails, nothing is taken.
     pub fn take(
         &mut self,
         task: &ChatTask,
         terms: Terms<'_>,
         opened: &[Opened],
         now: At,
-    ) -> Result<Handover, Refusal> {
+    ) -> Result<Option<Handover>, Refusal> {
+        if self.forgotten.contains(&task.message) {
+            return Ok(None);
+        }
         if let Some(given) = self
             .given
             .iter()
             .find(|given| given.message == task.message)
         {
-            return Ok(given.answer.clone());
+            return Ok(Some(given.answer.clone()));
         }
         if opened
             .iter()
             .any(|opened| opened.chatted.message == task.message)
         {
-            return Ok(Handover::Taken);
+            return Ok(Some(Handover::Taken));
         }
         let answer = self.judge(task, terms, opened, now);
         let is_kept = matches!(answer, Handover::Taken | Handover::Added { .. });
@@ -449,7 +457,7 @@ impl Handed {
             context: context.kept(terms.keeps.approvals),
             files,
         });
-        Ok(answer)
+        Ok(Some(answer))
     }
 
     fn judge(
