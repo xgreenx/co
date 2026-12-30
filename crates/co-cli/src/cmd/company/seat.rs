@@ -387,7 +387,7 @@ impl Command for SeatArgs {
         // A take that is cut off here finds no text of an earlier commit when it is run again.
         Reading::remove(&folder).map_err(Refusal::of)?;
         if let Some((scope, ..)) = &given {
-            form.gives(scope.clone())?;
+            form.gives(*scope)?;
         }
         let text = text.ending(&SeatArgs::form(&form, pr)?, printed);
         text.write(&folder).map_err(Refusal::of)?;

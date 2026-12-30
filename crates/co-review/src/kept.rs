@@ -601,6 +601,31 @@ impl<'h> Since<'h> {
         told.done()
     }
 
+    /// What is new in `chunk` of the patch of the file at `path`; none where nothing is.
+    fn tells_chunk(&mut self, path: &str, chunk: &Chunk) -> Option<String> {
+        let held = self.held;
+        let mut told = Told::default();
+        let mut first = true;
+        for (sign, number, at, line) in chunk.numbered() {
+            if sign == '-' {
+                if !(held.same_base && held.known.removed.has(path, number)) {
+                    told.went(number, at, line);
+                    self.went += 1;
+                }
+                continue;
+            }
+            self.tells_gone(path, (number, first), &mut told);
+            first = false;
+            if !held.lines.has(path, number) {
+                let came = held.came(path, number);
+                told.stands(number, if came { '+' } else { ' ' }, line);
+                self.came += 1;
+            }
+        }
+        self.tells_gone(path, (chunk.new.end, false), &mut told);
+        told.done()
+    }
+
     /// What is new in `patch`; none where nothing is.
     pub(crate) fn tells_patch(&mut self, patch: Patch<'_>) -> Option<String> {
         let held = self.held;
@@ -615,26 +640,7 @@ impl<'h> Since<'h> {
         // The head of a file that goes would have a long text left out, which is told here by its lines.
         body.push_str(&said.replace("deleted file mode", "the file goes, of mode"));
         for chunk in &chunks {
-            let mut told = Told::default();
-            let mut first = true;
-            for (sign, number, at, line) in chunk.numbered() {
-                if sign == '-' {
-                    if !(held.same_base && held.known.removed.has(path, number)) {
-                        told.went(number, at, line);
-                        self.went += 1;
-                    }
-                    continue;
-                }
-                self.tells_gone(path, (number, first), &mut told);
-                first = false;
-                if !held.lines.has(path, number) {
-                    let came = held.came(path, number);
-                    told.stands(number, if came { '+' } else { ' ' }, line);
-                    self.came += 1;
-                }
-            }
-            self.tells_gone(path, (chunk.new.end, false), &mut told);
-            if let Some(told) = told.done() {
+            if let Some(told) = self.tells_chunk(path, chunk) {
                 let _ = writeln!(
                     body,
                     "@@ from line {}: {}\n{told}",

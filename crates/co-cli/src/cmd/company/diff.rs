@@ -145,7 +145,7 @@ impl Command for DiffArgs {
             let github = place.github()?.with_reserve();
             let pull = github.pull_request(Some(&pr.to_string()), None, &cwd)?;
             let ToRead { reading, .. } =
-                self.reading(place, pull, "", (printed, 0), None)?;
+                self.reading(place, pull, ("", None), (printed, 0))?;
             for file in reading.write(&cwd.join(folder)).map_err(Refusal::of)? {
                 ctx.out.print(format_args!("{}\n", file.display()))?;
             }
@@ -313,7 +313,7 @@ impl DiffArgs {
             on_behalf: None,
             into: Some(PathBuf::new()),
         };
-        asked.reading(place, pull, said, behind, look)
+        asked.reading(place, pull, (said, look), behind)
     }
 
     /// `pull` as [`Asked::reading`] gives it.
@@ -321,9 +321,8 @@ impl DiffArgs {
         &self,
         place: &crate::Company<'_>,
         pull: PullRequest,
-        said: &str,
+        (said, look): (&str, Option<&Look>),
         (printed, taken): (Printed, usize),
-        look: Option<&Look>,
     ) -> Result<ToRead, Refusal> {
         let cwd = env::current_dir()
             .map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
