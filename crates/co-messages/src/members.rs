@@ -23,10 +23,8 @@ use co_core::{
     Build,
     CompanyRoles,
     CompanySession,
-    DEVELOPER,
     Event,
     FileStamp,
-    MANAGER,
     Pid,
     Refusal,
     Repo,
@@ -46,13 +44,13 @@ use co_store::{
         Endings,
         NamedAction,
     },
+    assignments::Assignments,
     exchanges::Exchanges,
     index::Index,
     order::Subtask,
     roster::{
         Callers,
         Directory,
-        Member,
         Roster,
         Session,
     },
@@ -521,53 +519,6 @@ impl Staff for KeptStaff {
     }
 }
 
-/// A review's seat that no verdict fills.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Sits {
-    /// What whoever has it does, or whoever takes it.
-    pub action: Action,
-    /// The member that has it, by its session; none while it is open to the role.
-    pub session: Option<String>,
-    /// Whether that member's chat goes on with it in another conversation than it runs now.
-    pub ahead: bool,
-}
-
-/// The plan of a task as it tells who works on a row.
-pub trait Holding {
-    /// Who has `row`: who took it, else the first member that it is meant for.
-    fn holder<'r>(&self, row: &Row, roster: &'r Roster) -> Option<&'r Member>;
-
-    /// Where a word about `planned`, which is open and called `row`, is read: with the team lead or manager who has it, by
-    /// session, since no message waits at a lead's row; else at the row.
-    fn reader_of(&self, planned: &Row, row: &str, roster: &Roster) -> String {
-        let holder = self.holder(planned, roster);
-        let lead =
-            holder.filter(|holder| [MANAGER, TEAM_LEAD].contains(&holder.role.as_str()));
-        lead.map_or_else(|| row.to_owned(), |lead| lead.session.clone())
-    }
-
-    /// The work on `planned`, called `row`: in the role of whoever has it, else in the one that it is free for; a
-    /// developer's where the plan tells neither.
-    fn work_on(&self, planned: &Row, row: Subtask, roster: &Roster) -> Action {
-        let holder = self.holder(planned, roster);
-        let role = holder.map(|member| member.role.as_str());
-        let role = role.or_else(|| planned.free_for()).unwrap_or(DEVELOPER);
-        Action::work(CompanyRoles::position_of(role), row)
-    }
-}
-
-impl Holding for Task {
-    fn holder<'r>(&self, row: &Row, roster: &'r Roster) -> Option<&'r Member> {
-        match self.take_of(row) {
-            Some(take) => roster.member(&take.name),
-            None => row
-                .meant_for()
-                .into_iter()
-                .find_map(|name| roster.member(name)),
-        }
-    }
-}
-
 /// What the log of a task tells of who had a row.
 pub(crate) trait Takes {
     /// The take of `row` that stands at the end of the log.
@@ -625,16 +576,16 @@ struct Has {
 
 /// The requests of a task as they tell of its work.
 trait Building {
-    /// Notes each open request of `task`, called `id`, as of the first row's work that it is for, where `has` holds that.
-    fn builds_all(&mut self, task: &Task, id: &TaskId, has: &[Has]);
+    /// Notes each open request of `task` as of the first row's work that it is for, where `have` has that.
+    fn builds_all(&mut self, task: &Task, have: &Assignments);
 }
 
 impl Building for Runners {
-    fn builds_all(&mut self, task: &Task, id: &TaskId, has: &[Has]) {
+    fn builds_all(&mut self, task: &Task, have: &Assignments) {
         for (change, _) in task.unsettled_links() {
             let row = task.rows_of(change, Of::Any).first();
-            let is_its = |work: &&Action| matches!(&work.act, Act::Work(of) if of.task == *id && Some(&of.row) == row);
-            let Some(work) = has.iter().map(|one| &one.action).find(is_its) else {
+            let is_its = |work: &&Action| matches!(&work.act, Act::Work(of) if of.task.as_str() == task.id && Some(&of.row) == row);
+            let Some(work) = have.iter().map(|one| &one.action).find(is_its) else {
                 continue;
             };
             for name in task.names_of(change) {
@@ -726,17 +677,39 @@ impl KeptStaff {
         Ok(session.map(|session| directory.label(&session).to_owned()))
     }
 
-    /// Whose chat runs each open row, review and research: who took the row, or has its seat in `seats`, or gave the last verdict
+    /// Who has which seat, as the store holds it now; by the settings `set` whose chats change their conversation.
+    pub fn seats(&self, set: &SettingsSet) -> Result<Assignments, Refusal> {
+        let roster = self.members_now()?.roster;
+        let chats = Exchanges::chats(set, &roster).map_err(Refusal::of)?;
+        Assignments::seats(&self.store, (&roster, &chats)).map_err(Refusal::of)
+    }
+
+    /// Who has which row and which seat, by the same.
+    pub fn assignments(&self, set: &SettingsSet) -> Result<Assignments, Refusal> {
+        self.assignments_of(&self.members_now()?.roster, set)
+    }
+
+    /// The same by the staff of `roster`.
+    pub fn assignments_of(
+        &self,
+        roster: &Roster,
+        set: &SettingsSet,
+    ) -> Result<Assignments, Refusal> {
+        let chats = Exchanges::chats(set, roster).map_err(Refusal::of)?;
+        Assignments::of(&self.store, (roster, &chats)).map_err(Refusal::of)
+    }
+
+    /// Whose chat runs each open row, review and research: who has the row or the seat, or gave the last verdict
     /// of a role that has no seat there now, or whose conversation the daemon began for the research; unless its chat went on to a conversation that does not know the action, or has yet
     /// to go to the one that it goes on in with it: what waits there is read in that one. What the
     /// staff log says of a conversation gives an action to nobody: any member writes such a line of its own chat. A lead
-    /// and a manager run no review: they are written to by name. With no `seats`, nobody is known to read.
+    /// and a manager run no review: they are written to by name. `free` is what the seats that nobody has are for; without it, who judged a change is not known to read there.
     /// The workers are those whose chats change their conversation by the settings `set`.
     /// A row that a word of the owner's cancelled is run by the chat that was on it until that goes on with something else: it
     /// hears there that it stops. Of one that went to another worker it is known which chat is still on it.
     pub fn runs(
         &self,
-        seats: Option<&[Sits]>,
+        free: Option<&[Action]>,
         set: &SettingsSet,
     ) -> Result<Runners, Refusal> {
         let Members { directory, roster } = self.members_now()?;
@@ -766,29 +739,19 @@ impl KeptStaff {
                 runners.leads(id, lead);
             }
         }
+        let have = self.assignments_of(&roster, set)?;
         for task in open.iter().filter(|task| !task.row_takes.is_empty()) {
-            let Ok(id) = task.id.parse::<TaskId>() else {
-                continue;
-            };
-            let plan = self.store.plan(&task.id).map_err(Refusal::of)?;
-            let rows = plan.open_rows();
-            for planned in rows.iter().filter(|row| task.take_of(row).is_some()) {
-                if let Some(taker) = task.holder(planned, &roster) {
-                    let row = Subtask {
-                        task: id.clone(),
-                        row: planned.id().to_owned(),
-                    };
-                    let work = task.work_on(planned, row, &roster);
-                    let running = roster.running.get(&taker.session);
-                    has.push(Has {
-                        action: work,
-                        session: taker.session.clone(),
-                        ahead: running
-                            .is_some_and(|now| task.leaves_for(&plan, planned.id(), now)),
-                    });
-                }
+            runners.builds_all(task, &have);
+        }
+        for one in have.iter() {
+            // The manager's role alone may have a seat, and reads no mail at one.
+            if roster.by_session(&one.session).is_some() {
+                has.push(Has {
+                    action: one.action.clone(),
+                    session: one.session.clone(),
+                    ahead: one.goes.is_some(),
+                });
             }
-            runners.builds_all(task, &id, &has);
         }
         for (look, by) in self.later_looks()? {
             match roster.member(&by) {
@@ -800,21 +763,17 @@ impl KeptStaff {
                 None => runners.opens(&look),
             }
         }
-        if let Some(seats) = seats {
+        if let Some(free) = free {
             let mut judges = endings.judges(&open).map_err(Refusal::of)?;
-            for seat in seats {
-                let names = endings.names(&seat.action).map_err(Refusal::of)?;
-                names.iter().for_each(|name| {
-                    judges.remove(name);
-                });
-                match &seat.session {
-                    Some(session) => has.push(Has {
-                        action: seat.action.clone(),
-                        session: session.clone(),
-                        ahead: seat.ahead,
-                    }),
-                    None => names.iter().for_each(|name| runners.opens(name)),
+            let taken = have.iter().filter(|one| one.group.is_some());
+            for action in taken.map(|one| &one.action).chain(free) {
+                for name in endings.names(action).map_err(Refusal::of)? {
+                    judges.remove(&name);
                 }
+            }
+            for action in free {
+                let names = endings.names(action).map_err(Refusal::of)?;
+                names.iter().for_each(|name| runners.opens(name));
             }
             has.extend(judges.into_iter().map(|(action, session)| Has {
                 action,

@@ -248,7 +248,7 @@ impl Command for TakeArgs {
                 [row].into_iter().chain(&took.joined).map(Row::id).collect();
             out.print(format_args!("{id}: {} is yours.\n", rows.join(", ")))?;
             let session = &co.session.id;
-            if let Some(ahead) = co.due_fresh(&roster, Some(session))?.remove(session) {
+            if let Some(ahead) = co.next_row(&roster, session)? {
                 out.print(format_args!("{}\n", ahead.ends_turn()))?;
             }
             let keeps = KeepsChat::told_by(place.daemon()?, ANSWER);

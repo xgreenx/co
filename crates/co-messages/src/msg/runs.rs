@@ -21,6 +21,7 @@ use co_core::{
 };
 use co_store::{
     action::{
+        Action,
         Endings,
         NamedAction,
     },
@@ -34,7 +35,6 @@ use crate::{
     },
     members::{
         KeptStaff,
-        Sits,
         Staff as _,
     },
     messages::{
@@ -58,8 +58,9 @@ const IDLE: Duration = Duration::from_secs(60 * 60);
 
 /// The seats of the reviews.
 pub trait Sitting: Send + Sync {
-    /// The seats that no verdict fills, taken or open; none while they were not looked at yet.
-    fn sits(&self) -> Option<Vec<Sits>>;
+    /// What whoever takes a seat that nobody has would do, in each role that fills it; none while the seats were not looked at
+    /// yet.
+    fn open(&self) -> Option<Vec<Action>>;
 }
 
 /// What tells the mailroom who runs which action.
@@ -108,7 +109,7 @@ impl Runs {
             .if_there()
             .map_err(|error| Refusal::new(format!("{}: {error}", file.display())))?
             .map_or(0, |log| log.len());
-        let seats = self.seats.sits();
+        let seats = self.seats.open();
         let runners = self.staff.runs(seats.as_deref(), &self.settings.now())?;
         Ok((runners, seats.map(|_| LogEnd { file, end })))
     }

@@ -81,7 +81,6 @@ use co_messages::{
         SendRoute,
         SentTo,
     },
-    members::Holding as _,
     msg::taken::TakenRoute,
     queue::{
         Item,

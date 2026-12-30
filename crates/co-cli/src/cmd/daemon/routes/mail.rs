@@ -13,7 +13,6 @@ use co_messages::{
         ShowRoute,
     },
     files::Files,
-    members::Sits,
     msg::{
         reads::Reading,
         runs::{
@@ -24,6 +23,7 @@ use co_messages::{
     },
     queue::OpenRoute,
 };
+use co_store::action::Action;
 
 use super::Handlers;
 use crate::cmd::daemon::common::Common;
@@ -32,7 +32,7 @@ use crate::cmd::daemon::common::Common;
 struct NoSeats;
 
 impl Sitting for NoSeats {
-    fn sits(&self) -> Option<Vec<Sits>> {
+    fn open(&self) -> Option<Vec<Action>> {
         Some(Vec::new())
     }
 }

@@ -60,6 +60,7 @@ use co_store::{
         Hold,
         Holding,
         Holds,
+        Laid,
         Left,
         Member,
         Proof,
@@ -399,6 +400,61 @@ fn a_take_of_the_same_again_leaves_what_the_daemon_began() {
     };
     let roster = [holds(10, true), holds(11, false)].roster();
     assert_eq!(roster.content(&bell), (&[bell.clone()][..], true));
+}
+
+/// Breaks: count a stored content that is laid in another chat as one that began there; or lose when one began as another of its
+/// actions keeps it.
+#[test]
+fn a_content_began_when_it_did_wherever_it_lies() {
+    let action = |row: &str| -> Action {
+        let key = format!("developer/work/T-0001/{row}");
+        key.parse().expect("an action")
+    };
+    let time = |hour: u32| at(&format!("2026-12-17T{hour}:00:00+00:00"));
+    let holds = |hour: u32, (chat, conversation): (&str, &str), rows: &[&str]| {
+        Change::Holds(Holds {
+            at: time(hour),
+            session: chat.to_owned(),
+            conversation: conversation.to_owned(),
+            actions: rows.iter().map(|row| action(row)).collect(),
+            begun: false,
+            given: Vec::new(),
+        })
+    };
+    let began = |hour: u32, chat: &str, conversation: &str| {
+        Change::Began(Began {
+            at: time(hour),
+            session: chat.to_owned(),
+            conversation: conversation.to_owned(),
+            empty: true,
+        })
+    };
+    let laid = |hour: u32, chat: &str, anew: bool| {
+        Change::Laid(Laid {
+            at: time(hour),
+            session: chat.to_owned(),
+            folder: None,
+            anew,
+        })
+    };
+    let (first, other) = (("chat-1", "c-1"), ("chat-2", "c-2"));
+    let mut log = vec![began(10, "chat-1", "c-1"), holds(10, first, &["Menu"])];
+    assert_eq!(log.roster().began(&action("Menu")), Some(time(10)));
+    // Another chat, which was given nothing yet, goes on with it.
+    log.extend([
+        began(11, "chat-2", "c-2"),
+        holds(11, other, &["Menu"]),
+        laid(11, "chat-2", false),
+    ]);
+    assert_eq!(log.roster().began(&action("Menu")), Some(time(10)));
+    log.push(holds(12, other, &["Bell", "Menu"]));
+    assert_eq!(log.roster().began(&action("Bell")), Some(time(10)));
+    log.extend([
+        began(13, "chat-2", "c-2"),
+        holds(13, other, &["Bell"]),
+        laid(13, "chat-2", true),
+    ]);
+    assert_eq!(log.roster().began(&action("Bell")), Some(time(13)));
 }
 
 /// A cleared session keeps the flags it started with, and only its record names the new conversation. Breaks: take the

@@ -1,5 +1,5 @@
 //! Prints who has which work by the logs of a copied store, as they stood at each of many moments: whose chat runs what,
-//! what each member has, and which seats are open. Two versions of it are compared by what they print:
+//! what each member has, which seats are open, and which row each chat goes on with next. Two versions of it are compared by what they print:
 //! `whohas <store> <build folder> <plans>`. Each folder in `<plans>` is named by a moment and holds the plan of each task as
 //! it stood then, `<task>/plan.md`. It writes nothing in the store.
 
@@ -23,9 +23,12 @@ use co_core::{
     Build,
 };
 use co_messages::members::KeptStaff;
+use co_review::fresh::FreshStart;
 use co_store::{
+    exchanges::Exchanges,
     settings::SettingsSet,
     store::ReadStore,
+    task::Tasks as _,
 };
 use serde::Deserialize;
 
@@ -118,12 +121,25 @@ fn main() -> Result<(), Box<dyn Error>> {
             fs::create_dir_all(&to)?;
             fs::copy(task.path().join("plan.md"), to.join("plan.md"))?;
         }
-        let staff = KeptStaff::of(Arc::new(ReadStore::folder(folder.path())));
+        let store = Arc::new(ReadStore::folder(folder.path()));
+        let staff = KeptStaff::of(Arc::clone(&store));
         // No log tells a seat, so the reviews are those of the last verdicts.
         writeln!(out, "## {until}")?;
         match staff.runs(Some(&[]), &set) {
             Ok(runners) => writeln!(out, "{runners:#?}")?,
             Err(why) => writeln!(out, "refused: {why}")?,
+        }
+        let roster = store.roster()?;
+        let exchanges = Exchanges::of(&set.build)?;
+        let fresh = FreshStart {
+            roster: &roster,
+            exchanges: exchanges.as_ref(),
+        };
+        let tasks = store.tasks()?.tasks;
+        for member in roster.members() {
+            if let Some(next) = fresh.next(&*store, &tasks, &member.session)? {
+                writeln!(out, "next: {} {next} at {}", member.session, next.at)?;
+            }
         }
     }
     Ok(())

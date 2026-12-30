@@ -115,10 +115,7 @@ use co_messages::{
         Outgoing,
         SentTo,
     },
-    members::{
-        KeptStaff,
-        Sits,
-    },
+    members::KeptStaff,
     messages::{
         mailroom::Mailroom,
         record::{
@@ -141,11 +138,12 @@ use co_store::{
     Does,
     Mover,
     action::Action,
-    order::Subtask,
     roster::{
+        Assigned,
         Began,
         Change,
         Holds,
+        SeatOf,
     },
 };
 use co_watch::{
@@ -163,7 +161,6 @@ use co_watch::{
         LeaveRoute,
         Looked,
         ReadingRoute,
-        RowsAhead,
         SeatTakes,
         Taken as TakenSeat,
     },
@@ -205,7 +202,7 @@ fn found() -> Tags {
 }
 
 /// The staffed task (co-fixtures' `TaskFolder::staffed`), whose developer linked PR 9 on the 17th at 10:00.
-const TASK: &str = "T-0001";
+pub(crate) const TASK: &str = "T-0001";
 const LINKED: &str = "2026-12-17T10:00:00Z";
 pub(crate) const NOW: &str = "2026-12-17T10:05:00Z";
 pub(crate) const AUTHOR: &str = "local_developer";
@@ -309,23 +306,6 @@ impl Told {
     }
 }
 
-/// The row that each chat goes on with next, by hand.
-#[derive(Default)]
-pub(crate) struct Ahead(Mutex<Option<Subtask>>);
-
-impl Ahead {
-    /// `row` waits for its conversation from now on.
-    pub(crate) fn waits(&self, row: Option<Subtask>) {
-        *self.0.lock().unwrap() = row;
-    }
-}
-
-impl RowsAhead for Ahead {
-    fn row_ahead(&self, _: &str) -> Result<Option<Subtask>, Refusal> {
-        Ok(self.0.lock().unwrap().clone())
-    }
-}
-
 /// A desk with the staffed task, whose developer wrote PR 9, and the duty over it.
 pub(crate) struct Seats {
     pub(crate) desk: Desk,
@@ -333,8 +313,6 @@ pub(crate) struct Seats {
     pub(crate) duty: Calls<FakeGitHub, Rows>,
     /// Whose move each request waits for.
     movers: Arc<FoundLast>,
-    /// The row that each chat goes on with next.
-    pub(crate) ahead: Arc<Ahead>,
 }
 
 impl Seats {
@@ -403,7 +381,7 @@ impl Seats {
         let drafts = Arc::new(Seats::drafts(&desk, &staff, &board, &news));
         let duty = Calls {
             staff,
-            store: Arc::clone(desk.store.reading()),
+            store: Arc::clone(&desk.store),
             sends: desk.duties.sends.clone(),
             checks: Arc::new(HeadChecks::of(Arc::clone(&github), Arc::clone(&desk.room))),
             carry: desk.carry(&github),
@@ -426,7 +404,6 @@ impl Seats {
             rows,
             duty,
             movers: Arc::new(FoundLast::of(None)),
-            ahead: Arc::default(),
         };
         seats.is(AUTHOR, "developer", Presence::Working);
         seats.is(LEAD, "team-lead", Presence::Idle);
@@ -579,6 +556,13 @@ impl Seats {
 
     /// The design calls `role` too.
     pub(crate) fn calls_designer(&self, role: &str) {
+        self.desk.plan(&[("Menu", "free (developer)", "open")]);
+        let row = PrRow {
+            url: pull(URL).into(),
+            row: "Menu".to_owned(),
+            beside: Vec::new(),
+        };
+        self.write(LEAD, row);
         let seat = PrTagged {
             url: pull(URL).into(),
             importance: format!("design:{role}"),
@@ -598,8 +582,8 @@ impl Seats {
             },
             news: self.duty.news.clone(),
             movers: self.movers.clone(),
-            rows: self.ahead.clone(),
             staff: Arc::clone(&self.duty.staff),
+            store: Arc::clone(&self.desk.store),
         }
     }
 
@@ -628,6 +612,33 @@ impl Seats {
         let runs = conversation.to_owned();
         let taken = self.takes().take(&asking(member), &runs, url);
         taken.map_err(|refusal| refusal.to_string())
+    }
+
+    /// The staff log gives `member` the developer's seat of the request at `at`, and nothing else tells of it.
+    fn gives(&self, member: &str, at: &str) {
+        let assigned = Assigned {
+            at: at.parse::<jiff::Timestamp>().unwrap().into(),
+            action: Action::review("developer", pull(URL).into()),
+            session: member.to_owned(),
+            group: vec!["developer".to_owned()],
+        };
+        self.desk.roster(assigned.into(), "seats");
+    }
+
+    /// Who has the developer's seat of the request by the logs.
+    fn reader(&self) -> Option<String> {
+        let have = self.duty.staff.assignments(&self.duty.settings.now());
+        let have = have.unwrap();
+        let of = SeatOf::Change(pull(URL).into());
+        let has = have.seat(&of, &vec!["developer".to_owned()])?;
+        Some(has.session.clone())
+    }
+
+    /// A daemon starts, for which one before left `calls` as the record of the calls.
+    fn starts_over(&mut self, calls: &str) {
+        self.desk.saved("calls", calls);
+        self.duty.board = CallBoard::of(Live::default());
+        self.duty.looked = Looked::default();
     }
 
     /// `member` gives its seat of `url` back.
@@ -938,7 +949,7 @@ fn the_seats_are_read_while_all_others_wait_for_them() {
     let duties = seats.desk.exchanging(&[FIRST]);
     let passed = duties.turn(&mut seats.duty);
     assert!(matches!(passed, Passed::Told(_)), "{passed:?}");
-    assert!(seats.takes().sits().is_some());
+    assert!(seats.takes().open().is_some());
 }
 
 /// Breaks: take a board that no pass has filled for one without a seat; tell of an open seat as of one that is read.
@@ -951,23 +962,22 @@ fn the_taken_seats_are_known_from_the_first_pass_on() {
         Some(seats.map(|seat| seat.to).collect::<Vec<_>>())
     };
     assert_eq!(readers(&seats), None);
-    assert!(seats.takes().sits().is_none());
+    assert!(seats.takes().open().is_none());
     seats.turn();
     assert_eq!(readers(&seats), Some(vec![]));
-    let sits = |seats: &Seats| {
-        let sits = seats.takes().sits().unwrap().into_iter();
-        let sits = sits.map(|seat| (seat.action.to_string(), seat.session));
-        sits.collect::<BTreeMap<_, _>>()
+    let open = |seats: &Seats| {
+        let open = seats.takes().open().unwrap().into_iter();
+        open.map(|action| action.to_string()).collect::<Vec<_>>()
     };
     let review = |role: &str| format!("{role}/review/ada/company#9");
-    let open = [review("developer"), review("team-lead")];
-    assert_eq!(
-        sits(&seats),
-        open.clone().map(|review| (review, None)).into()
-    );
+    let [developers, leads] = ["developer", "team-lead"].map(review);
+    assert_eq!(open(&seats), [developers.clone(), leads.clone()]);
     seats.take(FIRST, Some(URL)).unwrap();
-    let [review, _] = open;
-    assert_eq!(sits(&seats)[&review].as_deref(), Some(FIRST));
+    assert_eq!(open(&seats), [leads]);
+    let have = seats.duty.staff.assignments(&seats.duty.settings.now());
+    let have = have.unwrap();
+    let read: Vec<_> = have.iter().map(|one| one.action.to_string()).collect();
+    assert_eq!(read, [developers]);
     assert_eq!(readers(&seats), Some(vec![Some(FIRST.to_owned())]));
 }
 
@@ -2237,21 +2247,6 @@ fn a_seat_given_back_before_a_pass_saw_it_taken_waits_for_nobody() {
     assert_eq!(seats.called(), [SECOND]);
 }
 
-/// Break: open the seat for its earlier reader, whose ask moved on, and who reads now loses theirs.
-#[test]
-fn who_had_a_seat_before_its_ask_moved_gives_nothing_back() {
-    let mut seats = Seats::of(READY);
-    seats.second("dry-second", Presence::Working);
-    seats.called();
-    let text = seats.take(FIRST, None).unwrap();
-    seats.close(FIRST);
-    let sends = &seats.desk.duties.sends;
-    let verdict = [AskedAct::Verdict(pull(URL).into())];
-    sends.ask(SECOND, &text, &verdict, Wake::Now).unwrap();
-    assert!(seats.leave(FIRST, URL).unwrap_err().contains("no review"));
-    assert_eq!(seats.open(SECOND), 1);
-}
-
 /// Break: take the seat from the one who alone can fill it, and the next pass calls them again.
 #[test]
 fn who_alone_can_fill_a_seat_does_not_give_it_back() {
@@ -2497,45 +2492,85 @@ fn another_lead_is_called_for_a_request_that_a_lead_wrote() {
     assert_eq!((seats.open(MANAGER), seats.open(LEAD)), (0, 0));
 }
 
-/// Break: go by the record alone, and a daemon that ended between a call and its record brings a second one.
+/// The daemon stopped right after the staff log had a seat, before its ask went out or after that, and nobody knows of the seat
+/// but the log. Breaks: call the role again; ask the reader twice; or never, though the ask is what the review is read by.
 #[test]
-fn a_seat_whose_call_stands_already_gets_no_second() {
-    let mut before = Seats::of(READY);
-    before.called();
-    let text = before.take(FIRST, None).unwrap();
-    let mut seats = Seats::of(READY);
-    seats.second("dry-second", Presence::Working);
-    seats
-        .desk
-        .duties
-        .sends
-        .ask(
-            SECOND,
-            &text,
-            &[AskedAct::Verdict(pull(URL).into())],
-            Wake::Now,
-        )
-        .unwrap();
-    assert_eq!(seats.called(), [LEAD]);
-    assert_eq!((seats.open(FIRST), seats.open(SECOND)), (0, 1));
+fn a_seat_that_a_stop_cut_off_gets_its_one_ask() {
+    for is_asked in [false, true] {
+        let mut seats = Seats::of(READY);
+        seats.second("dry-second", Presence::Working);
+        seats.gives(FIRST, NOW);
+        if is_asked {
+            let verdict = [AskedAct::Verdict(pull(URL).into())];
+            let sends = &seats.desk.duties.sends;
+            let worded = format!("{URL} is yours to review.");
+            sends.ask(FIRST, &worded, &verdict, Wake::Now).unwrap();
+        }
+        let told: &[&str] = if is_asked { &[LEAD] } else { &[FIRST, LEAD] };
+        assert_eq!(seats.called(), told, "asked: {is_asked}");
+        assert_eq!(seats.called(), [""; 0], "asked: {is_asked}");
+        assert_eq!(seats.open(FIRST), 1, "asked: {is_asked}");
+        assert_eq!(seats.reader().as_deref(), Some(FIRST));
+        assert!(seats.take(SECOND, Some(URL)).is_err());
+    }
 }
 
-/// Break: know the call by its words, and one that an earlier version worded otherwise, whose seat a stop left unwritten, is
-/// called again.
+/// A version before this one kept who reads in the record of the calls alone, and leaves a mark out that this one writes there.
+/// Breaks: read the log alone, and who took a seat under the older version loses it, or who gave it back has it again; or go by
+/// the record each time, and a stop between the log and the record undoes the last take.
 #[test]
-fn a_seat_whose_call_says_other_words_gets_no_second() {
+fn the_log_follows_what_an_older_version_did_and_leads_from_then_on() {
     let mut seats = Seats::of(READY);
     seats.second("dry-second", Presence::Working);
-    let verdict = [AskedAct::Verdict(pull(URL).into())];
-    let sends = &seats.desk.duties.sends;
-    let worded = format!("{URL} is yours to review.");
-    sends.ask(SECOND, &worded, &verdict, Wake::Now).unwrap();
-    assert_eq!(seats.called(), [LEAD]);
-    assert_eq!((seats.open(FIRST), seats.open(SECOND)), (0, 1));
-    let followed = seats.duty.board.seats(&pull(URL)).unwrap();
-    let mut open = followed.seats.into_iter();
-    let read = open.find(|seat| seat.group == ["developer"]).unwrap();
-    assert_eq!(read.to.as_deref(), Some(SECOND));
+    seats.called();
+    seats.take(FIRST, Some(URL)).unwrap();
+    seats.called();
+    let marked = seats.desk.record_text("calls");
+    assert!(marked.contains(r#""logged":true"#), "{marked}");
+    let older = marked.replace(r#","logged":true"#, "");
+    assert_ne!(older, marked);
+
+    // It gave the seat to the second one.
+    seats.starts_over(&older.replace(FIRST, SECOND));
+    seats.called();
+    assert_eq!(seats.reader().as_deref(), Some(SECOND));
+    // The record of this version is older than the log.
+    seats.leave(SECOND, URL).unwrap();
+    seats.gives(FIRST, "2026-12-17T10:06:00Z");
+    let marked = marked.replace(FIRST, SECOND);
+    seats.starts_over(&marked);
+    seats.called();
+    assert_eq!(seats.reader().as_deref(), Some(FIRST));
+    // The older one has it back.
+    let open = older.replace(&format!(r#""to":"{FIRST}""#), r#""to":null"#);
+    assert_ne!(open, older);
+    seats.starts_over(&open);
+    seats.called();
+    assert_eq!(seats.reader(), None);
+}
+
+/// Breaks: end the seats of a request that a pass told nothing of, since the work is stopped or GitHub is silent; or leave one
+/// whose time is over with its reader.
+#[test]
+fn a_pass_ends_no_seat_of_a_request_that_it_did_not_judge() {
+    for (stops, silent) in [(true, false), (false, true), (false, false)] {
+        let mut seats = Seats::of(READY);
+        seats.called();
+        seats.take(FIRST, Some(URL)).unwrap();
+        if stops {
+            seats.stops();
+        }
+        if silent {
+            let mut github = FakeGitHub::from(READY);
+            github.head_states.clear();
+            seats.reads(Arc::new(github));
+            seats.duty.news.hear(&moved());
+        }
+        seats.desk.at("2026-12-17T10:40:00Z");
+        seats.called();
+        let reads = (stops || silent).then_some(FIRST);
+        assert_eq!(seats.reader().as_deref(), reads, "{stops} {silent}");
+    }
 }
 
 /// Break: count the ask of one seat for another that its reader could fill too, and one reader holds both.
@@ -3185,14 +3220,8 @@ fn whoever_takes_a_review_has_its_ask_a_lead_too() {
         let taken = seats.taken(member, Some(URL)).expect("the seat");
         let action = taken.action.expect("an action");
         assert_eq!(action.role.as_str(), role);
-        let session = Some(member.to_owned());
-        let seat = Sits {
-            action,
-            session,
-            ahead: false,
-        };
         let set = seats.desk.duties.sends.settings.now();
-        let runners = seats.desk.staff.runs(Some(&[seat]), &set);
+        let runners = seats.desk.staff.runs(Some(&[]), &set);
         seats.desk.knows(runners.expect("who runs what"));
         assert_eq!(seats.open(member), 1, "{role}");
     }

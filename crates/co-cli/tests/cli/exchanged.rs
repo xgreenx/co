@@ -61,6 +61,7 @@ use co_fixtures::{
         TaskFolder,
         URL,
         linked,
+        numbered,
         pull,
         session,
         takes,
@@ -108,6 +109,7 @@ use co_store::{
         Action,
     },
     roster::{
+        Assigned,
         Began,
         Change,
         Holds,
@@ -263,15 +265,30 @@ impl Case {
         self.has_seats_of(&pull(URL).into(), author, since)
     }
 
-    /// The same of `change`.
+    /// The same of `change`, as the staff log and the board of the duty have it.
     pub(crate) fn has_seats_of(
         &self,
         change: &ChangeName,
         author: &str,
         since: &[At],
     ) -> Outcome {
+        let [opened, _] = numbered(URL);
+        let brings = match change {
+            ChangeName::PullRequest(pr) => linked(&pr.to_string()),
+            ChangeName::Number(_) => opened,
+        };
+        if !since.is_empty() {
+            let author = session(author);
+            self.folder.append(&self.task, &author, brings, None)?;
+        }
         let mut seats = Vec::new();
         for since in since {
+            self.logs(Change::Assigned(Assigned {
+                at: *since,
+                action: Action::review("developer", change.clone()),
+                session: DEV.to_owned(),
+                group: vec!["developer".to_owned()],
+            }))?;
             let seat =
                 format!(r#"{{"group":["developer"],"name":null,"since":"{since}"}}"#);
             let mut seat: OpenSeat = serde_json::from_str(&seat)?;
@@ -309,7 +326,7 @@ impl Case {
             },
             news: CallNews::of(Arc::clone(&self.room)),
             movers: Arc::new(FoundLast::of(None)),
-            rows: Arc::new(self.looks()),
+            store: Arc::clone(self.folder.shared()),
             staff: Arc::clone(&self.staff),
         })
     }
@@ -354,7 +371,6 @@ impl Case {
             identify: Arc::new(Runs),
             home: Home::at(self.home.path()),
             id: StoreId::of(self.folder.root())?,
-            board: self.board.clone(),
             processes: self.chats().processes,
             next: Bell::hung().0,
             pulls: Arc::new(OpenPulls::of(Arc::new(github))),

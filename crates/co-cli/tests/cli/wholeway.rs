@@ -62,10 +62,7 @@ use co_fixtures::tasks::{
 };
 use co_messages::{
     envelope::Received,
-    members::{
-        Sits,
-        Staff as _,
-    },
+    members::Staff as _,
     messages::record::{
         MessageId,
         Record,
@@ -275,7 +272,7 @@ impl Drop for Process {
 struct NoSeats;
 
 impl Sitting for NoSeats {
-    fn sits(&self) -> Option<Vec<Sits>> {
+    fn open(&self) -> Option<Vec<Action>> {
         Some(Vec::new())
     }
 }

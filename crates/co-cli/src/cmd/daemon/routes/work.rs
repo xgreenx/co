@@ -197,7 +197,6 @@ impl Common<'_> {
             identify: identify.clone(),
             home: self.daemon.home.clone(),
             id: self.daemon.id.clone(),
-            board: self.board.clone(),
             processes: ChatProcesses {
                 hearing: self.hearing.clone(),
                 home: self.daemon.home.clone(),

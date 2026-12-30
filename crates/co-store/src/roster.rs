@@ -56,6 +56,7 @@ use proof::{
     Proven,
     Unlifted,
 };
+use seats::Seats;
 
 mod callers;
 mod directory;
@@ -65,6 +66,7 @@ mod in_hand;
 mod proof;
 mod rest;
 mod seating;
+mod seats;
 mod session;
 mod size;
 mod started;
@@ -94,6 +96,12 @@ pub use rest::{
 pub use seating::{
     Seating,
     Sitter,
+};
+pub use seats::{
+    Assigned,
+    Released,
+    SeatOf,
+    Why,
 };
 pub use session::{
     Session,
@@ -214,6 +222,10 @@ pub enum Change {
     /// The rest of a member ended.
     #[serde(rename = "rest-end")]
     RestEnd(RestEnd),
+    /// A member has a seat of a review or of a design.
+    Assigned(Assigned),
+    /// A member has a seat no more.
+    Released(Released),
     /// A kind this version does not know.
     #[serde(other)]
     Other,
@@ -230,6 +242,12 @@ pub struct Began {
     pub conversation: String,
     /// Whether it began with nothing said in it; else it was under way before `co` first heard of it.
     pub empty: bool,
+}
+
+impl From<Began> for Change {
+    fn from(began: Began) -> Change {
+        Change::Began(began)
+    }
 }
 
 /// Another conversation that the daemon laid in a chat. The daemon alone writes it: a person's stop from before was given to
@@ -586,6 +604,8 @@ pub struct Roster {
     pub running: BTreeMap<String, Running>,
     /// Which actions each conversation knows.
     holdings: Holdings,
+    /// Who was given which seat.
+    seats: Seats,
     /// By session, when the daemon last laid another conversation in its chat, one for its summary too.
     pub laid: BTreeMap<String, At>,
     /// By session, the folder that its chat ran in as the daemon last laid a conversation there.
@@ -673,10 +693,10 @@ impl Roster {
         records.conversation(chain, began)
     }
 
-    /// The roster once `began` is written.
-    pub fn after(&self, began: &Began) -> Roster {
+    /// The roster once `change` is written.
+    pub fn after(&self, change: impl Into<Change>) -> Roster {
         let mut after = self.clone();
-        after.apply(Change::Began(began.clone()));
+        after.apply(change.into());
         after
     }
 
@@ -789,14 +809,17 @@ impl Roster {
                 running.ended.remove(&running.conversation);
             }
             Change::Holds(holds) => self.holdings.add(holds),
+            Change::Assigned(assigned) => self.seats.assign(assigned),
+            Change::Released(released) => self.seats.release(released),
             Change::Laid(Laid {
                 at,
                 session,
                 folder,
                 anew,
             }) => {
-                if anew && let Some(running) = self.running.get(&session) {
-                    self.holdings.begins(&running.conversation, at);
+                if let Some(running) = self.running.get(&session) {
+                    self.holdings
+                        .laid(&running.conversation, anew.then_some(at));
                 }
                 if let Some(folder) = folder {
                     self.folders.insert(session.clone(), folder);

@@ -149,6 +149,7 @@ use crate::{
     fresh::{
         Begins,
         FreshStart,
+        WorkedOn,
     },
     holds::{
         HeadLints,
@@ -1115,17 +1116,19 @@ impl Company<'_> {
                 roster: &roster,
                 exchanges: exchanges.as_ref(),
             };
-            let worked = fresh
-                .worked_in(&*write, &listing.tasks, Some(&member.session))?
-                .remove(&member.session)
-                .filter(|_| wanted.said.joins.is_none())
-                .unwrap_or_default();
+            let (mut worked, mut next) = (WorkedOn::default(), None);
+            if wanted.said.joins.is_none() {
+                let session = &member.session;
+                let all = fresh.worked_in(&listing.tasks, Some(session));
+                worked.rows.extend(all.into_values().flat_map(|one| one.rows));
+                next = fresh.next(&*write, &listing.tasks, session)?;
+            }
             let known = Known {
                 questions,
                 stages: stages.clone(),
             };
             let board = co.board_of(write, open, &roster, known)?;
-            if let Some(took) = &worked.next {
+            if let Some(took) = &next {
                 return Err(Refusal::new(format!(
                     "you took {took} and begin it in another conversation: take the next row there."
                 ))

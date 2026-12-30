@@ -30,12 +30,13 @@ use co_github::{
     Blocked,
     ByPr,
     Carry,
+    GitHub,
+    GitHubError,
     Head,
     Known,
     Login,
     MergeState,
     Unread,
-    github::GitHub,
 };
 use co_messages::{
     members::{
@@ -220,6 +221,22 @@ impl Followed {
             missing: turns.missing(&self.pr, sha, own)?.unwrap_or_default(),
             said: turns.said(&self.pr, Some(sha), &self.asking)?,
         }))
+    }
+}
+
+/// The paths that several PRs change, asked for in one call.
+struct Listed<'g, G> {
+    github: &'g G,
+    paths: ByPr<Option<Vec<String>>>,
+}
+
+impl<G: GitHub> ChangedPaths for Listed<'_, G> {
+    /// By a question of its own for one that the call did not list.
+    fn paths(&self, pr: &PullRequestRef) -> Result<Option<Vec<String>>, GitHubError> {
+        match self.paths.get(pr) {
+            Some(Some(paths)) => Ok(Some(paths.clone())),
+            Some(None) | None => self.github.paths(pr),
+        }
     }
 }
 
@@ -416,6 +433,20 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
         }
         let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
         carry.expect(&prs.iter().collect::<Vec<_>>());
+        let mut listed = Listed {
+            github: &*self.github,
+            paths: ByPr::new(),
+        };
+        let open: Vec<PullRequestRef> = heads
+            .iter()
+            .filter(|(_, head)| head.state == PrState::Open && !head.draft)
+            .map(|(pr, _)| pr.clone())
+            .collect();
+        if !open.is_empty() {
+            // One that is not told is asked for by itself.
+            (listed.paths, _) =
+                Answers::of(self.github.changed_paths(&open), &open).apart();
+        }
         let judge = Judge {
             table,
             github: &*self.github,
@@ -461,7 +492,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
                 } else {
                     let own = OwnChecks {
                         config: &set.config,
-                        files: &*self.github,
+                        files: &listed,
                         allowed: one.own,
                         is_merged: false,
                     };

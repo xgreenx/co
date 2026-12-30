@@ -14,6 +14,7 @@
 )]
 
 pub mod action;
+pub mod assignments;
 pub mod board;
 pub mod by_id;
 pub mod called;

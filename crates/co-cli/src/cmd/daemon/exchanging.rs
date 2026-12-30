@@ -19,10 +19,7 @@ use std::{
 
 use super::{
     hearing::StoreHearing,
-    pressing::{
-        GoesOnWith,
-        LiveLooks,
-    },
+    pressing::LiveLooks,
 };
 use crate::cmd::hook::longrun::{
     InBackground,
@@ -46,6 +43,7 @@ use co_store::{
         Act,
         Action,
     },
+    assignments::Goes,
     exchanges::Exchanges,
     roster::Roster,
 };
@@ -248,37 +246,32 @@ impl Chats for LiveChats {
         let company = self.looks.company(&set);
         let roster = company.store.reading().roster()?;
         let mut next = Vec::new();
-        for (session, ahead) in self.looks.ahead(&self.board, &roster, None)? {
-            match ahead {
-                // Also while a turn runs there, which keeps the chat: the exchange looks again soon only for one that is named.
-                GoesOnWith::Seat(took) => next.push(Next {
-                    session,
-                    action: took.action,
-                    apart: took.apart,
-                    // What it read stays with the conversation, which it goes back to.
-                    read: Vec::new(),
-                }),
-                GoesOnWith::Row(took) => {
-                    let Some(member) = roster.by_session(&session) else {
-                        continue;
-                    };
-                    // The exchange starts the chat again, and nobody wakes a member at rest.
-                    if roster.rest_of(&member.name).is_some() {
-                        continue;
-                    }
-                    let role = CompanyRoles::position_of(&member.role);
-                    next.push(Next {
-                        action: Action::work(role, took.row),
-                        apart: false,
-                        read: self.looks.read_since(&session, took.at),
-                        session,
-                    });
-                }
+        let have = self.looks.assignments(&roster)?;
+        for member in roster.members() {
+            let session = &member.session;
+            let Some(ahead) = have.next(session) else {
+                continue;
+            };
+            let is_row = ahead.group.is_none();
+            // The exchange starts the chat again, and nobody wakes a member at rest.
+            if is_row && roster.rest_of(&member.name).is_some() {
+                continue;
             }
+            // Also while a turn runs there, which keeps the chat: the exchange looks again soon only for one that is named.
+            next.push(Next {
+                session: session.clone(),
+                action: ahead.kept_by.clone(),
+                apart: matches!(ahead.goes, Some(Goes::Itself { apart: true })),
+                // What it read for a review stays with the conversation, which it goes back to.
+                read: match is_row {
+                    true => self.looks.read_since(session, ahead.took),
+                    false => Vec::new(),
+                },
+            });
         }
         let waiting = self.looks.unrun_research();
         // Before the seats are read a chat may have one that nobody sees, and go off to a question.
-        if !waiting.is_empty() && self.board.taken().is_some() {
+        if !waiting.is_empty() && self.board.is_filled() {
             let mut free = self.free(&roster)?;
             let chats = Exchanges::chats(&set, &roster).map_err(Refusal::of)?;
             free.retain(|session| {
@@ -321,13 +314,11 @@ impl Chats for LiveChats {
     }
 
     fn free(&self, roster: &Roster) -> Result<BTreeSet<String>, Refusal> {
-        // Before the first pass of the calls nobody knows who reads.
-        let Some(taken) = self.board.taken() else {
+        // Before the first pass of the calls the log may lack a seat that an older version gave.
+        if !self.board.is_filled() {
             return Ok(BTreeSet::new());
-        };
-        let seats = taken.iter().flat_map(|(_, one)| &one.seats);
-        let readers: BTreeSet<&String> =
-            seats.filter_map(|seat| seat.to.as_ref()).collect();
+        }
+        let have = self.looks.assignments(roster)?;
         let set = self.looks.settings();
         let hands = self.looks.company(&set).in_hand(roster)?;
         let asked = self.looks.waited_at();
@@ -335,7 +326,7 @@ impl Chats for LiveChats {
             let begun = roster.begun_for(session);
             hand.rows.is_empty()
                 && hand.meant.is_empty()
-                && !readers.contains(session)
+                && !have.reads(session)
                 && begun.is_none_or(|begun| {
                     !matches!(begun.act, Act::Research(_)) || !asked.contains(begun)
                 })

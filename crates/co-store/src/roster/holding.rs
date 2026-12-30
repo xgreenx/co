@@ -102,18 +102,26 @@ impl Known {
     }
 }
 
+/// What a conversation holds, wherever that lies.
+#[derive(Clone, Debug, PartialEq)]
+struct Content {
+    /// All that it knows.
+    actions: Vec<Action>,
+    /// Whether the daemon began it, as its newest line says.
+    begun: bool,
+    /// When it began empty; none for one from before the log told it.
+    began: Option<At>,
+    /// The same of what the same action kept before its newest line.
+    stood: Option<At>,
+}
+
 /// What the log says of the conversations that were given an action.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Holdings {
     /// By the name of each.
     known: BTreeMap<String, Known>,
-    /// All that each content knows, by the one of its actions that it is kept by. Of two that are kept by the same one the
-    /// newer counts.
-    contents: BTreeMap<Action, Vec<Action>>,
-    /// Those of them that the daemon began, as their newest lines say.
-    begun: BTreeSet<Action>,
-    /// When the content that each action keeps began empty; none for one from before the log told it.
-    began: BTreeMap<Action, At>,
+    /// Each content, by the one of its actions that it is kept by. Of two that are kept by the same one the newer counts.
+    contents: BTreeMap<Action, Content>,
     /// How many lines were read.
     lines: usize,
 }
@@ -133,14 +141,24 @@ impl Holdings {
         holds.begun |= is_same;
         // That says nothing of another content which the same action keeps, and which may lie in the store meanwhile.
         if !is_same && let Some(keeper) = Action::keeper(&holds.actions) {
-            self.contents.insert(keeper.clone(), holds.actions.clone());
-            if is_new {
-                self.began.insert(keeper.clone(), holds.at);
-            }
-            match holds.begun {
-                true => self.begun.insert(keeper.clone()),
-                false => self.begun.remove(keeper),
+            let began = |keeper| self.contents.get(keeper).and_then(|one| one.began);
+            let stood = began(keeper);
+            // With more actions than before it is the same content, which another one of them may keep now.
+            let grown = before.as_ref().map(|one| &one.holds.actions);
+            let grown = grown
+                .filter(|old| old.iter().all(|action| holds.actions.contains(action)));
+            let began = match grown.and_then(|old| Action::keeper(old)) {
+                Some(old) => began(old),
+                None if is_new => Some(holds.at),
+                None => stood,
             };
+            let content = Content {
+                actions: holds.actions.clone(),
+                begun: holds.begun,
+                began,
+                stood,
+            };
+            self.contents.insert(keeper.clone(), content);
         }
         // What it knew before it knows since then.
         let before = before.map(|one| one.since).unwrap_or_default();
@@ -158,11 +176,12 @@ impl Holdings {
         self.known.insert(known.holds.conversation.clone(), known);
     }
 
-    /// What `conversation` holds began empty at `at`.
-    pub(crate) fn begins(&mut self, conversation: &str, at: At) {
+    /// The content of `conversation` was laid there: it began empty then, `anew`, or it is the one that was stored.
+    pub(crate) fn laid(&mut self, conversation: &str, anew: Option<At>) {
         let known = self.known.get(conversation);
-        if let Some(keeper) = known.and_then(|one| Action::keeper(&one.holds.actions)) {
-            self.began.insert(keeper.clone(), at);
+        let keeper = known.and_then(|one| Action::keeper(&one.holds.actions));
+        if let Some(one) = keeper.and_then(|keeper| self.contents.get_mut(keeper)) {
+            one.began = anew.or(one.stood);
         }
     }
 
@@ -251,7 +270,8 @@ impl Roster {
     pub fn given(&self) -> BTreeSet<&Action> {
         let chats = self.holdings.known.values();
         let chats = chats.flat_map(|one| &one.holds.actions);
-        let contents = self.holdings.contents.values().flatten();
+        let contents = self.holdings.contents.values();
+        let contents = contents.flat_map(|one| &one.actions);
         chats.chain(contents).collect()
     }
 
@@ -264,20 +284,19 @@ impl Roster {
     /// The actions by which the contents that know `action` are kept, wherever they lie.
     pub fn kept_by(&self, action: &Action) -> impl Iterator<Item = &Action> {
         let contents = self.holdings.contents.iter();
-        let know = contents.filter(move |(_, known)| known.contains(action));
+        let know = contents.filter(move |(_, one)| one.actions.contains(action));
         know.map(|(keeper, _)| keeper)
     }
 
     /// All that the content knows which `keeper` keeps, and whether the daemon began it.
     pub fn content(&self, keeper: &Action) -> (&[Action], bool) {
         let known = self.holdings.contents.get(keeper);
-        let known = known.map(Vec::as_slice).unwrap_or_default();
-        (known, self.holdings.begun.contains(keeper))
+        known.map_or((&[], false), |one| (&one.actions, one.begun))
     }
 
     /// When the content that `keeper` keeps began empty; none where the log does not tell it.
     pub fn began(&self, keeper: &Action) -> Option<At> {
-        self.holdings.began.get(keeper).copied()
+        self.holdings.contents.get(keeper)?.began
     }
 
     /// The actions of the conversation that the chat of each member runs, by the member's session: the one that it was given
