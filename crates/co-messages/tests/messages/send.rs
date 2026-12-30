@@ -376,6 +376,7 @@ impl Desk {
             kind,
             no_deadline,
             about: None,
+            by_hand: false,
         };
         self.send_as(&ask)
     }
@@ -607,6 +608,7 @@ fn an_ask_keeps_the_row_that_waits_for_its_answer() {
             kind: Kind::Ask(AnsweredBy::Words),
             no_deadline: false,
             about: about.map(|row| row.parse().expect("a row")),
+            by_hand: false,
         };
         desk.send_as(&outgoing).expect("it goes out").id
     };
@@ -653,6 +655,7 @@ fn a_send_naming_another_sender_is_refused_and_logs_nothing() {
             kind: Kind::Ask(AnsweredBy::Words),
             no_deadline: false,
             about: None,
+            by_hand: false,
         },
         from: &PANEL,
     };
@@ -864,6 +867,7 @@ fn a_send_answers_while_another_connections_handler_is_held() {
         kind: Kind::Ask(AnsweredBy::Words),
         no_deadline: false,
         about: None,
+        by_hand: false,
     };
     sending
         .write_all(&line(SendRoute::NAME, outgoing))
@@ -979,6 +983,7 @@ fn a_merge_line_waits_on_its_pull_request_until_its_merge_answers_it() {
         })),
         no_deadline: false,
         about: None,
+        by_hand: false,
     };
     let sent = desk.send_as(&merge).unwrap_or_else(|e| panic!("{e}"));
     let line = || {

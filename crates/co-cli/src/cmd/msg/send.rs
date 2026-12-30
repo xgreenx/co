@@ -385,6 +385,7 @@ impl Send {
                     text,
                     no_deadline: self.no_deadline,
                     about: waits.told().cloned(),
+                    by_hand: true,
                 };
                 let told = aimless.then_some(Told::Aimless);
                 (ask::<SendRoute>(mail.daemon, &outgoing, ANSWER)?, told)

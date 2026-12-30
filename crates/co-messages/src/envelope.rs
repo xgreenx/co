@@ -322,6 +322,10 @@ pub struct Outgoing {
     /// The row of its sender's that waits for the answer to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub about: Option<Subtask>,
+    /// Whether a member wrote it, with `co msg send`: it goes to a piece of work, a team lead or the manager. What a command
+    /// says by itself reaches any member by name.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_hand: bool,
 }
 
 impl Outgoing {
@@ -333,6 +337,7 @@ impl Outgoing {
             kind: Kind::Notice,
             no_deadline: false,
             about: None,
+            by_hand: false,
         }
     }
 }

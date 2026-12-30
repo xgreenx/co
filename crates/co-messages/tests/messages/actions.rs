@@ -186,6 +186,7 @@ impl Desk {
             kind,
             no_deadline: false,
             about: None,
+            by_hand: false,
         };
         Desk::ask::<SendRoute, _>(self.sending.clone(), from, &outgoing)
     }

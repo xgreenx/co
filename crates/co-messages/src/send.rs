@@ -205,7 +205,16 @@ impl Answer<SendRoute> for Sending {
     /// same text to the same address within [`RESENT`](crate::messages::RESENT), unanswered, is the earlier message:
     /// nothing is written, and its recipients are rung again.
     fn answer(&self, asking: &Asking, ask: Outgoing) -> Result<SentTo, Refusal> {
-        self.send(asking, ask, None, None).map(|logged| logged.sent)
+        let reach = match ask.by_hand && Reach::typed(&ask.address).is_none() {
+            true => {
+                let reach = self.staff.reach()?;
+                self.to_no_worker(asking, &ask.address, &reach)?;
+                Some(reach)
+            }
+            false => None,
+        };
+        self.send(asking, ask, None, reach)
+            .map(|logged| logged.sent)
     }
 }
 
@@ -306,7 +315,7 @@ impl Sending {
         let (address, to) = match answers {
             Some(session) => (ask.address, vec![session]),
             None if let Some(typed) = typed => {
-                let action = self.open_action(typed)?;
+                let action = self.open_action(asking, typed)?;
                 asleep = reach.asleep_for(&action)?;
                 let member = asking.member.as_str();
                 if self
@@ -535,10 +544,76 @@ impl Sending {
         })
     }
 
+    /// Refuses `address` where it names anybody but team leads and managers, and says where a message to them goes: the
+    /// piece that the member's chat runs, or a question beside any row. One that names nobody is left to the send, which
+    /// says who there is.
+    pub(crate) fn to_no_worker(
+        &self,
+        asking: &Asking,
+        address: &str,
+        reach: &Reach,
+    ) -> Result<(), Refusal> {
+        Reach::reads(address)?;
+        let directory = &reach.directory;
+        let Ok(to) = directory.resolve(address) else {
+            return Ok(());
+        };
+        let mut workers = to.iter().filter(|member| !directory.leads_work(member));
+        let Some(worker) = workers.next() else {
+            return Ok(());
+        };
+        let is_role = directory.is_role(address);
+        let role = match directory.staff.get(worker) {
+            _ if is_role => directory.address(address),
+            Some(role) => CompanyRoles::position_of(role),
+            None => "<role>",
+        };
+        let research = format!(
+            "A question or an order beside its work goes to `{role}/research/<task>/<row or subject>`, which a free one of the \
+             role answers in a conversation of its own"
+        );
+        if is_role {
+            return Err(Refusal::new(format!(
+                "a message goes to a piece of work, not to a role. {research}."
+            )));
+        }
+        let places = self.room.read(|mailroom| mailroom.places_of(worker));
+        let name = directory.label(worker);
+        let own = worker == asking.member.as_str();
+        let now = match places.as_slice() {
+            _ if own => "That is you.".to_owned(),
+            [] => format!("{name} works on none now."),
+            places => format!(
+                "{name} works on {} now: send it there if it is about that.",
+                places.join(" and ")
+            ),
+        };
+        Err(Refusal::new(format!(
+            "a message goes to a piece of work, not to a worker by name. {now} {research}."
+        )))
+    }
+
+    /// Whom to write to about `action`, where nobody would read it there: `lead`, the team lead of its task, or the manager
+    /// where there is none or `asking` is that lead.
+    fn lead_of(&self, asking: &Asking, lead: Option<&str>) -> Result<String, Refusal> {
+        let lead = lead.filter(|lead| *lead != asking.member.as_str());
+        Ok(match lead {
+            Some(lead) => {
+                let directory = self.staff.reach()?.directory;
+                format!("{}, the team lead of its task", directory.label(lead))
+            }
+            None => format!("the {}", called(MANAGER)),
+        })
+    }
+
     /// The action that `typed` means, which a message may wait at. Refused where no plan holds its row or no task its
     /// request, where nobody takes it as a piece of work, and where nobody would read it there: it is over, a lead has
     /// it, or any other piece has neither a member nor an open seat of that role.
-    fn open_action(&self, typed: NamedAction) -> Result<Action, Refusal> {
+    fn open_action(
+        &self,
+        asking: &Asking,
+        typed: NamedAction,
+    ) -> Result<Action, Refusal> {
         let unknown = || {
             Refusal::new(format!(
                 "{typed} is no work of a task: no plan has such a row, or no task links the request"
@@ -554,20 +629,25 @@ impl Sending {
             | Act::Research(_) => true,
             Act::Agree(_) | Act::Other { .. } => false,
         };
+        let Told {
+            standing,
+            instead,
+            lead,
+        } = self.staff.told(&action)?;
+        let lead = || self.lead_of(asking, lead.as_deref());
         if !waits {
             return Err(Refusal::new(format!(
                 "a message waits at a row, at a research beside it, at a draft of its design, at a look at it or at a review of a request, and {typed} is \
-                 none: write to a member by name"
+                 none: write to {}",
+                lead()?
             )));
         }
-        let Told {
-            standing, instead, ..
-        } = self.staff.told(&action)?;
         match standing {
             Standing::Open => {}
             Standing::Over => {
                 return Err(Refusal::new(format!(
-                    "{typed} is over, so nobody would read it there: write to a member by name"
+                    "{typed} is over, so nobody would read it there: write to {}",
+                    lead()?
                 )));
             }
             Standing::Unknown => return Err(unknown()),
@@ -581,11 +661,16 @@ impl Sending {
             _ if !is_leads && self.room.read(|mailroom| mailroom.goes_on(&action)) => {
                 Ok(action)
             }
-            (_, Some(name)) => Err(Refusal::new(format!(
+            (_, Some(name)) if is_leads => Err(Refusal::new(format!(
                 "nobody reads {typed} now. {name} gave the last verdict there: send it to {name}"
             ))),
+            (_, Some(name)) => Err(Refusal::new(format!(
+                "nobody reads {typed} now, after the last verdict there, by {name}: write to {}",
+                lead()?
+            ))),
             (_, None) => Err(Refusal::new(format!(
-                "nobody reads {typed}, and no seat of that role is open there: write to a member by name"
+                "nobody reads {typed}, and no seat of that role is open there: write to {}",
+                lead()?
             ))),
         }
     }
@@ -767,9 +852,10 @@ impl Reach {
                     false => "",
                 };
                 return Err(Refusal::new(format!(
-                    "no standing {} takes this: {}; send it to a member by name.{end}",
+                    "no standing {} takes this: {}; send it to the {}.{end}",
                     called(address),
-                    kept.join("; ")
+                    kept.join("; "),
+                    called(MANAGER)
                 )));
             }
             // Its author answers an ask on a change only where nobody else of the role can.

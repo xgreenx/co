@@ -383,6 +383,7 @@ impl crate::Company<'_> {
             kind,
             no_deadline: false,
             about: None,
+            by_hand: false,
         })
     }
 

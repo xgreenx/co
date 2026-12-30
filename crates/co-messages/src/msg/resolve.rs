@@ -108,6 +108,7 @@ impl Answer<ResolveRoute> for Resolving {
                     },
                     no_deadline: false,
                     about,
+                    by_hand: false,
                 };
                 match answer.address == OWNER_WORD {
                     true => sending.to_owner(
@@ -212,6 +213,9 @@ impl Sending {
                 "{item} is no message of {to}'s to you, so this is a new one: send it with --notice where it asks nothing, \
                  with --ask where words answer it, or with the act that does: --verdict, --link, --take or --end"
             )));
+        }
+        if !own && sender.is_none() && piece.is_none() {
+            self.to_no_worker(asking, to, &reach)?;
         }
         // It goes on with the piece it was asked for, whoever works on that now.
         let asker = match asked.filter(|_| own || sender.is_some()) {
@@ -360,6 +364,7 @@ impl Sending {
             kind,
             no_deadline: false,
             about: None,
+            by_hand: false,
         };
         let resolves = Resolves {
             id: item,

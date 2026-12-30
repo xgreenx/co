@@ -165,6 +165,12 @@ impl Mailroom {
         self.runners.at(&action.place())
     }
 
+    /// The places of what the chat of `member` runs, as a message to each is addressed.
+    pub(crate) fn places_of(&self, member: &str) -> Vec<String> {
+        let places = self.runners.places_of(member);
+        places.map(str::to_owned).collect()
+    }
+
     /// Whether the chat of `member` runs `action`.
     pub fn is_run_by(&self, action: &Action, member: &str) -> bool {
         self.runner(action) == Some(member)

@@ -763,6 +763,7 @@ impl Seats {
             kind,
             no_deadline: false,
             about: None,
+            by_hand: false,
         };
         called.answer(&asking(AUTHOR), ask)
     }
