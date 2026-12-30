@@ -171,8 +171,7 @@ impl Lines {
         company: &Company<'_>,
         conversation: &Conversation,
         (call, cwd): (&ToolCall, Option<&str>),
-        home: &Home,
-        fits: impl FnOnce(&str) -> bool,
+        (home, fits): (&Home, impl FnOnce(&str) -> bool),
     ) -> Option<String> {
         let typed: Vec<&str> = call.tool_input.typed().collect();
         let uses = typed

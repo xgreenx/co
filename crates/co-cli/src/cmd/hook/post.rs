@@ -168,8 +168,7 @@ impl HookAdditions<'_> {
                 self.company,
                 self.conversation,
                 (call, cwd),
-                self.home,
-                fits,
+                (self.home, fits),
             )
         });
         added.extend(line);
