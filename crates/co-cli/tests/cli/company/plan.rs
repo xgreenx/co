@@ -337,3 +337,47 @@ fn an_unassign_and_a_handover_say_what_they_did() {
     let ran = case.co("manager", &["handover", "local_gone", "local_manager"], "");
     assert_eq!(ran.out, "local_gone manages no open task\n", "{}", ran.err);
 }
+
+/// Breaks: say nothing where the row of a chat's thread leaves the plan; tell the managers of another row; or tell them
+/// again at each later write.
+#[test]
+fn the_managers_hear_that_a_thread_lost_its_row() {
+    let case = Case::new();
+    let post = case.daemon();
+    let row =
+        |id: &str| format!("| {id}. its part | free (developer) | `a.py` | open |\n");
+    let head = "| task | owner | files it owns | state |\n|---|---|---|---|\n";
+    let plan = |ids: &[&str]| {
+        let rows: String = ids.iter().map(|id| row(id)).collect();
+        format!("{head}{rows}")
+    };
+    case.plan(&plan(&["Door", "Wall", "Roof"]));
+    case.folder
+        .append(
+            &case.task,
+            &session("local_manager"),
+            chatted(Some("Door")).into(),
+            None,
+        )
+        .expect("a message");
+    post.mail("manager");
+    let writes = |ids: &[&str]| {
+        let ran = case.plan_as("team-lead", &plan(ids));
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        let mail = post.mail("manager").into_iter();
+        let told: Vec<String> = mail
+            .filter(|(_, text)| text.contains("co task thread"))
+            .map(|(_, text)| text)
+            .collect();
+        assert_eq!(ran.out.contains("co task thread"), !told.is_empty());
+        told
+    };
+    assert_eq!(writes(&["Door", "Roof"]), [""; 0]);
+    let told = writes(&["Gate", "Roof"]);
+    let start = format!("{}: Door is open no more in the plan", case.task);
+    assert!(
+        matches!(told.as_slice(), [one] if one.starts_with(&start)),
+        "{told:?}"
+    );
+    assert_eq!(writes(&["Gate"]), [""; 0]);
+}

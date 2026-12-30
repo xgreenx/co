@@ -188,6 +188,9 @@ impl Firm {
         let intake = format!("- **{}, 2026-12-18, chat:** \"Can it wait?\"\n", &*OWNER);
         fs::write(case.folder.root().join("T-0002").join("intake.md"), intake)
             .expect("an intake");
+        case.folder
+            .append("T-0002", &manager, chatted(None).into(), None)
+            .expect("a message");
         let programs = TempDir::new().expect("a folder");
         fs::write(programs.path().join(REVIEW), FINDS_NOTHING).expect("a review");
         let [base, head] = Firm::commits(&programs.path().join(CLONE));

@@ -1697,7 +1697,50 @@ impl Company<'_> {
             ))
             .into());
         }
+        if let Some(row) = &chatted.row {
+            let plan = write.plan(into)?;
+            if plan.open_row(row).is_none() {
+                return Err(Refusal::new(format!(
+                    "{into} has no open row `{row}`: name the one that does the message's work."
+                ))
+                .into());
+            }
+        }
         self.append(write, &task.id, chatted.clone().into(), None)
+    }
+
+    /// Has the thread of the chat's message that the task of `of` took hear of that row alone, for the task's manager.
+    /// The row may have ended since the message came: the thread then hears so.
+    pub fn name_thread_row(&mut self, of: &Subtask) -> Result<Task, CompanyError> {
+        let Subtask { task: id, row } = of;
+        let store = self.store;
+        store.write(|write| {
+            let task = write.load(id.as_str())?;
+            self.member(&task, &[MANAGER])?;
+            let Some(chatted) = &task.chatted else {
+                return Err(Refusal::new(format!(
+                    "{id} took no message of a chat: no thread hears of it."
+                ))
+                .into());
+            };
+            let is_open = write.plan(id.as_str())?.open_row(row).is_some();
+            let mut since = task
+                .events
+                .iter()
+                .skip_while(|event| !matches!(event.body, Body::Chatted(_)));
+            let ends = |body: &Body| matches!(body, Body::Finished(finished) if finished.row == *row);
+            if !is_open && !since.any(|event| ends(&event.body)) {
+                return Err(Refusal::new(format!(
+                    "{id} has no row `{row}` that is open or ended after the message came: its thread would hear nothing."
+                ))
+                .into());
+            }
+            let chatted = Chatted {
+                row: Some(row.clone()),
+                ..chatted.clone()
+            };
+            self.append(write, id.as_str(), chatted.into(), None)
+        })
     }
 
     /// Gives the session `assignment.member` a role on a task, as its manager: one role per session per task, a role

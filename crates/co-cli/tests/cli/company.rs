@@ -73,6 +73,9 @@ use co_core::{
     Blocker,
     Body,
     Build,
+    ChatMessage,
+    ChatPerson,
+    Chatted,
     Designs,
     Env,
     Home,
@@ -1111,6 +1114,22 @@ fn a_closed_task_takes_what_a_member_learned() {
 /// A plan whose row A the developer owns.
 const OWNED: &str = "| task | owner | files it owns | state |\n|---|---|---|---|\n\
 | A. `next_owners` | dry-developer | `build/co/task.py` | open |\n";
+
+/// A message of a chat that a task took, for `row`.
+fn chatted(row: Option<&str>) -> Chatted {
+    let message = |time: &str| ChatMessage::Slack {
+        conversation: "T0EXAMPLE/C0TEAM".parse().expect("a conversation"),
+        time: time.parse().expect("a time"),
+    };
+    Chatted {
+        message: message("1766000002.000100"),
+        thread: message("1766000001.000100"),
+        from: ChatPerson::Slack {
+            person: "T0EXAMPLE/U0ADA".parse().expect("a person"),
+        },
+        row: row.map(str::to_owned),
+    }
+}
 
 /// As [`OWNED`], with the points of each row.
 const POINTED: &str = "| task | owner | files it owns | points | state |\n|---|---|---|---|---|\n\

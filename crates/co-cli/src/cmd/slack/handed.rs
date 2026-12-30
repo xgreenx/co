@@ -160,6 +160,18 @@ pub struct Told {
 }
 
 impl Told {
+    /// Whether it tells of a pull request of a task.
+    fn is_of_request(&self) -> bool {
+        matches!(
+            &self.what,
+            NewsKind::Task(TaskNews {
+                kind: TaskNewsKind::RequestOpened { .. }
+                    | TaskNewsKind::RequestMerged { .. },
+                ..
+            })
+        )
+    }
+
     /// Whether it waits for the release of a task whose thread is one of `held`. An answer in such a thread does.
     fn is_withheld(&self, held: &[ChatMessage]) -> bool {
         match &self.what {
@@ -630,13 +642,15 @@ impl Handed {
             message: given.message.clone(),
             thread: given.thread.clone(),
             from: given.from.clone(),
+            row: None,
         })
     }
 
     /// The news after `after`, once each thing that `happened` within [`KEPT`] of `now` has its number. What is older
     /// has none, so nothing that was let go is told again. An `after` that was never given here comes from a file that is
     /// gone: the count goes on from it, and what that file held is told once more rather than never. In a thread of
-    /// `held`, whose tasks are kept back, what waits for the release loses its number, and gets a new one after it.
+    /// `held`, whose tasks are kept back, what waits for the release loses its number, and gets a new one after it. A
+    /// request that nobody heard of and that is not in `happened` is let go: its thread is not to hear of it.
     pub fn tell(
         &mut self,
         happened: &[Happened],
@@ -667,6 +681,14 @@ impl Handed {
             }
         }
         let is_heard = |id: NewsId| after.is_some_and(|after| id <= after);
+        self.told.retain(|told| {
+            told.id.is_some_and(is_heard)
+                || !told.is_of_request()
+                || happened.iter().any(|happened| {
+                    told.at == happened.at
+                        && matches!(&told.what, NewsKind::Task(news) if *news == happened.news)
+                })
+        });
         let mut told = mem::take(&mut self.told);
         for told in told
             .iter_mut()

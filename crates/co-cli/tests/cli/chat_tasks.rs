@@ -305,7 +305,7 @@ fn a_task_reaches_the_manager_once_as_a_quote() -> Outcome {
     assert!(sent.text.starts_with(start), "{}", sent.text);
     for end in [
         "--goal \"<what it is for>\" --slack S-0001`",
-        "`--into <T-…>`",
+        "`--into <T-…> --row <row>`",
         "`co slack done S-0001`",
         "`co slack drop S-0001`",
         "`co msg taken` does not end it",

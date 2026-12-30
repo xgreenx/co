@@ -895,6 +895,9 @@ pub struct Chatted {
     pub thread: ChatMessage,
     /// Who gave it.
     pub from: ChatPerson,
+    /// The id of the plan row that does its work, of which alone its thread hears; none where nobody named one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<String>,
 }
 
 /// A Claude session joined the task.
