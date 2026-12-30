@@ -355,8 +355,9 @@ impl Command for SeatArgs {
                 "{said}\nThis chat goes on with that review in the conversation of the review, so do nothing for it in this one. End \
                  your turn now: a message starts you there.\n"
             ))?;
-            if let Some(keeps) = KeepsChat::told_by(place.daemon()?, ANSWER) {
-                ctx.out.print(format_args!("{keeps}\n"))?;
+            match KeepsChat::told_by(place.daemon()?, ANSWER) {
+                Some(keeps) => ctx.out.print(format_args!("{keeps}\n"))?,
+                None => place.note_last_act(),
             }
             return Ok(ExitCode::SUCCESS);
         }

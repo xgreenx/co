@@ -84,6 +84,7 @@ fn a_row_its_member_took_stands_still_until_a_request_a_wait_or_a_run_moves_it()
     assert_eq!(still(&none)?, ["A"]);
     let rest = AtRest {
         rows: desk.standing("dev-row", &none)?,
+        ..AtRest::default()
     };
     assert_eq!(
         rest.to_string(),
@@ -266,6 +267,7 @@ fn what_a_member_left_is_said_until_it_reached_the_member() -> Outcome {
     let member = roster.by_session("local_dev-row").ok_or("no member")?;
     let rest = AtRest {
         rows: desk.standing("dev-row", &BTreeSet::new())?,
+        ..AtRest::default()
     };
     let (mut heard, now) = (Heard::default(), desk.store().now());
 
