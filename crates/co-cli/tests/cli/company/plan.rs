@@ -147,7 +147,7 @@ fn a_note_tells_the_rows_owner_they_changed_and_the_writer_hears_nothing() {
     let plan = case.folder.root().join(&case.task).join("plan.md");
     let label = "A, task: A. `next_owners` (the wake keeps its order)";
     let changed = format!(
-        "{}: your rows of {} changed:\n{label}\n",
+        "{}: your row of {} changed:\n{label}\n",
         case.task,
         plan.display()
     );
@@ -160,6 +160,39 @@ fn a_note_tells_the_rows_owner_they_changed_and_the_writer_hears_nothing() {
     );
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     assert_eq!(post.waiting(), 0, "{}", ran.out);
+}
+
+/// Break: tell all that changed at the first row of its owner, and whoever builds the second reads the old text.
+#[test]
+fn each_changed_row_of_one_member_is_told_at_that_row() {
+    let case = Case::new();
+    let post = case.daemon();
+    let second = "| B. the bell | dry-developer | `build/co/bell.py` | open |\n";
+    let plan = format!("{OWNED}{second}");
+    let at = |row: &str| post.mail(&format!("{}/{row}", case.task));
+    case.plan(&plan);
+    for (row, line) in [("A", format!("{ROW_A}\n")), ("B", second.to_owned())] {
+        assert_eq!(
+            at(row),
+            [(Kind::Notice, case.brief("developer", &line))],
+            "{row}"
+        );
+    }
+    case.plan(
+        &plan
+            .replace("task.py", "tasks.py")
+            .replace("bell.py", "bells.py"),
+    );
+    let file = case.folder.root().join(&case.task).join("plan.md");
+    for (row, files) in [("A", "tasks.py"), ("B", "bells.py")] {
+        let changed = format!(
+            "{}: your row of {} changed:\n{row}, files it owns: `build/co/{files}`\n",
+            case.task,
+            file.display()
+        );
+        assert_eq!(at(row), [(Kind::Notice, changed)], "{row}");
+    }
+    assert_eq!(post.waiting(), 0);
 }
 
 /// test_a_brief_that_fails_leaves_the_assignment, for a plan. Break: return the failed brief as the command's

@@ -61,7 +61,6 @@ use co_review::{
         AskedAt,
         Callers,
         NoCallers,
-        Ring,
         ToReview,
     },
     change::{
@@ -977,9 +976,9 @@ impl Given {
             self.linted(place, task, (pr, live.as_ref()), approves)
         };
         let weighed = co.weigh(github, &judgment, linted)?;
-        if let Some(Ring { member, text }) = weighed.rings {
-            let rung = Post { place, out }.tell(&member, text, Kind::Prompt);
-            Post::landed(rung, format!("telling {member}"));
+        if let (Some(text), Some(pr)) = (weighed.rings, pr) {
+            let told = Post { place, out }.tell_author(&co, pr, text);
+            Post::landed(told, format!("the word to the author of {pr}"));
         }
         let refused = weighed.refused;
         let tasks = match refused {

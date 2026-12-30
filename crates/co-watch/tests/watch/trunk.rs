@@ -740,6 +740,30 @@ fn a_red_main_that_nobody_watches_any_more_is_not_told_as_standing() {
     daemon.quiet();
 }
 
+/// Break: tell whoever heard of the red run though they left the staff since, and that failure keeps the next red run from all.
+#[test]
+fn who_left_since_a_red_run_keeps_no_word_from_the_others() {
+    let runs = [
+        (9, Jobs::Red(&["first"])),
+        (10, Jobs::Passed),
+        (12, Jobs::Red(&["second"])),
+    ];
+    let branch = Branch::of(&runs, REPAIR);
+    branch.list(&runs[..1]);
+    let daemon = branch.daemon();
+    let lead = "local_team-lead";
+    let heard = daemon.next_to(2);
+    let left = heard.keys().filter(|member| *member != lead).cloned();
+    branch.ground.gone.lock().expect("who left").extend(left);
+    branch.list(&runs);
+    daemon.run_ends();
+    let (to, text, _) = daemon.next();
+    assert!(to == lead && text.contains("passes again"), "{to}: {text}");
+    let red = daemon.next_to(2);
+    assert!(red[lead].0.contains(&link(12)), "{red:?}");
+    daemon.quiet();
+}
+
 /// Break: keep a red run's time though a later run no longer has its failure, and the lead hears that nobody repaired what
 /// its author did.
 #[test]
