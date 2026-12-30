@@ -255,6 +255,7 @@ pub(super) const TYPED: &[Typed] = &[
     typed("manager", "task needed --because used $TASK").may(&[NAMED]),
     typed("manager", "task move $TASK now").may(&[LOGS, STAMPS]),
     typed("manager", "task release $TASK").may(&[NAMED]),
+    typed("manager", "task thread T-0002/Menu").may(&[NAMED]),
     typed("developer", "research new wallet"),
     typed("developer", "research run wallet || [ $? = 1 ]"),
     typed("developer", "research show wallet || [ $? = 1 ]"),

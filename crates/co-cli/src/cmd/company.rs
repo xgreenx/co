@@ -129,6 +129,7 @@ use co_review::{
     split::Needs,
 };
 use co_store::{
+    Plan,
     called::called,
     roster::{
         Roster,
@@ -218,6 +219,7 @@ use crate::{
             Sent,
         },
         question::BlockArgs,
+        slack::news::ThreadRows,
     },
 };
 
@@ -947,6 +949,7 @@ impl Post<'_, '_> {
         if let Some(rows) = co.unshared(id, (&planned.before, &planned.after))? {
             self.out.print(format_args!("{rows}\n"))?;
         }
+        self.tell_thread_left(co, &task, planned)?;
         self.brief_changed(co, id, planned)?;
         if !planned.owes.is_empty() {
             let asks =
@@ -976,6 +979,42 @@ impl Post<'_, '_> {
                 let done = if step.mark.is_some() { " (done)" } else { "" };
                 self.out.print(format_args!("- {}{done}\n", step.text))?;
             }
+        }
+        Ok(())
+    }
+
+    /// Says that a row whose end the thread of `task`'s message waits for is open no more in the plan, where nothing ended
+    /// it: to the writer, and to the managers, who name another.
+    fn tell_thread_left(
+        &mut self,
+        co: &Company<'_>,
+        task: &Task,
+        planned: &Planned,
+    ) -> Result<(), Refusal> {
+        let Some(rows) = ThreadRows::of(task) else {
+            return Ok(());
+        };
+        let [before, after] =
+            [&planned.before, &planned.after].map(|text| Plan::from(text.as_str()));
+        let left: Vec<&str> = rows
+            .waiting()
+            .filter(|row| before.open_row(row).is_some() && after.open_row(row).is_none())
+            .collect();
+        if left.is_empty() {
+            return Ok(());
+        }
+        let text = format!(
+            "{0}: {1} is open no more in the plan, and the thread in Slack that {0} took its message from waits for its \
+             end: `co task thread {0}/<row>` names the row that does the work now.",
+            task.id,
+            left.join(", ")
+        );
+        self.out.print(format_args!("{text}\n"))?;
+        if task.role_of(&co.session) != Some(MANAGER) {
+            Post::landed(
+                self.tell(MANAGER, text, Kind::Notice),
+                format!("the notice that the thread of {} has no row", task.id),
+            );
         }
         Ok(())
     }

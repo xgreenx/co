@@ -1403,6 +1403,8 @@ fn each_command_meets_the_queue_as_it_says() {
                 "task merges T-0001 off",
                 "task new Postcards --repo a/b",
                 "task new Postcards --repo a/b --slack S-0007",
+                "task new Postcards --repo a/b --slack S-0007 --into T-0001 --row Menu",
+                "task thread T-0001/Menu",
                 "assign T-0001 team-lead local_x --name x",
                 "take T-0001 Core",
                 "point T-0001 Core 'P-0001.1=as asked'",

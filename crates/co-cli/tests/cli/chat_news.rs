@@ -13,19 +13,26 @@ use std::{
 use co_cli::cmd::slack::news::Happened;
 use co_core::{
     Body,
+    Chatted,
     Clock as _,
     Event,
+    Finished,
     KeptBack,
+    MANAGER,
     PrLinked,
+    PrRow,
     PrSettled,
     PrState,
     PullRequestRef,
     Released,
+    RowsDesigned,
     TaskId,
 };
 use co_fixtures::tasks::{
     URL,
+    commit_id,
     numbered,
+    session,
     step,
 };
 use co_messages::messages::room::Part;
@@ -104,6 +111,194 @@ fn linked() -> PrLinked {
             .into(),
         author: String::new(),
     }
+}
+
+/// The pull request `number` of one repository.
+fn request(number: u32) -> Outcome<PullRequestRef> {
+    Ok(format!("https://github.com/acme/doors/pull/{number}").parse()?)
+}
+
+/// The end of the row `row`, given up where `dropped` says why.
+fn ends(row: &str, dropped: Option<&str>) -> Finished {
+    Finished {
+        row: row.to_owned(),
+        results: Vec::new(),
+        dropped: dropped.map(str::to_owned),
+        seen: None,
+        parts: Vec::new(),
+        met: Vec::new(),
+        beside: None,
+    }
+}
+
+impl Given {
+    /// An office whose open task links the request 1 for the row `Door` and merged the request 2, and then takes Ada's first
+    /// message, for `row`.
+    fn filed(row: Option<&str>) -> Outcome<Given> {
+        let office = Office::open()?;
+        office.tasks.hand(&words(ADA, 1, 1, "Paint the door"))?;
+        let id = office
+            .company
+            .create("Doors", &session(MANAGER))
+            .id
+            .parse()?;
+        let given = Given { office, id };
+        given.links(1, "Door")?;
+        given.links(2, "Wall")?;
+        given.merges(2)?;
+        given.names(row)?;
+        Ok(given)
+    }
+
+    /// The task takes the message for `row`, at first or anew.
+    fn names(&self, row: Option<&str>) -> Outcome {
+        let handed = self.office.tasks.file.read()?;
+        let id = handed.given().first().ok_or("nobody gave it")?.id;
+        self.writes(Chatted {
+            row: row.map(str::to_owned),
+            ..handed.chatted(id)?
+        })
+    }
+
+    /// The task links the request `number` for `row`.
+    fn links(&self, number: u32, row: &str) -> Outcome {
+        self.writes(PrLinked {
+            url: request(number)?.into(),
+            author: String::new(),
+        })?;
+        self.writes(PrRow {
+            url: request(number)?.into(),
+            row: row.to_owned(),
+            beside: Vec::new(),
+        })
+    }
+
+    fn merges(&self, number: u32) -> Outcome {
+        self.writes(PrSettled {
+            url: request(number)?.into(),
+            state: PrState::Merged,
+        })
+    }
+
+    /// What the thread hears after the opening, which comes first and once.
+    fn after_opening(&self) -> Outcome<Vec<TaskNewsKind>> {
+        let mut kinds = self.kinds(None)?;
+        let id = self.id.clone();
+        assert_eq!(kinds.first(), Some(&TaskNewsKind::Opened { id }));
+        Ok(kinds.split_off(1))
+    }
+}
+
+/// Breaks: tell what the task did before the message; or tell each request of the task where no row is named.
+#[test]
+fn a_message_filed_into_an_old_task_brings_no_old_request() -> Outcome {
+    for row in [None, Some("Door")] {
+        let given = Given::filed(row)?;
+        assert_eq!(given.after_opening()?, [], "{row:?}");
+        given.links(1, "Door")?;
+        assert_eq!(given.after_opening()?, [], "{row:?}: linked anew");
+    }
+    let given = Given::filed(None)?;
+    given.links(3, "Door")?;
+    given.writes(ends("Door", None))?;
+    assert_eq!(given.after_opening()?, [], "nobody named the row");
+    given.writes(step(Step::Done, "painted"))?;
+    assert_eq!(given.after_opening()?, [TaskNewsKind::Done]);
+    Ok(())
+}
+
+/// Breaks: tell the requests of the other rows; end the thread with the task alone; or go on after the row's end.
+#[test]
+fn a_thread_hears_of_its_row_alone_until_the_row_ends() -> Outcome {
+    let given = Given::filed(Some("Door"))?;
+    given.links(3, "Wall")?;
+    given.links(4, "Door")?;
+    given.merges(3)?;
+    given.merges(4)?;
+    given.writes(ends("Wall", None))?;
+    let request = request(4)?;
+    let mut heard = vec![
+        TaskNewsKind::RequestOpened {
+            request: request.clone(),
+        },
+        TaskNewsKind::RequestMerged { request },
+    ];
+    assert_eq!(given.after_opening()?, heard);
+    given.writes(ends("Door", None))?;
+    given.links(5, "Door")?;
+    given.writes(step(Step::Done, "painted"))?;
+    heard.push(TaskNewsKind::Done);
+    assert_eq!(given.after_opening()?, heard);
+    Ok(())
+}
+
+/// Breaks: take a row that was given up for one that is done; or let a task that closes first end no thread.
+#[test]
+fn a_row_given_up_or_its_task_s_end_ends_the_thread() -> Outcome {
+    let given = Given::filed(Some("Door"))?;
+    given.writes(ends("Door", Some("not wanted")))?;
+    assert_eq!(given.after_opening()?, [TaskNewsKind::Dropped]);
+    let given = Given::filed(Some("Door"))?;
+    given.writes(step(Step::Done, "painted"))?;
+    assert_eq!(given.after_opening()?, [TaskNewsKind::Done]);
+    Ok(())
+}
+
+/// A design ends its row as given up and brings the rows it is built in. Breaks: tell that end; hear of none of the new
+/// rows; or end with the first of them.
+#[test]
+fn the_rows_of_a_design_take_the_place_of_their_row() -> Outcome {
+    let given = Given::filed(Some("Door"))?;
+    given.writes(ends("Door", Some("its design made it two rows")))?;
+    given.writes(RowsDesigned {
+        rows: vec!["Frame".to_owned(), "Leaf".to_owned()],
+        of: "Door".to_owned(),
+        url: request(6)?,
+        commit: commit_id("d"),
+    })?;
+    given.links(7, "Leaf")?;
+    given.writes(ends("Leaf", None))?;
+    let opened = TaskNewsKind::RequestOpened {
+        request: request(7)?,
+    };
+    assert_eq!(given.after_opening()?, slice::from_ref(&opened));
+    given.writes(ends("Frame", Some("not wanted")))?;
+    assert_eq!(given.after_opening()?, [opened, TaskNewsKind::Done]);
+    Ok(())
+}
+
+/// Breaks: tell the opening again; or count the row from its naming, and miss what it did since the message.
+#[test]
+fn a_row_named_later_counts_from_the_message() -> Outcome {
+    let given = Given::filed(None)?;
+    given.links(3, "Door")?;
+    given.names(Some("Door"))?;
+    given.writes(ends("Door", None))?;
+    let request = request(3)?;
+    let expected = [TaskNewsKind::RequestOpened { request }, TaskNewsKind::Done];
+    assert_eq!(given.after_opening()?, expected);
+    Ok(())
+}
+
+/// The daemon's file may hold old requests of a task kept back, as an older co wrote them. Break: keep them, and the release
+/// tells them.
+#[test]
+fn a_release_brings_no_request_that_waited_from_before() -> Outcome {
+    let given = Given::filed(None)?;
+    let (file, now) = (&given.office.tasks.file, given.office.clock.now().into());
+    let task = given.office.company.store().load(given.id.as_str())?;
+    let mut old = Happened::all(&task);
+    old[0].news.kind = TaskNewsKind::RequestOpened {
+        request: request(1)?,
+    };
+    given.writes(KeptBack::default())?;
+    file.change(|handed| handed.tell(&old, &[message(1)], None, now))?;
+    let heard = given.hears(None)?;
+    assert_eq!(heard.len(), 1, "the opening alone: {heard:?}");
+    given.names(Some("Door"))?;
+    given.writes(Released {})?;
+    assert_eq!(given.hears(heard.last().map(|(id, _)| *id))?, []);
+    Ok(())
 }
 
 /// Break: number the news anew at each call.

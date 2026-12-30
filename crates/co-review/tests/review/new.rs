@@ -1,7 +1,10 @@
 //! `co task new`: the manager of an open task opens another, pinned to a commit on origin's main, and an empty store
 //! takes its first task from any session; each refusal writes nothing.
 
-use std::path::Path;
+use std::{
+    fs,
+    path::Path,
+};
 
 use co_core::{
     Assigned,
@@ -31,6 +34,7 @@ use co_review::{
 use co_store::{
     Plan,
     goal::Goal,
+    order::Subtask,
     roster::Session,
     task::{
         Task,
@@ -374,6 +378,7 @@ fn chatted(time: &str) -> Outcome<Chatted> {
         from: ChatPerson::Slack {
             person: "T0EXAMPLE/U0ADA".parse()?,
         },
+        row: None,
     })
 }
 
@@ -491,5 +496,44 @@ fn a_task_one_message_gave_takes_no_second_message() -> Outcome {
         "{refused}"
     );
     assert_eq!(desk.store().load(&task.id)?.chatted, Some(first));
+    Ok(())
+}
+
+/// Breaks: take a row that the plan does not hold; let a member who does not manage the task name one; or forget the
+/// message.
+#[test]
+fn a_thread_s_row_is_an_open_one_that_the_manager_names() -> Outcome {
+    let desk = Desk::open()?;
+    let of = |row: &str| Subtask {
+        task: desk.task.parse().expect("a task"),
+        row: row.to_owned(),
+    };
+    let mut manager = desk.co("manager");
+    let plan = "| task | owner | state |\n|---|---|---|\n| Door | free (developer) | open |\n\
+                | Wall | free (developer) | done |\n";
+    fs::write(desk.path("plan.md"), plan)?;
+    let refused = manager.name_thread_row(&of("Door")).refused();
+    assert!(refused.contains("took no message"), "{refused}");
+    let message = |row: &str| -> Outcome<Chatted> {
+        Ok(Chatted {
+            row: Some(row.to_owned()),
+            ..chatted("1766000003.000100")?
+        })
+    };
+    let into = Some(desk.task.as_str());
+    for row in ["Wall", "Roof"] {
+        let refused = desk
+            .opened(ASKED, None, into, Some(&message(row)?))
+            .refused();
+        assert!(refused.contains("has no open row"), "{refused}");
+    }
+    desk.opened(ASKED, None, into, Some(&chatted("1766000003.000100")?))?;
+    for row in ["Wall", "Roof"] {
+        let refused = manager.name_thread_row(&of(row)).refused();
+        assert!(refused.contains("would hear nothing"), "{refused}");
+    }
+    assert!(desk.co("team-lead").name_thread_row(&of("Door")).is_err());
+    let named = manager.name_thread_row(&of("Door"))?;
+    assert_eq!(named.chatted, Some(message("Door")?));
     Ok(())
 }
