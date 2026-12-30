@@ -1,7 +1,10 @@
 //! What clippy says of a commit that a member is about to push.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs::{
         self,
         File,
@@ -695,6 +698,39 @@ fn a_head_whose_merge_waits_is_read_before_the_push() {
     let Pointed { base, head, .. } = &clone.pushed.change;
     let due = [base, head, &merges, &next.change.head];
     assert_eq!(clone.built(), due.map(Sha::to_string));
+}
+
+/// Breaks: read the commit of main before the push's own where both can go on at once, or in the folder of the branch; answer
+/// before that one is read, and the lints compare the push with nothing; or have the push wait for a head that merges.
+#[test]
+fn a_push_and_its_base_are_read_side_by_side_where_they_can_be() {
+    let clone = Clone::new();
+    let compiler = &clone.desk.compiler;
+    compiler.remarks(NOTHING);
+    compiler.goes_beside();
+    let merges = Desk::head(&clone.path, 3);
+    clone.waits_to_merge(&merges);
+    let Pointed { base, head, .. } = &clone.pushed.change;
+    clone.hands_over(&clone.pushed);
+    compiler.halts(Some(base));
+    thread::scope(|scope| {
+        let push = scope.spawn(|| clone.asks(&clone.pushed));
+        compiler.begins(base);
+        compiler.begins(head);
+        assert_eq!(clone.built().len(), 2, "{:?}", clone.built());
+        assert!(!push.is_finished());
+        compiler.halts(Some(&merges));
+        let looked = push.join().expect("an answer");
+        assert!(matches!(looked, Looked::Said(_)), "{looked:?}");
+    });
+    assert!(clone.shelf().holds(base).expect("a look"));
+    compiler.begins(&merges);
+    compiler.halts(None);
+    let built = clone.built().into_iter().zip(clone.places());
+    let built: BTreeMap<_, _> = built.collect();
+    assert_eq!(built[base.as_str()], Place::Main);
+    let of_branch = Place::Branch(BranchFolder::of("mend"));
+    assert_eq!(built[head.as_str()], of_branch);
 }
 
 /// Breaks: ring for the push's own commit alone, and a draft in line that waits for the base, or for the head that merges,

@@ -333,7 +333,9 @@ impl PushBuilds {
             tracing::warn!(%repo, %error, "which bases of open requests were not read is not known");
             BTreeSet::new()
         });
-        let held = (!bases.is_empty()).then_some((turn, wanted));
+        // Where builds go side by side the next push of the branch waits for none of what follows.
+        let turn = (!goes_beside).then_some(turn);
+        let held = (goes_beside || !bases.is_empty()).then_some((turn, wanted));
         self.let_go(pushed);
         let mut jobs = self.jobs.lock().whole();
         job.ended.get_or_init(|| looked);
@@ -342,6 +344,18 @@ impl PushBuilds {
         }
         drop(jobs);
         self.ended.notify_all();
+        if goes_beside {
+            let read = AssertUnwindSafe(|| self.read_merge(repo));
+            match panic::catch_unwind(read) {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    tracing::warn!(%repo, %error, "the head whose merge waits was not read after a push");
+                }
+                Err(_) => {
+                    tracing::warn!(%repo, "the build of the head whose merge waits panicked");
+                }
+            }
+        }
         let copy = self.copies.lock().whole().of(repo).git_dir().to_owned();
         for (before, base) in bases.iter().enumerate() {
             // Those left are read after that push, or by the duty.
@@ -496,6 +510,8 @@ impl PushBuilds {
     /// that: in the folder of the branch, as a caller named it. Where it was read already, a head whose merge waits for nothing
     /// else goes in its place, so that no push waits for more than one build beside its own. A newer commit of the branch that
     /// came meanwhile takes its place.
+    ///
+    /// Where the builds go side by side, that commit of main is read beside the push's own instead, in main's folder.
     fn head(
         &self,
         (branch, job): (&Branch, &Arc<Job>),
@@ -512,15 +528,18 @@ impl PushBuilds {
         self.compiler.yields(repo);
         let place = Place::Branch(branch.1);
         let base = (base != head).then_some(base);
-        let is_read = match base {
-            Some(base) => self.read_base(repo, (place, &copy.git_dir), base)?,
-            None => true,
-        };
-        if is_read && let Err(error) = self.read_merge(repo) {
-            tracing::warn!(%repo, %error, "the head whose merge waits was not read before a push");
-        }
-        if !job.is_last(branch, &self.jobs.lock().whole()) {
-            return Ok(Looked::replaced());
+        let goes_beside = self.compiler.goes_beside(repo);
+        if !goes_beside {
+            let is_read = match base {
+                Some(base) => self.read_base(repo, (place, &copy.git_dir), base)?,
+                None => true,
+            };
+            if is_read && let Err(error) = self.read_merge(repo) {
+                tracing::warn!(%repo, %error, "the head whose merge waits was not read before a push");
+            }
+            if !job.is_last(branch, &self.jobs.lock().whole()) {
+                return Ok(Looked::replaced());
+            }
         }
         // Before the build: its outcome is kept by the features that it reads the code with.
         let shelf = Shelf::of(&self.state, repo);
@@ -529,7 +548,19 @@ impl PushBuilds {
             base,
             by: shelf.read_by(),
         };
-        let made = self.compiler.index(repo, place, &copy.git_dir, read);
+        let own = || self.compiler.index(repo, place, &copy.git_dir, read);
+        let made = match base.filter(|_| goes_beside) {
+            // Main holds it, as `ClippyServed::foreign` saw.
+            Some(base) => thread::scope(|scope| {
+                let of_main = (Place::Main, &*copy.git_dir);
+                let base = scope.spawn(move || self.read_base(repo, of_main, base));
+                let made = own();
+                let base = base.join();
+                base.unwrap_or_else(|panicked| panic::resume_unwind(panicked))?;
+                Ok::<_, CallersIndexError>(made)
+            })?,
+            None => own(),
+        };
         drop(copy);
         // What may pass is not kept: the head of the request is tried again at once.
         if let Err(why @ (Unmade::ForNow(_) | Unmade::Stopped)) = &made {

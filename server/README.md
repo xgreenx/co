@@ -51,7 +51,7 @@ A server that has `/home/dev/programs/<commit>/co` for the commit that the calli
 
 ## Reading a commit for the lints
 
-`co callers make` reads a commit with the compiler, and the lints of `co` go by what it writes. The server does that beside the tests of the same branch, in a folder of its own, `/home/dev/work/.lints/<owner>.<name>/<branch>`. One such build runs at a time. Four orders in the place of a command:
+`co callers make` reads a commit with the compiler, and the lints of `co` go by what it writes. The server does that beside the tests of the same branch, in a folder of its own, `/home/dev/work/.lints/<owner>.<name>/<branch>`. Four such builds run at a time, one in each folder; `readings` in `run.sh` holds the number, and a server with less memory than 125 GB takes a smaller one. One that lacks memory ends with no answer, so its commit counts as not read. Four orders in the place of a command:
 
 | Order | Files | What it does |
 |---|---|---|
