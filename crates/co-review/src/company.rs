@@ -1715,8 +1715,8 @@ impl Company<'_> {
         self.append(write, &task.id, chatted.clone().into(), None)
     }
 
-    /// Refuses `row` for `chatted`, a message that `task` takes, where it does the work of another one: a cancel of one would
-    /// end both.
+    /// Refuses `row` for `chatted`, a message that `task` takes, where it, or a row that a design split off it, does the work of
+    /// another one: a cancel of one would end both.
     fn no_other_message_has(
         task: &Task,
         chatted: &Chatted,
@@ -1726,9 +1726,11 @@ impl Company<'_> {
             .chatted
             .iter()
             .filter(|other| other.message != chatted.message);
+        let rows = task.with_parts(row);
         let is_theirs = |other: &Chatted| {
             let theirs = other.row.as_deref();
-            theirs.is_some_and(|theirs| Row::id_of(theirs) == Row::id_of(row))
+            let theirs = theirs.map_or_else(Vec::new, |theirs| task.with_parts(theirs));
+            theirs.iter().any(|theirs| rows.contains(theirs))
         };
         match others.any(is_theirs) {
             false => Ok(()),

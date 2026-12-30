@@ -55,22 +55,10 @@ impl<'t> ThreadRows<'t> {
     /// Those of `chatted`, a message of `task`; none where nobody named a row.
     fn of(task: &'t Task, chatted: &'t Chatted) -> Option<ThreadRows<'t>> {
         let named = chatted.row.as_deref()?;
-        let mut rows = vec![Row::id_of(named)];
-        let mut next = 0;
-        while let Some(&large) = rows.get(next) {
-            let parts = task
-                .designed
-                .iter()
-                .filter(|(_, design)| Row::id_of(&design.of) == large)
-                .map(|(row, _)| row.as_str());
-            let new: Vec<&str> = parts.filter(|row| !rows.contains(row)).collect();
-            rows.extend(new);
-            next += 1;
-        }
         Some(ThreadRows {
             task,
             message: &chatted.message,
-            rows,
+            rows: task.with_parts(named),
         })
     }
 

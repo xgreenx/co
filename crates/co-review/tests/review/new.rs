@@ -15,6 +15,7 @@ use co_core::{
     Chatted,
     MANAGER,
     RowCancelled,
+    RowsDesigned,
     Sha,
     WordId,
 };
@@ -485,7 +486,7 @@ fn a_message_goes_into_an_open_task_in_place_of_a_new_one() -> Outcome {
 }
 
 /// Breaks: take a second message without a row, whose thread would hear nothing; give two messages one row, and a cancel of
-/// one ends both; let the second take the first one's place; or guess which one's thread a row is named for.
+/// one ends both, also by a row that a design split off; let the second take the first one's place; or guess which one's thread a row is named for.
 #[test]
 fn a_task_takes_several_messages_each_with_a_row_of_its_own() -> Outcome {
     let desk = Desk::open()?;
@@ -523,6 +524,16 @@ fn a_task_takes_several_messages_each_with_a_row_of_its_own() -> Outcome {
     assert!(refused.contains("--slack"), "{refused}");
     let named = manager.name_thread_row(&row("Roof"), Some(&door.message))?;
     assert_eq!(named.chatted, [wall, of("1766000004.000100", "Roof")?]);
+
+    let split = RowsDesigned {
+        rows: vec!["Door".to_owned()],
+        of: "Roof".to_owned(),
+        url: "https://github.com/acme/shop/pull/7".parse()?,
+        commit: PIN.parse()?,
+    };
+    desk.write_to(&task.id, "manager", split)?;
+    let refused = into(&of("1766000005.000100", "Door")?).refused();
+    assert!(refused.contains("another message"), "{refused}");
     Ok(())
 }
 
