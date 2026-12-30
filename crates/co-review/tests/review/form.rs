@@ -506,7 +506,7 @@ fn a_form_asks_its_reviewer_to_judge_the_authors_answers() -> Outcome {
             "{text}"
         );
     }
-    let mut said = form.clone();
+    let mut said = form;
     let answers = format!("answer {}=held", numbers.join(","));
     said.approves(&Approves {
         answers: answers.parse()?,
