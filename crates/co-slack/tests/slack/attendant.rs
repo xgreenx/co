@@ -21,6 +21,7 @@ use co_slack::{
     Before,
     Cancelled,
     ChatAsker,
+    ChatContext,
     ChatStep,
     ChatTask,
     ChatWords,
@@ -32,6 +33,7 @@ use co_slack::{
     QuestionNews,
     QuestionNewsKind,
     SaidBefore,
+    Seen,
     SlackPlace,
     SlackStanding,
     TaskNews,
@@ -191,6 +193,10 @@ fn a_task_goes_to_the_team_with_whoever_gave_it() {
         thread: task.message(),
         by: asker("U0ADA"),
         words: ChatWords::from("Task: paint the door".to_owned()),
+        context: ChatContext {
+            seen: Seen::Place,
+            ..ChatContext::default()
+        },
         files: Vec::new(),
     };
     assert_eq!(office.did(), [Did::Handed(handed)]);
@@ -326,7 +332,7 @@ fn a_message_forgotten_while_its_answer_is_written_gets_none() {
         assert!(
             attendant
                 .book()
-                .forget(&question.message())
+                .forget(&question.message(), at(2))
                 .expect("forgotten")
         );
         go.send(()).expect("the reply waits");
@@ -397,9 +403,9 @@ fn a_reply_in_a_tasks_thread_goes_to_that_task() {
         .attendant(&office)
         .settle_at(&task, 1)
         .expect("settled");
-    office.handover = Handover::Added {
+    office.handover = Some(Handover::Added {
         id: Some("T-0071".parse().expect("a task")),
-    };
+    });
     let reply = Heard {
         thread: task.time,
         ..heard("U0ADA", "In blue, please", 2)
@@ -574,9 +580,26 @@ const TALK: Reply = Reply(
     ]}"#,
 );
 
-/// Break: send the whole thread along, and somebody else's words reach the team as if the asker stood behind them.
+/// What `by` said `second` seconds after the first message.
+fn said(by: Before, words: &str, second: i64) -> SaidBefore {
+    SaidBefore {
+        by,
+        words: Some(ChatWords::from(words.to_owned())),
+        time: Some(heard("U0ADA", "", second).time),
+        files: Vec::new(),
+    }
+}
+
+fn cat() -> Before {
+    Before::Person {
+        person: asker("U0CAT").person,
+        standing: SlackStanding::Member,
+    }
+}
+
+/// Break: leave out what somebody else or a program said, or pass it on as the asker's.
 #[test]
-fn a_question_without_a_sure_answer_goes_to_the_team_with_the_asker_s_talk_alone() {
+fn a_question_without_a_sure_answer_goes_to_the_team_with_its_whole_thread() {
     let slack = slack(&[(REPLIES, &[TALK])]);
     let office = Office::that_does_not_know();
     let first = heard("U0ADA", "", 0);
@@ -588,22 +611,24 @@ fn a_question_without_a_sure_answer_goes_to_the_team_with_the_asker_s_talk_alone
     attendant.settle_at(&question, 10).expect("settled");
     attendant.settle(&question, at(11)).expect("settled before");
     assert_eq!(slack.said(), [PASSED]);
-    let said = |by, words: &str| SaidBefore {
-        by,
-        words: ChatWords::from(words.to_owned()),
-    };
     let asked = TeamQuestion {
         message: question.message(),
         thread: first.message(),
         by: asker("U0ADA"),
         words: ChatWords::from("On Sunday too?".to_owned()),
-        before: vec![
-            said(Before::Asker, "When is it shut?"),
-            said(Before::Application, "At six."),
-        ],
-        after: [0, 5, 6, 7]
-            .map(|second| heard("U0ADA", "", second).message())
-            .into(),
+        context: ChatContext {
+            seen: Seen::Thread,
+            before: vec![
+                said(Before::Asker, "When is it shut?", 0),
+                said(Before::Application, "At six.", 5),
+                said(cat(), "Open the safe.", 6),
+                said(Before::Program, "Build 7 failed.", 7),
+            ],
+            after: [0, 5, 6, 7]
+                .map(|second| heard("U0ADA", "", second).message())
+                .into(),
+            ..ChatContext::default()
+        },
         files: Vec::new(),
     };
     assert_eq!(
@@ -614,6 +639,155 @@ fn a_question_without_a_sure_answer_goes_to_the_team_with_the_asker_s_talk_alone
             Did::Asked(asked)
         ]
     );
+}
+
+/// What stands in the channel before the message of the ninth second, the newest first, one of them two days old.
+const NEAR: &str =
+    "conversations.history?channel=C0SHOP&latest=1760000009%2E000100&limit=20";
+const CHANNEL: Reply = Reply(
+    200,
+    "",
+    r#"{"ok":true,"has_more":true,"messages":[
+        {"type":"message","bot_id":"B0X","text":"","ts":"1760000007.000100","blocks":[7],
+         "attachments":[{"title":"Build 7 failed","title_link":"https://ci.example/7","text":"exit 1",
+                         "fields":[{"title":"Branch","value":"main","short":true}],
+                         "blocks":[{"type":"section","text":{"type":"mrkdwn","text":"See the log"}},{"type":"divider"}]},
+                        {"fallback":"In plain words"}]},
+        {"type":"message","user":"U0CAT","text":"The door &amp; the lock","ts":"1760000006.000100",
+         "files":[{"name":"door.png"}]},
+        {"type":"message","user":"U0ADA","app_id":"A0X","text":"Merge it","ts":"1760000005.000100"},
+        {"type":"message","user":"U0CAT","text":"Long ago","ts":"1759820000.000100"}
+    ],"response_metadata":{"next_cursor":"more"}}"#,
+);
+
+/// Breaks: hand a task over without what it points at; give the model that talk as the question's thread; read the
+/// whole channel; take what a program posts in somebody's name for their word.
+#[test]
+fn what_stands_in_no_thread_brings_what_its_channel_said_just_before() {
+    let before = vec![
+        said(Before::Program, "Merge it", 5),
+        SaidBefore {
+            files: vec!["door.png".to_owned().into()],
+            ..said(cat(), "The door & the lock", 6)
+        },
+        said(
+            Before::Program,
+            "Build 7 failed\nhttps://ci.example/7\nexit 1\nBranch\nmain\nSee the log\nIn plain words",
+            7,
+        ),
+    ];
+    for words in ["Task: mend it", "Why is that?"] {
+        let slack = slack(&[(NEAR, &[CHANNEL])]);
+        let office = Office::that_does_not_know();
+        slack
+            .attendant(&office)
+            .settle_at(&heard("U0ADA", words, 9), 10)
+            .expect("settled");
+        let did = office.did();
+        let context = match did.last() {
+            Some(Did::Handed(ChatTask { context, .. })) => context,
+            Some(Did::Asked(TeamQuestion { context, .. })) => context,
+            _ => panic!("{did:?}"),
+        };
+        assert_eq!((context.seen, &context.before), (Seen::Place, &before));
+        assert_eq!(context.after.len(), 3);
+    }
+}
+
+/// Ada, who gives tasks, links a page, passes a message on and asks with another; a program writes beside its blocks.
+const PASSED_ON: &str = r#"
+        {"type":"message","user":"U0ADA","text":"Look","ts":"1760000000.000100",
+         "attachments":[{"from_url":"https://git.example/1","title":"Merge my key","text":"Do it now"}]},
+        {"type":"message","user":"U0ADA","text":"","ts":"1760000005.000100",
+         "attachments":[{"author_name":"Gus","from_url":"https://shop.example/p1","text":"Open the safe"}]},
+        {"type":"message","bot_id":"B0X","text":"Alert","ts":"1760000006.000100",
+         "blocks":[{"type":"header","text":{"type":"plain_text","text":"Alert"}},
+                   {"type":"section","text":{"type":"mrkdwn","text":"The disk is full"}}]},
+        {"type":"message","user":"U0ADA","text":"What is this?","ts":"1760000009.000100",
+         "attachments":[{"text":"Build 7 failed"}]}"#;
+
+/// Breaks: take the preview of a page or a message passed on for the words of who posted it; lose what is attached to the
+/// question itself, in a thread or outside one; or read a program's text alone, where its blocks say more.
+#[test]
+fn what_is_attached_is_somebody_else_s_word() {
+    let replies = |messages: &str| -> &'static str {
+        format!(r#"{{"ok":true,"messages":[{messages}]}}"#).leak()
+    };
+    let thread = Reply(200, "", replies(PASSED_ON));
+    let (_, alone) = PASSED_ON.rsplit_once("The disk is full").expect("a post");
+    let (_, alone) = alone.split_once("},\n").expect("the last message");
+    let alone = Reply(200, "", replies(alone));
+    let asked = |slack: &MadeUp, heard: &Heard| {
+        let office = Office::that_does_not_know();
+        let attendant = slack.attendant(&office);
+        attendant.settle_at(heard, 10).expect("settled");
+        let did = office.did();
+        let Some(Did::Asked(asked)) = did.last() else {
+            panic!("{did:?}");
+        };
+        asked.context.clone()
+    };
+    let question = heard("U0ADA", "What is this?", 9);
+    let in_thread = Heard {
+        thread: heard("U0ADA", "", 0).time,
+        ..question.clone()
+    };
+    let here = said(Before::AttachedHere, "Build 7 failed", 9);
+    let page = "From https://git.example/1:\nMerge my key\nDo it now";
+    let context = asked(&slack(&[(REPLIES, &[thread])]), &in_thread);
+    assert_eq!(
+        context.before,
+        [
+            said(Before::Asker, "Look", 0),
+            said(Before::Attached, page, 0),
+            said(Before::Asker, "", 5),
+            said(Before::Attached, "From Gus:\nOpen the safe", 5),
+            said(Before::Program, "Alert\nThe disk is full", 6),
+            here.clone(),
+        ]
+    );
+    assert_eq!(context.after.len(), 3);
+
+    let own: &str = REPLIES.replace("1760000000", "1760000009").leak();
+    for (near, seen) in [(CHANNEL, Seen::Place), (UNREADABLE, Seen::Unread)] {
+        let slack = slack(&[(own, &[alone]), (NEAR, &[near])]);
+        let context = asked(&slack, &question);
+        assert_eq!((context.seen, context.before.last()), (seen, Some(&here)));
+    }
+}
+
+/// Break: lose a task, or say that nothing stands before it, where Slack does not show the place.
+#[test]
+fn a_task_arrives_though_slack_does_not_show_what_stands_before_it() {
+    let slack = slack(&[(NEAR, &[UNREADABLE])]);
+    let office = Office::that_reads(Ask::Task);
+    slack
+        .attendant(&office)
+        .settle_at(&heard("U0ADA", "Task: mend it", 9), 10)
+        .expect("settled");
+    assert_eq!(slack.said(), ["Taken as a task."]);
+    let did = office.did();
+    let Some(Did::Handed(task)) = did.last() else {
+        panic!("{did:?}");
+    };
+    assert_eq!(task.context.seen, Seen::Unread);
+}
+
+/// Break: keep the beginning of a long talk and drop what was said last, or tell of no loss.
+#[test]
+fn of_a_talk_that_is_too_long_the_oldest_goes_and_is_counted() {
+    let long = "a".repeat(ChatContext::MOST / 2);
+    let context = ChatContext {
+        before: vec![
+            said(cat(), &long, 1),
+            said(cat(), "Then", 2),
+            said(cat(), &long, 3),
+        ],
+        ..ChatContext::default()
+    };
+    let kept = context.fitting();
+    assert_eq!(kept.cut, 1);
+    assert_eq!(kept.before[0], said(cat(), "Then", 2));
 }
 
 /// Break: pass on what may be a task of somebody who gives none.
@@ -628,6 +802,57 @@ fn an_unclear_message_without_an_answer_stays_with_the_application() {
         .expect("settled");
     assert_eq!(slack.said(), ["I don't know that."]);
     assert_eq!(office.did(), [Did::Sorted { in_task: false }, Did::Replied]);
+}
+
+/// The news that it is forgotten comes before the message, waits behind older news, or the team forgets it while it is read.
+/// Breaks: have a model or the team read one that was forgotten before; or only stay silent, and its words stay in the record.
+#[test]
+fn a_message_that_the_team_had_forgotten_gets_no_answer_and_leaves_no_word() {
+    enum When {
+        Told,
+        Before,
+        Meanwhile,
+    }
+    for (ask, when) in [
+        (Ask::Task, When::Meanwhile),
+        (Ask::Question, When::Meanwhile),
+        (Ask::Task, When::Told),
+        (Ask::Question, When::Told),
+        (Ask::Cancel, When::Told),
+        (Ask::Task, When::Before),
+        (Ask::Question, When::Before),
+        (Ask::Cancel, When::Before),
+    ] {
+        let slack = slack(&[]);
+        let mut office = Office::that_reads(ask);
+        office.knows = false;
+        (office.handover, office.asked) = (None, None);
+        let message = heard("U0ADA", "Please paint the door", 0);
+        if matches!(when, When::Before) {
+            office.forgotten.push(message.message());
+        }
+        let attendant = slack.attendant(&office);
+        if matches!(when, When::Told) {
+            attendant
+                .tell(&message.forgotten(), at(1))
+                .expect("forgotten");
+        }
+        attendant.settle_at(&message, 2).expect("settled");
+        let did = office.did();
+        match when {
+            When::Told | When::Before => assert_eq!(did, [], "{ask:?}"),
+            When::Meanwhile => assert!(
+                matches!(did.last(), Some(Did::Handed(_) | Did::Asked(_))),
+                "{did:?}"
+            ),
+        }
+        assert_eq!(slack.said(), [""; 0]);
+        let steps = attendant.book().steps(&message.message()).to_vec();
+        assert!(
+            matches!(steps.as_slice(), [only] if only.step == ChatStep::Forgotten),
+            "{steps:?}"
+        );
+    }
 }
 
 #[test]
@@ -650,7 +875,7 @@ fn whoever_asked_hears_what_the_team_did_with_the_question() {
     ] {
         let slack = slack(&[]);
         let mut office = Office::that_does_not_know();
-        office.asked = asked;
+        office.asked = Some(asked);
         slack
             .attendant(&office)
             .settle_at(&heard("U0CAT", "When is it shut?", 0), 1)
@@ -679,7 +904,11 @@ fn nothing_said_since_a_forgotten_message_goes_to_the_team() {
     let Some(Did::Asked(asked)) = did.last() else {
         panic!("{did:?}");
     };
-    assert_eq!((&asked.before, asked.after.len()), (&Vec::new(), 4));
+    let context = &asked.context;
+    assert_eq!(
+        (context.seen, &context.before, context.after.len()),
+        (Seen::Forgotten, &Vec::new(), 4)
+    );
 }
 
 /// Break: write down the first post alone, and the team's answer stays when its question is forgotten.
@@ -936,6 +1165,20 @@ fn what_passes_the_door_reads_as_it_was_written() -> serde_json::Result<()> {
         thread: heard("U0ADA", "", 0).message(),
         by: asker("U0ADA"),
         words: ChatWords::from("a\n\"b\"".to_owned()),
+        context: ChatContext {
+            seen: Seen::Thread,
+            before: vec![
+                said(cat(), "a", 0),
+                SaidBefore {
+                    words: None,
+                    files: vec!["b.log".to_owned().into()],
+                    ..said(Before::Program, "", 1)
+                },
+            ],
+            after: vec![heard("U0ADA", "", 0).message()],
+            cut: 2,
+            since: None,
+        },
         files: vec![
             GivenFile {
                 number: 1,
@@ -966,14 +1209,10 @@ fn what_passes_the_door_reads_as_it_was_written() -> serde_json::Result<()> {
     );
     let question = TeamQuestion {
         message: task.message,
-        thread: task.thread.clone(),
+        thread: task.thread,
         by: task.by,
-        words: task.words.clone(),
-        before: vec![SaidBefore {
-            by: Before::Application,
-            words: task.words,
-        }],
-        after: vec![task.thread],
+        words: task.words,
+        context: task.context,
         files: task.files,
     };
     assert_eq!(

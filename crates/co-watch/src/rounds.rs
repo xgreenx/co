@@ -68,6 +68,7 @@ use crate::duty::{
     PassError,
     STORE_REST,
     Tell,
+    To,
     news::CountNews,
 };
 
@@ -210,27 +211,18 @@ impl Open {
     /// Those of `index`, each once, by the task it belongs to. Whether one has `changes` is known where `seen` has as many
     /// events of its task.
     fn all(index: &Index, seen: &Seen) -> Vec<Open> {
-        let mut open = Vec::new();
-        for task in &index.shared() {
-            for change in task.unsettled() {
-                let known = seen
-                    .get(change)
-                    .is_some_and(|rests| rests.events == task.events.len());
-                let asked = || {
-                    let thread = task.thread(&change.subject());
-                    thread.iter().any(Open::asks)
-                };
-                let owner = || index.task_of(&change.subject()).ok().flatten();
-                if (known || asked()) && owner().is_some_and(|owner| owner.id == task.id)
-                {
-                    open.push(Open {
-                        change: change.clone(),
-                        task: Arc::clone(task),
-                    });
-                }
-            }
-        }
-        open
+        let asked = index.unsettled().filter(|one| {
+            let known = seen
+                .get(one.change)
+                .is_some_and(|rests| rests.events == one.task.events.len());
+            let thread = || one.task.thread(&one.change.subject());
+            known || thread().iter().any(Open::asks)
+        });
+        let open = asked.map(|one| Open {
+            change: one.change.clone(),
+            task: Arc::clone(one.task),
+        });
+        open.collect()
     }
 
     /// Whether `entry` is a review that asks for changes.
@@ -241,7 +233,8 @@ impl Open {
     }
 
     /// The `changes` that `to` has still to answer at `sha`, each with its reviewer as a message names one: none that the
-    /// team lead's approve there came after, and none where `to` alone gave them.
+    /// team lead's approve there came after, and none where `to` alone gave them,
+    /// but for the author's review apart from its work.
     fn standing(
         &self,
         sha: Option<&Sha>,
@@ -255,19 +248,24 @@ impl Open {
         if let Some(lead) = lead.filter(|lead| lead.decision == Decision::Approve) {
             objecting = turns.fresh(change, sha, lead, &objecting)?;
         }
-        if objecting.iter().all(|(member, _)| *member == to) {
+        // What an author's own review found goes back to its work like anybody else's.
+        let is_author = task.self_reviewer(change) == Some(to);
+        if objecting
+            .iter()
+            .all(|(voice, _)| voice.member == to && !is_author)
+        {
             return Ok(Vec::new());
         }
         let thread = task.thread(&change.subject());
-        let given = objecting.into_iter().filter_map(|(member, role)| {
-            let verdict = ballots.get(&(member, role)).copied()?;
+        let given = objecting.into_iter().filter_map(|(voice, role)| {
+            let verdict = ballots.get(&(voice, role)).copied()?;
             let entry = thread.iter().find(|entry| entry.records(verdict))?;
             let given = Given {
-                by: member.to_owned(),
+                by: voice.member.to_owned(),
                 role: role.to_owned(),
                 at: entry.event.at,
             };
-            let name = task.reviewer(member, verdict);
+            let name = task.reviewer(voice.member, verdict);
             Some((given, format!("{} ({name})", called(role))))
         });
         Ok(given.collect())
@@ -324,7 +322,7 @@ impl Open {
         let mut sent_back = false;
         let thread = task.thread(&change.subject());
         let head = task.head_of(&change.subject(), &thread);
-        let to = task.developer(change, gone);
+        let to = task.hears_of(change, gone);
         if let (Some(to), Some(head)) = (to, head) {
             let mut tell =
                 |round: &mut Round, sha: &Sha, asked: Vec<(Given, String)>, end| {
@@ -500,7 +498,15 @@ impl<H: HandsOver> Duty for RoundTells<H> {
                         continue;
                     };
                     let texts = texts.into_iter();
-                    tells.extend(texts.map(|text| Tell::notice(&to, text, Wake::Now)));
+                    // Whoever goes on with the row would read there that they stay away from it.
+                    let is_personal = found.sent_back && found.round.handed_on;
+                    tells.extend(texts.map(|text| {
+                        let to = match is_personal {
+                            true => To::from(&to),
+                            false => To::piece(&to, [one.change.clone()]),
+                        };
+                        Tell::notice(to, text, Wake::Now)
+                    }));
                     let rests = Rests {
                         events,
                         due: found.due,

@@ -85,6 +85,7 @@ use co_store::task::{
     NoReviews,
     TaskFile,
     Tasks,
+    Voice,
 };
 use serde::Serialize;
 
@@ -514,7 +515,11 @@ impl Case {
             role => role,
         };
         let member = format!("local_{key}");
-        let prior = task.prior(&pull(URL), &member, &role.into());
+        let voice = match task.self_reviewer(&pull(URL)) == Some(member.as_str()) {
+            true => Voice::work(&member),
+            false => Voice::review(&member),
+        };
+        let prior = task.prior(&pull(URL), voice, &role.into());
         let open = prior.iter().flat_map(|one| &one.open);
         let open: Vec<Judged> = open
             .map(|finding| Judged {
@@ -763,7 +768,7 @@ fn an_approve_waits_for_the_answers_and_a_later_head_asks_for_what_is_new() -> O
         .to_string();
     assert_eq!(places(&why), [first], "{why}");
     let rung = waits.rings.ok_or("nobody is rung")?;
-    assert_eq!(rung.member, "local_developer");
+    assert!(rung.contains("waits for its author's answers"), "{rung}");
 
     let done = case.link("developer", Some(&ANSWERS))?;
     assert_eq!(done, format!("each question on {URL} is answered.\n"));
@@ -910,7 +915,7 @@ fn the_task_of_a_new_pull_request_is_that_of_the_row_its_author_took() -> Outcom
         row: "A".to_owned(),
         repos: vec![SECOND_REPO.to_owned()],
         word: None,
-        goes_on: false,
+        leaves: None,
         said: TakeSaid::default(),
     };
     case.desk.write_to(&second, "developer", elsewhere)?;

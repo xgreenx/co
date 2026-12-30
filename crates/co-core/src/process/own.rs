@@ -93,7 +93,8 @@ impl Own {
         Ok(pid)
     }
 
-    fn running(&self) -> io::Result<Option<Pid>> {
+    /// The pid of the process recorded, while it runs; none when none does.
+    pub fn running(&self) -> io::Result<Option<Pid>> {
         let recorded = self.recorded()?.filter(ProcessStart::runs);
         Ok(recorded.map(|recorded| recorded.pid))
     }

@@ -147,23 +147,24 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
 
-/// Files that go to the scripts as they are.
-struct Tar<'a>(&'a [u8]);
+/// Files that go over as they are.
+struct Plain<'a>(&'a [u8]);
 
-impl Carries for Tar<'_> {
-    fn tar(&self) -> Result<Vec<u8>, Stays> {
-        Ok(self.0.to_vec())
-    }
-
+impl Carries for Plain<'_> {
     fn pack(&self, _held: Option<&Sha>) -> Result<Pack, Stays> {
-        Err(Stays::Here("the scripts take no pack".to_owned()))
+        let tree = "1".repeat(40).parse();
+        Ok(Pack {
+            tree: tree.map_err(|_| Stays::Here("no tree".to_owned()))?,
+            bytes: self.0.to_vec(),
+        })
     }
 }
 
-/// What a stand-in for the other machine's call begins with, in bash: it reads the words of an order into `order`, each
-/// ended by a bar, and the length of its files into `size`. The files come next.
-const TAKES: &str = "read -r count || exit 255; order=\n\
-                     for ((n = 0; n < count; n++)); do IFS= read -r -d '' word; order+=\"$word|\"; done\nread -r size";
+/// What a stand-in for the other machine's call begins with, in bash: it reads the order into `order`, and of its files the
+/// `tree` and the length of the pack into `size`. The pack comes next.
+const TAKES: &str = "read -r order || exit 255; echo 'holds nothing'; read -r tree size";
+/// The same with the pack, which goes nowhere. A call that ends before it read all breaks its caller's write now and then.
+const TAKES_ALL: &str = "read -r order || exit 255; echo 'holds nothing'; read -r tree size; head -c \"$size\" > /dev/null";
 
 /// The queue's folder, for the process of a run.
 const RUNS: &str = "CO_RUN_TEST_RUNS";
@@ -330,7 +331,6 @@ fn a_run() {
                         None => Arc::new(away::AfterCall::of(std::env::var_os(CALLED))),
                     },
                     machine: Ok(co_run::Machine {
-                        program: None,
                         call: Reach::Program(vec![format!("{there}/call")]),
                         opens: Duration::from_secs(20),
                         silent: Duration::from_secs(20),

@@ -81,6 +81,8 @@ impl Duty for RunsOver {
     const REST: Duration = STORE_REST;
     const NAME: &'static str = "runs-over";
     const EVERY: Duration = EVERY;
+    /// It tells nobody.
+    const WAITS: bool = false;
 
     type Told = ();
     type Error = PassError;

@@ -152,6 +152,9 @@ const LEAD: &str = "local_team-lead";
 const LEADS: &str = pr!(12);
 const OLDEST: &str = pr!(5);
 
+/// What has a change go into an open request of its files below the numbers too.
+const SAME_FILES: &str = "same_files = true";
+
 /// The text of one that neither helps an open request nor goes into one.
 const LAST: &str = "Waits: each merges within minutes";
 
@@ -388,6 +391,18 @@ impl Crowding {
         }
     }
 
+    /// Notes that the request `n` is for `row`.
+    fn is_for(&self, n: u64, row: &str) {
+        let joined = PrJoined {
+            url: open(n, "").pr.into(),
+            rows: vec![row.to_owned()],
+        };
+        let tasks = &self.desk.tasks;
+        tasks
+            .append(TASK, &session(LEAD), joined.into(), None)
+            .expect("the row");
+    }
+
     /// The GitHub that shows `requests`.
     fn github(requests: Vec<OpenPull>) -> FakeGitHub {
         let mut github = FakeGitHub::default();
@@ -552,6 +567,18 @@ pub(crate) fn event(kind: Kind, change: Option<PrChange>) -> GitHubEvent {
 }
 
 impl Crowding {
+    /// The member `by` asks for changes in the request `n`.
+    fn judged(&self, n: u64, by: &str) {
+        let verdict = Verdict {
+            subject: (&open(n, "").pr).into(),
+            ..verdict_of("developer", Decision::Changes)
+        };
+        let tasks = &self.desk.tasks;
+        tasks
+            .append(TASK, &session(by), verdict.into(), None)
+            .expect("a verdict");
+    }
+
     /// The branches in line, the first one first.
     fn in_line(&self) -> Vec<String> {
         let waiting = self.judge.0.line.waiting();
@@ -619,6 +646,29 @@ fn a_refused_change_waits_in_line_until_its_branch_moves() {
     assert_eq!(crowding.in_line(), Vec::<String>::new());
 }
 
+/// Break: look at the line while no word for a worker can go out, and the place is given without a word to its author.
+#[test]
+fn a_place_is_given_once_its_author_can_hear_of_it() {
+    let mut crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    let refused = crowding
+        .judge
+        .refused_at(None, &["c.rs"], MENDS, tip("oven", "a"));
+    refused.expect("both places are taken");
+    crowding.has(vec![open(5, "a.rs")]);
+    let duties = crowding.desk.exchanging(&["local_developer"]);
+    assert_eq!(duties.turn(&mut crowding.duty), Passed::Unheard);
+    crowding.desk.works(&[], &[]);
+    let Passed::Told(ids) = duties.turn(&mut crowding.duty) else {
+        panic!("the turn did not run")
+    };
+    let texts = ids.into_iter().map(|id| crowding.desk.room.logged(id).text);
+    let texts: Vec<String> = texts.collect();
+    assert!(
+        texts.len() == 1 && texts[0].contains("is free for the branch `oven`"),
+        "{texts:?}"
+    );
+}
+
 /// Breaks: let it in where all places are taken; name one to join; or leave it out of the line, so that nobody tells its
 /// author of a free place.
 #[test]
@@ -643,7 +693,7 @@ fn one_that_goes_in_by_itself_waits_for_a_place_and_joins_no_other() {
     crowding.has(vec![open(5, "a.rs")]);
     let told = crowding.told();
     assert!(
-        told.len() == 1 && told[0].1.contains("is free for your branch `oven`"),
+        told.len() == 1 && told[0].1.contains("is free for the branch `oven`"),
         "{told:?}"
     );
     assert_eq!(asks(&crowding, MENDS), None);
@@ -904,7 +954,8 @@ fn drafts(n: u64, file: &str) -> OpenPull {
     }
 }
 
-/// Breaks: open a request beside one that changes the same file, a draft too; send one into another that has nothing or little of it,
+/// Breaks: send a change into the request of its files where the repository's row does not ask for that; open one beside a request
+/// that changes the same file where it does, a draft too; send one into another that has nothing or little of it,
 /// or that says why it needs its own; or say nothing of how the two become one.
 #[test]
 fn a_change_goes_into_the_open_request_that_fits_it() {
@@ -912,6 +963,9 @@ fn a_change_goes_into_the_open_request_that_fits_it() {
         let fits_draft = fits.draft;
         let crowding = Crowding::new(vec![fits]);
         let judge = &crowding.judge;
+        assert_eq!(judge.refused(None, &["a.rs"], ""), None, "no rule says so");
+        assert_eq!(judge.drafted(&["a.rs"], ""), None);
+        crowding.sets(SAME_FILES);
         let why = judge.refused(None, &["a.rs"], "").expect("one fits");
         assert!(
             why.contains("fits yours") && why.contains(&format!("`co pr join {LEADS}`")),
@@ -923,6 +977,7 @@ fn a_change_goes_into_the_open_request_that_fits_it() {
             files: ["a.rs", "x.rs", "y.rs"].map(str::to_owned).to_vec(),
             ..drafts(12, "")
         }]);
+        large.sets(SAME_FILES);
         let one_of_three = large.judge.drafted(&["a.rs", "b.rs", "c.rs"], "");
         assert_eq!(one_of_three, None, "it shares the least part");
         let wired = ["a.rs", "b.rs", "c.rs"];
@@ -930,6 +985,26 @@ fn a_change_goes_into_the_open_request_that_fits_it() {
         let why = judge.drafted(&["a.rs"], LAST);
         assert_eq!(why.is_some(), fits_draft, "its author says why");
     }
+}
+
+/// Breaks: send a change into the one of its files, though the repository has less than as many as it may; or name another at the
+/// limit than the one that has them.
+#[test]
+fn shared_files_choose_the_request_at_the_limit_alone() {
+    let three = [drafts(3, "a.rs"), drafts(4, "b.rs"), drafts(12, "c.rs")];
+    let crowding = Crowding::new(three.to_vec());
+    for (n, file) in [(3, "a.rs"), (4, "b.rs"), (12, "c.rs")] {
+        assert_eq!(crowding.judge.sends("oven", &[file], true), Some(n));
+        let two = three.iter().filter(|one| one.files != ["b.rs"]);
+        let below = Crowding::new(two.cloned().collect());
+        assert_eq!(below.judge.drafted(&[file], ""), None, "two drafts");
+    }
+    crowding.sets("most_drafts = 1000");
+    assert_eq!(crowding.judge.drafted(&["a.rs"], ""), None, "no limit");
+
+    let ready = [open(5, "a.rs"), open(6, "x.rs")];
+    let full = Crowding::new([&ready[..], &three].concat());
+    assert_eq!(full.judge.sends("oven", &["b.rs"], false), Some(4));
 }
 
 /// Breaks: join two changes that share less than half of the files of the smaller one, or only those that share one file.
@@ -941,6 +1016,7 @@ fn a_change_that_shares_half_of_its_files_fits() {
             .to_vec(),
         ..drafts(12, "")
     }]);
+    crowding.sets(SAME_FILES);
     let judge = &crowding.judge;
     let two_of_four = judge.drafted(&["a.rs", "b.rs", "x.rs", "y.rs"], "");
     let why = two_of_four.expect("half of it");
@@ -954,6 +1030,7 @@ fn a_change_that_shares_half_of_its_files_fits() {
 #[test]
 fn a_change_goes_into_the_open_request_of_its_feature() {
     let crowding = Crowding::new(vec![drafts(5, "e.rs"), drafts(12, "a.rs")]);
+    crowding.sets(SAME_FILES);
     let tasks = &crowding.desk.tasks;
     let plan = "| task | feature | owner | after | state |\n|---|---|---|---|---|\n\
                 | Oven: it bakes | Bread | dry-developer (took; was free (developer)) | | open |\n\
@@ -1278,6 +1355,7 @@ fn no_sentence_keeps_a_change_from_a_draft() {
         .refused_at(None, &["d.rs"], LAST, tip("oven", "a"));
     assert!(why.is_some_and(|why| why.contains("Do it now")));
     assert_eq!(crowding.in_line(), [""; 0]);
+    crowding.sets(SAME_FILES);
     let why = crowding.judge.drafted(&["c.rs"], LAST);
     assert!(why.is_some_and(|why| why.contains("fits yours")));
 }
@@ -1322,7 +1400,8 @@ fn a_draft_is_picked_by_its_files_and_not_its_size() {
         files: vec!["a.rs".to_owned(), "b.rs".to_owned()],
         ..drafts(3, "a.rs")
     };
-    let crowding = Crowding::new(vec![large, drafts(4, "a.rs")]);
+    let three = vec![large, drafts(4, "a.rs"), drafts(12, "c.rs")];
+    let crowding = Crowding::new(three);
     let into = crowding.judge.sends("oven", &["a.rs", "b.rs"], true);
     assert_eq!(into, Some(3));
 }
@@ -1489,7 +1568,7 @@ fn an_author_hears_what_else_holds_the_draft_back_once_it_is_built() {
         held.contains("stays a draft") && held.contains("fn next belongs on Row"),
         "{held}"
     );
-    assert!(next.contains("is free for your branch `oven`"), "{next}");
+    assert!(next.contains("is free for the branch `oven`"), "{next}");
     assert_eq!(crowding.marked(), []);
     assert_eq!(crowding.told(), []);
 }
@@ -1516,7 +1595,7 @@ fn a_draft_held_back_at_its_place_gives_it_to_the_next_in_line() {
     let [(_, next)] = told.as_slice() else {
         panic!("the next in line hears: {told:?}")
     };
-    assert!(next.contains("is free for your branch `oven`"), "{next}");
+    assert!(next.contains("is free for the branch `oven`"), "{next}");
 }
 
 /// Breaks: have its author mark a draft themself whose branch gets a push as its place comes; mark it before that push is
@@ -1812,7 +1891,7 @@ fn the_first_in_line_hears_of_a_free_place_and_then_the_next() {
         panic!("one hears: {told:?}")
     };
     assert!(
-        to == "local_developer" && text.contains("is free for your branch `oven`"),
+        to == "local_developer" && text.contains("is free for the branch `oven`"),
         "{text}"
     );
     assert_eq!(crowding.told(), []);
@@ -2293,7 +2372,7 @@ fn a_group_ends_with_the_place_of_its_opener() {
     crowding.desk.at("2026-12-17T10:20:00Z");
     let told = crowding.told();
     assert!(told.iter().all(|(to, _)| to == "local_peer"), "{told:?}");
-    for said in ["waits by itself again", "is free for your branch `late`"] {
+    for said in ["waits by itself again", "is free for the branch `late`"] {
         assert!(
             told.iter().any(|(_, text)| text.contains(said)),
             "{said}: {told:?}"
@@ -3172,7 +3251,7 @@ fn an_opener_that_pushes_keeps_its_place_with_its_draft_alone() {
     crowding.has(vec![open(5, "a.rs")]);
     let told = crowding.told();
     let is_called = |(to, text): &(String, String)| {
-        to == "local_peer" && text.contains("is free for your branch `door`")
+        to == "local_peer" && text.contains("is free for the branch `door`")
     };
     assert!(told.iter().any(is_called), "{told:?}");
 
@@ -3207,16 +3286,8 @@ fn two_drafts_whose_rows_have_an_order_stay_apart() {
         ..open(n, file)
     };
     let drafts = [draft(20, "c.rs"), draft(21, "d.rs")];
-    for (one, row) in drafts.iter().zip(["Oven", "Door"]) {
-        let joined = PrJoined {
-            url: one.pr.clone().into(),
-            rows: vec![row.to_owned()],
-        };
-        let tasks = &crowding.desk.tasks;
-        tasks
-            .append(TASK, &session(LEAD), joined.into(), None)
-            .expect("the rows");
-    }
+    crowding.is_for(20, "Oven");
+    crowding.is_for(21, "Door");
     let [oven, door] = drafts;
     crowding.has(vec![open(5, "a.rs"), open(12, "b.rs"), oven, door]);
     for branch in ["change-20", "change-21"] {
@@ -3282,7 +3353,7 @@ fn a_team_lead_makes_room_for_what_mends_the_red_main_branch() {
     crowding.reddens(run);
     let told = crowding.told();
     assert!(
-        told.len() == 1 && told[0].1.contains("is free for your branch `oven`"),
+        told.len() == 1 && told[0].1.contains("is free for the branch `oven`"),
         "{told:?}"
     );
     assert!(
@@ -3881,36 +3952,39 @@ fn the_nearest_shares_files_then_folders_and_takes_others_in() {
     assert_eq!(nearest(&[alone, none]), Some(4));
 }
 
-/// Breaks: leave out one that is large or that somebody read; or go by the files before the size, the readers or how many of
+/// Breaks: leave out one that is large or that somebody read; or go by the age before the size, the readers or how many of
 /// them there are.
 #[test]
-fn a_small_unread_request_comes_before_a_large_one_and_that_before_the_least_read() {
+fn of_as_many_shared_files_a_small_unread_request_comes_first_then_the_least_read() {
     let large = OpenPull {
         lines: 500,
-        ..open(5, "a.rs")
+        ..open(4, "a.rs")
     };
-    let crowding = Crowding::new(vec![open(12, "a.rs"), open(4, "elsewhere.rs"), large]);
+    let crowding = Crowding::new(vec![open(12, "a.rs"), open(5, "a.rs"), large]);
     let nearest = || crowding.judge.nearest(&["a.rs"]);
-    let judged = |n: u64, by: &str| {
-        let verdict = Verdict {
-            subject: (&open(n, "").pr).into(),
-            ..verdict_of("developer", Decision::Changes)
-        };
-        let tasks = &crowding.desk.tasks;
-        tasks
-            .append(TASK, &session(by), verdict.into(), None)
-            .expect("a verdict");
+    assert_eq!(nearest(), Some(5), "the older small one");
+    crowding.judged(5, "local_developer");
+    assert_eq!(nearest(), Some(12), "a join sends the reader of 5 back");
+    crowding.judged(12, "local_developer");
+    assert_eq!(nearest(), Some(4), "nobody reads the large one");
+    crowding.judged(4, "local_developer");
+    assert_eq!(nearest(), Some(4), "one reader each");
+    crowding.judged(4, "local_peer");
+    crowding.judged(5, "local_peer");
+    assert_eq!(nearest(), Some(12), "the others have two");
+}
+
+/// Break: go by the readers or the size before the files.
+#[test]
+fn a_ready_request_of_the_same_files_comes_first_though_it_is_large_and_read() {
+    let large = OpenPull {
+        lines: 500,
+        ..open(12, "a.rs")
     };
-    assert_eq!(nearest(), Some(12));
-    judged(12, "local_developer");
-    assert_eq!(nearest(), Some(4), "a join sends the reader of 12 back");
-    judged(4, "local_developer");
-    assert_eq!(nearest(), Some(5), "nobody reads the large one");
-    judged(5, "local_developer");
-    assert_eq!(nearest(), Some(5), "one reader each");
-    judged(5, "local_peer");
-    judged(12, "local_peer");
-    assert_eq!(nearest(), Some(4), "the others have two");
+    let crowding = Crowding::new(vec![large, open(4, "elsewhere.rs")]);
+    crowding.judged(12, "local_developer");
+    assert_eq!(crowding.judge.nearest(&["a.rs"]), Some(12));
+    assert_eq!(crowding.judge.nearest(&["b.rs"]), Some(4), "no file shared");
 }
 
 /// The checks of a head whose one test `stands`.
@@ -3926,8 +4000,9 @@ fn tests(state: RollupState, stands: CheckStands) -> Ci {
 }
 
 /// Tests take eight minutes here, as those of request 4 did, which goes in by itself. Breaks: name the one whose tests are more
-/// than half done, or not the one of the others whose tests are the least done; hold one back whose tests failed, which its
-/// author pushes to; send a change to one that merges within minutes where no other is open; or say nothing of the place.
+/// than half done; where none shares a file, not the one of the others whose tests are the least done; hold one back whose
+/// tests failed, which its author pushes to; send a change to one that merges within minutes where no other is open; or say
+/// nothing of the place.
 #[test]
 fn a_request_whose_tests_are_half_done_takes_no_other_in() {
     let at = |time: &str| -> Option<At> {
@@ -3946,7 +4021,7 @@ fn a_request_whose_tests_are_half_done_takes_no_other_in() {
         branch: "version-0.12.0".to_owned(),
         ..open(4, "a.rs")
     };
-    let requests = [alone, open(5, "a.rs"), open(12, "elsewhere.rs")];
+    let requests = [alone, open(5, "a.rs"), open(12, "net/a.rs")];
     let judge = |fifth: Ci, twelfth: Ci| {
         let mut crowding = Crowding::new(requests.to_vec());
         let mut github = Crowding::github(requests.to_vec());
@@ -3970,11 +4045,11 @@ fn a_request_whose_tests_are_half_done_takes_no_other_in() {
     assert_eq!(half.judge.through(12), None);
 
     let less = judge(since("10:02:00"), since("10:04:00"));
-    assert_eq!(less.judge.nearest(&["a.rs"]), Some(12), "one of eight");
+    assert_eq!(less.judge.nearest(&["b.rs"]), Some(12), "one of eight");
     let begun = judge(waits(), since("10:02:00"));
-    assert_eq!(begun.judge.nearest(&["elsewhere.rs"]), Some(5), "none yet");
+    assert_eq!(begun.judge.nearest(&["net/b.rs"]), Some(5), "none yet");
     let ahead = judge(since("10:06:00"), since("10:02:00"));
-    let named = ahead.judge.nearest(&["elsewhere.rs"]);
+    let named = ahead.judge.nearest(&["net/b.rs"]);
     assert_eq!(
         named,
         Some(5),
@@ -4058,8 +4133,9 @@ fn the_refusal_names_the_request_its_author_and_the_command() {
     );
     assert_eq!(why, Some(says));
     let others = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    others.is_for(5, "Oven");
     let why = others.judge.refused(None, &["a.rs"], "");
-    let first = "ask dry-team-lead first, by `co msg send dry-team-lead --ask --body-file -`: a yes, or why not, comes within \
+    let first = "ask dry-team-lead first, by `co msg send T-0001/Oven --ask --body-file -`: a yes, or why not, comes within \
                  minutes. Then `co pr join";
     assert!(
         why.as_ref().is_some_and(|why| why.contains(first)),
@@ -4104,6 +4180,9 @@ fn each_open_request_says_what_it_needs() {
     ];
     let link = |n: u64| open(n, "").pr.to_string();
     let mut crowding = Crowding::new(requests.clone());
+    for n in [3, 4, 5] {
+        crowding.is_for(n, "Oven");
+    }
     let mut github = Crowding::github(requests);
     for (n, state) in [
         (3, RollupState::Success),
@@ -4140,8 +4219,7 @@ fn each_open_request_says_what_it_needs() {
     crowding.judge = Judge::over(&crowding.desk, crowding.github.clone(), board);
     crowding.looks();
 
-    let offer =
-        "`co msg send dry-team-lead --ask --body-file -`, and push it on the yes.";
+    let offer = "`co msg send T-0001/Oven --ask --body-file -`, and push it on the yes.";
     let into = "It takes your change in, and changes";
     let one = |n: u64, says: &str| format!("{}, dry-team-lead's, {says}", link(n));
     assert_eq!(
@@ -4229,7 +4307,7 @@ fn a_repository_s_row_says_how_many_may_be_ready() {
         &[
             row(
                 "acme/shop",
-                "most_ready = 9\nmost_drafts = 2\nmost_points = 13\nmost_joined = 5\nmost_lines = 700",
+                "most_ready = 9\nmost_drafts = 2\nsame_files = true\nmost_points = 13\nmost_joined = 5\nmost_lines = 700",
             ),
             row("acme/bank", ""),
         ]
@@ -4240,19 +4318,21 @@ fn a_repository_s_row_says_how_many_may_be_ready() {
         let Few {
             most,
             most_drafts,
+            same_files,
             limits,
         } = Few::of(&rows, &repo.parse().expect("a repository"));
         (
             most,
             most_drafts,
+            same_files,
             limits.points,
             limits.changes,
             limits.lines,
         )
     };
-    assert_eq!(few("Acme/shop"), (9, 2, 13, 5, 700));
-    assert_eq!(few("acme/bank"), (5, 3, 8, 3, 1500));
-    assert_eq!(few("acme/elsewhere"), (5, 3, 8, 3, 1500));
+    assert_eq!(few("Acme/shop"), (9, 2, true, 13, 5, 700));
+    assert_eq!(few("acme/bank"), (5, 3, false, 8, 3, 1500));
+    assert_eq!(few("acme/elsewhere"), (5, 3, false, 8, 3, 1500));
 }
 
 /// Breaks: tell the author of the oldest; name a younger one to join; leave its author out; tell at each pass; or end the
@@ -4342,7 +4422,7 @@ fn whoever_was_called_keeps_the_place_when_a_mend_comes() {
     crowding.has(vec![open(5, "a.rs")]);
     let told = crowding.told();
     assert!(
-        told.len() == 1 && told[0].1.contains("is free for your branch `door`"),
+        told.len() == 1 && told[0].1.contains("is free for the branch `door`"),
         "{told:?}"
     );
     let run = "https://github.com/ada/company/actions/runs/7";

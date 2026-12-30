@@ -289,14 +289,30 @@ fn a_verdict_that_leaves_no_line_fails_the_trial() {
     fails("verdict", "exit 0", "verdict: ");
 }
 
-/// Break: start the ringer and wait for nothing.
+/// A program of before the daemon rang has a ringer of its own. Break: start that and wait for nothing.
 #[test]
 fn a_ringer_that_ends_fails_the_trial() {
-    fails(
-        "msg ring",
-        "exit 0",
-        "ringer: `co msg ring` ended before it said",
+    let named = ("commands", "real commands; echo 'msg ring'");
+    let why = Tried::other(&[named, ("msg ring", "exit 0")]).run();
+    let why = why.expect_err("its ringer says nothing");
+    assert!(
+        why.contains("ringer: `co msg ring` ended before it said"),
+        "{why}"
     );
+}
+
+/// Break: start a ringer that the program does not name, whose daemon rings.
+#[test]
+fn a_program_without_a_ringer_of_its_own_rings_from_its_daemon() {
+    let unnamed = ("commands", "real commands | grep -v '^msg ring$'");
+    let gone = ("msg ring", "exit 2");
+    // It is told so by the last word, which this version does not know. The loop ends with the daemon, which takes the place
+    // of the shell.
+    let rings = "[ \"$4\" = --rings ] || exit 2; \
+                 { while sleep 1 && kill -0 $$; do echo 'no wake reaches this member trial-b' >&2; done; } & \
+                 exec \"${0%/*}/real/${0##*/}\" \"$1\" \"$2\" \"$3\"";
+    let own = Tried::other(&[unnamed, gone, ("daemon", rings)]);
+    assert_eq!(own.run(), Ok(()));
 }
 
 /// The program refuses a plan without a column that its own sample alone has. Break: try it with the plan of the version

@@ -77,6 +77,7 @@ use co_watch::{
     duty::{
         Duty as _,
         Tell,
+        To,
     },
     event::GitHubEvent,
     hook::Kind,
@@ -325,7 +326,12 @@ fn conflict(since: &str) -> Tell {
     let text = format!(
         "T-0001: {URL} conflicts with `main` since {since}. Take `main` in and solve:\n- {FILE}"
     );
-    Tell::act(AUTHOR, text, Wake::Now)
+    Tell::act(at_its_work(), text, Wake::Now)
+}
+
+/// Whoever works on the request.
+fn at_its_work() -> To {
+    To::piece(AUTHOR, [URL.parse::<PullRequestRef>().expect("a request")])
 }
 
 /// Break: tell at each push to the base, name the newest commit, or keep the mark once the two merge again.

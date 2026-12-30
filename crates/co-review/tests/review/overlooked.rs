@@ -11,6 +11,7 @@ use co_core::{
     Tags,
     Trigger,
     Verdict,
+    VerdictAct,
 };
 use co_fixtures::{
     pr,
@@ -137,7 +138,8 @@ fn a_verdict_is_not_held_for_what_its_member_has_not_read() -> Outcome {
 }
 
 /// Breaks: ask about what another role looks for, a crafted case, a newer commit, the member's own request, or a yes that
-/// it never gave; leave out a yes that it took back itself.
+/// it never gave; leave out the review that an author gave apart from its work or before the change was
+/// its own, or a yes that it took back itself.
 #[test]
 fn only_a_real_miss_of_the_same_seat_at_the_same_commit_is_asked_about() -> Outcome {
     let newer = Verdict {
@@ -159,6 +161,33 @@ fn only_a_real_miss_of_the_same_seat_at_the_same_commit_is_asked_about() -> Outc
     desk.write_as("bob", no("bob", "developer", Trigger::Realistic))?;
     assert_eq!(desk.co("dev-row").overlooked()?.to_string(), "");
     assert_eq!(desk.co("bob").overlooked()?.to_string(), "");
+
+    // The author's yes in its review apart from the work is one like any other's.
+    let apart = Verdict {
+        act: Some(VerdictAct::Review),
+        ..approve(ONE, "developer", &[])
+    };
+    desk.write_as("dev-row", apart)?;
+    desk.write_as(
+        "dev-row",
+        Verdict {
+            act: Some(VerdictAct::Work),
+            ..approve(ONE, "developer", &[])
+        },
+    )?;
+    desk.write_as("eve", no("eve", "developer", Trigger::Realistic))?;
+    let told = desk.co("dev-row").overlooked()?.to_string();
+    assert!(told.contains("and eve found there"), "{told}");
+
+    // A yes that a peer gave stays a review once the request is theirs.
+    let desk = overlooked()?;
+    let link = PrLinked {
+        url: pull(ONE).into(),
+        author: String::new(),
+    };
+    desk.write_as("peer", link)?;
+    let told = desk.co("peer").overlooked()?.to_string();
+    assert!(told.contains("and ada found there"), "{told}");
 
     let desk = Desk::open()?;
     desk.write_as("peer", approve(ONE, "developer", &[]))?;

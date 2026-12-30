@@ -619,6 +619,7 @@ fn crew(members: &[&str]) -> Crew {
         state: Presence::Working,
         since: None,
         stands: None,
+        holds: None,
     };
     Crew {
         members: members.iter().map(member).collect(),

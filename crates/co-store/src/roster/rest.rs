@@ -21,7 +21,8 @@ use super::{
 };
 
 /// A member put to rest: it gets no look, no free row, no call for a review and no reminder of a later look. It
-/// ends what it has in hand; from then on its messages wait unread until its rest ends.
+/// ends its open requests and answers what it owes; from then on its messages wait unread until its rest ends, as its rows
+/// do from the start.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rest {
     /// Since when.
@@ -61,7 +62,8 @@ impl Roster {
         self.rests.get(name)
     }
 
-    /// The line at `now` by which `by` puts the member `name` to rest; refused where that leaves no manager at work. One whom
+    /// The line at `now` by which `by` puts the member `name` to rest: one at rest stays there since the same moment, so an ask
+    /// that waits for its rest's end does not wake it. Refused where that leaves no manager at work. One whom
     /// `limits` keeps off is not at work.
     pub fn put_to_rest(
         &self,
@@ -87,7 +89,7 @@ impl Roster {
             )));
         }
         Ok(Change::Rest(Rest {
-            at: At::exact(now),
+            at: self.rest_of(name).map_or(At::exact(now), |rest| rest.at),
             name: member.name.clone(),
             by: by.to_owned(),
             why: why.to_owned(),

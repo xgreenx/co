@@ -53,8 +53,8 @@ use co_store::{
     store::StoreError,
 };
 use co_watch::{
+    attendance::Attendance as _,
     rowfree::Limits as _,
-    unbegun::Attendance as _,
 };
 use jiff::Timestamp;
 

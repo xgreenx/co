@@ -3,6 +3,7 @@
 
 use std::{
     collections::BTreeMap,
+    slice,
     sync::{
         Mutex,
         MutexGuard,
@@ -43,6 +44,12 @@ use crate::{
         SlackCallError,
         SlackSelf,
     },
+    context::{
+        Before,
+        ChatContext,
+        SaidBefore,
+        Seen,
+    },
     event::Heard,
     files::{
         Files,
@@ -71,7 +78,6 @@ use crate::{
     socket::ConnectionError,
     team::{
         Asked,
-        Before,
         Cancelled,
         ChatAsker,
         ChatTask,
@@ -81,7 +87,6 @@ use crate::{
         NewsKind,
         QuestionNews,
         QuestionNewsKind,
-        SaidBefore,
         TaskNews,
         TaskNewsKind,
         Team,
@@ -269,6 +274,10 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         if steps.last().is_none_or(|last| last.step.is_last()) {
             return Ok(());
         }
+        // The news of it waits behind older news, and whoever was away may meet the message before it.
+        if self.team.forgot_any(slice::from_ref(&message))? {
+            return self.forget(&message, now);
+        }
         if self.book().written_by(&heard.from, heard.time, MINUTE) > A_MINUTE {
             return self.done(&message, None, now);
         }
@@ -372,7 +381,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
     }
 
     /// Forgets `message`: its answer first, so that a failure leaves something to try again.
-    fn forget(&self, message: &ChatMessage) -> Result<(), Unsettled> {
+    fn forget(&self, message: &ChatMessage, now: At) -> Result<(), Unsettled> {
         self.read.lock().whole().remove(message);
         let steps = self.book().steps(message).to_vec();
         if Self::may_stand(&steps)
@@ -398,7 +407,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
                 match left.cloned() {
                     Some(answer) => answer,
                     None => {
-                        book.forget(message)?;
+                        book.forget(message, now)?;
                         return Ok(());
                     }
                 }
@@ -478,10 +487,13 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         }
         if has(&ChatStep::Passed) {
             let talk = beside.talk?;
-            let files = self.cleaned(&heard.message()).unwrap_or_else(|| {
-                let files = self.slack.files(&talk, &heard.from, &self.approvals);
-                files.theirs()
-            });
+            let files = match self.cleaned(&heard.message()) {
+                Some(files) => files,
+                None => {
+                    let readable = self.readable(heard, &talk)?;
+                    self.files(&readable, &heard.from, &settings).theirs()
+                }
+            };
             let asked = Passing {
                 heard,
                 before: talk.before,
@@ -615,6 +627,30 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         }
     }
 
+    /// `talk` beside `heard` as a model may read it. Once an earlier message of it is forgotten, which Slack may still show,
+    /// nothing said before `heard` is left: what was said after that message may repeat it.
+    fn readable(&self, heard: &Heard, talk: &Talk) -> Result<Talk, TeamShut> {
+        let is_here = |remark: &Remark| remark.time == heard.time;
+        let earlier = talk.before.iter().filter(|remark| !is_here(remark));
+        let mut earlier: Vec<_> = earlier.map(|remark| heard.at(remark.time)).collect();
+        // What is attached to a message has its time.
+        earlier.dedup();
+        let is_forgotten = !earlier.is_empty()
+            && (earlier.iter().any(|message| self.book().forgot(message))
+                || self.team.forgot_any(&earlier)?);
+        let mut talk = talk.clone();
+        if is_forgotten {
+            talk.before.retain(is_here);
+        }
+        Ok(talk)
+    }
+
+    /// The files of `talk`, whose last message `from` wrote, without those that cost too much to read.
+    fn files(&self, talk: &Talk, from: &SlackPerson, settings: &SlackSettings) -> Files {
+        let files = self.slack.files(talk, from, &self.approvals);
+        files.without(|files| self.mind.weigh(files, settings))
+    }
+
     /// The files of `message` as an earlier try to hand it over cleaned them; none before the first.
     fn cleaned(&self, message: &ChatMessage) -> Option<Vec<GivenFile>> {
         match self.read.lock().whole().get(message) {
@@ -652,12 +688,19 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         if !self.step(&message, ChatStep::Handed, now)? {
             return Ok(None);
         }
-        let own = Talk {
-            before: Vec::new(),
-            ..beside.talk.unwrap_or_default()
+        let (before, own) = match beside.talk {
+            Ok(Talk { files, before }) => {
+                let own = Talk {
+                    files,
+                    before: Vec::new(),
+                };
+                (Some(before), own)
+            }
+            Err(_) => (None, Talk::default()),
         };
+        let context = self.context(heard, room, before)?;
         let files = self.cleaned(&message).unwrap_or_else(|| {
-            let files = self.slack.files(&own, &heard.from, &self.approvals);
+            let files = self.files(&own, &heard.from, settings);
             files.theirs()
         });
         let files = self.clean(&message, files, settings);
@@ -666,8 +709,13 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             thread: heard.thread(),
             by: Self::asker(heard, room),
             words: ChatWords::from(heard.words.clone()),
+            context,
             files: files.clone(),
         })?;
+        let Some(handover) = handover else {
+            self.forget(&message, now)?;
+            return Ok(None);
+        };
         let taken = match handover {
             Handover::Taken => {
                 self.step(&message, ChatStep::Tasked, now)?;
@@ -720,19 +768,25 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         settings: &SlackSettings,
     ) -> Result<Answered, Unsettled> {
         let talk = talk?;
-        let files = self.slack.files(&talk, &heard.from, &self.approvals);
+        let readable = self.readable(heard, &talk)?;
+        let files = self.files(&readable, &heard.from, settings);
+        // The team hears of the whole talk: `context` and the team look for what is forgotten themselves.
         let before = talk.before;
-        let thread: Vec<Earlier> = before
-            .iter()
+        let thread: Vec<Earlier> = readable
+            .before
+            .into_iter()
             .map(|remark| Earlier {
-                by: match &remark.by {
+                by: match remark.by {
                     Speaker::Own => "you".to_owned(),
                     Speaker::Other(person) => {
-                        settings.name(person).unwrap_or("somebody").to_owned()
+                        settings.name(&person).unwrap_or("somebody").to_owned()
                     }
                     Speaker::Program => "a program".to_owned(),
+                    Speaker::Attached => {
+                        "somebody else, attached to a message".to_owned()
+                    }
                 },
-                text: remark.words.clone(),
+                text: remark.words,
             })
             .collect();
         let (shelf, rules) = (self.team.shelf()?, self.team.rules()?);
@@ -759,8 +813,77 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         })
     }
 
-    /// Asks the team what `asked` holds, and says what became of that; none where the question was forgotten. Of what was
-    /// said `before` it, the words of the asker and of the application go along alone, and of the `files` the asker's.
+    /// What was said before `heard`, with who said each word: `before` in its thread, or just before it in its place where
+    /// it began one; `before` is none where Slack does not show it. What is attached to `heard` stands behind it. The team
+    /// decides whose words anybody reads.
+    fn context(
+        &self,
+        heard: &Heard,
+        room: &Room,
+        before: Option<Vec<Remark>>,
+    ) -> Result<ChatContext, SlackCallError> {
+        let near = || match self.slack.just_before(heard, &self.own) {
+            Err(error) if error.is_places_own() || error.is_final() => {
+                tracing::warn!(%error, "slack: what stands before a message is not shown");
+                Ok(None)
+            }
+            near => near.map(Some),
+        };
+        let is_here = |remark: &Remark| remark.time == heard.time;
+        let (here, before) = match before {
+            Some(before) => {
+                let (here, before) = before.into_iter().partition(is_here);
+                (here, Some(before))
+            }
+            None => (Vec::new(), None),
+        };
+        let (seen, before) = match heard.thread == heard.time {
+            true => (Seen::Place, near()?),
+            false => (Seen::Thread, before),
+        };
+        let (seen, before) = match before {
+            Some(before) => (seen, before),
+            None => (Seen::Unread, Vec::new()),
+        };
+        let mut after: Vec<_> =
+            before.iter().map(|remark| heard.at(remark.time)).collect();
+        // What is attached to a message has its time.
+        after.dedup();
+        // Slack still shows a message that was forgotten here alone, and what was said after it may repeat it.
+        if after.iter().any(|message| self.book().forgot(message)) {
+            return Ok(ChatContext {
+                seen: Seen::Forgotten,
+                after,
+                ..ChatContext::default()
+            });
+        }
+        let said = before.into_iter().chain(here).map(|remark| SaidBefore {
+            by: match remark.by {
+                Speaker::Attached if is_here(&remark) => Before::AttachedHere,
+                Speaker::Attached => Before::Attached,
+                Speaker::Own => Before::Application,
+                Speaker::Program => Before::Program,
+                Speaker::Other(person) if person == heard.from => Before::Asker,
+                Speaker::Other(person) => Before::Person {
+                    standing: room.standing(&person),
+                    person: ChatPerson::Slack { person },
+                },
+            },
+            words: Some(ChatWords::from(remark.words)),
+            time: Some(remark.time),
+            files: remark.files.iter().map(SlackFile::name).collect(),
+        });
+        let context = ChatContext {
+            seen,
+            before: said.collect(),
+            after,
+            ..ChatContext::default()
+        };
+        Ok(context.fitting())
+    }
+
+    /// Asks the team what `asked` holds, and says what became of that; none where the question was forgotten. What was
+    /// said before it goes along, and of the `files` the asker's.
     fn pass(
         &self,
         asked: Passing<'_>,
@@ -777,34 +900,23 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         if !self.step(&message, ChatStep::Passed, now)? {
             return Ok(None);
         }
-        let after: Vec<_> = before.iter().map(|remark| heard.at(remark.time)).collect();
-        // Slack still shows a message that was forgotten here alone, and what was said after it may repeat it.
-        let before = match after.iter().any(|message| self.book().forgot(message)) {
-            true => {
-                files.retain(|file| !file.earlier);
-                Vec::new()
-            }
-            false => before,
-        };
+        let context = self.context(heard, room, Some(before))?;
+        if context.seen == Seen::Forgotten {
+            files.retain(|file| !file.earlier);
+        }
         let files = self.clean(&message, files, settings);
-        let said = before.into_iter().filter_map(|remark| {
-            let by = match remark.by {
-                Speaker::Own => Before::Application,
-                Speaker::Other(person) if person == heard.from => Before::Asker,
-                Speaker::Other(_) | Speaker::Program => return None,
-            };
-            let words = ChatWords::from(remark.words);
-            Some(SaidBefore { by, words })
-        });
         let asked = self.team.ask(&TeamQuestion {
-            message,
+            message: message.clone(),
             thread: heard.thread(),
             by: Self::asker(heard, room),
             words: ChatWords::from(heard.words.clone()),
-            before: said.collect(),
-            after,
+            context,
             files: files.clone(),
         })?;
+        let Some(asked) = asked else {
+            self.forget(&message, now)?;
+            return Ok(None);
+        };
         Ok(Some(match asked {
             Asked::Taken => line(PASSED).with(&files),
             Asked::NoRight => line(UNKNOWN),
@@ -824,7 +936,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         match &news.what {
             NewsKind::Task(task) => self.say(news.id, task),
             NewsKind::Question(question) => self.bring(news.id, question, now),
-            NewsKind::Forget { message } => self.forget(message),
+            NewsKind::Forget { message } => self.forget(message, now),
         }
     }
 

@@ -201,7 +201,7 @@ impl Table {
     pub fn of(build: &Build) -> Result<Table, TableError> {
         let table: Table = build.read(TABLE)?;
         let unheard = |rule: &&Rule| {
-            rule.file().is_some() && !rule.when.iter().all(Trigger::brings_a_file)
+            rule.files().next().is_some() && !rule.when.iter().all(Trigger::brings_a_file)
         };
         match table.rule.iter().find(unheard) {
             Some(rule) => Err(TableError::Unheard(rule.name.as_str().to_owned())),
@@ -304,11 +304,11 @@ impl Table {
             .map(|(rule, line)| rule.said(line))
     }
 
-    /// What each live rule that says a file says.
+    /// What each live rule that says files says.
     pub fn said_files(&self) -> impl Iterator<Item = Said<'_>> {
         self.live()
             .map(|(rule, line)| rule.said(line))
-            .filter(|said| said.file.is_some())
+            .filter(|said| !said.files.is_empty())
     }
 
     /// The program and subcommand whose exit code `call` ended with, where its line runs nothing else but a step into a

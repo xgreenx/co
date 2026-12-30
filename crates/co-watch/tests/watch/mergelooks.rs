@@ -966,7 +966,10 @@ fn a_request_is_handed_in_and_merged_by_hand_once_nothing_else_is_missing() {
         panic!("one message");
     };
     assert_eq!(to, "local_developer");
-    assert!(text.contains(&format!("`co pr hand {URL}`")), "{text}");
+    assert!(
+        text.contains(&format!("`co pr hand {URL} --last`")),
+        "{text}"
+    );
 
     let by_hand = (Mover::Merger, "bo wrote on it");
     let reviewed = lacking("", &[by_hand.clone(), review]);

@@ -857,6 +857,8 @@ pub enum CallersIndexError {
 impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
     const NAME: &'static str = "callers-index";
     const EVERY: Duration = EVERY;
+    /// It tells nobody.
+    const WAITS: bool = false;
     /// Pushes come close together, and the first tells of all. Whoever points at a change waits as long at most.
     const REST: Duration = Duration::from_secs(5);
     type Told = KeepsNothing;

@@ -36,6 +36,7 @@ use co_core::{
     MergeTable,
     PathRule,
     PinnedLine,
+    PrJoined,
     PullRequestRef,
     QuestionId,
     Refusal,
@@ -44,6 +45,8 @@ use co_core::{
     SECURITY_AUDITOR,
     ScopeRule,
     Sha,
+    TakeSaid,
+    Taken,
     TaskId,
     UnreadFiles,
     Verdict,
@@ -113,7 +116,7 @@ use co_review::{
 use co_store::{
     Next,
     Stood,
-    Wait,
+    action::Action,
     log::LogRow as _,
     order::Subtask,
     raised::{
@@ -125,10 +128,13 @@ use co_store::{
         TellsQuestions,
     },
     roster::{
+        self,
+        Began,
         Change,
         FOLDER,
         Roster,
         Session,
+        TellsConversation,
     },
     store::{
         Store,
@@ -145,6 +151,7 @@ use co_store::{
 };
 use jiff::Timestamp;
 use serde::Serialize;
+use tempfile::TempDir;
 
 /// The repo a two-repo task adds to the company's: the owner merges there and moves its bases.
 pub(crate) const SECOND_REPO: &str = "acme/infra";
@@ -170,6 +177,24 @@ const LONG_AGO: &str = "2026-12-17T09:00:00+00:00";
 
 /// An hour after a desk opens.
 pub(crate) const LATER: &str = "2026-12-17T11:00:00+00:00";
+
+/// The conversation of a session: the one it names, else the one that the staff log says it runs.
+pub(crate) struct Runs(pub(crate) Session);
+
+impl Runs {
+    /// The conversation that the staff log says the session `id` runs.
+    pub(crate) fn logged(id: String) -> Runs {
+        Runs(Session { id, claude: None })
+    }
+}
+
+impl TellsConversation for Runs {
+    fn conversation(&self, roster: &Roster) -> Option<String> {
+        let Runs(session) = self;
+        let logged = || Some(roster.running.get(&session.id)?.conversation.clone());
+        session.claude.clone().or_else(logged)
+    }
+}
 
 /// A clock stopped at a moment.
 struct Later(Timestamp);
@@ -271,6 +296,8 @@ pub(crate) struct AskedOf(
     pub(crate) RefCell<Option<Vec<Raised>>>,
     pub(crate) RefCell<Vec<(QuestionId, Answer)>>,
     pub(crate) RefCell<BTreeMap<QuestionId, TaskId>>,
+    /// The rows that an ask waits at.
+    pub(crate) RefCell<BTreeSet<Subtask>>,
 );
 
 /// `wanted` by a member that has another row in work: the mend of what it broke.
@@ -339,7 +366,8 @@ impl TellsQuestions for AskedOf {
                 .collect::<Vec<_>>()
         };
         let told: TaskQuestions = tasks.iter().flat_map(each).collect();
-        Ok(told.answered(self.1.borrow().clone()))
+        let told = told.answered(self.1.borrow().clone());
+        Ok(told.with_asks_at(self.3.borrow().clone()))
     }
 }
 
@@ -377,6 +405,8 @@ pub(crate) struct Desk {
     pub(crate) moves: MovesOf,
     /// Its store once [`Desk::later`].
     later: Option<Store>,
+    /// The folder of its settings where a test changed them.
+    settings: Option<TempDir>,
     /// The task's id.
     pub(crate) task: String,
     /// The same id once a test asked for it by [`Desk::id`]; a desk without a task has none.
@@ -442,11 +472,13 @@ impl Desk {
                 RefCell::new(Some(Vec::new())),
                 RefCell::new(Vec::new()),
                 RefCell::new(BTreeMap::new()),
+                RefCell::default(),
             ),
             owner: PutToOwner::default(),
             stages: StagesOf::default(),
             moves: MovesOf::default(),
             later: None,
+            settings: None,
             task,
             id: OnceCell::new(),
         })
@@ -580,6 +612,12 @@ impl Desk {
         Ok(self)
     }
 
+    /// The same desk where every change needs the review of `role` too.
+    pub(crate) fn also_reviewed_by(mut self, role: &str) -> Desk {
+        self.config.routing.always.push(vec![role.to_owned()]);
+        self
+    }
+
     /// The same desk where the authors of `tasks` stand for the reviews every PR of the company's repo needs.
     pub(crate) fn on_own_checks(mut self, tasks: Vec<&str>) -> Outcome<Desk> {
         self.config.approvals.merge =
@@ -648,10 +686,17 @@ impl Desk {
         self
     }
 
-    /// The same desk where `served` begin an empty conversation once a row of theirs has ended.
-    pub(crate) fn starting_fresh(mut self, served: ForWhom) -> Desk {
-        self.config.routing.fresh_start = served;
-        self
+    /// The same desk where the chats of `members` go on with a row in the conversation of that row.
+    pub(crate) fn exchanging(self, members: &ForWhom) -> Outcome<Desk> {
+        let members = match members {
+            ForWhom::Members(names) => format!("{names:?}"),
+            ForWhom::Every(_) => "\"all\"".to_owned(),
+        };
+        let set = format!("for = {members}\nbegins = \"exchange-begins.jsonl\"\n");
+        let folder = TempDir::new()?;
+        let mut desk = self.with_settings(folder.path(), "exchange.toml", &set)?;
+        desk.settings = Some(folder);
+        Ok(desk)
     }
 
     /// The same desk where a write that splits a plan anew says why no other split is faster.
@@ -860,6 +905,62 @@ impl Desk {
         Ok(())
     }
 
+    /// The member `key` wrote a part of `pr`, by a row that went into it.
+    pub(crate) fn writes_a_part(&self, key: &str, pr: &PullRequestRef) -> Outcome {
+        let row = "Part".to_owned();
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: format!("local_{key}"),
+            name: format!("dry-{key}"),
+            row: row.clone(),
+            repos: Vec::new(),
+            word: None,
+            leaves: None,
+            said: TakeSaid::default(),
+        };
+        self.write_as(key, taken)?;
+        let joined = PrJoined {
+            url: pr.clone().into(),
+            rows: vec![row],
+        };
+        self.write_as(key, joined)
+    }
+
+    /// The daemon gives `key` the review of `pr` in `role`.
+    pub(crate) fn seats(&self, key: &str, role: &str, pr: &PullRequestRef) -> Outcome {
+        self.staff(Change::Assigned(roster::Assigned {
+            at: "2026-12-17T10:00:00+00:00".parse()?,
+            action: Action::review(role, pr.clone().into()),
+            session: format!("local_{key}"),
+            group: vec![role.to_owned()],
+        }))
+    }
+
+    /// The chat of `key` runs a new conversation, which the daemon began for the review of `pr` in `role`.
+    pub(crate) fn begins_review(
+        &self,
+        key: &str,
+        role: &str,
+        pr: &PullRequestRef,
+    ) -> Outcome {
+        let at = "2026-12-17T10:00:00+00:00".parse::<At>()?;
+        let (session, conversation) = (format!("local_{key}"), "c-review".to_owned());
+        self.staff(Change::Began(Began {
+            at,
+            session: session.clone(),
+            conversation: conversation.clone(),
+            empty: true,
+        }))?;
+        self.staff(Change::Holds(roster::Holds {
+            at,
+            session,
+            conversation,
+            actions: vec![Action::review(role, pr.clone().into())],
+            begun: true,
+            given: Vec::new(),
+        }))
+    }
+
     /// From now on a run of the member `key` goes on for `row` of the task, or for the task alone.
     pub(crate) fn runs_for(&self, key: &str, row: Option<&str>) -> Outcome {
         let runs = [(self.task.parse()?, row.map(str::to_owned))].into();
@@ -913,17 +1014,6 @@ impl Desk {
         Ok(())
     }
 
-    /// From now on the daemon tells that `row` waits, as its plan has it, since `since`.
-    pub(crate) fn waits_since(&self, row: &str, since: Timestamp) -> Outcome {
-        self.stand(&[row], &Next::Come(Wait::State("waiting".to_owned())))?;
-        let mut stages = self.stages.0.borrow_mut();
-        let rows = stages
-            .iter_mut()
-            .flat_map(|stages| stages.rows.values_mut());
-        rows.for_each(|standing| standing.waits_since = Some(since.into()));
-        Ok(())
-    }
-
     /// From now on `moves` goes on beside the work of the member `key`.
     pub(crate) fn moved_by(&self, key: &str, moves: Moves) -> Outcome {
         let session = member(key).id;
@@ -945,6 +1035,7 @@ impl Desk {
             questions: Box::new(&self.questions),
             stages: Box::new(&self.stages),
             moves: Box::new(&self.moves),
+            conversation: Box::new(Runs::logged(member(key).id)),
         }
     }
 

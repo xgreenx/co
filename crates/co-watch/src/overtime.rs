@@ -17,6 +17,7 @@ use co_core::{
     At,
     Build,
     MANAGER,
+    TEAM_LEAD,
     TaskId,
     TimePart,
 };
@@ -27,6 +28,7 @@ use co_ledger::{
 };
 use co_messages::{
     messages::{
+        mailroom::Mailroom,
         record::{
             MessageId,
             Wake,
@@ -77,6 +79,7 @@ use crate::{
         News,
         PassError,
         Tell,
+        To,
         news::CountNews,
     },
     placeline::PlaceLine,
@@ -408,14 +411,21 @@ impl Duty for Overtime {
                 if last.is_some_and(|last| last >= gone) {
                     continue;
                 }
-                asked.insert(key.clone(), gone);
-                if told.asked.is_none() {
-                    continue;
-                }
                 let name = |row: &&Row| Subtask {
                     task: id.clone(),
                     row: row.id().to_owned(),
                 };
+                // Its member works on something else, and is asked once it goes on.
+                let is_left = |mailroom: &Mailroom| {
+                    own.iter().all(|row| mailroom.is_left(&name(row)))
+                };
+                if self.room.read(is_left) {
+                    continue;
+                }
+                asked.insert(key.clone(), gone);
+                if told.asked.is_none() {
+                    continue;
+                }
                 let used = Used {
                     rows: own.iter().map(name).collect(),
                     given,
@@ -423,8 +433,10 @@ impl Duty for Overtime {
                     gone,
                 };
                 let text = used.to_string();
+                // Rows taken together are one piece, which goes under its first one.
+                let to = To::piece(&take.name, own.first().map(name));
                 tells.push(match gone {
-                    Gone::Half => Tell::notice(take.name.clone(), text, Wake::Ride),
+                    Gone::Half => Tell::notice(to, text, Wake::Ride),
                     Gone::All => {
                         told.unanswered.insert(
                             key,
@@ -437,7 +449,7 @@ impl Duty for Overtime {
                                 lead: false,
                             },
                         );
-                        Tell::owed(take.name.clone(), text, Wake::Now)
+                        Tell::owed(to, text, Wake::Now)
                     }
                 });
             }
@@ -526,7 +538,8 @@ impl Overtime {
         true
     }
 
-    /// The question to each member of the staff whose asks had `given` and are in its hands still at `now`, but for those `told`.
+    /// The question to each lead and manager whose asks had `given` and are in their hands still at `now`, but for those `told`.
+    /// Nobody else is asked anything by name.
     fn late(
         &self,
         told: &mut Option<BTreeSet<MessageId>>,
@@ -537,9 +550,15 @@ impl Overtime {
         let whole = SignedDuration::from_mins(i64::from(given.0));
         let mut late: BTreeMap<String, Vec<Late>> = BTreeMap::new();
         self.room.read(|mailroom| {
-            let staff = |member: &str| roster.by_session(member).is_some();
+            let leads = |member: &str| {
+                let member = roster.by_session(member);
+                member.is_some_and(|one| [MANAGER, TEAM_LEAD].contains(&&*one.role))
+            };
             for (member, sent, since) in
-                mailroom.in_hands().filter(|(member, ..)| staff(member))
+                mailroom.in_hands().filter(|(member, sent, _)| {
+                    // One at a piece goes with it, and its time is that of the piece.
+                    leads(member) && sent.action().is_none()
+                })
             {
                 let used = now.duration_since(since.into());
                 if used >= whole {

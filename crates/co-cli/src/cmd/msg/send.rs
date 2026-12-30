@@ -146,7 +146,11 @@ impl BodyFile {
 /// `co msg send`.
 #[derive(Debug, Args)]
 pub struct Send {
-    /// A session name or local_… id, a role, or manager.
+    /// The piece of work it is about: a row as `T-0001/Menu`, the review of a request in a role as `<link>#developer`, or a
+    /// draft of a design as `architect/draft/T-0001/Menu/1`.
+    /// Whoever works on it reads it, now or when somebody takes it on. Else a team lead, or manager.
+    /// A question beside any row goes to `<role>/research/T-0001/<row or subject>`; a worker's name
+    /// and a role are refused where a chat of that role answers such questions.
     pub to: String,
     /// The message; - reads standard input.
     #[arg(long)]
@@ -154,12 +158,9 @@ pub struct Send {
     /// An FYI, which needs no answer.
     #[arg(long, help = Send::notice_help())]
     pub notice: bool,
-    /// A review sent to `reviewer` may go to a free performance engineer when no reviewer is free.
-    #[arg(long)]
-    pub no_deadline: bool,
     /// The message to you, `M-…`, this one answers: an open ask leaves your queue, and `to` must name its sender. The
     /// answer asks nothing back, unless `--ask` or an act says so. One `to` never sent you is answered by a new message.
-    #[arg(long, conflicts_with = "no_deadline")]
+    #[arg(long)]
     pub re: Option<MessageId>,
     /// It asks for words back: it stays open for its reader until answered, whatever they do meanwhile. A new message says
     /// one of `--ask`, `--notice`, `--merge` and the four acts below. With `--re`, the answer asks one back.
@@ -194,7 +195,7 @@ pub struct Send {
     /// You alone read which reviews it still needs, your own approve left out: a joint request's are read at its own
     /// head, and what it joins needs none. Its merge answers it and tells you with a notice that rides, or prompts when
     /// another head was merged.
-    #[arg(long, requires = "sha", conflicts_with_all = ["notice", "re", "no_deadline"])]
+    #[arg(long, requires = "sha", conflicts_with_all = ["notice", "re"])]
     pub merge: Option<PullRequestRef>,
     /// With `--merge`: the head to merge.
     #[arg(long, requires = "merge")]
@@ -266,14 +267,7 @@ impl Send {
 
     /// The refusal of a send that does not say what answers it: the same call with each flag that does.
     fn untold(&self) -> Refusal {
-        let deadline = match self.no_deadline {
-            true => " --no-deadline",
-            false => "",
-        };
-        let call = format!(
-            "co msg send {}{deadline} --body-file {}",
-            self.to, self.body_file
-        );
+        let call = format!("co msg send {} --body-file {}", self.to, self.body_file);
         Refusal::new(format!(
             "not sent: it does not say what answers it. Send it again as one of these:\n\
              - its reader's words answer it: `{call} --ask`\n\
@@ -380,7 +374,7 @@ impl Send {
                     kind: self.kind(merge)?,
                     address: self.to.clone(),
                     text,
-                    no_deadline: self.no_deadline,
+                    no_deadline: false,
                     about: waits.told().cloned(),
                 };
                 let told = aimless.then_some(Told::Aimless);
@@ -817,8 +811,13 @@ impl fmt::Display for Sent<'_> {
                 .join(", ")
         };
         write!(f, "sent {} to {}", self.sent.id, self.address)?;
-        if !self.sent.to.is_empty() {
-            write!(f, ": {}", names(false))?;
+        match (&self.sent.action, self.sent.to.is_empty()) {
+            (Some(_), true) => {
+                f.write_str(": nobody works on it now, so it waits there")?
+            }
+            (Some(_), false) => write!(f, ": {} works on it", names(false))?,
+            (None, true) => {}
+            (None, false) => write!(f, ": {}", names(false))?,
         }
         let rang = names(true);
         if !rang.is_empty() {

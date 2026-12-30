@@ -419,8 +419,8 @@ fn a_member_marks_what_was_merged_before_the_list() {
     assert!(why.contains(&saw), "{why}");
 }
 
-/// Breaks: refuse the owner the live step that `co finish` marked; leave the row done with it open; or say nothing of the
-/// row, which has to end again.
+/// Breaks: refuse the owner the live step that `co finish` marked; leave the row done with it open; say nothing of the row,
+/// which has to end again; or leave it out of the log of its task.
 #[test]
 fn a_row_ended_too_early_is_opened_again_with_its_live_step() {
     let desk = Rows::new();
@@ -462,6 +462,7 @@ fn a_row_ended_too_early_is_opened_again_with_its_live_step() {
         )
     );
     assert!(state("open"), "{}", desk.0.plan());
+    assert_eq!(desk.0.opened_rows(), ["Sign"]);
 }
 
 /// Breaks, each in turn: take a new row without steps, ask for those of a row that was there, or refuse them where the

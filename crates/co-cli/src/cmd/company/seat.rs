@@ -1,13 +1,15 @@
 //! `co pr take` and `co change take`: a review taken; `co pr leave` and `co change leave`: one given back.
 
 use std::{
-    fmt::{
-        self,
-        Write as _,
-    },
+    collections::BTreeSet,
+    fmt,
     fs,
+    io,
     num::NonZeroUsize,
-    path::Path,
+    path::{
+        Path,
+        PathBuf,
+    },
     process::ExitCode,
 };
 
@@ -17,6 +19,9 @@ use co_core::{
     PullRequestRef,
     Refusal,
     ReviewLength,
+    Scope,
+    Sha,
+    WholeSteps,
     daemon::ask,
 };
 use co_github::{
@@ -24,20 +29,49 @@ use co_github::{
     Source,
 };
 use co_messages::queue::QueueCheck;
-use co_review::reading::{
-    Beside,
-    Part,
-    Printed,
-    Reading,
+use co_review::{
+    findings::{
+        COMPONENT,
+        FINDING,
+    },
+    kept::{
+        Kept,
+        Look,
+        mark,
+    },
+    reading::{
+        Beside,
+        Part,
+        Printed,
+        Reading,
+    },
+    summary::SummaryOf,
+};
+use co_session::shown::ShownCall;
+use co_store::{
+    action::{
+        Action,
+        NamedAction,
+    },
+    roster::Session,
+    store::Store,
 };
 use co_watch::calls::{
     LeaveRoute,
     TakeRoute,
     Taken,
 };
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use super::{
-    diff::DiffArgs,
+    diff::{
+        DiffArgs,
+        Reader,
+        ToRead,
+    },
     form::{
         Forms,
         Written,
@@ -46,11 +80,20 @@ use super::{
 use crate::{
     Checked,
     Command,
+    Company,
     Context,
     Output,
     cmd::{
         doers::FetchesAs as _,
-        hook::long::Whole,
+        hook::{
+            long::Whole,
+            longrun::KeepsChat,
+            post::Conversation,
+            seen::{
+                Lost,
+                Seen,
+            },
+        },
         msg::{
             ANSWER,
             Print,
@@ -61,6 +104,7 @@ use crate::{
 /// Take a review: the seat of this change that is open to your role, or without a link the one that has waited longest.
 /// It prints what the ask says that you get for it, and your verdict ends that ask. It prints the change of a pull
 /// request whole, what it rests on, and the form of its review, which lies in a file that `co verdict <link>` hands in.
+/// Where that is more than one review takes, the change comes as its plain diff alone.
 /// What is longer than one command prints comes in parts, and the first names the commands for the others. A second
 /// time, for a review of yours that takes longer, it keeps the seat for as long again, and writes the form anew with
 /// all that you filled in and that is still asked.
@@ -71,12 +115,34 @@ pub struct SeatArgs {
     /// Print this part of what the take of the pull request had to say, from 2 on, or one again: it takes nothing.
     #[arg(long, value_name = "n", requires = "url")]
     part: Option<NonZeroUsize>,
+    /// Print all of the change, whatever this conversation read of it: for a subagent, which read nothing of what its session
+    /// did.
+    #[arg(long, requires = "url", conflicts_with = "part")]
+    whole: bool,
+    /// Print all of the change with callers whole up to this step up the call stack, in place of the level of the settings: 0
+    /// for their places alone, 1 for the direct callers, 2 and so on, or all. A change that comes as its plain diff has none.
+    #[arg(long, value_name = "level", requires = "url", conflicts_with = "part")]
+    callers: Option<WholeSteps>,
 }
 
 /// The head of the form in what a take says.
 const FORM: &str = "\n## The form of your review\n\n";
+/// The other entries that a reviewer fills in.
+const ANSWERS: &str = "- `own`, `traces`: one `file:line` or a reason in words in `shown`; `answers`: `held` true, or `finding` with its number";
 /// How many of the next parts are named by their commands.
 const NAMED: usize = 3;
+
+/// What the writer of a review adds to its form, each entry as the form takes it.
+pub(crate) struct ToAdd;
+
+impl fmt::Display for ToAdd {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "What you add to the form:\n- `findings`: {FINDING}\n- `components`: {COMPONENT}"
+        )
+    }
+}
 
 /// One part of what a take says, as it is printed.
 struct Told<'p> {
@@ -122,6 +188,128 @@ impl fmt::Display for Told<'_> {
     }
 }
 
+/// What a reviewer has of a request by an earlier look.
+struct Earlier {
+    /// The file of what the conversation that asks was given; none outside of one, where nothing is kept.
+    kept: Option<PathBuf>,
+    /// The last look that it has whole.
+    look: Option<Look>,
+    /// That the whole is told though there was a look, and why; else empty.
+    lost: String,
+    /// Whether the commit was printed to this conversation, and nothing compacted it since. Outside of one nothing tells who read
+    /// it.
+    printed: bool,
+    /// Whether the reader asks for the whole all the same.
+    aside: bool,
+}
+
+impl Earlier {
+    /// Of `pr`, which is at `head` now.
+    fn of(
+        place: &Company<'_>,
+        forms: &Forms<'_>,
+        (pr, head): (&PullRequestRef, &Sha),
+    ) -> Result<Earlier, Refusal> {
+        let session = Session::from_env(place.env(), None).ok();
+        let conversation = session.and_then(|session| session.claude);
+        let conversation: Option<Conversation> =
+            conversation.and_then(|id| id.parse().ok());
+        let mut earlier = Earlier {
+            kept: None,
+            look: None,
+            lost: String::new(),
+            printed: conversation.is_none(),
+            aside: false,
+        };
+        let Some(conversation) = conversation else {
+            return Ok(earlier);
+        };
+        let kept = Kept::read(earlier.kept.insert(forms.kept(pr, &conversation)?));
+        let Some(Kept { before, last }) = kept else {
+            return Ok(earlier);
+        };
+        let printed = last.head == *head;
+        earlier.printed = printed;
+        let seen = Seen::of(place.home()?, &conversation);
+        for look in [Some(last), before].into_iter().flatten() {
+            match seen.holds(&look) {
+                Ok(()) => {
+                    earlier.look = Some(look);
+                    earlier.lost.clear();
+                    earlier.printed = printed;
+                    break;
+                }
+                Err(why) => {
+                    earlier.printed &= !matches!(why, Lost::Compacted);
+                    earlier.lost = look.told_whole(&why);
+                }
+            }
+        }
+        Ok(earlier)
+    }
+
+    /// What the text rests on.
+    fn base(&self) -> Option<&Look> {
+        self.look.as_ref().filter(|_| !self.aside)
+    }
+
+    /// Whether the conversation holds a look at `head`.
+    fn holds(&self, head: &Sha) -> bool {
+        self.look.as_ref().is_some_and(|look| look.head == *head)
+    }
+
+    /// What is written down once the conversation is given `look`, which `rests` on the earlier one or stands alone; none outside
+    /// of a conversation.
+    /// The earlier one stays beside one that was asked for whole: a subagent may read that, of which its session has nothing.
+    fn keeps(self, look: Look, rests: bool) -> Option<Keeps> {
+        let path = self.kept?;
+        let before = self.look.filter(|_| rests || self.aside);
+        let last = match &before {
+            Some(before) if rests => look.resting_on(before),
+            _ => look,
+        };
+        let kept = Kept { before, last };
+        Some(Keeps { path, kept })
+    }
+}
+
+/// What a conversation was given of a review, and the file that says so.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Keeps {
+    path: PathBuf,
+    kept: Kept,
+}
+
+impl Keeps {
+    /// Writes it down.
+    pub(crate) fn write(&self) -> io::Result<()> {
+        self.kept.write(&self.path)
+    }
+}
+
+/// Who reads what a take prints.
+#[derive(Clone, Copy)]
+enum Reads {
+    /// The member that runs it, all of the change where `whole` says so or `callers` names a level.
+    Member {
+        whole: bool,
+        callers: Option<WholeSteps>,
+    },
+    /// A chat that it is laid into afterwards, which may fail.
+    Chat,
+}
+
+/// The text that a take gave, with what is written down once a chat holds it.
+struct Gave(Option<Keeps>);
+
+/// What a take prints for a chat.
+pub(crate) struct Prints {
+    /// Each part, by a call of its own. None where the change or its form could not be printed.
+    pub(crate) calls: Vec<ShownCall>,
+    /// What is written down once the chat holds them.
+    pub(crate) keeps: Option<Keeps>,
+}
+
 impl SeatArgs {
     /// What stands behind the change: the form of the review, and how it is handed in.
     fn form(form: &Written, pr: &PullRequestRef) -> Result<String, Refusal> {
@@ -134,13 +322,54 @@ impl SeatArgs {
                 "It may lack a trace of the change: `co pr take {pr}` writes it anew and keeps what you filled in.\n{lacks}"
             ),
         };
+        let line = form.line().map(|line| {
+            format!("With nothing to change, one call does it without an edit:\n{line}\n")
+        });
         Ok(format!(
             "{FORM}Your review's form: {path}\n{}{lacks}{filled}\nFill in that file, then `co verdict \
-             {pr}` hands it in.\nThe diff stands above, so run no `gh pr diff` and no `co pr diff`.\nOther code at this head: `git \
+             {pr} --last` hands it in and ends your turn: write nothing behind it. Leave `--last` out where you go on.\n{}{ToAdd}\n{ANSWERS}\nThe diff stands above, so run no `gh pr diff` and no `co pr diff`.\nOther code at this head: `git \
              show '{}:<path>'`\n",
             form.look_again(),
+            line.unwrap_or_default(),
             form.head()
         ))
+    }
+
+    /// The `part` as it is printed again: without the form at its end, which its reviewer may have filled in since. None
+    /// where it has none.
+    fn again(part: &Part, form: &Path) -> Option<Part> {
+        let at = part.text.find(FORM)?;
+        let text = format!(
+            "{}{FORM}It was printed before, and lies in {} as you left it.\n",
+            &part.text[..at],
+            form.display()
+        );
+        Some(Part {
+            text,
+            ..part.clone()
+        })
+    }
+
+    /// The marks of each part of the text of `pr`, as it is printed first and again.
+    fn marks(
+        pr: &PullRequestRef,
+        forms: &Forms<'_>,
+        length: ReviewLength,
+    ) -> io::Result<Vec<BTreeSet<String>>> {
+        let folder = forms.text(pr);
+        let form = forms.path(pr);
+        let parts = (1..)
+            .filter_map(NonZeroUsize::new)
+            .map(|number| Reading::part(&folder, number));
+        let parts = parts.map_while(Result::transpose).map(|part| {
+            part.map(|part| {
+                let again = SeatArgs::again(&part, &form);
+                let told = [Some(&part), again.as_ref()].into_iter().flatten();
+                let told = told.map(|part| Told { pr, part, length }.to_string());
+                told.map(|told| mark(&told)).collect()
+            })
+        });
+        parts.collect()
     }
 
     /// Prints the part `number` of what the take of `pr` said, as it lies in the caller's `forms`.
@@ -152,23 +381,16 @@ impl SeatArgs {
     ) -> Result<(), Refusal> {
         let folder = forms.text(pr);
         let part = Reading::part(&folder, number).map_err(Refusal::of)?;
-        let Some(mut part) = part else {
+        let Some(part) = part else {
             return Err(Refusal::new(format!(
                 "there is no part {number} of {pr}: `co pr take {pr}` prints the first and names the others."
             )));
         };
         let left = Reading::unprinted(&folder).map_err(Refusal::of)?;
-        // Its reviewer may have filled the form in since.
-        if !left.contains(&part.number)
-            && let Some(at) = part.text.find(FORM)
-        {
-            part.text.truncate(at);
-            let _ = writeln!(
-                part.text,
-                "{FORM}It was printed before, and lies in {} as you left it.",
-                forms.path(pr).display()
-            );
-        }
+        let again = SeatArgs::again(&part, &forms.path(pr));
+        let part = again
+            .filter(|_| !left.contains(&part.number))
+            .unwrap_or(part);
         let told = Told {
             pr,
             part: &part,
@@ -176,6 +398,184 @@ impl SeatArgs {
         };
         out.print(Whole(told.to_string()))?;
         Reading::prints(&folder, part.number).map_err(Refusal::of)
+    }
+
+    /// Prints what the member of `place` reads of the review that it `taken` has, with the asks `owed` at it: of a pull request
+    /// the first part. What a chat is given is written down by whoever lays it there. None where the change or its form could not
+    /// be printed.
+    fn tells(
+        (place, store): (&Company<'_>, &Store),
+        out: &mut dyn Output,
+        (taken, owed): (Taken, &str),
+        by: Reads,
+    ) -> Result<Option<Gave>, Refusal> {
+        let (whole, callers) = match by {
+            Reads::Member { whole, callers } => (whole || callers.is_some(), callers),
+            Reads::Chat => (false, None),
+        };
+        let Taken {
+            change,
+            said,
+            reads,
+            action,
+            moves: _,
+        } = taken;
+        let role = action.as_ref().and_then(Action::reviewed);
+        let reader = Reader::of(role.map(|(_, role)| role), callers);
+        // The seat is taken by now, and the review can go on without it.
+        let summary = action
+            .as_ref()
+            .and_then(|review| {
+                SummaryOf::of_action(store.reading(), review)
+                    .inspect_err(|error| {
+                        tracing::warn!(%error, "how far a review was does not read");
+                    })
+                    .ok()
+            })
+            .flatten();
+        let said = format!("{said}\n{owed}").trim_end().to_owned();
+        let ChangeName::PullRequest(pr) = &change else {
+            out.print(format_args!("{said}\n"))?;
+            return Ok(Some(Gave(None)));
+        };
+        // The seat is taken: without a text or a form its review is given all the same.
+        let printed = Printed::of(place.env());
+        let given = Forms::of(place, store, None).and_then(|forms| {
+            let github = place.github()?.with_reserve();
+            let source = Source::github(place.build().fetches_as());
+            // Its text and its form are of one commit.
+            let pull =
+                github.pull_request(Some(&pr.to_string()), None, Path::new("."))?;
+            let form = forms.written(&pull, (&github, &source))?;
+            Ok((forms, pull, form))
+        });
+        let (forms, pull, mut form) = match given {
+            Ok(given) => given,
+            Err(why) => {
+                out.print(format_args!(
+                    "{said}\nThe change and its form are not here: {why}\n`co pr take {pr}` tries again, and `co pr diff {pr}` \
+                     prints the change.\n"
+                ))?;
+                return Ok(None);
+            }
+        };
+        let folder = forms.text(pr);
+        let first = Reading::part(&folder, NonZeroUsize::MIN).map_err(Refusal::of)?;
+        let earlier = Earlier {
+            aside: whole,
+            ..Earlier::of(place, &forms, (pr, form.head()))?
+        };
+        let has = match by {
+            Reads::Member { .. } => earlier.printed,
+            // What was printed for a chat may never have been laid there.
+            Reads::Chat => earlier.holds(form.head()),
+        };
+        if form.again && first.is_some() && !whole && has {
+            let last = SeatArgs::form(&form, pr)?;
+            out.print(format_args!(
+                "{said}\nThe change at this commit was printed to you before: `co pr take {pr} --part 1` prints it again, and `co pr take {pr} --whole` all of the change.\n{last}"
+            ))?;
+            return Ok(Some(Gave(None)));
+        }
+        // A conversation without an earlier look has nothing that a change since its member's verdict could rest on.
+        let anew = earlier.kept.is_some() && earlier.look.is_none();
+        let reads = match whole || anew {
+            true => Scope::Whole,
+            false => reads,
+        };
+        // Whoever has the look before knows more than it says.
+        let summary = summary.filter(|_| earlier.look.is_none());
+        let summary =
+            summary.map_or_else(String::new, |of| format!("How far it was, {of}\n\n"));
+        let said = format!("{}{said}\n\n{summary}", earlier.lost);
+        let follows = SeatArgs::form(&form, pr)?.len();
+        let text = DiffArgs::to_read(
+            place,
+            pull,
+            (&said, reads),
+            (printed, follows),
+            (reader, earlier.base()),
+        );
+        let (text, given) = match text {
+            Ok(ToRead {
+                reading,
+                scope,
+                look,
+                rests,
+            }) => (reading, Some((scope, look, rests))),
+            Err(why) => {
+                let about = format!(
+                    "{said}The change does not read: {why}\n`co pr diff {pr}` prints it.\n"
+                );
+                (Reading::of(&about, "", &Beside::default(), printed), None)
+            }
+        };
+        // A take that is cut off here finds no text of an earlier commit when it is run again.
+        Reading::remove(&folder).map_err(Refusal::of)?;
+        if let Some((scope, ..)) = &given {
+            form.gives(*scope)?;
+        }
+        let text = text.ending(&SeatArgs::form(&form, pr)?, printed);
+        text.write(&folder).map_err(Refusal::of)?;
+        let length = place.build().review_length()?;
+        let mut gave = given.is_some().then_some(Gave(None));
+        if let Some((_, look, rests)) = given {
+            let look = Look {
+                parts: SeatArgs::marks(pr, &forms, length).map_err(Refusal::of)?,
+                ..look
+            };
+            let keeps = earlier.keeps(look, rests);
+            match by {
+                Reads::Chat => gave = Some(Gave(keeps)),
+                Reads::Member { .. } => {
+                    // Without it the next take prints the whole.
+                    if let Some(Err(error)) = keeps.map(|keeps| keeps.write()) {
+                        tracing::warn!(%pr, %error, "what is printed is not kept");
+                    }
+                }
+            }
+        }
+        SeatArgs::prints(out, pr, &forms, (NonZeroUsize::MIN, length))?;
+        Ok(gave)
+    }
+
+    /// What `co pr take` and `co change take` print to the member of `place`, who has the review `taken` and the asks `owed` at
+    /// it, for a chat that it is laid into.
+    pub(crate) fn opened(
+        (place, store): (&Company<'_>, &Store),
+        (taken, owed): (Taken, &str),
+    ) -> Result<Prints, Refusal> {
+        let change = taken.change.clone();
+        let kind = match &change {
+            ChangeName::PullRequest(_) => "pr",
+            ChangeName::Number(_) => "change",
+        };
+        let command = format!("co {kind} take {change}");
+        let mut out = Vec::new();
+        let gave = SeatArgs::tells((place, store), &mut out, (taken, owed), Reads::Chat)?;
+        let Some(Gave(keeps)) = gave else {
+            return Ok(Prints {
+                calls: Vec::new(),
+                keeps: None,
+            });
+        };
+        let shown = |command: String, out: Vec<u8>| {
+            let printed = String::from_utf8(out).map_err(Refusal::of)?;
+            Ok::<_, Refusal>(ShownCall { command, printed })
+        };
+        let mut calls = vec![shown(command.clone(), out)?];
+        let ChangeName::PullRequest(pr) = &change else {
+            return Ok(Prints { calls, keeps });
+        };
+        let forms = Forms::of(place, store, None)?;
+        let length = place.build().review_length()?;
+        let left = Reading::unprinted(&forms.text(pr)).map_err(Refusal::of)?;
+        for number in left.into_iter().filter_map(NonZeroUsize::new) {
+            let mut out = Vec::new();
+            SeatArgs::prints(&mut out, pr, &forms, (number, length))?;
+            calls.push(shown(format!("{command} --part {number}"), out)?);
+        }
+        Ok(Prints { calls, keeps })
     }
 }
 
@@ -201,66 +601,28 @@ impl Command for SeatArgs {
             SeatArgs::prints(&mut *ctx.out, pr, &forms, (number, length))?;
             return Ok(ExitCode::SUCCESS);
         }
-        let Taken {
-            change,
-            said,
-            reads,
-        } = ask::<TakeRoute>(place.daemon()?, &self.url, ANSWER)?;
-        let ChangeName::PullRequest(pr) = &change else {
-            ctx.out.print(format_args!("{said}\n"))?;
-            return Ok(ExitCode::SUCCESS);
-        };
-        // The seat is taken: without a text or a form its review is given all the same.
-        let printed = Printed::of(place.env());
-        let given = Forms::of(place, store, None).and_then(|forms| {
-            let github = place.github()?.with_reserve();
-            let source = Source::github(place.build().fetches_as());
-            // Its text and its form are of one commit.
-            let pull =
-                github.pull_request(Some(&pr.to_string()), None, Path::new("."))?;
-            let form = forms.written(&pull, (&github, &source))?;
-            Ok((forms, pull, form))
-        });
-        let (forms, pull, mut form) = match given {
-            Ok(given) => given,
-            Err(why) => {
-                ctx.out.print(format_args!(
-                    "{said}\nThe change and its form are not here: {why}\n`co pr take {pr}` tries again, and `co pr diff {pr}` \
-                     prints the change.\n"
-                ))?;
-                return Ok(ExitCode::SUCCESS);
-            }
-        };
-        let folder = forms.text(pr);
-        let first = Reading::part(&folder, NonZeroUsize::MIN).map_err(Refusal::of)?;
-        if form.again && first.is_some() {
-            let last = SeatArgs::form(&form, pr)?;
+        let taken = ask::<TakeRoute>(place.daemon()?, &self.url, ANSWER)?;
+        if taken.moves {
             ctx.out.print(format_args!(
-                "{said}\nThe change at this commit was printed to you before: `co pr take {pr} --part 1` prints it again.\n{last}"
+                "{}\nThis chat goes on with that review in the conversation of the review, so do nothing for it in this one. End \
+                 your turn now: a message starts you there.\n",
+                taken.said
             ))?;
+            match KeepsChat::told_by(place.daemon()?, ANSWER) {
+                Some(keeps) => ctx.out.print(format_args!("{keeps}\n"))?,
+                None => place.note_last_act(),
+            }
             return Ok(ExitCode::SUCCESS);
         }
-        let said = format!("{said}\n\n");
-        let follows = SeatArgs::form(&form, pr)?.len();
-        let text = DiffArgs::to_read(place, pull, (&said, reads), (printed, follows));
-        let (text, scope) = match text {
-            Ok((text, scope)) => (text, Some(scope)),
-            Err(why) => {
-                let about = format!(
-                    "{said}The change does not read: {why}\n`co pr diff {pr}` prints it.\n"
-                );
-                (Reading::of(&about, "", &Beside::default(), printed), None)
-            }
+        place.given(store, taken.action.clone());
+        let owed = taken.action.clone().map(NamedAction::Key);
+        let owed = owed.map(|action| place.owed_at(&action)).transpose()?;
+        let owed = owed.unwrap_or_default();
+        let by = Reads::Member {
+            whole: self.whole,
+            callers: self.callers,
         };
-        // A take that is cut off here finds no text of an earlier commit when it is run again.
-        Reading::remove(&folder).map_err(Refusal::of)?;
-        if let Some(scope) = scope {
-            form.gives(scope)?;
-        }
-        let text = text.ending(&SeatArgs::form(&form, pr)?, printed);
-        text.write(&folder).map_err(Refusal::of)?;
-        let length = place.build().review_length()?;
-        SeatArgs::prints(&mut *ctx.out, pr, &forms, (NonZeroUsize::MIN, length))?;
+        SeatArgs::tells((place, store), &mut *ctx.out, (taken, &owed), by)?;
         Ok(ExitCode::SUCCESS)
     }
 }

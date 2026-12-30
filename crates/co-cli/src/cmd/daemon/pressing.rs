@@ -2,7 +2,10 @@
 
 use std::{
     cell::OnceCell,
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     io,
     path::PathBuf,
     slice,
@@ -22,6 +25,7 @@ use std::{
 use co_core::{
     Acts,
     ActsError,
+    At,
     Build,
     ChangeName,
     Config,
@@ -59,13 +63,20 @@ use co_messages::{
         Buttons,
         fixed::Look,
     },
+    envelope::Received,
     members::{
         KeptStaff,
         Staff,
     },
     messages::{
-        mailroom::Mailroom,
-        record::MergeLine,
+        mailroom::{
+            AskedResearch,
+            Mailroom,
+        },
+        record::{
+            MergeLine,
+            MessageId,
+        },
         room::Room,
     },
     msg::{
@@ -107,12 +118,19 @@ use co_review::{
         HeadLints,
         Holds,
         TellsStages,
+        Untold,
     },
     state::Kept,
 };
 use co_store::{
+    action::Action,
+    assignments::Assignments,
     called::called,
-    roster::Session,
+    exchanges::Exchanges,
+    roster::{
+        Roster,
+        Session,
+    },
     settings::{
         Settings,
         SettingsSet,
@@ -261,6 +279,43 @@ impl LiveLooks {
         self.settings.now()
     }
 
+    /// Who of `roster` has which row and which seat, and where its chat goes on with that.
+    pub fn assignments(&self, roster: &Roster) -> Result<Assignments, Refusal> {
+        let chats = Exchanges::chats(&self.settings(), roster).map_err(Refusal::of)?;
+        Assignments::of(self.store.reading(), (roster, &chats)).map_err(Refusal::of)
+    }
+
+    /// The messages that the member of `session` read since `at`.
+    pub fn read_since(&self, session: &str, at: At) -> Vec<MessageId> {
+        self.room
+            .read(|mailroom| mailroom.inbox(session).read_since(at))
+    }
+
+    /// The same, but for what the watcher's `duty` told it.
+    pub fn read_beside(
+        &self,
+        duty: &str,
+        session: &str,
+        at: At,
+    ) -> Result<Vec<MessageId>, Refusal> {
+        self.room.read_beside(duty, session, at)
+    }
+
+    /// The messages `ids` as a session receives them.
+    pub fn received(&self, ids: &[MessageId]) -> Result<Vec<Received>, Refusal> {
+        self.room.received(ids, &self.staff.reach()?.directory)
+    }
+
+    /// Each research that something waits at and nobody works on, the one that waits longest first.
+    pub fn unrun_research(&self) -> Vec<AskedResearch> {
+        self.room.read(Mailroom::unrun_research)
+    }
+
+    /// Each action that something waits at, whoever works on it.
+    pub fn waited_at(&self) -> BTreeSet<Action> {
+        self.room.read(Mailroom::waited_at)
+    }
+
     /// The company over the daemon's own mailroom, by the settings `set`.
     pub fn company<'a>(&'a self, set: &'a SettingsSet) -> Company<'a> {
         Company {
@@ -283,6 +338,7 @@ impl LiveLooks {
                 store: self.store.reading(),
                 moving: &self.moving,
             }),
+            conversation: Box::new(Untold),
         }
     }
 

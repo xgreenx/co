@@ -1,12 +1,26 @@
 //! `co shape` from the question to what becomes of the answer, an `sh` script standing in for claude.
 
-use std::path::Path;
-
-use co_cli::cmd::daemon::designs::{
-    FreshAsks,
-    ToldDesigns,
+use std::{
+    path::Path,
+    thread,
+    time::Duration,
 };
-use co_core::Sha;
+
+use co_cli::cmd::{
+    company::{
+        LookTurns,
+        Today,
+    },
+    daemon::designs::{
+        FreshAsks,
+        ToldDesigns,
+    },
+};
+use co_core::{
+    Sha,
+    ShapeAsked,
+    company::REPOSITORY,
+};
 use co_fixtures::{
     Program as _,
     github::{
@@ -20,7 +34,10 @@ use co_github::{
     Mirrors,
 };
 use co_roles::roles::AGENTS;
-use co_store::settings::Settings;
+use co_store::{
+    roster::Began,
+    settings::Settings,
+};
 use co_usage::Jobs;
 use co_watch::{
     calls::{
@@ -28,14 +45,17 @@ use co_watch::{
         KnowsDesigns as _,
         WaitsForDesign,
     },
-    designasks::AsksDesigns as _,
+    designasks::{
+        AsksDesigns as _,
+        Came,
+    },
 };
 
 use super::*;
 use crate::pr::NEW;
 
-const PLAN: &str = "| row | owner | what | gives | state | points |\n|---|---|---|---|---|---|\n\
-    | Oven | dry-developer | Bread is baked at any hour. | Fresh bread. | open | 5 |\n";
+const PLAN: &str = "| row | owner | files | what | gives | state | points |\n|---|---|---|---|---|---|---|\n\
+    | Oven | dry-developer | $OWN: src/oven | Bread is baked at any hour. | Fresh bread. | open | 5 |\n";
 /// Keeps its arguments and the question, and answers with `answer` beside it.
 const CLAUDE: &str = r#"#!/bin/sh
 here=$(dirname "$0")
@@ -79,7 +99,7 @@ impl Desk {
     /// The row Oven is its developer's, claude's stand-in answers `answer`, and an architect is on the staff.
     fn with_oven(answer: &str) -> Desk {
         let desk = Desk::new();
-        desk.plans(PLAN);
+        desk.plans(&PLAN.replace("$OWN", &REPOSITORY));
         let by = session("local_developer");
         let written = desk
             .case
@@ -143,16 +163,16 @@ fn an_owner_asks_about_a_shape_and_says_what_becomes_of_the_answer() {
     let desk = Desk::with_oven(
         "Fine.\\nAnother main object: the fire; falls away: the night rule; costs: a day",
     );
-    let nobody = desk.words_to("dry-developer").expect_err("a developer");
-    assert!(nobody.to_string().contains("is no architect"), "{nobody}");
+    let nobody = desk.words_to("dry-developer").expect_err("a member");
+    assert!(nobody.to_string().contains("no member by name"), "{nobody}");
 
-    let refused = desk.words_to("arch-5").expect_err("no card is there");
+    let refused = desk.words_to("architect").expect_err("no card is there");
     assert!(refused.to_string().contains("architect.md"), "{refused}");
     let desk = desk.with_card();
 
-    let told = desk.words_to("arch-5").expect("an answer");
+    let told = desk.words_to("architect").expect("an answer");
     assert!(told.contains("**Another main object for"), "{told}");
-    let sent = desk.sent.inbox("arch-5").concat();
+    let sent = desk.sent.inbox("architect").concat();
     assert!(
         sent.starts_with("A grate that turns.\n")
             && sent.contains("**Another main object"),
@@ -162,7 +182,7 @@ fn an_owner_asks_about_a_shape_and_says_what_becomes_of_the_answer() {
         |name: &str| fs::read_to_string(desk.bin().join(name)).expect("claude ran");
     assert!(noted("argv").contains("\nYou are an architect.\n"));
     assert!(noted("asked").contains("A grate that turns."));
-    let again = desk.words_to("arch-5").expect_err("it was asked");
+    let again = desk.words_to("architect").expect_err("it was asked");
     assert!(again.to_string().contains("it is asked once"), "{again}");
 
     let not = ["shape", "not", desk.task(), "Oven", "the fire is rented"];
@@ -170,6 +190,28 @@ fn an_owner_asks_about_a_shape_and_says_what_becomes_of_the_answer() {
         desk.shaped(&desk.bin(), &not).expect("noted"),
         "Noted: not taken.\n"
     );
+}
+
+/// Break: send it to the role all the same, and it waits for whoever of the role is free at work of their own; or to the place
+/// where no chat comes to it.
+#[test]
+fn a_shape_waits_in_a_place_of_its_own_where_an_architect_s_chat_comes_to_it() {
+    let desk = Desk::with_oven("Fine.\\nAnother main object: none").with_card();
+    // A write through a link would change the sample of all tests.
+    let file = desk.build.join("exchange.toml");
+    fs::remove_file(&file).expect("the link");
+    let set = "for = [\"architect\"]\nbegins = \"begins.jsonl\"\n";
+    fs::write(&file, set).expect("a setting");
+    desk.case.staff(Change::Began(Began {
+        at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
+        session: "local_arch-5".to_owned(),
+        conversation: "7d0c1f9e-5b2a-4c3d-8e4f-000000000001".to_owned(),
+        empty: true,
+    }));
+    desk.words_to("architect").expect("an answer");
+    assert_eq!(desk.sent.inbox("architect"), [""; 0]);
+    let place = format!("architect/research/{}/Oven", desk.task());
+    assert_eq!(desk.sent.inbox(&place).len(), 1);
 }
 
 /// The folder of a test stands at no commit of the request. Break: ask about the code without a look at where the folder
@@ -204,15 +246,15 @@ fn an_answer_that_was_paid_for_is_kept_without_its_credential() {
     let jobs = Jobs::of(&members, &state).log("local_developer");
     fs::create_dir_all(jobs).expect("a folder in the way of the price");
 
-    let told = desk.words_to("arch-5").expect("an answer");
-    let sent = desk.sent.inbox("arch-5").concat();
+    let told = desk.words_to("architect").expect("an answer");
+    let sent = desk.sent.inbox("architect").concat();
     for text in [&told, &sent] {
         assert!(
             text.contains("The answer held a credential") && !text.contains(&token),
             "{text}"
         );
     }
-    let again = desk.words_to("arch-5").expect_err("it was asked");
+    let again = desk.words_to("architect").expect_err("it was asked");
     assert!(again.to_string().contains("it is asked once"), "{again}");
 }
 
@@ -280,6 +322,18 @@ impl Station {
         Jobs::of(&home.join("members"), &home.join("state"))
     }
 
+    fn turns(&self) -> LookTurns {
+        LookTurns::of(&self.desk.case.home.path().join("members"))
+    }
+
+    /// What came of the question, which no answer stood in the way of.
+    fn asked(&self) -> ShapeAsked {
+        match self.asks().ask(&self.of) {
+            Came::Asked(came) => came.asked,
+            Came::Stood => panic!("nobody asked before"),
+        }
+    }
+
     fn asks(&self) -> FreshAsks {
         let home = self.desk.case.home.path();
         let mut env = self.desk.env("developer");
@@ -300,6 +354,7 @@ impl Station {
                 forks: Arc::default(),
             })),
             jobs: self.jobs(),
+            turns: self.turns(),
             main: self.desk.case.folder.suite().root().to_owned(),
             home: Home::at(home),
             env,
@@ -330,7 +385,7 @@ fn the_daemon_has_the_code_of_a_request_read_and_keeps_the_answer() {
     bin.join("claude").script(&reads).expect("claude");
     assert_eq!(station.design(false), Design::Unasked);
     assert_eq!(station.design(true), Design::Waits);
-    let failed = station.asks().ask(&station.of);
+    let failed = station.asked();
     let why = failed.failed.as_deref().unwrap_or_default();
     assert!(why.contains("architect.md"), "{why}");
     assert_eq!(
@@ -343,7 +398,7 @@ fn the_daemon_has_the_code_of_a_request_read_and_keeps_the_answer() {
         ..station
     };
     let asks = station.asks();
-    let asked = asks.ask(&station.of);
+    let asked = station.asked();
     assert_eq!(asked.proposes(), Some("the fire"), "{asked:?}");
     let noted = |name: &str| fs::read_to_string(bin.join(name)).expect("claude ran");
     assert_eq!(noted("read"), "turns");
@@ -363,8 +418,112 @@ fn the_daemon_has_the_code_of_a_request_read_and_keeps_the_answer() {
         line.contains("it proposes another main object, the fire."),
         "{line}"
     );
-    let again = station.asks().ask(&station.of).failed.unwrap_or_default();
-    assert!(again.contains("it is asked once"), "{again}");
+    fs::remove_file(bin.join("argv")).expect("claude ran");
+    assert!(matches!(asks.ask(&station.of), Came::Stood));
+    assert!(!bin.join("argv").exists(), "claude started again");
+}
+
+/// Breaks: pay for a second look at a commit that the daemon had looked at; or want a clone at it for an answer that is
+/// there.
+#[test]
+fn a_member_reads_the_answer_that_the_daemon_got_about_the_same_commit() {
+    let station = Station::new("Fine.\\nAnother main object: the fire");
+    let station = Station {
+        desk: station.desk.with_card(),
+        ..station
+    };
+    station
+        .asks()
+        .note(&station.of, &station.asked())
+        .expect("kept");
+    let bin = station.desk.bin();
+    fs::remove_file(bin.join("argv")).expect("claude ran");
+    let url = station.of.pr.to_string();
+    let gh = GH
+        .replace("$URL", &url)
+        .replace("$HEAD", station.head.as_str());
+    bin.join("gh").stand_in(&gh).expect("gh");
+    let ask = ["shape", "ask", station.desk.task(), "Oven", "--code", &url];
+    let told = station.desk.shaped(&bin, &ask).expect("the answer");
+    assert!(
+        told.contains("this answer stands:")
+            && told.contains("**Another main object for T-0001/Oven:** the fire"),
+        "{told}"
+    );
+    assert!(!bin.join("argv").exists(), "claude started again");
+}
+
+/// Break: start a question while another one about the request runs, and both are paid for.
+#[test]
+fn a_question_waits_for_the_one_that_runs_and_takes_its_answer() {
+    let station = Station::new("Fine.\\nAnother main object: the fire");
+    let station = Station {
+        desk: station.desk.with_card(),
+        ..station
+    };
+    let first = station.asks().ask(&station.of);
+    let Came::Asked(first) = first else {
+        panic!("nobody asked before");
+    };
+    let mut said = false;
+    let refused = station
+        .turns()
+        .take_within(&station.of.pr, Duration::ZERO, || {
+            said = true;
+            Ok(())
+        });
+    let refused = refused
+        .expect_err("the first one is not written")
+        .to_string();
+    assert!(said && refused.contains("ask again later"), "{refused}");
+    let bin = station.desk.bin();
+    fs::remove_file(bin.join("argv")).expect("claude ran");
+
+    let asks = station.asks();
+    thread::scope(|scope| {
+        let second = scope.spawn(|| asks.ask(&station.of));
+        asks.note(&station.of, &first.asked).expect("kept");
+        drop(first);
+        assert!(matches!(second.join().expect("an end"), Came::Stood));
+    });
+    assert!(!bin.join("argv").exists(), "claude started again");
+}
+
+/// Breaks: have the architect read the folder that the command is typed in; or what the main checkout's folder holds
+/// beside its main branch.
+#[test]
+fn a_shape_in_words_is_read_against_the_newest_files_of_the_row_s_repository() {
+    let desk = Desk::with_oven("Fine.\\nAnother main object: none").with_card();
+    let reads = CLAUDE.replace(
+        "cat > ",
+        &format!(
+            "cat {AGENTS}/architect.md > \"$here/read\"\npwd > \"$here/at\"\ncat > "
+        ),
+    );
+    desk.bin().join("claude").script(&reads).expect("claude");
+    desk.words_to("architect").expect("an answer");
+    let noted =
+        |name: &str| fs::read_to_string(desk.bin().join(name)).expect("claude ran");
+    assert_eq!(noted("read"), "You are an architect.");
+    let asked = noted("asked");
+    let holds = format!("the whole repository {} as it is today", &*REPOSITORY);
+    assert!(asked.contains(&holds), "{asked}");
+    assert!(
+        !Path::new(noted("at").trim()).exists(),
+        "its folder is gone"
+    );
+}
+
+/// Break: keep an empty text as the answer, and the row has had its question.
+#[test]
+fn an_empty_answer_counts_as_none() {
+    let desk = Desk::with_oven("").with_card();
+    let told = desk.words_to("architect").expect("a try");
+    assert!(told.contains("the answer was empty"), "{told}");
+    let answer = printed("Fine.\\nAnother main object: none");
+    fs::write(desk.bin().join("answer"), answer).expect("an answer");
+    let told = desk.words_to("architect").expect("an answer");
+    assert!(told.contains("**No other main object"), "{told}");
 }
 
 /// Break: write the answer as it came. The store refuses it three times, and what was paid for is lost.
@@ -378,7 +537,7 @@ fn the_daemon_keeps_an_answer_without_its_credential() {
         ..station
     };
     let asks = station.asks();
-    let asked = asks.ask(&station.of);
+    let asked = station.asked();
     assert!(
         asked
             .answer
@@ -394,5 +553,39 @@ fn the_daemon_keeps_an_answer_without_its_credential() {
     assert!(
         kept.contains("The answer held a credential") && !kept.contains(&token),
         "{kept}"
+    );
+}
+
+/// Breaks: lay two repositories into one folder; or leave out one that did not fetch without a word, and the architect reads less
+/// than the question says.
+#[test]
+fn several_repositories_lie_apart_and_the_question_names_the_missing_one() {
+    let home = tempfile::tempdir().expect("a folder");
+    let origins = home.path().join("origin");
+    for repo in ["acme/station", "acme/track"] {
+        let origin = origins.join(format!("{repo}.git"));
+        fs::create_dir_all(&origin).expect("a folder");
+        origin.init("main");
+        fs::write(origin.join("about"), repo).expect("written");
+        origin.commit_all("start");
+    }
+    let repos = ["acme/station", "acme/gone", "acme/track"]
+        .map(|repo| repo.parse().expect("a repository"));
+    let today = Today {
+        source: Source {
+            address: format!("file://{}/", origins.display()),
+            protocol: "file",
+            login: FetchLogin::Nobody,
+            checkouts: Default::default(),
+        },
+    };
+    let laid = today.laid(&repos).expect("two of them fetch");
+    for repo in ["acme/station", "acme/track"] {
+        let about = laid.folder.path().join(repo).join("about");
+        assert_eq!(fs::read_to_string(about).expect("its file"), repo);
+    }
+    assert_eq!(
+        laid.told(),
+        "\nThe files of acme/gone are missing: they did not fetch.\n"
     );
 }

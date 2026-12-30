@@ -170,6 +170,10 @@ pub enum LeftOut {
     Large,
     /// It is a PDF of too many pages, or of a number that can't be told.
     Long,
+    /// It is a PDF that holds more than an answer may cost.
+    Heavy,
+    /// It is a PDF, and nobody could count how much it holds.
+    Uncounted,
     /// Enough others are read.
     Many,
     /// Slack did not hand it over whole.
@@ -193,6 +197,12 @@ impl fmt::Display for LeftOut {
                     "it is too long, or doesn't say how many pages it has: of a message's PDFs {} pages are read at most",
                     Allowance::PAGES
                 );
+            }
+            LeftOut::Heavy => {
+                "it holds too much to be read for one answer. Please send the part that matters"
+            }
+            LeftOut::Uncounted => {
+                "how much it holds could not be counted. Please try again later"
             }
             LeftOut::Many => "four are read at most",
             LeftOut::Unloaded => "it did not load",

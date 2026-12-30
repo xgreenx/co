@@ -35,6 +35,7 @@ use co_store::{
     Plan,
     Row,
     called::called,
+    exchanges::Exchanges,
     roster::Roster,
     store::Write,
     task::{
@@ -108,39 +109,15 @@ impl Leaving {
         })
     }
 
-    /// The let-go of `summary`, refused where a part of it is empty: the one who goes on reads nothing else.
-    pub fn of(summary: HowFar) -> Result<Leaving, Refusal> {
-        let HowFar {
-            done,
-            left,
-            tried,
-            known,
-            changes,
-        } = &summary;
-        let parts = [
-            ("--done", done, "what is done, and where"),
-            ("--left", left, "what is left, the next step first"),
-            ("--tried", tried, "what was tried and failed"),
-            ("--known", known, "what only you know of it"),
-            ("--changes", changes, "what each answer changes"),
-        ];
-        let empty: Vec<String> = parts
-            .iter()
-            .filter(|(_, said, _)| said.trim().is_empty())
-            .map(|(flag, _, what)| format!("{flag} ({what})"))
-            .collect();
-        if !empty.is_empty() {
-            return Err(Refusal::new(format!(
-                "a row is let go with its summary, for the one who goes on with it; say {}.",
-                empty.join(", ")
-            )));
-        }
-        Ok(Leaving {
+    /// The let-go with what `summary` says, which may be nothing where the conversation of the work is stored. A summary that
+    /// stands already stays then.
+    pub fn of(summary: HowFar) -> Leaving {
+        Leaving {
             summary,
             branch: None,
             waits: Vec::new(),
             back: None,
-        })
+        }
     }
 
     /// What its member says in it, in their own words.
@@ -227,8 +204,9 @@ impl Leaving {
 }
 
 impl Company<'_> {
-    /// Refused where this session took no open row of the task that `named` gives, and where `leaving` holds a
-    /// credential: asked before anything is written, so a let-go that cannot land asks no question.
+    /// Refused where this session took no open row of the task that `named` gives, where `leaving` holds a credential, and
+    /// where it does not say what is done though nobody stores the conversation that knows it: asked before anything is
+    /// written, so a let-go that cannot land asks no question.
     pub fn may_leave(
         &self,
         task_id: &TaskId,
@@ -241,7 +219,25 @@ impl Company<'_> {
         let plan = self.store.plan(&task.id)?;
         let name = self.name_in(&task)?;
         Company::taken(task_id, &plan, &words, &name)?;
+        let is_silent = leaving.back.is_none() && leaving.summary.done.trim().is_empty();
+        if is_silent && !self.is_stored()? {
+            return Err(Refusal::new(
+                "no row is let go: your conversation is not stored, and what it knows of the row ends with it. Say what is done, \
+                 and where, with --done.",
+            )
+            .into());
+        }
         Ok(())
+    }
+
+    /// Whether the conversations of this session are stored and come back with their rows.
+    fn is_stored(&self) -> Result<bool, CompanyError> {
+        let Some(exchanges) = Exchanges::of(self.build)? else {
+            return Ok(false);
+        };
+        let staff = self.staff()?;
+        let member = staff.by_session(&self.session.id);
+        Ok(member.is_some_and(|member| exchanges.keeps(member, &staff)))
     }
 
     /// Refused where a text of `leaving` holds a credential.
@@ -385,15 +381,6 @@ impl Company<'_> {
                         called(&member.role)
                     )))
                 }
-                Some(member)
-                    if mine.iter().any(|pr| {
-                        task.is_reviewer(*pr, task.member_id(&member.session))
-                    }) =>
-                {
-                    Err(Refusal::new(format!(
-                        "{name} reviewed your request for row {row}, so it can't become its author: name another member."
-                    )))
-                }
                 Some(_) => Ok(mine
                     .into_iter()
                     .map(|pr| (pr.clone(), name.clone()))
@@ -431,17 +418,18 @@ impl Company<'_> {
 
     /// Gives the rows of the open request `change` of `task_id` to whoever is free, once its reviewers sent it back and its
     /// author has begun another piece: each is let go with the request and with `left`, what is still to do. It stays with
-    /// its author where that is their only piece, where another member has a row in it, and where a row is theirs alone.
+    /// its author where their chat is on one of the rows, where that is their only piece, where another member has a row in
+    /// it, and where a row is theirs alone.
     pub fn hand_over(
         &mut self,
         task_id: &TaskId,
         change: &ChangeName,
         left: &str,
     ) -> Result<HandedOver, CompanyError> {
-        let roster = self.staff()?;
         let Handing { known, moves } = self.handing_now()?;
         let store = self.store;
         store.write(|write| {
+            let roster = self.staff()?;
             let task = write.load(task_id.as_str())?;
             let ids: Vec<String> = task.rows_of(change, Of::Any).to_vec();
             if ids.is_empty() {
@@ -456,6 +444,9 @@ impl Company<'_> {
             let Some((member, author)) = author else {
                 return Ok(HandedOver::Stays);
             };
+            if ids.iter().any(|id| roster.is_on(member, task_id, id)) {
+                return Ok(HandedOver::Stays);
+            }
             let name = task.names.get(author).unwrap_or(&member.name).clone();
             let plan = write.plan(task_id.as_str())?;
             let rows = plan.open_rows();

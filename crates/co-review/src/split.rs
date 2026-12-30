@@ -573,7 +573,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             true => Ok(Arc::new(Plan::from(text))),
             false => store.plan(id),
         };
-        let board = Board::of(self.crew(&roster)?.past_hold(), open, plan, &told)?;
+        let board = Board::of(self.crew(&roster).past_hold(), open, plan, &told)?;
         Ok(Split::of(
             &board,
             task,

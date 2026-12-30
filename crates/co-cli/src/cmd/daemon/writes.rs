@@ -17,6 +17,7 @@ use co_core::{
 use co_messages::{
     answer::{
         Asking,
+        Asks,
         Identify,
     },
     members::KeptStaff,
@@ -62,10 +63,17 @@ enum NotApplied {
     Staff(Refusal),
 }
 
+/// Where a write comes from.
+#[derive(Debug)]
+struct Source {
+    caller: Caller,
+    asking: Asking,
+}
+
 /// A write that a member hands over.
 #[derive(Debug)]
 pub struct Given {
-    asking: Asking,
+    from: Source,
     handed: Handed,
 }
 
@@ -92,7 +100,11 @@ impl Writes {
                 return Applied::Refused(why.to_string());
             }
         };
-        let given = Given { asking, handed };
+        let from = Source {
+            caller: *caller,
+            asking,
+        };
+        let given = Given { from, handed };
         let applied = self.line.done(given, |all| self.apply_all(all));
         applied.unwrap_or_else(|| {
             let why = "the daemon failed at it: look whether the write stands before you give it again";
@@ -102,18 +114,22 @@ impl Writes {
 
     /// Applies the writes that arrived together, in one commit; what became of each.
     fn apply_all(&self, all: Vec<Given>) -> Vec<Applied> {
-        let (askings, handed): (Vec<Asking>, Vec<Handed>) =
-            all.into_iter().map(|one| (one.asking, one.handed)).unzip();
+        let (froms, handed): (Vec<Source>, Vec<Handed>) =
+            all.into_iter().map(|one| (one.from, one.handed)).unzip();
         let made = self.store.take_all(&handed, |at, handed| {
             let members = self.staff.members().map_err(NotApplied::Staff)?;
             let giver = Giver {
-                asking: &askings[at],
+                asking: &froms[at].asking,
                 directory: &members.directory,
                 store: self.store.reading(),
+                conversation: &Asks {
+                    identify: &*self.identify,
+                    caller: &froms[at].caller,
+                },
             };
             Ok::<_, NotApplied>(giver.may(handed)?)
         });
-        let told = askings.iter().zip(made).map(|(asking, made)| match made {
+        let told = froms.iter().zip(made).map(|(Source { asking, .. }, made)| match made {
             Ok(hand) => {
                 if let Hand::Moved(path) = &hand {
                     tracing::info!(member = %asking.name, path, "co daemon: a write is stale");

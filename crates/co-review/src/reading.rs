@@ -1,11 +1,13 @@
 //! A change as the text that its reviewer reads: what it is for, each changed function whole, who calls what it changes, its
-//! tests, and what it rests on. It stands in parts, each of a size that one command prints whole.
+//! tests, and what it rests on. One that is longer so than a review may be stands as its plain diff, alone. The text stands in
+//! parts, each of a size that one command prints whole.
 
 use std::{
     borrow::Cow,
     collections::{
         BTreeMap,
         BTreeSet,
+        HashSet,
     },
     ffi::OsStr,
     fmt::{
@@ -25,6 +27,7 @@ use std::{
 
 use co_callers::{
     Answer,
+    Changed,
     Files,
     Named,
     Namer,
@@ -39,14 +42,44 @@ use co_core::{
     Sha,
     System,
     TestPath as _,
+    WholeSteps,
 };
 use co_sys::OwnFolder as _;
 
-use crate::change::{
-    Checkout,
-    has_functions,
+use crate::{
+    change::Checkout,
+    kept::{
+        CodeAbove,
+        Held,
+        Known,
+        KnownPiece,
+        Lines,
+        Patch,
+        Said,
+        Since,
+        Text,
+        code::{
+            List,
+            News,
+            Printing,
+        },
+        mark,
+    },
 };
 
+mod by_name;
+
+pub use by_name::{
+    ByName,
+    ToldCode,
+    Wanted,
+};
+
+/// The title of the callers that changed too and stand in the change.
+const IN_CHANGE: &str = "Callers that changed too, whose code stands above in the change";
+/// The title of the callers in changed files whose code the change leaves out.
+const NOT_SHOWN: &str =
+    "Callers in a renamed or a generated file, whose code the change does not show";
 /// The most bytes that stand here of a line longer than a part.
 const LINE: usize = 4000;
 /// What the name of each part ends with, behind its number.
@@ -54,6 +87,9 @@ const ENDING: &str = "-of-the-change.md";
 /// What the name of the file ends with that says of a part that it was printed: one for each, so that two calls that print
 /// at once write no file together.
 const PRINTED: &str = "-of-the-change.printed";
+/// The bytes of an output that no part takes: a shell may greet before it, and a line before and behind it tells which part
+/// it is.
+const AROUND: usize = 2_000;
 /// The most bytes that the files take which the change names and leaves as they are.
 const NAMED: usize = 30_000;
 /// The most bytes of a file that stands whole behind the change, and of the patch that takes a file away: its reader would
@@ -107,11 +143,19 @@ impl Printed {
         self.shown > limit.unwrap_or(Printed::LEAST).min(Printed::MOST)
     }
 
-    /// The most bytes of one part: a shell may greet before it, and a line before and behind it tells which part it is.
+    /// The most bytes of one part.
     pub fn part(self) -> usize {
-        self.shown - self.shown / 16
+        self.shown - AROUND
     }
 }
+
+/// What the names of files end with whose bytes nobody reads as text: pictures, fonts, sound, films, archives, what a compiler
+/// wrote, and the keys and proofs of a circuit.
+const NO_TEXT: [&str; 35] = [
+    "7z", "avif", "bmp", "br", "bz2", "dylib", "eot", "gif", "gz", "heic", "icns", "ico",
+    "jar", "jpeg", "jpg", "key", "mov", "mp3", "mp4", "otf", "pdf", "png", "proof", "so",
+    "tar", "tiff", "ttf", "vk", "wasm", "wav", "webm", "webp", "woff", "woff2", "zip",
+];
 
 /// The text of a change, in its parts.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,6 +168,7 @@ pub struct Reading {
 enum Section {
     About,
     Change,
+    Plain,
     Called,
     Callers,
     Types,
@@ -140,9 +185,12 @@ impl fmt::Display for Section {
             Section::Change => {
                 "The change, each changed function whole, deleted files too"
             }
+            Section::Plain => "The change by its changed lines, deleted files too",
             Section::Called => "What its added lines call, whole",
             Section::Callers => "Who calls what it changes, whole",
-            Section::Types => "The types that these functions name",
+            Section::Types => {
+                "The types that the changed functions and their callers name"
+            }
             Section::Tests => "Its tests and test data",
             Section::Named => "Files that it names and leaves as they are",
             Section::Above => "Further up the call stack",
@@ -245,22 +293,48 @@ impl Parts {
         }
     }
 
-    /// The texts of all.
-    fn done(mut self) -> Vec<String> {
-        self.close();
-        self.whole
+    /// The same texts line by line, so that each part but the last is full.
+    fn filled(&self) -> Parts {
+        let mut filled = Parts::empty(self.most);
+        let texts = self.whole.iter().chain([&self.last]);
+        for line in texts.flat_map(|text| text.split_inclusive('\n')) {
+            filled.add(line);
+        }
+        filled
+    }
+
+    /// The one of the two that has fewer parts, `filled` where that saves one.
+    fn or_fewer(self, filled: Parts) -> Parts {
+        match filled.count() < self.count() {
+            true => filled,
+            false => self,
+        }
+    }
+
+    /// How many there are.
+    fn count(&self) -> usize {
+        self.whole.len() + usize::from(!self.last.is_empty())
+    }
+
+    /// The texts of all, in the fewest parts: each reading of one is a call. A text that fits into a part stands in two only
+    /// where that saves one.
+    fn done(self) -> Vec<String> {
+        let filled = self.filled();
+        let mut fewest = self.or_fewer(filled);
+        fewest.close();
+        fewest.whole
     }
 }
 
 /// The patch of one file.
-struct OfFile<'d> {
+pub(crate) struct OfFile<'d> {
     path: &'d str,
-    text: &'d str,
+    pub(crate) text: &'d str,
 }
 
 impl<'d> OfFile<'d> {
     /// Those of `diff` by folder.
-    fn all(diff: &'d str) -> Vec<OfFile<'d>> {
+    pub(crate) fn all(diff: &'d str) -> Vec<OfFile<'d>> {
         let mut starts: Vec<usize> = diff
             .match_indices("\ndiff --git ")
             .map(|(at, _)| at + 1)
@@ -274,20 +348,33 @@ impl<'d> OfFile<'d> {
         let mut files: Vec<OfFile<'d>> = texts
             .map(|text| {
                 let head = text.lines().next().unwrap_or_default();
-                let path = head.rsplit_once(" b/").map_or(head, |(_, path)| path);
-                OfFile { path, text }
+                let file = OfFile { path: head, text };
+                let path = Patch::path(text).or_else(|| file.said("rename to "));
+                OfFile {
+                    path: path.unwrap_or(head),
+                    text,
+                }
             })
             .collect();
         files.sort_by_key(OfFile::folder);
         files
     }
 
+    /// The paths that `files` change: of a renamed one the path it had, too.
+    fn touched<'a>(files: &'a [OfFile<'d>]) -> impl Iterator<Item = &'d str> + 'a {
+        files.iter().flat_map(|file| {
+            let old = file.said("rename from ");
+            [file.path].into_iter().chain(old)
+        })
+    }
+
     fn folder(&self) -> &'d str {
         self.path.rsplit_once('/').map_or("", |(folder, _)| folder)
     }
 
-    /// The patch as it is read: of a binary file, which git tells by a zero byte, its head and how long the patch is. Code that
-    /// holds one still runs, so its reader sees all of it. Of a long file that goes, how many lines it had.
+    /// The patch as it is read: of a file of [`NO_TEXT`] that holds a zero byte, its head and how long the patch is. Code with
+    /// such a byte still runs, whatever its name, so its reader sees all of any other file. Of a long file that goes, how many
+    /// lines it had.
     fn shown(&self) -> Cow<'d, str> {
         if self.says("deleted file mode") && self.text.len() > SMALL {
             let lines = self.text.lines().filter(|line| line.starts_with('-'));
@@ -306,7 +393,7 @@ impl<'d> OfFile<'d> {
         if !self.text.contains('\0') {
             return Cow::Borrowed(self.text);
         }
-        if has_functions(self.path) {
+        if !self.is_no_text() {
             let code = self.text.replace('\0', "\\0");
             return Cow::Owned(format!(
                 "this file holds a zero byte, written \\0 here:\n{code}"
@@ -320,6 +407,13 @@ impl<'d> OfFile<'d> {
         ))
     }
 
+    /// Whether its name ends as that of a file of [`NO_TEXT`]. A name that git writes in quotes ends with one.
+    fn is_no_text(&self) -> bool {
+        let name = self.path.strip_suffix('"').unwrap_or(self.path);
+        let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
+        NO_TEXT.iter().any(|one| one.eq_ignore_ascii_case(ending))
+    }
+
     /// What git says of the file before its first change.
     fn head(&self) -> &'d str {
         let ends = self.text.find("\n@@").map_or(self.text.len(), |at| at + 1);
@@ -329,6 +423,13 @@ impl<'d> OfFile<'d> {
     /// Whether a line of its head begins with `words`.
     fn says(&self, words: &str) -> bool {
         self.head().lines().any(|line| line.starts_with(words))
+    }
+
+    /// The path behind `words` in a line of its head; none where git writes it in quotes.
+    fn said(&self, words: &str) -> Option<&'d str> {
+        let mut lines = self.head().lines();
+        let path = lines.find_map(|line| line.strip_prefix(words))?;
+        (!path.starts_with('"')).then_some(path)
     }
 
     /// The words of the lines that stand in the file now, each a run of the signs that paths are made of.
@@ -359,23 +460,53 @@ impl<'d> OfFile<'d> {
         })
     }
 
-    /// The number of each line that the patch shows of the file as it is now.
-    fn numbers(&self) -> BTreeSet<usize> {
-        let mut numbers = BTreeSet::new();
-        let mut next = 0;
-        let lines = self.text.get(self.head().len()..).unwrap_or_default();
-        for line in lines.lines() {
-            if let Some(place) = line.strip_prefix("@@ ") {
-                let begins = place.split_once('+').and_then(|(_, now)| {
-                    now.split([',', ' ']).next()?.parse::<usize>().ok()
-                });
-                next = begins.unwrap_or_default();
-            } else if line.starts_with(['+', ' ']) {
-                numbers.insert(next);
-                next += 1;
-            }
+    /// The patch as lines; none for one that is not read line by line, whose text [`OfFile::shown`] gives.
+    fn lines(&self) -> Option<Patch<'d>> {
+        // Git answers nothing about a path that is not read as git has it.
+        let has = Patch::path(self.text).is_some()
+            && self.text.contains("\n@@ ")
+            && matches!(self.shown(), Cow::Borrowed(_));
+        has.then(|| self.patch())
+    }
+
+    fn patch(&self) -> Patch<'d> {
+        Patch {
+            path: self.path,
+            head: self.head(),
+            text: self.text,
         }
-        numbers
+    }
+}
+
+/// The changed functions whose code stands in the patches of a change.
+struct Patched<'d> {
+    /// The files whose patches show each function that changed.
+    files: HashSet<&'d str>,
+    /// What the patches of renamed files show. To the index each function there is changed, also one that the rename leaves as
+    /// it was.
+    renamed: Lines,
+}
+
+impl<'d> Patched<'d> {
+    fn of(changed: &[OfFile<'d>]) -> Patched<'d> {
+        let (renamed, files): (Vec<_>, Vec<_>) =
+            changed.iter().partition(|file| file.says("rename from "));
+        let mut known = Known::default();
+        renamed.iter().for_each(|file| known.shows(file.patch()));
+        Patched {
+            files: files.iter().map(|file| file.path).collect(),
+            renamed: known.lines,
+        }
+    }
+
+    fn shows(&self, one: &Changed) -> bool {
+        let file = one.at.file.as_str();
+        let mut lines = one.body.clone();
+        let is_whole = !lines.is_empty()
+            && lines.all(|line| {
+                usize::try_from(line).is_ok_and(|line| self.renamed.has(file, line))
+            });
+        is_whole || self.files.contains(file)
     }
 }
 
@@ -407,7 +538,10 @@ impl Reading {
     pub fn of(about: &str, diff: &str, beside: &Beside, printed: Printed) -> Reading {
         let mut parts = Parts::empty(printed.part());
         parts.begin(Section::About);
-        parts.add(&[&beside.too_long, about].concat());
+        parts.add(
+            &[&beside.since, &beside.too_long, &beside.callers_here, about].concat(),
+        );
+        let diff = beside.change.as_deref().unwrap_or(diff);
         let (tests, code): (Vec<OfFile<'_>>, Vec<OfFile<'_>>) = OfFile::all(diff)
             .into_iter()
             .partition(|file| file.path.is_test());
@@ -417,7 +551,10 @@ impl Reading {
                 parts.add_together(&texts);
             }
         };
-        parts.begin(Section::Change);
+        parts.begin(match beside.plain {
+            true => Section::Plain,
+            false => Section::Change,
+        });
         patches(&mut parts, &code);
         let stands = |parts: &mut Parts, section, texts: &[String]| {
             if !texts.is_empty() {
@@ -456,15 +593,19 @@ impl Reading {
         &self.parts
     }
 
-    /// The same with `text` behind it, which begins a part where the last has no room for it.
+    /// The same with `text` behind it, all in one part where it fits in one: it begins a part where the last has no room for it,
+    /// and the parts before are filled where that saves it one.
     pub fn ending(mut self, text: &str, printed: Printed) -> Reading {
         let mut parts = Parts::empty(printed.part());
         parts.last = self.parts.pop().unwrap_or_default();
         parts.whole = self.parts;
-        parts.add(text);
-        Reading {
-            parts: parts.done(),
+        let mut filled = parts.filled();
+        for parts in [&mut parts, &mut filled] {
+            parts.add(text);
         }
+        let mut parts = parts.or_fewer(filled);
+        parts.close();
+        Reading { parts: parts.whole }
     }
 
     /// The part `number`, from 1, of the text that lies in `folder`; none where it has none such.
@@ -554,16 +695,28 @@ impl Reading {
     }
 }
 
-/// What stands beside a change in the commit it leads to. Each text of a list stands in one part where it fits in one.
+/// What stands beside a change in the commit it leads to. Each text of a list stands in one part where it fits in one and that
+/// takes no part more.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Beside {
+    /// For a reader who holds an earlier look: since when the text tells, and how it is read; else empty.
+    pub since: String,
+    /// For such a reader, what is new to them of the change, in place of its patches.
+    pub change: Option<String>,
+    /// What the reader of the text has of the commit.
+    pub known: Known,
+    /// Whether the change stands by its changed lines, in place of its functions.
+    pub plain: bool,
     /// That the change alone is longer than a review may be; else empty.
     pub too_long: String,
+    /// Which changed names have all their callers here, and how many callers are left out for the length; empty where
+    /// there is neither.
+    pub callers_here: String,
     /// The functions that its added lines call.
     pub called: Vec<String>,
     /// The functions that call what it touches, and what of that is not known.
     pub callers: Vec<String>,
-    /// The types that the changed functions, those they call and their callers name.
+    /// The types that the changed functions and their direct callers name.
     pub types: Vec<String>,
     /// The functions two steps up the call stack and more, each step with its types.
     pub above: Vec<String>,
@@ -580,8 +733,29 @@ pub struct Beside {
 pub struct Room {
     /// The most of a whole review.
     pub length: ReviewLength,
+    /// Up to which step up the call stack callers stand whole; none where the change stands alone, with nothing of the code
+    /// around it.
+    pub callers: Option<WholeSteps>,
     /// The bytes that its other texts take, such as the form.
     pub taken: usize,
+    /// The bytes that the review would take with each changed function whole, where that is too long and the change stands by its
+    /// changed lines, alone; else none.
+    pub over: Option<usize>,
+}
+
+impl Room {
+    /// The bytes of `diff` as it is read, with the other texts.
+    fn with(&self, diff: &str) -> usize {
+        let files = OfFile::all(diff);
+        let own: usize = files.iter().map(|file| file.shown().len()).sum();
+        own + self.taken
+    }
+
+    /// The bytes that a review of `diff` takes with nothing around it, where that is more than a review may.
+    pub fn passed_by(&self, diff: &str) -> Option<usize> {
+        let own = self.with(diff);
+        (own > self.length.bytes()).then_some(own)
+    }
 }
 
 /// The commit that a change leads to.
@@ -597,19 +771,29 @@ pub struct Head<'a> {
 
 impl Head<'_> {
     /// What stands there beside `diff`, by what `answer` says of its code. Where that lacks something the text says so: a name
-    /// without callers may have some. The code beside it stands whole as far as `room` goes, what is nearest to the change first.
+    /// without callers may have some. The code beside it stands whole as far as `room` goes, what is nearest to the change first, and
+    /// callers up to the step that it names; each caller further up is told by its place.
+    /// It is chosen the same for a reader who has what is `held`, and only what is new to them is told.
     pub fn beside(
         &self,
         diff: &str,
         answer: Option<&Answer>,
         room: Room,
+        held: Option<&Held>,
     ) -> Result<Beside, Refusal> {
         let changed = OfFile::all(diff);
-        let reaches = match answer {
+        let is_alone = room.callers.is_none() || room.over.is_some();
+        let steps = room.callers.unwrap_or(WholeSteps::UpTo(0));
+        let known = match answer {
             Some(Answer::Reaches(reaches)) => Some(reaches),
             Some(Answer::NoIndex { .. }) | None => None,
         };
-        let groups = reaches.map(Group::all).unwrap_or_default();
+        let reaches = known.filter(|_| !is_alone);
+        let groups = reaches
+            .map(|reaches| Group::all(reaches, steps))
+            .unwrap_or_default();
+        let (beyond, groups): (Vec<_>, Vec<_>) =
+            groups.into_iter().partition(|group| group.is_beyond(steps));
         let calls = groups.iter().flat_map(|group| &group.pieces);
         let at = Files {
             clone: self.clone.path(),
@@ -617,7 +801,10 @@ impl Head<'_> {
             runner: &System::default(),
         };
         let paths = Paths::of(at.paths().map_err(Refusal::of)?);
-        let named = Head::named(&changed, &paths);
+        let named = match is_alone {
+            true => Vec::new(),
+            false => Head::named(&changed, &paths),
+        };
         let sizes = at.sizes(named.iter().copied()).map_err(Refusal::of)?;
         let mut small = NAMED;
         let (named, left_out): (Vec<&str>, Vec<&str>) =
@@ -631,6 +818,7 @@ impl Head<'_> {
         let wanted: BTreeSet<&str> = calls
             .map(|piece| piece.at.file.as_str())
             .chain(named.iter().copied())
+            .chain(held.into_iter().flat_map(Held::followed))
             .collect();
         let texts = at.texts(wanted).map_err(Refusal::of)?;
         let left_out = left_out.into_iter().map(|path| {
@@ -640,34 +828,125 @@ impl Head<'_> {
                 self.commit
             )
         });
-        let left_out = left_out.collect();
+        let left_out: Vec<String> = left_out.collect();
 
-        let own: usize = changed.iter().map(|file| file.shown().len()).sum();
-        let own = own + room.taken;
+        let own = room.with(diff);
         let most = room.length.bytes();
-        let too_long = match own > most {
-            true => format!(
-                "The change and its form alone take about {} tokens, more than the {} of one review, so what stands around it is \
-                 told by a line each. A smaller request reads better.\n\n",
-                room.length.tokens_in(own),
+        let too_long = match room.over {
+            Some(whole) => format!(
+                "With each changed function whole this review would take about {} tokens, more than the {} of one, so the change \
+                 stands here as its plain diff. A smaller request reads better.\n\n",
+                room.length.tokens_in(whole),
                 room.length.tokens_in(most)
             ),
-            false => String::new(),
+            None if own > most => format!(
+                "The change and its form alone take about {} tokens, more than the {} of one review{}. A smaller request reads \
+                 better.\n\n",
+                room.length.tokens_in(own),
+                room.length.tokens_in(most),
+                match is_alone {
+                    true => "",
+                    false => ", so what stands around it is told by a line each",
+                }
+            ),
+            None => String::new(),
         };
         let mut shown = Shown::of(&changed);
         let users = reaches.and_then(Group::users);
         let free = most.saturating_sub(own + NAMED - small);
+        let mut unnamed: usize =
+            users.iter().map(|group| group.unnamed(free / LINES)).sum();
         let users = Group::all_in_lines(users.as_slice(), free / LINES);
-        let left = free.saturating_sub(users.iter().map(String::len).sum());
-        let (whole, short) = shown.whole(groups, &texts, left);
+        // The index knows the callers in generated files too, which `diff` leaves out.
+        let patched = Patched::of(&changed);
+        let changed_callers = |shown: bool| {
+            let callers = reaches.map(|reaches| {
+                reaches.changed_callers(|one| patched.shows(one) == shown)
+            });
+            callers.unwrap_or_default()
+        };
+        let (not_shown, in_change) = (changed_callers(false), changed_callers(true));
+        let not_shown = Group::changed_callers(NOT_SHOWN, &not_shown);
+        unnamed += not_shown
+            .iter()
+            .map(|group| group.unnamed(free / LINES))
+            .sum::<usize>();
+        let in_change = Group::changed_callers(IN_CHANGE, &in_change);
+        let changed_callers: Vec<Group<'_>> =
+            not_shown.into_iter().chain(in_change).collect();
+        let changed_callers = Group::all_in_lines(&changed_callers, free / LINES);
+        let complete = |with_near| {
+            let left = free / LINES;
+            reaches.and_then(|reaches| Head::complete(reaches, &patched, with_near, left))
+        };
+        let taken = users
+            .iter()
+            .chain(&changed_callers)
+            .map(|one| one.text.len());
+        let taken = taken.sum::<usize>() + complete(true).map_or(0, |told| told.len());
+        let left = free.saturating_sub(taken);
+        let is_near = |group: &&Group<'_>| group.step == Some(OfStep::Callers(1));
+        // The direct callers take their room first, then the places of those further up, then all other code.
+        let lines_left = left / LINES;
+        let lines: usize = groups.iter().map(Group::size_of_lines).sum();
+        let near = groups.iter().find(is_near).map(|group| {
+            let others = lines - group.size_of_lines();
+            shown.size(group, &texts) + others.min(lines_left)
+        });
+        let further: Vec<&Group<'_>> = beyond
+            .iter()
+            .filter(|group| group.is_of_callers())
+            .collect();
+        let frames: usize = further.iter().map(|group| group.size_of_frame()).sum();
+        let first = near.filter(|size| size + frames <= left);
+        let first = first.unwrap_or(lines.min(lines_left));
+        let left_places = left.saturating_sub(first + frames);
+        let places = Group::all_in_lines(further.iter().copied(), left_places);
+        let told: usize = places.iter().map(|one| one.text.len()).sum();
+        let left_code = left.saturating_sub(told);
+        let (whole, short) = shown.whole(groups, &texts, (left_code, lines_left));
+        // It is the first of its groups, so the lines of no other take its room.
+        let near = short.iter().find(is_near);
+        let near_place = further.iter().copied().find(is_near);
+        unnamed += near.map_or(0, |group| group.unnamed(lines_left));
+        unnamed += near_place.map_or(0, |group| group.unnamed(left_places));
+        let count = |group: Option<&Group<'_>>| group.map_or(0, |one| one.pieces.len());
+        let callers_here = [
+            is_alone.then(|| self.alone(known)),
+            complete(near.or(near_place).is_none()),
+            Head::by_level(count(near_place)),
+            self.cut(count(near), unnamed),
+        ];
+        let callers_here: Vec<String> = callers_here.into_iter().flatten().collect();
+
+        let mut known = Known::default();
+        let mut since = held.map(Since::of);
+        let change = since.as_mut().map(|since| {
+            let files = changed.iter().filter_map(|file| match file.lines() {
+                Some(patch) => since.tells_patch(patch),
+                None => (!since.knows(&file.shown())).then(|| file.text.to_owned()),
+            });
+            files.collect::<String>()
+        });
+        for file in &changed {
+            match file.lines() {
+                Some(patch) => known.shows(patch),
+                None => {
+                    known.told.insert(mark(&file.shown()));
+                }
+            }
+        }
+        shown.since = since;
 
         // Each takes from the lines what those before it show, in the order of the text.
         let of = |section: Section, shown: &mut Shown| -> Vec<String> {
             let groups = whole.iter().filter(|group| group.section == section);
-            groups.flat_map(|group| group.told(&texts, shown)).collect()
+            let told = groups.flat_map(|group| group.told(&texts, shown));
+            told.collect()
         };
         let called = of(Section::Called, &mut shown);
-        let mut callers = match (answer, reaches) {
+        let callers = match (answer, reaches) {
+            _ if is_alone => Vec::new(),
             (_, Some(reaches)) => Head::unknown(reaches),
             (Some(Answer::NoIndex { why: Some(why), .. }), None) => {
                 vec![self.untold(why)]
@@ -677,6 +956,8 @@ impl Head<'_> {
             }
             (None, None) => vec![self.untold(&"nobody follows this repository's code")],
         };
+        let callers = callers.into_iter().map(Text::from);
+        let mut callers = shown.untold(callers.chain(changed_callers));
         callers.extend(of(Section::Callers, &mut shown));
         let types = of(Section::Types, &mut shown);
         let named = named.into_iter().filter_map(|path| {
@@ -699,11 +980,59 @@ impl Head<'_> {
                 room.length.tokens_in(most),
                 from.unwrap_or_default(),
                 self.pr
-            ));
-            lines.extend(Group::all_in_lines(&short, left / LINES));
+            )
+            .into());
+            lines.extend(Group::all_in_lines(&short, lines_left));
         }
+        if let (WholeSteps::UpTo(last), false) = (steps, further.is_empty()) {
+            let names = further.iter().flat_map(|group| &group.pieces);
+            lines.push(format!(
+                "\nCallers stand whole here up to step {last} by the level that is set, not for the length. Each one further up \
+                 stands by the place of its call: {}, prints it whole.\n",
+                self.code_of(names.map(|piece| piece.name))
+            )
+            .into());
+            lines.extend(places);
+        }
+        let lines = shown.untold(lines);
+        let callers_here = shown.untold(callers_here.into_iter().map(Text::from));
+        let callers_here = callers_here.concat();
+        let left_out = shown.untold(left_out.into_iter().map(Text::from)).concat();
+
+        let pieces = |groups: &[Group<'_>]| -> Vec<KnownPiece> {
+            let pieces = groups.iter().flat_map(|group| &group.pieces);
+            let placed = pieces.filter(|piece| piece.body.start > 0);
+            placed.map(KnownPiece::from).collect()
+        };
+        let whole_pieces = pieces(&whole);
+        let view = [whole_pieces.clone(), pieces(&short), pieces(&beyond)].concat();
+        known.pieces.extend(whole_pieces);
+        known.told.extend(shown.known.told);
+        known.placed = shown.known.placed;
+        known.changed = OfFile::touched(&changed).map(str::to_owned).collect();
+        let mut begins = String::new();
+        if let Some(mut since) = shown.since {
+            // Nothing is known here of what stands around a change that is shown alone.
+            let around = (!is_alone).then_some(&*view);
+            callers.extend(since.follows(around, &texts, &mut shown.lines));
+            let paths: BTreeSet<&str> = OfFile::touched(&changed).collect();
+            callers.extend(since.taken_back(&paths));
+            known.pieces = since.pieces(&view, known.pieces);
+            for (path, lines) in &since.held().lines.0 {
+                for line in &lines.0 {
+                    shown.lines.add(path, *line);
+                }
+            }
+            begins = since.begins(self.pr);
+        }
+        known.lines = shown.lines;
         Ok(Beside {
+            since: begins,
+            change,
+            known,
+            plain: room.over.is_some(),
             too_long,
+            callers_here,
             called,
             callers,
             types,
@@ -734,6 +1063,94 @@ impl Head<'_> {
         told
     }
 
+    /// Which changed names have all their callers here, in what is `patched` or, where `with_near`, one step up, as many as
+    /// `left` bytes take; none where there is no such name or no room.
+    fn complete(
+        reaches: &Reaches,
+        patched: &Patched<'_>,
+        with_near: bool,
+        mut left: usize,
+    ) -> Option<String> {
+        let all = reaches.with_all_callers(|one| patched.shows(one), with_near);
+        let names = all.iter().map_while(|one| {
+            let name = format!("`{}`", one.name);
+            left = left.checked_sub(name.len() + 2)?;
+            Some(name)
+        });
+        let names: Vec<String> = names.collect();
+        if names.is_empty() {
+            return None;
+        }
+        let more = match all.len() - names.len() {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        let lacks = match reaches.gaps.is_empty() {
+            true => String::new(),
+            false => format!(
+                " What the index does not read is told under \"{}\".",
+                Section::Callers
+            ),
+        };
+        Some(format!(
+            "Every caller outside tests that the index knows of these stands here with its code, so search for none: {}{more}.\
+             {lacks}\n\n",
+            names.join(", ")
+        ))
+    }
+
+    /// The command that prints the code of the first of `names`, ready to run, and where: it reads the commit of the clone that it
+    /// is typed in. The reviewed code chose them, so the shell gets
+    /// each as one word; one that can't be a word is left out.
+    fn code_of<'n>(&self, names: impl Iterator<Item = &'n str>) -> String {
+        let names = names.filter_map(|name| shlex::try_quote(name).ok());
+        let names: Vec<_> = names.take(USES).collect();
+        let names = match names.is_empty() {
+            true => "<name>".to_owned(),
+            false => names.join(" "),
+        };
+        format!(
+            "`co code {names}`, typed in a clone of {} at {}",
+            self.pr.repo, self.commit
+        )
+    }
+
+    /// That nothing of the code around the change stands here, and what prints it for the names that `known` has.
+    fn alone(&self, known: Option<&Reaches>) -> String {
+        let names = known.into_iter().flat_map(|reaches| &reaches.changed);
+        format!(
+            "The change stands here without the code around it: {}, prints a function whole, with its callers and its types.\n\n",
+            self.code_of(names.map(|one| one.name.as_str()))
+        )
+    }
+
+    /// That so many direct callers stand by their places, since the level takes none whole.
+    fn by_level(places: usize) -> Option<String> {
+        (places > 0).then(|| {
+            format!(
+                "By the level that is set the code of {places} direct callers is left out: their places stand under \"{}\".\n\n",
+                Section::Lines
+            )
+        })
+    }
+
+    /// That the code of so many callers is left out for the length, and that so many are not even named; none where all is
+    /// here.
+    fn cut(&self, without_code: usize, unnamed: usize) -> Option<String> {
+        let code = format!("the code of {without_code} direct callers");
+        let lines = format!("{unnamed} that call or use what changes, not even named");
+        let left_out = [(without_code, code), (unnamed, lines)];
+        let left_out = left_out.into_iter().filter(|(count, _)| *count > 0);
+        let left_out: Vec<String> = left_out.map(|(_, told)| told).collect();
+        (!left_out.is_empty()).then(|| {
+            format!(
+                "Left out for the length of a review: {}. `co callers of {} --names` prints all of them.\n\n",
+                left_out.join("; "),
+                self.pr
+            )
+        })
+    }
+
     /// What stands in the place of the callers, `why` they are not known.
     fn untold(&self, why: &dyn fmt::Display) -> String {
         format!(
@@ -752,24 +1169,76 @@ impl Head<'_> {
     }
 }
 
-/// The lines of the files of a commit that a text shows already, so that it shows none twice.
-struct Shown(BTreeMap<String, BTreeSet<usize>>);
+/// What a text shows of a commit already, so that it shows nothing twice.
+struct Shown<'h> {
+    /// The lines of its files.
+    lines: Lines,
+    /// What it told beside code.
+    known: Known,
+    /// What its reader holds of an earlier look.
+    since: Option<Since<'h>>,
+    /// What its reader holds of the code of a folder.
+    above: Option<&'h CodeAbove>,
+    /// What it printed of that.
+    printing: Printing,
+}
 
-impl Shown {
-    /// Those that the patches of the `changed` files show.
-    fn of(changed: &[OfFile<'_>]) -> Shown {
-        let files = changed.iter();
-        Shown(
-            files
-                .map(|file| (file.path.to_owned(), file.numbers()))
-                .collect(),
-        )
+impl<'h> Shown<'h> {
+    /// What the patches of the `changed` files show.
+    fn of(changed: &[OfFile<'_>]) -> Shown<'h> {
+        let mut known = Known::default();
+        let patches = changed.iter().filter_map(OfFile::lines);
+        patches.for_each(|patch| known.shows(patch));
+        Shown {
+            lines: known.lines,
+            known: Known::default(),
+            since: None,
+            above: None,
+            printing: Printing::default(),
+        }
+    }
+
+    /// Those of `texts` that its reader was not told at an earlier look. They have all of them now.
+    fn untold<'t>(&mut self, texts: impl IntoIterator<Item = Text<'t>>) -> Vec<String> {
+        let texts: Vec<Text<'t>> = texts.into_iter().collect();
+        for Text { text, of } in &texts {
+            match of {
+                Some(of) => self.known.tells_of(of),
+                None => {
+                    self.known.told.insert(mark(text));
+                }
+            }
+        }
+        match &self.since {
+            Some(since) => since.untold(texts),
+            None => texts.into_iter().map(|text| text.text).collect(),
+        }
+    }
+
+    /// Whether its reader was told the head of `piece` in `section` at an earlier look. They are now.
+    fn tells_again(&mut self, section: Section, piece: &Piece<'_>) -> bool {
+        let mut head = piece.said();
+        head.said.insert_str(0, &format!("{section}\n"));
+        let again = self
+            .since
+            .as_ref()
+            .is_some_and(|since| since.knows_of(&head));
+        self.known.tells_of(&head);
+        again
     }
 
     /// Those of `lines` of `text`, which the file at `path` holds, that stand nowhere before, each with its number: so no
     /// line of a file reads as a head of the text. A word tells where the others are left out; none where all are.
     fn adds(&mut self, path: &str, text: &str, lines: Range<usize>) -> Option<String> {
-        let shown = self.0.entry(path.to_owned()).or_default();
+        if let Some(above) = self.above
+            && let News::Since(news) = above.tells((path, text), &lines, &mut self.lines)
+        {
+            self.printing.spares = true;
+            return news;
+        }
+        if let Some(since) = &mut self.since {
+            return since.tells((path, text), lines, &mut self.lines);
+        }
         let count = lines.len();
         let numbered = (1..).zip(text.lines()).skip(lines.start.saturating_sub(1));
         let mut code = String::new();
@@ -781,7 +1250,7 @@ impl Shown {
         };
         let mut adds = false;
         for (number, line) in numbered.take(count) {
-            if !shown.insert(number) {
+            if !self.lines.add(path, number) {
                 before = Some(number);
                 continue;
             }
@@ -792,16 +1261,14 @@ impl Shown {
         above(&mut code, before);
         adds.then_some(code)
     }
-}
 
-impl Shown {
-    /// Those of `groups` that stand whole within `left` bytes, and the others, for each piece of which there is a line. What
+    /// Those of `groups` that stand whole within `left` bytes, and the others, whose lines take `lines_left` of them. What
     /// has no room leaves it to those behind it, but nothing of a step up stands whole above one that does not.
     fn whole<'g>(
         &self,
         groups: Vec<Group<'g>>,
         texts: &BTreeMap<String, String>,
-        left: usize,
+        (left, lines_left): (usize, usize),
     ) -> (Vec<Group<'g>>, Vec<Group<'g>>) {
         let mut lines: usize = groups.iter().map(Group::size_of_lines).sum();
         let mut taken = 0;
@@ -809,7 +1276,7 @@ impl Shown {
         groups.into_iter().partition(|group| {
             let others = lines - group.size_of_lines();
             let with = taken + self.size(group, texts);
-            let fits = with + others.min(left / LINES) <= left;
+            let fits = with + others.min(lines_left) <= left;
             let whole = fits && !(is_cut && group.step.is_some());
             if whole {
                 (lines, taken) = (others, with);
@@ -823,13 +1290,19 @@ impl Shown {
     /// The bytes that the code of `group` takes behind the change, with its heads.
     fn size(&self, group: &Group<'_>, texts: &BTreeMap<String, String>) -> usize {
         let code = |piece: &Piece<'_>| -> usize {
-            let shown = self.0.get(&piece.at.file);
             let text = texts.get(&piece.at.file).map_or("", String::as_str);
+            if let Some(above) = self.above {
+                let at = (piece.at.file.as_str(), text);
+                let mut shown = Lines::default();
+                if let News::Since(news) = above.tells(at, &piece.lines(), &mut shown) {
+                    return news.map_or(0, |news| news.len());
+                }
+            }
             let lines = (1..).zip(text.lines());
             let lines = lines.skip(piece.lines().start.saturating_sub(1));
             let lines = lines.take(piece.lines().len());
-            let new = lines
-                .filter(|(number, _)| shown.is_none_or(|shown| !shown.contains(number)));
+            let file = &piece.at.file;
+            let new = lines.filter(|(number, _)| !self.lines.has(file, *number));
             // With its number and its end each takes nine bytes more.
             new.map(|(_, line)| line.len() + 9).sum()
         };
@@ -881,9 +1354,29 @@ impl<'a> Piece<'a> {
         }
     }
 
+    /// Its head without the number of its line.
+    fn said(&self) -> Said<'a> {
+        Said {
+            path: &self.at.file,
+            line: usize::try_from(self.at.line).unwrap_or_default(),
+            said: format!("`{}`{}", self.name, self.uses),
+        }
+    }
+
     fn lines(&self) -> Range<usize> {
         let line = |line: u32| usize::try_from(line).unwrap_or_default();
         line(self.body.start)..line(self.body.end)
+    }
+}
+
+impl From<&Piece<'_>> for KnownPiece {
+    fn from(piece: &Piece<'_>) -> KnownPiece {
+        KnownPiece {
+            file: piece.at.file.clone(),
+            name: piece.name.to_owned(),
+            lines: piece.lines(),
+            in_view: true,
+        }
     }
 }
 
@@ -899,6 +1392,14 @@ impl fmt::Display for Piece<'_> {
 enum OfStep {
     Callers(usize),
     Types(usize),
+}
+
+impl OfStep {
+    fn number(self) -> usize {
+        match self {
+            OfStep::Callers(number) | OfStep::Types(number) => number,
+        }
+    }
 }
 
 /// What stands beside a change for one reason: all of it with its code, or each by a line.
@@ -927,8 +1428,9 @@ impl<'a> Group<'a> {
     }
 
     /// Those whose code stands beside the change, the one that is kept the longest first; none of them is empty. Of what is
-    /// further away the callers go before the types: there are few of them, and types without end.
-    fn all(reaches: &'a Reaches) -> Vec<Group<'a>> {
+    /// further away the callers go before the types: there are few of them, and types without end. The types that the direct
+    /// callers name stand by themselves where `callers` leaves those out.
+    fn all(reaches: &'a Reaches, callers: WholeSteps) -> Vec<Group<'a>> {
         let types = |added: bool| {
             let named = reaches.named.iter();
             named.filter(move |one| one.is_type && one.added == added)
@@ -937,7 +1439,8 @@ impl<'a> Group<'a> {
             let named = reaches.named.iter();
             named.filter(move |one| !one.is_type && one.added == added)
         };
-        let near_types = reaches.steps.first().into_iter();
+        let near = usize::from(callers.takes(1));
+        let near_types = reaches.steps.iter().take(near);
         let near_types = near_types.flat_map(|step| &step.types);
         let mut steps = (1..).zip(&reaches.steps).map(|(number, step)| Group {
             section: match number {
@@ -966,11 +1469,11 @@ impl<'a> Group<'a> {
             ),
             Group::named(
                 Section::Types,
-                "Types that the called functions and the callers name",
-                reaches.types.iter().chain(near_types),
+                "Types that the direct callers name",
+                near_types,
             ),
         ]);
-        let far = (2..).zip(reaches.steps.iter().skip(1));
+        let far = (1..).zip(&reaches.steps).skip(near);
         groups.extend(far.map(|(number, step)| {
             let title = format!("Types that step {number} up names");
             Group {
@@ -987,6 +1490,16 @@ impl<'a> Group<'a> {
         groups
     }
 
+    /// Whether it stands further up than `callers` takes.
+    fn is_beyond(&self, callers: WholeSteps) -> bool {
+        self.step.is_some_and(|step| !callers.takes(step.number()))
+    }
+
+    /// Whether it holds the callers of a step.
+    fn is_of_callers(&self) -> bool {
+        matches!(self.step, Some(OfStep::Callers(_)))
+    }
+
     /// What uses a changed type or constant, which lines alone tell; none where nothing does.
     fn users(reaches: &'a Reaches) -> Option<Group<'a>> {
         (!reaches.users.is_empty()).then(|| Group {
@@ -997,8 +1510,23 @@ impl<'a> Group<'a> {
         })
     }
 
+    /// The `callers` that changed too, under `title`; none where there are none.
+    fn changed_callers(title: &str, callers: &'a [Namer]) -> Option<Group<'a>> {
+        (!callers.is_empty()).then(|| Group {
+            section: Section::Callers,
+            title: title.to_owned(),
+            step: None,
+            pieces: callers.iter().map(Piece::namer).collect(),
+        })
+    }
+
     fn head(&self) -> String {
         format!("\n### {}: {}\n", self.title, self.pieces.len())
+    }
+
+    /// The bytes at most that it takes in lines beside those of its pieces: its head, and how many have none.
+    fn size_of_frame(&self) -> usize {
+        self.head().len() + List::more(self.pieces.len()).len()
     }
 
     /// The bytes that it takes with a line for each piece.
@@ -1008,45 +1536,87 @@ impl<'a> Group<'a> {
         self.head().len() + lines.sum::<usize>()
     }
 
-    /// Each piece with its code, which `shown` tells of the lines that stand before.
-    fn told(&self, texts: &BTreeMap<String, String>, shown: &mut Shown) -> Vec<String> {
-        let mut told = vec![self.head()];
+    /// Each piece with its code, which `shown` tells of the lines that stand before. Of one whose reader has all of it
+    /// nothing is told, and nothing of a group of such.
+    fn told(
+        &self,
+        texts: &BTreeMap<String, String>,
+        shown: &mut Shown<'_>,
+    ) -> Vec<String> {
+        let mut told = Vec::new();
         for piece in &self.pieces {
             let text = texts.get(&piece.at.file);
             let lines = Some(piece.lines()).filter(|lines| lines.start > 0);
-            told.push(match text.zip(lines) {
-                None => format!("\n#### {piece}, whose code does not read here\n"),
-                Some((text, lines)) => match shown.adds(&piece.at.file, text, lines) {
-                    Some(code) => format!("\n#### {piece}\n{code}"),
-                    None => format!("\n#### {piece}, shown above\n"),
-                },
+            let code = text.zip(lines);
+            let reads = code.is_some();
+            let code =
+                code.and_then(|(text, lines)| shown.adds(&piece.at.file, text, lines));
+            if reads {
+                shown.printing.has(piece.into());
+            }
+            let again = shown.tells_again(self.section, piece);
+            told.extend(match code {
+                Some(code) => Some(format!("\n#### {piece}\n{code}")),
+                None if again => None,
+                None if !reads => {
+                    Some(format!("\n#### {piece}, whose code does not read here\n"))
+                }
+                None if shown.since.is_some() => {
+                    Some(format!("\n#### {piece}, whose code you have\n"))
+                }
+                None if shown.above.is_some() => {
+                    Some(format!("\n#### {piece}: still the same as above\n"))
+                }
+                None => Some(format!("\n#### {piece}, shown above\n")),
             });
+        }
+        if !told.is_empty() {
+            told.insert(0, self.head());
         }
         told
     }
 
     /// Those of `groups`, one behind the other, within `left` bytes.
-    fn all_in_lines(groups: &[Group<'_>], mut left: usize) -> Vec<String> {
-        let each = groups.iter().flat_map(|group| {
+    fn all_in_lines<'g>(
+        groups: impl IntoIterator<Item = &'g Group<'a>>,
+        mut left: usize,
+    ) -> Vec<Text<'a>>
+    where
+        'a: 'g,
+    {
+        let each = groups.into_iter().flat_map(|group| {
             let told = group.in_lines(left);
-            left = left.saturating_sub(told.iter().map(String::len).sum());
+            left = left.saturating_sub(told.iter().map(|one| one.text.len()).sum());
             told
         });
         each.collect()
     }
 
     /// A line for each piece, and how many further ones there are where they would take more than `left` bytes.
-    fn in_lines(&self, mut left: usize) -> Vec<String> {
-        let mut told = vec![self.head()];
-        let lines = self.pieces.iter().map(|piece| format!("- {piece}\n"));
-        told.extend(lines.map_while(|line| {
-            left = left.checked_sub(line.len())?;
-            Some(line)
-        }));
-        let more = self.pieces.len() + 1 - told.len();
+    fn in_lines(&self, left: usize) -> Vec<Text<'a>> {
+        let mut told = vec![Text::from(self.head())];
+        told.extend(self.lines(left));
+        let more = self.unnamed(left);
         if more > 0 {
-            told.push(format!("- {more} more\n"));
+            told.push(List::more(more).into());
         }
         told
+    }
+
+    /// A line for each piece, as many as `left` bytes take.
+    fn lines(&self, mut left: usize) -> impl Iterator<Item = Text<'a>> {
+        let lines = self.pieces.iter().map(|piece| Text {
+            text: format!("- {piece}\n"),
+            of: Some(piece.said()),
+        });
+        lines.map_while(move |line| {
+            left = left.checked_sub(line.text.len())?;
+            Some(line)
+        })
+    }
+
+    /// How many pieces have no line within `left` bytes.
+    fn unnamed(&self, left: usize) -> usize {
+        self.pieces.len() - self.lines(left).count()
     }
 }

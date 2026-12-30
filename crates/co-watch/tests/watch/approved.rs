@@ -363,6 +363,8 @@ fn a_pr_of_the_companys_repo_with_a_path_the_owner_keeps_is_told_to_the_managers
  {
     let gate = || vec!["build/routing.toml".to_owned()];
     let mut merges = Merges::approved();
+    merges.verdict("security-auditor", "security-auditor", Decision::Approve);
+    merges.verdict("architect", "architect", Decision::Approve);
     merges.github().files.insert(URL.into(), gate());
     let files = std::mem::take(&mut merges.github().files);
     assert_eq!(merges.told(DUE), vec![]);
@@ -373,6 +375,7 @@ fn a_pr_of_the_companys_repo_with_a_path_the_owner_keeps_is_told_to_the_managers
 
     let mut cleared = Merges::approved();
     cleared.github().files.insert(URL.into(), gate());
+    cleared.verdict("architect", "architect", Decision::Approve);
     let verdict = Verdict {
         required: groups(&["developer", "team-lead"]).into(),
         checks: vec!["not-critical".into()],

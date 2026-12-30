@@ -25,9 +25,10 @@ use crate::{
     },
 };
 
-/// The packages that every run needs: its fence, its files and its limits.
-const PACKAGES: [&str; 13] = [
+/// The packages that every run needs: its fence, its files and its limits, and what builds the program of `co` that takes it.
+const PACKAGES: [&str; 15] = [
     "bubblewrap",
+    "build-essential",
     "bzip2",
     "ca-certificates",
     "curl",
@@ -37,6 +38,7 @@ const PACKAGES: [&str; 13] = [
     "openssh-server",
     "procps",
     "rsync",
+    "rustup",
     "unattended-upgrades",
     "unzip",
     "xz-utils",
@@ -53,8 +55,6 @@ Unattended-Upgrade::Automatic-Reboot-Time "05:00";
 const FENCES: &str = "kernel.apparmor_restrict_unprivileged_userns = 0\n";
 /// All runs together leave the machine some memory for itself.
 const MEMORY: &str = "[Slice]\nMemoryMax=85%\n";
-/// The program that takes a run.
-const RUN: &str = include_str!("../../../server/run.sh");
 /// apt without a question to anybody.
 const INSTALL: &str =
     "DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends";
@@ -290,14 +290,6 @@ impl Needs {
             needs.push(Need::packages("the company's packages", named.collect()));
         }
         needs.extend(Needs::system()?);
-        if !table.toolchain.is_empty() {
-            let rustup = "command -v rustup";
-            needs.push(Need::new(
-                "rustup",
-                Need::as_dev(rustup)?,
-                format!("apt-get update -q\n{INSTALL} rustup"),
-            ));
-        }
         for toolchain in &table.toolchain {
             needs.push(toolchain.try_into()?);
         }
@@ -305,16 +297,12 @@ impl Needs {
         for own in &table.need {
             needs.push(own.try_into()?);
         }
-        let program = |name, path, text| Need::file(name, path, "0755", text, "");
-        needs.push(program(
+        needs.push(Need::file(
             "the program that starts a repository's command",
             "/usr/local/bin/build-repositories",
+            "0755",
             starts,
-        )?);
-        needs.push(program(
-            "the program that takes a run",
-            "/usr/local/bin/build-run",
-            RUN,
+            "",
         )?);
         needs.extend(Needs::doors(login, run_key)?);
         Ok(Needs(needs))

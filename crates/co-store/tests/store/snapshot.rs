@@ -198,7 +198,7 @@ fn a_task_of_the_branch_knows_who_wrote_a_part_of_its_change_by_a_row_of_another
         row: "Roof".to_owned(),
         repos: vec!["ada/company".to_owned()],
         word: None,
-        goes_on: false,
+        leaves: None,
         said: TakeSaid::default(),
     };
     let joined = PrJoined {

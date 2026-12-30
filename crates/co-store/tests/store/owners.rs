@@ -14,7 +14,9 @@ use co_core::{
     Dispatched,
     Event,
     Group,
+    Limit,
     MANAGER,
+    Never,
     PrLinked,
     PrOutside,
     PrSettled,
@@ -39,6 +41,7 @@ use co_fixtures::{
         Batch,
         FakeGitHub,
     },
+    member_name,
     staff::{
         hired,
         rest,
@@ -139,6 +142,7 @@ fn verdict(url: &str, role: &str, decision: Decision) -> Verdict {
         judged: Vec::new(),
         answered: Vec::new(),
         back: Vec::new(),
+        act: None,
         taken: None,
     }
 }
@@ -1012,16 +1016,35 @@ fn an_outside_authors_pr_approved_by_every_position_rests_on_its_author() {
     }
 }
 
-/// Breaks: let a lead who is off decide nothing, or let one who left the staff decide.
+/// Breaks: let a lead who is off decide nothing, or let one who left the staff decide; or leave the right with leads who
+/// rest or are off alone, though another one works.
 #[test]
 fn a_lead_who_is_off_still_decides_and_one_who_left_does_not() {
     let task = task([]);
     let mut roster = Roster::default();
-    let deciding =
-        |roster: &Roster| [LEAD, MGR, DEV].map(|member| task.decided_by(member, roster));
-    assert_eq!(deciding(&roster), [true, false, false]);
+    let deciding = |task: &Task, roster: &Roster, limits: &StaffLimits| {
+        let gone = roster.gone(limits);
+        [LEAD, MGR, DEV].map(|member| task.decided_by(member, roster, &gone))
+    };
+    let none = StaffLimits::default();
+    assert_eq!(deciding(&task, &roster, &none), [true, false, false]);
     roster.fired.insert(LEAD.to_owned());
-    assert_eq!(deciding(&roster), [false, true, false]);
+    assert_eq!(deciding(&task, &roster, &none), [false, true, false]);
+
+    let staff = [
+        hired(AT, LEAD, "lead-1", "team-lead"),
+        hired(AT, MGR, "mia", "manager"),
+    ];
+    let roster: Roster = staff.join("\n").parse().expect("the staff");
+    let off = StaffLimits {
+        limits: vec![Limit {
+            member: member_name("lead-1"),
+            never: Never::Anything,
+            reason: "a test".into(),
+        }],
+        ..StaffLimits::default()
+    };
+    assert_eq!(deciding(&task, &roster, &off), [true, true, false]);
 }
 
 /// Breaks: leave what the lead decides to nobody while it rests; or tell a lead at rest what somebody at work has to hear.
@@ -1037,16 +1060,22 @@ fn while_a_lead_rests_whoever_is_at_work_decides_and_hears_too() {
     let stands = |rests: &[String]| {
         let log = [&staff[..], rests].concat().join("\n");
         let roster: Roster = log.parse().expect("the staff");
-        let decides = [LEAD, MGR, DEV].map(|member| task.decided_by(member, &roster));
-        let hears = task.leads_at_work(&roster.gone(&StaffLimits::default()));
+        let gone = roster.gone(&StaffLimits::default());
+        let decides =
+            [LEAD, MGR, DEV].map(|member| task.decided_by(member, &roster, &gone));
+        let hears = task.leads_at_work(&gone);
         let hears: Vec<String> = hears.into_iter().map(str::to_owned).collect();
-        (decides, hears)
+        (decides, hears, task.lead(&gone).map(str::to_owned))
     };
-    assert_eq!(stands(&[]), ([true, false, false], vec![LEAD.to_owned()]));
+    let one = |member: &str| (vec![member.to_owned()], Some(member.to_owned()));
+    let (hears, leads) = one(LEAD);
+    assert_eq!(stands(&[]), ([true, false, false], hears, leads));
     let lead = rests("lead-1");
     let both = [lead.clone(), rests("mia")];
-    assert_eq!(stands(&[lead]), ([true, true, false], vec![MGR.to_owned()]));
-    assert_eq!(stands(&both).1, [MANAGER]);
+    let (hears, leads) = one(MGR);
+    assert_eq!(stands(&[lead]), ([true, true, false], hears, leads));
+    let (_, hears, leads) = stands(&both);
+    assert_eq!((hears, leads), (vec![MANAGER.to_owned()], None));
 }
 
 #[test]

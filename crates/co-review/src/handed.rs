@@ -34,6 +34,7 @@ use co_store::{
         Task,
         TaskFile,
         Tasks as _,
+        Voice,
     },
     unmarked,
 };
@@ -95,15 +96,15 @@ pub struct Others<'t> {
 }
 
 impl<'t> Others<'t> {
-    /// Those of `pr` beside `member`, who gave a verdict in `role`; none for its author, whose they are to mend.
+    /// Those of `pr` beside `voice`, who gave a verdict in `role`; none for its author's word on it, whose they are to mend.
     pub fn on(
         task: &'t Task,
         pr: &impl NamesChange,
-        member: &str,
+        voice: Voice<'_>,
         role: &RoleKey,
     ) -> Others<'t> {
         let mut asking: Vec<(&str, &Verdict)> = Vec::new();
-        if task.self_reviewer(pr) == Some(member) {
+        if voice.is_authors(task.self_reviewer(pr)) {
             return Others { asking };
         }
         for entry in task.thread(&pr.subject()) {
@@ -111,7 +112,7 @@ impl<'t> Others<'t> {
             let Some(verdict) = entry
                 .verdict()
                 .filter(|_| entry.successor().is_none())
-                .filter(|given| by != member || given.role != *role)
+                .filter(|given| by != voice.member || given.role != *role)
             else {
                 continue;
             };
@@ -141,8 +142,7 @@ impl fmt::Display for Others<'_> {
                 .map_or("no commit", |sha| sha.short_sha());
             writeln!(f, "{} at {sha}:", called(verdict.role.as_str()))?;
             for (place, finding) in (1..).zip(&verdict.findings) {
-                let text = finding.text.trim().replace('\n', "\n   ");
-                writeln!(f, "{place}. {}: {text}", finding.place)?;
+                writeln!(f, "{}", finding.listed(place))?;
             }
             if verdict.findings.is_empty() {
                 writeln!(f, "{}", verdict.note.trim())?;
@@ -157,40 +157,40 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     pub fn handed(&self, asked: &DiffAsk<'_>) -> Result<Option<String>, CompanyError> {
         let DiffAsk { change, whole, .. } = *asked;
         let name = &change.name;
-        let Reviewer {
-            task,
-            member,
-            role,
-            others,
-        } = match self.reviewer(name, asked.on_behalf) {
+        let reviewer = match self.reviewer(name, asked.on_behalf) {
             Ok(reviewer) => reviewer,
             Err(CompanyError::Refused(_)) => return Ok(None),
             Err(other) => return Err(other),
         };
-        if task.self_reviewer(name) == Some(member.as_str()) {
+        if reviewer.is_author(name) {
             return Ok(None);
         }
+        let voice = reviewer.voice();
+        let Reviewer {
+            task, role, others, ..
+        } = &reviewer;
         let files: Vec<&str> = whole.paths().collect();
         let size = Size::of(&whole.diff);
-        let seat = self.seat(&change.repo, &role, &files);
-        let purpose = self.purpose((&task, &others), change, &files)?;
+        let seat = self.seat(&change.repo, role, &files);
+        let purpose = self.purpose((task, others), change, &files)?;
         let approver = Approver {
             config: self.config,
-            task: &task,
+            task,
             pr: name,
             repo: &change.repo,
-            member: &member,
-            role: &role,
+            voice,
+            role,
             files: &whole.files,
+            now: self.store.as_ref().now(),
         };
         let back = match approver.asked()
-            && self.seated(self.store.as_ref(), &task, name, role.as_str())?
+            && self.seated(self.store.as_ref(), task, name, role.as_str())?
         {
             true => format!("{}\n", approver.offer()),
             false => String::new(),
         };
         let word = match name.pull_request() {
-            Some(pr) => self.word_asked(&task, pr, role.as_str())?,
+            Some(pr) => self.word_asked(task, pr, role.as_str())?,
             None => None,
         };
         let word = word.map(|word| format!("{word}\n")).unwrap_or_default();

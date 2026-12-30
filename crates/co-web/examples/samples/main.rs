@@ -169,6 +169,10 @@ use co_shown::{
     Stored,
 };
 use co_store::{
+    action::{
+        ChatsRoute,
+        InChat,
+    },
     log::LogRow as _,
     roster::{
         Change,
@@ -654,7 +658,7 @@ impl Company {
                 row: row.split(' ').next().unwrap_or_default().into(),
                 repos: Vec::new(),
                 word: None,
-                goes_on: false,
+                leaves: None,
                 said: TakeSaid::default(),
             };
             self.log(
@@ -712,6 +716,7 @@ impl Company {
             judged: Vec::new(),
             answered: Vec::new(),
             back: Vec::new(),
+            act: None,
             taken: None,
         };
         self.log(
@@ -924,8 +929,21 @@ impl Company {
 
     /// What `page.members` answers of it.
     fn crew(&self, room: &Arc<Room>) -> Outcome<Crew> {
+        let holds = |member: &str, action: &str, waits: Option<&str>| {
+            let chat = InChat {
+                action: action.parse()?,
+                task: Some("T-0001".parse()?),
+                waits: waits.map(str::to_owned),
+            };
+            Ok::<_, Box<dyn Error>>((format!("local_{member}"), chat))
+        };
+        let chats = [
+            holds("dev-1", "developer/work/T-0001/Calendar", None)?,
+            holds("dev-2", "developer/review/acme/site#12", Some("its merge"))?,
+        ];
         let route = Crews {
             staff: Present,
+            chats: Box::new(Told::<ChatsRoute>(chats.into())),
             screens: self.screens(),
             limits: Arc::new(Present),
             kept: self.staff(),
@@ -1011,6 +1029,7 @@ impl Mail<'_> {
             offer: false,
             wake: None,
             about: None,
+            from: None,
             teller: None,
         })
     }

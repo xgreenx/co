@@ -81,6 +81,11 @@ pub struct OpenRow {
 }
 
 impl OpenRow {
+    /// Its id.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
     /// This row, and `rows`, which the request is for too.
     #[must_use]
     pub fn beside(self, rows: &[String]) -> OpenRow {
@@ -398,6 +403,33 @@ impl Company<'_> {
         })
     }
 
+    /// Refused for a member who may not name the decision of `pr`, which `task` links: neither linked it nor leads work there.
+    pub fn names_decision(
+        &self,
+        task: &Task,
+        pr: &PullRequestRef,
+    ) -> Result<(), CompanyError> {
+        let member = task.member_id(&self.session.id);
+        if task.prs.get(pr).is_none_or(|by| by != member) {
+            self.member(task, &[TEAM_LEAD, MANAGER])?;
+        }
+        Ok(())
+    }
+
+    /// Whether this session's member may name the decision of `pr`, which `task_id` links.
+    pub fn may_name_decision(
+        &self,
+        task_id: &TaskId,
+        pr: &PullRequestRef,
+    ) -> Result<bool, CompanyError> {
+        let task = self.store.load(task_id.as_str())?;
+        match self.names_decision(&task, pr) {
+            Ok(()) => Ok(true),
+            Err(CompanyError::Refused(_)) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Records that `pr` is to merge by the owner's decision `id`, as whoever linked it, a team lead or a manager names it:
     /// whether that is new. Refused where the merge would refuse the decision ([`Company::yes_to`]).
     pub fn decides(
@@ -410,10 +442,7 @@ impl Company<'_> {
         self.yes_to(id, pr, None)?;
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
-            let member = task.member_id(&self.session.id);
-            if task.prs.get(pr).is_none_or(|by| by != member) {
-                self.member(&task, &[TEAM_LEAD, MANAGER])?;
-            }
+            self.names_decision(&task, pr)?;
             let new = task.request(pr).and_then(LinkedRequest::decision) != Some(id);
             if new {
                 let decided = PrDecided {
@@ -888,7 +917,7 @@ impl Company<'_> {
                         },
                         waits: &waits,
                         board: None,
-                        goes_on: false,
+                        fresh: None,
                         asked,
                     };
                     Begun::of(co.take_in(write, task_id, &taking))?

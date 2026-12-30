@@ -5,13 +5,17 @@ use std::{
         Cell,
         OnceCell,
     },
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     fs,
     io::{
         self,
         Write as _,
     },
+    iter,
     os::{
         fd::AsFd as _,
         unix::net::UnixStream,
@@ -275,9 +279,9 @@ pub enum RunCommand {
 /// `co run call`.
 #[derive(Clone, Debug, Args)]
 pub struct CallArgs {
-    /// The commit whose program there takes the job; without it the scripts do.
+    /// The commit whose program there takes the job.
     #[arg(long, value_name = "COMMIT")]
-    program: Option<Sha>,
+    program: Sha,
 }
 
 /// `co run add`.
@@ -602,6 +606,43 @@ impl<'c, 'e> Queue<'c, 'e> {
         }
     }
 
+    /// Of `owners`, those whom no message tells the end of a run; none where the store does not tell, with a warning.
+    fn unreached<'o>(
+        &self,
+        owners: impl Iterator<Item = &'o str>,
+    ) -> Option<BTreeSet<&'o str>> {
+        let owners: BTreeSet<_> = owners.collect();
+        if owners.is_empty() {
+            return Some(owners);
+        }
+        self.off(owners)
+            .inspect_err(|error| tracing::warn!(%error, "co run: whom a message tells the end of a run was not read"))
+            .ok()
+    }
+
+    /// The same. The tasks are read only where the staff does not tell.
+    fn off<'o>(&self, owners: BTreeSet<&'o str>) -> Result<BTreeSet<&'o str>, Refusal> {
+        let store = self.company.reader()?;
+        let roster = store.roster()?;
+        let mut off: BTreeSet<_> = owners
+            .into_iter()
+            .filter(|owner| roster.member(owner).is_none())
+            .collect();
+        if !off.is_empty() {
+            let directory = Directory::load(store)?;
+            off.retain(|owner| directory.hears(owner).is_none());
+        }
+        Ok(off)
+    }
+
+    /// What tells the end of run `id` where no message does.
+    fn end_unsent(id: u64) -> String {
+        format!(
+            "No message tells the end of run {id}, whose owner is not on the staff: `co run show {id}` prints it once the \
+             run is over.\n"
+        )
+    }
+
     /// Adds a run and starts its process, which waits for the turn.
     pub(crate) fn start(&self, what: What) -> Result<u64, Refusal> {
         Queue::begun(self.runs.add(what, SystemClock.now().into())?)
@@ -866,13 +907,16 @@ impl<'c, 'e> Queue<'c, 'e> {
             .filter(|_| lane == Lane::Away)
             .and_then(|repo| lanes.sends(repo))
         {
-            let co = provenance::whole_commit();
-            let co = co.as_ref();
             let machine = match folder {
-                Some(folder) => match self.company.calls()? {
-                    Some(door) => Ok(Machine::through(door, co)),
-                    None => Machine::of(&self.company.home()?.path().join(folder), co),
-                },
+                Some(folder) => {
+                    match (self.company.calls()?, provenance::whole_commit()) {
+                        (Some(door), Some(co)) => Ok(Machine::through(door, co)),
+                        (_, co) => {
+                            let folder = self.company.home()?.path().join(folder);
+                            Machine::of(&folder, co.as_ref())
+                        }
+                    }
+                }
                 None => Err(Stays::Here(
                     "`machine` of `[leaves]` names no other machine".to_owned(),
                 )),
@@ -960,12 +1004,8 @@ impl<'c, 'e> Queue<'c, 'e> {
             Refusal::new("`machine` of `[leaves]` names no other machine")
         })?;
         let folder = self.company.home()?.path().join(folder);
-        let machine = match &args.program {
-            Some(co) => Machine::program(&folder, co),
-            None => Machine::of(&folder, None),
-        };
-        let machine =
-            machine.map_err(|why| Refusal::new(format!("co run call: {why}")))?;
+        let machine = Machine::of(&folder, Some(&args.program))
+            .map_err(|why| Refusal::new(format!("co run call: {why}")))?;
         let caller = io::stdin()
             .as_fd()
             .try_clone_to_owned()
@@ -1215,6 +1255,16 @@ enum Added {
     Nothing(String),
 }
 
+impl Added {
+    /// Tells `company` where no run was made of it: no message tells a result later, so its caller reads what it prints.
+    fn told_to(&self, company: &Company<'_>) {
+        match self {
+            Added::Queued(_) => {}
+            Added::Answered(_) | Added::Nothing(_) => company.leaves_more(),
+        }
+    }
+}
+
 impl fmt::Display for Added {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -1357,11 +1407,21 @@ impl AddArgs {
                     before,
                     waits,
                 } = ready;
+                let is_reached = queue
+                    .unreached(iter::once(what.owner.as_str()))
+                    .map(|off| off.is_empty());
                 let id = queue.start(*what)?;
-                let log = queue.runs.log(id);
-                let said =
-                    format!("{before}run {id} {waits}; its output: {}\n", log.display());
-                Added::Queued(said)
+                let end = match is_reached {
+                    None => format!(
+                        "`co run show {id}` prints its end, once the run is over.\n"
+                    ),
+                    Some(true) => format!(
+                        "Its end comes to you as a message with each place that failed: go on with other work, or end your \
+                         turn. `co run show {id}` prints it too, once the run is over.\n"
+                    ),
+                    Some(false) => Queue::end_unsent(id),
+                };
+                Added::Queued(format!("{before}run {id} {waits}. {end}"))
             }
             Found::Answered(answer) => Added::Answered(answer),
             Found::Nothing(said) => Added::Nothing(said),
@@ -1455,6 +1515,11 @@ impl AddArgs {
             .roster()?
             .member(&owner)
             .map(|member| RoleKey::from(member.role.as_str()));
+        let row = self.task.as_ref().zip(self.row.as_deref());
+        let action = store
+            .roster()?
+            .started_from(&owner, row)
+            .map(ToString::to_string);
         // The clone may stand on another branch by now than the one that its push sends.
         let pushed = self.push.as_ref().and_then(|push| push.branch.clone());
         let branch = pushed.or_else(|| files.branch());
@@ -1462,6 +1527,7 @@ impl AddArgs {
             owner,
             task: self.task,
             row: self.row,
+            action,
             repo: files.repo,
             clone: files.clone,
             folder: files.folder,
@@ -1687,9 +1753,18 @@ impl ListArgs {
             let named = self.ids.iter().map(|id| queue.runs.one(*id));
             let named = named.collect::<Result<Vec<_>, _>>()?;
             let mut told = lines(&named, &|push| queue.runs.checks_of(push))?;
-            if named.iter().any(|seen| seen.state.open()) {
+            let open: Vec<_> = named.iter().filter(|seen| seen.state.open()).collect();
+            let owners = open.iter().map(|seen| seen.entry.what.owner.as_str());
+            let Some(unreached) = queue.unreached(owners) else {
+                return Ok(told);
+            };
+            let (asked, heard): (Vec<_>, Vec<_>) = open
+                .into_iter()
+                .partition(|seen| unreached.contains(seen.entry.what.owner.as_str()));
+            if !heard.is_empty() {
                 told.push_str("A message tells the owner of a run its end: nobody asks for it here.\n");
             }
+            told.extend(asked.iter().map(|seen| Queue::end_unsent(seen.entry.id)));
             return Ok(told);
         }
         let mut seen = match self.all {
@@ -1698,14 +1773,7 @@ impl ListArgs {
         }?;
         let parts = Parts::of(&seen);
         seen.retain(|seen| self.all || seen.state.open());
-        let away = seen
-            .iter()
-            .filter(|seen| seen.state.open())
-            .map(|seen| &seen.entry);
-        let away = away.filter(|entry| entry.what.takes_place_there());
-        let (going, waiting): (Vec<_>, Vec<_>) =
-            away.partition(|entry| entry.started.is_some());
-        let turns = parts.fair(going, waiting).into_iter().map(|entry| entry.id);
+        let turns = parts.turns_there(&seen).into_iter().map(|entry| entry.id);
         let turns: BTreeMap<_, _> = turns.zip(0_usize..).collect();
         // What runs, then what waits, in the order the turns come.
         seen.sort_by_key(|seen| {
@@ -2151,7 +2219,11 @@ impl CliCommand for RunCommand {
     ) -> Result<ExitCode, Refusal> {
         let queue = || Queue::of(&ctx.company);
         let said = match self {
-            RunCommand::Add(args) => args.run(&queue()?)?.to_string(),
+            RunCommand::Add(args) => {
+                let added = args.run(&queue()?)?;
+                added.told_to(&ctx.company);
+                added.to_string()
+            }
             RunCommand::List(args) => args.run(&queue()?)?,
             RunCommand::Show(args) => args.run(&queue()?)?,
             RunCommand::Out(args) => args.run(&queue()?)?,

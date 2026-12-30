@@ -71,6 +71,7 @@ use super::{
     Keys,
     LinkArgs,
     join::Tools,
+    seat::ToAdd,
     verdict::{
         Given,
         Judged,
@@ -96,6 +97,7 @@ use crate::{
         run::Queue,
     },
 };
+use co_review::own_piece::ActOn;
 
 /// Hand in an open PR of yours, from the checkout of its branch. The first call writes a form with all that is still to say
 /// of it: its text, how to see each row live, the questions on the change, your own review and the merge. Once you filled it
@@ -272,6 +274,14 @@ impl Command for HandArgs {
         Some(About::requests([&self.url]))
     }
 
+    fn acts_on(&self) -> Option<ActOn> {
+        let work = ActOn::work().change(self.url.clone().into());
+        Some(ActOn {
+            rows: self.row.clone(),
+            ..work
+        })
+    }
+
     fn run(
         self,
         ctx: &mut Context<'_>,
@@ -288,6 +298,7 @@ impl Command for HandArgs {
             opened = Opened::of(&github, url)?;
         }
         let mut co = place.judging(store)?;
+        co.works_on(url)?;
         let roster = Roster::of(&**store)?;
         let member = place.acting(store)?.standing(&roster)?.name.clone();
         let path = RequestForm::path(&place.home()?.work().join(member), url);
@@ -297,6 +308,10 @@ impl Command for HandArgs {
             Err(broken) => return Err(broken.into()),
         };
         let (task, rows) = self.rows(&co, old.as_ref())?;
+        if self.row.is_empty() {
+            let own = rows.iter().map(String::as_str);
+            place.in_chat_of((&task, own), Some(url.clone().into()))?;
+        }
 
         let head = &opened.read.head_sha;
         // What they refuse holds the request a draft at the last step all the same.
@@ -378,14 +393,15 @@ impl Command for HandArgs {
                 let all = all.join("\n");
                 if is_new {
                     ctx.out.print(format_args!(
-                        "{} is the form of {url}. Fill it in, then `co pr hand {url}` hands it in:\n{all}\n",
+                        "{} is the form of {url}. Fill it in, then `co pr hand {url} --last` hands it in and ends your turn:\n{all}\n{ToAdd}\n",
                         path.display()
                     ))?;
+                    ctx.company.leaves_more();
                     return Ok(ExitCode::SUCCESS);
                 }
                 return Err(Refusal::new(format!(
                     "nothing is handed in: fill in what {} lacks at {head}, and mend what else is named here, then `co pr \
-                     hand {url}` again.\n{all}",
+                     hand {url} --last` again.\n{all}",
                     path.display()
                 )));
             }
@@ -403,9 +419,12 @@ impl Command for HandArgs {
         };
         Step::go(&mut hands_in)?;
         hands_in.ctx.out.print(format_args!(
-            "{url} is handed in at {} and marked ready for review. After a push, `co pr hand {url}` brings it to the new head.\n",
+            "{url} is handed in at {} and marked ready for review. After a push, `co pr hand {url} --last` brings it to the new head. \
+             `co` tells you of a failed check, a conflict and each review there: ask for none of it.\n",
             hands_in.opened.read.head_sha
         ))?;
+        let HandsIn { ctx, opened, .. } = &mut hands_in;
+        ctx.tells_brief(url, &opened.read.head_sha);
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -541,9 +560,7 @@ impl HandsIn<'_, '_> {
                 ..Said::default()
             },
         };
-        Judged::Given(Box::new(given))
-            .on_github(self.ctx, &self.checked)
-            .map(drop)
+        Judged::Given(Box::new(given)).on_github(self.ctx, &self.checked)
     }
 
     /// Sends the merge line to who merges it.
@@ -570,7 +587,6 @@ impl HandsIn<'_, '_> {
             to,
             body_file: BodyFile::Text(merge.text.clone()),
             notice: false,
-            no_deadline: false,
             re: None,
             ask: false,
             verdict: Vec::new(),

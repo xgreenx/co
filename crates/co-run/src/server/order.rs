@@ -14,7 +14,10 @@ use super::{
     ServerError,
     place::Place,
 };
-use crate::away::Order;
+use crate::away::{
+    Asks,
+    Order,
+};
 
 /// The most bytes of an order.
 const MOST: u64 = 16 << 20;
@@ -38,7 +41,8 @@ impl Order {
         if owner.contains('.') {
             return Err(refused(format!("no name of a repository: {}", order.repo)));
         }
-        if order.branch.is_empty() || order.command.is_empty() {
+        let is_empty = matches!(&order.asks, Asks::Run(words) if words.is_empty());
+        if order.branch.is_empty() || is_empty {
             return Err(refused(
                 "the order names no branch or no command".to_owned(),
             ));

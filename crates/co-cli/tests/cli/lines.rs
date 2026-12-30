@@ -169,7 +169,7 @@ impl Fires for ToolCall {
         let table = Table::of(&Build::compiled()).expect("the build's table");
         table
             .said_on(self, Path::new("/no/such/disk"))
-            .filter(|said| said.file.is_none())
+            .filter(|said| said.files.is_empty())
             .map(|said| said.rule.to_owned())
             .collect()
     }
@@ -1324,4 +1324,41 @@ fn a_mods_call_takes_no_line() -> Result<(), Box<dyn Error>> {
 #[derive(Serialize)]
 struct Kept {
     told: PowerTold,
+}
+
+/// A rule that says two files at the take of a review, as the table writes a list.
+const TWO: &str = "[[rule]]\nname = \"review\"\nwhen = [{ call = 'pr take' }]\n\
+                   say = { live = true, line = \"How:\", file = [\"~/how/a.md\", \"~/how/b.md\"] }\n";
+
+/// Breaks: say the first file alone; or count the rule as told once one of them is read.
+#[test]
+fn a_rule_says_each_of_its_files() -> Result<(), Box<dyn Error>> {
+    let desk = Desk::open(read(TWO)?);
+    let folder = desk.home.path().join("how");
+    fs::create_dir_all(&folder)?;
+    fs::write(folder.join("a.md"), "First.\n")?;
+    fs::write(folder.join("b.md"), "Second.\n")?;
+    let take = shell("co pr take 7", "");
+    assert_eq!(desk.take("a", &take), ["How:\n\nFirst.\n\nSecond.\n"]);
+    assert!(desk.take("b", &shell("cat ~/how/a.md", "")).is_empty());
+    assert_eq!(desk.take("b", &take).len(), 1);
+    assert!(
+        desk.take("c", &shell("cat ~/how/a.md ~/how/b.md", ""))
+            .is_empty()
+    );
+    assert!(desk.take("c", &take).is_empty());
+    Ok(())
+}
+
+/// Break: clear the marks as at an opening, and what the conversation holds is said to it again; or keep its old role.
+#[test]
+fn a_conversation_that_goes_on_keeps_what_it_was_told() -> Result<(), Box<dyn Error>> {
+    let desk = with_file("- No `unwrap`.\n");
+    let cargo = shell("cargo check", "");
+    assert_eq!(desk.take(CONVERSATION, &cargo).len(), 1);
+    desk.lines().resume(CONVERSATION, Some("developer"))?;
+    desk.lines().resume(CONVERSATION, Some("reviewer"))?;
+    assert_eq!(fs::read_to_string(desk.mark("member.role"))?, "reviewer");
+    assert!(desk.take(CONVERSATION, &cargo).is_empty());
+    Ok(())
 }

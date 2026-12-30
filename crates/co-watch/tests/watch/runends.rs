@@ -606,7 +606,8 @@ fn a_member_hears_once_that_its_run_keeps_the_short_lane() {
             .expect("its file");
         let text = format!(
             "**Run 1 may hang:** it has had the short lane for {minutes} minutes, and 1 run waits behind it. Look at its \
-             output, and end it if it hangs: `co run out 1 --because …`."
+             output, {}, and end it if it hangs: `co run out 1 --because …`.",
+            case.runs.log(1).display()
         );
         let expected = if told {
             vec![("local_ada".to_owned(), text)]
@@ -1134,6 +1135,24 @@ fn a_run_that_nobody_waits_for_keeps_no_end_of_its_owner_back() {
     assert_eq!(wakes, [Wake::Now]);
 }
 
+/// Breaks: leave out the two sides of a comparison, for which its owner then opens the output; or tell them of each of many
+/// places, and the message is as long as the output.
+#[test]
+fn a_failed_run_tells_what_stands_under_its_first_places() {
+    let case = Case::new();
+    let panics = (1..=6).map(|nth| {
+        format!("thread 't{nth}' panicked at a.rs:{nth}:1:\nunlike\n  left: {nth}\n right: 0\n\n")
+    });
+    let output = panics.collect::<String>();
+    let what = Case::what(ADA, &["cargo", "test"]);
+    let text = case.told_of(what, &output, End::Failed(Some(101)));
+    let first = "\n  - a.rs:1:1 t1: unlike\n      left: 1\n     right: 0\n  - a.rs:2:1 t2: unlike\n";
+    assert!(text.contains(first), "{text}");
+    assert!(text.contains("\n      left: 5\n"), "{text}");
+    let last = "\n  - a.rs:6:1 t6: unlike\n  - the lines under 1 of them stand in its output alone";
+    assert!(text.ends_with(last), "{text}");
+}
+
 /// What an output holds is anybody's. Breaks: take the line whole, or with its control characters; tell it of a run
 /// over what is private; leave out the `main` that the run was tested as merged with; or name one that it was not.
 #[test]
@@ -1166,4 +1185,50 @@ fn a_run_that_does_not_compile_tells_its_errors_unless_it_may_read_what_is_priva
     ] {
         assert_eq!(told(private, output), "box does not compile");
     }
+}
+
+/// Breaks: join the ends of two pieces into one message, which can lie at one of them alone; or tell a run of a row to its
+/// owner, whose chat works on something else.
+#[test]
+fn the_end_of_a_run_lies_at_the_row_that_it_was_for() {
+    let case = Case::new();
+    let row = "developer/work/T-0001/Menu";
+    case.desk.works(&[(row, "local_ada")], &[]);
+    let of_the_row = What {
+        task: Some("T-0001".parse().expect("a task")),
+        row: Some("Menu".to_owned()),
+        ..Case::of_commit(ADA, HEAD)
+    };
+    let menu = case.runs.add(of_the_row, now()).expect("a place");
+    let other = case.add_of(ADA, OLD);
+    case.told();
+    case.end(menu, End::Failed(Some(101)));
+    case.end(other, End::Failed(Some(101)));
+    let told = case.told().into_iter();
+    let to: Vec<String> = told.map(|(to, _)| to).collect();
+    assert_eq!(to, ["local_ada", row]);
+}
+
+/// Breaks: forget from which piece a run was started, and the end of a reviewer's run comes to them at other work; or tell the
+/// ends of two pieces in one message.
+#[test]
+fn the_end_of_a_run_lies_at_the_piece_that_it_was_started_from() {
+    let case = Case::new();
+    let [row, review] = ["developer/work/T-0001/Menu", "developer/review/acme/shop#7"];
+    let both = [(row, "local_ada"), (review, "local_ada")];
+    case.desk.works(&both, &both);
+    let places = [(row, HEAD), (review, OLD)].map(|(action, commit)| {
+        let what = What {
+            action: Some(action.to_owned()),
+            ..Case::of_commit(ADA, commit)
+        };
+        case.runs.add(what, now()).expect("a place")
+    });
+    case.told();
+    for place in places {
+        case.end(place, End::Failed(Some(101)));
+    }
+    let told = case.told().into_iter();
+    let to: Vec<String> = told.map(|(to, _)| to).collect();
+    assert_eq!(to, [row, review]);
 }

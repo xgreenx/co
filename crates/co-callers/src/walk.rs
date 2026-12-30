@@ -30,6 +30,7 @@ use co_core::{
     CommandRunner,
     Env,
     RunError,
+    Sha,
 };
 use std::{
     cmp::Reverse,
@@ -41,6 +42,7 @@ use std::{
         HashSet,
         btree_map,
     },
+    path::Path,
     time::Duration,
 };
 
@@ -73,7 +75,7 @@ impl Index {
         Ok(Traces::of(&Above::of(&graph), asked.head.clone(), self))
     }
 
-    fn walk(&self, graph: &Graph<'_>) -> Reaches {
+    pub(crate) fn walk(&self, graph: &Graph<'_>) -> Reaches {
         let above = Above::of(graph);
         let nearest = above.nearest();
         let changed = graph.starts().map(|start| {
@@ -91,15 +93,11 @@ impl Index {
         });
         let (numbers, named): (Vec<u32>, Vec<Named>) = graph.named().unzip();
         let mut types = TypesTold::of(graph, &named, &numbers);
-        let called = numbers.iter().zip(&named);
-        let called = called.filter(|(_, one)| !one.is_type && one.added);
-        let of_called = types.of_items(called.map(|(number, _)| *number));
         Reaches {
             index: self.commit.clone(),
             source: self.source,
             changed: changed.collect(),
             named,
-            types: of_called,
             steps: above.steps(&mut types),
             users: above.users(),
             gaps: graph.gaps(),
@@ -375,7 +373,7 @@ impl Above<'_, '_> {
 
 impl Namer {
     /// `namers`, by file and line.
-    fn sorted(namers: BTreeMap<u32, Namer>) -> Vec<Namer> {
+    pub(crate) fn sorted(namers: BTreeMap<u32, Namer>) -> Vec<Namer> {
         let mut sorted: Vec<Namer> = namers.into_values().collect();
         sorted.sort_by(|one, other| one.step.at.cmp(&other.step.at));
         sorted
@@ -391,7 +389,7 @@ impl Graph<'_> {
         }
     }
 
-    fn step(&self, names: &Names) -> Step {
+    pub(crate) fn step(&self, names: &Names) -> Step {
         Step {
             name: self.name(names.by).to_owned(),
             at: Place {
@@ -407,6 +405,35 @@ impl Graph<'_> {
 impl Asked<'_> {
     /// What git writes of all files between the base and the head.
     fn diff(&self, runner: &dyn CommandRunner) -> Result<String, RunError> {
+        let ends = [self.base.as_str(), self.head.as_str()];
+        Asked::written(self.clone, &ends, runner)
+    }
+
+    /// The words that ask git for the same between `commit` and the commit `to`, or a folder as it stands now where that is
+    /// none, without submodules.
+    pub(crate) fn words_to<'w>(commit: &'w Sha, to: Option<&'w Sha>) -> Vec<&'w str> {
+        let ends = ["--ignore-submodules=all", commit.as_str()];
+        let ends: Vec<&str> = ends.into_iter().chain(to.map(Sha::as_str)).collect();
+        let mut words = Asked::words(&ends);
+        // Git would else write the index anew, and a commit that runs beside it finds that locked.
+        words.splice(0..0, ["-c", "diff.autoRefreshIndex=false"]);
+        words
+    }
+
+    fn written(
+        clone: &Path,
+        ends: &[&str],
+        runner: &dyn CommandRunner,
+    ) -> Result<String, RunError> {
+        let command = Command::git(Asked::words(ends), GIT)
+            .cwd(clone)
+            .env(Env::current().real().for_repo())
+            .at_most("the lines that the change touches", MOST_TEXT);
+        let done = runner.run(&command)?.checked()?;
+        Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+    }
+
+    fn words<'w>(ends: &[&'w str]) -> Vec<&'w str> {
         let fixed = [
             "-c",
             "core.quotePath=false",
@@ -420,12 +447,6 @@ impl Asked<'_> {
             "--src-prefix=a/",
             "--dst-prefix=b/",
         ];
-        let ends = [self.base.as_str(), self.head.as_str(), "--"];
-        let command = Command::git(fixed.iter().chain(&ends), GIT)
-            .cwd(self.clone)
-            .env(Env::current().real().for_repo())
-            .at_most("the lines that the change touches", MOST_TEXT);
-        let done = runner.run(&command)?.checked()?;
-        Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+        fixed.iter().chain(ends).chain(&["--"]).copied().collect()
     }
 }

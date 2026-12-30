@@ -21,7 +21,6 @@ use co_messages::{
     answer::Served,
     msg::{
         buttons::KeptButtons,
-        notices::WakeNotices,
         traffic::Carried,
     },
 };
@@ -50,7 +49,6 @@ use co_page::{
 use co_run::Runs;
 use co_shown::Line;
 use co_staff::staff::Standings;
-use co_store::publish::Logs;
 use co_watch::{
     headchecks::HeadChecks,
     hook::Arrivals,
@@ -90,7 +88,10 @@ use crate::{
             TellsOrders,
             TellsPages,
         },
-        staff::overview::OverviewRoute,
+        staff::overview::{
+            OverviewRoute,
+            RequestsRoute,
+        },
     },
     main_head::MainSettings,
 };
@@ -124,7 +125,7 @@ impl KnownChecks for LastChecks {
 
 impl Common<'_> {
     /// The handlers of GitHub's events, which tell `arrived`, `presses` and `buttons` of each, of the PRs they change,
-    /// of a wake's end, of the titles of the requests the page lists, and of the page's state, for which `beside` tells
+    /// of a publish that fails, of the titles of the requests the page lists, and of the page's state, for which `beside` tells
     /// the topics of other handlers.
     pub fn events(
         &self,
@@ -209,14 +210,8 @@ impl Common<'_> {
             self.screens.clone(),
             self.clock.clone(),
         );
-        let wakes = WakeNotices {
-            room: self.room.clone(),
-            staff,
-            clock: self.clock.clone(),
-            store: Arc::clone(store.reading()),
-            publish_logs: Logs::of(home, id),
-            told: Arc::default(),
-        };
+        let clock = self.clock.clone() as Arc<dyn Clock + Send + Sync>;
+        let notices = self.daemon.wake_notices(&self.room, &staff, &clock);
         // The carry first, then the PRs, which move the checks that are kept: those after them read both as they hear of it.
         let mut hears: Vec<Arc<dyn Hears>> = vec![
             self.carry.clone(),
@@ -274,6 +269,11 @@ impl Common<'_> {
         ];
         sources.extend(beside);
         let streams = Streams::of(sources, self.room.clone(), self.clock.clone());
+        let overviews = Arc::new(Overviews {
+            states: self.states(),
+            nexts: self.nexts(),
+            orders: TellsOrders(Arc::clone(&pages)),
+        });
         Ok(vec![
             Arc::new(arrivals),
             Arc::new(approves),
@@ -283,11 +283,11 @@ impl Common<'_> {
             Arc::new(TellsPages(Arc::clone(&pages))),
             Arc::new(TellsOrders(Arc::clone(&pages))),
             Arc::new(Served::<OverviewRoute, _>::of(
-                Overviews {
-                    states: self.states(),
-                    nexts: self.nexts(),
-                    orders: TellsOrders(pages),
-                },
+                Arc::clone(&overviews),
+                self.identify.clone(),
+            )),
+            Arc::new(Served::<RequestsRoute, _>::of(
+                overviews,
                 self.identify.clone(),
             )),
             Arc::new(TellsNeeds {
@@ -301,7 +301,7 @@ impl Common<'_> {
             }),
             table,
             Arc::new(streams),
-            Arc::new(wakes),
+            Arc::new(notices),
             Arc::new(titles),
             crews,
         ])
@@ -361,6 +361,7 @@ impl Common<'_> {
         };
         Crews {
             staff: standings(),
+            chats: Box::new(self.chats()),
             screens: self.screens.clone(),
             limits: Arc::new(RestingAtLimits::of(limits)),
             kept: Arc::clone(&self.staff),

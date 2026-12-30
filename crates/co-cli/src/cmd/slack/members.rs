@@ -41,6 +41,13 @@ use co_slack::{
     TaskNews,
     TaskNewsKind,
 };
+use co_store::{
+    Row,
+    order::{
+        Subtask,
+        SubtaskError,
+    },
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -51,8 +58,10 @@ use super::{
         Bounds,
         TeamAnswer,
     },
+    context::Reads,
     handed::{
         Forgotten,
+        Opened,
         TeamEnd,
     },
     released::ReleasedTasks,
@@ -67,12 +76,17 @@ use crate::{
     },
 };
 
-/// A task from the chat, by the store's id or by its number in the chat.
+/// The role whose members read for the manager and act on nothing.
+const ASSISTANT: &str = "assistant";
+
+/// A task from the chat, by the store's id, by the row that does its work or by its number in the chat.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ChatTaskName {
     /// An open one, `T-0007`.
     Task(TaskId),
+    /// The message whose work this row of an open one does, `T-0007/Door`.
+    Row(Subtask),
     /// One that may wait to be opened, `S-0007`.
     Given(ChatTaskId),
 }
@@ -83,6 +97,9 @@ pub enum ChatTaskNameError {
     /// It is no task's id.
     #[error(transparent)]
     Task(#[from] IdError),
+    /// It is no row.
+    #[error(transparent)]
+    Row(#[from] SubtaskError),
     /// It is no number of the chat's.
     #[error(transparent)]
     Given(#[from] RowIdError),
@@ -94,6 +111,7 @@ impl FromStr for ChatTaskName {
     fn from_str(text: &str) -> Result<ChatTaskName, ChatTaskNameError> {
         Ok(match text.starts_with("S-") {
             true => ChatTaskName::Given(text.parse()?),
+            false if text.contains('/') => ChatTaskName::Row(text.parse()?),
             false => ChatTaskName::Task(text.parse()?),
         })
     }
@@ -103,6 +121,7 @@ impl fmt::Display for ChatTaskName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ChatTaskName::Task(id) => write!(f, "{id}"),
+            ChatTaskName::Row(of) => write!(f, "{of}"),
             ChatTaskName::Given(id) => write!(f, "{id}"),
         }
     }
@@ -111,7 +130,7 @@ impl fmt::Display for ChatTaskName {
 /// `co slack say`.
 #[derive(Debug, Args)]
 pub struct Say {
-    /// The task, `T-…` or `S-…`, or the question, `S-…`.
+    /// The task, `T-…`, `T-…/<row>` or `S-…`, or the question, `S-…`.
     task: ChatTaskName,
     /// The words; - reads standard input. Lists by `- ` and `1. ` and bold by `**` show in Slack as such.
     #[arg(long)]
@@ -134,6 +153,13 @@ pub struct Finishes {
 /// `co slack drop`.
 #[derive(Debug, Args)]
 pub struct Drops {
+    /// The task or the question, `S-…`.
+    task: ChatTaskId,
+}
+
+/// `co slack thread`.
+#[derive(Debug, Args)]
+pub struct Threads {
     /// The task or the question, `S-…`.
     task: ChatTaskId,
 }
@@ -188,6 +214,15 @@ impl Drops {
         ask::<DropRoute>(ctx.company.daemon()?, &self.task, ANSWER)?;
         ctx.out
             .print(format!("dropped {}; its thread hears it\n", self.task))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+impl Threads {
+    /// Runs it.
+    pub fn run(self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
+        let thread = ask::<ThreadRoute>(ctx.company.daemon()?, &self.task, ANSWER)?;
+        ctx.out.print(thread)?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -267,6 +302,16 @@ impl Route for DropRoute {
     type Answer = ();
 }
 
+/// `slack.thread`: what was said before a task or a question.
+pub struct ThreadRoute;
+
+impl Route for ThreadRoute {
+    const NAME: &'static str = "slack.thread";
+    type Ask = ChatTaskId;
+    type Answer = String;
+    const WRITES: bool = false;
+}
+
 /// `slack.forget`: a message and its answer are to go.
 pub struct ForgetRoute;
 
@@ -297,6 +342,10 @@ impl Members {
                 Arc::clone(identify),
             )),
             Arc::new(Served::<DropRoute, _>::of(
+                self.clone(),
+                Arc::clone(identify),
+            )),
+            Arc::new(Served::<ThreadRoute, _>::of(
                 self.clone(),
                 Arc::clone(identify),
             )),
@@ -431,25 +480,39 @@ impl Members {
     ) -> Result<TaskNews, Refusal> {
         let handed = self.tasks.file.read()?;
         let opened = ChatTasks::opened(&self.tasks.now.staff)?;
-        let there =
-            match task {
-                ChatTaskName::Task(id) => {
-                    let there = opened.into_iter().find(|there| there.id == *id);
-                    Some(there.ok_or_else(|| {
-                        Refusal::new(format!("{id} came from no chat."))
-                    })?)
+        let there = match task {
+            ChatTaskName::Task(id) => {
+                let mut taken = opened.into_iter().filter(|there| there.id == *id);
+                let there = taken
+                    .next()
+                    .ok_or_else(|| Refusal::new(format!("{id} came from no chat.")))?;
+                if taken.next().is_some() {
+                    return Err(Refusal::new(format!(
+                        "{id} took several messages of the chat, each with a thread of its own: name the message by its \
+                             row, {id}/<row>, or by its number, S-…, in place of {id}."
+                    )));
                 }
-                ChatTaskName::Given(id) => {
-                    let message = handed
-                        .given()
-                        .iter()
-                        .find(|given| given.id == *id)
-                        .map(|given| &given.message);
-                    opened
-                        .into_iter()
-                        .find(|there| Some(&there.chatted.message) == message)
-                }
-            };
+                Some(there)
+            }
+            ChatTaskName::Row(of) => {
+                let does = |there: &Opened| {
+                    let row = there.chatted.row.as_deref();
+                    there.id == of.task
+                        && row.is_some_and(|row| Row::id_of(row) == Row::id_of(&of.row))
+                };
+                opened.into_iter().find(does)
+            }
+            ChatTaskName::Given(id) => {
+                let message = handed
+                    .given()
+                    .iter()
+                    .find(|given| given.id == *id)
+                    .map(|given| &given.message);
+                opened
+                    .into_iter()
+                    .find(|there| Some(&there.chatted.message) == message)
+            }
+        };
         let leads = match &there {
             Some(there) => {
                 self.tasks.now.lead(&there.id)?.as_deref() == Some(asking.member.as_str())
@@ -475,6 +538,9 @@ impl Members {
             (None, ChatTaskName::Task(id)) => {
                 Err(Refusal::new(format!("{id} came from no chat.")))
             }
+            (None, ChatTaskName::Row(of)) => Err(Refusal::new(format!(
+                "nobody named {of} for a message of the chat."
+            ))),
         }
     }
 }
@@ -539,6 +605,22 @@ impl Answer<DropRoute> for Members {
             return Ok(());
         }
         self.end_task(id, TeamEnd::Dropped)
+    }
+}
+
+impl Answer<ThreadRoute> for Members {
+    /// An assistant acts for nobody, so it alone reads what the settings keep from the manager.
+    fn answer(&self, asking: &Asking, id: ChatTaskId) -> Result<String, Refusal> {
+        let reach = self.tasks.now.staff.reach()?;
+        let member = asking.member.as_str();
+        let mut roles = reach.directory.held_by(member);
+        let reads = match roles.any(|role| role == ASSISTANT)
+            && !reach.directory.is_manager(member)
+        {
+            true => Reads::All,
+            false => Reads::Allowed,
+        };
+        self.tasks.thread(id, reads)
     }
 }
 

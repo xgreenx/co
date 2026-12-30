@@ -19,9 +19,12 @@ use co_review::{
     at_rest::Moves,
     company::Took,
 };
-use co_store::roster::{
-    Change,
-    Roster,
+use co_store::{
+    order::Subtask,
+    roster::{
+        Change,
+        Roster,
+    },
 };
 use jiff::Timestamp;
 
@@ -95,6 +98,30 @@ fn the_rows_that_can_start_are_listed_for_their_role_alone() -> Outcome {
         )
     );
     assert_eq!(desk.free_to("arch-a")?, "No row is free for you now.");
+    Ok(())
+}
+
+/// Break: list it in its place, and whoever asked at a row that nobody has waits for all the others.
+#[test]
+fn a_row_that_an_ask_waits_at_is_listed_first() -> Outcome {
+    let desk = desk()?;
+    let task = &desk.task;
+    let rows = ["Oven", "Till", "Menu"].map(|row| (row, "developer", "any", "open"));
+    desk.frees(task, &rows)?;
+    let listed = |desk: &Desk| -> Outcome<Vec<usize>> {
+        let said = desk.free_to("dev-a")?;
+        let at = ["Oven", "Till", "Menu"].map(|row| said.find(&format!("{task} {row}`")));
+        Ok(at.into_iter().collect::<Option<_>>().ok_or("each row")?)
+    };
+    assert!(listed(&desk)?.is_sorted(), "as the plan has them");
+    let till = Subtask {
+        task: task.parse()?,
+        row: "Till".to_owned(),
+    };
+    desk.questions.0.replace(Some(Vec::new()));
+    desk.questions.3.borrow_mut().insert(till);
+    let at = listed(&desk)?;
+    assert!(at[1] < at[0] && at[0] < at[2], "{at:?}");
     Ok(())
 }
 

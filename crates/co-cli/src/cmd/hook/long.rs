@@ -1,10 +1,11 @@
 //! What a conversation reads of a long output. The settings may show more of one than [`Printed::LEAST`], for the review that
-//! `co pr take` prints: of any other output past that, its ends stand there and the path of a file that holds all. A failed
+//! `co pr take` prints and the code of `co code`: of any other output past that, its ends stand there and the path of a file that holds all. A failed
 //! command's output Claude Code cuts itself: `hook failed`.
 
 use std::{
     collections::BTreeMap,
     fmt,
+    fs,
     ops::Range,
     path::{
         Path,
@@ -13,7 +14,10 @@ use std::{
 };
 
 use co_core::ToolUseId;
-use co_review::reading::Printed;
+use co_review::{
+    kept::mark,
+    reading::Printed,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -29,6 +33,7 @@ use crate::cmd::hook::{
         Event,
         Kept,
     },
+    seen::SeenPart,
 };
 
 /// The characters that stay at each end of what is cut.
@@ -36,7 +41,7 @@ const END: usize = 2_000;
 /// What stands in the line before a [`Whole`], around the number of its characters.
 const LINE: (&str, &str) = ("co prints the next ", " characters whole");
 
-/// A review as `co pr take` prints it. A line before it tells the hook how long it is, so that it stays whole whatever the same
+/// A review as `co pr take` prints it, or code as `co code` does. A line before it tells the hook how long it is, so that it stays whole whatever the same
 /// call prints beside it.
 pub struct Whole(pub String);
 
@@ -140,12 +145,51 @@ impl LongInput {
         names.then(|| folder.join(format!("{id}.txt")))
     }
 
-    /// Whether the command line holds a call of `co pr take`, by whatever name it calls the program.
-    fn takes_a_review(&self) -> bool {
+    /// Whether the command line holds a call of `co pr take`, by whatever name it calls the program, or of `co code`.
+    fn prints_whole(&self) -> bool {
         let line = self.tool_input.command.as_deref().unwrap_or_default();
         let words = ToolInput::split(line).filter(|word| !word.is_empty());
         let words: Vec<&str> = words.collect();
-        words.windows(2).any(|two| two == ["pr", "take"])
+        let is_co = |word: &str| word.rsplit('/').next() == Some("co") || word == "$CO";
+        words
+            .windows(2)
+            .any(|two| two == ["pr", "take"] || (is_co(two[0]) && two[1] == "code"))
+    }
+}
+
+impl SeenPart {
+    /// The parts of reviews that stand whole in the answer that the hook's input `text` tells of; none where Claude Code
+    /// wrote the output to a file, or where the transcript has no length.
+    pub(crate) fn all(text: &str) -> Vec<SeenPart> {
+        if !text.contains(LINE.0) {
+            return Vec::new();
+        }
+        let Ok(input) = serde_json::from_str::<LongInput>(text) else {
+            return Vec::new();
+        };
+        if input.tool_name != "Bash"
+            || input.hook_event_name != Event::PostToolUse
+            || input.tool_response.0.contains_key(Answered::FILE)
+            || !input.prints_whole()
+        {
+            return Vec::new();
+        }
+        let output = input.tool_response.printed().unwrap_or_default();
+        // Without it the next take would have to read a transcript of any length from its start.
+        let Ok(length) = fs::metadata(&input.transcript_path).map(|of| of.len()) else {
+            return Vec::new();
+        };
+        let marks = SeenPart::marks(&output).into_iter();
+        marks.map(|mark| SeenPart { mark, length }).collect()
+    }
+
+    /// The marks of the parts of reviews that stand whole in `output`.
+    pub(crate) fn marks(output: &str) -> Vec<String> {
+        let parts = Whole::all(output).into_iter().filter_map(|part| {
+            let (_, review) = output.get(part)?.split_once('\n')?;
+            Some(mark(review))
+        });
+        parts.collect()
     }
 }
 
@@ -175,7 +219,7 @@ impl Long {
         }
         let file = input.file()?;
         let output = input.tool_response.printed()?;
-        let whole = match input.takes_a_review() {
+        let whole = match input.prints_whole() {
             true => Whole::all(&output),
             false => Vec::new(),
         };

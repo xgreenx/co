@@ -21,6 +21,7 @@ use co_cli::cmd::slack::{
 };
 use co_core::{
     ChatTaskId,
+    Chatted,
     Clock as _,
     KeptBack,
     PrLinked,
@@ -167,6 +168,43 @@ fn only_a_tasks_lead_and_the_manager_speak_in_its_thread() -> Outcome {
     Ok(())
 }
 
+/// Break: name a message of a task that took several by its number alone, which is let go after a month.
+#[test]
+fn a_row_names_the_message_whose_work_it_does() -> Outcome {
+    let desk = Desk::open()?;
+    let id = desk.office.opens(&message(1))?.to_string();
+    desk.tasks().hand(&words(ADA, 2, 2, "Paint the wall"))?;
+    let handed = desk.tasks().file.read()?;
+    let second = handed.given().last().ok_or("nobody gave it")?.id;
+    let of_wall = Chatted {
+        row: Some("Wall".to_owned()),
+        ..handed.chatted(second)?
+    };
+    desk.office.writes(&id, of_wall)?;
+    let refused = desk.says(MANAGER, &id, "Blue?")?.ok_or("it was said")?;
+    assert!(refused.contains(&format!("{id}/<row>")), "{refused}");
+    let door = format!("{id}/Door");
+    assert_eq!(
+        desk.says(MANAGER, &door, "Blue?")?,
+        Some(format!("nobody named {door} for a message of the chat."))
+    );
+    assert_eq!(desk.says(MANAGER, &format!("{id}/Wall"), "Blue?")?, None);
+    let threads: Vec<_> = desk
+        .hears()?
+        .into_iter()
+        .filter_map(|what| match what {
+            NewsKind::Task(TaskNews {
+                thread,
+                kind: TaskNewsKind::Says { .. },
+                ..
+            }) => Some(thread),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(threads, [message(2)]);
+    Ok(())
+}
+
 /// Break: leave the check to the application, whose refusal no member sees.
 #[test]
 fn words_that_may_not_leave_are_refused_to_whoever_says_them() -> Outcome {
@@ -278,7 +316,7 @@ fn a_task_the_manager_drops_ends_and_its_thread_hears_it() -> Outcome {
     let refused = desk.office.opens(&message(1)).err().ok_or("it opened")?;
     assert_eq!(refused.to_string(), dropped);
     let more = desk.tasks().hand(&words(ADA, 2, 1, "In blue"))?;
-    assert_eq!(more, Handover::Over);
+    assert_eq!(more, Some(Handover::Over));
 
     let open = Desk::open()?;
     let id = open.office.opens(&message(1))?;

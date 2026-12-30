@@ -40,6 +40,10 @@ use super::{
     },
     here::Built,
     next::LAST_CALL,
+    notes::{
+        Behind,
+        Kept,
+    },
     pin::{
         LOCKED,
         PIN,
@@ -185,6 +189,8 @@ pub struct Proofs<'a> {
     github: &'a dyn GitHub,
     /// The folder of the trials, one for each commit.
     versions: Versions,
+    /// The history of co's repository, beside them.
+    kept: Kept<'a>,
 }
 
 impl<'a> Proofs<'a> {
@@ -199,21 +205,21 @@ impl<'a> Proofs<'a> {
             main: GitIn::of(main, env),
             github,
             versions: Versions::of(builds),
+            kept: Kept::of(main, env, builds),
         }
     }
 }
 
 impl Proofs<'_> {
     /// Refused unless `head`, the request of a version, is still right just before it merges: it is the commit that the
-    /// version's trial on this machine passed, it changes the pin alone, what it pins is sound, and the version before it
-    /// passed its look.
+    /// version's trial on this machine passed, it changes the pin alone, what it pins is sound and does not lie behind
+    /// what main names, and the version before it passed its look.
     pub fn merges(&self, head: &Sha) -> Result<(), Refusal> {
         let commit = self.pin(head)?.source();
-        if self.tried(&commit)?.is_none_or(|tried| tried.head != *head) {
-            return Err(Refusal::new(format!(
-                "no trial of this machine passed {head}"
-            )));
-        }
+        let tried = self.tried(&commit)?.filter(|tried| tried.head == *head);
+        let tried = tried.ok_or_else(|| {
+            Refusal::new(format!("no trial of this machine passed {head}"))
+        })?;
         let changed = self.main.git(&[
             "diff",
             "--name-only",
@@ -232,6 +238,14 @@ impl Proofs<'_> {
             return Err(Refusal::new(format!(
                 "{head} was tried over another version than main names now"
             )));
+        }
+        let named = self.pin(&ORIGIN_MAIN)?.source();
+        if !tried.back && self.kept.is_behind(&commit, &named)? {
+            return Err(Behind {
+                version: commit,
+                named,
+            }
+            .into());
         }
         if let Some(before) = self.unwatched(head)? {
             return Err(Refusal::new(format!(

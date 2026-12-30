@@ -39,8 +39,8 @@ use co_messages::{
     messages::room::Room,
     msg::{
         asleep::Sleepers,
-        begun::Begun,
         delivered::Deliveries,
+        due::Dues,
         question::{
             Deciding,
             Questioning,
@@ -75,7 +75,6 @@ use co_usage::{
 use co_watch::{
     appapprovals::ApprovalNews,
     callersindex::{
-        Compiles,
         IndexHeard,
         IndexNews,
     },
@@ -101,7 +100,10 @@ use co_watch::{
         DockerHeard,
         DockerKeep,
     },
-    duty::news::BellNews,
+    duty::news::{
+        Bell,
+        BellNews,
+    },
     fencetests::ChecksNews,
     followmain::MainNews,
     headchecks::HeadChecks,
@@ -136,9 +138,14 @@ use super::{
     deciding::LedgerDecides,
     hearing::StoreHearing,
     now::Now,
+    opening::{
+        OwnSeat,
+        WithOwnSeat,
+    },
     pressing::LiveLines,
     readies::Readies,
     removable::LockedPaths,
+    ringer::OwnRinger,
 };
 use crate::{
     cmd::{
@@ -175,6 +182,8 @@ pub struct Common<'d> {
     pub clock: Arc<SystemClock>,
     /// What names the member behind a request.
     pub identify: Arc<dyn Identify>,
+    /// The member in whose place the daemon runs a command.
+    pub own_seat: OwnSeat,
     /// Whose session runs a process.
     pub callers: Callers,
     /// What each session was delivered and may not have read.
@@ -183,12 +192,12 @@ pub struct Common<'d> {
     pub hearing: Arc<StoreHearing>,
     /// Which members sleep.
     pub sleepers: Sleepers,
+    /// What rings and wakes the members; none for a daemon that does not.
+    pub ringer: Option<OwnRinger>,
     /// What the routes have read of GitHub to tell which earlier verdicts count.
     pub carry: Arc<KeptCarry>,
     /// The judge of what the owner's page shows.
     pub screens: Arc<StoreScreens>,
-    /// Which asks their members have begun, as each tool call's `msg.post` marks them.
-    pub begun: Arc<Begun>,
     /// The owner's words from the page.
     pub words: Arc<Words>,
     /// What came from the chat.
@@ -228,7 +237,7 @@ pub struct Common<'d> {
     /// What it heard, for the duty.
     pub indexes_heard: IndexHeard,
     /// What makes those indexes, for the duty and for what is about to be pushed.
-    pub compiler: Arc<dyn Compiles>,
+    pub compiler: Arc<AwayCompiler>,
     /// What hears that GitHub ended the tests of a run on its Mac; none where the queue's folder can't be had.
     pub hosted: Option<Arc<HostedNews>>,
     /// What it heard, for the duty.
@@ -245,6 +254,10 @@ pub struct Common<'d> {
     pub main: Arc<MainNews>,
     /// What it heard, for the duty.
     pub main_heard: BellNews,
+    /// Rings when a chat's next piece begins, whose conversation is exchanged.
+    pub next: Bell,
+    /// What it heard, for the duty.
+    pub next_heard: BellNews,
     /// What hears of a pull request with a merge line, and what puts a merge on the owner's list.
     pub offers: OfferNews,
     /// The same for the lines that merge by themselves: each duty takes what it hears.
@@ -257,6 +270,8 @@ pub struct Common<'d> {
     pub calls: CallNews,
     /// Their open seats, by which an ask by hand is refused.
     pub board: CallBoard,
+    /// Held while who runs which action is read, by [`Runs::turn`](co_messages::msg::runs::Runs::turn).
+    pub runs_turn: Arc<Mutex<()>>,
     /// The drafts of the designs.
     pub drafts: Arc<DraftBox>,
     /// The judge of how many requests are open, for who opens one more and for the duty.
@@ -302,6 +317,7 @@ impl<'d> Common<'d> {
         let (proven, proven_heard) =
             ChecksNews::of(PROGRAM_REPOSITORY.parse()?, Commit::checks());
         let (main, main_heard) = MainNews::of(REPOSITORY.parse()?);
+        let (next, next_heard) = Bell::hung();
         let clock = Arc::new(SystemClock);
         let line = Arc::new(PlaceLine::open(
             daemon.home.state_dir(&daemon.id).join(PlaceLine::FILE),
@@ -317,6 +333,14 @@ impl<'d> Common<'d> {
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone())
             .keeping(daemon.saved_reads())
             .knowing(sleepers.clone());
+        let dues = Dues {
+            room: Arc::clone(&room),
+            staff: Arc::clone(&staff) as _,
+            sleepers: sleepers.clone(),
+            clock: clock.clone(),
+        };
+        let ringer = OwnRinger::of(daemon, &staff, dues);
+        let own_seat = OwnSeat::default();
         let callers = Callers {
             records: SessionRecords(daemon.home.claude_sessions()),
             launchers: LauncherRoots::of(&daemon.home, Arc::new(System::default())),
@@ -415,6 +439,7 @@ impl<'d> Common<'d> {
             }),
         });
         Ok(Common {
+            runs_turn: Arc::default(),
             waiting: Arc::new(Waiting::of(
                 &BOARD_ACCOUNTS,
                 Arc::clone(&room),
@@ -437,7 +462,11 @@ impl<'d> Common<'d> {
             written: Arc::default(),
             ledger: Arc::new(KeptLedger::of(Arc::clone(daemon.store.reading()))),
             tally: Arc::new(tally),
-            identify: Arc::new(Walk::of(callers.clone(), staff.clone())),
+            identify: Arc::new(WithOwnSeat {
+                seat: own_seat.clone(),
+                others: Arc::new(Walk::of(callers.clone(), staff.clone())),
+            }),
+            own_seat,
             callers,
             deliveries: Arc::new(deliveries),
             runs: Arc::new(runs),
@@ -482,6 +511,8 @@ impl<'d> Common<'d> {
             proven_heard,
             main: Arc::new(main),
             main_heard,
+            next,
+            next_heard,
             offers: OfferNews::of(Arc::clone(&room)),
             merges: OfferNews::of(Arc::clone(&room)),
             approvals: ApprovalNews::of(Arc::clone(&room)),
@@ -500,8 +531,8 @@ impl<'d> Common<'d> {
             clock,
             hearing: Arc::new(hearing),
             sleepers,
+            ringer,
             screens,
-            begun: Arc::default(),
             disk,
             daemon,
         })

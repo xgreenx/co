@@ -187,7 +187,7 @@ fn the_requests_of_a_taken_row_are_those_of_the_repository_it_was_taken_for() {
         row: "Oven".to_owned(),
         repos: added.repos.clone(),
         word: None,
-        goes_on: false,
+        leaves: None,
         said: TakeSaid::default(),
     };
     for (by, body) in [

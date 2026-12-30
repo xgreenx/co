@@ -1,7 +1,10 @@
 //! The writer's own session, where the lines a note rests on stand.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     io,
     path::{
@@ -31,6 +34,7 @@ use super::answers::{
 use crate::cmd::hook::heard::{
     Missed,
     Step,
+    Transcripts,
 };
 
 /// Stands in the command that proposes a note, whose text holds every line the note quotes.
@@ -88,6 +92,10 @@ pub struct Around {
     step: Vec<String>,
     after: Vec<String>,
 }
+
+/// Steps of the members' sessions, by their sessions and then by their entries.
+#[derive(Debug, Default)]
+pub struct Steps<'p>(BTreeMap<&'p str, BTreeMap<&'p str, Around>>);
 
 impl<'s> Sought<'s> {
     /// Looks for `quote` too, best where `event` happens.
@@ -181,33 +189,80 @@ impl Witness {
     }
 }
 
-impl Around {
-    /// The step at `entry` of `session`, whose transcript is under `projects`; none when no such step is kept.
-    pub fn entry(
-        projects: &Path,
-        session: &str,
-        entry: &str,
-    ) -> io::Result<Option<Around>> {
-        let Ok(id) = session.parse::<SessionId>() else {
-            return Ok(None);
-        };
-        let Some(transcript) = Transcript::of_session(projects, &id)? else {
-            return Ok(None);
-        };
-        let mut around = Around::default();
-        let mut passed = false;
-        Step::each(transcript.path(), |step| {
-            if step.entry == entry {
-                // An entry holds the answer of each call made at once.
-                around.step.extend(step.said);
-                passed = true;
-            } else if !passed {
-                around.before = step.said;
-            } else if around.after.is_empty() {
-                around.after = step.said;
+impl<'p> Steps<'p> {
+    /// Those at `places`, each a session and an entry of its conversation, which lies among `transcripts`. A place whose step
+    /// is not kept is left out. Each transcript is searched once for all of them.
+    pub fn of(
+        transcripts: &Transcripts,
+        places: impl IntoIterator<Item = (&'p str, &'p str)>,
+    ) -> io::Result<Steps<'p>> {
+        let mut sessions: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        for (session, entry) in places {
+            sessions.entry(session).or_default().insert(entry);
+        }
+        let mut steps: BTreeMap<&str, BTreeMap<&str, Around>> = BTreeMap::new();
+        let mut missing: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for (session, entries) in sessions {
+            let Ok(id) = session.parse::<SessionId>() else {
+                continue;
+            };
+            let own = Transcript::of_session(&transcripts.projects, &id)?;
+            let own = own.map(|own| Around::read(own.path(), &entries));
+            let own = own.transpose()?.unwrap_or_default();
+            for entry in entries {
+                if !own.contains_key(entry) {
+                    missing.entry(entry).or_default().push(session);
+                }
             }
+            steps.insert(session, own);
+        }
+        let wanted = missing.keys().copied().collect();
+        for (path, mut named) in transcripts.of_steps(&wanted)? {
+            named.retain(|entry| missing.contains_key(entry));
+            if named.is_empty() {
+                continue;
+            }
+            for (entry, around) in Around::read(&path, &named)? {
+                for session in missing.remove(entry).unwrap_or_default() {
+                    let steps = steps.entry(session).or_default();
+                    steps.insert(entry, around.clone());
+                }
+            }
+        }
+        Ok(Steps(steps))
+    }
+
+    /// The step at `entry` of `session`; none when no such step is kept.
+    pub fn at(&self, session: &str, entry: &str) -> Option<&Around> {
+        self.0.get(session)?.get(entry)
+    }
+}
+
+impl Around {
+    /// The steps at `entries` of the `transcript`, by their entries, without those that it does not hold.
+    fn read<'e>(
+        transcript: &Path,
+        entries: &BTreeSet<&'e str>,
+    ) -> io::Result<BTreeMap<&'e str, Around>> {
+        let mut found: BTreeMap<&str, Around> = BTreeMap::new();
+        let mut last = Vec::new();
+        Step::each(transcript, |step| {
+            for (entry, around) in &mut found {
+                if step.entry != *entry && around.after.is_empty() {
+                    around.after.clone_from(&step.said);
+                }
+            }
+            if let Some(entry) = entries.get(&*step.entry) {
+                let around = found.entry(entry).or_insert_with(|| Around {
+                    before: last.clone(),
+                    ..Around::default()
+                });
+                // An entry holds the answer of each call made at once.
+                around.step.extend_from_slice(&step.said);
+            }
+            last = step.said;
         })?;
-        Ok(passed.then_some(around))
+        Ok(found)
     }
 
     /// It with the texts `screen` leaves out said so.

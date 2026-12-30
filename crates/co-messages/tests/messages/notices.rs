@@ -1,4 +1,4 @@
-//! `msg.handover`, `msg.sized` and `msg.unpublished` through their handler: the ringer's and the publisher's notices
+//! What the ringer has others told, and `msg.unpublished` through its handler: the ringer's and the publisher's notices
 //! from `co-watch`, written by the daemon from the facts it checks, as Python's watcher writes them; and the watcher's
 //! own messages its timed duties send.
 
@@ -19,6 +19,7 @@ use co_core::{
     Clock,
     CompanySession,
     Limit,
+    Minute,
     Never,
     StaffLimits,
     daemon::{
@@ -47,24 +48,12 @@ use co_fixtures::{
 };
 use co_messages::{
     envelope::{
-        HandedOver,
-        HandoverAsk,
-        HandoverRoute,
-        LimitedAsk,
-        LimitedRoute,
         MergeAsk,
         MessageId,
         Recipient,
         SentTo,
-        SizedAsk,
-        SizedRoute,
-        UnheardAsk,
-        UnheardRoute,
         UnpublishedAsk,
         UnpublishedRoute,
-        UnwokenAsk,
-        UnwokenRoute,
-        WOKEN_LIMIT,
     },
     members::Reach,
     messages::{
@@ -83,11 +72,18 @@ use co_messages::{
         room::Room,
     },
     msg::notices::{
+        EndedWake,
+        LargeWake,
         NoticeError,
+        TellsWakes as _,
+        UncalledChat,
+        UnheardOf,
+        Unstarted,
         WakeNotices,
         WatcherSends,
     },
 };
+use co_session::session::SessionId;
 use co_store::{
     called::called,
     publish::{
@@ -196,6 +192,7 @@ fn sent(n: u32, sender: &str, to: &str, at: At) -> Sent {
         offer: false,
         wake: None,
         about: None,
+        from: None,
         teller: None,
     }
 }
@@ -213,9 +210,9 @@ fn history() -> Vec<Record> {
     ]
 }
 
-/// A hand-over ask for `member`'s wake for `woken`, started at `since`.
-fn ask(member: &str, woken: &[u32], since: At) -> HandoverAsk {
-    HandoverAsk {
+/// `member`'s wake for `woken`, started at `since`, which ended.
+fn ask(member: &str, woken: &[u32], since: At) -> EndedWake {
+    EndedWake {
         member: session(member),
         woken: woken.iter().map(|&n| id(n)).collect(),
         since,
@@ -364,7 +361,8 @@ fn a_handover_names_the_woken_messages_and_what_the_member_sent_since() {
     let desk = Desk::new();
     let reply = desk.reply();
     let answer = desk
-        .wire::<HandoverRoute>(&ask(ME, &[1, 2], since()))
+        .notices
+        .handover(ask(ME, &[1, 2], since()))
         .unwrap_or_else(|why| panic!("{why}"));
     assert_eq!(answer.sent, [reply]);
     assert_eq!(answer.notice.to, [recipient(ME, "me")]);
@@ -422,69 +420,14 @@ fn a_reopened_mailroom_hands_over_what_its_own_log_holds() {
     assert_eq!(answer.sent, [reply]);
 }
 
-/// A start ahead of now, one before any message to or from the member, and a member the staff does not name are each
-/// refused with their own error, and log nothing; a start at the member's first message is in reach. Breaks: no check
-/// of a start ahead; `known_by` always true (the start before answered).
+/// Break: log a notice to somebody who is no member.
 #[test]
-fn a_handover_is_refused_for_a_start_out_of_reach_or_a_stranger() {
+fn a_stranger_s_wake_is_handed_over_to_nobody() {
     let desk = Desk::new();
-    let first = since() - minutes(60);
     let seq = desk.seq();
-    assert!(matches!(
-        desk.notices
-            .handover(ask(ME, &[1], now() + Duration::from_secs(1))),
-        Err(NoticeError::Ahead { .. })
-    ));
-    assert!(matches!(
-        desk.notices.handover(ask(ME, &[1], first - Duration::from_secs(1))),
-        Err(NoticeError::Before { member, .. }) if member.as_str() == ME
-    ));
     assert!(matches!(
         desk.notices.handover(ask(STRANGER, &[1], since())),
         Err(NoticeError::NoMember(member)) if member.as_str() == STRANGER
-    ));
-    assert_eq!(desk.seq(), seq);
-    assert!(
-        desk.notices.handover(ask(ME, &[1], first)).is_ok(),
-        "a start at the first message is in reach"
-    );
-    assert_eq!(desk.seq(), seq + 1);
-}
-
-/// A woken list that names nothing, more than [`WOKEN_LIMIT`] messages, one message twice, or a message that is not the
-/// member's is refused, and logs nothing; [`WOKEN_LIMIT`] messages pass the bound. Breaks: no duplicate check; no
-/// limit; `received` always true (M-0003 and M-0999 named).
-#[test]
-fn a_handover_is_refused_for_woken_messages_out_of_bounds_or_not_the_member_s() {
-    let desk = Desk::new();
-    let seq = desk.seq();
-    let many = |n: u32| (1000..1000 + n).collect::<Vec<u32>>();
-    assert!(matches!(
-        desk.notices.handover(ask(ME, &[], since())),
-        Err(NoticeError::NoWoken)
-    ));
-    assert!(matches!(
-        desk.notices.handover(ask(ME, &many(201), since())),
-        Err(NoticeError::TooMany(201))
-    ));
-    let at_limit = desk
-        .notices
-        .handover(ask(ME, &many(WOKEN_LIMIT as u32), since()));
-    assert!(
-        matches!(at_limit, Err(NoticeError::NotTo { .. })),
-        "{at_limit:?}"
-    );
-    assert!(matches!(
-        desk.notices.handover(ask(ME, &[1, 2, 1], since())),
-        Err(NoticeError::Twice(twice)) if twice == id(1)
-    ));
-    assert!(matches!(
-        desk.notices.handover(ask(ME, &[1, 3], since())),
-        Err(NoticeError::NotTo { id: not, .. }) if not == id(3)
-    ));
-    assert!(matches!(
-        desk.notices.handover(ask(ME, &[999], since())),
-        Err(NoticeError::NotTo { id: not, .. }) if not == id(999)
     ));
     assert_eq!(desk.seq(), seq);
 }
@@ -513,13 +456,14 @@ fn a_taken_over_wake_is_handed_over_as_python_s_watcher_does() {
     assert_eq!(notice.to, [ME]);
 }
 
-/// The managers are told of a wake past the window, in digit groups, from `co-watch`; a count at the window itself, or
-/// a stranger, is refused. Breaks: `tokens < limit` (the count at the window posted); or begin a turn of theirs for it.
+/// The managers are told of a wake past the window, in digit groups, from `co-watch`; a stranger is
+/// refused. Break: begin a turn of theirs for it.
 #[test]
 fn sized_tells_the_managers_of_a_wake_past_the_window() {
     let desk = Desk::new();
     let told: SentTo = desk
-        .wire::<SizedRoute>(&SizedAsk {
+        .notices
+        .sized(LargeWake {
             member: session(ME),
             tokens: 1_234_567,
             limit: 600_000,
@@ -543,18 +487,7 @@ fn sized_tells_the_managers_of_a_wake_past_the_window() {
         (WATCHER, "manager", true, Wake::Ride)
     );
     assert!(matches!(
-        desk.notices.sized(SizedAsk {
-            member: session(ME),
-            tokens: 600_000,
-            limit: 600_000,
-        }),
-        Err(NoticeError::Small {
-            tokens: 600_000,
-            limit: 600_000,
-        })
-    ));
-    assert!(matches!(
-        desk.notices.sized(SizedAsk {
+        desk.notices.sized(LargeWake {
             member: session(STRANGER),
             tokens: 1_234_567,
             limit: 600_000,
@@ -575,21 +508,18 @@ fn unwoken_tells_the_leads_of_a_failed_wake() {
         directory: Arc::new(directory),
     }));
     let told: SentTo = desk
-        .wire::<UnwokenRoute>(&UnwokenAsk {
-            member: session(ME),
-        })
+        .notices
+        .unwoken(&session(ME))
         .unwrap_or_else(|why| panic!("{why}"));
     assert_eq!(told.to, [recipient(LEAD, "lead-1")]);
     let notice = desk.room.logged(told.id);
     assert_eq!(
         notice.text,
-        "The wake of me (local_me) failed, so its messages wait. The ringer's log holds the reason, at `the wake \
+        "The wake of me (local_me) failed, so its messages wait. The daemon's log holds the reason, at `the wake \
          failed`. It is woken again every ten minutes. While wakes go on failing for that reason, no other is told."
     );
     assert_eq!((notice.sender.as_str(), notice.notice), (WATCHER, true));
-    let stranger = desk.notices.unwoken(UnwokenAsk {
-        member: session(STRANGER),
-    });
+    let stranger = desk.notices.unwoken(&session(STRANGER));
     assert!(matches!(stranger, Err(NoticeError::NoMember(_))));
 }
 
@@ -599,11 +529,90 @@ fn unwoken_tells_the_managers_of_a_company_without_a_lead() {
     let desk = Desk::new();
     let told = desk
         .notices
-        .unwoken(UnwokenAsk {
-            member: session(ME),
-        })
+        .unwoken(&session(ME))
         .unwrap_or_else(|why| panic!("{why}"));
     assert_eq!(told.to, [recipient(BOSS, "manager")]);
+}
+
+/// The managers are told of a chat that no call started; a stranger's is refused. Break: address the leads.
+#[test]
+fn uncalled_tells_the_managers_of_a_chat_that_did_not_start() {
+    let desk = Desk::new();
+    let told: SentTo = desk
+        .notices
+        .uncalled(&chat(ME))
+        .unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(told.to, [recipient(BOSS, "manager")]);
+    let notice = desk.room.logged(told.id);
+    assert_eq!(
+        notice.text,
+        "The chat of me (local_me) has no process, and no call through another chat started it. Its messages wake it \
+         without a window until it runs again. Open it in the app: what it shows there is the reason."
+    );
+    assert_eq!(
+        (notice.sender.as_str(), notice.notice, notice.wakes()),
+        (WATCHER, true, Wake::Now)
+    );
+    let stranger = desk.notices.uncalled(&chat(STRANGER));
+    assert!(matches!(stranger, Err(NoticeError::NoMember(_))));
+}
+
+/// The chat of `member`, of which nothing else is known.
+fn chat(member: &str) -> UncalledChat {
+    UncalledChat {
+        member: session(member),
+        since: None,
+        why: None,
+    }
+}
+
+/// Break: name neither the conversation that the chat opens nor since when.
+#[test]
+fn uncalled_says_since_when_and_why_the_chat_does_not_start() {
+    let opens: SessionId = "11111111-1111-4111-8111-111111111111".parse().unwrap();
+    let runs: SessionId = "22222222-2222-4222-8222-222222222222".parse().unwrap();
+    let gone = Unstarted::Gone {
+        opens: opens.clone(),
+    };
+    let elsewhere = Unstarted::Elsewhere {
+        opens: opens.clone(),
+        runs: runs.clone(),
+    };
+    let cases = [
+        (
+            gone,
+            format!(
+                "no call through another chat started it: it opens the conversation {opens}, of which no history lies on \
+                 this machine."
+            ),
+        ),
+        (
+            elsewhere,
+            format!(
+                "nothing calls it: it opens the conversation {opens}, and its member goes on in {runs}."
+            ),
+        ),
+    ];
+    for (why, words) in cases {
+        let desk = Desk::new();
+        let since = "2026-12-30T12:47:38Z".parse::<Timestamp>().unwrap();
+        let told = desk
+            .notices
+            .uncalled(&UncalledChat {
+                member: session(ME),
+                since: Some(since.into()),
+                why: Some(why),
+            })
+            .unwrap_or_else(|why| panic!("{why}"));
+        assert_eq!(
+            desk.room.logged(told.id).text,
+            format!(
+                "The chat of me (local_me) has no process since {} UTC, and {words} Its messages wake it without a window \
+                 until it runs again.",
+                Minute::from(At::from(since))
+            )
+        );
+    }
 }
 
 /// A member its plan's limit stopped is told to go on, in a notice from `co-watch` that prompts it; a stranger is
@@ -612,9 +621,8 @@ fn unwoken_tells_the_managers_of_a_company_without_a_lead() {
 fn limited_tells_the_member_to_go_on() {
     let desk = Desk::new();
     let told: SentTo = desk
-        .wire::<LimitedRoute>(&LimitedAsk {
-            member: session(ME),
-        })
+        .notices
+        .limited(&session(ME))
         .unwrap_or_else(|why| panic!("{why}"));
     assert_eq!(told.to, [recipient(ME, "me")]);
     let notice = desk.room.logged(told.id);
@@ -630,9 +638,7 @@ fn limited_tells_the_member_to_go_on() {
     };
     assert!(desk.room.read(prompts));
     assert!(matches!(
-        desk.notices.limited(LimitedAsk {
-            member: session(STRANGER)
-        }),
+        desk.notices.limited(&session(STRANGER)),
         Err(NoticeError::NoMember(_))
     ));
 }
@@ -648,7 +654,8 @@ fn unheard_tells_each_sender_of_its_unread_messages() {
         .mark_read(ME, &[read], now())
         .unwrap_or_else(|e| panic!("{e}"));
     let told = desk
-        .wire::<UnheardRoute>(&UnheardAsk {
+        .notices
+        .unheard(UnheardOf {
             member: session(ME),
             ids: vec![first, read, second, boss, watcher, stranger],
         })
@@ -675,26 +682,6 @@ fn unheard_tells_each_sender_of_its_unread_messages() {
         ],
         "not of {unasked}, which was not asked"
     );
-}
-
-/// A refusal reaches the peer as the route's refusal, naming why.
-#[test]
-fn a_refused_notice_reaches_the_peer_with_its_reason() {
-    let desk = Desk::new();
-    let refused = desk.wire::<SizedRoute>(&SizedAsk {
-        member: session(ME),
-        tokens: 5,
-        limit: 350_000,
-    });
-    assert_eq!(
-        refused,
-        Err(
-            "5 tokens is no large context: the notice is for more than 350000".to_owned()
-        )
-    );
-    let answer: Result<HandedOver, String> =
-        desk.wire::<HandoverRoute>(&ask(ME, &[3], since()));
-    assert_eq!(answer, Err("M-0003 is no message to local_me".to_owned()));
 }
 
 /// The watcher's notice prompts its recipient as Python's ring of it did: a wait of mine parked on the room ends with

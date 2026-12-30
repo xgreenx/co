@@ -19,6 +19,7 @@ use std::{
 use co_core::{
     At,
     Build,
+    DEVELOPER,
     MANAGER,
     Refusal,
     Sha,
@@ -27,7 +28,10 @@ use co_core::{
 use co_messages::{
     members::KeptStaff,
     messages::{
-        record::Wake,
+        record::{
+            Matter,
+            Wake,
+        },
         room::{
             Part,
             Room,
@@ -43,6 +47,14 @@ use co_run::{
     Runs,
     Seen,
     State,
+    What,
+};
+use co_store::{
+    action::{
+        Act,
+        Action,
+    },
+    order::Subtask,
 };
 use co_sys::Load;
 use jiff::{
@@ -59,6 +71,7 @@ use crate::{
         Duty,
         STORE_REST,
         Tell,
+        To,
     },
     listed::FirstFew,
 };
@@ -148,6 +161,40 @@ impl RunEnds {
         (&what.owner, &what.clone, what.commit.as_ref())
     }
 
+    /// The piece of work that `what` was started from: its asker's chat worked on it, or its asker named its row. None where
+    /// neither is known.
+    fn piece(what: &What) -> Option<Action> {
+        let from = what.action.as_ref().and_then(|action| action.parse().ok());
+        from.or_else(|| {
+            let row = Subtask {
+                task: what.task.clone()?,
+                row: what.row.clone()?,
+            };
+            Some(Action::work(DEVELOPER, row))
+        })
+    }
+
+    /// `texts` to `owner`, of the runs that were started from `piece`, where they wait for whoever works on it.
+    fn tell(
+        (owner, piece): (String, Option<Action>),
+        texts: &[String],
+        wake: Wake,
+    ) -> Tell {
+        let row = piece.as_ref().and_then(|piece| match &piece.act {
+            Act::Work(row) => Some(row.clone()),
+            _ => None,
+        });
+        let to = match (piece, &row) {
+            (_, Some(row)) => To::piece(owner, [row.clone()]),
+            (Some(piece), None) => To::action(owner, piece),
+            (None, None) => To::from(owner),
+        };
+        Tell {
+            of: row.map(Matter::Row),
+            ..Tell::notice(to, texts.join("\n\n"), wake)
+        }
+    }
+
     /// What the owner of a hold reads once its turn came.
     fn began(entry: &Entry, started: At) -> String {
         let end = entry
@@ -174,7 +221,7 @@ impl RunEnds {
     }
 
     /// What the owner of a run reads that has had the lane of the short ones for `minutes`, with `behind` runs waiting.
-    fn hangs(entry: &Entry, minutes: i64, behind: usize) -> String {
+    fn hangs(&self, entry: &Entry, minutes: i64, behind: usize) -> String {
         let id = entry.id;
         let behind = match behind {
             1 => "1 run waits".to_owned(),
@@ -182,7 +229,8 @@ impl RunEnds {
         };
         format!(
             "**Run {id} may hang:** it has had the short lane for {minutes} minutes, and {behind} behind it. Look at \
-             its output, and end it if it hangs: `co run out {id} --because …`."
+             its output, {}, and end it if it hangs: `co run out {id} --because …`.",
+            self.runs.log(id).display()
         )
     }
 
@@ -205,7 +253,7 @@ impl RunEnds {
         unread: &BTreeSet<u64>,
         told: &mut RunEndsTold,
         now: Timestamp,
-    ) -> Vec<(&'s String, String)> {
+    ) -> Vec<(&'s What, String)> {
         told.usual.retain(|id, _| {
             unread.contains(id) || open.iter().any(|seen| seen.entry.id == *id)
         });
@@ -237,7 +285,7 @@ impl RunEnds {
                     load.unwrap_or_default(),
                     self.runs.log(*id).display()
                 );
-                slow.push((&what.owner, text));
+                slow.push((what, text));
             }
         }
         slow
@@ -415,33 +463,19 @@ impl Duty for RunEnds {
         let slow = self.slow(&open, &unread, told, now);
         let anew = RunEnds::compiled_anew(ended.iter().copied());
         let server = RunEnds::slow_server(open.iter().chain(&over), told);
-        // A session that a task names and the staff never hired, such as the first one of a new company, hears at its
-        // session, which no name of the staff stands for.
         let directory = self.staff.members()?.directory;
-        let session = |owner: &str| {
-            let mut named = directory.names.iter();
-            named
-                .find(|(session, name)| *session == owner || *name == owner)
-                .map(|(session, _)| session.clone())
-        };
         let mut tells: Vec<Tell> = self.staff.read(|_, roster| {
             let began = begun.iter().filter(|(id, _)| !told.begun.contains(id)).map(
                 |(_, (entry, started))| {
-                    (
-                        &entry.what.owner,
-                        RunEnds::began(entry, *started),
-                        Wake::Now,
-                    )
+                    (&entry.what, RunEnds::began(entry, *started), Wake::Now)
                 },
             );
             let hangs = long.iter().filter(|(id, _)| !told.long.contains(id));
             let hangs = hangs.map(|(_, (entry, minutes))| {
-                let text = RunEnds::hangs(entry, *minutes, behind);
-                (&entry.what.owner, text, Wake::Now)
+                let text = self.hangs(entry, *minutes, behind);
+                (&entry.what, text, Wake::Now)
             });
-            let slow = slow
-                .into_iter()
-                .map(|(owner, text)| (owner, text, Wake::Now));
+            let slow = slow.into_iter().map(|(what, text)| (what, text, Wake::Now));
             let over = ended.iter().chain(&pushes).copied();
             let over = over.filter_map(|seen| {
                 let owner = &seen.entry.what.owner;
@@ -450,21 +484,23 @@ impl Duty for RunEnds {
                     true => Wake::Ride,
                     false => Wake::Now,
                 };
-                Some((owner, self.told(seen)?, wake))
+                Some((&seen.entry.what, self.told(seen)?, wake))
             });
-            let mut texts: BTreeMap<String, (Vec<String>, Wake)> = BTreeMap::new();
+            // What is of one piece is one message, which waits there.
+            let mut texts: BTreeMap<(String, Option<Action>), (Vec<String>, Wake)> =
+                BTreeMap::new();
             let addressed = began.chain(hangs).chain(slow).chain(over).filter_map(
-                |(owner, text, wake)| {
+                |(what, text, wake)| {
+                    let owner = &what.owner;
                     let address = match roster.member(owner) {
                         Some(_) => owner.clone(),
-                        None => session(owner)?,
+                        None => directory.hears(owner)?.to_owned(),
                     };
-                    Some((address, text, wake))
+                    Some(((address, RunEnds::piece(what)), text, wake))
                 },
             );
-            for (address, text, wake) in addressed {
-                let (told, wakes) =
-                    texts.entry(address).or_insert((Vec::new(), Wake::Ride));
+            for (to, text, wake) in addressed {
+                let (told, wakes) = texts.entry(to).or_insert((Vec::new(), Wake::Ride));
                 told.push(text);
                 if wake == Wake::Now {
                     *wakes = Wake::Now;
@@ -472,9 +508,7 @@ impl Duty for RunEnds {
             }
             let tells = texts.into_iter();
             tells
-                .map(|(owner, (texts, wake))| {
-                    Tell::notice(owner, texts.join("\n\n"), wake)
-                })
+                .map(|(to, (texts, wake))| RunEnds::tell(to, &texts, wake))
                 .collect()
         })?;
         tells.extend(server);

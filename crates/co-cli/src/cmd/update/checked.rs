@@ -136,8 +136,7 @@ impl Update<'_> {
     fn answers(&self, binary: &Path) -> Result<(), Unfit> {
         self.asked_within(self.waits.first, binary, CommandPath::default().help())?;
         let listed = self.asked(binary, vec!["commands".to_owned()])?;
-        for line in String::from_utf8_lossy(&listed.stdout).lines() {
-            let Ok(path) = line.parse::<CommandPath>();
+        for path in CommandPath::listed(&String::from_utf8_lossy(&listed.stdout)) {
             self.asked(binary, path.help())?;
         }
         Ok(())
@@ -146,10 +145,8 @@ impl Update<'_> {
     /// Whether `binary` has the command of these `words`.
     pub(crate) fn lists(&self, binary: &Path, words: &[&str]) -> Result<bool, Unfit> {
         let listed = self.asked(binary, vec!["commands".to_owned()])?;
-        let words = words.join(" ");
-        Ok(String::from_utf8_lossy(&listed.stdout)
-            .lines()
-            .any(|line| line == words))
+        let printed = String::from_utf8_lossy(&listed.stdout);
+        Ok(CommandPath::is_listed(&printed, words))
     }
 
     /// What `binary` answers to `args`; its failure in words, as "does not serve `co commands` (exit 2)".

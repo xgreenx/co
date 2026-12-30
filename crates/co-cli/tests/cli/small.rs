@@ -484,6 +484,7 @@ impl Office {
             questions: Box::new(Quiet),
             stages: Box::new(Untold),
             moves: Box::new(Untold),
+            conversation: Box::new(Untold),
         }
     }
 

@@ -20,6 +20,7 @@ use co_watch::{
         Duty,
         RETRY,
         Tell,
+        To,
     },
     standings::OpenRequests,
 };
@@ -147,7 +148,7 @@ impl<T> ContentSeats<T> {
                      it too. Where it needs none, one of them or a team lead takes the tag back: `co pr tag {pr} \
                      {importance} --off --reason \"<why>\"`."
                 );
-                Tell::notice(author, text, Wake::Ride)
+                Tell::notice(To::piece(author, [pr.clone()]), text, Wake::Ride)
             })
         });
         let unread = (!found.unread.is_empty()).then(|| {

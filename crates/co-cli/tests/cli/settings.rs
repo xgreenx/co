@@ -3007,7 +3007,6 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
         "`gate.merge.self` of approvals.toml",
         "`next` of version.toml",
         "`follow` of version.toml",
-        "`fresh_start` of routing.toml",
         "`asked` of lints.toml",
         "`lock.on` of shell.toml",
         "`programs_need_gb` of lanes.toml",
@@ -3043,7 +3042,6 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
         ("approvals.toml", "gate.merge.self"),
         ("version.toml", "next"),
         ("version.toml", "follow"),
-        ("routing.toml", "fresh_start"),
         ("lints.toml", "asked"),
         ("shell.toml", "lock.on"),
     ];
@@ -3275,7 +3273,7 @@ fn a_word_of_a_routing_list_is_a_role_or_a_member() -> Outcome {
     };
     let routing = root.join("build/routing.toml");
     let sample = fs::read_to_string(&routing)?;
-    let keys = ["next_piece", "news", "fresh_start"];
+    let keys = ["next_piece", "news"];
     let others = sample.lines().filter(|line| {
         !keys
             .iter()
@@ -3765,7 +3763,7 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
     );
     let fresh = Build::compiled().text("fresh.toml")?;
     let rests = format!("{fresh}[rest]\nover = 100000\ncached = \"1h\"\n");
-    let for_nobody = fresh.replace("[\"dev-2\"]", "[]");
+    let summed = format!("{rests}summed_before = \"10m\"\n");
     let lanes = Build::compiled().text("lanes.toml")?;
     let (silent, room) = (
         format!("{lanes}\n[silent]\nafter = \"45m\"\n"),
@@ -3859,8 +3857,19 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
         ),
         ("fresh.toml", "rest", &fresh, SwitchPosition::Off),
         ("fresh.toml", "rest", &rests, SwitchPosition::On),
-        ("fresh.toml", "for", &fresh, SwitchPosition::On),
-        ("fresh.toml", "for", &for_nobody, SwitchPosition::Off),
+        (
+            "fresh.toml",
+            "rest.summed_before",
+            &rests,
+            SwitchPosition::Off,
+        ),
+        (
+            "fresh.toml",
+            "rest.summed_before",
+            &summed,
+            SwitchPosition::On,
+        ),
+        ("fresh.toml", "leads", &fresh, SwitchPosition::Off),
         ("lanes.toml", "silent", &lanes, SwitchPosition::Off),
         ("lanes.toml", "silent", &silent, SwitchPosition::On),
         (

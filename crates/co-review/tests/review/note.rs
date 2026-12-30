@@ -140,7 +140,7 @@ fn an_answer_about_a_row_s_time_stands_at_the_row() -> Outcome {
         row: "Oven".to_owned(),
         repos: Vec::new(),
         word: None,
-        goes_on: false,
+        leaves: None,
         said: TakeSaid::default(),
     };
     desk.write_as("developer", taken)?;

@@ -89,6 +89,7 @@ use co_core::{
     HookRoom,
     Pid,
     Presence,
+    SessionRecord,
     SettingsStamp,
     StaffList,
     StaffRow,
@@ -139,8 +140,6 @@ use co_messages::{
     },
     envelope::{
         AnsweredBy,
-        DueAsk,
-        DueRoute,
         InboxAsk,
         InboxRoute,
         Kind,
@@ -151,7 +150,6 @@ use co_messages::{
         Received,
         SendRoute,
         SentTo,
-        Seq,
         StandsRoute,
         WaitAsk,
         WaitRoute,
@@ -187,6 +185,7 @@ use co_store::{
     roster::{
         Began,
         Change,
+        Holds,
         Roster,
     },
     store::Writer,
@@ -255,10 +254,12 @@ const RUN_TASKS: &str = "CO_DAEMON_TEST_RUN_TASKS";
 const RUN_ARGS: &str = "CO_DAEMON_TEST_RUN_ARGS";
 /// Set in a co-running child that hands co a standard input: its text.
 const RUN_STDIN: &str = "CO_DAEMON_TEST_RUN_STDIN";
+/// Set in a co-running child whose record names a conversation: that one.
+const RUN_CONVERSATION: &str = "CO_DAEMON_TEST_RUN_CONVERSATION";
 /// The program the co-running child starts; the suite's own where it names none.
 const RUN_PROGRAM: &str = "CO_DAEMON_TEST_RUN_PROGRAM";
-/// The file that takes the errors of a co run, in place of a pipe.
-const RUN_ERRORS: &str = "CO_DAEMON_TEST_RUN_ERRORS";
+/// The file that takes the output and the errors of a co run, in place of pipes.
+const RUN_CAUGHT: &str = "CO_DAEMON_TEST_RUN_CAUGHT";
 /// The line a co-running child prints before what the co binary did.
 const RAN: &str = "co-daemon-test: ran ";
 /// The test whose daemon child starts through `Daemon::of`, its `HOME` a temporary folder.
@@ -338,15 +339,19 @@ struct Ran {
 impl Ran {
     /// Asserts the run was a forward step refused over one unread message, `id` from dev-1, named as the inbox names it.
     fn refused_over(&self, id: MessageId) {
-        let item = format!("- unread {id} from dev-1 at ");
         let lines: Vec<&str> = self.err.lines().collect();
         let at = match lines.as_slice() {
-            [
-                "co: your queue has 1 open item(s); resolve them first:",
-                item_line,
-            ] => item_line.strip_prefix(&item).and_then(|rest| {
-                rest.strip_suffix(&format!(": read it (co msg show {id})"))
-            }),
+            [first, item_line]
+                if first.starts_with("co: you have 1 unread message(s), ") =>
+            {
+                item_line
+                    .strip_prefix(&format!("- {id} from dev-1 at "))
+                    .and_then(|rest| {
+                        rest.strip_suffix(&format!(
+                            ": where it does not come, co msg show {id} prints it"
+                        ))
+                    })
+            }
             _ => None,
         };
         assert_eq!(self.code, Some(1), "{}", self.err);
@@ -356,14 +361,6 @@ impl Ran {
             self.err
         );
     }
-}
-
-/// Claude Code's record of the sender child, as `~/.claude/sessions/<pid>.json` holds it.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Record {
-    pid: i32,
-    proc_start: String,
 }
 
 /// The refusal of the commit a daemon over `tasks` would start its log from.
@@ -833,9 +830,11 @@ impl Asker {
             .unwrap_or_else(|| panic!("the child's own process"));
         let records = Home::at(self.home).claude_sessions();
         fs::create_dir_all(&records).unwrap_or_else(|e| panic!("{e}"));
-        let record = serde_json::to_vec(&Record {
-            pid: pid.0,
-            proc_start: own.start().started,
+        let record = serde_json::to_vec(&SessionRecord {
+            pid: Some(pid.0),
+            proc_start: Some(own.start().started),
+            session_id: env::var(RUN_CONVERSATION).ok(),
+            ..SessionRecord::default()
         })
         .unwrap_or_else(|e| panic!("{e}"));
         fs::write(records.join(format!("{}.json", pid.0)), record)
@@ -875,9 +874,14 @@ impl Asker {
     fn runs(self, tasks: OsString, args: Vec<String>) {
         let home = self.home.clone();
         drop(self.recorded());
-        let errors = env::var_os(RUN_ERRORS)
+        let caught = env::var_os(RUN_CAUGHT)
             .map(|file| File::create(file).unwrap_or_else(|e| panic!("{e}")));
-        let errors = errors.map_or_else(Stdio::piped, Stdio::from);
+        let stream = || match &caught {
+            Some(file) => file.try_clone().map(Stdio::from),
+            None => Ok(Stdio::piped()),
+        };
+        let [out, errors] =
+            [stream(), stream()].map(|made| made.unwrap_or_else(|e| panic!("{e}")));
         let program =
             env::var_os(RUN_PROGRAM).unwrap_or_else(|| env!("CARGO_BIN_EXE_co").into());
         let mut child = Command::new(program)
@@ -886,7 +890,7 @@ impl Asker {
             .env("CO_STORE", tasks)
             .env(CLAUDE_CHILD, "1")
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
+            .stdout(out)
             .stderr(errors)
             .spawn()
             .unwrap_or_else(|e| panic!("{e}"));
@@ -940,7 +944,6 @@ impl Asker {
                 let asked = PostAsk {
                     conversation: Some(conversation.unwrap_or_else(|e| panic!("{e}"))),
                     room: HookRoom::hook(),
-                    requests: BTreeSet::new(),
                     runs: BTreeSet::new(),
                     settings: None,
                 };
@@ -1068,6 +1071,7 @@ fn a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothi
         return Asker { home, socket }.sends(text);
     }
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let daemon = lab.daemon();
     let log = daemon.folder().join("events.jsonl");
 
@@ -1247,6 +1251,7 @@ fn a_file_told_to_the_owner_is_the_daemon_s_and_nothing_stays_of_the_member_s()
 #[test]
 fn a_daemon_started_with_few_open_files_allowed_raises_its_limit() {
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let _serving = Serving::spawn(
         Command::new("/bin/sh")
             .args([
@@ -1330,6 +1335,7 @@ fn a_daemon_knows_its_callers_by_the_session_records_under_its_own_home() {
             .serve_here();
     }
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let id = StoreId::of(lab.store.root()).unwrap_or_else(|e| panic!("{e}"));
     let user = Home::of_user().unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
@@ -1353,6 +1359,7 @@ fn a_daemon_knows_its_callers_by_the_session_records_under_its_own_home() {
 #[test]
 fn a_word_is_looked_up_in_the_daemon_s_own_log_alone() -> Result<(), Box<dyn Error>> {
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let line = |id: &str, text: &str| -> Result<String, Box<dyn Error>> {
         let said = Said {
             id: id.parse()?,
@@ -1411,6 +1418,7 @@ fn a_daemon_keeps_each_session_s_deliveries_across_a_restart() {
         return Asker { home, socket }.delivers(&step);
     }
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let step = |session: &str, step: &str| {
         lab.asker(session, DELIVERS)
             .env(DELIVER, step)
@@ -1447,19 +1455,49 @@ fn a_daemon_keeps_each_session_s_deliveries_across_a_restart() {
     );
 }
 
-/// Break: mark a message read once it is printed to the errors, and nobody hears of one that went to a file there.
+/// A step whose output went to a file is refused over a message; the hook behind it brings the text, and once the model
+/// answered after that text the same step runs. Breaks: mark the message read as it is printed to the file; bring nothing
+/// behind a call that failed; or settle nothing that this hook brought.
 #[test]
-fn a_message_printed_to_the_errors_alone_stays_unread() {
+fn a_message_whose_refusal_went_to_a_file_comes_with_the_hook_and_is_read_then() {
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
+    let mut transcript = lab.transcript();
+    let conversation = Transcript::CONVERSATION;
     let serving = lab.serving_by_home();
     let sent = lab.send("the oven is cold");
-    let errors = lab.home.path().join("errors.txt");
-    let mut step = lab.co("local_peer", "", &["remind", "done", "R-9999"]);
-    assert_eq!(Ran::of(step.env(RUN_ERRORS, &errors)).code, Some(1));
-    let printed = fs::read_to_string(&errors).unwrap_or_else(|e| panic!("{e}"));
-    assert!(printed.contains("the oven is cold"), "{printed}");
+    let caught = lab.home.path().join("caught.txt");
+    let forward = ["remind", "done", "R-9999"];
+    let mut step = lab.co("local_peer", "", &forward);
+    assert_eq!(Ran::of(step.env(RUN_CAUGHT, &caught)).code, Some(1));
+    let printed = fs::read_to_string(&caught).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        printed.contains(&sent.id.to_string()) && !printed.contains("the oven is cold"),
+        "{printed}"
+    );
     let unread = lab.run(&["msg", "unread"]);
     assert!(unread.out.contains(&sent.id.to_string()), "{}", unread.out);
+
+    let failed = format!(
+        r#"{{"session_id": "{conversation}", "hook_event_name": "PostToolUseFailure", "tool_name": "Bash", "error": "Exit code 1"}}"#
+    );
+    let ran = lab.run_fed(&failed, &["hook", "failed"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    let added: Added =
+        serde_json::from_str(&ran.out).unwrap_or_else(|e| panic!("{e}: {}", ran.out));
+    let added = added.hook_specific_output;
+    assert_eq!(added.hook_event_name, "PostToolUseFailure");
+    assert!(
+        added.additional_context.ends_with("\n> the oven is cold"),
+        "{}",
+        added.additional_context
+    );
+    transcript.takes("PostToolUseFailure", &added.additional_context);
+    transcript.answers();
+    assert_eq!(
+        lab.run(&forward).err,
+        format!("co: reminders for {OWNER} belong to the manager\n")
+    );
     serving.crash();
 }
 
@@ -1479,6 +1517,7 @@ fn a_forward_step_runs_only_once_its_caller_read_its_messages() {
         return Asker { home, socket }.runs(tasks, args);
     }
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
     let co = |args: &[&str]| lab.run(args);
     let forward = ["remind", "done", "R-9999"];
@@ -1569,6 +1608,7 @@ struct AddedContext {
 #[test]
 fn the_stop_hook_blocks_a_turn_s_end_with_the_unread_messages_text_quoted() {
     let lab = Lab::open();
+    lab.opens("The oven", "").unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
     let co = |session: &str, args: &[&str]| lab.run_as(session, args);
     let hook = |stdin: &str| lab.run_fed(stdin, &["hook", "stop"]);
@@ -1690,39 +1730,6 @@ fn the_daemon_answers_what_a_carry_is_asked() {
     drop(serving);
 }
 
-/// `co hook stop` counts each normal end of the model's work in `msg.due`'s answer, the ringer's sign that a plan
-/// answers again: a turn's end, and the end after the hook's own block, which the model answered too.
-/// Break: ask no `msg.ended`; the count stays 0 and a session the usage limit stopped is never rung again.
-/// Break: ask it only without `stop_hook_active`; the second end counts nothing.
-#[test]
-fn the_stop_hook_counts_a_normal_turn_end_for_the_ringer() {
-    let lab = Lab::open();
-    let serving = lab.serving_by_home();
-    let hook = |stdin: &str| {
-        let ran = lab.run_fed(stdin, &["hook", "stop"]);
-        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
-    };
-    let socket = Socket::at(lab.socket.clone()).unwrap_or_else(|e| panic!("{e}"));
-    // An ask whose time passed answers at once with the count as it stands.
-    let counted = || {
-        let due = DueAsk {
-            after: Seq(u64::MAX),
-            served: u64::MAX,
-            until: Timestamp::UNIX_EPOCH,
-        };
-        ask::<DueRoute>(&socket, &due, DEADLINE)
-            .unwrap_or_else(|e| panic!("msg.due: {e}"))
-            .served
-    };
-
-    assert_eq!(counted(), 0);
-    hook(r#"{"hook_event_name": "Stop", "stop_hook_active": false}"#);
-    assert_eq!(counted(), 1);
-    hook(r#"{"hook_event_name": "Stop", "stop_hook_active": true}"#);
-    assert_eq!(counted(), 2);
-    drop(serving);
-}
-
 /// Through the co binary and a real daemon: before the gate an ask read holds nothing; a developer cannot switch
 /// the gate; the manager's switch tells dev-2 of its three older asks, which hold nothing once read; each new ask
 /// keeps dev-2's turn from ending, naming it, until dev-2 answers it, hands it on or parks it; once read it refuses none
@@ -1732,6 +1739,7 @@ fn the_stop_hook_counts_a_normal_turn_end_for_the_ringer() {
 #[test]
 fn under_the_gate_an_ask_holds_its_member_s_turn_until_answered_handed_on_or_parked() {
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
     let co = |session: &str, args: &[&str]| lab.run_as(session, args);
     let body = lab.home.path().join("body.md");
@@ -1900,6 +1908,7 @@ fn under_the_gate_an_ask_holds_its_member_s_turn_until_answered_handed_on_or_par
 #[test]
 fn the_post_hook_adds_a_line_sent_mid_turn_to_the_next_tool_result_once_quoted() {
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
     let hook = |stdin: &str| lab.run_fed(stdin, &["hook", "post"]);
     let silent = |stdin: &str| {
@@ -2019,6 +2028,7 @@ fn the_post_hook_adds_a_line_sent_mid_turn_to_the_next_tool_result_once_quoted()
 #[test]
 fn a_mods_call_in_an_idle_session_leaves_the_message_for_its_wake() {
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
     let hook = |stdin: &str, args: &[&str]| {
         let ran = lab.run_fed(stdin, args);
@@ -2115,6 +2125,7 @@ fn the_post_hook_leaves_a_message_that_does_not_fit_beside_the_rules_to_the_next
     )
     .unwrap_or_else(|e| panic!("{e}"));
     fs::write(&rules, "- No `unwrap`.\n".repeat(400)).unwrap_or_else(|e| panic!("{e}"));
+    lab.opens("The oven", "").unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
     let start = r#"{"session_id": "5f1c-a7"}"#;
     let rust = r#"{"session_id": "5f1c-a7", "tool_name": "Read", "tool_input": {"file_path": "/w/a.rs"}}"#;
@@ -2171,6 +2182,58 @@ fn the_post_hook_leaves_a_message_that_does_not_fit_beside_the_rules_to_the_next
     serving.crash();
 }
 
+/// The transcript of dev-2's conversation, as Claude Code writes it.
+struct Transcript(PathBuf);
+
+impl Transcript {
+    const CONVERSATION: &str = "5f1c0a7e-0000-4000-8000-000000000001";
+
+    /// Appends `line`.
+    fn add(&mut self, line: &str) {
+        let mut file = File::options()
+            .append(true)
+            .create(true)
+            .open(&self.0)
+            .unwrap_or_else(|e| panic!("{e}"));
+        writeln!(file, "{line}").unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    /// The conversation takes `text`, which the hook of `event` added.
+    fn takes(&mut self, event: &'static str, text: &str) {
+        let line = AddedLine {
+            r#type: "attachment",
+            uuid: "a-1",
+            attachment: Attachment {
+                r#type: "hook_additional_context",
+                content: [text],
+                hook_event: event,
+            },
+        };
+        self.add(&serde_json::to_string(&line).unwrap_or_else(|e| panic!("{e}")));
+    }
+
+    /// The model's next message, whose tool call runs the next step.
+    fn answers(&mut self) {
+        self.add(
+            r#"{"type":"assistant","uuid":"a-2","message":{"id":"msg_1","role":"assistant","content":[{"type":"text","text":"on it"}]}}"#,
+        );
+    }
+}
+
+impl Lab {
+    /// The transcript of a conversation that began with a prompt.
+    fn transcript(&self) -> Transcript {
+        let project = self.home.path().join(".claude").join("projects").join("-w");
+        fs::create_dir_all(&project).unwrap_or_else(|e| panic!("{e}"));
+        let mut transcript =
+            Transcript(project.join(format!("{}.jsonl", Transcript::CONVERSATION)));
+        transcript.add(
+            r#"{"type":"user","uuid":"u-1","message":{"role":"user","content":"go"}}"#,
+        );
+        transcript
+    }
+}
+
 /// A transcript line that holds what a hook added, as Claude Code writes it.
 #[derive(Serialize)]
 struct AddedLine<'a> {
@@ -2194,15 +2257,9 @@ struct Attachment<'a> {
 #[test]
 fn a_forward_step_runs_once_the_transcript_holds_the_message_a_hook_added() {
     let lab = Lab::open();
-    let conversation = "5f1c0a7e-0000-4000-8000-000000000001";
-    let project = lab.home.path().join(".claude").join("projects").join("-w");
-    fs::create_dir_all(&project).unwrap_or_else(|e| panic!("{e}"));
-    let transcript = project.join(format!("{conversation}.jsonl"));
-    let mut lines =
-        r#"{"type":"user","uuid":"u-1","message":{"role":"user","content":"go"}}"#
-            .to_owned()
-            + "\n";
-    fs::write(&transcript, &lines).unwrap_or_else(|e| panic!("{e}"));
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
+    let mut transcript = lab.transcript();
+    let conversation = Transcript::CONVERSATION;
     let serving = lab.serving_by_home();
     let co = |args: &[&str]| lab.run(args);
     let forward = ["remind", "done", "R-9999"];
@@ -2224,23 +2281,9 @@ fn a_forward_step_runs_once_the_transcript_holds_the_message_a_hook_added() {
     );
     co(&forward).refused_over(sent.id);
 
-    let line = AddedLine {
-        r#type: "attachment",
-        uuid: "a-1",
-        attachment: Attachment {
-            r#type: "hook_additional_context",
-            content: [&added.additional_context],
-            hook_event: "UserPromptSubmit",
-        },
-    };
-    lines += &serde_json::to_string(&line).unwrap_or_else(|e| panic!("{e}"));
-    lines.push('\n');
-    fs::write(&transcript, &lines).unwrap_or_else(|e| panic!("{e}"));
+    transcript.takes("UserPromptSubmit", &added.additional_context);
     co(&forward).refused_over(sent.id);
-    // The model's next message, whose tool call runs the step.
-    lines += r#"{"type":"assistant","uuid":"a-2","message":{"id":"msg_1","role":"assistant","content":[{"type":"text","text":"on it"}]}}"#;
-    lines.push('\n');
-    fs::write(&transcript, &lines).unwrap_or_else(|e| panic!("{e}"));
+    transcript.answers();
     let ran = co(&forward);
     assert_eq!(
         ran.err,
@@ -2389,28 +2432,24 @@ fn a_standing_member_s_shell_passes_on_a_pattern_that_matches_no_file()
 }
 
 /// `co staff card --hook` writes to the staff log that a member's session began an empty conversation, once, and the
-/// card by hand writes nothing. The sample's settings name dev-2 for a fresh start, and not dev-1.
-/// Break: write it without `--hook`, for every member, or again for the conversation that runs.
+/// card by hand writes nothing. Break: write it without `--hook`, or again for the conversation that runs.
 #[test]
 fn a_cleared_session_s_start_is_in_the_staff_log() -> Result<(), Box<dyn Error>> {
     let lab = Lab::installed()?;
     let log = lab.store.root().join("staff").join("events.jsonl");
-    let heard = |session: &str| {
-        Change::Began(Began {
-            at: At::from(Timestamp::UNIX_EPOCH),
-            session: session.to_owned(),
-            conversation: "c-1".to_owned(),
-            empty: false,
-        })
-    };
-    let known = [heard("local_peer").line()?, heard("local_dev").line()?];
-    fs::write(&log, format!("{}{}\n", *STAFF, known.join("\n")))?;
+    let known = Change::Began(Began {
+        at: At::from(Timestamp::UNIX_EPOCH),
+        session: "local_peer".to_owned(),
+        conversation: "c-1".to_owned(),
+        empty: false,
+    });
+    fs::write(&log, format!("{}{}\n", *STAFF, known.line()?))?;
     lab.store
         .git(&["commit", "-q", "-a", "-m", "conversations"]);
     let serving = lab.serving_by_home();
-    let start = |session: &str, args: &[&str]| -> Result<Vec<Began>, Box<dyn Error>> {
+    let start = |args: &[&str]| -> Result<Vec<Began>, Box<dyn Error>> {
         let ran = Ran::of(&mut lab.co(
-            session,
+            "local_peer",
             r#"{"session_id": "c-2", "source": "clear"}"#,
             args,
         ));
@@ -2425,10 +2464,9 @@ fn a_cleared_session_s_start_is_in_the_staff_log() -> Result<(), Box<dyn Error>>
         Ok(began.collect::<Result<_, _>>()?)
     };
     let hook = ["staff", "card", "--hook"];
-    assert_eq!(start("local_peer", &["staff", "card"])?, [], "by hand");
-    assert_eq!(start("local_dev", &hook)?, [], "not named");
+    assert_eq!(start(&["staff", "card"])?, [], "by hand");
     for time in ["the clear", "the same conversation again"] {
-        let began = start("local_peer", &hook)?;
+        let began = start(&hook)?;
         let said: Vec<_> = began
             .iter()
             .map(|one| (one.session.as_str(), one.conversation.as_str()))
@@ -2831,11 +2869,9 @@ struct Logged {
     said: Said,
 }
 
-/// The line `co msg prompt --clears` prints.
+/// What the line that `co msg prompt --clears` prints says of the conversation's end.
 #[derive(Debug, Deserialize)]
 struct Prompted {
-    ids: Vec<MessageId>,
-    wait_s: u64,
     clear: Option<String>,
 }
 
@@ -2846,7 +2882,15 @@ const NEXT: &str = "5f1c0a7e-0000-4000-8000-000000000002";
 impl Lab {
     /// What the mod in dev-2's session reads, which runs `conversation` and can clear it.
     fn prompted(&self, conversation: &str) -> Prompted {
-        let ran = self.run(&["msg", "prompt", "--clears", conversation]);
+        self.prompted_in(conversation, None)
+    }
+
+    /// The same where the record of dev-2's process names the conversation `runs`.
+    fn prompted_in(&self, conversation: &str, runs: Option<&str>) -> Prompted {
+        let args = ["msg", "prompt", "--clears", conversation];
+        let mut command = self.co("local_peer", "", &args);
+        command.envs(runs.map(|runs| (RUN_CONVERSATION, runs)));
+        let ran = Ran::of(&mut command);
         assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
         serde_json::from_str(&ran.out).unwrap_or_else(|e| panic!("{e}: {}", ran.out))
     }
@@ -2861,6 +2905,17 @@ impl Lab {
             .store
             .store()
             .write(|write| write.add_rows(slice::from_ref(&change), "staff"))?)
+    }
+
+    /// Makes dev-2 a team lead, whom a member writes to by name.
+    fn leads(&self) -> Result<(), Box<dyn Error>> {
+        self.staff(Change::Hired {
+            at: "2026-12-17T10:34:00+00:00".parse()?,
+            session: "local_peer".to_owned(),
+            name: "dev-2".to_owned(),
+            role: TEAM_LEAD.to_owned(),
+            harness: "claude".to_owned(),
+        })
     }
 
     /// The last call of dev-2's conversation read `tokens`, `minutes` ago.
@@ -2910,8 +2965,8 @@ impl Lab {
         Ok(())
     }
 
-    /// dev-2 ends the row `Cart` of a task of its own; the task.
-    fn ends_a_row(&self) -> Result<String, Box<dyn Error>> {
+    /// Opens a task of dev-2's with the plan of `rows`, committed as `co plan` does; the task.
+    fn opens(&self, title: &str, rows: &str) -> Result<String, Box<dyn Error>> {
         let (store, build) = (self.store.store(), Build::compiled());
         let routing = Config::load(&build)?.routing;
         let peer = session("local_peer");
@@ -2924,7 +2979,7 @@ impl Lab {
             .write(|write| {
                 write.create(
                     Created {
-                        title: "The cart".into(),
+                        title: title.into(),
                         repos: vec![REPO.into()],
                         differs: None,
                     },
@@ -2934,13 +2989,8 @@ impl Lab {
                 )
             })?
             .id;
-        let mut ends = Writer {
-            session: &peer,
-            routing: &routing,
-            carry: &mut NoCarry,
-        };
-        let plan = "| row | owner | files | after | state | points |\n|---|---|---|---|---|---|\n\
-                    | Cart. push it | dev-2 (took; was free (developer)) | docs/flow.md | any | done | 1 |\n";
+        let head = "| row | owner | files | after | state | points |\n|---|---|---|---|---|---|\n";
+        let plan = head.to_owned() + rows;
         fs::write(self.store.root().join(&task).join("plan.md"), plan)?;
         // The store's next write would commit it under another name, by which nobody reads a plan.
         self.store.git(&["add", "-A"]);
@@ -2948,19 +2998,51 @@ impl Lab {
             .git(&["commit", "-q", "-m", &format!("{task}: plan.md")]);
         self.store
             .git(&["update-ref", "refs/co/tasks-moved", "HEAD"]);
-        let taken = Taken {
+        Ok(task)
+    }
+
+    /// A committed plan is read through the checkout, whose note says that the store has a repository of its own.
+    fn reads_plans(&self) -> Result<(), Box<dyn Error>> {
+        fs::write(self.store.outside().join(".git"), "gitdir: tasks/.git\n")?;
+        Ok(())
+    }
+
+    /// dev-2 ends the row `Cart` of a task of its own, which its conversation knows, and takes `Sign`; the task.
+    fn takes_its_next_row(&self) -> Result<String, Box<dyn Error>> {
+        let (store, build) = (self.store.store(), Build::compiled());
+        let routing = Config::load(&build)?.routing;
+        let peer = session("local_peer");
+        let task = self.opens(
+            "The cart",
+            "| Cart. push it | dev-2 (took; was free (developer)) | docs/flow.md | any | done | 1 |\n\
+             | Sign. paint it | dev-2 (took; was free (developer)) | docs/flow.md | any | open | 1 |\n",
+        )?;
+        self.staff(Change::Holds(Holds {
+            at: "2026-12-18T09:00:00+00:00".parse()?,
+            session: "local_peer".to_owned(),
+            conversation: LAST.to_owned(),
+            actions: vec![format!("developer/work/{task}/Cart").parse()?],
+            begun: false,
+            given: Vec::new(),
+        }))?;
+        let mut ends = Writer {
+            session: &peer,
+            routing: &routing,
+            carry: &mut NoCarry,
+        };
+        let takes = |row: &str, leaves: Option<&str>| Taken {
             role: "developer".to_owned(),
             member: "local_peer".to_owned(),
             name: "dev-2".to_owned(),
-            row: "Cart".to_owned(),
+            row: row.to_owned(),
             repos: Vec::new(),
             word: None,
-            goes_on: false,
+            leaves: leaves.map(str::to_owned),
             said: TakeSaid::default(),
         };
         store.append(
             &task,
-            |_| Ok::<_, LoadError>(taken.clone().into()),
+            |_| Ok::<_, LoadError>(takes("Cart", None).into()),
             ends.again(),
             None,
         )?;
@@ -2976,16 +3058,22 @@ impl Lab {
         store.append(
             &task,
             |_| Ok::<_, LoadError>(finished.clone().into()),
+            ends.again(),
+            None,
+        )?;
+        store.append(
+            &task,
+            |_| Ok::<_, LoadError>(takes("Sign", Some(LAST)).into()),
             ends,
             None,
         )?;
-        // A committed plan is read through the checkout, whose note says that the store has a repository of its own.
-        fs::write(self.store.outside().join(".git"), "gitdir: tasks/.git\n")?;
+        self.reads_plans()?;
         Ok(task)
     }
 }
 
-/// Break: write it down at a turn's end too, whose program clears nothing; the member would be held from new rows for good.
+/// Breaks: write it down at a turn's end too, whose program clears nothing; the member would be held from new rows for good; or
+/// write down a conversation that the record of the member's process does not name.
 #[test]
 fn the_first_ask_of_a_mod_that_clears_writes_down_the_conversation()
 -> Result<(), Box<dyn Error>> {
@@ -3004,21 +3092,72 @@ fn the_first_ask_of_a_mod_that_clears_writes_down_the_conversation()
     let ran = lab.run_fed(&stop, &["hook", "stop"]);
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
     assert_eq!(running()?, None);
-    for conversation in [LAST, NEXT] {
-        assert_eq!(lab.prompted(conversation).clear, None);
-        assert_eq!(running()?.as_deref(), Some(LAST), "{conversation}");
+    for (runs, written) in [(None, None), (Some(NEXT), None), (Some(LAST), Some(LAST))] {
+        assert_eq!(lab.prompted_in(LAST, runs).clear, None);
+        assert_eq!(running()?.as_deref(), written, "{runs:?}");
     }
+    assert_eq!(lab.prompted_in(NEXT, Some(NEXT)).clear, None);
+    assert_eq!(running()?.as_deref(), Some(LAST), "it is written down once");
     serving.crash();
     Ok(())
 }
 
-/// The mod clears the long conversation of a member at rest once the cache holds it no more.
-/// Breaks: clear it while the cache holds it, or while the member owes an answer; keep it for an ask of the member's own that
-/// nobody answers, or leave that out of the text that opens the next one; clear a short one; or read the end of a row alone.
+/// `co action` tells of a review by either name of its change, and without one of what the conversation was given.
+/// Breaks: read the call of another conversation; count the cache from now; or say nothing where no conversation knows it.
 #[test]
-fn a_long_conversation_at_rest_ends_with_its_cache() -> Result<(), Box<dyn Error>> {
-    let rule =
-        "for = []\nafter = 13\nlatest = 15\n[rest]\nover = 100000\ncached = \"1h\"\n";
+fn an_action_tells_its_conversation_and_how_long_the_cache_holds_it()
+-> Result<(), Box<dyn Error>> {
+    let rule = "[rest]\nover = 100000\ncached = \"1h\"\n";
+    let lab = Lab::installed_with(|build| fs::write(build.join("fresh.toml"), rule))?;
+    let serving = lab.serving_build(OWN_BUILD, &lab.home.path().join("main/build"));
+    let task = lab.opens(
+        "The menu",
+        "| Menu. print it | dev-2 | docs/flow.md | any | open | 1 |\n",
+    )?;
+    let menu = format!("developer/work/{task}/Menu");
+    lab.staff(Change::Holds(Holds {
+        at: "2026-12-18T09:00:00+00:00".parse()?,
+        session: "local_peer".to_owned(),
+        conversation: LAST.to_owned(),
+        actions: vec![menu.parse()?],
+        begun: false,
+        given: Vec::new(),
+    }))?;
+    lab.reads_plans()?;
+    lab.called(70_000, 10)?;
+    let named = lab.run(&["action", &menu]);
+    assert_eq!(named.code, Some(0), "{}", named.err);
+    let head = format!("{menu}:\n- conversation {LAST}, in the chat of ");
+    assert!(named.out.starts_with(&head), "{}", named.out);
+    assert!(
+        named
+            .out
+            .contains("which runs it now; its last call read 70000 tokens at ")
+            && named.out.contains(", and the cache holds it until "),
+        "{}",
+        named.out
+    );
+    // Beside a copy of the store the environment names the conversation.
+    let own = Ran::of(
+        lab.co("local_peer", "", &["action"])
+            .env("CLAUDE_CODE_SESSION_ID", LAST),
+    );
+    assert_eq!(own.out, named.out, "{:?} {}", own.code, own.err);
+    let all = lab.run(&["action", "--all"]);
+    assert_eq!(all.out, named.out, "{:?} {}", all.code, all.err);
+    let unknown = lab.run(&["action", "developer/review/acme/shop#9"]).out;
+    assert_eq!(
+        unknown,
+        "developer/review/acme/shop#9: no conversation knows it\n"
+    );
+    serving.crash();
+    Ok(())
+}
+
+/// Break: clear the long conversation of a member at rest once the cache holds it no more.
+#[test]
+fn a_long_conversation_at_rest_is_kept_past_its_cache() -> Result<(), Box<dyn Error>> {
+    let rule = "[rest]\nover = 100000\ncached = \"1h\"\n";
     let lab = Lab::installed_with(|build| fs::write(build.join("fresh.toml"), rule))?;
     let serving = lab.serving_build(OWN_BUILD, &lab.home.path().join("main/build"));
     lab.staff(Change::Began(Began {
@@ -3027,146 +3166,39 @@ fn a_long_conversation_at_rest_ends_with_its_cache() -> Result<(), Box<dyn Error
         conversation: LAST.to_owned(),
         empty: false,
     }))?;
-    lab.called(100_000, 61)?;
-    assert_eq!(lab.prompted(LAST).clear, None, "it is short");
-    lab.called(100_001, 0)?;
-    assert_eq!(lab.stops(), "", "no row of its own needs a summary");
-    assert_eq!(lab.prompted(LAST).clear, None, "the cache holds it");
     lab.called(100_001, 61)?;
-    lab.answers_an_ask()?;
-    let file = lab.home.path().join("words.md");
-    let file = file.to_str().ok_or("a path in UTF-8")?;
-    let own = ["msg", "send", "dev-1", "--ask", "--body-file", file];
-    let own = lab.run(&own).sent();
-    let first = lab.prompted(LAST).clear.ok_or("it clears")?;
-    assert!(
-        first.contains("you came to rest in the last one")
-            && first.contains(&format!("nobody answered yet: {own}.")),
-        "{first}"
-    );
+    assert_eq!(lab.prompted(LAST).clear, None);
     serving.crash();
     Ok(())
 }
 
-/// A member ends a row: its turn's end asks once for the row's summary, and once that stands the mod clears the conversation. A
-/// message sent in that moment is no turn's of the old conversation: the empty one gets it, and hears of the one that was
-/// read there after it. Under a stop nothing is cleared,
-/// and neither is a conversation whose start nobody wrote down.
-/// Break: hand the message to the old conversation; or clear before the summary stands, under a stop, or a conversation
-/// unknown to `co`.
+/// Breaks: clear the conversation of a chat that is exchanged, which would then lie under another name.
 #[test]
-fn a_member_that_ended_a_row_begins_an_empty_conversation_and_loses_no_message()
+fn a_chat_that_is_exchanged_is_not_cleared_at_its_next_piece()
 -> Result<(), Box<dyn Error>> {
-    let lab = Lab::installed()?;
-    let serving = lab.serving_by_home();
-    let hook = |input: String, args: &[&str]| {
-        let ran = lab.run_fed(&input, args);
-        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
-        ran.out
-    };
-    let stop = |again: bool| {
-        let input = format!(
-            r#"{{"session_id": "{LAST}", "hook_event_name": "Stop", "stop_hook_active": {again}}}"#
-        );
-        hook(input, &["hook", "stop"])
-    };
+    let lab = Lab::installed_with(|_| Ok(()))?;
+    let build = lab.home.path().join("main/build");
+    let set = "for = [\"developer\"]\nbegins = \"exchange-begins.jsonl\"\n";
+    fs::write(build.join("exchange.toml"), set)?;
+    let serving = lab.serving_build(OWN_BUILD, &build);
     lab.staff(Change::Began(Began {
         at: "2026-12-18T09:00:00+00:00".parse()?,
         session: "local_peer".to_owned(),
         conversation: LAST.to_owned(),
         empty: false,
     }))?;
-    assert_eq!(stop(false), "", "no row of its own has ended");
-    let task = lab.ends_a_row()?;
-    let block: Block = serde_json::from_str(&stop(false))?;
-    let asks = format!("You ended row `Cart` of {task}");
-    let command = format!("co summary {task} Cart --body-file -");
-    assert!(
-        block.reason.contains(&asks) && block.reason.contains(&command),
-        "{}",
-        block.reason
-    );
-    for told in [
-        "every limit that holds for the row, by whom and until when",
-        "the message's id, never the finding",
-    ] {
-        assert!(block.reason.contains(told), "{}", block.reason);
-    }
-    assert_eq!(stop(true), "", "it is asked once a turn");
-    assert_eq!(lab.prompted(LAST).clear, None, "its summary is missing");
-
-    let written = lab.run_fed(
-        "The cart is built.\n",
-        &["summary", &task, "Cart", "--body-file", "-"],
-    );
-    assert_eq!(written.code, Some(0), "{}", written.err);
-    let file = lab.home.path().join("notice.md");
-    fs::write(&file, "main moved\n")?;
-    let file = file.to_str().ok_or("a path in UTF-8")?;
-    let known = lab
-        .run_as(
-            "local_dev",
-            &["msg", "send", "dev-2", "--notice", "--body-file", file],
-        )
-        .sent();
-    assert_eq!(lab.run(&["msg", "read", &known]).code, Some(0));
-    lab.send("Review PR 9?");
-    assert_eq!(
-        stop(false),
-        "",
-        "the message is no turn's of the old conversation"
-    );
-    lab.staff(Change::Held {
-        at: "2026-12-18T10:00:00+00:00".parse()?,
-        entry: "W-0001".to_owned(),
-        words: "stop all work".to_owned(),
-        except: Default::default(),
-    })?;
-    assert_eq!(
-        lab.prompted(LAST).clear,
-        None,
-        "a stop leaves the conversation as it is"
-    );
-    lab.staff(Change::Lifted {
-        at: "2026-12-18T10:01:00+00:00".parse()?,
-        entry: "W-0002".to_owned(),
-        words: "go on".to_owned(),
-        stops: None,
-    })?;
-    let clears = lab.prompted(LAST);
-    assert_eq!((clears.ids.as_slice(), clears.wait_s), (&[][..], 0));
-    let first = clears.clear.ok_or("it clears")?;
-    assert!(
-        first.contains(&format!("ended row `Cart` of {task}")) && first.contains(&known),
-        "{first}"
-    );
-
-    assert_eq!(
-        lab.prompted(NEXT).clear,
-        None,
-        "nobody wrote down that it began"
-    );
-    let start = format!(
-        r#"{{"session_id": "{NEXT}", "hook_event_name": "SessionStart", "source": "clear"}}"#
-    );
-    let card = hook(start, &["staff", "card", "--hook"]);
-    assert!(card.contains("summary <task> <row>"), "{card}");
-    let begun = lab.prompted(NEXT);
-    assert_eq!(begun.clear, None, "it is empty");
-    assert!(
-        !begun.ids.is_empty() || begun.wait_s > 0,
-        "the message waits for it: {begun:?}"
-    );
+    lab.takes_its_next_row()?;
+    assert_eq!(lab.prompted(LAST).clear, None);
     serving.crash();
     Ok(())
 }
 
 /// A team lead's long conversation ends between two pieces of work, with no note, whatever the cache holds.
-/// Breaks: hold a lead to the rule of a member at rest; clear while it owes an answer; or ask it for a note.
+/// Breaks: clear while it owes an answer, or while the owner stops all work; or ask it for a note.
 #[test]
 fn a_team_leads_long_conversation_ends_between_two_pieces_of_work()
 -> Result<(), Box<dyn Error>> {
-    let rule = "for = []\nafter = 13\nlatest = 15\n[leads]\nover = 200000\n";
+    let rule = "[leads]\nover = 200000\n";
     let lab = Lab::installed_with(|build| fs::write(build.join("fresh.toml"), rule))?;
     let serving = lab.serving_build(OWN_BUILD, &lab.home.path().join("main/build"));
     let since: At = "2026-12-18T09:00:00+00:00".parse()?;
@@ -3188,6 +3220,19 @@ fn a_team_leads_long_conversation_ends_between_two_pieces_of_work()
     lab.called(200_001, 0)?;
     lab.answers_an_ask()?;
     assert_eq!(lab.stops(), "", "it writes no note");
+    lab.staff(Change::Held {
+        at: "2026-12-18T10:00:00+00:00".parse()?,
+        entry: "W-0001".to_owned(),
+        words: "stop all work".to_owned(),
+        except: Default::default(),
+    })?;
+    assert_eq!(lab.prompted(LAST).clear, None, "work is stopped");
+    lab.staff(Change::Lifted {
+        at: "2026-12-18T10:01:00+00:00".parse()?,
+        entry: "W-0002".to_owned(),
+        words: "go on".to_owned(),
+        stops: None,
+    })?;
     let first = lab.prompted(LAST).clear.ok_or("it clears")?;
     assert!(
         first.contains("you read 200001 tokens at each call"),

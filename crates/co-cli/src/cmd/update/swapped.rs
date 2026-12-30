@@ -109,7 +109,8 @@ impl Built {
 pub enum Job {
     /// `co webhook`, which hands GitHub's deliveries to the daemon.
     Webhook,
-    /// `co msg ring`, which rings members who are down.
+    /// `co msg ring`, which rang the members before the daemon did. It is started anew still, so that an older ringer ends
+    /// before the daemon that takes its place starts.
     Ring,
     /// `co page`, the server of the owner's page.
     Page,

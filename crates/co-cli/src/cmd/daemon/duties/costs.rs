@@ -22,7 +22,6 @@ impl Starting<'_> {
             daemon,
             github,
             program,
-            staff,
             clock,
             ..
         } = self.common;
@@ -35,7 +34,6 @@ impl Starting<'_> {
                 commit: here.commit().map(str::to_owned),
                 program: program.clone(),
             },
-            Arc::clone(staff),
             clock.now(),
         ))
     }

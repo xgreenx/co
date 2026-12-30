@@ -382,7 +382,8 @@ impl Answer<DoneRoute> for Sending {
                 .filter(|member| *member != asking.member.as_str());
             let told = joined.map(|by| {
                 let what = format!("Item {n} was taken off by a {}", called(MANAGER));
-                TakenOff { by, items: &items }.off(what, at, Wake::Ride)
+                let told = TakenOff { by, items: &items }.off(what, at, Wake::Ride);
+                mailroom.of_item(told, listed)
             });
             let records =
                 iter::once(Record::AwaitedDone(done)).chain(mailroom.numbered(told));

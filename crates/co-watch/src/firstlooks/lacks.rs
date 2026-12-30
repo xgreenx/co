@@ -32,7 +32,10 @@ use serde::{
 };
 
 use crate::{
-    duty::Tell,
+    duty::{
+        Tell,
+        To,
+    },
     mergelooks::Awaits,
 };
 
@@ -133,7 +136,9 @@ impl Awaits {
         };
         said.push_str(&list(&mut new.iter().copied()));
         if self.mover == Mover::Author(Does::HandIn) {
-            said.push_str(&format!("\n`co pr hand {pr}` hands it in."));
+            said.push_str(&format!(
+                "\n`co pr hand {pr} --last` hands it in and ends your turn."
+            ));
         }
         let rest = list(&mut self.lacks.iter().filter(|lack| !new.contains(lack)));
         if !rest.is_empty() {
@@ -197,11 +202,7 @@ impl LacksTold {
                     false => now.append(&mut of_author),
                 }
                 for (reader, new) in new.into_iter().filter(|_| !first) {
-                    let to = match reader {
-                        Reader::Author => hearers.author.as_deref(),
-                        Reader::Merger => Some(hearers.lead.as_str()),
-                        Reader::Manager => Some(MANAGER),
-                    };
+                    let to = hearers.of_reader(reader, &pr);
                     let says = || awaits.says(&pr, reader, &new);
                     tells.extend(to.map(|to| Tell::act(to, says(), Wake::Now)));
                 }
@@ -214,6 +215,18 @@ impl LacksTold {
 }
 
 impl Hearers {
+    /// Whom `reader` is of `pr`: whoever works on it for its author; none where nobody has it.
+    fn of_reader(&self, reader: Reader, pr: &PullRequestRef) -> Option<To> {
+        match reader {
+            Reader::Author => {
+                let author = self.author.as_deref()?;
+                Some(To::piece(author, [pr.clone()]))
+            }
+            Reader::Merger => Some(To::from(&self.lead)),
+            Reader::Manager => Some(To::from(MANAGER)),
+        }
+    }
+
     /// Those of `pr`.
     fn of(
         pr: &PullRequestRef,

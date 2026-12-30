@@ -166,7 +166,6 @@ pub(crate) fn standing(stage: Stage, next: &str, requests: &[&str]) -> Standing 
         requests: requests.collect(),
         drafts: Vec::new(),
         moved: Some(at(60)),
-        waits_since: None,
     }
 }
 

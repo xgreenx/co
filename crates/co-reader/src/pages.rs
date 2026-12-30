@@ -19,15 +19,13 @@ use regex::bytes::{
 };
 
 /// Where an object begins, by its number.
-static OBJECT: LazyLock<Regex> = pattern!(bytes r"(?-u)\b(\d{1,10})\s+\d{1,5}\s+obj\b");
-/// Where an object's own words end.
-static END: LazyLock<Regex> = pattern!(bytes r"(?-u)\bendobj\b|\bstream\r?\n");
-static CATALOG: LazyLock<Regex> = pattern!(bytes r"(?-u)/Type\s*/Catalog\b");
-/// The top of the tree, as a catalog names it.
-static TOP: LazyLock<Regex> = pattern!(bytes r"(?-u)/Pages\s+(\d{1,10})\s+\d{1,5}\s+R\b");
-static BRANCH: LazyLock<Regex> = pattern!(bytes r"(?-u)/Type\s*/Pages\b");
-static KIDS: LazyLock<Regex> = pattern!(bytes r"(?-u)/Kids\s*\[([^\]]*)\]");
-static KID: LazyLock<Regex> = pattern!(bytes r"(?-u)\b(\d{1,10})\s+\d{1,5}\s+R\b");
+static OBJECT: LazyLock<Regex> = pattern!(bytes r"(?-u)\b(\d+)\s+\d+\s+obj\b");
+/// The top of the tree, as a catalog names it, or the type of a branch, which is written alike.
+static TOP: LazyLock<Regex> =
+    pattern!(bytes r"(?-u)(/Type\s*)?/Pages\b(?:\s+(\d+)\s+\d+\s+R\b)?");
+static KIDS: LazyLock<Regex> = pattern!(bytes r"(?-u)/Kids\b(?:\s*\[([^\]]*)\])?");
+/// The next of the kids.
+static KID: LazyLock<Regex> = pattern!(bytes r"(?-u)^\s*(\d+)\s+\d+\s+R\b");
 static PAGE: LazyLock<Regex> = pattern!(bytes r"(?-u)/Type\s*/Page\b");
 /// A stream that holds objects.
 static PACKED: LazyLock<Regex> = pattern!(bytes r"(?-u)/Type\s*/ObjStm\b");
@@ -64,7 +62,7 @@ impl Pages {
 /// An object of the tree.
 enum Node {
     Page,
-    /// A branch, with the numbers of what it holds; none where it names them in a form that is not read.
+    /// A branch, with the numbers of all it says to hold; none where it names some in a form that is not read.
     Branch(Option<Vec<u32>>),
 }
 
@@ -88,8 +86,98 @@ impl Numbered for Regex {
     }
 }
 
+/// What an object says, and the stream behind it.
+struct Words<'o> {
+    /// Its own words, a space for each comment and each string among them: what those say is nothing that a reader goes by.
+    words: Vec<u8>,
+    stream: &'o [u8],
+}
+
+impl<'o> Words<'o> {
+    /// Those of the object that begins with `rest`. None where a comment or a string is not over at its end, unless that `is_all`
+    /// there is and a comment ends with it: what looks like the next object stands inside this one then.
+    fn of(rest: &'o [u8], is_all: bool) -> Option<Words<'o>> {
+        let mut words = Vec::new();
+        let mut at = 0;
+        while let Some(&byte) = rest.get(at) {
+            let here = &rest[at..];
+            let length = match byte {
+                b'%' => match here.iter().position(|byte| b"\r\n".contains(byte)) {
+                    Some(length) => length,
+                    None if is_all => here.len(),
+                    None => return None,
+                },
+                b'(' => Words::string(here)?,
+                // A reader takes it for a space.
+                0 => 1,
+                _ => {
+                    let is_begun =
+                        words.last().is_some_and(|last| Words::is_of_word(*last));
+                    if !is_begun && Words::begins(here, b"endobj") {
+                        break;
+                    }
+                    if !is_begun && Words::begins(here, b"stream") {
+                        let stream = &here[b"stream".len()..];
+                        let stream = stream.trim_ascii_start();
+                        return Some(Words { words, stream });
+                    }
+                    words.push(byte);
+                    at += 1;
+                    continue;
+                }
+            };
+            words.push(b' ');
+            at += length;
+        }
+        Some(Words { words, stream: &[] })
+    }
+
+    /// How long the string is that `here` begins with; none where it has no end. One in it, in brackets, is a part of it.
+    fn string(here: &[u8]) -> Option<usize> {
+        let (mut depth, mut is_plain) = (0_usize, false);
+        for (at, byte) in here.iter().enumerate() {
+            match byte {
+                _ if is_plain => is_plain = false,
+                b'\\' => is_plain = true,
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(at + 1);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Whether `here` begins with the whole word `word`.
+    fn begins(here: &[u8], word: &[u8]) -> bool {
+        let after = here.strip_prefix(word);
+        after.is_some_and(|after| {
+            !after.first().is_some_and(|&next| Words::is_of_word(next))
+        })
+    }
+
+    /// Whether `byte` goes on a word or a name.
+    fn is_of_word(byte: u8) -> bool {
+        !(byte.is_ascii_whitespace() || b"\0()<>[]{}%".contains(&byte))
+    }
+
+    /// `words` with each letter of a name as itself.
+    fn spelled(words: &[u8]) -> Cow<'_, [u8]> {
+        LETTER.replace_all(words, |found: &Captures<'_>| {
+            let code = str::from_utf8(&found[1]).ok();
+            let letter = code.and_then(|code| u8::from_str_radix(code, 16).ok());
+            letter.map_or_else(|| found[0].to_vec(), |letter| vec![letter])
+        })
+    }
+}
+
 impl Tree {
-    /// That of the PDF `bytes`; none where its packed objects can't be read or unpack to more than [`Pages::UNPACKED`].
+    /// That of the PDF `bytes`; none where an object's words or its packed objects can't be read, or these unpack to more than
+    /// [`Pages::UNPACKED`].
     fn of(bytes: &[u8]) -> Option<Tree> {
         let mut tree = Tree::default();
         let mut room = Pages::UNPACKED;
@@ -99,15 +187,12 @@ impl Tree {
                 continue;
             };
             // Up to the next object alone, so that no byte is read twice.
-            let next = objects.peek().map_or(bytes.len(), |next| next.start());
-            let rest = &bytes[object.end()..next];
-            let (words, stream) = match END.find(rest) {
-                Some(end) => (&rest[..end.start()], &rest[end.end()..]),
-                None => (rest, &rest[rest.len()..]),
-            };
-            let words = &*Tree::spelled(words);
+            let next = objects.peek().map(|next| next.start());
+            let rest = &bytes[object.end()..next.unwrap_or(bytes.len())];
+            let Words { words, stream } = Words::of(rest, next.is_none())?;
+            let words = &*Words::spelled(&words);
             match PACKED.is_match(words) {
-                false => tree.add(own, words),
+                false => tree.add(own, words)?,
                 true => {
                     let mut unpacked = Vec::new();
                     let mut packed = ZlibDecoder::new(stream).take(room);
@@ -120,32 +205,42 @@ impl Tree {
         Some(tree)
     }
 
-    /// `words` with each letter of a name as itself.
-    fn spelled(words: &[u8]) -> Cow<'_, [u8]> {
-        LETTER.replace_all(words, |found: &Captures<'_>| {
-            let code = str::from_utf8(&found[1]).ok();
-            let letter = code.and_then(|code| u8::from_str_radix(code, 16).ok());
-            letter.map_or_else(|| found[0].to_vec(), |letter| vec![letter])
-        })
-    }
-
-    /// Adds the object `own`, which says `words`, where it is of the tree.
-    fn add(&mut self, own: u32, words: &[u8]) {
-        if CATALOG.is_match(words) {
-            self.tops.extend(TOP.number::<u32>(words));
+    /// Adds the object `own`, which says `words`, where it is of the tree. A reader takes an object for what it is used as,
+    /// whatever type it gives itself: one that names a top is a catalog, and one with kids a branch. None where it names
+    /// a top in a form that is not read.
+    fn add(&mut self, own: u32, words: &[u8]) -> Option<()> {
+        for top in TOP.captures_iter(words) {
+            match (top.get(1), top.get(2)) {
+                (_, Some(top)) => {
+                    let top = str::from_utf8(top.as_bytes()).ok()?;
+                    self.tops.push(top.parse().ok()?);
+                }
+                (Some(_), None) => {}
+                (None, None) => return None,
+            }
         }
-        let node = if BRANCH.is_match(words) {
-            let kids = KIDS.captures(words).and_then(|kids| kids.get(1));
-            Node::Branch(kids.and_then(|kids| {
-                let kids = KID.find_iter(kids.as_bytes());
-                kids.map(|kid| KID.number(kid.as_bytes())).collect()
-            }))
+        let mut kids = KIDS.captures_iter(words).peekable();
+        let node = if kids.peek().is_some() {
+            let kids = kids.map(|kids| Tree::kids(kids.get(1)?.as_bytes()));
+            Node::Branch(kids.collect::<Option<Vec<_>>>().map(|kids| kids.concat()))
         } else if PAGE.is_match(words) {
             Node::Page
         } else {
-            return;
+            return Some(());
         };
         self.nodes.entry(own).or_default().push(node);
+        Some(())
+    }
+
+    /// The numbers of the kids that `list` names; none where anything else stands in it.
+    fn kids(mut list: &[u8]) -> Option<Vec<u32>> {
+        let mut kids = Vec::new();
+        while !list.trim_ascii().is_empty() {
+            let kid = KID.find(list)?;
+            kids.push(KID.number(kid.as_bytes())?);
+            list = &list[kid.end()..];
+        }
+        Some(kids)
     }
 
     /// Adds the objects in `unpacked`, a stream that `words` describe: first the number and the place of each, then they.
@@ -160,7 +255,8 @@ impl Tree {
         let ends = places.iter().skip(1).map(|&[_, place]| place as usize);
         let ends = ends.chain([objects.len()]);
         for (&[own, place], end) in places.iter().zip(ends) {
-            self.add(own, &Tree::spelled(objects.get(place as usize..end)?));
+            let Words { words, .. } = Words::of(objects.get(place as usize..end)?, true)?;
+            self.add(own, &Words::spelled(&words))?;
         }
         Some(())
     }

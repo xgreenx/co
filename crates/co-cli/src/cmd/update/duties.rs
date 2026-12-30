@@ -1012,6 +1012,8 @@ impl OldRehearsals {
 impl Duty for OldRehearsals {
     const NAME: &'static str = "old-rehearsals";
     const EVERY: Duration = Duration::from_secs(60 * 60);
+    /// It tells nobody.
+    const WAITS: bool = false;
     type Told = ();
     type Error = io::Error;
 

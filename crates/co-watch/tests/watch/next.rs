@@ -988,7 +988,7 @@ fn a_lead_sees_the_rows_taken_in_the_last_hour() {
             member: format!("local_{key}"),
             name: format!("dry-{key}"),
             row: row.to_owned(),
-            goes_on: false,
+            leaves: None,
             repos: Vec::new(),
             word: None,
             said: TakeSaid::default(),
@@ -2536,7 +2536,7 @@ fn an_unmoved_request_is_asked_about_soon_once_an_event_was_missed() {
     assert_eq!([24, 30].map(|at| round.asks_at(at)), [[0, 0]; 2]);
 }
 
-/// Breaks: give a time of a part that was read just now; or none of one whose read is five minutes old.
+/// Breaks: give a time of what was read just now; or none of what is five minutes old, or of which no look has read all.
 #[test]
 fn an_old_part_of_what_was_told_has_the_time_of_its_read() {
     let desk = Desk::open();
@@ -2546,9 +2546,9 @@ fn an_old_part_of_what_was_told_has_the_time_of_its_read() {
     };
     let none = MovedRepos::default();
     let told = desk.look(&github, &mut NoCarry, &Told::default(), &none);
-    let standing = told.of(&pull(URL)).expect("it is told");
-    let after =
-        |minutes| standing.old_reads(desk.now + SignedDuration::from_mins(minutes));
+    let after = |minutes| {
+        told.old_reads(&pull(URL), desk.now + SignedDuration::from_mins(minutes))
+    };
     assert_eq!(after(4), (None, None));
     assert_eq!(after(5), (Some(desk.now), Some(desk.now)));
 }
@@ -3571,7 +3571,7 @@ fn one_paused(state: RollupState) -> FakeGitHub {
 }
 
 /// One account's used-up limit leaves the other's requests told. Breaks: fail the whole look, and the other's red checks
-/// stay unknown; take the request not read for one that is gone; or call it as fresh as the look.
+/// stay unknown; take the request not read for one that is gone; call it as fresh as the look; or give no time of its last read.
 #[test]
 fn a_used_up_limit_stops_the_requests_of_its_own_account_alone() {
     let mut desk = Desk::open();
@@ -3602,6 +3602,10 @@ fn a_used_up_limit_stops_the_requests_of_its_own_account_alone() {
     assert!(
         part.fresh(&pull(URL), desk.now).is_none(),
         "it was told five minutes ago"
+    );
+    assert_eq!(
+        part.old_reads(&pull(URL), desk.now),
+        (Some(start), Some(start))
     );
     assert_eq!(
         part.rest(),

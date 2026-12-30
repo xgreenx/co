@@ -97,6 +97,14 @@ use co_messages::{
         Stop,
     },
 };
+use co_review::own_piece::{
+    ActOn,
+    Does,
+    GoesOn,
+    Piece,
+    Strange,
+    StrangeRoute,
+};
 use co_store::{
     log::LogRow as _,
     roster::{
@@ -141,6 +149,69 @@ impl Command for Step {
     ) -> Result<ExitCode, Refusal> {
         writeln!(ctx.out, "ran").map_err(|e| Refusal::new(e.to_string()))?;
         Ok(ExitCode::from(3))
+    }
+}
+
+/// A command that acts on a row, and only says it ran.
+struct Acts(QueueCheck);
+
+impl Command for Acts {
+    fn queue(&self) -> QueueCheck {
+        self.0
+    }
+
+    fn acts_on(&self) -> Option<ActOn> {
+        let task = "T-0001".parse().expect("a task");
+        Some(ActOn::work().rows(&task, [&"Menu".to_owned()]))
+    }
+
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
+        let step = Step(self.queue());
+        checked.hand(ctx, step)
+    }
+}
+
+/// Breaks: ask of forward steps alone, and a verdict that stops goes through from any chat; refuse an act whose chat can't come to
+/// its row, or one that the daemon does not know a piece of.
+#[test]
+fn an_act_of_another_piece_does_not_run() {
+    let strange = |stays: Option<&str>| Strange {
+        to: Piece::Row("T-0001/Menu".parse().expect("a row")),
+        does: Does::Work,
+        stays: stays.map(str::to_owned),
+    };
+    for level in [QueueCheck::Forward, QueueCheck::Stop(Stop::Changes)] {
+        for (told, runs) in [
+            (Some(GoesOn::Here), true),
+            (Some(GoesOn::Unknown), true),
+            (Some(GoesOn::Elsewhere(strange(None))), false),
+            (Some(GoesOn::Elsewhere(strange(Some("it is stuck")))), true),
+            (None, true),
+        ] {
+            let case = Case::new("local_developer");
+            let stand_in = StandIn {
+                home: case.home.path(),
+                tasks: case.folder.root(),
+            };
+            let answer = told.clone();
+            stand_in.serve(move |asked: Request<IgnoredAny>| {
+                match (asked.route.as_str(), &answer) {
+                    (OpenRoute::NAME, _) => Answer::of(&Vec::<Item>::new()),
+                    (StrangeRoute::NAME, Some(answer)) => Answer::of(answer),
+                    (route, _) => Answer::refused(route),
+                }
+            });
+            let ran = case.run(Acts(level));
+            assert_eq!(ran.is_ok(), runs, "{level:?}, {told:?}: {ran:?}");
+            if let Err(refused) = ran {
+                let refused = refused.to_string();
+                assert!(refused.contains("`co take T-0001 Menu`"), "{refused}");
+            }
+        }
     }
 }
 
@@ -1191,10 +1262,12 @@ impl Paths for clap::Command {
 /// Each command meets the queue as its own `queue` says. Whatever answers or hands on an ask resolves it; what reads, a
 /// hook, and a server launchd starts never wait on one; a write to the store or the ledger is a forward step. Break:
 /// answer `Forward` for `msg send`, `memory learned`, the daemon or `staff card`, or `Read` for `decision add` or
-/// `task move`; or take a row away, and its command is named as having none.
+/// `task move`; or take a row away, and its command is named as having none. Whoever adds one that names a row or a request says
+/// here whether any chat may run it.
 #[test]
 fn each_command_meets_the_queue_as_it_says() {
     let mut met = BTreeSet::new();
+    let (mut acts, mut any_chat) = (BTreeSet::new(), BTreeSet::new());
     let table = [
         (
             QueueCheck::Upkeep,
@@ -1209,7 +1282,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "msg hand M-0001 dev-2 --body-file -",
                 "msg park M-0001 --until M-0002 --reason later",
                 "msg taken M-0001",
-                "msg move M-0001",
                 "slack say S-0007 --body-file -",
                 "slack done S-0007",
                 "slack drop S-0007",
@@ -1262,6 +1334,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "callers uses",
                 "callers keep /tmp/index.scip 0123456789abcdef0123456789abcdef01234567",
                 "callers make /tmp/kept 0123456789abcdef0123456789abcdef01234567 /tmp/index.json",
+                "code start",
                 "disk",
                 "disk --stays",
                 "disk --give-back",
@@ -1271,6 +1344,9 @@ fn each_command_meets_the_queue_as_it_says() {
                 "docker extend T-0001",
                 "docker done T-0001",
                 "docker run --rm postgres:18",
+                "action",
+                "action T-0001/Row",
+                "action --all",
                 "next",
                 "github",
                 "github --day",
@@ -1373,7 +1449,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "run turn 1",
                 "run again https://github.com/ada/company/actions/runs/7",
                 "run stop --re M-0002",
-                "run call",
+                "run call --program 0123456789abcdef0123456789abcdef01234567",
                 "agent",
                 "research new wallet",
                 "research run wallet --arms today,new-way --cases better-known",
@@ -1381,6 +1457,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "memory look",
                 "slack look --git git shelf.json",
                 "slack ask --file questions.toml",
+                "slack thread S-0007",
                 "yes https://github.com/ada/company/pull/9 --sha 0123456789abcdef0123456789abcdef01234567",
             ][..],
         ),
@@ -1400,6 +1477,8 @@ fn each_command_meets_the_queue_as_it_says() {
                 "task merges T-0001 off",
                 "task new Postcards --repo a/b",
                 "task new Postcards --repo a/b --slack S-0007",
+                "task new Postcards --repo a/b --slack S-0007 --into T-0001 --row Menu",
+                "task thread T-0001/Menu",
                 "assign T-0001 team-lead local_x --name x",
                 "take T-0001 Core",
                 "point T-0001 Core 'P-0001.1=as asked'",
@@ -1480,6 +1559,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "staff let T-0001/Row --decision P-0001",
                 "staff lift --body-file -",
                 "pr hold https://github.com/ada/company/pull/9 --reason r",
+                "pr hold https://github.com/ada/company/pull/9 --reason r --finding",
                 "pr hold https://github.com/ada/company/pull/9 --reason r --for M-0012",
                 "self-merge off",
                 "task keep-back T-0001",
@@ -1496,6 +1576,11 @@ fn each_command_meets_the_queue_as_it_says() {
             let parsed =
                 Words::try_parse_from(&words).unwrap_or_else(|e| panic!("{line}: {e}"));
             assert_eq!(parsed.area.queue(), check, "{line}");
+            if parsed.area.acts_on().is_some() {
+                acts.insert(Words::command().path(&words));
+            } else if parsed.area.about().is_some() {
+                any_chat.insert(Words::command().path(&words));
+            }
             met.insert(Words::command().path(&words));
         }
     }
@@ -1508,6 +1593,59 @@ fn each_command_meets_the_queue_as_it_says() {
         unmet,
         Vec::<String>::new(),
         "commands the table has no row of"
+    );
+    let named = |names: &[&str]| -> BTreeSet<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    };
+    let held = ["change open", "finish", "pr hand", "pr link", "verdict"];
+    assert_eq!(acts, named(&held), "what the chat of its piece alone does");
+    let free = [
+        "decision add",
+        "decision confirm",
+        "decision end",
+        "decision fix",
+        "decision list",
+        "decision none",
+        "decision show",
+        "decision sort",
+        "decision work",
+        "gripe",
+        "gripes",
+        "gripes end",
+        "look built",
+        "look fails",
+        "look later",
+        "needs",
+        "note end",
+        "note moment",
+        "note recheck",
+        "plan row",
+        "plan split",
+        "plan steps",
+        "point",
+        "pr design",
+        "pr hand-up",
+        "pr helped",
+        "pr join",
+        "pr merge",
+        "pr pass",
+        "pr says",
+        "pr tag",
+        "pr unhold",
+        "recall",
+        "remind add",
+        "remind done",
+        "remind move",
+        "shape ask",
+        "shape not",
+        "shape taken",
+        "summary",
+        "take",
+    ];
+    assert_eq!(
+        any_chat,
+        named(&free),
+        "what any chat does for a row or a request"
     );
 }
 
@@ -1548,7 +1686,7 @@ fn a_command_that_waits_is_not_timed() {
         "version 0.3.0",
         "cargo +nightly fmt --check",
         "run turn 1",
-        "run call",
+        "run call --program 0123456789abcdef0123456789abcdef01234567",
         "agent",
         "webhook",
         "msg wait",

@@ -271,6 +271,8 @@ impl<R: RunsTests> FenceTests<R> {
 impl<R: RunsTests> Duty for FenceTests<R> {
     const NAME: &'static str = "fence-tests";
     const EVERY: Duration = PACE;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = FenceTestsTold;
     type Error = FenceTestsError;
 

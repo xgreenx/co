@@ -659,8 +659,12 @@ impl<G: GitHub> Teller<G> {
         if self.told.contains(&key) {
             return Ok(());
         }
-        self.log
-            .once(&linked.to, &told.text(linked, url), told.wake())?;
+        self.log.once_on(
+            &linked.to,
+            &told.on(url),
+            &told.text(linked, url),
+            told.wake(),
+        )?;
         tracing::info!(%url, told = ?key.what, "co watch.github: told");
         self.told.put(key, ());
         Ok(())

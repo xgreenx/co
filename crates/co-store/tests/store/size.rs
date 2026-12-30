@@ -29,6 +29,7 @@ use co_store::{
         Sizes,
     },
 };
+use jiff::Timestamp;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -168,7 +169,8 @@ fn who_has_work_in_hand_stays_before_who_has_not() -> Outcome {
 }
 
 /// Breaks: leave a member at rest that a smaller size put there; give a place or work to one whom somebody put to rest,
-/// without its name; or write a line for who stands as it should.
+/// without its name; write a line for who stands as it should; or begin a rest anew that somebody gives another reason, so
+/// that an ask which waits for its end wakes the member.
 #[test]
 fn a_larger_size_brings_back_everybody_that_a_size_put_to_rest() -> Outcome {
     let mut staff = Staff::new();
@@ -192,6 +194,20 @@ fn a_larger_size_brings_back_everybody_that_a_size_put_to_rest() -> Outcome {
     assert!(full.to_string().contains(back), "{full}");
     staff.becomes(&full)?;
     assert_eq!(staff.resting()?, ["dev-1"]);
+    let later = "2026-12-17T13:00:00Z".parse()?;
+    let again = staff.roster()?.put_to_rest(
+        "dev-1",
+        BY,
+        "a longer pause",
+        (later, &staff.limits),
+    )?;
+    staff.log += &(again.line()? + "\n");
+    let rest = staff.roster()?.rest_of("dev-1").cloned().ok_or("a rest")?;
+    let since: Timestamp = NOW.parse()?;
+    assert_eq!(
+        (rest.at, rest.why.as_str()),
+        (since.into(), "a longer pause")
+    );
     let named = staff.sized("full", &["dev-1"])?;
     staff.becomes(&named)?;
     assert_eq!(staff.resting()?, Vec::<String>::new());
@@ -259,7 +275,7 @@ fn a_manager_is_always_at_work() -> Outcome {
     Ok(())
 }
 
-/// Breaks: let a named member rest; take more names than there are places; or give a place to one whom the limits keep off.
+/// Breaks: let a named member rest; count a row as something to end before the rest, or say nothing of it; take more names than there are places; or give a place to one whom the limits keep off.
 #[test]
 fn a_named_member_stays_where_there_is_a_place() -> Outcome {
     let mut staff = Staff::new();
@@ -279,8 +295,9 @@ fn a_named_member_stays_where_there_is_a_place() -> Outcome {
     let kept = staff.sized("small", &["dev-4"])?.to_string();
     let told = "take work: dev-4, dev-1 (T-0001/Menu), mia\n";
     assert!(kept.contains(told), "{kept}");
-    let done = "rest once they are done: dev-2 (T-0001/Menu)\n";
-    assert!(kept.contains(done), "{kept}");
+    assert!(kept.contains("rest once they are done: nobody\n"), "{kept}");
+    let waits = "T-0001/Menu waits until the rest of dev-2 ends, unless `co plan` gives it to another\n";
+    assert!(kept.contains(waits), "{kept}");
     let refused = |keep: &[&str]| match staff.sized("small", keep) {
         Ok(resized) => format!("no refusal: {resized}"),
         Err(why) => why.to_string(),

@@ -213,6 +213,7 @@ fn sent(n: u32, sender: &str, to: &[&str], text: &str) -> Sent {
         offer: false,
         wake: None,
         about: None,
+        from: None,
         teller: None,
     }
 }

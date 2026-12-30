@@ -24,6 +24,7 @@ use co_cli::cmd::{
         },
         spent::TallySpending,
         staffed::{
+            RoleAssigns,
             StoreStaffed,
             WakeGiven,
         },
@@ -42,6 +43,7 @@ use co_watch::{
         SiteAlerts,
     },
     approved::Approved,
+    astray::OffRole,
     authorless::Authorless,
     callersindex::CallersIndex,
     calls::Calls,
@@ -91,7 +93,6 @@ use co_watch::{
     stuck::Stuck,
     toolless::Toolless,
     tried::Starts,
-    unbegun::Unbegun,
     unjudged::Unjudged,
     unnamed::LostEntries,
     weekly::WeeklyRuns,
@@ -166,6 +167,7 @@ fn every_duty_reads_what_the_version_before_remembered()
     before.read::<LockedSessions>();
     before.read::<LostEntries>();
     before.read::<NoteSources<Gh>>();
+    before.read::<OffRole<StoreStaffed, RoleAssigns>>();
     before.read::<Offers<Gh, LiveLooks>>();
     before.read::<OldRehearsals>();
     before.read::<Overtime>();
@@ -190,7 +192,6 @@ fn every_duty_reads_what_the_version_before_remembered()
     before.read::<Stuck<Present, StoreStaffed>>();
     before.read::<Toolless<StoreStaffed, WakeGiven>>();
     before.read::<TopGripes>();
-    before.read::<Unbegun<Present>>();
     before.read::<Unjudged<Present>>();
     before.read::<WeeklyRuns>();
 

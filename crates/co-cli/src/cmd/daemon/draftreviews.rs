@@ -2,8 +2,6 @@
 
 use std::{
     collections::BTreeSet,
-    fs,
-    io,
     mem,
     path::{
         Path,
@@ -14,26 +12,20 @@ use std::{
 };
 
 use co_core::{
-    IfThere as _,
-    OfPath as _,
     PullRequestRef,
     Refusal,
-    TaskId,
 };
 use co_messages::{
     members::KeptStaff,
     messages::record::Wake,
 };
-use co_review::form::{
-    DraftWords,
-    Form as _,
-    ReviewForm,
-};
+use co_review::form::ReviewForm;
 use co_watch::{
     calls::CallBoard,
     duty::{
         Duty,
         Tell,
+        To,
     },
 };
 use jiff::Timestamp;
@@ -44,8 +36,6 @@ use serde::{
 
 /// How often the forms are looked at: that asks nobody anything.
 const EVERY: Duration = Duration::from_secs(60);
-/// The folder in the daemon's own in which versions before this one kept what was said of a draft.
-const KEPT_BESIDE: &str = "draft-words";
 
 /// Knows whether a request is a draft.
 pub trait KnowsDrafts: Send + Sync {
@@ -70,8 +60,6 @@ pub struct DraftReviews {
     pub drafts: Arc<dyn KnowsDrafts>,
     /// The folder of the members' work folders, in which their forms lie.
     pub work: PathBuf,
-    /// The daemon's own folder.
-    pub state: PathBuf,
 }
 
 /// The forms whose reviewers heard that the request is ready, each by its file.
@@ -89,7 +77,6 @@ impl Duty for DraftReviews {
         told: &mut DraftReviewsTold,
         _: Timestamp,
     ) -> Result<Vec<Tell>, Refusal> {
-        self.take_in()?;
         let members: Vec<(String, String)> = self.staff.read(|_, roster| {
             let members = roster.members().iter();
             members
@@ -116,7 +103,8 @@ impl Duty for DraftReviews {
                     Some(true) => continue,
                     None if !heard => continue,
                     Some(false) if !heard => {
-                        tells.push(Tell::act(&session, form.is_ready(&path), Wake::Now));
+                        let to = To::piece(&session, [form.request.clone()]);
+                        tells.push(Tell::act(to, form.is_ready(&path), Wake::Now));
                     }
                     None | Some(false) => {}
                 }
@@ -143,103 +131,12 @@ impl Ready for ReviewForm {
         match &self.position {
             // Whoever reviews for a position has no seat to take.
             Some(position) => format!(
-                "{begun} `co verdict {pr} --for {position}` hands it in, and names what the form lacks."
+                "{begun} `co verdict {pr} --for {position} --last` hands it in, and names what the form lacks."
             ),
             None => format!(
-                "{begun} `co pr take {pr}` takes the review and brings the form to the newest commit. Then `co verdict {pr}` \
+                "{begun} `co pr take {pr}` takes the review and brings the form to the newest commit. Then `co verdict {pr} --last` \
                  hands it in."
             ),
         }
-    }
-}
-
-impl DraftReviews {
-    /// Puts what earlier versions kept beside the forms into forms of its own and takes its folder away. What was said of a
-    /// request that merged or closed goes with it, and a form that lies there already stays as it is.
-    fn take_in(&self) -> Result<(), Refusal> {
-        let kept = self.state.join(KEPT_BESIDE);
-        let Some(reviewers) = kept.listed().map_err(Refusal::of)? else {
-            return Ok(());
-        };
-        let (members, open) = self.staff.read(|index, roster| {
-            let member = |folder: &PathBuf| {
-                let session = folder.file_name()?.to_str()?;
-                let member = roster.by_session(session)?;
-                Some((folder.clone(), member.name.clone()))
-            };
-            let members: Vec<_> = reviewers.iter().filter_map(member).collect();
-            let open = index.open().flat_map(|task| {
-                let links = task.unsettled_pr_links();
-                links.map(|(pr, _)| (task.id.clone(), pr.clone()))
-            });
-            (members, open.collect::<Vec<_>>())
-        })?;
-        for (folder, member) in members {
-            for file in folder.listed().map_err(Refusal::of)?.unwrap_or_default() {
-                let name = file.file_stem().unwrap_or_default().to_string_lossy();
-                let of = open.iter().find_map(|(task, pr)| {
-                    let position = KeptName::of(pr).position(&name)?;
-                    Some((task, pr, position))
-                });
-                let Some((task, pr, position)) = of else {
-                    continue;
-                };
-                let position = Some(position).filter(|position| !position.is_empty());
-                let path = ReviewForm::path(&self.work.join(&member), pr, position);
-                if path.exists() {
-                    continue;
-                }
-                let text = fs::read(&file).of(&file).map_err(Refusal::of)?;
-                let task: TaskId = task.parse().map_err(Refusal::of)?;
-                let form = serde_json::from_slice::<DraftWords>(&text)
-                    .map_err(Refusal::of)
-                    .and_then(|words| Ok(words.form(task, pr, position)?));
-                match form {
-                    Ok(form) => form.write(&path)?,
-                    Err(error) => {
-                        tracing::warn!(%error, %pr, %member, "draft-reviews: what was said of a draft does not read, and is let go");
-                    }
-                }
-            }
-        }
-        fs::remove_dir_all(&kept).of(&kept).map_err(Refusal::of)
-    }
-}
-
-/// The name of a file in which an earlier version kept what was said of a request.
-struct KeptName(String);
-
-impl KeptName {
-    fn of(pr: &PullRequestRef) -> KeptName {
-        KeptName(format!(
-            "{}-{}",
-            pr.repo.as_str().replace('/', "-"),
-            pr.number
-        ))
-    }
-
-    /// The position that `name` begins with, where it is a name of this request; empty where the review was the member's own.
-    fn position<'n>(&self, name: &'n str) -> Option<&'n str> {
-        let position = name.strip_suffix(&self.0)?;
-        match position.is_empty() {
-            true => Some(position),
-            false => position.strip_suffix('-'),
-        }
-    }
-}
-
-/// A folder whose files are listed.
-trait Listed {
-    /// What lies in it; none where there is no such folder.
-    fn listed(&self) -> io::Result<Option<Vec<PathBuf>>>;
-}
-
-impl Listed for Path {
-    fn listed(&self) -> io::Result<Option<Vec<PathBuf>>> {
-        let Some(files) = fs::read_dir(self).if_there()? else {
-            return Ok(None);
-        };
-        let paths = files.map(|file| Ok(file?.path()));
-        paths.collect::<io::Result<_>>().map(Some)
     }
 }

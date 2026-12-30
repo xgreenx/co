@@ -14,7 +14,7 @@ use super::tree::{
     Function,
     FunctionKind,
     Id,
-    Place,
+    Span,
     Unit,
     Visibility,
 };
@@ -82,12 +82,12 @@ impl<'t> Code<'t> {
     }
 
     /// The file of `place`, where it is the project's own.
-    pub(crate) fn file(&self, place: Place) -> Option<&'t str> {
+    pub(crate) fn file(&self, place: Span) -> Option<&'t str> {
         self.own.get(&place.source).copied()
     }
 
     /// The function that `place` stands in, with its contract: `Shop.pay`.
-    pub(crate) fn around(&self, place: Place) -> String {
+    pub(crate) fn around(&self, place: Span) -> String {
         let contract = self.contracts.values().find(|one| one.src.holds(place));
         let function = self.functions.values().find(|one| one.src.holds(place));
         let contract = contract.map(|contract| contract.name.as_str());

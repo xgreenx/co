@@ -317,7 +317,7 @@ impl TryFrom<BondFields> for GivenBond {
 }
 
 /// Why an entry about a point of the owner is refused that gives a reason alone.
-const UNBUILT: &str = "an entry of `points` answers with shown, one `file:line`, where it is built as asked, changed with \
+pub(crate) const UNBUILT: &str = "an entry of `points` answers with shown, one `file:line`, where it is built as asked, changed with \
                        proposed and why, or in with row and why; not with cannot, nor with a reason alone";
 
 impl GivenGrounds {
@@ -361,6 +361,9 @@ impl GivenGrounds {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Fields {
+    /// Its number in the form, for who names it in a call.
+    #[serde(default, rename = "number")]
+    _number: IgnoredAny,
     set: SetName,
     place: Places,
     /// The place, the question and its answer, for who reads the file.

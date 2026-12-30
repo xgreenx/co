@@ -20,7 +20,6 @@ use co_messages::{
             DecisionsRoute,
             StoreDecisions,
         },
-        due::Ringing,
         held::HoldNotices,
         prompt::Prompting,
         stands::Standing,
@@ -42,7 +41,7 @@ use crate::cmd::{
 };
 
 impl Common<'_> {
-    /// The handlers of a session's wait, its start, its prompts, the stops that hold and the ringer.
+    /// The handlers of a session's wait, its start, its prompts and the stops that hold.
     pub fn prompts(&self) -> Handlers {
         let Daemon { store, .. } = self.daemon;
         let identify = &self.identify;
@@ -56,7 +55,7 @@ impl Common<'_> {
         let decisions = Arc::new(StoreDecisions::of(
             Arc::clone(self.daemon.store.reading()),
             self.staff.clone(),
-            self.daemon.build.clone(),
+            self.daemon.settings.clone(),
             self.room.clone(),
             self.clock.clone(),
         ));
@@ -65,7 +64,6 @@ impl Common<'_> {
             staff: self.staff.clone(),
             hearing: self.hearing.clone(),
             deliveries: Arc::clone(&self.deliveries),
-            begun: self.begun.clone(),
             decisions: decisions.clone(),
             starts: self.runs.clone(),
             stamps: Arc::clone(&self.daemon.stamps),
@@ -85,12 +83,6 @@ impl Common<'_> {
             clock: self.clock.clone(),
             turn: Mutex::new(()),
         };
-        let ringing = Ringing {
-            room: self.room.clone(),
-            staff: self.staff.clone(),
-            sleepers: self.sleepers.clone(),
-            clock: self.clock.clone(),
-        };
         let lines = StartLines {
             home: self.daemon.home.clone(),
             checkout: Checkout(self.daemon.main.clone()),
@@ -98,7 +90,6 @@ impl Common<'_> {
             build: Build::at(self.daemon.main.join("build")),
         };
         vec![
-            Arc::new(ringing),
             Arc::new(self.sleepers.clone()),
             Arc::new(lines),
             Arc::new(Served::<WaitRoute, _>::of(wait, identify.clone())),

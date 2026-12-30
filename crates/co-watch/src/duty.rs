@@ -68,8 +68,12 @@ use co_messages::{
         },
     },
     msg::{
-        acted::AskedAct,
+        acted::{
+            AskedAct,
+            Named,
+        },
         notices::{
+            About,
             NoticeError,
             WatcherSends,
         },
@@ -77,6 +81,7 @@ use co_messages::{
 };
 use co_run::RunsError;
 use co_store::{
+    action::Action,
     roster::RosterError,
     store::{
         ReadStore,
@@ -146,17 +151,98 @@ pub struct Tell {
     pub of: Option<Matter>,
     /// The writes of its reader's that the duty waits for.
     pub acts: Vec<AskedAct>,
+    /// The piece that it is about, for whoever works on it ([`To::piece`], [`To::action`], [`To::called`]).
+    pub on: About,
+}
+
+/// Whom a duty's message is for. An address alone is a role, a lead, or a member that nobody gives another conversation: a word
+/// to any other worker's name goes to a lead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct To {
+    address: String,
+    on: About,
+}
+
+impl To {
+    /// Whoever works on the piece of `member`'s that `on` names, where it waits for them; the lead of the task where that names
+    /// no single one.
+    pub fn piece(
+        member: impl Into<String>,
+        on: impl IntoIterator<Item: Into<Named>>,
+    ) -> To {
+        To {
+            address: member.into(),
+            on: About::Named(on.into_iter().map(Into::into).collect()),
+        }
+    }
+
+    /// Whoever works on `action`, where it waits for them though the chat of `member` has left it; the lead of
+    /// its task once nobody reads there any more.
+    pub fn action(member: impl Into<String>, action: Action) -> To {
+        To {
+            address: member.into(),
+            on: About::Action(action),
+        }
+    }
+
+    /// Whoever works on the piece that `on` names, as [`To::piece`], for a word that somebody has to read soon: the lead of the
+    /// task hears it while nobody reads there.
+    pub fn soon(
+        member: impl Into<String>,
+        on: impl IntoIterator<Item: Into<Named>>,
+    ) -> To {
+        To {
+            address: member.into(),
+            on: About::Soon(on.into_iter().map(Into::into).collect()),
+        }
+    }
+
+    /// The chat of `member` itself, for a word about its conversation and no piece of work.
+    pub fn chat(member: impl Into<String>) -> To {
+        To {
+            address: member.into(),
+            on: About::Chat,
+        }
+    }
+
+    /// The chat of `member`, called to `action`: the word lies there where that chat runs it or is on its way to it, and else
+    /// rings the chat under the action's name.
+    pub fn called(member: impl Into<String>, action: Action) -> To {
+        To {
+            address: member.into(),
+            on: About::Call(action),
+        }
+    }
+}
+
+impl From<String> for To {
+    fn from(address: String) -> To {
+        To {
+            address,
+            on: About::default(),
+        }
+    }
+}
+
+impl From<&String> for To {
+    fn from(address: &String) -> To {
+        To::from(address.clone())
+    }
+}
+
+impl From<&str> for To {
+    fn from(address: &str) -> To {
+        To::from(address.to_owned())
+    }
 }
 
 impl Tell {
-    /// A notice to `address`, which asks no answer, reaching it as `wake` says.
-    pub fn notice(
-        address: impl Into<String>,
-        text: impl Into<String>,
-        wake: Wake,
-    ) -> Tell {
+    /// A notice to `to`, which asks no answer, reaching it as `wake` says.
+    pub fn notice(to: impl Into<To>, text: impl Into<String>, wake: Wake) -> Tell {
+        let To { address, on } = to.into();
         Tell {
-            address: address.into(),
+            address,
+            on,
             text: text.into(),
             notice: true,
             owed: false,
@@ -171,11 +257,13 @@ impl Tell {
         [MANAGER, TEAM_LEAD].map(|address| Tell::notice(address, text, Wake::Now))
     }
 
-    /// A message that `address` acts on, reaching it as `wake` says. It leaves its reader's queue once read: the duty sees
+    /// A message that `to` acts on, reaching it as `wake` says. It leaves its reader's queue once read: the duty sees
     /// by its own source whether they acted.
-    pub fn act(address: impl Into<String>, text: impl Into<String>, wake: Wake) -> Tell {
+    pub fn act(to: impl Into<To>, text: impl Into<String>, wake: Wake) -> Tell {
+        let To { address, on } = to.into();
         Tell {
-            address: address.into(),
+            address,
+            on,
             text: text.into(),
             notice: false,
             owed: false,
@@ -186,14 +274,10 @@ impl Tell {
     }
 
     /// [`Tell::act`], held in its reader's queue until they answer it or the duty takes it back.
-    pub(crate) fn owed(
-        address: impl Into<String>,
-        text: impl Into<String>,
-        wake: Wake,
-    ) -> Tell {
+    pub(crate) fn owed(to: impl Into<To>, text: impl Into<String>, wake: Wake) -> Tell {
         Tell {
             owed: true,
-            ..Tell::act(address, text, wake)
+            ..Tell::act(to, text, wake)
         }
     }
 
@@ -224,13 +308,13 @@ impl Tell {
             duty: D::NAME.to_owned(),
             of: self.of.clone(),
         };
-        sends.tell(address, text, self.wake, |sent| Sent {
+        let shaped = |sent| Sent {
             notice: self.notice,
             asks_back: self.owed,
-            acts: self.acts.clone(),
             teller: Some(teller.clone()),
             ..sent
-        })
+        };
+        sends.tell((address, &self.on, &self.acts), text, self.wake, shaped)
     }
 }
 
@@ -257,6 +341,11 @@ pub trait Duty: Send + 'static {
 
     /// The shortest wait for [`Duty::next`]: a moment that is past already brings no pass upon pass.
     const PAUSE: Duration = Duration::from_secs(1);
+
+    /// Whether it waits until it is known who works on what: a pass may write down what it has to say before the word can go out,
+    /// and a later one would not say it again. That is known once the seats of the reviews are read, so the duty that reads them
+    /// goes on, and one goes on beside it for either of two reasons: it tells nobody, or it tells leads and managers alone.
+    const WAITS: bool = true;
 
     /// What the duty keeps between passes; a duty with no record yet starts from its default.
     type Told: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send;
@@ -554,7 +643,8 @@ pub enum Passed {
     Held,
     /// The pass ran and these messages went out at this turn, in order; its record is saved.
     Told(Vec<MessageId>),
-    /// The pass has something to say and the company has hired nobody yet: the record stands, so a later turn says it.
+    /// The company has hired nobody yet, or it is not known yet who works on what: the record stands, so a later turn says what
+    /// there is to say.
     Unheard,
     /// The pass, a post, the roster or the record failed, as the daemon's log says; what it told stands as it was.
     Failed,
@@ -694,6 +784,9 @@ impl Duties {
         if self.store.roster()?.full_hold().is_some() {
             return Ok(Passed::Held);
         }
+        if D::WAITS && self.sends.waits_for_runners()? {
+            return Ok(Passed::Unheard);
+        }
         let mut record = self.records.open::<D>().map_err(TurnError::Record)?;
         let mut told = record.kept.told.clone();
         let tells = duty
@@ -712,7 +805,10 @@ impl Duties {
                 posted.push(out);
                 continue;
             }
-            sent.push(tell.log::<D>(&self.sends, &tell.address, &tell.text)?);
+            match tell.log::<D>(&self.sends, &tell.address, &tell.text) {
+                Err(NoticeError::Unplaced) => return Ok(Passed::Unheard),
+                id => sent.push(id?),
+            }
             posted.push(out);
             record
                 .posted(&posted, &earlier)

@@ -28,6 +28,10 @@ use co_store::{
 
 use crate::{
     company::AskedQuestions,
+    fresh::{
+        FreshStart,
+        WorkedOn,
+    },
     last_row::Board,
     wanted::Wanted,
 };
@@ -62,8 +66,8 @@ pub(crate) struct Taking<'a> {
     /// The open tasks; none where it takes work that has begun, which only a person's hold and the question of a let-go
     /// stop.
     pub(crate) board: Option<&'a Board<'a>>,
-    /// Whether the member's conversation goes on with the rows, for one before them is in work.
-    pub(crate) goes_on: bool,
+    /// Whose chats go on with a row in the conversation of that row, with what the member worked on in its own; none where the take leaves that as it is.
+    pub(crate) fresh: Option<(&'a FreshStart<'a>, &'a WorkedOn)>,
     /// What the write asked and read already.
     pub(crate) asked: &'a AskedQuestions,
 }
@@ -249,18 +253,7 @@ impl Takes for Task {
                 works.join(", ")
             )));
         }
-        // Whoever takes the row becomes the author of its open request.
-        let judged = self
-            .goes_with(row.id())
-            .into_iter()
-            .find(|pr| self.is_reviewer(pr, known));
-        judged.map(|pr| {
-            Refusal::new(format!(
-                "you reviewed {pr}, which goes with row {} of {}, so you can't become its author.",
-                row.id(),
-                self.id
-            ))
-        })
+        None
     }
 
     fn refused_take(

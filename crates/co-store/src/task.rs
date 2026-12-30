@@ -11,6 +11,7 @@ mod file;
 mod judge;
 mod judged;
 mod last_look;
+mod leaving;
 mod linked_request;
 mod missing;
 mod named;
@@ -19,9 +20,11 @@ mod passed;
 mod pins;
 mod read;
 mod recall;
+mod row_ends;
 mod shape;
 mod status;
 mod turn;
+mod voice;
 
 use std::{
     borrow::Cow,
@@ -39,6 +42,10 @@ use std::{
 use crate::{
     Plan,
     Row,
+    action::{
+        Act,
+        Action,
+    },
     roster::Absent,
     steps::Mark,
 };
@@ -98,6 +105,7 @@ use co_core::{
     },
 };
 use indexmap::IndexMap;
+use jiff::Timestamp;
 use serde::{
     Deserialize,
     Serialize,
@@ -180,6 +188,10 @@ pub use recall::{
     Look,
     Recall,
 };
+pub use row_ends::{
+    RowEnd,
+    RowEnds,
+};
 pub use shape::ShapeTold;
 pub use turn::{
     Asking,
@@ -199,6 +211,7 @@ pub use turn::{
     Turn,
     Turns,
 };
+pub use voice::Voice;
 
 /// A task's step in the company's flow (docs/flow.md).
 #[derive(
@@ -477,6 +490,8 @@ pub struct Task {
     pub later: BTreeMap<String, Later>,
     /// The newest summary of each plan row, by row id: what its member wrote as one, or said as it let the row go.
     pub summaries: BTreeMap<String, Summary>,
+    /// The newest summary of each other action, such as a review.
+    pub action_summaries: BTreeMap<Action, Summary>,
     /// How far its member came with each plan row it last let go, by row id.
     pub row_lefts: IndexMap<String, Left>,
     /// Each member that ever took a plan row, by row id: one that gave it back stays.
@@ -568,8 +583,9 @@ pub struct Task {
     pub without_owner: Option<bool>,
     /// Whether it may be told of in a chat, as somebody said last; none before anybody did, and then it may not.
     pub telling: Option<Telling>,
-    /// The message of a chat that gave it; none for any other task.
-    pub chatted: Option<Chatted>,
+    /// The messages of a chat that gave it work, in the order it took them, each as it was written last; none for a task that
+    /// no chat gave.
+    pub chatted: Vec<Chatted>,
     /// The security auditor who kept it back since it was released last.
     pub kept_by: Option<String>,
     /// Every event, in order, shared with the task as it stood before a later write.
@@ -1064,15 +1080,31 @@ impl Task {
                 self.summaries
                     .insert(Row::id_of(&summed.row).to_owned(), summary);
             }
-            Body::Chatted(chatted) => self.chatted = Some((**chatted).clone()),
+            Body::ActionSummed(summed) => {
+                // A key that does not read names no action that anybody could ask for.
+                if let Ok(action) = summed.action.parse() {
+                    let summary = Summary {
+                        at: event.at,
+                        by: self.member_id(&session).to_owned(),
+                        text: summed.text.clone(),
+                    };
+                    self.action_summaries.insert(action, summary);
+                }
+            }
+            Body::Chatted(chatted) => {
+                let mut taken = self.chatted.iter_mut();
+                match taken.find(|taken| taken.message == chatted.message) {
+                    Some(taken) => *taken = (**chatted).clone(),
+                    None => self.chatted.push((**chatted).clone()),
+                }
+            }
             Body::ReposAdded(added) => self.repos.extend(named(&added.repos)),
             Body::ReposRemoved(removed) => {
                 let removed: Vec<Repo> = named(&removed.repos).collect();
                 self.repos.retain(|repo| !removed.contains(repo));
             }
-            // A grant, a window, what they ran, what its leads or a member heard, whether it is still needed and an old landing
-            // order stay in `events`; the
-            // task's state does not turn on them.
+            // A grant, a window, what they ran, what its leads or a member heard, which conversation a member goes back to,
+            // whether it is still needed and an old landing order stay in `events`; the task's state does not turn on them.
             Body::Granted(_)
             | Body::Needed(_)
             | Body::Dispatched(_)
@@ -1088,6 +1120,8 @@ impl Task {
             | Body::ReviewsJudged(_)
             | Body::LookOpened(_)
             | Body::LookLater(_)
+            | Body::RowOpened(_)
+            | Body::WentBack(_)
             | Body::LookTaken(_)
             | Body::LookGiven(_)
             | Body::LookWaits(_)
@@ -1217,6 +1251,16 @@ impl Task {
     ) -> impl DoubleEndedIterator<Item = (usize, &'t Event)> + use<'t> {
         let places = self.row_events.get(row).into_iter().flatten();
         places.filter_map(|&at| Some((at, &**self.events.get(at)?)))
+    }
+
+    /// The id of the member who took the plan row with the id `row` last, whoever has it now; none where nobody took it.
+    pub fn last_taker(&self, row: &str) -> Option<&str> {
+        self.events_of(row)
+            .rev()
+            .find_map(|(_, event)| match &event.body {
+                Body::Taken(taken) => Some(self.member_id(&taken.member)),
+                _ => None,
+            })
     }
 
     /// The step it is at; a task with no step yet is at its intake.
@@ -1380,6 +1424,17 @@ impl Task {
         self.first_name(&one.subject()) == self.first_name(&other.subject())
     }
 
+    /// Each name of `change`, once: as it is given, its number and each PR that shows it.
+    pub fn names_of(&self, change: &impl NamesChange) -> BTreeSet<ChangeName> {
+        let first = self.first_name(&change.subject()).change();
+        let shown = self.shown.iter();
+        let shown = shown
+            .filter(|(_, number)| first.as_ref() == Some(&ChangeName::Number(**number)));
+        let links = shown.map(|(pr, _)| ChangeName::from(pr.clone()));
+        let names: BTreeSet<ChangeName> = links.chain([change.name()]).collect();
+        names.into_iter().chain(first.clone()).collect()
+    }
+
     /// The PR that `change` is or that shows it.
     pub fn shown_by<'s>(&'s self, change: &'s ChangeName) -> Option<&'s PullRequestRef> {
         match change {
@@ -1521,13 +1576,15 @@ impl Task {
         Some(linked.at)
     }
 
-    /// Whether `co` calls the reviewers of `pr`: one linked since `routing` says so, and any of someone outside the
-    /// company, who asks nobody by hand.
-    pub fn calls_reviewers(&self, pr: &impl NamesChange, routing: &Routing) -> bool {
-        self.outside.contains_key(pr)
-            || self
-                .linked_at(pr)
-                .is_some_and(|at| routing.calls_reviewers(at))
+    /// Whether `co` calls the reviewers of `pr` at `now`: of every one once `routing` says so, and always of one by someone
+    /// outside the company, who asks nobody by hand.
+    pub fn calls_reviewers(
+        &self,
+        pr: &impl NamesChange,
+        routing: &Routing,
+        now: Timestamp,
+    ) -> bool {
+        self.outside.contains_key(pr) || routing.calls_reviewers(now)
     }
 
     /// The rows whose linked requests are all settled and one at least merged since the row was last taken, each with
@@ -1641,6 +1698,31 @@ impl Task {
         })
     }
 
+    /// `action` with its change named by the request that shows it, where one does.
+    fn shown_action(&self, action: &Action) -> Action {
+        let mut shown = action.clone();
+        if let Act::Review { change, .. } | Act::Cover(change) = &mut shown.act
+            && let Some(link) = self.shown_by(change)
+        {
+            *change = link.clone().into();
+        }
+        shown
+    }
+
+    /// The newest summary of `action`: of the work on a row that of the row.
+    pub fn summary_of(&self, action: &Action) -> Option<&Summary> {
+        match &action.act {
+            Act::Work(row) => self.summaries.get(&row.row),
+            _ => {
+                let action = self.shown_action(action);
+                let all = self.action_summaries.iter();
+                let own = all.filter(|(of, _)| self.shown_action(of) == action);
+                own.map(|(_, summary)| summary)
+                    .max_by_key(|summary| summary.at)
+            }
+        }
+    }
+
     /// Whether the summary of `row` holds what was said of the work as it was last let go, or is newer.
     pub fn sums_left(&self, row: &str) -> bool {
         let Some(summary) = self.summaries.get(row) else {
@@ -1658,6 +1740,16 @@ impl Task {
                 _ => None,
             });
         last.unwrap_or(false)
+    }
+
+    /// Whether the member `name` let `row` go until an answer comes, and nobody took it since: how far it is stands in that
+    /// member's conversation alone.
+    pub fn is_let_go_by(&self, row: &str, name: &str) -> bool {
+        let left = self.row_lefts.get(row);
+        !self.row_takes.contains_key(row)
+            && left.is_some_and(|left| {
+                left.back.is_none() && left.because.is_none() && left.name == name
+            })
     }
 
     /// Whether the member `name` gave `row` back as the last who let it go.
@@ -1859,6 +1951,11 @@ impl Task {
         row.taken_in(&self.row_takes)
     }
 
+    /// Whether the member called `name` took `row` last, and has it.
+    pub fn is_taken_by(&self, row: &Row, name: &str) -> bool {
+        self.take_of(row).is_some_and(|take| take.name == name)
+    }
+
     /// The task's repos an open plan row works in: for a row a take wrote, those that take recorded, so neither a
     /// later `co repos` change nor the taker's other rows move it; for any other row, a took cell naming another
     /// member included, those its files cell names.
@@ -1936,6 +2033,13 @@ impl Task {
         }
     }
 
+    /// Who hears what is for the developer of `change`: the same, else the company's managers, while nobody of the task is
+    /// at work; none for a change that the task does not link.
+    pub fn hears_of(&self, change: &impl NamesChange, gone: &Absent) -> Option<&str> {
+        self.prs.get(change)?;
+        self.developer(change, gone).or(Some(MANAGER))
+    }
+
     /// The members, neither among `gone` nor at rest, whose role is one of `roles`.
     pub fn holding(&self, roles: &[&str], gone: &Absent) -> Vec<&str> {
         let present = self.members.iter().filter(|(member, role)| {
@@ -1953,8 +2057,8 @@ impl Task {
         }
     }
 
-    /// Who runs the task: its first team lead neither among `gone` nor at rest, else its manager. Where all of them rest, the
-    /// first of them.
+    /// Who runs the task: its first team lead neither among `gone` nor at rest, else its first manager
+    /// who is neither; none where nobody of them is at work, and what is for the lead goes to the company's managers.
     pub fn lead(&self, gone: &Absent) -> Option<&str> {
         self.lead_of(|_| true, gone)
     }
@@ -1967,19 +2071,14 @@ impl Task {
     /// The same among those that `counts`.
     fn lead_of(&self, counts: impl Fn(&str) -> bool, gone: &Absent) -> Option<&str> {
         self.first_lead(|member| counts(member) && !gone.runs_nothing(member))
-            .or_else(|| self.first_lead(|member| counts(member) && !gone.has(member)))
     }
 
     /// Whether `member` may decide for the task: its first team lead who has not left the staff of `roster`, else its
-    /// manager. A lead who is switched off or at rest keeps this right; while it rests, the first one at work has it too.
-    pub fn decided_by(&self, member: &str, roster: &Roster) -> bool {
-        let stays = |lead: &str| !roster.fired.contains(lead);
-        let rests = |lead: &str| {
-            let lead = roster.by_session(lead);
-            lead.is_some_and(|lead| roster.rest_of(&lead.name).is_some())
-        };
-        self.first_lead(stays) == Some(member)
-            || self.first_lead(|lead| stays(lead) && !rests(lead)) == Some(member)
+    /// manager. One who is switched off or at rest keeps this right, and whoever leads the task by `gone` meanwhile has it
+    /// too.
+    pub fn decided_by(&self, member: &str, roster: &Roster, gone: &Absent) -> bool {
+        self.first_lead(|lead| !roster.fired.contains(lead)) == Some(member)
+            || self.lead(gone) == Some(member)
     }
 
     /// The first of those who may lead the task that `counts`.

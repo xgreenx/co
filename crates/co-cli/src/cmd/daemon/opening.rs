@@ -1,0 +1,355 @@
+//! What the daemon opens in a chat that comes to the conversation of an action: it takes a review as its member would, and
+//! reads the rules that the member works by.
+
+use std::{
+    ffi::OsString,
+    process,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
+
+use co_core::{
+    Build,
+    CompanySession,
+    Env,
+    Home,
+    Refusal,
+    SystemClock,
+    Whole as _,
+    daemon::Caller,
+};
+use co_messages::{
+    answer::{
+        Answer as _,
+        Identify,
+    },
+    envelope::Asking,
+    messages::left_open::Owed,
+    msg::runs::Runs,
+};
+use co_review::reading::Printed;
+use co_session::shown::ShownCall;
+use co_store::{
+    Row,
+    action::{
+        Act,
+        NamedAction,
+    },
+    roster::{
+        Roster,
+        Session,
+    },
+    store::Store,
+    task::Tasks as _,
+};
+use co_sys::Process;
+use co_watch::{
+    calls::{
+        SeatTakes,
+        Taken,
+    },
+    conversations::exchange::{
+        Came,
+        LaidCalls,
+        Marks,
+        Opened,
+        Opens,
+    },
+};
+
+use crate::{
+    Company,
+    cmd::{
+        company::seat::{
+            Keeps,
+            Prints,
+            SeatArgs,
+        },
+        hook::{
+            call::ToolCall,
+            lines::{
+                Lines,
+                Reads,
+            },
+            post::Conversation,
+            seen::{
+                Seen,
+                SeenPart,
+            },
+            triggers::Table,
+        },
+    },
+};
+
+/// The member in whose place the daemon runs a command, which asks its own socket. A request counts as that member's only
+/// where the kernel names the daemon's own process behind it, and only while the command runs.
+#[derive(Clone, Default)]
+pub struct OwnSeat(Arc<Mutex<Option<Sits>>>);
+
+/// Who sits there.
+#[derive(Clone)]
+struct Sits {
+    asking: Asking,
+    conversation: String,
+}
+
+/// The seat while it is taken: nobody has it once this is gone.
+struct Seated<'s>(&'s OwnSeat);
+
+impl Drop for Seated<'_> {
+    fn drop(&mut self) {
+        *self.0.0.lock().whole() = None;
+    }
+}
+
+impl OwnSeat {
+    /// What `run` gives while the member of `asking` with its `conversation` has the seat.
+    pub fn during<T>(
+        &self,
+        asking: Asking,
+        conversation: String,
+        run: impl FnOnce() -> T,
+    ) -> T {
+        *self.0.lock().whole() = Some(Sits {
+            asking,
+            conversation,
+        });
+        let seated = Seated(self);
+        let ran = run();
+        drop(seated);
+        ran
+    }
+
+    /// Who has it, where `caller` is this very process.
+    fn of(&self, caller: &Caller) -> Option<Sits> {
+        let own = process::id().cast_signed();
+        let is_own =
+            caller.pid == own && Process(own).version() == Some(caller.pid_version);
+        self.0.lock().whole().clone().filter(|_| is_own)
+    }
+}
+
+/// Names who asks: whoever has the daemon's own seat, else as `others` does.
+pub struct WithOwnSeat {
+    /// The seat.
+    pub seat: OwnSeat,
+    /// What names every other caller.
+    pub others: Arc<dyn Identify>,
+}
+
+impl Identify for WithOwnSeat {
+    fn asking(&self, caller: &Caller) -> Result<Asking, Refusal> {
+        match self.seat.of(caller) {
+            Some(sits) => Ok(sits.asking),
+            None => self.others.asking(caller),
+        }
+    }
+
+    fn conversation(&self, caller: &Caller, roster: &Roster) -> Option<String> {
+        match self.seat.of(caller) {
+            Some(sits) => Some(sits.conversation),
+            None => self.others.conversation(caller, roster),
+        }
+    }
+}
+
+/// Runs the take of a review in the place of its reader.
+pub struct Reader {
+    /// The store.
+    pub store: Arc<Store>,
+    /// The settings.
+    pub build: Build,
+    /// The environment of the daemon.
+    pub env: Env,
+}
+
+impl Reader {
+    /// What the take prints in the chat that `came` to the review `taken`, with the asks `owed` at it.
+    pub fn takes(
+        &self,
+        came: Came<'_>,
+        taken: Taken,
+        owed: &[Owed],
+    ) -> Result<Opened, Refusal> {
+        let owed = match taken.action.clone().map(NamedAction::Key) {
+            Some(at) => Company::owes(&at, owed),
+            None => String::new(),
+        };
+        let mut env = self.env.clone();
+        // No tool shows these results, so none cuts them.
+        let shown = Printed::MOST.to_string();
+        let [chat, runs] = Session::VARIABLES;
+        let said = [
+            (chat, came.session),
+            (runs, came.conversation),
+            (Printed::VARIABLE, &shown),
+        ];
+        let said = said.map(|(name, value)| (OsString::from(name), value.into()));
+        env.0.extend(said);
+        let seat = Session {
+            id: came.session.to_owned(),
+            claude: Some(came.conversation.to_owned()),
+        };
+        let place = Company::new(&env, self.build.clone(), SystemClock)
+            .in_chat(seat, came.folder.into());
+        let Prints { calls, keeps } =
+            SeatArgs::opened((&place, &self.store), (taken, &owed))?;
+        let parts = calls.iter().flat_map(|call| SeenPart::marks(&call.printed));
+        let look = keeps.map(|keeps| serde_json::to_string(&keeps));
+        let marks = Marks {
+            parts: parts.collect(),
+            look: look.transpose().map_err(Refusal::of)?,
+            ..Marks::default()
+        };
+        Ok(Opened { calls, marks })
+    }
+
+    /// Writes down that the chat that `came` to a review holds what `laid` tells of.
+    pub fn lands(&self, came: Came<'_>, laid: &LaidCalls) -> Result<(), Refusal> {
+        let place = Company::new(&self.env, self.build.clone(), SystemClock);
+        let conversation: Conversation =
+            came.conversation.parse().map_err(Refusal::of)?;
+        let seen = Seen::of(place.home()?, &conversation);
+        for mark in &laid.marks.parts {
+            let part = SeenPart {
+                mark: mark.clone(),
+                length: laid.length,
+            };
+            seen.add(&part).map_err(Refusal::of)?;
+        }
+        let Some(look) = &laid.marks.look else {
+            return Ok(());
+        };
+        let keeps: Keeps = serde_json::from_str(look).map_err(Refusal::of)?;
+        keeps.write().map_err(Refusal::of)
+    }
+}
+
+/// Takes the reviews that chats come to.
+pub struct TakesReviews {
+    /// The seats.
+    pub seats: SeatTakes,
+    /// What tells of the asks that wait at a review.
+    pub runs: Runs,
+    /// What prints them.
+    pub reader: Reader,
+    /// Whose requests those of the daemon count as meanwhile.
+    pub seat: OwnSeat,
+}
+
+impl Opens for TakesReviews {
+    fn opens(&self, came: Came<'_>) -> Result<Opened, Refusal> {
+        let Act::Review { change, .. } = &came.action.act else {
+            return Ok(Opened::default());
+        };
+        let roster = self.reader.store.reading().roster()?;
+        let Some(member) = roster.by_session(came.session) else {
+            return Ok(Opened::default());
+        };
+        let session: CompanySession = came.session.parse().map_err(Refusal::of)?;
+        let asking = Asking {
+            name: member.name.parse().map_err(Refusal::of)?,
+            member: session.clone(),
+            session,
+        };
+        let conversation = came.conversation.to_owned();
+        let taken = self
+            .seats
+            .take(&asking, &conversation, Some(change.clone()))
+            .map_err(Refusal::of)?;
+        // Nothing is laid yet: until then the reader's own take is the first one.
+        let arrival = self.seats.takes_back_arrival(came.session);
+        if taken.moves {
+            return Err(Refusal::new(format!(
+                "the review of {change} goes on in another conversation"
+            )));
+        }
+        let at = taken.action.clone().map(NamedAction::Key);
+        let owed = at.map(|at| self.runs.answer(&asking, at)).transpose()?;
+        let owed = owed.unwrap_or_default();
+        let mut opened = self.seat.during(asking, conversation, || {
+            self.reader.takes(came, taken, &owed)
+        })?;
+        opened.marks.arrived = arrival;
+        Ok(opened)
+    }
+
+    fn lands(&self, came: Came<'_>, laid: &LaidCalls) -> Result<(), Refusal> {
+        if let Some(at) = laid.marks.arrived {
+            self.seats.arrives(came.session.to_owned(), at);
+        }
+        self.reader.lands(came, laid)
+    }
+}
+
+/// Opens an action as `opens` does, behind the texts that the rules of `triggers.toml` say at it, which its member would read
+/// first: for a review those that its calls fire, for a row whose files are of Rust those that Rust does.
+pub struct WithRules<O> {
+    /// What opens the action.
+    pub opens: O,
+    /// The store.
+    pub store: Arc<Store>,
+    /// The settings.
+    pub build: Build,
+    /// The home folder, with the texts and the marks of what each conversation was told.
+    pub home: Home,
+}
+
+impl<O> WithRules<O> {
+    /// The texts for the chat that `came`, whose action `calls` open.
+    fn reads(&self, came: Came<'_>, calls: &[ShownCall]) -> Result<Vec<Reads>, Refusal> {
+        let conversation: Conversation =
+            came.conversation.parse().map_err(Refusal::of)?;
+        let store = self.store.reading();
+        let calls: Vec<ToolCall> = match &came.action.act {
+            Act::Work(at) => {
+                let plan = store.plan(at.task.as_str()).map_err(Refusal::of)?;
+                let rows = plan.rows();
+                let row = rows.iter().find(|row| row.id() == at.row);
+                let is_rust = row.is_some_and(Row::holds_rust);
+                is_rust.then(ToolCall::seeks_rust).into_iter().collect()
+            }
+            _ => calls.iter().map(ToolCall::from).collect(),
+        };
+        if calls.is_empty() {
+            return Ok(Vec::new());
+        }
+        let roster = store.roster()?;
+        let role = roster.by_session(came.session);
+        let role = role.map(|member| member.role.as_str());
+        let table = Table::of(&self.build)?.for_role(role);
+        Ok(Lines::of(&self.home).reads(&table, &conversation, &calls))
+    }
+}
+
+impl<O: Opens> Opens for WithRules<O> {
+    fn opens(&self, came: Came<'_>) -> Result<Opened, Refusal> {
+        let Opened { calls, mut marks } = self.opens.opens(came)?;
+        let reads = match self.reads(came, &calls) {
+            Ok(read) => read,
+            Err(why) => {
+                tracing::warn!(session = came.session, action = %came.action, %why, "a chat reads its rules itself");
+                return Ok(Opened { calls, marks });
+            }
+        };
+        let (rules, texts): (Vec<String>, Vec<ShownCall>) =
+            reads.into_iter().map(|read| (read.rule, read.call)).unzip();
+        marks.rules = rules;
+        Ok(Opened {
+            calls: texts.into_iter().chain(calls).collect(),
+            marks,
+        })
+    }
+
+    fn lands(&self, came: Came<'_>, laid: &LaidCalls) -> Result<(), Refusal> {
+        let conversation: Conversation =
+            came.conversation.parse().map_err(Refusal::of)?;
+        let lines = Lines::of(&self.home);
+        for rule in &laid.marks.rules {
+            lines.mark(&conversation, rule)?;
+        }
+        self.opens.lands(came, laid)
+    }
+}

@@ -60,6 +60,8 @@ struct Record<'a> {
     compact: Option<bool>,
     #[serde(default, rename = "isMeta")]
     meta: Option<bool>,
+    #[serde(default, rename = "sessionId", borrow)]
+    session: Option<Cow<'a, str>>,
     #[serde(default, rename = "requestId", borrow)]
     request: Option<Cow<'a, str>>,
     #[serde(default, borrow)]
@@ -241,6 +243,9 @@ pub struct SessionRead {
     /// The sends awaiting their output.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub sending: BTreeSet<String>,
+    /// The session that wrote the last line which names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
 }
 
 /// What a read of a session transcript added: the turns a later prompt closed, the messages its sends reported and
@@ -262,6 +267,11 @@ impl SessionRead {
         let Some(record) = object::<Record<'_>>(line) else {
             return;
         };
+        if let Some(session) = &record.session
+            && self.session.as_deref() != Some(session)
+        {
+            self.session = Some(session.clone().into_owned());
+        }
         let content = record.content();
         self.tie(&content, grown);
         if record.sidechain == Some(true) {

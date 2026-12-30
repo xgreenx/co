@@ -76,6 +76,7 @@ pub use told::{
 };
 pub use witness::{
     Around,
+    Steps,
     Witness,
 };
 
@@ -249,22 +250,20 @@ impl Told {
         screen: &Screen<'_>,
     ) -> io::Result<Told> {
         let firings = Firings::of(event, transcripts)?;
+        let places = firings.places.iter();
+        let places = places.map(|fired| (&*fired.session, &*fired.entry));
+        let steps = Steps::of(transcripts, places)?;
         let seen = |fired: &Fired| {
-            let around =
-                Around::entry(&transcripts.projects, &fired.session, &fired.entry)?;
+            let around = steps.at(&fired.session, &fired.entry)?;
             // The words are in lower case and cut, so the step's whole texts say whether they may be shown.
-            Ok(around.map(|around| Seen {
+            Some(Seen {
                 text: around
                     .left_out(screen)
                     .unwrap_or_else(|| fired.text.clone()),
-                command: around.shown(screen).called(),
-            }))
+                command: around.clone().shown(screen).called(),
+            })
         };
-        let places = firings
-            .places
-            .iter()
-            .filter_map(|fired| seen(fired).transpose());
-        let places = places.collect::<io::Result<_>>()?;
+        let places = firings.places.iter().filter_map(seen).collect();
         Ok(Told { firings, places })
     }
 }

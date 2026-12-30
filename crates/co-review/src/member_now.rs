@@ -9,9 +9,9 @@ use co_core::Doing;
 use co_store::{
     Stage,
     Wait,
+    order::Subtask,
     roster::Rest,
 };
-use jiff::Timestamp;
 
 use crate::{
     allowance::{
@@ -85,8 +85,8 @@ pub(crate) struct OwnRow {
     pub(crate) row: FreeRow,
     /// What it waits for, whatever the owner's hold says; none for one that leaves its member something to write.
     pub(crate) waits: Option<WaitsFor>,
-    /// Why its member stays with it although it waits; none for one that frees its member.
-    pub(crate) stays: Option<Stay>,
+    /// Whether its member stays with it although it waits: it waits for a run.
+    pub(crate) stays: bool,
     /// Whether the owner's hold stops it.
     pub(crate) held: bool,
 }
@@ -96,28 +96,14 @@ impl OwnRow {
     pub(crate) fn ready(&self) -> bool {
         self.waits.is_none() && !self.held
     }
-}
 
-/// Why a member stays with a row that waits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Stay {
-    /// The row waits for a run.
-    Run,
-    /// It waits for somebody else, and until then its member stays.
-    Until(Timestamp),
-}
-
-/// A row that a member let go a moment ago for an answer.
-#[derive(Clone, Debug)]
-pub(crate) struct Parked {
-    /// The row, with its task.
-    pub(crate) row: FreeRow,
-    /// Whether it still waits.
-    pub(crate) waits: bool,
-    /// Whether the owner's hold stops it.
-    pub(crate) held: bool,
-    /// Until then its member stays with it.
-    pub(crate) until: Timestamp,
+    /// What stops it, in words; none for one that its member can work on now.
+    pub(crate) fn stopped_by(&self) -> Option<String> {
+        match self.held {
+            true => Some("the end of the stop".to_owned()),
+            false => self.waits.as_ref().map(ToString::to_string),
+        }
+    }
 }
 
 /// What a member has in one open task.
@@ -163,8 +149,6 @@ impl OwnRows {
 pub struct MemberNow {
     /// What it has in each open task, but for those where it has nothing.
     pub(crate) tasks: Vec<OwnRows>,
-    /// The rows that it let go so lately that it stays with them.
-    pub(crate) parked: Vec<Parked>,
     /// What it may hold.
     pub(crate) bounds: Bounds,
     /// The rest that it was put to, with rows of its own or without.
@@ -195,7 +179,7 @@ impl MemberNow {
     /// one is for, so it takes off the largest.
     pub(crate) fn in_work(&self) -> InWork {
         let of = |own: &OwnRows| {
-            let stays = |own: &&OwnRow| own.stays.is_some() && !own.held;
+            let stays = |own: &&OwnRow| own.stays && !own.held;
             let ready = own.rows.iter().filter(|own| own.ready());
             let mut ready: Vec<&OwnRow> = ready.collect();
             ready.sort_by_key(|own| Reverse(InWork::weight(&own.row.row)));
@@ -203,14 +187,8 @@ impl MemberNow {
             let rows = rows.chain(own.rows.iter().filter(stays));
             rows.map(|own| own.row.clone()).collect::<Vec<_>>()
         };
-        let parked = self.parked.iter().filter(|one| one.waits && !one.held);
-        let parked: Vec<FreeRow> = parked.map(|one| one.row.clone()).collect();
-        let ids = parked
-            .iter()
-            .map(|one| (one.task.clone(), one.row.id().to_owned()));
         InWork {
-            parked: ids.collect(),
-            rows: self.going().flat_map(of).chain(parked).collect(),
+            rows: self.going().flat_map(of).collect(),
             bounds: self.bounds,
         }
     }
@@ -225,31 +203,37 @@ impl MemberNow {
     /// and those it stays with.
     pub(crate) fn remembered(&self) -> impl Iterator<Item = &FreeRow> {
         self.going()
-            .flat_map(|own| own.begun(|own| own.waits.is_none() || own.stays.is_some()))
-    }
-
-    /// When it stays no more with each row that waits for somebody else.
-    pub(crate) fn stays_end(&self) -> impl Iterator<Item = Timestamp> {
-        let own = self.going().flat_map(|own| &own.rows);
-        let own = own.filter_map(|own| match own.stays? {
-            Stay::Until(end) => Some(end),
-            Stay::Run => None,
-        });
-        own.chain(self.parked.iter().map(|one| one.until))
+            .flat_map(|own| own.begun(|own| own.waits.is_none() || own.stays))
     }
 
     /// Its open pieces that leave it nothing to write, each with what it waits for.
     pub fn at_rest(&self) -> AtRest {
         let rows = self.tasks.iter().flat_map(|own| &own.rows);
-        let waits = rows.filter_map(|own| {
-            let waits = match (&own.waits, own.held) {
-                (_, true) => "the end of the stop".to_owned(),
-                (Some(waits), false) => waits.to_string(),
-                (None, false) => return None,
-            };
-            Some((own.row.row.id().to_owned(), waits))
-        });
+        let waits =
+            rows.filter_map(|own| Some((own.row.row.id().to_owned(), own.stopped_by()?)));
         AtRest(waits.collect())
+    }
+
+    /// What `row` of its own waits for before the member goes on; none where the move is the member's, and for a row that it
+    /// does not have.
+    pub(crate) fn waits_for(&self, row: &Subtask) -> Option<String> {
+        let own = self.own(row)?;
+        let is_own_move = !own.held && own.waits == Some(WaitsFor::Ready);
+        own.stopped_by().filter(|_| !is_own_move)
+    }
+
+    /// Whether `row` is an unfinished one of its own.
+    pub(crate) fn has(&self, row: &Subtask) -> bool {
+        self.own(row).is_some()
+    }
+
+    fn own(&self, row: &Subtask) -> Option<&OwnRow> {
+        let own = self
+            .tasks
+            .iter()
+            .filter(|own| own.task == row.task.as_str());
+        let mut rows = own.flat_map(|own| &own.rows);
+        rows.find(|own| own.row.row.id() == row.row)
     }
 
     /// The points of its unfinished rows, those that wait too.

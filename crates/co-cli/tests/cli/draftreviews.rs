@@ -2,10 +2,7 @@
 
 use std::{
     fs,
-    path::{
-        Path,
-        PathBuf,
-    },
+    path::PathBuf,
     sync::{
         Arc,
         Mutex,
@@ -98,7 +95,6 @@ impl Case {
             staff: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
             drafts: Arc::new(self.stands.clone()),
             work: self.home.path().join("work"),
-            state: self.home.path().join("state"),
         }
     }
 
@@ -113,13 +109,6 @@ impl Case {
         self.duty()
             .pass(told, Timestamp::UNIX_EPOCH)
             .expect("a pass")
-    }
-
-    /// The file `name` of what an earlier version kept of `session`.
-    fn kept(&self, session: &str, name: &str, text: &str) {
-        let folder = self.home.path().join("state/draft-words").join(session);
-        fs::create_dir_all(&folder).expect("a folder");
-        fs::write(folder.join(name), text).expect("the words");
     }
 }
 
@@ -154,7 +143,12 @@ fn a_reviewer_hears_once_that_the_request_of_their_form_is_ready() {
         panic!("one message: {sent:?}")
     };
     assert_eq!(tell.address, "local_auditor");
-    for part in [URL, &path.display().to_string(), "co pr take", "co verdict"] {
+    for part in [
+        URL,
+        &path.display().to_string(),
+        "co pr take",
+        "--last` hands it in",
+    ] {
         assert!(tell.text.contains(part), "{part}: {}", tell.text);
     }
     for quiet in [Some(false), None, Some(false), Some(true)] {
@@ -220,45 +214,4 @@ fn a_member_whose_forms_do_not_read_is_passed_over() {
     fs::remove_file(&forms).expect("the file");
     fs::rename(&aside, &forms).expect("moved back");
     assert_eq!(case.hears(&mut told, Some(false)), [], "heard already");
-}
-
-/// Breaks: lose what an earlier version kept; read a position's words as the member's own; write over a form that lies there;
-/// or read the folder at each pass.
-#[test]
-fn what_an_earlier_version_kept_goes_into_forms_once() {
-    let case = Case::new();
-    let mut told = DraftReviewsTold::default();
-    let repo = pull(URL).repo.as_str().replace('/', "-");
-    let number = pull(URL).number;
-    let old = |note: &str| {
-        format!(
-            r#"{{"at":"{AT}","sha":"{HEAD}","decision":"changes","note":"{note}","text":null,"findings":null}}"#
-        )
-    };
-    let own = format!("{repo}-{number}.json");
-    case.kept("local_auditor", &own, &old("a race"));
-    case.kept(
-        "local_auditor",
-        &format!("architect-{repo}-{number}.json"),
-        &old("a second copy"),
-    );
-    case.kept(
-        "local_auditor",
-        &format!("{repo}-{number}0.json"),
-        &old("over"),
-    );
-    case.kept("local_gone", &own, &old("nobody's"));
-
-    assert_eq!(case.hears(&mut told, Some(false)).len(), 2);
-    let read = |path: &Path| fs::read_to_string(path).expect("a form");
-    assert!(read(&case.form(None)).contains("a race"));
-    let position = read(&case.form(Some("architect")));
-    assert!(position.contains("a second copy"), "{position}");
-    let forms = fs::read_dir(case.home.path().join("work/auditor/forms"));
-    assert_eq!(forms.expect("the forms").count(), 2);
-    assert!(!case.home.path().join("state/draft-words").exists());
-
-    case.kept("local_auditor", &own, &old("a later word"));
-    case.hears(&mut told, Some(false));
-    assert!(read(&case.form(None)).contains("a race"), "it stays");
 }

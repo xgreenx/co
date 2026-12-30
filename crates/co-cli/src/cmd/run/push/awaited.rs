@@ -20,6 +20,8 @@ use co_core::{
 };
 use co_run::{
     End,
+    Entry,
+    Parts,
     Reader,
     Runs,
     RunsError,
@@ -59,17 +61,16 @@ impl Step<'_> {
         self.check.state == State::Waiting
     }
 
-    /// How many runs that were added before it wait for a place there too.
-    fn before(&self) -> Result<usize, RunsError> {
-        let own = &self.check.entry;
-        let mut waiting = self.runs.unsettled()?;
-        waiting.retain(|seen| {
-            seen.state == State::Waiting
-                && seen.entry.id < own.id
-                && seen.entry.what.lane == own.what.lane
-                && seen.entry.what.takes_place_there()
-        });
-        Ok(waiting.len())
+    /// How many of the runs that wait for a place on another machine have their turn before it; none where it waits for none
+    /// there, as in a queue of this machine. A run that the other machine did not answer is passed over until it does.
+    fn before(&self) -> Result<Option<usize>, RunsError> {
+        let seen = self.runs.unsettled()?;
+        let is_own = |entry: &Entry| entry.id == self.check.entry.id;
+        let may_go = seen
+            .iter()
+            .filter(|run| run.entry.shut.is_none() || is_own(&run.entry));
+        let turns = Parts::of(&seen).turns_there(may_go);
+        Ok(turns.into_iter().position(is_own))
     }
 }
 
@@ -84,9 +85,12 @@ impl fmt::Display for Step<'_> {
             return f.write_str(", which goes on now");
         }
         match self.before() {
-            Ok(0) => f.write_str(", which is next in the queue"),
-            Ok(1) => f.write_str(", which waits in the queue behind 1 other"),
-            Ok(others) => write!(f, ", which waits in the queue behind {others} others"),
+            Ok(None) => f.write_str(", which waits in the queue"),
+            Ok(Some(0)) => f.write_str(", which is next in the queue"),
+            Ok(Some(1)) => f.write_str(", which waits in the queue behind 1 other"),
+            Ok(Some(others)) => {
+                write!(f, ", which waits in the queue behind {others} others")
+            }
             Err(error) => {
                 tracing::warn!(%error, "co git push: its place in the queue is not known");
                 f.write_str(", which waits in the queue")
@@ -126,6 +130,8 @@ impl Awaited<'_> {
         let changes = QueueChanges::of(self.runs)?;
         let (mut told, mut shown) = (Vec::new(), String::new());
         loop {
+            // A step begins after the finds before it are written, so they are read after the steps.
+            let checks = self.runs.checking(self.id)?;
             let seen = self.runs.one(self.id)?;
             if !seen.state.open() {
                 return Ok((seen, shown));
@@ -135,7 +141,7 @@ impl Awaited<'_> {
             {
                 shown = seen.entry.finds.unwrap_or_default();
             }
-            for check in self.runs.checking(self.id)? {
+            for check in checks {
                 let step = Step {
                     runs: self.runs,
                     check,

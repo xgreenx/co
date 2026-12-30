@@ -69,14 +69,19 @@ impl Member<'_> {
         )
     }
 
-    /// Hires it as the developer `name`.
+    /// Hires it as the developer `name`, whom Claude Code runs.
     pub(crate) fn hired(&self, name: &str) {
+        self.hired_in(name, "claude");
+    }
+
+    /// Hires it as the developer `name`, whom the program `harness` runs.
+    pub(crate) fn hired_in(&self, name: &str, harness: &str) {
         let hired = Change::Hired {
             at: "2026-12-22T08:00:00+00:00".parse().expect("a moment"),
             session: self.session.to_owned(),
             name: name.to_owned(),
             role: "developer".to_owned(),
-            harness: "claude".to_owned(),
+            harness: harness.to_owned(),
         };
         let folder = self.store.join(FOLDER);
         fs::create_dir_all(&folder).expect("the staff's folder");
@@ -119,7 +124,7 @@ impl Takes for TaskFolder {
             row: "Shelf".to_owned(),
             repos: Vec::new(),
             word: None,
-            goes_on: false,
+            leaves: None,
             said: TakeSaid::default(),
         };
         self.append(&task, &session("local_developer"), taken.into(), None)?;

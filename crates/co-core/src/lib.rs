@@ -121,6 +121,7 @@ pub use default_branch::{
 };
 pub use event::{
     ActGranted,
+    ActionSummed,
     Answer,
     Answered,
     Assigned,
@@ -206,6 +207,7 @@ pub use event::{
     Routed,
     RowCancelled,
     RowMoved,
+    RowOpened,
     RowsDesigned,
     RunGranted,
     RunOver,
@@ -229,6 +231,8 @@ pub use event::{
     Unplaced,
     UnreadFiles,
     Verdict,
+    VerdictAct,
+    WentBack,
     WindowGranted,
     json_lines,
 };

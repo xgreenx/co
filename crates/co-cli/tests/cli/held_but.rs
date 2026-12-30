@@ -9,8 +9,7 @@ use std::{
 use co_cli::cmd::msg::ring::Company;
 use co_core::{
     At,
-    ForWhom,
-    StaffLimits,
+    Build,
     Way,
     WordId,
     daemon::{
@@ -22,7 +21,6 @@ use co_fixtures::{
     member_name,
     tasks::TaskFolder,
 };
-use co_ledger::gripes::Minutes;
 use co_messages::{
     envelope::{
         HeldRoute,
@@ -40,12 +38,10 @@ use co_messages::{
     },
 };
 use co_review::{
-    allowance::Bounds,
     at_rest::{
         Moves,
         MovesRoute,
     },
-    holds::Untold,
     next_piece::{
         GivenPiece,
         PieceRoute,
@@ -57,6 +53,7 @@ use co_store::{
         Change,
         FOLDER,
     },
+    settings::Settings,
     store::{
         Store,
         StoreError,
@@ -72,6 +69,7 @@ use crate::{
         Ran,
         short_home,
     },
+    ring::unstored,
     stand_in::{
         Answer,
         StandIn,
@@ -350,16 +348,8 @@ fn a_hold_that_leaves_rows_out_stops_no_turn() {
         let company = Company {
             store: Arc::clone(store.reading()),
             kept,
-            limits: StaffLimits::default(),
-            fresh_start: ForWhom::default(),
-            fresh_reviews: None,
-            bounds: Bounds {
-                allowance: 5,
-                stuck: Minutes(15),
-            },
-            questions: Box::new(Untold),
-            stages: Box::new(Untold),
-            moves: Box::new(Untold),
+            settings: Settings::of(&Build::compiled()).expect("the settings"),
+            conversations: unstored(),
         };
         company.read().held()
     };

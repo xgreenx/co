@@ -30,7 +30,10 @@
 //! ```
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     fs,
     io,
@@ -86,6 +89,7 @@ use crate::{
     fence::VerdictText,
     form::{
         Entries,
+        Fields,
         Gaps,
         WrongFields,
     },
@@ -98,6 +102,10 @@ const SEPARATORS: &str = ",;()`'\"";
 const BREAKS: [char; 7] = [
     '\n', '\u{b}', '\u{c}', '\r', '\u{85}', '\u{2028}', '\u{2029}',
 ];
+/// A finding as its writer puts it into a review.
+pub const FINDING: &str = r#"{"where": "path:line", "text": "…", "severity": "low|medium|high", "trigger": "realistic|crafted", "fix": "small|costly", "rule": "a rule's id, or none"}"#;
+/// A component as its writer puts it into a review: one that holds, and one that does not.
+pub const COMPONENT: &str = r#"{"name": "…", "held": true, "why": "…", "shown": ["path:line"]}, or {"name": "…", "held": false, "finding": 1}"#;
 /// The tags the thread prints under a finding's text, which a line of the text must not forge.
 const TAGS: [&str; 3] = ["Severity:", "Trigger:", "Fix:"];
 
@@ -275,10 +283,8 @@ impl<'a> Place<'a> {
 
 /// One finding: the `file:line` it is at, or the code it reaches through a cited caller, what is wrong there and what
 /// the person sees, its severity, and its trigger and fix tags.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Finding {
-    #[serde(rename = "where")]
     place: Line,
     text: Body,
     severity: Word<Severity>,
@@ -287,7 +293,42 @@ pub struct Finding {
     rule: Line,
 }
 
+/// A finding as the file writes it, whose fields are not read yet.
+#[derive(Deserialize)]
+struct FindingFile {
+    #[serde(rename = "where")]
+    place: Option<Box<RawValue>>,
+    text: Option<Box<RawValue>>,
+    severity: Option<Box<RawValue>>,
+    trigger: Option<Box<RawValue>>,
+    fix: Option<Box<RawValue>>,
+    rule: Option<Box<RawValue>>,
+    #[serde(flatten)]
+    unknown: BTreeMap<String, IgnoredAny>,
+}
+
 impl Finding {
+    /// The finding `raw` at `at`; none where a field of it is wrong, each of which goes into `gaps`.
+    fn read(gaps: &mut Gaps, at: &str, raw: &RawValue) -> Option<Finding> {
+        let file: FindingFile = gaps.one(at, raw)?;
+        let mut fields = Fields::of(gaps, at);
+        let place = fields.one("where", file.place.as_deref());
+        let text = fields.one("text", file.text.as_deref());
+        let severity = fields.one("severity", file.severity.as_deref());
+        let trigger = fields.one("trigger", file.trigger.as_deref());
+        let fix = fields.one("fix", file.fix.as_deref());
+        let rule = fields.one("rule", file.rule.as_deref());
+        fields.end(&file.unknown, FINDING);
+        Some(Finding {
+            place: place?,
+            text: text?,
+            severity: severity?,
+            trigger: trigger?,
+            fix: fix?,
+            rule: rule?,
+        })
+    }
+
     /// The finding as the verdict's event keeps it.
     pub fn tags(&self) -> Tags {
         Tags {
@@ -308,20 +349,17 @@ impl Finding {
     }
 }
 
-/// A component as the file writes it.
+/// A component as the file writes it, whose fields are not read yet.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct ComponentFile {
-    name: Line,
-    held: bool,
-    #[serde(default)]
-    why: Option<Line>,
-    #[serde(default)]
-    shown: Vec<Shown>,
-    #[serde(default)]
-    finding: Option<usize>,
-    #[serde(default)]
-    prior: Option<usize>,
+    name: Option<Box<RawValue>>,
+    held: Option<Box<RawValue>>,
+    why: Option<Box<RawValue>>,
+    shown: Option<Box<RawValue>>,
+    finding: Option<Box<RawValue>>,
+    prior: Option<Box<RawValue>>,
+    #[serde(flatten)]
+    unknown: BTreeMap<String, IgnoredAny>,
 }
 
 /// A line of code or of a test, as `path:line`.
@@ -340,17 +378,17 @@ pub enum ComponentError {
     Text(#[from] TextError),
     /// It holds, without why or without the line that shows it.
     #[error(
-        "{0}: a component that holds says why, and names in shown the `path:line` that shows it"
+        "a component that holds says why, and names in shown the `path:line` that shows it"
     )]
-    Unshown(Line),
+    Unshown,
     /// It holds and names a finding.
-    #[error("{0}: a component that holds names no finding")]
-    Found(Line),
+    #[error("a component that holds names no finding")]
+    Found,
     /// It does not hold, and names no finding or says more than that.
     #[error(
-        "{0}: a component that does not hold names the number of its finding, and that alone"
+        "a component that does not hold names the number of its finding, and that alone"
     )]
-    Unfound(Line),
+    Unfound,
 }
 
 impl TryFrom<String> for Shown {
@@ -368,8 +406,7 @@ impl TryFrom<String> for Shown {
 }
 
 /// A component the diff can affect, and whether it held.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "ComponentFile")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Component {
     name: Line,
     state: State,
@@ -386,30 +423,50 @@ enum State {
     Open(usize),
 }
 
-impl TryFrom<ComponentFile> for Component {
-    type Error = ComponentError;
-
-    fn try_from(file: ComponentFile) -> Result<Component, ComponentError> {
-        let ComponentFile {
-            name,
-            held,
-            why,
-            shown,
-            finding,
-            prior,
-        } = file;
-        let state = match (held, why, finding.or(prior)) {
-            (true, _, Some(_)) => return Err(ComponentError::Found(name)),
-            (true, Some(why), None) if !shown.is_empty() => State::Held { why, shown },
-            (true, ..) => return Err(ComponentError::Unshown(name)),
-            (false, None, Some(number)) if shown.is_empty() => match (finding, prior) {
-                (Some(_), Some(_)) => return Err(ComponentError::Unfound(name)),
-                (Some(_), None) => State::Found(number),
-                (None, _) => State::Open(number),
-            },
-            (false, ..) => return Err(ComponentError::Unfound(name)),
+impl ComponentFile {
+    /// Why its fields do not go together where it says `held`, whatever each of them holds.
+    fn wrong(&self, held: bool) -> Vec<ComponentError> {
+        let is_empty =
+            |raw: &RawValue| serde_json::from_str::<[IgnoredAny; 0]>(raw.get()).is_ok();
+        let is_shown = self.shown.as_deref().is_some_and(|raw| !is_empty(raw));
+        let numbers = [&self.finding, &self.prior].into_iter().flatten().count();
+        let has_why = self.why.is_some();
+        let wrong = match held {
+            true => [
+                (numbers > 0).then_some(ComponentError::Found),
+                (!has_why || !is_shown).then_some(ComponentError::Unshown),
+            ],
+            false => [
+                (has_why || is_shown || numbers != 1).then_some(ComponentError::Unfound),
+                None,
+            ],
         };
-        Ok(Component { name, state })
+        wrong.into_iter().flatten().collect()
+    }
+}
+
+impl Component {
+    /// The component `raw` at `at`; none where a field of it is wrong, each of which goes into `gaps`.
+    fn read(gaps: &mut Gaps, at: &str, raw: &RawValue) -> Option<Component> {
+        let file: ComponentFile = gaps.one(at, raw)?;
+        let mut fields = Fields::of(gaps, at);
+        let name = fields.one("name", file.name.as_deref());
+        let held = fields.one("held", file.held.as_deref());
+        let wrong = held.map(|held| file.wrong(held)).unwrap_or_default();
+        let why = fields.given("why", file.why.as_deref());
+        let shown = fields.list("shown", file.shown.as_deref());
+        let finding = fields.given("finding", file.finding.as_deref());
+        let prior = fields.given("prior", file.prior.as_deref());
+        fields.end(&file.unknown, COMPONENT);
+        if !wrong.is_empty() {
+            wrong.into_iter().for_each(|wrong| gaps.wrong(at, wrong));
+            return None;
+        }
+        let state = match held? {
+            true => State::Held { why: why?, shown },
+            false => finding.map(State::Found).or(prior.map(State::Open))?,
+        };
+        Some(Component { name: name?, state })
     }
 }
 
@@ -666,8 +723,8 @@ impl Entries {
     pub(crate) fn findings(&self, gaps: &mut Gaps) -> Option<Findings> {
         let decision = gaps.one(".decision", &self.decision);
         let read = gaps.one(".read", &self.read);
-        let findings = gaps.list("findings", &self.findings);
-        let components = gaps.list("components", &self.components);
+        let findings = gaps.each("findings", &self.findings, Finding::read);
+        let components = gaps.each("components", &self.components, Component::read);
         let prior = gaps.list("prior", &self.prior);
         let lifts = Lift::list(gaps, &self.lifts);
         let answered = gaps.list("answered", &self.answered);

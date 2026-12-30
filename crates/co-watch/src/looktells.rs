@@ -135,6 +135,8 @@ impl Duty for LookTells {
     const REST: Duration = STORE_REST;
     const NAME: &'static str = "look-tells";
     const EVERY: Duration = DAY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = LookTold;
     type Error = PassError;
 

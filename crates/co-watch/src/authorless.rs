@@ -102,30 +102,25 @@ impl Orphan {
     ) -> Vec<Orphan> {
         let gone = roster.gone(limits);
         let mut orphans = Vec::new();
-        for task in index.open() {
-            for (pr, author) in task.unsettled_pr_links() {
-                let author = task.member_id(author);
-                // A person outside the company wrote it, and its member only follows it.
-                if !gone.has(author) || task.outside.contains_key(pr) {
-                    continue;
-                }
-                let owner = index.task_of(&pr.into()).ok().flatten();
-                if owner.is_none_or(|owner| owner.id != task.id) {
-                    continue;
-                }
-                let state = match roster.fired.contains(author) {
-                    true => "has left the staff",
-                    false => "is off",
-                };
-                orphans.push(Orphan {
-                    pr: pr.clone(),
-                    author: author.to_owned(),
-                    gone: format!("{} {state}", task.name_of(author, roster)),
-                    lead: task.lead(&gone).unwrap_or(MANAGER).to_owned(),
-                    rests: task.paused.is_some() || questions.blocks(task, pr),
-                    task: task.clone(),
-                });
+        for one in index.unsettled().filter(|one| one.task.open()) {
+            let Some(pr) = one.pr() else { continue };
+            let (task, author) = (one.task, one.author);
+            // A person outside the company wrote it, and its member only follows it.
+            if !gone.has(author) || task.outside.contains_key(pr) {
+                continue;
             }
+            let state = match roster.fired.contains(author) {
+                true => "has left the staff",
+                false => "is off",
+            };
+            orphans.push(Orphan {
+                pr: pr.clone(),
+                author: author.to_owned(),
+                gone: format!("{} {state}", task.name_of(author, roster)),
+                lead: task.lead(&gone).unwrap_or(MANAGER).to_owned(),
+                rests: task.paused.is_some() || one.is_blocked(questions),
+                task: Task::clone(task),
+            });
         }
         orphans
     }
@@ -178,6 +173,8 @@ impl Orphan {
 impl<G: GitHub + Send + Sync + 'static> Duty for Authorless<G> {
     const NAME: &'static str = "authorless";
     const EVERY: Duration = PACE;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = AuthorlessTold;
     type Error = PassError;
 

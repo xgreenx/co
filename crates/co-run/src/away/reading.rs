@@ -2,11 +2,7 @@
 //! back as one file, whose bytes nobody here has looked at yet.
 
 use std::{
-    path::{
-        Path,
-        PathBuf,
-    },
-    sync::Mutex,
+    path::Path,
     time::{
         Duration,
         Instant,
@@ -19,40 +15,37 @@ use co_core::{
     Env,
     Repo,
     Sha,
-    Whole as _,
     Wording,
 };
 use tempfile::TempDir;
 
 use super::{
+    Asks,
     Away,
     Ended,
+    Install,
     Job,
     Machine,
+    NOT_THERE,
     Offers,
+    Order,
     Part,
+    Reach,
     Readers,
+    Reading,
     Stays,
     files::Files,
     git::Git,
+    machine::Unrun,
     seen::GitHub,
 };
 
-/// The first word of each of its orders.
-const ORDER: &str = "co-lints";
-/// The code by which it says that a commit was not read.
-const NOT_READ: i32 = 3;
 /// The code by which ssh says that the call was lost.
 const NO_CALL: i32 = 255;
 /// The most bytes that it says to an order which asks for none.
 const NOTHING: u64 = 1000;
 /// How long an answer may take to come.
 const COMES: Duration = Duration::from_secs(3 * 60);
-/// What it says to an order for a `co` that it lacks.
-const NO_PROGRAM: Wording = Wording::new(
-    "the server has no co of",
-    "a refused order has a reason in words, and no code of its own",
-);
 /// How many of the last lines of an order tell why it failed, and how many signs of them.
 const TOLD: (usize, usize) = (3, 400);
 
@@ -90,31 +83,39 @@ pub struct Wanted<'a> {
     pub words: &'a [String],
 }
 
-/// The two ways to call the machine.
+/// The calls to the machine, each a program of this one and its words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Calls {
-    /// By which an order goes there with files.
-    pub machine: Machine,
-    /// The program of the call for an answer, and its words.
-    pub gives: Vec<String>,
+    /// To the program of this version there.
+    pub program: Vec<String>,
+    /// That brings the program there: [`Install::call`].
+    pub installs: Vec<String>,
 }
 
 /// The machine that reads commits.
 pub struct Reads<'a> {
     /// What may leave for it.
     pub away: Away<'a>,
-    /// How it is called.
-    pub calls: Calls,
-    /// Held while it builds a `co`, under which no commit may be read there.
-    pub building: &'a Mutex<()>,
+    /// The call to its program.
+    pub program: Vec<String>,
+}
+
+impl Wanted<'_> {
+    /// By which its answer is known.
+    fn reading(&self) -> Reading {
+        Reading {
+            commit: self.of.commit.clone(),
+            words: self.words.to_vec(),
+        }
+    }
 }
 
 impl Calls {
-    /// Those of the machine that `folder` describes, as [`Machine::of`] reads it.
-    pub fn of(folder: &Path) -> Result<Calls, Stays> {
+    /// Those of the machine that `folder` describes, as [`Machine::of`] reads it, to the program built from `co`.
+    pub fn of(folder: &Path, co: &Sha) -> Result<Calls, Stays> {
         Ok(Calls {
-            machine: Machine::of(folder, None)?,
-            gives: Machine::ssh(folder, "build-run".to_owned())?,
+            program: Machine::starts(folder, co)?,
+            installs: Install::call(folder, co)?,
         })
     }
 }
@@ -126,41 +127,37 @@ impl Reads<'_> {
         wanted: &Wanted<'_>,
         most: u64,
     ) -> Result<Option<Vec<u8>>, Stays> {
-        let done = self.asked("give", wanted, most)?;
+        let done = self.asked(Asks::Give(wanted.reading()), wanted, most)?;
         match done.code {
             Some(0) => Ok(Some(done.stdout)),
-            Some(NOT_READ) => Ok(None),
+            Some(code) if code == i32::from(NOT_THERE) => Ok(None),
             code => Err(Reads::silent(code)),
         }
     }
 
     /// Has it let go what it keeps of `wanted`, so that the commit is read anew.
     pub fn forgets(&self, wanted: &Wanted<'_>) -> Result<(), Stays> {
-        match self.asked("forget", wanted, NOTHING)?.code {
+        match self
+            .asked(Asks::Forget(wanted.reading()), wanted, NOTHING)?
+            .code
+        {
             Some(0) => Ok(()),
             code => Err(Reads::silent(code)),
         }
     }
 
-    /// What it says to the order `word` about what it keeps of `wanted`, which takes no files.
-    fn asked(&self, word: &str, wanted: &Wanted<'_>, most: u64) -> Result<Done, Stays> {
-        let Held { repo, commit, .. } = wanted.of;
-        let mut words = vec![
-            repo.as_str(),
-            wanted.line,
-            ORDER,
-            word,
-            wanted.co.as_str(),
-            commit.as_str(),
-        ];
-        // An answer is known by the words that it was made by, too.
-        words.extend(wanted.words.iter().map(String::as_str));
-        let order = Job::said(&words).map_err(|error| Stays::here(error.to_string()))?;
+    /// What it says to `asks` about what it keeps of `wanted`, which takes no files.
+    fn asked(&self, asks: Asks, wanted: &Wanted<'_>, most: u64) -> Result<Done, Stays> {
+        let order = Order {
+            repo: wanted.of.repo.clone(),
+            branch: wanted.line.to_owned(),
+            asks,
+        };
         let env = [("PATH", "/usr/bin:/bin"), ("HOME", "/var/empty")];
         let env = Env(env.map(|(name, value)| (name.into(), value.into())).into());
-        let call = Command::new(self.calls.gives.iter().cloned(), COMES)
+        let call = Command::new(self.program.iter().cloned(), COMES)
             .env(env)
-            .input(order)
+            .input(order.said()?)
             .at_most("an answer", most);
         let done = self.away.runner.run(&call);
         done.map_err(|error| {
@@ -180,78 +177,47 @@ impl Reads<'_> {
         }
     }
 
-    /// Has it read the commit of `wanted`, and answers once it did. The `co` that it lacks is built first, from `program`.
+    /// Has it read the commit of `wanted`, and answers once it did. It gets the program that it lacks by `installs` first.
     pub fn read(
         &self,
         wanted: &Wanted<'_>,
-        program: impl FnOnce() -> Result<(Repo, PathBuf), Stays>,
+        installs: impl FnOnce() -> Result<(), Stays>,
     ) -> Result<(), Stays> {
-        let Wanted {
-            of,
-            co,
-            line,
-            words,
-        } = wanted;
-        let tree = self.away.clears(of)?;
-        let own = ["make", co.as_str(), of.commit.as_str()].map(str::to_owned);
-        let make: Vec<String> = own.into_iter().chain(words.iter().cloned()).collect();
-        let makes = || {
-            let began = Instant::now();
-            let log = self.does((of, &tree), line, &make)?;
-            let (repo, commit, took) = (of.repo, of.commit, began.elapsed());
-            for step in log.lines().filter(|line| STEP.is_in(line)).take(STEPS) {
-                let step: String = step.chars().take(TOLD.1).collect();
-                tracing::info!(%repo, %commit, step, "a step of the other machine");
+        let tree = self.away.clears(&wanted.of)?;
+        let made = match self.does(wanted, &tree) {
+            Err(Unrun::Lacks) => {
+                installs()?;
+                self.does(wanted, &tree)
             }
-            tracing::info!(%repo, %commit, line, ?took, "the other machine read a commit");
-            Ok(())
+            made => made,
         };
-        let lacks = |made: &Result<(), Stays>| matches!(made, Err(Stays::Here(why)) if NO_PROGRAM.is_in(why));
-        let made = makes();
-        if !lacks(&made) {
-            return made;
-        }
-        let building = self.building.lock().whole();
-        // Whoever held it may have built it.
-        let made = makes();
-        if !lacks(&made) {
-            return made;
-        }
-        let (repo, git_dir) = program()?;
-        let source = Held {
-            repo: &repo,
-            git_dir: &git_dir,
-            commit: co,
-            base: None,
-        };
-        tracing::info!(%co, "the other machine builds the `co` that reads commits there");
-        let files = self.away.clears(&source)?;
-        let build = ["program", co.as_str()].map(str::to_owned);
-        self.does((&source, &files), "program", &build)?;
-        drop(building);
-        makes()
+        made.map_err(|why| match why {
+            Unrun::Lacks => Stays::here("the other machine still lacks this version"),
+            Unrun::Stays(why) => why,
+        })
     }
 
-    /// Has it follow the order `words` on the files `tree` of `held`, in the folder of `line`, and gives what it said.
-    fn does(
-        &self,
-        (held, tree): (&Held<'_>, &Sha),
-        line: &str,
-        words: &[String],
-    ) -> Result<String, Stays> {
-        let order = [ORDER.to_owned()].into_iter();
+    /// The same of the files `tree`, by a machine that has the program.
+    fn does(&self, wanted: &Wanted<'_>, tree: &Sha) -> Result<(), Unrun> {
+        let began = Instant::now();
+        let Held {
+            repo,
+            git_dir,
+            commit,
+            ..
+        } = wanted.of;
         let job = Job {
-            repo: held.repo.clone(),
-            commit: held.commit.clone(),
+            repo: repo.clone(),
+            commit: commit.clone(),
             tree: tree.clone(),
-            branch: line.to_owned(),
-            command: order.chain(words.iter().cloned()).collect(),
+            branch: wanted.line.to_owned(),
+            command: Vec::new(),
             hosted: None,
             runners: self.away.runners.clone(),
         };
         let joined = self.away.joined();
         let files = Files {
-            clone: held.git_dir,
+            clone: git_dir,
             tree,
             joined: &joined,
             runner: self.away.runner,
@@ -259,8 +225,9 @@ impl Reads<'_> {
         let folder = TempDir::new()
             .map_err(|error| Stays::Here(format!("no folder for an order: {error}")))?;
         let mut log = Vec::new();
-        let ends = self.calls.machine.run(
-            &job,
+        let machine = Machine::by(Reach::Program(self.program.clone()));
+        let ends = machine.call()?.asks(
+            (&job, Asks::Read(wanted.reading())),
             &files,
             &folder.path().join("waits"),
             &mut [Part {
@@ -272,28 +239,25 @@ impl Reads<'_> {
         let end = ends.into_iter().next();
         let Ended { code, .. } = end.unwrap_or_else(|| Err(Stays::lost()))?;
         let log = String::from_utf8_lossy(&log);
-        if code == 0 {
-            return Ok(log.into_owned());
+        if code != 0 {
+            let last = Stays::last_of(&log, TOLD);
+            let why = format!("the other machine did not read it: {last}");
+            return Err(Stays::Here(why).into());
         }
-        let (lines, signs) = TOLD;
-        let mut last: Vec<&str> = log
-            .lines()
-            .rev()
-            .filter(|line| !line.trim().is_empty())
-            .take(lines)
-            .collect();
-        last.reverse();
-        let last: String = last.join(" / ").chars().take(signs).collect();
-        Err(Stays::Here(format!(
-            "the other machine did not read it: {last}"
-        )))
+        for step in log.lines().filter(|line| STEP.is_in(line)).take(STEPS) {
+            let step: String = step.chars().take(TOLD.1).collect();
+            tracing::info!(%repo, %commit, step, "a step of the other machine");
+        }
+        let (line, took) = (wanted.line, began.elapsed());
+        tracing::info!(%repo, %commit, line, ?took, "the other machine read a commit");
+        Ok(())
     }
 }
 
 impl Away<'_> {
     /// The tree of `held` where its files may go to the company's own machine: GitHub shows them to strangers, or the search
     /// before a push passes what it changes. All of a private repository's is searched, once for each commit.
-    fn clears(&self, held: &Held<'_>) -> Result<Sha, Stays> {
+    pub(crate) fn clears(&self, held: &Held<'_>) -> Result<Sha, Stays> {
         let Held {
             repo,
             git_dir,

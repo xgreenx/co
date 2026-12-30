@@ -26,6 +26,7 @@ use sha2::{
 
 use super::{
     AnswerRow,
+    Answerer,
     Grounds,
     RowBody,
 };
@@ -285,13 +286,13 @@ impl Traced {
         }
     }
 
-    /// Leaves at most `most` for the reviewer `session`, by the lines `rows` of the pull request: those that no other
+    /// Leaves at most `most` for the reviewer `who`, by the lines `rows` of the pull request: those that no other
     /// reviewer has at this head come first. One that answered at an earlier head is asked again only what it left open,
     /// and what starts from a function whose code no head before had.
     pub(crate) fn pick(
         mut self,
         rows: &[AnswerRow],
-        session: &str,
+        who: Answerer<'_>,
         sha: &Sha,
         most: usize,
     ) -> Traced {
@@ -300,11 +301,11 @@ impl Traced {
             _ => None,
         });
         let (here, before): (Vec<_>, Vec<_>) = put.partition(|(row, _)| row.sha == *sha);
-        let answered = TraceAnswered::of(rows, session);
+        let answered = TraceAnswered::of(rows, who);
         if !answered.is_empty() {
             let known: HashSet<(&String, &String)> =
                 before.iter().flat_map(|(_, traced)| &traced.from).collect();
-            let mine = before.iter().filter(|(row, _)| row.session == session);
+            let mine = before.iter().filter(|(row, _)| who.wrote(row));
             let mine: HashSet<&TraceId> = mine
                 .flat_map(|(_, traced)| &traced.traces)
                 .map(|one| &one.id)
@@ -315,7 +316,7 @@ impl Traced {
                 open || mark.is_none_or(|mark| !known.contains(&mark))
             });
         }
-        let others = here.iter().filter(|(row, _)| row.session != session);
+        let others = here.iter().filter(|(row, _)| !who.wrote(row));
         let others: HashSet<&TraceId> = others
             .flat_map(|(_, traced)| &traced.traces)
             .map(|one| &one.id)
@@ -339,12 +340,12 @@ pub(crate) struct TraceAnswered {
 }
 
 impl TraceAnswered {
-    /// What `session` answered in `rows`, the newest answer about each trace.
+    /// What `who` answered in `rows`, the newest answer about each trace.
     pub(crate) fn of<'r>(
         rows: &'r [AnswerRow],
-        session: &str,
+        who: Answerer<'_>,
     ) -> HashMap<&'r TraceId, &'r TraceAnswered> {
-        let mine = rows.iter().filter(|row| row.session == session);
+        let mine = rows.iter().filter(|row| who.wrote(row));
         let answers = mine.filter_map(|row| match &row.body {
             RowBody::TracesAnswered { answers, .. } => Some(answers),
             _ => None,

@@ -18,7 +18,10 @@ use co_core::{
     },
     daemon::Route,
 };
-use co_store::called::called;
+use co_store::{
+    action::Action,
+    called::called,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -31,8 +34,15 @@ use crate::{
     },
     envelope::MessageId,
     messages::{
+        WatcherNotice,
+        left_open::Owed,
         mailroom::Mailroom,
-        record::Record,
+        record::{
+            Read,
+            Record,
+            Sent,
+            Wake,
+        },
         taken::Taken,
     },
     msg::{
@@ -70,13 +80,16 @@ impl Route for TakenRoute {
 
 impl Answer<TakenRoute> for Sending {
     /// Marks the message, and ends it where it is an open ask of the caller's. Refused are a message that did not reach
-    /// the caller, the owner's word, whose sender reads answers alone, and a merge line, which its merge answers.
+    /// the caller, one at an action that somebody else works on now, the owner's word, whose sender reads answers alone, and a merge line, which its merge answers.
     fn answer(&self, asking: &Asking, id: MessageId) -> Result<Marked, Refusal> {
         let member = asking.member.as_str();
         let sent = self
             .room
             .message(id)?
-            .filter(|sent| sent.reaches(member))
+            .filter(|sent| {
+                sent.reaches(member)
+                    || self.room.read(|mailroom| mailroom.has(member, id))
+            })
             .ok_or_else(|| Refusal::new(format!("{id} is no message to you")))?;
         if sent.word().is_some() {
             return Err(Refusal::new(format!(
@@ -149,17 +162,92 @@ impl Mailroom {
     }
 }
 
+impl Mailroom {
+    /// What is told at `at` of `sent`, which lies at `action` that is over: its sender hears that nobody answered it, or read it.
+    /// It opens to its sender alone, so a lead who hears it in their place reads its words here; all
+    /// leads together read none.
+    fn unread_there(&self, action: &Action, sent: &Sent, at: At) -> WatcherNotice {
+        let (id, from) = (sent.id, called(sent.sender_name()));
+        let what = match self.is_open(id) {
+            true => format!(
+                "nobody answered {id} from {from} there. Is it still needed? Then ask the team lead of its task."
+            ),
+            false => format!(
+                "nobody read {id} from {from} there. Does it still count? Then send it to the team lead of its task."
+            ),
+        };
+        let text = format!("{action} is over, and {what}");
+        let notice = WatcherNotice::to_member(&sent.sender, text, at, Wake::Now);
+        let mut notice = self.of_asked(notice, sent);
+        if let [to] = notice.to.as_slice()
+            && *to != sent.sender
+            && !Action::is_named(to)
+        {
+            notice.text += &Owed::from(sent).to_string();
+        }
+        notice
+    }
+}
+
 impl WatcherSends {
+    /// Ends what waits at each action of `over`, which nobody works on: its sender hears that nobody answered it, or read it. A
+    /// lead who hears so in the place of a worker reads its words there.
+    pub fn end_at(&self, over: &BTreeSet<Action>) -> Result<(), NoticeError> {
+        let at: At = self.clock.now().into();
+        let waiting = |mailroom: &Mailroom| -> Vec<(Action, Sent)> {
+            let unrun = mailroom.unrun().into_iter();
+            let ended = unrun.filter(|(action, _)| over.contains(action));
+            ended.map(|(action, sent)| (action, sent.clone())).collect()
+        };
+        let waits = self.room.read(waiting);
+        if waits.is_empty() {
+            return Ok(());
+        }
+        let records = |mailroom: &Mailroom| -> Vec<Record> {
+            let (mut ended, mut told) = (Vec::new(), Vec::new());
+            let unrun = mailroom.unrun().into_iter();
+            let still: BTreeSet<MessageId> = unrun.map(|(_, sent)| sent.id).collect();
+            for (action, sent) in
+                waits.iter().filter(|(_, sent)| still.contains(&sent.id))
+            {
+                let id = sent.id;
+                let is_ask = mailroom.is_open(id);
+                if sent.sender != WATCHER {
+                    told.push(mailroom.unread_there(action, sent, at));
+                }
+                ended.push(match is_ask {
+                    true => Record::Taken(Taken {
+                        id,
+                        by: WATCHER.to_owned(),
+                        to: sent.sender.clone(),
+                        at,
+                        acts: Vec::new(),
+                        missed: Vec::new(),
+                    }),
+                    false => Record::Read(Read {
+                        id,
+                        reader: WATCHER.to_owned(),
+                        at,
+                    }),
+                });
+            }
+            ended.extend(mailroom.numbered(told.into_iter()));
+            ended
+        };
+        self.room
+            .append(
+                |mailroom| Ok::<_, NoticeError>((records(mailroom), ())),
+                |_, ()| (),
+            )
+            .map_err(|e| e.or(NoticeError::from))
+    }
+
     /// Takes back each open ask of the watcher's that says `text`: a [`Taken`] by the watcher itself, which no answer
     /// is owed to any more.
     pub fn take_back(&self, text: &str) -> Result<(), NoticeError> {
         let at: At = self.clock.now().into();
         let records = |mailroom: &Mailroom| -> Vec<Record> {
-            let asks = mailroom.open_asks().into_iter().map(|(_, ask)| &ask.sent);
-            let ids: BTreeSet<MessageId> = asks
-                .filter(|sent| sent.sender == WATCHER && sent.text == text)
-                .map(|sent| sent.id)
-                .collect();
+            let ids = mailroom.asks_saying(text);
             let taken = |id| Taken {
                 id,
                 by: WATCHER.to_owned(),

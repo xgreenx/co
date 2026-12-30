@@ -15,6 +15,7 @@ mod alone;
 mod answered;
 mod arguments;
 mod build;
+mod by_name;
 mod cases;
 mod change;
 mod checkout;
@@ -75,6 +76,14 @@ pub use answered::{
     Question,
 };
 pub use build::BuildError;
+pub use by_name::{
+    Around,
+    Listed,
+    Meant,
+    NearTests,
+    OnLines,
+    What,
+};
 pub use co_facts::Find;
 pub use compiled::{
     Build,
@@ -193,7 +202,10 @@ pub use tests::{
     Picked,
     Test,
 };
-pub use texts::Files;
+pub use texts::{
+    Files,
+    MOST_TEXT,
+};
 pub use toolchain::{
     CLIPPY,
     Compiler,

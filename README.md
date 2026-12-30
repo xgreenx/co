@@ -224,7 +224,8 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`questions.toml`](crates/co-fixtures/build/questions.toml) | the questions about a whole change |
 | [`scopes.toml`](crates/co-fixtures/build/scopes.toml) | what a change touches, such as SQL, a lock or a stored shape |
 | [`unreleased.toml`](crates/co-fixtures/build/unreleased.toml) | why each switch that is off is off, what it needs and who turns it on, and each trial's last day and lead |
-| [`fresh.toml`](crates/co-fixtures/build/fresh.toml) | after how many reviews a member's conversation begins anew, and from what length one at rest or a team lead's does |
+| [`fresh.toml`](crates/co-fixtures/build/fresh.toml) | how long the cache holds a conversation, how long before that ends its summaries are asked for, from what length one past it is not gone on with, and from what length a team lead's begins anew |
+| [`exchange.toml`](crates/co-fixtures/build/exchange.toml) | whose chats go on with their next row or review in the conversation of that one, under the name of the one before, and as what a new one begins |
 | [`page.toml`](crates/co-fixtures/build/page.toml) | what the owner's page shows and who gets in |
 | [`version.toml`](crates/co-fixtures/build/version.toml) | what `co version` tries before a version serves and looks at after it |
 | `web.toml` | the owner's page: `repository`, a public one on GitHub, and `commit`, on its `main` with the job `ci` of `.github/workflows/ci.yml` passed. `co update` lays the folder `page/` of that commit beside the program, starts the page's server again and asks it at `/commit` which commit it serves: where it does not answer with that one within a minute, the page before stands again until the file names another commit; [The owner's page](#the-owners-page) says what stands in the folder; without the file, a browser gets answers alone |
@@ -400,7 +401,7 @@ Launchd starts `bin/co daemon` at each login and again whenever it ends; a Claud
 
 and start it now with `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/example.co.daemon.plist`. A command that waits for the daemon to start says so after three seconds, and waits a minute at most. The daemon takes no argument here and serves `.tasks`; it runs once `bin/co msg inbox` answers. A settings file you left out keeps its part of the daemon off; started with `RUST_LOG=info`, the daemon names those parts in one line. On GitHub it works through the [`gh`](https://cli.github.com) command.
 
-`bin/co msg ring`, kept running beside it, wakes a member whose session has ended: it resumes the conversation without a terminal, for the unread messages. It wakes only members it has seen running. The team leads get a notice when a wake fails, or the managers where nobody leads. Sign in with `claude` itself: a wake gets no key or token from your environment.
+The daemon wakes a member whose session has ended: it resumes the conversation without a terminal, for the unread messages. It wakes only members it has seen running. The team leads get a notice when a wake fails, or the managers where nobody leads. Sign in with `claude` itself: a wake gets no key or token from your environment.
 
 ### Claude Code's hooks
 
@@ -424,7 +425,7 @@ A persona is a few sentences on which angle a member takes first. `bin/co staff 
 
 Without the desktop app, a member's id is its conversation's, and `/clear` begins another one, which `co` does not take for the member. Close the session instead and go on with `claude --resume <its session id>`.
 
-**A reviewer** is the third member. The sample's `routing.toml` asks a developer's review for each pull request, which its author cannot give, so `co` links no request of a company's only developer where others work beside it. With one member in all, [you say yes](#one-member) in place of the review. A reviewer counts as a developer there, and once hired it may review a request of any task, with no `assign`. Start a third session the same way and hire it:
+**A reviewer** is the third member. The sample's `routing.toml` asks a developer's review for each pull request. Its author gives one only from a conversation that `co` began for that review, and only while nobody else of the role is free. A table that asks a peer's review alone may so be met by the author's own: a company that wants a second reader names another role in `gate.merge.requires` of `approvals.toml`. `co` links no request of a company's only developer where others work beside it. With one member in all, [you say yes](#one-member) in place of the review. A reviewer counts as a developer there, and once hired it may review a request of any task, with no `assign`. Start a third session the same way and hire it:
 ```sh
 bin/co staff hire <its session id> reviewer --name rev-1
 ```
@@ -467,6 +468,7 @@ It names each language that the newest commit holds, what the project gets, and 
 
 | What the project gets | Where it comes from |
 |---|---|
+| **Code by its name:** `co code <name>…` prints a function, a type or a constant as it stands in the folder, with who calls it, its types and the tests nearest to it, up to about 30,000 tokens, and a line for each of the rest. `--callers 0`, `1`, `2` or `all` says up to which step callers stand whole, and code that stands in the conversation above is only named, but for what changed since. It takes `<file>:<line>` too, and prints the outline of a file | the same index: that of the last commit, or of the nearest one before it that has one, with its lines moved to where they stand in the folder now. A member who searches the code for a name that the index holds is told of the command once in a conversation |
 | **Checks:** each new free function that takes an object first is named by `co pr link`, and `gh pr ready` refuses while one is left where `lints.toml` says `refuse`, and while the last commit waits for its first build | the same compile, by a clippy that `co` carries; the project needs nothing |
 | **Traces:** who reviews or writes a change sees the ways from the commands, routes, handlers and tasks that lead to it | the daemon compiles the newest commit of the main branch and of each open pull request on its own machine, in a sandbox, and passes over what changes no code. The main branch is read while a pull request is open there, where a member holds a row that works in the repository, and for four days after a member ran something in a clone or a branch was pushed. The last holds for each repository on an account that your App is installed on, with no line in any file, and for each other one that a task or `projects.toml` names; a folder kept for each request makes the next commit compile only what it changed. In any other clone `co callers of`, `traces`, `uses`, `tests` and `lints` have the daemon read the change that they are asked about |
 | **Questions:** what an author and a reviewer answer about a change, its traces and the other sides of its bonds included | the company's [`questions.toml`](crates/co-fixtures/build/questions.toml), the same for each project |

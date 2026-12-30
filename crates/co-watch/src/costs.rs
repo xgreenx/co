@@ -33,7 +33,6 @@ use co_github::{
     Part,
     Work,
 };
-use co_messages::members::KeptStaff;
 use co_sys::{
     Process,
     Spent,
@@ -465,9 +464,6 @@ pub enum CostsError {
     /// The system tells nothing of the daemon itself.
     #[error("the system does not tell what this process has used")]
     Untold,
-    /// The members.
-    #[error(transparent)]
-    Staff(#[from] Refusal),
 }
 
 /// The program that runs.
@@ -489,8 +485,6 @@ pub struct Costs<G> {
     /// The commands' times.
     ran: Ran,
     serving: Serving,
-    /// The members and the requests they linked.
-    staff: Arc<KeptStaff>,
     /// The time up to which it is written down; at first the daemon's start.
     until: Timestamp,
     /// What the daemon had used by then.
@@ -520,7 +514,6 @@ impl<G: GitHub> Costs<G> {
         github: Arc<G>,
         home: &Home,
         serving: Serving,
-        staff: Arc<KeptStaff>,
         until: Timestamp,
     ) -> Costs<G> {
         Costs {
@@ -528,7 +521,6 @@ impl<G: GitHub> Costs<G> {
             stretches: Stretches::of(home),
             ran: Ran::of(home),
             serving,
-            staff,
             until,
             spent: Spent::default(),
             used: Used::default(),
@@ -630,6 +622,8 @@ impl<G: GitHub> Costs<G> {
 impl<G: GitHub + Send + Sync + 'static> Duty for Costs<G> {
     const NAME: &'static str = "costs";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = CostsTold;
     type Error = CostsError;
 
@@ -661,7 +655,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Costs<G> {
                     tracing::warn!(%error, "costs: a team lead hears of them all, since no request is known");
                     Vec::new()
                 });
-            tells = compared.tells(&brought, &self.staff)?;
+            tells.extend(compared.tells(&brought));
         }
         tells.extend(steady.as_deref().and_then(|own| compared.rise(own)));
         let kept = self.stretches.kept()?;

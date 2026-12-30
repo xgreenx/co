@@ -35,10 +35,7 @@ use co_github::{
         JOINED,
     },
 };
-use co_messages::{
-    envelope::Kind,
-    queue::QueueCheck,
-};
+use co_messages::queue::QueueCheck;
 use co_review::{
     company::Company,
     pr_row::{
@@ -173,6 +170,7 @@ impl Command for JoinArgs {
         }
         let into = open.swap_remove(at);
         let mut co = place.acting(place.store(&checked)?)?;
+        co.works_on(&url)?;
         let Some((author, _)) = co.author_of(&url)? else {
             return Err(Refusal::new(format!(
                 "{url} takes nothing in: no open task of a member that goes on with it links it"
@@ -371,7 +369,7 @@ impl Command for JoinArgs {
         );
         if author != co.session.id {
             Post::landed(
-                post.tell(&author, piece.told(&url), Kind::Prompt),
+                post.tell_author(&co, &url, piece.told(&url)),
                 format!("the notice to the author of {url}"),
             );
         }

@@ -29,6 +29,7 @@ use co_core::{
     SECURITY_AUDITOR,
     Sha,
     Subject,
+    VerdictAct,
 };
 use co_github::{
     Answers,
@@ -55,6 +56,7 @@ use super::{
     AnswerLog,
     AnswerRow,
     Answered,
+    Answerer,
     Answering,
     AskedHead,
     AskedHere,
@@ -122,6 +124,7 @@ pub use authoring::ToAuthor;
 pub use by_content::ByContent;
 pub use early::AskedTask;
 pub(crate) use pick::Picked;
+use reviewing::Asker;
 pub use reviewing::ToReview;
 
 /// A pull request at the head its change is asked about, on the task that links it.
@@ -706,7 +709,24 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             session: self.session.id.clone(),
             url: at.pr.clone(),
             sha: at.sha.clone(),
+            act: None,
             body,
+        }
+    }
+
+    /// What `asker`, this session, answered at `at`.
+    fn answer_row(&self, at: AskedAt<'_>, asker: &Asker, body: RowBody) -> AnswerRow {
+        AnswerRow {
+            act: asker.act,
+            ..self.row(at, body)
+        }
+    }
+
+    /// This session, as it answers by `act`.
+    fn answerer(&self, act: Option<VerdictAct>) -> Answerer<'_> {
+        Answerer {
+            session: &self.session.id,
+            act,
         }
     }
 }
@@ -1007,7 +1027,6 @@ impl Company<'_, Store> {
                 .into()),
             };
         }
-        let author = task.prs.get(pr).filter(|_| task.id == asked.task_id);
         let judge =
             self.answers_judge(&reviewer, (asked.task_id, pr), live, questions)?;
         let judges = |set: &SetName| judge.judges(set);
@@ -1153,8 +1172,6 @@ impl Company<'_, Store> {
         let Some(waits) = held.or_else(|| head.waits(ours)) else {
             return Ok(weighed);
         };
-        let author = author.map(String::as_str).unwrap_or_default();
-        let name = task.names.get(author).map_or(author, String::as_str);
         let lists = Lists {
             head: &head,
             waits: &waits,
@@ -1166,15 +1183,15 @@ impl Company<'_, Store> {
         }
         let mut refused = format!("approve refused: {lists}");
         if let Waiting::Unanswered(_) = waits {
-            refused.push_str(&format!("`changes` needs none of them. {name} is rung.\n"));
-            weighed.rings = Some(Ring {
-                member: author.to_owned(),
-                text: format!(
-                    "{task_id}: an approve of {pr} waits for your answers. Run `co pr link {task_id} {pr}`: it prints \
-                     the questions, and takes the answers with `--answers`.",
-                    task_id = asked.task_id
-                ),
-            });
+            refused.push_str(
+                "`changes` needs none of them. Whoever goes on with the request is told at its row, or else the lead of \
+                 its task.\n",
+            );
+            weighed.rings = Some(format!(
+                "{task_id}: an approve of {pr} waits for its author's answers. Run `co pr link {task_id} {pr}`: it prints \
+                 the questions, and takes the answers with `--answers`.",
+                task_id = asked.task_id
+            ));
         }
         weighed.refused = Some(Refusal::new(refused.trim_end()));
         self.log(at, RowBody::Refused(waits), "refused")?;
@@ -1224,19 +1241,10 @@ pub struct Weighed {
     pub said: String,
     /// Why the verdict is not recorded.
     pub refused: Option<Refusal>,
-    /// Whom the refusal waits for, and what it is told.
-    pub rings: Option<Ring>,
+    /// What whoever goes on with the request is told, where the refusal waits for their answers.
+    pub rings: Option<String>,
     /// The lines that go into the record with the verdict ([`Judgment::judged`]).
     pub judged: Vec<AnswerRow>,
-}
-
-/// A message to the member an approve waits for.
-#[derive(Debug)]
-pub struct Ring {
-    /// The member's id.
-    pub member: String,
-    /// What it is told.
-    pub text: String,
 }
 
 /// Why a change is asked nothing where the questions refuse nothing: GitHub or the record did not answer.

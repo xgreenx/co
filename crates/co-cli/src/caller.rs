@@ -53,14 +53,25 @@ impl Company<'_> {
         if self.copy()?.is_some() {
             return Ok(self.session()?.claude.clone());
         }
+        self.conversation_by(&Roster::of(store)?)
+    }
+
+    /// [`Company::conversation`] by a `roster` that was read already.
+    pub(crate) fn conversation_by(
+        &self,
+        roster: &Roster,
+    ) -> Result<Option<String>, Refusal> {
+        if self.chat.is_some() || self.copy()?.is_some() {
+            return Ok(self.session()?.claude.clone());
+        }
         let records = Company::user_records()?;
-        Ok(Roster::of(store)?.conversation(&records, &Pid::own().ancestors()))
+        Ok(roster.conversation(&records, &Pid::own().ancestors()))
     }
 
     /// Whether the claude that runs the command was started inside another one; beside a `CO_STORE` folder, which the
     /// environment names the session of, never.
     pub(crate) fn nested(&self) -> Result<bool, Refusal> {
-        if self.copy()?.is_some() {
+        if self.chat.is_some() || self.copy()?.is_some() {
             return Ok(false);
         }
         Proc::nested(&Pid::own().ancestors()).ok_or_else(|| {

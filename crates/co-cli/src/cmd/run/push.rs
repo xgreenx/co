@@ -452,10 +452,16 @@ impl Queue<'_, '_> {
             .map(|member| RoleKey::from(member.role.as_str()));
         let row = Stopped::one_row(store, &owner)?;
         let (task, row) = row.unzip();
+        let of = task.as_ref().zip(row.as_deref());
+        let action = store
+            .roster()?
+            .started_from(&owner, of)
+            .map(ToString::to_string);
         Ok(What {
             owner,
             task,
             row,
+            action,
             adder: Adder { role },
             ..What::by_itself((repo, clone, commit), words)
         })
@@ -899,7 +905,8 @@ impl PushRun<'_, '_, '_> {
             let _ = write!(how, "; `{left}` did not run, since `programs` lacks it");
         }
         format!(
-            "**Pushed: {self}**, {how}. Next, for a branch without a pull request: `gh pr create`, then `co pr hand <link>`."
+            "**Pushed: {self}**, {how}. Next, for a branch without a pull request: `gh pr create`, then `co pr hand <link> --last`. For one that has it, `co` tells you of a \
+             failed check, a conflict and each review at this commit: ask for none of it."
         )
     }
 
@@ -931,7 +938,7 @@ impl PushRun<'_, '_, '_> {
         let git = git.shim();
         let call = git.judged(call)?;
         let owner = Some(self.what.owner.as_str());
-        if let Some(refusal) = Held::by_the_stop(company, (&call, clone), owner)? {
+        if let Some(refusal) = Held::by_the_stop(company, git, (&call, clone), owner)? {
             return Err(refusal);
         }
         let done = git.run(PUSH, &call)?;

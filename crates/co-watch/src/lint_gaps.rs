@@ -62,6 +62,8 @@ pub struct LintGapsTold {
 impl Duty for LintGaps {
     const NAME: &'static str = "lint-gaps";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     const PAUSE: Duration = EVERY;
     type Told = LintGapsTold;
     type Error = PassError;

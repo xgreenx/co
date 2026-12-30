@@ -14,6 +14,7 @@ use std::{
 use co_core::{
     Build,
     ConfigError,
+    MANAGER,
     MemberName,
     NOTE_ASKS,
     NOTES,
@@ -384,6 +385,8 @@ pub enum TrialsError {
 impl Duty for Trials {
     const NAME: &'static str = "trials";
     const EVERY: Duration = DAY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = BTreeSet<Asked>;
     type Error = TrialsError;
 
@@ -413,8 +416,11 @@ impl Duty for Trials {
                 until: *until,
             };
             if !told.contains(&asked) {
-                let there = self.store.roster()?.member(lead.as_str()).is_some();
-                let address = if there { lead.as_str() } else { TEAM_LEAD };
+                let roster = self.store.roster()?;
+                let is_lead = roster
+                    .member(lead.as_str())
+                    .is_some_and(|one| [MANAGER, TEAM_LEAD].contains(&&*one.role));
+                let address = if is_lead { lead.as_str() } else { TEAM_LEAD };
                 let (place, ends) = match &feature.switch {
                     Some(switch) => (
                         format!(

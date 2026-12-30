@@ -14,7 +14,6 @@ use co_messages::{
             NoteFilesRoute,
         },
         awaited::OpenBlockers,
-        moved::MoveRoute,
         notices::WatcherSends,
         press::judged::Judges,
         resolve::Resolving,
@@ -32,10 +31,9 @@ use co_watch::{
         LeaveRoute,
         ReadingRoute,
         SeatTakes,
-        TakeRoute,
+        ServedTakes,
     },
     designdrafts::HandInRoute,
-    unbegun::MovesByHand,
 };
 
 use super::Handlers;
@@ -43,11 +41,27 @@ use crate::cmd::daemon::{
     Daemon,
     common::Common,
     managers::Managers,
-    present::Present,
     taking::Taking,
 };
 
 impl Common<'_> {
+    /// What gives the seats of the reviews, and tells who has one.
+    pub fn seat_takes(&self) -> SeatTakes {
+        SeatTakes {
+            board: self.board.clone(),
+            sends: WatcherSends {
+                room: self.room.clone(),
+                staff: self.staff.clone(),
+                clock: self.clock.clone(),
+                settings: self.daemon.settings.clone(),
+            },
+            news: self.calls.clone(),
+            movers: Arc::new(self.merge_looks.clone()),
+            staff: self.staff.clone(),
+            store: Arc::clone(&self.daemon.store),
+        }
+    }
+
     /// The handlers of a message sent, taken or resolved, of the lists of what is waited for, and of the notice
     /// of a failed update.
     pub fn sends(&self) -> Handlers {
@@ -78,23 +92,7 @@ impl Common<'_> {
             sending: sending.clone(),
             board: self.board.clone(),
         };
-        let takes = SeatTakes {
-            board: self.board.clone(),
-            sends: WatcherSends {
-                room: self.room.clone(),
-                staff: self.staff.clone(),
-                clock: self.clock.clone(),
-                settings: self.daemon.settings.clone(),
-            },
-            news: self.calls.clone(),
-            movers: Arc::new(self.merge_looks.clone()),
-        };
-        let by_hand = MovesByHand {
-            sends: takes.sends.clone(),
-            begun: self.begun.clone(),
-            staff: self.staff.clone(),
-            attendance: Present(self.daemon.standings(&self.room)),
-        };
+        let takes = self.seat_takes();
         vec![
             Arc::new(Taking {
                 build: self.daemon.build.clone(),
@@ -105,7 +103,10 @@ impl Common<'_> {
             Arc::new(Managers::of(&sending, home, &state)),
             Arc::new(Served::<SendRoute, _>::of(called, identify.clone())),
             Arc::new(self.board.clone()),
-            Arc::new(Served::<TakeRoute, _>::of(takes.clone(), identify.clone())),
+            Arc::new(ServedTakes {
+                takes: takes.clone(),
+                identify: identify.clone(),
+            }),
             Arc::new(Served::<LeaveRoute, _>::of(takes.clone(), identify.clone())),
             Arc::new(Served::<ReadingRoute, _>::of(
                 takes.clone(),
@@ -122,7 +123,6 @@ impl Common<'_> {
                 sending.clone(),
                 identify.clone(),
             )),
-            Arc::new(Served::<MoveRoute, _>::of(by_hand, identify.clone())),
             Arc::new(Served::<GateRoute, _>::of(
                 sending.clone(),
                 identify.clone(),

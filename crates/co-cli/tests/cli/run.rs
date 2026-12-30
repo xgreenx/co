@@ -2,6 +2,7 @@
 //! hold of all work, which holds the queue too, and of all work but some rows, which holds the runs of the others.
 
 use std::{
+    error::Error,
     fs::{
         self,
         File,
@@ -30,10 +31,16 @@ use co_callers::{
     Index,
     Shelf,
 };
-use co_cli::cmd::run::{
-    names::NameSearch,
-    order::OrderArgs,
-    start::QUEUED,
+use co_cli::cmd::{
+    hook::{
+        lines::Lines,
+        post::Conversation,
+    },
+    run::{
+        names::NameSearch,
+        order::OrderArgs,
+        start::QUEUED,
+    },
 };
 use co_command::names::Names;
 use co_core::{
@@ -89,9 +96,11 @@ use co_run::{
 use co_store::{
     log::LogRow as _,
     roster::{
+        Began,
         Change,
         Except,
         FOLDER,
+        Holds,
         StartedPrograms,
     },
     store::{
@@ -105,6 +114,7 @@ use co_watch::pointed::{
     PointAsk,
     Pointing,
 };
+use jiff::Timestamp;
 use nix::{
     sys::stat::Mode,
     unistd::mkfifo,
@@ -183,7 +193,7 @@ impl Case {
         );
         case.path("bin/cargo").script(&cargo).expect("a program");
         case.path("bin/gh")
-            .script(&format!(
+            .stand_in(&format!(
                 "#!/bin/sh\ncase \"$*\" in\n{NONE_OPEN}\nesac\nexit 1\n"
             ))
             .expect("a program");
@@ -668,7 +678,8 @@ fn a_list_of_numbers_tells_of_these_runs_alone() {
     assert!(said.contains("the queue has no run 9"), "{said}");
 }
 
-/// Breaks: leave out what failed, or that a run goes on; or ask the queue's folder for more than the runs named.
+/// Breaks: leave out what failed, or that a run goes on; or ask the queue's folder for more than the runs named; or name the
+/// output of a run that has not ended, and its owner watches it.
 #[test]
 fn a_run_shows_its_end_with_each_place_that_failed() {
     let (_company, case) = Case::scripted("");
@@ -678,12 +689,18 @@ fn a_run_shows_its_end_with_each_place_that_failed() {
              echo 'test result: FAILED. 1 passed; 1 failed; 0 ignored'\nexit 101\n",
         )
         .expect("a cargo");
-    case.passes(
+    let added = case.passes(
         "ada",
         &["add", "--", "cargo", "test", "-p", "engine", "turns"],
     );
     case.ended(1);
     let log = Home::at(case.home.path()).work().join("runs/1.log");
+    assert!(
+        added.contains("Its end comes to you as a message"),
+        "{added}"
+    );
+    assert!(added.contains("`co run show 1` prints it too"), "{added}");
+    assert!(!added.contains(&log.display().to_string()), "{added}");
     assert_eq!(
         case.passes("ada", &["show", "1"]),
         format!(
@@ -693,6 +710,54 @@ fn a_run_shows_its_end_with_each_place_that_failed() {
     );
     let said = case.refused("ada", &["show", "9"]);
     assert!(said.contains("the queue has no run 9"), "{said}");
+}
+
+/// Breaks: promise a message to whoever is not on the staff, or keep it from a member; or turn such a caller away from
+/// `co run show` while its run waits.
+#[test]
+fn a_caller_that_no_message_reaches_is_told_to_ask_for_the_end() {
+    let case = Case::new();
+    let hold = ["hold", "--front", "measurement", "--because", "quiet"];
+    case.passes("lead", &hold);
+    let add = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
+    let strange = case.passes("nobody", &add);
+    let own = case.passes("ada", &add);
+    let shown = case.passes("nobody", &["show", "2"]);
+    let both = case.passes("ada", &["show", "2", "3"]);
+    case.passes("lead", &["out", "1", "--because", "over"]);
+    case.ended(2);
+    case.ended(3);
+    let asks = "No message tells the end of run 2, whose owner is not on the staff: `co run show 2` prints it once the run \
+                is over.\n";
+    let hears = "A message tells the owner of a run its end";
+    assert!(strange.ends_with(asks), "{strange}");
+    assert!(!strange.contains("as a message"), "{strange}");
+    assert!(own.contains("Its end comes to you as a message"), "{own}");
+    assert!(shown.ends_with(asks) && !shown.contains(hears), "{shown}");
+    assert!(both.contains(asks) && both.contains(hears), "{both}");
+    let end = case.passes("nobody", &["show", "2"]);
+    assert!(end.starts_with("**Run 2 passed"), "{end}");
+}
+
+/// Breaks: refuse to list or show an open run whose owner the staff does not tell, or say whom a message reaches.
+#[test]
+fn an_open_run_is_told_though_the_staff_does_not_read() {
+    let case = Case::new();
+    let hold = ["hold", "--front", "measurement", "--because", "quiet"];
+    case.passes("lead", &hold);
+    let add = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
+    case.passes("ada", &add);
+    let staff = case.folder.root().join("staff/events.jsonl");
+    let held = fs::read(&staff).expect("the staff");
+    fs::write(&staff, "{\n").expect("a staff that does not read");
+    let told = ["list", "show"].map(|verb| case.passes("ada", &[verb, "2"]));
+    fs::write(&staff, held).expect("the staff");
+    case.passes("lead", &["out", "1", "--because", "over"]);
+    case.ended(2);
+    for told in told {
+        assert!(told.contains("a_name"), "{told}");
+        assert!(!told.contains("message tells"), "{told}");
+    }
 }
 
 /// Breaks: list the end of a run alone; take a number that is not known for none; ask for one where no test program
@@ -867,6 +932,35 @@ fn a_run_records_its_adder_s_role_and_whether_they_send_it() {
         assert_eq!(what.adder, Adder { role }, "{id}");
         assert_eq!(what.server.is_some(), sends || id == 3, "{id}");
     }
+}
+
+/// Break: look for the chat by the name of who adds the run, and no run knows the review that it was started from.
+#[test]
+fn a_run_records_the_review_that_its_adder_s_chat_works_on() {
+    let (company, case) = Case::scripted("away = \"away\"");
+    company.at("away").script("#!/bin/sh\n").expect("a script");
+    let roster = case.folder.store().reading().roster().expect("the staff");
+    let session = roster.member("ada").expect("a member").session.clone();
+    let review = "developer/review/ada/engine#7";
+    case.staff(Change::Began(Began {
+        at: at(),
+        session: session.clone(),
+        conversation: "c-1".to_owned(),
+        empty: true,
+    }));
+    case.staff(Change::Holds(Holds {
+        at: at(),
+        session,
+        conversation: "c-1".to_owned(),
+        actions: vec![review.parse().expect("an action")],
+        begun: true,
+        given: Vec::new(),
+    }));
+    case.passes("ada", &["add", "--", "cargo", "test", "a_name"]);
+    case.ended(1);
+    let runs = Runs::home(&Home::at(case.home.path())).expect("the queue");
+    let what = runs.one(1).expect("the run").entry.what;
+    assert_eq!(what.action.as_deref(), Some(review));
 }
 
 /// Breaks: say of a run that starts in its folder that it takes the files as they are now; or say so where the other
@@ -1750,6 +1844,38 @@ fn a_commit_that_passed_on_github_is_not_queued_unless_only_the_mac_answers() {
     );
     case.ended(2);
     assert_eq!(case.journal(), "cargo test\ncargo test -p engine a_name\n");
+}
+
+/// Break: end the turn with an answer that GitHub gave at once: no run ends later, so no message ever tells it.
+#[test]
+fn a_turn_ends_with_a_run_that_waits_and_not_with_githubs_answer()
+-> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.checked("success");
+    let conversation: Conversation = "claude-ada".parse()?;
+    let lines = Lines::of(&Home::at(case.home.path()));
+    let ends = |args: &[&str]| -> Result<(String, bool), Box<dyn Error>> {
+        let mut call = case.co(&case.path("clone"), "ada");
+        let ran = call.env("CLAUDE_CODE_SESSION_ID", "claude-ada").args(args);
+        let ran = ran.output()?;
+        assert!(ran.status.success(), "{args:?}: {ran:?}");
+        let is_last = lines.take_last(&conversation, Timestamp::UNIX_EPOCH)?;
+        Ok((String::from_utf8(ran.stdout)?, is_last))
+    };
+    let add = ["run", "add", "--last"];
+    let test = ["--", "cargo", "test"];
+    for answered in [
+        &[&add[..], &test].concat()[..],
+        &["--last", "cargo", "test"],
+    ] {
+        let (said, is_last) = ends(answered)?;
+        assert!(said.starts_with("not queued: on GitHub"), "{said}");
+        assert!(!is_last, "{answered:?}");
+    }
+    let (said, is_last) = ends(&[&add[..], &["--mac", "macos"], &test].concat())?;
+    assert!(is_last, "a message tells its end: {said}");
+    case.ended(1);
+    Ok(())
 }
 
 /// Breaks: queue all tests of files that GitHub has not seen, and they take the machine from the tests that only it

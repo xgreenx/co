@@ -379,7 +379,7 @@ pub fn takes(row: &str) -> Body {
         row: row.to_owned(),
         repos: Vec::new(),
         word: None,
-        goes_on: false,
+        leaves: None,
         said: TakeSaid::default(),
     }
     .into()
@@ -451,6 +451,7 @@ pub fn verdict_of(role: &str, decision: Decision) -> Verdict {
         judged: Vec::new(),
         answered: Vec::new(),
         back: Vec::new(),
+        act: None,
         taken: None,
     }
 }

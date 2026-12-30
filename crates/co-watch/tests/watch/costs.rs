@@ -96,10 +96,7 @@ use co_messages::{
         MergeLine,
         Record,
     },
-    msg::{
-        begun::Begun,
-        merge::Whose,
-    },
+    msg::merge::Whose,
     question::Asking,
     send::Sending,
 };
@@ -118,6 +115,7 @@ use co_watch::{
         Rounds,
     },
     approved::Approved,
+    attendance::Attendance,
     authorless::Authorless,
     calls::{
         CallBoard,
@@ -186,11 +184,6 @@ use co_watch::{
     },
     storelink::StoreLink,
     turns::TurnServed,
-    unbegun::{
-        Attendance,
-        Clocks,
-        Unbegun,
-    },
     unjudged::Unjudged,
     weekly::WeeklyRuns,
 };
@@ -480,7 +473,7 @@ impl Company {
                 row: "Menu".to_owned(),
                 repos: vec![REPO.to_owned()],
                 word: None,
-                goes_on: false,
+                leaves: None,
                 said: TakeSaid::default(),
             };
             let row = PrRow {
@@ -768,7 +761,7 @@ impl Company {
         let drafts = Arc::new(Seats::drafts(&self.desk, &staff, &board, &news));
         Calls {
             staff,
-            store: Arc::clone(self.desk.store.reading()),
+            store: Arc::clone(&self.desk.store),
             sends: self.desk.duties.sends.clone(),
             checks: Arc::new(HeadChecks::of(
                 Arc::clone(&self.github),
@@ -809,16 +802,6 @@ impl Company {
         Acted {
             sends: self.desk.duties.sends.clone(),
             staff: self.staff(),
-        }
-    }
-
-    fn unbegun(&self) -> Unbegun<AtRest> {
-        Unbegun {
-            sends: self.desk.duties.sends.clone(),
-            begun: Arc::new(Begun::default()),
-            staff: self.staff(),
-            attendance: self.at_rest(),
-            clocks: Clocks::default(),
         }
     }
 
@@ -1075,7 +1058,6 @@ fn a_duty_over_approved_requests_asks_once_for_all_of_them() {
         .hold(Company::gripes)
         .hold(Company::unjudged)
         .hold(Company::acted)
-        .hold(Company::unbegun)
         .hold(Company::store_link)
         .hold(Company::run_ends)
         .hold(Company::app_approvals)

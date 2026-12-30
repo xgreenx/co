@@ -825,9 +825,9 @@ impl<'t> Open<'t> {
         let thread = self.task.thread(&pr.into());
         let mut last: IndexMap<(&str, &RoleKey), (Decision, At)> = IndexMap::new();
         for entry in &thread {
-            let member = self.task.member_id(&entry.event.session);
-            if let Some(verdict) = entry.counted().filter(|_| author != Some(member)) {
-                let seat = (member, &verdict.role);
+            let voice = self.task.voice(entry);
+            if let Some(verdict) = entry.counted().filter(|_| !voice.is_authors(author)) {
+                let seat = (voice.member, &verdict.role);
                 last.shift_remove(&seat);
                 last.insert(seat, (verdict.decision, entry.event.at));
             }

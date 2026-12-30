@@ -1,0 +1,1 @@
+- **A row that is taken again is what its member's chat holds,** also where the chat was given a review in between.
