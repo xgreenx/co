@@ -1,7 +1,10 @@
 //! The chats whose conversation is exchanged, as the daemon knows them.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeSet,
+        HashSet,
+    },
     io,
     sync::{
         Arc,
@@ -18,7 +21,10 @@ use super::{
     hearing::StoreHearing,
     pressing::LiveLooks,
 };
-use crate::cmd::hook::longrun::LongRuns;
+use crate::cmd::hook::longrun::{
+    InBackground,
+    LongRuns,
+};
 use co_core::{
     At,
     CompanyRoles,
@@ -33,6 +39,7 @@ use co_messages::{
     msg::held::Present as _,
 };
 use co_review::fresh::Over;
+use co_session::session::SessionId;
 use co_store::{
     action::Action,
     roster::Roster,
@@ -116,17 +123,42 @@ impl ChatProcesses {
         if typed {
             return Ok(Some("a person typed in it a moment ago".to_owned()));
         }
-        for record in &live {
-            let (Some(conversation), Some(pid)) = (&record.session_id, record.pid) else {
-                return Ok(Some("its process does not say what it runs".to_owned()));
+        let why = match self.behind_of(session, &live)? {
+            None => "its process does not say what it runs",
+            Some(behind) if !behind.is_empty() => "a command runs in its background",
+            Some(_) => return Ok(None),
+        };
+        Ok(Some(why.to_owned()))
+    }
+
+    /// What runs in the background of the chat of `session`, but for its wait for messages; none where a process of it does
+    /// not say what it runs.
+    pub fn behind(&self, session: &str) -> Result<Option<Vec<InBackground>>, Refusal> {
+        self.behind_of(session, &self.live(session)?)
+    }
+
+    /// The same of its processes `live`.
+    fn behind_of(
+        &self,
+        session: &str,
+        live: &[SessionRecord],
+    ) -> Result<Option<Vec<InBackground>>, Refusal> {
+        let left = self.hearing.left(session)?;
+        let mut behind = Vec::new();
+        for record in live {
+            let (Some(_), Some(pid)) = (&record.session_id, record.pid) else {
+                return Ok(None);
             };
-            if LongRuns::any_of(&self.home, conversation, OwnPid(pid))
-                .map_err(Refusal::of)?
-            {
-                return Ok(Some("a command runs in its background".to_owned()));
-            }
+            let ran = record
+                .conversations()
+                .chain(left.iter().map(String::as_str));
+            let ran: HashSet<SessionId> = ran
+                .map(str::parse)
+                .collect::<Result<_, _>>()
+                .map_err(Refusal::of)?;
+            behind.extend(LongRuns::running(&self.home, &ran, OwnPid(pid))?);
         }
-        Ok(None)
+        Ok(Some(behind))
     }
 
     /// The conversation that the processes of the chat run; none where none runs, or they do not name one and the same.

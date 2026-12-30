@@ -106,6 +106,7 @@ use crate::{
             },
             failed::FailedHook,
             lines::Lines,
+            longrun::KeepsChat,
             post::{
                 Conversation,
                 GAP,
@@ -451,7 +452,8 @@ impl StopInput {
     /// What a turn that ends goes on with: what the caller left with nobody, and its next piece, unless that names a
     /// row, which comes first; then the news of the tasks it runs that the owner has not been told. A member that is
     /// `due` an empty conversation gets no piece: it is asked how far its rows are, once a turn. One at rest is asked
-    /// nothing. One whose next piece goes on in another conversation is told of nothing else: it would begin that here.
+    /// nothing. One whose next piece goes on in another conversation is told, beside that, what keeps its chat, and nothing
+    /// else: it would begin the piece here.
     fn goes_on(
         &self,
         ctx: &Context<'_>,
@@ -460,7 +462,8 @@ impl StopInput {
     ) -> Vec<String> {
         if let Some(due) = due.filter(|due| due.moves()) {
             let summary = (!due.is_summed()).then(|| due.asks_summary());
-            return summary.into_iter().collect();
+            let keeps = KeepsChat::told_by(daemon, DEADLINE);
+            return summary.into_iter().chain(keeps).collect();
         }
         let rest = ask::<RestRoute>(daemon, &(), DEADLINE)
             .inspect_err(|error| tracing::warn!(%error, "co hook stop: what the caller left with nobody was not read"))

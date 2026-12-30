@@ -8,20 +8,27 @@ use std::{
     },
     error::Error,
     fs,
-    process,
+    process::{
+        self,
+        Command,
+        Stdio,
+    },
     slice,
     sync::Arc,
 };
 
-use co_cli::cmd::daemon::{
-    Daemon,
-    exchanging::{
-        ChatProcesses,
-        LiveChats,
+use co_cli::cmd::{
+    daemon::{
+        Daemon,
+        exchanging::{
+            ChatProcesses,
+            LiveChats,
+        },
+        fresh::Freshness,
+        hearing::StoreHearing,
+        pressing::LiveLooks,
     },
-    fresh::Freshness,
-    hearing::StoreHearing,
-    pressing::LiveLooks,
+    hook::longrun::BehindRoute,
 };
 use co_core::{
     At,
@@ -38,7 +45,7 @@ use co_core::{
         Caller,
         Handler as _,
         Reply,
-        Route as _,
+        Route,
         StoreId,
     },
 };
@@ -251,6 +258,15 @@ impl Case {
 
     /// What the daemon answers the member, whose program names `conversation` and `clears` it.
     fn due(&self, conversation: &str, clears: bool) -> Outcome<Option<Due>> {
+        let ask = FreshAsk {
+            conversation: conversation.to_owned(),
+            clears,
+        };
+        self.asks::<FreshRoute>(&ask)
+    }
+
+    /// What the daemon answers the member's `ask`.
+    fn asks<R: Route>(&self, ask: &R::Ask) -> Outcome<R::Answer> {
         let freshness = Freshness {
             looks: self.looks(),
             room: Arc::clone(&self.room),
@@ -259,13 +275,10 @@ impl Case {
             home: Home::at(self.home.path()),
             id: StoreId::of(self.folder.root())?,
             board: self.board.clone(),
+            processes: self.chats().processes,
             next: Bell::hung().0,
         };
-        let ask = to_raw_value(&FreshAsk {
-            conversation: conversation.to_owned(),
-            clears,
-        })?;
-        match freshness.handle(&CALLER, FreshRoute::NAME, &ask) {
+        match freshness.handle(&CALLER, R::NAME, &to_raw_value(ask)?) {
             Reply::Answer(answer) => Ok(serde_json::from_str(answer.get())?),
             Reply::Refused(why) => Err(why.into()),
         }
@@ -354,6 +367,46 @@ fn a_next_row_is_summed_up_for_before_a_review_goes_on() -> Outcome {
     assert!(matches!(due.over, Over::Took(_)), "{:?}", due.over);
     let unsummed: Vec<String> = due.unsummed.iter().map(|row| row.row.clone()).collect();
     assert_eq!(unsummed, ["Page"]);
+    Ok(())
+}
+
+/// Breaks: leave out a command from before a `/clear`, which the staff log alone tells of; or tell a member whose chat keeps its
+/// conversation of one.
+#[test]
+fn a_member_hears_what_keeps_its_chat_where_that_is_exchanged() -> Outcome {
+    for is_exchanged in [true, false] {
+        let case = Case::open()?;
+        if !is_exchanged {
+            let exchange = case.folder.suite().root().join("settings/exchange.toml");
+            fs::write(exchange, "for = []\nbegins = \"begins.jsonl\"\n")?;
+        }
+        for conversation in [OTHER, RUNS] {
+            case.logs(Change::Began(Began {
+                at: BEGAN.parse()?,
+                session: DEV.to_owned(),
+                conversation: conversation.to_owned(),
+                empty: true,
+            }))?;
+        }
+        case.records(process::id(), (DEV, RUNS), "busy")?;
+        let kept = Home::at(case.home.path()).cache("co/long-run").join(OTHER);
+        fs::create_dir_all(&kept)?;
+        // This process stands for the chat's own.
+        let mut running = Command::new("cat").stdin(Stdio::piped()).spawn()?;
+        let start = jiff::Timestamp::now();
+        let command =
+            format!(r#"{{"command":"make all","folder":"/w","start":"{start}"}}"#);
+        fs::write(kept.join("toolu_1"), command)?;
+        let told = case.asks::<BehindRoute>(&());
+        running.kill()?;
+        running.wait()?;
+        let told = told?.told().unwrap_or_default();
+        assert_eq!(
+            told.contains("- `make all`, since "),
+            is_exchanged,
+            "{told}"
+        );
+    }
     Ok(())
 }
 
