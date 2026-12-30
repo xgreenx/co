@@ -416,9 +416,7 @@ fn a_long_conversation_past_its_cache_is_not_gone_on_with() -> Outcome {
         (short - 1, "2026-12-17T12:20:00Z", true),
     ] {
         let mut case = Case::open()?;
-        let rule = format!(
-            "for = []\nafter = 13\nlatest = 15\n[rest]\nover = {over}\ncached = \"12h\"\n"
-        );
+        let rule = format!("[rest]\nover = {over}\ncached = \"12h\"\n");
         fs::write(case.build.path().join("fresh.toml"), rule)?;
         let talk = found(&case.file())?;
         case.next(BELL)?;
@@ -625,9 +623,7 @@ fn a_member_that_names_the_conversation_of_another_chat_moves_nothing() -> Outco
 fn a_new_conversation_past_the_cache_was_told_nothing() -> Outcome {
     let mut case = Case::open()?;
     let over = u64::from(WORKER.tokens) - 1;
-    let rule = format!(
-        "for = []\nafter = 13\nlatest = 15\n[rest]\nover = {over}\ncached = \"12h\"\n"
-    );
+    let rule = format!("[rest]\nover = {over}\ncached = \"12h\"\n");
     fs::write(case.build.path().join("fresh.toml"), rule)?;
     let seen = case.duty.home.cache("co/seen").join(WORKER.conversation);
     fs::write(&seen, "what it read")?;

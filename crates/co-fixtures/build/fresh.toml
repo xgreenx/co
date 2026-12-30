@@ -1,15 +1,6 @@
-# After how many requests of others that a member judged its conversation ends and an empty one begins: `for`, a list of
-# members or `"all"`, those of `fresh_start` in `routing.toml` alone.
-# `after`, the number between two reviews.
-# `latest`, the number from which a review still under way holds nothing back.
-# `[rest]`, for a member at rest: `over`, the tokens above which its next message begins an empty conversation once the cache
-# holds the old one no more; `cached`, how long that holds one after its last call; and `summed_before`, how long before the end
-# of the cache the chat is asked how far its unfinished work and reviews are; without it nobody is asked.
+# `[rest]`: `cached`, how long the cache holds a conversation after its last call; `over`, the tokens above which work that comes
+# back begins a new conversation in place of its stored one that the cache holds no more; and `summed_before`, how long before
+# the end of the cache an idle chat is asked how far its unfinished work and reviews are; without it nobody is asked.
 # `[leads]`, with `over`, the tokens in a call from which a team lead's conversation ends between two pieces of work: of the
-# leads that `fresh_start` names too, no others. A first call reads tens of thousands of tokens, so `over` stands well above
-# them: below, each conversation would end after its first turn.
-
-# After how many requests of others that a member judged its conversation ends and an empty one begins.
-for = ["dev-2"]
-after = 7
-latest = 10
+# leads that `fresh_start` in `routing.toml` names, no others. A first call reads tens of thousands of tokens, so `over`
+# stands well above them: below, each conversation would end after its first turn.

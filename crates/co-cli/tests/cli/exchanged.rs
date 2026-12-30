@@ -379,7 +379,7 @@ fn a_next_row_goes_on_before_a_review_and_asks_for_no_summary() -> Outcome {
             false => &["Page"],
         };
         assert_eq!(unsummed, expected);
-        assert_eq!(due.clears(), is_exchanged);
+        assert_eq!(due.is_summed(), is_exchanged);
         let moves = || -> Outcome<Vec<String>> {
             let next = case.chats().next()?.into_iter();
             Ok(next.map(|next| next.session).collect())

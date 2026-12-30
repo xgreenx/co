@@ -72,8 +72,7 @@ const REQUEST: &str = pr!(10);
 /// The review of that request.
 static REVIEW: LazyLock<String> =
     LazyLock::new(|| Action::review("developer", pull(REQUEST).into()).to_string());
-const RULE: &str =
-    "for = []\nafter = 13\nlatest = 15\n[rest]\nover = 100000\ncached = \"1h\"\n";
+const RULE: &str = "[rest]\nover = 100000\ncached = \"1h\"\n";
 const MINUTE: Duration = Duration::from_secs(60);
 
 /// The chats that a test says are idle.

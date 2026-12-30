@@ -1,16 +1,12 @@
-//! `fresh.toml`: after how many requests of others that a member judged its conversation ends, how long a one at rest goes on
-//! after its cache, and how long a team lead's grows.
+//! `fresh.toml`: how long the cache holds a conversation, when its summaries are asked for before that ends, and how long a
+//! team lead's grows.
 
-use std::{
-    num::NonZeroU8,
-    time::Duration,
-};
+use std::time::Duration;
 
 use co_core::{
     At,
     Build,
     ConfigError,
-    ForWhom,
     Positions,
     Switches,
 };
@@ -21,6 +17,7 @@ use jiff::{
 use serde::{
     Deserialize,
     Serialize,
+    de::IgnoredAny,
 };
 use thiserror::Error;
 
@@ -31,13 +28,7 @@ const FRESH: &str = "fresh.toml";
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "Written")]
 pub struct FreshReviews {
-    /// Whose.
-    pub members: ForWhom,
-    /// The number, between two reviews.
-    pub after: NonZeroU8,
-    /// The number from which a review still under way holds nothing back; no less than the other.
-    pub latest: NonZeroU8,
-    /// When a member at rest begins an empty conversation; never where the company does not say.
+    /// How long the cache holds a conversation, and what follows from it; nothing where the company does not say.
     pub rest: Option<FreshRest>,
     /// When a team lead begins an empty conversation; never where the company does not say.
     pub leads: Option<FreshLeads>,
@@ -45,15 +36,8 @@ pub struct FreshReviews {
 
 impl Switches for FreshReviews {
     fn switches(&self) -> Positions {
-        let FreshReviews {
-            members,
-            rest,
-            leads,
-            after: _,
-            latest: _,
-        } = self;
+        let FreshReviews { rest, leads } = self;
         [
-            ("for", members.is_anybody()),
             ("rest", rest.is_some()),
             (
                 "rest.summed_before",
@@ -66,11 +50,11 @@ impl Switches for FreshReviews {
     }
 }
 
-/// `[rest]`: the conversation of a member at rest that costs more to read again than to begin anew.
+/// `[rest]`: the cache of a conversation, and from which length on one past it is not gone on with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FreshRest {
-    /// The tokens above which.
+    /// The tokens above which a new conversation takes the place of a stored one that the cache holds no more.
     pub over: u64,
     /// How long after its last call the cache holds it.
     #[serde(deserialize_with = "unsigned_duration::required::deserialize")]
@@ -123,25 +107,18 @@ impl FreshRest {
             ),
         }
     }
-
-    /// Whether the cache holds the conversation no more at `now`, `last` being its last call; none for a short one.
-    pub fn cold(self, last: LastCall, now: Timestamp) -> Option<bool> {
-        let gone = match self.cache(last) {
-            Cache::Until(end) => Timestamp::from(end) <= now,
-            Cache::Limited => true,
-        };
-        (last.tokens > self.over).then_some(gone)
-    }
 }
 
-/// The file as it is written.
+/// The file as it is written. Versions before this one refuse it without `for`, `after` and `latest`, which say nothing here.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Written {
-    #[serde(rename = "for")]
-    members: ForWhom,
-    after: NonZeroU8,
-    latest: NonZeroU8,
+    #[serde(default, rename = "for")]
+    _members: IgnoredAny,
+    #[serde(default, rename = "after")]
+    _after: IgnoredAny,
+    #[serde(default, rename = "latest")]
+    _latest: IgnoredAny,
     #[serde(default)]
     rest: Option<FreshRest>,
     #[serde(default)]
@@ -151,9 +128,6 @@ struct Written {
 /// Why the numbers of the file do not go together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 enum Amiss {
-    /// The latest number of reviews comes first.
-    #[error("`latest` is {latest}, less than `after`, {after}")]
-    LatestFirst { after: NonZeroU8, latest: NonZeroU8 },
     /// A summary would be asked for as soon as a turn ends.
     #[error("`summed_before` is {before:?}, no less than `cached`, {cached:?}")]
     SummedAtOnce { before: Duration, cached: Duration },
@@ -163,13 +137,7 @@ impl TryFrom<Written> for FreshReviews {
     type Error = Amiss;
 
     fn try_from(written: Written) -> Result<FreshReviews, Amiss> {
-        let Written {
-            members,
-            after,
-            latest,
-            rest,
-            leads,
-        } = written;
+        let Written { rest, leads, .. } = written;
         if let Some(FreshRest {
             cached,
             summed_before: Some(before),
@@ -179,16 +147,7 @@ impl TryFrom<Written> for FreshReviews {
         {
             return Err(Amiss::SummedAtOnce { before, cached });
         }
-        match latest < after {
-            true => Err(Amiss::LatestFirst { after, latest }),
-            false => Ok(FreshReviews {
-                members,
-                after,
-                latest,
-                rest,
-                leads,
-            }),
-        }
+        Ok(FreshReviews { rest, leads })
     }
 }
 

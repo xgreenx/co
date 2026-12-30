@@ -40,8 +40,7 @@ const STAFF: &str = r#"{"v": 1, "kind": "hired", "at": "2026-12-17T09:00:00+00:0
 fn a_conversation_tells_its_place_its_size_and_the_end_of_its_cache()
 -> Result<(), Box<dyn Error>> {
     let (home, build) = (TempDir::new()?, TempDir::new()?);
-    let rule =
-        "for = []\nafter = 13\nlatest = 15\n[rest]\nover = 100000\ncached = \"1h\"\n";
+    let rule = "[rest]\nover = 100000\ncached = \"1h\"\n";
     fs::write(build.path().join("fresh.toml"), rule)?;
     let folder = TaskFolder::open();
     let task = folder.staffed().id;

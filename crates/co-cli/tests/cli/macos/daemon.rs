@@ -3058,8 +3058,7 @@ fn the_first_ask_of_a_mod_that_clears_writes_down_the_conversation()
 #[test]
 fn an_action_tells_its_conversation_and_how_long_the_cache_holds_it()
 -> Result<(), Box<dyn Error>> {
-    let rule =
-        "for = []\nafter = 13\nlatest = 15\n[rest]\nover = 100000\ncached = \"1h\"\n";
+    let rule = "[rest]\nover = 100000\ncached = \"1h\"\n";
     let lab = Lab::installed_with(|build| fs::write(build.join("fresh.toml"), rule))?;
     let serving = lab.serving_build(OWN_BUILD, &lab.home.path().join("main/build"));
     let task = lab.opens(
@@ -3106,13 +3105,10 @@ fn an_action_tells_its_conversation_and_how_long_the_cache_holds_it()
     Ok(())
 }
 
-/// The mod clears the long conversation of a member at rest once the cache holds it no more.
-/// Breaks: clear it while the cache holds it, or while the member owes an answer; keep it for an ask of the member's own that
-/// nobody answers, or leave that out of the text that opens the next one; clear a short one; or read the end of a row alone.
+/// Break: clear the long conversation of a member at rest once the cache holds it no more.
 #[test]
-fn a_long_conversation_at_rest_ends_with_its_cache() -> Result<(), Box<dyn Error>> {
-    let rule =
-        "for = []\nafter = 13\nlatest = 15\n[rest]\nover = 100000\ncached = \"1h\"\n";
+fn a_long_conversation_at_rest_is_kept_past_its_cache() -> Result<(), Box<dyn Error>> {
+    let rule = "[rest]\nover = 100000\ncached = \"1h\"\n";
     let lab = Lab::installed_with(|build| fs::write(build.join("fresh.toml"), rule))?;
     let serving = lab.serving_build(OWN_BUILD, &lab.home.path().join("main/build"));
     lab.staff(Change::Began(Began {
@@ -3121,23 +3117,8 @@ fn a_long_conversation_at_rest_ends_with_its_cache() -> Result<(), Box<dyn Error
         conversation: LAST.to_owned(),
         empty: false,
     }))?;
-    lab.called(100_000, 61)?;
-    assert_eq!(lab.prompted(LAST).clear, None, "it is short");
-    lab.called(100_001, 0)?;
-    assert_eq!(lab.stops(), "", "no row of its own needs a summary");
-    assert_eq!(lab.prompted(LAST).clear, None, "the cache holds it");
     lab.called(100_001, 61)?;
-    lab.answers_an_ask()?;
-    let file = lab.home.path().join("words.md");
-    let file = file.to_str().ok_or("a path in UTF-8")?;
-    let own = ["msg", "send", "dev-1", "--ask", "--body-file", file];
-    let own = lab.run(&own).sent();
-    let first = lab.prompted(LAST).clear.ok_or("it clears")?;
-    assert!(
-        first.contains("you came to rest in the last one")
-            && first.contains(&format!("nobody answered yet: {own}.")),
-        "{first}"
-    );
+    assert_eq!(lab.prompted(LAST).clear, None);
     serving.crash();
     Ok(())
 }
@@ -3288,11 +3269,11 @@ fn a_member_that_took_its_next_row_begins_an_empty_conversation_and_loses_no_mes
 }
 
 /// A team lead's long conversation ends between two pieces of work, with no note, whatever the cache holds.
-/// Breaks: hold a lead to the rule of a member at rest; clear while it owes an answer; or ask it for a note.
+/// Breaks: clear while it owes an answer; or ask it for a note.
 #[test]
 fn a_team_leads_long_conversation_ends_between_two_pieces_of_work()
 -> Result<(), Box<dyn Error>> {
-    let rule = "for = []\nafter = 13\nlatest = 15\n[leads]\nover = 200000\n";
+    let rule = "[leads]\nover = 200000\n";
     let lab = Lab::installed_with(|build| fs::write(build.join("fresh.toml"), rule))?;
     let serving = lab.serving_build(OWN_BUILD, &lab.home.path().join("main/build"));
     let since: At = "2026-12-18T09:00:00+00:00".parse()?;

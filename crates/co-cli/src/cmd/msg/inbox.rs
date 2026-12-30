@@ -169,7 +169,7 @@ impl Prompt {
             clears: true,
         };
         let due = ask::<FreshRoute>(daemon, &asked, ANSWER)?;
-        Ok(due.filter(Due::clears).map(|due| due.begins()))
+        Ok(due.filter(Due::is_summed).map(|due| due.begins()))
     }
 
     /// How it meets the caller's queue.

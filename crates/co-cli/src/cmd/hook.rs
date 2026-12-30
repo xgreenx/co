@@ -345,7 +345,7 @@ trait TakesAlong {
 impl TakesAlong for Due {
     fn takes_along(&self, item: &Item) -> bool {
         match (item, &self.over) {
-            (Item::Unread { .. }, _) => self.clears(),
+            (Item::Unread { .. }, _) => self.is_summed(),
             (
                 Item::Ask {
                     review: Some(asked),
@@ -580,9 +580,8 @@ impl StopHook {
 impl StopInput {
     /// What a turn that ends goes on with: what the caller left with nobody, and its next piece, unless that names a
     /// row, which comes first; then the news of the tasks it runs that the owner has not been told. A member that is
-    /// `due` an empty conversation gets no piece: it is asked how far its rows are, once a turn. One at rest is asked
-    /// nothing. One whose next piece goes on in another conversation is told, beside that, what keeps its chat, and nothing
-    /// else: it would begin the piece here.
+    /// `due` an empty conversation gets no piece. One whose next piece goes on in another conversation is asked once a turn how
+    /// far its rows are and told what keeps its chat, and nothing else: it would begin the piece here.
     fn goes_on(
         &self,
         ctx: &Context<'_>,
@@ -601,11 +600,9 @@ impl StopInput {
             .flatten();
         let begun = rest.as_ref().is_some_and(|rest| !rest.rows.is_empty());
         let piece = match due {
-            Some(due) if !matches!(due.over, Over::Rested(_)) => {
-                (!due.is_summed()).then(|| due.asks_summary())
-            }
-            _ if begun => None,
-            _ => self.next_piece(ctx, daemon, by),
+            Some(_) => None,
+            None if begun => None,
+            None => self.next_piece(ctx, daemon, by),
         };
         let news = ask::<NewsRoute>(daemon, &(), by.deadline())
             .inspect_err(|error| tracing::warn!(%error, "co hook stop: the news of the caller's tasks was not read"))

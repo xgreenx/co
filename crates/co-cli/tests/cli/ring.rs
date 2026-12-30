@@ -10,7 +10,6 @@ use std::{
         Read,
         Write as _,
     },
-    num::NonZeroU8,
     os::unix::{
         fs::PermissionsExt,
         process::{
@@ -45,8 +44,8 @@ use co_cli::cmd::msg::ring::{
     Machine,
 };
 use co_core::{
+    Body,
     Build,
-    Decision,
     Every,
     ForWhom,
     Home,
@@ -55,6 +54,8 @@ use co_core::{
     SessionRecord,
     StaffLimits,
     SystemClock,
+    TakeSaid,
+    Taken,
 };
 use co_fixtures::{
     Suite,
@@ -69,7 +70,6 @@ use co_fixtures::{
     tasks::{
         TaskFolder,
         session,
-        verdict_of,
     },
 };
 use co_messages::members::KeptStaff;
@@ -80,7 +80,6 @@ use co_review::{
 use co_session::session::SessionId;
 use co_store::{
     exchanges::Exchanges,
-    fresh_reviews::FreshReviews,
     log::LogRow as _,
     roster::{
         Began,
@@ -137,22 +136,20 @@ fn limited(lines: &[&str], limits: StaffLimits) -> (GitStore, Company) {
         kept,
         limits,
         fresh_start: ForWhom::Every(Every::All),
-        fresh_reviews: None,
         build: Build::compiled(),
         bounds: Bounds { allowance: 5 },
         questions: Box::new(Untold),
         stages: Box::new(Untold),
-        moves: Box::new(Untold),
     };
     (git, company)
 }
 
-/// The ringer runs on while the owner changes `exchange.toml`. Breaks: go by the file of its start, and a member whose chat keeps
-/// its conversation is woken in an empty one without a window; or go by none where the file does not read.
+/// The ringer runs on while the owner changes `exchange.toml`. Breaks: go by the file of its start, and a member whose chat is
+/// exchanged owes a summary before it goes on; or go by none where the file does not read.
 #[test]
 fn whose_chats_are_exchanged_is_read_at_each_look() -> Result<(), Box<dyn Error>> {
     let folder = TaskFolder::open();
-    let task = folder.staffed();
+    let task = folder.create("Shop", &session("local_manager"));
     let began = Change::Began(Began {
         at: "2026-12-17T00:00:00+00:00".parse()?,
         session: "local_peer".to_owned(),
@@ -163,34 +160,40 @@ fn whose_chats_are_exchanged_is_read_at_each_look() -> Result<(), Box<dyn Error>
     folder
         .store()
         .write(|write| write.add_lines("staff", &lines, "staff"))?;
-    let verdict = verdict_of("developer", Decision::Approve);
-    folder.append(&task.id, &session("local_peer"), verdict.into(), None)?;
+    let plan = "| task | owner | state |\n|---|---|---|\n\
+                | Cart: push it | dev-2 (took; was free (developer)) | open |\n\
+                | Sign: paint it | dev-2 (took; was free (developer)) | open |\n";
+    fs::write(folder.root().join(&task.id).join("plan.md"), plan)?;
+    for (row, leaves) in [("Cart", None), ("Sign", Some(CONVERSATION.to_owned()))] {
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: "local_peer".to_owned(),
+            name: "dev-2".to_owned(),
+            row: row.to_owned(),
+            repos: Vec::new(),
+            word: None,
+            leaves,
+            said: TakeSaid::default(),
+        };
+        folder.append(&task.id, &session("local_peer"), Body::from(taken), None)?;
+    }
     let build = tempfile::tempdir()?;
     let store = folder.shared();
-    let one = NonZeroU8::MIN;
     let company = Company {
         store: Arc::clone(store.reading()),
         kept: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
         limits: StaffLimits::default(),
         fresh_start: ForWhom::Every(Every::All),
-        fresh_reviews: Some(FreshReviews {
-            members: ForWhom::Every(Every::All),
-            after: one,
-            latest: one,
-            rest: None,
-            leads: None,
-        }),
         build: Build::at(build.path()),
         bounds: Bounds { allowance: 5 },
         questions: Box::new(Untold),
         stages: Box::new(Untold),
-        moves: Box::new(Untold),
     };
     let begins_empty = || company.read().begins_empty(&company_session("local_peer"));
-    assert!(begins_empty(), "its reviews end its conversation");
+    assert!(!begins_empty(), "it owes a summary of the cart");
     let set = build.path().join(Exchanges::FILE);
     fs::write(&set, "for = \"all\"\nbegins = \"begins.jsonl\"\n")?;
-    assert!(!begins_empty(), "its chat is exchanged now");
+    assert!(begins_empty(), "its chat is exchanged now");
     fs::write(&set, "for = 7\n")?;
     assert!(!begins_empty(), "nobody knows whose are");
     Ok(())
