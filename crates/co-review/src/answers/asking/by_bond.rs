@@ -124,7 +124,7 @@ impl Company<'_, Store> {
             return Ok(sides);
         }
         let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
-        let points = log.open_to((&self.session.id, asker.act), sides);
+        let points = log.open_to(self.answerer(asker.act), sides);
         let put = log.sides_put(&self.session.id, at.sha);
         if points.is_empty() || put == Some(&points) {
             return Ok(points);
@@ -183,7 +183,7 @@ impl Company<'_, Store> {
                 part.takes(&mut answers, *number, answer);
             }
         }
-        let open = log.open_to((&self.session.id, asker.act), points.clone());
+        let open = log.open_to(self.answerer(asker.act), points.clone());
         let numbered = (1..).zip(&points);
         let compared = numbered
             .filter(|(number, point)| {
@@ -192,17 +192,16 @@ impl Company<'_, Store> {
             .map(|(number, _)| number)
             .collect();
         // A verdict given anew with the same file repeats its answers.
-        let before = log.sides_answered((&self.session.id, asker.act));
+        let before = log.sides_answered(self.answerer(asker.act));
         let new = answers.into_values();
         let answers: Vec<SideAnswered> =
             new.filter(|answer| !before.contains(&answer)).collect();
         if !answers.is_empty() {
             let compared = RowBody::SidesAnswered {
                 role: asker.role.clone(),
-                act: asker.act,
                 answers,
             };
-            part.rows.push(self.row(at, compared));
+            part.rows.push(self.answer_row(at, asker, compared));
         }
         let left = ToCompare {
             points,

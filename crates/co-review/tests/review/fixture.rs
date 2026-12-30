@@ -36,6 +36,7 @@ use co_core::{
     MergeTable,
     PathRule,
     PinnedLine,
+    PrJoined,
     PullRequestRef,
     QuestionId,
     Refusal,
@@ -44,6 +45,8 @@ use co_core::{
     SECURITY_AUDITOR,
     ScopeRule,
     Sha,
+    TakeSaid,
+    Taken,
     TaskId,
     UnreadFiles,
     Verdict,
@@ -884,6 +887,27 @@ impl Desk {
         self.store()
             .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))?;
         Ok(())
+    }
+
+    /// The member `key` wrote a part of `pr`, by a row that went into it.
+    pub(crate) fn writes_a_part(&self, key: &str, pr: &PullRequestRef) -> Outcome {
+        let row = "Part".to_owned();
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: format!("local_{key}"),
+            name: format!("dry-{key}"),
+            row: row.clone(),
+            repos: Vec::new(),
+            word: None,
+            goes_on: false,
+            said: TakeSaid::default(),
+        };
+        self.write_as(key, taken)?;
+        let joined = PrJoined {
+            url: pr.clone().into(),
+            rows: vec![row],
+        };
+        self.write_as(key, joined)
     }
 
     /// The chat of `key` runs a new conversation, which the daemon began for the review of `pr` in `role`.

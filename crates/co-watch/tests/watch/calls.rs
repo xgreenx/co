@@ -158,7 +158,6 @@ use co_watch::{
         Looked,
         ReadingRoute,
         SeatTakes,
-        TakeRoute,
         Taken as TakenSeat,
     },
     designdrafts::DraftBox,
@@ -570,6 +569,7 @@ impl Seats {
             sends: self.desk.duties.sends.clone(),
             news: self.duty.news.clone(),
             movers: self.movers.clone(),
+            staff: Arc::clone(&self.duty.staff),
         }
     }
 
@@ -584,11 +584,19 @@ impl Seats {
         member: &str,
         url: Option<&str>,
     ) -> Result<TakenSeat, String> {
-        let taken = Answer::<TakeRoute>::answer(
-            &self.takes(),
-            &asking(member),
-            url.map(|name| name.parse().unwrap()),
-        );
+        self.taken_from(member, "c-1", url)
+    }
+
+    /// The same, asked from `conversation`.
+    fn taken_from(
+        &self,
+        member: &str,
+        conversation: &str,
+        url: Option<&str>,
+    ) -> Result<TakenSeat, String> {
+        let url = url.map(|name| name.parse().unwrap());
+        let runs = conversation.to_owned();
+        let taken = self.takes().take(&asking(member), &runs, url);
         taken.map_err(|refusal| refusal.to_string())
     }
 
@@ -929,7 +937,9 @@ fn a_seat_keeps_the_time_that_it_was_taken_at() {
     let mut takes = seats.takes();
     takes.sends.clock = Arc::new(Ticks(Hands::at(seats.desk.duties.clock.now())));
     let change = Some(URL.parse().unwrap());
-    Answer::<TakeRoute>::answer(&takes, &asking(FIRST), change).unwrap();
+    takes
+        .take(&asking(FIRST), &"c-1".to_owned(), change)
+        .unwrap();
     let since = |seats: &Seats| {
         let taken = seats.duty.board.taken().unwrap();
         taken[0].1.seats[0].since
@@ -2319,7 +2329,8 @@ fn who_wrote_a_part_of_a_request_holds_no_review_seat_of_it() {
     assert!(seats.take(SECOND, Some(URL)).is_ok());
 }
 
-/// Breaks: call the author while another of its role is free; call it in a conversation that knows more than the review; or
+/// Breaks: call the author while another of its role is free; call it in a conversation that knows more than the review; go by
+/// the staff log alone, and an ask from the conversation of its work gets the seat; or
 /// leave the seat to nobody where the author's conversation was begun for it.
 #[test]
 fn an_author_reads_its_own_request_while_nobody_else_is_free() {
@@ -2353,10 +2364,16 @@ fn an_author_reads_its_own_request_while_nobody_else_is_free() {
     knows(&seats, "c-2", &[&review]);
     seats.is(FIRST, "developer", Presence::Idle);
     seats.called();
-    assert!(seats.take(AUTHOR, Some(URL)).is_err(), "a peer is free");
+    let from = |seats: &Seats, conversation: &str, url: Option<&str>| {
+        seats.taken_from(AUTHOR, conversation, url)
+    };
+    assert!(from(&seats, "c-2", Some(URL)).is_err(), "a peer is free");
     seats.is(FIRST, "developer", Presence::Working);
     seats.called();
-    assert!(seats.take(AUTHOR, Some(URL)).is_ok());
+    let refused = from(&seats, "c-1", Some(URL)).expect_err("it asks from its work");
+    assert!(refused.contains("you wrote a part of"), "{refused}");
+    assert!(from(&seats, "c-1", None).is_err(), "nor the oldest seat");
+    assert!(from(&seats, "c-2", Some(URL)).is_ok());
     seats.is(FIRST, "developer", Presence::Idle);
     seats.called();
     assert!(seats.take(FIRST, Some(URL)).is_err(), "it keeps the seat");

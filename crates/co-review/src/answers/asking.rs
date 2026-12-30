@@ -29,6 +29,7 @@ use co_core::{
     SECURITY_AUDITOR,
     Sha,
     Subject,
+    VerdictAct,
 };
 use co_github::{
     Answers,
@@ -55,6 +56,7 @@ use super::{
     AnswerLog,
     AnswerRow,
     Answered,
+    Answerer,
     Answering,
     AskedHead,
     AskedHere,
@@ -122,6 +124,7 @@ pub use authoring::ToAuthor;
 pub use by_content::ByContent;
 pub use early::AskedTask;
 pub(crate) use pick::Picked;
+use reviewing::Asker;
 pub use reviewing::ToReview;
 
 /// A pull request at the head its change is asked about, on the task that links it.
@@ -706,7 +709,24 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             session: self.session.id.clone(),
             url: at.pr.clone(),
             sha: at.sha.clone(),
+            act: None,
             body,
+        }
+    }
+
+    /// What `asker`, this session, answered at `at`.
+    fn answer_row(&self, at: AskedAt<'_>, asker: &Asker, body: RowBody) -> AnswerRow {
+        AnswerRow {
+            act: asker.act,
+            ..self.row(at, body)
+        }
+    }
+
+    /// This session, as it answers by `act`.
+    fn answerer(&self, act: Option<VerdictAct>) -> Answerer<'_> {
+        Answerer {
+            session: &self.session.id,
+            act,
         }
     }
 }
