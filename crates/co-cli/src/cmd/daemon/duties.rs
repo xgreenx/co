@@ -73,6 +73,7 @@ mod trials;
 mod unbegun;
 mod unbuilt;
 mod unjudged;
+mod wait_ends;
 mod weekly;
 
 use std::sync::Arc;
@@ -392,6 +393,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["train"],
         start: |starting| starting.train(),
+    },
+    Timed {
+        names: &["wait-ends"],
+        start: |starting| starting.wait_ends(),
     },
     Timed {
         names: &["trials"],

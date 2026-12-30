@@ -255,6 +255,9 @@ struct RepoRun {
     by_hand: Option<ByHand>,
     /// Which machine says what Clippy finds in a commit that is about to be pushed; the one of the other checks without it.
     clippy: Option<ClippyAt>,
+    /// The variables of the environment that its tests need, such as the address of a database.
+    #[serde(default)]
+    needs: Vec<String>,
 }
 
 /// The machine that says what Clippy finds in a commit.
@@ -960,6 +963,18 @@ impl Lanes {
     pub fn names_by_hand(&self, repo: &Repo) -> bool {
         let row = self.repo.get(repo);
         row.is_some_and(|row| row.by_hand == Some(ByHand::Named))
+    }
+
+    /// What the tests that `what` runs need and this machine lacks, by what it `has` in the environment; none for a run that
+    /// no other machine takes, or that is no test.
+    pub fn lacks(&self, what: &What, has: impl Fn(&str) -> bool) -> Option<&str> {
+        let row = self.repo.get(what.repo.as_ref()?)?;
+        let tests = TestCommand::ALL.iter().any(|one| one.starts(&what.command));
+        let mut lacks = row.needs.iter().filter(|need| !has(need));
+        lacks
+            .next()
+            .filter(|_| tests && self.leaves(what))
+            .map(String::as_str)
     }
 
     /// Whether the daemon says of `what`, a check of a push that goes to another machine otherwise, what Clippy finds.

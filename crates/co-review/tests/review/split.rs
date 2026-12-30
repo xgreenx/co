@@ -143,8 +143,8 @@ fn what_is_ready_stands_against_who_is_free_for_it() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave a member whose only row waits for its run out of who is free; or count one whose run names no row, which
-/// `co take` refuses too.
+/// Breaks: leave a member whose only row waits for an answer out of who is free; or count one whose question names no row,
+/// or whose run goes on, which `co take` refuses too.
 #[test]
 fn a_member_whose_row_waits_is_free_for_what_is_ready() -> Outcome {
     let desk = Desk::staffed()?;
@@ -152,12 +152,14 @@ fn a_member_whose_row_waits_is_free_for_what_is_ready() -> Outcome {
         ("Mix", OWN, "1", "a.rs", "any"),
         ("Oven", FREE, "5", "b.rs", "any"),
     ];
-    desk.runs_for("dev-a", Some("Mix"))?;
+    desk.asks_for("dev-a", Some("Mix"))?;
     assert_eq!(
         desk.split(&rows)?.ready["developer"].members,
         ["dev-a", "dev-b"]
     );
-    desk.runs_for("dev-a", None)?;
+    desk.asks_for("dev-a", None)?;
+    assert_eq!(desk.split(&rows)?.ready["developer"].members, ["dev-b"]);
+    desk.runs_for("dev-a", Some("Mix"))?;
     assert_eq!(desk.split(&rows)?.ready["developer"].members, ["dev-b"]);
     Ok(())
 }

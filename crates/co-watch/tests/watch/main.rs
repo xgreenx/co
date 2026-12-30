@@ -109,6 +109,7 @@ mod unjudged;
 mod unnamed;
 mod unreleased;
 mod versioncosts;
+mod waitends;
 mod waiting;
 mod watcher;
 mod weekly;

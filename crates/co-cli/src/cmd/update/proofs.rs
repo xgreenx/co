@@ -20,6 +20,7 @@ use co_core::{
 use co_github::{
     Commit,
     GitHub,
+    Standing,
 };
 use co_watch::train::{
     End,
@@ -263,6 +264,18 @@ impl Proofs<'_> {
         Ok((!self.looked(&named)?).then_some(named))
     }
 
+    /// Whether the version that `head` requests waits for its checks on main: they have not passed. A way back brings what has
+    /// served.
+    pub fn unchecked(&self, head: &Sha) -> Result<bool, Refusal> {
+        let commit = self.pin(head)?.source();
+        if self.tried(&commit)?.is_some_and(|tried| tried.back) {
+            return Ok(false);
+        }
+        let checked = Commit::checked_on_main(&commit.repo, self.github);
+        let checked = checked.map_err(Refusal::of)?;
+        Ok(checked.standing(&commit, self.github)? != Standing::Passed)
+    }
+
     /// Whether `version` passed its look.
     pub(crate) fn looked(&self, version: &Commit) -> Result<bool, Refusal> {
         Ok(self.kept::<Passed>(version, LIVE)?.is_some())
@@ -351,6 +364,14 @@ impl Proofs<'_> {
             .map_err(|e| unread(e.to_string()))?;
         text.map(|text| serde_json::from_slice(&text).map_err(|e| unread(e.to_string())))
             .transpose()
+    }
+
+    /// Forgets what `file` keeps of `version`.
+    pub(crate) fn forget(&self, version: &Commit, file: &str) -> Result<(), Refusal> {
+        let file = self.own(version).join(file);
+        let gone = fs::remove_file(&file).if_there();
+        gone.map(drop)
+            .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))
     }
 
     /// Keeps `what` of `version` in `file`.

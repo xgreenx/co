@@ -4919,6 +4919,10 @@ impl Requests for Origin {
             .run(&["update-ref", "refs/heads/main", head.as_str()]);
         Ok(())
     }
+
+    fn close(&self, _: &PullRequestRef, _: &str) -> Result<(), Refusal> {
+        unreachable!("the page closes none")
+    }
 }
 
 impl Origin {
@@ -5268,6 +5272,10 @@ struct Versions {
     draft: &'static str,
     /// Whether somebody closed the requests that are open.
     closed: bool,
+    /// The requests that `co` closed, each with what it said there.
+    ended: Mutex<Vec<(PullRequestRef, String)>>,
+    /// Whether GitHub refuses to close one.
+    stuck: bool,
     /// Whether the daemon calls.
     by_itself: bool,
     /// Whether a call says `--again`.
@@ -5365,6 +5373,14 @@ impl Requests for Versions {
         }
         Ok(())
     }
+
+    fn close(&self, pr: &PullRequestRef, why: &str) -> Result<(), Refusal> {
+        if self.stuck {
+            return Err(Refusal::new(format!("{pr} does not close")));
+        }
+        self.ended.lock().whole().push((pr.clone(), why.to_owned()));
+        Ok(())
+    }
 }
 
 impl Versions {
@@ -5447,6 +5463,8 @@ impl Versions {
             row: None,
             draft: "0.4.0",
             closed: false,
+            ended: Mutex::default(),
+            stuck: false,
             by_itself: false,
             again: false,
             told: true,
@@ -5597,6 +5615,15 @@ impl Versions {
         Proofs::of(&self.checkout.root, &env, &github, &builds).merges(&sha(head))
     }
 
+    /// Whether `head` waits for the checks of its version.
+    fn waits(&self, head: &str) -> bool {
+        let (github, env) = self.world();
+        let builds = self.checkout._folder.path().join("co-update");
+        Proofs::of(&self.checkout.root, &env, &github, &builds)
+            .unchecked(&sha(head))
+            .expect("GitHub's answer")
+    }
+
     /// GitHub as it stands, and the environment that a call runs with.
     fn world(&self) -> (FakeGitHub, Env) {
         let there = if self.gone {
@@ -5647,7 +5674,8 @@ impl Versions {
                     opened(link.clone(), self.origin.run(&["rev-parse", branch]));
                 request.head_branch = branch.clone();
                 request.draft = self.drafts;
-                if self.closed {
+                let ended = self.ended.lock().whole();
+                if self.closed || ended.iter().any(|(pr, _)| *pr == link) {
                     request.state = PrState::Closed;
                     if self.told {
                         github.states.insert(link.to_string(), PrState::Closed);
@@ -5875,6 +5903,20 @@ impl ByMachine {
             let at = (repo, commits[*place].to_owned());
             github.head_runs_at.insert(at, vec![red]);
         }
+        for place in self.checking.iter().filter(|place| !self.passed[**place]) {
+            let going = ActionsRun {
+                id: 9,
+                status: RunStatus::InProgress,
+                conclusion: None,
+                ..checked(commits[*place])
+            };
+            let repo = PROGRAM_REPOSITORY.to_owned();
+            github
+                .attempts
+                .insert((repo.clone(), going.id), going.jobs());
+            let at = (repo, commits[*place].to_owned());
+            github.head_runs_at.insert(at, vec![going]);
+        }
         let runs = commits
             .iter()
             .zip(&self.passed)
@@ -6085,29 +6127,80 @@ fn a_build_that_waits_gives_its_turn_to_the_newest_commit_that_passed() {
     }
 }
 
-/// The checks of the newest commit go on as its build begins. Breaks: wait for them before the build; open a request before
-/// they passed; build anything beside a program that waits for them, a commit that lands later included; build it again
-/// once they passed.
+/// The checks of the newest commit go on as its build begins. Breaks: wait for them before the build or the trial; say that
+/// they passed; merge before they did; build anything beside the open request, a commit that lands later included; build it
+/// again once they passed.
 #[test]
-fn a_version_is_built_beside_its_checks_and_tried_after_them() {
+fn a_version_is_built_and_tried_beside_its_checks_and_merges_after_them() {
     let mut versions = Versions::without_releases([true, false, false]);
     versions.here.checking = vec![2];
-    assert_eq!(versions.end(), End::Newest);
+    let end = versions.end();
+    assert!(matches!(end, End::Opened(_)), "{end:?}");
     assert_eq!(versions.here.taken(), versions.commits[2..]);
+    let body = versions.requests.lock().whole()[0].1.clone();
+    assert!(body.contains("merges once that passed"), "{body}");
+    assert!(!body.contains("passed there"), "{body}");
+    let branch = format!("co-{}", versions.state_of(2));
+    let head = versions.origin.run(&["rev-parse", &branch]);
+    let early = versions.merges(&head).expect_err("they go on").to_string();
+    assert!(early.contains("has no run of"), "{early}");
+    assert!(versions.waits(&head));
 
     let program = versions.checkout._folder.path().join("program");
     fs::write(program.join("co"), "five").expect("a file");
     program.commit_all("five");
     versions.here.passed.push(false);
     versions.here.checking.push(3);
-    let said = versions.go("next").expect("an answer");
-    assert!(said.contains("the checks of main-"), "{said}");
+    assert_eq!(versions.once(), End::Waits);
     assert!(!versions.built() && versions.here.taken().is_empty());
-    assert_eq!(versions.requests.lock().whole().len(), 0);
 
     versions.here.passed[2] = true;
-    assert!(matches!(versions.end(), End::Opened(_)));
-    assert_eq!(versions.here.taken(), [""; 0]);
+    assert!(!versions.waits(&head));
+    versions.merges(&head).expect("they passed");
+    assert_eq!(versions.once(), End::Waits);
+    versions.approved = true;
+    versions.merged(1);
+    assert_eq!(versions.once(), End::Live);
+    assert_eq!(versions.requests.lock().whole().len(), 1);
+}
+
+/// The checks fail, or GitHub drops them, while the request is open. Breaks: leave the request open; wait for `--done` after
+/// it is closed, or where GitHub did not close it at once; take the program of that commit again.
+#[test]
+fn a_request_whose_checks_did_not_pass_is_closed_and_the_way_goes_on() {
+    for (fell, said) in [(true, "failed"), (false, "were dropped")] {
+        let mut versions = Versions::without_releases([true, false, false]);
+        versions.here.checking = vec![2];
+        let opened = versions.end();
+        assert!(matches!(opened, End::Opened(_)), "{opened:?}");
+        assert_eq!(versions.here.taken(), versions.commits[2..]);
+
+        match fell {
+            true => versions.here.fell.store(true, Ordering::SeqCst),
+            false => versions.here.checking.clear(),
+        }
+        versions.stuck = true;
+        let missed = versions.once();
+        assert!(
+            matches!(&missed, End::Missed(why) if why.contains("does not close")),
+            "{missed:?}"
+        );
+        versions.stuck = false;
+        let end = versions.end();
+
+        assert!(
+            matches!(&end, End::Opened(opened) if opened.pr == Origin::link(2)),
+            "{end:?}"
+        );
+        assert_eq!(versions.here.taken(), [versions.commits[1].clone()]);
+        let ended = versions.ended.lock().whole().clone();
+        let [(pr, why)] = &ended[..] else {
+            panic!("{ended:?}");
+        };
+        assert_eq!(*pr, Origin::link(1));
+        assert!(why.contains(said), "{why}");
+        assert_eq!(versions.once(), End::Waits);
+    }
 }
 
 /// More commits landed since the last call than GitHub lists. Breaks: take what the list lacks for a commit that passed, or for
@@ -6121,7 +6214,7 @@ fn a_commit_that_the_newest_runs_lack_is_asked_for_alone() {
         if fails {
             versions.here.fails.lock().whole().push(faults());
         }
-        assert_eq!(versions.end(), End::Newest);
+        assert_eq!(versions.end() == End::Newest, fails);
         assert_eq!(versions.here.taken(), versions.commits[2..]);
 
         versions.here.checking.clear();
@@ -6131,6 +6224,7 @@ fn a_commit_that_the_newest_runs_lack_is_asked_for_alone() {
         let taken = versions.here.taken();
         match (fails, passes) {
             (true, true) => assert!(matches!(end, End::Stopped(_)), "{end:?}"),
+            (false, true) => assert_eq!(end, End::Waits),
             _ => assert!(matches!(end, End::Opened(_)), "{end:?}"),
         }
         let other = (!passes).then(|| versions.commits[1].clone());
@@ -6149,11 +6243,35 @@ fn an_empty_knock_is_none() {
     assert_eq!(said.matches("nothing newer than").count(), 1, "{said}");
 }
 
+/// The checks may end during the trial. Breaks: end with a request that was opened before a call knocked; or go on after one
+/// that was opened by hand, for the next call merges it.
+#[test]
+fn a_call_of_the_daemon_that_opened_a_request_looks_again_after_a_knock() {
+    for by_itself in [true, false] {
+        let mut versions = Versions::open("");
+        versions.by_itself = by_itself;
+        let folder = versions.checkout._folder.path().join("co-update/versions");
+        fs::create_dir_all(&folder).expect("a folder");
+        let knock = Timestamp::now() + Duration::from_secs(1);
+        fs::write(folder.join("knock"), knock.to_string()).expect("a file");
+
+        let said = versions.go("next").expect("an answer");
+
+        // The stand-in's answers are from before the call. So a second look, and no first one, asks it for a request that it
+        // does not know.
+        let looks_again = said.contains("GitHub does not tell what became of");
+        assert_eq!(looks_again, by_itself, "{said}");
+    }
+}
+
 /// Break: end with what stood before another call knocked, which no news tells again; look again for the daemon alone.
 #[test]
 fn a_call_that_heard_a_knock_looks_again() {
     let mut versions = Versions::without_releases([true, false, false]);
     versions.here.checking = vec![2];
+    let fault = MakeError::Refused("no program".to_owned());
+    let fails = Unbuilt::Faulty(fault);
+    versions.here.fails.lock().whole().push(fails);
     assert_eq!(versions.end(), End::Newest);
     let folder = versions.checkout._folder.path().join("co-update/versions");
     for by_itself in [true, false] {
@@ -6168,12 +6286,13 @@ fn a_call_that_heard_a_knock_looks_again() {
     }
 }
 
-/// Breaks: try the program of a commit whose checks failed; build none in its place.
+/// Breaks: try the program of a commit whose checks failed before its trial; build none in its place.
 #[test]
 fn a_program_whose_checks_failed_gives_way_to_another_commit() {
     let mut versions = Versions::without_releases([true, false, false]);
     versions.here.checking = vec![2];
-    assert_eq!(versions.end(), End::Newest);
+    assert_eq!(versions.once(), End::Newest);
+    assert!(versions.built());
     assert_eq!(versions.here.taken(), versions.commits[2..]);
 
     versions.here.checking.clear();

@@ -668,6 +668,33 @@ fn a_list_of_numbers_tells_of_these_runs_alone() {
     assert!(said.contains("the queue has no run 9"), "{said}");
 }
 
+/// Breaks: leave out what failed, or that a run goes on; or ask the queue's folder for more than the runs named.
+#[test]
+fn a_run_shows_its_end_with_each_place_that_failed() {
+    let (_company, case) = Case::scripted("");
+    case.path("bin/cargo")
+        .script(
+            "#!/bin/sh\necho 'test turns::first ... FAILED'\necho 'test turns::second ... ok'\n\
+             echo 'test result: FAILED. 1 passed; 1 failed; 0 ignored'\nexit 101\n",
+        )
+        .expect("a cargo");
+    case.passes(
+        "ada",
+        &["add", "--", "cargo", "test", "-p", "engine", "turns"],
+    );
+    case.ended(1);
+    let log = Home::at(case.home.path()).work().join("runs/1.log");
+    assert_eq!(
+        case.passes("ada", &["show", "1"]),
+        format!(
+            "**Run 1 failed, exit code 101, 2 tests ran:** `cargo test -p engine turns`; its output: {}\n  - turns::first\n",
+            log.display()
+        )
+    );
+    let said = case.refused("ada", &["show", "9"]);
+    assert!(said.contains("the queue has no run 9"), "{said}");
+}
+
 /// Breaks: list the end of a run alone; take a number that is not known for none; ask for one where no test program
 /// started, or of a run that never began.
 #[test]
@@ -1550,6 +1577,35 @@ fn a_call_for_a_program_there_names_its_commit() {
     );
     let said = case.refused("ada", &["call", "--program", "main"]);
     assert!(said.contains("invalid value 'main'"), "{said}");
+}
+
+/// Breaks: start a test here that lacks what the settings say it needs; send one away whose environment has it; or ask the
+/// same of a run that is no test.
+#[test]
+fn a_test_that_needs_what_is_not_here_waits_for_the_other_machine() {
+    let (company, case) = Case::scripted("needs = [\"DATABASE_URL\"]");
+    case.settings(
+        &company,
+        "[leaves]\nmachine = \"work/other\"\nunseen = []\nthreads = 4\n",
+    );
+    let test = ["add", "--", "cargo", "test", "a_name"];
+    let said = case.passes("ada", &test);
+    assert!(said.contains("it waits for the other machine"), "{said}");
+    case.passes("ada", &["out", "1", "--because", "seen"]);
+    case.ended(1);
+
+    let clone = case.path("clone");
+    let has = case
+        .command(&clone, "ada", &test)
+        .env("DATABASE_URL", "postgres://here")
+        .output()
+        .expect("co runs");
+    let said = String::from_utf8_lossy(&has.stdout);
+    assert!(said.contains("it runs on this machine"), "{said}");
+    case.ended(2);
+    let said = case.passes("ada", &["add", "--", "cargo", "check"]);
+    assert!(!said.contains("it waits for the other machine"), "{said}");
+    case.ended(3);
 }
 
 /// A `gh` that knows one open request, somebody's.

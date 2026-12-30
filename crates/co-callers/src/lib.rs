@@ -133,11 +133,13 @@ pub use reaches::{
     EntryTraces,
     Kind,
     Named,
+    Namer,
     Place,
     Reaches,
     Source,
     Step,
     Trace,
+    Upward,
     WIDE,
     Way,
 };

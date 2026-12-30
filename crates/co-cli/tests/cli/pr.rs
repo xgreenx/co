@@ -13,12 +13,20 @@ use std::{
         self,
         Permissions,
     },
+    io::{
+        BufRead as _,
+        BufReader,
+        Read as _,
+    },
     os::unix::fs::PermissionsExt as _,
     path::{
         Path,
         PathBuf,
     },
-    process::Command,
+    process::{
+        Command,
+        Stdio,
+    },
     slice,
     sync::{
         Arc,
@@ -61,6 +69,7 @@ use co_core::{
     PrState,
     PullRequestRef,
     RunError,
+    Scope,
     Severity,
     Tags,
     Trigger,
@@ -400,6 +409,7 @@ impl Case {
                 return Answer::of(&Taken {
                     change: pull(NEW).into(),
                     said: TAKEN.to_owned(),
+                    reads: Scope::Whole,
                 });
             }
             if asked.route == TokenRoute::NAME && hands.load(Ordering::Relaxed) {
@@ -473,20 +483,64 @@ impl Case {
 
     /// `co <args>` run by the member `local_<key>` from the folder `cwd`, with the stand-in tools first on PATH.
     pub(crate) fn co(&self, key: &str, args: &[&str], cwd: &Path) -> Ran {
+        Ran::of(&mut self.call(key, args, cwd))
+    }
+
+    /// That call before it starts.
+    fn call(&self, key: &str, args: &[&str], cwd: &Path) -> Command {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let mut paths = vec![self.tools.path().to_path_buf()];
         paths.extend(std::env::split_paths(&path));
-        Ran::of(
-            Command::new(&self.program)
-                .args(args)
-                .current_dir(cwd)
-                .env_clear()
-                .env("PATH", std::env::join_paths(paths).expect("a PATH"))
-                .env("HOME", self.home.path())
-                .env("CO_STORE", self.folder.root())
-                .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
-                .env("CLAUDE_CODE_SESSION_ID", format!("claude-{key}")),
-        )
+        let mut call = Command::new(&self.program);
+        call.args(args)
+            .current_dir(cwd)
+            .env_clear()
+            .env("PATH", std::env::join_paths(paths).expect("a PATH"))
+            .env("HOME", self.home.path())
+            .env("CO_STORE", self.folder.root())
+            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
+            .env("CLAUDE_CODE_SESSION_ID", format!("claude-{key}"));
+        call
+    }
+
+    /// The queue of its home.
+    fn runs(&self) -> Runs {
+        Runs::home(&Home::at(self.home.path())).expect("the queue")
+    }
+
+    /// A run that has a commit of `folder` checked for a push of ada to `branch`.
+    fn pushes_to(&self, folder: PathBuf, branch: &str) -> Place {
+        let target = Target {
+            remote: "origin".to_owned(),
+            refs: BTreeSet::from([format!("refs/heads/{branch}")]),
+        };
+        let what = What {
+            repo: Some(pull(URL).repo),
+            lane: Lane::Away,
+            push: Some(OfPush::Sends(target)),
+            ..What::of("ada", folder, ["git", "push"])
+        };
+        let added = self.runs().add(what, Timestamp::now().into());
+        added.expect("a push")
+    }
+
+    /// How `call` ends that waits for `push`: once it said so, `meanwhile` runs, and then the push ends.
+    fn waited(&self, mut call: Command, push: Place, meanwhile: impl FnOnce()) -> Ran {
+        let id = push.id();
+        let piped = call.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = piped.spawn().expect("co starts");
+        let mut told = BufReader::new(child.stderr.take().expect("its words"));
+        let mut line = String::new();
+        told.read_line(&mut line).expect("a line");
+        let says = format!("run {id} of ada still checks a push");
+        assert!(line.contains(&says), "{line}");
+        meanwhile();
+        drop(push);
+        // A run that ends writes into this folder; one whose process died does not.
+        fs::write(self.runs().folder().join("ended"), "").expect("the news");
+        let mut ran = Ran::from(child.wait_with_output().expect("co ends"));
+        told.read_to_string(&mut ran.err).expect("the rest");
+        ran
     }
 
     /// The staffed task as the store holds it now.
@@ -680,12 +734,14 @@ impl Case {
     }
 }
 
+/// Settings that ask an author about the points of the owner.
+const QUESTIONS: &str = "author = \"Answer.\"\nasked_at_once = { small = 3, large = 5, lines = 100 }\n[points]\nbefore = \"As he asked?\"\n[points.question]\n\
+                         name = \"as-asked\"\ntext = \"As the owner asked?\"\ncard = \"cards/developer.md:4\"\n";
+
 /// A company whose program asks about the points of the owner, before the code and in a request, with its folder: the row
 /// `Lock`, whose owner cell is `owner`, builds P-0001.1, "One key opens all".
 fn of_a_point(owner: &str) -> Result<(Case, TempDir), Box<dyn Error>> {
-    let questions = "author = \"Answer.\"\nasked_at_once = { small = 3, large = 5, lines = 100 }\n[points]\nbefore = \"As he asked?\"\n[points.question]\n\
-                     name = \"as-asked\"\ntext = \"As the owner asked?\"\ncard = \"cards/developer.md:4\"\n";
-    let (case, company) = Case::new().set("questions.toml", questions)?;
+    let (case, company) = Case::new().set("questions.toml", QUESTIONS)?;
     let plan = "| task | owner | feature | state |\n|---|---|---|---|\n\
                 | Lock: one key | dry-developer | Keys | open |\n"
         .replace("dry-developer", owner);
@@ -1441,8 +1497,8 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
     assert!(!ran.out.contains("[1]"), "{}", ran.out);
 }
 
-/// Breaks: print the change in place of the files; name a file that is not there; show three lines around a change; or leave
-/// out what `co pr diff` prints beside it.
+/// Breaks: print the change in place of the files; name a file that is not there; show three lines around a change; show a
+/// line twice; or leave out what `co pr diff` prints beside it.
 #[test]
 fn a_diff_is_written_to_files_as_a_reviewer_reads_it() -> Result<(), Box<dyn Error>> {
     let case = Case::new();
@@ -1466,7 +1522,8 @@ fn a_diff_is_written_to_files_as_a_reviewer_reads_it() -> Result<(), Box<dyn Err
     assert!(first.contains("     step(0);"), "{first}");
     assert!(first.contains("-    one();\n+    two();"), "{first}");
     assert!(first.contains("not known here"), "{first}");
-    assert!(parts.concat().contains("### a.rs"), "{}", ran.out);
+    // The diff shows each line of the file, so none stands there again.
+    assert!(!parts.concat().contains("### a.rs"), "{}", ran.out);
     Ok(())
 }
 
@@ -2316,19 +2373,9 @@ impl Joining {
         git.script(&script).expect("the stand-in git");
     }
 
-    /// A run of `runs` that has a commit checked for a push of ada to `branch`.
-    fn pushes_to(&self, runs: &Runs, branch: &str) -> Place {
-        let target = Target {
-            remote: "origin".to_owned(),
-            refs: BTreeSet::from([format!("refs/heads/{branch}")]),
-        };
-        let what = What {
-            repo: Some(pull(URL).repo),
-            lane: Lane::Away,
-            push: Some(OfPush::Sends(target)),
-            ..What::of("ada", self.checkout.path(), ["git", "push"])
-        };
-        runs.add(what, Timestamp::now().into()).expect("a push")
+    /// A run that has a commit checked for a push of ada to `branch`.
+    fn pushes_to(&self, branch: &str) -> Place {
+        self.case.pushes_to(self.checkout.path(), branch)
     }
 
     fn joins(&self) -> Ran {
@@ -3211,9 +3258,8 @@ fn a_join_whose_request_left_the_list_during_the_checks_writes_nothing() {
 #[test]
 fn a_request_stays_a_draft_while_a_push_to_its_branch_is_checked() {
     let joining = Joining::of("b.txt", "c.txt", &[], "OPEN");
-    let runs = Runs::home(&Home::at(joining.case.home.path())).expect("the queue");
-    let _other = joining.pushes_to(&runs, "another");
-    let theirs = joining.pushes_to(&runs, Joining::THEIRS);
+    let _other = joining.pushes_to("another");
+    let theirs = joining.pushes_to(Joining::THEIRS);
     let ready = || {
         let call = ["gh-app", "gh", "pr", "ready", URL];
         joining
@@ -3230,25 +3276,35 @@ fn a_request_stays_a_draft_while_a_push_to_its_branch_is_checked() {
     assert!(!said.contains("still checks a push"), "{said}");
 }
 
-/// Breaks: put a join in the place of a push to that branch which is still being checked; or let one to another branch hold
-/// it.
+/// Breaks: put a join in the place of a push to that branch which is still being checked; refuse it in place of waiting;
+/// join into the branch as it was before that push; or let one to another branch hold it.
 #[test]
 fn a_join_waits_for_the_push_to_that_branch_that_is_being_checked() {
     let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
     let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
     joining.plans();
-    let runs = Runs::home(&Home::at(joining.case.home.path())).expect("the queue");
-    let _other = joining.pushes_to(&runs, "another");
-    let theirs = joining.pushes_to(&runs, Joining::THEIRS);
+    let _other = joining.pushes_to("another");
+    let theirs = joining.pushes_to(Joining::THEIRS);
     let before = joining.theirs();
-    let ran = joining.joins_with(&["--row", "Bread"]);
-    assert_eq!(ran.code, Some(1), "{}", ran.out);
-    let says = format!("run {} of ada still checks a push", theirs.id());
-    assert!(ran.err.contains(&says), "{}", ran.err);
-    assert_eq!(joining.theirs(), before);
-    drop(theirs);
-    let ran = joining.joins_with(&["--row", "Bread"]);
+    let folder = joining.checkout.path();
+    let call = ["pr", "join", URL, "--row", "Bread"];
+    let call = joining.case.call("team-lead", &call, &folder);
+    let ran = joining.case.waited(call, theirs, || {
+        assert_eq!(joining.theirs(), before);
+        let pushed = Checkout::on("main");
+        let other = pushed.path();
+        let origin = joining.origin.path().display().to_string();
+        other.run(&["fetch", "--quiet", &origin, Joining::THEIRS]);
+        other.run(&["checkout", "--quiet", "-B", "main", "FETCH_HEAD"]);
+        pushed.commit("d.txt", "later\n");
+        let to = format!("main:{}", Joining::THEIRS);
+        other.run(&["push", "--quiet", &origin, &to]);
+    });
     assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let theirs = joining.theirs();
+    for subject in ["c.txt", "d.txt"] {
+        assert!(theirs.lines().any(|line| line == subject), "{theirs}");
+    }
 }
 
 /// Breaks: refuse a caller without a row once the commits stand there, or go on where the branch brought nothing.

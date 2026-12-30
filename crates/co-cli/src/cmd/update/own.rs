@@ -456,10 +456,8 @@ impl Way<'_> {
         commit: &Commit,
         checked: &OnMain<'_>,
     ) -> Result<Standing, Refusal> {
-        match checked.read()?.of(&commit.rev) {
-            Some(standing) => Ok(standing),
-            None => commit.old_standing(self.update.github).map_err(Refusal::of),
-        }
+        let standing = checked.read()?.standing(commit, self.update.github);
+        standing.map_err(Refusal::of)
     }
 
     /// `commit`, which passed its checks.

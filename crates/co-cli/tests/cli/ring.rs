@@ -64,8 +64,12 @@ use co_fixtures::{
     },
     store::GitStore,
 };
+use co_ledger::gripes::Minutes;
 use co_messages::members::KeptStaff;
-use co_review::holds::Untold;
+use co_review::{
+    allowance::Bounds,
+    holds::Untold,
+};
 use co_session::session::SessionId;
 use co_store::{
     log::LogRow as _,
@@ -124,9 +128,13 @@ fn limited(lines: &[&str], limits: StaffLimits) -> (GitStore, Company) {
         limits,
         fresh_start: ForWhom::Every(Every::All),
         fresh_reviews: None,
-        allowance: 5,
+        bounds: Bounds {
+            allowance: 5,
+            stuck: Minutes(15),
+        },
         questions: Box::new(Untold),
         stages: Box::new(Untold),
+        moves: Box::new(Untold),
     };
     (git, company)
 }

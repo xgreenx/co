@@ -43,7 +43,8 @@ pub const MAKER: &str = env!("CO_CALLERS_CODE");
 pub(crate) const FORM: u32 = 9;
 
 /// Who calls whom at one commit. Whoever renames, removes or adds a field here or in a type that it holds, or gives one
-/// another sense, raises [`FORM`]: else an older file reads as if it held nothing there.
+/// another sense, raises [`FORM`]: else an older file reads as if it held nothing there. [`Item::is_value`] did not: an
+/// older file tells each constant as a function, so whoever reads one stands among the callers until the new file is there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Index {
     /// The commit.
@@ -127,6 +128,9 @@ pub(crate) struct Item {
     pub(crate) last: u32,
     /// Whether it is a type or a trait, so that whoever names it may meet the change.
     pub(crate) is_type: bool,
+    /// Whether it is a constant or a variable, which is read and not called.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub(crate) is_value: bool,
     /// Whether it is a test, or serves tests alone.
     pub(crate) test: bool,
     /// What a person or a program knows it as.

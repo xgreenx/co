@@ -11,11 +11,16 @@ use std::{
 
 use co_core::{
     Decision,
+    PrRow,
     PullRequestRef,
 };
 use co_fixtures::{
     store::git,
-    tasks::REPO,
+    tasks::{
+        REPO,
+        pull,
+        session,
+    },
 };
 use co_messages::messages::record::ByItself;
 use co_store::task::{
@@ -30,6 +35,7 @@ use super::{
     Checkout,
     LATER,
     NEW,
+    QUESTIONS,
     TAKEN,
 };
 use crate::ran::Ran;
@@ -113,8 +119,6 @@ impl Case {
     fn takes(&self, folder: &Path) -> String {
         let ran = self.co("peer", &["pr", "take", NEW], folder);
         assert_eq!(ran.code, Some(0), "{}{}", ran.out, ran.err);
-        // Its files, or why there are none, stand before the ask.
-        assert!(ran.out.starts_with("The change "), "{}", ran.out);
         assert!(ran.out.contains(TAKEN), "{}", ran.out);
         ran.out
     }
@@ -171,9 +175,9 @@ fn a_request_is_handed_in_by_its_form_alone() -> Result<(), Box<dyn Error>> {
     let handed = hand();
     assert_eq!(handed.code, Some(0), "{}{}\n{text}", handed.out, handed.err);
     assert!(
-        handed
-            .out
-            .contains(&format!("{NEW} is handed in at {head}")),
+        handed.out.contains(&format!(
+            "{NEW} is handed in at {head} and marked ready for review."
+        )),
         "{}",
         handed.out
     );
@@ -206,6 +210,84 @@ fn a_request_is_handed_in_by_its_form_alone() -> Result<(), Box<dyn Error>> {
     assert_eq!(written.len(), 2, "{written:?}");
     assert!(written[0].starts_with("pr edit "), "{written:?}");
     assert_eq!(written[1], format!("pr ready {NEW}"));
+    Ok(())
+}
+
+/// Breaks: name the gaps of the form alone, and what else keeps the request back only once they are filled in; or write to
+/// GitHub before a row that another member brought says how to see it live.
+#[test]
+fn a_blank_form_is_told_with_what_else_keeps_the_request_back()
+-> Result<(), Box<dyn Error>> {
+    let (case, _company) = Case::new().set("questions.toml", QUESTIONS)?;
+    case.hires_developers()?;
+    let plan = "| task | owner | files it owns | after | state |\n|---|---|---|---|---|\n\
+                | Lock. one key | dry-developer (took; was free (developer)) | a.rs | | open |\n\
+                | Bread. bake | dry-team-lead (took; was free (developer)) | b.rs | | open |\n";
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    let head = checkout.commit("a.txt", "two\n");
+    case.gh(&head, &base);
+    case.tells_of_a_draft()?;
+    case.linked(NEW);
+    let brought = PrRow {
+        url: pull(NEW).into(),
+        row: "Bread".to_owned(),
+        beside: Vec::new(),
+    };
+    let author = session("local_developer");
+    case.folder
+        .append(&case.task, &author, brought.into(), None)?;
+    let row = format!("{}/Lock", case.task);
+    let words = ["pr", "hand", NEW, "--row", &row];
+    let hand = || case.co("developer", &words, &checkout.path());
+    let first = hand();
+    let gaps = ["the form.text: is empty", "- Bread, dry-team-lead's: "];
+    for gap in gaps {
+        assert!(first.out.contains(gap), "{gap}: {}{}", first.out, first.err);
+    }
+    let told = first.out.lines();
+    let mut told = told.filter_map(|line| line.split_once(" is the form of "));
+    let (form, _) = told.next().ok_or("no form")?;
+    let mut text = fs::read_to_string(form)?;
+    for (blank, said) in SAID {
+        text = text.replace(blank, said);
+    }
+    fs::write(form, text)?;
+    let filled = hand();
+    assert_ne!(filled.code, Some(0), "{}", filled.out);
+    assert!(filled.err.contains(gaps[1]), "{}", filled.err);
+    assert_eq!(case.written(), Vec::<String>::new());
+    assert!(case.sent.lock().expect("the messages").is_empty());
+    Ok(())
+}
+
+/// Breaks: hand a request in at the head before a push to its branch whose checks go on.
+#[test]
+fn a_hand_in_waits_for_a_push_to_its_branch() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    case.plans_a_lock()?;
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    let head = checkout.commit("a.txt", "two\n");
+    case.gh(&head, &base);
+    case.tells_of_a_draft()?;
+    let push = case.pushes_to(checkout.path(), BRANCH);
+    let row = format!("{}/Lock", case.task);
+    let words = ["pr", "hand", NEW, "--row", &row];
+    let call = case.call("developer", &words, &checkout.path());
+    let mut pushed = String::new();
+    let ran = case.waited(call, push, || {
+        pushed = checkout.commit("a.txt", "three\n");
+        case.gh(&pushed, &base);
+        case.tells_of_a_draft().expect("the draft at its new head");
+    });
+    assert_eq!(ran.code, Some(0), "{}{}", ran.out, ran.err);
+    let told = ran.out.lines();
+    let mut told = told.filter_map(|line| line.split_once(" is the form of "));
+    let (form, _) = told.next().ok_or("no form")?;
+    assert!(fs::read_to_string(form)?.contains(&pushed), "the old head");
     Ok(())
 }
 
@@ -341,8 +423,11 @@ fn a_second_call_hands_in_what_changed_in_the_form() -> Result<(), Box<dyn Error
     Ok(())
 }
 
-/// Breaks: give a review without its change or its form; name its files behind what the ask says; name a file that is not there; empty what its reviewer filled in at a
-/// second take; bring the form to a new head without naming the findings to look at again; keep a folder that is no clone of the request's repository as the one it was read in; or refuse the review, whose seat is taken, where GitHub does not answer.
+/// Breaks: give a review without its change or its form; name a file to open in the place of either; print a part that
+/// is not there; empty what its reviewer filled in at a second take; bring the form to a new head without naming the
+/// findings to look at again; keep a folder that is no clone of the request's repository as the one it was read in; or
+/// refuse the review, whose seat is taken, where GitHub does not answer; print the whole change again to who asks for
+/// longer; or say that one was printed which did not read.
 #[test]
 fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>> {
     let case = Case::new();
@@ -355,15 +440,36 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
 
     let origin = format!("https://github.com/{REPO}.git");
     git(&checkout.path(), &["remote", "add", "origin", &origin]);
-    let elsewhere = case.takes(case.tools.path());
+    let unread = case.takes(case.tools.path());
+    assert!(unread.contains("The change does not read: "), "{unread}");
     let told = case.takes(&checkout.path());
-    let parts = told.lines().filter_map(|line| line.strip_prefix("- "));
-    let parts = parts
-        .map(fs::read_to_string)
-        .collect::<Result<Vec<_>, _>>()?;
-    let first = parts.first().ok_or_else(|| format!("no part: {told}"))?;
-    assert!(first.contains(&format!("head: {head}")), "{first}");
-    assert!(parts.concat().contains("-one\n+two"), "{told}");
+    let again = case.takes(&checkout.path());
+    assert!(
+        again.contains(&format!("`co pr take {NEW} --part 1` prints it again")),
+        "{again}"
+    );
+    assert!(!again.contains("-one\n+two"), "{again}");
+    assert!(told.contains(&format!("head: {head}")), "{told}");
+    assert!(told.contains("-one\n+two"), "{told}");
+    assert!(!told.contains("of-the-change"), "{told}");
+    let size = format!("The review of {NEW}: ");
+    assert!(
+        told.starts_with(&size) && told.contains(" tokens, all of them here.\n"),
+        "{told}"
+    );
+    let part = |number: &str| {
+        let words = ["pr", "take", NEW, "--part", number];
+        case.co("peer", &words, &checkout.path())
+    };
+    let printed = part("1").out;
+    assert!(printed.contains("-one\n+two"), "{printed}");
+    assert!(
+        printed.contains("as you left it") && !printed.contains(r#""decision""#),
+        "{printed}"
+    );
+    let none = part("2");
+    assert_ne!(none.code, Some(0));
+    assert!(none.err.contains("there is no part 2"), "{}", none.err);
     let last = format!("Other code at this head: `git show '{head}:<path>'`\n");
     assert!(told.ends_with(&last), "{told}");
     let form = |told: &str| {
@@ -374,8 +480,10 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
     };
     let path = form(&told)?;
     let blank = fs::read_to_string(&path)?;
-    assert_eq!(form(&elsewhere)?, path);
+    assert_eq!(form(&again)?, path);
+    assert!(again.contains(&blank), "{again}");
     assert!(blank.contains(&head), "{blank}");
+    assert!(blank.contains(r#""read": "whole""#), "{blank}");
     let elsewhere = case.tools.path().display().to_string();
     assert!(!blank.contains(&elsewhere), "{blank}");
     let read_in = checkout.path().canonicalize()?.display().to_string();
@@ -390,21 +498,19 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
         filled.replace(r#""findings": []"#, r#""findings": [{"where": "a.txt:1"}]"#);
     assert_ne!(found, filled);
     fs::write(&path, found)?;
-    let again = "look again at finding 1, whose file changed: a.txt:1\n";
-    assert!(!case.takes(&checkout.path()).contains(again));
+    let look = "look again at finding 1, whose file changed: a.txt:1\n";
+    assert!(!case.takes(&checkout.path()).contains(look));
     case.gh(&checkout.commit("a.txt", "three\n"), &base);
     let told = case.takes(&checkout.path());
-    assert!(told.contains(again), "{told}");
+    assert!(told.contains(look) && told.contains("+three"), "{told}");
     let filled = fs::read_to_string(&path)?;
 
     fs::write(case.tools.path().join("gh"), "#!/bin/sh\nexit 1\n")?;
     let told = case.takes(&checkout.path());
-    for said in [
-        "The change is not written to files: ",
-        "Its form is not written: ",
-    ] {
-        assert!(told.contains(said), "{said}: {told}");
-    }
+    assert!(
+        told.contains("The change and its form are not here: "),
+        "{told}"
+    );
     assert_eq!(fs::read_to_string(&path)?, filled);
     Ok(())
 }

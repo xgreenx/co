@@ -8,6 +8,7 @@ use std::{
     },
     fs,
     io,
+    num::NonZeroU32,
     path::{
         Path,
         PathBuf,
@@ -478,6 +479,12 @@ impl Build {
         Ok((!task.is_empty()).then_some(task))
     }
 
+    /// How long the printed text of a review is, as `reviews.toml` sets it.
+    pub fn review_length(&self) -> Result<ReviewLength, ConfigError> {
+        let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
+        Ok(reviews.unwrap_or_default().printed)
+    }
+
     /// The task whose plan takes a row for each note a program could take the place of, as `notes.toml` names it; none
     /// when empty.
     pub fn notes_task(&self) -> Result<Option<String>, ConfigError> {
@@ -857,4 +864,43 @@ struct Reviews {
     roles: Vec<String>,
     #[serde(default)]
     task: String,
+    #[serde(default)]
+    printed: ReviewLength,
+}
+
+/// How long the text of a review is that one member reads, as `reviews.toml` sets it under `[printed]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReviewLength {
+    /// The most tokens that it takes.
+    tokens: u32,
+    /// How many tokens 1,000 characters of code take, by which the others are counted.
+    tokens_per_1000_characters: NonZeroU32,
+}
+
+impl Default for ReviewLength {
+    fn default() -> ReviewLength {
+        ReviewLength {
+            tokens: 150_000,
+            tokens_per_1000_characters: const { NonZeroU32::new(400).unwrap() },
+        }
+    }
+}
+
+impl ReviewLength {
+    /// The most bytes of a review.
+    pub fn bytes(self) -> usize {
+        let bytes = u64::from(self.tokens) * 1000
+            / u64::from(self.tokens_per_1000_characters.get());
+        usize::try_from(bytes).unwrap_or(usize::MAX)
+    }
+
+    /// About how many tokens a text of `bytes` takes.
+    pub fn tokens_in(self, bytes: usize) -> u64 {
+        let rate = u64::from(self.tokens_per_1000_characters.get());
+        u64::try_from(bytes)
+            .unwrap_or(u64::MAX)
+            .saturating_mul(rate)
+            / 1000
+    }
 }

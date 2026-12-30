@@ -90,8 +90,6 @@ use co_core::{
     ScopePlaces,
     SessionRecord,
     SystemClock,
-    TakeSaid,
-    Taken,
     TaskId,
     WATCHER,
     company::{
@@ -121,12 +119,14 @@ use co_fixtures::{
         linked,
         pull,
         session,
+        takes,
     },
     transcript::StopMark,
 };
 use co_github::{
     Carry,
     FetchLogin,
+    GitHub as _,
     Known,
     Source,
 };
@@ -1184,16 +1184,7 @@ impl Desk {
 
     /// Records that the developer took `row`, at that clock.
     pub(crate) fn takes(&self, row: &str) {
-        let taken = Taken {
-            role: "developer".to_owned(),
-            member: "local_developer".to_owned(),
-            name: "dry-developer".to_owned(),
-            row: row.to_owned(),
-            repos: Vec::new(),
-            word: None,
-            said: TakeSaid::default(),
-        };
-        self.records([taken.into()]);
+        self.records([takes(row)]);
     }
 
     /// Records the request `url` as one of `row` that merged, at the folder's clock, days before any command here.
@@ -1379,7 +1370,8 @@ impl Desk {
         let store = Store::folder(self.case.folder.root());
         let source = self.source();
         let forms = Forms::of(&company, &store, None)?;
-        let written = forms.written(&pull(URL), (&self.github, &source))?;
+        let read = self.github.pull_request(Some(URL), None, &self.build)?;
+        let written = forms.written(&read, (&self.github, &source))?;
         Ok(written.path)
     }
 

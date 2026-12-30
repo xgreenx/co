@@ -476,7 +476,7 @@ impl Called {
             .map(
                 |one| match writer.is_some_and(|writer| writer.by == one.by) {
                     true => Tell::act(&one.by, &text, Wake::Now),
-                    false => Tell::notice(&one.by, &text, Wake::Now),
+                    false => Tell::notice(&one.by, &text, Wake::Ride),
                 },
             )
             .collect();

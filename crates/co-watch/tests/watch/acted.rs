@@ -190,6 +190,7 @@ impl Asks {
             row: "Menu".into(),
             repos: Vec::new(),
             word: None,
+            goes_on: false,
             said: TakeSaid::default(),
         };
         self.writes(member, taken);

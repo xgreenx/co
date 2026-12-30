@@ -53,7 +53,6 @@ use co_run::{
     OfPush,
     Out,
     Reader,
-    Runners,
     Seen,
     Silence,
     Starts,
@@ -65,7 +64,7 @@ use co_run::{
 };
 use co_watch::{
     kernel::Kernel,
-    runwatch::JobLog,
+    runends::RunEnd,
 };
 
 use super::{
@@ -116,8 +115,6 @@ const WAITS_ALONG: &str = "This call ends once it is pushed or refused, and prin
                            no more of it: push again.";
 /// Why neither the lints nor the ways to a change can be told.
 const NO_BUILD: &str = "this commit has no build here";
-/// How many places of one failed check its message names.
-const PLACES: usize = 40;
 
 /// What becomes of a call of git once its push was looked at.
 pub(crate) enum Next {
@@ -874,31 +871,19 @@ impl PushRun<'_, '_, '_> {
     /// The check `seen` with each place of its output that failed.
     fn failed(&self, seen: &Seen) -> String {
         let id = seen.entry.id;
-        let output = self.queue.runs.output(id).unwrap_or_default();
-        let runners = Runners::readable(self.queue.company.build());
-        let places = JobLog(&output).places(&runners);
-        let mut said = format!(
-            "- `{}`: run {id} {}; its output: {}\n",
+        let runs = &self.queue.runs;
+        let end = RunEnd {
+            runs,
+            build: self.queue.company.build(),
+            seen,
+        };
+        format!(
+            "- `{}`: run {id} {}; its output: {}{}\n",
             seen.entry.what.said(),
             seen.state,
-            self.queue.runs.log(id).display()
-        );
-        for place in places.iter().take(PLACES) {
-            let _ = writeln!(said, "  - {place}");
-        }
-        if places.len() > PLACES {
-            let _ = writeln!(said, "  - and {} more", places.len() - PLACES);
-        }
-        match self.queue.runs.mends(id) {
-            Ok(Some(mends)) => {
-                let _ = writeln!(said, "  - {}", mends.offer(id));
-            }
-            Ok(None) => {}
-            Err(error) => {
-                tracing::warn!(id, %error, "co run: what the compiler offers to rewrite does not read")
-            }
-        }
-        said
+            runs.log(id).display(),
+            end.failed()
+        )
     }
 
     fn pushed(&self, cleared: &Cleared) -> String {

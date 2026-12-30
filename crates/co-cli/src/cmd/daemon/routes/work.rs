@@ -66,12 +66,8 @@ use crate::cmd::{
             Free,
         },
         fresh::Freshness,
-        moving::{
-            Moving,
-            OwnMoves,
-        },
+        moving::OwnMoves,
         news::News,
-        own_runs::OwnRuns,
         pieces::Pieces,
         rests::Rests,
         starts::Starts,
@@ -127,10 +123,7 @@ impl Common<'_> {
             home, store, id, ..
         } = self.daemon;
         let identify = &self.identify;
-        let moving = Moving {
-            room: self.room.clone(),
-            runs: Arc::new(OwnRuns::of(home.clone())),
-        };
+        let moving = self.daemon.moving(&self.room);
         let looks = || {
             let staff = Arc::clone(&self.staff) as _;
             self.daemon.looks(&self.room, &self.github, staff)

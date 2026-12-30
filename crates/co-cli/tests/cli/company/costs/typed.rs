@@ -196,6 +196,8 @@ pub(super) const TYPED: &[Typed] = &[
         .may(&[LOGS, STAMPS, ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("developer", "run list"),
     // It ends with 1: no run is kept there.
+    typed("developer", "run show 1 || [ $? = 1 ]"),
+    // It ends with 1: no run is kept there.
     typed("developer", "run mend 1 || [ $? = 1 ]").may(&[grows(
         What::Files,
         0,

@@ -2,3 +2,9 @@
 task = "T-0004"
 
 roles = ["developer", "architect", "security-auditor", "performance-engineer", "release-operator", "team-lead"]
+
+# How long the text of a review is that `co pr take` prints. Past that, code far from the change comes by a line each. Tokens
+# are counted by how many of them 1,000 characters of code take.
+[printed]
+tokens = 150000
+tokens_per_1000_characters = 400

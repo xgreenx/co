@@ -49,6 +49,7 @@ use co_core::{
     PullRequestRef,
     Raised,
     Refusal,
+    Scope,
     ScopePlaces,
     Sha,
     StaffLimits,
@@ -149,6 +150,7 @@ use co_watch::{
         ReadingRoute,
         SeatTakes,
         TakeRoute,
+        Taken as TakenSeat,
     },
     designdrafts::DraftBox,
     duty::{
@@ -564,14 +566,17 @@ impl Seats {
 
     /// `member` takes the seat of `url`, or the oldest.
     pub(crate) fn take(&self, member: &str, url: Option<&str>) -> Result<String, String> {
+        self.taken(member, url).map(|taken| taken.said)
+    }
+
+    /// The same, with how much of the change the member reads.
+    fn taken(&self, member: &str, url: Option<&str>) -> Result<TakenSeat, String> {
         let taken = Answer::<TakeRoute>::answer(
             &self.takes(),
             &asking(member),
             url.map(|name| name.parse().unwrap()),
         );
-        taken
-            .map(|taken| taken.said)
-            .map_err(|refusal| refusal.to_string())
+        taken.map_err(|refusal| refusal.to_string())
     }
 
     /// `member` gives its seat of `url` back.
@@ -640,6 +645,13 @@ impl Seats {
         text.lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
+    }
+
+    /// How many messages wait for `member` to read them.
+    fn unread(&self, member: &str) -> usize {
+        self.desk
+            .room
+            .read(|mailroom| mailroom.inbox(member).unread().count())
     }
 
     /// How many asks `member` has open.
@@ -1171,6 +1183,10 @@ fn a_push_gives_the_seat_to_its_last_reader_while_free_and_else_to_the_role() {
             let again = text.contains("your review again")
                 && text.contains("since your last verdict");
             assert_eq!(again, told == FIRST, "{text}");
+            if told == FIRST {
+                let taken = seats.taken(FIRST, Some(URL)).unwrap();
+                assert_eq!(taken.reads, Scope::Since);
+            }
             if told == SECOND {
                 let ask = seats.take(SECOND, None).unwrap();
                 assert_eq!(ask.contains("`lifts`"), decision == Changes, "{ask}");
@@ -1199,7 +1215,8 @@ fn a_reader_asked_again_hears_nothing_of_whom_it_replaced() {
     assert!(!ask.contains(&name(FIRST)), "{ask}");
 }
 
-/// Break: ask the last reader again without a word of the changes of the seat's other role, which hold the merge on.
+/// Breaks: ask the last reader again without a word of the changes of the seat's other role, which hold the merge on; or give
+/// it what changed since its verdict alone, from which its review can end none of them.
 #[test]
 fn a_reader_asked_again_hears_whose_changes_stand_beside_its_own() {
     let mut seats = Seats::of(READY);
@@ -1224,6 +1241,8 @@ fn a_reader_asked_again_hears_whose_changes_stand_beside_its_own() {
         )),
         "{ask}"
     );
+    let taken = seats.taken(ARCHITECT, Some(URL)).unwrap();
+    assert_eq!(taken.reads, Scope::Whole);
 }
 
 /// Breaks: leave a reviewer whom no path of the change needs out of the calls, though their `changes` stand; or call them
@@ -1522,7 +1541,8 @@ fn of_a_role_that_is_all_at_work_anyone_may_hear_first() {
     assert_eq!(first, [FIRST, SECOND].map(str::to_owned).into());
 }
 
-/// Breaks: give a seat to two; give it to one of another role or to who wrote the request; or tell nobody who has it.
+/// Breaks: give a seat to two; give it to one of another role or to who wrote the request; tell nobody who has it; or send
+/// who took it a message of what its command said.
 #[test]
 fn the_first_take_gets_the_seat() {
     let mut seats = Seats::of(READY);
@@ -1542,7 +1562,9 @@ fn the_first_take_gets_the_seat() {
     assert_eq!(seats.take(ARCHITECT, None).unwrap_err(), nothing);
     assert_eq!(seats.take(AUTHOR, None).unwrap_err(), nothing);
     assert_eq!(seats.reading(FIRST), None, "nobody has it");
+    let before = seats.unread(FIRST);
     let ask = seats.take(FIRST, Some(URL)).unwrap();
+    assert_eq!(seats.unread(FIRST), before, "its command says it");
     let since = seats.duty.board.seats(&pull(URL)).unwrap().seats;
     let since = since.iter().find(|seat| seat.name.is_some()).unwrap().since;
     assert_eq!(seats.reading(FIRST), Some(since));
@@ -2232,6 +2254,7 @@ fn who_joined_a_row_of_another_task_holds_no_review_seat_of_the_request() {
         row: "Roof".to_owned(),
         repos: Vec::new(),
         word: None,
+        goes_on: false,
         said: TakeSaid::default(),
     };
     let joined = PrJoined {

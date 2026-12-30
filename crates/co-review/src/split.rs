@@ -116,7 +116,7 @@ impl Split {
             longest,
             points: rows.iter().map(InWork::weight).sum(),
             over: over
-                .filter(|(_, points)| *points > u32::from(board.allowance))
+                .filter(|(_, points)| *points > u32::from(board.bounds.allowance))
                 .collect(),
             shared: order.shared(task),
             ready: Ready::of(board, task, members, limits, moves),
@@ -573,7 +573,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             true => Ok(Arc::new(Plan::from(text))),
             false => store.plan(id),
         };
-        let board = Board::of(self.crew(&roster).past_hold(), open, plan, &told)?;
+        let board = Board::of(self.crew(&roster)?.past_hold(), open, plan, &told)?;
         Ok(Split::of(
             &board,
             task,

@@ -107,7 +107,6 @@ use co_review::{
         HeadLints,
         Holds,
         TellsStages,
-        Untold,
     },
     state::Kept,
 };
@@ -157,6 +156,10 @@ use super::{
     Daemon,
     copies::CopyUse,
     headtests::HeadRuns,
+    moving::{
+        Moving,
+        RoomMoves,
+    },
     serves::Serves,
 };
 use crate::{
@@ -183,6 +186,8 @@ pub struct LiveLooks {
     room: Arc<Room>,
     staff: Arc<dyn Staff>,
     stages: LiveStages,
+    /// What moves the members' rows on.
+    moving: Moving,
     pub(crate) lints: HeadLooks,
     /// The copies in which git says what a new commit brings, apart from those that another duty fetches anew.
     mirrors: Mirrors,
@@ -274,7 +279,10 @@ impl LiveLooks {
             }),
             questions: Box::new(&*self.room),
             stages: Box::new(&self.stages),
-            moves: Box::new(Untold),
+            moves: Box::new(RoomMoves {
+                store: self.store.reading(),
+                moving: &self.moving,
+            }),
         }
     }
 
@@ -510,22 +518,24 @@ impl LineJudges for LiveLines {
             }
             let env = Env::current();
             let proofs = self.proofs(&env);
-            // The end of the look has it judged again.
-            Ok(match proofs.unwatched(complete.act.head())? {
-                None => standing,
-                Some(before) => Standing::Left {
-                    why: match proofs.stopped()? {
-                        true => vec![format!(
-                            "{before}, which serves, has not passed its look (a {}: \
-                             `co version back`, or `co version next --seen \"<why>\"`)",
-                            called(TEAM_LEAD)
-                        )],
-                        false => Vec::new(),
-                    },
-                    base: true,
-                    bond: false,
-                    readers: BTreeMap::new(),
-                },
+            let head = complete.act.head();
+            let why = match proofs.unwatched(head)? {
+                // Where they failed the way closes the request.
+                None if proofs.unchecked(head)? => Vec::new(),
+                None => return Ok(standing),
+                Some(before) if proofs.stopped()? => vec![format!(
+                    "{before}, which serves, has not passed its look (a {}: \
+                     `co version back`, or `co version next --seen \"<why>\"`)",
+                    called(TEAM_LEAD)
+                )],
+                Some(_) => Vec::new(),
+            };
+            // The end of the look, or of the checks, has it judged again.
+            Ok(Standing::Left {
+                why,
+                base: true,
+                bond: false,
+                readers: BTreeMap::new(),
             })
         })
     }
@@ -648,6 +658,14 @@ impl Daemon {
             .ok()
     }
 
+    /// What moves the members' rows on, by the asks and the questions of `room` and by their runs.
+    pub(crate) fn moving(&self, room: &Arc<Room>) -> Moving {
+        Moving {
+            room: Arc::clone(room),
+            runs: Arc::clone(&self.own_runs),
+        }
+    }
+
     /// What reads an act or a merge line over `room` and from `github`.
     pub fn looks(
         &self,
@@ -665,6 +683,7 @@ impl Daemon {
             room: Arc::clone(room),
             staff,
             stages: self.stages.clone(),
+            moving: self.moving(room),
             lints: self.head_looks.clone(),
             mirrors: self.mirrors(CopyUse::Presses),
             copies: Arc::clone(&self.linter.copies),

@@ -73,6 +73,10 @@ impl Requests for Opening {
     fn merge(&self, _: &PullRequestRef, _: &Sha) -> Result<(), Refusal> {
         unreachable!("nobody merges it here")
     }
+
+    fn close(&self, _: &PullRequestRef, _: &str) -> Result<(), Refusal> {
+        unreachable!("nobody closes it here")
+    }
 }
 
 /// What a call from a fresh folder answers.

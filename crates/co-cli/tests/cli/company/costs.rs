@@ -13,6 +13,10 @@ use std::{
 
 use clap::CommandFactory as _;
 use co_cli::Cli;
+use co_core::{
+    TakeSaid,
+    Taken,
+};
 use co_fixtures::{
     Program as _,
     cost::{
@@ -161,6 +165,7 @@ impl Firm {
                 row: "Menu".to_owned(),
                 repos: vec![REPO.to_owned()],
                 word: None,
+                goes_on: false,
                 said: TakeSaid::default(),
             };
             let row = PrRow {

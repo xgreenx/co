@@ -62,6 +62,7 @@ use super::{
     Callers,
     ChangedPoint,
     Followed,
+    Given,
     GivenAnswers,
     GivenGrounds,
     Grounds,
@@ -92,6 +93,7 @@ use crate::{
         Asks,
         ToJudge,
     },
+    lacks::Lacks,
     layout::Patch,
     live::AtHead,
     outside::{
@@ -625,7 +627,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// `given` as the log keeps it at `head`, that of `texts`, with what it says of the functions that got stricter. Refused
-    /// where an entry answers no question there, or its grounds do not stand at that commit.
+    /// naming each entry that answers no question there, or whose grounds do not stand at that commit.
     fn answers_of<G: GitHub>(
         &self,
         texts: &mut HeadTexts<'_, G>,
@@ -633,51 +635,69 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         given: &GivenAnswers,
     ) -> Result<(Vec<Answered>, Option<RowBody>), CompanyError> {
         let at = texts.at;
-        let github = texts.github;
         let grounds = given.answers.iter().filter_map(|given| match &given.says {
             Says::Answer(GivenGrounds::Shown { file, .. }) => Some(file.as_str()),
             _ => None,
         });
         texts.fetch(grounds)?;
         let mut answers: Vec<Answered> = Vec::new();
+        let mut gaps = Lacks::default();
         let plan = TaskPlan::of(at.task_id);
         for given in &given.answers {
-            let Says::Answer(grounds) = &given.says else {
-                return Err(Refusal::new(format!(
-                    "{given}: the reviewer judges; an author's answer is shown or cannot"
-                ))
-                .into());
+            let answer = self.answer_of(texts, head, &plan, given);
+            let Some(answer) = gaps.of(answer)? else {
+                continue;
             };
-            let (to, _) = head.named(given).map_err(Refusal::new)?;
-            if to.set == SetName::lints() && matches!(grounds, GivenGrounds::Shown { .. })
-            {
-                return Err(Refusal::new(format!(
-                    "{given}: what a lint finds is mended, or `cannot` says why the code stays"
-                ))
-                .into());
+            if answers.iter().any(|other| other.to == answer.to) {
+                gaps.add(Refusal::new(format!("{given}: answered twice")));
+                continue;
             }
-            if answers.iter().any(|answer| answer.to == *to) {
-                return Err(Refusal::new(format!("{given}: answered twice")).into());
-            }
-            let point = self.point_of(&plan, head.place_of(given), given, grounds)?;
-            let grounds = texts.grounds(given, grounds)?;
-            self.clean(&grounds.to_string())?;
-            answers.push(Answered {
-                compared: head.side_of(to).cloned(),
-                to: to.clone(),
-                grounds,
-                point,
-                asked: None,
-                mended: given
-                    .mended
-                    .as_ref()
-                    .map(|named| named.of(github, at.pr))
-                    .transpose()?,
-            });
+            answers.push(answer);
         }
         let stricter = given.stricter.as_ref();
-        let stricter = stricter.map(|named| head.stricter(named)).transpose()?;
-        Ok((answers, stricter))
+        let stricter = stricter.map(|named| head.stricter(named)).transpose();
+        let stricter = gaps.of(stricter.map_err(CompanyError::from))?;
+        gaps.none()?;
+        Ok((answers, stricter.flatten()))
+    }
+
+    /// `given`, an entry of its author's answers at `head`, as the log keeps it.
+    fn answer_of<G: GitHub>(
+        &self,
+        texts: &mut HeadTexts<'_, G>,
+        head: &AskedHead,
+        plan: &TaskPlan<'_>,
+        given: &Given,
+    ) -> Result<Answered, CompanyError> {
+        let (at, github) = (texts.at, texts.github);
+        let Says::Answer(grounds) = &given.says else {
+            return Err(Refusal::new(format!(
+                "{given}: the reviewer judges; an author's answer is shown or cannot"
+            ))
+            .into());
+        };
+        let (to, _) = head.named(given).map_err(Refusal::new)?;
+        if to.set == SetName::lints() && matches!(grounds, GivenGrounds::Shown { .. }) {
+            return Err(Refusal::new(format!(
+                "{given}: what a lint finds is mended, or `cannot` says why the code stays"
+            ))
+            .into());
+        }
+        let point = self.point_of(plan, head.place_of(given), given, grounds)?;
+        let grounds = texts.grounds(given, grounds)?;
+        self.clean(&grounds.to_string())?;
+        Ok(Answered {
+            compared: head.side_of(to).cloned(),
+            to: to.clone(),
+            grounds,
+            point,
+            asked: None,
+            mended: given
+                .mended
+                .as_ref()
+                .map(|named| named.of(github, at.pr))
+                .transpose()?,
+        })
     }
 
     fn row(&self, at: AskedAt<'_>, body: RowBody) -> AnswerRow {
@@ -1592,8 +1612,8 @@ impl fmt::Display for AskedOfAuthor<'_> {
             .map_err(|_| fmt::Error)?;
         writeln!(
             f,
-            "\nAnswer with `co pr link {} {} --answers -` and this list. `cannot` stands in place of `shown` where it \
-             fits, an entry each where the places differ, and \"mended\":\"<commit>\" where an answer led to one:\n\
+            "\nAnswer with `co pr link {} {} --answers -` and this list. Where no line fits, `shown` takes a reason in \
+             words, an entry each where the places differ, and \"mended\":\"<commit>\" where an answer led to one:\n\
              {{\"answers\": [\n{}\n]}}",
             self.task_id,
             self.pr,

@@ -86,6 +86,7 @@ use crate::{
         record::{
             MergeLine,
             MessageId,
+            Read,
             Record,
             Sent,
             Wake,
@@ -268,7 +269,7 @@ impl WakeNotices {
             limit: ask.limit,
         }
         .to_string();
-        let notice = WatcherNotice::to_managers(&reach.directory, text, now, Wake::Now)?;
+        let notice = WatcherNotice::to_managers(&reach.directory, text, now, Wake::Ride)?;
         self.post(&reach, notice)
     }
 
@@ -452,6 +453,30 @@ impl WatcherSends {
             asks_back: true,
             acts: acts.to_vec(),
             ..sent
+        })
+    }
+
+    /// [`WatcherSends::ask`] of the one session `member`, which reads `text` in the answer of its own command: it owes the
+    /// act, and no message of it is still to come.
+    pub fn ask_read(
+        &self,
+        member: &str,
+        text: &str,
+        acts: &[AskedAct],
+    ) -> Result<MessageId, NoticeError> {
+        self.log(member, text, Wake::Ride, |sent| {
+            let read = Read {
+                id: sent.id,
+                reader: member.to_owned(),
+                at: sent.at,
+            };
+            let ask = Sent {
+                notice: false,
+                asks_back: true,
+                acts: acts.to_vec(),
+                ..sent
+            };
+            (ask, Some(Record::Read(read)))
         })
     }
 

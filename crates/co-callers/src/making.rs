@@ -39,7 +39,11 @@ use co_core::{
     RunError,
     Sha,
 };
-use co_sys::OwnFolder as _;
+use co_sys::{
+    Bytes,
+    OwnFolder as _,
+    Size,
+};
 use flate2::{
     Compression,
     read::GzDecoder,
@@ -61,6 +65,7 @@ use std::{
         Path,
         PathBuf,
     },
+    slice,
     time::{
         Duration,
         Instant,
@@ -247,7 +252,8 @@ impl Making<'_> {
     }
 
     /// The build's folder, by its path without links, with nothing running in its fence. Of what a build before left there
-    /// stay the checkout, what cargo compiled and its packages, and nothing where that was another compiler's.
+    /// stay the checkout, what cargo compiled and its packages, and nothing where that was another compiler's. What cargo
+    /// compiled goes too once all that stays nears the bound of the fence, which counts it with what a build writes.
     pub(crate) fn begun(&self) -> Result<PathBuf, MakeError> {
         fs::create_dir_all(self.folder).map_err(io_at(self.folder))?;
         let folder = self.folder.canonicalize().map_err(io_at(self.folder))?;
@@ -268,6 +274,13 @@ impl Making<'_> {
             .map_err(io_at(&folder))?;
         let store = folder.join(STORE);
         store.keep_only(&PACKAGES).map_err(io_at(&store))?;
+        let bound = self.bounds.folder;
+        let stays = Size::of(slice::from_ref(&folder)).map_err(io_at(&folder))?;
+        if stays > bound.0 / 3 * 2 {
+            let stays = Bytes(stays);
+            tracing::info!(folder = %folder.display(), %stays, %bound, "a build begins without what was compiled before: its folder neared the bound");
+            target.leave().map_err(io_at(&target))?;
+        }
         Ok(folder)
     }
 
