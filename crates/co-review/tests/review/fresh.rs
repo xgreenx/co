@@ -1281,11 +1281,7 @@ fn a_row_that_its_member_has_still_brings_its_conversation_back() -> Outcome {
             // Another chat goes on with what knew A.
             desk.begins("dev-two", "c-1", "2026-12-17T11:01:30+00:00", false)?;
         }
-        let takes = || {
-            desk.store()
-                .load(&desk.task)
-                .map(|task| task.row_takes.clone())
-        };
+        let takes = || desk.store().load(&desk.task).map(|task| task.row_takes);
         let before = takes()?;
         for _ in 0..2 {
             let back = desk.co("dev-row").has_taken(desk.id(), "A")?;
