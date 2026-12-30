@@ -117,9 +117,16 @@ impl Duty for Launchers {
                     tracing::warn!(%label, %error, "co_watch::launchers: not loaded");
                     if !unstarted.told {
                         unstarted.told = true;
+                        // launchd refuses to load a job that it still has.
+                        let unload = match job.loaded(self.roots.launchd.as_ref()) {
+                            Ok(Some(_)) => {
+                                format!("`launchctl bootout gui/$(id -u)/{label}`, then ")
+                            }
+                            Ok(None) | Err(_) => String::new(),
+                        };
                         let text = format!(
                             "{member} does not run: launchd starts its launcher no more, and loading it anew failed: \
-                             {error}. It is tried again each minute. By hand, in a terminal: `launchctl bootstrap \
+                             {error}. It is tried again each minute. By hand, in a terminal: {unload}`launchctl bootstrap \
                              gui/$(id -u) '{}'`",
                             unstarted.plist
                         );

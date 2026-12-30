@@ -19,6 +19,7 @@ use std::{
         self,
         Write,
     },
+    iter,
     os::unix::fs::symlink,
     path::{
         Path,
@@ -29,9 +30,11 @@ use std::{
 use co_core::{
     Build,
     Command,
-    CommandRunner as _,
+    CommandRunner,
+    Done,
     Env,
     IfThere as _,
+    LaunchdJob,
     Loaded,
     RunError,
     System,
@@ -44,7 +47,6 @@ use super::{
     Noted,
     Source,
 };
-use rustix::process::getuid;
 use serde::{
     Deserialize,
     Serialize,
@@ -223,21 +225,24 @@ impl Job {
             })
     }
 
-    /// This user's GUI domain, where launchd loads the job.
-    fn domain() -> String {
-        format!("gui/{}", getuid().as_raw())
-    }
-
-    /// The job in this user's GUI domain, as `launchctl` names it.
-    fn target(self) -> String {
-        format!("{}/{}", Job::domain(), self.label())
-    }
-
     /// Whether launchd has it loaded; never on a machine without launchd.
     pub(crate) fn loaded(self, env: &Env) -> bool {
-        let argv = ["launchctl".to_owned(), "print".to_owned(), self.target()];
-        let printed = System::default().run(&Command::new(argv, START).env(env.clone()));
-        printed.is_ok_and(|printed| printed.succeeded())
+        let label = self.label();
+        let loaded = LaunchdJob { label: &label }.loaded(&Launchctl { env });
+        loaded.is_ok_and(|loaded| loaded.is_some())
+    }
+}
+
+/// Runs each call of `launchctl` in `env`, with the program that its PATH names, for [`START`] at most.
+struct Launchctl<'e> {
+    env: &'e Env,
+}
+
+impl CommandRunner for Launchctl<'_> {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        let words = command.argv().iter().skip(1).cloned();
+        let argv = iter::once("launchctl".to_owned()).chain(words);
+        System::default().run(&Command::new(argv, START).env(self.env.clone()))
     }
 }
 
@@ -344,7 +349,8 @@ impl Update<'_> {
             if !marker.exists() {
                 continue;
             }
-            let target = job.target();
+            let label = job.label();
+            let target = LaunchdJob { label: &label }.target();
             match self.kick(job, &marker) {
                 Ok(restarted) => {
                     if let Err(e) = fs::remove_file(&marker) {
@@ -383,29 +389,23 @@ impl Update<'_> {
     /// unloaded, so the next update loads a job that this one left unloaded. Where it could not be loaded again, it is not
     /// unloaded.
     fn kick(&self, job: Job, marker: &Path) -> Result<bool, KickError> {
-        let launchctl = |args: &[&str]| {
-            let argv = ["launchctl"]
-                .iter()
-                .chain(args)
-                .map(|arg| (*arg).to_owned());
-            System::default().run(&Command::new(argv, START).env(self.env.clone()))
-        };
+        let launchctl = Launchctl { env: self.env };
+        let label = job.label();
+        let job = LaunchdJob { label: &label };
         let loads = || match Handover::sandbox()? {
             Sandbox::Within => Err(KickError::Within),
             Sandbox::Starts | Sandbox::Unknown => Ok(()),
         };
-        let target = job.target();
-        let printed = launchctl(&["print", &target])?;
-        if !printed.succeeded() {
+        let Some(loaded) = job.loaded(&launchctl)? else {
             let plist = fs::read_to_string(marker)?;
             if plist.is_empty() {
                 return Ok(false);
             }
             loads()?;
-            launchctl(&["bootstrap", &Job::domain(), &plist])?.checked()?;
+            LaunchdJob::load(&launchctl, &plist)?;
             return Ok(true);
-        }
-        match Loaded::of(&String::from_utf8_lossy(&printed.stdout)) {
+        };
+        match loaded {
             Loaded {
                 stale: true,
                 plist: Some(plist),
@@ -413,12 +413,10 @@ impl Update<'_> {
             } => {
                 loads()?;
                 fs::write(marker, &plist)?;
-                launchctl(&["bootout", &target])?.checked()?;
-                launchctl(&["bootstrap", &Job::domain(), &plist])?.checked()?;
+                job.unload(&launchctl)?;
+                LaunchdJob::load(&launchctl, &plist)?;
             }
-            Loaded { .. } => {
-                launchctl(&["kickstart", "-k", &target])?.checked()?;
-            }
+            Loaded { .. } => job.restart(&launchctl)?,
         }
         Ok(true)
     }

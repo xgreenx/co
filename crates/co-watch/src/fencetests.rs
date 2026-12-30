@@ -50,6 +50,10 @@ use crate::{
 const PACE: Duration = Duration::from_secs(60 * 60);
 /// As many calls in a row that ran no tests are told.
 const TOLD_AT: u32 = 2;
+/// How long after a call that gave way the next one starts.
+const AGAIN: Duration = Duration::from_secs(10 * 60);
+/// Tests that gave way for as long are told.
+const WAITED: Duration = Duration::from_secs(3 * 60 * 60);
 
 /// How far a call of the program came.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +67,11 @@ pub enum End {
         red: BTreeSet<String>,
         /// Those that this machine has no program for.
         left: BTreeSet<String>,
+    },
+    /// The build of a version went first; a later call runs them.
+    GaveWay {
+        /// When the first of the calls in a row that gave way ended.
+        since: Timestamp,
     },
     /// Nothing is known of them; a later call may run them.
     NotRun {
@@ -172,11 +181,27 @@ pub struct FenceTestsTold {
 }
 
 impl FenceTestsTold {
-    /// Takes `end` in, and gives what a lead hears of it: other tests that fail or were left out, or that none run. What they
-    /// said stands in `said`.
-    fn takes(&mut self, end: End, said: &Path) -> Option<Tell> {
-        let (commit, red, left) = match end {
+    /// Takes in how the call `last` ended, and gives what a lead hears of it: other tests that fail or were left out, or that
+    /// none run. What they said stands in `said`.
+    fn takes(&mut self, last: LastCall, said: &Path) -> Option<Tell> {
+        let before = self.read.replace(last.at);
+        let (commit, red, left) = match last.end {
             End::Ran { commit, red, left } => (commit, red, left),
+            End::GaveWay { since } => {
+                let is_long = |at: Timestamp| {
+                    Duration::try_from(at.duration_since(since))
+                        .is_ok_and(|waited| waited >= WAITED)
+                };
+                return (is_long(last.at) && !before.is_some_and(is_long)).then(|| {
+                    let told = format!(
+                        "**The tests for macOS alone have not run on this Mac since {since}:** the build of a version \
+                         went first at each call. They are tried again every {} minutes; `co run list` shows the \
+                         builds.",
+                        AGAIN.as_secs() / 60
+                    );
+                    Tell::act(TEAM_LEAD, told, Wake::Now)
+                });
+            }
             End::NotRun { why, .. } => {
                 self.missed = self.missed.saturating_add(1);
                 return (self.missed == TOLD_AT).then(|| {
@@ -240,6 +265,8 @@ pub struct FenceTests<R> {
     rung: BellNews,
     /// Whether this daemon started it yet.
     started: bool,
+    /// When it starts one after a call that gave way.
+    again: Option<Timestamp>,
 }
 
 impl<R: RunsTests> FenceTests<R> {
@@ -257,6 +284,7 @@ impl<R: RunsTests> FenceTests<R> {
             last_call,
             rung,
             started: false,
+            again: None,
         })
     }
 
@@ -282,26 +310,29 @@ impl<R: RunsTests> Duty for FenceTests<R> {
         Ok(self.rung.taken())
     }
 
+    fn next(&self, _now: Timestamp) -> Option<Timestamp> {
+        self.again
+    }
+
     fn pass(
         &mut self,
         told: &mut FenceTestsTold,
-        _now: Timestamp,
+        now: Timestamp,
     ) -> Result<Vec<Tell>, FenceTestsError> {
         let last = LastCall::read(&self.last_call).map_err(|e| self.failed(e))?;
         let new = last.filter(|last| told.read != Some(last.at));
         let first = !mem::replace(&mut self.started, true);
-        // A call that ran no tests is followed by one at the next news or hour, never at once.
-        let again = !matches!(
-            &new,
-            Some(LastCall {
-                end: End::NotRun { .. },
-                ..
-            })
-        );
-        told.read = new.as_ref().map(|last| last.at).or(told.read);
+        // A call that ran no tests is followed by one at the next news or hour, never at once; one that gave way, sooner.
+        let (again, later) = match new.as_ref().map(|last| &last.end) {
+            Some(End::NotRun { .. }) => (false, None),
+            Some(End::GaveWay { .. }) => (false, now.checked_add(AGAIN).ok()),
+            Some(End::Ran { .. }) | None => (true, None),
+        };
         let said = LastCall::said(&self.last_call);
-        let tell = new.and_then(|last| told.takes(last.end, &said));
-        if first || again {
+        let tell = new.and_then(|last| told.takes(last, &said));
+        let starts = first || again;
+        self.again = later.filter(|_| !starts);
+        if starts {
             self.runs.start().map_err(|e| self.failed(e))?;
         }
         Ok(tell.into_iter().collect())

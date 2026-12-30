@@ -3070,7 +3070,8 @@ fn a_light_command_keeps_to_the_toolchain() {
         (
             ".cargo/config.toml",
             format!(
-                "[build]\nrustc-wrapper = '{0}'\nrustc-workspace-wrapper = '{0}'\nrustflags = [\"--no-such\"]\n\
+                "paths = []\n[http]\ntimeout = 30\n[net]\nretry = 2\n[term]\ncolor = \"never\"\n\
+                 [profile.dev]\nopt-level = 1\n[build]\nrustc-wrapper = '{0}'\nrustc-workspace-wrapper = '{0}'\nrustflags = [\"--no-such\"]\n\
                  [env]\nRUSTC_BOOTSTRAP = \"1\"\n[target.'cfg(unix)']\nrustflags = [\"--no-such\"]\n\
                  [alias]\nxtask = \"run -p xtask --\"\n",
                 wrapper.display()
@@ -3119,14 +3120,14 @@ fn a_light_command_keeps_to_the_toolchain() {
 
 /// Each setting of a checkout by which cargo starts a program or takes in a library of its own is refused before cargo
 /// starts, in either file, in a folder above, in the home and in the sessions' CARGO_HOME, and so is an option that reads
-/// settings from elsewhere. Breaks: leave out one key, one file, one of the folders or one option; or look for an alias by
+/// settings from elsewhere. Breaks: leave out one key, or pass one that nobody knows; leave out one file, one of the folders or one option; or look for an alias by
 /// the long name alone.
 #[test]
 fn a_light_command_is_refused_where_the_checkout_starts_more() {
     const NEW: &str = ".cargo/config.toml";
     const OLD: &str = ".cargo/config";
     const SESSIONS: &str = "config.toml";
-    let ways: [(&str, &str, &[&str], &str); 16] = [
+    let ways: [(&str, &str, &[&str], &str); 17] = [
         (
             NEW,
             "[registry]\ncredential-provider = [\"own\"]",
@@ -3153,6 +3154,12 @@ fn a_light_command_is_refused_where_the_checkout_starts_more() {
         ),
         (NEW, "include = [\"more.toml\"]", &["tree"], "`include`"),
         (NEW, "[host]\nrunner = \"own\"", &["metadata"], "`host`"),
+        (
+            NEW,
+            "[of-a-later-cargo]\nrunner = \"own\"",
+            &["tree"],
+            "`of-a-later-cargo`",
+        ),
         (
             NEW,
             "[env]\nDYLD_INSERT_LIBRARIES = \"own\"",

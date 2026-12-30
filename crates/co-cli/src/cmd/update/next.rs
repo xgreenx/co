@@ -837,7 +837,8 @@ impl Way<'_> {
     }
 
     /// Removes each compiler that no version with a folder names in its commit, by `history`. All stay while a build or the
-    /// tests for macOS go on: the commit of these may have no folder yet.
+    /// tests for macOS go on: the commit of these may have no folder yet. All stay too where one names a compiler that this
+    /// program does not know: the version after this one may have laid it already.
     fn drops_compilers(&self, history: &GitIn<'_>) -> Result<(), Refusal> {
         let Some(toolchains) = &self.update.toolchains else {
             return Ok(());
@@ -859,8 +860,10 @@ impl Way<'_> {
         let mut named = Vec::new();
         for text in &texts {
             let text = history.git(&["cat-file", "blob", text.as_str()])?;
-            // This program brings no other, so it left none either.
-            named.extend(Compiler::named_in(&text).ok());
+            let Ok(compiler) = Compiler::named_in(&text) else {
+                return Ok(());
+            };
+            named.push(compiler);
         }
         toolchains.keep(&named).map_err(Refusal::of)?;
         drop((build, tests));

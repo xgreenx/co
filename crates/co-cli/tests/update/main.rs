@@ -6347,12 +6347,21 @@ fn the_tests_of_a_fence_run_only_where_a_change_touches_them() {
     }
 }
 
-/// Breaks: tell of tests that gave way to a build as of ones that do not run; or leave their commit for good.
+/// Breaks: tell of tests that gave way to a build as of ones that do not run; say nothing of them; count from the last call
+/// that gave way; or leave their commit for good.
 #[test]
 fn tests_of_a_fence_that_gave_way_to_a_build_are_tried_again() {
     let versions = Versions::without_releases([true; 3]);
-    versions.here.fails.lock().whole().push(Unbuilt::GivesWay);
-    assert_eq!(versions.fences(), None);
+    let gives_way = || {
+        versions.here.fails.lock().whole().push(Unbuilt::GivesWay);
+        versions.fences()
+    };
+    let first = gives_way();
+    assert!(
+        matches!(first, Some(fencetests::End::GaveWay { .. })),
+        "{first:?}"
+    );
+    assert_eq!(gives_way(), first);
     versions.here.taken();
     let end = versions.fences();
     assert!(matches!(end, Some(fencetests::End::Ran { .. })), "{end:?}");
@@ -7960,7 +7969,8 @@ fn a_program_that_this_machine_built_goes_once_nothing_leads_to_it() {
 }
 
 /// Breaks: keep each folder for good; count from a version that is not on main; or remove one of the last ten, that of the
-/// version before, that of an open request, or a compiler that one of them names or that a build or the tests may use.
+/// version before, that of an open request, a compiler that one of them names or that a build or the tests may use, or any where one names a
+/// compiler that this program does not know.
 #[test]
 fn what_old_versions_left_goes_once_ten_newer_ones_are_there() {
     let mut versions = Versions::open("");
@@ -8035,6 +8045,14 @@ fn what_old_versions_left_goes_once_ten_newer_ones_are_there() {
         .collect();
     left.sort();
     assert_eq!(left, ["1.101.0", "cargo-home", "lock"]);
+
+    // The next version lays a compiler that this program does not know.
+    let named = "[toolchain]\nchannel = \"1.102.0\"\n";
+    fs::write(program.join("rust-toolchain.toml"), named).expect("a file");
+    fs::create_dir_all(of(&program.commit_all("next"))).expect("a folder");
+    fs::create_dir(toolchains.join("1.102.0")).expect("a folder");
+    versions.go("0.5.0").expect("a look at the one that serves");
+    assert!(toolchains.join("1.102.0").exists());
 }
 
 /// A version's request says how to link it, or is linked to the row that the call names; either way it says what its author

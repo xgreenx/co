@@ -93,24 +93,38 @@ impl LaunchdJob<'_> {
         Ok(print.map(|print| Loaded::of(&String::from_utf8_lossy(print))))
     }
 
+    /// Ends the job's process, where it runs one, and starts it anew.
+    pub fn restart(&self, runner: &dyn CommandRunner) -> Result<(), RunError> {
+        let argv = [LAUNCHCTL, "kickstart", "-k", &self.target()].map(str::to_owned);
+        runner.run(&Command::new(argv, LOAD))?.checked().map(drop)
+    }
+
     /// Unloads the job, and ends its process.
     pub fn unload(&self, runner: &dyn CommandRunner) -> Result<(), RunError> {
-        let target = format!("gui/{}/{}", Uid::current(), self.label);
-        let argv = [LAUNCHCTL, "bootout", &target].map(str::to_owned);
+        let argv = [LAUNCHCTL, "bootout", &self.target()].map(str::to_owned);
         runner.run(&Command::new(argv, LOAD))?.checked().map(drop)
     }
 
     /// Loads the job that `plist` describes. launchd refuses it to a program inside a sandbox.
     pub fn load(runner: &dyn CommandRunner, plist: &str) -> Result<(), RunError> {
-        let domain = format!("gui/{}", Uid::current());
-        let argv = [LAUNCHCTL, "bootstrap", &domain, plist].map(str::to_owned);
+        let argv =
+            [LAUNCHCTL, "bootstrap", &LaunchdJob::domain(), plist].map(str::to_owned);
         runner.run(&Command::new(argv, LOAD))?.checked().map(drop)
+    }
+
+    /// This user's GUI domain, where launchd loads the job.
+    fn domain() -> String {
+        format!("gui/{}", Uid::current())
+    }
+
+    /// The job in this user's GUI domain, as `launchctl` names it.
+    pub fn target(&self) -> String {
+        format!("{}/{}", LaunchdJob::domain(), self.label)
     }
 
     /// What `launchctl print` answers for the job.
     fn print(&self, runner: &dyn CommandRunner) -> Result<Done, RunError> {
-        let target = format!("gui/{}/{}", Uid::current(), self.label);
-        let argv = [LAUNCHCTL, "print", &target].map(str::to_owned);
+        let argv = [LAUNCHCTL, "print", &self.target()].map(str::to_owned);
         runner.run(&Command::new(argv, PRINT))
     }
 
