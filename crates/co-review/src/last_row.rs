@@ -751,7 +751,7 @@ impl Board<'_> {
                     .filter(|pr| !task.settled.contains_key(*pr))
                     .cloned()
                     .collect(),
-                summed: task.summaries.contains_key(id),
+                summary: task.summaries.get(id).map(|summary| summary.text.clone()),
             })
         });
         told.collect()

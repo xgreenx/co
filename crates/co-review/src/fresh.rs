@@ -434,8 +434,8 @@ pub struct OpenRow {
     pub waits: Option<String>,
     /// Its open requests.
     pub requests: Vec<ChangeName>,
-    /// Whether somebody wrote how far it is.
-    pub summed: bool,
+    /// How far it is, as its member wrote it last; none where nobody did.
+    pub summary: Option<String>,
 }
 
 impl fmt::Display for OpenRow {
@@ -444,7 +444,7 @@ impl fmt::Display for OpenRow {
             row,
             waits,
             requests,
-            summed,
+            summary,
         } = self;
         write!(f, "- {row}: ")?;
         match waits {
@@ -454,9 +454,16 @@ impl fmt::Display for OpenRow {
         for request in requests {
             write!(f, ", {request}")?;
         }
-        match summed {
-            true => write!(f, "; how far it is: `co summary {} {}`", row.task, row.row),
-            false => Ok(()),
+        match summary {
+            // Its member goes on with it from here; of one that waits it reads that once it is its turn.
+            Some(summary) if waits.is_none() => {
+                f.write_str("; how far it is:")?;
+                summary.lines().try_for_each(|line| write!(f, "\n  {line}"))
+            }
+            Some(_) => {
+                write!(f, "; how far it is: `co summary {} {}`", row.task, row.row)
+            }
+            None => Ok(()),
         }
     }
 }
@@ -564,8 +571,8 @@ impl Due {
         }
         let next = match over {
             Over::Took(took) => format!(
-                " Begin with row `{row}` of {task}: `co take {task} {row}` prints what it is, what was decided of it and its \
-                 steps.",
+                " Begin with row `{row}` of {task}: `co take {task} {row}` prints what it is, how far it is, what was \
+                 decided of it and its steps.",
                 row = took.row.row,
                 task = took.row.task
             ),
@@ -573,7 +580,21 @@ impl Due {
                 String::new()
             }
         };
-        let open: String = self.open.iter().map(|row| format!("\n{row}")).collect();
+        let open = self.open.iter().map(|open| match over {
+            // Its take prints how far it is.
+            Over::Took(took) if took.row == open.row => {
+                let summary = None;
+                format!(
+                    "\n{}",
+                    OpenRow {
+                        summary,
+                        ..open.clone()
+                    }
+                )
+            }
+            _ => format!("\n{open}"),
+        });
+        let open: String = open.collect();
         let open = match open.is_empty() {
             true => String::new(),
             false => format!("\nYour open rows:{open}"),

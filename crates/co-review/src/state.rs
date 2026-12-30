@@ -358,6 +358,57 @@ impl Route for StateRoute {
     const WRITES: bool = false;
 }
 
+/// `pr.open`: how far each of some requests is, by what the daemon keeps of it; one that it does not know as open is left
+/// out.
+pub struct OpenRoute;
+
+impl Route for OpenRoute {
+    const NAME: &'static str = "pr.open";
+    type Ask = Vec<PullRequestRef>;
+    type Answer = Vec<OpenRequest>;
+    const WRITES: bool = false;
+}
+
+/// How many files of a request are named; the rest are counted.
+const NAMED: usize = 20;
+
+/// An open request, as whoever goes on with it reads of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenRequest {
+    /// The request.
+    pub request: PullRequestRef,
+    /// Whose move it waits for; none where nobody looked yet.
+    pub next: Option<LastMover>,
+    /// The files that it changes; none where GitHub did not tell all.
+    pub files: Option<Vec<String>>,
+}
+
+impl fmt::Display for OpenRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let OpenRequest {
+            request,
+            next,
+            files,
+        } = self;
+        write!(f, "{request}")?;
+        if let Some(next) = next {
+            write!(f, ", waits for {next}")?;
+        }
+        let Some(files) = files else {
+            return f.write_str("; its files are not read yet");
+        };
+        write!(
+            f,
+            "; it changes {}",
+            files[..files.len().min(NAMED)].join(", ")
+        )?;
+        match files.len().saturating_sub(NAMED) {
+            0 => Ok(()),
+            more => write!(f, " and {more} more"),
+        }
+    }
+}
+
 /// Where a pull request stands, as `co pr state` prints it from memory.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Remembered {
