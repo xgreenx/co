@@ -12,11 +12,13 @@ use co_messages::{
         ShowRoute,
     },
     files::Files,
+    members::Sits,
     msg::{
         reads::Reading,
         runs::{
             OwedAtRoute,
             Runs,
+            Sitting,
         },
     },
     queue::OpenRoute,
@@ -24,6 +26,15 @@ use co_messages::{
 
 use super::Handlers;
 use crate::cmd::daemon::common::Common;
+
+/// The seats over a copy of a store: known, and none, since no duty calls a reviewer there.
+struct NoSeats;
+
+impl Sitting for NoSeats {
+    fn sits(&self) -> Option<Vec<Sits>> {
+        Some(Vec::new())
+    }
+}
 
 impl Common<'_> {
     /// The handlers of a member's inbox.
@@ -61,10 +72,14 @@ impl Common<'_> {
 
     /// What tells the mailroom who runs which action.
     pub fn runs_told(&self) -> Runs {
+        let seats: Arc<dyn Sitting> = match self.daemon.is_copy() {
+            true => Arc::new(NoSeats),
+            false => Arc::new(self.seat_takes()),
+        };
         Runs {
             room: Arc::clone(&self.room),
             staff: Arc::clone(&self.staff),
-            seats: Arc::new(self.seat_takes()),
+            seats,
             turn: Arc::clone(&self.runs_turn),
         }
     }
