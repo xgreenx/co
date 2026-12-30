@@ -1,6 +1,7 @@
 //! The end of a turn with its last act, as `co hook post` tells Claude Code of it.
 
 use std::{
+    collections::BTreeSet,
     error::Error,
     fs,
     io::Write as _,
@@ -32,6 +33,7 @@ use co_fixtures::member_name;
 use co_messages::{
     envelope::{
         EndedRoute,
+        PostAsk,
         PostRoute,
         StandsRoute,
     },
@@ -63,6 +65,8 @@ type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 const CONVERSATION: &str = "5f1c-a7";
 /// A call that is the turn's last act.
 const LAST: &str = "cd /work && co pr hand https://github.com/acme/shop/pull/7 --last";
+/// What each call prints: the link of a workflow's run.
+const RUN: &str = "https://github.com/acme/shop/actions/runs/7";
 
 /// What Claude Code reads of the hook.
 #[derive(Default, Deserialize)]
@@ -82,12 +86,22 @@ struct Added {
 /// How long the call took whose hook runs.
 const TOOK: Duration = Duration::from_secs(60);
 
+/// What a hook asks the daemon.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Ask {
+    Post(PostAsk),
+    Other(IgnoredAny),
+}
+
 /// A member's home and the company's store.
 struct Desk {
     home: TempDir,
     tasks: TempDir,
     /// The routes that the daemon was asked, in this order.
     asked: Arc<Mutex<Vec<String>>>,
+    /// What it was asked for messages, in this order.
+    posts: Arc<Mutex<Vec<PostAsk>>>,
 }
 
 /// What the daemon says of a review that is open to the member.
@@ -105,6 +119,7 @@ impl Desk {
             home: short_home(),
             tasks: tempfile::tempdir()?,
             asked: Arc::default(),
+            posts: Arc::default(),
         };
         fs::create_dir_all(desk.tasks.path().join("T-0001"))?;
         if let Some(open) = open {
@@ -113,7 +128,8 @@ impl Desk {
                 tasks: desk.tasks.path(),
             };
             let asked = Arc::clone(&desk.asked);
-            stand_in.serve(move |request: Request<IgnoredAny>| {
+            let posts = Arc::clone(&desk.posts);
+            stand_in.serve(move |request: Request<Ask>| {
                 let answer = match request.route.as_str() {
                     OpenRoute::NAME => Answer::of(&open),
                     StandsRoute::NAME => Answer::of(&None::<String>),
@@ -122,6 +138,9 @@ impl Desk {
                     _ => Answer::refused("no such route"),
                 };
                 asked.lock().expect("the routes").push(request.route);
+                if let Ask::Post(post) = request.ask {
+                    posts.lock().expect("the posts").push(post);
+                }
                 answer
             });
         }
@@ -144,7 +163,7 @@ impl Desk {
     fn says(&self, hook: &str, command: &str, agent: Option<&str>) -> Outcome<Said> {
         let agent = agent.map_or_else(String::new, |id| format!(r#""agent_id":"{id}","#));
         let input = format!(
-            r#"{{"session_id":"{CONVERSATION}",{agent}"hook_event_name":"PostToolUse","tool_name":"Bash","tool_use_id":"toolu_1","duration_ms":{},"tool_input":{{"command":"{command}"}},"tool_response":{{"stdout":"done"}}}}"#,
+            r#"{{"session_id":"{CONVERSATION}",{agent}"hook_event_name":"PostToolUse","tool_name":"Bash","tool_use_id":"toolu_1","duration_ms":{},"tool_input":{{"command":"{command}"}},"tool_response":{{"stdout":"{RUN}"}}}}"#,
             TOOK.as_millis()
         );
         let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
@@ -284,5 +303,28 @@ fn a_call_that_ends_behind_the_last_act_is_told_no_message() -> Outcome {
     held.went_through(Duration::ZERO)?;
     assert!(held.goes_on(LAST, None)?);
     assert!(is_posted(&held)?);
+    Ok(())
+}
+
+/// The daemon tells the end of a workflow's run to the member whose call started it, and hears of the start here alone. Breaks:
+/// ask nothing behind the last act, and nobody hears of the run's end; or leave room for a message, which nobody reads there.
+#[test]
+fn a_run_started_beside_the_last_act_is_told_without_room_for_a_message() -> Outcome {
+    let desk = Desk::open(Some(Vec::new()))?;
+    desk.went_through(Duration::ZERO)?;
+    assert!(!desk.goes_on(LAST, None)?);
+
+    // The last act asked for itself.
+    desk.posts.lock().expect("the posts").clear();
+
+    let conversation: Conversation = CONVERSATION.parse()?;
+    Lines::of(&Home::at(desk.home.path())).note_start(&conversation)?;
+    desk.goes_on("gh workflow run deploy.yml -R acme/shop", None)?;
+    let mut posts = mem::take(&mut *desk.posts.lock().expect("the posts"));
+    let [post] = posts.as_mut_slice() else {
+        return Err(format!("not one ask: {posts:?}").into());
+    };
+    assert_eq!(post.runs, BTreeSet::from([RUN.parse()?]));
+    assert!(!post.room.take("a"), "{:?}", post.room);
     Ok(())
 }
