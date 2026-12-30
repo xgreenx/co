@@ -278,7 +278,8 @@ impl Command for LinkArgs {
                 }
                 Ok(())
             };
-        let named = decision.is_some() && co.links(&id, &url)?;
+        let is_linked = co.links(&id, &url)?;
+        let named = decision.is_some() && is_linked;
         // Before the first write: a link whose decision is refused is no link.
         if let Some(decision) = decision {
             co.may_decide(&id, &url, decision)?;
@@ -288,12 +289,11 @@ impl Command for LinkArgs {
             decided(co, &mut post)?;
             return Ok(ExitCode::SUCCESS);
         }
+        // Who may not name the decision goes on to the link: it may correct the author, who names it then.
         if let Some(words) = &words
-            && co.links(&id, &url)?
+            && is_linked
+            && (!named || co.may_name_decision(&id, &url)?)
         {
-            if named {
-                co.names_decision(&co.store.load(id.as_str())?, &url)?;
-            }
             co.say_look(&id, &url, &row, words)?;
             decided(co, &mut post)?;
             post.out.print(co.asks_looks(&id, &url)?)?;
@@ -307,6 +307,16 @@ impl Command for LinkArgs {
         };
         if row.is_empty() {
             place.in_chat_of((&id, rows.iter().map(OpenRow::id)), Some(url.name()))?;
+        }
+        // A link whose look is refused is no link either.
+        if let Some(words) = &words {
+            let named = rows.iter().map(OpenRow::id);
+            let mended = mended.iter().flat_map(|mended| &mended.rows);
+            let more: Vec<String> = named
+                .chain(mended.map(String::as_str))
+                .map(str::to_owned)
+                .collect();
+            co.row_to_see(&id, &url, (&row, &more), words)?;
         }
         let linking = co.may_link(id.as_str(), &url)?;
         if linking == Linking::Again && !co.awaits_link(&id, &url.repo)? {

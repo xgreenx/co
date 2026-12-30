@@ -586,6 +586,32 @@ fn an_act_of_another_row_is_refused_only_where_its_take_moves_the_chat() -> Outc
     Ok(())
 }
 
+/// Breaks: say of a chat whose conversation nobody told yet that all goes on in it; or say of one that keeps its conversation
+/// for all it does, as a lead's, that nobody can tell, and each of its edits asks again.
+#[test]
+fn only_a_chat_that_can_be_exchanged_waits_for_its_conversation_to_be_told() -> Outcome {
+    let case = Case::open()?;
+    let set = "for = \"all\"\nbegins = \"begins.jsonl\"\n";
+    fs::write(
+        case.folder.suite().root().join("settings/exchange.toml"),
+        set,
+    )?;
+    let on = ActOn::work().rows(&case.task.parse()?, [&"Page".to_owned()]);
+    let goes_on = || -> Outcome<GoesOn<Piece>> {
+        Ok(case.asks::<StrangeRoute>(&on)?.map(|strange| strange.to))
+    };
+    assert_eq!(goes_on()?, GoesOn::Unknown);
+    case.logs(Change::Hired {
+        at: BEGAN.parse()?,
+        session: DEV.to_owned(),
+        name: "dry-developer".to_owned(),
+        role: "team-lead".to_owned(),
+        harness: "claude".to_owned(),
+    })?;
+    assert_eq!(goes_on()?, GoesOn::Here);
+    Ok(())
+}
+
 /// Breaks: take a branch without a request for the chat's own; leave the branch unread, and a push of another row goes out;
 /// take a fork's branch of the same name for the repository's own; or look for no seat, and a verdict is given over the
 /// memory of a row.

@@ -408,7 +408,7 @@ impl Sent {
     /// Whether a chat hears it that holds a conversation lent at `since`: what that is asked, the owner's word and the
     /// watcher's of a hold. All else is its member's own and waits.
     pub fn reaches_lent(&self, since: At) -> bool {
-        let is_hold = self.sender == WATCHER && self.text == *HELD;
+        let is_hold = self.sender == WATCHER && tells_hold(&self.text);
         self.is_told(EXCHANGE, since) || self.word().is_some() || is_hold
     }
 
