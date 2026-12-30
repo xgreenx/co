@@ -332,6 +332,9 @@ fn a_review_keeps_its_summary_and_its_holder_once_a_request_shows_it()
     Ok(())
 }
 
+/// What a conversation knew after each take, by the texts of its actions.
+type Takes<'a> = &'a [&'a [&'a String]];
+
 /// Breaks: tell the work on another row than the command names; drop the review from which a run names a row; tell no piece where
 /// the conversation was given more than one, or one that is over; or look for the member by its session, which no command names.
 #[test]
@@ -349,7 +352,7 @@ fn a_command_is_started_from_the_newest_open_piece_of_its_conversation()
     let review = &"developer/review/C-0001".to_owned();
     let of = task.parse()?;
     // What each take left the conversation with, the row that the command names, and what it is started from.
-    let cases: [(&[&[&String]], Option<&str>, Option<&String>); 9] = [
+    let cases: [(Takes<'_>, Option<&str>, Option<&String>); 9] = [
         (&[&[menu]], None, Some(menu)),
         (&[&[menu]], Some("Menu"), Some(menu)),
         (&[&[menu]], Some("Till"), None),
