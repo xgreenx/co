@@ -56,6 +56,8 @@ struct Staff {
     log: String,
     hands: BTreeMap<String, InHand>,
     limits: StaffLimits,
+    /// Who sets the size.
+    by: &'static str,
 }
 
 impl Staff {
@@ -77,6 +79,7 @@ impl Staff {
             log: members.map(line).concat(),
             hands: BTreeMap::new(),
             limits: StaffLimits::default(),
+            by: BY,
         }
     }
 
@@ -95,6 +98,7 @@ impl Staff {
         let resizing = Resizing {
             name,
             size: sizes.size(name)?,
+            by: self.by,
             keep: &keep,
             limits: &self.limits,
             hands: &self.hands,
@@ -188,6 +192,60 @@ fn a_larger_size_brings_back_everybody_that_a_size_put_to_rest() -> Outcome {
     let named = staff.sized("full", &["dev-1"])?;
     staff.becomes(&named)?;
     assert_eq!(staff.resting()?, Vec::<String>::new());
+    Ok(())
+}
+
+/// Breaks: let who sets the size put itself to rest, or stay before one it names; or choose by the letters of a name, by
+/// which `dev-10` comes before `dev-2`.
+#[test]
+fn who_sets_the_size_stays_and_then_who_was_hired_first() -> Outcome {
+    let mut staff = Staff::new();
+    staff.log = staff.log.replace("dev-3", "dev-10");
+    staff.log = staff.log.replace("dev-1\"", "dev-5\"");
+    let small = |staff: &Staff, keep: &[&str]| -> Outcome<String> {
+        let told = staff.sized("small", keep)?.to_string();
+        let line = told.lines().nth(1).ok_or("who takes work")?;
+        Ok(line.to_owned())
+    };
+    assert_eq!(small(&staff, &[])?, "take work: dev-5, dev-2, mia");
+    staff.by = "local_dev-4";
+    assert_eq!(small(&staff, &[])?, "take work: dev-4, dev-5, mia");
+    assert_eq!(small(&staff, &["dev-2"])?, "take work: dev-2, dev-4, mia");
+    Ok(())
+}
+
+/// Breaks: put the last manager at work to rest; or set a size at which each manager rests.
+#[test]
+fn a_manager_is_always_at_work() -> Outcome {
+    let mut staff = Staff::new();
+    let rest = |staff: &Staff, name: &str| -> Outcome<_> {
+        Ok(staff
+            .roster()?
+            .put_to_rest(name, BY, "a pause", NOW.parse()?))
+    };
+    let refused = rest(&staff, "mia")?.err().map(|why| why.to_string());
+    assert_eq!(
+        refused.as_deref(),
+        Some(
+            "mia is the last manager at work, who hears what nobody else can: end another one's rest first"
+        )
+    );
+    let session = "local_max";
+    staff.log += &(hired("2026-12-17T10:00:00+00:00", session, "max", "manager") + "\n");
+    let paused = rest(&staff, "mia")??;
+    staff.log += &(paused.line()? + "\n");
+    assert!(rest(&staff, "max")?.is_err(), "mia rests already");
+    staff.limits.limits = vec![Limit {
+        member: member_name("max"),
+        never: Never::Anything,
+        reason: "a test".into(),
+    }];
+    let refused = staff.sized("small", &[]).err().map(|why| why.to_string());
+    assert_eq!(
+        refused.as_deref(),
+        Some("each manager rests: name the one who works with --keep")
+    );
+    staff.sized("small", &["mia"])?;
     Ok(())
 }
 

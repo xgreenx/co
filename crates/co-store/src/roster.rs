@@ -559,12 +559,21 @@ pub struct Roster {
 /// The sessions that no work or notice goes to, as [`Roster::gone`] alone finds them: a member who is switched off runs
 /// no task, as one who left the staff does. A session that a task names and the staff never held is not among them.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Absent(BTreeSet<String>);
+pub struct Absent {
+    gone: BTreeSet<String>,
+    /// Those put to rest. What they have in hand stays theirs, and they run no task meanwhile.
+    resting: BTreeSet<String>,
+}
 
 impl Absent {
     /// Whether nothing goes to `session`.
     pub fn has(&self, session: &str) -> bool {
-        self.0.contains(session)
+        self.gone.contains(session)
+    }
+
+    /// Whether `session` runs no task now: it is gone or rests.
+    pub fn runs_nothing(&self, session: &str) -> bool {
+        self.has(session) || self.resting.contains(session)
     }
 }
 
@@ -960,14 +969,21 @@ impl Roster {
         self.holds.contains(entry)
     }
 
-    /// The sessions no work or notice goes to: the fired, and the members `limits` keep off.
+    /// The sessions no work or notice goes to: the fired, and the members `limits` keep off; and beside them those at rest.
     pub fn gone(&self, limits: &StaffLimits) -> Absent {
         let off = self
             .members
             .iter()
             .filter(|member| limits.off(&member.name).is_some());
         let gone = self.fired.iter().chain(off.map(|member| &member.session));
-        Absent(gone.cloned().collect())
+        let resting = self
+            .members
+            .iter()
+            .filter(|member| self.rest_of(&member.name).is_some());
+        Absent {
+            gone: gone.cloned().collect(),
+            resting: resting.map(|member| member.session.clone()).collect(),
+        }
     }
 
     /// Whether `session` runs in Claude Code: every session but a standing member's in another harness.

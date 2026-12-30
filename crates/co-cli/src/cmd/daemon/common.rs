@@ -302,10 +302,10 @@ impl<'d> Common<'d> {
         )?);
         let (indexes, indexes_heard) = IndexNews::of(Arc::clone(&room), line.bell());
         let github = daemon.github();
-        let sleepers = Sleepers {
-            room: Arc::clone(&room),
-            rows: Arc::new(daemon.looks(&room, &github, Arc::clone(&staff) as _)),
-        };
+        let sleepers = Sleepers::of(
+            Arc::clone(&room),
+            Arc::new(daemon.looks(&room, &github, Arc::clone(&staff) as _)),
+        );
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone())
             .keeping(daemon.saved_reads())
             .knowing(sleepers.clone());

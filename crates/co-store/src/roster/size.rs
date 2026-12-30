@@ -166,6 +166,8 @@ pub struct Resizing<'a> {
     pub name: &'a str,
     /// The size.
     pub size: &'a Size,
+    /// The session of who sets it, who stays before others of its role.
+    pub by: &'a str,
     /// The names of members who stay before all others of their role, one whom somebody put to rest too.
     pub keep: &'a BTreeSet<String>,
     /// Whom the company keeps off: they take no place.
@@ -212,9 +214,9 @@ impl Placed {
 }
 
 impl Resizing<'_> {
-    /// Who of `roster` stays and who rests. Of each role those stay whom `keep` names, then who writes a row, then who has a
-    /// request open or an answer to give, then the first by name, up to its places. Whom somebody put to rest takes no place
-    /// unless `keep` names them. Refused where `keep` names nobody on the staff, somebody whom the company keeps off, or more members of a role than it has places.
+    /// Who of `roster` stays and who rests. Of each role those stay whom `keep` names, then who sets the size, then who writes
+    /// a row, then who has a request open or an answer to give, then who was hired first, up to its places. Whom somebody put to rest takes no place
+    /// unless `keep` names them. Refused where no manager would be at work, or where `keep` names nobody on the staff, somebody whom the company keeps off, or more members of a role than it has places.
     pub fn of(&self, roster: &Roster) -> Result<Resized, Refusal> {
         let off = |member: &Member| self.limits.off(&member.name).is_some();
         for name in self.keep {
@@ -231,12 +233,11 @@ impl Resizing<'_> {
             .map(|member| (member, self.placed(member, roster)))
             .collect();
         staff.sort_by_key(|(member, placed)| {
-            let kept = self.keep.contains(&member.name);
             (
-                &member.role,
-                !kept,
+                member.role.clone(),
+                !self.keep.contains(&member.name),
+                member.session != self.by,
                 placed.hand.nearness(),
-                member.name.clone(),
             )
         });
         let mut taken: BTreeMap<&str, usize> = BTreeMap::new();
@@ -246,6 +247,8 @@ impl Resizing<'_> {
             rest: Vec::new(),
             apart: Vec::new(),
         };
+        let managed = staff.iter().any(|(member, _)| member.role == MANAGER);
+        let mut at_work = false;
         for (member, placed) in staff {
             if placed.is_apart() && !self.keep.contains(&member.name) {
                 resized.apart.push(placed);
@@ -255,6 +258,7 @@ impl Resizing<'_> {
             let taken = taken.entry(member.role.as_str()).or_default();
             if places.has_room(*taken) {
                 *taken += 1;
+                at_work |= member.role == MANAGER;
                 resized.stay.push(placed);
             } else if self.keep.contains(&member.name) {
                 return Err(Refusal::new(format!(
@@ -264,6 +268,11 @@ impl Resizing<'_> {
             } else {
                 resized.rest.push(placed);
             }
+        }
+        if managed && !at_work {
+            return Err(Refusal::new(format!(
+                "each {MANAGER} rests: name the one who works with --keep"
+            )));
         }
         Ok(resized)
     }

@@ -6,11 +6,19 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
-    sync::Arc,
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use co_core::{
     Refusal,
+    Whole as _,
     daemon::{
         Route,
         Serves,
@@ -22,15 +30,52 @@ use co_store::roster::{
 };
 
 use super::held::HaveRows;
-use crate::messages::room::Room;
+use crate::{
+    envelope::Seq,
+    messages::room::{
+        Part,
+        Room,
+    },
+};
+
+/// How long what the members have in hand is kept at most: a request can change with no move that the mailroom counts.
+const KEPT: Duration = Duration::from_secs(30);
 
 /// What tells a sleeping member from one at rest that still ends what it has in hand.
 #[derive(Clone)]
 pub struct Sleepers {
     /// The daemon's mailroom, for the asks in a member's hands.
-    pub room: Arc<Room>,
+    room: Arc<Room>,
     /// The rows and requests in a member's hands.
     pub rows: Arc<dyn HaveRows>,
+    /// What the last reading found.
+    kept: Arc<Mutex<Option<Hands>>>,
+}
+
+/// What each member had in hand at one reading.
+struct Hands {
+    /// How far the mailroom, the store and the requests were as it began.
+    at: Moves,
+    read: Instant,
+    hands: Arc<BTreeMap<String, InHand>>,
+}
+
+/// How far the mailroom's log is, and how often the store and the requests moved.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Moves {
+    log: Seq,
+    store: u64,
+    requests: u64,
+}
+
+impl Moves {
+    fn of(room: &Room) -> Moves {
+        Moves {
+            log: room.read(|mailroom| mailroom.seq()),
+            store: room.moves(Part::Store),
+            requests: room.moves(Part::Prs),
+        }
+    }
 }
 
 /// `staff.hands`: what each member of the staff has in hand, by its session. It names no caller.
@@ -53,6 +98,38 @@ impl Serves for Sleepers {
 }
 
 impl Sleepers {
+    /// Those that `room` and `rows` tell of.
+    pub fn of(room: Arc<Room>, rows: Arc<dyn HaveRows>) -> Sleepers {
+        Sleepers {
+            room,
+            rows,
+            kept: Arc::default(),
+        }
+    }
+
+    /// The same as [`Sleepers::in_hand`], read again only once something moved or [`KEPT`] is over: a parked wait looks
+    /// every few seconds for as long as its member sleeps.
+    fn lately(&self) -> Result<Arc<BTreeMap<String, InHand>>, Refusal> {
+        let at = Moves::of(&self.room);
+        let kept = self.kept.lock().whole();
+        if let Some(kept) = &*kept
+            && kept.at == at
+            && kept.read.elapsed() < KEPT
+        {
+            return Ok(Arc::clone(&kept.hands));
+        }
+        // The reading takes other locks of the daemon.
+        drop(kept);
+        let read = Instant::now();
+        let hands = Arc::new(self.in_hand()?);
+        *self.kept.lock().whole() = Some(Hands {
+            at,
+            read,
+            hands: Arc::clone(&hands),
+        });
+        Ok(hands)
+    }
+
     /// What each member of the staff has in hand: its rows, its requests, and the asks that it still owes an answer to.
     fn in_hand(&self) -> Result<BTreeMap<String, InHand>, Refusal> {
         let mut hands = self.rows.in_hand()?;
@@ -83,7 +160,7 @@ impl Sleepers {
         if resting.is_empty() {
             return resting;
         }
-        match self.in_hand() {
+        match self.lately() {
             Ok(hands) => {
                 resting.retain(|member| {
                     let hand = hands.get(member).zip(directory.rests.get(member));

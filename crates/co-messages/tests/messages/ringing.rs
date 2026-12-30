@@ -9,6 +9,10 @@ use std::{
     sync::{
         Arc,
         Mutex,
+        atomic::{
+            AtomicUsize,
+            Ordering,
+        },
         mpsc::{
             self,
             Receiver,
@@ -62,7 +66,10 @@ use co_messages::{
             Sent,
             Wake,
         },
-        room::Room,
+        room::{
+            Part,
+            Room,
+        },
     },
     msg::{
         asleep::Sleepers,
@@ -244,6 +251,20 @@ impl HaveRows for Rows {
     }
 }
 
+/// Nobody has a row in work, and each reading of the plans counts.
+struct Counted(Arc<AtomicUsize>);
+
+impl HaveRows for Counted {
+    fn with_rows(&self) -> Result<BTreeSet<String>, Refusal> {
+        Rows(None).with_rows()
+    }
+
+    fn in_hand(&self) -> Result<BTreeMap<String, InHand>, Refusal> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(BTreeMap::new())
+    }
+}
+
 /// A mailroom whose history holds [`history`], and the `msg.due` handler over it.
 struct Desk {
     _folder: TempDir,
@@ -263,7 +284,7 @@ impl Desk {
     }
 
     /// The desk whose developer and lead rest since `since`, and of whom `rows` have one in work.
-    fn resting(rows: Rows, since: &str) -> Desk {
+    fn resting(rows: impl HaveRows + 'static, since: &str) -> Desk {
         let rest = |member: &str| (member.to_owned(), rest(member, since));
         let directory = Directory {
             rests: [rest(ME), rest(LEAD)].into(),
@@ -290,7 +311,11 @@ impl Desk {
     }
 
     /// A mailroom whose history holds `lines`, among the members of `directory`, of whom `rows` have one in work.
-    fn with(lines: Vec<Sent>, directory: Directory, rows: Rows) -> Desk {
+    fn with(
+        lines: Vec<Sent>,
+        directory: Directory,
+        rows: impl HaveRows + 'static,
+    ) -> Desk {
         let folder = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let log: String = lines
             .into_iter()
@@ -311,10 +336,7 @@ impl Desk {
             staff: Arc::new(Fixed(Reach {
                 directory: Arc::new(directory),
             })),
-            sleepers: Sleepers {
-                room: Arc::clone(&room),
-                rows: Arc::new(rows),
-            },
+            sleepers: Sleepers::of(Arc::clone(&room), Arc::new(rows)),
             clock: Arc::new(Told(Mutex::new(Some(told)))),
         });
         Desk {
@@ -425,6 +447,24 @@ fn a_member_at_rest_is_awake_until_it_answered_the_ask_in_its_hands() {
     };
     add(&desk, Record::Read(read));
     assert_eq!(desk.now().0, [GONE, "me"], "it owes an answer");
+}
+
+/// Breaks: read the plans at each look, though nothing moved; or keep what was read past a move of the store or of the log.
+#[test]
+fn two_looks_with_nothing_moved_between_them_read_the_plans_once() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let desk = Desk::resting(Counted(Arc::clone(&reads)), BEFORE);
+    let after_look = || {
+        desk.now();
+        reads.load(Ordering::SeqCst)
+    };
+    assert_eq!([after_look(), after_look()], [1, 1]);
+    desk.room.moved(Part::Store);
+    assert_eq!([after_look(), after_look()], [2, 2]);
+    desk.room
+        .add(vec![Record::Sent(sent(200_000, LEAD, ME))])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!([after_look(), after_look()], [3, 3]);
 }
 
 /// Breaks: give the ringer a member that only a closed task names, with its asks or its old notices.

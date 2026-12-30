@@ -726,6 +726,7 @@ impl SizeArgs {
         let resizing = Resizing {
             name: &name,
             size: sizes.size(&name)?,
+            by: &me,
             keep: &keep.into_iter().collect(),
             limits: &company.build().limits()?,
             hands: &daemon::ask::<HandsRoute>(company.daemon()?, &(), ANSWER)?,

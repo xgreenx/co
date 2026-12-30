@@ -4,6 +4,7 @@ use std::fmt;
 
 use co_core::{
     At,
+    MANAGER,
     Refusal,
 };
 use jiff::Timestamp;
@@ -14,6 +15,7 @@ use serde::{
 
 use super::{
     Change,
+    Member,
     Roster,
 };
 
@@ -70,6 +72,16 @@ impl Roster {
         let why = why.trim();
         if why.is_empty() {
             return Err(Refusal::new("--because: say why the member rests"));
+        }
+        let manages = |other: &&Member| {
+            other.role == MANAGER
+                && other.name != member.name
+                && self.rest_of(&other.name).is_none()
+        };
+        if member.role == MANAGER && !self.members().iter().any(|other| manages(&other)) {
+            return Err(Refusal::new(format!(
+                "{name} is the last manager at work, who hears what nobody else can: end another one's rest first"
+            )));
         }
         Ok(Change::Rest(Rest {
             at: At::exact(now),

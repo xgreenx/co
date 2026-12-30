@@ -373,29 +373,40 @@ impl Scene {
         }
     }
 
-    /// The members who have `role` in the task, or on the staff where nobody has it there.
+    /// The members at work who have `role` in the task, or on the staff where none of those works.
     fn holding(&self, role: &str) -> Vec<String> {
-        let directory = self.directory();
-        let here = self.task.members.iter();
-        let here: Vec<String> = here
-            .filter(|(member, held)| {
-                *held == role && !directory.former.contains_key(*member)
+        let works = |member: &String| self.directory().resting(member).is_none();
+        let here: Vec<String> = self.here(role).filter(works).collect();
+        match here.is_empty() {
+            true => self.standing(role).filter(works).collect(),
+            false => here,
+        }
+    }
+
+    /// The members who have `role` in the task, those at rest too.
+    fn here(&self, role: &str) -> impl Iterator<Item = String> {
+        let members = self.task.members.iter();
+        members
+            .filter(move |(member, held)| {
+                *held == role && !self.directory().former.contains_key(*member)
             })
             .map(|(member, _)| member.clone())
-            .collect();
-        if !here.is_empty() {
-            return here;
-        }
+    }
+
+    /// The members who have `role` on the staff, those at rest too.
+    fn standing(&self, role: &str) -> impl Iterator<Item = String> {
+        let directory = self.directory();
         let holders = directory.holders(role).into_iter();
         holders
             .filter(|member| directory.staff.contains_key(*member))
             .map(str::to_owned)
-            .collect()
     }
 
     /// Whether `member` has `open` to answer, which its own asker never does.
     fn has(&self, open: &Open, member: &str) -> bool {
-        self.holding(&open.to).iter().any(|holder| holder == member)
+        // One at rest ends what it had before.
+        let at_rest = self.here(&open.to).any(|holder| holder == member);
+        (at_rest || self.holding(&open.to).iter().any(|holder| holder == member))
             && !self.asked(open, member)
     }
 

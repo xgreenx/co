@@ -19,7 +19,10 @@ use co_core::{
 };
 use co_fixtures::{
     settings::settings,
-    staff::hired,
+    staff::{
+        hired,
+        rest,
+    },
     tasks::{
         AT,
         TaskFolder,
@@ -65,11 +68,13 @@ use co_messages::{
 };
 use co_store::{
     called::called,
+    log::LogRow as _,
     raised::{
         RaisedId,
         Stands,
         TaskQuestions,
     },
+    roster::Change,
     store::CURRENT,
     task::Tasks as _,
 };
@@ -381,6 +386,36 @@ fn an_answer_for_a_role_passes_over_a_standing_member_of_another_role() {
         .expect("an answer");
     assert_eq!(kitchen.unread(reviewer).len(), 1);
     assert_eq!(kitchen.unread(operator), []);
+}
+
+/// Breaks: ask the task's own lead though it rests; refuse the question where each lead rests; or take from a lead at rest
+/// the answer to a question that it had before.
+#[test]
+fn a_question_goes_to_somebody_at_work_and_a_lead_at_rest_ends_its_own() {
+    let other = "local_other-lead";
+    let kitchen = Kitchen::new();
+    let staff = kitchen.folder.root().join("staff");
+    fs::create_dir_all(&staff).expect("the staff's folder");
+    let log = staff.join("events.jsonl");
+    let rested = |name: &str| Change::Rest(rest(name, AT)).line().expect("a line");
+    let mut lines = vec![
+        hired(AT, LEAD, "lead-1", "team-lead"),
+        hired(AT, other, "lead-2", "team-lead"),
+    ];
+    let mut asked = |line: Option<&str>| {
+        lines.extend(line.map(rested));
+        fs::write(&log, lines.join("\n") + "\n").expect("the staff");
+        let placed = kitchen.ask(DEVELOPER, &kitchen.question());
+        let to = [LEAD, other, MANAGER].map(|member| kitchen.unread(member).len());
+        (placed.expect("a question").id, to)
+    };
+    let (first, to) = asked(None);
+    assert_eq!(to, [1, 0, 0]);
+    assert_eq!(asked(Some("lead-1")).1, [1, 1, 0]);
+    assert_eq!(asked(Some("lead-2")).1, [1, 1, 1]);
+    kitchen
+        .act(LEAD, first, answer("no"))
+        .expect("its own question");
 }
 
 /// Break: let the limits that keep a message from its member keep the answer from its asker too.
