@@ -31,6 +31,7 @@ impl Starting<'_> {
             ..
         } = self.common;
         let (main, home) = (daemon.main.clone(), daemon.home.clone());
+        let id = daemon.id.clone();
         let store = Arc::clone(daemon.store.reading());
         let github = daemon.github();
         let docker = docker_heard.clone();
@@ -45,7 +46,7 @@ impl Starting<'_> {
                     store: Arc::clone(&store),
                     labels: Box::new(move || Ok(ShellToml::of(&build)?.container)),
                 },
-                costs: Box::new(OwnCosts::of(&home)),
+                costs: Box::new(OwnCosts::of(&home, &id)),
                 github: Arc::clone(&github) as _,
             };
             let checks = Checks::new(

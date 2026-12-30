@@ -37,6 +37,8 @@ use co_watch::{
     },
 };
 
+use crate::duties::store_id;
+
 /// The repository and the commit that [`ROLES`] pins.
 const REPO: &str = "ada/personality";
 const PIN: &str = "cccccccccccccccccccccccccccccccccccccccc";
@@ -69,7 +71,7 @@ fn look(ahead: Option<u64>) -> (Vec<Tell>, Option<String>) {
             store: Arc::new(ReadStore::folder("/nowhere")),
             labels: Box::new(|| Ok(None)),
         },
-        costs: Box::new(OwnCosts::of(&Home::at("/nowhere"))),
+        costs: Box::new(OwnCosts::of(&Home::at("/nowhere"), &store_id('0'))),
         github: Arc::new(github),
     };
     let checks = Check::all(&build).expect("the check");
