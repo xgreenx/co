@@ -93,8 +93,13 @@ echo 'started 7 0123456789abcdef0123456789abcdef'
 printf '\nended 0123456789abcdef0123456789abcdef 0 1\n'
 "#;
 
-/// What it does with a question for an answer.
+/// What it does with a question for an answer. One that it forgets is another the next time, where that lies beside it.
 const GIVES: &str = r#"at=$(dirname "$0")
+case $(tr '\0' '|') in *'|co-lints|forget|'*)
+  rm "$at/read"
+  [ ! -e "$at/next" ] || mv "$at/next" "$at/answer"
+  exit ;;
+esac
 [ -e "$at/read" ] || exit 3
 cat "$at/answer"
 "#;
@@ -293,6 +298,28 @@ fn what_the_other_machine_does_not_read_is_not_built_here() -> Outcome {
         matches!(&garbled, Err(Unmade::ForNow(why)) if why.contains("does not read")),
         "{garbled:?}"
     );
+    Ok(())
+}
+
+/// Breaks: ask for a refused answer again and again, as it is; have a commit read more than once for one try; or read one
+/// anew whose answer is good.
+#[test]
+fn a_refused_answer_is_made_anew_once() -> Outcome {
+    let world = World::new()?;
+    let compiler = world.compiler(false)?;
+    let by = World::settings(&compiler, "acme/station")?;
+    let made = || world.made(&compiler, (Place::Main, &by));
+    let index = world.index()?;
+    assert_eq!(made()?, Ok(index.clone()));
+    fs::rename(world.at("server/answer"), world.at("server/next"))?;
+    fs::write(world.at("server/answer"), "no answer")?;
+    assert_eq!(made()?, Ok(index.clone()));
+    assert_eq!(made()?, Ok(index));
+    assert_eq!(world.orders(), 2);
+
+    fs::write(world.at("server/answer"), "no answer")?;
+    assert!(matches!(made()?, Err(Unmade::ForNow(_))));
+    assert_eq!(world.orders(), 3);
     Ok(())
 }
 

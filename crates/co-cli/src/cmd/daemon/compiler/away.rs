@@ -23,6 +23,7 @@ use co_callers::{
     MAKER,
     MOST_PACKED,
     NOT_KNOWN,
+    NotRead,
     Question,
     ReadBy,
 };
@@ -147,10 +148,9 @@ impl AwayCompiler {
             lent: BTreeSet::new(),
             target: target.to_owned(),
         };
-        let packed = self
-            .packed((repo, place), files.clone, read)
-            .map_err(|why| Unmade::ForNow(why.to_string()))?;
-        let answered = question.read(&*packed, files, &AwayCompiler::lints());
+        let lints = AwayCompiler::lints();
+        let reads = |packed: &[u8]| question.read(packed, files, &lints);
+        let answered = self.answered((repo, place), files.clone, read, &reads);
         match answered.map_err(|why| Unmade::ForNow(why.to_string()))? {
             Answered::Index(index) => Ok(index),
             Answered::Never(why) => Err(Unmade::ByCommit(why)),
@@ -158,13 +158,14 @@ impl AwayCompiler {
         }
     }
 
-    /// The answer as it came, which nobody has looked at.
-    fn packed(
+    /// What `reads_as` finds in the bytes that came. It refuses some that were kept there: the commit is read anew then, once.
+    fn answered(
         &self,
         (repo, place): (&Repo, Place),
         copy: &Path,
         read: ToRead<'_>,
-    ) -> Result<Vec<u8>, Refusal> {
+        reads_as: &dyn Fn(&[u8]) -> Result<Answered, NotRead>,
+    ) -> Result<Answered, Refusal> {
         let own = &self.own;
         let nowhere = || Refusal::new("the settings name no machine that reads it now");
         let lanes = Lanes::if_there(&own.build)?.ok_or_else(nowhere)?;
@@ -194,13 +195,22 @@ impl AwayCompiler {
             words: &words,
         };
         if let Some(packed) = reads.given(&wanted, MOST_PACKED)? {
-            return Ok(packed);
+            match reads_as(&packed) {
+                Ok(answered) => return Ok(answered),
+                // The answer may be good.
+                Err(why @ NotRead::Git(_)) => return Err(why.into()),
+                Err(why) => {
+                    tracing::warn!(%repo, commit = %read.commit, %why, "the other machine reads a commit anew: its answer is refused");
+                    reads.forgets(&wanted)?;
+                }
+            }
         }
         reads.read(&wanted, || self.program(co))?;
         let packed = reads.given(&wanted, MOST_PACKED)?;
-        packed.ok_or_else(|| {
+        let packed = packed.ok_or_else(|| {
             Refusal::new("the other machine read it, and has no answer of it")
-        })
+        })?;
+        Ok(reads_as(&packed)?)
     }
 
     /// What may leave for it.

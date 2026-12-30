@@ -304,6 +304,10 @@ MAKES
     said=$(orders ada/loom main co-lints give "$one" "$two" "${words[@]}")
     [[ $said == *" ${words[*]}"* ]] || fails "the answer by ${words[*]}: $said"
   done
+  orders ada/loom main co-lints forget "$one" "$two" --part=1h
+  code=0
+  orders ada/loom main co-lints give "$one" "$two" --part=1h || code=$?
+  is "an answer that was let go" "$code" 3
   said=$(orders ada/loom main co-lints give "$one" "$two" --part=30m)
   [[ $said == "callers make $tmp/reading/build "*" --in-a-fence --answers ada/loom@$two"* ]] || fails "the answer: $said"
   touch "$tmp/limitless"

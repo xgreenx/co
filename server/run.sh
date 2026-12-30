@@ -11,7 +11,7 @@
 # It says `waits 1` each minute while another run has the folder and `folder <path>` once that is its own. The caller then brings the files
 # and the names there by rsync, writes a line `go`, and keeps this one's input open: when that ends, the command and all that it
 # started end too. After the line `begins` comes what the command says, on both of its outputs. `refused: <why>`: never here.
-# Three commands are for our lints, and `co-lints` is the first word of each. <co> is the commit that the `co` comes from:
+# Four commands are for our lints, and `co-lints` is the first word of each. <co> is the commit that the `co` comes from:
 #   co-lints program <co>             builds that `co` and its clippy from the files, which are that commit's, and keeps both in
 #                                     /home/dev/programs/<co>
 #   co-lints make <co> <commit> [words of `co callers make`]   reads the files, which are that commit's, with it. The branch has a
@@ -19,6 +19,7 @@
 #                                     the same words is not read again: the run ends well before it takes files
 #   co-lints give <co> <commit> [the same words]   prints what `make` wrote of the commit by them, and nothing else. It takes no folder and no files, and
 #                                     exits with 3 where nothing was written
+#   co-lints forget <co> <commit> [the same words]   lets that go, so the next `make` reads the commit anew
 #
 # It exits with the command's code. 253 says that the run met its memory limit, 252 that the time was over, and 255, as ssh's own,
 # that the run was lost, as where the runs together took too much memory; a command's own 252, 253 and 255 become 254.
@@ -52,6 +53,7 @@ if [ "$1" = co-lints ]; then
   answer=$answers/$repository/$commit/$co-$(uname -s -m | tr 'A-Z ' 'a-z-')-$asked
   case "$lints $#" in
     "give "*) [ $# -ge 4 ] && [ -f "$answer" ] || exit 3; exec cat "$answer" ;;
+    "forget "*) rm -f "$answer"; exit ;;
     "program 3") [ "$repository" = xgreenx/co ] || { echo "refused: $repository holds no co"; exit 2; } ;;
     "make "*) [ $# -ge 4 ] && [ -x "$programs/$co/co" ] || { echo "refused: the server has no co of $co"; exit 2; }
       [ ! -f "$answer" ] || { echo begins; echo "it was read before"; exit; }

@@ -51,13 +51,14 @@ A server that has `/home/dev/programs/<commit>/co` for the commit that the calli
 
 ## Reading a commit for the lints
 
-`co callers make` reads a commit with the compiler, and the lints of `co` go by what it writes. The server does that beside the tests of the same branch, in a folder of its own, `/home/dev/work/.lints/<owner>.<name>/<branch>`. One such build runs at a time. Three orders in the place of a command:
+`co callers make` reads a commit with the compiler, and the lints of `co` go by what it writes. The server does that beside the tests of the same branch, in a folder of its own, `/home/dev/work/.lints/<owner>.<name>/<branch>`. One such build runs at a time. Four orders in the place of a command:
 
 | Order | Files | What it does |
 |---|---|---|
 | `co-lints program <co>` | those of that commit of `xgreenx/co` | builds `co` and its clippy, and keeps both in `/home/dev/programs/<co>` |
 | `co-lints make <co> <commit> [words]` | those of the commit | reads the commit with that `co`; more words go to `co callers make`. A commit that was read before by the same words ends the run before it takes files |
 | `co-lints give <co> <commit> [words]` | none | prints the answer's bytes and nothing else, straight from `build-run`; exit code 3 where there is none |
+| `co-lints forget <co> <commit> [words]` | none | lets that answer go, so the next `make` reads the commit anew |
 
 - **`<co>` and `<commit>`** are whole commits, `<commit>` the one that the caller knows: the server commits the files anew under another name.
 - **One path for all:** the build is at `/home/dev/reading/build` for each branch, and the program at one path for each clippy. So a new branch compiles no package again that the folder it began with holds.

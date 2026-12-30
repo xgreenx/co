@@ -12,6 +12,7 @@ use std::{
 
 use co_core::{
     Command,
+    Done,
     Env,
     Repo,
     Sha,
@@ -40,6 +41,8 @@ const ORDER: &str = "co-lints";
 const NOT_READ: i32 = 3;
 /// The code by which ssh says that the call was lost.
 const NO_CALL: i32 = 255;
+/// The most bytes that it says to an order which asks for none.
+const NOTHING: u64 = 1000;
 /// How long an answer may take to come.
 const COMES: Duration = Duration::from_secs(3 * 60);
 /// What it says to an order for a `co` that it lacks.
@@ -112,12 +115,30 @@ impl Reads<'_> {
         wanted: &Wanted<'_>,
         most: u64,
     ) -> Result<Option<Vec<u8>>, Stays> {
+        let done = self.asked("give", wanted, most)?;
+        match done.code {
+            Some(0) => Ok(Some(done.stdout)),
+            Some(NOT_READ) => Ok(None),
+            code => Err(Reads::silent(code)),
+        }
+    }
+
+    /// Has it let go what it keeps of `wanted`, so that the commit is read anew.
+    pub fn forgets(&self, wanted: &Wanted<'_>) -> Result<(), Stays> {
+        match self.asked("forget", wanted, NOTHING)?.code {
+            Some(0) => Ok(()),
+            code => Err(Reads::silent(code)),
+        }
+    }
+
+    /// What it says to the order `word` about what it keeps of `wanted`, which takes no files.
+    fn asked(&self, word: &str, wanted: &Wanted<'_>, most: u64) -> Result<Done, Stays> {
         let Held { repo, commit, .. } = wanted.of;
         let mut words = vec![
             repo.as_str(),
             wanted.line,
             ORDER,
-            "give",
+            word,
             wanted.co.as_str(),
             commit.as_str(),
         ];
@@ -131,18 +152,20 @@ impl Reads<'_> {
             .input(order)
             .at_most("an answer", most);
         let done = self.away.runner.run(&call);
-        let done = done.map_err(|error| {
+        done.map_err(|error| {
             Stays::Shut(format!("the other machine gives no answer: {error}"))
-        })?;
-        match done.code {
-            Some(0) => Ok(Some(done.stdout)),
-            Some(NOT_READ) => Ok(None),
-            Some(NO_CALL) | None => Err(Stays::Shut(
-                "the other machine is closed or silent".to_owned(),
-            )),
-            Some(code) => Err(Stays::Here(format!(
+        })
+    }
+
+    /// Why an order that ended with `code` has no answer.
+    fn silent(code: Option<i32>) -> Stays {
+        match code {
+            Some(NO_CALL) | None => {
+                Stays::Shut("the other machine is closed or silent".to_owned())
+            }
+            Some(code) => Stays::Here(format!(
                 "the other machine gives no answer, and ends with {code}"
-            ))),
+            )),
         }
     }
 
