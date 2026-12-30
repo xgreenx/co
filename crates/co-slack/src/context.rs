@@ -89,7 +89,7 @@ pub enum Seen {
     Place,
     /// Nowhere: Slack does not show it.
     Unread,
-    /// One of the messages there was forgotten, and all of it with that one.
+    /// A message of that time was forgotten, and all of it with that one.
     Forgotten,
 }
 
