@@ -1,6 +1,7 @@
 //! `action.held`: where the conversation of an action lies, how long it is, and until when the cache holds it.
 
 use std::{
+    collections::BTreeMap,
     fmt,
     path::PathBuf,
 };
@@ -199,6 +200,21 @@ impl Conversations {
         endings: &mut Endings<'_>,
         action: &Action,
     ) -> Result<HeldAction, StoreError> {
+        self.held_as(roster, endings, action, |name| self.last_read(name))
+    }
+
+    fn last_read(&self, conversation: &str) -> Option<LastRead> {
+        self.last_call(conversation).map(|last| self.read(last))
+    }
+
+    /// The same, where `last` tells the last call of a conversation in a chat.
+    fn held_as(
+        &self,
+        roster: &Roster,
+        endings: &mut Endings<'_>,
+        action: &Action,
+        mut last: impl FnMut(&str) -> Option<LastRead>,
+    ) -> Result<HeldAction, StoreError> {
         let kept_by = roster.given().get(action).unwrap_or(action);
         let stored = Transcript::at(self.stored(kept_by));
         let stored = stored.path().is_file().then(|| KnownBy {
@@ -220,7 +236,7 @@ impl Conversations {
                     since,
                     runs,
                 },
-                last: self.last_call(conversation).map(|last| self.read(last)),
+                last: last(conversation),
             }
         });
         Ok(HeldAction {
@@ -238,10 +254,16 @@ impl Conversations {
     ) -> Result<Vec<HeldAction>, StoreError> {
         let mut endings = Endings::of(store);
         let mut open = Vec::new();
+        // One conversation may know many actions, and its transcript is read once.
+        let mut read = BTreeMap::new();
+        let mut last = |name: &str| {
+            let read = read.entry(name.to_owned());
+            *read.or_insert_with(|| self.last_read(name))
+        };
         for action in roster.given().keys() {
             // The transcripts of those that are over are not read.
             if endings.is_over(action)? != Some(true) {
-                open.push(self.held(roster, &mut endings, action)?);
+                open.push(self.held_as(roster, &mut endings, action, &mut last)?);
             }
         }
         Ok(open)
