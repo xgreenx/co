@@ -27,6 +27,7 @@ use co_core::{
     Refusal,
     Sha,
     company::PROGRAM_REPOSITORY,
+    daemon::StoreId,
 };
 use co_github::{
     GitHub,
@@ -34,6 +35,7 @@ use co_github::{
     Work,
 };
 use co_sys::{
+    OwnFolder as _,
     Process,
     Spent,
     Used,
@@ -69,7 +71,7 @@ use crate::{
     },
 };
 
-/// The folder of the stretches in co's state.
+/// The folder of the stretches in a company's state, and of its commands' times in its members'.
 const FOLDER: &str = "costs";
 /// How often what was counted is written down.
 const EVERY: Duration = Duration::from_secs(60);
@@ -252,8 +254,15 @@ pub struct Stretches {
 }
 
 impl Stretches {
-    /// Those under `home`.
-    pub fn of(home: &Home) -> Stretches {
+    /// Those of the company whose store is `id`, under `home`.
+    pub fn of(home: &Home, id: &StoreId) -> Stretches {
+        Stretches {
+            folder: home.state_dir(id).join(FOLDER),
+        }
+    }
+
+    /// Those that earlier versions kept in one folder for every company under `home`.
+    fn shared(home: &Home) -> Stretches {
         Stretches {
             folder: home.state().join(FOLDER),
         }
@@ -482,6 +491,8 @@ pub struct Costs<G> {
     github: Arc<G>,
     /// The stretches.
     stretches: Stretches,
+    /// Where earlier versions kept them.
+    shared: Stretches,
     /// The commands' times.
     ran: Ran,
     serving: Serving,
@@ -507,19 +518,28 @@ pub struct CostsTold {
     steady: BTreeSet<String>,
 }
 
+impl CostsTold {
+    /// Whether the company compared a version of `kept`, so that its daemon wrote stretches there.
+    fn knows(&self, kept: &[Kept]) -> bool {
+        kept.iter()
+            .any(|stretch| self.compared.contains(&stretch.version))
+    }
+}
+
 impl<G: GitHub> Costs<G> {
-    /// The duty of the program `serving`, which starts at `until` and keeps its stretches under `home`; `github` tells the
-    /// requests of its commits.
+    /// The duty of the program `serving`, which starts at `until` and keeps the stretches of the company `id` under `home`;
+    /// `github` tells the requests of its commits.
     pub fn of(
         github: Arc<G>,
-        home: &Home,
+        (home, id): (&Home, &StoreId),
         serving: Serving,
         until: Timestamp,
     ) -> Costs<G> {
         Costs {
             github,
-            stretches: Stretches::of(home),
-            ran: Ran::of(home),
+            stretches: Stretches::of(home, id),
+            shared: Stretches::shared(home),
+            ran: Ran::of(home, id),
             serving,
             until,
             spent: Spent::default(),
@@ -529,9 +549,21 @@ impl<G: GitHub> Costs<G> {
         }
     }
 
+    /// Takes the stretches of the folder that all companies shared, where this one wrote there and has no folder of its own.
+    fn take_shared(&self, told: &CostsTold) -> Result<(), CostsError> {
+        let own = &self.stretches.folder;
+        if own.try_exists()? || !told.knows(&self.shared.kept()?) {
+            return Ok(());
+        }
+        own.parent().unwrap_or(own).make_own()?;
+        fs::rename(&self.shared.folder, own)?;
+        Ok(Ran::clear(own)?)
+    }
+
     /// The stretch that goes on, or a new one from `until`; of the earlier ones what is older than [`KEPT`] goes.
     fn open(&self) -> Result<StateFile<Stretch>, CostsError> {
-        fs::create_dir_all(&self.stretches.folder)?;
+        self.stretches.folder.make_own()?;
+        self.ran.open()?;
         let mut kept = self.stretches.kept()?;
         let newest = kept.pop();
         for old in kept {
@@ -632,6 +664,9 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Costs<G> {
         told: &mut CostsTold,
         now: Timestamp,
     ) -> Result<Vec<Tell>, CostsError> {
+        if self.open.is_none() {
+            self.take_shared(told)?;
+        }
         self.due |= self.write(now)?;
         let version = &self.serving.version;
         if !self.due || told.steady.contains(version) {

@@ -384,7 +384,7 @@ struct Written {
     laid: bool,
     /// Whether that one begins empty.
     anew: bool,
-    /// When it began, where it is a stored one and the log tells it.
+    /// When it began, where it is a stored one; none where the log does not tell it.
     began: Option<At>,
     /// What the one that the chat ran knows and whether the daemon began it, where the log says something else of what the store
     /// has by the same action.
@@ -1040,8 +1040,11 @@ impl<C: Chats> Exchange<C> {
             self.notes(&one.conversation, &away, Way::Away)?;
             one.file.move_to(&away)?;
         }
-        let kept = Action::keeper(&known).map(|keeper| roster.content(keeper));
-        let is_told_else = kept.is_some_and(|kept| kept != (&*known, begun));
+        // Another one that the same action keeps may know the same: when each began tells them apart.
+        let is_told_else = Action::keeper(&known).is_some_and(|keeper| {
+            roster.content(keeper) != (&*known, begun)
+                || roster.began(keeper) != roster.conversation_began(&one.conversation)
+        });
         Ok(Some(Written {
             knows: found.knows,
             begun: found.begun,
@@ -1088,7 +1091,7 @@ impl<C: Chats> Exchange<C> {
             session: session.to_owned(),
             folder: Some(one.folder.clone()),
             anew: written.anew,
-            began: written.began,
+            began: (!written.anew).then_some(written.began),
         });
         let laid = written.laid.then_some(laid);
         let exchanged = left.into_iter().chain([began, holds]).chain(laid);

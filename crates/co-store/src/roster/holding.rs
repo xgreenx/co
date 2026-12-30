@@ -169,15 +169,15 @@ impl Holdings {
         self.known.insert(known.holds.conversation.clone(), known);
     }
 
-    /// The content of `conversation` was laid there, which `began` then; none where the line does not say it, and it is the one
-    /// that was stored.
-    pub(crate) fn laid(&mut self, conversation: &str, began: Option<At>) {
+    /// The content of `conversation` was laid there, which `began` then, `Some(None)` where nobody knows when; none where the line
+    /// does not say it, and it is the one that was stored.
+    pub(crate) fn laid(&mut self, conversation: &str, began: Option<Option<At>>) {
         let Some(known) = self.known.get_mut(conversation) else {
             return;
         };
         let keeper = Action::keeper(&known.holds.actions);
         if let Some(one) = keeper.and_then(|keeper| self.contents.get_mut(keeper)) {
-            one.began = began.or(one.stood);
+            one.began = began.unwrap_or(one.stood);
             known.began = one.began;
         }
     }

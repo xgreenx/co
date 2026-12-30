@@ -4,6 +4,7 @@
 use std::{
     collections::BTreeMap,
     fs,
+    os::unix::fs::MetadataExt as _,
     path::PathBuf,
     process,
     sync::{
@@ -24,6 +25,7 @@ use co_core::{
     TEAM_LEAD,
     Whole as _,
     company::PROGRAM_REPOSITORY,
+    daemon::StoreId,
 };
 use co_fixtures::{
     github::FakeGitHub,
@@ -66,7 +68,10 @@ use co_watch::{
 use jiff::Timestamp;
 use tempfile::TempDir;
 
-use crate::duties::Desk;
+use crate::duties::{
+    Desk,
+    store_id,
+};
 
 const TASK: &str = "T-0001";
 const DEVELOPER: &str = "local_developer";
@@ -137,15 +142,27 @@ impl Program for Changed {
 struct Kitchen {
     desk: Desk,
     github: Arc<FakeGitHub>,
-    folder: TempDir,
+    id: StoreId,
+    folder: Arc<TempDir>,
 }
 
 impl Kitchen {
     fn open() -> Kitchen {
+        let folder = Arc::new(tempfile::tempdir().expect("a folder"));
+        Kitchen::under(folder, store_id('1'))
+    }
+
+    /// Another company under the same home.
+    fn beside(&self) -> Kitchen {
+        Kitchen::under(Arc::clone(&self.folder), store_id('2'))
+    }
+
+    fn under(folder: Arc<TempDir>, id: StoreId) -> Kitchen {
         let kitchen = Kitchen {
             desk: Desk::planned(&[]),
             github: Arc::new(Changed::github()),
-            folder: tempfile::tempdir().expect("a folder"),
+            id,
+            folder,
         };
         for n in [7, 8] {
             let link = linked(&Changed::request(n));
@@ -163,6 +180,14 @@ impl Kitchen {
         Home::at(self.folder.path())
     }
 
+    fn kept(&self) -> Folder {
+        Folder(self.home().state_dir(&self.id).join("costs"))
+    }
+
+    fn ran(&self) -> Ran {
+        Ran::of(&self.home(), &self.id)
+    }
+
     /// The duty of `version`, started at `until`.
     fn duty(&self, version: &str, until: Timestamp) -> Costs<FakeGitHub> {
         let serving = Serving {
@@ -170,11 +195,16 @@ impl Kitchen {
             commit: Some("bbbb".to_owned()),
             program: Some(Arc::new(Changed)),
         };
-        Costs::of(Arc::clone(&self.github), &self.home(), serving, until)
+        Costs::of(
+            Arc::clone(&self.github),
+            (&self.home(), &self.id),
+            serving,
+            until,
+        )
     }
 
     fn stretches(&self) -> Vec<Stretch> {
-        let Some(files) = fs::read_dir(self.home().stretches()).ok() else {
+        let Some(files) = fs::read_dir(self.kept().0).ok() else {
             return Vec::new();
         };
         let files = files.map(|file| file.expect("a file").path());
@@ -191,16 +221,16 @@ impl Kitchen {
     }
 
     fn keeps(&self, stretch: &Stretch) {
-        self.home().keeps(stretch);
+        self.kept().keeps(stretch);
     }
 }
 
-/// The stretches of a home, as an earlier daemon left them.
-trait KeepsStretches {
-    fn stretches(&self) -> PathBuf;
+/// A folder of stretches, as an earlier daemon left them.
+struct Folder(PathBuf);
 
+impl Folder {
     fn file(&self, stretch: &Stretch) -> PathBuf {
-        self.stretches().join(format!(
+        self.0.join(format!(
             "{} {}.json",
             stretch.began.as_second(),
             stretch.version
@@ -208,7 +238,7 @@ trait KeepsStretches {
     }
 
     fn keeps(&self, stretch: &Stretch) {
-        fs::create_dir_all(self.stretches()).expect("the folder");
+        fs::create_dir_all(&self.0).expect("the folder");
         fs::write(
             self.file(stretch),
             serde_json::to_vec(stretch).expect("a stretch"),
@@ -217,19 +247,14 @@ trait KeepsStretches {
     }
 }
 
-impl KeepsStretches for Home {
-    fn stretches(&self) -> PathBuf {
-        self.state().join("costs")
-    }
-}
-
 /// The last of `stretches`' version against the one before, as the files of them tell.
 fn against_before(stretches: &[Stretch]) -> Option<Compared> {
     let folder = tempfile::tempdir().expect("a folder");
-    let home = Home::at(folder.path());
-    stretches.iter().for_each(|stretch| home.keeps(stretch));
+    let (home, id) = (Home::at(folder.path()), store_id('1'));
+    let kept = Folder(home.state_dir(&id).join("costs"));
+    stretches.iter().for_each(|stretch| kept.keeps(stretch));
     let version = &stretches.last().expect("a stretch").version;
-    Stretches::of(&home)
+    Stretches::of(&home, &id)
         .compared(version)
         .expect("the stretches")
 }
@@ -412,7 +437,7 @@ fn a_stretch_goes_on_after_a_restart_until_it_is_full() {
     let meter = meter();
     let kitchen = Kitchen::open();
     let mut told = CostsTold::default();
-    let ran = Ran::of(&kitchen.home());
+    let ran = kitchen.ran();
     ran.note("1.0", "next", MINUTE, true)
         .expect("without a daemon nothing is written");
     assert_eq!(kitchen.stretches(), []);
@@ -456,6 +481,81 @@ fn a_stretch_goes_on_after_a_restart_until_it_is_full() {
         1,
         "stretches older than 30 days go"
     );
+    drop(meter);
+}
+
+/// Breaks: keep the stretches, or the commands' times, in one folder for all companies of a home; let other users into the
+/// members' folder.
+#[test]
+fn each_company_hears_of_its_own_costs_alone() {
+    let meter = meter();
+    let ours = Kitchen::open();
+    let theirs = ours.beside();
+    ours.keeps(&stretch("1.0", 0, (100, 50), 100));
+    for kitchen in [&ours, &theirs] {
+        kitchen.keeps(&stretch("2.0", 1, (100, 50), 400));
+    }
+    let hears = [&ours, &theirs].map(|kitchen| {
+        let mut duty = kitchen.duty("2.0", at(2));
+        let mut told = CostsTold::default();
+        let tells = duty.pass(&mut told, at(2) + MINUTE).expect("a pass");
+        (duty, told, tells.len())
+    });
+    assert_eq!(hears.each_ref().map(|(_, _, tells)| *tells), [1, 0]);
+
+    let time = Duration::from_millis(30);
+    theirs
+        .ran()
+        .note("2.0", "next", time, true)
+        .expect("a time");
+    for (mut duty, mut told, _) in hears {
+        for minute in [2, 3] {
+            duty.pass(&mut told, at(2) + MINUTE * minute)
+                .expect("a pass");
+        }
+    }
+    let runs = [&ours, &theirs].map(|kitchen| {
+        let stretches = kitchen.stretches();
+        stretches.last().expect("the one that goes on").runs()
+    });
+    assert_eq!(runs, [0, 1]);
+    let members = theirs.home().members_dir(&theirs.id);
+    let mode = fs::metadata(members).expect("the folder").mode();
+    assert_eq!(mode & 0o777, 0o700);
+    drop(meter);
+}
+
+/// Breaks: give the shared folder to the company that looks first; leave it, or its commands' times, behind; take it again.
+#[test]
+fn the_shared_stretches_go_once_to_the_company_that_wrote_them() {
+    let meter = meter();
+    let ours = Kitchen::open();
+    let new = ours.beside();
+    let shared = Folder(ours.home().state().join("costs"));
+    shared.keeps(&stretch("1.0", 0, (100, 50), 100));
+    shared.keeps(&stretch("2.0", 1, (100, 50), 100));
+    fs::write(shared.0.join("commands.log"), "2.0\tnext\t30\n").expect("a time");
+    let pass = |kitchen: &Kitchen, told: &str, began| {
+        let mut told: CostsTold = serde_json::from_str(told).expect("what was told");
+        let mut duty = kitchen.duty("3.0", at(began));
+        duty.pass(&mut told, at(began) + MINUTE).expect("a pass");
+        let stretches = kitchen.stretches();
+        stretches
+            .into_iter()
+            .map(|stretch| stretch.version)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(pass(&new, r#"{"compared": []}"#, 2), ["3.0"]);
+    let wrote = r#"{"compared": ["2.0"]}"#;
+    assert_eq!(pass(&ours, wrote, 2), ["1.0", "2.0", "3.0"]);
+    assert!(!shared.0.exists(), "it is moved");
+    assert!(!ours.kept().0.join("commands.log").exists());
+
+    shared.keeps(&stretch("2.0", 1, (100, 50), 100));
+    for kitchen in [&ours, &new] {
+        let before = kitchen.stretches().len();
+        assert_eq!(pass(kitchen, wrote, 2).len(), before);
+    }
     drop(meter);
 }
 
@@ -941,17 +1041,17 @@ fn a_command_is_compared_by_the_runs_that_did_their_work() {
 #[test]
 fn only_the_stretches_that_are_compared_are_read() {
     let kitchen = Kitchen::open();
-    let home = kitchen.home();
+    let kept = kitchen.kept();
     kitchen.keeps(&stretch("1.0", 1, (100, 50), 30));
     let fewer = r#"{"version": "2.0", "served_ms": 480000, "whole": {"own_us": 5}}"#;
-    fs::write(home.file(&stretch("2.0", 2, (0, 0), 0)), fewer).expect("a file");
+    fs::write(kept.file(&stretch("2.0", 2, (0, 0), 0)), fewer).expect("a file");
     kitchen.keeps(&stretch("2.5", 3, (100, 50), 30));
     kitchen.keeps(&stretch("3.0", 4, (100, 50), 30));
     for (version, began) in [("0.0", 0), ("3.0", 5)] {
-        fs::write(home.file(&stretch(version, began, (0, 0), 0)), "no stretch")
+        fs::write(kept.file(&stretch(version, began, (0, 0), 0)), "no stretch")
             .expect("a file");
     }
-    let compared = Stretches::of(&home)
+    let compared = Stretches::of(&kitchen.home(), &kitchen.id)
         .compared("3.0")
         .expect("the stretches")
         .expect("a version before");
