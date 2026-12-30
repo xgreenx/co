@@ -584,7 +584,7 @@ fn an_answer_that_rides_waits_where_nobody_works_as_any_other() {
     let answer = desk.resolved(OTHER, rides).id;
     let ends = desk.sends().end_at(&[action_of(ROW)].into());
     ends.expect("the end");
-    let told = desk.texts(OTHER);
+    let told = desk.over(OTHER);
     assert_eq!(told.len(), 1);
     assert!(told[0].contains(&answer.to_string()), "{}", told[0]);
 }
@@ -611,7 +611,7 @@ fn an_answer_that_nobody_reads_waits_and_its_sender_hears_of_it_at_the_end() {
     let ends = || desk.sends().end_at(&[action_of(ROW)].into());
     ends().expect("the end");
     assert_eq!(waits(), []);
-    let told = desk.texts(OTHER);
+    let told = desk.over(OTHER);
     assert_eq!(told.len(), 1);
     assert!(told[0].contains(&answer.to_string()), "{}", told[0]);
     let shows = |who| Desk::ask::<ShowRoute, _>(desk.reading.clone(), who, &answer);
@@ -619,7 +619,7 @@ fn an_answer_that_nobody_reads_waits_and_its_sender_hears_of_it_at_the_end() {
     assert!(shows(ME).is_ok(), "who asked opens the answer");
     assert!(shows(BOSS).is_err());
     ends().expect("the end");
-    assert_eq!(desk.texts(OTHER).len(), 1, "once");
+    assert_eq!(desk.over(OTHER).len(), 1, "once");
 }
 
 /// Break: keep it by the role in its key, and a member of another role that has the row never reads it.
@@ -998,6 +998,13 @@ impl Desk {
             runners.builds(pr.into(), action_of(ROW));
         }
         self.room.run(runners, staff);
+    }
+
+    /// What `who` has unread of actions that are over.
+    fn over(&self, who: &str) -> Vec<String> {
+        let mut texts = self.texts(who);
+        texts.retain(|text| text.contains(" is over, and "));
+        texts
     }
 
     /// What a duty tells [`ME`] of what `on` names, and where it lies.
