@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// Breaks: name the next piece at a finish alone, and a member that let its row go rests with nothing; or refuse a let-go that
-/// does not say how far its member came.
+/// Breaks: name the next piece at a finish alone, and a member that let its row go rests with nothing; ask for more
+/// than where the work stands; or let work without a clone go unsaid.
 #[test]
 fn a_member_that_lets_a_row_go_hears_its_next_piece() {
     let case = Case::new();
@@ -24,6 +24,10 @@ fn a_member_that_lets_a_row_go_hears_its_next_piece() {
         "There are two.",
         "--no-clone",
     ];
+    let silent = case.co("dev-9", &question, "");
+    assert_eq!(silent.code, Some(2), "{}", silent.out);
+    assert!(silent.err.contains("--done"), "{}", silent.err);
+    let question = [&question[..], &["--done", "nothing"]].concat();
     let left = case.co("dev-9", &question, "");
     assert_eq!(left.code, Some(0), "{}", left.err);
     let said = format!("{task} row A is let go; it waits for Q-0001, ");

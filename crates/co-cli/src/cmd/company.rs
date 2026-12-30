@@ -77,7 +77,6 @@ use co_ledger::ConsentError;
 use co_lints::Linted;
 use co_messages::{
     envelope::{
-        AnsweredBy,
         Kind,
         Outgoing,
         SendRoute,

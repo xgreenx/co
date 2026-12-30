@@ -66,7 +66,7 @@ use crate::{
 
 /// Let go of a row you took, with a question it waits for: the row's owner cell reads again what your take
 /// replaced, and once the question is answered the row is offered, first to you. `co` keeps your conversation for it, so
-/// how far you came is yours to say or to leave out. Name the clone of the work, pushed, with --clone: the one who goes
+/// how far you came is yours to say or to leave out, but for work without a clone. Name the clone of the work, pushed, with --clone: the one who goes
 /// on reads its branch; or say --no-clone.
 ///
 /// A row you can't get to goes back with one sentence and no question: co leave T-0001/Menu --back "<why>". It is
@@ -170,8 +170,8 @@ pub(crate) struct WorkArgs {
     /// the clone of the work, all of it committed and pushed
     #[arg(long, value_name = "folder")]
     clone: Option<PathBuf>,
-    /// the work has no clone
-    #[arg(long)]
+    /// the work has no clone: --done says where it stands
+    #[arg(long, requires = "done")]
     no_clone: bool,
 }
 
