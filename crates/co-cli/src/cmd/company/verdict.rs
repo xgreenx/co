@@ -126,6 +126,7 @@ use super::{
     Keys,
     Post,
     Recorded,
+    Rows,
     form::{
         Forms,
         HandIn,
@@ -1252,7 +1253,7 @@ impl Written<'_> {
                     false => Kind::Notice,
                 };
                 let rows = task.rows_of(change, Of::Work);
-                post.tell_piece(co, task, rows, text.to_string(), kind)
+                post.tell_piece(co, Rows { task, rows }, text.to_string(), kind)
             }
             _ => Ok(()),
         }

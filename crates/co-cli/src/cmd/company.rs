@@ -408,6 +408,19 @@ impl crate::Company<'_> {
     }
 }
 
+/// Rows of a task that a message is about; none of them where it is about the task alone.
+struct Rows<'t> {
+    task: &'t Task,
+    rows: &'t [String],
+}
+
+impl<'t> Rows<'t> {
+    /// `task` alone.
+    fn none(task: &'t Task) -> Rows<'t> {
+        Rows { task, rows: &[] }
+    }
+}
+
 /// The messages a write sends as the caller's own over `msg.send`, once it landed: each rings a live session and
 /// waits in a down one's inbox. What came of them is printed to `out`.
 struct Post<'p, 'c> {
@@ -438,8 +451,7 @@ impl Post<'_, '_> {
     fn tell_piece(
         &mut self,
         co: &Company<'_>,
-        task: &Task,
-        rows: &[String],
+        Rows { task, rows }: Rows<'_>,
         text: String,
         kind: Kind,
     ) -> Result<(), Refusal> {
@@ -477,7 +489,9 @@ impl Post<'_, '_> {
         let tasks = co.store.tasks()?;
         let linked = tasks.iter().rows_for(pr).next();
         match linked {
-            Some((task, rows)) => self.tell_piece(co, task, rows, text, Kind::Prompt),
+            Some((task, rows)) => {
+                self.tell_piece(co, Rows { task, rows }, text, Kind::Prompt)
+            }
             None => self.tell(MANAGER, text, Kind::Prompt),
         }
     }
@@ -599,7 +613,7 @@ impl Post<'_, '_> {
             row.id(),
             named.name
         );
-        self.tell_piece(co, task, &[], text, Kind::Notice)
+        self.tell_piece(co, Rows::none(task), text, Kind::Notice)
     }
 
     /// Tells `member`, whose pull request was linked to `id`, the free rows where it has none left to start, once for
@@ -682,7 +696,9 @@ impl Post<'_, '_> {
                 .store
                 .load(task.as_str())
                 .map_err(Refusal::from)
-                .and_then(|task| self.tell_piece(co, &task, &[], text, Kind::Notice));
+                .and_then(|task| {
+                    self.tell_piece(co, Rows::none(&task), text, Kind::Notice)
+                });
             Post::landed(told, format!("the notice that {pr} mends {merged}"));
         }
         Ok(())
@@ -1030,11 +1046,27 @@ impl Post<'_, '_> {
                     .brief(id, &changed.member, Some(whole))
                     .map_err(Refusal::from)
                     .and_then(|brief| {
-                        self.tell_piece(co, &task, &rows, brief.text, brief.kind)
+                        self.tell_piece(
+                            co,
+                            Rows {
+                                task: &task,
+                                rows: &rows,
+                            },
+                            brief.text,
+                            brief.kind,
+                        )
                     }),
                 false => {
                     let text = co.rows_changed(&task, &changed.rows);
-                    self.tell_piece(co, &task, &rows, text, Kind::Notice)
+                    self.tell_piece(
+                        co,
+                        Rows {
+                            task: &task,
+                            rows: &rows,
+                        },
+                        text,
+                        Kind::Notice,
+                    )
                 }
             };
             Post::landed(sent, format!("the brief to {} on {id}", changed.member));
@@ -1075,7 +1107,7 @@ impl Post<'_, '_> {
                         .by_session(&ended.member)
                         .map_or(ended.member.as_str(), |member| &member.name);
                     let text = format!("{name}'s {text}");
-                    self.tell_piece(co, &task, &[], text, Kind::Notice)?
+                    self.tell_piece(co, Rows::none(&task), text, Kind::Notice)?
                 }
             }
         }

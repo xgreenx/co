@@ -23,7 +23,10 @@ use co_store::{
     task::Tasks as _,
 };
 
-use super::Post;
+use super::{
+    Post,
+    Rows,
+};
 use crate::{
     Checked,
     Command,
@@ -135,7 +138,7 @@ impl Command for LookArgs {
                             at.row
                         );
                         let task = co.store.load(row.task.as_str())?;
-                        let told = post.tell_piece(&co, &task, &[], text, Kind::Notice);
+                        let told = post.tell_piece(&co, Rows::none(&task), text, Kind::Notice);
                         Post::landed(told, format!("the word to {}", member.name));
                     }
                 }

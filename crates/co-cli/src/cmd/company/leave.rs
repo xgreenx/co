@@ -51,7 +51,10 @@ use co_store::{
     task::Tasks as _,
 };
 
-use super::Post;
+use super::{
+    Post,
+    Rows,
+};
 use crate::{
     Checked,
     Command,
@@ -285,8 +288,10 @@ impl BackArgs {
             Post::landed(
                 post.tell_piece(
                     &co,
-                    &task,
-                    &[row.to_owned()],
+                    Rows {
+                        task: &task,
+                        rows: &[row.to_owned()],
+                    },
                     text,
                     Kind::Ask(AnsweredBy::Acts(vec![taken])),
                 ),

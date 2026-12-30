@@ -48,7 +48,10 @@ use co_review::{
     },
 };
 
-use super::Post;
+use super::{
+    Post,
+    Rows,
+};
 use crate::{
     Checked,
     Command,
@@ -363,7 +366,7 @@ impl Command for LinkArgs {
                  {author} self-reviews it."
             );
             Post::landed(
-                post.tell_piece(co, task, &[], text, Kind::Notice),
+                post.tell_piece(co, Rows::none(task), text, Kind::Notice),
                 format!("the notice to {before}"),
             );
         }
