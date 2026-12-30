@@ -206,7 +206,6 @@ pub(crate) fn sample() -> Outcome<Table> {
             requests: Vec::new(),
             drafts: Vec::new(),
             moved: moved.map(str::parse).transpose()?,
-            waits_since: None,
         };
         for link in links {
             let pr = link.trim_end_matches('?').parse()?;

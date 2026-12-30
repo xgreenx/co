@@ -168,6 +168,7 @@ fn the_word_on_a_failed_row_says_who_takes_it() {
                 repos: Vec::new(),
                 word: None,
                 goes_on: false,
+                leaves: None,
                 said: TakeSaid::default(),
             });
         }

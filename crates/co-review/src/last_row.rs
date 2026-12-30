@@ -11,7 +11,6 @@ use std::{
 };
 
 use co_core::{
-    At,
     Body,
     ChangeName,
     Doing,
@@ -20,12 +19,9 @@ use co_core::{
     StaffLimits,
     TaskId,
 };
-use co_ledger::{
-    stages::{
-        Stages,
-        Standing,
-    },
-    times::Waits as Times,
+use co_ledger::stages::{
+    Stages,
+    Standing,
 };
 use co_store::{
     Plan,
@@ -60,10 +56,7 @@ use co_store::{
         Tasks,
     },
 };
-use jiff::{
-    SignedDuration,
-    Timestamp,
-};
+use jiff::Timestamp;
 
 use crate::{
     allowance::Bounds,
@@ -80,8 +73,6 @@ use crate::{
         MemberNow,
         OwnRow,
         OwnRows,
-        Parked,
-        Stay,
         WaitsFor,
     },
     plan::Ended,
@@ -229,7 +220,7 @@ impl OpenTask<'_> {
                 row: FreeRow::of(&self.task, row),
                 stays: waits
                     .as_ref()
-                    .and_then(|waits| board.stays(&self.task, row, waits)),
+                    .is_some_and(|waits| board.stays(&self.task, row, waits)),
                 waits,
                 held: !board.goes_on(&self.task, row),
             }
@@ -273,19 +264,16 @@ impl Open {
 pub(crate) struct Crew<'r> {
     roster: &'r Roster,
     bounds: Bounds,
-    /// When the board is read.
-    now: Timestamp,
     /// The owner's hold.
     hold: Option<&'r Hold>,
 }
 
 impl<'r> Crew<'r> {
-    /// Those of `roster` at `now`, each within `bounds`.
-    pub(crate) fn of(roster: &'r Roster, bounds: Bounds, now: Timestamp) -> Crew<'r> {
+    /// Those of `roster`, each within `bounds`.
+    pub(crate) fn of(roster: &'r Roster, bounds: Bounds) -> Crew<'r> {
         Crew {
             roster,
             bounds,
-            now,
             hold: roster.hold.as_ref(),
         }
     }
@@ -316,8 +304,6 @@ pub(crate) struct Board<'r> {
     pub(crate) places: Places,
     /// What a member may hold.
     pub(crate) bounds: Bounds,
-    /// When it is read.
-    pub(crate) now: Timestamp,
     hold: Option<&'r Hold>,
     /// What it asks of a row that it offers.
     needs: OfferNeeds,
@@ -340,7 +326,6 @@ impl<'r> Board<'r> {
         let Crew {
             roster,
             bounds,
-            now,
             hold,
         } = crew;
         listing
@@ -374,7 +359,6 @@ impl<'r> Board<'r> {
             waits,
             places,
             bounds,
-            now,
             hold,
             needs: OfferNeeds::default(),
             stages: None,
@@ -400,73 +384,22 @@ impl<'r> Board<'r> {
         self.stages.as_ref()?.rows.get(&subtask)
     }
 
-    /// Why the member that took `row` of `task` stays with it although it waits for `waits`: for a run, or for somebody
-    /// else since a moment ago. One that was handed in keeps nobody. Where nobody told since when it waits, it does since
-    /// its take.
-    fn stays(&self, task: &Task, row: &Row, waits: &WaitsFor) -> Option<Stay> {
-        let (WaitsFor::Plan(wait), Some(take)) = (waits, task.take_of(row)) else {
-            return None;
+    /// Whether the member that took `row` of `task` stays with it although it waits for `waits`: for a run. One that was
+    /// handed in keeps nobody.
+    fn stays(&self, task: &Task, row: &Row, waits: &WaitsFor) -> bool {
+        let (WaitsFor::Plan(wait), Some(_)) = (waits, task.take_of(row)) else {
+            return false;
         };
         let standing = self.standing(task, row);
         if standing.is_some_and(|one| !one.requests.is_empty() && one.drafts.is_empty()) {
-            return None;
+            return false;
         }
-        let runs = match wait {
+        match wait {
             Wait::For(needed) => needed
                 .iter()
                 .any(|one| matches!(one.need.what, What::Run(_))),
             Wait::State(_) => false,
-        };
-        if runs {
-            return Some(Stay::Run);
         }
-        let subtask = Subtask {
-            task: task.id.parse().ok()?,
-            row: row.id().to_owned(),
-        };
-        let shown = self
-            .stages
-            .as_ref()
-            .and_then(|stages| stages.shown(&subtask));
-        let since = shown.and_then(|shown| shown.standing.waits_since);
-        self.stays_until(since.map_or(take.at, |since| since.max(take.at)))
-            .map(Stay::Until)
-    }
-
-    /// Until when a member stays with a row that waits for somebody else since `at`; none once that is over.
-    pub(crate) fn stays_until(&self, at: At) -> Option<Timestamp> {
-        let end = Timestamp::from(at)
-            .checked_add(SignedDuration::from(self.bounds.stuck))
-            .unwrap_or(Timestamp::MAX);
-        (end > self.now).then_some(end)
-    }
-
-    /// The rows that `member` let go for an answer so lately that it stays with them, and that nobody took since.
-    fn parked(&self, member: &Member) -> Vec<Parked> {
-        let let_go = |event: &Event| match &event.body {
-            Body::Left(left) => {
-                event.session == member.session
-                    && left.because.is_none()
-                    && !left.waits.is_empty()
-            }
-            _ => false,
-        };
-        let of = |open: &OpenTask<'_>| {
-            let rows = open.rows.iter().filter(|row| row.taker().is_none());
-            let parked = rows.filter_map(|row| {
-                let (_, last) = open.task.events_of(row.id()).next_back()?;
-                let until = self.stays_until(last.at).filter(|_| let_go(last))?;
-                Some(Parked {
-                    row: FreeRow::of(&open.task, row),
-                    waits: !self.waits.state(&open.task.id, row).ready(),
-                    held: !self.goes_on(&open.task, row),
-                    until,
-                })
-            });
-            parked.collect::<Vec<Parked>>()
-        };
-        let going = self.tasks.iter().filter(|open| open.task.paused.is_none());
-        going.flat_map(of).collect()
     }
 
     /// How `member` stands.
@@ -474,7 +407,6 @@ impl<'r> Board<'r> {
         let own = self.tasks.iter().filter_map(|open| open.own(member, self));
         MemberNow {
             tasks: own.collect(),
-            parked: self.parked(member),
             bounds: self.bounds,
             put_to_rest: self.roster.rest_of(&member.name).cloned(),
         }
@@ -617,17 +549,15 @@ impl<'r> Board<'r> {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Those of `roster`.
-    pub(crate) fn crew<'r>(&self, roster: &'r Roster) -> Result<Crew<'r>, CompanyError> {
-        let now = self.store.as_ref().now();
-        Ok(Crew::of(roster, self.bounds()?, now))
+    pub(crate) fn crew<'r>(&self, roster: &'r Roster) -> Crew<'r> {
+        Crew::of(roster, self.bounds())
     }
 
     /// What the company lets a member hold.
-    pub(crate) fn bounds(&self) -> Result<Bounds, CompanyError> {
-        Ok(Bounds {
+    pub(crate) fn bounds(&self) -> Bounds {
+        Bounds {
             allowance: self.config.routing.allowance,
-            stuck: Times::of(self.build)?.stuck,
-        })
+        }
     }
 
     /// What an offer of a row of `open` needs, with the steps that `store` holds.
@@ -651,7 +581,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let told = self.questions_of(open.tasks())?;
         let plan = |id: &str| store.plan(id);
         let needs = self.offer_needs(store, &open);
-        let board = Board::of(self.crew(roster)?, open, plan, &told)?;
+        let board = Board::of(self.crew(roster), open, plan, &told)?;
         Ok(board.offering(needs).told(self.stages.stages()))
     }
 
@@ -666,7 +596,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<Board<'r>, CompanyError> {
         let needs = self.offer_needs(write, &open);
         let plan = |id: &str| write.plan(id);
-        let board = Board::of(self.crew(roster)?, open, plan, &known.questions)?;
+        let board = Board::of(self.crew(roster), open, plan, &known.questions)?;
         Ok(board.offering(needs).told(known.stages))
     }
 
@@ -720,8 +650,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 pub struct MembersNow<'c> {
     /// How each stands.
     pub now: BTreeMap<String, MemberNow>,
-    /// The sessions of those whose every row in work waits for an answer that no plan names, so long that they may take
-    /// another one.
+    /// The sessions of those whose every row in work waits for an answer that no plan names.
     pub asked: BTreeSet<String>,
     /// Whose turn it is to hear of a free row first: the least of them.
     pub turns: BTreeMap<String, Turn>,

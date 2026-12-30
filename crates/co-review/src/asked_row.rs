@@ -63,7 +63,7 @@ impl fmt::Display for AskedRow {
         match self {
             AskedRow::One(row) => writeln!(
                 f,
-                "{row} waits for the answer: stay with it, and `co take` gives you another row once that takes long"
+                "{row} waits for the answer: `co take` gives you another row meanwhile"
             ),
             AskedRow::OneOf(rows) => writeln!(
                 f,
@@ -112,7 +112,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let store = self.store.as_ref();
         // Which rows a member holds hangs on no question, so the daemon is asked for none.
         let board = Board::of(
-            self.crew(&roster)?,
+            self.crew(&roster),
             Open::of(store)?,
             |id| store.plan(id),
             &TaskQuestions::default(),

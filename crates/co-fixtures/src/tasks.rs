@@ -380,6 +380,7 @@ pub fn takes(row: &str) -> Body {
         repos: Vec::new(),
         word: None,
         goes_on: false,
+        leaves: None,
         said: TakeSaid::default(),
     }
     .into()

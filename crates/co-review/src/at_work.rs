@@ -104,16 +104,16 @@ impl fmt::Display for Hands<'_> {
 }
 
 impl InWork {
-    /// Whether the member began `one` of these: it took that, or let it go so lately that it stays with it.
-    fn begun(&self, one: &FreeRow) -> bool {
-        let parked =
-            |(task, row): &(String, String)| *task == one.task && row == one.row.id();
-        one.row.taker().is_some() || self.parked.iter().any(parked)
+    /// Whether the member began `one` of these: it took that.
+    fn begun(one: &FreeRow) -> bool {
+        one.row.taker().is_some()
     }
 
     /// Whether the member began one of these that `counts`.
     pub(crate) fn has_begun(&self, counts: impl Fn(&FreeRow) -> bool) -> bool {
-        self.rows.iter().any(|one| self.begun(one) && counts(one))
+        self.rows
+            .iter()
+            .any(|one| InWork::begun(one) && counts(one))
     }
 
     /// The pieces that keep a member from `row` of `task`: those it began, and for a free row also those that the plan
@@ -121,11 +121,15 @@ impl InWork {
     /// mean every row of a feature for one member, who takes them one after another or into one request.
     fn against(&self, task: &Task, row: &Row) -> Vec<&FreeRow> {
         let beside = |one: &FreeRow| one.task == task.id && one.row.shares_feature(row);
-        if self.rows.iter().any(|one| self.begun(one) && beside(one)) {
+        if self
+            .rows
+            .iter()
+            .any(|one| InWork::begun(one) && beside(one))
+        {
             return Vec::new();
         }
         let blocks = |one: &&FreeRow| {
-            !beside(one) && (self.begun(one) || row.free_for().is_some())
+            !beside(one) && (InWork::begun(one) || row.free_for().is_some())
         };
         self.rows.iter().filter(blocks).collect()
     }
@@ -133,15 +137,14 @@ impl InWork {
     /// Why a take of `row` of `task` is refused to a member with this in work: any row that it began, one of the same feature
     /// too, else what the plan means for it.
     pub(crate) fn refuses(&self, task: &Task, row: &Row) -> Option<Refusal> {
-        let begun = self.rows.iter().filter(|one| self.begun(one));
+        let begun = self.rows.iter().filter(|one| InWork::begun(one));
         let begun: Vec<&FreeRow> = begun.collect();
         if !begun.is_empty() {
             return Some(Refusal::new(format!(
                 "you have {} in work: hand it in first, but for a row that goes into its request (`--joins <that row>`) or \
-                 mends what you broke live (`--mend \"<what broke>\"`); where it waits for somebody else, another row is \
-                 yours only after {}.",
-                Hands(begun),
-                self.bounds.stuck
+                 mends what you broke live (`--mend \"<what broke>\"`); where it waits for somebody else, name it as you \
+                 ask (`--row <task>/<row>`), and another row is yours at once.",
+                Hands(begun)
             )));
         }
         let meant = self.against(task, row);

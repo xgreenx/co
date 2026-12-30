@@ -113,7 +113,6 @@ use co_review::{
 use co_store::{
     Next,
     Stood,
-    Wait,
     action::Action,
     log::LogRow as _,
     order::Subtask,
@@ -670,7 +669,7 @@ impl Desk {
         self
     }
 
-    /// The same desk where `served` begin an empty conversation once a row of theirs has ended.
+    /// The same desk where `served` begin an empty conversation for a row that theirs does not know.
     pub(crate) fn starting_fresh(mut self, served: ForWhom) -> Desk {
         self.config.routing.fresh_start = served;
         self
@@ -957,17 +956,6 @@ impl Desk {
             before: BTreeMap::new(),
             at: Some(LATER.parse()?),
         }));
-        Ok(())
-    }
-
-    /// From now on the daemon tells that `row` waits, as its plan has it, since `since`.
-    pub(crate) fn waits_since(&self, row: &str, since: Timestamp) -> Outcome {
-        self.stand(&[row], &Next::Come(Wait::State("waiting".to_owned())))?;
-        let mut stages = self.stages.0.borrow_mut();
-        let rows = stages
-            .iter_mut()
-            .flat_map(|stages| stages.rows.values_mut());
-        rows.for_each(|standing| standing.waits_since = Some(since.into()));
         Ok(())
     }
 

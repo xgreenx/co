@@ -376,6 +376,7 @@ fn nobody_is_asked_for_what_it_may_not_write() -> Outcome {
         repos: Vec::new(),
         word: None,
         goes_on: false,
+        leaves: None,
         said: TakeSaid::default(),
     };
     case.writes("09:10:00", taken.into())?;
