@@ -68,19 +68,16 @@ fn at_work(exchanged: &str) -> Outcome<(Desk, tempfile::TempDir)> {
 }
 
 impl Desk {
-    /// The piece that the act of dev-row `on` that is of, while it has a seat on `seat`; none where it goes on in its chat.
-    fn strange(&self, on: &ActOn, seat: &str) -> Outcome<Option<Piece>> {
-        Ok(self.goes_on(on, seat)?.elsewhere())
+    /// The piece that the act of dev-row `on` that is of; none where it goes on in its chat.
+    fn strange(&self, on: &ActOn) -> Outcome<Option<Piece>> {
+        Ok(self.goes_on(on)?.elsewhere())
     }
 
-    /// Where the act of dev-row `on` that goes on, while it has a seat on `seat`.
-    fn goes_on(&self, on: &ActOn, seat: &str) -> Outcome<GoesOn<Piece>> {
+    /// Where the act of dev-row `on` that goes on.
+    fn goes_on(&self, on: &ActOn) -> Outcome<GoesOn<Piece>> {
         let roster = self.store().reading().roster()?;
         let member = roster.by_session("local_dev-row").ok_or("no member")?;
-        let has_seat = |change: &co_core::ChangeName| *change == pull(seat).into();
-        Ok(self
-            .co("dev-row")
-            .strange_to((member, &roster), on, has_seat)?)
+        Ok(self.co("dev-row").strange_to((member, &roster), on)?)
     }
 
     fn act_on(&self, row: &str) -> ActOn {
@@ -99,11 +96,7 @@ impl Desk {
 fn work_goes_on_in_the_conversation_that_was_given_it() -> Outcome {
     let (desk, _build) = at_work("\"all\"")?;
     let work = |url: &str| ActOn::work().change(pull(url).into());
-    assert_eq!(
-        desk.strange(&desk.act_on("C"), OTHERS)?,
-        None,
-        "given nothing"
-    );
+    assert_eq!(desk.strange(&desk.act_on("C"))?, None, "given nothing");
 
     desk.gives("dev-row", &["A"])?;
     for (act, of) in [
@@ -115,28 +108,28 @@ fn work_goes_on_in_the_conversation_that_was_given_it() -> Outcome {
         (desk.act_on("F"), None),
         (work(OTHERS), None),
     ] {
-        assert_eq!(desk.strange(&act, OTHERS)?, of, "{act:?}");
+        assert_eq!(desk.strange(&act)?, of, "{act:?}");
     }
 
     let (desk, _build) = at_work("\"all\"")?;
     desk.gives("dev-row", &["C"])?;
-    assert_eq!(desk.strange(&work(OWN), OTHERS)?, desk.of_row("A"));
+    assert_eq!(desk.strange(&work(OWN))?, desk.of_row("A"));
     // Nobody can tell of a change without a row, and one of a row that nobody took is no other piece of the member's.
     for (act, whose) in [
         (desk.act_on("C"), GoesOn::Here),
         (desk.act_on("F"), GoesOn::Here),
         (work(OTHERS), GoesOn::Unknown),
     ] {
-        assert_eq!(desk.goes_on(&act, OTHERS)?, whose, "{act:?}");
+        assert_eq!(desk.goes_on(&act)?, whose, "{act:?}");
     }
     // One request may hold several pieces.
     let both = desk.act_on("C").change(pull(OWN).into());
-    assert_eq!(desk.strange(&both, OTHERS)?, None);
+    assert_eq!(desk.strange(&both)?, None);
     Ok(())
 }
 
-/// Breaks: let the author mend from the conversation of the review alone; have a reviewer judge over the memory of its own row;
-/// or send an author's self-review away from the work.
+/// Breaks: let the author mend from the conversation of the review alone; have a reviewer judge over the memory of its own row,
+/// as one without a seat there did; or send an author's self-review away from the work.
 #[test]
 fn a_verdict_comes_from_the_review_and_the_author_s_from_the_work_too() -> Outcome {
     let judges = |url: &str| ActOn::judges(pull(url).into());
@@ -144,19 +137,18 @@ fn a_verdict_comes_from_the_review_and_the_author_s_from_the_work_too() -> Outco
 
     let (desk, _build) = at_work("\"all\"")?;
     desk.gives("dev-row", &["A"])?;
-    assert_eq!(desk.strange(&judges(OWN), OWN)?, None, "its self-review");
-    assert_eq!(desk.strange(&judges(OTHERS), OTHERS)?, review(OTHERS));
-    assert_eq!(desk.strange(&judges(OTHERS), OWN)?, None, "it has no seat");
+    assert_eq!(desk.strange(&judges(OWN))?, None, "its self-review");
+    assert_eq!(desk.strange(&judges(OTHERS))?, review(OTHERS));
 
     let (desk, _build) = at_work("\"all\"")?;
     for reviewed in ["12", "21"] {
         let action = format!("developer/review/acme/shop#{reviewed}");
         desk.gives_actions("dev-row", vec![action.parse()?])?;
     }
-    assert_eq!(desk.strange(&judges(OWN), OWN)?, None);
-    assert_eq!(desk.strange(&judges(OTHERS), OTHERS)?, None);
+    assert_eq!(desk.strange(&judges(OWN))?, None);
+    assert_eq!(desk.strange(&judges(OTHERS))?, None);
     let mend = ActOn::work().change(pull(OWN).into());
-    assert_eq!(desk.strange(&mend, OWN)?, desk.of_row("A"));
+    assert_eq!(desk.strange(&mend)?, desk.of_row("A"));
     Ok(())
 }
 
@@ -167,10 +159,10 @@ fn a_word_on_a_decision_is_given_where_it_was_asked() -> Outcome {
     let (desk, _build) = at_work("\"all\"")?;
     desk.gives_actions("dev-row", vec!["developer/cover/acme/shop#21".parse()?])?;
     let judges = |url: &str| ActOn::judges(pull(url).into());
-    assert_eq!(desk.strange(&judges(OTHERS), OTHERS)?, None);
+    assert_eq!(desk.strange(&judges(OTHERS))?, None);
     let other = "https://github.com/acme/shop/pull/22";
     let review = Piece::Review(pull(other).into());
-    assert_eq!(desk.strange(&judges(other), other)?, Some(review));
+    assert_eq!(desk.strange(&judges(other))?, Some(review));
     Ok(())
 }
 
@@ -179,6 +171,6 @@ fn a_word_on_a_decision_is_given_where_it_was_asked() -> Outcome {
 fn a_chat_that_nobody_exchanges_does_all_its_member_has() -> Outcome {
     let (desk, _build) = at_work("[]")?;
     desk.gives("dev-row", &["A"])?;
-    assert_eq!(desk.strange(&desk.act_on("C"), OTHERS)?, None);
+    assert_eq!(desk.strange(&desk.act_on("C"))?, None);
     Ok(())
 }

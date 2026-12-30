@@ -234,16 +234,8 @@ impl Freshness {
             let request = self.pulls.on_branch((repo, branch), now)?;
             on.changes.extend(request.map(ChangeName::from));
         }
-        let have = self.looks.assignments(&roster)?;
-        let mut endings = Endings::of(self.store.reading());
-        let mut seats: BTreeSet<ChangeName> = BTreeSet::new();
-        for one in have.iter().filter(|one| one.session == session) {
-            let names = endings.names(&one.action)?.into_iter();
-            seats.extend(names.filter_map(|name| name.act.change().cloned()));
-        }
-        let has_seat = |change: &ChangeName| seats.contains(change);
         let company = self.looks.company(&set);
-        let to = match company.strange_to((member, &roster), &on, has_seat)? {
+        let to = match company.strange_to((member, &roster), &on)? {
             GoesOn::Elsewhere(to) => to,
             GoesOn::Here => return Ok(GoesOn::Here),
             GoesOn::Unknown => return Ok(GoesOn::Unknown),

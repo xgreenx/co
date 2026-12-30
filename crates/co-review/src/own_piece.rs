@@ -159,12 +159,12 @@ pub struct Strange {
     pub stays: Option<String>,
 }
 
-/// A piece of its member's that the chat does not work on.
+/// A piece that the chat does not work on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Piece {
     /// The work on this row, which its member has.
     Row(Subtask),
-    /// The review of this change, whose seat its member has.
+    /// The review of this change.
     Review(ChangeName),
 }
 
@@ -212,14 +212,13 @@ impl fmt::Display for Strange {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The piece of `member` that an act `on` that is of, where its chat runs a conversation that was given something else.
-    /// `has_seat` tells whether it has a seat of the review of a change. Unknown where nobody exchanges the chat or knows what
-    /// its conversation was given, and where the act is on no row. Here where one thing that the act is on is the chat's own,
-    /// and where no take would bring another conversation: the member has no open row and no seat there.
+    /// Unknown where nobody exchanges the chat or knows what its conversation was given, and where the act is on no row. Here
+    /// where one thing that the act is on is the chat's own, and where the member has no open row there. A verdict is of the
+    /// review's own conversation, whether its member has a seat there or not.
     pub fn strange_to(
         &self,
         (member, roster): (&Member, &Roster),
         on: &ActOn,
-        has_seat: impl Fn(&ChangeName) -> bool,
     ) -> Result<GoesOn<Piece>, CompanyError> {
         let exchanges = Exchanges::of(self.build)?;
         let fresh = FreshStart {
@@ -264,7 +263,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         // Who wrote a change judges it from the work, and everybody else from the review alone.
         if on.does == Does::Judges
             && !wrote
-            && let Some(change) = on.changes.iter().find(|change| has_seat(change))
+            && let Some(change) = on.changes.first()
         {
             return Ok(GoesOn::Elsewhere(Piece::Review(change.clone())));
         }
