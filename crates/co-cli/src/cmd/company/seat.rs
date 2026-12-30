@@ -132,7 +132,7 @@ const ANSWERS: &str = "- `own`, `traces`: one `file:line` or a reason in words i
 const NAMED: usize = 3;
 
 /// What the writer of a review adds to its form, each entry as the form takes it.
-pub(super) struct ToAdd;
+pub(crate) struct ToAdd;
 
 impl fmt::Display for ToAdd {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
