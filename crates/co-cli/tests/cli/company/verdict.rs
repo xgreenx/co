@@ -3,7 +3,6 @@
 use std::{
     error::Error,
     ffi::OsStr,
-    sync::Mutex,
 };
 
 use co_core::{
