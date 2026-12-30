@@ -181,7 +181,7 @@ impl<G: Send + Sync> Answer<RequestsRoute> for Arc<Overviews<G>> {
             format!("{pr}: {next}{stands}")
         });
         Ok(Part::of(
-            "Your open requests as they stand now, so ask for none of it",
+            "Your open requests as they stand now, so ask for none of it; `co pr state <link>` has the rest of a line that ends with `…`",
             Some("pr state <link>"),
             Ok(lines.collect()),
         ))

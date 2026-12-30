@@ -492,7 +492,8 @@ impl ChangedPaths for Unlisted {
 
 /// What is told of a request stands on one line beside the names of what is not. Breaks, each in turn: say nothing of a
 /// draft whose files nobody listed; take a verdict that nobody carried for one that is missing; leave out when an old part
-/// was read; say of a line that may wait, or of tests that nobody looked up, that nothing is; or take a request that merges for one that lacks something.
+/// was read; say of a line that may wait, or of tests that nobody looked up, that nothing is; take a request that merges for one that lacks something;
+/// or tell the verdicts behind the checks, or one that approves before one that asks for changes.
 #[test]
 fn what_is_told_stands_beside_the_names_of_what_is_not() -> Outcome {
     let desk = Desk::open()?;
@@ -530,7 +531,7 @@ fn what_is_told_stands_beside_the_names_of_what_is_not() -> Outcome {
     let short = &HEAD[..7];
     assert_eq!(
         partly.for_its_author(&old),
-        format!("at {short}; {}; verdicts: none", partly.in_short(&old))
+        format!("at {short}; verdicts: none; {}", partly.in_short(&old))
     );
     let open = passing("live/shop.yaml", false)?;
     let partly = desk.partly(&open, &url, &open, Untold)?;
@@ -549,7 +550,20 @@ fn what_is_told_stands_beside_the_names_of_what_is_not() -> Outcome {
     );
     assert_eq!(
         partly.for_its_author(&new),
-        format!("at {short}; {told}; verdicts: team-lead dry-team-lead approve")
+        format!("at {short}; verdicts: team-lead dry-team-lead approve; {told}")
+    );
+    let changes = Verdict {
+        decision: Decision::Changes,
+        ..approve(&url, "tester", &["team-lead"])
+    };
+    desk.write_as("tester", changes)?;
+    let partly = desk.partly(&docs, &url, &docs, NoCarry)?;
+    assert_eq!(
+        partly.for_its_author(&new),
+        format!(
+            "at {short}; verdicts: tester local_tester changes, team-lead dry-team-lead approve; {}",
+            partly.in_short(&new)
+        )
     );
     let mut merged = passing("docs/shop.yaml", false)?;
     if let Some(state) = merged.merge_state.get_mut(&url) {
