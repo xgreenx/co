@@ -46,6 +46,7 @@ use co_store::{
 use co_sys::Process;
 use co_watch::conversations::exchange::{
     Came,
+    LaidCalls,
     Opened,
     Opens,
 };
@@ -223,7 +224,7 @@ fn a_review_is_opened_with_its_asks_and_costs_its_reader_no_time() -> Outcome {
         "nothing was laid before: {}",
         first.calls[0].printed
     );
-    (first.lands)(1)?;
+    opener.lands(action.comes(), &first.laid())?;
     assert_eq!(takes(), longer, "it stands there");
     assert!(takes().is_err(), "it is asked once");
     Ok(())
@@ -251,11 +252,29 @@ fn a_review_that_goes_on_elsewhere_is_not_opened() -> Outcome {
 struct Gives(Vec<ShownCall>);
 
 impl Opens for Gives {
-    fn opens(&self, _: Came<'_>) -> Result<Opened<'_>, Refusal> {
+    fn opens(&self, _: Came<'_>) -> Result<Opened, Refusal> {
         Ok(Opened {
             calls: self.0.clone(),
-            ..Opened::nothing()
+            ..Opened::default()
         })
+    }
+
+    fn lands(&self, _: Came<'_>, _: &LaidCalls) -> Result<(), Refusal> {
+        Ok(())
+    }
+}
+
+/// What is laid in a chat whose transcript has one byte then.
+trait Laid {
+    fn laid(&self) -> LaidCalls;
+}
+
+impl Laid for Opened {
+    fn laid(&self) -> LaidCalls {
+        LaidCalls {
+            marks: self.marks.clone(),
+            length: 1,
+        }
     }
 }
 
@@ -289,9 +308,9 @@ impl Case {
             home: Home::at(self.home.path()),
         };
         let action: Action = action.parse()?;
-        let Opened { calls, lands } = opens.opens(action.comes())?;
-        lands(1)?;
-        Ok(calls)
+        let opened = opens.opens(action.comes())?;
+        opens.lands(action.comes(), &opened.laid())?;
+        Ok(opened.calls)
     }
 }
 

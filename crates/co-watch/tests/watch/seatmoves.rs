@@ -61,6 +61,7 @@ use co_watch::{
             Came,
             Chats,
             Exchange,
+            LaidCalls,
             Next,
             Opened,
             Opens,
@@ -181,8 +182,12 @@ impl Chats for AtRest {
 struct Unopened;
 
 impl Opens for Unopened {
-    fn opens(&self, _: Came<'_>) -> Result<Opened<'_>, Refusal> {
-        Ok(Opened::nothing())
+    fn opens(&self, _: Came<'_>) -> Result<Opened, Refusal> {
+        Ok(Opened::default())
+    }
+
+    fn lands(&self, _: Came<'_>, _: &LaidCalls) -> Result<(), Refusal> {
+        Ok(())
     }
 }
 

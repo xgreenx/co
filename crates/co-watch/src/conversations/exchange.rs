@@ -183,26 +183,42 @@ pub struct Came<'c> {
 /// Opens an action in the chat that came to its conversation, as its member would by a command.
 pub trait Opens: Send + 'static {
     /// What opens the action of `came`.
-    fn opens(&self, came: Came<'_>) -> Result<Opened<'_>, Refusal>;
+    fn opens(&self, came: Came<'_>) -> Result<Opened, Refusal>;
+
+    /// Writes down that the conversation of `came` holds the calls that `laid` tells of. Where they are not laid nobody calls it,
+    /// and the member's own command prints all; behind a stop it is called again for the same ones.
+    fn lands(&self, came: Came<'_>, laid: &LaidCalls) -> Result<(), Refusal>;
+}
+
+/// What is written down of the calls that open an action, once a chat holds them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Marks {
+    /// The mark of each part of a review.
+    pub parts: Vec<String>,
+    /// The rules whose texts the calls print, by name.
+    pub rules: Vec<String>,
+    /// The look at the change, in the form of who opened it.
+    pub look: Option<String>,
+    /// When the conversation began, for a chat that came there for a review that it took before.
+    pub arrived: Option<At>,
+}
+
+/// Calls that a transcript holds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaidCalls {
+    /// What is written down of them.
+    pub marks: Marks,
+    /// How many bytes the transcript has with them.
+    pub length: u64,
 }
 
 /// What opens an action in a chat.
-pub struct Opened<'o> {
+#[derive(Default)]
+pub struct Opened {
     /// The commands, each with what it printed; none where its member has to open it.
     pub calls: Vec<ShownCall>,
-    /// Writes down that the conversation holds them, whose transcript has so many bytes with them. Where they are not laid nobody
-    /// calls it, and the member's own command prints all.
-    pub lands: Box<dyn FnOnce(u64) -> Result<(), Refusal> + 'o>,
-}
-
-impl Opened<'_> {
-    /// Its member has to open it.
-    pub fn nothing() -> Self {
-        Opened {
-            calls: Vec::new(),
-            lands: Box::new(|_| Ok(())),
-        }
-    }
+    /// What is written down once the conversation holds them.
+    pub marks: Marks,
 }
 
 /// An exchange under way. It stands from before the end of the chat's process until the message that starts the chat is out.
@@ -227,6 +243,9 @@ struct Move {
     apart: bool,
     /// The messages that the conversation which the chat ran read last.
     read: Vec<MessageId>,
+    /// The calls that open the action, from right before the transcript is written with them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    laid: Option<LaidCalls>,
 }
 
 impl Move {
@@ -905,6 +924,7 @@ impl<C: Chats> Exchange<C> {
             action: next.action.clone(),
             apart: next.apart,
             read: next.read.clone(),
+            laid: None,
         };
         if one.stays(roster, session, &known).is_some() {
             one.read.clear();
@@ -1101,7 +1121,7 @@ impl<C: Chats> Exchange<C> {
                 one.file.display()
             )));
         }
-        let opened = self.open(session, one).unwrap_or_else(|why| {
+        let opened = self.open(conversations, (session, one)).unwrap_or_else(|why| {
             tracing::warn!(session, action = %one.action, %why, "an action is not opened in the chat that came to it");
             false
         });
@@ -1110,7 +1130,11 @@ impl<C: Chats> Exchange<C> {
 
     /// Opens the action of `one` in the conversation that was laid in the chat of `session`; whether that holds it now. A chat
     /// whose process runs reads nothing of what is written into its file.
-    fn open(&self, session: &str, one: &Move) -> Result<bool, Refusal> {
+    fn open(
+        &self,
+        conversations: &Conversations,
+        (session, one): (&str, &Move),
+    ) -> Result<bool, Refusal> {
         let roster = self.store.reading().roster()?;
         if roster.laid.get(session) != Some(&one.at) || self.chats.runs(session)? {
             return Ok(false);
@@ -1122,8 +1146,21 @@ impl<C: Chats> Exchange<C> {
             folder: &one.folder,
             at: one.at.into(),
         };
+        let came = Came {
+            session,
+            conversation,
+            folder: &one.folder,
+            action: &one.action,
+        };
+        let lands = |laid: &LaidCalls| {
+            if let Err(why) = self.opens.lands(came, laid) {
+                tracing::warn!(session, %why, "what a chat has of its action is not written down: its next take prints it again");
+            }
+        };
         let transcript = Transcript::at(one.file.clone());
         if transcript.has_calls(of).map_err(Refusal::of)? {
+            // A stop may have come before they were written down.
+            one.laid.iter().for_each(lands);
             return Ok(true);
         }
         let stands = || -> Result<(u64, u64), Refusal> {
@@ -1132,12 +1169,7 @@ impl<C: Chats> Exchange<C> {
         };
         let stood = stands()?;
         let began = Instant::now();
-        let Opened { calls, lands } = self.opens.opens(Came {
-            session,
-            conversation,
-            folder: &one.folder,
-            action: &one.action,
-        })?;
+        let Opened { calls, marks } = self.opens.opens(came)?;
         tracing::info!(session, action = %one.action, calls = calls.len(), took = ?began.elapsed(), "an action is opened for a chat");
         if calls.is_empty() {
             return Ok(false);
@@ -1146,15 +1178,19 @@ impl<C: Chats> Exchange<C> {
         let Some(text) = text.map_err(Refusal::of)? else {
             return Err(Refusal::new("nothing can follow its last line"));
         };
+        let length = u64::try_from(text.len()).map_err(Refusal::of)?;
+        let laid = LaidCalls { marks, length };
+        let stored = Move {
+            laid: Some(laid.clone()),
+            ..one.clone()
+        };
+        conversations.write_under_way(MOVES, session, &stored)?;
         // One may have come up while the action was opened.
         if self.chats.runs(session)? || stands()? != stood {
             return Err(Refusal::new("the chat went on meanwhile"));
         }
         one.file.replace_with(&text).map_err(Refusal::of)?;
-        let length = u64::try_from(text.len()).map_err(Refusal::of)?;
-        if let Err(why) = lands(length) {
-            tracing::warn!(session, %why, "what a chat has of its action is not written down: its next take prints it again");
-        }
+        lands(&laid);
         Ok(true)
     }
 
