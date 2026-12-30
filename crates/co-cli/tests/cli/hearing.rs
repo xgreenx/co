@@ -17,6 +17,7 @@ use std::{
         self,
         BufRead as _,
         BufReader,
+        Read as _,
         Write as _,
     },
     os::unix::fs::{
@@ -29,6 +30,7 @@ use std::{
     },
     process::{
         Child,
+        ChildStdout,
         Command,
         Stdio,
     },
@@ -166,6 +168,8 @@ const MANAGER_CLAUDE: &str = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
 const ASLEEP: &str = "hearing::a_claude_asleep";
 /// What [`a_claude_asleep`] prints once it runs.
 const RUNS: &str = "co-hearing-test: runs";
+/// The line that has it start a command.
+const STARTS: &str = "start";
 /// A line of an ordinary turn, which holds no marker.
 const TURN: &str = r#"{"type":"user","uuid":"2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e","timestamp":"2026-12-17T10:45:00.000Z","isSidechain":false,"message":{"content":[{"type":"text","text":"go on"}]}}"#;
 static HIRED: LazyLock<[String; 2]> = LazyLock::new(|| {
@@ -323,15 +327,9 @@ impl Company {
         let pid = child.id();
         let raw = i32::try_from(pid).unwrap_or_else(|e| panic!("{e}"));
         // Until it runs past exec, the process shows this one's arguments and environment.
-        let said = child
-            .stdout
-            .take()
-            .unwrap_or_else(|| panic!("the claude's output"));
-        let runs = BufReader::new(said)
-            .lines()
-            .map_while(Result::ok)
-            .any(|line| line.ends_with(RUNS));
-        assert!(runs, "the claude {pid} ended before it ran");
+        let said = child.stdout.take().map(BufReader::new);
+        let mut running = Running(child, said);
+        running.says_so();
         let shown = Pid(raw).read().filter(|shown| shown.env.is_some());
         let shown =
             shown.unwrap_or_else(|| panic!("the claude {pid} shows no environment"));
@@ -343,12 +341,34 @@ impl Company {
             ..SessionRecord::default()
         };
         self.record(pid, &record);
-        Running(child)
+        running
     }
 }
 
 /// A claude this test started, ended when dropped.
-struct Running(Child);
+struct Running(Child, Option<BufReader<ChildStdout>>);
+
+impl Running {
+    /// A process whose output nobody reads.
+    fn of(child: Child) -> Running {
+        Running(child, None)
+    }
+
+    /// Waits until it says that it runs, or did what it was told.
+    fn says_so(&mut self) {
+        let said = self.1.as_mut().unwrap_or_else(|| panic!("its output"));
+        let mut lines = said.by_ref().lines().map_while(Result::ok);
+        let says = lines.any(|line| line.ends_with(RUNS));
+        assert!(says, "the claude {} ended before it said so", self.0.id());
+    }
+
+    /// Has it do what `line` says.
+    fn told(&mut self, line: &str) {
+        let input = self.0.stdin.as_mut().unwrap_or_else(|| panic!("its input"));
+        writeln!(input, "{line}").unwrap_or_else(|e| panic!("{e}"));
+        self.says_so();
+    }
+}
 
 impl Drop for Running {
     fn drop(&mut self) {
@@ -741,16 +761,30 @@ fn a_chat_idles_that_runs_no_turn_and_that_nobody_stopped() {
     assert!(!idles());
 }
 
-/// The claude [`Company::claude`] starts: it says that it runs, then waits until the test ends it or is gone.
+/// The claude [`Company::claude`] starts: it says that it runs, then starts a command
+/// below it at each line [`STARTS`] and ends that at any other, until the test ends it or is gone.
 #[test]
 #[ignore = "Company::claude runs it, with the environment its test names"]
 fn a_claude_asleep() {
     println!("{RUNS}");
-    io::copy(&mut io::stdin(), &mut io::sink()).unwrap_or_else(|e| panic!("{e}"));
+    let mut command = None;
+    for line in io::stdin().lines() {
+        let line = line.unwrap_or_else(|e| panic!("{e}"));
+        if line == STARTS {
+            // It ends with this process at the latest, whose end closes its input.
+            let mut cat = Command::new("cat");
+            let begun = cat.stdin(Stdio::piped()).stdout(Stdio::null()).spawn();
+            command = Some(Running::of(begun.unwrap_or_else(|e| panic!("{e}"))));
+        } else {
+            drop(command.take());
+        }
+        println!("{RUNS}");
+    }
 }
 
 /// Breaks: end a chat in which a turn or a command of its own runs, or a person typed or stopped it a moment ago; keep one for
-/// good that nothing goes on in, or that waits for its messages alone; or say that an ended one is gone while its process runs.
+/// good that nothing goes on in, that waits for its messages alone, or whose command a
+/// member stopped; or say that an ended one is gone while its process runs.
 #[test]
 fn a_chat_is_kept_by_what_goes_on_in_it_and_ends_otherwise() -> Result<(), Box<dyn Error>>
 {
@@ -761,7 +795,7 @@ fn a_chat_is_kept_by_what_goes_on_in_it_and_ends_otherwise() -> Result<(), Box<d
         home: Home::at(company.home.path()),
     };
     assert!(!chat.runs(DEV)?);
-    let running = company.claude(&[]);
+    let mut running = company.claude(&[]);
     let pid = running.0.id();
     let record = company.path(&format!(".claude/sessions/{pid}.json"));
     let own: SessionRecord = serde_json::from_slice(&fs::read(&record)?)?;
@@ -798,22 +832,21 @@ fn a_chat_is_kept_by_what_goes_on_in_it_and_ends_otherwise() -> Result<(), Box<d
     assert_ne!(keeps()?, "", "a person's stop");
     fs::write(&transcript, typed(11))?;
 
-    let started = |call: &str, command: &str, ago: i64| {
-        let at = minutes(ago);
-        let kept = company.path(&format!(".cache/co/long-run/{CLAUDE}/{call}"));
+    running.told(STARTS);
+    let began = Timestamp::now();
+    let started = |command: &str, at: Timestamp| {
+        let kept = company.path(&format!(".cache/co/long-run/{CLAUDE}/toolu_1"));
         Company::write(
             &kept,
             &format!(r#"{{"command":"{command}","folder":"/w","start":"{at}"}}"#),
         );
     };
-    started("toolu_before", "make all", 60);
-    assert_eq!(keeps()?, "", "an earlier process of the chat started it");
     for wait in [
         "/c/bin/co msg wait",
         "cd /c && bin/co msg wait < /dev/null",
         "cd /c; bin/co msg wait --stop; exec bin/co msg wait",
     ] {
-        started("toolu_wait", wait, -1);
+        started(wait, began);
         assert_eq!(keeps()?, "", "{wait}");
     }
     for more in [
@@ -822,16 +855,20 @@ fn a_chat_is_kept_by_what_goes_on_in_it_and_ends_otherwise() -> Result<(), Box<d
         "co msg wait --stop",
         "co msg send dev-2 wait",
         "sh co msg wait",
+        "make all",
     ] {
-        started("toolu_more", more, -1);
+        started(more, began);
         assert_eq!(keeps()?, "a command runs in its background", "{more}");
     }
-    fs::remove_file(company.path(&format!(".cache/co/long-run/{CLAUDE}/toolu_more")))?;
-    started("toolu_now", "make all", -1);
-    assert_eq!(keeps()?, "a command runs in its background");
-    let ended = r#"{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-17T10:50:00.000Z","content":"<tool-use-id>toolu_now</tool-use-id>\n<status>completed</status>"}"#;
-    fs::write(&transcript, format!("{}{ended}\n", typed(11)))?;
-    assert_eq!(keeps()?, "");
+    started("make all", began - SignedDuration::from_mins(1));
+    assert_eq!(keeps()?, "", "the process that runs is another command's");
+    started("make all", began);
+    running.told("end");
+    assert_eq!(
+        keeps()?,
+        "",
+        "it ended, and no line of the transcript says so"
+    );
 
     chat.end(DEV)?;
     assert!(!chat.runs(DEV)?);
