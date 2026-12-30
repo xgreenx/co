@@ -18,7 +18,10 @@ use co_review::{
     free::FreeRoute,
     merge::FilesRoute,
     settled::SettledStates,
-    state::StateRoute,
+    state::{
+        OpenRoute,
+        StateRoute,
+    },
 };
 use co_store::roster::StartedPrograms;
 use co_watch::{
@@ -199,6 +202,7 @@ impl Common<'_> {
             Arc::new(Served::<EachMovesRoute, _>::of(moves, identify.clone())),
             Arc::new(Served::<AlsoChangedRoute, _>::of(also, identify.clone())),
             Arc::new(Served::<StateRoute, _>::of(states, identify.clone())),
+            Arc::new(Served::<OpenRoute, _>::of(self.states(), identify.clone())),
             Arc::new(Served::<FilesRoute, _>::of(files, identify.clone())),
             Arc::new(Served::<CrowdRoute, _>::of(
                 self.crowd.clone(),

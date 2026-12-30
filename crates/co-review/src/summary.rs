@@ -11,6 +11,7 @@ use co_store::{
     order::Subtask,
     task::{
         Summary,
+        Task,
         Tasks,
     },
 };
@@ -39,17 +40,24 @@ impl SummaryOf {
         let words: Vec<&str> = named.split_whitespace().collect();
         let task = tasks.load(task_id.as_str())?;
         let row = Company::one_row(task_id, &*tasks.plan(&task.id)?, &words)?;
-        let summary = task.summaries.get(row.id()).ok_or_else(|| {
+        let row = Subtask {
+            task: task_id.clone(),
+            row: row.id().to_owned(),
+        };
+        let summary = SummaryOf::of(&task, &row).ok_or_else(|| {
             Refusal::new(format!(
                 "nobody wrote a summary of row {} of {task_id}.",
-                row.id()
+                row.row
             ))
         })?;
-        Ok(SummaryOf {
-            row: Subtask {
-                task: task_id.clone(),
-                row: row.id().to_owned(),
-            },
+        Ok(summary)
+    }
+
+    /// That of `row` of `task`; none where nobody wrote one.
+    pub fn of(task: &Task, row: &Subtask) -> Option<SummaryOf> {
+        let summary = task.summaries.get(&row.row)?;
+        Some(SummaryOf {
+            row: row.clone(),
             by: task.names.get(&summary.by).unwrap_or(&summary.by).clone(),
             summary: summary.clone(),
         })

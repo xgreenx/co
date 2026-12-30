@@ -217,6 +217,10 @@ use co_review::{
         PieceAsk,
         PieceRoute,
     },
+    state::{
+        OpenRequest,
+        OpenRoute,
+    },
 };
 use co_store::{
     log::LogRow as _,
@@ -341,6 +345,8 @@ struct Queue {
     /// The files that a take asked about, and who changes their functions.
     begun: Option<NamedFiles>,
     also: AlsoChanged,
+    /// How far each open request is.
+    requests: Vec<OpenRequest>,
 }
 
 /// The line of a next piece.
@@ -366,6 +372,7 @@ enum Written {
     Decisions(DecisionsAsk),
     Message(Outgoing),
     Approved(PullRequestRef),
+    Requests(Vec<PullRequestRef>),
     Resolution(Resolve),
     Shown(MessageId),
     Read(Vec<MessageId>),
@@ -652,6 +659,11 @@ impl Case {
                 }
                 (PointRoute::NAME, Some(Written::Point(point)), _) => {
                     Answer::of(&if point.waits { Pointing::Soon } else { Pointing::UnderWay })
+                }
+                (OpenRoute::NAME, Some(Written::Requests(asked)), _) => {
+                    let mut open = taken.1.lock().expect("the queue").requests.clone();
+                    open.retain(|one| asked.contains(&one.request));
+                    Answer::of(&open)
                 }
                 (FilesRoute::NAME, ..) => Answer::of(&taken.1.lock().expect("the queue").settings),
                 (ShowRoute::NAME, Some(Written::Shown(id)), _) => Answer::of(&word(id, "local_team-lead")),

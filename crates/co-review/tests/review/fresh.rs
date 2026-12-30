@@ -52,6 +52,7 @@ use co_review::{
         Due,
         EndedRow,
         FreshStart,
+        OpenRow,
         Over,
         Tells,
     },
@@ -841,6 +842,24 @@ fn a_summary_of_each_row_worked_on_ends_the_conversation() -> Outcome {
     ] {
         assert!(first.contains(&told), "{first}");
     }
+    let open = |row: &str, waits: Option<&str>| -> Outcome<String> {
+        let open = OpenRow {
+            row: format!("{}/{row}", desk.task).parse()?,
+            waits: waits.map(str::to_owned),
+            requests: Vec::new(),
+            summary: Some("The lock is built.\nThe key is not.".to_owned()),
+        };
+        let due = Due {
+            open: vec![open],
+            ..summed.clone()
+        };
+        Ok(due.begins())
+    };
+    let whole =
+        "you can go on with it; how far it is:\n  The lock is built.\n  The key is not.";
+    assert!(open("A", None)?.ends_with(whole));
+    assert!(!open("A", Some("its review"))?.contains("The lock"));
+    assert!(!open("F", None)?.contains("The lock"), "its take prints it");
     let read = SummaryOf::read(&**desk.store(), desk.id(), "A")?.to_string();
     assert!(read.ends_with(":\nThe lock is built."), "{read}");
     Ok(())

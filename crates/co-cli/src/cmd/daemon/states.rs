@@ -25,6 +25,8 @@ use co_review::{
         Head,
         Kept,
         OldReads,
+        OpenRequest,
+        OpenRoute,
         Partly,
         Remembered,
         State,
@@ -74,6 +76,25 @@ impl Answer<StateRoute> for States {
             at: state.at,
             head: Some(Head::from(&state.standing.ci)),
         }))
+    }
+}
+
+impl Answer<OpenRoute> for States {
+    fn answer(
+        &self,
+        _: &Asking,
+        asked: Vec<PullRequestRef>,
+    ) -> Result<Vec<OpenRequest>, Refusal> {
+        let told = self.standings.told();
+        let open = asked.into_iter().filter_map(|request| {
+            let standing = told.of(&request).filter(|standing| standing.open())?;
+            Some(OpenRequest {
+                next: self.movers.mover(&request),
+                files: standing.files(),
+                request,
+            })
+        });
+        Ok(open.collect())
     }
 }
 
