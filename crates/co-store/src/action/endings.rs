@@ -35,7 +35,7 @@ use crate::{
     task::{
         LoadError,
         Task,
-        Tasks as _,
+        Tasks,
     },
 };
 
@@ -253,13 +253,13 @@ impl Action {
     /// no longer what this one knew.
     pub fn is_anothers(
         &self,
-        store: &ReadStore,
+        tasks: &impl Tasks,
         session: &str,
     ) -> Result<bool, LoadError> {
         let Act::Work(row) = &self.act else {
             return Ok(false);
         };
-        let task = match store.shared(row.task.as_str()) {
+        let task = match tasks.shared(row.task.as_str()) {
             Err(LoadError::NoTask { .. }) => return Ok(false),
             task => task?,
         };

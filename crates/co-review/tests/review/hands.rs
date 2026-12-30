@@ -1223,12 +1223,18 @@ fn a_member_names_no_conversation_of_another() -> Outcome {
         desk.hire(key, "developer", "claude")?;
     }
     let taken = Taken {
+        role: "developer".to_owned(),
         member: "local_dev-one".to_owned(),
         name: "dev-one".to_owned(),
-        ..takes("Menu")
+        row: "Menu".to_owned(),
+        repos: Vec::new(),
+        word: None,
+        leaves: None,
+        said: TakeSaid::default(),
     };
     desk.write_as("dev-one", taken)?;
     let mut case = Case::of(desk)?;
+    case.runs = Some("c-1");
     let adds = |case: &Case, key: &str, begins| -> Outcome<Result<(), NotHanded>> {
         case.adds(key, "staff/events.jsonl", &line(key, begins)?.line()?)
     };

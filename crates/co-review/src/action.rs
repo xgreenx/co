@@ -34,13 +34,6 @@ impl Company<'_> {
                 given.push(action);
             }
         }
-        let store = self.store.reading();
-        let mut anothers: Vec<Action> = Vec::new();
-        for action in store.roster()?.known_to(session, conversation) {
-            if action.is_anothers(store, session)? {
-                anothers.push(action.clone());
-            }
-        }
         self.store.write(|write| {
             let roster: Roster = Roster::of(write)?;
             let keeps_one = |role: &str| [MANAGER, TEAM_LEAD].contains(&role);
@@ -55,8 +48,12 @@ impl Company<'_> {
             {
                 return Ok(());
             }
-            let mut actions = roster.known_to(session, conversation).to_vec();
-            actions.retain(|action| !anothers.contains(action));
+            let mut actions: Vec<Action> = Vec::new();
+            for action in roster.known_to(session, conversation) {
+                if !action.is_anothers(write, session)? {
+                    actions.push(action.clone());
+                }
+            }
             for action in &given {
                 if !actions.contains(action) {
                     actions.push(action.clone());

@@ -480,7 +480,7 @@ impl<C: Chats> Exchange<C> {
     ) -> Result<Vec<Action>, Refusal> {
         let mut own = Vec::new();
         for action in roster.known_to(session, conversation) {
-            let anothers = action.is_anothers(self.store.reading(), session);
+            let anothers = action.is_anothers(&**self.store.reading(), session);
             if !anothers.map_err(Refusal::of)? {
                 own.push(action.clone());
             }
