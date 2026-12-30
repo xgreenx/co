@@ -3,7 +3,10 @@
 //! next, with nobody typing a state.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs,
     os::unix::fs::symlink,
     path::Path,
@@ -127,6 +130,7 @@ use co_watch::{
         ResolvedTold,
     },
     rowfree::TakesBack as _,
+    waitends::Staying as _,
 };
 use jiff::Timestamp;
 use serde::{
@@ -601,6 +605,34 @@ impl Questions for Room {
             nobody: Vec::new(),
         }
     }
+}
+
+/// The daemon's own company hears of the question that a member asked about its row. Break: let it know no moves, and no
+/// wait of a member ends for the daemon.
+#[test]
+fn the_daemon_knows_until_when_a_member_stays_with_its_row() {
+    let case = Case::new();
+    let row = "| Fee: its part | free (developer) | | 1 | open |\n";
+    let plan = format!(
+        "| task | owner | after | points | state |\n|---|---|---|---|---|\n{row}"
+    );
+    assert_eq!(case.plans(&plan).code, Some(0));
+    case.takes("dev-2", "Fee");
+    let ends = || case.duty.offers.ends().expect("the waits").ends;
+    assert_eq!(ends(), BTreeSet::new());
+    let about = format!("{}/Fee", case.task);
+    case.co(
+        "dev-2",
+        &[
+            "ask",
+            &about,
+            "May the fee be zero?",
+            "--why",
+            "Two readings.",
+        ],
+    );
+    let members: Vec<String> = ends().into_iter().map(|(_, member)| member).collect();
+    assert_eq!(members, ["local_dev-2"]);
 }
 
 /// Breaks: offer a row that waits; keep a row for the member who is gone; hold a row past the answer or the merge it waits
