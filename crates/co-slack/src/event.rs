@@ -181,26 +181,41 @@ struct Attachment {
     title: Option<String>,
     title_link: Option<String>,
     text: Option<String>,
+    #[serde(default)]
+    fields: Vec<Known<Field>>,
+    #[serde(default)]
+    blocks: Vec<Known<Block>>,
     /// The same in plain words.
     fallback: Option<String>,
+}
+
+/// A line of an attachment's table.
+#[derive(Deserialize)]
+struct Field {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    value: String,
 }
 
 impl Attachment {
     fn lines(&self) -> Vec<&str> {
         let parts = [&self.pretext, &self.title, &self.title_link, &self.text];
+        let fields = self.fields.iter().filter_map(Known::read);
+        let blocks = self.blocks.iter().filter_map(Known::read);
         let is_there = |line: &&str| !line.trim().is_empty();
         let lines: Vec<&str> = parts
             .into_iter()
             .filter_map(Option::as_deref)
+            .chain(fields.flat_map(|field| [field.title.as_str(), &field.value]))
+            .chain(blocks.flat_map(Block::lines))
             .filter(is_there)
             .collect();
         match lines.is_empty() {
-            true => self
-                .fallback
-                .as_deref()
-                .filter(is_there)
-                .into_iter()
-                .collect(),
+            true => {
+                let fallback = self.fallback.as_deref().filter(is_there);
+                fallback.into_iter().collect()
+            }
             false => lines,
         }
     }

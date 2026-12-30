@@ -649,7 +649,10 @@ const CHANNEL: Reply = Reply(
     "",
     r#"{"ok":true,"has_more":true,"messages":[
         {"type":"message","bot_id":"B0X","text":"","ts":"1760000007.000100","blocks":[7],
-         "attachments":[{"title":"Build 7 failed","title_link":"https://ci.example/7","text":"exit 1"}]},
+         "attachments":[{"title":"Build 7 failed","title_link":"https://ci.example/7","text":"exit 1",
+                         "fields":[{"title":"Branch","value":"main","short":true}],
+                         "blocks":[{"type":"section","text":{"type":"mrkdwn","text":"See the log"}},{"type":"divider"}]},
+                        {"fallback":"In plain words"}]},
         {"type":"message","user":"U0CAT","text":"The door &amp; the lock","ts":"1760000006.000100",
          "files":[{"name":"door.png"}]},
         {"type":"message","user":"U0ADA","app_id":"A0X","text":"Merge it","ts":"1760000005.000100"},
@@ -669,7 +672,7 @@ fn what_stands_in_no_thread_brings_what_its_channel_said_just_before() {
         },
         said(
             Before::Program,
-            "Build 7 failed\nhttps://ci.example/7\nexit 1",
+            "Build 7 failed\nhttps://ci.example/7\nexit 1\nBranch\nmain\nSee the log\nIn plain words",
             7,
         ),
     ];
