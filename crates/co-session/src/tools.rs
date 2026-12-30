@@ -50,9 +50,12 @@ struct Delta {
 
 /// A server that a session did not reach.
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Failed {
     name: String,
     error: Option<String>,
+    /// Some failures have this alone.
+    error_code: Option<String>,
 }
 
 impl Delta {
@@ -105,13 +108,19 @@ impl Transcript {
         Ok(listed)
     }
 
-    /// What `server` answered when the session last failed to reach it. None where no entry says it.
+    /// What `server` answered when the session last failed to reach it, or the failure's code where it has no words. None
+    /// where no entry says it since the session last had the server's tools.
     pub fn failure_of(&self, server: &str) -> io::Result<Option<String>> {
+        let prefix = format!("mcp__{server}__");
         for delta in self.listings()? {
-            let failed = delta?.failed_mcp_servers;
-            if let Some(failed) = failed.into_iter().find(|failed| failed.name == server)
-            {
-                return Ok(failed.error);
+            let delta = delta?;
+            let came = delta.has(&prefix) == Some(true);
+            let mut failures = delta.failed_mcp_servers.into_iter();
+            if let Some(failed) = failures.find(|failed| failed.name == server) {
+                return Ok(failed.error.or(failed.error_code));
+            }
+            if came {
+                break;
             }
         }
         Ok(None)

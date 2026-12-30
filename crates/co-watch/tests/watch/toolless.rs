@@ -115,13 +115,13 @@ const WENT: &str = r#""removedNames":["mcp__till__open"]"#;
 const REFUSED: &str =
     r#""failedMcpServers":[{"name":"till","errorCode":"503","error":"100 are open"}]"#;
 
-/// Breaks: tell at the first pass that misses the tool, or at each; tell of each member alone; leave out what the
-/// server answered; tell of one whose transcript lists no tools yet.
+/// Breaks: tell at the first pass that misses the tool, or at each; tell of each member alone; read what the
+/// server answered from the last member alone; tell of one whose transcript lists no tools yet.
 #[test]
 fn a_lead_hears_once_of_a_server_with_every_member_that_lacks_its_tools() {
     let mut shop = Shop::open();
     assert_eq!(shop.pass(), [], "nothing listed yet");
-    shop.add("bert", &listed(REFUSED));
+    shop.add("bert", &listed(r#""addedNames":["WebSearch"]"#));
     assert_eq!(shop.after(&listed(REFUSED)), [], "it may be late");
 
     let tells = shop.pass();

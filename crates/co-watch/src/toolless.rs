@@ -1,6 +1,9 @@
 //! Members whose session lacks the tools of a server that each member is given: a team lead hears of a server once, with
 //! every member that still lacks its tools a pass later and with what the server answered, and once more only after no
 //! member lacked them. A server answers seconds after a session began, so what the first pass misses may only be late.
+//!
+//! A session at rest lists what it had when it stopped. While one that lacked the tools rests, a server that was mended
+//! and fails again is not told anew.
 
 use std::{
     collections::{
@@ -117,14 +120,13 @@ impl<S: Staffed + Send + 'static, G: Given + Send + 'static> Duty for Toolless<S
                 }
             }
             let mut heard = before.values().any(|kept| kept.get(&server) == Some(&true));
-            let still: Vec<_> = lacking
+            let still: Vec<(&str, &Transcript)> = lacking
                 .iter()
                 .filter(|(member, _)| missed(member).is_some())
+                .map(|(member, transcript)| (member.as_str(), *transcript))
                 .collect();
-            if !heard && let Some((_, latest)) = still.last() {
-                let names: Vec<&str> =
-                    still.iter().map(|(member, _)| member.as_str()).collect();
-                tells.push(lacks(&server, &names, latest));
+            if !heard && !still.is_empty() {
+                tells.push(lacks(&server, &still));
                 heard = true;
             }
             for (member, _) in lacking {
@@ -138,12 +140,15 @@ impl<S: Staffed + Send + 'static, G: Given + Send + 'static> Duty for Toolless<S
     }
 }
 
-/// The word that `members` lack the tools of `server`, with what it answered the session of `transcript`.
-fn lacks(server: &str, members: &[&str], transcript: &Transcript) -> Tell {
-    let answer = transcript.failure_of(server).unwrap_or_else(|error| {
-        tracing::warn!(%error, path = %transcript.path().display(), "co daemon: a server's answer does not read");
-        None
+/// The word that `members` lack the tools of `server`, with the answer of the last of their sessions that names one.
+fn lacks(server: &str, members: &[(&str, &Transcript)]) -> Tell {
+    let answer = members.iter().rev().find_map(|(_, transcript)| {
+        transcript.failure_of(server).unwrap_or_else(|error| {
+            tracing::warn!(%error, path = %transcript.path().display(), "co daemon: a server's answer does not read");
+            None
+        })
     });
+    let names: Vec<&str> = members.iter().map(|(member, _)| *member).collect();
     let why = answer.map_or_else(
         || "Their transcripts name no error of it".to_owned(),
         |answer| format!("It answered: `{}`", answer.replace('`', "'")),
@@ -154,7 +159,7 @@ fn lacks(server: &str, members: &[&str], transcript: &Transcript) -> Tell {
             "**No tool of `{server}` in the sessions of {}**, which `wake.toml` gives each member. {why}. Mend the \
              server: a session reaches it again by itself or at its next start. You hear of it again only after every \
              session had its tools.",
-            members.join(", ")
+            names.join(", ")
         ),
         Wake::Now,
     )
