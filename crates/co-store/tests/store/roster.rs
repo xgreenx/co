@@ -283,6 +283,7 @@ fn a_conversation_knows_what_its_newest_line_says() {
             session: chat.to_owned(),
             conversation: conversation.to_owned(),
             actions: rows.iter().map(|row| action(row)).collect(),
+            begun: false,
         })
     };
     let in_chat =
@@ -356,6 +357,7 @@ fn a_later_take_moves_nothing_that_was_known_before() {
             session: chat.to_owned(),
             conversation: conversation.to_owned(),
             actions: rows.iter().map(|row| action(row)).collect(),
+            begun: false,
         })
     };
     let log = [

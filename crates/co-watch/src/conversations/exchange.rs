@@ -159,6 +159,9 @@ pub struct Exchange<C> {
     pub build: Build,
     /// The chats.
     pub chats: C,
+    /// The folders in the home's cache that hold a file or a folder for each conversation, by its name: what the hooks know of
+    /// it. That moves with the conversation, or the next one would pass for having read what this one did.
+    pub noted: Vec<&'static str>,
     /// Rings when a chat's next piece begins.
     pub rung: BellNews,
     /// Whether the last pass left a chat that something keeps as it is.
@@ -244,19 +247,16 @@ impl Conversations {
         })
     }
 
-    /// Puts the conversation that lies in the chat of `session` into the store. One that lies there under the same action steps
-    /// aside.
-    fn put_away(&self, session: &str, one: &Move, now: Timestamp) -> Result<(), Refusal> {
-        let to = match &one.kept_by {
+    /// Where the conversation goes that lies in the chat of `session`.
+    fn place_of(&self, session: &str, one: &Move) -> PathBuf {
+        match &one.kept_by {
             Some(action) => self.stored(action),
             None => {
                 let began = Timestamp::from(one.at).as_millisecond();
                 let folder = self.stored.join(UNNAMED).join(session);
                 folder.join(format!("{began}.jsonl"))
             }
-        };
-        to.step_aside(now)?;
-        one.file.move_to(&to)
+        }
     }
 
     /// Whether the cache holds the long conversation in `transcript` no more, so that a new one costs less.
@@ -269,25 +269,36 @@ impl Conversations {
     }
 
     /// Has the conversation of `action` lie in the store, where one is there to go on in, and says what it knows with `action`,
-    /// first what it is kept by.
+    /// first what it is kept by, and whether the daemon began it.
     fn ready(
         &self,
         roster: &Roster,
         action: &Action,
         now: Timestamp,
-    ) -> Result<Vec<Action>, Refusal> {
-        let given = roster.given();
-        let kept_by = given.get(action).unwrap_or(action);
-        let stored = self.stored(kept_by);
+    ) -> Result<(Vec<Action>, bool), Refusal> {
+        // An action may stand in several: the one that was laid there last goes on.
+        let kept = roster
+            .kept_by(action)
+            .map(|first| (first, self.stored(first)));
+        let kept = kept.filter(|(_, stored)| stored.is_file());
+        let last = |(_, stored): &(&Action, PathBuf)| {
+            fs::metadata(stored).and_then(|file| file.modified()).ok()
+        };
+        let (mut kept_by, mut stored) = kept
+            .max_by_key(last)
+            .unwrap_or_else(|| (action, self.stored(action)));
         if !stored.is_file() {
             // A chat that began an empty one left it under its former name.
             let left = roster.holding(action).into_iter().find(|one| !one.runs);
             if let Some(left) = left
+                && let Some(first) =
+                    roster.known_to(left.session, left.conversation).first()
                 && let Ok(id) = left.conversation.parse()
                 && let Some(transcript) =
                     Transcript::of_session(&self.home.claude_projects(), &id)
                         .map_err(Refusal::of)?
             {
+                (kept_by, stored) = (first, self.stored(first));
                 transcript.path().move_to(&stored)?;
             }
         }
@@ -295,16 +306,16 @@ impl Conversations {
             stored.step_aside(now)?;
         }
         if !stored.is_file() {
-            return Ok(vec![action.clone()]);
+            return Ok((vec![action.clone()], true));
         }
-        let others = given.iter().filter(|(_, first)| *first == kept_by);
-        let mut known = vec![kept_by.clone()];
-        for one in others.map(|(one, _)| one).chain([action]) {
+        let (known, begun) = roster.content(kept_by);
+        let mut known = known.to_vec();
+        for one in [kept_by, action] {
             if !known.contains(one) {
                 known.push(one.clone());
             }
         }
-        Ok(known)
+        Ok((known, begun))
     }
 
     /// Lays the conversation that `kept_by` keeps under the chat's name, else a new one that begins as `begins` says.
@@ -329,7 +340,50 @@ impl Conversations {
     }
 }
 
+/// One way or the other between a chat and the store.
+#[derive(Clone, Copy, Debug)]
+enum Way {
+    Away,
+    Back,
+}
+
 impl<C: Chats> Exchange<C> {
+    /// Moves what the hooks know of the conversation in the chat of `one` beside the one in the store at `stored`, or back. It
+    /// goes before the conversation, so after a stop in between too little is known of one, never what another one read.
+    fn notes(&self, one: &Move, stored: &Path, way: Way) -> Result<(), Refusal> {
+        for folder in &self.noted {
+            let here = self.home.cache(folder).join(&one.conversation);
+            let there = stored.with_extension(folder.replace('/', "-"));
+            let (from, to) = match way {
+                Way::Away => (here, there),
+                Way::Back => (there, here),
+            };
+            let moved = || -> io::Result<()> {
+                if !from.exists() {
+                    return Ok(());
+                }
+                match fs::symlink_metadata(&to) {
+                    Ok(old) if old.is_dir() => fs::remove_dir_all(&to)?,
+                    Ok(_) => fs::remove_file(&to)?,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
+                if let Some(parent) = to.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::rename(&from, &to)
+            };
+            moved().map_err(|error| {
+                Refusal::new(format!(
+                    "{} was not moved to {}: {error}",
+                    from.display(),
+                    to.display()
+                ))
+            })?;
+        }
+        Ok(())
+    }
+
     /// Begins the exchange of the chat of `next`; none where its conversation knows the action already, or where it said nothing
     /// yet.
     fn begin(
@@ -377,12 +431,13 @@ impl<C: Chats> Exchange<C> {
         let mut kept_by = known.first().cloned();
         if !written {
             let stays = known.contains(&one.action);
-            let actions = if stays {
+            let (actions, begun) = if stays {
                 // It goes on in the chat, and what lies in the store under its action is older.
                 if let Some(kept_by) = &kept_by {
                     conversations.stored(kept_by).step_aside(now)?;
                 }
-                known.to_vec()
+                let begun = known.first().is_some_and(|first| roster.content(first).1);
+                (known.to_vec(), begun)
             } else {
                 if one.file.exists() {
                     if let Some(why) = self.chats.keeps(session)? {
@@ -394,7 +449,11 @@ impl<C: Chats> Exchange<C> {
                         return Ok(None);
                     }
                     self.chats.end(session)?;
-                    conversations.put_away(session, one, now)?;
+                    let stored = conversations.place_of(session, one);
+                    // One that lies there under the same action is older.
+                    stored.step_aside(now)?;
+                    self.notes(one, &stored, Way::Away)?;
+                    one.file.move_to(&stored)?;
                 }
                 conversations.ready(&roster, &one.action, now)?
             };
@@ -410,9 +469,11 @@ impl<C: Chats> Exchange<C> {
                 session: session.to_owned(),
                 conversation: one.conversation.clone(),
                 actions,
+                begun,
             });
+            let exchanged = [began, holds];
             self.store
-                .write(|write| write.add_rows(&[began, holds], "exchanged"))?;
+                .write(|write| write.add_rows(&exchanged, "exchanged"))?;
         }
         let kept_by = kept_by.as_ref().unwrap_or(&one.action);
         if !one.file.exists() {
@@ -421,6 +482,7 @@ impl<C: Chats> Exchange<C> {
                     "a process of the chat came up while no conversation lay in it",
                 ));
             }
+            self.notes(one, &conversations.stored(kept_by), Way::Back)?;
             conversations.lay(session, one, kept_by, || self.begins(one, now))?;
         } else if conversations.stored(kept_by).is_file() {
             return Err(Refusal::new(format!(

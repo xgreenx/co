@@ -6,6 +6,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    ops::Not,
 };
 
 use co_core::At;
@@ -29,6 +30,10 @@ pub struct Holds {
     pub conversation: String,
     /// The actions. The content is kept by the first one, wherever it lies.
     pub actions: Vec<Action>,
+    /// Whether the daemon began the conversation, empty, for the action. A line of what a member took says nothing of what the
+    /// conversation held before.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub begun: bool,
 }
 
 /// A conversation that knows an action.
@@ -67,6 +72,8 @@ pub(crate) struct Holdings {
     /// All that each content knows, by the first of its actions, which it is kept by. Of two that begin with the same one the
     /// newer counts.
     contents: BTreeMap<Action, Vec<Action>>,
+    /// Those of them that the daemon began, as their newest lines say.
+    begun: BTreeSet<Action>,
     /// How many lines were read.
     lines: usize,
 }
@@ -76,6 +83,10 @@ impl Holdings {
         self.lines += 1;
         if let Some(first) = holds.actions.first() {
             self.contents.insert(first.clone(), holds.actions.clone());
+            match holds.begun {
+                true => self.begun.insert(first.clone()),
+                false => self.begun.remove(first),
+            };
         }
         let before = self.known.remove(&holds.conversation);
         let before = before.filter(|one| one.holds.session == holds.session);
@@ -155,6 +166,13 @@ impl Roster {
         let contents = self.holdings.contents.iter();
         let know = contents.filter(move |(_, known)| known.contains(action));
         know.map(|(first, _)| first)
+    }
+
+    /// All that the content knows which `first` keeps, and whether the daemon began it.
+    pub fn content(&self, first: &Action) -> (&[Action], bool) {
+        let known = self.holdings.contents.get(first);
+        let known = known.map(Vec::as_slice).unwrap_or_default();
+        (known, self.holdings.begun.contains(first))
     }
 
     /// What `conversation` knows in the chat of `session`.

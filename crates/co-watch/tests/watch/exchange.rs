@@ -140,6 +140,7 @@ impl Case {
             home: at,
             build: Build::at(build.path()),
             chats: chats.clone(),
+            noted: vec!["co/seen"],
             rung: Bell::hung().1,
             waits: false,
         };
@@ -194,7 +195,7 @@ impl Case {
     /// What the worker's conversation knows by the staff log.
     fn knows(&self) -> Outcome<Vec<String>> {
         let roster = self.folder.store().reading().roster()?;
-        let known = roster.actions_of(WORKER.session);
+        let known = roster.known_to(WORKER.session, WORKER.conversation);
         Ok(known.iter().map(Action::to_string).collect())
     }
 }
@@ -207,14 +208,17 @@ fn found(path: &Path) -> Outcome<(String, u64)> {
 const BELL: &str = "developer/work/T-0001/Bell";
 
 /// The worker begins a new row, and goes back to the first one. Breaks: copy a conversation; lay it under another name; leave
-/// the staff log without what the chat knows now; start the chat twice, or before its conversation lies there; or forget which
-/// conversation a row had.
+/// the staff log without what the chat knows now; start the chat twice, or before its conversation lies there; forget which
+/// conversation a row had; or have the new one pass for having read what the first did.
 #[test]
 fn a_chat_goes_to_a_new_row_and_comes_back() -> Outcome {
     let mut case = Case::open()?;
     let talk = found(&case.file())?;
+    let seen = case.duty.home.cache("co/seen").join(WORKER.conversation);
+    fs::write(&seen, "what it read")?;
     case.next(BELL)?;
     let tells = case.pass(NOW)?;
+    assert!(!seen.exists(), "the new one read nothing");
     let [tell] = &tells[..] else {
         return Err(format!("{tells:?}").into());
     };
@@ -234,11 +238,16 @@ fn a_chat_goes_to_a_new_row_and_comes_back() -> Outcome {
         .replace("{at}", "2026-12-17T12:10:00.000Z");
     assert_eq!(fs::read_to_string(case.file())?, begins);
     assert_eq!(case.knows()?, [BELL]);
+    let roster = case.folder.store().reading().roster()?;
+    let begun =
+        |action: &str| -> Outcome<bool> { Ok(roster.content(&action.parse()?).1) };
+    assert!(begun(BELL)? && !begun(WORKER.action)?);
     assert_eq!(case.pass("2026-12-17T12:11:00Z")?, []);
 
     case.next(WORKER.action)?;
     assert_eq!(case.pass("2026-12-17T12:20:00Z")?.len(), 1);
     assert_eq!(found(&case.file())?, talk);
+    assert_eq!(fs::read_to_string(&seen)?, "what it read");
     assert_eq!(fs::read_to_string(case.stored(BELL)?)?, begins);
     assert!(!case.stored(WORKER.action)?.exists());
     assert_eq!(case.knows()?, [WORKER.action]);

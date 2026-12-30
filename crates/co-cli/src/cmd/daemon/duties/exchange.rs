@@ -4,10 +4,16 @@ use co_core::Refusal;
 use co_watch::conversations::exchange::Exchange;
 
 use super::Starting;
-use crate::cmd::daemon::{
-    common::Common,
-    exchanging::LiveChats,
-    serves::Serves,
+use crate::cmd::{
+    daemon::{
+        common::Common,
+        exchanging::LiveChats,
+        serves::Serves,
+    },
+    hook::{
+        lines,
+        seen,
+    },
 };
 
 impl Starting<'_> {
@@ -35,6 +41,7 @@ impl Starting<'_> {
                 hearing: Arc::clone(hearing),
                 home: daemon.home.clone(),
             },
+            noted: vec![seen::SEEN, lines::TOLD],
             rung: next_heard.clone(),
             waits: false,
         })
