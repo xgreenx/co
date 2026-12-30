@@ -67,7 +67,6 @@ use co_messages::{
     },
     members::{
         KeptStaff,
-        Members,
         Sits,
     },
     messages::{
@@ -1093,17 +1092,16 @@ impl SeatTakes {
         let Some(action) = self.action(member, act) else {
             return (None, false);
         };
-        match self.staff.members() {
-            Ok(Members { roster, .. }) => {
-                let names = self.board.seats(change).unwrap_or_default().names(change);
-                let (action, moves) = has.place(&roster, member, (&names, action));
-                (Some(action), moves && goes_there)
-            }
-            Err(error) => {
-                tracing::warn!(%error, member, "the conversation of a review is not known");
-                (Some(action), false)
-            }
-        }
+        let names = self.board.seats(change).unwrap_or_default().names(change);
+        // It waits for the staff as it is now: the chat may have come there a moment ago.
+        let place = self
+            .staff
+            .read(|_, roster| has.place(roster, member, (&names, action.clone())));
+        let (action, moves) = place.unwrap_or_else(|error| {
+            tracing::warn!(%error, member, "the conversation of a review is not known");
+            (action, false)
+        });
+        (Some(action), moves && goes_there)
     }
 
     /// What the conversation that `runs` tells was begun for, where that is a review: the change, by the name that its seats
@@ -1128,19 +1126,26 @@ impl SeatTakes {
         member: &str,
         runs: &dyn TellsConversation,
     ) -> Result<bool, Refusal> {
-        let roster = self.staff.members()?.roster;
-        let running = roster.running.get(member).map(|one| &one.conversation);
-        if running.is_none() || runs.conversation(&roster).as_ref() != running {
-            return Ok(false);
-        }
-        let chats = Exchanges::chats(&self.sends.settings.now(), &roster);
-        Ok(chats.map_err(Refusal::of)?.contains(member))
+        let set = self.sends.settings.now();
+        self.staff.read(|_, roster| {
+            let running = roster.running.get(member).map(|one| &one.conversation);
+            if running.is_none() || runs.conversation(roster).as_ref() != running {
+                return Ok(false);
+            }
+            let chats = Exchanges::chats(&set, roster).map_err(Refusal::of)?;
+            Ok(chats.contains(member))
+        })?
     }
 
     /// Whether the chat of `member`, who has a seat since `since`, came to its conversation after that; told once of each.
     fn arrived(&self, member: &str, since: At) -> bool {
-        let staff = self.staff.members().ok();
-        staff.is_some_and(|staff| self.board.arrived(&staff.roster, member, since))
+        let arrived = self
+            .staff
+            .read(|_, roster| self.board.arrived(roster, member, since));
+        arrived.unwrap_or_else(|error| {
+            tracing::warn!(%error, member, "whether a chat came to its review is not known");
+            false
+        })
     }
 
     /// Forgets that the chat of `member` came to its conversation, as a take noted it, and gives when that began: its next take is

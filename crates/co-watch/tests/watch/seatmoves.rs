@@ -8,7 +8,12 @@ use std::{
     error::Error,
     fs,
     path::PathBuf,
-    sync::Arc,
+    sync::{
+        Arc,
+        mpsc,
+    },
+    thread,
+    time::Duration,
 };
 
 use co_core::{
@@ -76,6 +81,7 @@ use crate::calls::{
     NOW,
     READY,
     Seats,
+    asking,
     asks,
 };
 
@@ -283,6 +289,33 @@ impl Case {
         let name = TALKS.iter().find(|one| one.0 == session).map(|one| one.1);
         let name = name.ok_or("it is no chat of these")?;
         self.seats.taken_from(session, name, Some(URL))
+    }
+
+    /// The same, while another ask reads the staff and lets go of it only after the take began.
+    fn takes_while_read(&self, session: &str) -> Outcome<Taken> {
+        let talk = TALKS.iter().find(|one| one.0 == session).ok_or("a chat")?;
+        let (seats, staff) = (self.seats.takes(), &self.seats.duty.staff);
+        let (holding, held) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let (taking, taken) = mpsc::channel();
+        thread::scope(|scope| {
+            scope.spawn(move || {
+                staff.read(|_, _| {
+                    holding.send(()).ok();
+                    released.recv().ok();
+                })
+            });
+            held.recv()?;
+            scope.spawn(move || {
+                let runs = talk.1.to_owned();
+                let took = seats.take(&asking(session), &runs, Some(pull(URL).into()));
+                taking.send(took.map_err(|why| why.to_string())).ok();
+            });
+            // Nothing tells that the take waits for the staff: one that does not is over within this time.
+            let early = taken.recv_timeout(Duration::from_millis(300));
+            release.send(()).ok();
+            Ok(early.or_else(|_| taken.recv())??)
+        })
     }
 
     /// What waits at the review and the chat of the peer would read now.
@@ -580,6 +613,37 @@ fn a_review_taken_again_from_the_row_comes_back_to_its_own_conversation() -> Out
         assert_eq!(case.pass(7)?, []);
         assert!(!case.takes(key)?.moves, "{key} is there");
     }
+    Ok(())
+}
+
+/// The daemon takes the review for a chat right after it wrote down that the chat came to it, while others read the staff.
+/// Breaks: go by the staff as it was before the chat came, at a first look or at one that comes back to its stored
+/// conversation; or say of a chat that is at its row that it is at the review.
+#[test]
+fn a_chat_that_just_came_to_a_review_is_there_while_others_read_the_staff() -> Outcome {
+    let mut case = Case::open()?;
+    case.seats.is(FIRST, "developer", Presence::Idle);
+    case.seats.called();
+    let took = case.takes(FIRST)?;
+    assert!(took.moves);
+    assert_eq!(case.pass(1)?.len(), 1);
+    let there = case.takes_while_read(FIRST)?;
+    assert!(!there.moves, "a first look");
+    assert_eq!(there.said, took.said, "it is no ask for more time");
+
+    let back = Next {
+        session: FIRST.to_owned(),
+        action: OTHER.parse()?,
+        apart: false,
+        read: Vec::new(),
+    };
+    case.goes_on(back, 3)?;
+    let now: jiff::Timestamp = NOW.parse()?;
+    let now = now + jiff::SignedDuration::from_mins(5);
+    case.seats.desk.at(&now.to_string());
+    assert!(case.takes_while_read(FIRST)?.moves, "it is at its row");
+    assert_eq!(case.pass(6)?.len(), 1);
+    assert!(!case.takes_while_read(FIRST)?.moves, "a later look");
     Ok(())
 }
 
