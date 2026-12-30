@@ -9,6 +9,7 @@ use clap::{
 };
 use co_core::{
     DecisionId,
+    MANAGER,
     Refusal,
 };
 use co_ledger::{
@@ -283,7 +284,10 @@ impl Pen<'_> {
         let session = session.and_then(|all| all.into_iter().next());
         let session = session.as_deref().unwrap_or(member);
         let address = self.reads_of(&directory, session, row)?;
-        if directory.member(self.session) == Some(address.as_str()) {
+        let me = directory.member(self.session);
+        let is_mine =
+            |me: &str| me == address || address == MANAGER && directory.is_manager(me);
+        if me.is_some_and(is_mine) {
             return Err(Refusal::new(format!(
                 "{row} is over or yours, so the word would come to you"
             )));
