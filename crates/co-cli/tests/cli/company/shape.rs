@@ -479,7 +479,7 @@ fn a_shape_in_words_is_read_against_the_newest_files_of_the_row_s_repository() {
         ),
     );
     desk.bin().join("claude").script(&reads).expect("claude");
-    desk.words_to("arch-5").expect("an answer");
+    desk.words_to("architect").expect("an answer");
     let noted =
         |name: &str| fs::read_to_string(desk.bin().join(name)).expect("claude ran");
     assert_eq!(noted("read"), "You are an architect.");
@@ -496,11 +496,11 @@ fn a_shape_in_words_is_read_against_the_newest_files_of_the_row_s_repository() {
 #[test]
 fn an_empty_answer_counts_as_none() {
     let desk = Desk::with_oven("").with_card();
-    let told = desk.words_to("arch-5").expect("a try");
+    let told = desk.words_to("architect").expect("a try");
     assert!(told.contains("the answer was empty"), "{told}");
     let answer = printed("Fine.\\nAnother main object: none");
     fs::write(desk.bin().join("answer"), answer).expect("an answer");
-    let told = desk.words_to("arch-5").expect("an answer");
+    let told = desk.words_to("architect").expect("an answer");
     assert!(told.contains("**No other main object"), "{told}");
 }
 
