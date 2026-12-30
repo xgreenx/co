@@ -249,18 +249,7 @@ impl Takes for Task {
                 works.join(", ")
             )));
         }
-        // Whoever takes the row becomes the author of its open request.
-        let judged = self
-            .goes_with(row.id())
-            .into_iter()
-            .find(|pr| self.is_reviewer(pr, known));
-        judged.map(|pr| {
-            Refusal::new(format!(
-                "you reviewed {pr}, which goes with row {} of {}, so you can't become its author.",
-                row.id(),
-                self.id
-            ))
-        })
+        None
     }
 
     fn refused_take(

@@ -3027,6 +3027,7 @@ fn an_action_tells_its_conversation_and_how_long_the_cache_holds_it()
         session: "local_peer".to_owned(),
         conversation: LAST.to_owned(),
         actions: vec!["developer/work/T-0001/Menu".parse()?],
+        begun: false,
         given: Vec::new(),
     }))?;
     lab.called(70_000, 10)?;

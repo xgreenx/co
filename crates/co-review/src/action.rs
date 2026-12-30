@@ -61,6 +61,7 @@ impl Company<'_> {
                 session: session.clone(),
                 conversation: conversation.to_owned(),
                 actions,
+                begun: false,
                 given: new,
             });
             Ok::<_, CompanyError>(write.add_rows(&[holds], "holds")?)

@@ -14,6 +14,7 @@ use co_core::{
 use co_store::task::{
     BackFiles,
     Task,
+    Voice,
 };
 use indexmap::IndexSet;
 use serde::Deserialize;
@@ -77,7 +78,7 @@ pub(crate) struct Approver<'a> {
     pub(crate) pr: &'a ChangeName,
     /// Its repository.
     pub(crate) repo: &'a Repo,
-    pub(crate) member: &'a str,
+    pub(crate) voice: Voice<'a>,
     pub(crate) role: &'a RoleKey,
     pub(crate) files: &'a [String],
 }
@@ -96,7 +97,7 @@ impl Approver<'_> {
         if tagged.into_iter().flatten().any(|asked| asked == role) {
             return Offer(vec![EVERY.to_owned()]);
         }
-        let given = self.task.verdicts_of(self.pr, self.member, self.role);
+        let given = self.task.verdicts_of(self.pr, self.voice, self.role);
         let named = given.iter().rev().find(|verdict| !verdict.back.is_empty());
         let named = named.map_or(&[][..], |verdict| &verdict.back);
         let held = BackFiles::of(named);

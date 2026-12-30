@@ -24,7 +24,10 @@ use co_messages::messages::record::{
 };
 use co_store::{
     store::Store,
-    task::Tasks as _,
+    task::{
+        Tasks as _,
+        Voice,
+    },
 };
 use serde::{
     Deserialize,
@@ -693,7 +696,7 @@ impl Company<'_, Store> {
         let known = Known {
             to_answer: &ToAnswer::default(),
             to_judge: &[],
-            own: &task.prior(request, member, &role.into()),
+            own: &task.prior(request, Voice::work(member), &role.into()),
             theirs: &[],
             back: &[],
             checks: merge.asked_of(&request.repo, role, files),
@@ -765,7 +768,7 @@ impl Company<'_, Store> {
         let task = self.store.load(at.rows.0.as_str())?;
         let role = self.member(&task, &[])?;
         let member = task.member_id(&self.session.id);
-        let before = task.prior(at.request, member, &role.into());
+        let before = task.prior(at.request, Voice::work(member), &role.into());
         Ok(review.refusal(at.files, &before).map_or(Ok(()), Err)?)
     }
 

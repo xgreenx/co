@@ -125,6 +125,7 @@ impl Case {
             conversation: conversation.to_owned(),
             actions: actions?,
             given: Vec::new(),
+            begun: false,
         });
         self.desk.roster(holds, "holds");
         Ok(())
