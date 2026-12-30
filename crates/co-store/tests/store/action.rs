@@ -125,7 +125,7 @@ fn a_person_types_a_row_or_a_link_with_a_role() {
     }
 }
 
-/// Breaks: name a row's action by who asks instead of who has the row, and the work is looked for under two keys; leave a
+/// Breaks: name a row's work in one role alone; look for a reviewer's review under a position that no verdict has; leave a
 /// change by its number where its request is known; or call over what has more to do.
 #[test]
 fn the_tasks_tell_whose_a_row_is_and_what_is_over() -> Result<(), Box<dyn Error>> {
@@ -136,38 +136,48 @@ fn the_tasks_tell_whose_a_row_is_and_what_is_over() -> Result<(), Box<dyn Error>
     fs::write(folder.root().join(&task).join("plan.md"), plan)?;
     folder.append(&task, &session("local_developer"), takes("Menu"), None)?;
     folder.numbers(&task, "local_developer");
-    let staff = r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_developer", "name": "dry-developer", "role": "developer"}"#;
+    let holds = |at: u8, role: &str| {
+        format!(
+            r#"{{"v": 1, "kind": "holds", "at": "2026-12-17T1{at}:00:00+00:00", "session": "local_{role}", "conversation": "c-{at}", "actions": ["{role}/work/{task}/Menu"]}}"#
+        )
+    };
+    let staff = [holds(0, "developer"), holds(1, "architect")].join("\n");
     let roster: Roster = staff.parse()?;
     let store = folder.store().reading();
-    let key = |typed: &str| -> Result<Option<String>, Box<dyn Error>> {
-        let named: NamedAction = typed.parse()?;
-        Ok(named.key(store, &roster)?.map(|key| key.to_string()))
-    };
     let work = |role: &str, row: &str| format!("{role}/work/{task}/{row}");
-    let menu = key(&format!("{task}/Menu"))?;
-    assert_eq!(menu, Some(work("developer", "Menu")));
-    let bell = key(&format!("{task}/Bell"))?;
-    assert_eq!(bell, Some(work("architect", "Bell")));
-    assert_eq!(key(&format!("{task}/Oven"))?, None);
+    let mut endings = Endings::of(store);
+    let mut all = |typed: &str| -> Result<Vec<String>, Box<dyn Error>> {
+        let named: NamedAction = typed.parse()?;
+        let all = named.all(&mut endings, &roster)?;
+        Ok(all.iter().map(ToString::to_string).collect())
+    };
+    let menu = all(&format!("{task}/Menu"))?;
+    assert_eq!(menu, [work("architect", "Menu"), work("developer", "Menu")]);
+    assert!(all(&format!("{task}/Bell"))?.is_empty());
     let request = Action::review("architect", pull(URL).into());
-    assert_eq!(key("C-0001#architect")?, Some(request.to_string()));
+    assert_eq!(all("C-0001#architect")?, [request.to_string()]);
+    let peers = Action::review("developer", pull(URL).into());
+    assert_eq!(all(&format!("{URL}#reviewer"))?, [peers.to_string()]);
 
     let mut endings = Endings::of(store);
-    let mut over = |action: &str| -> Result<Option<bool>, Box<dyn Error>> {
+    let mut over = |action: &str| -> Result<bool, Box<dyn Error>> {
         Ok(endings.is_over(&action.parse()?)?)
     };
-    assert_eq!(over(&work("developer", "Menu"))?, Some(false));
-    assert_eq!(over(&work("developer", "Fee"))?, Some(true));
-    assert_eq!(over(&work("developer", "Gone"))?, None);
-    assert_eq!(over(&request.to_string())?, Some(false));
-    assert_eq!(over("developer/ask/M-1")?, None);
+    assert!(!over(&work("developer", "Menu"))?);
+    assert!(over(&work("developer", "Fee"))?);
+    assert!(over(&work("developer", "Gone"))?);
+    assert!(!over(&request.to_string())?);
+    assert!(!over("developer/ask/M-1")?);
     let settled = PrSettled {
         url: pull(URL).into(),
         state: PrState::Merged,
     };
     folder.append(&task, &session("local_manager"), settled.into(), None)?;
     let mut endings = Endings::of(store);
-    assert_eq!(endings.is_over(&request)?, Some(true));
+    assert!(endings.is_over(&request)?);
+    let by_number: Action = "architect/review/C-0001".parse()?;
+    assert!(endings.is_over(&by_number)?);
+    assert_eq!(endings.shown(&by_number)?, request);
     Ok(())
 }
 

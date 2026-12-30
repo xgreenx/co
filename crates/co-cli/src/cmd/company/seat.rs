@@ -13,7 +13,6 @@ use std::{
 use clap::Args;
 use co_core::{
     ChangeName,
-    CompanyRoles,
     PullRequestRef,
     Refusal,
     ReviewLength,
@@ -38,10 +37,7 @@ use co_review::{
         Reading,
     },
 };
-use co_store::{
-    action::Action,
-    roster::Session,
-};
+use co_store::roster::Session;
 use co_watch::calls::{
     LeaveRoute,
     TakeRoute,
@@ -342,13 +338,9 @@ impl Command for SeatArgs {
             change,
             said,
             reads,
+            action,
         } = ask::<TakeRoute>(place.daemon()?, &self.url, ANSWER)?;
-        let own = &place.session()?.id;
-        if let Some(member) = store.reading().roster()?.by_session(own) {
-            let role = CompanyRoles::position_of(&member.role);
-            let review = Action::review(role, change.clone());
-            place.given(store, [review]);
-        }
+        place.given(store, action);
         let ChangeName::PullRequest(pr) = &change else {
             ctx.out.print(format_args!("{said}\n"))?;
             return Ok(ExitCode::SUCCESS);

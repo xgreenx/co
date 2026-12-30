@@ -542,7 +542,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let member = task.map_or(session, |task| task.member_id(session));
             tasks.has_written(at.pr, member)
         };
-        let reviewers = log.compared_by(&has_written);
+        let reviewers = log.compared_by(has_written);
         let of_each = reviewers.iter().map(|session| {
             let answers = log.sides_answered(session);
             AnswerLog::uncompared(&sides, |question| {

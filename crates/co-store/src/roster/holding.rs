@@ -2,7 +2,10 @@
 
 use std::{
     cmp::Reverse,
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     ops::Not,
 };
 
@@ -56,8 +59,15 @@ pub struct Holding<'r> {
 #[derive(Clone, Debug, PartialEq)]
 struct Known {
     holds: Holds,
-    /// Which line of the log it is: two may be of one moment.
-    line: usize,
+    /// Since when it knows each action in its chat, and by which line of the log: two may be of one moment.
+    since: BTreeMap<Action, (At, usize)>,
+}
+
+impl Known {
+    /// When it was given the last of its actions.
+    fn last(&self) -> Option<(At, usize)> {
+        self.since.values().max().copied()
+    }
 }
 
 /// What the log says of the conversations that were given an action.
@@ -65,8 +75,9 @@ struct Known {
 pub(crate) struct Holdings {
     /// By the name of each.
     known: BTreeMap<String, Known>,
-    /// Each action that a line named, with the one that the content is kept by.
-    kept_by: BTreeMap<Action, Action>,
+    /// All that each content knows, by the first of its actions, which it is kept by. Of two that begin with the same one the
+    /// newer counts.
+    contents: BTreeMap<Action, Vec<Action>>,
     /// How many lines were read.
     lines: usize,
 }
@@ -75,12 +86,19 @@ impl Holdings {
     pub(crate) fn add(&mut self, holds: Holds) {
         self.lines += 1;
         if let Some(first) = holds.actions.first() {
-            let named = holds.actions.iter().cloned();
-            self.kept_by
-                .extend(named.map(|action| (action, first.clone())));
+            self.contents.insert(first.clone(), holds.actions.clone());
         }
+        let before = self.known.remove(&holds.conversation);
+        let before = before.filter(|one| one.holds.session == holds.session);
+        // What it knew before it knows since then.
+        let before = before.map(|one| one.since).unwrap_or_default();
+        let new = (holds.at, self.lines);
+        let since = holds.actions.iter().map(|action| {
+            let since = before.get(action).copied().unwrap_or(new);
+            (action.clone(), since)
+        });
         let known = Known {
-            line: self.lines,
+            since: since.collect(),
             holds,
         };
         self.known.insert(known.holds.conversation.clone(), known);
@@ -89,11 +107,13 @@ impl Holdings {
     /// The chat of `session` runs `conversation` since `at`, if another one did.
     pub(crate) fn runs(&mut self, conversation: &str, session: &str, at: At) {
         self.lines += 1;
-        if let Some(Known { holds, line }) = self.known.get_mut(conversation)
+        if let Some(Known { holds, since }) = self.known.get_mut(conversation)
             && holds.session != session
         {
             session.clone_into(&mut holds.session);
-            (holds.at, *line) = (at, self.lines);
+            since
+                .values_mut()
+                .for_each(|since| *since = (at, self.lines));
         }
     }
 
@@ -101,7 +121,7 @@ impl Holdings {
     fn last_of(&self, session: &str) -> Option<&str> {
         let own = self.known.values();
         let own = own.filter(|one| one.holds.session == session);
-        let last = own.max_by_key(|one| (one.holds.at, one.line))?;
+        let last = own.max_by_key(|one| one.last())?;
         Some(&last.holds.conversation)
     }
 }
@@ -111,31 +131,41 @@ impl Roster {
     /// it went for another's.
     pub fn holding(&self, action: &Action) -> Vec<Holding<'_>> {
         let all = self.holdings.known.values();
-        let mut known: Vec<&Known> = all
-            .filter(|one| one.holds.actions.contains(action))
+        let mut known: Vec<((At, usize), &Holds)> = all
+            .filter_map(|one| Some((*one.since.get(action)?, &one.holds)))
             .collect();
-        known.sort_by_key(|one| Reverse((one.holds.at, one.line)));
-        let holding = known.into_iter().map(|one| {
+        known.sort_by_key(|(since, _)| Reverse(*since));
+        let holding = known.into_iter().map(|((since, _), holds)| {
             let Holds {
-                at,
                 session,
                 conversation,
                 ..
-            } = &one.holds;
+            } = holds;
+            // Who left the staff runs nothing.
+            let runs = self.by_session(session).and_then(|_| self.runs(session));
             Holding {
                 session,
                 conversation,
-                since: *at,
-                runs: self.runs(session) == Some(conversation),
+                since,
+                runs: runs == Some(conversation),
             }
         });
         holding.collect()
     }
 
-    /// Every action that a conversation was given, each with the one that the content is kept by. Some may be over: their
-    /// tasks tell.
-    pub fn given(&self) -> &BTreeMap<Action, Action> {
-        &self.holdings.kept_by
+    /// Every action that a conversation was given. Some may be over: their tasks tell.
+    pub fn given(&self) -> BTreeSet<&Action> {
+        let chats = self.holdings.known.values();
+        let chats = chats.flat_map(|one| &one.holds.actions);
+        let contents = self.holdings.contents.values().flatten();
+        chats.chain(contents).collect()
+    }
+
+    /// The actions by which the contents that know `action` are kept, wherever they lie.
+    pub fn kept_by(&self, action: &Action) -> impl Iterator<Item = &Action> {
+        let contents = self.holdings.contents.iter();
+        let know = contents.filter(move |(_, known)| known.contains(action));
+        know.map(|(first, _)| first)
     }
 
     /// What `conversation` knows in the chat of `session`.
@@ -143,13 +173,6 @@ impl Roster {
         let known = self.holdings.known.get(conversation);
         let known = known.filter(|one| one.holds.session == session);
         known.map(|one| &*one.holds.actions).unwrap_or_default()
-    }
-
-    /// All that the conversation which the chat of `session` runs now knows. Some may be over: their tasks tell.
-    pub fn actions_of(&self, session: &str) -> &[Action] {
-        let runs = self.runs(session);
-        runs.map(|name| self.known_to(session, name))
-            .unwrap_or_default()
     }
 
     /// Whether the conversation that the chat of `session` runs was begun for the review of `change`, which `task` holds, in

@@ -26,6 +26,7 @@ use std::{
     },
     io,
     iter,
+    num::NonZeroU8,
     ptr,
     slice,
     sync::Arc,
@@ -93,8 +94,12 @@ use co_messages::{
 };
 use co_store::{
     OwnerCell,
-    action::Action,
+    action::{
+        Act,
+        Action,
+    },
     index::Index,
+    order::Subtask,
     raised::TaskQuestions,
     roster::{
         Absent,
@@ -625,6 +630,23 @@ impl Open {
             }
         }
         open
+    }
+
+    /// What its reader does; none for a design that names no row. A design calls a role once, so each writes the role's first
+    /// draft.
+    fn act(&self, draft: bool) -> Option<Act> {
+        if !draft {
+            return Some(Act::Review {
+                change: self.change.clone(),
+                seat: None,
+            });
+        }
+        let row = Subtask {
+            task: self.task.parse().ok()?,
+            row: self.rows.first()?.clone(),
+        };
+        let seat = NonZeroU8::MIN;
+        Some(Act::Draft { row, seat })
     }
 
     /// The command that does `what` with a review of it.
@@ -1686,6 +1708,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             last: vacant.last.as_ref().map(|last| last.by.clone()),
             waits: waits && call.to.is_none() && !call.nobody,
             nobody: call.nobody,
+            act: round.open.act(call.draft),
             words,
         };
         Seated { call, shows, tells }
