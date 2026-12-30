@@ -141,7 +141,7 @@ impl Desk {
     fn asked() -> Outcome<Desk> {
         let desk = Desk::open()?;
         let ask = question(BEN, 1, "Why is the door red?")?;
-        assert_eq!(desk.office.tasks.ask(&ask)?, Asked::Taken);
+        assert_eq!(desk.office.tasks.ask(&ask)?, Some(Asked::Taken));
         Ok(desk)
     }
 
@@ -242,7 +242,7 @@ fn a_question_reaches_the_manager_once_as_a_quote_with_what_it_may_lead_to() -> 
     ask.message = message(9);
     ask.context = thread();
     for _ in 0..2 {
-        assert_eq!(desk.office.tasks.ask(&ask)?, Asked::Taken);
+        assert_eq!(desk.office.tasks.ask(&ask)?, Some(Asked::Taken));
     }
     let got = desk.office.got(MANAGER)?;
     let [sent] = got.as_slice() else {
@@ -270,13 +270,13 @@ fn the_team_judges_the_right_and_the_words_of_a_question_itself() -> Outcome {
     // Whoever may only ask does it in a channel.
     let mut direct = question(BEN, 1, "Why is the door red?")?;
     direct.by.place = SlackPlace::Direct;
-    assert_eq!(ask(&direct)?, Asked::NoRight);
+    assert_eq!(ask(&direct)?, Some(Asked::NoRight));
     let secret = format!("Is ghp_{} the key?", "a1".repeat(18));
-    assert_eq!(ask(&question(BEN, 2, &secret)?)?, Asked::Credential);
+    assert_eq!(ask(&question(BEN, 2, &secret)?)?, Some(Asked::Credential));
     let long = "a".repeat(4001);
     assert_eq!(
         ask(&question(BEN, 3, &long)?)?,
-        Asked::TooLong { most: 4000 }
+        Some(Asked::TooLong { most: 4000 })
     );
     let handed = desk.office.tasks.file.read()?;
     assert!(
@@ -293,24 +293,24 @@ fn the_team_judges_the_right_and_the_words_of_a_question_itself() -> Outcome {
 #[test]
 fn an_hour_holds_so_many_questions_and_keeps_some_for_who_gives_tasks() -> Outcome {
     let desk = Desk::open()?;
-    let ask = |user: &str, n: u32| -> Outcome<Asked> {
+    let ask = |user: &str, n: u32| -> Outcome<Option<Asked>> {
         Ok(desk.office.tasks.ask(&question(user, n, "Why?")?)?)
     };
     for n in 1..=3 {
-        assert_eq!(ask(BEN, n)?, Asked::Taken);
+        assert_eq!(ask(BEN, n)?, Some(Asked::Taken));
     }
-    assert_eq!(ask(BEN, 4)?, Asked::TooMany, "three of one person");
+    assert_eq!(ask(BEN, 4)?, Some(Asked::TooMany), "three of one person");
     for (n, user) in (5..).zip(["U0DORA", "U0DORA", "U0DORA", "U0EVE"]) {
-        assert_eq!(ask(user, n)?, Asked::Taken);
+        assert_eq!(ask(user, n)?, Some(Asked::Taken));
     }
-    assert_eq!(ask("U0EVE", 9)?, Asked::TooMany, "the rest is kept");
+    assert_eq!(ask("U0EVE", 9)?, Some(Asked::TooMany), "the rest is kept");
     // Ada gives tasks in a direct message, and in no channel without a line.
     let mut direct = question(ADA, 10, "Why?")?;
     direct.by.place = SlackPlace::Direct;
-    assert_eq!(desk.office.tasks.ask(&direct)?, Asked::Taken);
+    assert_eq!(desk.office.tasks.ask(&direct)?, Some(Asked::Taken));
     desk.office.clock.on(SignedDuration::from_hours(1));
-    assert_eq!(ask(BEN, 11)?, Asked::Taken);
-    assert_eq!(ask(BEN, 4)?, Asked::TooMany, "answered as it was");
+    assert_eq!(ask(BEN, 11)?, Some(Asked::Taken));
+    assert_eq!(ask(BEN, 4)?, Some(Asked::TooMany), "answered as it was");
     Ok(())
 }
 
@@ -496,7 +496,7 @@ fn an_answer_waits_while_the_task_of_its_thread_is_kept_back() -> Outcome {
         .hand(&words(ADA, 2, 2, "Paint the door"))?;
     let mut ask = question(BEN, 3, "Is it done?")?;
     ask.thread = message(2);
-    assert_eq!(desk.office.tasks.ask(&ask)?, Asked::Taken);
+    assert_eq!(desk.office.tasks.ask(&ask)?, Some(Asked::Taken));
     let id = desk.office.opens(&message(2))?.to_string();
     desk.office.writes(&id, KeptBack::default())?;
     let said = Said {
@@ -563,7 +563,7 @@ fn what_was_said_before_a_question_goes_with_a_message_of_its_thread() -> Outcom
         after: vec![message(1), message(2)],
         ..ChatContext::default()
     };
-    assert_eq!(desk.office.tasks.ask(&ask)?, Asked::Taken);
+    assert_eq!(desk.office.tasks.ask(&ask)?, Some(Asked::Taken));
     let link = "https://acme.slack.com/archives/C0TEAM/p1766000001000100".parse()?;
     let quoted = Answer::<ForgetRoute>::answer(&desk.members, &member(MANAGER)?, link)?;
     assert_eq!(quoted, ["S-0001".parse()?]);
@@ -579,7 +579,7 @@ fn a_thread_is_read_whole_by_an_assistant_alone() -> Outcome {
     let desk = Desk::open()?;
     let mut ask = question(BEN, 9, "Why is it red?")?;
     ask.context = thread();
-    assert_eq!(desk.office.tasks.ask(&ask)?, Asked::Taken);
+    assert_eq!(desk.office.tasks.ask(&ask)?, Some(Asked::Taken));
     desk.office.hires("local_reader", "reader-1", "assistant")?;
     let reads = |session: &str| -> Outcome<String> {
         let id = "S-0001".parse()?;
@@ -624,7 +624,7 @@ fn a_long_thread_is_quoted_by_its_end_and_holds_no_credential() -> Outcome {
         ],
         ..thread()
     };
-    assert_eq!(desk.office.tasks.ask(&ask)?, Asked::Taken);
+    assert_eq!(desk.office.tasks.ask(&ask)?, Some(Asked::Taken));
     let got = desk.office.got(MANAGER)?;
     let text = &got[0].text;
     assert!(
@@ -697,7 +697,7 @@ fn a_question_goes_through_the_door_and_its_answer_comes_back() -> Outcome {
     let desk = Desk::open()?;
     let door = Door::at(Through(Arc::clone(&desk.office.tasks)));
     let ask = question(BEN, 1, "Why is the door red?")?;
-    assert_eq!(door.ask(&ask).expect("an answer"), Asked::Taken);
+    assert_eq!(door.ask(&ask).expect("an answer"), Some(Asked::Taken));
     let words = "Red paint was cheap.";
     let post = desk.letters(words)?;
     let posted = desk.answers(MANAGER, words, &[], Some(&post))?;
@@ -748,7 +748,7 @@ fn what_is_attached_is_counted_for_the_manager() -> Outcome {
         after: vec![message(1)],
         ..ChatContext::default()
     };
-    assert_eq!(desk.office.tasks.ask(&ask)?, Asked::Taken);
+    assert_eq!(desk.office.tasks.ask(&ask)?, Some(Asked::Taken));
     let got = desk.office.got(MANAGER)?;
     let text = &got[0].text;
     assert!(
@@ -782,7 +782,7 @@ fn a_last_message_that_is_too_long_is_quoted_by_its_beginning() -> Outcome {
         ],
         ..thread()
     };
-    assert_eq!(desk.office.tasks.ask(&ask)?, Asked::Taken);
+    assert_eq!(desk.office.tasks.ask(&ask)?, Some(Asked::Taken));
     let got = desk.office.got(MANAGER)?;
     let text = &got[0].text;
     assert!(
@@ -812,7 +812,7 @@ fn a_question_after_a_forgotten_message_brings_no_earlier_file() -> Outcome {
         content: FileContent::Left(LeftOut::Credential),
     };
     ask.files = vec![given(1, false), given(2, true)];
-    assert_eq!(desk.office.tasks.ask(&ask)?, Asked::Taken);
+    assert_eq!(desk.office.tasks.ask(&ask)?, Some(Asked::Taken));
     let handed = file.read()?;
     let [asked] = handed.asked() else {
         panic!("one question: {handed:?}")
@@ -824,6 +824,22 @@ fn a_question_after_a_forgotten_message_brings_no_earlier_file() -> Outcome {
     );
     let numbers: Vec<u32> = said.files.iter().map(|file| file.number).collect();
     assert_eq!(numbers, [1]);
+    Ok(())
+}
+
+/// `co slack forget` came while the application looked through its files. Break: look for forgotten messages in the talk before
+/// a question alone, and its own words are kept and sent.
+#[test]
+fn a_question_forgotten_on_its_way_is_neither_kept_nor_sent() -> Outcome {
+    let desk = Desk::open()?;
+    let at = desk.office.clock.now().into();
+    let file = &desk.office.tasks.file;
+    file.change(|handed| handed.forget([message(9)], at))?;
+    let ask = question(BEN, 9, "Why?")?;
+    let door = Door::at(Through(Arc::clone(&desk.office.tasks)));
+    assert_eq!(door.ask(&ask).expect("an answer"), None);
+    assert_eq!(file.read()?.asked(), []);
+    assert_eq!(desk.office.got(MANAGER)?.len(), 0);
     Ok(())
 }
 

@@ -48,7 +48,8 @@ pub struct Question {
     pub by: ChatAsker,
     /// What was said; none where it was refused, or is forgotten.
     pub said: Option<Wording>,
-    /// What it was answered at the door, and is again however often it comes.
+    /// What it was answered at the door, and is again however often it comes, until it is
+    /// forgotten.
     pub answer: Asked,
     /// How the team ended it; none while the team owes an answer.
     pub end: Option<QuestionEnd>,
