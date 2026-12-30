@@ -39,6 +39,14 @@ use crate::{
     reading::OfFile,
 };
 
+pub(crate) mod code;
+
+use code::Moves as _;
+pub use code::{
+    CodeAbove,
+    CodeLook,
+};
+
 /// The most lines of a run that went and that its reader had: of a longer one the first stands for all.
 const RUN: usize = 6;
 /// The most bytes of a line that names a change.
@@ -478,12 +486,10 @@ impl Held {
 
     /// The number that the line `line` of the file at `path` has now; none where it went.
     fn now(&self, path: &str, line: usize) -> Option<usize> {
-        let hunks = self.hunks(path);
-        if self.lost.contains(path) || hunks.iter().any(|hunk| hunk.old.contains(&line)) {
-            return None;
+        match self.lost.contains(path) {
+            true => None,
+            false => self.hunks(path).moved(line),
         }
-        let before = hunks.iter().rev().find(|hunk| hunk.old.end <= line);
-        Some(before.map_or(line, |hunk| line - hunk.old.end + hunk.new.end))
     }
 
     /// The number that the line `line` of the file at `path` had then; none where it came since.
@@ -503,17 +509,10 @@ impl Held {
 
     /// Where `piece` stands now, with what took the place of its lines; none where all of it went.
     fn place(&self, piece: &KnownPiece) -> Option<Range<usize>> {
-        let lines = piece.lines.clone();
-        let stand = lines.filter_map(|line| self.now(&piece.file, line));
-        let hunks = self.hunks(&piece.file).iter();
-        let hunks = hunks.filter(|hunk| {
-            hunk.old.start < piece.lines.end && piece.lines.start < hunk.old.end
-        });
-        let all = stand.chain(hunks.flat_map(|hunk| hunk.new.clone()));
-        let (first, last) = all.fold((usize::MAX, 0), |(first, last), line| {
-            (first.min(line), last.max(line))
-        });
-        (first <= last).then(|| first..last + 1)
+        match self.lost.contains(&piece.file) {
+            true => None,
+            false => self.hunks(&piece.file).place(&piece.lines),
+        }
     }
 
     /// The paths of the read functions and types whose files changed since.
@@ -550,6 +549,20 @@ impl Told {
         self.reaches(at);
         self.last = Some(at.saturating_sub(1));
         let _ = writeln!(self.text, "{number:>6} -{line}");
+    }
+
+    /// The lines of `run`, one behind the other, went from before the one at `at`: of a long one the first is told.
+    fn run(&mut self, run: Vec<(usize, &str)>, at: usize) {
+        if let [(number, line), .., (last, _)] = run[..]
+            && run.len() > RUN
+        {
+            self.went(number, at, line);
+            let _ = writeln!(self.text, "        … up to line {last} of then, gone too");
+            return;
+        }
+        for (number, line) in run {
+            self.went(number, at, line);
+        }
     }
 
     fn done(self) -> Option<String> {
@@ -624,17 +637,7 @@ impl<'h> Since<'h> {
                 }
             }
             self.went += run.len();
-            if let [(number, line), .., (last, _)] = run[..]
-                && run.len() > RUN
-            {
-                told.went(number, at, line);
-                let _ =
-                    writeln!(told.text, "        … up to line {last} of then, gone too");
-                continue;
-            }
-            for (number, line) in run {
-                told.went(number, at, line);
-            }
+            told.run(run, at);
         }
     }
 
@@ -758,10 +761,10 @@ impl<'h> Since<'h> {
 
     /// What became of the functions and types that its reader had and that no text above tells: the lines that changed, and
     /// the names of those that went, that stand around the change no longer, or that moved. `view` has those that stand around
-    /// the change, `texts` the files that changed.
+    /// the change, none where nobody looked at that, `texts` the files that changed.
     pub(crate) fn follows(
         &mut self,
-        view: &[KnownPiece],
+        view: Option<&[KnownPiece]>,
         texts: &BTreeMap<String, String>,
         shown: &mut Lines,
     ) -> Vec<String> {
@@ -779,7 +782,8 @@ impl<'h> Since<'h> {
                 gone.push(format!("`{name}` {file}"));
                 continue;
             };
-            let is_here = view.iter().any(|one| one.meets(file, &now));
+            let is_here =
+                view.is_none_or(|view| view.iter().any(|one| one.meets(file, &now)));
             let is_above = shown.has(file, now.start);
             let text = texts.get(file).filter(|_| !held.hunks(file).is_empty());
             let new = text.and_then(|text| self.tells((file, text), now.clone(), shown));

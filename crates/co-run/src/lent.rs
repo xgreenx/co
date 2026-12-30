@@ -83,6 +83,54 @@ impl<'a> LentRepo<'a> {
         }
     }
 
+    /// The same one, borrowing from the bare repository at `bare` too.
+    pub fn borrows_too(mut self, bare: &Path) -> Result<LentRepo<'a>, LentError> {
+        const LENT: &str = "GIT_ALTERNATE_OBJECT_DIRECTORIES";
+        let objects = bare.join("objects");
+        match self.lent.iter_mut().find(|(name, _)| name == LENT) {
+            Some((_, lent)) => {
+                let all = env::split_paths(lent).chain([objects]);
+                *lent = env::join_paths(all.collect::<Vec<_>>())?;
+            }
+            None => self.lent.push((LENT.into(), objects.into())),
+        }
+        Ok(self)
+    }
+
+    /// The text of each of the files `asked`, a commit and a path; none for one that is not here.
+    pub fn texts(
+        &self,
+        asked: &[(&Sha, &str)],
+    ) -> Result<Vec<Option<String>>, LentError> {
+        let words = asked
+            .iter()
+            .map(|(commit, path)| match path.contains('\n') {
+                // Git reads a name a line, and finds nothing by an empty one.
+                true => "\n".to_owned(),
+                false => format!("{commit}:{path}\n"),
+            });
+        let words: String = words.collect();
+        let told = self.fed(&["cat-file", "--batch=%(objectsize)"], words)?;
+        let told = told.checked()?.stdout;
+        let mut rest = &told[..];
+        let mut texts = Vec::new();
+        for _ in asked {
+            let end = rest.iter().position(|byte| *byte == b'\n');
+            let (line, behind) = rest.split_at(end.ok_or(LentError::Untold)?);
+            rest = &behind[1..];
+            // Of one that it lacks it says `<name> missing`.
+            let size = String::from_utf8_lossy(line).parse::<usize>().ok();
+            let Some(size) = size else {
+                texts.push(None);
+                continue;
+            };
+            let (text, behind) = rest.split_at_checked(size).ok_or(LentError::Untold)?;
+            texts.push(Some(String::from_utf8_lossy(text).into_owned()));
+            rest = behind.get(1..).ok_or(LentError::Untold)?;
+        }
+        Ok(texts)
+    }
+
     /// The same one, borrowing from each of these folders of objects.
     pub(crate) fn borrows_all(
         &self,

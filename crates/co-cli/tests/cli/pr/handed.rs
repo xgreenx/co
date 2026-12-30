@@ -1113,6 +1113,23 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
     let all: String = calls.iter().map(|call| call.printed.as_str()).collect();
     assert!(all.contains("+line 0 of it\n") && all.contains("+line 8999 of it\n"));
 
+    // A team lead gets the change alone, but for a level that they ask for.
+    let leads = Action::review("team-lead", pull(NEW).into());
+    let led = Taken {
+        action: Some(leads.clone()),
+        ..taken.clone()
+    };
+    let came_to_lead = Came {
+        action: &leads,
+        ..came(folder)
+    };
+    let led = reader.takes(came_to_lead, led, &[])?.calls;
+    let led: String = led.iter().map(|call| call.printed.as_str()).collect();
+    let alone = "The change stands here without the code around it: `co code";
+    assert!(led.contains(alone) && led.contains("+line 8999 of it\n"));
+    assert!(led.contains("Your review's form: ") && !led.contains("not known here"));
+    assert!(!all.contains(alone) && all.contains("not known here"));
+
     // Nothing was laid: the reader's own take and another one of the daemon print all of it.
     let own = heard.takes(&checkout.path());
     assert!(own.contains("+line 0 of it\n"), "{own}");
@@ -1125,6 +1142,9 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
     lands(fs::metadata(heard.transcript())?.len())?;
     let own = heard.takes(&checkout.path());
     assert!(own.contains("was printed to you before"), "{own}");
+    let level = ["pr", "take", NEW, "--callers", "0"];
+    let own = heard.co(&level, &checkout.path()).out;
+    assert!(own.contains("+line 0 of it\n"), "{own}");
     case.gh(
         &checkout.commit("a.txt", &format!("{long}the last\n")),
         &base,
