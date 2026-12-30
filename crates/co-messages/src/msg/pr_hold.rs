@@ -264,6 +264,18 @@ impl Room {
         self.read(|mailroom| mailroom.held(directory, prs))
     }
 
+    /// The hold that stops the reviews of `pr`, by [`Mailroom::review_hold`], its members by their names in `directory`.
+    pub fn review_hold(
+        &self,
+        directory: &Directory,
+        pr: &PullRequestRef,
+    ) -> Option<HeldPr> {
+        self.read(|mailroom| {
+            let hold = mailroom.review_hold(pr)?;
+            Some(HeldPr::of(hold, directory))
+        })
+    }
+
     /// Whether a hold stands on any pull request.
     pub fn holds_any(&self) -> bool {
         self.read(Mailroom::holds_any)

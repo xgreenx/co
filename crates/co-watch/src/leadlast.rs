@@ -13,7 +13,6 @@ use std::{
         HashSet,
     },
     io,
-    slice,
     sync::Arc,
     time::Duration,
 };
@@ -260,7 +259,7 @@ impl Wait {
     }
 }
 
-/// An open request that no word holds.
+/// An open request that no word keeps from its reviews.
 struct Open {
     pr: PullRequestRef,
     /// Who judges it: its task's lead, or the manager where the task has none or the lead wrote it.
@@ -393,10 +392,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
         self.looked.next = waits.map(|wait| wait.due).filter(|due| *due > now).min();
         let directory = self.staff.reach()?.directory;
         wanted.retain(|_, (pr, _)| {
-            self.sends
-                .room
-                .held(&directory, slice::from_ref(pr))
-                .is_empty()
+            let room = &self.sends.room;
+            room.read(|mailroom| mailroom.review_hold(pr).is_none())
         });
 
         // Whom an ask is out to that still stands, or of which that is not known.

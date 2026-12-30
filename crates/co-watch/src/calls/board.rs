@@ -122,6 +122,7 @@ use thiserror::Error;
 use super::{
     Shut,
     Words,
+    shut::Closed,
 };
 use crate::{
     duty::{
@@ -279,7 +280,7 @@ pub struct CallBoard {
     /// Each by its link, or by its number where no request shows it.
     followed: Arc<Mutex<BTreeMap<ChangeName, Followed>>>,
     /// What keeps the seats closed of each open request that has none, but for one whose reviews are in.
-    shut: Arc<Mutex<BTreeMap<ChangeName, Shut>>>,
+    shut: Arc<Mutex<Closed>>,
     /// The session of the member that linked each draft.
     drafts: Arc<Mutex<BTreeMap<PullRequestRef, String>>>,
     /// Held by a pass of the duty and by a take, so that a seat goes to one member.
@@ -343,7 +344,7 @@ impl CallBoard {
     }
 
     /// Says of each of `shut` what keeps its seats closed, in place of what the pass before said.
-    pub(crate) fn shuts(&self, shut: BTreeMap<ChangeName, Shut>) {
+    pub(crate) fn shuts(&self, shut: Closed) {
         *self.shut.lock().whole() = shut;
     }
 
@@ -356,7 +357,7 @@ impl CallBoard {
         if !self.is_filled() {
             return Some(Shut::Starting);
         }
-        if let Some(shut) = self.shut.lock().whole().get(change) {
+        if let Some(shut) = self.shut.lock().whole().why(change) {
             return Some(shut.clone());
         }
         let Some(followed) = self.seats(change) else {
@@ -947,6 +948,14 @@ impl SeatTakes {
         Ok(of.and_then(|of| have.seat(&of, &assigned.group).cloned()))
     }
 
+    /// The open tasks that have `change` where more than one does: no pass follows it then.
+    fn shared(&self, change: &ChangeName) -> Result<Option<Vec<String>>, Refusal> {
+        self.staff.read(|index, _| {
+            let shared = index.task_of(&change.subject()).err();
+            shared.map(|shared| shared.tasks)
+        })
+    }
+
     /// Writes `line` to the staff log.
     fn writes(&self, line: impl Into<Change>, kind: &str) -> Result<(), StoreError> {
         let line = [line.into()];
@@ -1091,7 +1100,12 @@ impl SeatTakes {
                 return Err(NotTaken::Nothing);
             };
             let next = || change.pull_request().and_then(|pr| self.movers.mover(pr));
-            if let Some(shut) = self.board.shut(&change, next) {
+            if let Some(mut shut) = self.board.shut(&change, next) {
+                if shut == Shut::Over
+                    && let Some(tasks) = self.shared(&change).map_err(NotTaken::Unread)?
+                {
+                    shut = Shut::Shared(tasks);
+                }
                 return Err(NotTaken::NoSeat { change, shut });
             }
             let followed = self.board.seats(&change).unwrap_or_default();

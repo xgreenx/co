@@ -1101,6 +1101,39 @@ fn a_request_without_an_open_seat_says_what_keeps_it_closed() {
     assert!(why.contains("did not tell how it stands"), "{why}");
 }
 
+/// Breaks: look the reason up by the link alone, and a take by the number of the change hears that it is over; or say that
+/// of a request that two open tasks link.
+#[test]
+fn a_closed_seat_says_why_by_each_name_and_in_each_task() {
+    let mut seats = Seats::of(DRAFT);
+    seats.opens(HEAD);
+    let shown = ChangeShown {
+        change: "C-0001".parse().unwrap(),
+        url: pull(URL),
+    };
+    seats.write(AUTHOR, shown);
+    seats.turn();
+    for name in ["C-0001", URL] {
+        let why = seats.take(FIRST, Some(name)).expect_err("no seat");
+        assert!(why.contains("it is a draft"), "{name}: {why}");
+    }
+
+    let mut seats = Seats::of(READY);
+    seats
+        .desk
+        .tasks
+        .create_up_to("T-0002", "Mend the brakes", &session(LEAD));
+    let link = linked(URL).into();
+    let linked = seats
+        .desk
+        .tasks
+        .append("T-0002", &session(AUTHOR), link, None);
+    linked.unwrap();
+    seats.turn();
+    let why = seats.take(FIRST, Some(URL)).expect_err("no seat");
+    assert!(why.contains("T-0001 and T-0002 link it"), "{why}");
+}
+
 /// Breaks: go by the link and not by the draft; or judge a draft that calls no role, which reads as one whose reviews are
 /// all in.
 #[test]

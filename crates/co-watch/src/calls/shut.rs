@@ -1,7 +1,14 @@
 //! Why a request has no open seat, as the last pass of the duty found it.
 
-use std::fmt;
+use std::{
+    collections::BTreeMap,
+    fmt,
+};
 
+use co_core::{
+    ChangeId,
+    ChangeName,
+};
 use co_messages::queue::HeldPr;
 use co_store::LastMover;
 
@@ -22,6 +29,8 @@ pub enum Shut {
     Draft,
     /// The work of its task is stopped.
     Stopped,
+    /// These open tasks link it, and none of them alone.
+    Shared(Vec<String>),
     /// It merged or closed, or no open task has it.
     Over,
     /// These asked for changes at its newest commit, by name.
@@ -53,6 +62,11 @@ impl fmt::Display for Shut {
             Shut::Stopped => {
                 f.write_str("the work of its task is stopped, and the end of the stop opens them")
             }
+            Shut::Shared(tasks) => write!(
+                f,
+                "{} link it, and `co` calls for a request of one open task alone",
+                tasks.join(" and ")
+            ),
             Shut::Over => f.write_str("it merged or closed, or no open task has it"),
             Shut::Changes(by) => {
                 write!(f, "its author answers the changes of {}", by.join(" and "))
@@ -62,5 +76,29 @@ impl fmt::Display for Shut {
                 write!(f, "all its reviews are in, and the next move is of {next}")
             }
         }
+    }
+}
+
+/// What keeps the seats closed of each request that a pass left out.
+#[derive(Debug, Default)]
+pub(crate) struct Closed(BTreeMap<ChangeName, Shut>);
+
+impl Closed {
+    /// Adds that `why` keeps those of `change` closed, which goes by its `number` too where it has one.
+    pub(crate) fn add(
+        &mut self,
+        change: &ChangeName,
+        number: Option<ChangeId>,
+        why: Shut,
+    ) {
+        if let Some(number) = number {
+            self.0.insert(ChangeName::Number(number), why.clone());
+        }
+        self.0.insert(change.clone(), why);
+    }
+
+    /// What keeps those of `change` closed; none where the pass did not leave it out.
+    pub(crate) fn why(&self, change: &ChangeName) -> Option<&Shut> {
+        self.0.get(change)
     }
 }

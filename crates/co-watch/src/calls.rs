@@ -148,6 +148,7 @@ use covers::{
     Named,
 };
 use lonely::Lonely;
+use shut::Closed;
 
 pub use board::{
     CallBoard,
@@ -588,14 +589,18 @@ impl Open {
         questions: &TaskQuestions,
         looked: &Looked,
         drafts: &DraftBox,
-    ) -> (Vec<Open>, BTreeMap<ChangeName, Shut>) {
-        let (mut open, mut shut) = (Vec::new(), BTreeMap::new());
+    ) -> (Vec<Open>, Closed) {
+        let (mut open, mut shut) = (Vec::new(), Closed::default());
         for listed in index.unsettled() {
             let (task, name, author) = (listed.task, listed.change, listed.author);
             let events = task.events.len();
             let subject = name.subject();
             let link = task.link_of(&subject);
             let change = link.clone().map_or_else(|| name.clone(), ChangeName::from);
+            let number = match name {
+                ChangeName::Number(number) => Some(*number),
+                ChangeName::PullRequest(_) => None,
+            };
             let calls = task.calls_reviewers(name, &set.config.routing, now);
             let repo = match task.repo_of(name) {
                 _ if listed.is_blocked(questions) => Err(Shut::Blocked),
@@ -605,7 +610,7 @@ impl Open {
             let repo = match repo {
                 Ok(repo) => repo,
                 Err(why) => {
-                    shut.insert(change, why);
+                    shut.add(&change, number, why);
                     continue;
                 }
             };
@@ -638,10 +643,7 @@ impl Open {
                     known.events == events && known.design == design
                 }) && looked.found_by(set);
             let mut one = Open {
-                number: match name {
-                    ChangeName::Number(number) => Some(*number),
-                    ChangeName::PullRequest(_) => None,
-                },
+                number,
                 here: task.unshown(&subject).cloned(),
                 repo,
                 change,
@@ -2082,19 +2084,14 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
             )
         })?;
         open.retain(|open| {
+            let room = &self.sends.room;
             let pr = open.change.pull_request();
-            let holds = pr.map(|pr| {
-                let room = &self.sends.room;
-                room.held(&members.directory, slice::from_ref(pr))
-            });
-            // Any other hold stops the merge alone.
-            let mut holds = holds.into_iter().flatten();
-            let found = holds.find(|hold| hold.finder.is_some());
-            let is_open = found.is_none();
-            shut.extend(
-                found.map(|hold| (open.change.clone(), Shut::Held(Box::new(hold)))),
-            );
-            is_open
+            let hold = pr.and_then(|pr| room.review_hold(&members.directory, pr));
+            let Some(hold) = hold else {
+                return true;
+            };
+            shut.add(&open.change, open.number, Shut::Held(Box::new(hold)));
+            false
         });
         open.iter_mut().for_each(|one| self.weigh(one));
         told.follow(&open);
@@ -2160,7 +2157,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                     true => Some(Shut::Stopped),
                     false => (!shown.contains_key(&one.change)).then_some(Shut::Unread),
                 };
-                shut.extend(why.map(|why| (one.change.clone(), why)));
+                if let Some(why) = why {
+                    shut.add(&one.change, one.number, why);
+                }
                 calls.insert(url, before);
                 continue;
             }
@@ -2179,7 +2178,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                     Stage::Over => Shut::Over,
                     Stage::Ready => Shut::Unread,
                 });
-                shut.insert(one.change.clone(), why);
+                shut.add(&one.change, one.number, why);
                 continue;
             };
             if seats.is_empty() {
