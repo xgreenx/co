@@ -208,6 +208,7 @@ struct Said {
 /// A merged row at one pass.
 struct Merged<'p> {
     task: &'p Arc<Task>,
+    lead: &'p str,
     subtask: Subtask,
     row: &'p Row,
     requests: BTreeSet<ChangeName>,
@@ -224,6 +225,8 @@ struct Question {
     requests: BTreeSet<ChangeName>,
     /// Its part of the message to the builder.
     words: String,
+    /// The lead of its task, who is asked while the builder's chat does not work on the row.
+    lead: String,
 }
 
 /// What a pass gathers.
@@ -285,14 +288,23 @@ impl Round {
         task.insert(merged.row.id().to_owned(), said);
     }
 
-    /// Asks the builder of each row, at that row: a notice, since no answer is one too, so nobody's turn waits for it.
-    fn asks(&mut self, now: Timestamp) {
+    /// Asks the builder of each row, at that row, and the lead of its task where the row `is_left`: at other work nobody hears
+    /// of it before the time for the answer is over. A notice, since no answer is one too, so nobody's turn waits for it.
+    fn asks(&mut self, now: Timestamp, is_left: impl Fn(&Subtask) -> bool) {
         for (builder, one) in mem::take(&mut self.questions) {
+            let (whose, to) = match is_left(&one.subtask) {
+                true => (
+                    format!(
+                        "{builder} built this and works on something else now, so you are asked in their place.\n"
+                    ),
+                    To::from(one.lead),
+                ),
+                false => (String::new(), To::piece(builder, [one.subtask.clone()])),
+            };
             let text = format!(
-                "{}No answer in ten minutes is a no: the row is done then.",
+                "{whose}{}No answer in ten minutes is a no: the row is done then.",
                 one.words
             );
-            let to = To::piece(builder, [one.subtask.clone()]);
             let of = Matter::Row(one.subtask.clone());
             self.tells.push(Tell::notice(to, text, Wake::Now).of(of));
             self.wakes(now + ANSWER);
@@ -390,6 +402,7 @@ impl Merged<'_> {
                         subtask: self.subtask.clone(),
                         requests: self.requests.clone(),
                         words,
+                        lead: self.lead.to_owned(),
                     };
                     return round.questions.push((take.name.clone(), question));
                 }
@@ -502,6 +515,7 @@ impl<E: RowEnds> Duty for LastMerge<E> {
             let before = before.filter(|said| said.merged == *requests).cloned();
             let merged = Merged {
                 task,
+                lead: task.lead(&gone).unwrap_or(MANAGER),
                 subtask: subtask.clone(),
                 row,
                 requests: requests.clone(),
@@ -511,7 +525,9 @@ impl<E: RowEnds> Duty for LastMerge<E> {
             };
             merged.ends(before, days.contains(&subtask), &self.ends, &mut round);
         }
-        round.asks(now);
+        round.asks(now, |row| {
+            self.sends.room.read(|mailroom| mailroom.is_left(row))
+        });
         // One text stands at each of the rows that it asks about, and stays open while one of them has it.
         let stand = round.said.texts();
         for text in told.texts() {

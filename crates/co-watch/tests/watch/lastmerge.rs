@@ -808,17 +808,23 @@ fn a_pass_with_nothing_to_say_reads_no_steps() {
     assert_eq!((told, cost.used.files), (vec![], 0));
 }
 
-/// Break: ask the builder by name, and their chat reads it at another row.
+/// Breaks: ask the builder by name, and their chat reads it at another row; or leave it at the row while they are on another one,
+/// and the row ends before anybody hears the question.
 #[test]
-fn the_question_lies_at_its_row_while_the_builder_is_on_another_one() {
-    let mut case = Case::merged();
-    case.steps(&["Write the page", "Print it", "live: the page is seen"], 1);
+fn the_question_goes_to_the_lead_while_the_builder_is_on_another_row() {
     let menu = "developer/work/T-0001/Menu";
     let till = "developer/work/T-0001/Till";
-    case.desk
-        .works(&[(menu, PEER), (till, PEER)], &[(till, PEER)]);
-    let to: Vec<String> = case.told().into_iter().map(|(to, _)| to).collect();
-    assert_eq!(to, [menu]);
+    for (runs, asked) in [(menu, menu), (till, "local_team-lead")] {
+        let mut case = Case::merged();
+        case.steps(&["Write the page", "Print it", "live: the page is seen"], 1);
+        case.desk
+            .works(&[(menu, PEER), (till, PEER)], &[(runs, PEER)]);
+        let told = case.told();
+        let to: Vec<&str> = told.iter().map(|(to, _)| to.as_str()).collect();
+        assert_eq!(to, [asked]);
+        let in_place = told[0].1.starts_with("dry-peer built this");
+        assert_eq!(in_place, runs == till, "{}", told[0].1);
+    }
 }
 
 /// Break: tell nobody of a merged design while the task's lead and manager rest.
