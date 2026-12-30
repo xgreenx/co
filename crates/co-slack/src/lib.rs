@@ -100,6 +100,7 @@ pub use say::{
     Utterance,
 };
 pub use settings::{
+    ManagerReads,
     SlackAnswers,
     SlackGrant,
     SlackLimits,

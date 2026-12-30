@@ -13,6 +13,7 @@ use co_core::{
 use co_slack::{
     Before,
     ChatContext,
+    ManagerReads,
     SaidBefore,
     Seen,
     SlackPlace,
@@ -28,8 +29,8 @@ use jiff::{
 /// Whose words somebody reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reads {
-    /// Those of the application, of the message's author and of whoever gives tasks. The others are counted.
-    Trusted,
+    /// Those that the settings let the manager read. The others are counted.
+    Allowed,
     /// Everybody's.
     All,
 }
@@ -43,7 +44,7 @@ pub struct Shown<'s> {
     pub from: &'s str,
     /// What was said.
     pub context: &'s ChatContext,
-    /// Who gives tasks now, and how each person is called.
+    /// Who may what now, how each person is called, and whose words the manager reads.
     pub settings: &'s SlackSettings,
     /// Whose words the reader gets.
     pub reads: Reads,
@@ -61,23 +62,17 @@ struct Unshown<'s> {
 }
 
 impl Shown<'_> {
-    /// Whether `person` may give tasks, whatever a channel lowers that to.
-    fn gives_tasks(&self, person: &ChatPerson, standing: SlackStanding) -> bool {
-        let ChatPerson::Slack { person } = person;
-        let right = self.settings.grant(person, standing, &SlackPlace::Direct);
-        matches!(right, SlackRight::May(grant) if grant.tasks)
-    }
-
     fn is_shown(&self, by: &Before) -> bool {
         match (self.reads, by) {
             (Reads::All, _) | (_, Before::Asker | Before::Application) => true,
-            (Reads::Trusted, Before::Person { person, standing }) => {
-                self.gives_tasks(person, *standing)
+            (Reads::Allowed, Before::Person { person, standing }) => {
+                let ChatPerson::Slack { person } = person;
+                self.settings.shows(person, *standing)
             }
             (
-                Reads::Trusted,
+                Reads::Allowed,
                 Before::Program | Before::Attached | Before::AttachedHere,
-            ) => false,
+            ) => self.settings.manager_reads == ManagerReads::Everybody,
         }
     }
 
@@ -90,11 +85,14 @@ impl Shown<'_> {
             Before::Attached => "somebody else, attached to the message above".to_owned(),
             Before::AttachedHere => format!("somebody else, attached to {}", self.id),
             Before::Person { person, standing } => {
-                let role = match self.gives_tasks(person, *standing) {
-                    true => "who gives tasks",
-                    false => "who gives no tasks",
-                };
                 let ChatPerson::Slack { person } = person;
+                // Their own right, whatever a channel lowers it to.
+                let role =
+                    match self.settings.grant(person, *standing, &SlackPlace::Direct) {
+                        SlackRight::May(_) => "who gives tasks",
+                        SlackRight::InChannel => "who may ask",
+                        SlackRight::Nothing => "who may ask nothing",
+                    };
                 match self.settings.name(person) {
                     Some(name) => format!("{name}, {role}"),
                     None => format!("{person}, {role}"),
@@ -168,7 +166,7 @@ impl Unshown<'_> {
 }
 
 impl fmt::Display for Unshown<'_> {
-    /// `3 messages of 2 people who may give no tasks and 1 message of programs`.
+    /// `3 messages of 2 people whom the settings leave out and 1 message of programs`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let messages = |count| Shown::counted(count, "message", "messages");
         let people = Shown::counted(self.people.len(), "person", "people");
@@ -177,7 +175,7 @@ impl fmt::Display for Unshown<'_> {
             (
                 self.messages,
                 format!(
-                    "{} of {people} who may give no tasks",
+                    "{} of {people} whom the settings leave out",
                     messages(self.messages)
                 ),
             ),

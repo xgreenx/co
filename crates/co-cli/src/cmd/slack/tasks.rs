@@ -350,7 +350,7 @@ impl ChatTasks {
             from: &from,
             context: &said.context,
             settings: &settings,
-            reads: Reads::Trusted,
+            reads: Reads::Allowed,
             most: Some(settings.limits.task_characters.get()),
         };
         // How it is answered, and what no program reads the answer for.
@@ -450,7 +450,7 @@ impl ChatTasks {
             from,
             context: &given.context,
             settings,
-            reads: Reads::Trusted,
+            reads: Reads::Allowed,
             most: Some(settings.limits.task_characters.get()),
         }
     }

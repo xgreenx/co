@@ -577,7 +577,7 @@ impl Answer<DropRoute> for Members {
 }
 
 impl Answer<ThreadRoute> for Members {
-    /// An assistant acts for nobody, so it alone reads what people wrote who may give no task.
+    /// An assistant acts for nobody, so it alone reads what the settings keep from the manager.
     fn answer(&self, asking: &Asking, id: ChatTaskId) -> Result<String, Refusal> {
         let reach = self.tasks.now.staff.reach()?;
         let member = asking.member.as_str();
@@ -586,7 +586,7 @@ impl Answer<ThreadRoute> for Members {
             && !reach.directory.is_manager(member)
         {
             true => Reads::All,
-            false => Reads::Trusted,
+            false => Reads::Allowed,
         };
         self.tasks.thread(id, reads)
     }

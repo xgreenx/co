@@ -91,8 +91,8 @@ pub enum SlackCommand {
     /// Turn down a task from Slack that is not open yet, or a question, and tell its thread: the manager.
     #[command(name = "drop")]
     Drops(Drops),
-    /// Print what was said before a task or a question from Slack. The words of whoever may give no task are counted, and an
-    /// assistant reads them too.
+    /// Print what was said before a task or a question from Slack. The words of whom the settings leave out are counted, and
+    /// an assistant reads them too.
     #[command(name = "thread")]
     Threads(Threads),
     /// Delete a message's record and the application's answer to it: the manager.
