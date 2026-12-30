@@ -18,15 +18,6 @@ use super::*;
 /// A run of the queue sets it, and `xcrun` then starts `xcodebuild` for each question: seconds in place of a hundredth of
 /// one, and more beside other builds. The daemon has none.
 const NO_CACHE: &str = "xcrun_nocache";
-/// The clippy that compiles in these tests: the one that they are built with, else what `cargo build --release` makes in its
-/// folder.
-pub(crate) const TESTED: &str = match option_env!("TESTED_CLIPPY") {
-    Some(named) => named,
-    None => concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../clippy/1.101.0/target/release/co-clippy"
-    ),
-};
 
 /// A repository whose build never ends, in the way that a daemon has it built.
 struct Endless {

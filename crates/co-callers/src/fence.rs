@@ -1,5 +1,5 @@
-//! The fence of macOS around the programs that read, fetch and compile code of other people, with nothing of this user's in
-//! reach.
+//! The fence around the programs that read, fetch and compile code of other people, with nothing of this user's in reach: the
+//! sandbox of macOS, or one that whoever started this program put around it.
 //!
 //! The system refuses what the fence does not name, to each program inside and to all they start. A watch beside them ends
 //! them all where they pass a bound. They are found by the service that their fence alone lets them look up, so one that
@@ -149,6 +149,15 @@ impl Default for Bounds {
     }
 }
 
+/// Who keeps the programs of a build from the rest of the machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Wall {
+    /// This program, by the sandbox of macOS, which no other system has.
+    Own,
+    /// Whoever started this program, which stands in a fence itself: that bounds the memory and the processes too.
+    Callers,
+}
+
 /// Why a fence does not stand.
 #[derive(Debug, thiserror::Error)]
 pub enum FenceError {
@@ -200,6 +209,7 @@ pub(crate) struct Fence {
     reads: Vec<PathBuf>,
     /// For what is written for a moment, which each may: the programs' home too.
     moment: PathBuf,
+    wall: Wall,
     inside: Inside,
 }
 
@@ -209,7 +219,7 @@ impl Fence {
     pub(crate) fn around(
         folder: &Path,
         reads: Vec<PathBuf>,
-        (bounds, began): (Bounds, Instant),
+        (wall, bounds, began): (Wall, Bounds, Instant),
         runner: &dyn CommandRunner,
     ) -> Result<Fence, FenceError> {
         let inside = Inside::of(folder, bounds, began);
@@ -222,8 +232,12 @@ impl Fence {
         let fence = Fence {
             reads,
             moment,
+            wall,
             inside,
         };
+        if wall == Wall::Callers {
+            return Ok(fence);
+        }
         let nothing = Command::new(["/usr/bin/true".to_owned()], ASK)
             .cwd(folder)
             .env(fence.env(&[]));
@@ -284,6 +298,9 @@ impl Fence {
         command: &Command<'l>,
         may: &May,
     ) -> Result<Command<'l>, FenceError> {
+        if self.wall == Wall::Callers {
+            return Ok(command.clone().guest(OUTPUT));
+        }
         // The limit counts all processes of this user: one without those that run already lets nothing start.
         let running = Process::of_user().map_err(FenceError::Uncounted)?.len();
         let most = running + self.inside.bounds.processes as usize;

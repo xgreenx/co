@@ -192,6 +192,10 @@ pub struct MakeArgs {
     /// Other people wrote the commit: nothing that its build says is told in their words, and their names are cut.
     #[arg(long)]
     others: bool,
+    /// Whoever starts it put a fence around it already, so it puts none around the build: on Linux, which has none of its own
+    /// here, no code compiles without this word.
+    #[arg(long, conflicts_with = "others")]
+    in_a_fence: bool,
     /// A folder whose programs it starts, by its path without links, and its place in the home folder on a second line.
     #[arg(long)]
     starts: Vec<Started>,
@@ -645,9 +649,10 @@ impl MakeArgs {
             compiler: Compiler::SERVES,
             toolchain: self.toolchain.as_deref(),
             typescript: &ScriptPrograms::place(ctx.company.home()?.path()),
-            whose: match self.others {
-                true => Whose::Others(bounds),
-                false => Whose::Fenced(bounds),
+            whose: match (self.others, self.in_a_fence) {
+                (true, _) => Whose::Others(bounds),
+                (false, true) => Whose::Within(bounds),
+                (false, false) => Whose::Fenced(bounds),
             },
             opened: Opened {
                 starts: &self.starts,
