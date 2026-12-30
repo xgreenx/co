@@ -346,10 +346,12 @@ impl HandIn {
             let gaps = now_written.form.filled().err();
             let gaps = gaps.map(|gaps| gaps.to_string()).unwrap_or_default();
             let again = now_written.look_again();
+            // No part of the earlier commit is printed for one of this.
+            Reading::remove(&forms.text(pr)).map_err(Refusal::of)?;
             return Err(Refusal::new(format!(
                 "no verdict is recorded: {pr} went on from {} to {}. The form {} is brought there and keeps what still \
-                 stands. Read what changed, `co pr diff {pr} --since`, fill in what is empty, then `co verdict {pr}` \
-                 again.\n{again}{gaps}",
+                 stands. `co pr take {pr}` prints the change as it is now; where it gives no more time, `co pr diff {pr} --since` prints \
+                 what changed. Fill in what is empty, then `co verdict {pr}` again.\n{again}{gaps}",
                 form.head,
                 now.head_sha,
                 now_written.path.display()

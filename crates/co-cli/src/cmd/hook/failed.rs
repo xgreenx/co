@@ -18,7 +18,6 @@ use co_core::{
     Lenient,
     Refusal,
 };
-use co_review::reading::Printed;
 use serde::Deserialize;
 
 use crate::{
@@ -45,7 +44,7 @@ use crate::{
 };
 
 /// The variable that sets how many characters of a command's output Claude Code keeps.
-pub const LIMIT: &str = Printed::VARIABLE;
+pub const LIMIT: &str = "BASH_MAX_OUTPUT_LENGTH";
 
 /// How much shorter than the limit an output can be that was cut: Claude Code trims the newline or indentation the cut
 /// left at its end.
