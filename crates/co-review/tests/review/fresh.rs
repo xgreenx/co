@@ -825,37 +825,36 @@ fn each_row_of_the_next_piece_begins_anew() -> Outcome {
     Ok(())
 }
 
-/// The author of a change reviews it from a conversation begun for that, and takes the next row there. Break: count each verdict
-/// of an author as work on the row.
+/// The author of a change reviews it from a conversation begun for that, and takes the next row. Break: go by the rows alone that
+/// the conversation was given, and the next one begins over the memory of the review.
 #[test]
-fn an_authors_review_from_its_own_conversation_is_no_work_on_the_row() -> Outcome {
+fn the_next_row_after_an_authors_review_begins_anew() -> Outcome {
     let url = "https://github.com/acme/shop/pull/12";
-    for (act, anew) in [(VerdictAct::Review, false), (VerdictAct::Work, true)] {
-        let desk = desk(ForWhom::Every(Every::All))?;
-        desk.plan(&[
-            ("A", "dev-row (took; was free (developer))", "any", "open"),
-            ("C", "free (developer)", "any", "open"),
-        ])?;
-        desk.write_as("dev-row", takes("A"))?;
-        desk.write_as("dev-row", linked(url))?;
-        let row = PrRow {
-            url: pull(url).into(),
-            row: "A".to_owned(),
-            beside: Vec::new(),
-        };
-        desk.write_as("dev-row", row)?;
-        desk.begins("dev-row", "c-1", HEARD, true)?;
-        let desk = desk.later();
-        let verdict = Verdict {
-            subject: subject(url).into(),
-            sha: Some(commit_id(&"a".repeat(40))),
-            act: Some(act),
-            ..verdict_of("developer", Decision::Approve)
-        };
-        desk.write_as("dev-row", verdict)?;
-        desk.stand(&["A"], &Next::Approve(Vec::new()))?;
-        assert_eq!(desk.begins_anew("C")?, anew, "{act:?}");
-    }
+    let desk = desk(ForWhom::Every(Every::All))?;
+    desk.plan(&[
+        ("A", "dev-row (took; was free (developer))", "any", "open"),
+        ("C", "free (developer)", "any", "open"),
+    ])?;
+    desk.write_as("dev-row", takes("A"))?;
+    desk.write_as("dev-row", linked(url))?;
+    let row = PrRow {
+        url: pull(url).into(),
+        row: "A".to_owned(),
+        beside: Vec::new(),
+    };
+    desk.write_as("dev-row", row)?;
+    desk.begins("dev-row", "c-1", HEARD, true)?;
+    let desk = desk.later();
+    desk.gives_actions("dev-row", vec!["developer/review/acme/shop#12".parse()?])?;
+    let verdict = Verdict {
+        subject: subject(url).into(),
+        sha: Some(commit_id(&"a".repeat(40))),
+        act: Some(VerdictAct::Review),
+        ..verdict_of("developer", Decision::Approve)
+    };
+    desk.write_as("dev-row", verdict)?;
+    desk.stand(&["A"], &Next::Approve(Vec::new()))?;
+    assert!(desk.begins_anew("C")?);
     Ok(())
 }
 

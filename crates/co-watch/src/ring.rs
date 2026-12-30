@@ -122,7 +122,8 @@ pub trait Staffed {
     /// Whether `session` is a standing member that nobody put to rest: a notice wakes no other.
     fn takes_work(&self, session: &CompanySession) -> bool;
     /// Whether the daemon exchanges the conversation of `session`'s chat right now: the message that starts the chat again comes
-    /// once the staff log has the next one, and a wake before that would keep the chat in the one that it leaves.
+    /// once the next one lies there. A wake before that would keep the chat in the one that it leaves, or begin an empty one in
+    /// the place of the next.
     fn is_exchanging(&self, session: &CompanySession) -> bool;
     /// Whether the owner's hold stands; none when the roster did not read, which the ringer takes for neither.
     fn held(&self) -> Option<bool>;

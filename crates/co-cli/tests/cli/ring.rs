@@ -138,10 +138,10 @@ fn limited(lines: &[&str], limits: StaffLimits) -> (GitStore, Company) {
 }
 
 /// The daemon ended the member's chat for its next row and has yet to lay the conversation of that. Breaks: read it nowhere; go by
-/// the file alone, which stands until the message that starts the chat is out, and that wakes nobody; or let a member sleep on
-/// where the file does not read.
+/// the staff log alone, which has the next one before it lies in the chat; go by the exchange's file alone, which stands until the
+/// message that starts the chat is out, and that wakes nobody; or let a member sleep on where the file does not read.
 #[test]
-fn a_chat_is_exchanged_until_the_staff_log_has_its_next_conversation()
+fn a_chat_is_exchanged_until_its_next_conversation_lies_there()
 -> Result<(), Box<dyn Error>> {
     let home = tempfile::tempdir()?;
     let at = Home::at(home.path());
@@ -159,10 +159,13 @@ fn a_chat_is_exchanged_until_the_staff_log_has_its_next_conversation()
     fs::create_dir_all(&moves)?;
     let file = moves.join("local_peer.json");
     let began = "2026-12-17T10:40:00+00:00";
+    let transcript = home.path().join("a.jsonl");
+    let lies = transcript.display();
+    fs::write(&transcript, "the one that it leaves")?;
     fs::write(
         &file,
         format!(
-            r#"{{"at":"{began}","conversation":"{CONVERSATION}","folder":"/work","file":"/work/a.jsonl","inode":1,"kept_by":null,"action":"developer/work/T-0001/Sign","read":[]}}"#
+            r#"{{"at":"{began}","conversation":"{CONVERSATION}","folder":"/work","file":"{lies}","inode":1,"kept_by":null,"action":"developer/work/T-0001/Sign","read":[]}}"#
         ),
     )?;
     assert!(is_exchanging(&[&HIRED])?);
@@ -172,7 +175,11 @@ fn a_chat_is_exchanged_until_the_staff_log_has_its_next_conversation()
         folder: None,
         anew: false,
     });
-    assert!(!is_exchanging(&[&HIRED, &laid.line()?])?, "it is there");
+    let laid = laid.line()?;
+    fs::remove_file(&transcript)?;
+    assert!(is_exchanging(&[&HIRED, &laid])?, "nothing lies there");
+    fs::write(&transcript, "the next one")?;
+    assert!(!is_exchanging(&[&HIRED, &laid])?, "it is there");
     fs::write(&file, "no exchange")?;
     assert!(!is_exchanging(&[&HIRED])?, "nobody knows");
     Ok(())
