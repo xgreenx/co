@@ -122,6 +122,7 @@ mod unreleased;
 mod unwound;
 mod watch;
 mod whole_task;
+mod wholeway;
 mod whose;
 mod word;
 mod write;
