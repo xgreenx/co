@@ -232,7 +232,7 @@ fn who_did_not_take_a_row_says_nothing_of_it() -> Outcome {
     desk.co("dev-one").take(desk.id(), "A")?;
     let row: Action = format!("developer/work/{}/A", desk.id()).parse()?;
     desk.co("dev-one").given_to("c-1", [row.clone()])?;
-    desk.co("dev-two").given_to("c-2", [row.clone()])?;
+    desk.co("dev-two").given_to("c-2", [row])?;
     let refused = desk
         .co("dev-two")
         .sum_up(desk.id(), "A", "Nothing is left.");
