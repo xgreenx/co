@@ -4,4 +4,4 @@
   counts the approves that a merge of the base carries.
 - **The document of `co task list --json` has version 2.** A pull request has its `state` and its `mover`, as
   `{"author": "answer"}`. Its `turn` is `null` once it is merged or closed, and holds what the thread `asks` in place of
-  `who`.
+  `who`. `co usage --json` refuses a kept document of version 1: print it anew.

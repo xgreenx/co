@@ -542,17 +542,16 @@ impl<J: LooksAtMerges> MergeLooks<J> {
 }
 
 impl Made {
-    /// Whether whose move it is still stands: what moves around a request changes nothing of a step that its author owes
-    /// in any case, such as the end of a draft.
+    /// Whether whose move it is still stands: what moves around a request takes no step from its author that they owe in any
+    /// case, such as the end of a draft. The author stays the same, not always the step: a merge beside it may bring a conflict,
+    /// which goes first. A hand-in is looked at anew, since a request that conflicts would be handed in for nothing.
     fn names_the_mover(&self) -> bool {
         match self.moved {
             Moved::Nothing => true,
             Moved::Own => false,
             Moved::Around => match &self.awaits.mover {
-                Mover::Author(
-                    Does::Finish | Does::Answer | Does::Review | Does::HandIn,
-                ) => true,
-                Mover::Author(Does::Solve | Does::Mend | Does::Clear)
+                Mover::Author(Does::Finish | Does::Answer | Does::Review) => true,
+                Mover::Author(Does::Solve | Does::Mend | Does::Clear | Does::HandIn)
                 | Mover::Reviewers(_)
                 | Mover::Lead
                 | Mover::Holder

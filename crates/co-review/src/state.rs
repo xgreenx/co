@@ -652,7 +652,7 @@ pub struct Approved {
     /// The review groups the PR needs that none of them meets, those a path or a tag asks for first; none while they do
     /// not name what it needs.
     pub missing: Option<Vec<Group>>,
-    /// What its review waits for beside those.
+    /// What its review waits for; none once every review is in, and where no task links the PR.
     asks: Option<Asks>,
 }
 
@@ -729,21 +729,23 @@ impl Approved {
         let said = turns
             .said(pr, Some(head), listing.iter())
             .map_err(MissingError::Carry)?;
-        let asks = turns.asks(pr, Some(head)).map_err(MissingError::Carry)?;
+        let missing = missing
+            .map(|groups| own.asked_first(pr, task, groups))
+            .transpose()?;
+        let asks = turns
+            .asks(pr, Some(head), missing.as_deref())
+            .map_err(MissingError::Carry)?;
         Ok(Approved {
             asks,
             by: by.into_iter().map(str::to_owned).collect(),
-            missing: missing
-                .map(|groups| own.asked_first(pr, task, groups))
-                .transpose()?,
+            missing,
             said,
         })
     }
 
-    /// Whose move the review is `now`, while it lacks something.
-    pub(crate) fn mover(&self, now: At) -> Mover {
-        let missing = || Asks::Missing(self.missing.clone().unwrap_or_default());
-        self.asks.clone().unwrap_or_else(missing).mover(now)
+    /// Whose move the review is `now`; none where nothing tells what it waits for.
+    pub(crate) fn mover(&self, now: At) -> Option<Mover> {
+        self.asks.as_ref().map(|asks| asks.mover(now))
     }
 
     /// The reviews the change needs and lacks, in words, if any.

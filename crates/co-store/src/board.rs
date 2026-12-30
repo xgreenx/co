@@ -192,7 +192,6 @@ pub struct Pr {
     /// When it was last linked.
     pub linked: At,
     /// Whether it is open, merged or closed.
-    #[serde(default = "Pr::open")]
     pub state: PrState,
     /// Whose move it waits on; none once every review is in and nothing more is known, or once it is merged or closed.
     pub mover: Option<Mover>,
@@ -202,13 +201,6 @@ pub struct Pr {
     pub seats: Vec<ListedSeat>,
     /// Each head reviewers sent back.
     pub rounds: Vec<Round>,
-}
-
-impl Pr {
-    /// How one of a document without its state is taken.
-    fn open() -> PrState {
-        PrState::Open
-    }
 }
 
 /// A blocker no resolution answered yet.

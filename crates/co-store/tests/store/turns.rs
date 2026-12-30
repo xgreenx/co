@@ -479,12 +479,13 @@ impl Case {
         turn
     }
 
-    /// What the review of PR 9 waits for at its head beside the approves it lacks.
+    /// What the review of PR 9 waits for at its head, where no approve is due.
     fn asks(&self) -> Option<Asks> {
-        let Ok(asks) = self
-            .task()
-            .turns(&mut NoCarry)
-            .asks(&pull(URL), Some(&commit_id(HEAD)));
+        let Ok(asks) = self.task().turns(&mut NoCarry).asks(
+            &pull(URL),
+            Some(&commit_id(HEAD)),
+            Some(&[]),
+        );
         asks
     }
 
@@ -550,6 +551,17 @@ fn a_review_asks_its_author_the_lead_or_an_objector_beside_the_approves_it_lacks
     assert_eq!(case.asks(), Some(Asks::Own));
     case.verdict("developer", Decision::Approve, on);
     assert_eq!(case.asks(), None);
+    let task = case.task();
+    let auditor = groups(&[&["security-auditor"]]);
+    for (due, asks) in [
+        (Some(&auditor[..]), Asks::Missing(auditor.clone())),
+        (None, Asks::Missing(Vec::new())),
+    ] {
+        let Ok(asked) =
+            task.turns(&mut NoCarry)
+                .asks(&pull(URL), Some(&commit_id(HEAD)), due);
+        assert_eq!(asked, Some(asks), "an approve is due");
+    }
     case.verdict("peer", Decision::Changes, on);
     let first = case.at;
     let round = |silent: &[&[&str]]| {
@@ -1814,6 +1826,19 @@ fn the_linking_members_changes_on_an_outside_pr_is_a_round() {
         .map(|round| round.by)
         .collect();
     assert_eq!(by, [["developer"]]);
+}
+
+/// Nobody wrote on it yet. Break: ask an author outside the company for the review of their own that only a member gives.
+#[test]
+fn an_outside_request_that_nobody_wrote_on_waits_for_a_reviewer() {
+    let mut case = Case::new();
+    assert_eq!(case.who().0, Some(Mover::Author(Does::Review)));
+    let outside = PrOutside {
+        url: pull(URL),
+        author: "outsider".into(),
+    };
+    case.by("developer", outside);
+    assert_eq!(case.who().0, Some(Mover::Reviewers(Vec::new())));
 }
 
 /// Whether an earlier verdict counts at the head is not known while GitHub does not answer. Break: read a `kept` that
