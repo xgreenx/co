@@ -258,8 +258,6 @@ const RUN_ARGS: &str = "CO_DAEMON_TEST_RUN_ARGS";
 const RUN_STDIN: &str = "CO_DAEMON_TEST_RUN_STDIN";
 /// The program the co-running child starts; the suite's own where it names none.
 const RUN_PROGRAM: &str = "CO_DAEMON_TEST_RUN_PROGRAM";
-/// The conversation that a child's record names, where a test sets one.
-const RUN_CONVERSATION: &str = "CO_DAEMON_TEST_RUN_CONVERSATION";
 /// The file that takes the errors of a co run, in place of a pipe.
 const RUN_ERRORS: &str = "CO_DAEMON_TEST_RUN_ERRORS";
 /// The line a co-running child prints before what the co binary did.
@@ -367,8 +365,6 @@ impl Ran {
 struct Record {
     pid: i32,
     proc_start: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    session_id: Option<String>,
 }
 
 /// The refusal of the commit a daemon over `tasks` would start its log from.
@@ -841,7 +837,6 @@ impl Asker {
         let record = serde_json::to_vec(&Record {
             pid: pid.0,
             proc_start: own.start().started,
-            session_id: env::var(RUN_CONVERSATION).ok(),
         })
         .unwrap_or_else(|e| panic!("{e}"));
         fs::write(records.join(format!("{}.json", pid.0)), record)
@@ -3067,9 +3062,10 @@ fn an_action_tells_its_conversation_and_how_long_the_cache_holds_it()
         "{}",
         named.out
     );
+    // Beside a copy of the store the environment names the conversation.
     let own = Ran::of(
         lab.co("local_peer", "", &["action"])
-            .env(RUN_CONVERSATION, LAST),
+            .env("CLAUDE_CODE_SESSION_ID", LAST),
     );
     assert_eq!(own.out, named.out, "{:?} {}", own.code, own.err);
     let all = lab.run(&["action", "--all"]);
@@ -3136,11 +3132,6 @@ fn a_chat_that_is_exchanged_is_not_cleared_at_its_next_piece()
     let task = lab.ends_a_row_beside(
         "| Bell. hang it | dev-2 (took; was free (developer)) | docs/bell.md | any | open | 1 |\n",
     )?;
-    let written = lab.run_fed(
-        "The cart is built.\n",
-        &["summary", &task, "Cart", "--body-file", "-"],
-    );
-    assert_eq!(written.code, Some(0), "{}", written.err);
     let taken = Taken {
         role: "developer".to_owned(),
         member: "local_peer".to_owned(),
@@ -3162,7 +3153,20 @@ fn a_chat_that_is_exchanged_is_not_cleared_at_its_next_piece()
         },
         None,
     )?;
-    let first = lab.prompted(LAST).clear.ok_or("it clears")?;
+    // After the take: a write of the branch's store drops what a member's co wrote.
+    let written = lab.run_fed(
+        "The cart is built.\n",
+        &["summary", &task, "Cart", "--body-file", "-"],
+    );
+    assert_eq!(written.code, Some(0), "{}", written.err);
+    let prompted = lab.prompted(LAST);
+    let first = prompted.clear.clone();
+    let first = first.ok_or_else(|| {
+        format!(
+            "it clears: {prompted:?}; the turn's end says: {}",
+            lab.stops()
+        )
+    })?;
     assert!(
         first.contains(&format!("Begin with row `Bell` of {task}")),
         "{first}"
