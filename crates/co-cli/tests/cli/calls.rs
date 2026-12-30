@@ -61,6 +61,7 @@ use co_messages::{
 };
 use co_run::{
     JOB,
+    PROGRAM,
     Relayed,
 };
 use co_store::store::Store;
@@ -153,12 +154,18 @@ impl Heard for TempDir {
     }
 }
 
-/// Breaks: start another command; read past the word; start one for any word.
+/// Breaks: start another command; read past the word; start one for any word, or for one that names no commit.
 #[test]
 fn a_run_s_own_process_gets_its_call_and_no_other() -> Outcome {
     let door = door()?;
     assert_eq!(door.heard(JOB)?, "run call the job\n");
     assert_eq!(door.heard(b"any\n")?, "");
+    let commit = "5e".repeat(20);
+    let word = [PROGRAM, commit.as_bytes()].concat();
+    let called = format!("run call --program {commit} the job\n");
+    assert_eq!(door.heard(&word)?, called);
+    let no_commit = [PROGRAM, "--help; true".repeat(4).as_bytes()].concat();
+    assert_eq!(door.heard(&no_commit)?, "");
     Ok(())
 }
 

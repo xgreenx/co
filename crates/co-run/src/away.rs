@@ -54,11 +54,14 @@ mod reading;
 mod run_folder;
 mod seen;
 mod sends;
+mod words;
 
 pub use door::{
     JOB,
+    PROGRAM,
     Relayed,
 };
+pub use files::Carries;
 use git::Change;
 pub(crate) use git::Git;
 use hosted::RunBranch;
@@ -102,6 +105,17 @@ pub use sends::Sends;
 pub(crate) use sends::{
     Came,
     Sent,
+};
+pub(crate) use words::{
+    BEGINS,
+    Fate,
+    HOLDS,
+    LACKS,
+    NOTHING,
+    Order,
+    REFUSES,
+    TOOK,
+    WAITS_ONE,
 };
 
 /// Where GitHub shows its repositories.
@@ -352,15 +366,13 @@ impl Job {
         })
     }
 
-    /// What the other machine is asked: how many words follow and each of them, then how long the tar behind it is.
-    fn order(&self, files: usize) -> io::Result<Vec<u8>> {
+    /// What the other machine is asked: how many words follow and each of them.
+    fn order(&self) -> io::Result<Vec<u8>> {
         let names = [self.repo.as_str(), &self.branch];
         let words = names
             .into_iter()
             .chain(self.command.iter().map(String::as_str));
-        let mut order = Job::said(&words.collect::<Vec<_>>())?;
-        order.extend_from_slice(format!("{files}\n").as_bytes());
-        Ok(order)
+        Job::said(&words.collect::<Vec<_>>())
     }
 
     /// `words` as the other machine reads them: how many follow, and each of them.

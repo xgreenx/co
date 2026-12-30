@@ -42,6 +42,7 @@ use std::{
 use co_core::{
     AsSeen as _,
     Exited,
+    Sha,
     StartsAlone as _,
     Whole as _,
     daemon::{
@@ -53,11 +54,18 @@ use co_core::{
 use regex::Regex;
 
 use super::{
+    BEGINS,
+    Carries,
+    Fate,
+    HOLDS,
     Job,
+    LACKS,
     Offers,
+    Order,
     Stays,
     door::{
         JOB,
+        PROGRAM,
         Pieces,
         REFUSED,
         Relay as _,
@@ -91,8 +99,15 @@ static ENDED: LazyLock<Regex> = pattern!(
     r"^ended (?<word>[0-9a-f]{32}) (?:(?<code>[0-9]{1,3})|(?<limit>memory|time)) [0-9]+$"
 );
 
-/// The program that brings a job's files to the machine and has it run there.
+/// How long the folder and the files took there, in milliseconds.
+static TAKEN: LazyLock<Regex> =
+    pattern!(r"^took (?<folder>[0-9]{1,9}) (?<files>[0-9]{1,9})$");
+
+/// The program that brings a job's files to the machine and has it run there, where that has none of its own.
 const SEND: &str = include_str!("../../../../server/send.sh");
+/// How much of its memory one run may take, in percent. Two at their limit still fit into what the runs may take together; three
+/// may not.
+const MEMORY: u8 = 40;
 /// How the log begins once the machine works on the job; the commit follows.
 const BEGUN: &str = "away: on the other machine, commit ";
 
@@ -115,15 +130,18 @@ const TOLD_LINE: usize = 200;
 pub enum Reach {
     /// The program of the call and its words.
     Program(Vec<String>),
-    /// The socket of whoever makes the call for this process.
-    Door(PathBuf),
+    /// The socket of whoever makes the call for this process, to the program there of this commit or, without one, to the
+    /// scripts.
+    Door(PathBuf, Option<Sha>),
 }
 
 /// Another machine, and how a call reaches it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Machine {
-    /// The way there.
+    /// The way there by the scripts.
     pub call: Reach,
+    /// The way to its own program, which is asked first; none where this one was built from no commit.
+    pub program: Option<Reach>,
     /// How long it may take to say its first line.
     pub opens: Duration,
     /// How long it may then say nothing: a proof is silent until its end.
@@ -153,24 +171,71 @@ impl Machine {
             .map_err(|_| Stays::here("the other machine's address is no IP address"))
     }
 
-    /// The machine whose `address`, host key in `known_hosts` and `run-key` lie in `folder`.
-    pub fn of(folder: &Path) -> Result<Machine, Stays> {
+    /// The machine whose `address`, host key in `known_hosts` and `run-key` lie in `folder`, with its program built from `co`.
+    pub fn of(folder: &Path, co: Option<&Sha>) -> Result<Machine, Stays> {
         Machine::address(folder)?;
         let server = format!("BUILD_SERVER={}", folder.display());
         let call = ["/usr/bin/env", &server, "/bin/bash", "-c", SEND, "send.sh"]
             .map(str::to_owned)
             .to_vec();
+        let program = co.map(|co| Machine::starts(folder, co)).transpose()?;
+        Ok(Machine {
+            program: program.map(Reach::Program),
+            ..Machine::by(Reach::Program(call))
+        })
+    }
+
+    /// The same machine, called for its program built from `co` alone.
+    pub fn program(folder: &Path, co: &Sha) -> Result<Machine, Stays> {
+        let call = Machine::starts(folder, co)?;
         Ok(Machine::by(Reach::Program(call)))
     }
 
-    /// The machine that whoever listens at `socket` calls.
-    pub fn through(socket: PathBuf) -> Machine {
-        Machine::by(Reach::Door(socket))
+    /// The machine that whoever listens at `socket` calls, with its program built from `co`.
+    pub fn through(socket: PathBuf, co: Option<&Sha>) -> Machine {
+        Machine {
+            program: co.map(|co| Reach::Door(socket.clone(), Some(co.clone()))),
+            ..Machine::by(Reach::Door(socket, None))
+        }
+    }
+
+    /// The call of ssh that starts the program built from `co` on the machine that `folder` describes. One that has none says so.
+    fn starts(folder: &Path, co: &Sha) -> Result<Vec<String>, Stays> {
+        let address = Machine::address(folder)?;
+        let own = |name: &str| folder.join(name).display().to_string();
+        let (key, hosts) = (own("run-key"), own("known_hosts"));
+        let settings = [
+            "IdentitiesOnly=yes",
+            "BatchMode=yes",
+            "ConnectTimeout=10",
+            "StrictHostKeyChecking=yes",
+            &format!("UserKnownHostsFile=\"{hosts}\""),
+            "HostKeyAlias=build-server",
+            "HostKeyAlgorithms=ssh-ed25519",
+            "ServerAliveInterval=15",
+            "ServerAliveCountMax=4",
+        ]
+        .map(str::to_owned);
+        let first = ["/usr/bin/ssh", "-F", "/dev/null", "-T", "-a", "-x", "-i"];
+        let mut call: Vec<String> = first.map(str::to_owned).into();
+        call.push(key);
+        for setting in settings {
+            call.extend(["-o".to_owned(), setting]);
+        }
+        let program = format!("programs/{co}/co");
+        call.extend([
+            format!("dev@{address}"),
+            format!(
+                "[ -x {program} ] || {{ echo '{LACKS}'; exit; }}; exec {program} server run --memory {MEMORY}"
+            ),
+        ]);
+        Ok(call)
     }
 
     fn by(call: Reach) -> Machine {
         Machine {
             call,
+            program: None,
             // The files go over before it. A machine that does not answer ends the call within seconds.
             opens: Duration::from_secs(10 * 60),
             // Its jobs end after 30 minutes.
@@ -184,7 +249,7 @@ impl Machine {
     pub fn relays(&self, caller: &UnixStream) -> io::Result<Relayed> {
         match &self.call {
             Reach::Program(call) => Machine::command(call)?.relay(caller),
-            Reach::Door(_) => Err(io::Error::other("a call goes through one door")),
+            Reach::Door(..) => Err(io::Error::other("a call goes through one door")),
         }
     }
 
@@ -201,13 +266,13 @@ impl Machine {
         Ok(command)
     }
 
-    /// Runs `job` on `files`, a tar, and gives what each command came to. `parts` are the commands that the job does, in their
+    /// Runs `job` on `files`, and gives what each command came to. `parts` are the commands that the job does, in their
     /// order: each gets its own end, or why it gave none. `waits` stands while the job waits for its folder there. The call is
     /// of this process's group, and ends with it.
     pub fn run(
         &self,
         job: &Job,
-        files: &[u8],
+        files: &dyn Carries,
         waits: &Path,
         parts: &mut [Part<'_>],
     ) -> Result<Vec<Result<Ended, Stays>>, Stays> {
@@ -216,10 +281,17 @@ impl Machine {
 
     /// A call that has asked for nothing yet. It takes a second to get there, in which its caller finds out what to ask.
     pub(crate) fn call(&self) -> Result<Opened<'_>, Stays> {
-        let started = self.call.start();
-        let (call, to, lines) = started.map_err(|error| self.call.unstarted(&error))?;
+        self.opened(self.program.as_ref())
+    }
+
+    /// The call by `program`, or by the scripts where there is none.
+    fn opened(&self, program: Option<&Reach>) -> Result<Opened<'_>, Stays> {
+        let reach = program.unwrap_or(&self.call);
+        let started = reach.start();
+        let (call, to, lines) = started.map_err(|error| reach.unstarted(&error))?;
         Ok(Opened {
             machine: self,
+            to_program: program.is_some(),
             call,
             to,
             lines,
@@ -246,6 +318,8 @@ impl Machine {
 /// A call that has begun, before anything went over.
 pub(crate) struct Opened<'m> {
     machine: &'m Machine,
+    /// Whether it goes to the program there, and not to the scripts.
+    to_program: bool,
     call: Call,
     /// Where the job goes in.
     to: Input,
@@ -258,18 +332,18 @@ impl Opened<'_> {
     pub(crate) fn run(
         self,
         job: &Job,
-        files: &[u8],
+        files: &dyn Carries,
         waits: &Path,
         parts: &mut [Part<'_>],
     ) -> Result<Vec<Result<Ended, Stays>>, Stays> {
         let Opened {
             machine,
+            to_program,
             mut call,
             mut to,
             lines,
         } = self;
-        let heard = Heard {
-            job,
+        let mut heard = Heard {
             said: Said {
                 lines,
                 patience: machine.opens,
@@ -291,14 +365,51 @@ impl Opened<'_> {
                 })
                 .collect(),
         };
+        let begun = format!("{BEGUN}{}", job.commit);
         // A machine that is closed ends the call before it read all, and says so by its silence. The input stays open while the
         // job runs, since its end stops the job.
-        let went = job
-            .order(files.len())
-            .and_then(|order| to.write_all(&order))
-            .and_then(|()| to.write_all(files))
-            .and_then(|()| to.flush());
-        let ends = heard.end(&mut call, waits);
+        let mut went = Ok(());
+        let mut goes = |bytes: &[u8]| {
+            if went.is_ok() {
+                went = to.write_all(bytes).and_then(|()| to.flush());
+            }
+        };
+        let came = match to_program {
+            false => {
+                let order = job.order();
+                let order = order.map_err(|error| Stays::here(error.to_string()))?;
+                let tar = files.tar()?;
+                goes(&[&order, format!("{}\n", tar.len()).as_bytes(), &tar].concat());
+                heard.by_scripts(&mut call, waits, &begun)
+            }
+            true => {
+                let order = Order {
+                    repo: job.repo.clone(),
+                    branch: job.branch.clone(),
+                    command: job.command.clone(),
+                };
+                let mut order = serde_json::to_vec(&order)
+                    .map_err(|error| Stays::here(error.to_string()))?;
+                order.push(b'\n');
+                goes(&order);
+                let held = match heard.answer(&call, waits)? {
+                    Answer::Lacks => {
+                        drop(heard);
+                        tracing::info!(
+                            "the other machine has no program of this version: its scripts take the job"
+                        );
+                        return machine.opened(None)?.run(job, files, waits, parts);
+                    }
+                    Answer::Holds(held) => held,
+                };
+                let pack = files.pack(held.as_ref())?;
+                goes(format!("{} {}\n", pack.tree, pack.bytes.len()).as_bytes());
+                goes(&pack.bytes);
+                let begins = heard.begins(&call, waits);
+                begins.map(|()| heard.by_program(&mut call, &begun))
+            }
+        };
+        let ends = came.and_then(|came| heard.ends(came));
         if let Err(error) = to.end() {
             tracing::debug!(%error, "co run: a call ended before its input");
         }
@@ -307,6 +418,21 @@ impl Opened<'_> {
             Err(error) => stays.without_files(&error),
         })
     }
+}
+
+/// What the program of a machine says to an order.
+enum Answer {
+    /// It is not there.
+    Lacks,
+    /// It takes the files, and has those of this tree already.
+    Holds(Option<Sha>),
+}
+
+/// How a call came to its end; neither for one that was lost.
+#[derive(Clone, Copy, Default)]
+struct CameTo {
+    code: Option<i32>,
+    limit: Option<Limit>,
 }
 
 impl Reach {
@@ -339,7 +465,7 @@ impl Reach {
         let why = format!("the call does not start: {error}");
         match self {
             Reach::Program(_) => Stays::Here(why),
-            Reach::Door(_) => Stays::Shut(why),
+            Reach::Door(..) => Stays::Shut(why),
         }
     }
 
@@ -361,9 +487,15 @@ impl Reach {
                 let lines = Call::lines(output);
                 Ok((Call::Child(child), Input::Child(input), lines))
             }
-            Reach::Door(socket) => {
+            Reach::Door(socket, program) => {
                 let mut stream = Reach::knock(socket)?;
-                stream.write_all(JOB)?;
+                match program {
+                    Some(co) => {
+                        stream.write_all(PROGRAM)?;
+                        stream.write_all(co.as_str().as_bytes())?;
+                    }
+                    None => stream.write_all(JOB)?,
+                }
                 let side = Side::of(stream.try_clone()?);
                 let input = Input::Door(Pieces(stream.try_clone()?));
                 let code = side.code();
@@ -524,7 +656,6 @@ pub struct Part<'a> {
 
 /// What the machine says of a job, as it is read.
 struct Heard<'a> {
-    job: &'a Job,
     said: Said,
     /// How the lines are told by which the output goes from one part to the next; none for a job of one command.
     each: Option<Each>,
@@ -632,20 +763,76 @@ impl Heard<'_> {
         }
     }
 
-    /// The end of each part.
-    fn end(
-        mut self,
+    /// What the program there says to the order.
+    fn answer(&mut self, call: &Call, waits: &Path) -> Result<Answer, Stays> {
+        let line = self.place(waits).ok_or_else(|| call.closed())?;
+        match (line.as_str(), line.strip_prefix(HOLDS)) {
+            (LACKS, _) => Ok(Answer::Lacks),
+            (_, Some(held)) => Ok(Answer::Holds(held.parse().ok())),
+            _ => Err(Machine::untaken(&line)),
+        }
+    }
+
+    /// Waits until the program there has the files and begins the command.
+    fn begins(&mut self, call: &Call, waits: &Path) -> Result<(), Stays> {
+        loop {
+            let line = self.place(waits).ok_or_else(|| call.closed())?;
+            if line == BEGINS {
+                return Ok(());
+            }
+            let taken = TAKEN
+                .captures(&line)
+                .ok_or_else(|| Machine::untaken(&line))?;
+            self.say(&format!(
+                "away: its folder there took {} ms, its files {} ms",
+                &taken["folder"], &taken["files"]
+            ));
+        }
+    }
+
+    /// Reads what a job says that the program there began, up to its end, which the call's own code tells: the job can print
+    /// none.
+    fn by_program(&mut self, call: &mut Call, begun: &str) -> CameTo {
+        if self.each.is_none() {
+            self.say(begun);
+        }
+        loop {
+            match self.said.next() {
+                Ok(line) => self.keeps(&line, begun),
+                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => return CameTo::default(),
+            }
+        }
+        let limited = |limit| CameTo {
+            limit: Some(limit),
+            code: None,
+        };
+        let code = call.code().and_then(|code| u8::try_from(code).ok());
+        match code.map_or(Fate::Lost, Fate::from) {
+            Fate::OverMemory => limited(Limit::Memory),
+            Fate::OverTime => limited(Limit::Time),
+            Fate::Lost => CameTo::default(),
+            Fate::Ended(code) => CameTo {
+                code: Some(code.into()),
+                limit: None,
+            },
+        }
+    }
+
+    /// Reads all that the scripts there say of the job.
+    fn by_scripts(
+        &mut self,
         call: &mut Call,
         waits: &Path,
-    ) -> Result<Vec<Result<Ended, Stays>>, Stays> {
+        begun: &str,
+    ) -> Result<CameTo, Stays> {
         let first = self.place(waits).ok_or_else(|| call.closed())?;
         let started = STARTED
             .captures(&first)
             .ok_or_else(|| Machine::untaken(&first))?;
         let word = &started[1];
-        let begun = format!("{BEGUN}{}", self.job.commit);
         if self.each.is_none() {
-            self.say(&begun);
+            self.say(begun);
         }
         // The machine's own end is its last line, which is no part of the log.
         let mut held: Option<String> = None;
@@ -653,13 +840,13 @@ impl Heard<'_> {
             match self.said.next() {
                 Ok(line) => {
                     if let Some(line) = held.replace(line) {
-                        self.keeps(&line, &begun);
+                        self.keeps(&line, begun);
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => break held,
                 Err(RecvTimeoutError::Timeout) => {
                     if let Some(line) = held.take() {
-                        self.keeps(&line, &begun);
+                        self.keeps(&line, begun);
                     }
                     break None;
                 }
@@ -680,8 +867,14 @@ impl Heard<'_> {
         // The call ends with the job's code too.
         let ended = code.filter(|code| call.code() == Some(*code));
         if let Some(last) = last.filter(|_| ended.is_none() && limit.is_none()) {
-            self.keeps(&last, &begun);
+            self.keeps(&last, begun);
         }
+        Ok(CameTo { code: ended, limit })
+    }
+
+    /// The end of each part of a job that `came` to its end.
+    fn ends(mut self, came: CameTo) -> Result<Vec<Result<Ended, Stays>>, Stays> {
+        let CameTo { code: ended, limit } = came;
         self.log_ends();
         if let Some(limit) = limit {
             let is_one = self.each.is_none();

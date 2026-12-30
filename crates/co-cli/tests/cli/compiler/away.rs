@@ -181,6 +181,7 @@ impl World {
         Calls {
             machine: Machine {
                 call: Reach::Program(by("order")),
+                program: None,
                 opens: Duration::from_secs(20),
                 silent: Duration::from_secs(20),
                 kept: 1000,

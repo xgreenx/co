@@ -34,6 +34,21 @@ It prints `waits 1` each minute while another run has the folder, `started 1 <wo
 - **What comes back** is the log and the exit code. What the command writes stays there.
 - **The log is strangers' text.** Take terminal escapes out before anybody reads it.
 
+## A run by the program
+
+A server that has `/home/dev/programs/<commit>/co` for the commit that the calling `co` is built from runs `co server run` in place of the scripts. It works in the same folders, under the same locks and limits, and with the same exit codes, so both ways may serve one branch in turn. One connection carries all of it:
+
+| From | What |
+|---|---|
+| the caller | one line of JSON: `repo`, `branch` and `command` |
+| the server | `waits 1` each minute while another run has the folder, then `holds <tree>`, or `holds nothing` |
+| the caller | `<tree> <size>` and a pack of git's with what that tree lacks |
+| the server | `took <ms> <ms>` for the folder and for the files, `begins`, then what the command says |
+
+- **The end** is the exit code alone, so nothing that a command prints counts as one: 252 for the time, 253 for the memory, 255 for a lost run, 254 for a command's own of these three, and 2 after a line `refused: <why>`.
+- **A server without that program** says `lacks the program`, and the scripts take the run. The order `co-lints program <commit>` below builds it.
+- **The program counts as used** at each run: it renews the time of its folder.
+
 ## Reading a commit for the lints
 
 `co callers make` reads a commit with the compiler, and the lints of `co` go by what it writes. The server does that beside the tests of the same branch, in a folder of its own, `/home/dev/work/.lints/<owner>.<name>/<branch>`. One such build runs at a time. Three orders in the place of a command:

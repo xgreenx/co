@@ -34,7 +34,7 @@ struct Bench {
 }
 
 /// A folder in which git runs as its user does.
-trait Repository {
+pub(crate) trait Repository {
     fn git(&self, words: &[&str]) -> Outcome<String>;
 
     /// The tree of all that stands in it now.
@@ -327,5 +327,24 @@ fn the_packs_of_many_runs_become_one() -> Outcome {
         .iter()
         .filter(|path| path.extension().is_some_and(|kind| kind == "pack"));
     assert!(packs.count() < 10);
+    Ok(())
+}
+
+/// Break: look for the objects of a clone in its folder `.git` alone.
+#[test]
+fn a_bare_clone_and_a_work_tree_give_the_same_pack() -> Outcome {
+    let bench = Bench::new()?;
+    let clone = bench.at("clone");
+    clone.put("a.txt", "one\n")?;
+    let tree = clone.tree()?;
+    let whole = Pack::of(&clone, &tree, None, &bench.system)?;
+    let (bare, beside) = (bench.at("bare.git"), bench.at("beside"));
+    let words = |path: &Path| path.display().to_string();
+    clone.git(&["clone", "--quiet", "--bare", ".", &words(&bare)])?;
+    clone.git(&["worktree", "add", "--quiet", "--detach", &words(&beside)])?;
+    for other in [bare, beside] {
+        let pack = Pack::of(&other, &tree, None, &bench.system)?;
+        assert_eq!((&pack.tree, pack.objects()), (&tree, whole.objects()));
+    }
     Ok(())
 }

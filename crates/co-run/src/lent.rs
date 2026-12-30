@@ -109,9 +109,37 @@ impl<'a> LentRepo<'a> {
 
     /// What git answers to `words` in the repository of the folder `top`.
     pub(crate) fn asks_in(&self, top: &Path, words: &[&str]) -> Result<Done, RunError> {
-        let git = format!("--git-dir={}", top.join(".git").display());
+        self.asks_by(&top.join(".git"), top, words)
+    }
+
+    /// The folder with the objects of the repository `at`, a clone or a bare one; none where git knows no repository there.
+    pub(crate) fn objects_of(&self, at: &Path) -> Result<Option<PathBuf>, LentError> {
+        let own = at.join(".git");
+        let git_dir = if own.exists() { own } else { at.to_owned() };
+        let words = [
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "objects",
+        ];
+        let told = self.asks_by(&git_dir, at, &words)?;
+        let path =
+            String::from_utf8(told.stdout.clone()).map_err(|_| LentError::Untold)?;
+        Ok(told
+            .succeeded()
+            .then(|| PathBuf::from(path.trim_end_matches('\n'))))
+    }
+
+    /// What git answers to `words` in `folder` of the repository whose own folder is `git_dir`.
+    fn asks_by(
+        &self,
+        git_dir: &Path,
+        folder: &Path,
+        words: &[&str],
+    ) -> Result<Done, RunError> {
+        let git = format!("--git-dir={}", git_dir.display());
         let words = [&[git.as_str()], words].concat();
-        self.runner.run(&self.asks(&words, top, &[]))
+        self.runner.run(&self.asks(&words, folder, &[]))
     }
 
     /// The same one, borrowing from the clone whose top folder is `top`, and the clone's commit; none before its first.

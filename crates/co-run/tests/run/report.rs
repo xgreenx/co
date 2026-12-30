@@ -31,9 +31,12 @@ use flate2::{
 };
 use tempfile::TempDir;
 
-use crate::away::{
-    Bench,
-    Outcome,
+use crate::{
+    Tar,
+    away::{
+        Bench,
+        Outcome,
+    },
 };
 
 /// The settings of the sample company.
@@ -95,6 +98,7 @@ impl Programs {
             ),
         )?;
         let machine = Machine {
+            program: None,
             call: Reach::Program(vec!["/bin/sh".to_owned(), call.display().to_string()]),
             opens: Duration::from_secs(20),
             silent: Duration::from_secs(60),
@@ -103,7 +107,7 @@ impl Programs {
         let mut log = Vec::new();
         let ends = machine.run(
             &job,
-            b"the files",
+            &Tar(b"the files"),
             &self.folder().join("7.waits"),
             &mut [Part {
                 command: &job.command,

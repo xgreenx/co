@@ -77,18 +77,8 @@ impl Pack {
         }];
         let (mut objects, mut files) = (Vec::new(), String::new());
         while let Some(subtree) = subtrees.pop() {
-            let words = [
-                "rev-parse",
-                "--path-format=absolute",
-                "--git-path",
-                "objects",
-            ];
-            let told = empty.asks_in(&subtree.top, &words).map_err(Stays::unread)?;
-            if !told.succeeded() {
-                return Err(subtree.lacks());
-            }
-            let from = String::from_utf8(told.stdout).map_err(Stays::unread)?;
-            let from = PathBuf::from(from.trim_end_matches('\n'));
+            let from = empty.objects_of(&subtree.top).map_err(Stays::unread)?;
+            let from = from.ok_or_else(|| subtree.lacks())?;
             let words = ["ls-tree", "-r", "-z", subtree.tree.as_str()];
             let told = empty.borrows(&from).git(&words).map_err(Stays::unread)?;
             if !told.succeeded() {

@@ -30,7 +30,10 @@ use co_run::{
 };
 use tempfile::TempDir;
 
-use super::TAKES;
+use super::{
+    TAKES,
+    Tar,
+};
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -80,6 +83,7 @@ impl Bench {
                 "/bin/bash".to_owned(),
                 path.display().to_string(),
             ]),
+            program: None,
             opens: Duration::from_secs(20),
             silent: Duration::from_secs(20),
             kept: self.kept,
@@ -112,7 +116,7 @@ impl Bench {
         let mut log = Vec::new();
         let ended = machine.run(
             &self.job,
-            files,
+            &Tar(files),
             &self.waits(),
             &mut [Part {
                 command: &self.job.command,
@@ -137,7 +141,7 @@ impl Bench {
         let (mut first, mut second) = (Vec::new(), Vec::new());
         let ends = machine.run(
             &self.job,
-            b"the files",
+            &Tar(b"the files"),
             &self.waits(),
             &mut [
                 Part {
@@ -571,17 +575,21 @@ fn the_call_goes_to_an_address_and_trusts_the_pinned_key_alone() -> Outcome {
     let folder = tempfile::tempdir()?;
     let address = folder.path().join("address");
     assert_eq!(
-        Machine::of(folder.path()),
+        Machine::of(folder.path(), None),
         Err(Stays::Shut("there is no other machine".to_owned()))
     );
     for no_address in ["-oProxyCommand=x\n", "example.com\n", ""] {
         fs::write(&address, no_address)?;
         let refused =
             Stays::Here("the other machine's address is no IP address".to_owned());
-        assert_eq!(Machine::of(folder.path()), Err(refused), "{no_address:?}");
+        assert_eq!(
+            Machine::of(folder.path(), None),
+            Err(refused),
+            "{no_address:?}"
+        );
     }
     fs::write(&address, "192.0.2.7\n")?;
-    let Reach::Program(call) = Machine::of(folder.path())?.call else {
+    let Reach::Program(call) = Machine::of(folder.path(), None)?.call else {
         panic!("a program makes the call");
     };
     // The program that the call starts by its name says how it was called.
@@ -622,6 +630,17 @@ fn the_call_goes_to_an_address_and_trusts_the_pinned_key_alone() -> Outcome {
     let said = String::from_utf8(done.stderr)?;
     let known = format!("userknownhostsfile {}/known_hosts", folder.path().display());
     let key = format!("identityfile {}/run-key", folder.path().display());
+    // The same of the call to the program there.
+    let co = COMMIT.parse()?;
+    let Some(Reach::Program(call)) = Machine::of(folder.path(), Some(&co))?.program
+    else {
+        panic!("ssh makes the call");
+    };
+    let line = call.last().ok_or("no words")?;
+    let starts = format!("exec programs/{COMMIT}/co server run --memory 40");
+    assert!(line.ends_with(&starts), "{line}");
+    let known_there = Command::new(&call[0]).arg("-G").args(&call[1..]).output()?;
+    let known_there = String::from_utf8(known_there.stdout)?;
     for line in [
         "user dev",
         "hostname 192.0.2.7",
@@ -634,7 +653,28 @@ fn the_call_goes_to_an_address_and_trusts_the_pinned_key_alone() -> Outcome {
         known.as_str(),
         key.as_str(),
     ] {
-        assert!(said.lines().any(|has| has == line), "{line}: {said}");
+        for said in [&said, &known_there] {
+            assert!(said.lines().any(|has| has == line), "{line}: {said}");
+        }
     }
+    Ok(())
+}
+
+/// Breaks: call a machine without the program of this version closed; or lose the job on the way to the scripts.
+#[test]
+fn the_scripts_take_a_job_where_the_program_is_not_there() -> Outcome {
+    let bench = Bench::cargo()?;
+    let end = ended(0);
+    let scripts = bench.machine(&format!(
+        "{TAKES}\nhead -c \"$size\" > /dev/null\necho '{STARTED}'\necho '{PASSED}'\necho '{end}'\n"
+    ))?;
+    let lacks = ["/bin/echo", "lacks the program"].map(str::to_owned);
+    let machine = Machine {
+        program: Some(Reach::Program(lacks.into())),
+        ..scripts
+    };
+    let (ended, log) = bench.run(&machine)?;
+    assert_eq!(ended, Ok(0));
+    assert_eq!(log.matches("on the other machine").count(), 1, "{log}");
     Ok(())
 }

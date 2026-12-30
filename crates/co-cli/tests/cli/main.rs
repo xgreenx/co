@@ -97,6 +97,7 @@ mod run;
 mod sample_tests;
 #[cfg(target_os = "macos")]
 mod sandbox;
+mod server;
 mod sessions;
 mod settings;
 mod shelf;

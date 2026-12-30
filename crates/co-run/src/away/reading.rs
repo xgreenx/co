@@ -99,7 +99,7 @@ impl Calls {
     /// Those of the machine that `folder` describes, as [`Machine::of`] reads it.
     pub fn of(folder: &Path) -> Result<Calls, Stays> {
         Ok(Calls {
-            machine: Machine::of(folder)?,
+            machine: Machine::of(folder, None)?,
             gives: Calls::gives(folder)?,
         })
     }
@@ -239,13 +239,17 @@ impl Reads<'_> {
             hosted: None,
             runners: self.away.runners.clone(),
         };
-        let files = Files::of(held.git_dir, tree, self.away.runner)?;
+        let files = Files {
+            clone: held.git_dir,
+            tree,
+            runner: self.away.runner,
+        };
         let folder = TempDir::new()
             .map_err(|error| Stays::Here(format!("no folder for an order: {error}")))?;
         let mut log = Vec::new();
         let ends = self.calls.machine.run(
             &job,
-            files.tar(),
+            &files,
             &folder.path().join("waits"),
             &mut [Part {
                 command: &job.command,

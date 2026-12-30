@@ -75,6 +75,7 @@ printf '\nended 0123456789abcdef0123456789abcdef 0 1\n'
             calls: Calls {
                 machine: Machine {
                     call: Reach::Program(by("order")),
+                    program: None,
                     opens: Duration::from_secs(20),
                     silent: Duration::from_secs(20),
                     kept: 1000,

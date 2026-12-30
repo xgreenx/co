@@ -104,8 +104,8 @@ impl<'a> RunFolder<'a> {
     }
 
     /// Makes its files those of `tree`, for which `pack` brings what it lacked. A file that is equal is not written, so nothing
-    /// is built anew for it. What the repository ignores stays, as what was built does; any other file goes.
-    pub fn lay(&mut self, tree: &Sha, pack: Vec<u8>) -> Result<(), RunFolderError> {
+    /// is built anew for it. What the repository ignores stays, as what was built does; any other file goes. Gives their commit.
+    pub fn lay(&mut self, tree: &Sha, pack: Vec<u8>) -> Result<Sha, RunFolderError> {
         let git = |words: &[&str]| self.repo.git(words)?.checked();
         self.repo.fed(&["index-pack", "--stdin"], pack)?.checked()?;
         let commit = format!(
@@ -114,7 +114,8 @@ impl<'a> RunFolder<'a> {
         let writes = ["hash-object", "-t", "commit", "-w", "--stdin"];
         let commit = self.repo.fed(&writes, commit)?.checked()?.stdout;
         let commit = String::from_utf8_lossy(&commit);
-        let commit = commit.trim();
+        let made: Sha = commit.trim().parse().map_err(|_| LentError::Untold)?;
+        let commit = made.as_str();
         // It answers with a failure where a file differs, which the next one mends. Without it, git writes each file of a
         // copied folder anew, and all is built again.
         self.repo.git(&["update-index", "-q", "--refresh"])?;
@@ -132,6 +133,6 @@ impl<'a> RunFolder<'a> {
         if let Err(error) = git(&holds).and_then(|_| git(&packs)) {
             tracing::warn!(%error, "the packs of earlier runs stay in their folder");
         }
-        Ok(())
+        Ok(made)
     }
 }
